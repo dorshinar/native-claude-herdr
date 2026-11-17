@@ -464,6 +464,7 @@ class Daemon:
             "session_id": self.session_id, "model": self.model, "mode": self.mode, "title": self.title,
             "state": self.state, "pending": list(self.pending.keys()), "started_at": self.started_at,
             "size": self.log.size, "seq": self.log.seq, "exit": self.exit, "opts": self.opts,
+            "file": os.path.abspath(__file__),
         }
 
     def save(self):
@@ -951,8 +952,18 @@ def cmd_ensure(slot, args):
     if pid:
         try:
             reply = talk(slot, {"op": "status"}, timeout=10)
-            print(json.dumps({"started": False, "meta": reply.get("meta")}))
-            return
+            meta = reply.get("meta") or {}
+            stale = meta.get("file") != os.path.abspath(__file__)
+            resting = meta.get("state") in ("idle", "exited", "stopped") and not meta.get("pending")
+            if not (stale and resting) and not args.get("restart"):
+                print(json.dumps({"started": False, "meta": meta, "stale": stale}))
+                return
+            # A newer bridge file replaces a resting daemon; the session is picked up again.
+            talk(slot, {"op": "stop"}, timeout=10)
+            for _ in range(100):
+                if not daemon_pid(slot):
+                    break
+                time.sleep(0.1)
         except Exception:
             try:
                 os.kill(pid, signal.SIGTERM)

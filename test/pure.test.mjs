@@ -1,0 +1,255 @@
+// node --test test/
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+import { highlight, languageOf } from '../mod/highlight.js';
+import { figureRuns, segments } from '../mod/markdown.js';
+import { apply, createState, partialJson } from '../mod/store.js';
+
+const load = name => {
+  const state = createState();
+  for (const line of readFileSync(
+    new URL(`../fixtures/${name}.jsonl`, import.meta.url),
+    'utf8'
+  ).split('\n')) {
+    if (line) apply(state, JSON.parse(line));
+  }
+  return state;
+};
+const kinds = state => state.items.map(i => i.kind);
+
+test('segments: prose, code, mermaid, alert', () => {
+  const s = segments(
+    'Hello\n\n```ts\nconst a = 1;\n```\nmid\n```mermaid\nflowchart TD\n A-->B\n```\n> [!WARNING]\n> careful\n> now\n\nend'
+  );
+  assert.deepEqual(
+    s.map(x => x.type),
+    ['md', 'code', 'md', 'mermaid', 'alert', 'md']
+  );
+  assert.equal(s[1].lang, 'ts');
+  assert.equal(s[1].text, 'const a = 1;');
+  assert.equal(s[1].open, false);
+  assert.equal(s[4].level, 'WARNING');
+  assert.equal(s[4].text, 'careful\nnow');
+});
+
+test('segments: a fence still streaming is open', () => {
+  const s = segments('text\n```py\nprint(1)');
+  assert.equal(s[1].open, true);
+  assert.equal(s[1].text, 'print(1)');
+});
+
+test('figure runs', () => {
+  assert.deepEqual(figureRuns('a {warn:disk full} b {ok:fine}'), [
+    ['a ', null],
+    ['disk full', 'warn'],
+    [' b ', null],
+    ['fine', 'ok'],
+  ]);
+  assert.deepEqual(figureRuns('{x:y} plain'), [['{x:y} plain', null]]);
+});
+
+test('highlight: javascript', () => {
+  const lines = highlight('const x = "hi"; // note\nfoo(42)', 'ts');
+  assert.equal(lines.length, 2);
+  assert.deepEqual(lines[0][0], ['const', 'keyword']);
+  assert.ok(lines[0].some(([t, k]) => t === '"hi"' && k === 'string'));
+  assert.ok(lines[0].some(([t, k]) => t === '// note' && k === 'comment'));
+  assert.ok(lines[1].some(([t, k]) => t === 'foo' && k === 'function'));
+  assert.ok(lines[1].some(([t, k]) => t === '42' && k === 'number'));
+  assert.equal(
+    lines.map(l => l.map(([t]) => t).join('')).join('\n'),
+    'const x = "hi"; // note\nfoo(42)'
+  );
+});
+
+test('highlight keeps every character', () => {
+  for (const [lang, code] of [
+    ['py', 'def f(x):\n    """doc\n    more"""\n    return x # c\n'],
+    ['json', '{"a": 1, "b": [true, null, "s"]}'],
+    ['sh', 'echo "$HOME" && ls -la # list\nfor f in *; do echo ${f}; done'],
+    ['html', '<div class="a"><!-- c --><b>x</b></div>'],
+    ['diff', '--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new\n ctx'],
+    ['unknown-lang', 'whatever <> text'],
+    ['yaml', 'key: value\nlist:\n  - a\n  - b # c\n'],
+    ['sql', "SELECT a, b FROM t WHERE x = 'y' -- c"],
+  ]) {
+    assert.equal(
+      highlight(code, lang)
+        .map(l => l.map(([t]) => t).join(''))
+        .join('\n'),
+      code,
+      lang
+    );
+  }
+});
+
+test('languageOf', () => {
+  assert.equal(languageOf('/a/b/main.rs'), 'rust');
+  assert.equal(languageOf('x.test.tsx'), 'js');
+  assert.equal(languageOf('Dockerfile'), 'sh');
+  assert.equal(languageOf('noext'), '');
+});
+
+test('partialJson closes what is still being typed', () => {
+  assert.deepEqual(partialJson('{"command": "ls -la'), { command: 'ls -la' });
+  assert.deepEqual(partialJson('{"a": 1, "b": {"c": [1, 2'), {
+    a: 1,
+    b: { c: [1, 2] },
+  });
+  assert.deepEqual(partialJson('{"a": 1, "b'), { a: 1 });
+  assert.deepEqual(partialJson('{"a": 1, "b":'), { a: 1, b: null });
+  assert.equal(partialJson(''), null);
+});
+
+test('store: tools fixture', () => {
+  const s = load('tools');
+  assert.equal(s.items[0].kind, 'user');
+  assert.equal(s.items.at(-1).kind, 'turn');
+  const names = s.items.filter(i => i.kind === 'tool').map(i => i.name);
+  for (const name of [
+    'Write',
+    'Read',
+    'Edit',
+    'Bash',
+    'TaskCreate',
+    'TaskUpdate',
+  ])
+    assert.ok(names.includes(name), name);
+  assert.ok(
+    s.items.filter(i => i.kind === 'tool').every(i => i.state === 'done')
+  );
+  assert.equal(s.todos.length, 7);
+  assert.ok(s.todos.every(t => t.status === 'completed'));
+  assert.equal(s.run.state, 'idle');
+  assert.ok(s.usage.cost > 0);
+  assert.equal(s.usage.window, 200000);
+  assert.ok(s.commands.length > 50);
+  assert.ok(s.models.length > 0);
+  assert.equal(s.session.mode, 'bypassPermissions');
+  const edit = s.items.find(i => i.kind === 'tool' && i.name === 'Edit');
+  assert.ok(Array.isArray(edit.result.structured.structuredPatch));
+  assert.ok(!s.items.some(i => i.streaming));
+});
+
+test('store: permission fixture ends with one denied tool and no pending ask', () => {
+  const s = load('permission');
+  assert.equal(s.asks.length, 0);
+  const tools = s.items.filter(i => i.kind === 'tool');
+  assert.deepEqual(
+    tools.map(t => t.state),
+    ['done', 'denied', 'done']
+  );
+});
+
+test('store: a permission request is pending until answered', () => {
+  const state = createState();
+  let seen = false;
+  for (const line of readFileSync(
+    new URL('../fixtures/permission.jsonl', import.meta.url),
+    'utf8'
+  ).split('\n')) {
+    if (!line) continue;
+    const env = JSON.parse(line);
+    apply(state, env);
+    if (env.k === 'c' && env.d.type === 'control_request' && !seen) {
+      seen = true;
+      assert.equal(state.asks.length, 1);
+      assert.equal(state.asks[0].kind, 'permission');
+      assert.equal(state.run.state, 'requires_action');
+      assert.equal(state.tools.get(state.asks[0].toolId).state, 'asking');
+    }
+  }
+  assert.ok(seen);
+});
+
+test('store: question and plan asks are told apart', () => {
+  for (const [name, kind] of [
+    ['question', 'question'],
+    ['plan', 'plan'],
+  ]) {
+    const state = createState();
+    let found = null;
+    for (const line of readFileSync(
+      new URL(`../fixtures/${name}.jsonl`, import.meta.url),
+      'utf8'
+    ).split('\n')) {
+      if (!line) continue;
+      apply(state, JSON.parse(line));
+      if (state.asks.length && !found) found = state.asks[0].kind;
+    }
+    assert.equal(found, kind);
+    assert.equal(state.asks.length, 0);
+  }
+});
+
+test('store: subagent rows nest under their tool', () => {
+  const s = load('subagent');
+  const agent = s.items.find(
+    i => i.kind === 'tool' && (i.name === 'Agent' || i.name === 'Task')
+  );
+  assert.ok(agent.children.length >= 2);
+  assert.ok(agent.children.some(c => c.kind === 'tool' && c.name === 'Bash'));
+  assert.equal(agent.task.status, 'completed');
+  assert.ok(!s.items.some(i => i.kind === 'tool' && i.name === 'Bash'));
+});
+
+test('store: interrupt shows as interrupted, not failed', () => {
+  const s = load('interrupt');
+  assert.ok(kinds(s).includes('interrupted'));
+  const turns = s.items.filter(i => i.kind === 'turn');
+  assert.ok(turns.some(t => t.interrupted));
+  assert.ok(!turns.some(t => t.failed));
+  assert.equal(s.queue.length, 0);
+});
+
+test('store: slash commands', () => {
+  const s = load('slash');
+  const users = s.items.filter(i => i.kind === 'user').map(i => i.text);
+  assert.deepEqual(users, [
+    'Reply with just: ok',
+    '/context',
+    '/usage',
+    '/effort low',
+    '/rename fixture session',
+    '/compact',
+  ]);
+  assert.ok(
+    s.items.some(
+      i => i.kind === 'text' && i.synthetic && i.text.includes('Context Usage')
+    )
+  );
+  assert.equal(s.session.title, 'fixture session');
+  const compact = s.items.filter(i => i.kind === 'compact');
+  assert.equal(compact.length, 1);
+  assert.ok(compact[0].summary);
+  assert.equal(compact[0].preTokens, 24684);
+  assert.ok(s.items.filter(i => i.kind === 'turn' && i.local).length >= 4);
+});
+
+test('store: image fixture', () => {
+  const s = load('image');
+  assert.equal(s.items[0].images.length, 1);
+});
+
+test('store: every fixture replays without unknown message types', () => {
+  for (const name of [
+    'tools',
+    'permission',
+    'question',
+    'plan',
+    'subagent',
+    'interrupt',
+    'slash',
+    'image',
+    'errors',
+  ]) {
+    const s = load(name);
+    assert.deepEqual([...s.unknown.keys()], [], name);
+    assert.ok(
+      !s.items.some(i => i.kind === 'notice' && i.subtype === 'store'),
+      name
+    );
+  }
+});

@@ -1,0 +1,270 @@
+// What the text box decides, with no Herdr calls (tested under node). Much of it is
+// my-composer's own logic, copied so the two mods stay independent.
+
+// Enter puts a new line into the box, before or after the box reports the submit. `before` is
+// the text just before the key: when `now` is `before` with one span turned into "\n", the
+// message is `before`. Anything else is the message as it is.
+export function withoutEnter(now, before) {
+  if (typeof before !== 'string' || now === before) return now;
+  let head = 0;
+  while (
+    head < now.length &&
+    head < before.length &&
+    now[head] === before[head]
+  )
+    head += 1;
+  let tail = 0;
+  while (
+    tail < now.length - head &&
+    tail < before.length - head &&
+    now[now.length - 1 - tail] === before[before.length - 1 - tail]
+  )
+    tail += 1;
+  return now.slice(head, now.length - tail) === '\n' ? before : now;
+}
+
+// Where Enter put its new line: the index in `before`, or -1 when `now` is not `before` plus Enter.
+export function enterAt(now, before) {
+  if (typeof before !== 'string' || now === before) return -1;
+  let head = 0;
+  while (
+    head < now.length &&
+    head < before.length &&
+    now[head] === before[head]
+  )
+    head += 1;
+  let tail = 0;
+  while (
+    tail < now.length - head &&
+    tail < before.length - head &&
+    now[now.length - 1 - tail] === before[before.length - 1 - tail]
+  )
+    tail += 1;
+  return now.slice(head, now.length - tail) === '\n' ? head : -1;
+}
+
+// The message to send when Enter is reported. `typed` holds the last two texts the box reported.
+export function messageOnEnter(now, typed) {
+  return withoutEnter(now, now === typed[1] ? typed[0] : typed[1]).replace(
+    /\s+$/,
+    ''
+  );
+}
+
+// The "@" mention the cursor is in: { start, query } or null.
+export function mentionAt(text, cursor) {
+  const found = /(?:^|\s)@([^\s@]*)$/.exec(text.slice(0, cursor));
+  return found
+    ? { start: cursor - found[1].length - 1, query: found[1] }
+    : null;
+}
+
+// The text with that mention completed to `path`, and where the cursor goes.
+export function applyMention(text, token, cursor, path) {
+  const folder = path.endsWith('/');
+  const insert = `@${path}${folder ? '' : ' '}`;
+  const after = text.slice(cursor);
+  return {
+    text:
+      text.slice(0, token.start) +
+      insert +
+      (!folder && after.startsWith(' ') ? after.slice(1) : after),
+    cursor: token.start + insert.length,
+  };
+}
+
+// What the text's first character puts the box in: "bash", "slash" or null.
+export function modeOf(text) {
+  if (text.startsWith('!')) return 'bash';
+  return slashQuery(text) === null ? null : 'slash';
+}
+
+// The name typed so far after a leading "/", or null once there is a space (or no "/").
+export function slashQuery(text) {
+  const found = /^\/(\S*)$/.exec(text);
+  return found ? found[1] : null;
+}
+
+// The command a "/name rest" text starts with: { name, args, bare }.
+export function commandOf(text) {
+  const found = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
+  return found
+    ? {
+        name: found[1],
+        args: (found[2] ?? '').trim(),
+        bare: !(found[2] ?? '').trim(),
+      }
+    : null;
+}
+
+const fold = s => s.toLowerCase().replace(/[:_-]/g, '');
+
+// How well `query` names a command: 0 the whole name, 1 from its start, 2 from the start of a
+// word in it, 3 anywhere in it, null not at all.
+export function rank(name, query) {
+  const q = fold(query);
+  if (!q) return 1;
+  const n = fold(name);
+  if (n === q) return 0;
+  if (n.startsWith(q)) return 1;
+  const words = name
+    .toLowerCase()
+    .split(/[:_-]+/)
+    .filter(Boolean);
+  for (let i = 1; i < words.length; i += 1) {
+    if (words.slice(i).join('').startsWith(q)) return 2;
+  }
+  return n.includes(q) ? 3 : null;
+}
+
+// The commands `query` names, best first, then by name. Aliases count.
+export function matches(commands, query) {
+  return commands
+    .map(command => {
+      let best = rank(command.name, query);
+      for (const alias of command.aliases ?? []) {
+        const r = rank(alias, query);
+        if (r !== null && (best === null || r < best)) best = r;
+      }
+      return { ...command, rank: best };
+    })
+    .filter(command => command.rank !== null)
+    .sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        (a.order ?? 5) - (b.order ?? 5) ||
+        a.name.localeCompare(b.name)
+    );
+}
+
+// The row Enter runs: the first, unless it only matches somewhere inside its name.
+export function highlighted(items) {
+  return items.length && items[0].rank <= 2 ? 0 : -1;
+}
+
+// The first shown row so that `pick` is shown, moving the window as little as it can.
+export function windowTop(top, pick, count, rows) {
+  let first = Math.max(0, Math.min(top, Math.max(0, count - rows)));
+  if (pick < first) first = pick;
+  else if (pick >= first + rows) first = pick - rows + 1;
+  return first;
+}
+
+// Up and down go round; from no highlight, down takes the first row and up the last.
+export function step(pick, count, by) {
+  if (!count) return -1;
+  if (pick < 0) return by > 0 ? 0 : count - 1;
+  return (pick + by + count) % count;
+}
+
+const PICTURES = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp']);
+const CONVERTIBLE = new Set(['bmp', 'tif', 'tiff', 'heic', 'avif']);
+
+export const baseName = path => String(path).split('/').pop();
+
+export function extension(path) {
+  const name = baseName(path);
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+}
+
+// A picture Claude can look at as it is.
+export function isPicture(path) {
+  return PICTURES.has(extension(path));
+}
+
+// A picture that has to become a PNG first.
+export function needsConversion(path) {
+  return CONVERTIBLE.has(extension(path));
+}
+
+// How each attached file shows over the text: pictures are numbered, others show their name.
+export function labelsOf(files) {
+  let pictures = 0;
+  return files.map(file =>
+    file.picture ? `Image #${(pictures += 1)}` : baseName(file.path)
+  );
+}
+
+// clipboard.jxa's lines: "image<TAB>path" or "file<TAB>path".
+export function parseClipboard(stdout) {
+  const items = [];
+  for (const line of String(stdout).split(/\r?\n/)) {
+    const tab = line.indexOf('\t');
+    if (tab < 0) continue;
+    const kind = line.slice(0, tab);
+    const path = line.slice(tab + 1);
+    if ((kind === 'image' || kind === 'file') && path)
+      items.push({ kind, path });
+  }
+  return items;
+}
+
+// The time in a name this mod wrote ("paste-1794900000000-3.png"), or null.
+export function stampOf(name) {
+  const found = /^paste-(\d+)-\d+\./.exec(name);
+  return found ? Number(found[1]) : null;
+}
+
+// Walking the prompts typed before: the index after a step, null meaning the box's own text.
+export function stepHistory(at, count, by) {
+  if (!count) return null;
+  if (at === null) return by > 0 ? 0 : null;
+  const next = at + by;
+  if (next < 0) return null;
+  return Math.min(next, count - 1);
+}
+
+// The permission modes Shift+Tab walks through, in Claude Code's order.
+export function nextMode(current, { bypass = true, auto = false } = {}) {
+  const order = ['default', 'acceptEdits', 'plan'];
+  if (auto) order.push('auto');
+  if (bypass) order.push('bypassPermissions');
+  const at = order.indexOf(current);
+  return order[(at + 1) % order.length];
+}
+
+export const MODES = {
+  default: {
+    label: 'Ask first',
+    short: 'ask',
+    glyph: 'shield',
+    tone: 'muted',
+    about: 'Asks before edits and commands',
+  },
+  acceptEdits: {
+    label: 'Accept edits',
+    short: 'accept edits',
+    glyph: 'pencil',
+    tone: 'magenta',
+    about: 'Edits files without asking',
+  },
+  plan: {
+    label: 'Plan',
+    short: 'plan',
+    glyph: 'map',
+    tone: 'cyan',
+    about: 'Reads and plans, changes nothing',
+  },
+  auto: {
+    label: 'Auto',
+    short: 'auto',
+    glyph: 'zap',
+    tone: 'warn',
+    about: 'A classifier approves safe actions',
+  },
+  bypassPermissions: {
+    label: 'Bypass',
+    short: 'bypass',
+    glyph: 'zap',
+    tone: 'bad',
+    about: 'Runs everything without asking',
+  },
+  dontAsk: {
+    label: "Don't ask",
+    short: "don't ask",
+    glyph: 'x',
+    tone: 'muted',
+    about: 'Refuses what is not already allowed',
+  },
+};

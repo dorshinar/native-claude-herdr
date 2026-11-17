@@ -1,0 +1,1 @@
+u({type:T("system"),subtype:T("agents_killed"),uuid:g(),session_id:o()}).describe("@internal Emitted when background agents are terminated (e.g. on interrupt). REPL renders an 'agents killed' banner. From internal SystemMessage 'agents_killed'.")

@@ -1,0 +1,1 @@
+u({type:T("pdf"),file:u({filePath:o().describe("The path to the PDF file"),base64:o().describe("Base64-encoded PDF data"),originalSize:E().describe("Original file size in bytes")})})

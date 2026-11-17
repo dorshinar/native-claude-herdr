@@ -1,0 +1,1 @@
+u({subtype:T("get_context_usage"),detail:B(["summary","full"]).optional().describe("'full' counts each category with the token-count API; 'summary' answers from the last response's usage and local estimates without the per-category token-count calls. Defaults to 'full'.")}).describe("Requests a breakdown of current context window usage by category.")

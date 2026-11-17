@@ -1,0 +1,1 @@
+u({type:T("tool_use_summary"),summary:o(),preceding_tool_use_ids:C(o()),uuid:g(),session_id:o(),timestamp:o().optional().describe("@internal ISO timestamp when the summary was created on the originating process. From internal ToolUseSummaryMessage.timestamp.")})

@@ -1,0 +1,1 @@
+u({subtype:T("set_permission_mode"),mode:Le(),ultraplan:O().optional().describe("@internal CCR ultraplan session marker."),from_settings:O().optional().describe("@internal The mode is the default of the creating person's settings, not a choice of the launch.")}).describe("Sets the permission mode for tool execution handling.")

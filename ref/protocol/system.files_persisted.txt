@@ -1,0 +1,1 @@
+u({type:T("system"),subtype:T("files_persisted"),files:C(u({filename:o(),file_id:o()})),failed:C(u({filename:o(),error:o()})),processed_at:o(),uuid:g(),session_id:o()})

@@ -1,0 +1,1 @@
+u({subtype:T("reload_output_styles")}).describe("Re-reads the output-style directories from disk (a style file written mid-session is otherwise invisible until the next session) and returns the refreshed style names. Also drops the shared markdown-file scan cache, so agents, skills and routines re-read their directories on their next use.")

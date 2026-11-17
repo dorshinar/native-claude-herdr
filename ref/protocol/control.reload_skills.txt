@@ -1,0 +1,1 @@
+u({subtype:T("reload_skills")}).describe("Reloads skills from disk and returns the refreshed skill list.")

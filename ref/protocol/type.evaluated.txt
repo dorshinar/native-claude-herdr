@@ -1,0 +1,1 @@
+u({type:T("evaluated"),outcome:B(["flagged","not_flagged"]),explanation:o().nullish().transform((e)=>e??void 0).optional(),cited_rule:u({type:o(),path:o()}).nullish().catch(void 0)})

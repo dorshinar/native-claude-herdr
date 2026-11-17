@@ -1,0 +1,1 @@
+u({type:T("auth_status"),isAuthenticating:O(),output:C(o()),error:o().optional(),uuid:g(),session_id:o()})

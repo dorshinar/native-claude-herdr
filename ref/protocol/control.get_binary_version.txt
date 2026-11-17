@@ -1,0 +1,1 @@
+u({subtype:T("get_binary_version")}).describe("Requests the responder's CLI binary version. Used by /version in --remote mode so the thin client can show both its own and the remote container's version.")

@@ -1,0 +1,1 @@
+u({type:T("resource"),resource:Ve([Zr,Qr]),annotations:Ze.optional(),_meta:me(o(),ie()).optional()})

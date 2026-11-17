@@ -1,0 +1,1 @@
+u({type:T("message_pdf_reads"),reads:C(u({path:o(),pages:E().int().min(1),result:CA([u({type:T("text"),text:o()}),u({type:T("document"),source:u({type:T("base64"),media_type:T("application/pdf"),data:o()})})])}))})

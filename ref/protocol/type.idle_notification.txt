@@ -1,0 +1,1 @@
+u({type:T("idle_notification"),from:o(),timestamp:o(),idleReason:B(["available","interrupted","failed"]).optional(),summary:o().optional(),completedTaskId:o().optional(),completedStatus:B(["resolved","blocked","failed"]).optional(),failureReason:o().optional(),result:o().optional()})

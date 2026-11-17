@@ -1,0 +1,1 @@
+u({type:T("task_assignment"),taskId:o(),subject:o(),description:o(),assignedBy:o(),timestamp:o()})

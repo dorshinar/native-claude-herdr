@@ -1,0 +1,1 @@
+u({type:T("hooks_start"),hook_type:B(["pre_compact","post_compact","session_start"])})

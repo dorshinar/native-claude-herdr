@@ -1,0 +1,1 @@
+u({type:T("open_message_selector"),uuid:g(),session_id:o()}).describe("@internal Emitted by /rewind to open the message-selector overlay. Fire-and-forget \u2014 the user's selection returns through a separate channel. From internal QueryEvent 'open_message_selector'.")

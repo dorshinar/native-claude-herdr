@@ -1,0 +1,1 @@
+u({subtype:T("ui_detach"),client_id:ee()}).describe("@internal A remote surface leaves the session: the engine drops the client from its roster and raises `session.detach` with reason `detach`. A client_id not on the roster changes nothing.")

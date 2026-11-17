@@ -1,0 +1,1 @@
+u({type:T("system"),subtype:T("hook_progress"),hook_id:o(),hook_name:o(),hook_event:o(),stdout:o(),stderr:o(),output:o(),backgrounded:T(!0).optional().describe("@internal The hook went to the background, so the session no longer waits for it. Sent once, with no output, for a hook whose hook_started carried origin."),uuid:g(),session_id:o()})

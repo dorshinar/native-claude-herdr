@@ -1,0 +1,1 @@
+u({type:T("stream_mode"),mode:B(["tool-input","tool-use","requesting","responding","thinking"]),uuid:g(),session_id:o()}).describe("@internal Emitted when the engine's spinner phase changes during compaction. From internal QueryEvent 'stream_mode' (CompactEvent Delta-track arm).")

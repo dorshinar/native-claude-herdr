@@ -1,0 +1,1 @@
+u({type:T("boolean"),title:o().optional(),description:o().optional(),default:O().optional()})

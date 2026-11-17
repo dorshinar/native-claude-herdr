@@ -1,0 +1,1 @@
+u({type:T("system"),subtype:T("scheduled_task_fire"),content:o(),uuid:g(),session_id:o()}).describe("@internal Emitted when a scheduled task (cron) fires. content is the render text. From internal SystemMessage 'scheduled_task_fire'.")

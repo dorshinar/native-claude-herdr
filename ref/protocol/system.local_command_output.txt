@@ -1,0 +1,1 @@
+u({type:T("system"),subtype:T("local_command_output"),content:o(),uuid:g(),session_id:o()}).describe("Output from a local slash command (e.g. /voice, /usage). Displayed as assistant-style text in the transcript.")

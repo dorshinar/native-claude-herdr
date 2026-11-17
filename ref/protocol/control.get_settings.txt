@@ -1,0 +1,1 @@
+u({subtype:T("get_settings")}).describe("Returns the effective merged settings and the raw per-source settings.")

@@ -1,0 +1,1 @@
+u({type:T("redacted_thinking"),data:o()})

@@ -1,0 +1,1 @@
+u({type:T("set_in_progress_tool_use_ids"),op:u({action:B(["add","remove"]),ids:C(o())}),uuid:g(),session_id:o()}).describe("@internal Emitted when tool execution adds/removes tool_use ids from the mid-execution set (after permission grant, before result). Surfaces use this to show which tools are running. From internal QueryEvent 'set_in_progress_tool_use_ids'.")

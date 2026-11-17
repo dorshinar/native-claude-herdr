@@ -1,0 +1,1 @@
+u({type:T("content"),content:Ve([o(),$$()])}).describe("Document content given inline as text and image blocks.")

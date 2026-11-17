@@ -1,0 +1,1 @@
+u({subtype:T("mcp_toggle"),serverName:o(),enabled:O()}).describe("Enables or disables an MCP server.")

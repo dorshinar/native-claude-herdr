@@ -1,0 +1,1 @@
+u({type:T("shutdown_approved"),requestId:o(),from:o(),timestamp:o(),paneId:o().optional(),backendType:o().optional()})

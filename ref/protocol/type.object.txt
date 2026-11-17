@@ -1,0 +1,1 @@
+u({type:T("object"),properties:u({decision:u({type:T("string"),enum:C(o().max(64)).max(8),description:o().max(256).optional()}),feedback:u({type:T("string"),description:o().max(256).optional()})}),required:C(o().max(64)).max(8).optional()})

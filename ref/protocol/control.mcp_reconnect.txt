@@ -1,0 +1,1 @@
+u({subtype:T("mcp_reconnect"),serverName:o()}).describe("Reconnects a disconnected or failed MCP server.")

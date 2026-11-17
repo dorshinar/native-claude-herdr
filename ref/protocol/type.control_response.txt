@@ -1,0 +1,1 @@
+u({type:T("control_response"),response:u({subtype:ie().optional(),request_id:P(),response:u({cancelled:ie().optional(),message_uuid:P().optional().catch(void 0)}).optional().catch(void 0)})})

@@ -1,0 +1,1 @@
+u({type:T("inactive"),reason:B(["not_assigned_but_organization_approved","organization_not_approved"])})

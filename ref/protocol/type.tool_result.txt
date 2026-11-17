@@ -1,0 +1,1 @@
+u({type:T("tool_result"),toolUseId:o().describe("The unique identifier for the corresponding tool call."),content:C(_).default([]),structuredContent:u({}).loose().optional(),isError:O().optional(),_meta:me(o(),ie()).optional()})

@@ -1,0 +1,1 @@
+u({subtype:T("get_session_cost")}).describe("Requests the formatted session cost summary (the same text /usage prints in non-interactive mode). Used by the thin-client /usage dialog to show the remote container cost instead of the local $0.00.")

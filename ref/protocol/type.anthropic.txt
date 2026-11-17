@@ -1,0 +1,1 @@
+u({type:T("anthropic"),id:o().min(1)})

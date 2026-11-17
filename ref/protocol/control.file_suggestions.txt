@@ -1,0 +1,1 @@
+u({subtype:T("file_suggestions"),query:o()}).describe("Requests at-mention file autocomplete suggestions for a partial path prefix. Returns the same fuzzy-matched results the TUI shows.")

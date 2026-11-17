@@ -1,0 +1,1 @@
+u({type:T("system"),subtype:T("elicitation_complete"),mcp_server_name:o(),elicitation_id:o(),uuid:g(),session_id:o()}).describe("Emitted when an MCP server confirms that a URL-mode elicitation is complete.")

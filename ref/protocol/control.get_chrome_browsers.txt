@@ -1,0 +1,1 @@
+u({subtype:T("get_chrome_browsers")}).describe("@internal Requests the browsers connected to the session's Claude in Chrome server, as the terminal's /chrome browser picker lists them. Fails when the server is not connected, and in a cloud session.")

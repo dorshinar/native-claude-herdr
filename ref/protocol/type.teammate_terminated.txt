@@ -1,0 +1,1 @@
+u({type:T("teammate_terminated"),message:o()})

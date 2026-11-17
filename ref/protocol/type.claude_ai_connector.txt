@@ -1,0 +1,1 @@
+u({type:T("claude_ai_connector"),id:o().min(1),directory_id:o().min(1).nullable()})

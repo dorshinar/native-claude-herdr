@@ -1,0 +1,1 @@
+u({type:T("tool_use"),id:o(),name:o(),input:me(o(),ie()).describe("The tool's input object; its shape is the named tool's input schema."),caller:ie().optional().describe("Which caller invoked the tool (direct, or a server tool), when reported.")})

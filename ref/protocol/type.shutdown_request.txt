@@ -1,0 +1,1 @@
+u({type:T("shutdown_request"),requestId:o(),from:o(),reason:o().optional(),timestamp:o()})

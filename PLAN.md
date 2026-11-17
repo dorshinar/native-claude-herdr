@@ -1,0 +1,81 @@
+# my-claude: a native Claude UI inside Herdr
+
+Goal (from Dor, 2026-11-17 evening): a native UI for Claude Code that runs inside Herdr, feels
+smooth over ssh, and supports everything Claude supports. Lives alongside `my-composer`, which
+must stay untouched. UI only: Claude Code itself stays the engine.
+
+Working copy: `~/Code/herdr-my-claude` on the cloudtop (this repo, local commits only).
+Installed to: `~/Code/dotfiles/herdr-app/mods/my-claude` on dorshinar-mac, symlinked from
+`~/.config/herdr-app/mods/my-claude` (same as the other `my-*` mods). Not activated in the live
+layout by me: activation is a morning step (see MORNING.md).
+
+## Architecture
+
+```
+dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or the Mac itself)
+┌───────────────────────────┐  exec, long-poll  ┌──────────────────────────────────────┐
+│ mod my-claude (gpui-kit)  │ ───────────────►  │ bridge.py  (python3, stdlib only)    │
+│  store.js   events→state  │  through hc core  │  daemon per pane ("slot")            │
+│  view/*     transcript    │ ◄───────────────  │  runs: claude -p --input-format      │
+│  composer   typing local  │   new event bytes │        stream-json --output-format   │
+│  dialogs    permissions   │                   │        stream-json (host protocol)   │
+└───────────────────────────┘                   │  events.jsonl  append-only log       │
+                                                │  sock          commands in           │
+                                                └──────────────────────────────────────┘
+```
+
+- Typing never crosses the wire. Only a finished message does (one `exec`).
+- Output streams as token deltas. The mod long-polls `bridge.py tail <slot> <offset>`; the call
+  blocks on the remote until there are new bytes, so there is no busy polling.
+- The daemon outlives the app and ssh drops. On reconnect the mod reads the log from its offset.
+- Sessions are ordinary Claude Code sessions (same transcript files), so `claude --resume <id>`
+  in a terminal continues a native session and the native UI can resume a terminal one.
+- Protocol reference: `ref/protocol/*.txt` (297 schemas with descriptions, extracted from the
+  2.1.326 binary). Recorded real streams: `fixtures/*.jsonl`.
+
+## Files
+
+| File | What |
+|---|---|
+| `mod/main.js` | the pane: wiring, layout, commands |
+| `mod/bridge.py` | remote daemon + CLI (ensure, tail, send, sessions, files, stop) |
+| `mod/transport.js` | exec long-poll client, bridge install, reconnect |
+| `mod/store.js` | pure reducer: protocol events → view state (tested in node) |
+| `mod/view/*.js` | transcript rows: markdown, thinking, tools, diffs, status |
+| `mod/composer.js` | text box, slash and @ menus, attachments, history |
+| `mod/dialogs.js` | permission, question, plan approval cards |
+| `mod/mermaid/*.js` | parser + layout (pure, tested) and native paint |
+| `test/*.mjs` | node tests for the pure parts, driven by fixtures |
+| `tools/*` | sandbox launch, sync, screenshot helpers |
+
+## Phases
+
+Status marks: [ ] todo, [~] in progress, [x] done, [!] blocked (see LOG.md).
+
+- [ ] **P0 Probes.** Record protocol fixtures (permission ask, AskUserQuestion, tools, subagent,
+      interrupt, slash command, image, resume, plan mode). Bring up sandbox Herdr. Probe the UI
+      kit: mod pane props, list vs scroll area, markdown quality, textarea tokens, paint_path.
+- [ ] **P1 Bridge.** Daemon, event log with coalesced deltas, socket commands, long-poll tail,
+      history import on resume, session list, file search, attachments. Tested on the cloudtop.
+- [ ] **P2 Store.** Reducer + node tests on fixtures.
+- [ ] **P3 Transcript.** User and assistant messages, streaming markdown, thinking, tool rows,
+      working line with the thinking phrases, auto-scroll, turn footer.
+- [ ] **P4 Composer.** Multiline, send, queue while busy, stop, slash menu, @ files, images and
+      files, prompt history, bash mode, mode / model / effort controls.
+- [ ] **P5 Blocking flows.** Permission card (once / always / deny with feedback), questions,
+      plan approval, MCP elicitation.
+- [ ] **P6 Rich renderers.** Bash, Read, Edit/Write diffs, search tools, web tools, subagents,
+      todo and task lists, skills, MCP tools, code blocks, tables, images, mermaid.
+- [ ] **P7 Sessions.** New, clear, resume picker, fork, rename, compact, context and cost,
+      MCP status, model list, rewind.
+- [ ] **P8 Herdr integration.** Open commands, hand-off terminal ↔ native, notifications and
+      sounds, keys, install next to my-composer.
+- [ ] **P9 Polish.** Performance on long sessions, empty and error states, MORNING.md.
+
+## Rules for myself
+
+- Never test in Dor's live Herdr window. Sandbox only (`tools/sandbox.sh`); see LOG.md.
+- `herdr-app check` must pass before a file set is called done.
+- If the Mac or the sandbox is unreachable: keep building, add the untested items to MORNING.md.
+- Track: tick phases here, feature status in FEATURES.md, findings and decisions in LOG.md.
+- Commit to this repo after each working step.

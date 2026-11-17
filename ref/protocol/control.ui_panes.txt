@@ -1,0 +1,1 @@
+u({subtype:T("ui_panes"),client_id:ee().optional()}).describe("@internal Ask for the pane roster as the engine holds it now: what a surface that places panes reads on mount, before any ui_panes push (a pane opened before the stream armed pushes nothing).")

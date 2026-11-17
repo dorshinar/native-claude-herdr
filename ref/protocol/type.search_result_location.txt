@@ -1,0 +1,1 @@
+u({type:T("search_result_location"),cited_text:o(),source:o(),title:o().nullable(),search_result_index:Ou(),start_block_index:Ou(),end_block_index:Ou(),span_start:Ou().optional(),span_end:Ou().optional()})

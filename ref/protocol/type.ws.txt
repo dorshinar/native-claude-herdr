@@ -1,0 +1,1 @@
+u({type:T("ws"),url:Mt(),headers:me(o(),o()).optional(),headersHelper:o().optional(),timeout:at().optional(),alwaysLoad:O().optional(),bareElicitationCapability:O().optional(),role:Pt()})

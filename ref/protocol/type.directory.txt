@@ -1,0 +1,1 @@
+u({type:T("directory"),repository:u({url:o().min(1),path:o().optional(),reviewed_commit:o().optional()})})

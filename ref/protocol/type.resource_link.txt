@@ -1,0 +1,1 @@
+u({type:T("resource_link"),name:o().max(Yie),uri:o().max(Yie),description:o().max(Yie).optional(),title:ie().optional(),mimeType:ie().optional(),size:ie().optional(),annotations:ie().optional()})

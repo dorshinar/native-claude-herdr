@@ -1,0 +1,1 @@
+u({type:T("enabled"),budgetTokens:E().optional(),display:B(["summarized","omitted"]).optional()}).describe("Fixed thinking token budget (older models)")

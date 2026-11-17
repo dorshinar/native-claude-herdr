@@ -1,0 +1,1 @@
+u({type:T("permission_error"),message:o().min(1),details:u({error_code:T("verification_required")})})

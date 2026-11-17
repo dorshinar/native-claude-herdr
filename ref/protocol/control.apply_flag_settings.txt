@@ -1,0 +1,1 @@
+u({subtype:T("apply_flag_settings"),settings:me(o(),ie())}).describe("Merges the provided settings into the flag settings layer, updating the active configuration.")

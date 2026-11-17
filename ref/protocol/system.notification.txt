@@ -1,0 +1,1 @@
+u({type:T("system"),subtype:T("notification"),key:o(),text:o(),priority:B(["low","medium","high","immediate"]),color:o().optional(),timeout_ms:E().int().optional(),uuid:g(),session_id:o()}).describe("Loop-side text notification. Mirrors the interactive REPL notification queue (key/priority/timeout). JSX notifications are not emitted on this channel.")

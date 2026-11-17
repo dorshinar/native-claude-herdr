@@ -1,0 +1,1 @@
+u({type:T("hint_clears"),ids:C(o()),content_by_id:me(o(),o()),uuid:g(),session_id:o()}).describe("@internal Emitted when the server-side context-hint reject path reports cleared tool_use ids after a retry/fallback. The surface re-runs clearToolResultsById on its message list so subsequent turns match the API's view. From internal QueryEvent 'hint_clears'.")

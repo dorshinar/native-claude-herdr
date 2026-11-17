@@ -1,0 +1,1 @@
+u({type:T("search_result"),source:o(),title:o(),content:C(ur()),citations:HR().optional(),cache_control:Zt()})

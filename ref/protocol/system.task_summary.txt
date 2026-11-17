@@ -1,0 +1,1 @@
+u({type:T("system"),subtype:T("task_summary"),detail:o().nullable(),uuid:g(),session_id:o()}).describe("@internal Mid-turn progress line from the debounced classifier. Mirrors external_metadata.task_summary so non-CCR consumers (desktop LocalSessionManager) see the same live phrase. detail is null on the idle clear.")

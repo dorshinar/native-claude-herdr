@@ -1,0 +1,1 @@
+u({type:T("queued_command"),prompt:ie(),origin:e,commandMode:B(["prompt","bash"]).optional(),isMeta:n})

@@ -1,0 +1,1 @@
+u({subtype:T("rewind_files"),user_message_id:o(),dry_run:O().optional()}).describe("Rewinds file changes made since a specific user message.")

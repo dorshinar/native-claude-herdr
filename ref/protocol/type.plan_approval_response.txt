@@ -1,0 +1,1 @@
+u({type:T("plan_approval_response"),request_id:o().min(1,"must be the request id being responded to").regex(rs,"must be a single-line request id").regex(As,`request id longer than any real one (max ${os} characters)`),approve:EA(),feedback:o().optional()})

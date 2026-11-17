@@ -1,0 +1,1 @@
+u({subtype:T("get_memory_dialog")}).describe("@internal Requests the rows and toggle states of the session's /memory dialog, for a host that draws the dialog with its own widgets and opens the files and folders itself. Clears the session's memory-file cache first, as the terminal /memory does.")

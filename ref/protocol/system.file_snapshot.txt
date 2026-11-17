@@ -1,0 +1,1 @@
+u({type:T("system"),subtype:T("file_snapshot"),content:o(),snapshot_files:C(u({key:o().describe("Identifier for the file type (e.g. 'plan', 'todo')."),path:o().describe("Original file path (for debugging)."),content:o()})),uuid:g(),session_id:o()}).describe("@internal Snapshot of session files (plan, todo) captured for rewind. From internal SystemMessage 'file_snapshot'.")

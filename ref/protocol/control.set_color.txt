@@ -1,0 +1,1 @@
+u({subtype:T("set_color"),color:o()}).describe('Sets the session accent color. Accepts an agent color name or "default" to reset.')

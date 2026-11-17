@@ -1,0 +1,1 @@
+u({type:T("system"),subtype:T("inherited_asks_settled"),kept_request_ids:C(o()).describe("The request ids of the earlier worker's asks that this worker keeps answerable."),uuid:g(),session_id:o()}).describe("@internal A cloud worker's report, before its first turn, of which asks it inherited and keeps. Any ask stored before this event that it does not name is over.")

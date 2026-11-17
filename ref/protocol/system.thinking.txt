@@ -1,0 +1,1 @@
+u({type:T("system"),subtype:T("thinking"),content:o(),uuid:g(),session_id:o()}).describe("@internal Rendered thinking content (the text itself, not the running token estimate \u2014 that is SDKThinkingTokensMessage). From internal SystemMessage 'thinking'.")

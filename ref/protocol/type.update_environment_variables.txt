@@ -1,0 +1,1 @@
+u({type:T("update_environment_variables"),variables:me(o(),o()),request_id:o().optional()}).describe("Updates environment variables at runtime.")

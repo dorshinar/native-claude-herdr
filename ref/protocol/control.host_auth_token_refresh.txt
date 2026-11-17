@@ -1,0 +1,1 @@
+u({subtype:T("host_auth_token_refresh"),status:Ve([T(401),T(403)]).optional()}).describe("@internal Request from the CLI subprocess to the SDK host for a fresh provider credential when the host owns it (Cowork 3P). status is the HTTP status that caused the request: 401, or 403 from a customer gateway. Any other cause, such as a revoked-token 403, omits it.")

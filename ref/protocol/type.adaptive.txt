@@ -1,0 +1,1 @@
+u({type:T("adaptive"),display:B(["summarized","omitted"]).optional()}).describe("Claude decides when and how much to think (Opus 4.6+).")

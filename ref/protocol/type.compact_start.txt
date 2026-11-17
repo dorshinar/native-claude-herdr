@@ -1,0 +1,1 @@
+u({type:T("compact_start"),hint_text:o().nullable().optional()})

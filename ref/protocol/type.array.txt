@@ -1,0 +1,1 @@
+u({type:T("array"),title:o().optional(),description:o().optional(),minItems:E().optional(),maxItems:E().optional(),items:u({anyOf:C(u({const:o(),title:o()}))}),default:C(o()).optional()})

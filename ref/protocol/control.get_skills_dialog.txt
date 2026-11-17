@@ -1,0 +1,1 @@
+u({subtype:T("get_skills_dialog")}).describe("@internal Requests the rows of the terminal's /skills menu, for a host that draws the menu with its own widgets: each skill with its source, its token estimate, its effective state, and what locks it. Read-only; a host writes a state through the CLI's edit-skill-overrides subcommand.")

@@ -1,0 +1,1 @@
+u({subtype:T("get_status")}).describe("@internal Requests the rows of the terminal's /status screen (version, session, account, provider, model, servers, settings), every value already rendered as text, for a host that shows them with its own widgets.")

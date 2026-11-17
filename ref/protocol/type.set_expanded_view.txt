@@ -1,0 +1,1 @@
+u({type:T("set_expanded_view"),expanded_view:B(["none","tasks","teammates"]),uuid:g(),session_id:o()}).describe("@internal Hint to expand a side panel. Enum is a superset of AppState.expandedView for back-compat; do not narrow.")

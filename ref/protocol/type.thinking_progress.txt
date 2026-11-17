@@ -1,0 +1,1 @@
+u({type:T("thinking_progress"),estimated_tokens_delta:E().int(),id:o().optional()})

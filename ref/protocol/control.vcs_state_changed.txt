@@ -1,0 +1,1 @@
+u({subtype:T("vcs_state_changed"),kind:Ehi().shape.kind,cwd:o().max(yo).regex(wo),branch:o().refine(ghn).optional()})

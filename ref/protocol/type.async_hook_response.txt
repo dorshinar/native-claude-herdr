@@ -1,0 +1,1 @@
+u({type:T("async_hook_response"),hookEvent:e,response:ie().optional(),command:ie().optional(),pluginId:ie().optional(),exitCode:ie().optional()})

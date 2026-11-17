@@ -1,0 +1,1 @@
+u({type:T("system"),subtype:T("session_state_changed"),state:B(["idle","running","requires_action"]),uuid:g(),session_id:o()}).describe("Mirrors notifySessionStateChanged. 'idle' fires after heldBackResult flushes and the bg-agent do-while exits \u2014 authoritative turn-over signal.")

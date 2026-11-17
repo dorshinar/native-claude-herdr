@@ -1,0 +1,1 @@
+u({subtype:T("get_cloud_session"),session_id:o().describe("A session id from list_cloud_sessions.")}).describe("@internal Requests the title, branch and environment kind of one cloud session that the service serves to the signed-in account. Refused where list_cloud_sessions is.")

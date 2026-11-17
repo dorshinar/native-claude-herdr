@@ -1,0 +1,1 @@
+u({subtype:T("export_conversation")}).describe("@internal Requests the conversation as the plain text the terminal's /export writes, with the file name that command would offer, for a host that copies or saves it with its own widgets.")

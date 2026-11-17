@@ -1,0 +1,1 @@
+u({type:T("rate_limit_event"),rate_limit_info:lQo(),uuid:g(),session_id:o()}).describe("Rate limit event emitted when rate limit info changes.")

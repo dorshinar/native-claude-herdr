@@ -1,0 +1,1 @@
+u({type:T("client_configured"),transport:B(["stdio","http","in_process"]),plugin_id_hash:o().min(1).optional()})

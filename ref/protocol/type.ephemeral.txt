@@ -1,0 +1,1 @@
+u({type:T("ephemeral"),ttl:B(["5m","1h"]).optional()})

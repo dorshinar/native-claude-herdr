@@ -1,0 +1,1 @@
+u({type:T("source_revision_stale_on_remote_error"),revision:e,unpushed_commit_count:E().int().nonnegative().catch(0),is_dirty:O().catch(!1),mid_operation:e})

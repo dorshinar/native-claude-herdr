@@ -1,0 +1,1 @@
+u({type:T("permission_response"),request_id:o().min(1),subtype:T("success"),tool_use_id:o().optional(),approved_request:Lka().optional(),response:u({updated_input:me(o(),ie()).optional(),permission_updates:C(ie()).optional()}).optional()})

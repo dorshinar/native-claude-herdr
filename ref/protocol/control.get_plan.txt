@@ -1,0 +1,1 @@
+u({subtype:T("get_plan")}).describe("@internal Read the session's current plan-mode plan. Unlike read_file, the caller does not need to know the plan file's path \u2014 the worker resolves its own plan slug. Never creates a plan slug or file.")

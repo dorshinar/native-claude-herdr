@@ -1,0 +1,1 @@
+u({type:T("system"),subtype:T("hook_response"),hook_id:o(),hook_name:o(),hook_event:o(),output:o(),stdout:o(),stderr:o(),exit_code:E().int().optional(),outcome:B(["success","error","cancelled"]),uuid:g(),session_id:o()})

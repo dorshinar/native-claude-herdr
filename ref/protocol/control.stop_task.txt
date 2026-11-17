@@ -1,0 +1,1 @@
+u({subtype:T("stop_task"),task_id:o()}).describe("Stops a running task.")

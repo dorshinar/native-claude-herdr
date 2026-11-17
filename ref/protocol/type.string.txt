@@ -1,0 +1,1 @@
+u({type:T("string"),title:o().optional(),description:o().optional(),minLength:E().optional(),maxLength:E().optional(),format:B(["email","uri","date","date-time"]).optional(),default:o().optional()})

@@ -1,0 +1,1 @@
+u({type:T("system"),subtype:T("post_turn_summary"),summarizes_uuid:o(),status_category:o(),status_detail:o(),needs_action:o(),uuid:g(),session_id:o()}).describe("@internal Background post-turn summary emitted after each assistant turn. summarizes_uuid points to the assistant message this summarizes.")

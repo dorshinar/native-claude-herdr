@@ -1,0 +1,1 @@
+u({type:T("shutdown_rejected"),requestId:o(),from:o(),reason:o(),timestamp:o()})

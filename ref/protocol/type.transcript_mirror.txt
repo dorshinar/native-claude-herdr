@@ -1,0 +1,1 @@
+u({type:T("transcript_mirror"),filePath:o(),entries:C(ie())}).describe("@internal Emitted after each successful local transcript write. The parent peels these off the stdout stream and batches them to the SessionStore adapter. Not exposed to public SDK consumers.")

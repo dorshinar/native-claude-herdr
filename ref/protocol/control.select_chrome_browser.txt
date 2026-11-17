@@ -1,0 +1,1 @@
+u({subtype:T("select_chrome_browser"),device_id:o().describe("The browser to use for Chrome actions, from get_chrome_browsers.")}).describe("@internal Switches the session's Claude in Chrome server to the given browser, as the terminal's picker does. Fails when the server is not connected, and in a cloud session.")

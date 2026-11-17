@@ -1,0 +1,1 @@
+u({type:T("prompt_suggestion"),suggestion:o(),uuid:g(),session_id:o()}).describe("Predicted next user prompt, emitted after each turn when promptSuggestions is enabled.")

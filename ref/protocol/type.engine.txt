@@ -1,0 +1,1 @@
+u({type:T("engine"),ref:E().int().describe("@internal Which drawing of the engine-owned component sits here: 0 draws the original props; any other ref names the props the ui_render response carries.")})

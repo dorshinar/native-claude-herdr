@@ -1,0 +1,1 @@
+u({type:T("system"),subtype:T("away_summary"),content:o(),uuid:g(),session_id:o()}).describe("@internal Summary of what happened while the user was away (background tasks completed, notifications accumulated). From internal SystemMessage 'away_summary'.")

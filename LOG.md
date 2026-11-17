@@ -36,3 +36,32 @@ Newest at the bottom. Findings, decisions, gotchas. Dates are 2026-11-17/18 (nig
 - Transport v1 is `exec` long-poll (works for any hc machine with no setup). A socket relay
   through `net.connect` is a possible later speed-up; the transport is behind one module.
 - Mod name `my-claude` (the `my-` prefix is how Dor names personal mods).
+
+## Sandbox (works, on the cloudtop)
+
+- The Mac went unreachable minutes after Dor left (asleep). Not needed: the Linux build of
+  Herdr app 0.1.16 (same version as the Mac's) runs here under Xvfb with software Vulkan
+  (lavapipe). Unpacked into `~/.cache/my-claude-sandbox/app`, nothing installed into
+  `~/.local`. Own app home (`~/.cache/my-claude-sandbox/home`) and own core session
+  (`HC_SESSION=mc-sandbox`), display `:97`.
+- `tools/sandbox.sh up|down|app …|hc …|shot name|sync|log`. Screenshots land in `shots/`.
+- Welcome overlay: only goes away for good with `"frame.welcomed": "skipped"` in shared.json,
+  written while the app is down.
+- The sandbox window has no keyboard or pointer: UI is driven through `<mod>.<command>`
+  (`tools/sandbox.sh app do my-claude.<command>`) and checked with screenshots.
+
+## UI kit probe results
+
+- A mod pane gets exactly the props it was opened with (no pane id). Identity must come in
+  props (`slot`), or be made by the mod and kept in its own storage.
+- `TextView.markdown`: headings, lists, nested lists, task lists, tables, links, inline code,
+  strikethrough, fenced code with a language label. No syntax colours in fences, alerts are
+  plain quotes, `<details>` is flattened. Bold and italic showed no weight change on Linux
+  (font faces?): check on the Mac.
+- `window.paint_path` works: strokes, cubic curves, filled polygons, arcs (pie), dashes.
+- `.frames([...], ms)` and `.loop("opacity", …)` animate without script timers.
+- `Editor` read-only shows code but no colours for `language: "typescript"`; per-token
+  coloured divs work, so code highlighting can be done by hand.
+- `image()` shows PNG and SVG (SVG text included).
+- No handlers inside `list` / virtual list rows: the transcript uses a plain scroll area with
+  manual windowing so rows can hold buttons, links and selection.

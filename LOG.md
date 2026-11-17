@@ -65,3 +65,14 @@ Newest at the bottom. Findings, decisions, gotchas. Dates are 2026-11-17/18 (nig
 - `image()` shows PNG and SVG (SVG text included).
 - No handlers inside `list` / virtual list rows: the transcript uses a plain scroll area with
   manual windowing so rows can hold buttons, links and selection.
+- Fake input works in the sandbox: `tools/xinput.py click|type|key|scroll` (XTEST through
+  ctypes; adds the window's offset on the display). So typing, keys, clicks and wheel are
+  testable here, not only screenshots.
+- A PostToolUse hook formats written JS files with oxfmt (single quotes, 80 columns). Read a
+  file again before editing it by exact text.
+- Fixtures recorded (haiku): tools, permission, question, plan, subagent, interrupt, slash,
+  image, errors. `node test/dump.mjs fixtures/<name>.jsonl` prints what the store makes of one.
+- Slash commands in headless mode answer with a synthetic assistant message
+  (`model: "<synthetic>"`) and a `result` with `num_turns: 0`.
+- An interrupt ends the turn with a `[Request interrupted by user]` user line and a `result`
+  of subtype `error_during_execution`: shown as interrupted, not as a failure.

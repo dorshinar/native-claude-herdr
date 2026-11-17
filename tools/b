@@ -1,0 +1,20 @@
+#!/bin/sh
+# Bridge helper for manual tests: tools/b send <slot> '<json>' encodes the json; other
+# commands pass through. tools/b opts '<json>' prints the --opts value for ensure.
+B="$(cd "$(dirname "$0")/.." && pwd)/mod/bridge.py"
+case "$1" in
+  send) exec python3 "$B" send "$2" "$(printf '%s' "$3" | base64 -w0)" ;;
+  opts) printf '%s' "$2" | base64 -w0 ;;
+  show) # tools/b show <slot> [from-seq]: the log, one short line per event
+    python3 - "$2" "${3:-0}" <<'PY'
+import json,os,sys
+p=os.path.expanduser('~/.local/state/my-claude/slots/%s/events.jsonl'%sys.argv[1])
+for l in open(p):
+    e=json.loads(l)
+    if e['s']<int(sys.argv[2]): continue
+    d=e['d']; t=d.get('type'); st=d.get('subtype') or (d.get('event') or {}).get('type') or (d.get('request') or {}).get('subtype') or ''
+    print(e['s'],e['k'],t,st,json.dumps(d)[:230])
+PY
+    ;;
+  *) exec python3 "$B" "$@" ;;
+esac

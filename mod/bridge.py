@@ -1,0 +1,1150 @@
+#!/usr/bin/env python3
+"""my-claude bridge: keeps a headless Claude Code session alive for the Herdr mod.
+
+Runs on the machine where Claude works. One daemon per pane ("slot"). The daemon runs
+`claude -p` with stream-json in both directions (the host protocol Claude Desktop speaks),
+appends everything Claude says to an append-only log, and takes commands on a unix socket.
+The mod never holds a connection: it calls this file's short commands through `exec`.
+
+  ensure <slot> --cwd DIR [...]     start the daemon if it is not running; print its state
+  tail <slot> <offset> [--wait S]   new log bytes from <offset>; blocks until there are some
+  send <slot> <base64 json>         one command for the daemon (user message, control, ...)
+  status <slot> | stop <slot> | list
+  sessions --cwd DIR                resumable sessions of a folder
+  prompts --cwd DIR                 prompts typed before in a folder (for the up arrow)
+  files --cwd DIR --query Q         file search for @ mentions (fallback)
+
+Python 3.8+, standard library only.
+"""
+import base64
+import hashlib
+import json
+import mimetypes
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+VERSION = 1
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "my-claude")
+BIG = 60000  # longer strings in the log are cut (tool output, file contents)
+DELTA_MS = 35  # stream deltas are merged for this long before they are written
+IDLE_REAP_S = 30 * 60  # nobody read the log for this long and Claude is idle: stop
+DETACHED_REAP_S = 5 * 60  # the same, after the pane said it closed
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
+def slot_dir(slot):
+    if not re.match(r"^[A-Za-z0-9_.-]{1,80}$", slot):
+        raise SystemExit("bad slot name")
+    return os.path.join(STATE, "slots", slot)
+
+
+def read_json(path, default=None):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def write_json(path, value):
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(value, f)
+    os.replace(tmp, path)
+
+
+def alive(pid):
+    if not pid:
+        return False
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except Exception:
+        return False
+
+
+def project_slug(cwd):
+    return re.sub(r"[^A-Za-z0-9]", "-", cwd)
+
+
+def projects_root():
+    return os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects")
+
+
+def find_transcript(session_id, cwd=None):
+    root = projects_root()
+    if cwd:
+        path = os.path.join(root, project_slug(cwd), session_id + ".jsonl")
+        if os.path.exists(path):
+            return path
+    try:
+        for name in os.listdir(root):
+            path = os.path.join(root, name, session_id + ".jsonl")
+            if os.path.exists(path):
+                return path
+    except OSError:
+        pass
+    return None
+
+
+def find_claude():
+    override = os.environ.get("MY_CLAUDE_BIN")
+    if override:
+        return override
+    found = shutil.which("claude")
+    if found:
+        return found
+    for path in ("~/.local/bin/claude", "~/.claude/local/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"):
+        path = os.path.expanduser(path)
+        if os.path.exists(path):
+            return path
+    return "claude"
+
+
+# ---------------------------------------------------------------------------------------------
+# Keeping log lines small
+
+
+def shrink(value, blobs=None, limit=BIG):
+    """Cuts very long strings, and moves base64 pictures out of the log into files."""
+    if isinstance(value, str):
+        if len(value) > limit:
+            half = limit // 2
+            return value[:half] + "\n… [%d characters cut] …\n" % (len(value) - limit) + value[-half:]
+        return value
+    if isinstance(value, list):
+        return [shrink(v, blobs, limit) for v in value]
+    if isinstance(value, dict):
+        source = value.get("source") if value.get("type") in ("image", "document") else None
+        if isinstance(source, dict) and source.get("type") == "base64" and isinstance(source.get("data"), str):
+            data = source["data"]
+            out = dict(value)
+            out["source"] = {"type": "base64", "media_type": source.get("media_type"), "data": "", "bytes": len(data) * 3 // 4}
+            if blobs and data:
+                try:
+                    ext = mimetypes.guess_extension(source.get("media_type") or "") or ".bin"
+                    name = hashlib.sha1(data[:4096].encode() + str(len(data)).encode()).hexdigest()[:20] + ext
+                    path = os.path.join(blobs, name)
+                    if not os.path.exists(path):
+                        os.makedirs(blobs, exist_ok=True)
+                        with open(path, "wb") as f:
+                            f.write(base64.b64decode(data))
+                    out["source"]["path"] = path
+                except Exception:
+                    pass
+            return out
+        if value.get("type") in ("thinking", "redacted_thinking"):
+            # Signatures and redacted payloads are for the API, never for the eye.
+            return {k: ("" if k in ("signature", "data") else shrink(v, blobs, limit)) for k, v in value.items()}
+        return {k: shrink(v, blobs, limit) for k, v in value.items()}
+    return value
+
+
+# ---------------------------------------------------------------------------------------------
+# The transcript file of a session, as history for the pane
+
+SKIP_HISTORY = (
+    "api-request", "api-request-blob", "api-request-shape", "mode", "atis-latch", "permission-mode",
+    "file-history-snapshot", "file-history-delta", "tools-used", "queue-operation", "last-prompt", "progress",
+)
+KEEP_HISTORY_KEYS = (
+    "type", "subtype", "uuid", "parentUuid", "logicalParentUuid", "timestamp", "message", "isMeta", "isSidechain",
+    "toolUseResult", "isApiErrorMessage", "content", "level", "durationMs", "compactMetadata", "isCompactSummary",
+    "isVisibleInTranscriptOnly", "interruptedMessageId", "error", "customTitle", "aiTitle", "summary", "title",
+    "totalCostUSD", "modelUsage", "permissionMode", "origin", "thinkingDurationMs", "sourceToolUseID", "commandRun",
+    "messageCount", "hookCount", "hookErrors", "preventedContinuation", "stopReason",
+)
+
+
+def read_history(path, limit=600):
+    """The active chain of a transcript, oldest first: user, assistant and system lines."""
+    entries = {}
+    links = {}  # uuid -> parent, for every line of the chain, shown or not
+    order = []
+    extras = {}
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                # The bulky bookkeeping lines are dropped before they are parsed.
+                head = line[:60]
+                if any(('"type":"%s"' % t) in head for t in SKIP_HISTORY):
+                    continue
+                try:
+                    e = json.loads(line)
+                except Exception:
+                    continue
+                t = e.get("type")
+                if t in ("custom-title", "ai-title", "summary", "cost-state"):
+                    extras[t] = e
+                    continue
+                uuid = e.get("uuid")
+                if not uuid or e.get("isSidechain"):
+                    continue
+                links[uuid] = e.get("parentUuid") or e.get("logicalParentUuid")
+                order.append(uuid)
+                if t in ("user", "assistant", "system"):
+                    entries[uuid] = e
+    except OSError:
+        return [], extras
+    if not order:
+        return [], extras
+    # Walk back from the last line: abandoned branches (rewinds) fall out.
+    chain = []
+    seen = set()
+    at = order[-1]
+    while at and at in links and at not in seen:
+        seen.add(at)
+        if at in entries:
+            chain.append(entries[at])
+        at = links[at]
+    chain.reverse()
+    cut = max(0, len(chain) - limit)
+    out = []
+    if cut:
+        out.append({"type": "system", "subtype": "history_cut", "count": cut, "uuid": "history-cut"})
+    for e in chain[cut:]:
+        out.append({k: e[k] for k in KEEP_HISTORY_KEYS if k in e})
+    return out, extras
+
+
+def first_text(message):
+    content = (message or {}).get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "text" and block.get("text"):
+                return block["text"]
+    return ""
+
+
+def is_noise_prompt(text):
+    t = text.lstrip()
+    return (not t) or t.startswith("<") or t.startswith("Caveat:") or t.startswith("[Request interrupted")
+
+
+def session_summary(path):
+    """Title, first prompt, last prompt, age and size of one transcript, from its two ends."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    info = {"id": os.path.basename(path)[:-6], "mtime": int(st.st_mtime * 1000), "size": st.st_size, "path": path}
+    head = b""
+    tail = b""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(256 * 1024)
+            if st.st_size > 256 * 1024:
+                f.seek(max(256 * 1024, st.st_size - 192 * 1024))
+                tail = f.read()
+    except OSError:
+        return info
+    turns = 0
+    for raw in head.split(b"\n"):
+        if b'"type":"user"' not in raw[:400] and b'"type": "user"' not in raw[:400]:
+            if b'"cwd"' in raw and "cwd" not in info:
+                m = re.search(rb'"cwd":"((?:[^"\\]|\\.)*)"', raw)
+                if m:
+                    try:
+                        info["cwd"] = json.loads(b'"' + m.group(1) + b'"')
+                    except Exception:
+                        pass
+            continue
+        try:
+            e = json.loads(raw)
+        except Exception:
+            continue
+        if e.get("type") != "user" or e.get("isMeta") or e.get("isSidechain"):
+            continue
+        if "cwd" not in info and e.get("cwd"):
+            info["cwd"] = e["cwd"]
+        if "branch" not in info and e.get("gitBranch"):
+            info["branch"] = e["gitBranch"]
+        text = first_text(e.get("message"))
+        if is_noise_prompt(text):
+            continue
+        turns += 1
+        if "first" not in info:
+            info["first"] = text.strip()[:300]
+    info["turns"] = turns
+    for raw in reversed((tail or head).split(b"\n")):
+        if not raw:
+            continue
+        if b'"last-prompt"' in raw[:40] and "last" not in info:
+            try:
+                info["last"] = (json.loads(raw).get("lastPrompt") or "")[:300]
+            except Exception:
+                pass
+        elif (b'"custom-title"' in raw[:40] or b'"ai-title"' in raw[:40] or b'"summary"' in raw[:30]) and "title" not in info:
+            try:
+                e = json.loads(raw)
+                title = e.get("customTitle") or e.get("aiTitle") or e.get("summary") or e.get("title")
+                if title:
+                    info["title"] = title[:200]
+            except Exception:
+                pass
+        if "last" in info and "title" in info:
+            break
+    return info
+
+
+def cmd_sessions(args):
+    cwd = os.path.abspath(os.path.expanduser(args.get("cwd") or os.getcwd()))
+    limit = int(args.get("limit") or 60)
+    folder = os.path.join(projects_root(), project_slug(cwd))
+    out = []
+    try:
+        names = [n for n in os.listdir(folder) if n.endswith(".jsonl")]
+    except OSError:
+        names = []
+    paths = sorted((os.path.join(folder, n) for n in names), key=lambda p: -os.path.getmtime(p))[:limit]
+    for path in paths:
+        info = session_summary(path)
+        if info and (info.get("first") or info.get("last") or info.get("title")):
+            out.append(info)
+    print(json.dumps({"cwd": cwd, "sessions": out}))
+
+
+def cmd_prompts(args):
+    """Prompts typed before in a folder, newest first: Claude Code's own history file."""
+    cwd = os.path.abspath(os.path.expanduser(args.get("cwd") or os.getcwd()))
+    limit = int(args.get("limit") or 100)
+    path = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "history.jsonl")
+    prompts = []
+    seen = set()
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - 4 * 1024 * 1024))
+            lines = f.read().split(b"\n")
+    except OSError:
+        lines = []
+    for raw in reversed(lines):
+        if not raw:
+            continue
+        try:
+            e = json.loads(raw)
+        except Exception:
+            continue
+        if e.get("project") != cwd:
+            continue
+        text = e.get("display") or ""
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        prompts.append(text)
+        if len(prompts) >= limit:
+            break
+    print(json.dumps({"prompts": prompts}))
+
+
+def cmd_files(args):
+    """A plain file search under a folder for @ mentions, when the session cannot answer."""
+    cwd = os.path.abspath(os.path.expanduser(args.get("cwd") or os.getcwd()))
+    query = (args.get("query") or "").lower()
+    limit = int(args.get("limit") or 40)
+    names = []
+    try:
+        res = subprocess.run(["git", "-C", cwd, "ls-files", "--cached", "--others", "--exclude-standard"],
+                             capture_output=True, text=True, timeout=10)
+        if res.returncode == 0:
+            names = res.stdout.split("\n")
+    except Exception:
+        names = []
+    if not names:
+        for base, dirs, files in os.walk(cwd):
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d != "node_modules"]
+            for name in files:
+                names.append(os.path.relpath(os.path.join(base, name), cwd))
+            if len(names) > 20000:
+                break
+    scored = []
+    for name in names:
+        if not name:
+            continue
+        low = name.lower()
+        base = low.rsplit("/", 1)[-1]
+        if not query:
+            score = low.count("/")
+        elif base.startswith(query):
+            score = 0
+        elif query in base:
+            score = 1
+        elif query in low:
+            score = 2
+        else:
+            at = 0
+            ok = True
+            for ch in query:
+                at = low.find(ch, at)
+                if at < 0:
+                    ok = False
+                    break
+                at += 1
+            if not ok:
+                continue
+            score = 3
+        scored.append((score, len(name), name))
+    scored.sort()
+    print(json.dumps({"items": [n for _, _, n in scored[:limit]]}))
+
+
+# ---------------------------------------------------------------------------------------------
+# The daemon
+
+
+class Log:
+    def __init__(self, path, blobs):
+        self.path = path
+        self.blobs = blobs
+        self.lock = threading.Lock()
+        self.f = open(path, "ab", buffering=0)
+        self.seq = 0
+        self.size = self.f.tell()
+
+    def append(self, kind, data, limit=BIG):
+        line = json.dumps({"s": 0, "t": now_ms(), "k": kind, "d": shrink(data, self.blobs, limit)}, separators=(",", ":"), ensure_ascii=False)
+        with self.lock:
+            self.seq += 1
+            raw = (line.replace('{"s":0,', '{"s":%d,' % self.seq, 1) + "\n").encode("utf-8")
+            self.f.write(raw)
+            self.size += len(raw)
+
+
+class Daemon:
+    def __init__(self, slot, opts):
+        self.slot = slot
+        self.dir = slot_dir(slot)
+        self.opts = opts
+        self.cwd = opts["cwd"]
+        os.makedirs(self.dir, exist_ok=True)
+        os.chmod(self.dir, 0o700)
+        self.log = Log(os.path.join(self.dir, "events.jsonl"), os.path.join(self.dir, "blobs"))
+        self.proc = None
+        self.stdin_lock = threading.Lock()
+        self.session_id = opts.get("resume") or None
+        self.model = None
+        self.mode = None
+        self.title = None
+        self.state = "starting"
+        self.pending = {}  # request_id -> subtype, for requests Claude is waiting on
+        self.waiters = {}  # request_id -> [event, response]
+        self.rid = 0
+        self.deltas = {}  # (parent, index, kind) -> [template, text]
+        self.delta_order = []
+        self.delta_lock = threading.Lock()
+        self.thinking_tokens = None
+        self.last_read = time.time()
+        self.detached_at = None
+        self.started_at = now_ms()
+        self.stopping = False
+        self.exit = None
+        self.spawns = 0
+        self.busy_since = None
+        self.background = 0
+
+    # -- state file ---------------------------------------------------------------------------
+
+    def meta(self):
+        return {
+            "version": VERSION, "slot": self.slot, "cwd": self.cwd, "pid": os.getpid(),
+            "claude_pid": self.proc.pid if self.proc and self.proc.poll() is None else None,
+            "session_id": self.session_id, "model": self.model, "mode": self.mode, "title": self.title,
+            "state": self.state, "pending": list(self.pending.keys()), "started_at": self.started_at,
+            "size": self.log.size, "seq": self.log.seq, "exit": self.exit, "opts": self.opts,
+        }
+
+    def save(self):
+        try:
+            write_json(os.path.join(self.dir, "meta.json"), self.meta())
+        except Exception:
+            pass
+
+    def note(self, kind, **data):
+        data["type"] = kind
+        self.log.append("b", data)
+
+    # -- Claude -------------------------------------------------------------------------------
+
+    def argv(self, resume):
+        o = self.opts
+        argv = [
+            find_claude(), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+            "--include-partial-messages", "--replay-user-messages", "--include-hook-events",
+            "--forward-subagent-text", "--permission-prompt-tool", "stdio",
+        ]
+        if o.get("skip_permissions_available", True):
+            argv.append("--allow-dangerously-skip-permissions")
+        if o.get("prompt_suggestions", True):
+            argv += ["--prompt-suggestions", "true"]
+        if resume:
+            argv += ["--resume", resume]
+            if o.get("fork"):
+                argv.append("--fork-session")
+        elif o.get("continue"):
+            argv.append("--continue")
+        for flag, key in (("--model", "model"), ("--permission-mode", "mode"), ("--effort", "effort"), ("--name", "name")):
+            if o.get(key):
+                argv += [flag, str(o[key])]
+        for extra in o.get("add_dirs") or []:
+            argv += ["--add-dir", extra]
+        argv += [str(a) for a in (o.get("args") or [])]
+        return argv
+
+    def spawn(self, resume):
+        self.spawns += 1
+        self.pending.clear()
+        self.state = "starting"
+        self.exit = None
+        if resume:
+            self.replay_history(resume)
+        argv = self.argv(resume)
+        env = dict(os.environ)
+        env.setdefault("CLAUDE_CODE_ENTRYPOINT", "sdk-cli")
+        self.note("spawn", argv=argv[1:], cwd=self.cwd, resume=resume)
+        try:
+            self.proc = subprocess.Popen(argv, cwd=self.cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE, bufsize=0, start_new_session=True)
+        except Exception as e:
+            self.proc = None
+            self.state = "exited"
+            self.exit = {"error": str(e)}
+            self.note("exit", error="cannot start claude: %s" % e)
+            self.save()
+            return
+        proc = self.proc
+        threading.Thread(target=self.read_stdout, args=(proc,), daemon=True).start()
+        threading.Thread(target=self.read_stderr, args=(proc,), daemon=True).start()
+        self.save()
+        # The session answers `initialize` with its commands, models and account: logged for the pane.
+        self.control({"subtype": "initialize"})
+
+    def replay_history(self, session_id):
+        path = find_transcript(session_id, self.cwd)
+        if not path:
+            self.note("history", session_id=session_id, found=False, count=0)
+            return
+        entries, extras = read_history(path)
+        self.note("history_begin", session_id=session_id, count=len(entries), path=path)
+        for e in entries:
+            self.log.append("h", e, limit=16000)
+        title = None
+        for key in ("custom-title", "ai-title", "summary"):
+            e = extras.get(key)
+            if e:
+                title = e.get("customTitle") or e.get("aiTitle") or e.get("summary")
+                if title:
+                    break
+        if title:
+            self.title = title
+        self.note("history_end", session_id=session_id, title=title, cost=(extras.get("cost-state") or {}).get("totalCostUSD"))
+
+    def write(self, obj):
+        proc = self.proc
+        if not proc or proc.poll() is not None:
+            raise RuntimeError("claude is not running")
+        raw = (json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8")
+        with self.stdin_lock:
+            proc.stdin.write(raw)
+            proc.stdin.flush()
+
+    def control(self, request, wait=0):
+        self.rid += 1
+        rid = "mc-%d-%d" % (self.spawns, self.rid)
+        waiter = None
+        if wait:
+            waiter = [threading.Event(), None]
+            self.waiters[rid] = waiter
+        self.write({"type": "control_request", "request_id": rid, "request": request})
+        self.log.append("u", {"type": "control_request", "request_id": rid, "request": request})
+        if not waiter:
+            return {"request_id": rid}
+        waiter[0].wait(wait)
+        self.waiters.pop(rid, None)
+        return {"request_id": rid, "response": waiter[1], "timeout": waiter[1] is None}
+
+    def read_stderr(self, proc):
+        for raw in iter(proc.stderr.readline, b""):
+            text = raw.decode("utf-8", "replace").rstrip()
+            if text:
+                self.note("stderr", text=text[:4000])
+
+    def read_stdout(self, proc):
+        for raw in iter(proc.stdout.readline, b""):
+            line = raw.strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+            except Exception:
+                self.note("stdout", text=line.decode("utf-8", "replace")[:4000])
+                continue
+            try:
+                self.on_message(msg)
+            except Exception as e:
+                self.note("error", text="bridge failed on a message: %r" % (e,))
+        code = proc.wait()
+        self.flush_deltas()
+        if proc is self.proc:
+            self.state = "exited"
+            self.exit = {"code": code}
+            self.pending.clear()
+            self.note("exit", code=code, session_id=self.session_id)
+            self.save()
+
+    def on_message(self, msg):
+        t = msg.get("type")
+        if t == "stream_event":
+            ev = msg.get("event") or {}
+            if ev.get("type") == "content_block_delta":
+                delta = ev.get("delta") or {}
+                kind = delta.get("type")
+                if kind == "signature_delta":
+                    return
+                field = {"text_delta": "text", "thinking_delta": "thinking", "input_json_delta": "partial_json"}.get(kind)
+                if field:
+                    key = (msg.get("parent_tool_use_id"), ev.get("index"), kind)
+                    with self.delta_lock:
+                        held = self.deltas.get(key)
+                        if held:
+                            held[1] += delta.get(field) or ""
+                        else:
+                            self.deltas[key] = [msg, delta.get(field) or ""]
+                            self.delta_order.append(key)
+                    return
+        elif t == "system" and msg.get("subtype") == "thinking_tokens":
+            with self.delta_lock:
+                self.thinking_tokens = msg
+            return
+        self.flush_deltas()
+        changed = False
+        if t == "system":
+            sub = msg.get("subtype")
+            if sub == "init":
+                self.session_id = msg.get("session_id") or self.session_id
+                self.model = msg.get("model") or self.model
+                self.mode = msg.get("permissionMode") or self.mode
+                changed = True
+            elif sub == "status":
+                if msg.get("permissionMode"):
+                    self.mode = msg["permissionMode"]
+                    changed = True
+            elif sub == "session_state_changed":
+                self.state = msg.get("state") or self.state
+                changed = True
+            elif sub == "session_title_changed":
+                self.title = msg.get("title") or self.title
+                changed = True
+            elif sub == "background_tasks_changed":
+                self.background = len(msg.get("tasks") or [])
+        elif t == "control_request":
+            self.pending[msg.get("request_id")] = (msg.get("request") or {}).get("subtype")
+            self.state = "requires_action"
+            changed = True
+        elif t == "control_cancel_request":
+            self.pending.pop(msg.get("request_id"), None)
+            changed = True
+        elif t == "control_response":
+            resp = msg.get("response") or {}
+            waiter = self.waiters.get(resp.get("request_id"))
+            if waiter:
+                waiter[1] = resp
+                waiter[0].set()
+        elif t == "result":
+            if self.state != "requires_action":
+                self.state = "idle"
+            changed = True
+        self.log.append("c", msg)
+        if changed:
+            self.save()
+
+    def flush_deltas(self):
+        with self.delta_lock:
+            if not self.deltas and not self.thinking_tokens:
+                return
+            held = [self.deltas[k] for k in self.delta_order]
+            self.deltas = {}
+            self.delta_order = []
+            tokens = self.thinking_tokens
+            self.thinking_tokens = None
+        for msg, text in held:
+            ev = msg["event"]
+            delta = dict(ev["delta"])
+            field = {"text_delta": "text", "thinking_delta": "thinking", "input_json_delta": "partial_json"}[delta["type"]]
+            delta[field] = text
+            out = {"type": "stream_event", "event": {"type": "content_block_delta", "index": ev.get("index"), "delta": delta},
+                   "parent_tool_use_id": msg.get("parent_tool_use_id")}
+            self.log.append("c", out)
+        if tokens:
+            self.log.append("c", {"type": "system", "subtype": "thinking_tokens", "estimated_tokens": tokens.get("estimated_tokens")})
+
+    def flusher(self):
+        while not self.stopping:
+            time.sleep(DELTA_MS / 1000.0)
+            try:
+                self.flush_deltas()
+            except Exception:
+                pass
+
+    def kill_claude(self):
+        proc = self.proc
+        if not proc or proc.poll() is not None:
+            return
+        try:
+            proc.stdin.close()
+        except Exception:
+            pass
+        for sig, grace in ((signal.SIGTERM, 4), (signal.SIGKILL, 2)):
+            try:
+                proc.wait(grace if sig == signal.SIGTERM else 0.1)
+                return
+            except Exception:
+                pass
+            try:
+                os.killpg(proc.pid, sig)
+            except Exception:
+                try:
+                    proc.send_signal(sig)
+                except Exception:
+                    pass
+        try:
+            proc.wait(2)
+        except Exception:
+            pass
+
+    # -- commands from the pane ---------------------------------------------------------------
+
+    def user_message(self, cmd):
+        content = []
+        for path in cmd.get("images") or []:
+            try:
+                with open(os.path.expanduser(path), "rb") as f:
+                    data = f.read()
+                media = mimetypes.guess_type(path)[0] or "image/png"
+                content.append({"type": "image", "source": {"type": "base64", "media_type": media, "data": base64.b64encode(data).decode("ascii")}})
+            except Exception as e:
+                self.note("error", text="cannot read picture %s: %s" % (path, e))
+        text = cmd.get("text") or ""
+        files = cmd.get("files") or []
+        if files:
+            text = (text + "\n\n" if text else "") + "\n".join("@" + p for p in files)
+        if text or not content:
+            content.append({"type": "text", "text": text})
+        msg = {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None}
+        if self.session_id:
+            msg["session_id"] = self.session_id
+        if cmd.get("uuid"):
+            msg["uuid"] = cmd["uuid"]
+        if cmd.get("priority"):
+            msg["priority"] = cmd["priority"]
+        self.write(msg)
+        self.log.append("u", {"type": "user", "uuid": cmd.get("uuid"), "text": cmd.get("text") or "", "images": cmd.get("images") or [],
+                              "files": files, "local": cmd.get("local") or None})
+        if self.state in ("idle", "starting"):
+            self.state = "running"
+        return {"ok": True}
+
+    def handle(self, cmd):
+        op = cmd.get("op")
+        self.last_read = time.time()
+        self.detached_at = None
+        if op == "user":
+            return self.user_message(cmd)
+        if op == "control":
+            return dict(self.control(cmd.get("request") or {}, wait=float(cmd.get("wait") or 0)), ok=True)
+        if op == "respond":
+            rid = cmd.get("request_id")
+            if cmd.get("error"):
+                resp = {"subtype": "error", "request_id": rid, "error": cmd["error"]}
+            else:
+                resp = {"subtype": "success", "request_id": rid, "response": cmd.get("response") or {}}
+            self.write({"type": "control_response", "response": resp})
+            self.pending.pop(rid, None)
+            if not self.pending and self.state == "requires_action":
+                self.state = "running"
+            self.log.append("u", {"type": "control_response", "response": resp})
+            self.save()
+            return {"ok": True}
+        if op == "interrupt":
+            req = {"subtype": "interrupt"}
+            if cmd.get("cancel_queued"):
+                req["cancel_queued"] = True
+            return dict(self.control(req, wait=float(cmd.get("wait") or 0)), ok=True)
+        if op == "raw":
+            self.write(cmd.get("line") or {})
+            self.log.append("u", cmd.get("line") or {})
+            return {"ok": True}
+        if op == "restart":
+            self.kill_claude()
+            for key in ("model", "mode", "effort", "name", "fork", "continue", "args", "add_dirs"):
+                if key in cmd:
+                    self.opts[key] = cmd[key]
+            resume = cmd.get("resume", True)
+            if resume is True:
+                resume = self.session_id
+            if not resume:
+                self.session_id = None
+                self.title = None
+            self.note("reset", resume=resume or None, reason=cmd.get("reason"))
+            self.spawn(resume or None)
+            return {"ok": True, "meta": self.meta()}
+        if op == "detach":
+            self.detached_at = time.time()
+            return {"ok": True}
+        if op == "stop":
+            self.stopping = True
+            return {"ok": True}
+        if op == "status":
+            return {"ok": True, "meta": self.meta()}
+        return {"ok": False, "error": "unknown op %r" % (op,)}
+
+    def serve_socket(self, server):
+        while not self.stopping:
+            try:
+                conn, _ = server.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            threading.Thread(target=self.serve_one, args=(conn,), daemon=True).start()
+
+    def serve_one(self, conn):
+        try:
+            conn.settimeout(120)
+            buf = b""
+            while not buf.endswith(b"\n"):
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+            cmd = json.loads(buf.decode("utf-8"))
+            try:
+                reply = self.handle(cmd)
+            except Exception as e:
+                reply = {"ok": False, "error": str(e)}
+            conn.sendall((json.dumps(reply) + "\n").encode("utf-8"))
+        except Exception:
+            pass
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def run(self):
+        sock_path = os.path.join(self.dir, "sock")
+        try:
+            os.unlink(sock_path)
+        except OSError:
+            pass
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(sock_path)
+        os.chmod(sock_path, 0o600)
+        server.listen(16)
+        server.settimeout(1.0)
+        with open(os.path.join(self.dir, "pid"), "w") as f:
+            f.write(str(os.getpid()))
+        self.note("bridge", version=VERSION, pid=os.getpid(), cwd=self.cwd)
+        threading.Thread(target=self.flusher, daemon=True).start()
+        threading.Thread(target=self.serve_socket, args=(server,), daemon=True).start()
+        self.spawn(self.session_id)
+
+        def on_term(_sig, _frame):
+            self.stopping = True
+
+        signal.signal(signal.SIGTERM, on_term)
+        signal.signal(signal.SIGINT, on_term)
+        while not self.stopping:
+            time.sleep(1.0)
+            try:
+                seen = os.path.getmtime(os.path.join(self.dir, "seen"))
+                if seen > self.last_read:
+                    self.last_read = seen
+            except OSError:
+                pass
+            quiet = time.time() - self.last_read
+            idle = self.state in ("idle", "exited", "starting") and not self.pending and not self.background
+            limit = DETACHED_REAP_S if self.detached_at else IDLE_REAP_S
+            if idle and quiet > limit:
+                self.note("reaped", quiet_s=int(quiet))
+                break
+        self.stopping = True
+        self.kill_claude()
+        self.state = "stopped"
+        self.note("bridge_exit")
+        self.save()
+        try:
+            server.close()
+            os.unlink(sock_path)
+        except OSError:
+            pass
+        try:
+            os.unlink(os.path.join(self.dir, "pid"))
+        except OSError:
+            pass
+
+
+# ---------------------------------------------------------------------------------------------
+# The short commands
+
+
+def daemon_pid(slot):
+    try:
+        with open(os.path.join(slot_dir(slot), "pid")) as f:
+            pid = int(f.read().strip())
+    except Exception:
+        return None
+    return pid if alive(pid) else None
+
+
+def talk(slot, cmd, timeout=130):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    s.connect(os.path.join(slot_dir(slot), "sock"))
+    s.sendall((json.dumps(cmd) + "\n").encode("utf-8"))
+    buf = b""
+    while not buf.endswith(b"\n"):
+        chunk = s.recv(65536)
+        if not chunk:
+            break
+        buf += chunk
+    s.close()
+    return json.loads(buf.decode("utf-8")) if buf else {"ok": False, "error": "no answer"}
+
+
+def parse_flags(argv):
+    args = {}
+    rest = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a.startswith("--"):
+            key = a[2:].replace("-", "_")
+            if i + 1 < len(argv) and not argv[i + 1].startswith("--"):
+                args[key] = argv[i + 1]
+                i += 2
+            else:
+                args[key] = True
+                i += 1
+        else:
+            rest.append(a)
+            i += 1
+    return args, rest
+
+
+def cmd_ensure(slot, args):
+    d = slot_dir(slot)
+    os.makedirs(d, exist_ok=True)
+    pid = daemon_pid(slot)
+    if pid:
+        try:
+            reply = talk(slot, {"op": "status"}, timeout=10)
+            print(json.dumps({"started": False, "meta": reply.get("meta")}))
+            return
+        except Exception:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except Exception:
+                pass
+            time.sleep(0.5)
+    old = read_json(os.path.join(d, "meta.json"), {}) or {}
+    opts = dict(old.get("opts") or {})
+    if args.get("opts"):
+        opts.update(json.loads(base64.b64decode(args["opts"]).decode("utf-8")))
+    cwd = args.get("cwd") or opts.get("cwd") or old.get("cwd") or os.path.expanduser("~")
+    cwd = os.path.abspath(os.path.expanduser(cwd))
+    if not os.path.isdir(cwd):
+        print(json.dumps({"error": "no such folder: %s" % cwd}))
+        return
+    opts["cwd"] = cwd
+    # A slot that ran before picks its session up again, unless told otherwise.
+    if args.get("resume"):
+        opts["resume"] = args["resume"]
+    elif args.get("fresh"):
+        opts.pop("resume", None)
+    elif old.get("session_id"):
+        opts["resume"] = old["session_id"]
+    pid = os.fork()
+    if pid == 0:
+        os.setsid()
+        if os.fork() != 0:
+            os._exit(0)
+        log = os.open(os.path.join(d, "bridge.log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        null = os.open(os.devnull, os.O_RDONLY)
+        os.dup2(null, 0)
+        os.dup2(log, 1)
+        os.dup2(log, 2)
+        try:
+            Daemon(slot, opts).run()
+        except Exception:
+            import traceback
+            traceback.print_exc()
+        os._exit(0)
+    os.waitpid(pid, 0)
+    meta = None
+    for _ in range(100):
+        if daemon_pid(slot) and os.path.exists(os.path.join(d, "sock")):
+            try:
+                meta = talk(slot, {"op": "status"}, timeout=5).get("meta")
+                break
+            except Exception:
+                pass
+        time.sleep(0.05)
+    print(json.dumps({"started": True, "meta": meta}))
+
+
+def snapshot_lines(path, limit):
+    """The whole log without what is only needed live: output for a pane that opens."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    end = raw.rfind(b"\n") + 1
+    lines = raw[:end].split(b"\n")
+    if lines and not lines[-1]:
+        lines.pop()
+    start = 0
+    for i in range(len(lines) - 1, -1, -1):
+        line = lines[i]
+        if b'"k":"b"' in line[:60] and (b'"type":"reset"' in line or b'"type":"bridge"' in line):
+            # A reset starts the conversation over; the daemon's own start does too unless the
+            # session was resumed (its history follows the marker anyway).
+            start = i
+            break
+    lines = lines[start:]
+    last_stop = {}
+    for i, line in enumerate(lines):
+        if b'"type":"stream_event"' in line and b'"message_stop"' in line:
+            m = re.search(rb'"parent_tool_use_id":("(?:[^"\\]|\\.)*"|null)', line)
+            last_stop[m.group(1) if m else b"null"] = i
+    out = []
+    size = 0
+    for i, line in enumerate(lines):
+        if b'"type":"stream_event"' in line:
+            m = re.search(rb'"parent_tool_use_id":("(?:[^"\\]|\\.)*"|null)', line)
+            if i <= last_stop.get(m.group(1) if m else b"null", -1):
+                continue
+        elif b'"subtype":"thinking_tokens"' in line and last_stop and i <= max(last_stop.values()):
+            continue
+        out.append(line)
+        size += len(line) + 1
+    return out, end
+
+
+def cmd_tail(slot, offset, args):
+    d = slot_dir(slot)
+    path = os.path.join(d, "events.jsonl")
+    wait = float(args.get("wait") or 0)
+    limit = int(args.get("max") or 900000)
+    try:
+        with open(os.path.join(d, "seen"), "w") as f:
+            f.write("")
+    except OSError:
+        pass
+    deadline = time.time() + wait
+    header = {"o": offset}
+    body = b""
+    while True:
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            size = 0
+        if size < offset:
+            header["rewound"] = True
+            offset = 0
+        if size > offset:
+            if offset == 0 and not args.get("raw"):
+                lines, end = snapshot_lines(path, limit)
+                header["snapshot"] = True
+                header["o"] = end
+                body = b"\n".join(lines) + (b"\n" if lines else b"")
+            else:
+                if wait:
+                    time.sleep(0.03)  # a burst arrives together
+                with open(path, "rb") as f:
+                    f.seek(offset)
+                    chunk = f.read(limit)
+                end = chunk.rfind(b"\n") + 1
+                body = chunk[:end]
+                header["o"] = offset + end
+                header["more"] = offset + end < os.path.getsize(path)
+            break
+        if time.time() >= deadline:
+            break
+        time.sleep(0.02)
+    header["alive"] = bool(daemon_pid(slot))
+    meta = read_json(os.path.join(d, "meta.json"))
+    if meta:
+        header["state"] = meta.get("state")
+        header["session_id"] = meta.get("session_id")
+    sys.stdout.buffer.write((json.dumps(header) + "\n").encode("utf-8"))
+    sys.stdout.buffer.write(body)
+
+
+def main():
+    argv = sys.argv[1:]
+    if not argv:
+        print(__doc__)
+        return 2
+    cmd = argv[0]
+    args, rest = parse_flags(argv[1:])
+    if cmd == "version":
+        print(json.dumps({"version": VERSION, "python": sys.version.split()[0], "claude": find_claude()}))
+    elif cmd == "ensure":
+        cmd_ensure(rest[0], args)
+    elif cmd == "tail":
+        cmd_tail(rest[0], int(rest[1]) if len(rest) > 1 else 0, args)
+    elif cmd == "send":
+        payload = json.loads(base64.b64decode(rest[1]).decode("utf-8"))
+        try:
+            print(json.dumps(talk(rest[0], payload)))
+        except Exception as e:
+            print(json.dumps({"ok": False, "error": "bridge is not running: %s" % e, "dead": True}))
+    elif cmd == "status":
+        pid = daemon_pid(rest[0])
+        meta = read_json(os.path.join(slot_dir(rest[0]), "meta.json"))
+        print(json.dumps({"alive": bool(pid), "meta": meta}))
+    elif cmd == "stop":
+        try:
+            print(json.dumps(talk(rest[0], {"op": "stop"}, timeout=10)))
+        except Exception as e:
+            print(json.dumps({"ok": False, "error": str(e)}))
+    elif cmd == "list":
+        out = []
+        root = os.path.join(STATE, "slots")
+        try:
+            for name in sorted(os.listdir(root)):
+                meta = read_json(os.path.join(root, name, "meta.json")) or {}
+                out.append({"slot": name, "alive": bool(daemon_pid(name)), "cwd": meta.get("cwd"), "state": meta.get("state"),
+                            "session_id": meta.get("session_id"), "title": meta.get("title")})
+        except OSError:
+            pass
+        print(json.dumps({"slots": out}))
+    elif cmd == "sessions":
+        cmd_sessions(args)
+    elif cmd == "prompts":
+        cmd_prompts(args)
+    elif cmd == "files":
+        cmd_files(args)
+    elif cmd == "serve":
+        opts = json.loads(base64.b64decode(args["opts"]).decode("utf-8")) if args.get("opts") else {}
+        opts.setdefault("cwd", os.getcwd())
+        Daemon(rest[0], opts).run()
+    else:
+        print(json.dumps({"error": "unknown command %s" % cmd}))
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

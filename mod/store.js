@@ -1,0 +1,1483 @@
+// What the pane knows about a session, built from the bridge's log lines. Pure: no host
+// calls, so it runs under node for the tests. `apply(state, envelope)` takes one log line
+// ({ s, t, k, d }) and changes `state` in place; every change bumps `state.rev`, and each row
+// carries its own `rev` so the view can keep what it derived from a row (parsed markdown,
+// diff lines) until that row changes.
+//
+// Envelope kinds: "c" a message from Claude Code (stream-json), "u" what the pane sent,
+// "b" a note of the bridge itself, "h" a line of the session's transcript file (history).
+
+export function createState() {
+  return {
+    rev: 0,
+    seq: 0,
+    items: [], // the transcript, top to bottom
+    byId: new Map(),
+    tools: new Map(), // tool_use id → its row (top level and inside subagents)
+    queue: [], // messages sent while Claude works, not started yet
+    asks: [], // prompts Claude is blocked on: permission, question, plan
+    session: {
+      id: null,
+      cwd: null,
+      model: null,
+      mode: null,
+      title: null,
+      version: null,
+      outputStyle: null,
+      tools: [],
+      skills: [],
+      agents: [],
+      plugins: [],
+      mcp: [],
+      apiKeySource: null,
+      capabilities: [],
+      effort: null,
+      fastMode: null,
+      memoryPaths: null,
+      account: null,
+    },
+    commands: [],
+    models: [],
+    outputStyles: [],
+    run: {
+      state: 'starting', // starting | idle | running | requires_action | exited | stopped
+      status: null, // requesting | compacting | null
+      since: 0, // when the current turn started (ms)
+      tokens: 0, // output tokens of the turn so far
+      thinkingTokens: 0,
+      retry: null, // { attempt, max, delayMs, error }
+      hook: null, // the hook running now, by name
+      exit: null,
+      streaming: false,
+    },
+    usage: {
+      cost: 0,
+      turnCost: 0,
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      context: 0,
+      window: 0,
+      turns: 0,
+      apiMs: 0,
+    },
+    tasks: new Map(), // background and subagent tasks by id
+    todos: null, // the latest checklist: [{ content, status, activeForm }]
+    suggestion: null,
+    rateLimit: null,
+    auth: null,
+    pluginStatus: new Map(), // plugin → pinned status line
+    toasts: [],
+    returned: null, // text of a queued message that was cancelled: goes back to the box
+    history: { loading: false, count: 0 },
+    stderr: [],
+    live: new Map(), // parent tool id ("" for the main thread) → { messageId, blocks: Map(index → row) }
+    blockCount: new Map(), // message id → blocks finished so far
+    cuts: 0,
+    unknown: new Map(),
+  };
+}
+
+export function reset(state) {
+  const fresh = createState();
+  for (const key of Object.keys(fresh)) {
+    if (
+      key === 'rev' ||
+      key === 'seq' ||
+      key === 'commands' ||
+      key === 'models' ||
+      key === 'outputStyles'
+    )
+      continue;
+    state[key] = fresh[key];
+  }
+  state.rev += 1;
+}
+
+// Applies a block of log text (whole lines). Returns how many lines it took.
+export function applyLines(state, text) {
+  let count = 0;
+  let start = 0;
+  while (start < text.length) {
+    let end = text.indexOf('\n', start);
+    if (end < 0) end = text.length;
+    if (end > start) {
+      let env = null;
+      try {
+        env = JSON.parse(text.slice(start, end));
+      } catch {
+        env = null;
+      }
+      if (env) {
+        apply(state, env);
+        count += 1;
+      }
+    }
+    start = end + 1;
+  }
+  return count;
+}
+
+export function apply(state, env) {
+  if (!env || typeof env !== 'object') return;
+  if (typeof env.s === 'number') state.seq = env.s;
+  const d = env.d ?? {};
+  const at = env.t ?? 0;
+  try {
+    if (env.k === 'c') fromClaude(state, d, at);
+    else if (env.k === 'u') fromPane(state, d, at);
+    else if (env.k === 'b') fromBridge(state, d, at);
+    else if (env.k === 'h') fromHistory(state, d, at);
+  } catch (e) {
+    note(
+      state,
+      at,
+      'error',
+      `my-claude could not read an event: ${e?.message ?? e}`,
+      'store'
+    );
+  }
+  state.rev += 1;
+}
+
+// -- rows ---------------------------------------------------------------------------------------
+
+function touch(row) {
+  row.rev = (row.rev ?? 0) + 1;
+  return row;
+}
+
+function container(state, parent) {
+  if (!parent) return state.items;
+  const tool = state.tools.get(parent);
+  if (!tool) return state.items;
+  tool.children ??= [];
+  touch(tool);
+  return tool.children;
+}
+
+function add(state, row, parent) {
+  row.rev = 1;
+  row.parent = parent || null;
+  if (state.byId.has(row.id)) return state.byId.get(row.id);
+  container(state, parent).push(row);
+  state.byId.set(row.id, row);
+  return row;
+}
+
+function note(state, at, level, text, subtype, extra) {
+  if (!text) return null;
+  const id = `note:${state.seq}:${state.items.length}`;
+  return add(state, {
+    id,
+    kind: 'notice',
+    level,
+    text: String(text),
+    subtype: subtype ?? null,
+    at,
+    ...(extra ?? {}),
+  });
+}
+
+function textOf(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .filter(b => b?.type === 'text' && typeof b.text === 'string')
+    .map(b => b.text)
+    .join('\n');
+}
+
+function imagesOf(content) {
+  if (!Array.isArray(content)) return [];
+  return content
+    .filter(b => b?.type === 'image')
+    .map(b => ({
+      path: b.source?.path ?? null,
+      media: b.source?.media_type ?? null,
+      bytes: b.source?.bytes ?? null,
+      url: b.source?.url ?? null,
+    }));
+}
+
+// -- messages of Claude Code --------------------------------------------------------------------
+
+function fromClaude(state, d, at) {
+  switch (d.type) {
+    case 'stream_event':
+      return stream(state, d, at);
+    case 'assistant':
+      return assistant(state, d.message, d.parent_tool_use_id, at, d);
+    case 'user':
+      return user(state, d, at, false);
+    case 'system':
+      return system(state, d, at);
+    case 'result':
+      return result(state, d, at);
+    case 'control_request':
+      return ask(state, d, at);
+    case 'control_cancel_request':
+      return dropAsk(state, d.request_id, 'withdrawn');
+    case 'control_response':
+      return controlResponse(state, d.response ?? {});
+    case 'command_lifecycle':
+      return lifecycle(state, d, at);
+    case 'tool_progress': {
+      const tool = state.tools.get(d.tool_use_id);
+      if (tool) {
+        tool.elapsed = d.elapsed_time_seconds ?? tool.elapsed;
+        touch(tool);
+      }
+      return;
+    }
+    case 'tool_use_summary':
+      return void note(state, at, 'info', d.summary, 'tool_summary', {
+        tools: d.preceding_tool_use_ids ?? [],
+      });
+    case 'prompt_suggestion':
+      state.suggestion = d.suggestion ?? null;
+      return;
+    case 'rate_limit_event':
+      state.rateLimit = d.rate_limit_info ?? d;
+      return;
+    case 'auth_status':
+      state.auth = {
+        authenticating: Boolean(d.isAuthenticating),
+        output: d.output ?? [],
+        error: d.error ?? null,
+      };
+      if (d.error) note(state, at, 'error', d.error, 'auth');
+      return;
+    case 'keep_alive':
+      return;
+    default:
+      state.unknown.set(d.type, (state.unknown.get(d.type) ?? 0) + 1);
+  }
+}
+
+function liveOf(state, parent) {
+  const key = parent || '';
+  let live = state.live.get(key);
+  if (!live) {
+    live = { messageId: null, blocks: new Map() };
+    state.live.set(key, live);
+  }
+  return live;
+}
+
+function stream(state, d, at) {
+  const ev = d.event ?? {};
+  const parent = d.parent_tool_use_id || null;
+  const live = liveOf(state, parent);
+  if (ev.type === 'message_start') {
+    live.messageId = ev.message?.id ?? d.api_message_id ?? `m${state.seq}`;
+    live.blocks = new Map();
+    if (!parent) {
+      begin(state, at);
+      state.run.streaming = true;
+      state.run.retry = null;
+      const u = ev.message?.usage;
+      if (u)
+        state.usage.context =
+          (u.input_tokens ?? 0) +
+          (u.cache_read_input_tokens ?? 0) +
+          (u.cache_creation_input_tokens ?? 0);
+    }
+    return;
+  }
+  if (ev.type === 'content_block_start') {
+    const block = ev.content_block ?? {};
+    const id = `${live.messageId}:${ev.index}`;
+    let row =
+      state.byId.get(id) ?? (block.id ? state.tools.get(block.id) : null);
+    if (!row) row = blockRow(state, id, block, parent, at, true);
+    if (row) live.blocks.set(ev.index, row);
+    return;
+  }
+  if (ev.type === 'content_block_delta') {
+    const row = live.blocks.get(ev.index);
+    const delta = ev.delta ?? {};
+    if (!row || row.final) return;
+    if (delta.type === 'text_delta' && row.kind === 'text')
+      row.text += delta.text ?? '';
+    else if (delta.type === 'thinking_delta' && row.kind === 'thinking')
+      row.text += delta.thinking ?? '';
+    else if (delta.type === 'input_json_delta' && row.kind === 'tool') {
+      row.inputText = (row.inputText ?? '') + (delta.partial_json ?? '');
+      const partial = partialJson(row.inputText);
+      if (partial && typeof partial === 'object') row.input = partial;
+    } else return;
+    touch(row);
+    if (parent) touch(state.tools.get(parent) ?? row);
+    return;
+  }
+  if (ev.type === 'content_block_stop') {
+    const row = live.blocks.get(ev.index);
+    if (row && row.streaming) {
+      row.streaming = false;
+      if (row.kind === 'thinking' && !row.ms)
+        row.ms = Math.max(0, at - (row.at ?? at));
+      if (row.kind === 'tool' && row.state === 'streaming')
+        row.state = 'pending';
+      touch(row);
+    }
+    return;
+  }
+  if (ev.type === 'message_delta') {
+    if (!parent && ev.usage?.output_tokens) {
+      state.run.tokens = state.run.tokensBefore + ev.usage.output_tokens;
+      state.usage.context += 0;
+    }
+    return;
+  }
+  if (ev.type === 'message_stop') {
+    if (!parent) {
+      state.run.streaming = false;
+      state.run.tokensBefore = state.run.tokens;
+      state.run.thinkingTokens = 0;
+    }
+    live.messageId = null;
+    live.blocks = new Map();
+  }
+}
+
+// A turn begins: the clock for the working line.
+function begin(state, at) {
+  const run = state.run;
+  if (!run.since) {
+    run.since = at || 1;
+    run.tokens = 0;
+    run.tokensBefore = 0;
+    run.verb = (state.seq * 7 + 3) % 1000;
+  }
+  if (run.state !== 'requires_action') run.state = 'running';
+}
+
+function end(state) {
+  const run = state.run;
+  run.since = 0;
+  run.status = null;
+  run.streaming = false;
+  run.retry = null;
+  run.hook = null;
+  run.thinkingTokens = 0;
+}
+
+function blockRow(state, id, block, parent, at, streaming) {
+  if (block.type === 'text') {
+    return add(
+      state,
+      { id, kind: 'text', text: block.text ?? '', streaming, at },
+      parent
+    );
+  }
+  if (block.type === 'thinking' || block.type === 'redacted_thinking') {
+    return add(
+      state,
+      {
+        id,
+        kind: 'thinking',
+        text: block.thinking ?? '',
+        redacted: block.type === 'redacted_thinking',
+        streaming,
+        at,
+        ms: 0,
+      },
+      parent
+    );
+  }
+  if (
+    block.type === 'tool_use' ||
+    block.type === 'server_tool_use' ||
+    block.type === 'mcp_tool_use'
+  ) {
+    const row = add(
+      state,
+      {
+        id: `tool:${block.id}`,
+        kind: 'tool',
+        toolId: block.id,
+        name: block.name ?? 'tool',
+        input: block.input ?? {},
+        inputText: '',
+        state: streaming ? 'streaming' : 'pending',
+        streaming,
+        result: null,
+        at,
+        children: null,
+        server: block.type !== 'tool_use',
+      },
+      parent
+    );
+    state.tools.set(block.id, row);
+    return row;
+  }
+  if (block.type === 'tool_result' || block.type?.endsWith('_tool_result')) {
+    // A server tool's result arrives as a block of the assistant's own message.
+    toolResult(
+      state,
+      block.tool_use_id,
+      block.content,
+      Boolean(block.is_error),
+      null,
+      at
+    );
+    return null;
+  }
+  return add(
+    state,
+    {
+      id,
+      kind: 'notice',
+      level: 'info',
+      text: `[${block.type}]`,
+      subtype: 'block',
+      at,
+    },
+    parent
+  );
+}
+
+// One finished block of an assistant message (live), or a whole message (history).
+function assistant(state, message, parent, at, wrapper) {
+  if (!message) return;
+  if (wrapper?.error || wrapper?.isApiErrorMessage) {
+    const text =
+      textOf(message.content) || String(wrapper.error ?? 'API error');
+    return void add(
+      state,
+      {
+        id: `err:${message.id ?? state.seq}:${state.seq}`,
+        kind: 'error',
+        text,
+        at,
+      },
+      parent
+    );
+  }
+  const mid = message.id ?? `m${state.seq}`;
+  for (const block of Array.isArray(message.content) ? message.content : []) {
+    const index = state.blockCount.get(mid) ?? 0;
+    state.blockCount.set(mid, index + 1);
+    const id = `${mid}:${index}`;
+    let row = state.byId.get(id);
+    if (!row && block.id) row = state.tools.get(block.id);
+    if (!row) {
+      row = blockRow(state, id, block, parent, at, false);
+      if (row) row.final = true;
+      // Claude Code's own answer to a slash command, not the model's words.
+      if (row && message.model === '<synthetic>') row.synthetic = true;
+      if (row?.kind === 'tool') afterToolUse(state, row);
+      if (row?.kind === 'thinking' && wrapper?.thinkingDurationMs)
+        row.ms = wrapper.thinkingDurationMs;
+      continue;
+    }
+    row.final = true;
+    row.streaming = false;
+    if (row.kind === 'text') row.text = block.text ?? row.text;
+    else if (row.kind === 'thinking') {
+      row.text = block.thinking ?? row.text;
+      if (!row.ms) row.ms = Math.max(0, at - (row.at ?? at));
+    } else if (row.kind === 'tool') {
+      row.input = block.input ?? row.input;
+      if (row.state === 'streaming') row.state = 'pending';
+      afterToolUse(state, row);
+    }
+    touch(row);
+  }
+  if (!parent && message.model && message.model !== '<synthetic>')
+    state.session.modelUsed = message.model;
+}
+
+// What a tool call means for the pane beyond its row: the checklist.
+function afterToolUse(state, row) {
+  if (row.name === 'TodoWrite' && Array.isArray(row.input?.todos)) {
+    state.todos = row.input.todos.map(t => ({
+      content: t.content,
+      status: t.status,
+      activeForm: t.activeForm,
+    }));
+  }
+}
+
+function toolResult(state, toolId, content, isError, structured, at, meta) {
+  const row = state.tools.get(toolId);
+  if (!row) return;
+  row.result = {
+    content: content ?? '',
+    isError: Boolean(isError),
+    structured: structured ?? null,
+  };
+  row.state = isError ? 'error' : 'done';
+  if (meta?.non_execution_kind) {
+    row.denied = meta.non_execution_kind;
+    row.state =
+      meta.non_execution_kind === 'interrupted' ||
+      meta.non_execution_kind === 'cancelled'
+        ? 'interrupted'
+        : 'denied';
+    if (meta.user_feedback) row.feedback = meta.user_feedback;
+  } else if (isError && typeof content === 'string') {
+    if (
+      /^(The user doesn't want to proceed|The user doesn't want to take this action|Permission to use)/.test(
+        content
+      )
+    )
+      row.state = 'denied';
+    else if (/\[Request interrupted by user/.test(content))
+      row.state = 'interrupted';
+  }
+  row.streaming = false;
+  row.endedAt = at;
+  touch(row);
+  if (row.parent) touch(state.tools.get(row.parent) ?? row);
+  taskListFrom(state, row);
+}
+
+// TaskCreate / TaskUpdate / TaskList results carry the list as structured output.
+function taskListFrom(state, row) {
+  const s = row.result?.structured;
+  if (!s || typeof s !== 'object') return;
+  if (row.name === 'TaskCreate' && s.task)
+    upsertTodo(state, s.task.id, {
+      content: s.task.subject ?? row.input?.subject,
+      status: 'pending',
+      activeForm: row.input?.activeForm,
+    });
+  else if (row.name === 'TaskUpdate' && (s.taskId || row.input?.taskId)) {
+    const id = s.taskId ?? row.input.taskId;
+    if (row.input?.status === 'deleted')
+      state.todos = (state.todos ?? []).filter(t => t.id !== id);
+    else
+      upsertTodo(state, id, {
+        status: row.input?.status ?? s.statusChange?.to,
+        content: row.input?.subject,
+        activeForm: row.input?.activeForm,
+      });
+  } else if (row.name === 'TaskList' && Array.isArray(s.tasks)) {
+    state.todos = s.tasks.map(t => ({
+      id: t.id,
+      content: t.subject,
+      status: t.status,
+    }));
+  }
+}
+
+function upsertTodo(state, id, patch) {
+  state.todos ??= [];
+  let todo = state.todos.find(t => t.id === id);
+  if (!todo) {
+    todo = { id, content: '', status: 'pending' };
+    state.todos.push(todo);
+  }
+  for (const [k, v] of Object.entries(patch))
+    if (v !== undefined && v !== null) todo[k] = v;
+}
+
+const WRAPPED = /^<([a-z][a-z-]*)>([\s\S]*?)<\/\1>/;
+
+function tag(text, name) {
+  const m = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(text);
+  return m ? m[1] : null;
+}
+
+// A user message: typed text, tool results, or something the loop wrote in the user's name.
+function user(state, d, at, historical) {
+  const message = d.message ?? {};
+  const parent = d.parent_tool_use_id || null;
+  const content = message.content;
+  const structured = d.tool_use_result ?? d.toolUseResult ?? null;
+  let results = 0;
+  if (Array.isArray(content)) {
+    for (const block of content) {
+      if (block?.type !== 'tool_result') continue;
+      results += 1;
+      const meta = Array.isArray(d.tool_result_meta)
+        ? d.tool_result_meta.find(m => m.id === block.tool_use_id)
+        : null;
+      toolResult(
+        state,
+        block.tool_use_id,
+        block.content,
+        block.is_error,
+        results === 1 ? structured : null,
+        at,
+        meta
+      );
+    }
+  }
+  const text = textOf(content);
+  const images = imagesOf(content);
+  if (!text && !images.length) return;
+  const uuid = d.uuid ?? null;
+  if (parent) {
+    // The prompt a subagent was started with: its Task row shows it already.
+    return;
+  }
+  const trimmed = text.trim();
+  if (
+    d.isCompactSummary ||
+    d.is_compact_summary ||
+    trimmed.startsWith(
+      'This session is being continued from a previous conversation'
+    )
+  ) {
+    const boundary = state.items[state.items.length - 1];
+    if (boundary?.kind === 'compact' && !boundary.summary) {
+      boundary.summary = text;
+      touch(boundary);
+      return;
+    }
+    return void add(state, {
+      id: `compact-summary:${uuid ?? state.seq}`,
+      kind: 'compact',
+      summary: text,
+      at,
+    });
+  }
+  if (/^\[Request interrupted by user/.test(trimmed)) {
+    return void add(state, {
+      id: `int:${uuid ?? state.seq}`,
+      kind: 'interrupted',
+      text: trimmed.replace(/^\[|\]$/g, ''),
+      at,
+    });
+  }
+  const stdout = tag(text, 'local-command-stdout');
+  if (stdout !== null) {
+    const said = stdout.trim();
+    if (/^Compacted\b/.test(said)) return;
+    if (said) note(state, at, 'info', said, 'command_output');
+    return;
+  }
+  const stderr = tag(text, 'local-command-stderr');
+  if (stderr !== null) {
+    if (stderr.trim())
+      note(state, at, 'error', stderr.trim(), 'command_output');
+    return;
+  }
+  const command = tag(text, 'command-name');
+  if (command !== null) {
+    const args = tag(text, 'command-args') ?? '';
+    return void placeUser(state, {
+      uuid,
+      text: `${command.startsWith('/') ? command : `/${command}`}${args ? ` ${args}` : ''}`,
+      images: [],
+      at,
+      slash: true,
+    });
+  }
+  const bashIn = tag(text, 'bash-input');
+  if (bashIn !== null)
+    return void placeUser(state, {
+      uuid,
+      text: `!${bashIn}`,
+      images: [],
+      at,
+      bash: true,
+    });
+  const bashOut = tag(text, 'bash-stdout');
+  if (bashOut !== null) {
+    const err = tag(text, 'bash-stderr') ?? '';
+    return void add(state, {
+      id: `bash:${uuid ?? state.seq}`,
+      kind: 'bash',
+      stdout: bashOut,
+      stderr: err,
+      at,
+    });
+  }
+  const task = tag(text, 'task-notification');
+  if (task !== null) {
+    return void note(
+      state,
+      at,
+      'info',
+      tag(task, 'summary') ?? 'A background task finished',
+      'task',
+      { status: tag(task, 'status') }
+    );
+  }
+  if (
+    d.isMeta ||
+    d.is_meta ||
+    d.isSynthetic ||
+    d.is_visible_in_transcript_only
+  ) {
+    // Skill bodies, reminders, caveats: Claude's reading, not the person's words.
+    return;
+  }
+  if (WRAPPED.test(trimmed) && !images.length) {
+    const name = WRAPPED.exec(trimmed)[1];
+    if (
+      name === 'system-reminder' ||
+      name === 'local-command-caveat' ||
+      name === 'user-prompt-submit-hook'
+    )
+      return;
+  }
+  if (
+    trimmed.startsWith(
+      'Caveat: The messages below were generated by the user while running local commands'
+    )
+  )
+    return;
+  placeUser(state, { uuid, text, images, at, historical });
+}
+
+// Puts a user message in the transcript, or matches it with the one the pane already shows.
+function placeUser(state, m) {
+  const queued = m.uuid ? state.queue.findIndex(q => q.uuid === m.uuid) : -1;
+  let local = null;
+  if (queued >= 0) local = state.queue.splice(queued, 1)[0];
+  const id = `user:${m.uuid ?? `${state.seq}`}`;
+  const had = state.byId.get(id);
+  if (had) {
+    had.delivery = 'delivered';
+    if (m.images?.length && !had.images?.length) had.images = m.images;
+    touch(had);
+    return had;
+  }
+  return add(state, {
+    id,
+    kind: 'user',
+    uuid: m.uuid ?? null,
+    text: local?.text ?? m.text,
+    images: local?.images?.length ? local.images : (m.images ?? []),
+    files: local?.files ?? [],
+    at: m.at,
+    delivery: 'delivered',
+    slash: Boolean(m.slash),
+    bash: Boolean(m.bash),
+  });
+}
+
+function lifecycle(state, d, at) {
+  const uuid = d.command_uuid;
+  const q = state.queue.find(x => x.uuid === uuid);
+  const row = state.byId.get(`user:${uuid}`);
+  if (d.state === 'queued') {
+    if (q) q.state = 'queued';
+  } else if (d.state === 'started') {
+    if (q) placeUser(state, { uuid, text: q.text, images: q.images, at });
+    begin(state, at);
+  } else if (
+    d.state === 'cancelled' ||
+    d.state === 'discarded' ||
+    d.state === 'refused'
+  ) {
+    if (q) {
+      state.queue = state.queue.filter(x => x.uuid !== uuid);
+      state.returned = {
+        text: q.text,
+        images: q.images ?? [],
+        files: q.files ?? [],
+        reason: d.state,
+        seq: state.seq,
+      };
+    } else if (row && row.delivery !== 'delivered') {
+      row.delivery = d.state;
+      touch(row);
+    }
+  } else if (d.state === 'completed' && row) {
+    row.delivery = 'delivered';
+  }
+}
+
+function system(state, d, at) {
+  const s = state.session;
+  const run = state.run;
+  switch (d.subtype) {
+    case 'init':
+      s.id = d.session_id ?? s.id;
+      s.cwd = d.cwd ?? s.cwd;
+      s.model = d.model ?? s.model;
+      s.mode = d.permissionMode ?? s.mode;
+      s.version = d.claude_code_version ?? s.version;
+      s.outputStyle = d.output_style ?? s.outputStyle;
+      s.tools = d.tools ?? s.tools;
+      s.skills = d.skills ?? s.skills;
+      s.agents = d.agents ?? s.agents;
+      s.plugins = d.plugins ?? s.plugins;
+      s.mcp = d.mcp_servers ?? s.mcp;
+      s.apiKeySource = d.apiKeySource ?? s.apiKeySource;
+      s.capabilities = d.capabilities ?? s.capabilities;
+      s.effort = d.effort ?? s.effort;
+      s.fastMode = d.fast_mode_state ?? s.fastMode;
+      s.memoryPaths = d.memory_paths ?? s.memoryPaths;
+      s.slashNames = d.slash_commands ?? s.slashNames;
+      if (run.state === 'starting') run.state = 'idle';
+      return;
+    case 'status':
+      run.status = d.status ?? null;
+      if (d.permissionMode) s.mode = d.permissionMode;
+      if (d.status === 'requesting' || d.status === 'compacting')
+        begin(state, at);
+      if (d.compact_result === 'failed')
+        note(
+          state,
+          at,
+          'error',
+          d.compact_error || 'Compaction failed',
+          'compact'
+        );
+      return;
+    case 'session_state_changed':
+      run.state = d.state ?? run.state;
+      if (d.state === 'idle') end(state);
+      else if (d.state === 'running') begin(state, at);
+      return;
+    case 'session_title_changed':
+      s.title = d.title ?? s.title;
+      return;
+    case 'commands_changed':
+      state.commands = d.commands ?? state.commands;
+      return;
+    case 'thinking_tokens':
+      run.thinkingTokens = d.estimated_tokens ?? run.thinkingTokens;
+      return;
+    case 'thinking':
+      return;
+    case 'compact_boundary':
+      return void add(state, {
+        id: `compact:${d.uuid ?? state.seq}`,
+        kind: 'compact',
+        trigger:
+          d.compact_metadata?.trigger ?? d.compactMetadata?.trigger ?? null,
+        preTokens:
+          d.compact_metadata?.pre_tokens ??
+          d.compactMetadata?.preTokens ??
+          null,
+        summary: null,
+        at,
+      });
+    case 'local_command_output':
+    case 'local_command': {
+      const out = tag(d.content ?? '', 'local-command-stdout') ?? d.content;
+      const text = String(out ?? '').trim();
+      if (text && !/^<command-name>/.test(text))
+        note(state, at, 'info', text, 'command_output');
+      return;
+    }
+    case 'informational':
+      return void note(
+        state,
+        at,
+        d.level === 'error'
+          ? 'error'
+          : d.level === 'warning'
+            ? 'warning'
+            : 'info',
+        d.content,
+        'informational'
+      );
+    case 'notification':
+      state.toasts.push({
+        key: d.key ?? `n${state.seq}`,
+        text: d.text,
+        at,
+        timeout: d.timeout_ms ?? 8000,
+        priority: d.priority,
+      });
+      return;
+    case 'api_retry':
+      run.retry = {
+        attempt: d.attempt,
+        max: d.max_retries,
+        delayMs: d.retry_delay_ms,
+        error:
+          d.error ??
+          (d.error_status ? `HTTP ${d.error_status}` : 'connection error'),
+        at,
+      };
+      return;
+    case 'api_error':
+      run.retry = {
+        attempt: d.retry_attempt,
+        max: d.max_retries,
+        delayMs: d.retry_in_ms,
+        error: d.error?.message ?? 'API error',
+        at,
+      };
+      return;
+    case 'hook_started':
+      run.hook = { id: d.hook_id, name: d.hook_name, event: d.hook_event, at };
+      return;
+    case 'hook_progress':
+      return;
+    case 'hook_response': {
+      if (run.hook?.id === d.hook_id) run.hook = null;
+      const failed = d.outcome && d.outcome !== 'success';
+      const said =
+        (d.stderr ?? '').trim() || (failed ? (d.output ?? '').trim() : '');
+      if (failed || (d.exit_code && d.exit_code !== 0)) {
+        note(
+          state,
+          at,
+          'warning',
+          `${d.hook_name} hook ${d.outcome ?? 'failed'}${said ? `: ${said}` : ''}`,
+          'hook'
+        );
+      }
+      return;
+    }
+    case 'stop_hook_summary':
+      if (d.preventedContinuation || d.prevented_continuation)
+        note(
+          state,
+          at,
+          'warning',
+          `A Stop hook kept Claude going${d.stopReason ? `: ${d.stopReason}` : ''}`,
+          'hook'
+        );
+      for (const err of d.hookErrors ?? d.hook_errors ?? [])
+        note(
+          state,
+          at,
+          'warning',
+          `Stop hook: ${typeof err === 'string' ? err : JSON.stringify(err)}`,
+          'hook'
+        );
+      return;
+    case 'task_started':
+      task(state, d.task_id, {
+        id: d.task_id,
+        toolId: d.tool_use_id ?? null,
+        description: d.description,
+        type: d.subagent_type ?? d.task_type ?? null,
+        background: Boolean(d.is_backgrounded),
+        status: 'running',
+        startedAt: at,
+        parent: d.parent_task_id ?? null,
+        prompt: d.prompt ?? null,
+      });
+      return;
+    case 'task_progress':
+      task(state, d.task_id, {
+        description: d.description,
+        last: d.last_tool_name ?? null,
+        usage: d.usage ?? null,
+        summary: d.summary ?? null,
+      });
+      return;
+    case 'task_updated':
+      task(state, d.task_id, d.patch ?? {});
+      return;
+    case 'task_notification':
+      task(state, d.task_id, {
+        status: d.status ?? 'completed',
+        summary: d.summary ?? null,
+        usage: d.usage ?? null,
+        endedAt: at,
+        output: d.output_file ?? null,
+      });
+      return;
+    case 'background_tasks_changed':
+      state.background = d.tasks ?? [];
+      return;
+    case 'permission_denied': {
+      const tool = state.tools.get(d.tool_use_id);
+      if (tool) {
+        tool.denied = d.decision_reason_type ?? 'denied';
+        tool.deniedWhy = d.message ?? d.decision_reason ?? null;
+        touch(tool);
+      }
+      return;
+    }
+    case 'permission_check_status': {
+      const tool = state.tools.get(d.tool_use_id);
+      if (tool) {
+        tool.checking = d.status !== 'done';
+        touch(tool);
+      }
+      return;
+    }
+    case 'model_fallback':
+    case 'model_refusal_fallback':
+    case 'model_refusal_no_fallback':
+    case 'model_consent_fallback':
+      return void note(
+        state,
+        at,
+        'warning',
+        d.content ??
+          `Model changed: ${d.original_model ?? '?'} → ${d.fallback_model ?? '?'}`,
+        d.subtype
+      );
+    case 'memory_saved':
+      return void note(
+        state,
+        at,
+        'info',
+        `${d.verb ?? 'Saved'} ${d.written_paths?.length ?? 1} ${(d.written_paths?.length ?? 1) === 1 ? 'memory' : 'memories'}`,
+        'memory',
+        { paths: d.written_paths ?? [] }
+      );
+    case 'memory_recall':
+      return void note(
+        state,
+        at,
+        'info',
+        `Recalled ${d.memories?.length ?? 0} ${(d.memories?.length ?? 0) === 1 ? 'memory' : 'memories'}`,
+        'memory',
+        { memories: d.memories ?? [] }
+      );
+    case 'away_summary':
+      return void note(state, at, 'info', d.content, 'away');
+    case 'scheduled_task_fire':
+      return void note(state, at, 'info', d.content, 'scheduled');
+    case 'turn_duration':
+      state.lastTurnMs = d.duration_ms ?? d.durationMs ?? null;
+      if (state.history.loading && state.lastTurnMs)
+        add(state, {
+          id: `turn:${d.uuid ?? state.seq}`,
+          kind: 'turn',
+          ms: state.lastTurnMs,
+          at,
+        });
+      return;
+    case 'post_turn_summary':
+      return;
+    case 'files_persisted':
+    case 'file_snapshot':
+    case 'ui_invalidate':
+    case 'ui_placed':
+    case 'ui_focus':
+    case 'ui_scroll':
+    case 'ui_panes':
+    case 'session_metadata':
+    case 'dev_intent':
+    case 'per_turn_effort_changed':
+    case 'vcs_state_changed':
+      if (d.subtype === 'vcs_state_changed') state.vcs = (state.vcs ?? 0) + 1;
+      return;
+    case 'ui_status':
+      if (d.text) state.pluginStatus.set(d.plugin ?? 'plugin', d.text);
+      else state.pluginStatus.delete(d.plugin ?? 'plugin');
+      return;
+    case 'ui_toast':
+    case 'ui_notify':
+      state.toasts.push({
+        key: d.key ?? `p${state.seq}`,
+        text: d.title ? `${d.title}: ${d.text ?? ''}` : d.text,
+        plugin: d.plugin,
+        at,
+        timeout: d.timeout_ms ?? 6000,
+      });
+      return;
+    case 'ui_log':
+      return void note(state, at, 'info', d.text, 'plugin', {
+        plugin: d.plugin,
+      });
+    case 'plugin_install':
+      if (d.status === 'failed')
+        note(
+          state,
+          at,
+          'warning',
+          `Plugin ${d.name ?? ''} failed to install${d.error ? `: ${d.error}` : ''}`,
+          'plugin'
+        );
+      return;
+    case 'agents_killed':
+      return void note(
+        state,
+        at,
+        'info',
+        'Background agents were stopped',
+        'agents'
+      );
+    case 'turn_preempted':
+      return void note(
+        state,
+        at,
+        'info',
+        'Stopped to answer your new message',
+        'preempted'
+      );
+    case 'instruction_size_warning':
+      return void note(
+        state,
+        at,
+        'warning',
+        `Instruction files are large (${d.total_chars} characters in ${d.file_count} files)`,
+        'instructions'
+      );
+    case 'session_writes_lost':
+      return void note(
+        state,
+        at,
+        'error',
+        'Claude Code could not save this session (disk full?)',
+        'disk'
+      );
+    case 'history_cut':
+      state.cuts = d.count ?? 0;
+      return void add(state, {
+        id: 'history-cut',
+        kind: 'cut',
+        count: d.count ?? 0,
+        at,
+      });
+    default:
+      state.unknown.set(
+        `system/${d.subtype}`,
+        (state.unknown.get(`system/${d.subtype}`) ?? 0) + 1
+      );
+  }
+}
+
+function task(state, id, patch) {
+  if (!id) return;
+  const had = state.tasks.get(id) ?? { id };
+  for (const [k, v] of Object.entries(patch))
+    if (v !== undefined && v !== null) had[k] = v;
+  state.tasks.set(id, had);
+  const tool = had.toolId ? state.tools.get(had.toolId) : null;
+  if (tool) {
+    tool.task = had;
+    touch(tool);
+  }
+}
+
+function result(state, d, at) {
+  const u = state.usage;
+  const before = u.cost;
+  if (typeof d.total_cost_usd === 'number') u.cost = d.total_cost_usd;
+  u.turnCost = Math.max(0, u.cost - before);
+  u.turns = d.num_turns ?? u.turns;
+  u.apiMs = d.duration_api_ms ?? u.apiMs;
+  const usage = d.usage ?? {};
+  u.input = usage.input_tokens ?? u.input;
+  u.output = usage.output_tokens ?? u.output;
+  u.cacheRead = usage.cache_read_input_tokens ?? u.cacheRead;
+  u.cacheWrite = usage.cache_creation_input_tokens ?? u.cacheWrite;
+  for (const m of Object.values(d.modelUsage ?? {}))
+    if (m?.contextWindow) u.window = m.contextWindow;
+  const last = state.items[state.items.length - 1];
+  const interrupted =
+    d.subtype === 'error_during_execution' &&
+    (state.run.stopping || last?.kind === 'interrupted');
+  state.run.stopping = false;
+  const failed =
+    !interrupted &&
+    (Boolean(d.is_error) || Boolean(d.subtype && d.subtype !== 'success'));
+  const ms = d.duration_ms ?? (state.run.since ? at - state.run.since : 0);
+  add(state, {
+    id: `turn:${d.uuid ?? state.seq}`,
+    kind: 'turn',
+    interrupted,
+    // A slash command answered by Claude Code itself: no model turn to report.
+    local: !failed && !interrupted && d.num_turns === 0 && !d.duration_api_ms,
+    ms,
+    cost: u.turnCost,
+    tokens: usage.output_tokens ?? state.run.tokens,
+    at,
+    failed,
+    subtype: d.subtype ?? null,
+    reason: d.terminal_reason ?? d.stop_reason ?? null,
+    error: failed
+      ? (typeof d.result === 'string' && d.result) ||
+        (d.errors ?? []).join('\n') ||
+        d.subtype
+      : null,
+    denials: d.permission_denials?.length ?? 0,
+  });
+  state.suggestion = null;
+  end(state);
+  if (state.run.state !== 'requires_action') state.run.state = 'idle';
+}
+
+// -- prompts Claude waits on --------------------------------------------------------------------
+
+function ask(state, d, at) {
+  const req = d.request ?? {};
+  let kind = req.subtype;
+  if (req.subtype === 'can_use_tool') {
+    kind =
+      req.tool_name === 'AskUserQuestion'
+        ? 'question'
+        : req.tool_name === 'ExitPlanMode'
+          ? 'plan'
+          : 'permission';
+  }
+  if (req.subtype === 'hook_callback' || req.subtype === 'mcp_message') return; // not ours to answer
+  if (state.asks.some(a => a.id === d.request_id)) return;
+  state.asks.push({
+    id: d.request_id,
+    kind,
+    request: req,
+    toolId: req.tool_use_id ?? null,
+    at,
+  });
+  const tool = req.tool_use_id ? state.tools.get(req.tool_use_id) : null;
+  if (tool) {
+    tool.state = 'asking';
+    touch(tool);
+  }
+  state.run.state = 'requires_action';
+}
+
+function dropAsk(state, id, why) {
+  const had = state.asks.find(a => a.id === id);
+  if (!had) return;
+  state.asks = state.asks.filter(a => a.id !== id);
+  const tool = had.toolId ? state.tools.get(had.toolId) : null;
+  if (tool && tool.state === 'asking') {
+    tool.state = why === 'allow' ? 'running' : 'pending';
+    tool.startedAt ??= had.at;
+    touch(tool);
+  }
+  if (!state.asks.length && state.run.state === 'requires_action')
+    state.run.state = 'running';
+}
+
+function controlResponse(state, resp) {
+  const r = resp.response;
+  if (resp.subtype !== 'success' || !r || typeof r !== 'object') return;
+  if (Array.isArray(r.models)) state.models = r.models;
+  if (Array.isArray(r.commands) && !state.commands.length)
+    state.commands = r.commands;
+  if (Array.isArray(r.available_output_styles))
+    state.outputStyles = r.available_output_styles;
+  if (r.account) state.session.account = r.account;
+  if (r.output_style) state.session.outputStyle = r.output_style;
+  if (r.current_permission_mode && !state.session.mode)
+    state.session.mode = r.current_permission_mode;
+  if (r.claude_code_version) state.session.version = r.claude_code_version;
+  if (r.session_state && state.run.state === 'starting')
+    state.run.state = r.session_state === 'idle' ? 'idle' : state.run.state;
+  if (r.mode) state.session.mode = r.mode;
+}
+
+// -- what the pane itself sent ------------------------------------------------------------------
+
+function fromPane(state, d, at) {
+  if (d.type === 'user') {
+    if (!d.uuid) return;
+    if (
+      state.byId.has(`user:${d.uuid}`) ||
+      state.queue.some(q => q.uuid === d.uuid)
+    )
+      return;
+    const images = (d.images ?? []).map((path, i) => ({
+      path,
+      local: d.local?.images?.[i] ?? null,
+    }));
+    const entry = {
+      uuid: d.uuid,
+      text: d.text ?? '',
+      images,
+      files: d.files ?? [],
+      state: 'sending',
+      at,
+    };
+    const busy =
+      state.run.since ||
+      state.run.state === 'running' ||
+      state.run.state === 'requires_action';
+    if (busy) state.queue.push(entry);
+    else {
+      add(state, {
+        id: `user:${d.uuid}`,
+        kind: 'user',
+        uuid: d.uuid,
+        text: entry.text,
+        images,
+        files: entry.files,
+        at,
+        delivery: 'sending',
+      });
+      begin(state, at);
+    }
+    return;
+  }
+  if (d.type === 'control_response') {
+    const resp = d.response ?? {};
+    const behavior = resp.response?.behavior;
+    dropAsk(
+      state,
+      resp.request_id,
+      resp.subtype === 'error'
+        ? 'error'
+        : behavior === 'deny'
+          ? 'deny'
+          : 'allow'
+    );
+    return;
+  }
+  if (d.type === 'control_request') {
+    const req = d.request ?? {};
+    if (req.subtype === 'set_permission_mode' && req.mode)
+      state.session.mode = req.mode;
+    if (req.subtype === 'set_model')
+      state.session.pendingModel = req.model ?? null;
+    if (req.subtype === 'interrupt') state.run.stopping = true;
+  }
+}
+
+// -- notes of the bridge ------------------------------------------------------------------------
+
+function fromBridge(state, d, at) {
+  const run = state.run;
+  switch (d.type) {
+    case 'bridge':
+      return;
+    case 'spawn':
+      run.state = 'starting';
+      run.exit = null;
+      state.asks = [];
+      state.stderr = [];
+      state.session.cwd = d.cwd ?? state.session.cwd;
+      return;
+    case 'reset':
+      reset(state);
+      return;
+    case 'history_begin':
+      state.history = { loading: true, count: d.count ?? 0 };
+      state.session.id = d.session_id ?? state.session.id;
+      return;
+    case 'history_end':
+      state.history = { loading: false, count: state.history.count };
+      if (d.title) state.session.title = d.title;
+      if (typeof d.cost === 'number') state.usage.cost = d.cost;
+      // Tools the old process never finished stay unanswered forever.
+      for (const tool of state.tools.values()) {
+        if (!tool.result && tool.state !== 'done') {
+          tool.state = 'interrupted';
+          touch(tool);
+        }
+      }
+      return;
+    case 'history':
+      if (d.found === false)
+        note(
+          state,
+          at,
+          'warning',
+          "This session's transcript file was not found: starting without its history.",
+          'history'
+        );
+      return;
+    case 'exit':
+      end(state);
+      run.state = 'exited';
+      run.exit = {
+        code: d.code ?? null,
+        error: d.error ?? null,
+        stderr: state.stderr.slice(-12),
+      };
+      state.asks = [];
+      for (const tool of state.tools.values()) {
+        if (
+          !tool.result &&
+          (tool.state === 'pending' ||
+            tool.state === 'running' ||
+            tool.state === 'asking' ||
+            tool.state === 'streaming')
+        ) {
+          tool.state = 'interrupted';
+          touch(tool);
+        }
+      }
+      return;
+    case 'stderr':
+      state.stderr.push(d.text);
+      if (state.stderr.length > 200) state.stderr.splice(0, 100);
+      return;
+    case 'stdout':
+      return;
+    case 'error':
+      return void note(state, at, 'error', d.text, 'bridge');
+    case 'reaped':
+    case 'bridge_exit':
+      end(state);
+      run.state = 'stopped';
+      return;
+    default:
+  }
+}
+
+// -- transcript history -------------------------------------------------------------------------
+
+function fromHistory(state, e, at) {
+  const when = e.timestamp ? Date.parse(e.timestamp) || at : at;
+  if (e.type === 'assistant') return assistant(state, e.message, null, when, e);
+  if (e.type === 'user')
+    return user(
+      state,
+      { ...e, tool_use_result: e.toolUseResult, uuid: e.uuid },
+      when,
+      true
+    );
+  if (e.type === 'system') {
+    return system(
+      state,
+      { ...e, compact_metadata: e.compactMetadata, duration_ms: e.durationMs },
+      when
+    );
+  }
+}
+
+// -- small helpers ------------------------------------------------------------------------------
+
+// A tool's input while its JSON is still being typed: the text is closed where it stops.
+export function partialJson(text) {
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    // Not whole yet.
+  }
+  const stack = [];
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (c === '\\') escaped = true;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === '{' || c === '[') stack.push(c);
+    else if (c === '}' || c === ']') stack.pop();
+  }
+  let closed = text;
+  if (escaped) closed = closed.slice(0, -1);
+  if (inString) closed += '"';
+  closed = closed.replace(/[,:]\s*$/, m => (m.trim() === ':' ? ': null' : ''));
+  for (let i = stack.length - 1; i >= 0; i -= 1)
+    closed += stack[i] === '{' ? '}' : ']';
+  try {
+    return JSON.parse(closed);
+  } catch {
+    // A key cut in half, or a dangling key without a value: drop the last entry and retry.
+    const cut = closed.lastIndexOf(',');
+    if (cut > 0) {
+      let again = closed.slice(0, cut);
+      for (let i = stack.length - 1; i >= 0; i -= 1)
+        again += stack[i] === '{' ? '}' : ']';
+      try {
+        return JSON.parse(again);
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+// The transcript's last row of a kind, for the pane's "copy last answer".
+export function lastOf(state, kind) {
+  for (let i = state.items.length - 1; i >= 0; i -= 1)
+    if (state.items[i].kind === kind) return state.items[i];
+  return null;
+}
+
+export function isBusy(state) {
+  const r = state.run;
+  return (
+    Boolean(r.since) || r.state === 'running' || r.state === 'requires_action'
+  );
+}

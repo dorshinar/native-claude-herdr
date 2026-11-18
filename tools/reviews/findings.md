@@ -143,7 +143,7 @@
 [x] SC8 scrollbar drags are seen (a pointer event on the scroll area carries the content's box); limit: a drag released outside the rows is seen at the next press or move over them
 
 ## Found by the tables refactor and the agents work (pass 2 picks these up)
-[ ] TB1 tool rows shorten paths by the path's shape, not by session.home
+[x] TB1 tool rows shorten paths by the path's shape, not by session.home
 [x] TB2 a sheet showing "asleep" asks again once Claude Code was started (sheetTick, run.spawnedAt), never per tick
 [-] AG1 pane.go stops on the stand-in, then bounces to the native pane → not fixable from the pane: pane.go past the edge cannot be told from an agent jump (the pane takes the focus back either way)
 [ ] AG2 8 px gap at the tab's edge beside the zero-size block
@@ -189,7 +189,7 @@
 [ ] 2W8 to check on the Mac: agent.next / agent.prev / mod.open:attention are in keys.json's `global` section (agent.js reads no other); Cmd+A in the pane's box: select all or the jump?
 
 ## P2 protocol (lines as of cc2200d)
-[ ] 2P1 transcript.js:754: the row's "background" button sends the row id (`tool:toolu_…`) not row.toolId; main.js:801-806 only checks got.ok → pass row.toolId; say when got.data.backgrounded === false
+[x] 2P1 transcript.js:754: the row's "background" button sends the row id (`tool:toolu_…`) not row.toolId; main.js:801-806 only checks got.ok → pass row.toolId; say when got.data.backgrounded === false
 [x] 2P2 bridge.py:1825-1831: the daemon saves mode/model from the request before any answer: a refused `/model <typo>` stays in opts.model (kept by cmd_ensure 2235) and every later start gets `--model <typo>` (1221) → drop 1825-1826 (a confirmed mode is saved from system/status at 1473); save the model only on success
 [x] 2P3 bridge.py:1297 (156-161, 1929): "Trust" on the start card goes to the pane's trusted.json and is never told to Claude Code: project .mcp.json approval, project plugins, agent hooks stay off silently → on the start after the card send initialize.workspaceTrust {accepted: true, directory: realpath(cwd)} (schema control.initialize)
 [x] 2P4 bridge.py:147-153: folder_trusted accepts any trusted ancestor up to /, Claude Code stops at the repository root (binary MS(e,n,r) with r the git root; set_cwd trust_root) → stop the walk at the nearest ancestor holding .git
@@ -208,7 +208,7 @@
 [ ] 2D6 transport.js:704-710, sheets.js:674: interrupt, respond and the rewind sheet's dry run revive by default: /stop on a sleeping pane or opening Rewind starts the daemon and Claude Code → { revive: false } on all three; on dead the rewind sheet offers conversation-only, an answer says the request is gone
 [x] 2D7 bridge.py:2067, 1648 (stop_other_holders only at 1873): only /resume stops other holders; a pane whose conversation another pane took starts a second process on send → call it in spawn() whenever resume is set
 [x] 2D8 commands.js:434-447, 466-468: only `answer` and `mode:<m>` stand back; new, send, stop, bare mode, sheet:<name>, fill, paste, attach act in every native pane of the tab (one key ends both conversations, cycles both modes) → aloneOrFocused() on those
-[ ] 2D9 screens-text.js:238-249: settingRows splits an object into rows and tests only the sub-key: `credentials: {github: …}`, `customHeaders: {…}` show in /config (checked) → SECRET.test(key) first
+[x] 2D9 screens-text.js:238-249: settingRows splits an object into rows and tests only the sub-key: `credentials: {github: …}`, `customHeaders: {…}` show in /config (checked) → SECRET.test(key) first
 [x] 2D10 bridge.py:463-470: read_history's second pass trusts the offset: after a rewrite in place it returns whatever line starts there → keep a line only when its uuid is the one sought
 
 ## P2 robustness (lines as of cc2200d; "probe" = reproduced with a throwaway script)
@@ -238,8 +238,8 @@
 
 ## P2 bugs-rows (lines as of cc2200d; each reproduced with a node one-liner unless said)
 [x] 2Q1 tools.js:481-508 (Grep), 467-479 (Glob): a Grep with no structured result reads `s?.filenames ?? []` and a result inside an agent never has one: every Grep an agent runs says "0 files" and unfolds to nothing; a Glob that found nothing says "1 file" → when s is null: body 'output', output: text, meta ''
-[ ] 2Q2 = 2P1 transcript.js:754 and 747: "background" sends row.id not row.toolId, and shows only for state 'running' which only store.js:1491 sets (after a card was allowed): never for auto-allowed calls → row.toolId; show for pending too
-[ ] 2Q3 transcript.js:832 (204, 968, 1112, 1162): a block expanded and still longer than CAPS.max keeps "Show N more lines" sharing its id with "Show less": the click folds it; lines past 400 cannot be seen or found → past the cap a plain "N more lines not shown", or page by CAPS.max
+[x] 2Q2 = 2P1 transcript.js:754 and 747: "background" sends row.id not row.toolId, and shows only for state 'running' which only store.js:1491 sets (after a card was allowed): never for auto-allowed calls → row.toolId; show for pending too
+[x] 2Q3 transcript.js:832 (204, 968, 1112, 1162): a block expanded and still longer than CAPS.max keeps "Show N more lines" sharing its id with "Show less": the click folds it; lines past 400 cannot be seen or found → past the cap a plain "N more lines not shown", or page by CAPS.max
 [x] 2Q4 store.js:1710-1733 (exit), 1668 (spawn): when Claude Code ends only unanswered tools are closed; state.background, tasks still running, rows still streaming stay (header "1 in background", spinner, "Thinking" pulse, "writing…") → at exit: background = [], end tasks without endedAt as stopped (touch their tools), clear streaming on rows in state.live
 [x] 2Q5 tools.js:365-370: the Read range assumes a limit and prefers the asked limit to what was read: "lines 1250–1249" while typed / on failure / in an agent; a 2-line file with limit 2000 says "lines 1–2000" → count file?.numLines ?? input.limit; with neither "from line N"
 [x] 2Q6 store.js:686, 753-854: tag() finds Claude Code's wrappers (local-command-stdout, bash-stdout, command-name, task-notification) anywhere in a user message: a typed or pasted message that mentions one adds a phantom note live, and from history the message itself is replaced → take a wrapper only when the trimmed text starts with it
@@ -250,15 +250,15 @@
 
 ## P2 performance (lines as of cc2200d; times are node, the app is ~3.5× slower)
 [ ] 2F1 = 2R2 transport.js:456: a sleeping conversation is shown only up to the first 4 MB of its log (22.7 MB log: 705 of 4,000 rows, "asleep") → `&& !first.header.more`; catch-up reads 0.9 MB a round trip (tail.py:99): ask for 4 MB
-[ ] 2F2 (the pattern is fixed, see 2F2b; left: pre() splits the whole output every frame → lineCount / firstLines) transcript.js:803, tools.js:295, 330, find.js:46: `/\n+$/` is quadratic in a run of blank lines not at the end (20,000 lines: 0.86 s per call; one Bash result with 3,000 blank lines: every frame 24 ms node) → trim with a charCodeAt loop; in pre() use lineCount / firstLines (transcript.js:213) instead of splitting the whole output every frame
-[ ] 2F3 transcript.js:1088: a Read result is coloured whole to show 40 lines (60 KB: 10–12 ms node; interrupted inside the colouring nothing is cached) → highlight(firstLines(part.code, cap)), cached per cap, as codeBlock does
-[ ] 2F4 rowparts.js:30: "Show more" draws 400 lines at once; pass 1's F4 "page by 100" is not in the code → page by 100 (a count in v.open) (with 2Q3)
-[ ] 2F5 main.js:1837: a frame cut by the budget arms four more, and the last, cut again, arms four more: 96 redraws a minute in an idle pane for good (one "Show earlier" does it) → arm again only when view.from moved since the last cut frame
-[ ] 2F6 main.js:242: redraws every second while isBusy, which includes requires_action though the working line is not drawn then: a card left overnight redraws 3,600 times an hour → `&& !s.asks.length`
+[x] 2F2 (the pattern is fixed, see 2F2b; left: pre() splits the whole output every frame → lineCount / firstLines) transcript.js:803, tools.js:295, 330, find.js:46: `/\n+$/` is quadratic in a run of blank lines not at the end (20,000 lines: 0.86 s per call; one Bash result with 3,000 blank lines: every frame 24 ms node) → trim with a charCodeAt loop; in pre() use lineCount / firstLines (transcript.js:213) instead of splitting the whole output every frame
+[x] 2F3 transcript.js:1088: a Read result is coloured whole to show 40 lines (60 KB: 10–12 ms node; interrupted inside the colouring nothing is cached) → highlight(firstLines(part.code, cap)), cached per cap, as codeBlock does
+[x] 2F4 rowparts.js:30: "Show more" draws 400 lines at once; pass 1's F4 "page by 100" is not in the code → page by 100 (a count in v.open) (with 2Q3)
+[x] 2F5 main.js:1837: a frame cut by the budget arms four more, and the last, cut again, arms four more: 96 redraws a minute in an idle pane for good (one "Show earlier" does it) → arm again only when view.from moved since the last cut frame
+[x] 2F6 main.js:242: redraws every second while isBusy, which includes requires_action though the working line is not drawn then: a card left overnight redraws 3,600 times an hour → `&& !s.asks.length`
 [x] 2F7 = 2A3 agent.js:395 (looks reset: 80 processes a minute per pane when a stand-in dies at once)
 [x] 2F8 bridge.py:807: each "@" pause scores every name in a python loop: 170–230 ms on a 175,345-file list → one lowercased text searched with str.find, scoring only lines that hold the query (3–15 ms), the loose tier only when those are too few
 [ ] 2F9 small: tail.py:190 an idle long poll stats the log every 15 ms (1.2% of a core per idle pane): 100 ms while nothing streams; main.js:137 the 120 ms timer of a pane without props never stops; ui.js:59 with a `font` prop fonts() is read every frame
-[ ] 2F10 unverified, larger: cx.new(ViewClass, props) (ref/gpui-kit.d.ts:375) makes retained nested views rebuilt only on set_props: finished rows as such would end the per-frame rebuild → probe in the sandbox before deciding
+[ ] 2F10 unverified, larger: cx.new(ViewClass, props) (ref/gpui-kit.d.ts:375) makes retained nested views rebuilt only on set_props: finished rows as such would end the per-frame rebuild → probe in the sandbox before deciding → PROBED: render median 7 → 3 ms on rows.jsonl; 10–12 ms (worst 25–55) → 3 ms (worst 5–11) on 40 diffs; 0 child redraws in 60 parent frames; scroll_to_item, clicks, find, selection held. Do it as its own change: finished rows as retained views (cx.new from a timer, not in render; props by reference; bulk set_props loses calls), streaming rows inline, cx.notify(entity) to invalidate, views released by hand
 
 ## P2 security (lines as of cc2200d). Three pass-1 fixes do not hold: S4 trust gate, S2 card, H2 peer check.
 [x] 2S1 main.js:343-350, sheet.js:58, sheets.js:1684-1688: the trust sheet opens by itself, takes the keyboard unconditionally, Enter accepts at once (the S5/U2 defect, fixed for cards only): typing in a fresh clone, the Enter that ends the message is "Trust and start" and its SessionStart hook runs → opened from changed(): focus only as the card does (main.js:1848-1854), ignore Enter for 600 ms (with 2R4)
@@ -268,18 +268,18 @@
 [ ] 2S5 = 2D3 (git ls-files runs core.fsmonitor before trust; warm only after a spawn was seen)
 [x] 2S6 commands.js:444-447, 454-462, main.js:721-725: scripted commands: `answer:1` approves without focus, without the 600 ms wait, and on a default_to_no card; `mode` cycles to bypass unguarded; fill + send; attach:<path>. New only for Claude's own command when the app is on Claude's machine or reachable through hc → answer honours guarded(ask) and shownAt; answer and both forms of mode need the keyboard in the pane; scripted mode never lands on bypass (with 2D8)
 [x] 2S7 store.js:273-274, composer.js:468-471, 795-799: a prompt suggestion is model text and can be a command: Tab then Enter on a suggested `!curl … | sh` runs it with no card; `/mode bypass` switches mode → drop a suggestion that starts with "!" or names one of the pane's own commands
-[ ] 2S8 small: screens-text.js:161-168 list items skip the value check (`https://user:pw@host` in a list shows; names passphrase, *_PWD, bearer show); tools/mac.sh:16 (/tmp/herdr-my-claude-test, whose run.sh `up` executes) and tools/scenario.py:19 (/tmp/mc-fx) are fixed names in a shared /tmp
+[x] 2S8 small: screens-text.js:161-168 list items skip the value check (`https://user:pw@host` in a list shows; names passphrase, *_PWD, bearer show); tools/mac.sh:16 (/tmp/herdr-my-claude-test, whose run.sh `up` executes) and tools/scenario.py:19 (/tmp/mc-fx) are fixed names in a shared /tmp
 
 ## Left by the words fixer
-[ ] 2W9 Ctrl+J while Ctrl+R is open writes a line break into the one-line search field
-[ ] 2W10 /exit's help line ends with two parentheses in a row
-[ ] 2W11 several TERMINAL_ONLY names are claude.ai-only (as teleport was): on Vertex the pointer to /terminal leads to a command the terminal does not offer → say "needs a claude.ai login" for those
+[x] 2W9 Ctrl+J while Ctrl+R is open writes a line break into the one-line search field
+[x] 2W10 /exit's help line ends with two parentheses in a row
+[x] 2W11 several TERMINAL_ONLY names are claude.ai-only (as teleport was): on Vertex the pointer to /terminal leads to a command the terminal does not offer → say "needs a claude.ai login" for those
 
 ## Left by the rows fixer
-[ ] 2Q11 a person's message that itself begins with one of Claude Code's wrapper tags is still taken as Claude Code's; one beginning with a system-reminder tag is hidden whole when read back (WRAPPED) → a message the pane itself sent (its `u` line, its uuid) is the person's whatever it says; from history, by `origin` / isMeta where the file has them
-[ ] 2Q12 transcript.js:647 "600s" where everything else says "10m 0s" → duration(row.elapsed * 1000)
-[ ] 2Q13 tag() is lazy: output that contains a closing wrapper tag (`</bash-stdout>`) is cut there → take the last closing tag
-[ ] 2Q14 Glob and Grep `truncated` / `timedOut` are not shown
+[x] 2Q11 a person's message that itself begins with one of Claude Code's wrapper tags is still taken as Claude Code's; one beginning with a system-reminder tag is hidden whole when read back (WRAPPED) → a message the pane itself sent (its `u` line, its uuid) is the person's whatever it says; from history, by `origin` / isMeta where the file has them → for messages the pane sent or stored as a list of parts; a tag-leading message typed in a terminal cannot be told apart (the session file has neither isMeta nor origin)
+[x] 2Q12 transcript.js:647 "600s" where everything else says "10m 0s" → duration(row.elapsed * 1000)
+[x] 2Q13 tag() is lazy: output that contains a closing wrapper tag (`</bash-stdout>`) is cut there → take the last closing tag
+[x] 2Q14 Glob and Grep `truncated` / `timedOut` are not shown
 [x] 2F2b (done in main: format.js endTrimmed, used in tools.js, transcript.js pre, find.js; input.js uses trimEnd) the trailing-newline helper (format.js) and its callers: tools.js (two), transcript.js (pre), find.js: not done by the rows fixer (the message reached it inside a tool result and it rightly did not act on it)
 
 ## Left by the tests fixer (not testable without a live daemon on a real clock)
@@ -315,3 +315,12 @@ Facts: about 12,000 kit calls is the limit of a frame; /tmp is trusted in ~/.cla
 
 ## Housekeeping found while merging
 [x] test runs left a `git fsmonitor--daemon` per temp repository (his git config turns fsmonitor on everywhere) and some two thousand temp folders per run in /tmp: the daemon's tests end theirs; every temp folder of a python run now lives under one folder removed at exit; 36 leftover daemons of test and agent folders ended (his own repositories' daemons untouched), 20,000 old `mc-test-*` folders removed
+
+## Left by the drawing fixer, and by the merge
+[ ] 2G1 mod/asks.js still shortens paths without the home folder
+[ ] 2G2 paging past the window shifts what is on screen → a spacer of the folded height
+[ ] 2G3 /context output shows as a note when read back, not live
+[ ] 2G4 a pane opened without props starts the default model: fine for the person; agents testing must pass opts.model haiku (fixer.md)
+[ ] 2G5 two pagers: the card's (asks.js: "these are 101–200 of 1,000", earlier / later) and the transcript's (paged / pager / pagerTop in transcript.js) → one
+[x] 2S8b tools half done in main (mac.sh under the home folder, scenario.py checks its folder); screens-text half done by the drawing fixer → 2S8 closed
+Facts: background_tasks answers success with backgrounded: false for a call not in the foreground (the field only when tool_use_id is named); Claude Code blocks a bare `sleep 60`; session file 2.1.327: Claude Code's wrappers are string content, a client's message keeps its list of parts, neither carries isMeta or origin; kit: bulk set_props loses calls, cx.new throws during render but works from a timer, props pass by reference; coloured code costs about 0.1 ms a line per frame in the app, plain about 0.007.

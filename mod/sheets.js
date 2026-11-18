@@ -257,6 +257,12 @@ function statusSheet(v, t) {
       'Link',
       `${v.session.link}${v.session.error ? `: ${v.session.error}` : ''}${v.session.phase ? ` (${v.session.phase})` : ''}`,
     ],
+    // What Claude Code's own /status says, where the pane has not said it already.
+    ...(v.statusInfo?.sections ?? []).flatMap(section =>
+      (section.rows ?? [])
+        .filter(row => !['Version', 'Session ID', 'cwd', 'Model'].includes(row.label))
+        .map(row => [row.label, row.value])
+    ),
   ]);
 }
 
@@ -1009,6 +1015,8 @@ export const INFO = {
   hooks: { title: 'Hooks', ask: 'get_hooks_listing' },
   memory: { title: 'Memory', ask: 'get_memory_dialog' },
   diff: { title: 'Changes in the folder', ask: 'get_workspace_diff' },
+  skills: { title: 'Skills', ask: 'get_skills_dialog' },
+  agents: { title: 'Agents', ask: 'initialize-agents' },
 };
 
 const fence = text => `\`\`\`\n${String(text).replace(/\`\`\`/g, "'''")}\n\`\`\``;
@@ -1136,6 +1144,32 @@ function hooksText(data) {
       );
   }
   return out.join('\n\n');
+}
+
+const cell = text => String(text ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
+
+function skillsText(data) {
+  const skills = data.skills ?? [];
+  if (!skills.length) return 'No skills.';
+  const total = skills.reduce((sum, x) => sum + (x.tokens ?? 0), 0);
+  return [
+    `${skills.length} skills, about ${tokens(total)} tokens of descriptions in the context.`,
+    '',
+    '| Skill | From | Tokens | What for |',
+    '|---|---|--:|---|',
+    ...skills.map(
+      x =>
+        `| \`${cell(x.display_name ?? x.name)}\`${x.state && x.state !== 'on' ? ` (${x.state})` : ''} | ${cell(x.source ?? '')} | ${x.tokens ?? ''} | ${cell(oneLine(x.description ?? '', 110))} |`
+    ),
+  ].join('\n');
+}
+
+function agentsText(data) {
+  const agents = data.agents ?? [];
+  if (!agents.length) return 'No agents.';
+  return agents
+    .map(a => `**${a.name ?? a}**  \n${oneLine(a.description ?? '', 400)}`)
+    .join('\n\n');
 }
 
 function memoryRows(v, t, data) {
@@ -1318,7 +1352,14 @@ function infoSheet(v, t) {
   if (info.what === 'mcp') return mcpRows(v, t, data);
   if (info.what === 'memory') return memoryRows(v, t, data);
   if (info.what === 'diff') return diffRows(v, t, data);
-  const text = info.what === 'permissions' ? rulesText(data) : hooksText(data);
+  const text =
+    info.what === 'permissions'
+      ? rulesText(data)
+      : info.what === 'skills'
+        ? skillsText(data)
+        : info.what === 'agents'
+          ? agentsText(data)
+          : hooksText(data);
   return div()
     .p(12)
     .text_size(SIZE.small)

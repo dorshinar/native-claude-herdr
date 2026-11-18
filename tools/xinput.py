@@ -110,6 +110,22 @@ def window_origin():
 ORIGIN = window_origin()
 
 
+def herdr_window():
+    """The app's window id: other clients (xsel, helpers) own tiny windows on the display too."""
+    import re
+    import subprocess
+    try:
+        out = subprocess.run(["xwininfo", "-root", "-tree"], env=dict(os.environ, DISPLAY=DISPLAY), capture_output=True, text=True).stdout
+        for line in out.split("\n"):
+            if '"Herdr"' in line:
+                m = re.search(r"0x[0-9a-f]+", line)
+                if m:
+                    return int(m.group(0), 16)
+    except Exception:
+        pass
+    return 0
+
+
 def move(x, y):
     xtst.XTestFakeMotionEvent(dpy, 0, int(x) + ORIGIN[0], int(y) + ORIGIN[1], 0)
     x11.XFlush(dpy)
@@ -132,7 +148,7 @@ def focus():
     n = ctypes.c_uint()
     x11.XQueryTree(dpy, root, ctypes.byref(r), ctypes.byref(p), ctypes.byref(kids), ctypes.byref(n))
     if n.value:
-        win = kids[n.value - 1]
+        win = herdr_window() or kids[n.value - 1]
         x11.XRaiseWindow(dpy, win)
         x11.XSetInputFocus(dpy, win, 1, 0)
         x11.XSync(dpy, 0)

@@ -696,6 +696,17 @@ export default class MyClaude extends View {
     } else if (name === 'status' || name === 'help') {
       this.sheet = this.sheet === name ? null : name;
       if (this.sheet) this.sheetFocus.focus();
+      if (this.sheet === 'status')
+        cx.spawn(async cx => {
+          try {
+            const reply = await this.session.control({ subtype: 'get_status' }, 15);
+            if (reply.response?.subtype === 'success')
+              this.statusInfo = reply.response.response ?? null;
+          } catch {
+            // The pane's own facts are shown all the same.
+          }
+          cx.notify();
+        });
     } else if (INFO[name]) cx.spawn(async cx => this.openInfo(name, cx));
     else if (name === 'tasks') this.openTasks(cx, null);
     else if (name === 'rewind') this.openRewind(cx, null);
@@ -852,6 +863,11 @@ export default class MyClaude extends View {
     this.sheetFocus.focus();
     cx.notify();
     try {
+      if (what === 'agents') {
+        // Known since the session said hello.
+        this.info = { what, data: { agents: this.session.state.agentsInfo ?? [] } };
+        return cx.notify();
+      }
       const reply = await this.session.control({ subtype: INFO[what].ask }, 30);
       const r = reply.response;
       if (reply.timeout) throw new Error('no answer');
@@ -1009,7 +1025,14 @@ export default class MyClaude extends View {
     if (ask && isForm(ask))
       return void cx.spawn(async cx => this.respond(ask, { action: 'cancel' }, cx));
     if (ask) return void cx.spawn(async cx => this.answerAsk(ask, 'deny', cx));
-    if (isBusy(s)) cx.spawn(async cx => this.stop(cx));
+    if (isBusy(s)) return void cx.spawn(async cx => this.stop(cx));
+    // Esc twice with nothing to stop and an empty box: back in time, as in the terminal.
+    const now = Date.now();
+    if (now - (this.escAt ?? 0) < 600 && this.composer.empty()) {
+      this.escAt = 0;
+      return this.openRewind(cx, null);
+    }
+    this.escAt = now;
   }
 
   async setMode(mode, cx) {

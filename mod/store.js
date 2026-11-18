@@ -40,6 +40,7 @@ export function createState() {
     commands: [],
     models: [],
     statusLine: '', // the person's status line command's last words (with their colours)
+    agentsInfo: [], // the session's agents with what each is for
     outputStyles: [],
     run: {
       state: 'starting', // starting | idle | running | requires_action | exited | stopped
@@ -83,7 +84,15 @@ export function createState() {
 }
 
 // What a new conversation in the same pane keeps.
-const KEPT = new Set(['rev', 'seq', 'commands', 'models', 'outputStyles', 'settings']);
+const KEPT = new Set([
+  'rev',
+  'seq',
+  'commands',
+  'models',
+  'outputStyles',
+  'settings',
+  'agentsInfo',
+]);
 
 export function reset(state) {
   const fresh = createState();
@@ -1320,8 +1329,11 @@ function controlResponse(state, resp) {
     state.outputStyles = r.available_output_styles;
   if (r.account) state.session.account = r.account;
   // What `init` also says, but only once a turn has run: known from the start this way.
-  if (Array.isArray(r.agents) && !state.session.agents?.length)
-    state.session.agents = r.agents.map(a => a?.name ?? a).filter(Boolean);
+  if (Array.isArray(r.agents)) {
+    state.agentsInfo = r.agents;
+    if (!state.session.agents?.length)
+      state.session.agents = r.agents.map(a => a?.name ?? a).filter(Boolean);
+  }
   if (r.claude_code_version && !state.session.version)
     state.session.version = r.claude_code_version;
   if (r.output_style) state.session.outputStyle = r.output_style;

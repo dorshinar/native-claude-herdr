@@ -86,9 +86,9 @@ function bindKeys(cx) {
 // Commands the pane answers itself; the rest go to Claude Code as typed.
 // Claude Code commands that are screens of its terminal UI and not offered to a host.
 const SCREENS = new Set([
-  'add-dir', 'agents', 'bug', 'chrome', 'doctor', 'feedback', 'ide',
+  'add-dir', 'bug', 'chrome', 'doctor', 'feedback', 'ide',
   'install-github-app', 'login', 'logout', 'mobile', 'plugin', 'plugins', 'powerup',
-  'privacy-settings', 'release-notes', 'remote-env', 'sandbox', 'skills',
+  'privacy-settings', 'release-notes', 'remote-env', 'sandbox',
   'stats', 'statusline', 'teleport', 'terminal-setup', 'theme', 'todos', 'vim',
   'workflows', 'btw',
 ]);
@@ -193,6 +193,18 @@ export const LOCAL = [
   {
     name: 'hooks',
     description: 'The hooks in force',
+    hint: '',
+    local: true,
+  },
+  {
+    name: 'skills',
+    description: 'The skills of this session and what they cost in context',
+    hint: '',
+    local: true,
+  },
+  {
+    name: 'agents',
+    description: 'The agents Claude can start here',
     hint: '',
     local: true,
   },

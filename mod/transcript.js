@@ -77,7 +77,11 @@ function markdown(v, id, text, color) {
 // Lines of code as coloured runs, in the code font.
 function codeLines(v, lines, { numbers, start = 1, marks, tones } = {}) {
   const t = v.t;
-  const width = numbers ? String(start + lines.length).length * 8 + 12 : 0;
+  // As wide as the longest number shown: a diff deep in a file has few lines and long numbers.
+  const digits = numbers
+    ? numbers.reduce((most, n) => Math.max(most, String(n ?? '').length), String(start).length)
+    : 0;
+  const width = numbers ? digits * 8 + 12 : 0;
   return v_flex()
     .w_full()
     .font_family(v.font)
@@ -95,6 +99,7 @@ function codeLines(v, lines, { numbers, start = 1, marks, tones } = {}) {
               .w(width)
               .flex_none()
               .pr(8)
+              .whitespace_nowrap()
               .text_color(t.dim)
               .text_size(SIZE.code - 1.5)
               .child(numbers[index] ?? '')

@@ -6,6 +6,7 @@ import { div } from 'gpui-kit';
 
 import { LOCAL } from './composer.js';
 import { MODES } from './input.js';
+import { money, span } from './states.js';
 import { stripAnsi } from './tools.js';
 import {
   SIZE,
@@ -483,7 +484,7 @@ function until(iso) {
   if (!Number.isFinite(at)) return '';
   const ms = at - Date.now();
   if (ms <= 0) return 'resets now';
-  return `resets in ${duration(ms)}`;
+  return `resets in ${span(ms)}`;
 }
 
 function meter(v, t, key, label, used, note) {
@@ -577,8 +578,10 @@ function usageSheet(v, t) {
           'Extra usage',
           extra.utilization,
           extra.monthly_limit
-            ? `${extra.used_credits ?? 0} of ${extra.monthly_limit} ${extra.currency ?? ''}`
-            : ''
+            ? `${money(extra.used_credits, extra.currency)} of ${money(extra.monthly_limit, extra.currency)} this month`
+            : extra.used_credits
+              ? `${money(extra.used_credits, extra.currency)} this month`
+              : ''
         )
       );
   }
@@ -596,7 +599,7 @@ function usageSheet(v, t) {
             ? `+${session.total_lines_added ?? 0}  −${session.total_lines_removed ?? 0}`
             : '',
         ],
-        ['Plan', info.subscription_type ?? ''],
+        ['Plan', String(info.subscription_type ?? '').replace(/^./, c => c.toUpperCase())],
       ])
     )
     .when(models.length > 0, el =>

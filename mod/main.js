@@ -45,7 +45,7 @@ import { Composer, LOCAL } from './composer.js';
 import { MODES } from './input.js';
 import { fileTarget } from './markdown.js';
 import { authCard } from './notes.js';
-import { exitHelp } from './states.js';
+import { exitHelp, rebaseUsage } from './states.js';
 import {
   applyLines,
   createState,
@@ -189,6 +189,14 @@ export default class MyClaude extends View {
     // The working line's clock, and alerts for a pane nobody is looking at.
     cx.timer.every(1000, cx => {
       if (this.alert && Date.now() - this.alert.at > 900) this.fireAlert();
+      // Notifications asked for later: raised when due, dropped when the person came back
+      // first and that was the condition.
+      const looking = Date.now() - this.lastRender < 1500 && appWindow()?.active !== false;
+      for (const toast of this.held ?? []) {
+        if (toast.untilBack && looking) toast.cancelled = true;
+        if (toast.due <= Date.now()) this.raise(toast);
+      }
+      if (this.held?.length) this.held = this.held.filter(x => !x.cancelled && x.due > Date.now());
       this.session.tick();
       this.composer.saveDraft();
       // A pane opened with a slot of its own learns its tab the first time it is on
@@ -361,21 +369,15 @@ export default class MyClaude extends View {
     }
     // What Claude Code or a plugin would flash under its prompt goes to Herdr's toasts.
     const toasts = s.toasts ?? [];
-    if (!settled) this.toasted = toasts.length;
-    while ((this.toasted ?? 0) < toasts.length) {
+    // How many of them were dealt with; fewer than that means the conversation started over.
+    if (!(this.toasted <= toasts.length)) this.toasted = 0;
+    while (this.toasted < toasts.length) {
       const toast = toasts[this.toasted];
       this.toasted += 1;
-      if (!toast?.text || checking()) continue;
-      try {
-        notify({
-          title: toast.plugin ?? s.session.title ?? 'Claude Code',
-          body: oneLine(toast.text, 240),
-          level: 'info',
-          timeout: toast.timeout ?? 6000,
-        });
-      } catch {
-        // Not worth breaking the pane for.
-      }
+      // One asked for later is kept until then (the pane's clock raises it). What a pane
+      // reads as it opens is not news, unless it is still to come.
+      if (toast?.due > Date.now()) (this.held ??= []).push(toast);
+      else if (settled) this.raise(toast);
     }
     this.prepareForms();
     for (const [id, st] of [...this.asked])
@@ -386,6 +388,24 @@ export default class MyClaude extends View {
         }
         this.asked.delete(id);
       }
+  }
+
+  // A line of Claude Code or of a plugin, as one of Herdr's notifications.
+  raise(toast) {
+    if (!toast?.text || toast.cancelled || checking()) return;
+    try {
+      notify({
+        // A plugin's words go under the pane's own word for who sent them.
+        title: toast.plugin
+          ? `Plugin ${toast.plugin}`
+          : (this.session.state.session.title ?? 'Claude Code'),
+        body: oneLine(toast.text, 240),
+        level: 'info',
+        timeout: toast.timeout ?? 6000,
+      });
+    } catch {
+      // Not worth breaking the pane for.
+    }
   }
 
   // Runs the person's statusLine command on Claude's machine with what Claude Code would
@@ -644,7 +664,7 @@ export default class MyClaude extends View {
       this.sheet = 'usage';
       this.sheetFocus.focus();
       try {
-        this.usageInfo = JSON.parse(await readTextFile(command.slice(6)));
+        this.usageInfo = rebaseUsage(JSON.parse(await readTextFile(command.slice(6))), Date.now());
       } catch (e) {
         this.usageInfo = { error: String(e?.message ?? e) };
       }
@@ -2223,6 +2243,7 @@ export default class MyClaude extends View {
     }
     const working = this.working(t);
     const stopped = this.stoppedNote(t) ?? authCard(this, t);
+    const empty = !all.length && !pending.length && !failed.length;
     // The scroll area's own children, one per row: the kit scrolls to a direct child, so
     // the keys can bring a message into view.
     const wrap = el => div().w_full().max_w(COLUMN).px(20).child(el);
@@ -2320,7 +2341,8 @@ export default class MyClaude extends View {
         )
       );
     if (working && !this.skip) kids.push(wrap(working));
-    if (stopped) kids.push(wrap(stopped));
+    // An element has one place: with nothing said yet the note goes under the greeting.
+    if (stopped && !empty) kids.push(wrap(stopped));
     // While the keys walk the messages, the end has room for the last one to reach the top.
     kids.push(
       div()
@@ -2329,7 +2351,6 @@ export default class MyClaude extends View {
         .h(this.keyAt !== null ? tall : 20)
         .flex_none()
     );
-    const empty = !all.length && !pending.length && !failed.length;
     const shownKids = empty
       ? [
           v_flex()

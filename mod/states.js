@@ -10,15 +10,15 @@ const WINDOWS = {
   overage: 'extra usage',
 };
 
-// "2h 5m", "12m", "40s" from milliseconds.
+// "40s", "12m", "2h 5m", "4d 3h" from milliseconds.
 export function span(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
   if (s < 90) return `${s}s`;
   const m = Math.round(s / 60);
-  if (m < 90) return `${m}m`;
+  if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
   if (h < 48) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
-  return `${Math.round(h / 24)}d`;
+  return h % 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : `${Math.floor(h / 24)}d`;
 }
 
 // A line for a change in the plan's limits: { level, text }, or null when the news is none
@@ -98,7 +98,7 @@ export function errorHelp(code, text) {
     case 'billing_error':
       return 'The plan has no usage left for now: /usage shows the limits and when they reset.';
     case 'rate_limit':
-      return 'Too many requests: wait a little, then send the message again.';
+      return 'Wait, then send the message again. /usage shows the plan\'s limits and when they reset.';
     case 'overloaded':
     case 'server_error':
       return 'The trouble is on the API side and usually passes: try again in a moment.';
@@ -146,4 +146,26 @@ export function linksIn(lines) {
     for (const m of String(line).matchAll(/https?:\/\/[^\s<>"')\]]+/g))
       if (!found.includes(m[0])) found.push(m[0]);
   return found;
+}
+
+// An amount of a plan's extra usage: the API counts in minor units (cents for USD).
+export function money(minor, currency) {
+  const amount = ((Number(minor) || 0) / 100).toFixed(2);
+  const code = String(currency ?? 'USD').toUpperCase();
+  return code === 'USD' ? `$${amount}` : `${amount} ${code}`;
+}
+
+// A recorded answer to get_usage with its reset times moved as far from `now` as they
+// stood from its `recorded_at`, so that a recording shows as it did when it was made.
+export function rebaseUsage(info, now) {
+  const then = Date.parse(info?.recorded_at ?? '');
+  if (!Number.isFinite(then) || !info.rate_limits) return info;
+  const move = w => {
+    const at = Date.parse(w?.resets_at ?? '');
+    return Number.isFinite(at) ? { ...w, resets_at: new Date(at + now - then).toISOString() } : w;
+  };
+  const limits = {};
+  for (const [key, value] of Object.entries(info.rate_limits))
+    limits[key] = Array.isArray(value) ? value.map(move) : move(value);
+  return { ...info, rate_limits: limits };
 }

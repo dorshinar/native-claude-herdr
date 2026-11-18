@@ -276,14 +276,24 @@ function fromClaude(state, d, at) {
     }
     case 'auth_status': {
       // The person's own command for refreshing cloud credentials (awsAuthRefresh,
-      // gcpAuthRefresh) runs: its lines so far, and how it ended.
-      const failed = d.error && d.error !== state.auth?.error;
+      // gcpAuthRefresh) or fetching a key (apiKeyHelper) runs: `output` is what it printed,
+      // `error` its last words on stderr, which is where gcloud prints the page to open.
+      // They are its failure only once it has ended.
+      const failed = !d.isAuthenticating && d.error && !state.auth?.failed;
       state.auth = {
         authenticating: Boolean(d.isAuthenticating),
         output: Array.isArray(d.output) ? d.output : [],
         error: d.error ?? null,
+        failed: Boolean(!d.isAuthenticating && d.error),
       };
-      if (failed) note(state, at, 'error', `Signing in failed: ${d.error}`, 'auth');
+      if (failed)
+        note(
+          state,
+          at,
+          'error',
+          `Signing in failed: ${String(d.error).replace(/\s+/g, ' ').trim()} Run the login command in a terminal, then send the message again.`,
+          'auth'
+        );
       return;
     }
     case 'keep_alive':
@@ -513,6 +523,7 @@ function assistant(state, message, parent, at, wrapper) {
     if (!row && block.id) row = state.tools.get(block.id);
     if (!row) {
       row = blockRow(state, id, block, parent, at, false);
+      if (row) row.wire = wrapper?.uuid ?? null;
       if (row) row.final = true;
       // Claude Code's own answer to a slash command, not the model's words.
       if (row && message.model === '<synthetic>') row.synthetic = true;
@@ -523,6 +534,7 @@ function assistant(state, message, parent, at, wrapper) {
     }
     row.final = true;
     row.streaming = false;
+    row.wire = wrapper?.uuid ?? row.wire ?? null;
     if (row.kind === 'text') row.text = block.text ?? row.text;
     else if (row.kind === 'thinking') {
       row.text = block.thinking ?? row.text;
@@ -566,8 +578,9 @@ function toolResult(state, toolId, content, isError, structured, at, meta) {
         ? 'interrupted'
         : 'denied';
     if (meta.user_feedback) row.feedback = meta.user_feedback;
-  } else if (isError && meta?.permission_decision?.decision === 'reject') {
-    // Refused by a rule before it could run (a Read of a denied path, say).
+  } else if (isError && (meta?.permission_decision?.decision === 'reject' || row.deniedBy)) {
+    // Refused before it could run, by a rule (a Read of a denied path, say) or by what
+    // `permission_denied` named a moment ago.
     row.state = 'denied';
   } else if (isError && typeof content === 'string') {
     if (
@@ -1017,6 +1030,8 @@ function system(state, d, at) {
       };
       return;
     case 'api_error':
+      // In a conversation read back from its file this is a retry long over.
+      if (state.history.loading) return;
       run.retry = {
         attempt: d.retry_attempt,
         max: d.max_retries,
@@ -1156,6 +1171,9 @@ function system(state, d, at) {
     case 'model_refusal_fallback':
     case 'model_refusal_no_fallback':
     case 'model_consent_fallback':
+      // What the refusing model had begun to say is taken back: the answer comes again
+      // from the other model.
+      for (const uuid of d.retracted_message_uuids ?? []) retract(state, uuid);
       return void note(
         state,
         at,
@@ -1208,7 +1226,6 @@ function system(state, d, at) {
     case 'session_metadata':
     case 'dev_intent':
     case 'per_turn_effort_changed':
-    case 'ui_notify_cancel':
     case 'vcs_state_changed':
       if (d.subtype === 'vcs_state_changed') state.vcs = (state.vcs ?? 0) + 1;
       return;
@@ -1217,14 +1234,27 @@ function system(state, d, at) {
       else state.pluginStatus.delete(d.plugin ?? 'plugin');
       return;
     case 'ui_toast':
-    case 'ui_notify':
+    case 'ui_notify': {
+      // A notification with the same sender and key replaces the one before it.
+      const from = d.source ?? d.plugin ?? null;
+      if (d.key) for (const t of state.toasts) if (t.from === from && t.key === d.key) t.cancelled = true;
       state.toasts.push({
         key: d.key ?? `p${state.seq}`,
+        from,
         text: d.title ? `${d.title}: ${d.text ?? ''}` : d.text,
         plugin: d.plugin,
         at,
+        // One for later (ui_notify's delay_ms, or `at` on the clock) waits until then.
+        due: d.delay_ms ? at + d.delay_ms : (d.at ?? 0),
+        untilBack: Boolean(d.until_back),
         timeout: d.timeout_ms ?? 6000,
       });
+      return;
+    }
+    case 'ui_notify_cancel':
+      // Taken back: by key, or all of a plugin's when it is removed from the session.
+      for (const t of state.toasts)
+        if (t.from === (d.source ?? d.plugin ?? null) && (!d.key || t.key === d.key)) t.cancelled = true;
       return;
     case 'ui_log':
       return void note(state, at, 'info', d.text, 'plugin', {
@@ -1287,6 +1317,19 @@ function system(state, d, at) {
         `system/${d.subtype}`,
         (state.unknown.get(`system/${d.subtype}`) ?? 0) + 1
       );
+  }
+}
+
+// Takes the rows of one message out of the transcript (top level only: a subagent's
+// refusal stays with its own rows).
+function retract(state, uuid) {
+  if (!uuid) return;
+  const gone = state.items.filter(row => row.wire === uuid);
+  if (!gone.length) return;
+  state.items = state.items.filter(row => row.wire !== uuid);
+  for (const row of gone) {
+    state.byId.delete(row.id);
+    if (row.toolId) state.tools.delete(row.toolId);
   }
 }
 

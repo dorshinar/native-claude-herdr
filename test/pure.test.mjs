@@ -1,6 +1,6 @@
 // node --test test/
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { highlight, languageOf } from '../mod/highlight.js';
@@ -234,17 +234,12 @@ test('store: image fixture', () => {
 });
 
 test('store: every fixture replays without unknown message types', () => {
-  for (const name of [
-    'tools',
-    'permission',
-    'question',
-    'plan',
-    'subagent',
-    'interrupt',
-    'slash',
-    'image',
-    'errors',
-  ]) {
+  // Every recorded log in fixtures/, so that a new one is tried without being named here.
+  const names = readdirSync(new URL('../fixtures/', import.meta.url))
+    .filter(file => file.endsWith('.jsonl'))
+    .map(file => file.slice(0, -6));
+  assert.ok(names.length >= 9);
+  for (const name of names) {
     const s = load(name);
     assert.deepEqual([...s.unknown.keys()], [], name);
     assert.ok(

@@ -1479,6 +1479,26 @@ function noticeRow(v, row) {
             ? 'eye'
             : 'layers'
           : 'info';
+  if (row.plugin) {
+    // A plugin's words: under its name, so they cannot pass for the app's own, and as
+    // plain text, never as markup.
+    const lines = String(row.text).split('\n').slice(0, 40);
+    return h_flex()
+      .id(`${v.key}-${row.id}`)
+      .w_full()
+      .gap(8)
+      .items_start()
+      .text_size(SIZE.small)
+      .text_color(color)
+      .child(div().pt(2).child(icon(glyph, 12, color)))
+      .child(div().flex_none().child(`${row.plugin}:`))
+      .child(
+        v_flex()
+          .flex_1()
+          .min_w(0)
+          .children(lines.map(line => div().child(line || ' ')))
+      );
+  }
   if (row.subtype === 'command_output' || String(row.text).includes('\n')) {
     return h_flex()
       .id(`${v.key}-${row.id}`)
@@ -1505,8 +1525,7 @@ function noticeRow(v, row) {
     .text_size(SIZE.small)
     .text_color(color)
     .child(icon(glyph, 12, color))
-    // A plugin's line goes under its name, so it cannot pass for the app's own.
-    .child(div().flex_1().min_w(0).child(row.plugin ? `${row.plugin}: ${row.text}` : row.text));
+    .child(div().flex_1().min_w(0).child(row.text));
 }
 
 function rule(v, id, label, onClick, open) {

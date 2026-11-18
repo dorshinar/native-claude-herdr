@@ -189,6 +189,21 @@ export default class MyClaude extends View {
       if (this.alert && Date.now() - this.alert.at > 900) this.fireAlert();
       this.session.tick();
       this.composer.saveDraft();
+      // A pane opened with a slot of its own learns its tab the first time it is on
+      // screen: the tab being shown is the one it is drawn in.
+      if (this.p && !this.p.tab && !this.p.fixture && Date.now() - this.lastRender < 1500) {
+        const shown = spaces().find(x => x.active)?.tabs.find(t => t.active)?.id ?? null;
+        if (shown && panes().some(x => x.mod === MOD_NAME && x.tab === shown)) {
+          this.p.tab = shown;
+          this.published = undefined;
+          this.publish(this.standing());
+        }
+      }
+      // Looked at again: what finished unseen is not news any more.
+      if (this.unseenDone && Date.now() - this.lastRender < 1500 && appWindow()?.active !== false) {
+        this.unseenDone = false;
+        this.publish(this.standing());
+      }
       if (this.statusDue) this.refreshStatusLine();
       // A read loop that went silent is replaced by a new one, from where it stopped. So
       // is one whose calls the app just cancelled: it does that to every copy of a mod
@@ -243,7 +258,7 @@ export default class MyClaude extends View {
       };
       localStorage.setItem(key, JSON.stringify(known));
     }
-    return { ...known, ...p, slot: known.slot };
+    return { ...known, ...p, slot: known.slot, tab };
   }
 
   async close() {
@@ -251,6 +266,9 @@ export default class MyClaude extends View {
     this.composer?.saveDraft();
     this.session.close();
     if (this.p.fixture) return;
+    // A closed pane says nothing: its word must not stay behind as "working".
+    this.published = undefined;
+    this.publish(null);
     try {
       // Never wake a daemon just to tell it nobody is looking.
       await this.session.send({ op: 'detach' }, 2000, { revive: false });
@@ -331,7 +349,8 @@ export default class MyClaude extends View {
     else if (settled && this.was.busy && !busy && !ask && !lastOf(s, 'turn')?.interrupted)
       this.alert = { kind: 'done', at: Date.now() };
     this.was = { busy, ask };
-    this.publish(ask ? 'blocked' : busy ? 'working' : 'idle');
+    if (busy) this.unseenDone = false;
+    this.publish(this.standing());
     // The folder's file list is read once ahead of the first "@".
     const folder = s.session.cwd ?? this.p.cwd ?? null;
     if (folder && !this.warmed && !this.p.fixture) {
@@ -424,7 +443,9 @@ export default class MyClaude extends View {
 
   // Herdr knows the status of agents in terminals, not of a mod pane. So that a sidebar
   // can show it all the same, each native pane keeps its word under one shared key:
-  // shared("my-claude.status") = { [slot]: { status, title, cwd, machine, at } }.
+  // shared("my-claude.status") = { [slot]: { status, space, tab, title, cwd, machine, at } }.
+  // `status` is one of Herdr's own words: "working", "blocked", "done" (finished while
+  // nobody looked), "idle". `space` is the space's id when the pane knows its tab.
   publish(status) {
     if (status === this.published || this.p.fixture || checking()) return;
     this.published = status;
@@ -432,14 +453,25 @@ export default class MyClaude extends View {
     const all = { ...(shared('my-claude.status') ?? {}) };
     const day = Date.now() - 24 * 60 * 60 * 1000;
     for (const [slot, entry] of Object.entries(all)) if (!entry || entry.at < day) delete all[slot];
-    all[this.slot] = {
-      status,
-      title: s.session.title ?? null,
-      cwd: this.cwd ?? this.p.cwd ?? null,
-      machine: this.p.machine ?? null,
-      at: Date.now(),
-    };
+    const tab = this.p.tab ?? null;
+    if (status === null) delete all[this.slot];
+    else
+      all[this.slot] = {
+        status,
+        space: tab ? (spaces().find(x => x.tabs.some(t => t.id === tab))?.id ?? null) : null,
+        tab,
+        title: s.session.title ?? null,
+        cwd: this.cwd ?? this.p.cwd ?? null,
+        machine: this.p.machine ?? null,
+        at: Date.now(),
+      };
     setShared('my-claude.status', all);
+  }
+
+  // What the pane says of itself now: a turn that ended unseen stays "done" until looked at.
+  standing() {
+    const s = this.session.state;
+    return s.asks[0] ? 'blocked' : isBusy(s) ? 'working' : this.unseenDone ? 'done' : 'idle';
   }
 
   // A sound and a note when Claude needs the person or finished, and this pane is not in view.
@@ -450,6 +482,10 @@ export default class MyClaude extends View {
     const seen =
       Date.now() - this.lastRender < 1500 && appWindow()?.active !== false;
     if (seen) return;
+    if (alert.kind === 'done') {
+      this.unseenDone = true;
+      this.publish(this.standing());
+    }
     const s = this.session.state;
     const folder = String(this.cwd ?? '');
     const title =

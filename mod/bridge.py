@@ -936,6 +936,7 @@ class Daemon:
         self.note("history_begin", session_id=session_id, count=len(entries), path=path)
         for e in entries:
             self.log.append("h", e, limit=16000)
+        self.replay_workflows(path, entries)
         title = None
         for key in ("custom-title", "ai-title", "summary"):
             e = extras.get(key)
@@ -946,6 +947,31 @@ class Daemon:
         if title:
             self.title = title
         self.note("history_end", session_id=session_id, title=title, cost=(extras.get("cost-state") or {}).get("totalCostUSD"))
+
+    def replay_workflows(self, path, entries):
+        """A workflow's phases and agents are not in the session's file. Its run keeps them
+        beside it (<session>/workflows/<run id>.json): told to the pane the way a live run
+        tells them, so the row of a past run shows what a running one showed."""
+        folder = os.path.join(os.path.splitext(path)[0], "workflows")
+        for e in entries:
+            res = e.get("toolUseResult")
+            if not (isinstance(res, dict) and res.get("taskType") == "local_workflow" and res.get("taskId")):
+                continue
+            run_id = str(res.get("runId") or "")
+            if not re.fullmatch(r"[\w.-]+", run_id):
+                continue
+            run = read_json(os.path.join(folder, run_id + ".json"), None)
+            if not isinstance(run, dict) or not isinstance(run.get("workflowProgress"), list):
+                continue
+            content = (e.get("message") or {}).get("content")
+            tool_id = next((b.get("tool_use_id") for b in content if isinstance(b, dict) and b.get("type") == "tool_result"), None) \
+                if isinstance(content, list) else None
+            base = {"type": "system", "task_id": res["taskId"], "tool_use_id": tool_id}
+            self.log.append("c", dict(base, subtype="task_started", task_type="local_workflow", skip_transcript=True,
+                                      workflow_name=run.get("workflowName"), description=run.get("summary")))
+            self.log.append("c", dict(base, subtype="task_progress", description=run.get("summary"),
+                                      workflow_progress=run["workflowProgress"]))
+            self.log.append("c", dict(base, subtype="task_updated", patch={"status": run.get("status") or "completed"}))
 
     def write(self, obj):
         # A message that arrives while Claude is being started (the history is read and

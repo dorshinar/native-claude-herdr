@@ -395,3 +395,15 @@ test('store: a watch event is a note and does not end its task', async () => {
   assert.equal(state.tasks.get('m1').status, 'running');
   assert.equal(state.tasks.get('m1').events, 2);
 });
+
+test('a notebook cell added or deleted has no phantom line', async () => {
+  const { diffLines } = await import('../mod/tools.js');
+  const added = diffLines({ name: 'NotebookEdit', input: { edit_mode: 'insert', new_source: 'x = 1' }, result: null });
+  assert.deepEqual(added.map(l => l.type), ['add']);
+  const gone = diffLines({
+    name: 'NotebookEdit',
+    input: { edit_mode: 'delete' },
+    result: { structured: { old_source: 'a\nb' } },
+  });
+  assert.deepEqual(gone.map(l => l.type), ['del', 'del']);
+});

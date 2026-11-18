@@ -1,2 +1,5 @@
 #!/bin/sh
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+[ -f "$ROOT/.sandbox-env" ] && . "$ROOT/.sandbox-env"
+[ -n "${MC_DISPLAY:-}" ] && export MC_X_DISPLAY=":$MC_DISPLAY"
 exec python3 "$(dirname "$0")/xinput.py" "$@"

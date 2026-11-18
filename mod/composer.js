@@ -538,8 +538,13 @@ export class Composer {
     const had = this.fileLists.get(key);
     if (had) {
       this.fileItems = had;
+      this.listIsDirs = dir;
       return;
     }
+    // A folder list is exact for what is typed: the one before it must not be picked from
+    // while the new one is on its way. The same when "@" files and folders change places.
+    if (dir || this.listIsDirs !== dir) this.fileItems = [];
+    this.listIsDirs = dir;
     if (checking()) return;
     const seq = (this.fileSeq += 1);
     cx.timer.after(SEARCH_MS, cx => {

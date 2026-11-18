@@ -729,7 +729,7 @@ function user(state, d, at, historical) {
   if (told !== null) {
     const id = tag(told, 'task-id');
     // A watch that saw something: the task goes on, Claude is woken with what it saw.
-    const event = tag(told, 'event');
+    const event = tag(told, 'status') === null ? tag(told, 'event') : null;
     if (event !== null) {
       const record = id ? (state.tasks.get(id) ?? {}) : {};
       if (id) task(state, id, { id, events: (record.events ?? 0) + 1, lastEvent: event });

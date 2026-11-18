@@ -548,8 +548,9 @@ export class Session {
     return uuid;
   }
 
-  control(request, wait = 0) {
-    return this.send({ op: 'control', request, wait }, (wait + 30) * 1000);
+  // `revive: false` for what must not start a sleeping conversation's process again.
+  control(request, wait = 0, options) {
+    return this.send({ op: 'control', request, wait }, (wait + 30) * 1000, options);
   }
 
   respond(requestId, response) {

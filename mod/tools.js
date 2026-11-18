@@ -172,8 +172,10 @@ export function diffLines(row) {
           : [];
   edits.forEach((edit, index) => {
     if (index > 0) lines.push({ type: 'gap', text: '' });
-    const before = String(edit.old_string ?? '').split('\n');
-    const after = String(edit.new_string ?? '').split('\n');
+    // Nothing on a side is no lines, not one empty line (a cell added or deleted).
+    const linesOf = text => (text === '' ? [] : text.split('\n'));
+    const before = linesOf(String(edit.old_string ?? ''));
+    const after = linesOf(String(edit.new_string ?? ''));
     let head = 0;
     while (
       head < before.length &&

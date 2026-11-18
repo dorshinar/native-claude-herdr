@@ -12,13 +12,16 @@
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# A checkout with its own sandbox (a second worktree, working beside the first) says so in
+# .sandbox-env: MC_SANDBOX (folder), MC_DISPLAY (X display number), MC_HC_SESSION.
+[ -f "$ROOT/.sandbox-env" ] && . "$ROOT/.sandbox-env"
 SB=${MC_SANDBOX:-$HOME/.cache/my-claude-sandbox}
 APP="$SB/app/herdr-app/herdr-app"
 DISPLAY_NUM=${MC_DISPLAY:-97}
 SIZE=${MC_SIZE:-1500x980}
 
 export HERDR_APP_HOME="$SB/home"
-export HC_SESSION=mc-sandbox
+export HC_SESSION=${MC_HC_SESSION:-mc-sandbox}
 export RUST_BACKTRACE=1
 
 x_env() {

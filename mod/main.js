@@ -761,7 +761,9 @@ export default class MyClaude extends View {
       if (this.sheet === 'status')
         cx.spawn(async cx => {
           try {
-            const reply = await this.session.control({ subtype: 'get_status' }, 15);
+            const reply = await this.session.control({ subtype: 'get_status' }, 15, {
+              revive: false,
+            });
             if (reply.response?.subtype === 'success')
               this.statusInfo = reply.response.response ?? null;
           } catch {
@@ -793,8 +795,8 @@ export default class MyClaude extends View {
     else if (name === 'worktree') {
       // As `claude --worktree`: a new conversation, in a new worktree of this repository.
       const wanted = args.trim();
-      if (wanted && !/^[\w.-]+$/.test(wanted))
-        this.error = 'A worktree name has letters, digits, dots, dashes';
+      if (wanted && !/^[A-Za-z0-9][\w.-]*$/.test(wanted))
+        this.error = 'A worktree name starts with a letter or digit; then letters, digits, dots, dashes';
       else {
         this.open.clear();
         this.cache.clear();
@@ -2161,7 +2163,10 @@ export default class MyClaude extends View {
     }
     const began = Date.now();
     const s = this.session.state;
-    this.cwd = s.session.cwd ?? this.p.cwd ?? null;
+    const folderNow = s.session.cwd ?? this.p.cwd ?? null;
+    // Rows show paths relative to the folder: a new folder, a new description of each.
+    if (folderNow !== this.cwd && this.cwd !== undefined) this.cache.clear();
+    this.cwd = folderNow;
     this.composer.takeReturned(cx);
     const all = s.items;
     // `skip` newest rows are left out while the person reads further back than one

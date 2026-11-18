@@ -781,6 +781,7 @@ class Daemon:
         self.fork_next = False  # the next start of Claude forks the session it resumes
         self.worktree_next = opts.pop("worktree", None)  # one new conversation in a worktree
         self.ask_where = False
+        self.fresh = False
         self.status_line = None  # the person's statusLine setting, once the settings were read
         self.status_text = None
         self.status_lock = threading.Lock()
@@ -858,16 +859,17 @@ class Daemon:
             if self.fork_next:
                 argv.append("--fork-session")
             self.fork_next = False
-        elif o.get("continue"):
-            argv.append("--continue")
         elif self.worktree_next:
             # A new conversation in a git worktree of its own, once; Claude Code names it
             # when no name is given. Where it is, is asked when it runs (see "where").
             argv.append("--worktree")
-            if isinstance(self.worktree_next, str):
+            if isinstance(self.worktree_next, str) and re.fullmatch(r"[A-Za-z0-9][\w.-]*", self.worktree_next):
                 argv.append(self.worktree_next)
-            self.worktree_next = None
             self.ask_where = True
+        elif o.get("continue"):
+            argv.append("--continue")
+        # Asked for once: a conversation that is picked up again is where it is.
+        self.worktree_next = None
         for flag, key in (("--model", "model"), ("--permission-mode", "mode"), ("--effort", "effort"), ("--name", "name")):
             if o.get(key):
                 argv += [flag, str(o[key])]
@@ -883,6 +885,7 @@ class Daemon:
         self.up.clear()
         self.exit = None
         self.branch = None  # noted again: the pane starts over with each start
+        self.fresh = not resume  # its file, once there, holds nothing the pane has seen
         if resume:
             self.replay_history(resume, self.opts.get("at"))
         else:
@@ -1262,11 +1265,15 @@ class Daemon:
                 if sid != self.session_id or not path or not os.path.exists(path):
                     found = find_transcript(self.session_id, self.cwd)
                     if not found:
-                        nap = 5.0  # a conversation has no file before its first turn
+                        nap = 2.0  # a conversation has no file before its first turn
                         continue
-                    # What the file holds by now is the past: shown as history, or seen live.
-                    path, sid, offset = found, self.session_id, os.path.getsize(found)
-                    continue
+                    if sid == self.session_id and path:
+                        path = found  # the same file, moved with the conversation (/cd)
+                    else:
+                        # What a picked-up conversation's file holds is the past, shown as
+                        # history; a new conversation's file is read from its start.
+                        path, sid = found, self.session_id
+                        offset = 0 if self.fresh else os.path.getsize(found)
                 size = os.path.getsize(path)
                 if size <= offset:
                     offset = size
@@ -1699,6 +1706,10 @@ def cmd_ensure(slot, args):
     given = json.loads(base64.b64decode(args["opts"]).decode("utf-8")) if args.get("opts") else {}
     kept = dict(old.get("opts") or {})
     opts = dict(kept, **given) if args.get("restart") or not old.get("session_id") else dict(given, **kept)
+    # A pane's "start in a worktree" is for its first conversation only: not again for a
+    # slot that has one, or that already moved into its worktree.
+    if old.get("session_id") or kept.get("moved"):
+        opts.pop("worktree", None)
     cwd = args.get("cwd") or opts.get("cwd") or old.get("cwd") or os.path.expanduser("~")
     # A conversation moved with /cd lives in its new folder, wherever its pane was opened.
     if kept.get("moved") and kept.get("cwd") and os.path.isdir(kept["cwd"]) and not args.get("restart"):

@@ -1,10 +1,24 @@
-# For the morning
+# Where it stands
 
-## What happened
+Last written 2026-11-18, after the second round of work. PLAN.md has the phases and what is
+next, FEATURES.md the full list with status (87 done, 16 partly, 8 not built, 1 n/a),
+LOG.md every finding.
 
-The night run stopped at 16:29 on 2026-11-17, minutes after you left, and resumed at 08:14 on
-the 18th when you wrote. So this is one morning of work, not a night's. PLAN.md has the phases,
-FEATURES.md the full list with status (74 done, 23 partly, 14 not built), LOG.md every finding.
+## The copy on your Mac is behind
+
+The link from the cloudtop to the Mac went down mid-morning (`hc exec --on dorshinar-mac`
+gets no answer), so the mod installed on the Mac is the first morning's build. Everything
+under "New in the second round" is only on the cloudtop until this runs with the link up:
+
+```bash
+~/Code/herdr-my-claude/tools/install.sh
+```
+
+The link comes back when the Mac's ssh master to the cloudtop does (on the Mac):
+
+```bash
+ssh -O check dorshinar || ssh -o ControlMaster=auto -o ControlPersist=yes dorshinar true
+```
 
 ## How to try it
 
@@ -34,30 +48,67 @@ herdr-app do tab.new --name claude --mod my-claude \
 - `slot`: a name of your choice (a-z 0-9 - _, up to 28), one per pane. A pane opened without
   props is known by its tab, so only one prop-less native pane per tab.
 - Other props: `opts` (`{"model": "...", "mode": "plan", "effort": "high"}`), `font` (a font
-  family for Claude's prose).
+  family for Claude's prose). What you choose in the pane later (mode, model) outlives them.
 - It is an ordinary Claude Code session: `claude --resume <id>` in a terminal continues it,
   `/resume` in the pane lists the folder's sessions (terminal ones too), `/terminal` moves
   the conversation to a terminal beside the pane.
 - The daemon behind a pane is an hc terminal on Claude's machine named `mc-<slot>`:
   `hc read mc-<slot>` shows its short log, `hc ls` its status (working / blocked / idle),
   `hc wait mc-<slot>` waits for the turn. It stops itself 30 minutes after the last look
-  when Claude is idle; the next message wakes it and resumes the conversation.
+  when Claude is idle. A pane that opens on a sleeping conversation shows it as it was and
+  starts nothing; the next message wakes it.
 
-In the pane: Enter sends, Shift+Enter new line, Esc stops Claude (or answers a prompt
-"no"), Shift+Tab next mode, `/` commands and skills, `@` files, `!` a shell command, ↑ earlier
-prompts, Cmd+V or drop for pictures and files, 1 2 3 on a prompt. `/help` lists the rest.
+## In the pane
+
+| Key | Does |
+|---|---|
+| Enter, Shift+Enter | send, new line |
+| Esc | stop Claude, or answer a prompt "no" |
+| Shift+Tab | next permission mode |
+| `/` `@` `!` | commands and skills, files, a shell command |
+| ↑ ↓ | earlier prompts (empty box) |
+| Cmd+V, drop | pictures and files; a long pasted text folds into `[Pasted text #1 +40 lines]` |
+| 1 2 3 | answer a prompt |
+| PgUp PgDn | your message before, after; with Shift: the top, the end |
+| Ctrl+O | unfold every tool call and thought, or fold them back |
+
+The pane's own commands (`/help` lists them): `/clear /resume /model /mode /effort /context
+/usage /copy /export /rewind /fork /tasks /background /diff /mcp /permissions /hooks /memory
+/terminal /status /stop /restart`. Everything else that starts with `/` goes to Claude Code.
+
+## New in the second round
+
+- **Background work.** The header chip and `/tasks` list background commands and agents,
+  with live output and Stop. A running command or agent gets a "background" button (Ctrl+B
+  in the terminal). The transcript says when background work ends.
+- **Rewind and fork.** The small arrow under each of your messages (or `/rewind`): restore
+  code, conversation or both to before that message, or fork from there. `/fork` copies the
+  whole conversation.
+- **Files.** Paths open in a file view over the transcript: the icon on Read / Edit / Write
+  rows, `path:line` written in prose, file links.
+- **Diagrams.** Gantt, quadrant, journey, kanban, git graph, timeline, class and ER are
+  drawn now (flowchart, state, mindmap, sequence, pie, xy were before).
+- **Sheets.** `/usage`, `/context`, `/diff`, `/mcp` (reconnect, turn off), `/permissions`,
+  `/hooks`, `/memory`, `/export`.
+- **Your status line** (`~/.claude/statusline.sh`) runs on Claude's machine and shows under
+  the box in its colours.
+- **MCP elicitation** is a real form (text, number, choice, yes/no).
+- **Hand-off** to a terminal and back works; a sleeping conversation stays asleep on open.
+- **Sturdier link.** Every call to the far side has a deadline; the reader restarts when
+  another native pane closes (the app cancels a mod's pending calls then).
 
 ## What was checked, and where
 
-| Area | Linux sandbox (real keys and mouse) | Mac sandbox (by command, background window) |
+| Area | Linux sandbox (real keys and mouse) | Mac sandbox (first morning's build) |
 |---|---|---|
 | Streaming, thinking, tools, diffs, markdown, tables | yes | yes, over ssh to the cloudtop |
 | Permission, question and plan cards | yes (keys 1 2 3, Enter, Esc) | drawn only |
 | `/` list, `@` files, ↑ history, Shift+Tab, Esc stop, queue | yes | no |
 | Pictures: attach, upload, Claude reads them | yes | yes, upload over ssh |
-| Paste from the clipboard | no clipboard there | yes, from a named pasteboard, not Cmd+V itself |
-| Mermaid, figures, alerts, bold and italic | yes | yes |
+| Paste from the clipboard | text, with folding | a picture from a named pasteboard, not Cmd+V itself |
+| Mermaid (all kinds), figures, alerts, bold and italic | yes | the first six kinds |
 | Resume sheet, mode / model / effort menus | yes | no |
+| Background tasks, rewind, fork, file view, sheets, status line, form | yes | no (not installed there) |
 | Session on the Mac itself (not remote) | n/a | yes |
 | Sound and notification when not looking | toast seen | not checked |
 
@@ -67,35 +118,33 @@ Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 piece
 ## Please look at these first
 
 - **Typing and keys on the Mac in your real window.** Everything keyboard-driven was
-  exercised on Linux only.
+  exercised on Linux only. PgUp / PgDn are fn+↑ / fn+↓ on a Mac keyboard.
 - **Cmd+V of a screenshot**, and dropping a file on the pane.
-- **The thumbnail of a pasted picture** in the box: in the background test window it showed
-  late (that window only repaints when asked); it should be immediate in a visible one.
 - **A long real session** (`/resume` one of yours): the app interrupts a view that takes over
-  about 50 ms to draw, so the transcript draws 40 rows and pages older ones. On your Mac the
-  numbers may differ; if you ever see "This view could not be re-rendered", tell me.
-- `/terminal` (hand the conversation to a terminal) and `/copy`: built, not exercised.
+  about 50 ms to draw, so the transcript draws 40 rows and pages older ones. If you ever
+  see "This view could not be re-rendered", tell me.
+- **The status line's glyphs**: the branch icon is from a Nerd Font; it shows if the pane's
+  code font (your terminal font) has it.
 
 ## Known gaps
 
-- Mermaid kinds drawn: flowchart, state, mindmap, sequence, pie, xy chart. Gantt, journey,
-  quadrant, kanban, gitGraph, class and ER diagrams show as source.
 - Herdr's sidebar does not know a native pane's status. Herdr counts only terminals with
   panes; the pane publishes `shared("my-claude.status")[slot]` so `my-spaces` could read it
   (a change in your mod, not done).
-- Not built: rewind / checkpoints, fork, export, the usage and rate-limit screens, MCP
-  elicitation forms (a plain card stands in), vim mode, the user status line.
+- Not built: `#` memory shortcut, `/btw`, `@agent` mentions, `/add-dir` and `/cd`, vim mode,
+  worktree sessions. WebSearch rows could not be tried (no web search on Vertex here), plan
+  rate limits neither (they show in `/usage` when the account has them).
+- Scroll keys go by your messages, not by screenfuls: the UI kit can only bring an element
+  into view.
 - In your layout the pane frame is my-composer, which draws its head line ("my-claude") in a
   60 px band under the pane.
-- Once a pane's reader went silent with no error after other panes were closed. I could not
-  reproduce it; a watchdog now restarts a reader that is silent for 24 s (4 s after a send).
 
 ## Where things are
 
-- Source and tests: `~/Code/herdr-my-claude` on the cloudtop (`node --test test/`, 27 pass).
+- Source and tests: `~/Code/herdr-my-claude` on the cloudtop (`node --test test/`, 38 pass).
   `tools/install.sh` copies `mod/` to the Mac and touches the link so open panes reload.
 - Sandbox Herdr on the cloudtop: `tools/sandbox.sh up|shot|sync|down`, keys with `tools/x`.
-  It is still running (display :97, core session `mc-sandbox`) with test sessions in
-  `/tmp/mc-fx`; `tools/sandbox.sh down` stops it.
+  It is still running (display :97, core session `mc-sandbox`) with a live test session in
+  `/tmp/mc-fx` and fixture tabs; `tools/sandbox.sh down` stops it.
 - The Mac test window is closed and its core session stopped. `/tmp/herdr-my-claude-test`
   on the Mac is its leftover home, safe to delete.

@@ -7,6 +7,7 @@
 // Envelope kinds: "c" a message from Claude Code (stream-json), "u" what the pane sent,
 // "b" a note of the bridge itself, "h" a line of the session's transcript file (history).
 
+import { plural } from './format.js';
 import { limitNote, retryCause } from './states.js';
 
 export function createState() {
@@ -1331,7 +1332,7 @@ function system(state, d, at) {
         state,
         at,
         'warning',
-        `Instruction files are large (${d.total_chars} characters in ${d.file_count} files)`,
+        `Instruction files are large (${d.total_chars} characters in ${plural(d.file_count, 'file')})`,
         'instructions'
       );
     case 'session_writes_lost':

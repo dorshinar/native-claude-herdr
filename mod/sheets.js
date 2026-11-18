@@ -13,6 +13,7 @@ import {
   duration,
   money,
   oneLine,
+  plural,
   span,
   stripAnsi,
   tokens,
@@ -324,7 +325,7 @@ function tasksSheet(v, t) {
             : t.bad;
         const detail = [
           task.agent ?? kind,
-          task.usage?.tool_uses ? `${task.usage.tool_uses} tool uses` : null,
+          task.usage?.tool_uses ? plural(task.usage.tool_uses, 'tool use') : null,
           task.usage?.total_tokens
             ? `${tokens(task.usage.total_tokens)} tokens`
             : null,
@@ -1096,7 +1097,7 @@ function mcpRows(v, t, data) {
                     [
                       server.name,
                       server.transport ?? server.config?.type,
-                      server.tools ? `${server.tools.length} tools` : null,
+                      server.tools ? plural(server.tools.length, 'tool') : null,
                       server.source ?? server.scope,
                       server.error ? oneLine(server.error, 80) : null,
                     ]
@@ -1180,7 +1181,7 @@ function skillsText(data) {
   if (!skills.length) return 'No skills.';
   const total = skills.reduce((sum, x) => sum + (x.tokens ?? 0), 0);
   return [
-    `${skills.length} skills, about ${tokens(total)} tokens of descriptions in the context.`,
+    `${plural(skills.length, 'skill')}, about ${tokens(total)} tokens of descriptions in the context.`,
     '',
     '| Skill | From | Tokens | What for |',
     '|---|---|--:|---|',

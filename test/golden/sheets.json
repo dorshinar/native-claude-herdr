@@ -420,12 +420,12 @@
  "skills, nothing said yet": [
   "Skills",
   "esc",
-  "1 skills, about 30 tokens of descriptions in the context.\n\n| Skill | From | Tokens | What for |\n|---|---|--:|---|\n| `tidy` | user | 30 | Tidies. |"
+  "1 skill, about 30 tokens of descriptions in the context.\n\n| Skill | From | Tokens | What for |\n|---|---|--:|---|\n| `tidy` | user | 30 | Tidies. |"
  ],
  "skills, a conversation": [
   "Skills",
   "esc",
-  "1 skills, about 30 tokens of descriptions in the context.\n\n| Skill | From | Tokens | What for |\n|---|---|--:|---|\n| `tidy` | user | 30 | Tidies. |"
+  "1 skill, about 30 tokens of descriptions in the context.\n\n| Skill | From | Tokens | What for |\n|---|---|--:|---|\n| `tidy` | user | 30 | Tidies. |"
  ],
  "skills, Claude Code refuses": [
   "Skills",

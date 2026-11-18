@@ -1,0 +1,577 @@
+// What each row of the transcript shows, part by part, and what has to be unfolded for a
+// part to show. Pure: no host calls.
+//
+// transcript.js draws from this and find.js searches from it, so that what a find stops
+// at is what is there to see. The caps ("show more" after so many lines), the names of the
+// things a click opens and the rules for what a row shows at all are written here, once.
+//
+// A tool call's body is a list of parts (`bodyParts`): each says how it is drawn (`type`,
+// with what that kind of drawing needs) and what of it can be read (`texts`). A text that
+// can be read: { name, text, md, open, more }. `md`: drawn from markdown. `open`: what has
+// to be unfolded for it to show, besides the row itself. `more`: { id, after, limit },
+// lines from `after` on show only once `id` is open, and none past `limit`.
+import { segments } from './markdown.js';
+import {
+  deniedReason,
+  describe,
+  diffLines,
+  errorText,
+  resultImages,
+  resultText,
+} from './tools.js';
+
+export const CAPS = {
+  output: 10, // lines of a tool's output before "show more"
+  command: 6, // of a long command
+  input: 12, // of a call's input, shown as JSON
+  diff: 28,
+  code: 40, // of a file that was read, and of a fenced block in an answer
+  max: 400, // lines shown once "show more" is open: nothing past them shows
+  links: 10, // search results before "show more"
+  linksMax: 60, // and after it
+  steps: 15, // steps of an agent shown before "N earlier steps"
+  userLong: 16, // a message of the person with more lines than this is folded
+  userHead: 12, // to this many
+  notice: 40, // lines of a plugin's note
+};
+
+// The names of what a click opens (`v.open` in the pane) and of the rows' elements.
+export const ids = {
+  tool: (key, row) => `${key}-tool-${row.id}`,
+  thinking: (key, row) => `${key}-think-${row.id}`,
+  userAll: (key, row) => `${key}-user-all-${row.id}`,
+  md: (key, row, index) => `${key}-md-${row.id}-${index}`,
+  row: (key, row) => `${key}-${row.id}`, // a summary of a compaction, a `!` command, a note
+  all: id => `${id}:all`, // the "show more" of the block named `id`
+  prompt: id => `${id}:prompt`, // an agent's prompt
+  steps: id => `${id}:steps`, // an agent's earlier steps
+};
+
+const lines = (name, text, more = null, open = []) => ({
+  name,
+  text: String(text ?? ''),
+  md: false,
+  open,
+  more,
+});
+const prose = (name, text, open = []) => ({
+  name,
+  text: String(text ?? ''),
+  md: true,
+  open,
+  more: null,
+});
+const fold = (id, after, limit = CAPS.max) => ({
+  id: ids.all(id),
+  after,
+  limit,
+});
+const flat = text => String(text ?? '').replace(/\s*\n\s*/g, ' ');
+
+// -- the parts of a tool call's body -----------------------------------------------------------
+
+// Plain lines in the code font, folded after `cap` lines.
+const pre = (name, id, text, { tone = 'muted', cap = CAPS.output } = {}) => ({
+  type: 'pre',
+  id,
+  text,
+  tone,
+  cap,
+  texts: () => [lines(name, text, fold(id, cap))],
+});
+
+// Markdown in a box: "quiet" for what a tool answered, "plan" for a plan to approve.
+const box = (name, id, text, look = 'quiet') => ({
+  type: 'box',
+  id,
+  text,
+  look,
+  texts: () => [prose(name, text)],
+});
+
+// The steps of an agent that show: the last ones, or all once "earlier steps" is open.
+export function shownSteps(every, all) {
+  return all || every.length <= CAPS.steps ? every : every.slice(-CAPS.steps);
+}
+
+// Whether an agent's last words, already among its rows, are its report.
+function saidLast(kids, report) {
+  for (let i = kids.length - 1; i >= 0; i -= 1)
+    if (kids[i].kind === 'text')
+      return String(kids[i].text ?? '').trim() === String(report).trim();
+  return false;
+}
+
+// What a to-do line says: what is being done while it is, else what is to do.
+export const todoText = todo =>
+  todo.status === 'in_progress' && todo.activeForm
+    ? todo.activeForm
+    : (todo.content ?? '');
+
+// A review's finding as the row shows it. Read while still being typed: every field may be
+// missing or half there.
+export function findingOf(raw) {
+  const f = {};
+  for (const [key, value] of Object.entries(raw ?? {}))
+    f[key] = typeof value === 'object' ? '' : String(value ?? '');
+  const state = f.outcome || f.verdict || '';
+  return {
+    file: f.file ?? '',
+    line: f.line ?? '',
+    where: `${f.file ?? ''}${f.line ? `:${f.line}` : ''}`,
+    short: f.short_summary ?? '',
+    summary: f.summary ?? '',
+    state,
+    label: [f.category, state.toLowerCase().replace(/_/g, ' ')]
+      .filter(Boolean)
+      .join(' · '),
+    risk: f.failure_scenario ? `Goes wrong when: ${f.failure_scenario}` : '',
+  };
+}
+
+// A workflow's phases in order, each with its agents; phases not started yet are listed
+// too, so the whole plan shows from the start.
+function workflowGroups(d) {
+  const titles = new Map((d.phases ?? []).map(p => [p.index, p.title]));
+  const groups = new Map();
+  for (const a of d.agents ?? []) {
+    const key = a.phaseIndex ?? 0;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(a);
+  }
+  for (const p of d.phases ?? [])
+    if (!groups.has(p.index)) groups.set(p.index, []);
+  return [...groups.keys()]
+    .sort((a, b) => a - b)
+    .map(key => ({
+      title: titles.get(key) ?? groups.get(key)[0]?.phaseTitle ?? 'Agents',
+      agents: groups.get(key).map(a => ({
+        ...a,
+        label: a.label ?? a.promptPreview ?? `agent ${a.index}`,
+      })),
+    }));
+}
+
+// What unfolding a tool call shows: { parts, stacked }. `d` is what tools.js says of the
+// call, `id` its name (`ids.tool`). `stacked`: the body is a column of parts, even of one.
+// `depth`: how deep inside agents the call is; `allSteps`: an agent's earlier steps are
+// open. Each part: { type, … , texts() }.
+export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
+  const err = row.state === 'error' ? errorText(row) : '';
+  const failed = () => [pre('error', `${id}-err`, err, { tone: 'bad' })];
+  const one = parts => ({ parts, stacked: false });
+  const column = parts => ({ parts, stacked: true });
+  switch (d.body) {
+    case 'output': {
+      const parts = [];
+      if (d.command && (d.command.includes('\n') || d.command.length > 90))
+        parts.push(
+          pre('command', `${id}-cmd`, `$ ${d.command}`, {
+            tone: 'foreground',
+            cap: CAPS.command,
+          })
+        );
+      const out = err || d.output;
+      if (out && out.trim())
+        parts.push(
+          pre(err ? 'error' : 'output', `${id}-out`, out, {
+            tone: err ? 'bad' : 'muted',
+          })
+        );
+      else if (row.result && !d.background)
+        parts.push({ type: 'note', text: '(no output)' });
+      if (d.background && d.taskId)
+        parts.push({
+          type: 'background',
+          id: `${id}-bg-out`,
+          taskId: d.taskId,
+          running: d.running,
+        });
+      return column(parts);
+    }
+    case 'diff':
+      if (err) return one(failed());
+      return one([
+        {
+          type: 'diff',
+          id,
+          texts: () => [
+            lines(
+              'diff',
+              diffLines(row)
+                .map(line => line.text)
+                .join('\n'),
+              fold(id, CAPS.diff)
+            ),
+          ],
+        },
+      ]);
+    case 'code':
+      if (err) return one(failed());
+      if (!d.code) return one([]);
+      return one([
+        {
+          type: 'code',
+          id,
+          code: d.code,
+          path: d.path,
+          startLine: d.startLine ?? 1,
+          texts: () => [lines('code', d.code, fold(id, CAPS.code))],
+        },
+      ]);
+    case 'workflow': {
+      const groups = workflowGroups(d);
+      return one([
+        {
+          type: 'workflow',
+          id,
+          groups,
+          // (The row cuts a long label and a long result short: found all the same.)
+          texts: () => [
+            lines(
+              'workflow',
+              groups
+                .flatMap(g => [
+                  g.title,
+                  ...g.agents.flatMap(a => [
+                    flat(a.label),
+                    flat(a.resultPreview),
+                  ]),
+                ])
+                .filter(Boolean)
+                .join('\n')
+            ),
+          ],
+        },
+      ]);
+    }
+    case 'list':
+      if (err) return one(failed());
+      if (!d.list?.length) return one([]);
+      return one([
+        pre(
+          'list',
+          `${id}-list`,
+          d.list
+            .map(x => (typeof x === 'string' ? x : JSON.stringify(x)))
+            .join('\n')
+        ),
+      ]);
+    case 'links': {
+      // Search results, two lines each for a find (what it is called, where it is), and
+      // under them what the search itself answered.
+      const links = (d.links ?? []).slice(0, CAPS.linksMax);
+      const said = d.text && d.text.trim() ? d.text : '';
+      return one([
+        {
+          type: 'links',
+          id,
+          links,
+          count: (d.links ?? []).length,
+          said,
+          saidId: `${id}-said`,
+          texts: () => [
+            lines(
+              'links',
+              links
+                .map(link => `${flat(link.title)}\n${flat(link.url)}`)
+                .join('\n'),
+              {
+                id: ids.all(id),
+                after: CAPS.links * 2,
+                limit: CAPS.linksMax * 2,
+              }
+            ),
+            prose('answer', said),
+          ],
+        },
+      ]);
+    }
+    case 'findings': {
+      const findings = (d.findings ?? []).map(findingOf);
+      return one([
+        {
+          type: 'findings',
+          id,
+          findings,
+          texts: () => [
+            lines(
+              'findings',
+              findings
+                .flatMap(f => [
+                  f.where,
+                  f.short || f.summary,
+                  f.label,
+                  f.short && f.summary ? f.summary : '',
+                  f.risk,
+                ])
+                .filter(Boolean)
+                .map(flat)
+                .join('\n')
+            ),
+          ],
+        },
+      ]);
+    }
+    case 'none':
+      return one(err ? failed() : []);
+    case 'todos': {
+      const todos = d.todos ?? [];
+      return one([
+        {
+          type: 'todos',
+          id,
+          todos,
+          texts: () => [
+            lines('todos', todos.map(todoText).map(flat).join('\n')),
+          ],
+        },
+      ]);
+    }
+    case 'question': {
+      const answers = d.answers ?? {};
+      const questions = (d.questions ?? []).map(q => ({
+        question: q.question ?? '',
+        answer: answers[q.question]
+          ? [answers[q.question]].flat().join(', ')
+          : '',
+      }));
+      return one([
+        {
+          type: 'question',
+          id,
+          questions,
+          answered: Boolean(row.result),
+          texts: () => [
+            lines(
+              'question',
+              questions
+                .map(q => `${flat(q.question)}\n${flat(q.answer)}`)
+                .join('\n')
+            ),
+          ],
+        },
+      ]);
+    }
+    case 'plan':
+      return one(d.plan ? [box('plan', `${id}-plan`, d.plan, 'plan')] : []);
+    case 'agent': {
+      // What the agent did is its own rows, each drawn and searched as a row.
+      const every = row.children ?? [];
+      const parts = [];
+      if (d.prompt)
+        parts.push({
+          type: 'prompt',
+          id: ids.prompt(id),
+          text: d.prompt,
+          texts: () => [prose('prompt', d.prompt, [ids.prompt(id)])],
+        });
+      if (every.length)
+        parts.push({ type: 'steps', id: ids.steps(id), rows: every });
+      if (err) parts.push(...failed());
+      if (
+        d.report &&
+        row.state === 'done' &&
+        depth === 0 &&
+        !saidLast(shownSteps(every, allSteps), d.report)
+      )
+        parts.push(box('report', `${id}-report`, d.report));
+      return column(parts);
+    }
+    case 'images': {
+      const images = resultImages(row.result);
+      if (!images.length) return one(err ? failed() : []);
+      return one([{ type: 'images', images }]);
+    }
+    case 'text': {
+      const said = err || d.text || resultText(row.result);
+      if (!said || !said.trim()) return one([]);
+      return one(err ? failed() : [box('output', `${id}-text`, said)]);
+    }
+    default: {
+      const input = JSON.stringify(row.input ?? {}, null, 2);
+      const said = err || resultText(row.result);
+      const parts = [];
+      if (input !== '{}')
+        parts.push(pre('input', `${id}-in`, input, { cap: CAPS.input }));
+      if (said && said.trim())
+        parts.push(
+          pre(err ? 'error' : 'output', `${id}-out`, said, {
+            tone: err ? 'bad' : 'muted',
+          })
+        );
+      return column(parts);
+    }
+  }
+}
+
+// What a tool call's row says under its line, whether it is unfolded or not: the person's
+// words when they refused it, else who refused it.
+export function headNotes(row) {
+  const denied = row.state === 'denied';
+  return {
+    said: denied && row.feedback ? `You said: ${row.feedback}` : '',
+    refused: denied && !row.feedback ? deniedReason(row) : '',
+  };
+}
+
+// -- the other rows ----------------------------------------------------------------------------
+
+// A message of the person: a long one (a pasted log, say) shows its head until opened.
+export function userLines(row, whole) {
+  const every = String(row.text ?? '').split('\n');
+  const long = every.length > CAPS.userLong;
+  return {
+    every,
+    long,
+    lines: long && !whole ? every.slice(0, CAPS.userHead) : every,
+  };
+}
+
+export const textShows = row => Boolean(row.text?.trim());
+export const thinkingShows = row =>
+  Boolean(row.text || row.streaming || row.redacted);
+
+// An answer cut into what is drawn differently (markdown.js), each part with its name.
+export function textParts(row, key) {
+  return segments(row.text).map((part, index) => ({
+    ...part,
+    id: ids.md(key, row, index),
+  }));
+}
+
+// What the line that ends a turn shows: "failure" (why it failed), "footer" (how long it
+// took, what it cost), or nothing: a slash command's turn, the echo of an error the
+// conversation already shows as a row, an interrupted turn, one with nothing to say.
+export function turnShows(row) {
+  if (row.local || row.echo) return null;
+  if (row.failed) return 'failure';
+  if (row.interrupted) return null;
+  return row.ms || row.cost ? 'footer' : null;
+}
+
+export function failureTitle(row) {
+  switch (row.subtype) {
+    case 'error_max_turns':
+      return 'Stopped: reached the turn limit';
+    case 'error_max_budget_usd':
+      return 'Stopped: reached the budget';
+    case 'error_during_execution':
+      return 'The turn failed';
+    case 'error_max_structured_output_retries':
+      return 'Stopped: could not produce the required output';
+    default:
+      return 'The turn failed';
+  }
+}
+
+// The words under a failed turn's title, when they say more than its kind.
+export const failureWords = row =>
+  row.error && row.error !== row.subtype ? String(row.error) : '';
+
+// A plugin's note is plain lines, the first of them.
+export const noticeLines = row =>
+  String(row.text).split('\n').slice(0, CAPS.notice);
+
+// What a `!` command printed.
+export const bashOutput = row =>
+  [row.stdout, row.stderr].filter(x => x && x.trim()).join('\n');
+
+// What a fenced block of a text figure shows: its lines without the {tone:…} marks.
+const figureText = text => text.replace(/\{[a-z]+:([^{}]*)\}/g, '$1');
+
+// -- what can be read in a row -----------------------------------------------------------------
+
+// Everything a find can stop at in one row: { texts, nested }. `nested`: the rows inside
+// it (an agent's steps), { rows, open, steps, last }: they show once `open` is unfolded,
+// and all but the `last` ones only once `steps` is open too.
+export function rowTexts(row, { key = '', cwd = null, depth = 0 } = {}) {
+  const only = texts => ({ texts, nested: null });
+  switch (row.kind) {
+    case 'user': {
+      const { long } = userLines(row, true);
+      return only([
+        // A long message shows whole once it is opened: no limit.
+        lines(
+          'text',
+          row.text,
+          long
+            ? {
+                id: ids.userAll(key, row),
+                after: CAPS.userHead,
+                limit: Infinity,
+              }
+            : null
+        ),
+        lines(
+          'file',
+          (row.files ?? []).map(f => f.slice(f.lastIndexOf('/') + 1)).join('\n')
+        ),
+      ]);
+    }
+    case 'text':
+      if (!textShows(row)) return only([]);
+      return only(
+        textParts(row, key).map(part => {
+          if (part.type === 'md') return prose('text', part.raw);
+          if (part.type === 'alert') return prose('text', part.text);
+          if (part.type === 'figure')
+            return lines('text', figureText(part.text));
+          // A fenced block; a diagram too, whose source shows the same way when asked for.
+          return lines('block', part.text, fold(part.id, CAPS.code));
+        })
+      );
+    case 'thinking':
+      if (!thinkingShows(row)) return only([]);
+      return only([prose('thinking', row.text, [ids.thinking(key, row)])]);
+    case 'tool': {
+      const d = describe(row, cwd);
+      const id = ids.tool(key, row);
+      const { said, refused } = headNotes(row);
+      const texts = [
+        lines(
+          'title',
+          [d.title, d.detail, said, refused].filter(Boolean).join('\n')
+        ),
+      ];
+      let nested = null;
+      for (const part of bodyParts(row, d, id, { depth }).parts) {
+        for (const text of part.texts?.() ?? [])
+          texts.push({ ...text, open: [id, ...text.open] });
+        if (part.type === 'steps')
+          nested = {
+            rows: part.rows,
+            open: id,
+            steps: part.id,
+            last: CAPS.steps,
+          };
+      }
+      return { texts, nested };
+    }
+    case 'notice':
+      return only([
+        row.plugin
+          ? lines('text', noticeLines(row).join('\n'))
+          : prose('text', row.text),
+      ]);
+    case 'compact':
+      return only([
+        lines('text', 'Conversation compacted'),
+        prose('summary', row.summary, [ids.row(key, row)]),
+      ]);
+    case 'bash':
+      if (row.running) return only([]);
+      return only([
+        lines('output', bashOutput(row), fold(ids.row(key, row), CAPS.output)),
+      ]);
+    case 'error':
+      return only([lines('text', row.text)]);
+    case 'turn':
+      if (turnShows(row) !== 'failure') return only([]);
+      return only([
+        lines('text', `${failureTitle(row)}\n${failureWords(row)}`),
+      ]);
+    default:
+      return only([]);
+  }
+}

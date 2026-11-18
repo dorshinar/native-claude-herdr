@@ -7,7 +7,8 @@ import { h_flex, v_flex, EditorState, InputState, ScrollHandle, TextView } from 
 //   { slot, cwd, machine, opts: { model, mode, effort, ... }, resume, fixture }
 //   slot: the name of this pane's session daemon on that machine (made up when absent);
 //   cwd: the folder Claude works in; machine: an hc machine, null for this one;
-//   resume: a session id to continue; fixture: a recorded log to show (tests).
+//   resume: a session id to continue; fixture: a recorded log to show (tests);
+//   agent: false keeps the pane out of Herdr's agents (see agent.js).
 //
 // Commands (keys.json: "<key>": "my-claude.<command>"; they reach the shown panes):
 //   focus, send, stop, new, resume, mode, bottom, paste, fill:<text>, attach:<path>,
@@ -32,6 +33,7 @@ import {
   window as appWindow,
 } from 'herdr';
 
+import { Agent } from './agent.js';
 import {
   askCard,
   choicesOf,
@@ -191,6 +193,7 @@ export default class MyClaude extends View {
     this.session.recorded = Boolean(p.fixture);
     this.composer = new Composer(this);
     this.composer.init(cx);
+    this.agent = new Agent(this, cx); // the pane's place among Herdr's agents
     this.ready = true;
     // A pane that was just opened has the keyboard: it belongs in the box.
     if (!checking() && !p.fixture && panes().some(x => x.mod === MOD_NAME && x.focused)) {
@@ -234,6 +237,7 @@ export default class MyClaude extends View {
       }
       if (this.held?.length) this.held = this.held.filter(x => !x.cancelled && x.due > Date.now());
       this.session.tick();
+      this.agent.tick();
       this.composer.saveDraft();
       // A pane opened with a slot of its own learns its tab the first time it is on
       // screen: the tab being shown is the one it is drawn in.
@@ -308,7 +312,7 @@ export default class MyClaude extends View {
     return { ...known, ...p, slot: known.slot, tab };
   }
 
-  async close() {
+  async close(cx) {
     if (!this.session) return;
     this.composer?.saveDraft();
     this.session.close();
@@ -316,12 +320,14 @@ export default class MyClaude extends View {
     // A closed pane says nothing: its word must not stay behind as "working".
     this.published = undefined;
     this.publish(null);
+    const gone = this.agent.close(cx);
     try {
       // Never wake a daemon just to tell it nobody is looking.
       await this.session.send({ op: 'detach' }, 2000, { revive: false });
     } catch {
       // The daemon stops itself when nobody reads its log.
     }
+    await gone;
   }
 
   async loadFixture(path, cx) {
@@ -405,6 +411,7 @@ export default class MyClaude extends View {
     this.was = { busy, ask };
     if (busy) this.unseenDone = false;
     this.publish(this.standing());
+    this.agent.tick();
     // The folder's file list is read once ahead of the first "@".
     const folder = s.session.cwd ?? this.p.cwd ?? null;
     if (folder && !this.warmed && !this.p.fixture) {
@@ -549,6 +556,27 @@ export default class MyClaude extends View {
     return s.asks[0] ? 'blocked' : isBusy(s) ? 'working' : this.unseenDone ? 'done' : 'idle';
   }
 
+  // What Herdr is told of this pane as an agent (see agent.js).
+  report() {
+    const s = this.session.state;
+    const ask = s.asks[0];
+    return {
+      status: this.standing(),
+      kind: ask ? (ask.kind === 'question' ? 'question' : 'permission') : null,
+      title: s.session.title ?? null,
+      cwd: this.cwd ?? this.p.cwd ?? null,
+    };
+  }
+
+  // The keyboard comes from outside the pane (an agent key, a row of an agent list): to
+  // the card that waits when the box is empty, as when a card arrives, else to the box.
+  takeKeyboard() {
+    const ask = this.session.state.asks[0];
+    if (!ask || !this.composer.empty()) return this.composer.focus();
+    const first = isForm(ask) ? [...this.askState(ask).inputs.values()][0] : null;
+    return (first ?? this.askFocus).focus();
+  }
+
   // A sound and a note when Claude needs the person or finished, and this pane is not in view.
   fireAlert() {
     const alert = this.alert;
@@ -561,6 +589,8 @@ export default class MyClaude extends View {
       this.unseenDone = true;
       this.publish(this.standing());
     }
+    // As one of Herdr's agents the pane is rung and toasted for by Herdr itself.
+    if (this.agent.speaks) return;
     const s = this.session.state;
     const folder = String(this.cwd ?? '');
     const title =
@@ -2357,6 +2387,7 @@ export default class MyClaude extends View {
     // Rows show paths relative to the folder: a new folder, a new description of each.
     if (folderNow !== this.cwd && this.cwd !== undefined) this.cache.clear();
     this.cwd = folderNow;
+    this.agent.frame(cx);
     this.composer.takeReturned(cx);
     const all = s.items;
     // `skip` newest rows are left out while the person reads further back than one
@@ -2565,6 +2596,7 @@ export default class MyClaude extends View {
       .bg(t.background)
       .text_color(t.foreground)
       .track_focus(this.rootFocus)
+      .when(true, el => this.agent.keyed(el))
       .on_key_down((e, cx) => this.rootKey(e, cx))
       .on_size_change((size, cx) => {
         this.size = size;

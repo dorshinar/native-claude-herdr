@@ -6,7 +6,7 @@ import { div } from 'gpui-kit';
 
 import { LOCAL } from './composer.js';
 import { MODES } from './input.js';
-import { money, span } from './states.js';
+import { limitNote, money, span } from './states.js';
 import { stripAnsi } from './tools.js';
 import {
   SIZE,
@@ -585,7 +585,11 @@ function usageSheet(v, t) {
         )
       );
   }
-  const live = v.session.state.rateLimit ?? null;
+  // What the stream last said of a limit, in the transcript's words; nothing once the
+  // window it spoke of has reset.
+  const last = v.session.state.rateLimit ?? null;
+  const live =
+    last?.resetsAt && last.resetsAt * 1000 <= Date.now() ? null : limitNote(last, null, Date.now());
   return v_flex()
     .w_full()
     .child(
@@ -631,14 +635,12 @@ function usageSheet(v, t) {
             )
         )
         .children(bars)
-        .when(Boolean(live?.status && live.status !== 'allowed'), el =>
+        .when(Boolean(live), el =>
           el.child(
             div()
               .text_size(SIZE.tiny)
-              .text_color(live.status === 'rejected' ? t.bad : t.warn)
-              .child(
-                `${live.status === 'rejected' ? 'Limit reached' : 'Close to a limit'}${live.rateLimitType ? ` (${String(live.rateLimitType).replace(/_/g, ' ')})` : ''}${live.resetsAt ? `, ${until(new Date(live.resetsAt * 1000).toISOString())}` : ''}`
-              )
+              .text_color(live.level === 'error' ? t.bad : t.warn)
+              .child(live.text)
           )
         )
     );

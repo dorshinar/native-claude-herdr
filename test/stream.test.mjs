@@ -9,6 +9,7 @@ import test from 'node:test';
 
 import { LOST, farSide, piece } from './stubs/far.mjs';
 import { context, holdClock, realPane } from './stubs/pane.mjs';
+import { texts, theme } from './stubs/tree.mjs';
 
 const { Session } = await import('../mod/transport.js');
 
@@ -707,4 +708,327 @@ test("a hand-over stands through the dying turn's last events, until Claude Code
   assert.equal(v.session.handedOff, true);
   logged('b', { type: 'spawn', cwd: '/w' });
   assert.equal(v.session.handedOff, false);
+});
+
+// -- a daemon that is being put to sleep -------------------------------------------------------------
+
+const GOING = { ok: false, error: 'this conversation is being put to sleep: send that again' };
+
+test('a daemon that is ending takes no message: it is sent again from here once the daemon is gone', async () => {
+  let taken = 0;
+  const far = farSide({
+    bridge: { ensure: START, status: () => (far.daemon === 'live' ? AWAKE : ASLEEP) },
+    ops: {
+      user() {
+        taken += 1;
+        if (taken > 1) return { ok: true };
+        far.daemon = 'dead'; // it ends a moment after it said so
+        return GOING;
+      },
+    },
+  });
+  const s = new Session({ slot: 't', machine: null, cwd: '/w' });
+  let sent = null;
+  s.user({ text: 'one more thing' }).then(uuid => (sent = uuid));
+  await settled();
+  assert.equal(sent, null, 'not at once: the daemon is still ending');
+  assert.deepEqual(far.ran(), []);
+  s.tick(Date.now() + 2000); // the pane's clock
+  await until('it was sent', () => sent !== null);
+  // Asked whether the daemon is gone; a new one started; the same message sent to it.
+  assert.deepEqual(far.ran(), ['status t', 'ensure t --cwd /w']);
+  const tries = far.asked.filter(a => a.op === 'user');
+  assert.deepEqual(
+    tries.map(a => a.uuid),
+    [sent, sent, sent] // refused, nobody there, taken
+  );
+  assert.equal(taken, 2);
+});
+
+test('a daemon that does not end is asked once more, and then its word is the answer', async () => {
+  let taken = 0;
+  farSide({
+    bridge: { status: AWAKE },
+    ops: {
+      restart() {
+        taken += 1;
+        return GOING;
+      },
+    },
+  });
+  const s = new Session({ slot: 't', machine: null, cwd: '/w' });
+  let failed = null;
+  s.restart({ resume: true }).catch(e => (failed = e));
+  for (let round = 0; round < 20 && !failed; round += 1) {
+    await settled();
+    s.tick(Date.now() + 2000);
+  }
+  await until('it gave up', () => failed !== null);
+  assert.match(failed.message, /being put to sleep/);
+  assert.equal(taken, 2);
+});
+
+// -- a log longer than one answer --------------------------------------------------------------------
+
+test('a log longer than one answer is read on in large pieces; what it holds was given back and rung for long ago', async () => {
+  const cancelled = uuid => [
+    line('u', { type: 'user', uuid, text: `typed ${uuid}` }),
+    line('c', { type: 'command_lifecycle', command_uuid: uuid, state: 'cancelled' }),
+  ];
+  const snapshot = piece(0, [INIT, WORKING, said('one')], { more: true });
+  const { open, s, cx } = reading({ snapshots: [snapshot] });
+  await until('it reads on', () => open.length === 5);
+  assert.deepEqual(
+    open.map(poll => poll.max),
+    [4000000, 4000000, 4000000, 4000000, 4000000]
+  );
+  cx.elapse(5000);
+  const two = piece(open[0].offset, [said('two'), ...cancelled('a')], { more: true });
+  open[0].answer(two);
+  await until('the next read', () => open.length === 6);
+  assert.equal(open[5].max, 4000000);
+  // Still what the pane reads as it opens: nothing to give back, nothing to ring for.
+  assert.deepEqual(s.state.returned, []);
+  assert.equal(Date.now() - s.snapshotAt, 0);
+  cx.elapse(5000);
+  const three = piece(two[0].o, [said('three')]);
+  open[1].answer(three);
+  await until('the next read', () => open.length === 7);
+  // Level with the log: reads are as small as ever, and what comes now is news.
+  assert.equal(open[6].max, undefined);
+  cx.elapse(5000);
+  open[2].answer(piece(three[0].o, cancelled('b')));
+  await until('it came back', () => s.state.returned.length === 1);
+  assert.deepEqual(
+    s.state.returned.map(r => r.text),
+    ['typed b']
+  );
+  assert.equal(Date.now() - s.snapshotAt, 5000);
+  assert.deepEqual(notes(s), ['one', 'two', 'three']);
+  s.close();
+});
+
+test('a sleeping conversation with a long log is read to its end, then sleeps; nothing is started', async () => {
+  const snapshot = piece(0, [INIT, said('one')], { alive: false, more: true });
+  const { far, open, s, done } = reading({
+    daemon: 'dead',
+    snapshots: [snapshot],
+  });
+  await until('it reads on', () => open.length === 1);
+  // Nobody writes this log any more: a read has nothing to wait for.
+  assert.deepEqual(
+    { offset: open[0].offset, wait: open[0].wait, max: open[0].max },
+    { offset: snapshot[0].o, wait: 0, max: 4000000 }
+  );
+  const two = piece(open[0].offset, [said('two')], { alive: false, more: true });
+  open[0].answer(two);
+  await until('the next read', () => open.length === 2);
+  const three = piece(two[0].o, [said('three')], { alive: false });
+  open[1].answer(three);
+  await until('the last read', () => open.length === 3);
+  assert.equal(s.link, 'live');
+  assert.deepEqual({ wait: open[2].wait, max: open[2].max }, { wait: 0, max: undefined });
+  open[2].answer(piece(three[0].o, [], { alive: false }));
+  await until('it sleeps', () => s.link === 'stopped');
+  assert.deepEqual(notes(s), ['one', 'two', 'three']);
+  assert.deepEqual(far.ran(), ['status t']);
+  assert.deepEqual(far.hc, []);
+  await settled();
+  assert.equal(open.length, 3);
+  s.close();
+  await done;
+});
+
+// -- what must not start a conversation that sleeps --------------------------------------------------
+
+test('Stop and an answer to a card start nothing on a conversation that sleeps: the answer says its request is gone', async () => {
+  const far = farSide({ daemon: 'dead' });
+  const s = new Session({ slot: 't', machine: null, cwd: '/w' });
+  assert.equal((await s.interrupt()).dead, true);
+  await assert.rejects(() => s.respond('ask-1', { behavior: 'allow' }), /the request is gone/);
+  assert.deepEqual(far.sent(), ['interrupt', 'respond']);
+  assert.deepEqual(far.ran(), []);
+  assert.deepEqual(far.hc, []);
+});
+
+test('/stop in a pane whose conversation sleeps starts nothing and stops nothing', async () => {
+  const far = farSide({ daemon: 'dead' });
+  const { v, cx } = await realPane();
+  await v.runLocal('stop', '', cx);
+  assert.deepEqual(far.sent(), ['interrupt']);
+  assert.deepEqual(far.ran(), []);
+  assert.equal(v.session.state.run.stopping, false);
+  assert.equal(v.error, null);
+});
+
+test("a conversation another pane woke: a send that went through wakes this pane's reading too", async () => {
+  const { far, open, s } = reading({
+    daemon: 'dead',
+    snapshots: [
+      piece(0, [INIT, said('yesterday')], { alive: false }),
+      piece(0, [INIT, said('yesterday'), said('today')], { g: 2 }),
+    ],
+  });
+  await until('it sleeps', () => s.link === 'stopped');
+  // Another pane of the slot sent a message: the daemon runs again.
+  far.daemon = 'live';
+  await s.user({ text: 'me too' });
+  await until('it reads again', () => open.length === 1);
+  assert.deepEqual(far.hc, [], 'the daemon was there: none was started from here');
+  // Its reader holds an offset into the log of the daemon before: it begins again.
+  open[0].answer([{ from: 0, o: 0, alive: true, g: 2, rewound: true }]);
+  await until('it reads the new log', () => notes(s).includes('today'));
+  assert.equal(s.link, 'live');
+  s.close();
+});
+
+test('a daemon told to stop, or told that nobody looks, does not wake the reading of a conversation that sleeps', async () => {
+  const { far, open, s } = reading({
+    daemon: 'dead',
+    snapshots: [piece(0, [INIT, said('yesterday')], { alive: false })],
+  });
+  await until('it sleeps', () => s.link === 'stopped');
+  far.daemon = 'live';
+  await s.send({ op: 'stop' }, 1000, { revive: false });
+  await s.send({ op: 'detach' }, 1000, { revive: false });
+  await settled();
+  assert.equal(s.link, 'stopped');
+  assert.deepEqual(open, []);
+  s.close();
+});
+
+// -- a daemon found dead without a word ----------------------------------------------------------------
+
+// A turn in which Claude Code asks for a yes, and a message of the person waits behind it.
+const ASKING = [
+  INIT,
+  WORKING,
+  line('c', {
+    type: 'assistant',
+    uuid: 'A1',
+    message: { id: 'm', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'make' } }] },
+  }),
+  line('c', {
+    type: 'control_request',
+    request_id: 'ask-1',
+    request: { subtype: 'can_use_tool', tool_name: 'Bash', tool_use_id: 'toolu_1', input: { command: 'make' } },
+  }),
+  line('u', { type: 'user', uuid: 'queued-1', text: 'and then the tests' }),
+];
+const under = s => ({
+  asks: s.state.asks.length,
+  queue: s.state.queue.length,
+  call: s.state.tools.get('toolu_1')?.state,
+  run: s.state.run.state,
+});
+
+test('a daemon that died while the pane read: its card, its queue and its running call are over, and the queue goes back to the box', async () => {
+  const { open, s, news } = reading({ snapshots: [piece(0, ASKING)] });
+  await until('reads wait', () => open.length === 5);
+  assert.deepEqual(under(s), { asks: 1, queue: 1, call: 'asking', run: 'requires_action' });
+  const told = news.length;
+  // kill -9: no `exit`, no `bridge_exit`. A read finds nobody alive and nothing new.
+  open[0].answer(piece(open[0].offset, [], { alive: false }));
+  await until('it sleeps', () => s.link === 'stopped');
+  assert.deepEqual(under(s), { asks: 0, queue: 0, call: 'interrupted', run: 'stopped' });
+  assert.deepEqual(
+    s.state.returned.map(r => r.text),
+    ['and then the tests']
+  );
+  assert.equal(news.length, told + 1, 'the pane is told: its card and its status follow');
+  s.close();
+});
+
+test('a pane that opens on such a log shows none of it as going on, and gives nothing back a second time', async () => {
+  const { far, s, news } = reading({
+    daemon: 'dead',
+    snapshots: [piece(0, ASKING, { alive: false })],
+  });
+  await until('it sleeps', () => s.link === 'stopped');
+  assert.deepEqual(under(s), { asks: 0, queue: 0, call: 'interrupted', run: 'stopped' });
+  assert.deepEqual(s.state.returned, []);
+  assert.equal(news.length, 2, 'told of the log, and of its end');
+  assert.deepEqual(far.ran(), ['status t']);
+  s.close();
+});
+
+// -- a far side that hangs -----------------------------------------------------------------------------
+
+// Time passes a second at a time, and what was answered meanwhile runs through.
+async function pass(cx, ms) {
+  for (let at = 0; at < ms; at += 1000) {
+    cx.elapse(1000);
+    await settled();
+  }
+}
+
+test('a far side that stops answering without failing: the loop is replaced once, then the pane says it is not connected', async () => {
+  let hangs = false;
+  const { far, open, v, cx } = await watching({
+    bridge: { status: () => (hangs ? LOST : AWAKE) },
+    snapshots: [piece(0, [INIT, said('one')])],
+  });
+  await until('it reads on', () => open.length === 1);
+  hangs = true; // ssh hangs: no call fails, none answers
+  await pass(cx, 25000);
+  assert.deepEqual(
+    v.kicks.map(k => k.why),
+    ['silent']
+  );
+  assert.equal(open.length, 2, 'a new loop reads');
+  assert.equal(v.session.link, 'live');
+  // The new loop hears nothing either: this is no lost call.
+  await pass(cx, 25000);
+  assert.deepEqual(
+    v.kicks.map(k => k.why),
+    ['silent', 'silent']
+  );
+  assert.equal(v.session.link, 'offline');
+  assert.match(v.session.error, /no answer/);
+  assert.ok(
+    texts(v.stoppedNote(theme)).some(text => /^Not connected: /.test(text)),
+    texts(v.stoppedNote(theme)).join(' | ')
+  );
+  // While it is known to be away the loop itself tries again: the clock replaces nothing.
+  const asked = far.ran().length;
+  await pass(cx, 60000);
+  assert.equal(v.kicks.length, 2);
+  assert.equal(v.session.link, 'offline');
+  assert.ok(far.ran().length > asked);
+  // It answers again: the link is back, and reads on from where it was.
+  hangs = false;
+  await pass(cx, 30000);
+  assert.equal(v.session.link, 'live');
+  assert.equal(v.session.error, null);
+  assert.equal(open[open.length - 1].offset, open[0].offset);
+  v.session.close();
+});
+
+test('a loop replaced for silence that then hears from the far side is not taken for a lost link', async () => {
+  const { open, v, cx } = await watching({ snapshots: [piece(0, [INIT, said('one')])] });
+  await until('it reads on', () => open.length === 1);
+  await pass(cx, 25000);
+  assert.equal(v.kicks.length, 1);
+  // The new loop's read comes back with nothing new: the far side is there.
+  open[1].answer(piece(open[1].offset));
+  await until('the next read', () => open.length === 3);
+  // …and then a call is lost again, much later.
+  await pass(cx, 25000);
+  assert.deepEqual(
+    v.kicks.map(k => k.why),
+    ['silent', 'silent']
+  );
+  assert.equal(v.session.link, 'live');
+  v.session.close();
+});
+
+test('a message that is slow to show replaces the loop, and is never taken for a lost link', async () => {
+  const { open, v, cx } = await watching({ snapshots: [piece(0, [INIT, said('one')])] });
+  await until('it reads on', () => open.length === 1);
+  await v.session.user({ text: 'anyone there?' });
+  await pass(cx, 12000);
+  assert.ok(v.kicks.length >= 2, `${v.kicks.length} kicks`);
+  assert.deepEqual([...new Set(v.kicks.map(k => k.why))], ['no echo']);
+  assert.equal(v.session.link, 'live');
+  v.session.close();
 });

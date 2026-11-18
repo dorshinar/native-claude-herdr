@@ -559,3 +559,30 @@ test('a file: one code view lives at a time, and the one before is let go', asyn
   v.openFile(cx, '~/notes.md', null);
   assert.equal(v.sheet.path, '/data/dor/notes.md');
 });
+
+test('rewind on a conversation that sleeps: nothing is started to look, and the conversation alone can go back', async () => {
+  const { rewindChoices } = await import('../mod/sheets.js');
+  const { v, cx, far } = await opened('rewind', {
+    fixture: 'background.jsonl',
+    far: { daemon: 'dead' },
+  });
+  key(v, cx, 'enter');
+  await cx.settle();
+  assert.deepEqual(far.sent(), ['rewind']);
+  assert.equal(far.started(), false);
+  assert.ok(
+    said(v).includes('Code cannot be restored: the conversation is asleep'),
+    said(v).join(' | ')
+  );
+  assert.deepEqual(
+    rewindChoices(v.sheet)
+      .filter(choice => !choice.off)
+      .map(choice => choice.key),
+    ['conversation', 'fork']
+  );
+  // The person's choice is theirs to start it for.
+  key(v, cx, '2');
+  await cx.settle();
+  assert.equal(far.started(), true);
+  assert.equal(shown(v), null);
+});

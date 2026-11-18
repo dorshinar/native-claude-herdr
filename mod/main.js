@@ -231,10 +231,21 @@ export default class MyClaude extends View {
       const copies = panes().filter(x => x.mod === MOD_NAME).length;
       const fewer = copies < (this.copies ?? copies);
       this.copies = copies;
-      const stalled = !fewer && this.session.stalled();
+      const why = fewer ? 'a copy closed' : this.session.stall();
       // (A sleeping conversation has no loop to lose: it waits for a message.)
-      if (!this.p.fixture && (fewer || stalled) && this.session.link !== 'stopped') {
-        (this.kicks ??= []).push({ at: Date.now(), why: fewer ? 'a copy closed' : 'silent' });
+      if (!this.p.fixture && why && this.session.link !== 'stopped') {
+        const polls = this.session.polls;
+        const before = this.kicks?.[this.kicks.length - 1];
+        // Replaced for silence, and again with not one read answered in between: no call
+        // was lost, the far side stopped answering without failing (an ssh that hangs).
+        // The hung call fails at its own deadline, later than this and in a loop nobody
+        // listens to any more: it is said here. The new loop finds out when the link is back.
+        if (why === 'silent' && before?.why === 'silent' && before.polls === polls) {
+          this.session.link = 'offline';
+          this.session.error = `no answer from ${this.p.machine ?? "Claude's machine"}`;
+          cx.notify();
+        }
+        (this.kicks ??= []).push({ at: Date.now(), why, polls });
         if (this.kicks.length > 20) this.kicks.shift();
         this.session.lastPollAt = Date.now();
         cx.spawn(async cx => this.session.run(cx));
@@ -955,7 +966,9 @@ export default class MyClaude extends View {
     this.session.state.run.stopping = true;
     cx.notify();
     try {
-      await this.session.interrupt(true);
+      const reply = await this.session.interrupt(true);
+      // (A conversation that sleeps: nothing ran, nothing is being stopped.)
+      if (reply.dead) this.session.state.run.stopping = false;
     } catch (e) {
       this.error = `Could not stop: ${e?.message ?? e}`;
     }

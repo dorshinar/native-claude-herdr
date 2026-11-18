@@ -12,6 +12,9 @@ import { apply, applyLines, createState, isBusy, reset } from './store.js';
 const MOD = 'my-claude';
 const POLL_S = 12; // how long one tail waits there for news
 const BUSY_POLLS = 5; // tails kept waiting while Claude works: enough to cover a round trip
+const CATCH_UP = 4000000; // bytes asked for in one read while the log holds more than was read
+// What a daemon that is ending answers to a command that would start Claude Code.
+const GOING = /being put to sleep/;
 let tailSource = null; // tail.py, read once: its source is what runs on the far machine
 let sendSource = null; // send.py, the same: one command to a daemon's socket
 const BIG_ARG = 60000; // a command longer than this goes as a file (one argument holds 128 KiB)
@@ -161,12 +164,13 @@ export async function sendTo(machine, slot, cmd, { timeout = 30000, waitSock = 0
 }
 
 // One read of a slot's log: { header, body }. See tail.py for the header's fields.
-export async function tail(machine, slot, offset, { wait = 0, client, gen } = {}) {
+export async function tail(machine, slot, offset, { wait = 0, client, gen, max } = {}) {
   tailSource ??= await readTextFile(`${appHome()}/mods/${MOD}/tail.py`);
   if (!tailSource) throw new Error("tail.py is missing from the mod's folder");
   const args = ['-I', '-S', '-c', tailSource, slot, String(offset), '--wait', String(wait)];
   if (client) args.push('--client', client);
   if (gen !== null && gen !== undefined && offset > 0) args.push('--gen', String(gen));
+  if (max) args.push('--max', String(max));
   const result = await exec('python3', args, { on: machine, timeout: (wait + 30) * 1000 });
   if (result.code !== 0)
     throw new Error(result.stderr.trim().split('\n').pop() || `tail exited ${result.code}`);
@@ -257,7 +261,8 @@ export function fetchBlob(machine, remotePath) {
 
 // What to say when a question got no answer (see Session.ask).
 export function whyNot(got) {
-  if (got.error) return got.error;
+  // (A model change that failed names the model in force: it can be the one asked for.)
+  if (got.error) return got.model ? `${got.error} (the model is now ${got.model})` : got.error;
   return got.handedOff
     ? 'this conversation is in a terminal: a message here brings it back (quit Claude there first)'
     : 'the conversation is asleep';
@@ -283,7 +288,6 @@ export class Session {
     this.link = 'connecting'; // connecting | live | offline | stopped
     this.error = null;
     this.outbox = []; // messages typed here that the log has not echoed yet
-    this.meta = null;
     this.closed = false;
     this.polls = 0;
     this.arrivals = []; // when pieces of the log arrived: how smooth the stream is
@@ -320,6 +324,25 @@ export class Session {
     }
   }
 
+  // A pause. Ended by the pane's clock like every deadline here: a mod has no timer
+  // outside a view.
+  nap(ms) {
+    return this.guard(new Promise(() => {}), ms, 'a pause').catch(() => {});
+  }
+
+  // Waits until the slot's daemon has ended: a few seconds at most.
+  async untilGone() {
+    for (let asked = 0; asked < 8; asked += 1) {
+      await this.nap(1000);
+      const status = await this.guard(
+        bridgeJson(this.machine, ['status', this.slot], 8000),
+        10000,
+        'status'
+      ).catch(() => null);
+      if (status?.alive === false) return;
+    }
+  }
+
   // The conversation went on in a terminal. The daemon's log says so from the hand-over
   // until Claude Code is started here again (see the store): every pane of the slot reads
   // it there, after a reload of the mod or a restart of the app too. Set from here for
@@ -352,7 +375,6 @@ export class Session {
         await this.launch(reply);
         this.launchedAt = Date.now();
       }
-      this.meta = reply.meta ?? this.meta;
       this.resume = null;
       return reply;
     })().then(
@@ -463,10 +485,16 @@ export class Session {
           this.state.returned = [];
           this.offset = first.header.o ?? 0;
           this.gen = first.header.g ?? null;
+          // The log holds more than one answer does: `stream` reads on, in large pieces.
+          this.behind = Boolean(first.header.more);
+          // Nobody writes this log. (A daemon just started has not taken its lock yet.)
+          this.deadLog = first.header.alive === false && !fresh;
+          // Until the pane is level with a daemon that lives, what it reads is the past.
+          this.opening = this.behind || this.deadLog;
           this.settleOutbox();
           this.onChange?.(cx);
           cx.notify();
-          if (first.header.alive === false && !fresh) {
+          if (this.deadLog && !this.behind) {
             await this.sleepUntilWoken(cx);
             continue;
           }
@@ -502,7 +530,13 @@ export class Session {
       inflight.set(
         id,
         this.guard(
-          tail(this.machine, this.slot, this.offset, { wait: POLL_S, client, gen: this.gen }),
+          tail(this.machine, this.slot, this.offset, {
+            // A log nobody writes has nothing to wait for.
+            wait: this.deadLog ? 0 : POLL_S,
+            client,
+            gen: this.gen,
+            max: this.behind ? CATCH_UP : undefined,
+          }),
           (POLL_S + 34) * 1000,
           'reading the log'
         ).then(
@@ -513,7 +547,8 @@ export class Session {
     };
     for (;;) {
       if (this.closed || mine !== this.generation) return;
-      const want = isBusy(this.state) ? BUSY_POLLS : 1;
+      // (Readers that take turns on a log nobody writes would only answer "not my turn".)
+      const want = isBusy(this.state) && !this.deadLog ? BUSY_POLLS : 1;
       while (inflight.size < want) launch();
       this.phase = `stream: ${inflight.size} waiting`;
       const done = await Promise.race(inflight.values());
@@ -529,15 +564,28 @@ export class Session {
         return;
       }
       if (header.from === null || header.from === undefined) continue; // its turn never came
-      if (header.o > header.from) ready.set(header.from, { to: header.o, body: done.body });
+      if (header.o > header.from)
+        ready.set(header.from, { to: header.o, body: done.body, more: Boolean(header.more) });
+      else if (!header.more && !ready.size) this.behind = false;
       let took = 0;
       while (ready.has(this.offset)) {
         const chunk = ready.get(this.offset);
         ready.delete(this.offset);
         took += applyLines(this.state, chunk.body);
         this.offset = chunk.to;
+        this.behind = chunk.more;
       }
       for (const from of [...ready.keys()]) if (from < this.offset) ready.delete(from);
+      const fresh = Date.now() - (this.launchedAt ?? 0) < 25000;
+      this.deadLog = header.alive === false && !fresh;
+      if (this.opening) {
+        // Still the past: what was given back to the box or rung for then is not now.
+        if (took) {
+          this.state.returned = [];
+          this.snapshotAt = Date.now();
+        }
+        this.opening = this.behind || this.deadLog;
+      }
       if (took) {
         this.arrivals.push(Date.now());
         if (this.arrivals.length > 400) this.arrivals.splice(0, 200);
@@ -545,8 +593,7 @@ export class Session {
         this.onChange?.(cx);
         cx.notify();
       }
-      const fresh = Date.now() - (this.launchedAt ?? 0) < 25000;
-      if (header.alive === false && !fresh && header.o === header.from && !ready.size) {
+      if (this.deadLog && header.o === header.from && !ready.size) {
         await this.sleepUntilWoken(cx);
         return;
       }
@@ -558,21 +605,35 @@ export class Session {
   // echoed in the log at once. (A call can get lost: the app drops a mod's pending calls
   // when one of its panes closes.)
   stalled() {
-    if (this.link !== 'live' || this.closed) return false;
+    return Boolean(this.stall());
+  }
+
+  // Why, or null: 'silent' (no read was answered for twice as long as one waits),
+  // 'no echo' (a message sent from here does not show).
+  stall() {
+    if (this.link !== 'live' || this.closed) return null;
     const quiet = Date.now() - (this.lastPollAt ?? Date.now());
-    if (quiet > (POLL_S + 12) * 1000) return true;
+    if (quiet > (POLL_S + 12) * 1000) return 'silent';
     // A message not echoed within seconds: the loop may be deaf. Not for ever: one that
     // never shows (it was refused) must not restart the loop every few seconds.
     const waiting = this.outbox.find(m => !m.failed && Date.now() - m.at < 60000);
-    return Boolean(waiting) && Date.now() - waiting.at > 4000 && quiet > 4000;
+    return waiting && Date.now() - waiting.at > 4000 && quiet > 4000 ? 'no echo' : null;
   }
 
   // The daemon is gone (it stops itself when nobody looks and Claude is idle, or the
   // machine restarted): the next message starts it again and the session resumes.
   async sleepUntilWoken(cx) {
     this.link = 'stopped';
-    if (this.state.run.state !== 'exited' && this.state.run.state !== 'stopped')
+    // A daemon found dead may have said nothing of its end (it was killed, its machine
+    // restarted): what Claude Code had under way is over all the same, and the store ends
+    // it as for a daemon that said so.
+    if (this.state.run.state !== 'exited' && this.state.run.state !== 'stopped') {
       apply(this.state, { k: 'b', t: Date.now(), d: { type: 'bridge_exit' } });
+      // What that gives back to the box is this pane's to take only if it read along
+      // when it happened: one that opens on the log afterwards is not given it again.
+      if (this.opening) this.state.returned = [];
+      this.onChange?.(cx);
+    }
     cx.notify();
     await this.untilWoken(cx);
   }
@@ -585,6 +646,7 @@ export class Session {
     });
     this.wake = null;
     this.link = 'connecting';
+    this.deadLog = false; // somebody says a daemon is there: its log is waited on again
     cx.notify();
   }
 
@@ -607,11 +669,16 @@ export class Session {
   async send(cmd, timeout = 30000, { revive = true, takeBack = false } = {}) {
     // A pane that shows a recorded log has nobody to send to.
     if (this.recorded) return { ok: true, recorded: true };
-    let reply = await this.guard(
-      sendTo(this.machine, this.slot, cmd, { timeout }),
-      timeout + 6000,
-      'sending'
-    );
+    const once = (ms, waitSock = 0) =>
+      this.guard(sendTo(this.machine, this.slot, cmd, { timeout: ms, waitSock }), ms + 6000, 'sending');
+    let reply = await once(timeout);
+    // A daemon that is ending takes nothing that would start Claude Code, and says so.
+    // Once it is gone the same command starts a new one: it is sent again from here,
+    // once, instead of being left to the person.
+    if (reply.ok === false && GOING.test(reply.error ?? '')) {
+      await this.untilGone();
+      reply = await once(timeout);
+    }
     if (reply.dead && !revive) return reply;
     if (reply.dead && this.handedOff && !takeBack)
       throw new Error(
@@ -621,14 +688,14 @@ export class Session {
       this.handedOff = false;
       await this.ensure();
       this.wake?.();
-      reply = await this.guard(
-        sendTo(this.machine, this.slot, cmd, { timeout: timeout + 20000, waitSock: 20 }),
-        timeout + 26000,
-        'sending'
-      );
+      reply = await once(timeout + 20000, 20);
     }
     if (reply.ok === false)
       throw new Error(reply.error ?? 'Claude Code refused it');
+    // A daemon answered while this pane's reading sleeps: another pane of the slot woke
+    // the conversation, and this one reads on too. (Not for what ends the daemon, or
+    // only tells it that nobody looks.)
+    if (this.link === 'stopped' && cmd.op !== 'stop' && cmd.op !== 'detach') this.wake?.();
     return reply;
   }
 
@@ -687,6 +754,7 @@ export class Session {
   async ask(request, { wait = 20, wake = false } = {}) {
     if (this.recorded)
       return { error: 'A recorded conversation has no Claude Code to ask.', recorded: true };
+    const began = Date.now();
     let reply;
     try {
       reply = await this.send({ op: 'control', request, wait }, (wait + 30) * 1000, {
@@ -697,8 +765,19 @@ export class Session {
     }
     if (reply.dead) return { asleep: true, handedOff: Boolean(this.handedOff) };
     const r = reply.response;
-    if (reply.timeout || !r) return { error: 'Claude Code did not answer in time' };
-    if (r.subtype === 'error') return { error: r.error ?? 'refused', code: r.error_code ?? null };
+    if (reply.timeout || !r) {
+      // The daemon says "none came" at once when Claude Code ends: long before the wait
+      // was over, that is what happened.
+      const ended = reply.timeout && Date.now() - began < (wait - 1) * 1000;
+      return {
+        error: ended ? 'Claude Code ended before it answered' : 'Claude Code did not answer in time',
+      };
+    }
+    if (r.subtype === 'error') {
+      const failed = { error: r.error ?? 'refused', code: r.error_code ?? null };
+      // (set_model only: the model in force as of this answer.)
+      return r.model ? { ...failed, model: r.model } : failed;
+    }
     return { ok: true, data: r.response ?? {} };
   }
 
@@ -714,12 +793,20 @@ export class Session {
     }
   }
 
-  respond(requestId, response) {
-    return this.send({ op: 'respond', request_id: requestId, response });
+  // An answer to a card. It never starts anything: the question was asked by a Claude
+  // Code that is gone, and one started now would not know of it.
+  async respond(requestId, response) {
+    const reply = await this.send({ op: 'respond', request_id: requestId, response }, 30000, {
+      revive: false,
+    });
+    if (reply.dead) throw new Error('the request is gone: Claude Code is not running any more');
+    return reply;
   }
 
+  // Stop. A conversation that sleeps has nothing to stop (the reply says `dead`), and is
+  // not started to be told so.
   interrupt(cancelQueued = true) {
-    return this.send({ op: 'interrupt', cancel_queued: cancelQueued });
+    return this.send({ op: 'interrupt', cancel_queued: cancelQueued }, 30000, { revive: false });
   }
 
   restart(options) {

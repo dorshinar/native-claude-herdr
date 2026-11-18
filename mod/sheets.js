@@ -678,13 +678,19 @@ export function rewindChoices(r) {
   }));
 }
 
-// With a message picked (`uuid`), what going back to it would change is asked for.
+// With a message picked (`uuid`), what going back to it would change is asked for: of a
+// Claude Code that runs. Looking starts none: a conversation that sleeps can still go
+// back itself, only its files cannot.
 async function loadRewind(v, _cx, sheet) {
   if (!sheet.uuid) return;
   try {
-    const reply = await v.session.send({ op: 'rewind', uuid: sheet.uuid, dry: true }, 45000);
+    const reply = await v.session.send({ op: 'rewind', uuid: sheet.uuid, dry: true }, 45000, {
+      revive: false,
+    });
     sheet.files = reply.files ?? { canRewind: false };
-    sheet.filesError = reply.files_error ?? reply.files?.error ?? null;
+    sheet.filesError = reply.dead
+      ? whyNot({ asleep: true, handedOff: v.session.handedOff })
+      : (reply.files_error ?? reply.files?.error ?? null);
   } catch (e) {
     sheet.files = { canRewind: false };
     sheet.filesError = String(e?.message ?? e);

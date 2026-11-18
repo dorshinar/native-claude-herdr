@@ -158,9 +158,42 @@ test('ask: the wait goes to the daemon with the request', async () => {
   assert.deepEqual(sent, { op: 'control', request: { subtype: 'get_usage' }, wait: 25 });
 });
 
-test('ask: no answer in time is an error, never a success', async () => {
-  farSide({ status: {}, send: { ok: true, request_id: 'r', response: null, timeout: true } });
-  assert.deepEqual(await session().ask({ subtype: 'set_model' }), { error: 'Claude Code did not answer in time' });
+test('ask: no answer in time is an error, never a success; one that ended is said as that', async () => {
+  const none = { ok: true, request_id: 'r', response: null, timeout: true };
+  const real = Date.now;
+  let now = real();
+  Date.now = () => now;
+  try {
+    // The daemon waited as long as it was told to.
+    farSide({
+      status: {},
+      send: () => {
+        now += 20000;
+        return none;
+      },
+    });
+    assert.deepEqual(await session().ask({ subtype: 'set_model' }), {
+      error: 'Claude Code did not answer in time',
+    });
+    // "None came" long before that: Claude Code ended, and the daemon says so at once.
+    farSide({ status: {}, send: none });
+    assert.deepEqual(await session().ask({ subtype: 'set_model' }, { wait: 30 }), {
+      error: 'Claude Code ended before it answered',
+    });
+  } finally {
+    Date.now = real;
+  }
+});
+
+test('ask: a model change that failed carries the model in force', async () => {
+  farSide({
+    status: {},
+    send: { ok: true, response: { subtype: 'error', error: 'set_model failed', model: 'claude-opus-4-8' } },
+  });
+  const got = await session().ask({ subtype: 'set_model', model: 'opus' });
+  assert.deepEqual(got, { error: 'set_model failed', code: null, model: 'claude-opus-4-8' });
+  const { whyNot } = await import('../mod/transport.js');
+  assert.equal(whyNot(got), 'set_model failed (the model is now claude-opus-4-8)');
 });
 
 test('ask: an error answer carries its words and its code', async () => {

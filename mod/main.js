@@ -2028,7 +2028,9 @@ export default class MyClaude extends View {
         ]
       : kids;
     this.endIndex = shownKids.length - 1;
-    if (this.wantEnd) {
+    // While the view follows the conversation, every frame asks for its end: rows that
+    // are drawn late (a long conversation fills in over a few frames) push it away.
+    if (this.wantEnd || (this.stick && this.keyAt === null)) {
       this.wantEnd = false;
       this.scroll.scroll_to_item(this.endIndex);
     }

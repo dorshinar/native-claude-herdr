@@ -2,7 +2,8 @@
 
 Everything Claude Code shows or accepts, and where it stands in `my-claude`.
 Priority: **P0** must work for the pane to be usable, **P1** expected, **P2** nice, **P3** rare.
-Status: `todo`, `part` (partly), `done`, `later` (not tonight), `n/a` (makes no sense natively).
+Status: `part` (partly), `done` (works, checked in a sandbox), `later` (not built), `n/a` (makes no sense natively).
+What "checked" means for each area is in MORNING.md: some things were tried only on Linux, or only by command.
 Sources: the host protocol schemas (`ref/protocol`), the init and commands of a real session,
 the TUI's own behaviour, and my-composer.
 
@@ -102,7 +103,7 @@ the TUI's own behaviour, and my-composer.
 | D16 | Workflow: phases and agents (`workflow_phase`, `workflow_agent`) | P2 | part |
 | D17 | Cron / ScheduleWakeup / scheduled task fire | P3 | part |
 | D18 | Tool progress (`tool_progress`: elapsed time on long calls), tool use summaries | P1 | done |
-| D19 | Parallel tool calls grouped; collapsed "N tool calls" work log per turn | P1 | later |
+| D19 | Parallel tool calls grouped; collapsed "N tool calls" work log per turn | P1 | done |
 
 ## E. Prompts that block Claude
 
@@ -126,7 +127,7 @@ the TUI's own behaviour, and my-composer.
 | F3 | Cost and token usage of the session (`get_session_cost`, `result`) | P1 | done |
 | F4 | Plan usage / rate limits (`get_usage`, `rate_limit_event`) | P2 | later |
 | F5 | MCP servers and their state (`mcp_status`), reconnect / toggle | P2 | part |
-| F6 | Background tasks list (`background_tasks_changed`), stop, read output | P1 | later |
+| F6 | Background tasks list (`background_tasks_changed`), stop, read output | P1 | part |
 | F7 | Connection state: connecting, live, reconnecting, offline (with last error) | P0 | done |
 | F8 | Session info: id, version, tools, plugins, skills, agents, memory paths | P2 | done |
 | F9 | Status line (the user's `statusLine` command) | P3 | later |
@@ -143,7 +144,7 @@ built-ins `/clear /compact /config /context /effort /fast /model /mcp /rename /u
 |---|---|---|---|
 | G1 | Pass-through commands work and show their output (`local_command_output`) | P0 | done |
 | G2 | Native: `/clear`, `/resume`, `/model`, `/effort`, `/rename`, `/context`, `/usage`, `/copy`, `/export`, `/help`, `/status`, `/mcp` | P1 | part |
-| G3 | Unsupported TUI-only command: say so and offer "open in terminal" | P1 | later |
+| G3 | Unsupported TUI-only command: say so and offer "open in terminal" | P1 | done |
 | G4 | Command list updates live (`commands_changed`) | P1 | done |
 
 ## H. Herdr integration

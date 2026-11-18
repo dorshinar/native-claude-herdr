@@ -85,3 +85,22 @@ Status marks: [ ] todo, [~] in progress, [x] done, [!] blocked (see LOG.md).
 - If the Mac or the sandbox is unreachable: keep building, add the untested items to MORNING.md.
 - Track: tick phases here, feature status in FEATURES.md, findings and decisions in LOG.md.
 - Commit to this repo after each working step.
+
+## Next up (in this order)
+
+Read MORNING.md first for the state, LOG.md for the findings that cost time to learn.
+
+1. Whatever Dor reports from his real window (keys on macOS, Cmd+V, long sessions).
+2. Exercise what is built but untried: `/terminal`, `/copy`, a real background task behind the
+   header chip, a subagent running live, WebFetch / WebSearch rows.
+3. More mermaid kinds: gantt first, then journey, quadrant, kanban, gitGraph; class and ER
+   through the graph layout.
+4. Rewind / checkpoints (`rewind_files`), fork (`opts.fork` exists in the bridge), export.
+5. MCP elicitation as a real form; usage and rate limits (`get_usage`, `rate_limit_event`).
+6. File paths in text and tool rows open in Herdr's file viewer.
+7. Sidebar status: `my-spaces` could read `shared("my-claude.status")`. His mod: ask first.
+8. Frame cost: 40 rows cost about 13 to 25 ms here; look for what can be cheaper per frame.
+
+Working loop: edit `mod/`, `node --test test/`, `tools/sandbox.sh sync`, look with
+`tools/sandbox.sh shot <name>` (keys and mouse: `tools/x`), then `tools/install.sh` to update
+the Mac. Commit after each working step.

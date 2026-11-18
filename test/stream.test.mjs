@@ -502,7 +502,7 @@ test('a start that fails says why, in the words herdr-core gave', async () => {
   });
   await assert.rejects(
     () => new Session({ slot: 't', machine: null, cwd: '/w' }).ensure(),
-    /could not start the session's terminal: hc: bad flag/
+    /could not start the conversation's terminal: hc: bad flag/
   );
 });
 

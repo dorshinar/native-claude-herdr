@@ -98,7 +98,11 @@ export async function askSheet(v, cx, sheet, wake = false) {
   const got = await v.session.ask(entry.ask, { wait: entry.wait ?? 20, wake });
   sheet.loading = false;
   if (got.asleep)
-    Object.assign(sheet, { asleep: true, handedOff: got.handedOff });
+    Object.assign(sheet, {
+      asleep: true,
+      handedOff: got.handedOff,
+      since: v.session.state.run.spawnedAt ?? null,
+    });
   else if (got.error) sheet.error = got.error;
   else {
     sheet.data = got.data;
@@ -108,7 +112,18 @@ export async function askSheet(v, cx, sheet, wake = false) {
 }
 
 export function sheetTick(v, cx) {
+  const sheet = v.sheet;
+  // The conversation it found asleep runs again (a message was sent, another pane woke
+  // it): what it wanted to ask can be asked now.
+  if (sheet?.asleep && !sheet.loading && wokeSince(v, sheet))
+    cx.spawn(async cx => askSheet(v, cx, sheet));
   entryOf(v)?.tick?.(v, cx);
+}
+
+// True once Claude Code was started after the sheet found the conversation asleep.
+export function wokeSince(v, sheet) {
+  const started = v.session.state.run.spawnedAt ?? null;
+  return started !== null && started !== sheet.since;
 }
 
 // -- keys ----------------------------------------------------------------------------------------

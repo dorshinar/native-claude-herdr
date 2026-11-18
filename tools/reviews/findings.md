@@ -144,7 +144,7 @@
 
 ## Found by the tables refactor and the agents work (pass 2 picks these up)
 [ ] TB1 tool rows shorten paths by the path's shape, not by session.home
-[ ] TB2 a sheet showing "asleep" does not refresh when the conversation comes back
+[x] TB2 a sheet showing "asleep" asks again once Claude Code was started (sheetTick, run.spawnedAt), never per tick
 [ ] AG1 pane.go stops on the stand-in, then bounces to the native pane
 [ ] AG2 8 px gap at the tab's edge beside the zero-size block
 [ ] AG3 a mod that names a space from its first terminal's folder reads the stand-in's (wrong when Claude and the space are on different machines)

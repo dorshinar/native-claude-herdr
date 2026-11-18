@@ -1667,6 +1667,7 @@ function fromBridge(state, d, at) {
       return;
     case 'spawn':
       run.state = 'starting';
+      run.spawnedAt = at; // a sheet that waited for a running Claude Code asks again
       run.untrusted = null;
       run.exit = null;
       state.asks = [];

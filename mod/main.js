@@ -1086,6 +1086,8 @@ export default class MyClaude extends View {
       got.ok || got.recorded
         ? { subtype: 'success', request_id: id, response: got.data ?? {} }
         : { subtype: 'error', request_id: id, error: whyNot(got) };
+    // (A model change that failed can name the model in force: the store keeps it.)
+    if (got.model) response.model = got.model;
     apply(state, { k: 'c', d: { type: 'control_response', response } });
     return got;
   }
@@ -1109,12 +1111,20 @@ export default class MyClaude extends View {
   }
 
   async setModel(model, cx) {
+    const before = this.session.state.session.model;
     const got = await this.choose(
       { subtype: 'set_model', model: model === 'default' ? null : model },
       30,
       cx
     );
-    if (!got.ok && !got.recorded) this.error = `Model not changed: ${whyNot(got)}`;
+    // A failure can follow a switch that was applied: Claude Code names the model in
+    // force with it, and the line says whether that is a new one.
+    if (!got.ok && !got.recorded)
+      this.error = !got.model
+        ? `Model not changed: ${whyNot(got)}`
+        : got.model === before
+          ? `Model not changed, still ${before}: ${got.error}`
+          : `Model changed to ${got.model}, but Claude Code said: ${got.error}`;
     cx.notify();
   }
 

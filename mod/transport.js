@@ -261,8 +261,7 @@ export function fetchBlob(machine, remotePath) {
 
 // What to say when a question got no answer (see Session.ask).
 export function whyNot(got) {
-  // (A model change that failed names the model in force: it can be the one asked for.)
-  if (got.error) return got.model ? `${got.error} (the model is now ${got.model})` : got.error;
+  if (got.error) return got.error;
   return got.handedOff
     ? 'this conversation is in a terminal: a message here brings it back (quit Claude there first)'
     : 'the conversation is asleep';

@@ -192,8 +192,6 @@ test('ask: a model change that failed carries the model in force', async () => {
   });
   const got = await session().ask({ subtype: 'set_model', model: 'opus' });
   assert.deepEqual(got, { error: 'set_model failed', code: null, model: 'claude-opus-4-8' });
-  const { whyNot } = await import('../mod/transport.js');
-  assert.equal(whyNot(got), 'set_model failed (the model is now claude-opus-4-8)');
 });
 
 test('ask: an error answer carries its words and its code', async () => {

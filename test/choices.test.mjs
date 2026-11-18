@@ -29,8 +29,12 @@ async function pane(says) {
     // (None came in time: the wait the request was given is over by then.)
     if (said === TIMEOUT) passes(asked.wait * 1000);
     if (said === TIMEOUT) return out({ ok: true, request_id: 'r', response: null, timeout: true });
-    if (said?.refused)
-      return out({ ok: true, response: { subtype: 'error', error: said.refused } });
+    if (said?.refused) {
+      const response = { subtype: 'error', error: said.refused };
+      // (A failed model change can name the model in force.)
+      if (said.model) response.model = said.model;
+      return out({ ok: true, response });
+    }
     return out({ ok: true, response: { subtype: 'success', response: said } });
   };
   const { v, cx } = await realPane();
@@ -97,6 +101,23 @@ test('a model: asked for at once, kept as confirmed, taken back when refused', a
   assert.equal(no.s.session.pendingModel, null);
   assert.ok(no.shown().includes('old-1'));
   assert.equal(no.v.error, 'Model not changed: not available');
+
+  // A failure that names the model in force. It can be the one asked for (the switch was
+  // applied, something after it failed): the control shows it and the line says so.
+  const applied = await pane();
+  const half = applied.v.setModel('opus', applied.cx);
+  applied.let({ ...REFUSED('set_model failed'), model: 'claude-opus-9' });
+  await half;
+  assert.equal(applied.s.session.model, 'claude-opus-9');
+  assert.ok(applied.shown().includes('opus-9'));
+  assert.equal(applied.v.error, 'Model changed to claude-opus-9, but Claude Code said: set_model failed');
+  // Or the one from before: named, so nobody has to guess.
+  const kept = await pane();
+  const same = kept.v.setModel('opus', kept.cx);
+  kept.let({ ...REFUSED('not available'), model: 'claude-old-1' });
+  await same;
+  assert.equal(kept.s.session.model, 'claude-old-1');
+  assert.equal(kept.v.error, 'Model not changed, still claude-old-1: not available');
 
   // The default is asked for as no model, and shown as "default" meanwhile.
   const def = await pane();

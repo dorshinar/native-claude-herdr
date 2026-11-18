@@ -272,3 +272,6 @@ Newest at the bottom. Findings, decisions, gotchas. Dates are 2026-11-17/18 (nig
   its request with "start the daemon if it is gone", so every pane that opened on a
   sleeping conversation started Claude Code. It asks only a daemon that runs now; the last
   status line is in the log and shows all the same. Found by opening an old slot.
+- **Line numbers one digit per line** (Dor's first minutes with it, an edit at line 258 of
+  his settings): the number column was sized by how many lines the diff has, not by the
+  numbers in it. Every test edit so far had been near a file's top.

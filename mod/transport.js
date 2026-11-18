@@ -492,6 +492,8 @@ export class Session {
 
   // One command for the daemon; restarts a daemon that is gone, once.
   async send(cmd, timeout = 30000, { revive = true } = {}) {
+    // A pane that shows a recorded log has nobody to send to.
+    if (this.recorded) return { ok: true, recorded: true };
     const args = ['send', this.slot, b64(JSON.stringify(cmd))];
     let reply = await this.guard(
       bridgeJson(this.machine, args, timeout),

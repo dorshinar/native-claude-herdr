@@ -1,5 +1,5 @@
 import * as fs from 'fs/promises';
-import { h_flex, v_flex, EditorState, ScrollHandle, TextView } from 'gpui-base';
+import { h_flex, v_flex, EditorState, InputState, ScrollHandle, TextView } from 'gpui-base';
 // my-claude: a native pane for Claude Code. The session runs headless on its machine behind
 // bridge.py (see transport.js); this pane draws its transcript and takes what the person types.
 //
@@ -33,6 +33,9 @@ import {
 import {
   askCard,
   choicesOf,
+  elicitAnswer,
+  elicitFields,
+  isForm,
   questionResponse,
   questionsAnswered,
   responseFor,
@@ -146,6 +149,7 @@ export default class MyClaude extends View {
       resume: p.resume ?? null,
     });
     this.session.onChange = () => this.changed();
+    this.session.recorded = Boolean(p.fixture);
     this.composer = new Composer(this);
     this.composer.init(cx);
     this.ready = true;
@@ -331,8 +335,15 @@ export default class MyClaude extends View {
         // Not worth breaking the pane for.
       }
     }
-    for (const id of [...this.asked.keys()])
-      if (!s.asks.some(a => a.id === id)) this.asked.delete(id);
+    this.prepareForms();
+    for (const [id, st] of [...this.asked])
+      if (!s.asks.some(a => a.id === id)) {
+        for (const input of st.inputs?.values() ?? []) {
+          if (this.fieldFocus === input) this.fieldFocus = null;
+          input.release();
+        }
+        this.asked.delete(id);
+      }
   }
 
   // Herdr knows the status of agents in terminals, not of a mod pane. So that a sidebar
@@ -870,6 +881,8 @@ export default class MyClaude extends View {
     }
     const s = this.session.state;
     const ask = s.asks[0];
+    if (ask && isForm(ask))
+      return void cx.spawn(async cx => this.respond(ask, { action: 'cancel' }, cx));
     if (ask) return void cx.spawn(async cx => this.answerAsk(ask, 'deny', cx));
     if (isBusy(s)) cx.spawn(async cx => this.stop(cx));
   }
@@ -930,10 +943,71 @@ export default class MyClaude extends View {
   askState(ask) {
     let st = this.asked.get(ask.id);
     if (!st) {
-      st = { cursor: 0, picked: new Map(), other: new Map() };
+      st = {
+        cursor: 0,
+        picked: new Map(),
+        other: new Map(),
+        inputs: new Map(), // a form's text fields: key → InputState
+        values: new Map(), // a form's picked values
+        error: null,
+        errorKey: null,
+      };
       this.asked.set(ask.id, st);
     }
     return st;
+  }
+
+  // The text fields of the forms servers ask for. The kit lets state be made anywhere but
+  // while drawing, so they are made when the ask arrives.
+  prepareForms() {
+    for (const ask of this.session.state.asks) {
+      if (!isForm(ask)) continue;
+      for (const field of elicitFields(ask.request))
+        if (field.type !== 'enum' && field.type !== 'boolean') this.formInput(ask, field, true);
+    }
+  }
+
+  formInput(ask, field, make = false) {
+    const st = this.askState(ask);
+    let input = st.inputs.get(field.key);
+    if (!input && make) {
+      input = InputState.new({
+        placeholder: field.format ?? (field.type === 'string' ? '' : field.type),
+        value: field.def === undefined || field.def === null ? '' : String(field.def),
+      });
+      input.on('submit', (_e, cx) => cx.spawn(async cx => this.submitForm(ask, cx)));
+      // While a field has the keyboard, the pane must not take its keys for the box.
+      input.on('focus', () => {
+        this.fieldFocus = input;
+      });
+      input.on('blur', () => {
+        if (this.fieldFocus === input) this.fieldFocus = null;
+      });
+      input.on('change', (_e, cx) => {
+        if (st.error) {
+          st.error = null;
+          st.errorKey = null;
+          cx.notify();
+        }
+      });
+      st.inputs.set(field.key, input);
+    }
+    return input;
+  }
+
+  async submitForm(ask, cx) {
+    const st = this.askState(ask);
+    const fields = elicitFields(ask.request);
+    const values = new Map(st.values);
+    for (const [key, input] of st.inputs) values.set(key, input.value());
+    const answer = elicitAnswer(fields, values);
+    if (answer.error) {
+      st.error = answer.error;
+      st.errorKey = answer.key;
+      st.inputs.get(answer.key)?.focus();
+      return cx.notify();
+    }
+    await this.respond(ask, { action: 'accept', content: answer.content }, cx);
   }
 
   async answerAsk(ask, key, cx, text) {
@@ -1002,6 +1076,12 @@ export default class MyClaude extends View {
   async answerWithText(text, cx) {
     const ask = this.session.state.asks[0];
     if (!ask) return;
+    if (isForm(ask)) {
+      // A form is answered in its own fields: the words stay in the box.
+      this.composer.setText(text, cx);
+      this.error = 'Fill in the form above first (Esc cancels it)';
+      return cx.notify();
+    }
     if (ask.kind === 'question') {
       const st = this.askState(ask);
       const questions = ask.request?.input?.questions ?? [];
@@ -1021,6 +1101,7 @@ export default class MyClaude extends View {
   // text goes to the box, Esc does what it does there.
   rootKey(e, cx) {
     if (!this.ready || this.sheet) return;
+    if (this.fieldFocus && e.key !== 'escape') return;
     if (e.key === 'escape') return this.escape(cx);
     const scroll = { pageup: 'prev', pagedown: 'next', home: 'top', end: 'bottom' }[e.key];
     if (scroll) {
@@ -1046,6 +1127,14 @@ export default class MyClaude extends View {
     const st = this.askState(ask);
     const choices = choicesOf(ask);
     const stopIt = () => cx.stop_propagation();
+    // A form's fields take the typing themselves; only Esc is the card's.
+    if (isForm(ask)) {
+      if (key === 'escape') {
+        stopIt();
+        cx.spawn(async cx => this.respond(ask, { action: 'cancel' }, cx));
+      }
+      return;
+    }
     if (key === 'escape') {
       stopIt();
       return void cx.spawn(async cx => this.answerAsk(ask, 'deny', cx));
@@ -1726,7 +1815,11 @@ export default class MyClaude extends View {
       !checking()
     ) {
       this.focusedAsk = ask.id;
-      cx.timer.after(0, () => this.askFocus.focus());
+      cx.timer.after(0, () => {
+        const first = isForm(ask) ? [...this.askState(ask).inputs.values()][0] : null;
+        if (first) first.focus();
+        else this.askFocus.focus();
+      });
     }
     const working = this.working(t);
     const stopped = this.stoppedNote(t);

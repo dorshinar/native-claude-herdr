@@ -291,3 +291,34 @@ test('large pastes fold into a token and come back on send', async () => {
   assert.equal(input.expandPastes(`see: ${token} ok`, pastes), `see: ${big} ok`);
   assert.equal(input.expandPastes('[Pasted text #9 +3 lines]', pastes), '[Pasted text #9 +3 lines]');
 });
+
+test('elicitation: fields of a requested schema and the answer they make', async () => {
+  const asks = await import('../mod/asks.js').catch(() => null);
+  if (!asks) return; // the module needs the app's UI kit; its pure parts are tried when it loads
+  const req = {
+    requested_schema: {
+      properties: {
+        b: { type: 'integer', minimum: 1 },
+        a: { type: 'string', title: 'Name' },
+        c: { type: 'string', enum: ['x', 'y'] },
+        d: { type: 'boolean' },
+      },
+      required: ['a'],
+    },
+    property_order: ['a', 'b'],
+  };
+  const fields = asks.elicitFields(req);
+  assert.deepEqual(fields.map(f => [f.key, f.type, f.required]), [
+    ['a', 'string', true],
+    ['b', 'integer', false],
+    ['c', 'enum', false],
+    ['d', 'boolean', false],
+  ]);
+  assert.match(asks.elicitAnswer(fields, new Map()).error, /Name is needed/);
+  assert.match(asks.elicitAnswer(fields, new Map([['a', 'x'], ['b', '0']])).error, /at least 1/);
+  assert.match(asks.elicitAnswer(fields, new Map([['a', 'x'], ['b', '1.5']])).error, /whole number/);
+  assert.deepEqual(
+    asks.elicitAnswer(fields, new Map([['a', ' Dor '], ['b', '3'], ['c', 'y'], ['d', false]])).content,
+    { a: 'Dor', b: 3, c: 'y', d: false }
+  );
+});

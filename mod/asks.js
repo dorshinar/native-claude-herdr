@@ -1,4 +1,4 @@
-import { h_flex, v_flex, TextView } from 'gpui-base';
+import { h_flex, v_flex, Input, TextView } from 'gpui-base';
 // The prompts Claude is blocked on, drawn above the box: a permission request, questions
 // (AskUserQuestion), a plan to approve (ExitPlanMode), an MCP server asking for input.
 // Each has numbered choices; the keys work while the card has the keyboard, and whatever
@@ -116,7 +116,7 @@ export function responseFor(ask, key, text) {
   if (ask.kind === 'elicitation')
     return key === 'deny'
       ? { action: 'decline' }
-      : { action: 'accept', content: said ? { value: said } : {} };
+      : { action: 'accept', content: {} };
   return key === 'deny'
     ? { behavior: 'deny', message: said || 'The user declined.' }
     : { behavior: 'allow', updatedInput: req.input ?? {} };
@@ -142,6 +142,243 @@ export function questionsAnswered(ask, picked, other) {
   return questions.every(
     (_, index) =>
       (picked.get(index) ?? []).length > 0 || (other.get(index) ?? '').trim()
+  );
+}
+
+// -- MCP elicitation: a server asks for a few values --------------------------------------------
+
+// The fields of the form a server asks for, in its order.
+export function elicitFields(req) {
+  const props = req?.requested_schema?.properties ?? {};
+  const required = new Set(req?.requested_schema?.required ?? []);
+  const order = (req?.property_order ?? []).filter(k => k in props);
+  for (const k of Object.keys(props)) if (!order.includes(k)) order.push(k);
+  return order.map(key => {
+    const p = props[key] ?? {};
+    const many = p.oneOf ?? p.anyOf;
+    const options = Array.isArray(p.enum)
+      ? p.enum.map((value, i) => ({ value, label: String(p.enumNames?.[i] ?? value) }))
+      : Array.isArray(many) && many.every(o => 'const' in o)
+        ? many.map(o => ({ value: o.const, label: String(o.title ?? o.const) }))
+        : null;
+    const type = options
+      ? 'enum'
+      : p.type === 'boolean'
+        ? 'boolean'
+        : p.type === 'number' || p.type === 'integer'
+          ? p.type
+          : 'string';
+    return {
+      key,
+      title: p.title ?? key,
+      description: p.description ?? '',
+      type,
+      options,
+      required: required.has(key),
+      def: p.default,
+      format: p.format ?? null,
+      min: p.minimum ?? null,
+      max: p.maximum ?? null,
+      minLength: p.minLength ?? null,
+      maxLength: p.maxLength ?? null,
+    };
+  });
+}
+
+// What the form holds as the answer's content, or what is wrong with it:
+// { content } | { error, key }. `values`: Map of key → string | boolean | option value.
+export function elicitAnswer(fields, values) {
+  const content = {};
+  for (const f of fields) {
+    let v = values.get(f.key);
+    if (typeof v === 'string') v = v.trim();
+    const empty = v === undefined || v === null || v === '';
+    if (empty) {
+      if (f.required) return { error: `${f.title} is needed`, key: f.key };
+      continue;
+    }
+    if (f.type === 'number' || f.type === 'integer') {
+      const n = Number(v);
+      if (!Number.isFinite(n) || (f.type === 'integer' && !Number.isInteger(n)))
+        return { error: `${f.title} takes ${f.type === 'integer' ? 'a whole number' : 'a number'}`, key: f.key };
+      if (f.min !== null && n < f.min) return { error: `${f.title} is at least ${f.min}`, key: f.key };
+      if (f.max !== null && n > f.max) return { error: `${f.title} is at most ${f.max}`, key: f.key };
+      content[f.key] = n;
+    } else if (f.type === 'string') {
+      if (f.minLength !== null && v.length < f.minLength)
+        return { error: `${f.title} needs at least ${f.minLength} characters`, key: f.key };
+      if (f.maxLength !== null && v.length > f.maxLength)
+        return { error: `${f.title} takes at most ${f.maxLength} characters`, key: f.key };
+      if (f.format === 'email' && !/^[^@\s]+@[^@\s]+$/.test(v))
+        return { error: `${f.title} takes an e-mail address`, key: f.key };
+      if (f.format === 'uri' && !/^[a-z][a-z0-9+.-]*:/i.test(v))
+        return { error: `${f.title} takes a link`, key: f.key };
+      content[f.key] = v;
+    } else content[f.key] = v;
+  }
+  return { content };
+}
+
+export const isForm = ask =>
+  ask?.kind === 'elicitation' &&
+  ask.request?.mode !== 'url' &&
+  Object.keys(ask.request?.requested_schema?.properties ?? {}).length > 0;
+
+function chip(v, id, label, picked, onClick) {
+  const t = v.t;
+  return div()
+    .id(id)
+    .h(26)
+    .px(10)
+    .flex()
+    .items_center()
+    .rounded(7)
+    .cursor_pointer()
+    .text_size(SIZE.small)
+    .border_1()
+    .border_color(picked ? alpha(t.accent, 0.8) : t.line)
+    .bg(picked ? alpha(t.accent, 0.16) : t.background)
+    .text_color(picked ? t.foreground : t.muted)
+    .hover(st => st.border_color(alpha(t.accent, 0.6)).text_color(t.foreground))
+    .on_click(onClick)
+    .child(label);
+}
+
+function formCard(v, ask) {
+  const t = v.t;
+  const req = ask.request ?? {};
+  const st = v.askState(ask);
+  const fields = elicitFields(req);
+  const rows = fields.map(f => {
+    let control;
+    if (f.type === 'enum' || f.type === 'boolean') {
+      const options =
+        f.type === 'boolean'
+          ? [
+              { value: true, label: 'Yes' },
+              { value: false, label: 'No' },
+            ]
+          : f.options;
+      if (!st.values.has(f.key) && f.def !== undefined) st.values.set(f.key, f.def);
+      const now = st.values.get(f.key);
+      control = h_flex()
+        .gap(6)
+        .flex_wrap()
+        .children(
+          options.map((o, i) =>
+            chip(v, `${v.key}-el-${ask.id}-${f.key}-${i}`, o.label, now === o.value, (_e, cx) => {
+              st.values.set(f.key, now === o.value && !f.required ? undefined : o.value);
+              st.error = null;
+              cx.notify();
+            })
+          )
+        );
+    } else {
+      const input = v.formInput(ask, f);
+      if (!input) control = div().h(30);
+      else
+        // The click is the field's own: the card around it would take the keyboard.
+        control = div()
+          .id(`${v.key}-el-${ask.id}-${f.key}-box`)
+          .w_full()
+          .cursor_text()
+          .on_mouse_down('left', (_e, cx) => {
+            cx.stop_propagation();
+            input.focus();
+            // The card takes the keyboard when the click ends: the field takes it back.
+            cx.timer.after(40, () => input.focus());
+          })
+          .child(
+            Input.new(input)
+              .h(30)
+              .w_full()
+              .px(9)
+              .rounded(7)
+              .border_1()
+              .border_color(st.errorKey === f.key ? t.bad : t.line)
+              .bg(t.background)
+              .text_size(SIZE.small)
+              .text_color(t.foreground)
+          );
+    }
+    return v_flex()
+      .id(`${v.key}-el-${ask.id}-${f.key}`)
+      .w_full()
+      .gap(3)
+      .child(
+        h_flex()
+          .gap(6)
+          .items_center()
+          .text_size(SIZE.small)
+          .child(div().font_medium().text_color(t.foreground).child(f.title))
+          .when(!f.required, el =>
+            el.child(div().text_size(SIZE.tiny).text_color(t.dim).child('optional'))
+          )
+      )
+      .when(Boolean(f.description), el =>
+        el.child(div().text_size(SIZE.tiny).text_color(t.dim).child(f.description))
+      )
+      .child(control);
+  });
+  const button = (key, label, tone, onClick) =>
+    div()
+      .id(`${v.key}-el-${ask.id}-${key}`)
+      .h(30)
+      .px(12)
+      .flex()
+      .items_center()
+      .rounded(8)
+      .cursor_pointer()
+      .text_size(SIZE.small)
+      .border_1()
+      .border_color(tone ? alpha(tone, 0.6) : t.line)
+      .bg(tone ? alpha(tone, 0.12) : t.background)
+      .text_color(t.foreground)
+      .hover(s => s.bg(alpha(tone ?? t.foreground, 0.16)))
+      .on_click(onClick)
+      .child(label);
+  return frame(
+    v,
+    ask,
+    {
+      title: req.title ?? `${req.display_name ?? req.mcp_server_name ?? 'A server'} asks`,
+      glyph: 'plug',
+      color: t.accent,
+    },
+    [
+      req.message
+        ? div()
+            .text_size(SIZE.small)
+            .text_color(t.muted)
+            .child(TextView.markdown(`${v.key}-el-msg-${ask.id}`, String(req.message)))
+        : null,
+      v_flex().w_full().gap(10).children(rows),
+      st.error
+        ? div().text_size(SIZE.tiny).text_color(t.bad).child(st.error)
+        : null,
+      h_flex()
+        .w_full()
+        .gap(8)
+        .items_center()
+        .child(
+          button('send', 'Send', t.ok, (_e, cx) =>
+            cx.spawn(async cx => v.submitForm(ask, cx))
+          )
+        )
+        .child(
+          button('decline', 'Decline', null, (_e, cx) =>
+            cx.spawn(async cx => v.respond(ask, { action: 'decline' }, cx))
+          )
+        )
+        .child(
+          div()
+            .flex_1()
+            .text_right()
+            .text_size(SIZE.tiny)
+            .text_color(t.dim)
+            .child('enter sends · esc cancels')
+        ),
+    ].filter(Boolean)
   );
 }
 
@@ -625,6 +862,7 @@ export function askCard(v, ask) {
   const t = v.t;
   if (ask.kind === 'question') return questionCard(v, ask);
   if (ask.kind === 'plan') return planCard(v, ask);
+  if (isForm(ask)) return formCard(v, ask);
   const st = v.askState(ask);
   const choices = choicesOf(ask);
   if (ask.kind === 'permission') {

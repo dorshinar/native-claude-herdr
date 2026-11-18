@@ -161,7 +161,7 @@ test('parts: each kind of body, and its error in its place', () => {
     id: 'T:all',
     after: 40,
     page: 100,
-    window: 400,
+    window: 200,
   });
   assert.deepEqual(types(ok, { body: 'code', code: '' }), []);
   errorOnly({ body: 'code', code: 'a' });
@@ -805,12 +805,13 @@ test('pages: "show more" adds 100 lines at each click, down to the last line', (
 test('pages: a file paged past its window keeps its line numbers', () => {
   const [, read] = longBlocks().find(([name]) => name === 'a file read');
   const block = ids.tool('k', read);
-  // 40 lines, then 100 a page: with 10 pages open, lines 641 to 1040 are drawn.
+  // 40 lines, then 100 a page, two pages drawn at once: with 10 pages open, lines 841 to
+  // 1040 are drawn.
   const d = drawing(pane(null, new Map([[block, true], [ids.all(block), 10]])), read);
-  assert.equal(d.said.includes('read 640 here'), true);
-  assert.equal(d.said.includes('641'), true);
-  assert.equal(d.said.includes('read 639 here'), false);
-  assert.equal(d.said.includes('640'), false);
+  assert.equal(d.said.includes('read 840 here'), true);
+  assert.equal(d.said.includes('841'), true);
+  assert.equal(d.said.includes('read 839 here'), false);
+  assert.equal(d.said.includes('840'), false);
   assert.equal(d.said.includes('1040'), true);
   assert.equal(d.said.includes('1041'), false);
 });

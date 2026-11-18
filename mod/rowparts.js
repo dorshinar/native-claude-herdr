@@ -34,8 +34,9 @@ export const CAPS = {
   code: 40, // of a file that was read, and of a fenced block in an answer
   page: 100, // lines each "show more" adds: a long block is never drawn whole at one click
   // Lines of one block drawn at once (a frame that takes over 50 ms is not drawn at all):
-  // coloured ones, each a handful of elements, and plain ones.
-  window: 400,
+  // coloured ones, each a dozen elements (400 lines of code took a frame 45 ms in the
+  // app), and plain ones (1,000 take 7 ms).
+  window: 200,
   windowPlain: 1000,
   links: 10, // search results before "show more"
   linksPage: 50, // and what each "show more" adds

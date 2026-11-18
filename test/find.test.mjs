@@ -398,10 +398,10 @@ test('find: a match deep in a fenced block names its "show more", and how far', 
   assert.deepEqual(at('print("line 39")').open, []);
   assert.deepEqual(at('print("line 40")').open, ['mc-t-md-msg:1-1:all']);
   assert.deepEqual(at('print("line 399")').open, ['mc-t-md-msg:1-1:all']);
-  assert.deepEqual(at('print("line 139")').pages, { 'mc-t-md-msg:1-1:all': [1, 4] });
-  assert.deepEqual(at('print("line 140")').pages, { 'mc-t-md-msg:1-1:all': [2, 5] });
+  assert.deepEqual(at('print("line 139")').pages, { 'mc-t-md-msg:1-1:all': [1, 2] });
+  assert.deepEqual(at('print("line 140")').pages, { 'mc-t-md-msg:1-1:all': [2, 3] });
   // Its last line too: nothing is out of reach.
-  assert.deepEqual(at('print("line 499")').pages, { 'mc-t-md-msg:1-1:all': [5, 8] });
+  assert.deepEqual(at('print("line 499")').pages, { 'mc-t-md-msg:1-1:all': [5, 6] });
   // The words around it are found as before, as markdown shows them.
   assert.equal(at('before it.').part, 'text');
   assert.deepEqual(at('after it.').open, []);

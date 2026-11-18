@@ -7,6 +7,8 @@
 // Envelope kinds: "c" a message from Claude Code (stream-json), "u" what the pane sent,
 // "b" a note of the bridge itself, "h" a line of the session's transcript file (history).
 
+import { limitNote, retryCause } from './states.js';
+
 export function createState() {
   return {
     rev: 0,
@@ -265,17 +267,25 @@ function fromClaude(state, d, at) {
     case 'prompt_suggestion':
       state.suggestion = d.suggestion ?? null;
       return;
-    case 'rate_limit_event':
-      state.rateLimit = d.rate_limit_info ?? d;
+    case 'rate_limit_event': {
+      const info = d.rate_limit_info ?? d;
+      const news = limitNote(info, state.rateLimit, at);
+      state.rateLimit = info;
+      if (news) note(state, at, news.level, news.text, 'limit');
       return;
-    case 'auth_status':
+    }
+    case 'auth_status': {
+      // The person's own command for refreshing cloud credentials (awsAuthRefresh,
+      // gcpAuthRefresh) runs: its lines so far, and how it ended.
+      const failed = d.error && d.error !== state.auth?.error;
       state.auth = {
         authenticating: Boolean(d.isAuthenticating),
-        output: d.output ?? [],
+        output: Array.isArray(d.output) ? d.output : [],
         error: d.error ?? null,
       };
-      if (d.error) note(state, at, 'error', d.error, 'auth');
+      if (failed) note(state, at, 'error', `Signing in failed: ${d.error}`, 'auth');
       return;
+    }
     case 'keep_alive':
       return;
     default:
@@ -478,6 +488,7 @@ function assistant(state, message, parent, at, wrapper) {
         id: `err:${message.id ?? state.seq}:${state.seq}`,
         kind: 'error',
         text,
+        code: typeof wrapper.error === 'string' ? wrapper.error : null,
         at,
       },
       parent
@@ -555,6 +566,9 @@ function toolResult(state, toolId, content, isError, structured, at, meta) {
         ? 'interrupted'
         : 'denied';
     if (meta.user_feedback) row.feedback = meta.user_feedback;
+  } else if (isError && meta?.permission_decision?.decision === 'reject') {
+    // Refused by a rule before it could run (a Read of a denied path, say).
+    row.state = 'denied';
   } else if (isError && typeof content === 'string') {
     if (
       /^(The user doesn't want to proceed|The user doesn't want to take this action|Permission to use)/.test(
@@ -565,6 +579,16 @@ function toolResult(state, toolId, content, isError, structured, at, meta) {
     else if (/\[Request interrupted by user/.test(content))
       row.state = 'interrupted';
   }
+  // The words the person gave with a "no" come back in the refusal Claude is told: read
+  // from there, they are still shown when the pane opens again.
+  if (row.state === 'denied' && !row.feedback && typeof content === 'string') {
+    const said = /\. The user said:\n([\s\S]+)$/.exec(content);
+    if (said) row.feedback = said[1].trim();
+  }
+  // Who refused it: "user_reject", or what stood in the way ("rule", "mode", "classifier").
+  const decision = meta?.permission_decision;
+  if (decision?.decision === 'reject')
+    row.deniedBy ??= decision.reason_type ?? decision.source ?? null;
   row.streaming = false;
   row.endedAt = at;
   touch(row);
@@ -584,6 +608,9 @@ function taskListFrom(state, row) {
     });
   else if (row.name === 'TaskUpdate' && (s.taskId || row.input?.taskId)) {
     const id = s.taskId ?? row.input.taskId;
+    // The call names its task by number: its row says which task that is.
+    row.subject =
+      row.input?.subject ?? (state.todos ?? []).find(t => t.id === id)?.content ?? null;
     if (row.input?.status === 'deleted')
       state.todos = (state.todos ?? []).filter(t => t.id !== id);
     else
@@ -724,6 +751,24 @@ function user(state, d, at, historical) {
       stderr: err,
       at,
     });
+  }
+  // An agent of this session (or another session) wrote to Claude: the turn it starts
+  // would otherwise begin with nothing.
+  if (d.origin?.kind === 'peer') {
+    const who = d.origin.name ?? d.origin.from ?? 'another session';
+    return void note(state, at, 'info', `Message from ${who}: ${d.origin.body ?? ''}`, 'peer');
+  }
+  // What a skill tells Claude follows its call: kept with that call's row.
+  if (trimmed.startsWith('Base directory for this skill: ')) {
+    const calls = [...state.tools.values()];
+    const call =
+      state.tools.get(d.sourceToolUseID) ??
+      calls.reverse().find(r => r.name === 'Skill' && !r.loaded);
+    if (call) {
+      call.loaded = text;
+      touch(call);
+    }
+    return;
   }
   const told = tag(text, 'task-notification');
   if (told !== null) {
@@ -967,9 +1012,7 @@ function system(state, d, at) {
         attempt: d.attempt,
         max: d.max_retries,
         delayMs: d.retry_delay_ms,
-        error:
-          d.error ??
-          (d.error_status ? `HTTP ${d.error_status}` : 'connection error'),
+        error: retryCause(d.error, d.error_status),
         at,
       };
       return;
@@ -978,7 +1021,7 @@ function system(state, d, at) {
         attempt: d.retry_attempt,
         max: d.max_retries,
         delayMs: d.retry_in_ms,
-        error: d.error?.message ?? 'API error',
+        error: d.error?.formatted ?? d.error?.message ?? 'API error',
         at,
       };
       return;
@@ -1095,7 +1138,8 @@ function system(state, d, at) {
       const tool = state.tools.get(d.tool_use_id);
       if (tool) {
         tool.denied = d.decision_reason_type ?? 'denied';
-        tool.deniedWhy = d.message ?? d.decision_reason ?? null;
+        tool.deniedBy = d.decision_reason_type ?? null;
+        tool.deniedWhy = d.decision_reason ?? d.message ?? null;
         touch(tool);
       }
       return;
@@ -1164,6 +1208,7 @@ function system(state, d, at) {
     case 'session_metadata':
     case 'dev_intent':
     case 'per_turn_effort_changed':
+    case 'ui_notify_cancel':
     case 'vcs_state_changed':
       if (d.subtype === 'vcs_state_changed') state.vcs = (state.vcs ?? 0) + 1;
       return;
@@ -1183,8 +1228,10 @@ function system(state, d, at) {
       return;
     case 'ui_log':
       return void note(state, at, 'info', d.text, 'plugin', {
-        plugin: d.plugin,
+        plugin: d.plugin ?? null,
       });
+    case 'permission_retry':
+      return void note(state, at, 'info', d.content, 'permission');
     case 'plugin_install':
       if (d.status === 'failed')
         note(
@@ -1279,6 +1326,9 @@ function result(state, d, at) {
     !interrupted &&
     (Boolean(d.is_error) || Boolean(d.subtype && d.subtype !== 'success'));
   const ms = d.duration_ms ?? (state.run.since ? at - state.run.since : 0);
+  const why = failed
+    ? (typeof d.result === 'string' && d.result) || (d.errors ?? []).join('\n') || d.subtype
+    : null;
   add(state, {
     id: `turn:${d.uuid ?? state.seq}`,
     kind: 'turn',
@@ -1292,11 +1342,9 @@ function result(state, d, at) {
     failed,
     subtype: d.subtype ?? null,
     reason: d.terminal_reason ?? d.stop_reason ?? null,
-    error: failed
-      ? (typeof d.result === 'string' && d.result) ||
-        (d.errors ?? []).join('\n') ||
-        d.subtype
-      : null,
+    error: why,
+    // The API's error is on the row just above, in the same words: once is enough.
+    echo: failed && last?.kind === 'error' && last.text === why,
     denials: d.permission_denials?.length ?? 0,
   });
   state.suggestion = null;

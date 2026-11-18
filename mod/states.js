@@ -1,0 +1,149 @@
+// What the stream's rarer states say to the person, in plain words: plan limits, retries,
+// login trouble, a process that ended. Pure: the store and the view call these.
+
+const WINDOWS = {
+  five_hour: '5 hour',
+  seven_day: 'weekly',
+  seven_day_opus: 'weekly Opus',
+  seven_day_sonnet: 'weekly Sonnet',
+  seven_day_overage_included: 'weekly',
+  overage: 'extra usage',
+};
+
+// "2h 5m", "12m", "40s" from milliseconds.
+export function span(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 90) return `${s}s`;
+  const m = Math.round(s / 60);
+  if (m < 90) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
+  return `${Math.round(h / 24)}d`;
+}
+
+// A line for a change in the plan's limits: { level, text }, or null when the news is none
+// (still allowed, or the same warning again). `info` is a rate_limit_event's
+// rate_limit_info, `before` the one before it, `now` the event's time in ms.
+// resetsAt is epoch seconds; utilization a fraction (0 to 1, more when past the cap).
+export function limitNote(info, before, now) {
+  if (!info?.status || info.status === 'allowed') return null;
+  if (
+    before?.status === info.status &&
+    before?.rateLimitType === info.rateLimitType
+  )
+    return null;
+  const name = WINDOWS[info.rateLimitType];
+  const limit = name ? `the ${name} limit` : 'a usage limit';
+  const left = info.resetsAt ? info.resetsAt * 1000 - now : 0;
+  const resets = left > 0 ? `resets in ${span(left)}` : '';
+  if (info.status === 'rejected') {
+    const extra = info.isUsingOverage ? 'now on extra usage' : '';
+    return {
+      level: info.isUsingOverage ? 'warning' : 'error',
+      text: `Reached ${limit}${[extra, resets]
+        .filter(Boolean)
+        .map(x => `, ${x}`)
+        .join('')}`,
+    };
+  }
+  const used =
+    typeof info.utilization === 'number'
+      ? ` (${Math.round(info.utilization * 100)}% used)`
+      : '';
+  return {
+    level: 'warning',
+    text: `Close to ${limit}${used}${resets ? `, ${resets}` : ''}`,
+  };
+}
+
+const CAUSES = {
+  authentication_failed: 'not logged in',
+  oauth_org_not_allowed: 'this login is not allowed here',
+  account_on_hold: 'the account is on hold',
+  verification_required: 'the account needs to be verified',
+  billing_error: 'the usage limit is reached',
+  rate_limit: 'rate limited',
+  overloaded: 'the API is overloaded',
+  invalid_request: 'the request was refused',
+  model_not_found: 'the model was not found',
+  server_error: 'the API had an error',
+  max_output_tokens: 'the answer hit its length limit',
+  cloud_credential_error: 'the cloud credentials are not available',
+};
+
+// Why a request is tried again. `code` is api_retry's `error` (a closed set of names),
+// `status` its HTTP status: null when no answer came at all.
+export function retryCause(code, status) {
+  const known = CAUSES[code];
+  if (known)
+    return status && code === 'server_error'
+      ? `${known} (HTTP ${status})`
+      : known;
+  return status ? `HTTP ${status}` : 'no answer from the API';
+}
+
+// What to do about a failed request, by the code on its message; null when the message
+// says all there is. The pane has no /login: that is the terminal's.
+export function errorHelp(code, text) {
+  switch (code) {
+    case 'authentication_failed':
+      return 'Nobody is logged in to Claude Code on this machine. /terminal opens it in a terminal: log in there with /login, then send the message again.';
+    case 'oauth_org_not_allowed':
+      return 'This login cannot be used here. /terminal opens Claude Code in a terminal: /login there with another account.';
+    case 'account_on_hold':
+    case 'verification_required':
+      return 'The account needs attention before it can be used: /terminal opens Claude Code in a terminal, which says what to do.';
+    case 'cloud_credential_error':
+      return 'The cloud credentials (Vertex, Bedrock) are missing or have expired. Refresh them in a terminal, then send the message again.';
+    case 'billing_error':
+      return 'The plan has no usage left for now: /usage shows the limits and when they reset.';
+    case 'rate_limit':
+      return 'Too many requests: wait a little, then send the message again.';
+    case 'overloaded':
+    case 'server_error':
+      return 'The trouble is on the API side and usually passes: try again in a moment.';
+    case 'model_not_found':
+      return 'This model is not available here: /model picks another.';
+    case 'invalid_request':
+      return /too long|too large|exceeds|token limit/i.test(String(text ?? ''))
+        ? 'The conversation no longer fits: /compact shortens it, /clear starts a new one.'
+        : null;
+    default:
+      return null;
+  }
+}
+
+// Why Claude Code's process ended, when its last words say so: { title, help }, or null
+// (then the exit code and those words are all there is). `exit` is { code, error, stderr }.
+export function exitHelp(exit) {
+  const said = (exit?.stderr ?? []).join('\n');
+  if (
+    /not logged in|\/login|claude auth login|authentication required|sign in again|oauth token|invalid api key|invalid auth token|authentication_error/i.test(
+      said
+    )
+  )
+    return {
+      title: 'Claude Code stopped: nobody is logged in',
+      help: '/terminal opens Claude Code in a terminal. Log in there with /login, then press Restart here.',
+    };
+  if (
+    /could not load .*credentials|default credentials|reauth|invalid_grant|invalid_rapt|gcloud auth|aws sso login|token (?:has |is )?expired|security token/i.test(
+      said
+    )
+  )
+    return {
+      title:
+        'Claude Code stopped: the cloud credentials are missing or have expired',
+      help: 'Refresh them in a terminal (the same way as for the terminal Claude Code), then press Restart.',
+    };
+  return null;
+}
+
+// The addresses in the lines a login command printed, for the person to open.
+export function linksIn(lines) {
+  const found = [];
+  for (const line of lines ?? [])
+    for (const m of String(line).matchAll(/https?:\/\/[^\s<>"')\]]+/g))
+      if (!found.includes(m[0])) found.push(m[0]);
+  return found;
+}

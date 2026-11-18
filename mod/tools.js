@@ -16,6 +16,16 @@ const flat = (text, max = 200) => {
 };
 const count = (n, word, many) =>
   `${n} ${n === 1 ? word : (many ?? `${word}s`)}`;
+// Seconds in a few characters: "45s", "5m", "1h 5m".
+const span = seconds => {
+  const s = Math.max(0, Math.round(Number(seconds) || 0));
+  if (s < 90) return `${s}s`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m}m`;
+  return m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 60)}h`;
+};
+// The objects of what should be a list of them (a tool's input is drawn half typed).
+const objects = value => (Array.isArray(value) ? value.filter(x => x && typeof x === 'object') : []);
 
 // Terminal colour and cursor codes, which programs print and a pane cannot use.
 // How a task ended, in a word; null while it runs (or when nothing is known of it).
@@ -260,10 +270,19 @@ const VERBS = {
 // { icon, title, detail, mono, meta, body, open }
 //   title: what it is; detail: what it acts on (mono: draw it in the code font);
 //   meta: a short fact at the row's end; body: what expanding shows ("diff", "output",
-//   "code", "text", "json", "todos", "agent", "question", "plan", "images", "list");
+//   "code", "text", "json", "todos", "agent", "question", "plan", "images", "list",
+//   "links", "findings", "workflow", or "none" when the line says it all);
 //   open: the body shows without a click.
 export function describe(row, cwd) {
-  const input = row.input ?? {};
+  const d = describeCall(row, cwd);
+  // A refused call ran nothing: its line says so. What was refused stays in view only where
+  // that is the point (the plan, the edit).
+  if (row.state === 'denied' && d.body !== 'plan' && d.body !== 'diff') d.open = false;
+  return d;
+}
+
+function describeCall(row, cwd) {
+  const input = row.input && typeof row.input === 'object' ? row.input : {};
   const s =
     row.result?.structured && typeof row.result.structured === 'object'
       ? row.result.structured
@@ -311,26 +330,47 @@ export function describe(row, cwd) {
         running: background && Boolean(task) && !ended,
       };
     }
+    // Tools of older versions (2.1.326 has neither): a conversation from then can hold them.
     case 'BashOutput':
-    case 'TaskOutput':
+    case 'TaskOutput': {
+      const task = s?.task && typeof s.task === 'object' ? s.task : null;
+      const out = stripAnsi(
+        task?.output ?? ([s?.stdout, s?.stderr].filter(Boolean).join('\n') || text)
+      );
+      const status = task?.status ?? s?.status ?? '';
+      const lines = out ? out.replace(/\n+$/, '').split('\n').length : 0;
       return {
         ...base,
         title: 'Output',
-        detail: input.bash_id ?? input.shell_id ?? input.task_id ?? '',
+        detail: flat(
+          task?.description ?? s?.command ?? input.bash_id ?? input.shell_id ?? input.task_id ?? '',
+          160
+        ),
         mono: true,
+        meta: [status === 'completed' ? 'finished' : status, lines > 12 ? count(lines, 'line') : '']
+          .filter(Boolean)
+          .join(' · '),
         body: 'output',
-        output: text,
+        output: out,
         open: false,
       };
+    }
     case 'KillShell':
-    case 'TaskStop':
+    case 'TaskStop': {
+      const kind = { local_bash: 'command', local_agent: 'agent', local_workflow: 'workflow' };
       return {
         ...base,
         title: 'Stop task',
-        detail: input.shell_id ?? input.task_id ?? '',
+        detail: flat(
+          s?.command ?? s?.description ?? input.shell_id ?? input.task_id ?? '',
+          160
+        ),
         mono: true,
+        meta: kind[s?.task_type] ?? '',
         body: 'text',
+        text: s?.message ?? text,
       };
+    }
     case 'Read': {
       const file = s?.file;
       const range =
@@ -407,19 +447,22 @@ export function describe(row, cwd) {
       return {
         ...base,
         title: 'Schedule',
-        detail: flat(`${s?.humanSchedule ?? input.cron ?? ''}: ${input.prompt ?? ''}`, 160),
+        detail: flat(
+          [s?.humanSchedule ?? input.cron, input.prompt].filter(Boolean).join(': '),
+          160
+        ),
         meta: (s?.recurring ?? input.recurring) === false ? 'once' : row.result ? 'recurring' : '',
         body: 'text',
         text,
       };
     case 'CronList': {
-      const jobs = s?.jobs ?? [];
+      const jobs = objects(s?.jobs);
       return {
         ...base,
         title: 'Scheduled jobs',
         meta: row.result ? count(jobs.length, 'job') : '',
         body: jobs.length ? 'list' : 'text',
-        list: jobs.map(j => `${j.humanSchedule ?? j.cron}: ${flat(j.prompt, 120)}`),
+        list: objects(jobs).map(j => `${j.humanSchedule ?? j.cron ?? ''}: ${flat(j.prompt, 120)}`),
         text,
       };
     }
@@ -439,7 +482,7 @@ export function describe(row, cwd) {
         ...base,
         title: 'Glob',
         detail:
-          input.pattern + (input.path ? ` in ${short(input.path, cwd)}` : ''),
+          (input.pattern ?? '') + (input.path ? ` in ${short(input.path, cwd)}` : ''),
         mono: true,
         meta: row.result ? count(s?.numFiles ?? files.length, 'file') : '',
         body: 'list',
@@ -466,7 +509,7 @@ export function describe(row, cwd) {
       return {
         ...base,
         title: 'Grep',
-        detail: `${input.pattern}${where ? `  in ${where}` : ''}`,
+        detail: `${input.pattern ?? ''}${where ? `  in ${where}` : ''}`,
         mono: true,
         meta,
         body: mode === 'content' ? 'output' : 'list',
@@ -495,19 +538,24 @@ export function describe(row, cwd) {
         prompt: input.prompt,
       };
     case 'WebSearch': {
+      // `results` mixes groups of hits with what the searching model wrote about them (and
+      // with "Web search error: …" when a search failed).
       const hits = [];
-      for (const r of s?.results ?? [])
-        for (const hit of r?.content ?? [])
-          if (hit?.url)
-            hits.push({ title: hit.title ?? hit.url, url: hit.url });
+      const said = [];
+      for (const r of Array.isArray(s?.results) ? s.results : []) {
+        if (typeof r === 'string') said.push(r);
+        else
+          for (const hit of objects(r?.content))
+            if (hit.url) hits.push({ title: hit.title || hit.url, url: hit.url });
+      }
       return {
         ...base,
         title: 'Search',
-        detail: input.query ?? '',
-        meta: hits.length ? count(hits.length, 'result') : '',
+        detail: input.query ?? s?.query ?? '',
+        meta: hits.length ? count(hits.length, 'result') : row.result && s ? 'no results' : '',
         body: hits.length ? 'links' : 'text',
         links: hits,
-        text,
+        text: s ? said.join('\n\n') : text,
       };
     }
     case 'Task':
@@ -535,7 +583,7 @@ export function describe(row, cwd) {
           input.subagent_type && input.subagent_type !== 'general-purpose'
             ? input.subagent_type
             : 'Agent',
-        detail: input.description ?? '',
+        detail: [input.name, input.description].filter(Boolean).join(': '),
         meta: parts.join(' · '),
         body: 'agent',
         prompt: input.prompt ?? '',
@@ -556,7 +604,7 @@ export function describe(row, cwd) {
       };
     }
     case 'TodoWrite': {
-      const todos = input.todos ?? [];
+      const todos = objects(input.todos ?? s?.newTodos);
       const done = todos.filter(t => t.status === 'completed').length;
       return {
         ...base,
@@ -572,52 +620,124 @@ export function describe(row, cwd) {
         todos,
       };
     }
-    case 'TaskCreate':
+    case 'TaskCreate': {
+      const id = s?.task?.id;
       return {
         ...base,
         title: 'Add task',
-        detail: input.subject ?? '',
+        detail: [id ? `#${id}` : '', input.subject ?? s?.task?.subject ?? ''].filter(Boolean).join(' '),
         body: 'text',
-        text: input.description ?? '',
+        text: input.description ?? s?.task?.description ?? '',
       };
-    case 'TaskUpdate':
+    }
+    case 'TaskUpdate': {
+      const id = input.taskId ?? s?.taskId;
+      // The call names a task by its number; its subject comes from the list (`row.subject`).
+      const subject = input.subject ?? row.subject ?? '';
+      const to = input.status ?? s?.statusChange?.to;
+      const others = (Array.isArray(s?.updatedFields) ? s.updatedFields : Object.keys(input))
+        .filter(f => !['status', 'deleted', 'taskId'].includes(f))
+        .map(f => (f === 'subject' ? 'renamed' : f === 'activeForm' ? null : f))
+        .filter(Boolean);
       return {
         ...base,
         title:
-          input.status === 'completed'
+          to === 'completed'
             ? 'Task done'
-            : input.status === 'in_progress'
+            : to === 'in_progress'
               ? 'Task started'
-              : input.status === 'deleted'
+              : to === 'deleted'
                 ? 'Task removed'
-                : 'Task updated',
-        detail: `#${input.taskId ?? ''}${input.subject ? ` ${input.subject}` : ''}`,
-        body: 'text',
+                : to === 'pending'
+                  ? 'Task reopened'
+                  : 'Task updated',
+        detail: [id ? `#${id}` : '', subject].filter(Boolean).join(' '),
+        meta: s?.success === false ? 'not changed' : others.join(', '),
+        // The line says it all, unless the task was given new words.
+        body: input.description ? 'text' : 'none',
+        text: input.description ?? '',
+      };
+    }
+    case 'TaskList': {
+      const tasks = objects(s?.tasks);
+      const done = tasks.filter(t => t.status === 'completed').length;
+      return {
+        ...base,
+        title: 'Tasks',
+        meta: row.result && s ? (tasks.length ? `${done}/${tasks.length} done` : 'none') : '',
+        body: tasks.length ? 'todos' : 'text',
+        todos: tasks.map(t => ({
+          content: `#${t.id ?? ''} ${t.subject ?? ''}${
+            Array.isArray(t.blockedBy) && t.blockedBy.length
+              ? ` (after ${t.blockedBy.map(b => `#${b}`).join(', ')})`
+              : ''
+          }`,
+          status: t.status,
+        })),
         text,
       };
-    case 'TaskList':
-    case 'TaskGet':
-      return { ...base, title: 'Tasks', detail: '', body: 'text', text };
-    case 'Skill':
+    }
+    case 'TaskGet': {
+      const task = s?.task && typeof s.task === 'object' ? s.task : null;
+      const id = input.taskId ?? task?.id;
+      const refs = (label, ids) =>
+        Array.isArray(ids) && ids.length ? `${label} ${ids.map(b => `#${b}`).join(', ')}` : '';
+      return {
+        ...base,
+        title: 'Task',
+        detail: [id ? `#${id}` : '', task?.subject ?? ''].filter(Boolean).join(' '),
+        meta: (task?.status ?? '').replace(/_/g, ' '),
+        body: 'text',
+        text: task
+          ? [task.description, refs('Waits for', task.blockedBy), refs('Holds up', task.blocks)]
+              .filter(Boolean)
+              .join('\n\n')
+          : text,
+      };
+    }
+    case 'Skill': {
+      // What the skill told Claude follows the call as a message of its own (`row.loaded`):
+      // its first line names the skill's folder, its last repeats the arguments.
+      const loaded = String(row.loaded ?? '')
+        .replace(/^Base directory for this skill: [^\n]*\n+/, '')
+        .replace(/\n+ARGUMENTS: [\s\S]*$/, '')
+        .trim();
+      const lines = loaded ? loaded.split('\n').length : 0;
       return {
         ...base,
         title: 'Skill',
         detail: `/${input.skill ?? s?.commandName ?? ''}${input.args ? ` ${flat(input.args, 80)}` : ''}`,
         mono: true,
+        meta: lines > 1 ? count(lines, 'line') : '',
         body: 'text',
-        text,
+        text: loaded || text,
       };
+    }
     case 'AskUserQuestion': {
-      const qs = input.questions ?? s?.questions ?? [];
+      const qs = objects(input.questions ?? s?.questions);
       const answers = s?.answers ?? input.answers ?? null;
+      const said = q => {
+        const a = answers?.[q.question];
+        return Array.isArray(a) ? a.join(', ') : a;
+      };
+      const answered = Boolean(answers) && qs.some(q => said(q));
+      // Answered, the line holds the answers and the questions fold away.
       return {
         ...base,
-        title: 'Question',
-        detail: flat(qs.map(q => q.header || q.question).join(' · '), 140),
+        title: qs.length > 1 ? 'Questions' : 'Question',
+        detail: flat(
+          qs
+            .map(q =>
+              answered ? `${q.header || q.question || ''}: ${said(q) ?? 'no answer'}` : q.header || q.question
+            )
+            .filter(Boolean)
+            .join(' · '),
+          200
+        ),
         body: 'question',
         questions: qs,
         answers,
-        open: true,
+        open: !answered,
       };
     }
     case 'ExitPlanMode':
@@ -642,16 +762,22 @@ export function describe(row, cwd) {
         body: 'text',
         text,
       };
-    case 'ToolSearch':
+    case 'ToolSearch': {
+      // Inside a subagent the answer has no structured form: the tools are named in it.
+      const blocks = Array.isArray(row.result?.content) ? row.result.content : [];
+      const found = Array.isArray(s?.matches)
+        ? s.matches
+        : blocks.filter(b => b?.type === 'tool_reference').map(b => b.tool_name);
       return {
         ...base,
         title: 'Find tools',
         detail: input.query ?? '',
         mono: true,
-        meta: s?.matches ? count(s.matches.length, 'tool') : '',
+        meta: row.result ? (found.length ? count(found.length, 'tool') : 'none') : '',
         body: 'list',
-        list: s?.matches ?? [],
+        list: found,
       };
+    }
     case 'Monitor': {
       const task = row.task;
       const ended = taskEnded(task);
@@ -710,17 +836,114 @@ export function describe(row, cwd) {
         text,
       };
     }
-    case 'SendMessage':
+    case 'SendMessage': {
+      const to = input.to ?? input.recipient ?? '';
+      const message = input.message ?? input.content ?? '';
+      const said = typeof message === 'string' ? message : JSON.stringify(message);
+      // The answer is JSON as text inside a subagent, an object at the top.
+      let sent = s;
+      if (!sent && text.startsWith('{')) {
+        try {
+          sent = JSON.parse(text);
+        } catch {
+          sent = null;
+        }
+      }
+      const refused = sent?.success === false;
       return {
         ...base,
-        title: 'Message',
+        title: to ? `Message to ${to}` : 'Message',
+        detail: flat(input.summary ?? said, 160),
+        meta: refused ? 'not sent' : input.notify_when_idle ? 'tell me when idle' : '',
+        body: 'text',
+        // Not sent: why. Sent: the words themselves.
+        text: refused ? (sent.message ?? text) : said,
+      };
+    }
+    case 'ListAgents': {
+      // Who a message can go to: other sessions on this machine, agents of this one.
+      const rows = objects(s?.sections).flatMap(section => objects(section.rows));
+      const kinds = objects(s?.sections).map(section => section.kind);
+      const word = kinds.length === 1 && kinds[0] === 'sessions' ? 'session' : 'agent';
+      return {
+        ...base,
+        title: 'List agents',
+        meta: row.result && s ? (rows.length ? count(rows.length, word) : 'none') : '',
+        body: rows.length ? 'list' : 'text',
+        list: rows.map(r => [r.name ?? r.ref, r.type, r.status].filter(Boolean).join(' · ')),
+        text: s?.listing ?? text,
+      };
+    }
+    case 'EnterWorktree':
+      return {
+        ...base,
+        title: input.path ? 'Enter worktree' : 'New worktree',
+        detail: short(s?.worktreePath ?? input.path, cwd) || (input.name ?? ''),
+        mono: true,
+        meta: s?.worktreeBranch ?? '',
+        body: 'text',
+        text: s?.message ?? text,
+      };
+    case 'ExitWorktree': {
+      const action = s?.action ?? input.action;
+      const lost = [
+        s?.discardedFiles ? count(s.discardedFiles, 'file') : '',
+        s?.discardedCommits ? count(s.discardedCommits, 'commit') : '',
+      ].filter(Boolean);
+      return {
+        ...base,
+        title: 'Leave worktree',
+        detail: short(s?.worktreePath, cwd),
+        mono: true,
+        meta: [
+          action === 'remove' ? 'removed' : action === 'keep' ? 'kept' : '',
+          lost.length ? `${lost.join(', ')} discarded` : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        body: 'text',
+        text: s?.message ?? text,
+      };
+    }
+    case 'ScheduleWakeup': {
+      // A /loop that paces itself: either the next wake-up, or the loop's end.
+      if (input.stop || s?.stopped)
+        return {
+          ...base,
+          title: 'End loop',
+          meta: s?.cancelledWakeups ? `${count(s.cancelledWakeups, 'wake-up')} cancelled` : '',
+          body: 'none',
+        };
+      const delay = s?.clampedDelaySeconds ?? input.delaySeconds;
+      return {
+        ...base,
+        title: 'Wake up',
+        detail: flat(input.reason ?? '', 160),
+        meta: delay === undefined || delay === null ? '' : `in ${span(delay)}`,
+        body: 'text',
+        text: input.prompt ?? '',
+      };
+    }
+    case 'ReportFindings': {
+      const findings = objects(s?.findings ?? input.findings);
+      const fixed = findings.filter(f => f.outcome === 'fixed').length;
+      return {
+        ...base,
+        title: 'Findings',
         detail: flat(
-          `${input.to ?? ''}: ${input.message ?? input.content ?? ''}`,
+          findings.map(f => f.short_summary || f.summary).filter(Boolean).join(' · '),
           160
         ),
-        body: 'text',
-        text: input.message ?? input.content ?? '',
+        meta:
+          row.result || findings.length
+            ? `${findings.length ? count(findings.length, 'finding') : 'none'}${fixed ? ` · ${fixed} fixed` : ''}`
+            : '',
+        body: findings.length ? 'findings' : 'text',
+        findings,
+        open: findings.length > 0,
+        text,
       };
+    }
     case 'Workflow': {
       const task = row.task;
       const steps = task?.workflow ?? [];
@@ -779,6 +1002,34 @@ function stripNumbers(text) {
   const lines = String(text ?? '').split('\n');
   if (!lines.length || !/^\s*\d+[\t→]/.test(lines[0])) return text;
   return lines.map(l => l.replace(/^\s*\d+[\t→]/, '')).join('\n');
+}
+
+// Why a call was refused without the person being asked, in a line; '' when the person
+// refused it (their own words show instead) or when nothing is known.
+const REFUSERS = {
+  rule: 'Refused by a permission rule',
+  subcommandResults: 'Refused by a permission rule',
+  mode: 'Refused by the permission mode',
+  classifier: 'Refused by the auto mode check',
+  hook: 'Refused by a hook',
+  asyncAgent: 'Refused: a background agent cannot ask for permission',
+  sandboxOverride: 'Refused by the sandbox',
+  workingDir: 'Refused: outside the working folders',
+};
+export function deniedReason(row) {
+  if (row.state !== 'denied') return '';
+  const by = String(row.deniedBy ?? '');
+  if (by.startsWith('user')) return '';
+  const said = String(row.deniedWhy ?? '') || errorText(row);
+  if (/^The user /.test(said)) return '';
+  // Claude Code's sentence to the model, without the advice that follows it.
+  const first = said
+    .split(/\s+IMPORTANT:/)[0]
+    .replace(/^Permission to use \S+(?: with command [\s\S]*?)? has been denied(?: because)?\s*/, '')
+    .replace(/[.\s]+$/, '');
+  if (first)
+    return `Refused: ${flat(first.replace(/^Claude Code is running in /, 'Claude Code is in '), 220)}`;
+  return REFUSERS[by] ?? '';
 }
 
 // A tool error's message without the wrapper Claude Code puts around it.

@@ -12,7 +12,7 @@ import { h_flex, v_flex, EditorState, InputState, ScrollHandle, TextView } from 
 // Commands (keys.json: "<key>": "my-claude.<command>"; they reach the shown panes):
 //   focus, send, stop, new, resume, mode, bottom, paste, fill:<text>, attach:<path>,
 //   answer:<n>, open:<id>, sheet:<name>, scroll:prev|next|top|bottom, details,
-//   file:<path>, stats.
+//   file:<path>, stats, usage:<path> (the /usage sheet from a recorded answer, for tests).
 import { View, div } from 'gpui-kit';
 import {
   appHome,
@@ -44,6 +44,8 @@ import {
 import { Composer, LOCAL } from './composer.js';
 import { MODES } from './input.js';
 import { fileTarget } from './markdown.js';
+import { authCard } from './notes.js';
+import { exitHelp } from './states.js';
 import {
   applyLines,
   createState,
@@ -636,6 +638,17 @@ export default class MyClaude extends View {
     else if (command.startsWith('file:'))
       await this.openFile(cx, command.slice(5), null);
     else if (command === 'stats') await this.writeStats();
+    else if (command.startsWith('usage:')) {
+      // Plan limits are answered only to a claude.ai login: a recorded answer to
+      // get_usage (a JSON file) shows the sheet without one.
+      this.sheet = 'usage';
+      this.sheetFocus.focus();
+      try {
+        this.usageInfo = JSON.parse(await readTextFile(command.slice(6)));
+      } catch (e) {
+        this.usageInfo = { error: String(e?.message ?? e) };
+      }
+    }
   }
 
   // How the stream arrived, for looking at smoothness: data/my-claude/stats-<slot>.json.
@@ -743,18 +756,18 @@ export default class MyClaude extends View {
       if (last) this.copy('last', last.text, cx);
       else this.error = 'Nothing to copy yet';
     } else if (name === 'terminal') {
-      if (!s.session.id) this.error = 'The session has not started yet';
-      else {
-        // One process per conversation: this pane's stops before the terminal's starts.
+      // One process per conversation: this pane's stops before the terminal's starts.
+      // With no conversation yet (nobody logged in, say) the terminal starts a plain one.
+      if (s.session.id) {
         await this.session.send({ op: 'stop' }).catch(() => {});
         this.handedOff = true;
         this.sticky();
-        run('terminal.open', {
-          argv: ['claude', '--resume', s.session.id],
-          folder: this.cwd ?? undefined,
-          place: 'right',
-        });
       }
+      run('terminal.open', {
+        argv: s.session.id ? ['claude', '--resume', s.session.id] : ['claude'],
+        folder: this.cwd ?? undefined,
+        place: 'right',
+      });
     } else if (name === 'status' || name === 'help') {
       this.sheet = this.sheet === name ? null : name;
       if (this.sheet) this.sheetFocus.focus();
@@ -1953,7 +1966,11 @@ export default class MyClaude extends View {
           .truncate()
           .text_color(t.foreground)
           .child(
-            current ? (current.activeForm ?? current.content ?? '') : 'All done'
+            !current
+              ? 'All done'
+              : current.status === 'in_progress'
+                ? (current.activeForm ?? current.content ?? '')
+                : (current.content ?? '')
           )
       )
       .child(icon(open ? 'chevron-down' : 'chevron-up', 10, t.dim));
@@ -2059,9 +2076,13 @@ export default class MyClaude extends View {
     const code = s.run.exit?.code;
     const failed = exited && code !== 0 && code !== null && code !== undefined;
     const lines = failed ? (s.run.exit?.stderr ?? []).slice(-6) : [];
-    const text = failed
-      ? `Claude Code stopped (exit ${code})`
-      : s.run.exit?.error
+    // Its last words may say why (nobody logged in, credentials gone): then so does the note.
+    const why = failed ? exitHelp(s.run.exit) : null;
+    const text = why
+      ? why.title
+      : failed
+        ? `Claude Code stopped (exit ${code})`
+        : s.run.exit?.error
         ? `Claude Code did not start: ${s.run.exit.error}`
         : this.handedOff
           ? 'This conversation went to a terminal. A message here brings it back: quit Claude there first.'
@@ -2125,6 +2146,9 @@ export default class MyClaude extends View {
                 )
               )
           )
+      )
+      .when(Boolean(why), el =>
+        el.child(div().text_size(SIZE.small).text_color(t.muted).child(why.help))
       )
       .when(lines.length > 0, el =>
         el.child(
@@ -2198,7 +2222,7 @@ export default class MyClaude extends View {
       });
     }
     const working = this.working(t);
-    const stopped = this.stoppedNote(t);
+    const stopped = this.stoppedNote(t) ?? authCard(this, t);
     // The scroll area's own children, one per row: the kit scrolls to a direct child, so
     // the keys can bring a message into view.
     const wrap = el => div().w_full().max_w(COLUMN).px(20).child(el);

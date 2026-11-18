@@ -268,3 +268,7 @@ Newest at the bottom. Findings, decisions, gotchas. Dates are 2026-11-17/18 (nig
   store shows them as notes and counts them on the task.
 - `request_user_dialog` is sent only to a host that names dialog kinds in `initialize`;
   the pane names none, so it never comes.
+- **Opening a pane woke its sleeping conversation again.** The status line's refresh sent
+  its request with "start the daemon if it is gone", so every pane that opened on a
+  sleeping conversation started Claude Code. It asks only a daemon that runs now; the last
+  status line is in the log and shows all the same. Found by opening an old slot.

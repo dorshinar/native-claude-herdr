@@ -1,5 +1,5 @@
 import * as fs from 'fs/promises';
-import { h_flex, v_flex, ScrollHandle, TextView } from 'gpui-base';
+import { h_flex, v_flex, EditorState, ScrollHandle, TextView } from 'gpui-base';
 // my-claude: a native pane for Claude Code. The session runs headless on its machine behind
 // bridge.py (see transport.js); this pane draws its transcript and takes what the person types.
 //
@@ -39,6 +39,7 @@ import {
 } from './asks.js';
 import { Composer, LOCAL } from './composer.js';
 import { MODES } from './input.js';
+import { fileTarget } from './markdown.js';
 import {
   applyLines,
   createState,
@@ -69,6 +70,11 @@ import {
 import { VERBS, verbFor } from './verbs.js';
 
 const MOD_NAME = 'my-claude';
+// Languages the kit's code view knows under another name.
+const FILE_LANG = {
+  ts: 'js', tsx: 'js', mts: 'js', cts: 'js', jsx: 'js', mjs: 'js', cjs: 'js',
+  toml: 'yaml', yml: 'yaml', jsonc: 'json', svelte: 'html', vue: 'html', htm: 'html',
+};
 const WINDOW = 40; // rows drawn from the end; "show earlier" adds as many
 const MAX_ROWS = 80; // more than this in one frame is too slow: older rows are paged
 const BUDGET_MS = 22; // of a frame's time for the transcript's rows
@@ -98,6 +104,7 @@ export default class MyClaude extends View {
     this.taskOut = new Map(); // task id → { text, total, truncated, error, at }
     this.usageInfo = null;
     this.contextInfo = null;
+    this.file = null; // the file the file sheet shows: { path, line, state, error }
     this.rewind = null; // the message the rewind sheet is about: { uuid, text, files, error }
     this.rewindBusy = null;
     this.sheetPick = 0;
@@ -1042,7 +1049,65 @@ export default class MyClaude extends View {
   }
 
   openLink(url, cx) {
-    if (/^https?:\/\//.test(url)) cx.open_url(url);
+    if (/^https?:\/\//.test(url)) return cx.open_url(url);
+    const target = fileTarget(url);
+    if (target) cx.spawn(async cx => this.openFile(cx, target.path, target.line));
+  }
+
+  // A file of Claude's machine, to look at: read there and shown over the transcript.
+  async openFile(cx, path, line) {
+    let abs = String(path);
+    const folder = this.cwd ?? '';
+    if (abs.startsWith('~/')) {
+      const home = /^(\/(?:Users|home)\/[^/]+|\/usr\/local\/google\/home\/[^/]+|\/root)/.exec(folder)?.[1];
+      if (home) abs = `${home}${abs.slice(1)}`;
+    } else if (!abs.startsWith('/')) abs = `${folder}/${abs.replace(/^\.\//, '')}`;
+    this.file?.state?.release();
+    const mine = (this.file = { path: abs, line: line ?? null, state: null, error: null });
+    this.sheet = 'file';
+    this.sheetFocus.focus();
+    cx.notify();
+    try {
+      const text = await readTextFile(abs, { on: this.session.machine });
+      if (this.file !== mine) return;
+      if (text === null || text === undefined) mine.error = 'This file is not there.';
+      else if (text.includes('\0')) mine.error = 'A binary file: nothing to read here.';
+      else {
+        const t = this.t ?? colors(theme());
+        const ext = /\.([A-Za-z0-9]+)$/.exec(abs)?.[1]?.toLowerCase() ?? 'txt';
+        const shown =
+          text.length > 400000 ? `${text.slice(0, 400000)}\n… (cut here)` : text;
+        mine.state = EditorState.new({
+          language: FILE_LANG[ext] ?? ext,
+          readonly: true,
+          value: shown,
+          font_family: this.font,
+          font_size: 12,
+          syntax: {
+            keyword: t.ansi5,
+            string: t.ansi2,
+            comment: t.dim,
+            function: t.ansi4,
+            type: t.ansi3,
+            number: t.ansi1,
+            constant: t.ansi6,
+          },
+        });
+        if (line && line > 1) {
+          // The cursor on that line brings it into view.
+          let at = 0;
+          for (let n = 1; n < line && at >= 0; n += 1) at = shown.indexOf('\n', at) + 1 || -1;
+          if (at > 0) {
+            const end = shown.indexOf('\n', at);
+            mine.state.set_selected_range({ start: at, end: end < 0 ? shown.length : end });
+          }
+        }
+      }
+    } catch (e) {
+      if (this.file === mine)
+        mine.error = `Cannot show this file: ${String(e?.message ?? e).slice(0, 160)}`;
+    }
+    cx.notify();
   }
 
   // Where a message's picture can be drawn from: its copy in the app's home.
@@ -1811,7 +1876,7 @@ export default class MyClaude extends View {
                 .child(
                   div()
                     .w_full()
-                    .max_w(720)
+                    .max_w(this.sheet === 'file' ? 1040 : 720)
                     .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
                     .child(this.sheetView(t))
                 )

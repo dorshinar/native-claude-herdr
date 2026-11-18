@@ -253,3 +253,25 @@ test('store: every fixture replays without unknown message types', () => {
     );
   }
 });
+
+test('file paths in prose become links; link targets are read', async () => {
+  const md = await import('../mod/markdown.js');
+  assert.equal(md.isPath('src/app.ts'), true);
+  assert.equal(md.isPath('lib/x.py:42'), true);
+  assert.equal(md.isPath('README.md:3:1'), true);
+  assert.equal(md.isPath('README.md'), false, 'a bare name could be anything');
+  assert.equal(md.isPath('1.2.3'), false);
+  assert.equal(md.isPath('foo()'), false);
+  assert.equal(md.isPath('a b/c.txt'), false);
+  const out = md.linkPaths('See `src/app.ts` and `foo`, [`x/y.js`](x/y.js).');
+  assert.equal(out, 'See [`src/app.ts`](mc-file:src/app.ts) and `foo`, [`x/y.js`](x/y.js).');
+  assert.deepEqual(md.fileTarget('mc-file:src/app.ts:42'), { path: 'src/app.ts', line: 42 });
+  assert.deepEqual(md.fileTarget('file:///tmp/a.txt'), { path: '/tmp/a.txt', line: null });
+  assert.deepEqual(md.fileTarget('src/x.ts#L10-L20'), { path: 'src/x.ts', line: 10 });
+  assert.equal(md.fileTarget('https://a.b/c'), null);
+  assert.equal(md.fileTarget('mailto:x@y.z'), null);
+  // Code blocks are left alone.
+  const seg = md.segments('text `a/b.js`\n```js\nconst p = `a/b.js`;\n```');
+  assert.match(seg[0].text, /mc-file:a\/b\.js/);
+  assert.equal(seg[1].text, 'const p = `a/b.js`;');
+});

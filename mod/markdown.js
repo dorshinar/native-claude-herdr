@@ -13,7 +13,8 @@ export function segments(text) {
   let prose = [];
   const flush = () => {
     const joined = prose.join('\n');
-    if (joined.trim()) out.push({ type: 'md', text: hardBreaks(joined) });
+    if (joined.trim())
+      out.push({ type: 'md', text: linkPaths(hardBreaks(joined)) });
     prose = [];
   };
   let i = 0;
@@ -110,6 +111,51 @@ export function hardBreaks(text) {
     lines[i] = `${line}  `;
   }
   return lines.join('\n');
+}
+
+// A file named in inline code (`src/app.ts`, `lib/x.py:42`) becomes a link the pane opens
+// in its file view. Only what looks like a path: no spaces, a folder or a line number, and
+// a file extension.
+const PATH =
+  /^(?:~\/|\.{0,2}\/)?[\w@.+-]+(?:\/[\w@.+()[\]-]+)*\.[A-Za-z][A-Za-z0-9]{0,7}(?::\d+(?::\d+)?)?$/;
+export function isPath(text) {
+  const s = String(text ?? '');
+  if (s.length > 200 || !PATH.test(s)) return false;
+  if (/^\d+(\.\d+)+$/.test(s)) return false; // a version number
+  return s.includes('/') || /:\d+/.test(s);
+}
+
+export function linkPaths(text) {
+  return String(text ?? '').replace(
+    /(^|[^`[\w])`([^`\s]+)`(?![`\]])/gm,
+    (all, before, inner) =>
+      isPath(inner) ? `${before}[\`${inner}\`](mc-file:${encodeURI(inner)})` : all
+  );
+}
+
+// What a link that is not a web address points at: { path, line } for the file view.
+export function fileTarget(url) {
+  let s = String(url ?? '');
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s) && !s.startsWith('file://')) return null;
+  if (/^(mailto|tel|data|javascript):/i.test(s)) return null;
+  s = s.replace(/^mc-file:/, '').replace(/^file:\/\//, '');
+  try {
+    s = decodeURI(s);
+  } catch {
+    // Kept as written.
+  }
+  let line = null;
+  const hash = /#L(\d+)(?:-L?\d+)?$/.exec(s);
+  const colon = /:(\d+)(?::\d+)?$/.exec(s);
+  if (hash) {
+    line = Number(hash[1]);
+    s = s.slice(0, hash.index);
+  } else if (colon) {
+    line = Number(colon[1]);
+    s = s.slice(0, colon.index);
+  }
+  s = s.replace(/#.*$/, '');
+  return s ? { path: s, line } : null;
 }
 
 // The plain text of some markdown, for one-line previews.

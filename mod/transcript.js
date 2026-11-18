@@ -668,6 +668,27 @@ export function toolRow(v, row, depth = 0) {
         div().flex_none().text_size(SIZE.tiny).text_color(t.dim).child(elapsed)
       )
     )
+    .when(Boolean(d.path) && row.name !== 'NotebookEdit', el =>
+      el.child(
+        div()
+          .id(`${id}-open-file`)
+          .size(18)
+          .flex()
+          .flex_none()
+          .items_center()
+          .justify_center()
+          .rounded(4)
+          .text_color(alpha(t.dim, 0.7))
+          .hover(s => s.bg(t.selected).text_color(t.foreground))
+          .tooltip('Show the file')
+          .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            cx.spawn(async cx => v.openFile(cx, d.path, d.startLine ?? d.line ?? null));
+          })
+          .child(icon('external', 11))
+      )
+    )
     // What Ctrl+B is in the terminal, for a command or agent that takes its time.
     .when(
       depth === 0 &&

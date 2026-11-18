@@ -1,7 +1,7 @@
 // What covers the transcript for a moment: earlier conversations, the session's facts,
 // background work, usage, keys and commands. Each takes the pane (v) the way the
 // transcript's rows do.
-import { h_flex, v_flex, TextView } from 'gpui-base';
+import { h_flex, v_flex, Editor, TextView } from 'gpui-base';
 import { div } from 'gpui-kit';
 
 import { LOCAL } from './composer.js';
@@ -28,6 +28,7 @@ export const SHEETS = {
   usage: 'Usage',
   context: 'Context',
   rewind: 'Rewind',
+  file: 'File',
   help: 'Keys and commands',
 };
 
@@ -37,11 +38,12 @@ function close(v, cx) {
   cx.notify();
 }
 
-function frame(v, t, title, body) {
+// `bare`: the body sizes and scrolls itself (the code view).
+function frame(v, t, title, body, { bare = false, wide = false, actions = [] } = {}) {
   return v_flex()
     .id(`${v.key}-sheet`)
     .w_full()
-    .max_w(720)
+    .max_w(wide ? 1040 : 720)
     .rounded(12)
     .border_1()
     .border_color(t.line)
@@ -61,8 +63,15 @@ function frame(v, t, title, body) {
         .border_color(t.line)
         .text_size(SIZE.small)
         .child(
-          div().flex_1().font_medium().text_color(t.foreground).child(title)
+          div()
+            .flex_1()
+            .min_w(0)
+            .truncate()
+            .font_medium()
+            .text_color(t.foreground)
+            .child(title)
         )
+        .children(actions)
         .child(div().text_size(SIZE.tiny).text_color(t.dim).child('esc'))
         .child(
           iconButton(`${v.key}-sheet-x`, 'x', t, (_e, cx) => close(v, cx), {
@@ -72,12 +81,14 @@ function frame(v, t, title, body) {
         )
     )
     .child(
-      div()
-        .id(`${v.key}-sheet-body`)
-        .w_full()
-        .max_h(Math.max(180, Math.round((v.size.height || 700) * 0.66)))
-        .overflow_y_scrollbar()
-        .child(body)
+      bare
+        ? body
+        : div()
+            .id(`${v.key}-sheet-body`)
+            .w_full()
+            .max_h(Math.max(180, Math.round((v.size.height || 700) * 0.66)))
+            .overflow_y_scrollbar()
+            .child(body)
     );
 }
 
@@ -980,7 +991,37 @@ function helpSheet(v) {
     .child(TextView.markdown(`${v.key}-help`, help));
 }
 
+// -- a file --------------------------------------------------------------------------------------
+
+function fileSheet(v, t) {
+  const f = v.file;
+  const height = Math.max(200, Math.round((v.size.height || 700) * 0.72));
+  const body = !f
+    ? quiet(t, 'No file.')
+    : f.error
+      ? quiet(t, f.error)
+      : !f.state
+        ? quiet(t, 'Reading the file…')
+        : Editor.new(f.state).w_full().h(height);
+  const path = f?.path ?? '';
+  const cwd = v.cwd ? `${v.cwd}/` : '';
+  const title = `${cwd && path.startsWith(cwd) ? path.slice(cwd.length) : path}${f?.line ? `:${f.line}` : ''}`;
+  return frame(v, t, title, body, {
+    bare: Boolean(f?.state),
+    wide: true,
+    actions: [
+      textButton(
+        `${v.key}-file-copy`,
+        v.copied === 'file-path' ? 'Copied' : 'Copy path',
+        t,
+        (_e, cx) => v.copy('file-path', path, cx)
+      ),
+    ],
+  });
+}
+
 export function sheetView(v, t) {
+  if (v.sheet === 'file') return fileSheet(v, t);
   const body =
     v.sheet === 'resume'
       ? resumeSheet(v, t)

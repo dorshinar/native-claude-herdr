@@ -1,7 +1,812 @@
-// Mermaid diagrams, drawn natively. (First version: the source as code; the drawing comes in
-// mermaid-draw.js once its layout is tested.)
-import { codeBlock } from './transcript.js';
+import { h_flex, v_flex } from 'gpui-base';
+// Mermaid diagrams, drawn natively: boxes and labels are elements, lines are vector paths.
+// The geometry comes from mermaid-layout.js; a diagram it cannot lay out is shown as source.
+import { div, PathBuilder } from 'gpui-kit';
 
+import { diagram } from './mermaid-layout.js';
+import { codeBlock } from './transcript.js';
+import { SIZE, alpha, icon } from './ui.js';
+
+const LINE = 17;
+
+function palette(t) {
+  return [
+    t.ansi4,
+    t.ansi2,
+    t.ansi3,
+    t.ansi5,
+    t.ansi6,
+    t.ansi1,
+    t.ansi12,
+    t.ansi10,
+  ].filter(Boolean);
+}
+
+function label(rows, color, size = 12.5) {
+  return v_flex()
+    .items_center()
+    .justify_center()
+    .text_size(size)
+    .text_color(color)
+    .children(
+      rows.map(row =>
+        div()
+          .h(LINE)
+          .whitespace_nowrap()
+          .child(row || ' ')
+      )
+    );
+}
+
+// A filled triangle whose tip is at (x, y), pointing along (dx, dy).
+function arrowHead(x, y, dx, dy, size = 7) {
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len;
+  const uy = dy / len;
+  const bx = x - ux * size;
+  const by = y - uy * size;
+  const half = size * 0.5;
+  return PathBuilder.fill()
+    .move_to(x, y)
+    .line_to(bx - uy * half, by + ux * half)
+    .line_to(bx + uy * half, by - ux * half)
+    .close()
+    .build();
+}
+
+function layer(width, height, paths) {
+  return div().absolute().left(0).top(0).w(width).h(height).children(paths);
+}
+
+// -- graph (flowchart, state, mindmap) ----------------------------------------------------------
+
+function drawGraph(v, d) {
+  const t = v.t;
+  const stroke = t.muted;
+  const paths = [];
+  const parts = [];
+  for (const g of d.groups) {
+    parts.push(
+      div()
+        .absolute()
+        .left(g.x)
+        .top(g.y)
+        .w(g.w)
+        .h(g.h)
+        .rounded(8)
+        .border_1()
+        .border_dashed()
+        .border_color(alpha(t.muted, 0.6))
+        .bg(alpha(t.foreground, 0.03))
+    );
+    parts.push(
+      div()
+        .absolute()
+        .left(g.x + 8)
+        .top(g.y + 3)
+        .text_size(SIZE.tiny)
+        .text_color(t.dim)
+        .whitespace_nowrap()
+        .child(g.title)
+    );
+  }
+  for (const e of d.edges) {
+    const width = e.style === 'thick' ? 2.4 : 1.4;
+    let builder = PathBuilder.stroke(width)
+      .move_to(e.p1.x, e.p1.y)
+      .cubic_bezier_to(e.p2.x, e.p2.y, e.c1.x, e.c1.y, e.c2.x, e.c2.y);
+    if (e.style === 'dotted') builder = builder.dash_array([4, 4]);
+    paths.push(window.paint_path(builder.build(), stroke));
+    if (e.arrow) {
+      const from = e.c2.x === e.p2.x && e.c2.y === e.p2.y ? e.p1 : e.c2;
+      paths.push(
+        window.paint_path(
+          arrowHead(e.p2.x, e.p2.y, e.p2.x - from.x, e.p2.y - from.y),
+          stroke
+        )
+      );
+    }
+    if (e.back) {
+      const from = e.c1.x === e.p1.x && e.c1.y === e.p1.y ? e.p2 : e.c1;
+      paths.push(
+        window.paint_path(
+          arrowHead(e.p1.x, e.p1.y, e.p1.x - from.x, e.p1.y - from.y),
+          stroke
+        )
+      );
+    }
+  }
+  for (const n of d.nodes) {
+    if (n.shape === 'start') {
+      parts.push(
+        div()
+          .absolute()
+          .left(n.x)
+          .top(n.y)
+          .w(n.w)
+          .h(n.h)
+          .rounded(n.w / 2)
+          .bg(t.foreground)
+      );
+      continue;
+    }
+    if (n.shape === 'end') {
+      parts.push(
+        div()
+          .absolute()
+          .left(n.x)
+          .top(n.y)
+          .w(n.w)
+          .h(n.h)
+          .rounded(n.w / 2)
+          .border_2()
+          .border_color(t.foreground)
+          .flex()
+          .items_center()
+          .justify_center()
+          .child(
+            div()
+              .w(n.w - 8)
+              .h(n.h - 8)
+              .rounded(n.w / 2)
+              .bg(t.foreground)
+          )
+      );
+      continue;
+    }
+    if (n.shape === 'diamond' || n.shape === 'hexagon') {
+      const cx = n.x + n.w / 2;
+      const cy = n.y + n.h / 2;
+      const points =
+        n.shape === 'diamond'
+          ? [
+              [cx, n.y],
+              [n.x + n.w, cy],
+              [cx, n.y + n.h],
+              [n.x, cy],
+            ]
+          : [
+              [n.x + 12, n.y],
+              [n.x + n.w - 12, n.y],
+              [n.x + n.w, cy],
+              [n.x + n.w - 12, n.y + n.h],
+              [n.x + 12, n.y + n.h],
+              [n.x, cy],
+            ];
+      paths.push(
+        window.paint_path(
+          PathBuilder.fill().add_polygon(points, true).build(),
+          alpha(t.accent, 0.12)
+        )
+      );
+      paths.push(
+        window.paint_path(
+          PathBuilder.stroke(1.3).add_polygon(points, true).build(),
+          alpha(t.accent, 0.8)
+        )
+      );
+      parts.push(
+        div()
+          .absolute()
+          .left(n.x)
+          .top(n.y)
+          .w(n.w)
+          .h(n.h)
+          .flex()
+          .items_center()
+          .justify_center()
+          .child(label(n.lines, t.foreground))
+      );
+      continue;
+    }
+    const radius =
+      n.shape === 'round'
+        ? 12
+        : n.shape === 'stadium'
+          ? n.h / 2
+          : n.shape === 'circle'
+            ? n.w / 2
+            : n.shape === 'cylinder'
+              ? 10
+              : 6;
+    parts.push(
+      div()
+        .absolute()
+        .left(n.x)
+        .top(n.y)
+        .w(n.w)
+        .h(n.h)
+        .rounded(radius)
+        .border_1()
+        .border_color(alpha(t.accent, 0.75))
+        .bg(alpha(t.accent, 0.1))
+        .when(n.shape === 'subroutine', el => el.border_2())
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(label(n.lines, t.foreground))
+    );
+  }
+  for (const e of d.edges) {
+    if (!e.label) continue;
+    const w = Math.round(e.label.length * 6.6 + 12);
+    parts.push(
+      div()
+        .absolute()
+        .left(Math.round(e.mid.x - w / 2))
+        .top(Math.round(e.mid.y - 9))
+        .w(w)
+        .h(18)
+        .rounded(4)
+        .bg(t.codeBg)
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(SIZE.tiny)
+        .text_color(t.muted)
+        .whitespace_nowrap()
+        .child(e.label)
+    );
+  }
+  return div()
+    .relative()
+    .w(d.width)
+    .h(d.height)
+    .child(layer(d.width, d.height, paths))
+    .children(parts);
+}
+
+// -- sequence -----------------------------------------------------------------------------------
+
+function drawSequence(v, d) {
+  const t = v.t;
+  const paths = [];
+  const parts = [];
+  for (const f of d.frames) {
+    parts.push(
+      div()
+        .absolute()
+        .left(f.x)
+        .top(f.y)
+        .w(f.w)
+        .h(f.h)
+        .rounded(6)
+        .border_1()
+        .border_color(alpha(t.muted, 0.5))
+    );
+    parts.push(
+      h_flex()
+        .absolute()
+        .left(f.x)
+        .top(f.y)
+        .h(16)
+        .gap(6)
+        .items_center()
+        .text_size(SIZE.tiny)
+        .child(
+          div()
+            .px(5)
+            .h(16)
+            .flex()
+            .items_center()
+            .rounded(4)
+            .bg(alpha(t.muted, 0.25))
+            .text_color(t.muted)
+            .child(f.word)
+        )
+        .child(
+          div()
+            .text_color(t.dim)
+            .whitespace_nowrap()
+            .child(f.text ? `[${f.text}]` : '')
+        )
+    );
+    for (const split of f.splits ?? []) {
+      paths.push(
+        window.paint_path(
+          PathBuilder.stroke(1)
+            .move_to(f.x, split.y)
+            .line_to(f.x + f.w, split.y)
+            .dash_array([3, 3])
+            .build(),
+          alpha(t.muted, 0.6)
+        )
+      );
+      if (split.text)
+        parts.push(
+          div()
+            .absolute()
+            .left(f.x + 8)
+            .top(split.y + 1)
+            .text_size(SIZE.tiny)
+            .text_color(t.dim)
+            .whitespace_nowrap()
+            .child(`[${split.text}]`)
+        );
+    }
+  }
+  for (const l of d.lifelines) {
+    paths.push(
+      window.paint_path(
+        PathBuilder.stroke(1)
+          .move_to(l.x, l.y1)
+          .line_to(l.x, l.y2)
+          .dash_array([3, 4])
+          .build(),
+        alpha(t.muted, 0.7)
+      )
+    );
+  }
+  for (const b of d.boxes) {
+    parts.push(
+      div()
+        .absolute()
+        .left(b.x)
+        .top(b.y)
+        .w(b.w)
+        .h(b.h)
+        .rounded(6)
+        .border_1()
+        .border_color(alpha(t.accent, 0.75))
+        .bg(alpha(t.accent, 0.1))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(12.5)
+        .text_color(t.foreground)
+        .whitespace_nowrap()
+        .child(b.label)
+    );
+  }
+  for (const m of d.messages) {
+    const color = t.muted;
+    if (m.self) {
+      const w = 34;
+      let builder = PathBuilder.stroke(1.3)
+        .move_to(m.x1, m.y)
+        .line_to(m.x1 + w, m.y)
+        .line_to(m.x1 + w, m.y + 18)
+        .line_to(m.x1 + 3, m.y + 18);
+      if (m.dashed) builder = builder.dash_array([4, 3]);
+      paths.push(window.paint_path(builder.build(), color));
+      paths.push(
+        window.paint_path(arrowHead(m.x1 + 1, m.y + 18, -1, 0), color)
+      );
+      parts.push(
+        div()
+          .absolute()
+          .left(m.x1 + w + 6)
+          .top(m.y - 2 - (m.rows.length - 1) * LINE)
+          .child(label(m.rows, t.foreground, 12).items_start())
+      );
+      continue;
+    }
+    const dir = m.x2 > m.x1 ? 1 : -1;
+    let builder = PathBuilder.stroke(1.3)
+      .move_to(m.x1, m.y)
+      .line_to(m.x2 - dir * (m.head === 'arrow' ? 5 : 0), m.y);
+    if (m.dashed) builder = builder.dash_array([4, 3]);
+    paths.push(window.paint_path(builder.build(), color));
+    if (m.head === 'arrow')
+      paths.push(window.paint_path(arrowHead(m.x2, m.y, dir, 0, 8), color));
+    else if (m.head === 'open')
+      paths.push(
+        window.paint_path(
+          PathBuilder.stroke(1.3)
+            .move_to(m.x2 - dir * 8, m.y - 5)
+            .line_to(m.x2, m.y)
+            .line_to(m.x2 - dir * 8, m.y + 5)
+            .build(),
+          color
+        )
+      );
+    else if (m.head === 'cross') {
+      paths.push(
+        window.paint_path(
+          PathBuilder.stroke(1.5)
+            .move_to(m.x2 - 5, m.y - 5)
+            .line_to(m.x2 + 5, m.y + 5)
+            .build(),
+          t.bad
+        )
+      );
+      paths.push(
+        window.paint_path(
+          PathBuilder.stroke(1.5)
+            .move_to(m.x2 - 5, m.y + 5)
+            .line_to(m.x2 + 5, m.y - 5)
+            .build(),
+          t.bad
+        )
+      );
+    }
+    const left = Math.min(m.x1, m.x2);
+    const width = Math.abs(m.x2 - m.x1);
+    parts.push(
+      div()
+        .absolute()
+        .left(left)
+        .top(m.y - 3 - m.rows.length * LINE)
+        .w(width)
+        .child(label(m.rows, t.foreground, 12))
+    );
+  }
+  for (const n of d.notes) {
+    parts.push(
+      div()
+        .absolute()
+        .left(n.x)
+        .top(n.y)
+        .w(n.w)
+        .h(n.h)
+        .rounded(4)
+        .border_1()
+        .border_color(alpha(t.warn, 0.6))
+        .bg(alpha(t.warn, 0.12))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(label(n.rows, t.foreground, 12))
+    );
+  }
+  return div()
+    .relative()
+    .w(d.width)
+    .h(d.height)
+    .child(layer(d.width, d.height, paths))
+    .children(parts);
+}
+
+// -- pie ----------------------------------------------------------------------------------------
+
+function drawPie(v, d) {
+  const t = v.t;
+  const colors = palette(t);
+  const paths = [];
+  const parts = [];
+  if (d.title)
+    parts.push(
+      div()
+        .absolute()
+        .left(0)
+        .top(2)
+        .text_size(SIZE.small)
+        .font_medium()
+        .text_color(t.foreground)
+        .whitespace_nowrap()
+        .child(d.title)
+    );
+  for (const s of d.slices) {
+    const color = colors[s.index % colors.length];
+    if (s.full) {
+      parts.push(
+        div()
+          .absolute()
+          .left(d.cx - d.r)
+          .top(d.cy - d.r)
+          .w(d.r * 2)
+          .h(d.r * 2)
+          .rounded(d.r)
+          .bg(color)
+      );
+      continue;
+    }
+    paths.push(
+      window.paint_path(
+        PathBuilder.fill()
+          .move_to(d.cx, d.cy)
+          .line_to(s.x1, s.y1)
+          .arc_to(d.r, d.r, 0, s.large, true, s.x2, s.y2)
+          .close()
+          .build(),
+        color
+      )
+    );
+  }
+  d.slices.forEach((s, i) => {
+    parts.push(
+      h_flex()
+        .absolute()
+        .left(d.legendX)
+        .top(d.legendY + i * 20)
+        .h(18)
+        .gap(7)
+        .items_center()
+        .text_size(12)
+        .whitespace_nowrap()
+        .child(
+          div()
+            .w(10)
+            .h(10)
+            .rounded(2)
+            .bg(colors[s.index % colors.length])
+        )
+        .child(div().text_color(t.foreground).child(s.label))
+        .child(
+          div()
+            .text_color(t.dim)
+            .child(`${s.percent.toFixed(s.percent < 10 ? 1 : 0)}%`)
+        )
+    );
+  });
+  return div()
+    .relative()
+    .w(d.width)
+    .h(d.height)
+    .child(layer(d.width, d.height, paths))
+    .children(parts);
+}
+
+// -- xy chart -----------------------------------------------------------------------------------
+
+function drawXY(v, d) {
+  const t = v.t;
+  const colors = palette(t);
+  const paths = [];
+  const parts = [];
+  const bottom = d.top + d.plotH;
+  if (d.title)
+    parts.push(
+      div()
+        .absolute()
+        .left(d.left)
+        .top(2)
+        .w(d.plotW)
+        .flex()
+        .justify_center()
+        .text_size(SIZE.small)
+        .font_medium()
+        .text_color(t.foreground)
+        .whitespace_nowrap()
+        .child(d.title)
+    );
+  for (const tick of d.ticks) {
+    paths.push(
+      window.paint_path(
+        PathBuilder.stroke(1)
+          .move_to(d.left, tick.y)
+          .line_to(d.left + d.plotW, tick.y)
+          .build(),
+        alpha(t.muted, 0.22)
+      )
+    );
+    parts.push(
+      div()
+        .absolute()
+        .left(0)
+        .top(tick.y - 8)
+        .w(d.left - 6)
+        .flex()
+        .justify_end()
+        .text_size(11)
+        .text_color(t.dim)
+        .whitespace_nowrap()
+        .child(tick.text)
+    );
+  }
+  paths.push(
+    window.paint_path(
+      PathBuilder.stroke(1.2)
+        .move_to(d.left, d.top)
+        .line_to(d.left, bottom)
+        .line_to(d.left + d.plotW, bottom)
+        .build(),
+      t.muted
+    )
+  );
+  for (const r of d.rects) {
+    parts.push(
+      div()
+        .absolute()
+        .left(r.x)
+        .top(r.y)
+        .w(r.w)
+        .h(r.h)
+        .rounded_t(3)
+        .bg(alpha(colors[r.series % colors.length], 0.85))
+    );
+  }
+  for (const line of d.polylines) {
+    const color = colors[line.series % colors.length];
+    let builder = PathBuilder.stroke(2);
+    line.points.forEach((p, i) => {
+      builder = i === 0 ? builder.move_to(p.x, p.y) : builder.line_to(p.x, p.y);
+    });
+    paths.push(window.paint_path(builder.build(), color));
+    for (const p of line.points)
+      parts.push(
+        div()
+          .absolute()
+          .left(p.x - 3)
+          .top(p.y - 3)
+          .w(6)
+          .h(6)
+          .rounded(3)
+          .bg(color)
+      );
+  }
+  for (const c of d.cats) {
+    parts.push(
+      div()
+        .absolute()
+        .left(c.x - d.band / 2)
+        .top(bottom + 4)
+        .w(d.band)
+        .flex()
+        .justify_center()
+        .text_size(11)
+        .text_color(t.dim)
+        .whitespace_nowrap()
+        .child(c.text)
+    );
+  }
+  let y = bottom + 22;
+  if (d.xLabel) {
+    parts.push(
+      div()
+        .absolute()
+        .left(d.left)
+        .top(y)
+        .w(d.plotW)
+        .flex()
+        .justify_center()
+        .text_size(11)
+        .text_color(t.muted)
+        .whitespace_nowrap()
+        .child(d.xLabel)
+    );
+    y += 16;
+  }
+  if (d.yLabel)
+    parts.push(
+      div()
+        .absolute()
+        .left(Math.max(0, d.left - 14))
+        .top(d.top - 20)
+        .text_size(11)
+        .text_color(t.muted)
+        .whitespace_nowrap()
+        .child(d.yLabel)
+    );
+  if (d.legend.length) {
+    parts.push(
+      h_flex()
+        .absolute()
+        .left(d.left)
+        .top(y)
+        .gap(14)
+        .text_size(11)
+        .whitespace_nowrap()
+        .children(
+          d.legend.map(item =>
+            h_flex()
+              .gap(5)
+              .items_center()
+              .child(
+                item.type === 'line'
+                  ? div()
+                      .w(12)
+                      .h(2)
+                      .bg(colors[item.series % colors.length])
+                  : div()
+                      .w(10)
+                      .h(10)
+                      .rounded(2)
+                      .bg(colors[item.series % colors.length])
+              )
+              .child(div().text_color(t.muted).child(item.name))
+          )
+        )
+    );
+  }
+  return div()
+    .relative()
+    .w(d.width)
+    .h(d.height)
+    .child(layer(d.width, d.height, paths))
+    .children(parts);
+}
+
+function draw(v, d) {
+  switch (d.kind) {
+    case 'graph':
+      return drawGraph(v, d);
+    case 'sequence':
+      return drawSequence(v, d);
+    case 'pie':
+      return drawPie(v, d);
+    case 'xychart':
+      return drawXY(v, d);
+    default:
+      return null;
+  }
+}
+
+// A ```mermaid block: the picture, with its source one click away.
 export function mermaidBlock(v, id, text, open) {
-  return codeBlock(v, id, text, 'mermaid', { open });
+  const t = v.t;
+  if (open) return codeBlock(v, id, text, 'mermaid', { open });
+  let cached = v.cache.get(`${id}:diagram`);
+  if (!cached || cached.text !== text) {
+    cached = { text, value: diagram(text) };
+    v.cache.set(`${id}:diagram`, cached);
+  }
+  const d = cached.value;
+  const source = v.open.get(`${id}:source`) ?? false;
+  if (!d || source) {
+    const block = codeBlock(
+      v,
+      id,
+      text,
+      d ? 'mermaid' : 'mermaid (shown as source)',
+      {}
+    );
+    if (!d) return block;
+    return v_flex()
+      .w_full()
+      .child(block)
+      .child(toggle(v, id, true));
+  }
+  const picture = draw(v, d);
+  return v_flex()
+    .id(`${id}-diagram`)
+    .w_full()
+    .my(4)
+    .rounded(8)
+    .border_1()
+    .border_color(t.line)
+    .bg(t.codeBg)
+    .overflow_hidden()
+    .child(
+      h_flex()
+        .w_full()
+        .h(26)
+        .px(10)
+        .items_center()
+        .justify_between()
+        .border_b(1)
+        .border_color(t.line)
+        .child(
+          h_flex()
+            .gap(6)
+            .items_center()
+            .text_size(SIZE.tiny)
+            .text_color(t.dim)
+            .child(icon('map', 11))
+            .child(div().child('diagram'))
+        )
+        .child(toggle(v, id, false))
+    )
+    .child(
+      div()
+        .id(`${id}-scroll`)
+        .w_full()
+        .overflow_x_scrollbar()
+        .child(
+          div()
+            .p(14)
+            .w(d.width + 28)
+            .child(picture)
+        )
+    );
+}
+
+function toggle(v, id, showing) {
+  const t = v.t;
+  return h_flex()
+    .id(`${id}:source`)
+    .h(20)
+    .px(6)
+    .gap(4)
+    .items_center()
+    .rounded(4)
+    .cursor_pointer()
+    .text_size(SIZE.tiny)
+    .text_color(t.dim)
+    .hover(s => s.bg(t.hover).text_color(t.foreground))
+    .on_click((_e, cx) => {
+      v.open.set(`${id}:source`, !showing);
+      cx.notify();
+    })
+    .child(div().child(showing ? 'Show diagram' : 'Source'));
 }

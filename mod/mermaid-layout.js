@@ -1,0 +1,1099 @@
+// Mermaid source → a picture's geometry: boxes, lines and labels with coordinates, for
+// mermaid.js to paint. Pure, so it runs under node for the tests. Not a full mermaid:
+// flowcharts (and state diagrams and mindmaps through the same layout), sequence diagrams,
+// pie charts and xy charts. Anything else answers null and is shown as its source.
+
+const CHAR = 7.1; // an average character of the label font, in px
+const LINE = 17;
+
+export function textWidth(text, size = 12.5) {
+  let w = 0;
+  for (const ch of String(text))
+    w += /[iljtf.,:;'|!()[\] ]/.test(ch)
+      ? 0.55
+      : /[A-ZmwMW@%]/.test(ch)
+        ? 1.25
+        : ch.charCodeAt(0) > 0x2e80
+          ? 1.9
+          : 1;
+  return w * CHAR * (size / 12.5);
+}
+
+// A label cut into lines no wider than `max` px.
+export function wrap(text, max = 190) {
+  const out = [];
+  for (const part of String(text).split(/<br\s*\/?>|\\n|\n/i)) {
+    let line = '';
+    for (const word of part.trim().split(/\s+/)) {
+      const next = line ? `${line} ${word}` : word;
+      if (line && textWidth(next) > max) {
+        out.push(line);
+        line = word;
+      } else line = next;
+    }
+    out.push(line);
+  }
+  return out.length ? out : [''];
+}
+
+const clean = text =>
+  String(text ?? '')
+    .trim()
+    .replace(/^"([\s\S]*)"$/, '$1')
+    .replace(/^`([\s\S]*)`$/, '$1')
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&')
+    .replace(/#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
+
+function lines(source) {
+  return String(source)
+    .split('\n')
+    .map(l => l.replace(/%%.*$/, '').trimEnd())
+    .filter(l => l.trim());
+}
+
+export function kindOf(source) {
+  const first = lines(source)[0]?.trim() ?? '';
+  if (/^(flowchart|graph)\b/i.test(first)) return 'flowchart';
+  if (/^sequenceDiagram\b/i.test(first)) return 'sequence';
+  if (/^pie\b/i.test(first)) return 'pie';
+  if (/^xychart(-beta)?\b/i.test(first)) return 'xychart';
+  if (/^stateDiagram(-v2)?\b/i.test(first)) return 'state';
+  if (/^mindmap\b/i.test(first)) return 'mindmap';
+  return null;
+}
+
+// The picture of a mermaid source, or null when its kind is not drawn here (or it does not parse).
+export function diagram(source) {
+  try {
+    switch (kindOf(source)) {
+      case 'flowchart':
+        return layoutGraph(parseFlowchart(source));
+      case 'state':
+        return layoutGraph(parseState(source));
+      case 'mindmap':
+        return layoutGraph(parseMindmap(source));
+      case 'sequence':
+        return layoutSequence(parseSequence(source));
+      case 'pie':
+        return layoutPie(parsePie(source));
+      case 'xychart':
+        return layoutXY(parseXY(source));
+      default:
+        return null;
+    }
+  } catch {
+    return null;
+  }
+}
+
+// -- flowchart ----------------------------------------------------------------------------------
+
+const ID = /^[A-Za-z0-9_À-￿]+(?:[.-][A-Za-z0-9_À-￿]+)*/;
+const SHAPES = [
+  ['([', '])', 'stadium'],
+  ['[[', ']]', 'subroutine'],
+  ['[(', ')]', 'cylinder'],
+  ['((', '))', 'circle'],
+  ['{{', '}}', 'hexagon'],
+  ['[/', '/]', 'rect'],
+  ['[\\', '\\]', 'rect'],
+  ['[/', '\\]', 'rect'],
+  ['[\\', '/]', 'rect'],
+  ['[', ']', 'rect'],
+  ['(', ')', 'round'],
+  ['{', '}', 'diamond'],
+  ['>', ']', 'rect'],
+];
+const LABELED =
+  /^(<)?(--(?![->])|==(?![=>])|-\.(?![.-]))\s*([^\s|][^|]*?)\s*(-{2,}>|-{3,}|={2,}>|={3,}|\.-+>|\.-+|-{2,}[ox]|={2,}[ox])/;
+const PLAIN =
+  /^(<|[ox](?=--|==))?(-{2,}|={2,}|-\.+-|~{3,})(>|[ox](?![A-Za-z0-9_]))?/;
+
+export function parseFlowchart(source) {
+  const all = lines(source);
+  const head = /^(?:flowchart|graph)\s+(TD|TB|BT|LR|RL)?/i.exec(all[0].trim());
+  const g = {
+    direction: (head?.[1] ?? 'TD').toUpperCase(),
+    nodes: new Map(),
+    edges: [],
+    groups: [],
+  };
+  const open = [];
+  const node = (id, label, shape) => {
+    let n = g.nodes.get(id);
+    if (!n) {
+      n = { id, label: id, shape: 'rect' };
+      g.nodes.set(id, n);
+    }
+    // A node named inside a subgraph belongs to it, wherever it was first written.
+    for (const group of open) group.members.add(id);
+    if (label !== undefined) {
+      n.label = label;
+      n.shape = shape;
+    }
+    return n;
+  };
+  for (const raw of all.slice(1)) {
+    for (const statement of raw.split(/;(?=(?:[^"]*"[^"]*")*[^"]*$)/)) {
+      let s = statement.trim();
+      if (!s) continue;
+      const sub = /^subgraph\s+(.*)$/i.exec(s);
+      if (sub) {
+        const m = /^([^\s[]+)\s*(?:\[(.*)\])?$/.exec(sub[1].trim());
+        const group = {
+          id: m?.[1] ?? sub[1],
+          title: clean(m?.[2] ?? m?.[1] ?? sub[1]),
+          members: new Set(),
+        };
+        g.groups.push(group);
+        open.push(group);
+        continue;
+      }
+      if (/^end$/i.test(s)) {
+        open.pop();
+        continue;
+      }
+      if (
+        /^(classDef|class|style|linkStyle|click|direction|accTitle|accDescr)\b/i.test(
+          s
+        )
+      )
+        continue;
+      // One statement: node (& node)* (edge node (& node)*)*
+      let from = null;
+      let pending = null;
+      while (s) {
+        const group = [];
+        for (;;) {
+          const m = ID.exec(s);
+          if (!m) break;
+          const id = m[0];
+          s = s.slice(id.length);
+          let made = false;
+          for (const [opener, closer, shape] of SHAPES) {
+            if (!s.startsWith(opener)) continue;
+            const end = findClose(s, opener.length, closer);
+            if (end < 0) continue;
+            node(id, clean(s.slice(opener.length, end)), shape);
+            s = s.slice(end + closer.length);
+            made = true;
+            break;
+          }
+          if (!made) {
+            const at = /^@\{([^}]*)\}/.exec(s);
+            if (at) {
+              const label = /label:\s*"([^"]*)"/.exec(at[1]);
+              node(
+                id,
+                label ? label[1] : undefined,
+                /shape:\s*(diam|decision)/.test(at[1]) ? 'diamond' : 'rect'
+              );
+              s = s.slice(at[0].length);
+            } else node(id);
+          }
+          s = s.replace(/^:::[\w-]+/, '').trimStart();
+          group.push(id);
+          if (s.startsWith('&')) {
+            s = s.slice(1).trimStart();
+            continue;
+          }
+          break;
+        }
+        if (!group.length) break;
+        if (from && pending)
+          for (const a of from)
+            for (const b of group) g.edges.push({ from: a, to: b, ...pending });
+        from = group;
+        pending = null;
+        s = s.trimStart();
+        let m = LABELED.exec(s);
+        if (m) {
+          pending = {
+            label: clean(m[3]),
+            style: m[2].startsWith('==')
+              ? 'thick'
+              : m[2].startsWith('-.')
+                ? 'dotted'
+                : 'solid',
+            arrow: />|[ox]$/.test(m[4]),
+            back: Boolean(m[1]),
+          };
+          s = s.slice(m[0].length).trimStart();
+          continue;
+        }
+        m = PLAIN.exec(s);
+        if (!m) break;
+        pending = {
+          label: '',
+          style: m[2].startsWith('=')
+            ? 'thick'
+            : m[2].includes('.')
+              ? 'dotted'
+              : 'solid',
+          arrow: Boolean(m[3]),
+          back: m[1] === '<',
+        };
+        s = s.slice(m[0].length).trimStart();
+        const lab = /^\|([^|]*)\|/.exec(s);
+        if (lab) {
+          pending.label = clean(lab[1]);
+          s = s.slice(lab[0].length).trimStart();
+        }
+      }
+    }
+  }
+  return g;
+}
+
+function findClose(s, from, closer) {
+  let quoted = false;
+  for (let i = from; i < s.length; i += 1) {
+    if (s[i] === '"') quoted = !quoted;
+    else if (!quoted && s.startsWith(closer, i)) return i;
+  }
+  return -1;
+}
+
+export function parseState(source) {
+  const g = { direction: 'TD', nodes: new Map(), edges: [], groups: [] };
+  let ends = 0;
+  const node = (id, side) => {
+    if (id === '[*]') {
+      const key = side === 'from' ? '__start' : `__end${(ends += 1)}`;
+      if (!g.nodes.has(key))
+        g.nodes.set(key, {
+          id: key,
+          label: '',
+          shape: side === 'from' ? 'start' : 'end',
+        });
+      return key;
+    }
+    if (!g.nodes.has(id)) g.nodes.set(id, { id, label: id, shape: 'round' });
+    return id;
+  };
+  for (const raw of lines(source).slice(1)) {
+    const s = raw.trim();
+    const dir = /^direction\s+(TD|TB|LR|RL|BT)/i.exec(s);
+    if (dir) {
+      g.direction = dir[1].toUpperCase();
+      continue;
+    }
+    const named = /^state\s+"([^"]*)"\s+as\s+(\S+)/.exec(s);
+    if (named) {
+      node(named[2]);
+      g.nodes.get(named[2]).label = named[1];
+      continue;
+    }
+    const edge =
+      /^(\[\*\]|[^\s:-]+)\s*-->\s*(\[\*\]|[^\s:]+)\s*(?::\s*(.*))?$/.exec(s);
+    if (edge) {
+      const from = node(edge[1], 'from');
+      const to = node(edge[2], 'to');
+      g.edges.push({
+        from,
+        to,
+        label: clean(edge[3] ?? ''),
+        style: 'solid',
+        arrow: true,
+      });
+      continue;
+    }
+    const described = /^([^\s:{}]+)\s*:\s*(.+)$/.exec(s);
+    if (described && !/^(state|note)\b/.test(s)) {
+      node(described[1]);
+      g.nodes.get(described[1]).label = clean(described[2]);
+    }
+  }
+  return g;
+}
+
+export function parseMindmap(source) {
+  const g = {
+    direction: 'LR',
+    nodes: new Map(),
+    edges: [],
+    groups: [],
+    tree: true,
+  };
+  const stack = [];
+  let count = 0;
+  for (const raw of lines(source).slice(1)) {
+    const indent = raw.length - raw.trimStart().length;
+    let text = raw.trim();
+    if (/^::icon|^:::/.test(text)) continue;
+    let shape = 'round';
+    const m =
+      /^(?:[\w-]+)?(\(\(|\(|\[|\{\{|\)\))(.*?)(\)\)|\)|\]|\}\}|\(\()$/.exec(
+        text
+      );
+    if (m) {
+      text = m[2];
+      shape = m[1] === '((' ? 'circle' : m[1] === '[' ? 'rect' : 'round';
+    }
+    const id = `m${(count += 1)}`;
+    g.nodes.set(id, {
+      id,
+      label: clean(text),
+      shape: stack.length ? shape : 'stadium',
+    });
+    while (stack.length && stack[stack.length - 1].indent >= indent)
+      stack.pop();
+    if (stack.length)
+      g.edges.push({
+        from: stack[stack.length - 1].id,
+        to: id,
+        label: '',
+        style: 'solid',
+        arrow: false,
+      });
+    stack.push({ id, indent });
+  }
+  return g;
+}
+
+// Layered layout: ranks by longest path, order by barycentre, then coordinates.
+export function layoutGraph(g) {
+  const ids = [...g.nodes.keys()];
+  if (!ids.length) return null;
+  const horizontal = g.direction === 'LR' || g.direction === 'RL';
+  const out = new Map(ids.map(id => [id, []]));
+  const into = new Map(ids.map(id => [id, []]));
+  // Edges that would close a cycle are followed backwards for the ranking.
+  const state = new Map();
+  const forward = [];
+  const visit = id => {
+    state.set(id, 1);
+    for (const e of g.edges.filter(x => x.from === id)) {
+      if (!g.nodes.has(e.to) || e.to === id) continue;
+      if (state.get(e.to) === 1) forward.push({ from: e.to, to: e.from });
+      else {
+        forward.push({ from: e.from, to: e.to });
+        if (!state.has(e.to)) visit(e.to);
+      }
+    }
+    state.set(id, 2);
+  };
+  const targets = new Set(g.edges.map(e => e.to));
+  for (const id of ids) if (!targets.has(id) && !state.has(id)) visit(id);
+  for (const id of ids) if (!state.has(id)) visit(id);
+  for (const e of forward) {
+    out.get(e.from).push(e.to);
+    into.get(e.to).push(e.from);
+  }
+  const rank = new Map();
+  const depth = (id, seen) => {
+    if (rank.has(id)) return rank.get(id);
+    if (seen.has(id)) return 0;
+    seen.add(id);
+    let r = 0;
+    for (const p of into.get(id)) r = Math.max(r, depth(p, seen) + 1);
+    rank.set(id, r);
+    return r;
+  };
+  for (const id of ids) depth(id, new Set());
+  const ranks = [];
+  for (const id of ids) (ranks[rank.get(id)] ??= []).push(id);
+  for (let i = 0; i < ranks.length; i += 1) ranks[i] ??= [];
+  // Order within ranks: a few sweeps of the barycentre heuristic.
+  const pos = new Map();
+  const index = () =>
+    ranks.forEach(row => row.forEach((id, i) => pos.set(id, i)));
+  index();
+  for (let sweep = 0; sweep < 6; sweep += 1) {
+    const down = sweep % 2 === 0;
+    const order = down
+      ? ranks.map((_, i) => i).slice(1)
+      : ranks
+          .map((_, i) => i)
+          .slice(0, -1)
+          .reverse();
+    for (const r of order) {
+      const near = down ? into : out;
+      const key = new Map(
+        ranks[r].map((id, i) => {
+          const ns = near.get(id).filter(n => Math.abs(rank.get(n) - r) >= 1);
+          return [
+            id,
+            ns.length
+              ? ns.reduce((sum, n) => sum + pos.get(n), 0) / ns.length
+              : i,
+          ];
+        })
+      );
+      ranks[r].sort((a, b) => key.get(a) - key.get(b));
+      index();
+    }
+  }
+  // Sizes.
+  const size = new Map();
+  for (const id of ids) {
+    const n = g.nodes.get(id);
+    if (n.shape === 'start' || n.shape === 'end') {
+      size.set(id, { w: 18, h: 18, lines: [] });
+      continue;
+    }
+    const rows = wrap(n.label, 190);
+    let w = Math.max(...rows.map(r => textWidth(r))) + 28;
+    let h = rows.length * LINE + 16;
+    if (n.shape === 'diamond') {
+      w = w * 1.25 + 24;
+      h += 22;
+    } else if (n.shape === 'circle') {
+      w = Math.max(w, h) + 8;
+      h = w;
+    } else if (n.shape === 'hexagon' || n.shape === 'stadium') w += 14;
+    size.set(id, {
+      w: Math.max(48, Math.round(w)),
+      h: Math.round(h),
+      lines: rows,
+    });
+  }
+  const GAP = horizontal ? 22 : 30; // between neighbours of a rank
+  const labelled = g.edges.some(e => e.label);
+  const STEP = horizontal ? (labelled ? 70 : 52) : labelled ? 52 : 40; // between ranks
+  const along = id => (horizontal ? size.get(id).h : size.get(id).w);
+  const across = id => (horizontal ? size.get(id).w : size.get(id).h);
+  const span = ranks.map(
+    row =>
+      row.reduce((sum, id) => sum + along(id), 0) +
+      GAP * Math.max(0, row.length - 1)
+  );
+  const widest = Math.max(...span);
+  const thick = ranks.map(row => Math.max(0, ...row.map(across)));
+  const place = new Map();
+  let offset = 0;
+  ranks.forEach((row, r) => {
+    let at = (widest - span[r]) / 2;
+    for (const id of row) {
+      const a = along(id);
+      const c = across(id);
+      const centre = offset + thick[r] / 2;
+      place.set(
+        id,
+        horizontal ? { x: centre - c / 2, y: at } : { x: at, y: centre - c / 2 }
+      );
+      at += a + GAP;
+    }
+    offset += thick[r] + STEP;
+  });
+  // Pull nodes towards the middle of what they connect to, keeping their order and gaps.
+  for (let pass = 0; pass < 4; pass += 1) {
+    const order =
+      pass % 2 === 0
+        ? ranks.map((_, i) => i)
+        : ranks.map((_, i) => i).reverse();
+    for (const r of order) {
+      const row = ranks[r];
+      const want = row.map(id => {
+        const ns = [...into.get(id), ...out.get(id)];
+        if (!ns.length) return null;
+        const mid =
+          ns.reduce(
+            (sum, n) =>
+              sum +
+              (horizontal
+                ? place.get(n).y + size.get(n).h / 2
+                : place.get(n).x + size.get(n).w / 2),
+            0
+          ) / ns.length;
+        return mid - along(id) / 2;
+      });
+      let floor = -Infinity;
+      row.forEach((id, i) => {
+        const p = place.get(id);
+        const cur = horizontal ? p.y : p.x;
+        const next = Math.max(floor, want[i] === null ? cur : want[i]);
+        if (horizontal) p.y = next;
+        else p.x = next;
+        floor = next + along(id) + GAP;
+      });
+      let ceil = Infinity;
+      for (let i = row.length - 1; i >= 0; i -= 1) {
+        const id = row[i];
+        const p = place.get(id);
+        const cur = horizontal ? p.y : p.x;
+        const next = Math.min(cur, ceil - along(id));
+        if (horizontal) p.y = next;
+        else p.x = next;
+        ceil = next - GAP;
+      }
+    }
+  }
+  if (g.direction === 'BT' || g.direction === 'RL') {
+    const total = offset - STEP;
+    for (const id of ids) {
+      const p = place.get(id);
+      if (horizontal) p.x = total - p.x - size.get(id).w;
+      else p.y = total - p.y - size.get(id).h;
+    }
+  }
+  // Normalise to the picture's own corner, with a margin for groups.
+  const PAD = g.groups.length ? 26 : 10;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const id of ids) {
+    const p = place.get(id);
+    const s = size.get(id);
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x + s.w);
+    maxY = Math.max(maxY, p.y + s.h);
+  }
+  const nodes = ids.map(id => {
+    const p = place.get(id);
+    const s = size.get(id);
+    const n = g.nodes.get(id);
+    return {
+      id,
+      x: Math.round(p.x - minX + PAD),
+      y: Math.round(p.y - minY + PAD),
+      w: s.w,
+      h: s.h,
+      lines: s.lines,
+      shape: n.shape,
+    };
+  });
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  const reverse = g.direction === 'BT' || g.direction === 'RL';
+  const edges = g.edges
+    .filter(e => byId.has(e.from) && byId.has(e.to) && e.from !== e.to)
+    .map(e => {
+      const a = byId.get(e.from);
+      const b = byId.get(e.to);
+      const sameRank = rank.get(e.from) === rank.get(e.to);
+      const forwardEdge = reverse
+        ? rank.get(e.from) > rank.get(e.to)
+        : rank.get(e.from) < rank.get(e.to);
+      let p1;
+      let p2;
+      let c1;
+      let c2;
+      if (!sameRank && !forwardEdge) {
+        // An edge that goes back up the ranks swings round the side, so it does not lie
+        // on the edges that come down.
+        if (horizontal) {
+          p1 = { x: a.x + a.w / 2, y: a.y + a.h };
+          p2 = { x: b.x + b.w / 2, y: b.y + b.h };
+          const far = Math.max(p1.y, p2.y) + 34;
+          c1 = { x: p1.x, y: far };
+          c2 = { x: p2.x, y: far };
+        } else {
+          p1 = { x: a.x + a.w, y: a.y + a.h / 2 };
+          p2 = { x: b.x + b.w, y: b.y + b.h / 2 };
+          const far = Math.max(p1.x, p2.x) + 44;
+          c1 = { x: far, y: p1.y };
+          c2 = { x: far, y: p2.y };
+        }
+      } else if (horizontal && !sameRank) {
+        const right = forwardEdge !== reverse;
+        p1 = { x: right ? a.x + a.w : a.x, y: a.y + a.h / 2 };
+        p2 = { x: right ? b.x : b.x + b.w, y: b.y + b.h / 2 };
+        const bend = Math.max(18, Math.abs(p2.x - p1.x) / 2);
+        c1 = { x: p1.x + (right ? bend : -bend), y: p1.y };
+        c2 = { x: p2.x + (right ? -bend : bend), y: p2.y };
+      } else if (!horizontal && !sameRank) {
+        const down = forwardEdge !== reverse;
+        p1 = { x: a.x + a.w / 2, y: down ? a.y + a.h : a.y };
+        p2 = { x: b.x + b.w / 2, y: down ? b.y : b.y + b.h };
+        const bend = Math.max(16, Math.abs(p2.y - p1.y) / 2);
+        c1 = { x: p1.x, y: p1.y + (down ? bend : -bend) };
+        c2 = { x: p2.x, y: p2.y + (down ? -bend : bend) };
+      } else {
+        // Neighbours in one rank: a straight line between the facing sides.
+        const leftToRight = horizontal ? a.y < b.y : a.x < b.x;
+        p1 = horizontal
+          ? { x: a.x + a.w / 2, y: leftToRight ? a.y + a.h : a.y }
+          : { x: leftToRight ? a.x + a.w : a.x, y: a.y + a.h / 2 };
+        p2 = horizontal
+          ? { x: b.x + b.w / 2, y: leftToRight ? b.y : b.y + b.h }
+          : { x: leftToRight ? b.x : b.x + b.w, y: b.y + b.h / 2 };
+        c1 = p1;
+        c2 = p2;
+      }
+      const mid = {
+        x: (p1.x + 3 * c1.x + 3 * c2.x + p2.x) / 8,
+        y: (p1.y + 3 * c1.y + 3 * c2.y + p2.y) / 8,
+      };
+      return {
+        from: e.from,
+        to: e.to,
+        p1,
+        p2,
+        c1,
+        c2,
+        mid,
+        label: e.label ?? '',
+        style: e.style ?? 'solid',
+        arrow: e.arrow !== false,
+        back: Boolean(e.back),
+      };
+    });
+  const groups = g.groups
+    .map(group => {
+      const members = [...group.members]
+        .map(id => byId.get(id))
+        .filter(Boolean);
+      if (!members.length) return null;
+      const x1 = Math.min(...members.map(n => n.x)) - 12;
+      const y1 = Math.min(...members.map(n => n.y)) - 22;
+      const x2 = Math.max(...members.map(n => n.x + n.w)) + 12;
+      const y2 = Math.max(...members.map(n => n.y + n.h)) + 10;
+      return {
+        title: group.title,
+        x: Math.max(0, x1),
+        y: Math.max(0, y1),
+        w: x2 - Math.max(0, x1),
+        h: y2 - Math.max(0, y1),
+      };
+    })
+    .filter(Boolean);
+  // Room for the edges that swing round the side.
+  let extraW = 0;
+  let extraH = 0;
+  for (const e of edges) {
+    const reach = (e.p1.x + 3 * e.c1.x + 3 * e.c2.x + e.p2.x) / 8;
+    const drop = (e.p1.y + 3 * e.c1.y + 3 * e.c2.y + e.p2.y) / 8;
+    const labelW = e.label ? e.label.length * 3.4 + 8 : 4;
+    extraW = Math.max(extraW, reach + labelW - (maxX - minX + PAD * 2));
+    extraH = Math.max(extraH, drop + 12 - (maxY - minY + PAD * 2));
+  }
+  return {
+    kind: 'graph',
+    width: Math.round(maxX - minX + PAD * 2 + Math.max(0, extraW)),
+    height: Math.round(maxY - minY + PAD * 2 + Math.max(0, extraH)),
+    nodes,
+    edges,
+    groups,
+  };
+}
+
+// -- sequence -----------------------------------------------------------------------------------
+
+export function parseSequence(source) {
+  const people = [];
+  const names = new Map();
+  const add = (id, label) => {
+    if (!names.has(id)) {
+      names.set(id, label ?? id);
+      people.push(id);
+    } else if (label) names.set(id, label);
+    return id;
+  };
+  const steps = [];
+  for (const raw of lines(source).slice(1)) {
+    const s = raw.trim();
+    let m = /^(participant|actor)\s+(\S+?)(?:\s+as\s+(.+))?$/i.exec(s);
+    if (m) {
+      add(m[2], m[3] ? clean(m[3]) : undefined);
+      continue;
+    }
+    m = /^Note\s+(over|left of|right of)\s+([^:]+):\s*(.*)$/i.exec(s);
+    if (m) {
+      const who = m[2].split(',').map(x => add(x.trim()));
+      steps.push({
+        type: 'note',
+        side: m[1].toLowerCase(),
+        who,
+        text: clean(m[3]),
+      });
+      continue;
+    }
+    m =
+      /^(loop|alt|opt|par|critical|break|rect|else|and|option)\b\s*(.*)$/i.exec(
+        s
+      );
+    if (m) {
+      if (m[1].toLowerCase() !== 'rect')
+        steps.push({
+          type: 'frame',
+          word: m[1].toLowerCase(),
+          text: clean(m[2]),
+        });
+      continue;
+    }
+    if (/^end$/i.test(s)) {
+      steps.push({ type: 'end' });
+      continue;
+    }
+    if (
+      /^(activate|deactivate|autonumber|title|box|link|links|properties|create|destroy)\b/i.test(
+        s
+      )
+    )
+      continue;
+    m =
+      /^([^\s:+-][^:]*?)\s*(<<-->>|<<->>|-->>|->>|--x|-x|--\)|-\)|-->|->)\s*([+-]?)\s*([^:]+?)\s*:\s*(.*)$/.exec(
+        s
+      );
+    if (m) {
+      const from = add(m[1].trim());
+      const to = add(m[4].trim());
+      steps.push({
+        type: 'message',
+        from,
+        to,
+        text: clean(m[5]),
+        dashed: m[2].startsWith('--') || m[2].startsWith('<<--'),
+        head: /x$/.test(m[2])
+          ? 'cross'
+          : /\)$/.test(m[2])
+            ? 'open'
+            : />>$/.test(m[2])
+              ? 'arrow'
+              : 'line',
+      });
+    }
+  }
+  return { people, names, steps };
+}
+
+export function layoutSequence(seq) {
+  if (!seq.people.length) return null;
+  const col = new Map();
+  const boxes = seq.people.map(id => ({
+    id,
+    label: seq.names.get(id),
+    w: Math.max(72, Math.round(textWidth(seq.names.get(id)) + 28)),
+  }));
+  // Columns are as far apart as the widest message between neighbours needs.
+  const gaps = boxes.map(() => 60);
+  const at = new Map(seq.people.map((id, i) => [id, i]));
+  for (const step of seq.steps) {
+    if (step.type !== 'message') continue;
+    const a = at.get(step.from);
+    const b = at.get(step.to);
+    const need = textWidth(step.text) + 36;
+    if (a === b) gaps[a] = Math.max(gaps[a], need * 0.9 + 30);
+    else {
+      const lo = Math.min(a, b);
+      const hi = Math.max(a, b);
+      const share = need / (hi - lo);
+      for (let i = lo; i < hi; i += 1)
+        gaps[i] = Math.max(
+          gaps[i],
+          share - (boxes[i].w + boxes[i + 1].w) / 2 + 40
+        );
+    }
+  }
+  let x = 8;
+  boxes.forEach((box, i) => {
+    box.x = Math.round(x);
+    col.set(box.id, Math.round(x + box.w / 2));
+    x += box.w + Math.max(24, gaps[i]);
+  });
+  const width = Math.round(
+    boxes[boxes.length - 1].x +
+      boxes[boxes.length - 1].w +
+      8 +
+      (seq.steps.some(
+        s =>
+          s.type === 'message' &&
+          s.from === s.to &&
+          at.get(s.from) === boxes.length - 1
+      )
+        ? 90
+        : 0)
+  );
+  const HEAD = 34;
+  let y = HEAD + 20;
+  const messages = [];
+  const notes = [];
+  const frames = [];
+  const openFrames = [];
+  for (const step of seq.steps) {
+    if (step.type === 'message') {
+      const x1 = col.get(step.from);
+      const x2 = col.get(step.to);
+      const rows = wrap(step.text, 260);
+      y += (rows.length - 1) * LINE;
+      messages.push({
+        x1,
+        x2,
+        y,
+        self: step.from === step.to,
+        rows,
+        dashed: step.dashed,
+        head: step.head,
+      });
+      y += step.from === step.to ? 44 : 34;
+    } else if (step.type === 'note') {
+      const xs = step.who.map(id => col.get(id));
+      const rows = wrap(step.text, 200);
+      const w = Math.max(80, Math.max(...rows.map(r => textWidth(r))) + 20);
+      let nx = (Math.min(...xs) + Math.max(...xs)) / 2 - w / 2;
+      if (step.side === 'left of') nx = xs[0] - w - 10;
+      else if (step.side === 'right of') nx = xs[0] + 10;
+      notes.push({
+        x: Math.max(4, Math.round(nx)),
+        y: y - 12,
+        w: Math.round(w),
+        h: rows.length * LINE + 10,
+        rows,
+      });
+      y += rows.length * LINE + 18;
+    } else if (step.type === 'frame') {
+      if (['else', 'and', 'option'].includes(step.word) && openFrames.length) {
+        openFrames[openFrames.length - 1].splits.push({
+          y: y - 14,
+          text: step.text,
+        });
+        y += 16;
+      } else {
+        openFrames.push({
+          y: y - 16,
+          word: step.word,
+          text: step.text,
+          splits: [],
+        });
+        y += 18;
+      }
+    } else if (step.type === 'end' && openFrames.length) {
+      const f = openFrames.pop();
+      frames.push({ ...f, h: y - f.y - 6, inset: openFrames.length * 6 });
+      y += 8;
+    }
+  }
+  for (const f of openFrames) frames.push({ ...f, h: y - f.y - 6, inset: 0 });
+  const height = y + 6;
+  return {
+    kind: 'sequence',
+    width,
+    height,
+    boxes: boxes.map(b => ({ ...b, y: 0, h: HEAD })),
+    lifelines: boxes.map(b => ({ x: col.get(b.id), y1: HEAD, y2: height - 4 })),
+    messages,
+    notes,
+    frames: frames.map(f => ({
+      ...f,
+      x: 3 + f.inset,
+      w: width - 6 - f.inset * 2,
+    })),
+  };
+}
+
+// -- pie ----------------------------------------------------------------------------------------
+
+export function parsePie(source) {
+  const all = lines(source);
+  const pie = { title: '', slices: [], showData: /showData/.test(all[0]) };
+  const inline = /^pie(?:\s+showData)?\s+title\s+(.+)$/i.exec(all[0].trim());
+  if (inline) pie.title = clean(inline[1]);
+  for (const raw of all.slice(1)) {
+    const s = raw.trim();
+    const title = /^title\s+(.+)$/i.exec(s);
+    if (title) {
+      pie.title = clean(title[1]);
+      continue;
+    }
+    const m = /^"([^"]*)"\s*:\s*([\d.]+)/.exec(s);
+    if (m) pie.slices.push({ label: m[1], value: Number(m[2]) });
+  }
+  return pie;
+}
+
+export function layoutPie(pie) {
+  const total = pie.slices.reduce((sum, s) => sum + s.value, 0);
+  if (!total) return null;
+  const R = 74;
+  const cx = R + 8;
+  const top = pie.title ? 26 : 4;
+  const cy = top + R + 4;
+  let angle = -Math.PI / 2;
+  const slices = pie.slices.map((s, i) => {
+    const sweep = (s.value / total) * Math.PI * 2;
+    const a1 = angle;
+    const a2 = angle + sweep;
+    angle = a2;
+    return {
+      index: i,
+      label: s.label,
+      value: s.value,
+      percent: (s.value / total) * 100,
+      large: sweep > Math.PI,
+      x1: cx + R * Math.cos(a1),
+      y1: cy + R * Math.sin(a1),
+      x2: cx + R * Math.cos(a2),
+      y2: cy + R * Math.sin(a2),
+      full: sweep > Math.PI * 2 - 0.0001,
+    };
+  });
+  const legendW =
+    Math.max(...pie.slices.map(s => textWidth(`${s.label} 100.0%`))) + 30;
+  return {
+    kind: 'pie',
+    title: pie.title,
+    cx,
+    cy,
+    r: R,
+    slices,
+    legendX: cx + R + 24,
+    legendY: top + 8,
+    width: Math.round(cx + R + 24 + legendW),
+    height: Math.round(
+      Math.max(cy + R + 8, top + 8 + pie.slices.length * 20 + 6)
+    ),
+  };
+}
+
+// -- xy chart -----------------------------------------------------------------------------------
+
+function numberList(text) {
+  return text
+    .split(',')
+    .map(x => Number(x.trim()))
+    .filter(x => Number.isFinite(x));
+}
+
+export function parseXY(source) {
+  const chart = {
+    title: '',
+    categories: null,
+    xLabel: '',
+    yLabel: '',
+    yMin: null,
+    yMax: null,
+    series: [],
+    horizontal: /horizontal/.test(lines(source)[0]),
+  };
+  for (const raw of lines(source).slice(1)) {
+    const s = raw.trim();
+    let m = /^title\s+(.+)$/i.exec(s);
+    if (m) {
+      chart.title = clean(m[1]);
+      continue;
+    }
+    m = /^x-axis\s+(.*)$/i.exec(s);
+    if (m) {
+      const list = /\[(.*)\]/.exec(m[1]);
+      if (list) chart.categories = list[1].split(',').map(x => clean(x));
+      const label = /^("[^"]*"|[^[\d-][^[]*?)\s*(\[|$|[\d.-]+\s*-->)/.exec(
+        m[1].trim()
+      );
+      if (label) chart.xLabel = clean(label[1]);
+      continue;
+    }
+    m = /^y-axis\s+(.*)$/i.exec(s);
+    if (m) {
+      const range = /([\d.-]+)\s*-->\s*([\d.-]+)/.exec(m[1]);
+      if (range) {
+        chart.yMin = Number(range[1]);
+        chart.yMax = Number(range[2]);
+      }
+      const label = /^("[^"]*"|[^\d-][^\d]*?)\s*(?:[\d.-]+\s*-->|$)/.exec(
+        m[1].trim()
+      );
+      if (label) chart.yLabel = clean(label[1]);
+      continue;
+    }
+    m = /^(bar|line)\s+(?:"([^"]*)"\s+)?\[(.*)\]/i.exec(s);
+    if (m)
+      chart.series.push({
+        type: m[1].toLowerCase(),
+        name: m[2] ?? '',
+        values: numberList(m[3]),
+      });
+  }
+  return chart;
+}
+
+function niceStep(span, ticks) {
+  const raw = span / ticks;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const norm = raw / mag;
+  return (norm < 1.5 ? 1 : norm < 3 ? 2 : norm < 7 ? 5 : 10) * mag;
+}
+
+export function layoutXY(chart) {
+  const n = Math.max(0, ...chart.series.map(s => s.values.length));
+  if (!n) return null;
+  const cats =
+    chart.categories ?? Array.from({ length: n }, (_, i) => String(i + 1));
+  const values = chart.series.flatMap(s => s.values);
+  let lo = chart.yMin ?? Math.min(0, ...values);
+  let hi = chart.yMax ?? Math.max(...values);
+  if (hi === lo) hi = lo + 1;
+  const step = niceStep(hi - lo, 4);
+  if (chart.yMin === null) lo = Math.floor(lo / step) * step;
+  if (chart.yMax === null) hi = Math.ceil(hi / step) * step;
+  const ticks = [];
+  for (let v = lo; v <= hi + step / 1000; v += step)
+    ticks.push(Number(v.toFixed(10)));
+  const fmt = v =>
+    Math.abs(v) >= 1000
+      ? `${(v / 1000).toFixed(v % 1000 ? 1 : 0)}k`
+      : String(Number(v.toFixed(2)));
+  const left =
+    Math.max(...ticks.map(t => textWidth(fmt(t), 11))) +
+    14 +
+    (chart.yLabel ? 4 : 0);
+  const top = (chart.title ? 28 : 8) + (chart.yLabel ? 16 : 0);
+  const band = Math.max(
+    34,
+    Math.min(84, Math.max(...cats.map(c => textWidth(c, 11))) + 14)
+  );
+  const plotW = band * n;
+  const plotH = 160;
+  const scale = v => top + plotH - ((v - lo) / (hi - lo)) * plotH;
+  const bars = chart.series.filter(s => s.type === 'bar');
+  const barW = Math.max(
+    6,
+    Math.min(34, (band - 10) / Math.max(1, bars.length))
+  );
+  const rects = [];
+  bars.forEach((s, bi) => {
+    s.values.forEach((v, i) => {
+      const x = left + band * i + (band - barW * bars.length) / 2 + barW * bi;
+      const y0 = scale(Math.max(lo, Math.min(hi, 0)));
+      const y1 = scale(v);
+      rects.push({
+        x: Math.round(x),
+        y: Math.round(Math.min(y0, y1)),
+        w: Math.round(barW) - 1,
+        h: Math.max(1, Math.round(Math.abs(y1 - y0))),
+        series: chart.series.indexOf(s),
+        value: v,
+      });
+    });
+  });
+  const polylines = chart.series
+    .filter(s => s.type === 'line')
+    .map(s => ({
+      series: chart.series.indexOf(s),
+      points: s.values.map((v, i) => ({
+        x: left + band * i + band / 2,
+        y: scale(v),
+        value: v,
+      })),
+    }));
+  const named = chart.series.filter(s => s.name);
+  const legend = named.map(s => ({
+    name: s.name,
+    series: chart.series.indexOf(s),
+    type: s.type,
+  }));
+  const height =
+    top + plotH + 24 + (chart.xLabel ? 16 : 0) + (legend.length ? 22 : 0);
+  return {
+    kind: 'xychart',
+    title: chart.title,
+    width: Math.round(left + plotW + 12),
+    height: Math.round(height),
+    left: Math.round(left),
+    top,
+    plotW,
+    plotH,
+    ticks: ticks.map(t => ({ y: Math.round(scale(t)), text: fmt(t) })),
+    cats: cats
+      .slice(0, n)
+      .map((c, i) => ({ x: Math.round(left + band * i + band / 2), text: c })),
+    rects,
+    polylines,
+    legend,
+    xLabel: chart.xLabel,
+    yLabel: chart.yLabel,
+    band,
+  };
+}

@@ -711,8 +711,11 @@ function upsertTodo(state, id, patch) {
 
 const WRAPPED = /^<([a-z][a-z-]*)>([\s\S]*?)<\/\1>/;
 
-function tag(text, name) {
-  const m = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(text);
+// What stands inside a tag of Claude Code's. A word or a line (an id, a status, a summary)
+// ends at the tag's first closing. `whole`: the tag holds anything (what a command printed,
+// a report, a command's arguments), a closing tag of its own kind too: to the last one.
+function tag(text, name, whole = false) {
+  const m = new RegExp(`<${name}>([\\s\\S]*${whole ? '' : '?'})</${name}>`).exec(text);
   return m ? m[1] : null;
 }
 
@@ -720,7 +723,30 @@ function tag(text, name) {
 // printed, a `!` command, news of a background task) begins with that tag. A message that
 // only mentions one, typed or pasted, is the person's: live and read back alike.
 function wrapped(text, name) {
-  return text.startsWith(`<${name}>`) ? tag(text, name) : null;
+  return text.startsWith(`<${name}>`) ? tag(text, name, true) : null;
+}
+
+// Whether a message that begins with a tag is the person's own words (a pasted log, a
+// question about a tag) and not something Claude Code wrote in their name.
+// - The session's file, and Claude Code live, may say who wrote it (`origin`, `isMeta`).
+// - What this pane sent has a line of its own in the log, with the person's words under
+//   the same uuid: when those began with the tag, it is theirs. (A slash command or a `!`
+//   command the pane sent comes back as Claude Code's account of it; its line does not
+//   begin with a tag.)
+// - Read back, or sent by another pane: neither the person's message nor a `!` or slash
+//   wrapper is marked (no `isMeta`, no `origin` on either, as 2.1.327 writes them). They
+//   differ in shape: Claude Code writes its own wrappers as one string, and what a client
+//   sent keeps the list of parts it was sent as. A terminal stores what was typed there
+//   as a string too: such a message is still read as Claude Code's.
+function ownWords(state, d, content, trimmed) {
+  if (!trimmed.startsWith('<')) return false;
+  if (d.isMeta || d.is_meta || d.isSynthetic || d.is_visible_in_transcript_only) return false;
+  if (d.origin) return d.origin.kind === 'human';
+  const sent = d.uuid
+    ? (state.byId.get(`user:${d.uuid}`) ?? state.queue.find(q => q.uuid === d.uuid))
+    : null;
+  if (sent) return String(sent.text ?? '').trimStart().startsWith('<');
+  return Array.isArray(content);
 }
 // A slash command: its name, after its message in some versions.
 const COMMAND = /^<command-(?:name|message)>/;
@@ -787,6 +813,8 @@ function user(state, d, at, historical) {
       at,
     });
   }
+  if (ownWords(state, d, content, trimmed))
+    return void placeUser(state, { uuid, text, images, at, historical });
   const stdout = wrapped(trimmed, 'local-command-stdout');
   if (stdout !== null) {
     const said = stdout.trim();
@@ -802,7 +830,7 @@ function user(state, d, at, historical) {
   }
   const command = COMMAND.test(trimmed) ? tag(text, 'command-name') : null;
   if (command !== null) {
-    const args = tag(text, 'command-args') ?? '';
+    const args = tag(text, 'command-args', true) ?? '';
     return void placeUser(state, {
       uuid,
       text: `${command.startsWith('/') ? command : `/${command}`}${args ? ` ${args}` : ''}`,
@@ -822,7 +850,7 @@ function user(state, d, at, historical) {
     });
   const bashOut = wrapped(trimmed, 'bash-stdout');
   if (bashOut !== null) {
-    const err = tag(text, 'bash-stderr') ?? '';
+    const err = tag(text, 'bash-stderr', true) ?? '';
     return void add(state, {
       id: `bash:${uuid ?? state.seq}`,
       kind: 'bash',
@@ -852,12 +880,12 @@ function user(state, d, at, historical) {
   // (Claude Code also says where such a message comes from, live and in its file.)
   const told =
     d.origin?.kind === 'task-notification'
-      ? tag(text, 'task-notification')
+      ? tag(text, 'task-notification', true)
       : wrapped(trimmed, 'task-notification');
   if (told !== null) {
     const id = tag(told, 'task-id');
     // A watch that saw something: the task goes on, Claude is woken with what it saw.
-    const event = tag(told, 'status') === null ? tag(told, 'event') : null;
+    const event = tag(told, 'status') === null ? tag(told, 'event', true) : null;
     if (event !== null) {
       const record = id ? (state.tasks.get(id) ?? {}) : {};
       if (id) task(state, id, { id, events: (record.events ?? 0) + 1, lastEvent: event });
@@ -879,7 +907,7 @@ function user(state, d, at, historical) {
         id,
         toolId: before.toolId ?? tag(told, 'tool-use-id'),
         status: before.endedAt ? before.status : (tag(told, 'status') ?? 'completed'),
-        report: before.report ?? tag(told, 'result'),
+        report: before.report ?? tag(told, 'result', true),
         told: (before.told ?? 0) + 1,
       });
     }

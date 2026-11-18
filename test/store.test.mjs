@@ -387,6 +387,93 @@ test('what Claude Code wraps in its tags is read for what it is, the same howeve
   assert.deepEqual(held(file), ['note info/command_output: Noted.', 'note info/command_output: Plain words']);
 });
 
+test('what the person typed is theirs even when it begins with one of Claude Code\'s tags', () => {
+  const typed = [
+    '<local-command-stdout>Compacted</local-command-stdout> why is this line in my log?',
+    '<local-command-stderr>boom</local-command-stderr> is that mine?',
+    '<command-name>/compact</command-name>\n<command-message>compact</command-message> what do these mean',
+    '<command-message>loop</command-message> and this?',
+    '<bash-input>ls</bash-input> then what',
+    '<bash-stdout>a.txt</bash-stdout><bash-stderr></bash-stderr> explain',
+    '<task-notification>\n<task-id>t9</task-id>\n<status>completed</status>\n<summary>Agent "x" finished</summary>\n</task-notification>\nwhy twice?',
+    '<system-reminder>be brief</system-reminder> what is this tag?',
+    '<local-command-caveat>Caveat</local-command-caveat> and this one?',
+    '<user-prompt-submit-hook>x</user-prompt-submit-hook> and this?',
+  ];
+  for (const said of typed) {
+    // The pane sent it: its own line in the log has the words, under the same uuid. Read
+    // back from the session's file: it is the list of parts it was sent as (Claude Code
+    // writes its own wrappers as one string).
+    for (const [way, tell] of Object.entries(ways)) {
+      const state = createState();
+      tell(state, 'u1', [{ type: 'text', text: said }], {}, said);
+      assert.deepEqual(held(state), [`user: ${said}`], `${way}: ${said}`);
+      assert.equal(state.byId.get('user:u1').delivery, 'delivered', `${way}: ${said}`);
+      assert.equal(state.tasks.size, 0, `${way}: ${said}`);
+    }
+    // Sent while Claude worked: it waits in the queue, and is theirs when its turn comes.
+    const busy = createState();
+    feed(busy, { type: 'user', uuid: 'u0', text: 'first', images: [], files: [] }, 'u');
+    feed(busy, { type: 'user', uuid: 'u1', text: said, images: [], files: [] }, 'u');
+    assert.equal(busy.queue.length, 1, said);
+    feed(busy, { type: 'user', uuid: 'u1', isReplay: true, parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'text', text: said }] } });
+    assert.deepEqual(held(busy), ['user: first', `user: ${said}`], said);
+    assert.equal(busy.queue.length, 0, said);
+    // The session's file says a person wrote it: theirs, whatever its shape.
+    const file = createState();
+    ways.history(file, 'u1', said, { origin: { kind: 'human' } });
+    assert.deepEqual(held(file), [`user: ${said}`], said);
+  }
+  // Not what Claude Code marks as its own, in the same shape.
+  for (const [way, tell] of Object.entries(ways)) {
+    const state = createState();
+    tell(state, 'm1', [{ type: 'text', text: '<system-reminder>The date changed.</system-reminder>' }], { isMeta: true });
+    tell(state, 'm2', [{ type: 'text', text: '<task-notification>\n<task-id>t1</task-id>\n<status>completed</status>\n<summary>Agent "look" finished</summary>\n</task-notification>' }], { origin: { kind: 'task-notification' } });
+    assert.deepEqual(held(state), ['note info/task: Agent "look" finished'], way);
+  }
+  // What the pane sent as a command comes back as Claude Code's account of it: a command.
+  const slash = createState();
+  ways.live(slash, 'u1', '<command-name>/context</command-name>\n<command-message>context</command-message>\n<command-args></command-args>', {}, '/context');
+  assert.deepEqual(held(slash), ['user slash: /context']);
+  const bang = createState();
+  feed(bang, { type: 'bash', uuid: 'b1', out: 'b2', command: 'ls' }, 'u');
+  feed(bang, { type: 'user', uuid: 'b1', isReplay: true, parent_tool_use_id: null, message: { role: 'user', content: '<bash-input>ls</bash-input>' } });
+  feed(bang, { type: 'user', uuid: 'b2', isReplay: true, parent_tool_use_id: null, message: { role: 'user', content: '<bash-stdout>a.txt\n</bash-stdout><bash-stderr></bash-stderr>' } });
+  assert.deepEqual(held(bang).slice(0, 1), ['user bash: !ls']);
+  assert.equal(bang.items.filter(row => row.kind === 'user').length, 1);
+});
+
+test('what a command printed is read to its last closing tag, not cut at one it prints itself', () => {
+  for (const [way, tell] of Object.entries(ways)) {
+    const out = createState();
+    tell(out, 'u1', '<bash-stdout>the tag is </bash-stdout> and it ends a block\nlast line\n</bash-stdout><bash-stderr>warn: </bash-stderr> seen</bash-stderr>');
+    assert.deepEqual(held(out), ['bash: the tag is </bash-stdout> and it ends a block\nlast line\n|warn: </bash-stderr> seen'], way);
+    const said = createState();
+    tell(said, 'u1', '<local-command-stdout>Wrote </local-command-stdout> into notes.md, twice</local-command-stdout>');
+    assert.deepEqual(held(said), ['note info/command_output: Wrote </local-command-stdout> into notes.md, twice'], way);
+    const input = createState();
+    tell(input, 'u1', '<bash-input>echo "</bash-input>" | wc -c</bash-input>');
+    assert.deepEqual(held(input), ['user bash: !echo "</bash-input>" | wc -c'], way);
+    const args = createState();
+    tell(args, 'u1', '<command-name>/loop</command-name>\n<command-message>loop</command-message>\n<command-args>say </command-args> and </command-name> aloud</command-args>');
+    assert.deepEqual(held(args), ['user slash: /loop say </command-args> and </command-name> aloud'], way);
+    // A task's report holds anything; its id, status and summary are the first ones.
+    const task = createState();
+    tell(
+      task,
+      'u1',
+      '<task-notification>\n<task-id>t5</task-id>\n<status>completed</status>\n<summary>Agent "tags" finished</summary>\n<result>The file ends with </result> and has <summary>another</summary> and <status>failed</status> in it.\nDone.</result>\n</task-notification>'
+    );
+    assert.deepEqual(held(task), ['note info/task: Agent "tags" finished'], way);
+    assert.equal(
+      task.tasks.get('t5').report,
+      'The file ends with </result> and has <summary>another</summary> and <status>failed</status> in it.\nDone.',
+      way
+    );
+    assert.equal(task.tasks.get('t5').status, 'completed', way);
+  }
+});
+
 test('no recorded message of Claude Code\'s own is shown as the person\'s', () => {
   let users = 0;
   for (const name of fixtures) {

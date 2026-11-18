@@ -1574,11 +1574,47 @@ export function rowsOf(v, rows, depth = 0) {
       div()
         .w_full()
         .when(gap > 0, w => w.pt(gap))
-        .child(el)
+        .child(marked(v, row, el))
     );
     prev = row;
   }
   return out;
+}
+
+// A row that holds what the find bar looks for has a line at its left edge; the one the
+// search stands on has a tint as well. Both hang outside the row's own box, so no text
+// moves when a mark comes or goes.
+function marked(v, row, el) {
+  const mark = v.find && row.id ? v.find.mark(row.id) : null;
+  if (!mark) return el;
+  const now = mark === 'now';
+  const color = v.t.accent;
+  return div()
+    .relative()
+    .w_full()
+    .when(now, w =>
+      w.child(
+        div()
+          .absolute()
+          .top(-3)
+          .bottom(-3)
+          .left(-12)
+          .right(-8)
+          .rounded(6)
+          .bg(alpha(color, 0.09))
+      )
+    )
+    .child(
+      div()
+        .absolute()
+        .top(-3)
+        .bottom(-3)
+        .left(-12)
+        .w(now ? 3 : 2)
+        .rounded(2)
+        .bg(now ? color : alpha(color, 0.45))
+    )
+    .child(el);
 }
 
 
@@ -1659,9 +1695,9 @@ const ALWAYS = 6; // rows drawn whatever they cost
 // The app gives a view about 50 ms to describe itself and interrupts one that takes longer,
 // so the transcript is drawn from its newest row backwards until `budget` ms are spent or
 // `limit` rows are in. Runs of quiet steps in finished turns are folded into one line.
-// Returns { elements (oldest first), from: the index of the first row drawn, cut: the
-// budget ended it }.
-export function recentRows(v, rows, { limit, budget }) {
+// No row before `floor` is drawn. Returns { elements (oldest first), from: the index of
+// the first row drawn, cut: the budget ended it }.
+export function recentRows(v, rows, { limit, budget, floor = 0 }) {
   const began = Date.now();
   const built = [];
   const runs = foldRuns(rows);
@@ -1669,7 +1705,7 @@ export function recentRows(v, rows, { limit, budget }) {
   const startsAt = new Map(runs.map(run => [run.start, run]));
   let from = rows.length;
   let cut = false;
-  for (let i = rows.length - 1; i >= 0 && built.length < limit; i -= 1) {
+  for (let i = rows.length - 1; i >= floor && built.length < limit; i -= 1) {
     if (built.length >= ALWAYS && Date.now() - began > budget) {
       cut = true;
       break;
@@ -1707,7 +1743,8 @@ export function recentRows(v, rows, { limit, budget }) {
     return div()
       .w_full()
       .when(gap > 0, w => w.pt(gap))
-      .child(el);
+      .child(marked(v, row, el));
   });
-  return { elements, from, cut, users };
+  // `ids`: the row each element draws (none for a folded run's line).
+  return { elements, from, cut, users, ids: built.map(b => b.row.id ?? null) };
 }

@@ -51,7 +51,8 @@
 [x] H4 fetchBlob copies any source.path → only under blobs/ uploads/ (and where pictures really are)
 [x] H5 ids: plugin id starting with '-'; resume/session ids with ../
 [x] H6 stale pid file: SIGTERM to an unrelated process after reboot
-[ ] H7 remote images in markdown (unverified)
+[x] H7 remote images in markdown: probed with a local server, the kit fetches nothing (inline, html and reference style)
+[ ] H7b a picture in an answer (`![alt](url)`) is dropped without a word: show it as a link
 
 ## R3 bugs: pane wiring + find
 [x] P1 a new ask takes the keyboard from the find / Ctrl+R field (guard is only composer.empty())
@@ -128,5 +129,5 @@
 [x] F9 v.cache never shrinks → drop the oldest past 2,000
 [ ] F10a foldRuns scans all rows every frame
 [ ] F10b composer builds three closed picker lists every frame
-[ ] F10c read_history parses the whole session file to keep 600 entries
+[x] F10c read_history: offsets in the first pass, only the shown lines read whole (186 MB file: 2.7 s → 1.2 s, no whole file in memory)
 [-] S10 prompts visible in ps: declined (second round trip per message on a single-user machine); large payloads go by file with F8

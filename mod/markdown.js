@@ -15,7 +15,7 @@ export function segments(text) {
     const joined = prose.join('\n');
     // `raw`: as Claude wrote it, which is what a find reads.
     if (joined.trim())
-      out.push({ type: 'md', text: linkPaths(hardBreaks(joined)), raw: joined });
+      out.push({ type: 'md', text: linkPaths(pictureLinks(hardBreaks(joined))), raw: joined });
     prose = [];
   };
   let i = 0;
@@ -112,6 +112,31 @@ export function hardBreaks(text) {
     lines[i] = `${line}  `;
   }
   return lines.join('\n');
+}
+
+// The native markdown view draws no pictures and fetches none: `![alt](address)` would
+// leave nothing on screen. It becomes a link with the picture's words, which the pane's
+// own opener takes. Not inside inline code, where it is text about markdown.
+export function pictureLinks(text) {
+  return String(text ?? '')
+    .split(/(`+[^`\n]*`+)/)
+    .map((part, i) =>
+      i % 2
+        ? part
+        : part
+            .replace(
+              /!\[([^\]\n]*)\]\(([^)\s]+)(?:\s+"[^"\n]*")?\)/g,
+              (all, alt, address) => `[${alt.trim() || 'picture'}](${address})`
+            )
+            // "![alt][name]", its address on a line of its own further down.
+            .replace(/!(\[[^\]\n]+\]\[[^\]\n]*\])/g, '$1')
+            .replace(/<img\b[^>]*>/gi, tag => {
+              const address = /\bsrc\s*=\s*["']([^"'\s]+)["']/i.exec(tag)?.[1];
+              const alt = /\balt\s*=\s*["']([^"']*)["']/i.exec(tag)?.[1]?.trim();
+              return address ? `[${alt || 'picture'}](${address})` : tag;
+            })
+    )
+    .join('');
 }
 
 // A file named in inline code (`src/app.ts`, `lib/x.py:42`) becomes a link the pane opens

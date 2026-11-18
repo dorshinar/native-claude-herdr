@@ -444,3 +444,22 @@ test('the line number column fits the longest number shown', async () => {
   assert.ok(transcript.gutterWidth(['258', '259'], 1) > transcript.gutterWidth(['8', '9'], 1));
   assert.equal(transcript.gutterWidth([null, '12'], 1), transcript.gutterWidth(['12'], 1));
 });
+
+test('a picture in an answer shows as a link, since the view draws none', async () => {
+  const { pictureLinks, segments } = await import('../mod/markdown.js');
+  assert.equal(pictureLinks('see ![the chart](https://x.test/a.png) here'), 'see [the chart](https://x.test/a.png) here');
+  assert.equal(pictureLinks('![](shots/a.png "title")'), '[picture](shots/a.png)');
+  assert.equal(pictureLinks('two ![a](1.png) and ![b](2.png)'), 'two [a](1.png) and [b](2.png)');
+  // Text about markdown stays as written, and so does a link.
+  assert.equal(pictureLinks('write `![alt](url)` for one'), 'write `![alt](url)` for one');
+  assert.equal(pictureLinks('[a link](https://x.test)'), '[a link](https://x.test)');
+  assert.equal(pictureLinks('wow![not one] (x)'), 'wow![not one] (x)');
+  assert.equal(pictureLinks('![chart][one]\n\n[one]: a.png'), '[chart][one]\n\n[one]: a.png');
+  assert.equal(pictureLinks('<img src="https://x.test/a.png" alt="A chart" width="10">'), '[A chart](https://x.test/a.png)');
+  assert.equal(pictureLinks("<IMG SRC='a.png'>"), '[picture](a.png)');
+  assert.equal(pictureLinks('<img alt="no address">'), '<img alt="no address">');
+  const [md, code] = segments('![shot](a.png)\n```md\n![kept](b.png)\n```');
+  assert.equal(md.text, '[shot](a.png)');
+  assert.equal(md.raw, '![shot](a.png)');
+  assert.equal(code.text, '![kept](b.png)');
+});

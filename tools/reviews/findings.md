@@ -52,7 +52,7 @@
 [x] H5 ids: plugin id starting with '-'; resume/session ids with ../
 [x] H6 stale pid file: SIGTERM to an unrelated process after reboot
 [x] H7 remote images in markdown: probed with a local server, the kit fetches nothing (inline, html and reference style)
-[ ] H7b a picture in an answer (`![alt](url)`) is dropped without a word: show it as a link
+[x] H7b a picture in an answer shows as a link (inline, reference style, html): markdown.js pictureLinks
 
 ## R3 bugs: pane wiring + find
 [x] P1 a new ask takes the keyboard from the find / Ctrl+R field (guard is only composer.empty())

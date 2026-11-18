@@ -446,18 +446,20 @@ test('agree: a row a find can stop at is a row that is drawn', () => {
   assert.equal(found > 300, true);
 });
 
-test('agree: what a find reads in a tool call is drawn once the call is unfolded', () => {
+test('agree: what a find reads in a row is drawn once the row is unfolded', () => {
   // Every line a part says can be read reaches the kit when the part is drawn: as a
-  // child, as markdown, or word by word where code is coloured. Spaces aside.
+  // child, as markdown, or word by word where code is coloured. Spaces aside. (Not an
+  // answer's own text: its markdown is given links and line breaks on the way, and its
+  // diagrams are pictures.)
   const kit = (globalThis.__kit = { calls: [] });
   const bare = text => text.replace(/\s+/g, '');
   let read = 0;
   try {
     eachRow((row, depth, _top, state, name) => {
-      if (row.kind !== 'tool') return;
+      if (row.kind === 'text') return;
       const v = pane(state, everythingOpen().open);
       kit.calls.length = 0;
-      toolRow(v, row, depth);
+      rowElement(v, row, depth);
       let drawn = '';
       for (const [, args] of kit.calls)
         for (const arg of args) if (typeof arg === 'string') drawn += bare(arg);

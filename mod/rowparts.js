@@ -110,7 +110,7 @@ export const todoText = todo =>
 
 // A review's finding as the row shows it. Read while still being typed: every field may be
 // missing or half there.
-export function findingOf(raw) {
+function findingOf(raw) {
   const f = {};
   for (const [key, value] of Object.entries(raw ?? {}))
     f[key] = typeof value === 'object' ? '' : String(value ?? '');

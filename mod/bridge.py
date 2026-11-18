@@ -2480,6 +2480,9 @@ class Daemon:
                 except OSError:
                     pass
         self.note("bridge", version=VERSION, pid=os.getpid(), cwd=self.cwd)
+        # The slot's state is this daemon's from here on: what the one before left in the
+        # file (stopped, handed over) is not read as how things stand while this one starts.
+        self.save()
         self.say("my-claude bridge, slot %s, pid %d. The pane reads %s" % (self.slot, os.getpid(), self.log.path))
         threading.Thread(target=self.flusher, daemon=True).start()
 

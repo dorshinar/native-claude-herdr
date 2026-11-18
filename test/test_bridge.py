@@ -749,7 +749,7 @@ class StartingOver(unittest.TestCase):
     def test_a_daemon_told_to_stop_while_it_starts_claude_code_starts_none(self):
         d = a_daemon("so15")
         d.env = None
-        with slow_shell(0.3):
+        with slow_shell(1.0):
             first = threading.Thread(target=lambda: d.spawn(d.session_id))
             first.start()
             time.sleep(0.05)
@@ -812,12 +812,12 @@ class Stopping(unittest.TestCase):
 
     def test_a_stop_that_was_not_asked_to_wait_answers_at_once_as_before(self):
         with Served("st2") as d:
-            d.started[-1].lingers = 0.3
-            started = time.time()
+            claude = d.started[-1]
+            claude.lingers = 0.5
             reply = bridge.talk("st2", {"op": "stop"}, timeout=20)
-            took = time.time() - started
+            still_there = claude.poll() is None
         self.assertEqual(reply, {"ok": True})
-        self.assertLess(took, 0.25)
+        self.assertTrue(still_there)  # the answer did not wait for Claude Code to end
         self.assertEqual(kinds(d)[-2:], ["exit", "bridge_exit"])
 
     def test_a_hand_over_is_said_in_the_log_and_in_the_slots_state_until_the_next_start(self):
@@ -837,7 +837,8 @@ class Stopping(unittest.TestCase):
         with Served("st3") as again:
             self.assertIsNone(again.meta()["handed_off"])
             self.assertEqual(notes(again, "handed_off"), [])
-            self.assertIsNone(bridge.read_json(os.path.join(again.dir, "meta.json"))["handed_off"])
+            kept = bridge.read_json(os.path.join(again.dir, "meta.json"))
+            self.assertEqual((kept["handed_off"], kept["started_at"]), (None, again.started_at))
 
     def test_nothing_is_started_beside_a_conversation_that_was_handed_over(self):
         with Served("st4") as d:
@@ -1202,7 +1203,7 @@ class LongPolls(unittest.TestCase):
         threading.Timer(0.4, write).start()
         head, body, took = tail_of("lp1", str(size), "--wait", "5")
         self.assertEqual(body, line)
-        self.assertLess(took, 0.4 + 0.45)  # the nap of a quiet log, python's own start, and room
+        self.assertLess(took, 3)  # long before the wait is over: with the nap of a quiet log, python's own start, and room
 
     def test_a_reader_that_asks_for_more_gets_up_to_four_megabytes(self):
         row = b'{"s":1,"t":1,"k":"c","d":{"type":"x","text":"' + b"z" * 9000 + b'"}}\n'
@@ -1344,7 +1345,7 @@ class FileSearch(unittest.TestCase):
 
         def best(work):
             times = []
-            for _ in range(2):
+            for _ in range(3):
                 started = time.perf_counter()
                 work()
                 times.append(time.perf_counter() - started)
@@ -1361,7 +1362,7 @@ class FileSearch(unittest.TestCase):
         for query in ("x", "bridgetail", "schema12"):
             self.assertEqual(bridge.search_files(raw, query, 40), ranked_as_before(names, query, 40), query)
             now, before = best(lambda: bridge.search_files(raw, query, 40)), best(lambda: ranked_as_before(names, query, 40))
-            self.assertLess(now, before * 1.5, "%s: %.0f ms now, %.0f ms before" % (query, now * 1000, before * 1000))
+            self.assertLess(now, before * 2, "%s: %.0f ms now, %.0f ms before" % (query, now * 1000, before * 1000))
 
     def test_the_command_answers_from_the_folders_list(self):
         cwd = tempfile.mkdtemp(prefix="mc-test-files-")

@@ -610,13 +610,32 @@ export class Composer {
     this.setText(picked, cx);
   }
 
+  // The entry of the model list for the model in use: the one asked for while its answer
+  // is out, else the one the session named, else (before a first turn names one) the one
+  // this start was told to use. An id is written "…-20251001" or "…@20251001".
+  currentModel() {
+    const s = this.session.state;
+    const models = s.models ?? [];
+    const plain = id => String(id ?? '').replace('@', '-');
+    const id = plain(s.session.modelUsed ?? s.session.model ?? s.settings?.model);
+    return (
+      models.find(x => x.value === s.session.pendingModel) ??
+      (id
+        ? models.find(x => x.resolvedModel && id.startsWith(plain(x.resolvedModel)))
+        : models.find(x => x.value === (s.session.asked ?? this.v.p.opts?.model ?? 'default')))
+    );
+  }
+
   // Shift+Tab: the next mode. `bypass: false` passes over the mode that asks nothing (a
-  // scripted step never lands there).
+  // scripted step never lands there). Auto is a step only where the model in use takes
+  // it: asked of another, it is refused, the mode stays and the walk never gets past it.
   cycleMode(cx, { bypass = true } = {}) {
+    const models = this.session.state.models ?? [];
+    const current = this.currentModel();
     return this.v.setMode(
       nextMode(shownMode(this.session.state), {
         bypass,
-        auto: (this.session.state.models ?? []).some(m => m.supportsAutoMode),
+        auto: current ? Boolean(current.supportsAutoMode) : models.some(m => m.supportsAutoMode),
       }),
       cx
     );
@@ -1305,11 +1324,7 @@ export class Composer {
           (x.resolvedModel && (s.session.model ?? '').startsWith(x.resolvedModel)),
       }));
     // Thinking effort, where the session's model takes one.
-    const current = (s.models ?? []).find(
-      x =>
-        x.value === s.session.pendingModel ||
-        (x.resolvedModel && (s.session.model ?? '').startsWith(x.resolvedModel))
-    );
+    const current = this.currentModel();
     const levels =
       current?.supportedEffortLevels ??
       (s.models ?? []).find(x => x.supportsEffort)?.supportedEffortLevels ??

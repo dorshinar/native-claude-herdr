@@ -128,3 +128,38 @@ test('Shift+Tab pressed again before the answer steps on from the mode asked for
   p.let({});
   await Promise.all([first, second]);
 });
+
+test('the walk through the modes offers auto only where the model in use takes it', async () => {
+  // Another model of the list takes auto mode, this one does not: asked for, auto is
+  // refused, the mode stays, and the next step asks for it again: the walk never got past.
+  const walk = async (model, from, options) => {
+    const p = await pane();
+    p.s.models[1].supportsAutoMode = true;
+    p.s.session.model = model;
+    p.s.session.mode = from;
+    const done = p.v.composer.cycleMode(p.cx, options);
+    p.let({});
+    await done;
+    return p.far.asked.filter(a => a.op === 'control').map(a => a.request.mode);
+  };
+  assert.deepEqual(await walk('claude-old-1', 'bypassPermissions'), ['default']);
+  assert.deepEqual(await walk('claude-old-1', 'plan', { bypass: false }), ['default']);
+  assert.deepEqual(await walk('claude-opus-9', 'bypassPermissions'), ['auto']);
+  assert.deepEqual(await walk('claude-opus-9', 'plan', { bypass: false }), ['auto']);
+  // The same id, written the other way.
+  assert.deepEqual(await walk('claude-opus@9', 'plan', { bypass: false }), ['auto']);
+  // Before a first turn the session has named no model: the one it was started with counts.
+  const fresh = async asked => {
+    const p = await pane();
+    p.s.models[1].supportsAutoMode = true;
+    p.s.session.model = null;
+    p.s.session.asked = asked;
+    p.s.session.mode = 'plan';
+    const done = p.v.composer.cycleMode(p.cx, { bypass: false });
+    p.let({});
+    await done;
+    return p.far.asked.filter(a => a.op === 'control').map(a => a.request.mode);
+  };
+  assert.deepEqual(await fresh('default'), ['default']);
+  assert.deepEqual(await fresh('opus'), ['auto']);
+});

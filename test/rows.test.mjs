@@ -189,7 +189,7 @@ test('rows: a call still being typed is described without a throw or an "undefin
 test('rows: agents and messages (recorded)', () => {
   const s = load('rows');
   const [listed] = rowsOf(s, 'ListAgents');
-  assert.equal(line(listed), 'List agents | 12 sessions');
+  assert.equal(line(listed), 'List agents | 12 conversations');
   assert.equal(listed.body, 'list');
   assert.equal(listed.list[0], 'session-1 · interactive · idle');
   const sent = rowsOf(s, 'SendMessage').map(line);

@@ -123,7 +123,7 @@ test('earlier conversations: a call the app dropped ends, and the sheet says the
   await flush();
   v.session.tick(later(60000));
   await cx.settle();
-  assert.match(v.error, /^Could not list sessions: no answer/);
+  assert.match(v.error, /^Could not list the conversations: no answer/);
 });
 
 test('prompts typed before: a call the app dropped does not leave Up dead', async () => {

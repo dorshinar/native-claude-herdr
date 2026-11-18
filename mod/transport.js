@@ -332,7 +332,7 @@ export class Session {
       const reply = await this.guard(
         bridgeJson(this.machine, args, 60000),
         66000,
-        'starting the session'
+        'starting the conversation'
       );
       if (reply.error) throw new Error(reply.error);
       if (reply.start) {
@@ -405,7 +405,7 @@ export class Session {
       } catch {
         // Plain text.
       }
-      throw new Error(`could not start the session's terminal: ${message}`);
+      throw new Error(`could not start the conversation's terminal: ${message}`);
     }
   }
 

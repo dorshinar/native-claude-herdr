@@ -271,7 +271,7 @@ export function configGroups(reply) {
     .map(([key, v]) => ({ key, value: settingValue(v), from: '' }));
   if (now.length)
     groups.push({
-      title: 'In this session',
+      title: 'In this conversation',
       note: 'what applies right now',
       rows: now,
     });
@@ -427,7 +427,7 @@ export function chromeFacts(r) {
         : data.wsl
           ? 'not supported under WSL'
           : !data.subscriber
-            ? 'needs a claude.ai subscription; this session has none (an API key, Bedrock or Vertex)'
+            ? 'needs a claude.ai subscription; this conversation has none (an API key, Bedrock or Vertex)'
             : data.connected
               ? `connected${data.paired_browser ? ` to ${data.paired_browser}` : ''}`
               : 'not connected',
@@ -692,7 +692,7 @@ export function statsSummary(stats) {
   const longest = data.longestSession;
   const pad = n => String(n).padStart(2, '0');
   const facts = [
-    ['Sessions', data.totalSessions ? grouped(data.totalSessions) : ''],
+    ['Conversations', data.totalSessions ? grouped(data.totalSessions) : ''],
     ['Messages', data.totalMessages ? grouped(data.totalMessages) : ''],
     ['Days with work', days.length ? String(days.length) : ''],
     [
@@ -700,7 +700,7 @@ export function statsSummary(stats) {
       data.firstSessionDate ? String(data.firstSessionDate).slice(0, 10) : '',
     ],
     [
-      'Longest session',
+      'Longest conversation',
       longest?.duration
         ? `${span(longest.duration)}, ${grouped(longest.messageCount ?? 0)} messages`
         : '',

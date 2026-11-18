@@ -798,7 +798,7 @@ function user(state, d, at, historical) {
   // An agent of this session (or another session) wrote to Claude: the turn it starts
   // would otherwise begin with nothing.
   if (d.origin?.kind === 'peer') {
-    const who = d.origin.name ?? d.origin.from ?? 'another session';
+    const who = d.origin.name ?? d.origin.from ?? 'another conversation';
     return void note(state, at, 'info', `Message from ${who}: ${d.origin.body ?? ''}`, 'peer');
   }
   // What a skill tells Claude follows its call: kept with that call's row.
@@ -1246,7 +1246,7 @@ function system(state, d, at) {
           state,
           at,
           'info',
-          `A message from ${d.from_name || d.from || 'another session'} is waiting: Claude has not seen it yet`,
+          `A message from ${d.from_name || d.from || 'another conversation'} is waiting: Claude has not seen it yet`,
           'peer'
         );
       return;
@@ -1340,7 +1340,7 @@ function system(state, d, at) {
         state,
         at,
         'error',
-        'Claude Code could not save this session (disk full?)',
+        'Claude Code could not save this conversation (disk full?)',
         'disk'
       );
     case 'history_cut':
@@ -1705,7 +1705,7 @@ function fromBridge(state, d, at) {
           state,
           at,
           'warning',
-          "This session's transcript file was not found: starting without its history.",
+          "This conversation's file was not found: starting without its history.",
           'history'
         );
       return;

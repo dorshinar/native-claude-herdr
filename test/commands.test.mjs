@@ -97,7 +97,7 @@ const DOES = [
   ['/copy', [], [], null, 'Nothing to copy yet', null],
   ['/terminal', [], [], null, null, null],
   ['/rewind', [], [], 'rewind', null, null],
-  ['/fork', [], [], null, 'The session has not started yet', null],
+  ['/fork', [], [], null, 'The conversation has not started yet', null],
   [
     '/export',
     ['control export_conversation wait=30'],

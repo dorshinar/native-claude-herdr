@@ -171,7 +171,7 @@ test('a sheet that waits for its answer says so', async () => {
     ['mcp', 'Asking Claude Code…'],
     ['diff', 'Asking Claude Code…'],
     ['config', 'Asking Claude Code…'],
-    ['resume', 'Reading sessions…'],
+    ['resume', 'Reading the conversations…'],
     ['release-notes', "Reading on Claude's machine…"],
   ]) {
     farSide({ control: lost, bridge: lost });

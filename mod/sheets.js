@@ -43,7 +43,7 @@ async function loadSessions(v, _cx, sheet) {
   if (v.cwd) cmd.push('--cwd', v.cwd);
   const got = await v.session.far(cmd, 30000);
   sheet.sessions = got.data?.sessions ?? [];
-  if (got.error) v.error = `Could not list sessions: ${got.error}`;
+  if (got.error) v.error = `Could not list the conversations: ${got.error}`;
 }
 
 function resumeSheet(v, t) {
@@ -159,7 +159,7 @@ function statusSheet(v, t) {
     .map(m => `${m.name} (${m.status})`)
     .join(', ');
   const facts = [
-    ['Session', s.session.id ?? 'not started'],
+    ['Conversation ID', s.session.id ?? 'not started'],
     ['Folder', s.session.cwd ?? v.p.cwd ?? ''],
     ['Added folders', (s.session.dirs ?? []).join(', ')],
     ['Machine', v.p.machine ?? 'this computer'],
@@ -587,7 +587,7 @@ function usageSheet(v, t) {
         said([
         ['Cost', cost(session.total_cost_usd ?? 0)],
         ['Claude worked', duration(session.total_api_duration_ms ?? 0)],
-        ['Session open', duration(session.total_duration_ms ?? 0)],
+        ['Conversation open', duration(session.total_duration_ms ?? 0)],
         [
           'Lines changed',
           session.total_lines_added || session.total_lines_removed
@@ -624,7 +624,7 @@ function usageSheet(v, t) {
                 ? 'Plan limits'
                 : info.rate_limits_available
                   ? 'Plan limits: nothing reported yet.'
-                  : 'Plan limits do not apply to this session (API key, Bedrock or Vertex).'
+                  : 'Plan limits do not apply to this conversation (API key, Bedrock or Vertex).'
             )
         )
         .children(bars)
@@ -1050,7 +1050,7 @@ async function mcpAction(v, request, cx) {
 
 function mcpRows(v, t, data) {
   const servers = data.mcpServers ?? [];
-  if (!servers.length) return quiet(t, 'No MCP servers in this session.');
+  if (!servers.length) return quiet(t, 'No MCP servers in this conversation.');
   return v_flex()
     .w_full()
     .children(
@@ -1627,12 +1627,12 @@ function fileTitle(v) {
 defineSheets({
   resume: {
     title: 'Earlier conversations',
-    waiting: 'Reading sessions…',
+    waiting: 'Reading the conversations…',
     load: loadSessions,
     body: resumeSheet,
     key: resumeKey,
   },
-  status: { title: 'Session', load: loadStatus, body: statusSheet },
+  status: { title: 'Conversation', load: loadStatus, body: statusSheet },
   tasks: { title: 'Background work', load: loadTasks, tick: tasksTick, body: tasksSheet },
   usage: {
     title: 'Usage',

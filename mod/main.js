@@ -1386,7 +1386,7 @@ export default class MyClaude extends View {
             .bg(alpha(t.accent, 0.14))
             .text_size(SIZE.tiny)
             .text_color(t.accent)
-            .tooltip('Background work of this session')
+            .tooltip('Background work of this conversation')
             .on_click((_e, cx) => this.openTasks(cx, null))
             .child(icon('layers', 11))
             .child(div().child(`${s.background.length} in background`))
@@ -1423,7 +1423,7 @@ export default class MyClaude extends View {
           t,
           (_e, cx) => cx.spawn(async cx => this.runLocal('status', '', cx)),
           { active: this.sheet?.what === 'status' }
-        ).tooltip('Session')
+        ).tooltip('Conversation')
       );
   }
 

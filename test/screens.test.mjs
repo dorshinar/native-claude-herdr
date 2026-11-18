@@ -100,7 +100,7 @@ test('settings: grouped rows, said where they come from', () => {
   const groups = configGroups(SETTINGS);
   const titles = groups.map(g => g.title);
   assert.deepEqual(titles, [
-    'In this session',
+    'In this conversation',
     'Model',
     'Permissions',
     'Interface',
@@ -576,11 +576,11 @@ test("activity: Claude Code's own counts, said plainly", () => {
   });
   assert.equal(sum.through, '2026-10-25');
   assert.deepEqual(sum.facts, [
-    ['Sessions', '130'],
+    ['Conversations', '130'],
     ['Messages', '35,200'],
     ['Days with work', '2'],
     ['Since', '2026-10-07'],
-    ['Longest session', '7d, 2,229 messages'],
+    ['Longest conversation', '7d, 2,229 messages'],
     ['Busiest day', '2026-10-08, 3,900 messages'],
     ['Busiest hour', '10:00 to 11:00'],
   ]);

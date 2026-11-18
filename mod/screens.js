@@ -6,7 +6,7 @@
 import { h_flex, v_flex, Input, InputState } from 'gpui-base';
 import { div } from 'gpui-kit';
 
-import { ago, oneLine, tokens } from './format.js';
+import { ago, oneLine, plural, tokens } from './format.js';
 import {
   COLORS,
   chromeFacts,
@@ -450,7 +450,7 @@ function chromeBody(v, t, screen) {
 }
 
 const PLUGIN_STATES = {
-  loaded: ['in this session', 'ok'],
+  loaded: ['in this conversation', 'ok'],
   enabled: ['on', 'ok'],
   waiting: ['on, not loaded yet: reload', 'warn'],
   off: ['off', 'dim'],
@@ -916,7 +916,7 @@ function statsBody(v, t, screen) {
                       .rounded(2)
                       .bg(alpha(t.accent, 0.75))
                       .tooltip(
-                        `${d.date}: ${d.messages} messages, ${d.sessions} sessions`
+                        `${d.date}: ${plural(d.messages, 'message')}, ${plural(d.sessions, 'conversation')}`
                       )
                   )
                 )

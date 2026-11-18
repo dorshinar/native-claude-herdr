@@ -806,21 +806,21 @@ function world(count = 200, scale, collapse = false) {
   const area = new Area(VIEW, scale);
   const heights = new Map();
   let now = 0;
-  let shape = '';
   let rev = 0;
   let drawnRows = '';
-  let endWas = null;
+  const sizeWas = new Map();
   let whole = null; // the layout pass that follows a short one
   const say = laid => {
-    const next = laid.join(',');
-    if (next === shape) return false;
-    shape = next;
-    s.view(VIEW);
-    // The room under the end says its height only when that changed (see Area).
-    const last = laid.length - 1;
-    laid.forEach((h, n) => (n === last && h === endWas ? null : s.sized(n, h)));
-    endWas = laid[last];
-    return s.laid(now).redraw;
+    // A child says its height when that changed, wherever in the list it is (see Area).
+    let said = false;
+    laid.forEach((h, n) => {
+      if (h === sizeWas.get(w.keys[n])) return;
+      sizeWas.set(w.keys[n], h);
+      if (!said) s.view(VIEW);
+      said = true;
+      s.sized(n, h);
+    });
+    return said && s.laid(now).redraw;
   };
   const w = {
     s,
@@ -847,7 +847,11 @@ function world(count = 200, scale, collapse = false) {
       const row = s.keyRow({ users, ids, from });
       if (row === TOP) sent.push(0);
       const names = [null];
-      if (from > 0) names.push(null); // "Show earlier"
+      const keys = ['top'];
+      if (from > 0) {
+        names.push(null); // "Show earlier"
+        keys.push('earlier');
+      }
       let stretched = -1;
       ids.forEach((id, index) => {
         if (index === row) {
@@ -856,11 +860,17 @@ function world(count = 200, scale, collapse = false) {
           sent.push(stretched);
         }
         names.push(id);
+        keys.push(id);
       });
-      if (skip > 0) names.push(null); // "Show later"
+      if (skip > 0) {
+        names.push(null); // "Show later"
+        keys.push('later');
+      }
       const end = s.endHeight(VIEW);
       names.push(null);
-      s.children(names.length, names);
+      keys.push('end');
+      w.keys = keys;
+      s.children(names.length, names, keys);
       const drew = s.drew(`${names.length}|${from}|${w.count}|${rev}`);
       if (drew.ask) {
         assert.equal(s.following, true, 'the end asked for from elsewhere');
@@ -1021,7 +1031,11 @@ function holds(w, why) {
   assert.equal(Math.abs(s.top - area.top) < 0.01, true, `${why}: at ${area.top}, believed ${s.top}`);
   assert.equal(s.top >= 0 && s.top <= Math.max(0, area.total - VIEW) + 0.01, true, why);
   // Following exactly while the end is in view.
-  assert.equal(s.following, w.atEnd(), `${why}: ${w.away()} px from the end, ${s.skip} left out`);
+  assert.equal(
+    s.following,
+    w.atEnd(),
+    `${why}: ${w.away()} px from the end, ${s.skip} left out`
+  );
   assert.equal(s.skip >= 0 && s.floor >= 0, true, why);
   assert.equal(s.limit >= 16 && s.limit <= MAX_ROWS, true, why);
   assert.equal(s.pinned, false, `${why}: still waiting for a layout`);
@@ -1548,6 +1562,8 @@ test('scroll: the end is asked for only while following, and again while rows se
   s.news();
   assert.deepEqual(s.settleTick(3100), { redraw: false, again: true });
   assert.deepEqual(s.settleTick(4100), { redraw: false, again: false });
+  // (A frame that differs asks for a look at where it leaves the view.)
+  assert.deepEqual(s.drew('d'), { ask: false, settle: false, check: true });
   assert.deepEqual(s.drew('d'), { ask: false, settle: false, check: false });
   s.follow();
   assert.deepEqual(s.drew('d'), { ask: true, settle: true, check: false });

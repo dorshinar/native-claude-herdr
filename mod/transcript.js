@@ -1787,7 +1787,7 @@ export function recentRows(v, rows, { limit, budget, floor = 0 }) {
     }
     const folded = endsAt.get(i);
     if (folded && folded.start >= floor && !v.open.get(folded.id)) {
-      built.push({ row: { kind: 'tool' }, el: foldLine(v, rows, folded, false) });
+      built.push({ row: { kind: 'tool' }, name: folded.id, el: foldLine(v, rows, folded, false) });
       i = folded.start;
       from = i;
       continue;
@@ -1805,7 +1805,7 @@ export function recentRows(v, rows, { limit, budget, floor = 0 }) {
     if (el) built.push({ row: rows[i], el });
     const opened = startsAt.get(i);
     if (opened && v.open.get(opened.id)) {
-      built.push({ row: { kind: 'tool' }, el: foldLine(v, rows, opened, true) });
+      built.push({ row: { kind: 'tool' }, name: opened.id, el: foldLine(v, rows, opened, true) });
     }
   }
   built.reverse();
@@ -1820,6 +1820,14 @@ export function recentRows(v, rows, { limit, budget, floor = 0 }) {
       .when(gap > 0, w => w.pt(gap))
       .child(el);
   });
-  // `ids`: the row each element draws (none for a folded run's line).
-  return { elements, from, cut, users, ids: built.map(b => b.row.id ?? null) };
+  // `ids`: the row each element draws (none for a folded run's line). `names`: what each
+  // element is, a run's line too: the same from frame to frame.
+  return {
+    elements,
+    from,
+    cut,
+    users,
+    ids: built.map(b => b.row.id ?? null),
+    names: built.map(b => b.row.id ?? b.name),
+  };
 }

@@ -2570,7 +2570,21 @@ export default class MyClaude extends View {
         ]
       : kids;
     const endIndex = shownKids.length - 1;
-    pos.children(shownKids.length, empty ? [] : names);
+    // What each child is, in the order they were added above. The kit tells an element
+    // by its id when it says its size (one without is told by its place, and a child
+    // that took another's place with the same height says nothing): each child has one.
+    const keys = ['top'];
+    if (from > 0) keys.push('earlier');
+    if (s.history.loading) keys.push('loading');
+    for (const name of view.names) keys.push(`row-${name}`);
+    for (const m of pending) keys.push(`out-${m.uuid}`);
+    for (const m of failed) keys.push(`out-${m.uuid}`);
+    if (pos.skip > 0) keys.push('later');
+    if (working && !pos.skip) keys.push('working');
+    if (stopped && !empty) keys.push('stopped');
+    keys.push('end');
+    if (empty) keys.splice(0, keys.length, 'empty', 'end');
+    pos.children(shownKids.length, empty ? [] : names, keys);
     // What this frame holds, in a word: while the view follows the conversation, a frame
     // that differs from the last one asks for the end again.
     const last = all[all.length - 1];
@@ -2654,9 +2668,12 @@ export default class MyClaude extends View {
               })
               .children(
                 shownKids.map((kid, i) =>
-                  kid.on_size_change((size, cx) => {
-                    if (pos.sized(i, size.height)) this.laidSoon(cx);
-                  })
+                  // The first and the last have their ids already.
+                  (i && i < endIndex ? kid.id(`${this.key}-kid-${keys[i]}`) : kid).on_size_change(
+                    (size, cx) => {
+                      if (pos.sized(i, size.height)) this.laidSoon(cx);
+                    }
+                  )
                 )
               )
           )

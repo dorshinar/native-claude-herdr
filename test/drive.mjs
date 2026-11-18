@@ -30,8 +30,8 @@ const WHOLE_MS = 70; // how long the short pass lasts
 //   with the scroll; the box around the area hears the same event with its own bounds.
 //   The boxes are those of the last paint: a second wheel event before the next paint
 //   still shows the view where it was before the first;
-// - a child says its height when that changed; one with an id of its own (the room under
-//   the end) is known by it and says nothing when it only moved down the list;
+// - a child with an id of its own says its height when that changed, and nothing when it
+//   only moved up or down the list or came back as tall as it was;
 // - a drag of the scrollbar says nothing until the button is let go: a press outside the
 //   children (`on_mouse_down_out`), then `on_mouse_up` with the new bounds;
 // - long text (a row of LONG px and more, here) is laid out SHORT px tall for one pass
@@ -164,11 +164,11 @@ export function drive(rows, { viewH = 500, rowH = 100, scale, collapse = false }
   const tall = Math.max(120, Math.round(viewH));
   let seen = null;
   let asked = []; // where the kit was sent since the last layout
-  let shape = '';
+  let shape = ''; // the view's box has said its size
   let drawnRows = ''; // which rows the last frame drew
   let shortUntil = 0; // long rows are laid out short until then
   let say = null; // the last frame's size reports
-  let endWas = null; // how tall the room under the end was when it last said so
+  const sizeWas = new Map(); // the height each child last said, by its id
 
   const noteSent = calls => {
     for (const [name, args] of calls)
@@ -202,11 +202,21 @@ export function drive(rows, { viewH = 500, rowH = 100, scale, collapse = false }
     let box = null;
     for (let i = at; i >= 0 && !box; i -= 1)
       if (calls[i][0] === 'on_size_change') box = calls[i][1][0];
+    // Each child's size handler, and the id it was given just before (the first and the
+    // last child have theirs from the start).
     const sizes = [];
+    const ids = [];
     let i = at;
     while (calls[i][0] !== 'on_mouse_down') i += 1;
-    for (i += 1; calls[i][0] === 'on_size_change'; i += 1)
-      sizes.push(calls[i][1][0]);
+    let id = null;
+    for (i += 1; ['id', 'on_size_change'].includes(calls[i][0]); i += 1) {
+      if (calls[i][0] === 'id') id = calls[i][1][0];
+      else {
+        sizes.push(calls[i][1][0]);
+        ids.push(id ?? (sizes.length === 1 ? `${key}-top` : `${key}-end`));
+        id = null;
+      }
+    }
     // A child given the view's height for this frame: the kit was sent to it just before.
     let stretched = null;
     calls.forEach(([name, args], j) => {
@@ -256,7 +266,7 @@ export function drive(rows, { viewH = 500, rowH = 100, scale, collapse = false }
       timers.push({ due: shortUntil, f: () => lay(false) });
     }
     drawnRows = rowsNow;
-    say = { box, sizes, tallOf };
+    say = { box, sizes, tallOf, ids };
     lay(clock < shortUntil);
   }
 
@@ -266,16 +276,14 @@ export function drive(rows, { viewH = 500, rowH = 100, scale, collapse = false }
     const laid = say.sizes.map((_, n) => say.tallOf(n, short));
     area.layout(laid, asked);
     asked = [];
-    const now = `${viewH}|${laid.join(',')}`;
-    if (now === shape) return;
-    shape = now;
-    say.box({ width: WIDTH, height: viewH }, cx);
-    const last = laid.length - 1;
+    if (!shape) say.box({ width: WIDTH, height: viewH }, cx);
+    shape = 'said';
     say.sizes.forEach((size, n) => {
-      if (n === last && laid[n] === endWas) return;
+      const id = say.ids[n];
+      if (laid[n] === sizeWas.get(id)) return;
+      sizeWas.set(id, laid[n]);
       size({ height: laid[n] }, cx);
     });
-    endWas = laid[last];
   }
 
   // Timers that are due now, each followed by its frames.

@@ -101,8 +101,14 @@ export class Scroll {
     this.moves = 0; // how often the person moved the view: see `moved`
     this.at = null; // the row a find last went to
     this.heights = []; // each child of the scroll area, as the layout reports it
+    // What each child is (`keys`), and the height the kit last said for it. The kit
+    // tells a child by its id and says its height only when that changed: a child that
+    // moved up or down the list, or came back, is as tall as it last said. (Nothing is
+    // ever dropped from this: the kit may remember a child for as long, and a number for
+    // every row a pane ever drew is little.)
+    this.keys = [];
+    this.sizes = new Map();
     this.sizing = false; // sizes are coming in, `laid` has not looked at them yet
-    this.fresh = false; // `heights` are those of the children last drawn
     this.count = null; // rows in the conversation when the window was last asked for
     this.drawn = null; // what the last frame drew, in a word
     this.settleDue = 0;
@@ -139,7 +145,7 @@ export class Scroll {
   // the layout of the frame that sent it: this is called when that layout's sizes are in,
   // and before the next frame at the latest (a layout that changed nothing says nothing).
   land() {
-    if (this.fresh) this.total = sum(this.heights);
+    if (this.heights.length) this.total = sum(this.heights);
     if (this.sent.length) this.trail.length = 0;
     for (const to of this.sent)
       this.top =
@@ -591,13 +597,13 @@ export class Scroll {
     return END + this.extra;
   }
 
-  // The scroll area has `n` children this frame, `names[i]` the id of the row child i
-  // draws; each says its height after the layout. Not the last one, the room under the
-  // end, while its height stays the same: the kit knows it by its id and says nothing
-  // when it only moved. Its height is the one `endHeight` gave.
-  children(n, names = []) {
-    if (n !== this.heights.length) this.fresh = false;
-    this.heights.length = n;
+  // The scroll area has `n` children this frame: `names[i]` is the id of the row child i
+  // draws, `keys[i]` what child i is, row or not (see `sizes`). Each says its height
+  // after the layout when that is news. The last one is the room under the end: its
+  // height is the one `endHeight` gave.
+  children(n, names = [], keys = []) {
+    this.keys = keys;
+    this.heights = Array.from({ length: n }, (_, i) => this.sizes.get(keys[i]));
     if (n) this.heights[n - 1] = END + this.extra;
     this.names = names;
     // The row this frame brings to the top edge is where the person reads from here on.
@@ -607,8 +613,10 @@ export class Scroll {
 
   // True for the first size of a layout: the pane then calls `laid` when all are in.
   sized(child, height) {
-    if (child < this.heights.length) this.heights[child] = height;
-    this.fresh = true;
+    if (child < this.heights.length) {
+      this.heights[child] = height;
+      if (this.keys[child] != null) this.sizes.set(this.keys[child], height);
+    }
     return this.batch();
   }
 
@@ -668,7 +676,8 @@ export class Scroll {
   // start asking again for a while (`settleSoon`). `check`: start the timer that calls
   // `rest`.
   drew(drawn) {
-    const ask = this.chasing && (this.wantEnd || drawn !== this.drawn);
+    const changed = drawn !== this.drawn;
+    const ask = this.chasing && (this.wantEnd || changed);
     const settle = ask && !this.settling;
     if (ask) {
       this.sent.push('end');
@@ -677,7 +686,10 @@ export class Scroll {
     this.wantEnd = false;
     this.settling = false;
     this.drawn = drawn;
-    const check = this.pinned && !this.resting;
+    // After a fold or a jump, and when other rows are drawn under a view that does not
+    // go after the end (the layout may say nothing: children it knows, as tall as they
+    // were), `rest` looks where that leaves the view.
+    const check = (this.pinned || (changed && !this.chasing)) && !this.resting;
     if (check) this.resting = true;
     return { ask, settle, check };
   }

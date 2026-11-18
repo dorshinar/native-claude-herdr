@@ -1,8 +1,8 @@
-import { h_flex, TextView } from 'gpui-base';
+import { TextView } from 'gpui-base';
 // Small things every part of the pane draws with: sizes, colours derived from the theme,
-// number and time formats, icons.
+// fonts, icons, buttons. (How numbers, times and paths are said is format.js.)
 import { div, svg } from 'gpui-kit';
-import { fonts, home, settings } from 'herdr';
+import { fonts, settings } from 'herdr';
 
 export const MOD = 'my-claude';
 export const SIZE = { text: 13.5, small: 12, tiny: 11, code: 12.5, head: 12.5 };
@@ -80,106 +80,6 @@ export function icon(name, size, color) {
     .size(size ?? 14)
     .flex_none();
   return color ? el.text_color(color) : el;
-}
-
-export function duration(ms) {
-  if (ms === null || ms === undefined) return '';
-  if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${s % 60}s`;
-  return `${Math.floor(m / 60)}h ${m % 60}m`;
-}
-
-export function tokens(n) {
-  if (!n) return '0';
-  if (n < 1000) return String(n);
-  if (n < 10000) return `${(n / 1000).toFixed(1)}k`;
-  if (n < 1000000) return `${Math.round(n / 1000)}k`;
-  return `${(n / 1000000).toFixed(1)}M`;
-}
-
-export function cost(usd) {
-  if (!usd) return '$0';
-  if (usd < 0.01) return `$${usd.toFixed(4)}`;
-  if (usd < 1) return `$${usd.toFixed(3)}`;
-  return `$${usd.toFixed(2)}`;
-}
-
-export function bytes(n) {
-  if (!n) return '0 B';
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
-}
-
-export function ago(ms) {
-  const s = Math.max(0, (Date.now() - ms) / 1000);
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  if (s < 86400 * 30) return `${Math.floor(s / 86400)}d ago`;
-  return new Date(ms).toISOString().slice(0, 10);
-}
-
-// A path as the person reads it: under the session's folder it is relative, under home "~/…".
-export function shortPath(path, cwd, homeDir) {
-  if (!path) return '';
-  if (cwd && path.startsWith(`${cwd}/`)) return path.slice(cwd.length + 1);
-  if (cwd && path === cwd) return '.';
-  const h = homeDir ?? safeHome();
-  if (h && path.startsWith(`${h}/`)) return `~${path.slice(h.length)}`;
-  return path;
-}
-
-function safeHome() {
-  try {
-    return home();
-  } catch {
-    return null;
-  }
-}
-
-export function baseName(path) {
-  if (!path) return '';
-  const cut = path.replace(/\/+$/, '').lastIndexOf('/');
-  return cut < 0 ? path : path.slice(cut + 1);
-}
-
-export function oneLine(text, max = 160) {
-  const flat = String(text ?? '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
-}
-
-export function plural(n, word, many) {
-  return `${n} ${n === 1 ? word : (many ?? `${word}s`)}`;
-}
-
-// A small rounded label: mode, model, counts.
-export function pill(
-  id,
-  label,
-  { fg, bg, border, icon: iconName, onClick, title } = {}
-) {
-  let el = h_flex()
-    .id(id)
-    .h(22)
-    .px(8)
-    .gap(5)
-    .items_center()
-    .flex_none()
-    .rounded(6)
-    .text_size(SIZE.tiny + 0.5);
-  if (bg) el = el.bg(bg);
-  if (border) el = el.border_1().border_color(border);
-  if (fg) el = el.text_color(fg);
-  if (iconName) el = el.child(icon(iconName, 12, fg));
-  el = el.child(div().child(label));
-  if (onClick) el = el.cursor_pointer().on_click(onClick);
-  return el;
 }
 
 // A square icon button.

@@ -1,22 +1,14 @@
-import { h_flex, v_flex, Input, TextView } from 'gpui-base';
+import { h_flex, v_flex, Input } from 'gpui-base';
 // The prompts Claude is blocked on, drawn above the box: a permission request, questions
 // (AskUserQuestion), a plan to approve (ExitPlanMode), an MCP server asking for input.
 // Each has numbered choices; the keys work while the card has the keyboard, and whatever
 // is typed in the box below goes with the answer (a reason for a "no", a free answer).
 import { div } from 'gpui-kit';
 
+import { oneLine, shortPath, stripAnsi } from './format.js';
 import { highlight, languageOf, tokenColor } from './highlight.js';
 import { describe, diffLines, mcpName } from './tools.js';
-import {
-  SIZE,
-  alpha,
-  icon,
-  oneLine,
-  shortPath,
-  prose,
-} from './ui.js';
-
-const strip = text => String(text ?? '').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+import { SIZE, alpha, icon, prose } from './ui.js';
 
 // The suggestions "always allow" can say in words: only these are sent with it. One the
 // card cannot describe (a deny rule, a rule removed) is not something to agree to unseen.
@@ -581,7 +573,7 @@ function permissionBody(v, ask) {
       ? codeBox(v, JSON.stringify(input, null, 2), 'json', boxId)
       : null;
   }
-  const why = strip(req.decision_reason);
+  const why = stripAnsi(req.decision_reason);
   const described = name === 'Bash' ? input.description : null;
   return {
     title,

@@ -1,14 +1,12 @@
 // Sheets for the Claude Code commands that are screens of its terminal UI, which a
 // headless session cannot draw: /plugin, /todos, /config, /sandbox, /chrome,
 // /release-notes, /stats, and the two that only needed a question asked first, /color and
-// /rename. What they say is worked out in screens-text.js; here it is asked for and drawn.
-//
-// Nothing here wakes a sleeping conversation by itself: what the pane or the bridge knows
-// is shown at once, and what only a running Claude Code can tell is asked of one that
-// runs. A sheet that needs it says so and offers to wake it.
-import { h_flex, v_flex, Input, InputState, TextView } from 'gpui-base';
+// /rename. What they say is worked out in screens-text.js; here are their entries of the
+// sheets' registry (sheet.js): what each reads when it opens, and how it is drawn.
+import { h_flex, v_flex, Input, InputState } from 'gpui-base';
 import { div } from 'gpui-kit';
 
+import { ago, oneLine, tokens } from './format.js';
 import {
   COLORS,
   chromeFacts,
@@ -22,85 +20,18 @@ import {
   statsSummary,
   todoRows,
 } from './screens-text.js';
-import { b64, bridgeJson } from './transport.js';
-import {
-  SIZE,
-  ago,
-  alpha,
-  icon,
-  oneLine,
-  textButton,
-  tokens,
-  prose,
-} from './ui.js';
+import { closeSheet, defineSheets, factRows, openSheet, quiet } from './sheet.js';
+import { openChoice } from './sheets.js';
+import { b64 } from './transport.js';
+import { SIZE, alpha, icon, textButton, prose } from './ui.js';
 
-const TITLES = {
-  plugin: 'Plugins',
-  todos: 'To-do list',
-  config: 'Settings',
-  sandbox: 'Sandbox',
-  chrome: 'Claude in Chrome',
-  'release-notes': 'Release notes',
-  stats: 'Activity',
-  rename: 'Name this conversation',
-};
-// The request whose answer a sheet is drawn from.
-const ASKS = {
-  config: 'get_settings',
-  sandbox: 'get_sandbox_dialog',
-  chrome: 'get_chrome_dialog',
-};
 const NOTES_PAGE = 'https://code.claude.com/docs/en/changelog';
 const NOTES_STEP = 3; // versions shown, and added by "older"
 
-export function isScreen(name) {
-  return name === 'color' || name in TITLES;
-}
-
-// -- asking --------------------------------------------------------------------------------------
-
-// One question for Claude Code. A conversation that sleeps is left asleep unless `wake`:
-// { data } | { asleep } | { recorded } (a pane that shows a recorded log has nobody to ask).
-async function ask(v, request, { wake = false, wait = 20 } = {}) {
-  const reply = await v.session.control(request, wait, { revive: wake });
-  if (reply.recorded) return { recorded: true };
-  if (reply.dead) return { asleep: true };
-  const r = reply.response;
-  if (reply.timeout || !r) throw new Error('no answer');
-  if (r.subtype === 'error') {
-    const error = new Error(r.error ?? 'refused');
-    error.code = r.error_code ?? null;
-    throw error;
-  }
-  return { data: r.response ?? {} };
-}
-
-// One of the bridge's commands on Claude's machine, with a deadline of its own.
-function far(v, args, ms = 45000) {
-  return v.session.guard(
-    bridgeJson(v.session.machine, args, ms),
-    ms + 6000,
-    args[0]
-  );
-}
-
 const folderOf = v => v.cwd ?? v.session.state.session.cwd ?? v.p.cwd ?? null;
 
-function show(v, screen, cx) {
-  v.screen = screen;
-  v.sheet = 'screen';
-  v.sheetFocus.focus();
-  cx.notify();
-  return screen;
-}
-
-function close(v, cx) {
-  v.sheet = null;
-  v.composer.focus();
-  cx.notify();
-}
-
-async function say(v, text, cx) {
+// A command that is Claude Code's own to do, sent as typed.
+export async function say(v, text, cx) {
   try {
     await v.session.user({ text });
   } catch (e) {
@@ -109,70 +40,30 @@ async function say(v, text, cx) {
   cx.notify();
 }
 
-// The pane's answer to one of these commands. With an argument, /config, /color and
-// /rename are Claude Code's own to do: the text goes to it as typed.
-export async function openScreen(v, name, args, cx) {
-  const given = String(args ?? '').trim();
-  if (name === 'color') {
-    if (given) return say(v, `/color ${given}`, cx);
-    const now = v.session.state.session.color ?? null;
-    return v.openChoice(
-      'Color of this conversation',
-      [
-        {
-          key: 'default',
-          label: 'default',
-          about: 'no color',
-          tone: v.t?.dim,
-          current: !now,
-        },
-        ...COLORS.map(c => ({
-          key: c,
-          label: c,
-          tone: colorTone(c, v.t ?? {}),
-          current: c === now,
-        })),
-      ],
-      (row, cx) => cx.spawn(async cx => say(v, `/color ${row.key}`, cx)),
-      cx
-    );
-  }
-  if (name === 'rename') {
-    if (given) return say(v, `/rename ${given}`, cx);
-    return openRename(v, cx);
-  }
-  if (name === 'config' && given) return say(v, `/config ${given}`, cx);
-  const screen = show(v, { what: name, loading: true }, cx);
-  if (ASKS[name]) return loadAsked(v, screen, cx, false);
-  if (name === 'plugin') return loadPlugins(v, screen, cx);
-  if (name === 'todos') return loadTodos(v, screen, cx);
-  if (name === 'release-notes') return loadNotes(v, screen, cx, {});
-  if (name === 'stats') return loadStats(v, screen, cx);
-}
-
-async function loadAsked(v, screen, cx, wake) {
-  screen.loading = true;
-  screen.asleep = false;
-  screen.error = null;
-  cx.notify();
-  try {
-    const got = await ask(
-      v,
-      { subtype: ASKS[screen.what] },
-      { wake, wait: 25 }
-    );
-    if (got.asleep) screen.asleep = true;
-    else if (got.recorded)
-      screen.error = 'A recorded conversation has no Claude Code to ask.';
-    else {
-      screen.data = got.data;
-      if (screen.what === 'config') screen.groups = configGroups(got.data);
-    }
-  } catch (e) {
-    screen.error = String(e?.message ?? e);
-  }
-  screen.loading = false;
-  cx.notify();
+// /color: the colours to pick from; the pick goes to Claude Code as its own command.
+export function pickColor(v, cx) {
+  const now = v.session.state.session.color ?? null;
+  openChoice(
+    v,
+    'Color of this conversation',
+    [
+      {
+        key: 'default',
+        label: 'default',
+        about: 'no color',
+        tone: v.t?.dim,
+        current: !now,
+      },
+      ...COLORS.map(c => ({
+        key: c,
+        label: c,
+        tone: colorTone(c, v.t ?? {}),
+        current: c === now,
+      })),
+    ],
+    (row, cx) => cx.spawn(async cx => say(v, `/color ${row.key}`, cx)),
+    cx
+  );
 }
 
 // -- plugins -------------------------------------------------------------------------------------
@@ -181,23 +72,19 @@ async function loadPlugins(v, screen, cx) {
   const s = v.session.state;
   screen.loaded ??= s.session.plugins?.length ? s.session.plugins : null;
   screen.details ??= new Map();
-  screen.loading = false;
   cx.notify();
   if (v.session.recorded) return;
   screen.reading = true;
-  try {
-    const cmd = ['plugins'];
-    const folder = folderOf(v);
-    if (folder) cmd.push('--cwd', folder);
-    const paths = (screen.loaded ?? [])
-      .map(p => p.path)
-      .filter(p => p && p !== 'builtin');
-    if (paths.length) cmd.push('--paths', b64(JSON.stringify(paths)));
-    screen.disk = await far(v, cmd, 60000);
-    screen.diskError = screen.disk.error ?? null;
-  } catch (e) {
-    screen.diskError = String(e?.message ?? e);
-  }
+  const cmd = ['plugins'];
+  const folder = folderOf(v);
+  if (folder) cmd.push('--cwd', folder);
+  const paths = (screen.loaded ?? [])
+    .map(p => p.path)
+    .filter(p => p && p !== 'builtin');
+  if (paths.length) cmd.push('--paths', b64(JSON.stringify(paths)));
+  const got = await v.session.far(cmd, 60000);
+  if (got.ok) screen.disk = got.data;
+  screen.diskError = got.ok ? (got.data.error ?? null) : got.error;
   screen.reading = false;
   cx.notify();
 }
@@ -208,67 +95,64 @@ async function reloadPlugins(v, screen, cx, force) {
   screen.busy = 'plugins';
   screen.said = null;
   cx.notify();
-  try {
-    const got = await ask(
-      v,
-      {
-        subtype: 'reload_plugins',
-        refuse_if_busy: true,
-        ...(force ? {} : { hold_on_cache_impact: true }),
-      },
-      { wait: 90 }
-    );
-    if (got.asleep)
-      screen.said = {
-        text: 'The conversation is asleep: it reads its plugins when it wakes.',
-      };
-    else if (got.recorded)
-      screen.said = { text: 'A recorded conversation has nothing to reload.' };
-    else if (got.data.held) {
-      const impact = got.data.cache_impact ?? {};
-      const changes = [
-        ...(impact.mcp_servers_added ?? []).map(n => `adds ${n}`),
-        ...(impact.mcp_servers_removed ?? []).map(n => `drops ${n}`),
-        impact.lsp_tool_change
-          ? `the LSP tool: ${impact.lsp_tool_change}`
-          : null,
-      ].filter(Boolean);
-      screen.said = {
-        held: true,
-        text: `Not reloaded: it would change Claude's tools${changes.length ? ` (${oneLine(changes.join(', '), 200)})` : ''}, so the conversation so far is read again in full at the next turn.`,
-      };
-    } else {
-      const data = got.data;
-      screen.loaded = Array.isArray(data.plugins)
-        ? data.plugins
-        : screen.loaded;
-      if (Array.isArray(data.plugins))
-        v.session.state.session.plugins = data.plugins;
-      screen.live = {
-        commands: data.commands,
-        agents: data.agents,
-        servers: data.mcpServers,
-      };
-      const real = (screen.loaded ?? []).filter(
-        p => !String(p.source ?? '').endsWith('@builtin')
-      );
-      screen.said = {
-        bad: data.error_count > 0,
-        text: `Reloaded: ${real.length} ${real.length === 1 ? 'plugin' : 'plugins'}${data.error_count ? `, ${data.error_count} ${data.error_count === 1 ? 'error' : 'errors'}` : ''}.`,
-      };
-      // What was read about each may have changed with it.
-      screen.open = null;
-      screen.details = new Map();
-      cx.spawn(async cx => loadPlugins(v, screen, cx));
-    }
-  } catch (e) {
+  const got = await v.session.ask(
+    {
+      subtype: 'reload_plugins',
+      refuse_if_busy: true,
+      ...(force ? {} : { hold_on_cache_impact: true }),
+    },
+    { wait: 90 }
+  );
+  if (got.asleep)
+    screen.said = {
+      text: 'The conversation is asleep: it reads its plugins when it wakes.',
+    };
+  else if (got.recorded)
+    screen.said = { text: 'A recorded conversation has nothing to reload.' };
+  else if (got.error)
     screen.said = {
       bad: true,
       text:
-        e?.code === 'reload_plugins_busy'
+        got.code === 'reload_plugins_busy'
           ? 'Claude is working: reload when the turn has ended.'
-          : `Not reloaded: ${e?.message ?? e}`,
+          : `Not reloaded: ${got.error}`,
     };
+  else if (got.data.held) {
+    const impact = got.data.cache_impact ?? {};
+    const changes = [
+      ...(impact.mcp_servers_added ?? []).map(n => `adds ${n}`),
+      ...(impact.mcp_servers_removed ?? []).map(n => `drops ${n}`),
+      impact.lsp_tool_change
+        ? `the LSP tool: ${impact.lsp_tool_change}`
+        : null,
+    ].filter(Boolean);
+    screen.said = {
+      held: true,
+      text: `Not reloaded: it would change Claude's tools${changes.length ? ` (${oneLine(changes.join(', '), 200)})` : ''}, so the conversation so far is read again in full at the next turn.`,
+    };
+  } else {
+    const data = got.data;
+    screen.loaded = Array.isArray(data.plugins)
+      ? data.plugins
+      : screen.loaded;
+    if (Array.isArray(data.plugins))
+      v.session.state.session.plugins = data.plugins;
+    screen.live = {
+      commands: data.commands,
+      agents: data.agents,
+      servers: data.mcpServers,
+    };
+    const real = (screen.loaded ?? []).filter(
+      p => !String(p.source ?? '').endsWith('@builtin')
+    );
+    screen.said = {
+      bad: data.error_count > 0,
+      text: `Reloaded: ${real.length} ${real.length === 1 ? 'plugin' : 'plugins'}${data.error_count ? `, ${data.error_count} ${data.error_count === 1 ? 'error' : 'errors'}` : ''}.`,
+    };
+    // What was read about each may have changed with it.
+    screen.open = null;
+    screen.details = new Map();
+    cx.spawn(async cx => loadPlugins(v, screen, cx));
   }
   screen.busy = null;
   cx.notify();
@@ -279,18 +163,16 @@ async function reloadSkills(v, screen, cx) {
   screen.busy = 'skills';
   screen.said = null;
   cx.notify();
-  try {
-    const got = await ask(v, { subtype: 'reload_skills' }, { wait: 60 });
-    screen.said = got.asleep
-      ? {
-          text: 'The conversation is asleep: it reads its skills when it wakes.',
-        }
-      : got.recorded
-        ? { text: 'A recorded conversation has nothing to reload.' }
+  const got = await v.session.ask({ subtype: 'reload_skills' }, { wait: 60 });
+  screen.said = got.asleep
+    ? {
+        text: 'The conversation is asleep: it reads its skills when it wakes.',
+      }
+    : got.recorded
+      ? { text: 'A recorded conversation has nothing to reload.' }
+      : got.error
+        ? { bad: true, text: `Not reloaded: ${got.error}` }
         : { text: `Skills read again: ${(got.data.skills ?? []).length}.` };
-  } catch (e) {
-    screen.said = { bad: true, text: `Not reloaded: ${e?.message ?? e}` };
-  }
   screen.busy = null;
   cx.notify();
 }
@@ -301,30 +183,22 @@ async function togglePlugin(v, screen, row, cx) {
   cx.notify();
   if (!screen.open || screen.details.has(row.id) || v.session.recorded) return;
   screen.details.set(row.id, { loading: true });
-  try {
-    const cmd = ['plugins', '--details', row.id];
-    const folder = folderOf(v);
-    if (folder) cmd.push('--cwd', folder);
-    screen.details.set(row.id, await far(v, cmd, 50000));
-  } catch (e) {
-    screen.details.set(row.id, { error: String(e?.message ?? e) });
-  }
+  const cmd = ['plugins', '--details', row.id];
+  const folder = folderOf(v);
+  if (folder) cmd.push('--cwd', folder);
+  const got = await v.session.far(cmd, 50000);
+  screen.details.set(row.id, got.ok ? got.data : { error: got.error });
   cx.notify();
 }
 
 // -- tasks, notes, activity ----------------------------------------------------------------------
 
 async function loadTodos(v, screen, cx) {
-  screen.loading = false;
-  cx.notify();
   const id = v.session.state.session.id;
   if (!id || v.session.recorded) return;
-  try {
-    screen.files =
-      (await far(v, ['todos', '--session', id], 20000)).tasks ?? [];
-  } catch {
-    // The conversation's own tool calls say enough.
-  }
+  // Without an answer the conversation's own tool calls say enough.
+  const got = await v.session.far(['todos', '--session', id], 20000);
+  if (got.ok) screen.files = got.data.tasks ?? [];
   cx.notify();
 }
 
@@ -333,70 +207,58 @@ async function loadNotes(v, screen, cx, { fetch = false, more = 0 }) {
   screen.busy = fetch ? 'fetch' : more ? 'more' : null;
   screen.error = null;
   cx.notify();
-  try {
-    const cmd = ['notes', '--limit', String(screen.limit)];
-    if (fetch) cmd.push('--fetch');
-    const got = await far(v, cmd, 40000);
-    screen.data = got;
-    screen.notes = parseNotes(got.text ?? '');
-    screen.fetchError = got.fetch_error ?? null;
-  } catch (e) {
-    screen.error = String(e?.message ?? e);
-  }
+  const cmd = ['notes', '--limit', String(screen.limit)];
+  if (fetch) cmd.push('--fetch');
+  const got = await v.session.far(cmd, 40000);
+  if (got.ok) {
+    screen.data = got.data;
+    screen.notes = parseNotes(got.data.text ?? '');
+    screen.fetchError = got.data.fetch_error ?? null;
+  } else screen.error = got.error;
   screen.loading = false;
   screen.busy = null;
   cx.notify();
 }
 
 async function loadStats(v, screen, cx) {
-  try {
-    const got = await far(v, ['stats'], 20000);
-    screen.data = got;
-    screen.summary = got.stats ? statsSummary(got.stats) : null;
-  } catch (e) {
-    screen.error = String(e?.message ?? e);
-  }
+  const got = await v.session.far(['stats'], 20000);
+  if (got.ok) {
+    screen.data = got.data;
+    screen.summary = got.data.stats ? statsSummary(got.data.stats) : null;
+  } else screen.error = got.error;
   screen.loading = false;
   cx.notify();
   // This session's own numbers, from a Claude Code that runs.
-  try {
-    const got = await ask(v, { subtype: 'get_session_cost' }, { wait: 15 });
-    screen.cost = got.data?.text ?? null;
-  } catch {
-    screen.cost = null;
-  }
+  const cost = await v.session.ask({ subtype: 'get_session_cost' }, { wait: 15 });
+  screen.cost = cost.data?.text ?? null;
   cx.notify();
 }
 
 // -- a name --------------------------------------------------------------------------------------
 
 // The field is made here, in a command's handler: the kit lets no state be made while
-// drawing. One field serves the pane for as long as it lives.
-function openRename(v, cx) {
-  if (!v.renameInput) {
+// drawing. One field serves the pane for as long as it lives (the sheet keeps it).
+export function openRename(v, cx) {
+  const sheet = openSheet(v, 'rename', {}, cx);
+  if (!sheet.kept.input) {
     const input = InputState.new({ placeholder: 'Empty: Claude picks a name' });
     input.on('submit', (_e, cx) => cx.spawn(async cx => submitRename(v, cx)));
-    v.renameInput = input;
+    sheet.kept.input = input;
   }
   const title = v.session.state.session.title ?? '';
-  v.renameInput.set_value(title);
-  v.renameInput.set_selected_range({ start: 0, end: title.length });
-  show(v, { what: 'rename' }, cx);
-  cx.timer.after(40, () => v.renameInput.focus());
+  sheet.kept.input.set_value(title);
+  sheet.kept.input.set_selected_range({ start: 0, end: title.length });
+  cx.timer.after(40, () => sheet.kept.input.focus());
 }
 
 async function submitRename(v, cx) {
-  if (v.sheet !== 'screen' || v.screen?.what !== 'rename') return;
-  const name = oneLine(v.renameInput.value(), 200);
-  close(v, cx);
+  if (v.sheet?.what !== 'rename') return;
+  const name = oneLine(v.sheet.kept.input.value(), 200);
+  closeSheet(v, cx);
   await say(v, name ? `/rename ${name}` : '/rename', cx);
 }
 
 // -- drawing -------------------------------------------------------------------------------------
-
-function quiet(t, text) {
-  return div().p(16).text_size(SIZE.small).text_color(t.dim).child(text);
-}
 
 function small(t, text) {
   return div().px(12).py(8).text_size(SIZE.tiny).text_color(t.dim).child(text);
@@ -419,55 +281,6 @@ function heading(t, title, note) {
     )
     .when(Boolean(note), el =>
       el.child(div().text_size(SIZE.tiny).text_color(t.dim).child(note))
-    );
-}
-
-// Name and value, one under the other: the value wraps.
-function factRows(v, t, key, rows, width = 150) {
-  return v_flex()
-    .w_full()
-    .px(12)
-    .py(8)
-    .gap(4)
-    .children(
-      rows.map(([name, value], index) =>
-        h_flex()
-          .id(`${v.key}-scr-${key}-${index}`)
-          .w_full()
-          .gap(12)
-          .items_start()
-          .text_size(SIZE.small)
-          .child(div().w(width).flex_none().text_color(t.dim).child(name))
-          .child(
-            div()
-              .flex_1()
-              .min_w(0)
-              .text_color(t.foreground)
-              .child(String(value))
-          )
-      )
-    );
-}
-
-function asleep(v, t, screen, what) {
-  return v_flex()
-    .w_full()
-    .p(16)
-    .gap(10)
-    .child(
-      div()
-        .text_size(SIZE.small)
-        .text_color(t.dim)
-        .child(
-          `This conversation is asleep, and only a running Claude Code can tell ${what}.`
-        )
-    )
-    .child(
-      h_flex().child(
-        textButton(`${v.key}-scr-wake`, 'Wake it and ask', t, (_e, cx) =>
-          cx.spawn(async cx => loadAsked(v, screen, cx, true))
-        )
-      )
     );
 }
 
@@ -1135,7 +948,7 @@ function statsBody(v, t, screen) {
 }
 
 function renameBody(v, t) {
-  const input = v.renameInput;
+  const input = v.sheet.kept.input;
   if (!input) return quiet(t, '');
   return v_flex()
     .w_full()
@@ -1180,7 +993,7 @@ function renameBody(v, t) {
         )
         .child(
           textButton(`${v.key}-scr-name-no`, 'Cancel', t, (_e, cx) =>
-            close(v, cx)
+            closeSheet(v, cx)
           )
         )
         .child(
@@ -1192,91 +1005,104 @@ function renameBody(v, t) {
     );
 }
 
-// What sheets.js frames for the sheet named "screen": { title, body, actions }.
-export function screenSheet(v, t) {
-  const screen = v.screen;
-  const what = screen?.what;
-  const title = TITLES[what] ?? '';
-  if (!screen) return { title, body: quiet(t, ''), actions: [] };
-  if (what === 'rename') return { title, body: renameBody(v, t), actions: [] };
-  const actions = [];
-  if (what === 'plugin')
-    actions.push(
+// -- the registry --------------------------------------------------------------------------------
+
+const FAR = "Reading on Claude's machine…";
+
+defineSheets({
+  plugin: {
+    title: 'Plugins',
+    load: (v, cx, sheet) => loadPlugins(v, sheet, cx),
+    actions: (v, t) => [
       textButton(
         `${v.key}-scr-pl-reload`,
-        screen.busy === 'plugins' ? 'Reloading…' : 'Reload plugins',
+        v.sheet.busy === 'plugins' ? 'Reloading…' : 'Reload plugins',
         t,
-        (_e, cx) => cx.spawn(async cx => reloadPlugins(v, screen, cx, false))
+        (_e, cx) => cx.spawn(async cx => reloadPlugins(v, v.sheet, cx, false))
       ),
       textButton(
         `${v.key}-scr-pl-skills`,
-        screen.busy === 'skills' ? 'Reloading…' : 'Reload skills',
+        v.sheet.busy === 'skills' ? 'Reloading…' : 'Reload skills',
         t,
-        (_e, cx) => cx.spawn(async cx => reloadSkills(v, screen, cx))
-      )
-    );
-  // The keys /config takes are Claude Code's to list: a bare /config, sent as typed, is
-  // answered with them in the conversation, and the sheet shows them from there.
-  if (
-    what === 'config' &&
-    screen.groups &&
-    !configKeys(v.session.state.items).length
-  )
-    actions.push(
-      textButton(
-        `${v.key}-scr-set-keys`,
-        screen.asked ? 'Asking…' : 'What can be set',
-        t,
-        (_e, cx) => {
-          if (screen.asked) return;
-          screen.asked = true;
-          cx.spawn(async cx => say(v, '/config', cx));
-        }
-      )
-    );
-  if (what === 'release-notes')
-    actions.push(
+        (_e, cx) => cx.spawn(async cx => reloadSkills(v, v.sheet, cx))
+      ),
+    ],
+    body: (v, t) => pluginBody(v, t, v.sheet),
+  },
+  todos: {
+    title: 'To-do list',
+    load: (v, cx, sheet) => loadTodos(v, sheet, cx),
+    body: (v, t) => todosBody(v, t, v.sheet),
+  },
+  config: {
+    title: 'Settings',
+    ask: { subtype: 'get_settings' },
+    wait: 25,
+    tells: 'its settings',
+    took(_v, sheet) {
+      sheet.groups = configGroups(sheet.data);
+    },
+    // The keys /config takes are Claude Code's to list: a bare /config, sent as typed, is
+    // answered with them in the conversation, and the sheet shows them from there.
+    actions(v, t) {
+      const sheet = v.sheet;
+      if (!sheet.groups || configKeys(v.session.state.items).length) return [];
+      return [
+        textButton(
+          `${v.key}-scr-set-keys`,
+          sheet.asked ? 'Asking…' : 'What can be set',
+          t,
+          (_e, cx) => {
+            if (sheet.asked) return;
+            sheet.asked = true;
+            cx.spawn(async cx => say(v, '/config', cx));
+          }
+        ),
+      ];
+    },
+    body: (v, t) => configBody(v, t, v.sheet),
+  },
+  sandbox: {
+    title: 'Sandbox',
+    ask: { subtype: 'get_sandbox_dialog' },
+    wait: 25,
+    tells: 'its sandbox',
+    body: (v, t) => sandboxBody(v, t, v.sheet),
+  },
+  chrome: {
+    title: 'Claude in Chrome',
+    ask: { subtype: 'get_chrome_dialog' },
+    wait: 25,
+    body: (v, t) => chromeBody(v, t, v.sheet),
+  },
+  'release-notes': {
+    title: 'Release notes',
+    waiting: FAR,
+    load: (v, cx, sheet) => loadNotes(v, sheet, cx, {}),
+    actions: (v, t) => [
       textButton(
         `${v.key}-scr-note-fetch`,
-        screen.busy === 'fetch' ? 'Fetching…' : 'Fetch the latest',
+        v.sheet.busy === 'fetch' ? 'Fetching…' : 'Fetch the latest',
         t,
-        (_e, cx) =>
-          cx.spawn(async cx => loadNotes(v, screen, cx, { fetch: true }))
+        (_e, cx) => cx.spawn(async cx => loadNotes(v, v.sheet, cx, { fetch: true }))
       ),
       textButton(`${v.key}-scr-note-web`, 'Open in the browser', t, (_e, cx) =>
         cx.open_url(NOTES_PAGE)
-      )
-    );
-  let body;
-  if (screen.loading)
-    body = quiet(
-      t,
-      ASKS[what] ? 'Asking Claude Code…' : "Reading on Claude's machine…"
-    );
-  else if (screen.asleep)
-    body = asleep(
-      v,
-      t,
-      screen,
-      what === 'config'
-        ? 'its settings'
-        : what === 'sandbox'
-          ? 'its sandbox'
-          : 'this'
-    );
-  else if (screen.error) body = quiet(t, `Not available: ${screen.error}`);
-  else if (what === 'config') body = configBody(v, t, screen);
-  else if (what === 'sandbox') body = sandboxBody(v, t, screen);
-  else if (what === 'chrome') body = chromeBody(v, t, screen);
-  else if (what === 'plugin') body = pluginBody(v, t, screen);
-  else if (what === 'todos') body = todosBody(v, t, screen);
-  else if (what === 'release-notes')
-    body = screen.data?.missing
-      ? quiet(
-          t,
-          'Claude Code keeps no release notes on this machine. "Fetch the latest" gets them from where it would.'
-        )
-      : notesBody(v, t, screen);
-  else body = statsBody(v, t, screen);
-  return { title, body, actions };
-}
+      ),
+    ],
+    body: (v, t) =>
+      v.sheet.data?.missing
+        ? quiet(
+            t,
+            'Claude Code keeps no release notes on this machine. "Fetch the latest" gets them from where it would.'
+          )
+        : notesBody(v, t, v.sheet),
+  },
+  stats: {
+    title: 'Activity',
+    waiting: FAR,
+    load: (v, cx, sheet) => loadStats(v, sheet, cx),
+    body: (v, t) => statsBody(v, t, v.sheet),
+  },
+  rename: { title: 'Name this conversation', body: renameBody },
+});

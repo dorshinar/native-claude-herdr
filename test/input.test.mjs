@@ -246,6 +246,4 @@ test('attached files: what is a picture, what is shown for each', () => {
       { kind: 'file', path: '/x/y' },
     ]
   );
-  assert.equal(input.stampOf('paste-1794900000000-3.png'), 1794900000000);
-  assert.equal(input.stampOf('other.png'), null);
 });

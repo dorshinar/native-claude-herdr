@@ -1,8 +1,9 @@
-import { h_flex, v_flex, TextView } from 'gpui-base';
+import { h_flex, v_flex } from 'gpui-base';
 // Draws the transcript: one function per kind of row. Everything here only describes
 // elements; what is open, what is cached and what a click does belong to the view (`v`).
 import { div, image } from 'gpui-kit';
 
+import { cost, duration, oneLine, plural, tokens } from './format.js';
 import { highlight, languageOf, tokenColor } from './highlight.js';
 import { figureRuns } from './markdown.js';
 import { mermaidBlock } from './mermaid.js';
@@ -25,18 +26,7 @@ import {
 } from './rowparts.js';
 import { errorHelp } from './states.js';
 import { describe, diffLines, errorText } from './tools.js';
-import {
-  alpha,
-  cost,
-  duration,
-  icon,
-  oneLine,
-  plural,
-  SIZE,
-  textButton,
-  tokens,
-  prose,
-} from './ui.js';
+import { alpha, icon, SIZE, textButton, prose } from './ui.js';
 import { pastFor } from './verbs.js';
 
 // What a row derives from its data is kept until the row changes.

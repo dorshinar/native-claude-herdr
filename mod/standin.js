@@ -54,7 +54,7 @@ export const FEED = [
   'printf \'%s\\n\' "$@" > "$f"',
 ].join('\n');
 
-const oneLine = (text, max) =>
+const plainLine = (text, max) =>
   String(text ?? '')
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f-\u009f\s]+/g, ' ')
@@ -68,9 +68,9 @@ export function linesFor({ status, kind, title, cwd }) {
   const lines = [
     `s state=${state}:app=${APP}${state === 'blocked' && kind ? `:kind=${kind}` : ''}`,
   ];
-  const name = oneLine(title, 80);
+  const name = plainLine(title, 80);
   if (name) lines.push(`t ${name}`);
-  const folder = oneLine(cwd, 1000);
+  const folder = plainLine(cwd, 1000);
   if (folder.startsWith('/')) lines.push(`d ${folder}`);
   return lines;
 }

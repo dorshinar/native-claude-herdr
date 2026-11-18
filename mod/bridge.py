@@ -1272,7 +1272,7 @@ class Daemon:
         for key, value in (self.opts.get("env") or {}).items():
             env[str(key)] = str(value)
         self.note("spawn", argv=argv[1:], cwd=self.cwd, resume=resume, claude=argv[0], env_from=self.env_from,
-                  model=self.opts.get("model"))
+                  model=self.opts.get("model"), home=os.path.expanduser("~"))
         self.say("starting claude%s in %s" % (" (resume %s)" % resume if resume else "", self.cwd))
         try:
             self.proc = subprocess.Popen(argv, cwd=self.cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -1858,10 +1858,6 @@ class Daemon:
             if cmd.get("cancel_queued"):
                 req["cancel_queued"] = True
             return dict(self.control(req, wait=float(cmd.get("wait") or 0)), ok=True)
-        if op == "raw":
-            self.write(cmd.get("line") or {})
-            self.log.append("u", cmd.get("line") or {})
-            return {"ok": True}
         if op == "restart":
             self.kill_claude()
             self.worktree_next = cmd.get("worktree") or None
@@ -2216,7 +2212,7 @@ def cmd_ensure(slot, args):
             # that holds any is not replaced under them.
             resting = (meta.get("state") in ("idle", "exited", "stopped", "starting") and not meta.get("pending")
                        and not meta.get("background") and not meta.get("scheduled"))
-            if not (stale and resting) and not args.get("restart"):
+            if not (stale and resting):
                 print(json.dumps({"started": False, "meta": meta, "stale": stale}))
                 return
             # A newer bridge file replaces a resting daemon; the session is picked up again.
@@ -2233,10 +2229,10 @@ def cmd_ensure(slot, args):
             time.sleep(0.5)
     old = read_json(os.path.join(d, "meta.json"), {}) or {}
     # The options a pane was opened with are where a slot starts; what was chosen in the
-    # pane since (mode, model) is kept in meta and outlives them, unless a restart says so.
+    # pane since (mode, model) is kept in meta and outlives them.
     given = json.loads(base64.b64decode(args["opts"]).decode("utf-8")) if args.get("opts") else {}
     kept = dict(old.get("opts") or {})
-    opts = dict(kept, **given) if args.get("restart") or not old.get("session_id") else dict(given, **kept)
+    opts = dict(kept, **given) if not old.get("session_id") else dict(given, **kept)
     # A pane's "start in a worktree" is for its first conversation only: not again for a
     # slot that has one, or that already moved into its worktree.
     if old.get("session_id") or kept.get("moved"):
@@ -2247,7 +2243,7 @@ def cmd_ensure(slot, args):
         opts.pop("mode", None)
     cwd = args.get("cwd") or opts.get("cwd") or old.get("cwd") or os.path.expanduser("~")
     # A conversation moved with /cd lives in its new folder, wherever its pane was opened.
-    if kept.get("moved") and kept.get("cwd") and os.path.isdir(kept["cwd"]) and not args.get("restart"):
+    if kept.get("moved") and kept.get("cwd") and os.path.isdir(kept["cwd"]):
         cwd = kept["cwd"]
     cwd = os.path.abspath(os.path.expanduser(cwd))
     if not os.path.isdir(cwd):

@@ -159,8 +159,6 @@ class Ensure(unittest.TestCase):
         self.assertEqual(opts["resume"], "S")
         opts, _ = self.ensure("e2", {"opts": {"mode": "auto"}}, cwd=here, opts={"mode": "plan"})
         self.assertEqual(opts["mode"], "plan")  # no conversation yet: the pane's word
-        opts, _ = self.ensure("e3", {"session_id": "S", "opts": {"mode": "auto"}}, cwd=here, opts={"mode": "plan"}, restart=True)
-        self.assertEqual(opts["mode"], "plan")
 
     def test_a_moved_conversation_stays_where_it_moved(self):
         a, b = tempfile.mkdtemp(), tempfile.mkdtemp()

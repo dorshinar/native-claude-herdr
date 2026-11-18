@@ -1,0 +1,36 @@
+{
+  "env": {
+    "browser": true,
+    "node": true,
+    "es2024": true
+  },
+  "categories": {
+    "correctness": "off"
+  },
+  "rules": {
+    "no-undef": "error",
+    "no-unused-vars": [
+      "error",
+      {
+        "args": "none",
+        "caughtErrors": "none",
+        "varsIgnorePattern": "^_",
+        "ignoreRestSiblings": true
+      }
+    ],
+    "no-dupe-keys": "error",
+    "no-dupe-class-members": "error",
+    "no-const-assign": "error",
+    "no-unreachable": "error",
+    "no-self-assign": "error",
+    "no-duplicate-case": "error",
+    "no-fallthrough": "error",
+    "no-func-assign": "error",
+    "no-unsafe-optional-chaining": "error",
+    "import/named": "error",
+    "import/no-cycle": "off"
+  },
+  "plugins": [
+    "import"
+  ]
+}

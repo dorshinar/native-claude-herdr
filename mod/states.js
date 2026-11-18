@@ -1,5 +1,6 @@
 // What the stream's rarer states say to the person, in plain words: plan limits, retries,
 // login trouble, a process that ended. Pure: the store and the view call these.
+import { span } from './format.js';
 
 const WINDOWS = {
   five_hour: '5 hour',
@@ -9,17 +10,6 @@ const WINDOWS = {
   seven_day_overage_included: 'weekly',
   overage: 'extra usage',
 };
-
-// "40s", "12m", "2h 5m", "4d 3h" from milliseconds.
-export function span(ms) {
-  const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 90) return `${s}s`;
-  const m = Math.round(s / 60);
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  if (h < 48) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
-  return h % 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : `${Math.floor(h / 24)}d`;
-}
 
 // A line for a change in the plan's limits: { level, text }, or null when the news is none
 // (still allowed, or the same warning again). `info` is a rate_limit_event's
@@ -146,13 +136,6 @@ export function linksIn(lines) {
     for (const m of String(line).matchAll(/https?:\/\/[^\s<>"')\]]+/g))
       if (!found.includes(m[0])) found.push(m[0]);
   return found;
-}
-
-// An amount of a plan's extra usage: the API counts in minor units (cents for USD).
-export function money(minor, currency) {
-  const amount = ((Number(minor) || 0) / 100).toFixed(2);
-  const code = String(currency ?? 'USD').toUpperCase();
-  return code === 'USD' ? `$${amount}` : `${amount} ${code}`;
 }
 
 // A recorded answer to get_usage with its reset times moved as far from `now` as they

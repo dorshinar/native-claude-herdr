@@ -1,74 +1,9 @@
 // What the pane says where Claude Code would draw a screen of its terminal UI: plugins,
 // the task list, settings, the sandbox, Chrome, release notes, activity, the session's
 // colour. Pure (no host calls), so it runs under node for the tests; screens.js draws it.
+import { cut, plural, span } from './format.js';
 
-// The pane's own commands for those screens (composer.js lists them with the others).
-export const SCREEN_COMMANDS = [
-  {
-    name: 'plugin',
-    aliases: ['plugins'],
-    description: 'The plugins of this session: what each brings, reload',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'todos',
-    description: "Claude's task list for this conversation",
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'config',
-    aliases: ['settings'],
-    description: 'The settings in force; key=value sets one',
-    hint: '[key=value]',
-    local: true,
-  },
-  {
-    name: 'sandbox',
-    description: 'How the commands Claude runs are sandboxed',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'chrome',
-    description: 'Claude in Chrome: installed, connected',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'release-notes',
-    description: "What changed in Claude Code's versions",
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'stats',
-    description:
-      'Your Claude Code activity: sessions, messages, tokens by model',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'color',
-    description: "This conversation's color (the mark in the header)",
-    hint: '[color]',
-    local: true,
-  },
-  {
-    name: 'rename',
-    aliases: ['name'],
-    description: 'Name this conversation',
-    hint: '[name]',
-    local: true,
-  },
-];
-
-const count = (n, word, many) =>
-  `${n} ${n === 1 ? word : (many ?? `${word}s`)}`;
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
-const cut = (text, max) =>
-  text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
 // -- the session's colour ------------------------------------------------------------------------
 
@@ -230,7 +165,7 @@ export function settingValue(value, name = '', max = 140) {
       : null;
     return flat !== null && flat.length <= max
       ? flat
-      : count(value.length, 'entry', 'entries');
+      : plural(value.length, 'entry', 'entries');
   }
   const keys = Object.keys(value);
   if (!keys.length) return '(none)';
@@ -241,7 +176,7 @@ export function settingValue(value, name = '', max = 140) {
     : null;
   return flat !== null && flat.length <= max
     ? flat
-    : count(keys.length, 'entry', 'entries');
+    : plural(keys.length, 'entry', 'entries');
 }
 
 // Settings that read better said than listed.
@@ -264,7 +199,7 @@ const SAID = {
     Object.entries(value).map(([key, v]) => [
       `permissions.${key}`,
       Array.isArray(v) && ['allow', 'deny', 'ask'].includes(key)
-        ? count(v.length, 'rule')
+        ? plural(v.length, 'rule')
         : settingValue(v, key),
     ]),
   enabledPlugins: value => {
@@ -284,7 +219,7 @@ const SAID = {
       Object.entries(value)
         .map(([plugin, conf]) => {
           const options = isObject(conf?.options) ? conf.options : conf;
-          return `${plugin}: ${count(Object.keys(isObject(options) ? options : {}).length, 'option')}`;
+          return `${plugin}: ${plural(Object.keys(isObject(options) ? options : {}).length, 'option')}`;
         })
         .join(', ') || '(none)',
     ],
@@ -292,7 +227,7 @@ const SAID = {
   spinnerVerbs: value => [
     [
       'spinnerVerbs',
-      `${value.mode ?? 'append'}, ${count((value.verbs ?? []).length, 'verb')}`,
+      `${value.mode ?? 'append'}, ${plural((value.verbs ?? []).length, 'verb')}`,
     ],
   ],
   statusLine: value => [
@@ -378,7 +313,7 @@ export function configGroups(reply) {
         key: SOURCES[s?.source]?.[1] ?? String(s?.source ?? ''),
         value: [
           SOURCES[s?.source]?.[2],
-          count(
+          plural(
             Object.keys(isObject(s?.settings) ? s.settings : {}).length,
             'setting'
           ),
@@ -654,15 +589,15 @@ export function pluginRows({
     // What its folder holds; where that was not read, what the session got from it.
     const mcp = facts?.mcp?.length ? facts.mcp : plugged;
     row.brings = [
-      facts?.skills ? count(facts.skills, 'skill') : null,
+      facts?.skills ? plural(facts.skills, 'skill') : null,
       facts
         ? facts.commands + coded
-          ? count(facts.commands + coded, 'command')
+          ? plural(facts.commands + coded, 'command')
           : null
         : typed + coded
-          ? count(typed + coded, 'command')
+          ? plural(typed + coded, 'command')
           : null,
-      (facts?.agents ?? helpers) ? count(facts?.agents ?? helpers, 'agent') : null,
+      (facts?.agents ?? helpers) ? plural(facts?.agents ?? helpers, 'agent') : null,
       mcp.length ? `MCP: ${mcp.join(', ')}` : null,
       facts?.hooks?.length ? `hooks: ${facts.hooks.join(', ')}` : null,
       facts?.modules ? 'changes the terminal interface' : null,
@@ -734,14 +669,6 @@ export function notesStanding(newest, running) {
 
 const grouped = n =>
   String(Math.round(n ?? 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-
-function span(ms) {
-  const minutes = Math.round((ms ?? 0) / 60000);
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 48) return `${hours}h ${minutes % 60}m`;
-  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
-}
 
 // Claude Code's stats cache as { through, facts, days: [{ date, messages, sessions,
 // tools }], models: [{ name, input, output, cacheRead, cacheWrite }] }.

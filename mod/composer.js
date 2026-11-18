@@ -14,12 +14,13 @@ import {
 import { div, image } from 'gpui-kit';
 import { appHome, checking, exec, window as appWindow } from 'herdr';
 
+import { COMMANDS, TERMINAL_ONLY, commandNamed } from './commands.js';
 import { promptsWith } from './find.js';
 import { findKeystroke, openFind } from './findbar.js';
+import { baseName, oneLine, tokens } from './format.js';
 import {
   MODES,
   applyMention,
-  baseName,
   commandOf,
   enterAt,
   extension,
@@ -43,11 +44,10 @@ import {
   stepHistory,
   windowTop,
 } from './input.js';
-import { SCREEN_COMMANDS } from './screens-text.js';
 import { isBusy } from './store.js';
 import { ansiRuns } from './tools.js';
-import { bridgeJson, upload } from './transport.js';
-import { MOD, SIZE, alpha, icon, oneLine, tokens } from './ui.js';
+import { upload } from './transport.js';
+import { MOD, SIZE, alpha, icon } from './ui.js';
 
 const ROWS = 8; // rows of a list before it scrolls
 const MAX_ROWS = 14; // rows the box grows to
@@ -101,210 +101,6 @@ function bindKeys(cx) {
   cx.bind_keys(keys);
   keysBound = true;
 }
-
-// Commands the pane answers itself; the rest go to Claude Code as typed.
-// Claude Code commands that are screens of its terminal UI and not offered to a host.
-const SCREENS = new Set([
-  'bug', 'doctor', 'feedback', 'ide',
-  'install-github-app', 'login', 'logout', 'mobile', 'powerup',
-  'privacy-settings', 'remote-env',
-  'statusline', 'teleport', 'terminal-setup', 'theme', 'vim',
-  'workflows',
-]);
-
-export const LOCAL = [
-  {
-    name: 'clear',
-    aliases: ['new', 'reset'],
-    description: 'Start a new conversation in this pane',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'resume',
-    description: 'Pick an earlier conversation of this folder',
-    hint: '[session id]',
-    local: true,
-  },
-  {
-    name: 'continue',
-    description: "Go on with the folder's most recent other conversation",
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'model',
-    description: 'Choose the model',
-    hint: '[model]',
-    local: true,
-  },
-  {
-    name: 'mode',
-    description: 'Choose how much Claude asks before acting',
-    hint: '[mode]',
-    local: true,
-  },
-  {
-    name: 'cd',
-    description: 'Move this conversation to another folder',
-    hint: '<folder>',
-    local: true,
-  },
-  {
-    name: 'add-dir',
-    description: 'Let Claude work in one more folder',
-    hint: '<folder>',
-    local: true,
-  },
-  {
-    name: 'btw',
-    description: 'Ask a side question without interrupting Claude',
-    hint: '<question>',
-    local: true,
-  },
-  {
-    name: 'worktree',
-    description: 'Start a new conversation in a git worktree of its own',
-    hint: '[name]',
-    local: true,
-  },
-  {
-    name: 'output-style',
-    description: 'Choose how Claude writes',
-    hint: '[style]',
-    local: true,
-  },
-  {
-    name: 'copy',
-    description: "Copy Claude's last answer",
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'terminal',
-    description: 'Continue this conversation in a terminal beside the pane',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'rewind',
-    aliases: ['checkpoint', 'undo'],
-    description: 'Go back to before one of your messages: code, conversation or both',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'fork',
-    aliases: ['branch'],
-    description: 'Continue in a copy of this conversation; this one stays in /resume',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'export',
-    description: 'Copy the whole conversation as text, and save it to a file',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'tasks',
-    aliases: ['bashes'],
-    description: 'Background commands and agents: output, stop',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'background',
-    aliases: ['bg'],
-    description: 'Let what Claude waits for go on in the background',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'diff',
-    description: 'What changed in the folder (git)',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'mcp',
-    description: 'MCP servers: state, reconnect, turn off',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'permissions',
-    aliases: ['allowed-tools'],
-    description: 'The permission rules in force',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'hooks',
-    description: 'The hooks in force',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'skills',
-    description: 'The skills of this session and what they cost in context',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'agents',
-    description: 'The agents Claude can start here',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'memory',
-    description: 'Memory files: open one to read it',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'context',
-    description: 'What fills the context window',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'usage',
-    aliases: ['cost'],
-    description: 'Cost and tokens of this session, plan limits',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'status',
-    description: "Show the session's facts",
-    hint: '',
-    local: true,
-  },
-  // What Claude Code draws as screens of its terminal: the pane's own sheets (screens.js).
-  ...SCREEN_COMMANDS,
-  {
-    name: 'help',
-    description: 'Keys and commands of this pane',
-    hint: '',
-    local: true,
-  },
-  { name: 'stop', description: 'Stop Claude', hint: '', local: true },
-  {
-    name: 'exit',
-    aliases: ['quit'],
-    description: 'Put the conversation to sleep (the next message wakes it)',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'restart',
-    description: 'Restart Claude Code and continue this conversation',
-    hint: '',
-    local: true,
-  },
-];
 
 // A status line's text as lines of coloured runs, worked out once per text.
 function cachedRuns(composer, text) {
@@ -500,10 +296,9 @@ export class Composer {
       aliases: c.aliases ?? [],
       source: c.plugin ? c.plugin : c.builtin ? 'claude' : 'skill',
     }));
-    const names = new Set(LOCAL.flatMap(c => [c.name, ...(c.aliases ?? [])]));
     return [
-      ...LOCAL.map(c => ({ ...c, source: 'pane', order: 1 })),
-      ...live.filter(c => !names.has(c.name)),
+      ...COMMANDS.map(c => ({ ...c, source: 'pane', order: 1 })),
+      ...live.filter(c => !commandNamed(c.name)),
     ];
   }
 
@@ -573,17 +368,11 @@ export class Composer {
     cx.timer.after(SEARCH_MS, cx => {
       if (seq !== this.fileSeq) return;
       cx.spawn(async cx => {
-        let items = null;
-        try {
-          const args = dir
-            ? ['dirs', '--prefix', query, '--limit', '40']
-            : ['files', '--query', query, '--limit', '40'];
-          if (this.v.cwd) args.push('--cwd', this.v.cwd);
-          items =
-            (await bridgeJson(this.session.machine, args, 15000)).items ?? null;
-        } catch {
-          items = null;
-        }
+        const args = dir
+          ? ['dirs', '--prefix', query, '--limit', '40']
+          : ['files', '--query', query, '--limit', '40'];
+        if (this.v.cwd) args.push('--cwd', this.v.cwd);
+        let items = (await this.session.far(args, 15000)).data?.items ?? null;
         if (!items) return;
         // The session's agents can be named the same way: @agent-<name>.
         const q = query.toLowerCase();
@@ -682,19 +471,20 @@ export class Composer {
     if (s && !this.text()) this.setText(s, cx);
   }
 
-  // The folder's prompts from Claude Code's history file, read once; `then` when they came.
+  // The folder's prompts from Claude Code's history file, read once; `then` when the
+  // answer came. One that did not come (the call failed, or the app dropped it) leaves
+  // the pane with its own prompts for now: the folder's are asked for again at the next
+  // walk that starts from the box's own text.
   loadPrompts(cx, then) {
     if (this.prompts || this.loadingPrompts || checking()) return;
     const args = ['prompts', '--limit', '300'];
     if (this.v.cwd) args.push('--cwd', this.v.cwd);
-    this.loadingPrompts = bridgeJson(this.session.machine, args, 15000).then(
-      r => r.prompts ?? [],
-      () => []
-    );
+    this.loadingPrompts = this.session.far(args, 15000);
     cx.spawn(async cx => {
-      this.prompts = await this.loadingPrompts;
+      const got = await this.loadingPrompts;
       this.loadingPrompts = null;
-      then?.(cx);
+      this.prompts = got.ok ? (got.data.prompts ?? []) : null;
+      then?.(cx, !got.ok);
       cx.notify();
     });
   }
@@ -714,10 +504,11 @@ export class Composer {
   }
 
   // Up and down in an empty box walk the prompts typed before in this folder.
-  walkHistory(by, cx) {
+  // `unread`: the folder's prompts could not be read just now: this walk goes without them.
+  walkHistory(by, cx, unread = false) {
     if (this.text() && !this.past) return;
-    if (!this.prompts) {
-      this.loadPrompts(cx, cx => this.walkHistory(by, cx));
+    if (!this.prompts && !unread && !this.past) {
+      this.loadPrompts(cx, (cx, failed) => this.walkHistory(by, cx, failed));
       return;
     }
     const list = this.earlier();
@@ -978,7 +769,7 @@ export class Composer {
       // A command that takes arguments is completed for them; one that takes none runs.
       if (
         picked.hint &&
-        (!picked.local || picked.hint.startsWith('<')) &&
+        (picked.source !== 'pane' || picked.hint.startsWith('<')) &&
         text.trim() !== `/${picked.name}`
       )
         return this.complete(picked, cx);
@@ -1016,17 +807,14 @@ export class Composer {
     }
     const command = commandOf(text);
     if (command && !files.length) {
-      const local = LOCAL.find(
-        c => c.name === command.name || (c.aliases ?? []).includes(command.name)
-      );
-      if (local) {
+      if (commandNamed(command.name)) {
         this.clear(cx);
-        return this.v.runLocal(local.name, command.args, cx);
+        return this.v.runLocal(command.name, command.args, cx);
       }
       // A command that only draws a screen in the terminal has nothing to answer with
       // here: say so, and how to get to it.
       const known = (this.session.state.commands ?? []).some(c => c.name === command.name);
-      if (!known && SCREENS.has(command.name)) {
+      if (!known && TERMINAL_ONLY.has(command.name)) {
         this.clear(cx);
         this.error = `/${command.name} opens a screen in the terminal. /terminal continues this conversation there.`;
         cx.notify();
@@ -1400,8 +1188,12 @@ export class Composer {
       );
   }
 
-  control(t, id, label, glyph, color, open, content) {
+  // A control under the box. Its list is built only while it is open: `rows()` is called
+  // then, and a list of nothing opens nothing.
+  control(t, id, label, glyph, color, rows, onPick) {
     const v = this.v;
+    const open = this.picker === id;
+    const list = open ? rows() : [];
     const trigger = h_flex()
       .id(`${v.key}-ctl-${id}`)
       .h(24)
@@ -1425,7 +1217,7 @@ export class Composer {
       .child(icon('chevron-down', 9, t.dim));
     return Popup.new(`${v.key}-pop-${id}`, trigger)
       .anchor('bottom_left')
-      .when(open && Boolean(content), el => el.content(content));
+      .when(list.length > 0, el => el.content(this.options(t, list, onPick)));
   }
 
   render(t) {
@@ -1474,30 +1266,31 @@ export class Composer {
           : 'Ask Claude…';
     this.placeholder = placeholder;
 
-    const modeRows = Object.entries(MODES)
-      .filter(
-        ([key]) =>
-          key !== 'dontAsk' &&
-          (key !== 'auto' || (s.models ?? []).some(x => x.supportsAutoMode))
-      )
-      .map(([key, def]) => ({
-        key,
-        label: def.label,
-        about: def.about,
-        glyph: def.glyph,
-        color: def.tone === 'muted' ? t.muted : t[def.tone],
-        current: key === modeKey,
+    const modeRows = () =>
+      Object.entries(MODES)
+        .filter(
+          ([key]) =>
+            key !== 'dontAsk' &&
+            (key !== 'auto' || (s.models ?? []).some(x => x.supportsAutoMode))
+        )
+        .map(([key, def]) => ({
+          key,
+          label: def.label,
+          about: def.about,
+          glyph: def.glyph,
+          color: def.tone === 'muted' ? t.muted : t[def.tone],
+          current: key === modeKey,
+        }));
+    const modelRows = () =>
+      (s.models ?? []).map(x => ({
+        key: x.value,
+        label: x.displayName ?? x.value,
+        about: x.description ?? '',
+        glyph: 'cpu',
+        current:
+          x.value === (s.session.pendingModel ?? null) ||
+          (x.resolvedModel && (s.session.model ?? '').startsWith(x.resolvedModel)),
       }));
-    const modelRows = (s.models ?? []).map(x => ({
-      key: x.value,
-      label: x.displayName ?? x.value,
-      about: x.description ?? '',
-      glyph: 'cpu',
-      current:
-        x.value === (s.session.pendingModel ?? null) ||
-        (x.resolvedModel &&
-          (s.session.model ?? '').startsWith(x.resolvedModel)),
-    }));
     // Thinking effort, where the session's model takes one.
     const current = (s.models ?? []).find(
       x =>
@@ -1509,12 +1302,13 @@ export class Composer {
       (s.models ?? []).find(x => x.supportsEffort)?.supportedEffortLevels ??
       [];
     const effort = s.session.effort ?? s.settings?.effort ?? null;
-    const effortRows = levels.map(level => ({
-      key: level,
-      label: level,
-      glyph: 'zap',
-      current: level === effort,
-    }));
+    const effortRows = () =>
+      levels.map(level => ({
+        key: level,
+        label: level,
+        glyph: 'zap',
+        current: level === effort,
+      }));
 
     const send = div()
       .id(`${v.key}-send`)
@@ -1632,41 +1426,19 @@ export class Composer {
           .gap(4)
           .items_center()
           .child(
-            this.control(
-              t,
-              'mode',
-              mode.short,
-              mode.glyph,
-              modeColor,
-              this.picker === 'mode',
-              this.options(t, modeRows, (row, cx) => v.setMode(row.key, cx))
+            this.control(t, 'mode', mode.short, mode.glyph, modeColor, modeRows, (row, cx) =>
+              v.setMode(row.key, cx)
             )
           )
           .child(
-            this.control(
-              t,
-              'model',
-              model,
-              'cpu',
-              t.muted,
-              this.picker === 'model',
-              modelRows.length
-                ? this.options(t, modelRows, (row, cx) =>
-                    v.setModel(row.key, cx)
-                  )
-                : null
+            this.control(t, 'model', model, 'cpu', t.muted, modelRows, (row, cx) =>
+              v.setModel(row.key, cx)
             )
           )
-          .when(effortRows.length > 0, el =>
+          .when(levels.length > 0, el =>
             el.child(
-              this.control(
-                t,
-                'effort',
-                effort ?? 'effort',
-                'zap',
-                t.muted,
-                this.picker === 'effort',
-                this.options(t, effortRows, (row, cx) => v.setEffort(row.key, cx))
+              this.control(t, 'effort', effort ?? 'effort', 'zap', t.muted, effortRows, (row, cx) =>
+                v.setEffort(row.key, cx)
               )
             )
           )

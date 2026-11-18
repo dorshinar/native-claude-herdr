@@ -6,7 +6,6 @@ import { test } from 'node:test';
 
 import {
   COLORS,
-  SCREEN_COMMANDS,
   chromeFacts,
   colorTone,
   compareVersions,
@@ -21,24 +20,6 @@ import {
   todoRows,
 } from '../mod/screens-text.js';
 import { apply, createState } from '../mod/store.js';
-
-test("screens: the commands are the pane's own, each named once", () => {
-  const names = SCREEN_COMMANDS.flatMap(c => [c.name, ...(c.aliases ?? [])]);
-  assert.equal(new Set(names).size, names.length);
-  assert.ok(SCREEN_COMMANDS.every(c => c.local && c.description));
-  for (const name of [
-    'plugin',
-    'plugins',
-    'todos',
-    'config',
-    'settings',
-    'sandbox',
-    'chrome',
-  ])
-    assert.ok(names.includes(name), name);
-  for (const name of ['release-notes', 'stats', 'color', 'rename', 'name'])
-    assert.ok(names.includes(name), name);
-});
 
 test('settings: a value as one short line; secrets stay hidden', () => {
   assert.equal(settingValue(true), 'yes');
@@ -599,7 +580,7 @@ test("activity: Claude Code's own counts, said plainly", () => {
     ['Messages', '35,200'],
     ['Days with work', '2'],
     ['Since', '2026-10-07'],
-    ['Longest session', '7d 0h, 2,229 messages'],
+    ['Longest session', '7d, 2,229 messages'],
     ['Busiest day', '2026-10-08, 3,900 messages'],
     ['Busiest hour', '10:00 to 11:00'],
   ]);

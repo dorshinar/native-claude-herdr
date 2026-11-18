@@ -1,38 +1,15 @@
 // What each tool call says on its row: an icon, a title, a detail, and what its body shows.
 // Pure: the view turns these descriptions into elements.
-import { span } from './states.js';
+import { oneLine, plural, shortPath, span, stripAnsi } from './format.js';
 
-const short = (path, cwd) => {
-  if (!path || typeof path !== 'string') return '';
-  if (cwd && path.startsWith(`${cwd}/`)) return path.slice(cwd.length + 1);
-  return path
-    .replace(/^\/(?:Users|home)\/[^/]+\//, '~/')
-    .replace(/^\/usr\/local\/google\/home\/[^/]+\//, '~/');
-};
-const flat = (text, max = 200) => {
-  const t = String(text ?? '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
-};
-const count = (n, word, many) =>
-  `${n} ${n === 1 ? word : (many ?? `${word}s`)}`;
 // The objects of what should be a list of them (a tool's input is drawn half typed).
 const objects = value => (Array.isArray(value) ? value.filter(x => x && typeof x === 'object') : []);
 
-// Terminal colour and cursor codes, which programs print and a pane cannot use.
 // How a task ended, in a word; null while it runs (or when nothing is known of it).
 function taskEnded(task) {
   const status = task?.status;
   if (!status || status === 'running' || status === 'pending') return null;
   return status === 'completed' ? 'finished' : status;
-}
-
-export function stripAnsi(text) {
-  return String(text ?? '')
-    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
-    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
-    .replace(/\x1b[@-Z\\-_]/g, '');
 }
 
 // Text with terminal colours as runs: [{ text, fg, bold, dim, italic, link }]. `fg` is
@@ -219,7 +196,8 @@ export function diffStats(lines) {
   return { added, removed };
 }
 
-const VERBS = {
+// The icon of each tool's row.
+const ICONS = {
   Bash: 'terminal',
   Read: 'file',
   Write: 'file-plus',
@@ -274,7 +252,7 @@ export function describe(row, cwd) {
     // Values of the wrong kind (a call is drawn before anything has checked it): its name
     // and its JSON are what there is to show.
     d = {
-      icon: VERBS[row.name] ?? 'wrench',
+      icon: ICONS[row.name] ?? 'wrench',
       title: row.name,
       detail: '',
       mono: false,
@@ -285,7 +263,7 @@ export function describe(row, cwd) {
     };
   }
   for (const key of ['title', 'detail', 'meta'])
-    d[key] = typeof d[key] === 'string' ? d[key] : flat(d[key] ?? '');
+    d[key] = typeof d[key] === 'string' ? d[key] : oneLine(d[key] ?? '', 200);
   // A refused call ran nothing: its line says so. What was refused stays in view only where
   // that is the point (the plan, the edit).
   if (row.state === 'denied' && d.body !== 'plan' && d.body !== 'diff') d.open = false;
@@ -300,7 +278,7 @@ function describeCall(row, cwd) {
       : null;
   const text = resultText(row.result);
   const base = {
-    icon: VERBS[row.name] ?? 'wrench',
+    icon: ICONS[row.name] ?? 'wrench',
     title: row.name,
     detail: '',
     mono: false,
@@ -323,7 +301,7 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: input.description || 'Bash',
-        detail: flat(input.command, 300),
+        detail: oneLine(input.command, 300),
         mono: true,
         body: 'output',
         open: failed || Boolean(out && out.trim()),
@@ -334,7 +312,7 @@ function describeCall(row, cwd) {
             ? `background · ${ended}`
             : 'background'
           : lines > 12
-            ? count(lines, 'line')
+            ? plural(lines, 'line')
             : '',
         background,
         taskId: s?.backgroundTaskId ?? task?.id ?? null,
@@ -353,12 +331,12 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: 'Output',
-        detail: flat(
+        detail: oneLine(
           task?.description ?? s?.command ?? input.bash_id ?? input.shell_id ?? input.task_id ?? '',
           160
         ),
         mono: true,
-        meta: [status === 'completed' ? 'finished' : status, lines > 12 ? count(lines, 'line') : '']
+        meta: [status === 'completed' ? 'finished' : status, lines > 12 ? plural(lines, 'line') : '']
           .filter(Boolean)
           .join(' · '),
         body: 'output',
@@ -372,7 +350,7 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: 'Stop task',
-        detail: flat(
+        detail: oneLine(
           s?.command ?? s?.description ?? input.shell_id ?? input.task_id ?? '',
           160
         ),
@@ -388,13 +366,13 @@ function describeCall(row, cwd) {
         input.offset || input.limit
           ? `lines ${input.offset ?? 1}–${(input.offset ?? 1) + (input.limit ?? file?.numLines ?? 0) - 1}`
           : file?.numLines
-            ? count(file.numLines, 'line')
+            ? plural(file.numLines, 'line')
             : '';
       const images = s?.type === 'image' || resultImages(row.result).length > 0;
       return {
         ...base,
         title: 'Read',
-        detail: short(input.file_path, cwd),
+        detail: shortPath(input.file_path, cwd),
         mono: true,
         meta: images ? 'image' : range,
         body: images ? 'images' : 'code',
@@ -410,11 +388,11 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: update ? 'Update' : 'Write',
-        detail: short(input.file_path, cwd),
+        detail: shortPath(input.file_path, cwd),
         mono: true,
         meta: stats
           ? `+${stats.added} −${stats.removed}`
-          : count(lines, 'line'),
+          : plural(lines, 'line'),
         body: 'diff',
         open: true,
         path: input.file_path,
@@ -427,7 +405,7 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: 'Edit',
-        detail: short(input.file_path, cwd),
+        detail: shortPath(input.file_path, cwd),
         mono: true,
         meta: `+${stats.added} −${stats.removed}`,
         body: 'diff',
@@ -444,7 +422,7 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: mode === 'insert' ? 'Add cell' : mode === 'delete' ? 'Delete cell' : 'Edit cell',
-        detail: `${short(input.notebook_path, cwd)}${cell ? ` · ${cell}` : ''}`,
+        detail: `${shortPath(input.notebook_path, cwd)}${cell ? ` · ${cell}` : ''}`,
         mono: true,
         meta: `+${stats.added} −${stats.removed}`,
         body: 'diff',
@@ -458,7 +436,7 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: 'Schedule',
-        detail: flat(
+        detail: oneLine(
           [s?.humanSchedule ?? input.cron, input.prompt].filter(Boolean).join(': '),
           160
         ),
@@ -471,9 +449,9 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: 'Scheduled jobs',
-        meta: row.result ? count(jobs.length, 'job') : '',
+        meta: row.result ? plural(jobs.length, 'job') : '',
         body: jobs.length ? 'list' : 'text',
-        list: jobs.map(j => `${j.humanSchedule ?? j.cron ?? ''}: ${flat(j.prompt, 120)}`),
+        list: jobs.map(j => `${j.humanSchedule ?? j.cron ?? ''}: ${oneLine(j.prompt, 120)}`),
         text,
       };
     }
@@ -493,18 +471,18 @@ function describeCall(row, cwd) {
         ...base,
         title: 'Glob',
         detail:
-          (input.pattern ?? '') + (input.path ? ` in ${short(input.path, cwd)}` : ''),
+          (input.pattern ?? '') + (input.path ? ` in ${shortPath(input.path, cwd)}` : ''),
         mono: true,
-        meta: row.result ? count(s?.numFiles ?? files.length, 'file') : '',
+        meta: row.result ? plural(s?.numFiles ?? files.length, 'file') : '',
         body: 'list',
-        list: files.map(f => short(f, cwd)),
+        list: files.map(f => shortPath(f, cwd)),
       };
     }
     case 'Grep': {
       const files = s?.filenames ?? [];
       const mode = s?.mode ?? input.output_mode ?? 'files_with_matches';
       const where = [
-        input.path ? short(input.path, cwd) : null,
+        input.path ? shortPath(input.path, cwd) : null,
         input.glob ?? null,
         input.type ? `*.${input.type}` : null,
       ]
@@ -513,10 +491,10 @@ function describeCall(row, cwd) {
       const meta = !row.result
         ? ''
         : mode === 'content'
-          ? count(s?.numLines ?? text.split('\n').length, 'line')
+          ? plural(s?.numLines ?? text.split('\n').length, 'line')
           : mode === 'count'
-            ? count(s?.numMatches ?? 0, 'match', 'matches')
-            : count(s?.numFiles ?? files.length, 'file');
+            ? plural(s?.numMatches ?? 0, 'match', 'matches')
+            : plural(s?.numFiles ?? files.length, 'file');
       return {
         ...base,
         title: 'Grep',
@@ -525,14 +503,14 @@ function describeCall(row, cwd) {
         meta,
         body: mode === 'content' ? 'output' : 'list',
         output: s?.content ?? text,
-        list: files.map(f => short(f, cwd)),
+        list: files.map(f => shortPath(f, cwd)),
       };
     }
     case 'LS':
       return {
         ...base,
         title: 'List',
-        detail: short(input.path, cwd),
+        detail: shortPath(input.path, cwd),
         mono: true,
         body: 'output',
         output: text,
@@ -563,7 +541,7 @@ function describeCall(row, cwd) {
         ...base,
         title: 'Search',
         detail: input.query ?? s?.query ?? '',
-        meta: hits.length ? count(hits.length, 'result') : row.result && s ? 'no results' : '',
+        meta: hits.length ? plural(hits.length, 'result') : row.result && s ? 'no results' : '',
         body: hits.length ? 'links' : 'text',
         links: hits,
         text: s ? said.join('\n\n') : text,
@@ -583,7 +561,7 @@ function describeCall(row, cwd) {
       const parts = [];
       if (detached && !ended) parts.push('background');
       else if (detached && ended !== 'finished') parts.push(ended);
-      if (uses) parts.push(count(uses, 'tool use'));
+      if (uses) parts.push(plural(uses, 'tool use'));
       if (s?.totalTokens ?? task?.usage?.total_tokens)
         parts.push(
           `${Math.round((s?.totalTokens ?? task.usage.total_tokens) / 100) / 10}k tokens`
@@ -620,7 +598,7 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: 'Todos',
-        detail: flat(
+        detail: oneLine(
           todos.find(t => t.status === 'in_progress')?.activeForm ??
             todos.find(t => t.status !== 'completed')?.content ??
             '',
@@ -723,9 +701,9 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: 'Skill',
-        detail: `/${input.skill ?? s?.commandName ?? ''}${input.args ? ` ${flat(input.args, 80)}` : ''}`,
+        detail: `/${input.skill ?? s?.commandName ?? ''}${input.args ? ` ${oneLine(input.args, 80)}` : ''}`,
         mono: true,
-        meta: all.length > 1 ? count(all.length, 'line') : '',
+        meta: all.length > 1 ? plural(all.length, 'line') : '',
         body: 'text',
         text: head || text,
       };
@@ -742,7 +720,7 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: qs.length > 1 ? 'Questions' : 'Question',
-        detail: flat(
+        detail: oneLine(
           qs
             .map(q =>
               answered ? `${q.header || q.question || ''}: ${said(q) ?? 'no answer'}` : q.header || q.question
@@ -790,7 +768,7 @@ function describeCall(row, cwd) {
         title: 'Find tools',
         detail: input.query ?? '',
         mono: true,
-        meta: row.result ? (found.length ? count(found.length, 'tool') : 'none') : '',
+        meta: row.result ? (found.length ? plural(found.length, 'tool') : 'none') : '',
         body: 'list',
         list: found,
       };
@@ -802,8 +780,8 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: 'Watch',
-        detail: flat(input.description ?? input.command ?? '', 160),
-        meta: [seen ? count(seen, 'event') : null, ended ?? (task ? 'watching' : null)]
+        detail: oneLine(input.description ?? input.command ?? '', 160),
+        meta: [seen ? plural(seen, 'event') : null, ended ?? (task ? 'watching' : null)]
           .filter(Boolean)
           .join(' · '),
         body: 'output',
@@ -847,7 +825,7 @@ function describeCall(row, cwd) {
         icon: 'plug',
         title: 'List resources',
         detail: input.server ?? 'every server',
-        meta: list.length ? count(list.length, 'resource') : '',
+        meta: list.length ? plural(list.length, 'resource') : '',
         body: list.length ? 'list' : 'text',
         list,
         text,
@@ -870,7 +848,7 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: to ? `Message to ${to}` : 'Message',
-        detail: flat(input.summary ?? said, 160),
+        detail: oneLine(input.summary ?? said, 160),
         meta: refused ? 'not sent' : input.notify_when_idle ? 'tell me when idle' : '',
         body: 'text',
         // Not sent: why. Sent: the words themselves.
@@ -885,7 +863,7 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: 'List agents',
-        meta: row.result && s ? (rows.length ? count(rows.length, word) : 'none') : '',
+        meta: row.result && s ? (rows.length ? plural(rows.length, word) : 'none') : '',
         body: rows.length ? 'list' : 'text',
         list: rows.map(r => [r.name ?? r.ref, r.type, r.status].filter(Boolean).join(' · ')),
         text: s?.listing ?? text,
@@ -895,7 +873,7 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: input.path ? 'Enter worktree' : 'New worktree',
-        detail: short(s?.worktreePath ?? input.path, cwd) || (input.name ?? ''),
+        detail: shortPath(s?.worktreePath ?? input.path, cwd) || (input.name ?? ''),
         mono: true,
         meta: s?.worktreeBranch ?? '',
         body: 'text',
@@ -904,13 +882,13 @@ function describeCall(row, cwd) {
     case 'ExitWorktree': {
       const action = s?.action ?? input.action;
       const lost = [
-        s?.discardedFiles ? count(s.discardedFiles, 'file') : '',
-        s?.discardedCommits ? count(s.discardedCommits, 'commit') : '',
+        s?.discardedFiles ? plural(s.discardedFiles, 'file') : '',
+        s?.discardedCommits ? plural(s.discardedCommits, 'commit') : '',
       ].filter(Boolean);
       return {
         ...base,
         title: 'Leave worktree',
-        detail: short(s?.worktreePath, cwd),
+        detail: shortPath(s?.worktreePath, cwd),
         mono: true,
         meta: [
           action === 'remove' ? 'removed' : action === 'keep' ? 'kept' : '',
@@ -928,14 +906,14 @@ function describeCall(row, cwd) {
         return {
           ...base,
           title: 'End loop',
-          meta: s?.cancelledWakeups ? `${count(s.cancelledWakeups, 'wake-up')} cancelled` : '',
+          meta: s?.cancelledWakeups ? `${plural(s.cancelledWakeups, 'wake-up')} cancelled` : '',
           body: 'none',
         };
       const delay = s?.clampedDelaySeconds ?? input.delaySeconds;
       return {
         ...base,
         title: 'Wake up',
-        detail: flat(input.reason ?? '', 160),
+        detail: oneLine(input.reason ?? '', 160),
         meta: Number.isFinite(delay) ? `in ${span(delay * 1000)}` : '',
         body: 'text',
         text: input.prompt ?? '',
@@ -947,13 +925,13 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: 'Findings',
-        detail: flat(
+        detail: oneLine(
           findings.map(f => f.short_summary || f.summary).filter(Boolean).join(' · '),
           160
         ),
         meta:
           row.result || findings.length
-            ? `${findings.length ? count(findings.length, 'finding') : 'none'}${fixed ? ` · ${fixed} fixed` : ''}`
+            ? `${findings.length ? plural(findings.length, 'finding') : 'none'}${fixed ? ` · ${fixed} fixed` : ''}`
             : '',
         body: findings.length ? 'findings' : 'text',
         findings,
@@ -972,9 +950,9 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: 'Workflow',
-        detail: flat([name, about].filter(Boolean).join(' · '), 160),
+        detail: oneLine([name, about].filter(Boolean).join(' · '), 160),
         meta: agents.length
-          ? `${done}/${count(agents.length, 'agent')}${ended ? ` · ${ended}` : ''}`
+          ? `${done}/${plural(agents.length, 'agent')}${ended ? ` · ${ended}` : ''}`
           : (ended ?? (task ? 'running' : '')),
         body: agents.length ? 'workflow' : 'json',
         open: Boolean(agents.length) && !ended,
@@ -995,7 +973,7 @@ function describeCall(row, cwd) {
           ...base,
           icon: 'plug',
           title: mcp.tool.replace(/[_-]+/g, ' '),
-          detail: first ? flat(`${first[0]}: ${first[1]}`, 140) : '',
+          detail: first ? oneLine(`${first[0]}: ${first[1]}`, 140) : '',
           meta: mcp.server,
           body: resultImages(row.result).length ? 'images' : 'json',
           text,
@@ -1006,7 +984,7 @@ function describeCall(row, cwd) {
       );
       return {
         ...base,
-        detail: first ? flat(String(first[1]), 160) : '',
+        detail: first ? oneLine(String(first[1]), 160) : '',
         body: 'json',
         text,
       };
@@ -1045,7 +1023,7 @@ export function deniedReason(row) {
     .replace(/^Permission to use \S+(?: with command [\s\S]*?)? has been denied(?: because)?\s*/, '')
     .replace(/[.\s]+$/, '');
   if (first)
-    return `Refused: ${flat(first.replace(/^Claude Code is running in /, 'Claude Code is in '), 220)}`;
+    return `Refused: ${oneLine(first.replace(/^Claude Code is running in /, 'Claude Code is in '), 220)}`;
   return REFUSERS[by] ?? '';
 }
 

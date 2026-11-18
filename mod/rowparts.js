@@ -10,6 +10,7 @@
 // can be read: { name, text, md, open, more }. `md`: drawn from markdown. `open`: what has
 // to be unfolded for it to show, besides the row itself. `more`: { id, after, limit },
 // lines from `after` on show only once `id` is open, and none past `limit`.
+import { joined } from './format.js';
 import { segments } from './markdown.js';
 import {
   deniedReason,
@@ -66,7 +67,6 @@ const fold = (id, after, limit = CAPS.max) => ({
   after,
   limit,
 });
-const flat = text => String(text ?? '').replace(/\s*\n\s*/g, ' ');
 
 // -- the parts of a tool call's body -----------------------------------------------------------
 
@@ -234,8 +234,8 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
                 .flatMap(g => [
                   g.title,
                   ...g.agents.flatMap(a => [
-                    flat(a.label),
-                    flat(a.resultPreview),
+                    joined(a.label),
+                    joined(a.resultPreview),
                   ]),
                 ])
                 .filter(Boolean)
@@ -274,7 +274,7 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
             lines(
               'links',
               links
-                .map(link => `${flat(link.title)}\n${flat(link.url)}`)
+                .map(link => `${joined(link.title)}\n${joined(link.url)}`)
                 .join('\n'),
               {
                 id: ids.all(id),
@@ -306,7 +306,7 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
                   f.risk,
                 ])
                 .filter(Boolean)
-                .map(flat)
+                .map(joined)
                 .join('\n')
             ),
           ],
@@ -323,7 +323,7 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
           id,
           todos,
           texts: () => [
-            lines('todos', todos.map(todoText).map(flat).join('\n')),
+            lines('todos', todos.map(todoText).map(joined).join('\n')),
           ],
         },
       ]);
@@ -346,7 +346,7 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
             lines(
               'question',
               questions
-                .map(q => `${flat(q.question)}\n${flat(q.answer)}`)
+                .map(q => `${joined(q.question)}\n${joined(q.answer)}`)
                 .join('\n')
             ),
           ],

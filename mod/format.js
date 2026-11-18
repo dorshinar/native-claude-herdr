@@ -1,0 +1,127 @@
+// Numbers, times, paths and text as the person reads them. Pure, and the only place for
+// each: a row, a sheet and the header say a duration, a count or a folder the same way.
+
+// How long something took: "850ms", "12s", "3m 4s", "2h 5m".
+export function duration(ms) {
+  if (ms === null || ms === undefined) return '';
+  if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+// A stretch of time, roughly, with no part that is zero: "40s", "12m", "2h 5m", "4d 3h".
+export function span(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 90) return `${s}s`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
+  return h % 24
+    ? `${Math.floor(h / 24)}d ${h % 24}h`
+    : `${Math.floor(h / 24)}d`;
+}
+
+// "just now", "5m ago", "3h ago", "12d ago", then the date.
+export function ago(ms, now = Date.now()) {
+  const s = Math.max(0, (now - ms) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)}d ago`;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+export function tokens(n) {
+  if (!n) return '0';
+  if (n < 1000) return String(n);
+  if (n < 10000) return `${(n / 1000).toFixed(1)}k`;
+  if (n < 1000000) return `${Math.round(n / 1000)}k`;
+  return `${(n / 1000000).toFixed(1)}M`;
+}
+
+// What a session cost, in dollars: small sums keep their digits.
+export function cost(usd) {
+  if (!usd) return '$0';
+  if (usd < 0.01) return `$${usd.toFixed(4)}`;
+  if (usd < 1) return `$${usd.toFixed(3)}`;
+  return `$${usd.toFixed(2)}`;
+}
+
+// An amount of a plan's extra usage: the API counts in minor units (cents for USD).
+export function money(minor, currency) {
+  const amount = ((Number(minor) || 0) / 100).toFixed(2);
+  const code = String(currency ?? 'USD').toUpperCase();
+  return code === 'USD' ? `$${amount}` : `${amount} ${code}`;
+}
+
+export function bytes(n) {
+  if (!n) return '0 B';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+// "1 file", "3 files", "2 matches" (`many` where an s does not do).
+export function plural(n, word, many) {
+  return `${n} ${n === 1 ? word : (many ?? `${word}s`)}`;
+}
+
+// At most `max` characters, the last one an ellipsis when something was left out.
+export function cut(text, max) {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+// Any text as one line of at most `max` characters.
+export function oneLine(text, max = 160) {
+  return cut(
+    String(text ?? '')
+      .replace(/\s+/g, ' ')
+      .trim(),
+    max
+  );
+}
+
+// A text's lines as one, nothing left out.
+export function joined(text) {
+  return String(text ?? '').replace(/\s*\n\s*/g, ' ');
+}
+
+// Terminal colour and cursor codes, which programs print and a pane cannot use.
+export function stripAnsi(text) {
+  return String(text ?? '')
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b[@-Z\\-_]/g, '');
+}
+
+// A path's last part ("/a/b/" is "b").
+export function baseName(path) {
+  if (!path) return '';
+  const whole = String(path).replace(/\/+$/, '');
+  const at = whole.lastIndexOf('/');
+  return at < 0 ? whole : whole.slice(at + 1);
+}
+
+// The home folder a path lies under, told by the path's shape: for a path of a machine
+// whose home nobody said (a Mac's /Users, a Linux /home, a cloudtop's, root's).
+const HOMES =
+  /^(\/(?:Users|home)\/[^/]+|\/usr\/local\/google\/home\/[^/]+|\/root)(?=\/|$)/;
+export function homeOf(path) {
+  return HOMES.exec(String(path ?? ''))?.[1] ?? null;
+}
+
+// A path as the person reads it: relative under the session's folder, "~/…" under the home
+// of the machine the path is on. `home` is that machine's home when it is known (the
+// daemon says it); a path is never shortened with the home of the computer the app runs on.
+export function shortPath(path, cwd, home) {
+  if (!path || typeof path !== 'string') return '';
+  if (cwd && path.startsWith(`${cwd}/`)) return path.slice(cwd.length + 1);
+  const under = home ?? homeOf(path);
+  return under && path.startsWith(`${under}/`)
+    ? `~${path.slice(under.length)}`
+    : path;
+}

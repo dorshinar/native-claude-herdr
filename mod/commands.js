@@ -1,0 +1,502 @@
+// The pane's commands, each in one place.
+//
+// COMMANDS: what the pane answers itself when it is typed after a "/":
+//   { name, aliases, description, hint, run(v, args, cx) }
+// `v` is the pane, `args` what was typed after the name. The "/" list and /help read this
+// table, and running one is a lookup here (`commandNamed`). Whatever else starts with "/"
+// goes to Claude Code as typed, except the names in TERMINAL_ONLY.
+//
+// SCRIPTED: what a key binding or `herdr-app do` can ask of the pane
+// (keys.json: "<key>": "my-claude.<name>", or "my-claude.<name>:<argument>").
+import { readTextFile, run as runApp } from 'herdr';
+
+import { choicesOf } from './asks.js';
+import { findCommand } from './findbar.js';
+import { MODES } from './input.js';
+import { openRename, pickColor, say } from './screens.js';
+import { openSheet, toggleSheet } from './sheet.js';
+import { askAside, openChoice } from './sheets.js';
+import { rebaseUsage } from './states.js';
+import { lastOf } from './store.js';
+
+// A command that only opens its sheet.
+const sheet = what => (v, _args, cx) => void openSheet(v, what, {}, cx);
+
+export const COMMANDS = [
+  {
+    name: 'clear',
+    aliases: ['new', 'reset'],
+    description: 'Start a new conversation in this pane',
+    hint: '',
+    run: v => v.startOver({ resume: false, reason: 'clear' }),
+  },
+  {
+    name: 'resume',
+    description: 'Pick an earlier conversation of this folder',
+    hint: '[session id]',
+    run: (v, args, cx) =>
+      args.trim()
+        ? v.resumeSession(args.trim(), cx)
+        : void openSheet(v, 'resume', {}, cx),
+  },
+  {
+    name: 'continue',
+    description: "Go on with the folder's most recent other conversation",
+    hint: '',
+    // The folder's most recent conversation other than this one, without the list.
+    async run(v, _args, cx) {
+      const cmd = ['sessions', '--limit', '5'];
+      if (v.cwd) cmd.push('--cwd', v.cwd);
+      const got = await v.session.far(cmd, 30000);
+      const last = (got.data?.sessions ?? []).find(
+        x => x.id !== v.session.state.session.id
+      );
+      if (last) return v.resumeSession(last.id, cx);
+      v.error = got.error
+        ? `Could not list sessions: ${got.error}`
+        : 'No earlier conversation in this folder';
+    },
+  },
+  {
+    name: 'model',
+    description: 'Choose the model',
+    hint: '[model]',
+    run(v, args, cx) {
+      if (args.trim()) return v.setModel(args.trim(), cx);
+      v.composer.picker = 'model';
+    },
+  },
+  {
+    name: 'mode',
+    description: 'Choose how much Claude asks before acting',
+    hint: '[mode]',
+    run(v, args, cx) {
+      const said = args.trim().toLowerCase();
+      const wanted = Object.keys(MODES).find(
+        k => k.toLowerCase() === said || MODES[k].short === said
+      );
+      if (wanted) return v.setMode(wanted, cx);
+      v.composer.picker = 'mode';
+    },
+  },
+  {
+    name: 'cd',
+    description: 'Move this conversation to another folder',
+    hint: '<folder>',
+    run: (v, args, cx) => v.changeFolder(args.trim(), cx),
+  },
+  {
+    name: 'add-dir',
+    description: 'Let Claude work in one more folder',
+    hint: '<folder>',
+    run: (v, args, cx) => v.addFolder(args.trim(), cx),
+  },
+  {
+    name: 'btw',
+    description: 'Ask a side question without interrupting Claude',
+    hint: '<question>',
+    run(v, args, cx) {
+      if (args.trim()) return askAside(v, args.trim(), cx);
+      v.error = 'Usage: /btw <question>';
+    },
+  },
+  {
+    name: 'worktree',
+    description: 'Start a new conversation in a git worktree of its own',
+    hint: '[name]',
+    // As `claude --worktree`: a new conversation, in a new worktree of this repository.
+    run(v, args) {
+      const wanted = args.trim();
+      if (wanted && !/^[A-Za-z0-9][\w.-]*$/.test(wanted)) {
+        v.error =
+          'A worktree name starts with a letter or digit; then letters, digits, dots, dashes';
+        return undefined;
+      }
+      return v.startOver({
+        resume: false,
+        worktree: wanted || true,
+        reason: 'worktree',
+      });
+    },
+  },
+  {
+    name: 'output-style',
+    description: 'Choose how Claude writes',
+    hint: '[style]',
+    // Claude Code's own command takes a name; the list of names is the pane's part.
+    run(v, args, cx) {
+      const s = v.session.state;
+      const styles = s.outputStyles ?? [];
+      const set = async name => {
+        try {
+          await v.session.user({ text: `/output-style ${name}` });
+        } catch (e) {
+          v.error = `Style not changed: ${e?.message ?? e}`;
+        }
+      };
+      if (args.trim()) return set(args.trim());
+      if (!styles.length) {
+        v.error = 'The styles are known once Claude Code has started';
+        return undefined;
+      }
+      return openChoice(
+        v,
+        'Output style',
+        styles.map(key => ({
+          key,
+          label: key,
+          current: key === (s.session.outputStyle ?? 'default'),
+        })),
+        (row, cx) =>
+          cx.spawn(async cx => {
+            await set(row.key);
+            cx.notify();
+          }),
+        cx
+      );
+    },
+  },
+  {
+    name: 'copy',
+    description: "Copy Claude's last answer",
+    hint: '',
+    run(v, _args, cx) {
+      const last = lastOf(v.session.state, 'text');
+      if (last) v.copy('last', last.text, cx);
+      else v.error = 'Nothing to copy yet';
+    },
+  },
+  {
+    name: 'terminal',
+    description: 'Continue this conversation in a terminal beside the pane',
+    hint: '',
+    // One process per conversation: this pane's stops before the terminal's starts.
+    // With no conversation yet (nobody logged in, say) the terminal starts a plain one.
+    async run(v) {
+      const id = v.session.state.session.id;
+      if (id) {
+        await v.session
+          .send({ op: 'stop' }, 30000, { revive: false })
+          .catch(() => {});
+        v.session.handedOff = true;
+        v.sticky();
+      }
+      runApp('terminal.open', {
+        argv: id ? ['claude', '--resume', id] : ['claude'],
+        folder: v.cwd ?? undefined,
+        place: 'right',
+      });
+    },
+  },
+  {
+    name: 'rewind',
+    aliases: ['checkpoint', 'undo'],
+    description:
+      'Go back to before one of your messages: code, conversation or both',
+    hint: '',
+    run: (v, _args, cx) => v.openRewind(cx, null),
+  },
+  {
+    name: 'fork',
+    aliases: ['branch'],
+    description:
+      'Continue in a copy of this conversation; this one stays in /resume',
+    hint: '',
+    // A copy of the conversation under a new id; the one so far stays in /resume.
+    run(v) {
+      if (v.session.state.session.id)
+        return v.startOver({ resume: true, fork: true, reason: 'fork' });
+      v.error = 'The session has not started yet';
+    },
+  },
+  {
+    name: 'export',
+    description: 'Copy the whole conversation as text, and save it to a file',
+    hint: '',
+    run: (v, _args, cx) => v.exportConversation(cx),
+  },
+  {
+    name: 'tasks',
+    aliases: ['bashes'],
+    description: 'Background commands and agents: output, stop',
+    hint: '',
+    run: (v, _args, cx) => v.openTasks(cx, null),
+  },
+  {
+    name: 'background',
+    aliases: ['bg'],
+    description: 'Let what Claude waits for go on in the background',
+    hint: '',
+    run: (v, _args, cx) => v.toBackground(null, cx),
+  },
+  {
+    name: 'diff',
+    description: 'What changed in the folder (git)',
+    hint: '',
+    run: sheet('diff'),
+  },
+  {
+    name: 'mcp',
+    description: 'MCP servers: state, reconnect, turn off',
+    hint: '',
+    // "/mcp reconnect <server>" and the like are Claude Code's own to do.
+    run: (v, args, cx) =>
+      args.trim()
+        ? v.session.user({ text: `/mcp ${args.trim()}` })
+        : void openSheet(v, 'mcp', {}, cx),
+  },
+  {
+    name: 'permissions',
+    aliases: ['allowed-tools'],
+    description: 'The permission rules in force',
+    hint: '',
+    run: sheet('permissions'),
+  },
+  {
+    name: 'hooks',
+    description: 'The hooks in force',
+    hint: '',
+    run: sheet('hooks'),
+  },
+  {
+    name: 'skills',
+    description: 'The skills of this session and what they cost in context',
+    hint: '',
+    run: sheet('skills'),
+  },
+  {
+    name: 'agents',
+    description: 'The agents Claude can start here',
+    hint: '',
+    run: sheet('agents'),
+  },
+  {
+    name: 'memory',
+    description: 'Memory files: open one to read it',
+    hint: '',
+    run: sheet('memory'),
+  },
+  {
+    name: 'context',
+    description: 'What fills the context window',
+    hint: '',
+    run: sheet('context'),
+  },
+  {
+    name: 'usage',
+    aliases: ['cost'],
+    description: 'Cost and tokens of this session, plan limits',
+    hint: '',
+    run: sheet('usage'),
+  },
+  {
+    name: 'status',
+    description: "Show the session's facts",
+    hint: '',
+    run: (v, _args, cx) => void toggleSheet(v, 'status', {}, cx),
+  },
+  // What Claude Code draws as screens of its terminal: the pane's own sheets (screens.js).
+  // With an argument, /config, /color and /rename are Claude Code's own to do: the text
+  // goes to it as typed.
+  {
+    name: 'plugin',
+    aliases: ['plugins'],
+    description: 'The plugins of this session: what each brings, reload',
+    hint: '',
+    run: sheet('plugin'),
+  },
+  {
+    name: 'todos',
+    description: "Claude's task list for this conversation",
+    hint: '',
+    run: sheet('todos'),
+  },
+  {
+    name: 'config',
+    aliases: ['settings'],
+    description: 'The settings in force; key=value sets one',
+    hint: '[key=value]',
+    run: (v, args, cx) =>
+      args.trim()
+        ? say(v, `/config ${args.trim()}`, cx)
+        : void openSheet(v, 'config', {}, cx),
+  },
+  {
+    name: 'sandbox',
+    description: 'How the commands Claude runs are sandboxed',
+    hint: '',
+    run: sheet('sandbox'),
+  },
+  {
+    name: 'chrome',
+    description: 'Claude in Chrome: installed, connected',
+    hint: '',
+    run: sheet('chrome'),
+  },
+  {
+    name: 'release-notes',
+    description: "What changed in Claude Code's versions",
+    hint: '',
+    run: sheet('release-notes'),
+  },
+  {
+    name: 'stats',
+    description:
+      'Your Claude Code activity: sessions, messages, tokens by model',
+    hint: '',
+    run: sheet('stats'),
+  },
+  {
+    name: 'color',
+    description: "This conversation's color (the mark in the header)",
+    hint: '[color]',
+    run: (v, args, cx) =>
+      args.trim() ? say(v, `/color ${args.trim()}`, cx) : pickColor(v, cx),
+  },
+  {
+    name: 'rename',
+    aliases: ['name'],
+    description: 'Name this conversation',
+    hint: '[name]',
+    run: (v, args, cx) =>
+      args.trim() ? say(v, `/rename ${args.trim()}`, cx) : openRename(v, cx),
+  },
+  {
+    name: 'help',
+    description: 'Keys and commands of this pane',
+    hint: '',
+    run: (v, _args, cx) =>
+      void toggleSheet(v, 'help', { commands: COMMANDS }, cx),
+  },
+  {
+    name: 'stop',
+    description: 'Stop Claude',
+    hint: '',
+    run: (v, _args, cx) => v.stop(cx),
+  },
+  {
+    name: 'exit',
+    aliases: ['quit'],
+    description: 'Put the conversation to sleep (the next message wakes it)',
+    hint: '',
+    // The session's process ends; the conversation stays, asleep, in this pane.
+    run: v =>
+      v.session.send({ op: 'stop' }, 30000, { revive: false }).catch(() => {}),
+  },
+  {
+    name: 'restart',
+    description: 'Restart Claude Code and continue this conversation',
+    hint: '',
+    run: v => v.session.restart({ resume: true, reason: 'restart' }),
+  },
+];
+
+const BY_NAME = new Map(
+  COMMANDS.flatMap(c => [c.name, ...(c.aliases ?? [])].map(n => [n, c]))
+);
+
+// The pane's command of that name or alias, or undefined.
+export function commandNamed(name) {
+  return BY_NAME.get(name);
+}
+
+// Commands of Claude Code that are screens of its terminal UI, which a session without a
+// terminal does not offer and the pane has no sheet for: typed here, the pane says so and
+// points to /terminal instead of sending what would go nowhere.
+export const TERMINAL_ONLY = new Set([
+  'bug',
+  'doctor',
+  'feedback',
+  'ide',
+  'install-github-app',
+  'login',
+  'logout',
+  'mobile',
+  'powerup',
+  'privacy-settings',
+  'remote-env',
+  'statusline',
+  'teleport',
+  'terminal-setup',
+  'theme',
+  'vim',
+  'workflows',
+]);
+
+// -- scripted ------------------------------------------------------------------------------------
+
+// run(v, arg, cx): `arg` is what follows the colon, null without one. A command reaches
+// every native pane of the tab being shown: where only one may act (it changes or answers
+// something), the others stand back (`aloneOrFocused`).
+export const SCRIPTED = {
+  focus: v => v.composer.focus(),
+  // fill:<text>
+  fill(v, text, cx) {
+    if (text === null) return;
+    v.composer.setText(text, cx);
+    v.composer.focus();
+  },
+  send: (v, _arg, cx) => v.composer.submit(cx),
+  stop: (v, _arg, cx) => v.stop(cx),
+  new: (v, _arg, cx) => v.runLocal('clear', '', cx),
+  resume: (v, _arg, cx) => v.runLocal('resume', '', cx),
+  // mode: the next one; mode:<mode>: that one.
+  mode(v, mode, cx) {
+    if (mode === null) return v.composer.cycleMode(cx);
+    return v.aloneOrFocused() ? v.setMode(mode, cx) : undefined;
+  },
+  bottom: v => v.sticky(),
+  // attach:<path>
+  attach: (v, path, cx) =>
+    path === null ? undefined : v.composer.attach(path, cx),
+  // answer:<n>: the nth choice of the card (a question's nth option); answer: send a
+  // question card's picks.
+  answer(v, n, cx) {
+    const ask = v.session.state.asks[0];
+    if (!ask || !v.aloneOrFocused()) return undefined;
+    if (n === null)
+      return ask.kind === 'question' ? v.submitQuestions(ask, cx) : undefined;
+    if (ask.kind === 'question') return v.pickNumber(ask, Number(n), cx);
+    const choice = choicesOf(ask)[Number(n) - 1];
+    return choice ? v.answerAsk(ask, choice.key, cx) : undefined;
+  },
+  // open:<id>: a row unfolded.
+  open: (v, id) => (id === null ? undefined : void v.open.set(id, true)),
+  // sheet:<name>: one of the pane's commands, by name.
+  sheet: (v, name, cx) =>
+    name === null ? undefined : v.runLocal(name, '', cx),
+  paste: (v, _arg, cx) => v.composer.paste(cx, cx.read_from_clipboard?.()),
+  // scroll:prev|next|top|bottom
+  scroll: (v, what, cx) => (what === null ? undefined : v.scrollKey(what, cx)),
+  details: (v, _arg, cx) => v.toggleDetails(cx),
+  // file:<path>
+  file: (v, path, cx) =>
+    path === null ? undefined : v.openFile(cx, path, null),
+  // How the stream arrived, written to a file (see writeStats).
+  stats: v => v.writeStats(),
+  // usage:<path>: the /usage sheet from a recorded answer to get_usage (a JSON file).
+  // Plan limits are answered only to a claude.ai login: this shows the sheet without one.
+  async usage(v, path, cx) {
+    if (path === null) return;
+    let state;
+    try {
+      state = {
+        data: rebaseUsage(JSON.parse(await readTextFile(path)), Date.now()),
+      };
+    } catch (e) {
+      state = { data: null, error: String(e?.message ?? e) };
+    }
+    openSheet(v, 'usage', state, cx);
+  },
+  // find, find:<text>, find:next|prev|close
+  find: (v, text, cx) => findCommand(v, text ?? '', cx),
+  // history, history:<text>: the prompts typed before.
+  history: (v, text, cx) => v.composer.openSearch(cx, text ?? ''),
+};
+
+export function runScripted(v, command, cx) {
+  const at = command.indexOf(':');
+  const name = at < 0 ? command : command.slice(0, at);
+  if (!Object.hasOwn(SCRIPTED, name)) return undefined;
+  return SCRIPTED[name](v, at < 0 ? null : command.slice(at + 1), cx);
+}

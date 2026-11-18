@@ -3,34 +3,67 @@
 //   control: { <subtype>: answer | (request) => answer }   Claude Code's answers
 //     (TIMEOUT: none came in time; REFUSED(text, code): an error answer)
 //   bridge: { <verb>: answer | (args) => answer | Error }  `bridge.py <verb> …`
+//     (`ensure`: what a start answers; without one, "it runs already")
 //   daemon: 'live' | 'dead' (no process: a send says so until `ensure` was asked for)
 //   ops: { <op>: reply | (cmd) => reply }                   the daemon's own commands
+//   tail: ({ offset, wait, client, gen }) => [header, body] | header | Error | LOST
+//     one read of the log (see `piece`), or a promise of one: a long poll the test answers
+//     when it likes. Without it every read says "nothing, at offset 0".
+//   hc: (args) => { code, stdout, stderr }                   herdr-core's own commands
 export const TIMEOUT = Symbol('timeout');
 export const REFUSED = (error, code) => ({ refused: error, code });
 // A call the app dropped: it never answers (the session's own deadline ends it).
 export const LOST = Symbol('lost');
+
+// What one read of the log answers: [header, body] for the lines from byte `from` on.
+// `more`: what else the header says (alive: false, rewound: true, g: the log's generation).
+export function piece(from, lines = [], more = {}) {
+  const body = lines.map(line => `${typeof line === 'string' ? line : JSON.stringify(line)}\n`).join('');
+  return [{ from, o: from + Buffer.byteLength(body), alive: true, g: 1, ...more }, body];
+}
 
 export function farSide({
   control = {},
   bridge = {},
   daemon = 'live',
   ops = {},
+  tail = null,
+  hc = null,
 } = {}) {
-  const far = { asked: [], daemon };
+  // `tails`: the reads of the log that were asked for; `hc`: herdr-core's commands.
+  const far = { asked: [], tails: [], hc: [], daemon };
   const out = value => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
   const answer = (from, key, arg) => {
     const value = typeof from[key] === 'function' ? from[key](arg) : from[key];
     return value;
   };
-  globalThis.__hc = async () => ({ code: 0, stdout: '{}', stderr: '' });
+  globalThis.__hc = async args => {
+    far.hc.push(args);
+    return (await hc?.(args)) ?? { code: 0, stdout: '{}', stderr: '' };
+  };
   globalThis.__exec = async (_cmd, args) => {
     if (args.includes('-S')) {
-      if (args.includes('--wait'))
-        return {
-          code: 0,
-          stdout: `{"from":0,"o":0,"alive":${far.daemon === 'live'},"g":0}\n`,
-          stderr: '',
+      if (args.includes('--wait')) {
+        const option = name => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
+        const call = {
+          offset: Number(args[5]),
+          wait: Number(option('--wait')),
+          client: option('--client'),
+          gen: option('--gen') === null ? null : Number(option('--gen')),
         };
+        far.tails.push(call);
+        if (!tail)
+          return {
+            code: 0,
+            stdout: `{"from":0,"o":0,"alive":${far.daemon === 'live'},"g":0}\n`,
+            stderr: '',
+          };
+        const said = await tail(call);
+        if (said === LOST) return new Promise(() => {});
+        if (said instanceof Error) return { code: 1, stdout: '', stderr: said.message };
+        const [header, body = ''] = Array.isArray(said) ? said : [said];
+        return { code: 0, stdout: `${JSON.stringify(header)}\n${body}`, stderr: '' };
+      }
       const cmd = JSON.parse(Buffer.from(args[5], 'base64').toString());
       far.asked.push({ to: 'daemon', ...cmd });
       if (far.daemon !== 'live')
@@ -68,17 +101,11 @@ export function farSide({
     far.asked.push({ to: 'bridge', verb, args: args.slice(5) });
     if (verb === 'ensure') {
       far.daemon = 'live';
-      return out({ started: false, meta: {} });
+      return out(answer(bridge, 'ensure', args.slice(5)) ?? { started: false, meta: {} });
     }
-    if (verb === 'status')
-      return out(
-        answer(bridge, 'status') ?? {
-          alive: far.daemon === 'live',
-          log: true,
-          meta: {},
-        }
-      );
-    const said = answer(bridge, verb, args.slice(5));
+    const said =
+      answer(bridge, verb, args.slice(5)) ??
+      (verb === 'status' ? { alive: far.daemon === 'live', log: true, meta: {} } : undefined);
     if (said === LOST) return new Promise(() => {});
     if (said instanceof Error)
       return { code: 1, stdout: '', stderr: said.message };

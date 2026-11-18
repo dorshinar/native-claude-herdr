@@ -2070,12 +2070,17 @@ export default class MyClaude extends View {
         ]
       : kids;
     this.endIndex = shownKids.length - 1;
-    // While the view follows the conversation, every frame asks for its end: rows that
-    // are drawn late (a long conversation fills in over a few frames) push it away.
-    if (this.wantEnd || (this.stick && this.keyAt === null)) {
+    // While the view follows the conversation, a frame whose rows differ from the last
+    // one's asks for the end again: rows drawn late (a long conversation fills in over a
+    // few frames) and rows that grew push it away. A frame with the same rows leaves the
+    // view where the person may have dragged it.
+    const last = all[all.length - 1];
+    const drawn = `${shownKids.length}|${from}|${view.cut}|${last?.id}|${last?.rev}|${Boolean(working)}|${s.asks.length}`;
+    if (this.wantEnd || (this.stick && this.keyAt === null && drawn !== this.drawn)) {
       this.wantEnd = false;
       this.scroll.scroll_to_item(this.endIndex);
     }
+    this.drawn = drawn;
     const queue = this.queue(t);
     const todos = this.todos(t);
     this.perf.render = Date.now() - began;

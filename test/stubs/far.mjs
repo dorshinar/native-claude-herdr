@@ -8,7 +8,7 @@
 //   ops: { <op>: reply | (cmd) => reply }                   the daemon's own commands
 //   tail: ({ offset, wait, client, gen }) => [header, body] | header | Error | LOST
 //     one read of the log (see `piece`), or a promise of one: a long poll the test answers
-//     when it likes. Without it every read says "nothing, at offset 0".
+//     when it likes. Without it no read is ever answered: a loop that was started waits.
 //   hc: (args) => { code, stdout, stderr }                   herdr-core's own commands
 export const TIMEOUT = Symbol('timeout');
 export const REFUSED = (error, code) => ({ refused: error, code });
@@ -52,12 +52,9 @@ export function farSide({
           gen: option('--gen') === null ? null : Number(option('--gen')),
         };
         far.tails.push(call);
-        if (!tail)
-          return {
-            code: 0,
-            stdout: `{"from":0,"o":0,"alive":${far.daemon === 'live'},"g":0}\n`,
-            stderr: '',
-          };
+        // (An answer of "nothing, at offset 0" here made a loop that reads from 0 again
+        // at once, for ever, without letting anything else run.)
+        if (!tail) return new Promise(() => {});
         const said = await tail(call);
         if (said === LOST) return new Promise(() => {});
         if (said instanceof Error) return { code: 1, stdout: '', stderr: said.message };

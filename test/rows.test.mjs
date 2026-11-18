@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { money, span } from '../mod/format.js';
+import { bodyParts, rowTexts } from '../mod/rowparts.js';
 import {
   errorHelp,
   exitHelp,
@@ -131,6 +132,8 @@ test('rows: a call still being typed is described without a throw or an "undefin
       description: 25,
       prompt: 26,
       name: 27,
+      plan: 28,
+      output_mode: 'content',
     },
   ];
   const results = [
@@ -156,13 +159,17 @@ test('rows: a call still being typed is described without a throw or an "undefin
         task: { id: 1, subject: 2, status: 3, description: 4, output: 5 },
         worktreePath: 6,
         worktreeBranch: 7,
-        file: { numLines: 'many' },
+        file: { numLines: 'many', content: 5 },
         matches: 'x',
         filenames: 'y',
         answers: 'z',
         jobs: 'none',
         command: 8,
         status: 9,
+        content: 10,
+        message: 11,
+        result: 12,
+        listing: 13,
       },
     },
   ];
@@ -183,6 +190,13 @@ test('rows: a call still being typed is described without a throw or an "undefin
               `${where}: ${key}`
             );
           assert.equal(typeof d.body, 'string', where);
+          // What unfolding it shows, and what a find reads in it, come from the same
+          // description: neither throws on it.
+          const row = { id: 'r', kind: 'tool', name, input, result, state };
+          assert.doesNotThrow(() => {
+            for (const part of bodyParts(row, d, 'T').parts) part.texts?.();
+            rowTexts(row, { key: 'k', cwd: '/work' });
+          }, where);
         }
 });
 

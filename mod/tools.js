@@ -5,6 +5,10 @@ import { oneLine, plural, shortPath, span, stripAnsi } from './format.js';
 // The objects of what should be a list of them (a tool's input is drawn half typed).
 const objects = value => (Array.isArray(value) ? value.filter(x => x && typeof x === 'object') : []);
 
+// A value of any kind as text to show: nothing for none, JSON for a list or an object.
+const asText = value =>
+  value === null || value === undefined ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+
 // How a task ended, in a word; null while it runs (or when nothing is known of it).
 function taskEnded(task) {
   const status = task?.status;
@@ -264,6 +268,10 @@ export function describe(row, cwd) {
   }
   for (const key of ['title', 'detail', 'meta'])
     d[key] = typeof d[key] === 'string' ? d[key] : oneLine(d[key] ?? '', 200);
+  // What unfolding it reads as text is text: a call refused for a value of the wrong kind
+  // then shows the refusal, not a row that could not be drawn.
+  for (const key of ['command', 'output', 'text', 'code', 'plan', 'prompt', 'report'])
+    if (key in d && typeof d[key] !== 'string') d[key] = asText(d[key]);
   // A refused call ran nothing: its line says so. What was refused stays in view only where
   // that is the point (the plan, the edit).
   if (row.state === 'denied' && d.body !== 'plan' && d.body !== 'diff') d.open = false;

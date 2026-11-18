@@ -1347,3 +1347,44 @@ export function rowsOf(v, rows, depth = 0) {
   }
   return out;
 }
+
+const ALWAYS = 6; // rows drawn whatever they cost
+
+// The app gives a view about 50 ms to describe itself and interrupts one that takes longer,
+// so the transcript is drawn from its newest row backwards until `budget` ms are spent or
+// `limit` rows are in. Returns { elements (oldest first), from: the index of the first row
+// drawn, cut: the budget ended it }.
+export function recentRows(v, rows, { limit, budget }) {
+  const began = Date.now();
+  const built = [];
+  let from = rows.length;
+  let cut = false;
+  for (let i = rows.length - 1; i >= 0 && built.length < limit; i -= 1) {
+    if (built.length >= ALWAYS && Date.now() - began > budget) {
+      cut = true;
+      break;
+    }
+    let el;
+    try {
+      el = rowElement(v, rows[i], 0);
+    } catch (e) {
+      el = div()
+        .text_size(SIZE.tiny)
+        .text_color(v.t.bad)
+        .child(`This row could not be drawn: ${e?.message ?? e}`);
+    }
+    from = i;
+    if (el) built.push({ row: rows[i], el });
+  }
+  built.reverse();
+  let prev = null;
+  const elements = built.map(({ row, el }) => {
+    const gap = gapBefore(prev, row);
+    prev = row;
+    return div()
+      .w_full()
+      .when(gap > 0, w => w.pt(gap))
+      .child(el);
+  });
+  return { elements, from, cut };
+}

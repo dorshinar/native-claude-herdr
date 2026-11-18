@@ -45,7 +45,7 @@ import {
   isBusy,
   lastOf,
 } from './store.js';
-import { rowsOf, userBubble } from './transcript.js';
+import { recentRows, userBubble } from './transcript.js';
 import { Session, bridgeJson, fetchBlob, newUuid } from './transport.js';
 import {
   COLUMN,
@@ -66,13 +66,16 @@ import {
 import { VERBS, verbFor } from './verbs.js';
 
 const MOD_NAME = 'my-claude';
-const WINDOW = 120; // rows drawn from the end; "show earlier" adds as many
+const WINDOW = 40; // rows drawn from the end; "show earlier" adds as many
+const MAX_ROWS = 80; // more than this in one frame is too slow: older rows are paged
+const BUDGET_MS = 22; // of a frame's time for the transcript's rows
 const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
 
 export default class MyClaude extends View {
   init(_props, cx) {
     const given = props() ?? {};
     this.ready = false;
+    this.perf = { apply: 0, render: 0, worst: 0, frames: 0 };
     this.p = given;
     this.key = 'mc-new';
     this.open = new Map();
@@ -80,6 +83,7 @@ export default class MyClaude extends View {
     this.asked = new Map(); // ask id → { cursor, picked, other }
     this.copied = null;
     this.shown = WINDOW;
+    this.skip = 0;
     this.stick = true;
     this.away = 0;
     this.scroll = ScrollHandle.new();
@@ -110,6 +114,7 @@ export default class MyClaude extends View {
 
   start(p, cx) {
     this.p = p;
+    if (p.shown) this.shown = p.shown;
     this.slot = String(p.slot)
       .toLowerCase()
       .replace(/[^a-z0-9_-]/g, '-')
@@ -201,6 +206,7 @@ export default class MyClaude extends View {
   async loadFixture(path, cx) {
     try {
       const text = await fs.readFile(path, 'utf8');
+      const began = Date.now();
       const state = createState();
       const until = this.p.until ?? Infinity;
       if (until === Infinity) applyLines(state, text);
@@ -215,6 +221,7 @@ export default class MyClaude extends View {
             )
             .join('\n')
         );
+      this.perf.apply = Date.now() - began;
       this.session.state = state;
       this.session.link = 'live';
       this.changed();
@@ -395,6 +402,8 @@ export default class MyClaude extends View {
         show: f.show,
       })),
       sheet: this.sheet,
+      perf: this.perf,
+      shown: this.shown,
     };
     await fs.mkdir(`${appHome()}/data/my-claude`, { recursive: true });
     await fs.writeFile(
@@ -1476,12 +1485,22 @@ export default class MyClaude extends View {
         .bg(t.background)
         .child(div().text_color(t.spark).text_size(24).frames(FRAMES, 130));
     }
+    const began = Date.now();
     const s = this.session.state;
     this.cwd = s.session.cwd ?? this.p.cwd ?? null;
     this.composer.takeReturned(cx);
     const all = s.items;
-    const from = Math.max(0, all.length - this.shown);
-    const rows = rowsOf(this, from > 0 ? all.slice(from) : all);
+    // `skip` newest rows are left out while the person reads further back than one
+    // frame can draw.
+    this.skip = Math.max(0, Math.min(this.skip, Math.max(0, all.length - 1)));
+    const until = all.length - this.skip;
+    const view = recentRows(this, until < all.length ? all.slice(0, until) : all, {
+      limit: this.shown,
+      budget: BUDGET_MS,
+    });
+    const rows = view.elements;
+    const from = view.from;
+    if (view.cut && !this.refreshes?.length) this.refreshSoon();
     const busy = isBusy(s);
     const pending = this.session.outbox.filter(m => !m.failed && !busy);
     const failed = this.session.outbox.filter(m => m.failed);
@@ -1519,12 +1538,13 @@ export default class MyClaude extends View {
             .text_color(t.muted)
             .hover(st => st.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => {
-              this.shown += WINDOW;
+              if (this.shown < MAX_ROWS) this.shown = Math.min(MAX_ROWS, this.shown + WINDOW);
+              else this.skip += WINDOW;
               this.stick = false;
               cx.notify();
             })
             .child(
-              div().child(`Show ${Math.min(WINDOW, from)} earlier of ${from}`)
+              div().child(`Show earlier (${from} more)`)
             )
         )
       )
@@ -1562,11 +1582,38 @@ export default class MyClaude extends View {
             )
         )
       )
-      .when(Boolean(working), el => el.child(working))
+      .when(this.skip > 0, el =>
+        el.child(
+          h_flex()
+            .id(`${this.key}-later`)
+            .w_full()
+            .h(28)
+            .mt(10)
+            .justify_center()
+            .items_center()
+            .rounded(6)
+            .cursor_pointer()
+            .text_size(SIZE.tiny)
+            .text_color(t.muted)
+            .hover(st => st.bg(t.hover).text_color(t.foreground))
+            .on_click((_e, cx) => {
+              this.skip = Math.max(0, this.skip - WINDOW);
+              if (!this.skip) this.sticky();
+              cx.notify();
+            })
+            .child(div().child(`Show later (${this.skip} newer)`))
+        )
+      )
+      .when(Boolean(working) && !this.skip, el => el.child(working))
       .when(Boolean(stopped), el => el.child(stopped));
     const empty = !all.length && !pending.length && !failed.length;
     const queue = this.queue(t);
     const todos = this.todos(t);
+    this.perf.render = Date.now() - began;
+    // A frame that came close to the app's limit gets fewer rows next time.
+    if (this.perf.render > 36 && this.shown > 16) this.shown = Math.max(16, this.shown - 8);
+    this.perf.worst = Math.max(this.perf.worst, this.perf.render);
+    this.perf.frames += 1;
     return v_flex()
       .id(`${this.key}-root`)
       .size_full()

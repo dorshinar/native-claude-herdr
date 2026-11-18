@@ -17,15 +17,25 @@ const flat = (text, max = 200) => {
 const count = (n, word, many) =>
   `${n} ${n === 1 ? word : (many ?? `${word}s`)}`;
 
+// Terminal colour and cursor codes, which programs print and a pane cannot use.
+export function stripAnsi(text) {
+  return String(text ?? '')
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b[@-Z\\-_]/g, '');
+}
+
 export function resultText(result) {
   if (!result) return '';
   const c = result.content;
-  if (typeof c === 'string') return c;
+  if (typeof c === 'string') return stripAnsi(c);
   if (Array.isArray(c))
-    return c
-      .filter(b => b?.type === 'text')
-      .map(b => b.text)
-      .join('\n');
+    return stripAnsi(
+      c
+        .filter(b => b?.type === 'text')
+        .map(b => b.text)
+        .join('\n')
+    );
   return '';
 }
 
@@ -193,7 +203,9 @@ export function describe(row, cwd) {
   const failed = row.state === 'error';
   switch (row.name) {
     case 'Bash': {
-      const out = s ? [s.stdout, s.stderr].filter(Boolean).join('\n') : text;
+      const out = s
+        ? stripAnsi([s.stdout, s.stderr].filter(Boolean).join('\n'))
+        : text;
       const lines = out ? out.replace(/\n+$/, '').split('\n').length : 0;
       return {
         ...base,

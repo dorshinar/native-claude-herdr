@@ -1,0 +1,47 @@
+--- a/herdr-app/mods/my-spaces/main.js	2026-11-18 12:37:46.670806312 +0000
++++ b/herdr-app/mods/my-spaces/main.js	2026-11-18 12:38:09.898732615 +0000
+@@ -42,6 +42,16 @@
+ const where = (s, ps) => JSON.stringify([s.machine ?? null, place(s, ps)]);
+ const machineOf = (r) => (r.header ? r.machine : r.w.machine ?? null);
+ const base = (path) => path.replace(/\/+$/, "").split("/").pop();
++// A native Claude pane (the my-claude mod) is not a terminal, so a space's own status does not
++// count it. Each one keeps its word in shared("my-claude.status") with its space and tab: the
++// stronger of the two is the space's status here. A tab that is gone says nothing.
++const RANK = { blocked: 3, done: 2, working: 1 };
++const statusOf = (w) => {
++  let best = w.status;
++  for (const e of Object.values(shared("my-claude.status") ?? {}))
++    if (e?.space === w.id && w.tabs.some((tab) => tab.id === e.tab) && (RANK[e.status] ?? 0) > (RANK[best] ?? 0)) best = e.status;
++  return best;
++};
+ // Changes made outside Herdr (an editor's save, a commit in another app): looked
+ // for this often, in repos the list shows, while the window is in front.
+ const FALLBACK = 60000;
+@@ -406,8 +416,7 @@
+       names.forEach((name, n) => {
+         const members = kids.filter((k) => kind.get(k) === name);
+         const folded = this.groupFolded.has(foldKey(r.g.repo, name));
+-        const rank = { blocked: 3, done: 2, working: 1 };
+-        const status = members.map((k) => k.w.status).reduce((a, b) => ((rank[b] ?? 0) > (rank[a] ?? 0) ? b : a), null);
++        const status = members.map((k) => statusOf(k.w)).reduce((a, b) => ((RANK[b] ?? 0) > (RANK[a] ?? 0) ? b : a), null);
+         out.push({ header: name, repo: r.g.repo, machine: r.w.machine ?? null, count: members.length, folded, status });
+         if (!folded || all) branch(members, n === names.length - 1, name, folded);
+       });
+@@ -611,7 +620,7 @@
+     const on = w.active;
+     const pr = this.pr[key] ?? null;
+     const removing = Boolean((shared("worktree.removing") ?? {})[w.id]);
+-    const mark = removing ? svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.dim).spin(900) : agentMark(t, w.status);
++    const mark = removing ? svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.dim).spin(900) : agentMark(t, statusOf(w));
+     const colors = shared("space.colors") ?? {};
+     const color = colors[w.id] ?? "ansi6";
+     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
+@@ -684,7 +693,7 @@
+       .hover((s) => s.bg(t.hover))
+       .on_click(() => run("space.select", { id: w.id }))
+       .child(div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))
+-      .child(agentMark(t, w.status) ?? div().text_color(tone(t, w.status)).child(glyph(w.status)));
++      .child(agentMark(t, statusOf(w)) ?? div().text_color(tone(t, statusOf(w))).child(glyph(statusOf(w))));
+   }
+ 
+   render() {

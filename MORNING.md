@@ -152,13 +152,14 @@ Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 piece
 
 ## Known gaps
 
-- Herdr's sidebar does not know a native pane's status. Herdr counts only terminals with
-  panes; the pane publishes `shared("my-claude.status")[slot] = { status, space, tab, … }`
-  with Herdr's own words (working, blocked, done until looked at, idle) and removes it when
-  it closes. `my-spaces` would need about ten lines: a `statusOf(w)` that takes the
-  strongest of `w.status` and the entries whose `space` is `w.id`, used in the three places
-  that read `w.status` now. Your mod: say the word and I do it.
-- Not built: vim mode. No list of MCP resources in `@` (the protocol gives a host none;
+- Herdr's sidebar does not know a native pane's status: Herdr counts only terminals. The
+  pane publishes `shared("my-claude.status")[slot] = { status, space, tab, … }` in Herdr's
+  own words (working, blocked, done until looked at, idle) and takes it back when it
+  closes. The change for `my-spaces` is written and was tried in the sandbox with a copy of
+  your mod (spinner while a hidden native pane works, the done dot after):
+  `tools/my-spaces-status.patch`, 13 lines, applied from `~/Code/dotfiles` with
+  `git apply`. Not applied: your mod, waiting for your word.
+- Vim mode: not wanted. No list of MCP resources in `@` (the protocol gives a host none;
   `@server:uri` typed by hand works, Claude reads it with its tool). WebSearch rows could not
   be tried (no web search on Vertex here), plan rate limits neither (they show in `/usage`
   when the account has them).

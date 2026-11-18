@@ -732,6 +732,12 @@ export default class MyClaude extends View {
           }
           cx.notify();
         });
+    } else if (name === 'mcp' && args.trim()) {
+      // "/mcp reconnect <server>" and the like are Claude Code's own to do.
+      await this.session.user({ text: `/mcp ${args.trim()}` });
+    } else if (name === 'exit') {
+      // The session's process ends; the conversation stays, asleep, in this pane.
+      await this.session.send({ op: 'stop' }, 30000, { revive: false }).catch(() => {});
     } else if (INFO[name]) cx.spawn(async cx => this.openInfo(name, cx));
     else if (name === 'tasks') this.openTasks(cx, null);
     else if (name === 'rewind') this.openRewind(cx, null);

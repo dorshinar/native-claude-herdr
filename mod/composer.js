@@ -272,6 +272,13 @@ export const LOCAL = [
   },
   { name: 'stop', description: 'Stop Claude', hint: '', local: true },
   {
+    name: 'exit',
+    aliases: ['quit'],
+    description: 'Put the conversation to sleep (the next message wakes it)',
+    hint: '',
+    local: true,
+  },
+  {
     name: 'restart',
     description: 'Restart Claude Code and continue this conversation',
     hint: '',

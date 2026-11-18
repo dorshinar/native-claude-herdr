@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
-import { apply, applyLines, createState, reset } from '../mod/store.js';
+import { apply, applyLines, createState, isBusy, reset } from '../mod/store.js';
 
 const fixtures = fs.readdirSync(new URL('../fixtures/', import.meta.url)).filter(n => n.endsWith('.jsonl'));
 const text = name => fs.readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8');
@@ -217,4 +217,87 @@ test('a mode or a model asked for is the session\'s only once Claude Code said s
   answer('4', { model: 'claude-haiku-9' });
   assert.equal(state.session.pendingModel, null);
   assert.equal(state.session.model, 'claude-haiku-9');
+});
+
+test('Claude Code says how the session stands: running, waiting for the person, idle', () => {
+  const state = createState();
+  const stands = how => feed(state, { type: 'system', subtype: 'session_state_changed', state: how });
+  stands('running');
+  assert.equal(state.run.state, 'running');
+  assert.ok(state.run.since > 0, "the turn's clock runs");
+  assert.equal(isBusy(state), true);
+  stands('idle');
+  assert.equal(state.run.state, 'idle');
+  assert.equal(state.run.since, 0);
+  assert.equal(isBusy(state), false);
+  // Waiting for an answer is work too, though no turn's clock runs.
+  stands('requires_action');
+  assert.equal(state.run.state, 'requires_action');
+  assert.equal(state.run.since, 0);
+  assert.equal(isBusy(state), true);
+  assert.deepEqual([...state.unknown], [], 'it is not one of the events nobody reads');
+});
+
+test('a session that waits for the person is at work until the answer, whatever else arrives', () => {
+  const state = createState();
+  feed(state, {
+    type: 'control_request',
+    request_id: 'a',
+    request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' } },
+  });
+  assert.equal(state.run.state, 'requires_action');
+  assert.equal(isBusy(state), true);
+  // A message that starts does not make it "running": the question still stands.
+  feed(state, { type: 'stream_event', event: { type: 'message_start', message: { id: 'm' } } });
+  assert.equal(state.run.state, 'requires_action');
+  // Nor does the end of a turn make it idle.
+  feed(state, { type: 'result', subtype: 'success', num_turns: 1 });
+  assert.equal(state.run.state, 'requires_action');
+  assert.equal(state.run.since, 0);
+  assert.equal(isBusy(state), true);
+  // The answer does: Claude goes on.
+  feed(state, { type: 'control_response', response: { subtype: 'success', request_id: 'a', response: { behavior: 'allow' } } }, 'u');
+  assert.deepEqual(state.asks, []);
+  assert.equal(state.run.state, 'running');
+});
+
+test('a folder nobody trusted yet: Claude Code was not started, and the state says which folder', () => {
+  const state = createState();
+  feed(state, { type: 'system', subtype: 'session_state_changed', state: 'running' });
+  feed(state, { type: 'untrusted', cwd: '/w/new' }, 'b');
+  assert.equal(state.run.untrusted, '/w/new');
+  assert.equal(state.run.state, 'stopped');
+  assert.equal(isBusy(state), false);
+  // The start that follows the person's yes forgets the question.
+  feed(state, { type: 'spawn', cwd: '/w/new' }, 'b');
+  assert.equal(state.run.untrusted, null);
+  assert.equal(state.run.state, 'starting');
+});
+
+test('how full the context is comes from a whole message too: a pane that opens was not given the stream', () => {
+  const state = createState();
+  let n = 0;
+  const message = (usage, { model = 'claude-x', parent = null } = {}) =>
+    feed(state, {
+      type: 'assistant',
+      parent_tool_use_id: parent,
+      message: { id: `m${(n += 1)}`, role: 'assistant', model, content: [{ type: 'text', text: 'hi' }], usage },
+    });
+  message({ input_tokens: 10, cache_read_input_tokens: 2000, cache_creation_input_tokens: 300, output_tokens: 99 });
+  assert.equal(state.usage.context, 2310);
+  message({ input_tokens: 4000 });
+  assert.equal(state.usage.context, 4000);
+  // A subagent's message counts its own context, not this conversation's.
+  feed(state, {
+    type: 'assistant',
+    message: { id: 'call', role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Agent', input: {} }] },
+  });
+  message({ input_tokens: 77 }, { parent: 't1' });
+  assert.equal(state.usage.context, 4000);
+  // Claude Code's own words (the answer to a slash command) come with no count that
+  // means anything, and a message without one leaves what is known.
+  message({ input_tokens: 5 }, { model: '<synthetic>' });
+  message({ input_tokens: 0, output_tokens: 3 });
+  message(undefined);
+  assert.equal(state.usage.context, 4000);
 });

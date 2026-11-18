@@ -14,7 +14,7 @@ import {
 import { div, image } from 'gpui-kit';
 import { appHome, checking, exec, window as appWindow } from 'herdr';
 
-import { COMMANDS, TERMINAL_ONLY, commandNamed } from './commands.js';
+import { COMMANDS, TERMINAL_ONLY, commandNamed, runsHere } from './commands.js';
 import { promptsWith } from './find.js';
 import { findKeystroke, openFind } from './findbar.js';
 import { baseName, oneLine, tokens } from './format.js';
@@ -257,7 +257,7 @@ export class Composer {
       Boolean(text.trim()),
       Boolean(mention),
       mode === 'slash' || mention ? text : '',
-      Boolean(this.v.session.state.suggestion) && !text,
+      Boolean(this.suggestion) && !text,
     ].join('|');
     if (sign !== this.sign || hadError || this.picker) {
       this.sign = sign;
@@ -466,8 +466,16 @@ export class Composer {
     this.v.escape(cx);
   }
 
+  // The prompt Claude Code suggests next, when it may be offered. It is the model's text,
+  // and Tab then Enter sends it: one that would run a shell line or one of the pane's own
+  // commands (another mode, model or folder, with no card) is never offered.
+  get suggestion() {
+    const text = this.session.state.suggestion;
+    return text && !runsHere(text) ? text : null;
+  }
+
   acceptSuggestion(cx) {
-    const s = this.session.state.suggestion;
+    const s = this.suggestion;
     if (s && !this.text()) this.setText(s, cx);
   }
 
@@ -1263,8 +1271,8 @@ export class Composer {
       ? 'Answer, or tell Claude what to do instead…'
       : busy
         ? 'Queue a message…'
-        : s.suggestion && !this.text()
-          ? `${s.suggestion}   (tab)`
+        : this.suggestion && !this.text()
+          ? `${this.suggestion}   (tab)`
           : 'Ask Claude…';
     this.placeholder = placeholder;
 
@@ -1510,7 +1518,7 @@ export class Composer {
           .child(send)
       );
 
-    const suggestion = !this.text() && !busy && !asking ? s.suggestion : null;
+    const suggestion = !this.text() && !busy && !asking ? this.suggestion : null;
     const notes = [...(s.pluginStatus?.entries?.() ?? [])];
     // The person's own status line: their command's words, in their colours.
     const status = s.statusLine

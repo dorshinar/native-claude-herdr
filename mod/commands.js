@@ -11,7 +11,7 @@
 import { readTextFile, run as runApp } from 'herdr';
 
 import { findCommand } from './findbar.js';
-import { MODES } from './input.js';
+import { MODES, commandOf } from './input.js';
 import { openRename, pickColor, say } from './screens.js';
 import { openSheet, toggleSheet } from './sheet.js';
 import { askAside, openChoice } from './sheets.js';
@@ -407,6 +407,14 @@ const BY_NAME = new Map(
 // The pane's command of that name or alias, or undefined.
 export function commandNamed(name) {
   return BY_NAME.get(name);
+}
+
+// Whether a text, sent from the box, would be carried out here as the person's own
+// command and not said to Claude: a "!" shell line, or one of the pane's commands. What
+// the model suggests as the next prompt is offered only when it is neither (composer.js).
+export function runsHere(text) {
+  const said = String(text ?? '').trimStart();
+  return said.startsWith('!') || Boolean(commandNamed(commandOf(said)?.name));
 }
 
 // Commands of Claude Code that are screens of its terminal UI, which a session without a

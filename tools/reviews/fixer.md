@@ -1,0 +1,72 @@
+# Fixing in my-claude (read this first)
+
+You are one of several agents fixing what reviewers found, each in a git worktree and a
+sandbox app of its own. Another session merges the branches afterwards. First read
+`tools/reviews/brief.md` (what the project is, where things are): its "read-only" rule
+is for reviewers, not for you. `tools/reviews/findings.md` is the ledger: your task names
+items by their ids (`2S1`, `2R4`, …); each entry gives the place (line numbers may be a
+few commits old: find the code by its content), the consequence, and the fix the reviewer
+proposed. Judge the fix; where it is too narrow or wrong, do the right thing and say so.
+
+## Your sandbox (already running, yours alone)
+
+`tools/sandbox.sh` and `tools/x` read `.sandbox-env` in your worktree: your own app home,
+X display and herdr-core session. One space is open, with a fixture tab.
+
+```sh
+tools/lint.sh && node --test test/ && python3 -m unittest discover -s test -p 'test_*.py'
+tools/sandbox.sh sync                 # copy mod/ into your app; open panes reload
+tools/sandbox.sh app status           # "errors" must stay []
+tools/sandbox.sh shot NAME            # → shots/NAME.png ; then Read it and look
+tools/sandbox.sh app do tab.new --name live --mod my-claude \
+  --props '{"slot":"NAME-live","cwd":"/tmp/mc-NAME","opts":{"model":"haiku"}}'
+tools/sandbox.sh app do tab.new --name fx --mod my-claude --props '{"fixture":"<abs path>.jsonl"}'
+tools/sandbox.sh app do "my-claude.fill:text for the box"   # then: my-claude.send
+tools/sandbox.sh app do tab.select --id TAB_ID              # `app ls` lists ids
+tools/x focus                         # before any key or click
+tools/x key Return | tools/x key ctrl+o | tools/x type "text" | tools/x click X Y | tools/x scroll X Y down 5
+tools/b send SLOT '{"op":"status"}'   # ask a live daemon ; tools/b show SLOT [from-seq]
+```
+
+NAME is your agent name (given in your task). Prefix every slot you make with it and
+work in `/tmp/mc-NAME` (a small git repo, yours). Scripted commands of the pane are the
+`SCRIPTED` table in `mod/commands.js`; `herdr-app do my-claude.<command>` reaches the panes
+of the tab being shown. Live sessions: model `haiku` only. A thing is verified when a test
+proves it or you saw it drawn in a screenshot you looked at.
+
+## Facts that save time
+
+- State for native inputs cannot be made during render; a view has about 50 ms to
+  describe itself; `scroll_to_item` only brings a direct child into view (see LOG.md).
+- A daemon is replaced when `bridge.py` changes and Claude is idle; history is then
+  replayed from the session file (live-only data must survive that).
+- A hook reformats a JS file written with the Write or Edit tool. Patch existing files
+  with a small python script that replaces exact text (`assert old in source`), so only
+  your lines change and the branches merge. New files: Write is fine.
+- The tests' stand-ins for the UI kit throw on a method name the kit does not have
+  (`test/stubs/`); `test/drive.mjs`, `test/stubs/pane.mjs` (`realPane`) and
+  `test/stubs/far.mjs` drive the real view and the real `Session` in node.
+
+## Rules
+
+- Stay inside your worktree, your sandbox and `/tmp/mc-NAME`. Never touch
+  `~/Code/herdr-my-claude` (the main checkout), other worktrees, `~/.config/herdr-app`,
+  `~/.claude*`, or another machine (no `hc --on`, no `tools/install.sh`, no `tools/mac.sh`).
+  Never send anything to a daemon or app you did not start. End what you started.
+- No `git push`. Commit on your branch as you go: small commits, plain messages.
+- Do not edit `PLAN.md`, `FEATURES.md`, `LOG.md`, `MORNING.md`, `tools/reviews/*`: put
+  what belongs there in your final report.
+- Tests first: for each item a test that fails before the fix and passes after; a test
+  that cannot fail is a defect. Other agents edit other parts of the same files at the
+  same time: keep every edit small and local, no reformatting, no moved code beyond what
+  the item asks.
+- Match the code around you: comments say why, in plain words; UI text is short plain
+  English ("conversation", "folder", "Claude's machine"); no new dependencies.
+- Before you finish: lint and both test suites pass, `tools/sandbox.sh app status` shows
+  no errors, everything committed.
+
+## Final report (under 500 words)
+
+Per item: fixed (the test's name; what you saw in the sandbox) or not (why). Then: what
+changed for the person; anything you found wrong and left; facts about the kit or the
+protocol worth recording.

@@ -97,6 +97,15 @@ test('terminal codes go: colours, links, cursor moves', () => {
   assert.equal(stripAnsi(null), '');
 });
 
+test('terminal codes go: a character set switch, a saved cursor, a keypad mode', () => {
+  // `tput sgr0` ends its colours with ESC ( B.
+  assert.equal(stripAnsi('\x1b[1mbold\x1b(B\x1b[m plain'), 'bold plain');
+  assert.equal(stripAnsi('\x1b)0lines\x1b(B'), 'lines');
+  assert.equal(stripAnsi('\x1b7saved\x1b8 \x1b=keys\x1b>'), 'saved keys');
+  // Text in brackets is text.
+  assert.equal(stripAnsi('(B) and [m]'), '(B) and [m]');
+});
+
 test("a path's last part", () => {
   assert.deepEqual(
     ['/a/b.png', '/a/b/', 'name', '', null, 'a/b/c.txt'].map(baseName),

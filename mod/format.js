@@ -95,7 +95,7 @@ export function stripAnsi(text) {
   return String(text ?? '')
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
-    .replace(/\x1b[@-Z\\-_]/g, '');
+    .replace(/\x1b[ -/]*[0-Z\\-~]/g, '');
 }
 
 // A path's last part ("/a/b/" is "b").

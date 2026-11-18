@@ -334,6 +334,14 @@ test('terminal colours become runs', async () => {
     ]
   );
   assert.equal(tools.ansiRuns('plain').length, 1);
+  // `tput sgr0` ends its colours with a character set switch: no "(B" is left behind.
+  assert.deepEqual(
+    tools.ansiRuns('\x1b[32mok\x1b(B\x1b[m done').map(r => [r.text, r.fg]),
+    [
+      ['ok', 'ansi2'],
+      [' done', null],
+    ]
+  );
 });
 
 test('a folder argument after /cd or /add-dir is found; other text is not', async () => {

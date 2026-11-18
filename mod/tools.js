@@ -29,7 +29,7 @@ function colour256(n) {
 export function ansiRuns(text) {
   const runs = [];
   let style = { fg: null, bold: false, dim: false, italic: false, link: null };
-  const re = /\x1b\[([0-9;]*)m|\x1b\]8;[^;]*;([^\x07\x1b]*)(?:\x07|\x1b\\)|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/g;
+  const re = /\x1b\[([0-9;]*)m|\x1b\]8;[^;]*;([^\x07\x1b]*)(?:\x07|\x1b\\)|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[ -/]*[0-Z\\-~]/g;
   const src = String(text ?? '');
   let at = 0;
   const push = chunk => {

@@ -177,3 +177,13 @@
 [ ] 2X8 store.js:988, 1661, 538, 1899: no fixture reaches session_state_changed, untrusted, the context count from a whole message, requires_action in isBusy; live vs snapshot not tested: through tail.py, background.jsonl rows 32-33 swap (a thought and a task note) → synthetic cases + a test that runs tail.py on every fixture and compares rows
 [ ] 2X9 composer.js:854, 795, 874, 894: a failed send giving text and files back, `!`, returned messages once, the echoed unsent copy: green when removed → drive submit with a refusing far side
 [ ] 2X10 tests that assert nothing: pure.test.mjs:292 (asks.js does not load there, the elicitation test returns early: register the stubs, drop the return; 443 and ui.test.mjs:122 would go silent the same way); ui.test.mjs:113 `length >= 0`; screens.test.mjs:38 (the URL rule at screens-text.js:156 is removable); the stubs take any method name (.on_clik is green) → throw on names not in ref/gpui-kit.d.ts
+
+## P2 words and docs (the reviewer applies its own report in worktree `words`, branch agent/words)
+[ ] 2W1 documents say the layout is untouched; an open pane writes one block: MORNING (fifth round, props `agent`, known gaps), FEATURES H8, a /status row for the agent
+[ ] 2W2 U5: one key table for /help (sheets.js:1005-1021) and MORNING (Ctrl+J, Ctrl+B, Ctrl+V, Esc closing and twice, Tab, find, Ctrl+R, card arrows, agent keys, fn+arrows, Home/End); FEATURES I6
+[ ] 2W3 sheets.js:1471 + transport.js:687: "No answer: no answer"
+[ ] 2W4 PLAN.md: seven modules missing from the file table, test rows, "Next up"
+[ ] 2W5 aliases not shown in /help; TERMINAL_ONLY misses terminal screens of 2.1.326; /plan → the pane sets plan mode
+[ ] 2W6 words: plurals by hand ("1 skills"), "session" beside "conversation", three names for Claude's machine, "task list" vs "to-do list", "answers No" under "Deny"
+[ ] 2W7 MORNING test counts; LOG.md:306 names a function that is gone
+[ ] 2W8 to check on the Mac: agent.next / agent.prev / mod.open:attention are in keys.json's `global` section (agent.js reads no other); Cmd+A in the pane's box: select all or the jump?

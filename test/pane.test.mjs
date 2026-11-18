@@ -159,3 +159,52 @@ test('files for an "@": a call that fails leaves the list as it was, and nothing
   await cx.settle();
   assert.deepEqual(c.fileItems, []);
 });
+
+// -- the controls under the box --------------------------------------------------------------------
+
+test("a picker's list is built only while that picker is open", async () => {
+  const { ids } = await import('./stubs/tree.mjs');
+  farSide();
+  const { v } = await realPane({ fixture: 'tools.jsonl' });
+  const c = v.composer;
+  let built = [];
+  const options = c.options.bind(c);
+  c.options = (t, rows, onPick) => {
+    built.push(rows.map(row => row.key));
+    return options(t, rows, onPick);
+  };
+  const closed = c.render(theme);
+  assert.deepEqual(built, []);
+  assert.ok(!ids(closed).includes('mc-t-options'));
+  // The three controls are there all the same.
+  for (const id of ['mc-t-ctl-mode', 'mc-t-ctl-model', 'mc-t-ctl-effort'])
+    assert.ok(ids(closed).includes(id), id);
+  for (const [picker, holds] of [
+    ['mode', 'plan'],
+    ['model', v.session.state.models[0].value],
+    ['effort', 'high'],
+  ]) {
+    built = [];
+    c.picker = picker;
+    const drawn = c.render(theme);
+    assert.equal(built.length, 1, picker);
+    assert.ok(built[0].includes(holds), `${picker}: ${built[0]}`);
+    assert.ok(ids(drawn).includes('mc-t-options'), picker);
+  }
+});
+
+test('a pick from a list closes it and is carried out', async () => {
+  const { click } = await import('./stubs/tree.mjs');
+  const far = farSide();
+  const { v, cx } = await realPane({ fixture: 'tools.jsonl' });
+  const c = v.composer;
+  c.picker = 'mode';
+  const drawn = c.render(theme);
+  const plan = Object.keys((await import('../mod/input.js')).MODES)
+    .filter(key => key !== 'dontAsk')
+    .indexOf('plan');
+  click(drawn, `mc-t-option-${plan}`, cx);
+  await cx.settle();
+  assert.equal(c.picker, null);
+  assert.deepEqual(far.sent(), ['control set_permission_mode wait=15']);
+});

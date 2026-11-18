@@ -1767,10 +1767,6 @@ export function rowsOf(v, rows, depth = 0) {
 }
 
 
-// The app gives a view about 50 ms to describe itself and interrupts one that takes longer,
-// so the transcript is drawn from its newest row backwards until `budget` ms are spent or
-// `limit` rows are in. Returns { elements (oldest first), from: the index of the first row
-// drawn, cut: the budget ended it }.
 // Steps that read and look things up, as against the ones that change or run something.
 const QUIET = new Set([
   'Read', 'Glob', 'Grep', 'LS', 'ToolSearch', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet',

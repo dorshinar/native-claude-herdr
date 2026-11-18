@@ -1188,8 +1188,12 @@ export class Composer {
       );
   }
 
-  control(t, id, label, glyph, color, open, content) {
+  // A control under the box. Its list is built only while it is open: `rows()` is called
+  // then, and a list of nothing opens nothing.
+  control(t, id, label, glyph, color, rows, onPick) {
     const v = this.v;
+    const open = this.picker === id;
+    const list = open ? rows() : [];
     const trigger = h_flex()
       .id(`${v.key}-ctl-${id}`)
       .h(24)
@@ -1213,7 +1217,7 @@ export class Composer {
       .child(icon('chevron-down', 9, t.dim));
     return Popup.new(`${v.key}-pop-${id}`, trigger)
       .anchor('bottom_left')
-      .when(open && Boolean(content), el => el.content(content));
+      .when(list.length > 0, el => el.content(this.options(t, list, onPick)));
   }
 
   render(t) {
@@ -1262,30 +1266,31 @@ export class Composer {
           : 'Ask Claude…';
     this.placeholder = placeholder;
 
-    const modeRows = Object.entries(MODES)
-      .filter(
-        ([key]) =>
-          key !== 'dontAsk' &&
-          (key !== 'auto' || (s.models ?? []).some(x => x.supportsAutoMode))
-      )
-      .map(([key, def]) => ({
-        key,
-        label: def.label,
-        about: def.about,
-        glyph: def.glyph,
-        color: def.tone === 'muted' ? t.muted : t[def.tone],
-        current: key === modeKey,
+    const modeRows = () =>
+      Object.entries(MODES)
+        .filter(
+          ([key]) =>
+            key !== 'dontAsk' &&
+            (key !== 'auto' || (s.models ?? []).some(x => x.supportsAutoMode))
+        )
+        .map(([key, def]) => ({
+          key,
+          label: def.label,
+          about: def.about,
+          glyph: def.glyph,
+          color: def.tone === 'muted' ? t.muted : t[def.tone],
+          current: key === modeKey,
+        }));
+    const modelRows = () =>
+      (s.models ?? []).map(x => ({
+        key: x.value,
+        label: x.displayName ?? x.value,
+        about: x.description ?? '',
+        glyph: 'cpu',
+        current:
+          x.value === (s.session.pendingModel ?? null) ||
+          (x.resolvedModel && (s.session.model ?? '').startsWith(x.resolvedModel)),
       }));
-    const modelRows = (s.models ?? []).map(x => ({
-      key: x.value,
-      label: x.displayName ?? x.value,
-      about: x.description ?? '',
-      glyph: 'cpu',
-      current:
-        x.value === (s.session.pendingModel ?? null) ||
-        (x.resolvedModel &&
-          (s.session.model ?? '').startsWith(x.resolvedModel)),
-    }));
     // Thinking effort, where the session's model takes one.
     const current = (s.models ?? []).find(
       x =>
@@ -1297,12 +1302,13 @@ export class Composer {
       (s.models ?? []).find(x => x.supportsEffort)?.supportedEffortLevels ??
       [];
     const effort = s.session.effort ?? s.settings?.effort ?? null;
-    const effortRows = levels.map(level => ({
-      key: level,
-      label: level,
-      glyph: 'zap',
-      current: level === effort,
-    }));
+    const effortRows = () =>
+      levels.map(level => ({
+        key: level,
+        label: level,
+        glyph: 'zap',
+        current: level === effort,
+      }));
 
     const send = div()
       .id(`${v.key}-send`)
@@ -1420,41 +1426,19 @@ export class Composer {
           .gap(4)
           .items_center()
           .child(
-            this.control(
-              t,
-              'mode',
-              mode.short,
-              mode.glyph,
-              modeColor,
-              this.picker === 'mode',
-              this.options(t, modeRows, (row, cx) => v.setMode(row.key, cx))
+            this.control(t, 'mode', mode.short, mode.glyph, modeColor, modeRows, (row, cx) =>
+              v.setMode(row.key, cx)
             )
           )
           .child(
-            this.control(
-              t,
-              'model',
-              model,
-              'cpu',
-              t.muted,
-              this.picker === 'model',
-              modelRows.length
-                ? this.options(t, modelRows, (row, cx) =>
-                    v.setModel(row.key, cx)
-                  )
-                : null
+            this.control(t, 'model', model, 'cpu', t.muted, modelRows, (row, cx) =>
+              v.setModel(row.key, cx)
             )
           )
-          .when(effortRows.length > 0, el =>
+          .when(levels.length > 0, el =>
             el.child(
-              this.control(
-                t,
-                'effort',
-                effort ?? 'effort',
-                'zap',
-                t.muted,
-                this.picker === 'effort',
-                this.options(t, effortRows, (row, cx) => v.setEffort(row.key, cx))
+              this.control(t, 'effort', effort ?? 'effort', 'zap', t.muted, effortRows, (row, cx) =>
+                v.setEffort(row.key, cx)
               )
             )
           )

@@ -196,7 +196,8 @@ export function diffStats(lines) {
   return { added, removed };
 }
 
-const VERBS = {
+// The icon of each tool's row.
+const ICONS = {
   Bash: 'terminal',
   Read: 'file',
   Write: 'file-plus',
@@ -251,7 +252,7 @@ export function describe(row, cwd) {
     // Values of the wrong kind (a call is drawn before anything has checked it): its name
     // and its JSON are what there is to show.
     d = {
-      icon: VERBS[row.name] ?? 'wrench',
+      icon: ICONS[row.name] ?? 'wrench',
       title: row.name,
       detail: '',
       mono: false,
@@ -277,7 +278,7 @@ function describeCall(row, cwd) {
       : null;
   const text = resultText(row.result);
   const base = {
-    icon: VERBS[row.name] ?? 'wrench',
+    icon: ICONS[row.name] ?? 'wrench',
     title: row.name,
     detail: '',
     mono: false,

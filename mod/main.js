@@ -66,6 +66,7 @@ import {
 } from './store.js';
 import { colorTone } from './screens-text.js';
 import { isScreen, openScreen } from './screens.js';
+import { Scroll } from './scroll.js';
 import { INFO, sheetKey, sheetView } from './sheets.js';
 import { recentRows, userBubble } from './transcript.js';
 import { Session, bridgeJson, fetchBlob, newUuid } from './transport.js';
@@ -94,8 +95,6 @@ const FILE_LANG = {
   ts: 'js', tsx: 'js', mts: 'js', cts: 'js', jsx: 'js', mjs: 'js', cjs: 'js',
   toml: 'yaml', yml: 'yaml', jsonc: 'json', svelte: 'html', vue: 'html', htm: 'html',
 };
-const WINDOW = 40; // rows drawn from the end; "show earlier" adds as many
-const MAX_ROWS = 80; // more than this in one frame is too slow: older rows are paged
 const BUDGET_MS = 22; // of a frame's time for the transcript's rows
 const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
 
@@ -127,13 +126,7 @@ export default class MyClaude extends View {
     this.cache = new Map();
     this.asked = new Map(); // ask id → { cursor, picked, other }
     this.copied = null;
-    this.shown = WINDOW;
-    this.skip = 0;
-    this.floor = 0; // no row before this one is drawn: the find bar holds its row still
-    this.stick = true;
-    this.away = 0;
-    this.awayFrom = null; // the child a jump put at the top edge, until its distance is known
-    this.heights = [];
+    this.pos = new Scroll(); // which rows are drawn and whether the view follows the end
     this.scroll = ScrollHandle.new();
     this.size = { width: 0, height: 0 };
     this.error = null;
@@ -146,7 +139,6 @@ export default class MyClaude extends View {
     this.file = null; // the file the file sheet shows: { path, line, state, error }
     this.info = null; // what the info sheet shows: { what, loading | data | error }
     this.screen = null; // what a sheet of screens.js shows: { what, … }
-    this.keyAt = null; // which of the shown messages the scroll keys are on
     this.rewind = null; // the message the rewind sheet is about: { uuid, text, files, error }
     this.rewindBusy = null;
     this.sheetPick = 0;
@@ -174,7 +166,7 @@ export default class MyClaude extends View {
   start(p, cx) {
     this.p = p;
     sweepPictures();
-    if (p.shown) this.shown = p.shown;
+    if (p.shown) this.pos.rows(p.shown);
     this.slot = String(p.slot)
       .toLowerCase()
       .replace(/[^a-z0-9_-]/g, '-')
@@ -364,10 +356,7 @@ export default class MyClaude extends View {
   // Called when the log brought something new.
   changed() {
     const s = this.session.state;
-    if (this.stick) {
-      this.wantEnd = true;
-      this.keyAt = null;
-    }
+    this.pos.news();
     const lastRow = s.items[s.items.length - 1];
     if (lastRow?.kind === 'user' && lastRow.images?.length && lastRow.id !== this.pictured) {
       this.pictured = lastRow.id;
@@ -607,63 +596,24 @@ export default class MyClaude extends View {
   // While the view follows the conversation, the end is asked for again a few times
   // after the rows last changed.
   settleSoon(cx) {
-    this.settleDue = Date.now() + 1000;
-    if (this.settleArmed) return;
-    this.settleArmed = true;
+    if (!this.pos.settleSoon(Date.now())) return;
     const tick = cx => {
-      if (this.stick && this.keyAt === null) {
-        this.wantEnd = true;
-        this.settleTick = true;
-        cx.notify();
-      }
-      if (Date.now() < this.settleDue) cx.timer.after(220, tick);
-      else this.settleArmed = false;
+      const { redraw, again } = this.pos.settleTick(Date.now());
+      if (redraw) cx.notify();
+      if (again) cx.timer.after(220, tick);
     };
     cx.timer.after(90, tick);
   }
 
+  // To the conversation's end, to stay (scroll.js says what that lets go of).
   sticky() {
-    this.stick = true;
-    this.away = 0;
-    this.awayFrom = null;
-    this.keyAt = null;
-    // The end is the conversation's own, wherever the find bar paged back to.
-    this.skip = 0;
-    this.floor = 0;
-    this.room = false;
-    this.wantEnd = true; // asked for at the next frame, when the last child is known
+    this.pos.follow();
   }
 
-  // Scrolling from the keyboard. The kit can only bring a child of the scroll area into
-  // view, so the keys go by the person's messages: the one before, the one after, the
-  // top, the end.
+  // Scrolling from the keyboard: by the person's messages, the top, the end. A message
+  // comes to the top edge in the next frame, which gives it the view's height.
   scrollKey(what, cx) {
-    if (what === 'bottom') {
-      this.sticky();
-      return cx.notify();
-    }
-    this.userScrolled();
-    const users = this.userCount ?? 0;
-    if (what === 'top' || !users) {
-      this.keyAt = null;
-      this.scroll.scroll_to_item(0);
-      return cx.notify();
-    }
-    let at = this.keyAt ?? users;
-    at = what === 'prev' ? at - 1 : at + 1;
-    if (at >= users) {
-      this.sticky();
-      return cx.notify();
-    }
-    if (at < 0) {
-      this.keyAt = null;
-      this.scroll.scroll_to_item(0);
-      return cx.notify();
-    }
-    // The message comes to the top edge: the next frame puts a probe as tall as the view
-    // at its place and brings that into sight.
-    this.keyAt = at;
-    this.wantProbe = true;
+    if (this.pos.key(what) === 'top') this.scroll.scroll_to_item(0);
     cx.notify();
   }
 
@@ -674,13 +624,9 @@ export default class MyClaude extends View {
     cx.notify();
   }
 
-  // The view left the end by something other than the wheel (a key, a find, a fold): how far
-  // is not known yet. `awayFrom` names the child that was brought to the top edge; the
-  // next frame works the distance out from the heights below it. Until then it is "far".
+  // The view left the end by something other than the wheel (a fold opened or closed).
   userScrolled(child = null) {
-    this.stick = false;
-    this.away = 1e9;
-    this.awayFrom = child ?? 0;
+    this.pos.detach(child);
   }
 
   // -- commands --------------------------------------------------------------------------------
@@ -759,7 +705,8 @@ export default class MyClaude extends View {
       recent: gaps.slice(-90),
       last_arrivals: at.slice(-60),
       kicks: this.kicks ?? [],
-      trace: this.trace ?? [],
+      // The last frames: noted from the first time this is asked for, not before.
+      trace: (this.trace ??= []),
       copies: this.copies ?? null,
       link: this.session.link,
       offset: this.session.offset,
@@ -781,8 +728,9 @@ export default class MyClaude extends View {
       perf: this.perf,
       prose: this.prose,
       phase: this.session.phase,
-      shown: this.shown,
-      skip: this.skip,
+      shown: this.pos.limit,
+      skip: this.pos.skip,
+      following: this.pos.following,
       find: this.find && {
         query: this.find.query,
         stops: this.find.stops.length,
@@ -791,7 +739,7 @@ export default class MyClaude extends View {
         index: this.find.now?.index ?? null,
         busy: this.find.busy,
       },
-      floor: this.floor,
+      floor: this.pos.floor,
     };
     await fs.mkdir(`${appHome()}/data/my-claude`, { recursive: true });
     await fs.writeFile(
@@ -1300,8 +1248,7 @@ export default class MyClaude extends View {
         // The conversation ends before that message again: its words go back to the box.
         this.open.clear();
         this.cache.clear();
-        this.shown = WINDOW;
-        this.skip = 0;
+        this.pos.rows();
         if (!this.composer.text().trim()) this.composer.setText(r.text, cx);
         this.sticky();
       }
@@ -1350,7 +1297,7 @@ export default class MyClaude extends View {
     this.sheet = null;
     this.open.clear();
     this.cache.clear();
-    this.shown = WINDOW;
+    this.pos.rows();
     try {
       await this.session.restart({ resume: id, reason: 'resume' });
     } catch (e) {
@@ -2359,18 +2306,12 @@ export default class MyClaude extends View {
     this.cwd = folderNow;
     this.composer.takeReturned(cx);
     const all = s.items;
-    // `skip` newest rows are left out while the person reads further back than one
-    // frame can draw. Rows that come meanwhile join them: what is read stays in place.
-    if (this.skip > 0 && all.length > (this.rowCount ?? all.length))
-      this.skip += all.length - this.rowCount;
-    this.rowCount = all.length;
-    this.skip = Math.max(0, Math.min(this.skip, Math.max(0, all.length - 1)));
-    const until = all.length - this.skip;
-    if (this.floor >= until) this.floor = 0;
+    const pos = this.pos;
+    const { limit, floor, until } = pos.window(all.length);
     const view = recentRows(this, until < all.length ? all.slice(0, until) : all, {
-      limit: this.shown,
+      limit,
       budget: BUDGET_MS,
-      floor: this.floor,
+      floor,
     });
     const rows = view.elements;
     const from = view.from;
@@ -2422,11 +2363,7 @@ export default class MyClaude extends View {
             .text_color(t.muted)
             .hover(st => st.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => {
-              // The find bar's hold on the window goes, and earlier rows come, in one click.
-              this.floor = 0;
-              if (this.shown < MAX_ROWS) this.shown = Math.min(MAX_ROWS, this.shown + WINDOW);
-              else this.skip += WINDOW;
-              this.stick = false;
+              pos.page('earlier');
               cx.notify();
             })
             .child(div().child(`Show earlier (${from} more)`))
@@ -2446,16 +2383,12 @@ export default class MyClaude extends View {
     // view would not move. For the frame that asks, the message's box is made as tall as
     // the view: bringing that into sight puts the message at the top edge. The next frame
     // gives the box its own height back.
-    this.userCount = view.users.length;
-    if (this.keyAt !== null && this.keyAt >= view.users.length) this.keyAt = null;
+    const keyed = pos.keyRow(view.users);
     // The find bar brings a row to the top edge the same way. The box is exactly as tall
     // as the view, not at least: its row may be taller than the view. It also marks the
     // rows that hold its text, by the box's own style: an element more around a row would
     // change the shape of what the scroll area holds (see findbar.js).
-    const stretch =
-      this.wantProbe && this.keyAt !== null
-        ? (view.users[this.keyAt] ?? -1)
-        : findProbe(this, view, cx);
+    const stretch = keyed >= 0 ? keyed : findProbe(this, view, cx);
     const tall = Math.max(120, Math.round(this.viewH || (this.size.height || 700) - 150));
     rows.forEach((row, index) => {
       const box = this.find
@@ -2464,11 +2397,10 @@ export default class MyClaude extends View {
       if (index !== stretch) return void kids.push(box);
       this.scroll.scroll_to_item(kids.length);
       // This child is at the top edge now: the distance to the end is what lies below it.
-      if (this.awayFrom !== null) this.awayFrom = kids.length;
+      pos.atTop(kids.length);
       kids.push(box.h(tall).flex_none().overflow_hidden());
       cx.timer.after(30, cx => cx.notify());
     });
-    this.wantProbe = false;
     for (const m of pending)
       kids.push(
         wrap(
@@ -2489,7 +2421,7 @@ export default class MyClaude extends View {
             )
         )
       );
-    if (this.skip > 0)
+    if (pos.skip > 0)
       kids.push(
         wrap(
           h_flex()
@@ -2505,23 +2437,20 @@ export default class MyClaude extends View {
             .text_color(t.muted)
             .hover(st => st.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => {
-              this.skip = Math.max(0, this.skip - WINDOW);
-              if (!this.skip) this.sticky();
+              pos.page('later');
               cx.notify();
             })
-            .child(div().child(`Show later (${this.skip} newer)`))
+            .child(div().child(`Show later (${pos.skip} newer)`))
         )
       );
-    if (working && !this.skip) kids.push(wrap(working));
+    if (working && !pos.skip) kids.push(wrap(working));
     // An element has one place: with nothing said yet the note goes under the greeting.
     if (stopped && !empty) kids.push(wrap(stopped));
-    // While the keys walk the messages, the end has room for the last one to reach the top;
-    // the same for the row the find bar went to (`room`).
     kids.push(
       div()
         .id(`${this.key}-end`)
         .w_full()
-        .h(this.keyAt !== null || this.room ? tall : 20)
+        .h(pos.endRoom ? tall : 20)
         .flex_none()
     );
     const shownKids = empty
@@ -2534,29 +2463,24 @@ export default class MyClaude extends View {
           div().id(`${this.key}-end`).w_full().h(1).flex_none(),
         ]
       : kids;
-    this.endIndex = shownKids.length - 1;
-    this.heights.length = shownKids.length; // each child's height, as the layout reports it
-    // While the view follows the conversation, a frame whose rows differ from the last
-    // one's asks for the end again: rows drawn late (a long conversation fills in over a
-    // few frames) and rows that grew push it away. A frame with the same rows leaves the
-    // view where the person may have dragged it.
+    const endIndex = shownKids.length - 1;
+    pos.children(shownKids.length);
+    // What this frame holds, in a word: while the view follows the conversation, a frame
+    // that differs from the last one asks for the end again.
     const last = all[all.length - 1];
     const drawn = `${shownKids.length}|${from}|${view.cut}|${last?.id}|${last?.rev}|${Boolean(working)}|${s.asks.length}`;
-    const asked = this.wantEnd || (this.stick && this.keyAt === null && drawn !== this.drawn);
-    if (asked) {
-      this.wantEnd = false;
-      this.scroll.scroll_to_item(this.endIndex);
-      if (!this.settleTick) this.settleSoon(cx);
+    const end = pos.drew(drawn);
+    if (end.ask) this.scroll.scroll_to_item(endIndex);
+    if (end.settle) this.settleSoon(cx);
+    // Frames are noted once the `stats` command asked for them (how the end was followed).
+    if (this.trace) {
+      this.trace.push([Date.now() % 100000, drawn, end.ask ? 1 : 0, endIndex, Date.now() - began]);
+      if (this.trace.length > 60) this.trace.shift();
     }
-    this.settleTick = false;
-    (this.trace ??= []).push([Date.now() % 100000, drawn, asked ? 1 : 0, this.endIndex, Date.now() - began]);
-    if (this.trace.length > 60) this.trace.shift();
-    this.drawn = drawn;
     const queue = this.queue(t);
     const todos = this.todos(t);
     this.perf.render = Date.now() - began;
-    // A frame that came close to the app's limit gets fewer rows next time.
-    if (this.perf.render > 36 && this.shown > 16) this.shown = Math.max(16, this.shown - 8);
+    if (this.perf.render > 36) pos.tighten();
     this.perf.worst = Math.max(this.perf.worst, this.perf.render);
     this.perf.frames += 1;
     return v_flex()
@@ -2589,31 +2513,8 @@ export default class MyClaude extends View {
               .overflow_y_scrollbar()
               .track_scroll(this.scroll)
               .on_scroll_wheel((e, cx) => {
-                // How far the view is from the end, counted from the wheel (the kit does
-                // not say where a scroll area stands). It cannot be further than there is
-                // to scroll: without that bound, wheeling past the top was counted too, and
-                // the end was never "reached" again.
-                const dy = e?.delta?.y ?? 0;
-                const all = this.heights.reduce((sum, h) => sum + (h ?? 0), 0);
-                const room = Math.max(0, all - (this.viewH || 0));
-                if (this.awayFrom !== null) {
-                  // After a jump: the rows from the one at the top edge down, less a view.
-                  const below = this.heights
-                    .slice(this.awayFrom)
-                    .reduce((sum, h) => sum + (h ?? 0), 0);
-                  this.away = Math.max(0, below - (this.viewH || 0));
-                  this.awayFrom = null;
-                }
-                this.away = Math.min(room, Math.max(0, this.away + dy));
-                // The end of the rows drawn is the conversation's end only when nothing
-                // newer is paged out: with rows held back, the bottom is not "latest".
-                const stick = this.away < 4 && !this.skip;
-                if (stick === this.stick) return;
-                // Following again is one thing, wherever it starts: the window, the find
-                // bar's hold and the key walk are all let go.
-                if (stick) this.sticky();
-                else this.stick = false;
-                cx.notify(); // the "Latest" button comes and goes with it
+                // The "Latest" button comes and goes with following the end.
+                if (pos.wheel(e?.delta?.y ?? 0, this.viewH || 0)) cx.notify();
               })
               .on_mouse_down('left', (_e, cx) => {
                 if (this.composer.picker) {
@@ -2624,12 +2525,12 @@ export default class MyClaude extends View {
               .children(
                 shownKids.map((kid, i) =>
                   kid.on_size_change(size => {
-                    this.heights[i] = size.height;
+                    pos.sized(i, size.height);
                   })
                 )
               )
           )
-          .when(!this.stick && !empty, el =>
+          .when(pos.latest && !empty, el =>
             el.child(
               h_flex()
                 .absolute()

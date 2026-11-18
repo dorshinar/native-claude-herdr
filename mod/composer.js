@@ -1039,6 +1039,7 @@ export class Composer {
         images,
         files: others,
         local: { images: shown },
+        takeBack: true, // the person's own message brings a handed-off conversation back
       });
       if (text.trim())
         this.sent = [text, ...this.sent.filter(p => p !== text)].slice(0, 50);

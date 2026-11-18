@@ -353,7 +353,7 @@ export default class MyClaude extends View {
       this.refreshSoon();
     }
     const busy = isBusy(s);
-    if (busy) this.handedOff = false;
+    if (busy) this.session.handedOff = false;
     // The person's status line is asked for again when a turn ends, and once at the start.
     if (
       s.settings?.statusLine &&
@@ -819,8 +819,8 @@ export default class MyClaude extends View {
       // One process per conversation: this pane's stops before the terminal's starts.
       // With no conversation yet (nobody logged in, say) the terminal starts a plain one.
       if (s.session.id) {
-        await this.session.send({ op: 'stop' }).catch(() => {});
-        this.handedOff = true;
+        await this.session.send({ op: 'stop' }, 30000, { revive: false }).catch(() => {});
+        this.session.handedOff = true;
         this.sticky();
       }
       run('terminal.open', {
@@ -2158,7 +2158,7 @@ export default class MyClaude extends View {
         ? `Claude Code stopped (exit ${code})`
         : s.run.exit?.error
         ? `Claude Code did not start: ${s.run.exit.error}`
-        : this.handedOff
+        : this.session.handedOff
           ? 'This conversation went to a terminal. A message here brings it back: quit Claude there first.'
           : 'This conversation is asleep. Send a message to wake it.';
     return v_flex()
@@ -2205,6 +2205,7 @@ export default class MyClaude extends View {
                         reason: 'wake',
                       });
                     else {
+                      this.session.handedOff = false;
                       await this.session.ensure();
                       this.session.wake?.();
                     }
@@ -2216,7 +2217,7 @@ export default class MyClaude extends View {
               )
               .child(
                 div().child(
-                  failed ? 'Restart' : this.handedOff ? 'Continue here' : 'Wake'
+                  failed ? 'Restart' : this.session.handedOff ? 'Continue here' : 'Wake'
                 )
               )
           )

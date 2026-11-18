@@ -103,7 +103,9 @@ export function colorTone(name, t) {
 
 // Names whose values are not for a screen someone may be looking over.
 const SECRET =
-  /TOKEN(?!S)|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|AUTH|HEADERS|COOKIE|PRIVATE/i;
+  /TOKEN(?!S)|SECRET|PASS(WORD|WD)?\b|PASS_|_PASS|CREDENTIAL|KEY\b|_KEY|KEY_|API_?KEY|APIKEY|AUTH|HEADERS|COOKIE|PRIVATE|\bPAT\b|_PAT\b|DSN|WEBHOOK|HELPER/i;
+// A value that carries its own secret whatever it is called: a URL with a user and password.
+const SECRET_VALUE = /:\/\/[^/\s:@]+:[^/\s@]+@/;
 const HIDDEN = '•••••• (hidden)';
 
 const SOURCES = {
@@ -215,7 +217,8 @@ const APPLIED = [
 // One value as a short line of text. `name` is the key it is under (a secret's is hidden).
 export function settingValue(value, name = '', max = 140) {
   if (value === null || value === undefined) return '';
-  if (name && SECRET.test(name) && typeof value === 'string') return HIDDEN;
+  if (typeof value === 'string' && ((name && SECRET.test(name)) || SECRET_VALUE.test(value)))
+    return HIDDEN;
   if (typeof value === 'boolean') return value ? 'yes' : 'no';
   if (typeof value === 'string')
     return value === '' ? '(empty)' : cut(value, max);
@@ -308,7 +311,7 @@ function settingRows(key, value) {
       `${key}.${sub}`,
       settingValue(v, sub),
     ]);
-  return [[key, settingValue(value)]];
+  return [[key, settingValue(value, key)]];
 }
 
 // A `get_settings` reply ({ effective, sources, applied }) as groups of rows to read:

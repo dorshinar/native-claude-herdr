@@ -195,6 +195,7 @@ async function loadPlugins(v, screen, cx) {
 
 // `force`: reload although it changes Claude's tools (the prompt cache is then read anew).
 async function reloadPlugins(v, screen, cx, force) {
+  if (screen.busy) return; // one at a time: a second click while it reloads does nothing
   screen.busy = 'plugins';
   screen.said = null;
   cx.notify();
@@ -265,6 +266,7 @@ async function reloadPlugins(v, screen, cx, force) {
 }
 
 async function reloadSkills(v, screen, cx) {
+  if (screen.busy) return;
   screen.busy = 'skills';
   screen.said = null;
   cx.notify();

@@ -103,11 +103,23 @@ def find_transcript(session_id, cwd=None):
     return None
 
 
-def auto_is_default():
+def is_private(request):
+    """Whether a request only reads something for the pane to show. Its answer stays out
+    of the log: settings and MCP configs hold tokens, some answers are megabytes, and the
+    log is kept on disk, sent whole to the pane's computer and read by every reducer
+    (which took a sandbox answer's `mode` for the permission mode)."""
+    sub = str((request or {}).get("subtype") or "")
+    return sub.startswith("get_") or sub in ("mcp_status", "list_permission_rules", "side_question",
+                                              "export_conversation", "file_suggestions", "read_file",
+                                              "list_directory")
+
+
+def auto_is_default(env=None):
     """Whether a terminal session of this person starts in auto mode when nothing says
     otherwise. Claude Code does that for accounts it offers auto mode to, tells them once,
-    and notes that it told them; a headless session starts in "ask" all the same."""
-    home = os.environ.get("CLAUDE_CONFIG_DIR")
+    and notes that it told them; a headless session starts in "ask" all the same. `env` is
+    the environment Claude Code runs in: it may name another config folder."""
+    home = (env or os.environ).get("CLAUDE_CONFIG_DIR")
     path = os.path.join(home, ".claude.json") if home else os.path.expanduser("~/.claude.json")
     return bool((read_json(path, {}) or {}).get("hasSeenAutoDefaultNotice"))
 
@@ -763,7 +775,11 @@ def cmd_plugins(args):
     cwd = os.path.abspath(os.path.expanduser(args.get("cwd") or os.getcwd()))
     if not os.path.isdir(cwd):
         cwd = os.path.expanduser("~")
-    claude = find_claude()
+    # As the daemon runs Claude Code: with the person's shell environment (an nvm or npm
+    # install is on no other PATH).
+    env, _ = login_env()
+    claude = find_claude_in(env)
+    cwd = os.path.realpath(cwd)
     if isinstance(args.get("details"), str):
         name = args["details"]
         if not re.fullmatch(r"[\w.@:+-]{1,200}", name):
@@ -771,7 +787,7 @@ def cmd_plugins(args):
             return
         try:
             res = subprocess.run([claude, "plugin", "details", name], cwd=cwd, capture_output=True, text=True, timeout=40,
-                                 stdin=subprocess.DEVNULL)
+                                 stdin=subprocess.DEVNULL, env=env)
             text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", res.stdout or "").strip()
             print(json.dumps({"text": text[:20000]} if res.returncode == 0 and text
                              else {"error": (res.stderr or res.stdout or "no answer").strip().split("\n")[-1][:300]}))
@@ -781,13 +797,18 @@ def cmd_plugins(args):
     out = {"cwd": cwd, "installed": None, "about": {}, "markets": {}}
     try:
         res = subprocess.run([claude, "plugin", "list", "--json"], cwd=cwd, capture_output=True, text=True, timeout=40,
-                             stdin=subprocess.DEVNULL)
+                             stdin=subprocess.DEVNULL, env=env)
+        if res.returncode != 0:
+            raise RuntimeError((res.stderr or res.stdout or "exit %d" % res.returncode).strip().split("\n")[-1])
         listed = json.loads(res.stdout)
         if isinstance(listed, list):
             # An install made for another project's folder is not this session's.
             def here(p):
                 project = p.get("projectPath")
-                return not project or cwd == project or cwd.startswith(str(project).rstrip("/") + "/")
+                if not project:
+                    return True
+                project = os.path.realpath(str(project))
+                return cwd == project or cwd.startswith(project.rstrip("/") + "/")
 
             listed = [p for p in listed if isinstance(p, dict)]
             out["installed"] = [p for p in listed if here(p)][:400]
@@ -865,7 +886,7 @@ def cmd_notes(args):
     if not best:
         print(json.dumps(dict(out, missing=True)))
         return
-    print(json.dumps(dict(out, text="".join(best["sections"][:limit]), count=len(best["sections"]), shown=min(limit, len(best["sections"])),
+    print(json.dumps(dict(out, text="".join(best["sections"][:limit]), count=min(60, len(best["sections"])), shown=min(limit, len(best["sections"])),
                           at=best["at"], where=best["where"])))
 
 
@@ -997,6 +1018,7 @@ class Daemon:
         self.env = None
         self.env_from = None
         self.quiet = {}  # request ids whose answers are handled here and kept out of the log
+        self.defaulted = None  # a mode the daemon itself asked for, until Claude Code confirms it
         self.reported = None
 
     def report(self, state, kind=None):
@@ -1206,8 +1228,13 @@ class Daemon:
         if wait:
             waiter = [threading.Event(), None]
             self.waiters[rid] = waiter
+        # A question asked for a sheet is answered to the one who asked and nowhere else.
+        private = is_private(request)
+        if private:
+            self.quiet[rid] = "private"
         self.write({"type": "control_request", "request_id": rid, "request": request})
-        self.log.append("u", {"type": "control_request", "request_id": rid, "request": request})
+        if not private:
+            self.log.append("u", {"type": "control_request", "request_id": rid, "request": request})
         if not waiter:
             return {"request_id": rid}
         waiter[0].wait(wait)
@@ -1283,7 +1310,11 @@ class Daemon:
             elif sub == "status":
                 if msg.get("permissionMode"):
                     self.mode = msg["permissionMode"]
-                    self.opts["mode"] = self.mode
+                    # The daemon's own start-in-auto is not the person's choice to keep.
+                    if self.defaulted == self.mode:
+                        self.defaulted = None
+                    else:
+                        self.opts["mode"] = self.mode
                     changed = True
             elif sub == "session_state_changed":
                 self.state = msg.get("state") or self.state
@@ -1319,7 +1350,12 @@ class Daemon:
                 # The person's own defaults: model and effort Claude Code takes from the
                 # settings by itself. The mode it does not, headless: a pane that named none,
                 # with no defaultMode set, starts where a terminal would.
-                if not self.opts.get("mode") and not default_mode and self.mode in (None, "default") and auto_is_default():
+                # Only on a real answer (a failed one says nothing about defaultMode), and
+                # never kept as the person's choice: it is worked out again at every start.
+                ran_in = dict(self.env or {}, **{str(k): str(v) for k, v in (self.opts.get("env") or {}).items()})
+                if (resp.get("subtype") == "success" and not self.opts.get("mode") and not default_mode
+                        and self.mode in (None, "default") and auto_is_default(ran_in)):
+                    self.defaulted = "auto"
                     self.control({"subtype": "set_permission_mode", "mode": "auto"}, quiet="mode")
                 return
             if what == "context":
@@ -1339,6 +1375,12 @@ class Daemon:
                     self.save()
                     self.note("moved", cwd=where, worktree=True)
                     threading.Thread(target=self.note_branch, daemon=True).start()
+                return
+            if what == "private":
+                waiter = self.waiters.get(resp.get("request_id"))
+                if waiter:
+                    waiter[1] = resp
+                    waiter[0].set()
                 return
             if what:
                 return

@@ -1471,8 +1471,19 @@ function controlResponse(state, resp) {
   if (r.claude_code_version) state.session.version = r.claude_code_version;
   if (r.session_state && state.run.state === 'starting')
     state.run.state = r.session_state === 'idle' ? 'idle' : state.run.state;
-  if (r.mode) state.session.mode = r.mode;
+  // The answer to set_permission_mode. Other answers have a `mode` of their own (a
+  // sandbox's is "regular"): only a permission mode is taken.
+  if (PERMISSION_MODES.has(r.mode)) state.session.mode = r.mode;
 }
+
+const PERMISSION_MODES = new Set([
+  'default',
+  'acceptEdits',
+  'plan',
+  'auto',
+  'bypassPermissions',
+  'dontAsk',
+]);
 
 // -- what the pane itself sent ------------------------------------------------------------------
 

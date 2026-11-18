@@ -32,6 +32,9 @@ const BOOT = [
   '            try:',
   '                if time.time()-os.path.getmtime(os.path.join(d,n))>86400: os.unlink(os.path.join(d,n))',
   '            except OSError: pass',
+  'if os.path.exists(p):',
+  '    try: os.utime(p,None)',
+  '    except OSError: pass',
   "print(p if os.path.exists(p) else '')",
 ].join('\n');
 
@@ -504,7 +507,11 @@ export class Session {
   }
 
   // One command for the daemon; restarts a daemon that is gone, once.
-  async send(cmd, timeout = 30000, { revive = true } = {}) {
+  // `revive: false`: a daemon that is gone stays gone (the reply says `dead`).
+  // `takeBack`: the one thing that may start a conversation here again after it was handed
+  // to a terminal, where a second Claude Code on the same session would write the same
+  // file: the person's own message, or the "Continue here" button.
+  async send(cmd, timeout = 30000, { revive = true, takeBack = false } = {}) {
     // A pane that shows a recorded log has nobody to send to.
     if (this.recorded) return { ok: true, recorded: true };
     const args = ['send', this.slot, b64(JSON.stringify(cmd))];
@@ -514,7 +521,12 @@ export class Session {
       'sending'
     );
     if (reply.dead && !revive) return reply;
+    if (reply.dead && this.handedOff && !takeBack)
+      throw new Error(
+        'this conversation is in a terminal: a message here brings it back (quit Claude there first)'
+      );
     if (reply.dead) {
+      this.handedOff = false;
       await this.ensure();
       this.wake?.();
       reply = await this.guard(
@@ -529,7 +541,7 @@ export class Session {
   }
 
   // A message from the box. Shown at once; the log confirms it.
-  async user({ text, images, files, local, priority }) {
+  async user({ text, images, files, local, priority, takeBack = false }) {
     const uuid = newUuid();
     const entry = {
       uuid,
@@ -542,15 +554,19 @@ export class Session {
     };
     this.outbox.push(entry);
     try {
-      await this.send({
-        op: 'user',
-        uuid,
-        text,
-        images: entry.images,
-        files: entry.files,
-        local: entry.local,
-        priority,
-      });
+      await this.send(
+        {
+          op: 'user',
+          uuid,
+          text,
+          images: entry.images,
+          files: entry.files,
+          local: entry.local,
+          priority,
+        },
+        30000,
+        { takeBack }
+      );
     } catch (e) {
       entry.failed = String(e?.message ?? e);
       throw e;

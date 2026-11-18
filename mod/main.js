@@ -327,15 +327,20 @@ export default class MyClaude extends View {
     }
     const busy = isBusy(s);
     if (busy) this.session.handedOff = false;
-    // Claude Code waits for a word on a folder nobody trusted yet: asked once per folder.
-    if (s.run.untrusted && this.trustAsked !== s.run.untrusted && !this.p.fixture) {
+    // Claude Code waits for a word on a folder nobody trusted yet: asked by itself once
+    // each time the daemon says so, taking the keyboard only as a card would. Closed
+    // without an answer, the question is there again at the next message (`askTrust`).
+    if (!s.run.untrusted) {
+      this.trustAsked = null;
+      // Answered elsewhere (another pane of this conversation): nothing left to ask.
+      if (this.sheet?.what === 'trust' && this.sheet.start) {
+        const had = this.sheetFocus.is_focused();
+        this.sheet = null;
+        if (had) this.composer.focus();
+      }
+    } else if (this.trustAsked !== s.run.untrusted && !this.p.fixture) {
       this.trustAsked = s.run.untrusted;
-      openSheet(
-        this,
-        'trust',
-        { path: s.run.untrusted, directory: s.run.untrusted, root: null, start: true },
-        cx
-      );
+      this.trustQuestion(s.run.untrusted, cx, this.keyboardFree());
     }
     // The person's status line is asked for again when a turn ends, and once at the start.
     if (
@@ -507,6 +512,20 @@ export default class MyClaude extends View {
       title: s.session.title ?? null,
       cwd: this.cwd ?? this.p.cwd ?? null,
     };
+  }
+
+  // Whether what appears by itself (a card, the folder question) may take the keyboard:
+  // only from this pane's own empty box. Someone typing there, in a terminal or another
+  // pane, in the find bar or the prompt search, keeps it: their next key would have been
+  // its answer.
+  keyboardFree() {
+    return (
+      this.composer.empty() &&
+      this.composer.hasFocus &&
+      !this.composer.search &&
+      !this.find &&
+      !this.fieldFocus
+    );
   }
 
   // The keyboard comes from outside the pane (an agent key, a row of an agent list): to
@@ -754,6 +773,36 @@ export default class MyClaude extends View {
     cx.notify();
   }
 
+  // The question about the folder Claude Code waits to be trusted in, on screen: opened,
+  // or the one that is open. `keyboard`: whether it takes the keyboard; when it does, its
+  // first moment starts again (it takes no Enter in it).
+  trustQuestion(folder, cx, keyboard) {
+    const open = this.sheet?.what === 'trust' && this.sheet.start ? this.sheet : null;
+    if (!open || open.directory !== folder)
+      return void openSheet(
+        this,
+        'trust',
+        { path: folder, directory: folder, root: null, start: true, keyboard },
+        cx
+      );
+    if (keyboard) {
+      open.shownAt = Date.now();
+      this.sheetFocus.focus();
+    }
+    cx.notify();
+  }
+
+  // A message is on its way to Claude: true when the folder still waits for the person's
+  // word (the daemon takes no message until then), and the question is on screen again.
+  // An Enter in the box is the person's own, so the question takes the keyboard from it;
+  // a `send` that came as a command while they type elsewhere only shows it.
+  askTrust(cx) {
+    const folder = this.session.state.run.untrusted;
+    if (!folder || this.p.fixture) return false;
+    this.trustQuestion(folder, cx, this.composer.hasFocus);
+    return true;
+  }
+
   // "Trust" on the folder question: for a move (/cd) Claude Code records the answer itself;
   // for the folder a pane starts in, the daemon does, and starts Claude Code.
   async acceptTrust(cx) {
@@ -764,7 +813,10 @@ export default class MyClaude extends View {
     try {
       await this.session.send({ op: 'trust', cwd: ask.directory }, 60000);
     } catch (e) {
+      // Not answered after all: the question is back, under the line that says why.
       this.error = `Not started: ${e?.message ?? e}`;
+      if (this.session.state.run.untrusted === ask.directory)
+        this.trustQuestion(ask.directory, cx, true);
     }
     cx.notify();
   }

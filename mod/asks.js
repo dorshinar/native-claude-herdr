@@ -1047,22 +1047,13 @@ export class Asks {
       }
   }
 
-  // Decided once, when the card arrives. It takes the keyboard only from this pane's
-  // own empty box: someone typing in a terminal or another pane, in the find bar or the
-  // prompt search, keeps it (their next key would have answered the card), and a click
-  // into the box later stays in the box.
+  // Decided once, when the card arrives: it takes the keyboard only where the pane lets
+  // what appears by itself have it (`keyboardFree`), and a click into the box later stays
+  // in the box.
   arrive(ask, cx) {
     if (this.met === ask.id || checking()) return;
     this.met = ask.id;
-    const v = this.v;
-    if (
-      v.composer.empty() &&
-      v.composer.hasFocus &&
-      !v.composer.search &&
-      !v.find &&
-      !v.fieldFocus
-    )
-      cx.timer.after(0, () => this.focus(ask));
+    if (this.v.keyboardFree()) cx.timer.after(0, () => this.focus(ask));
   }
 
   // The keyboard to a card: a form's first field, else the card itself.

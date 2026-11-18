@@ -790,6 +790,7 @@ export class Composer {
       this.setText(text, cx);
       return;
     }
+    const typed = text;
     // What was folded away when it was pasted goes out in full.
     text = expandPastes(text, this.pastes);
     // A prompt Claude waits on takes the text as its answer.
@@ -831,6 +832,9 @@ export class Composer {
         return;
       }
     }
+    // A folder nobody trusted yet takes no message: its question comes back instead, and
+    // the words stay in the box for after it.
+    if (this.v.askTrust(cx)) return void this.setText(typed, cx);
     this.clear(cx);
     this.sending += 1;
     this.v.sticky();

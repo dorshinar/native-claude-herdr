@@ -16,9 +16,12 @@
 //   waiting, failed, tells   its words while it reads, when it cannot, and for what a
 //                   sleeping conversation cannot tell
 //
-// While one is open, v.sheet = { what, pick, kept, …its own state }:
+// While one is open, v.sheet = { what, pick, kept, shownAt, …its own state }:
 //   pick   the row of its list the arrows are on
 //   kept   what it keeps from one opening to the next, for as long as the pane lives
+//   shownAt   when it opened
+//   keyboard  false in what it was opened with: this opening leaves the keyboard where it
+//             is (a sheet that opens by itself, while someone types)
 //   loading, asleep, error   where its reading stands: drawn here, the same for every sheet
 //
 // Nothing here wakes a sleeping conversation by itself. What the pane or the bridge knows
@@ -50,12 +53,13 @@ export function openSheet(v, what, state, cx) {
     what,
     pick: 0,
     kept: ((v.kept ??= {})[what] ??= {}),
+    shownAt: Date.now(),
     ...state,
   };
   const load = 'data' in sheet ? null : loaderOf(entry);
   sheet.loading = Boolean(load && waitingOf(entry));
   v.sheet = sheet;
-  if (entry.keyboard !== false) v.sheetFocus.focus();
+  if (entry.keyboard !== false && sheet.keyboard !== false) v.sheetFocus.focus();
   cx.notify();
   if (load)
     cx.spawn(async cx => {

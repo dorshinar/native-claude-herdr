@@ -1,7 +1,7 @@
 // What the pane says where Claude Code would draw a screen of its terminal UI: plugins,
 // the task list, settings, the sandbox, Chrome, release notes, activity, the session's
 // colour. Pure (no host calls), so it runs under node for the tests; screens.js draws it.
-import { cut, plural, span } from './format.js';
+import { cut, grouped, plural, span } from './format.js';
 
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -37,10 +37,13 @@ export function colorTone(name, t) {
 // -- settings ------------------------------------------------------------------------------------
 
 // Names whose values are not for a screen someone may be looking over.
+// (`_PWD`, not `PWD`: the folder a shell is in is no secret.)
 const SECRET =
-  /TOKEN(?!S)|SECRET|PASS(WORD|WD)?\b|PASS_|_PASS|CREDENTIAL|KEY\b|_KEY|KEY_|API_?KEY|APIKEY|AUTH|HEADERS|COOKIE|PRIVATE|\bPAT\b|_PAT\b|DSN|WEBHOOK|HELPER/i;
-// A value that carries its own secret whatever it is called: a URL with a user and password.
-const SECRET_VALUE = /:\/\/[^/\s:@]+:[^/\s@]+@|[?&](api[_-]?key|key|token|secret|sig|signature|password)=[^&\s]{4,}/i;
+  /TOKEN(?!S)|SECRET|PASS(WORD|WD|PHRASE)?\b|PASS_|_PASS|_PWD\b|CREDENTIAL|KEY\b|_KEY|KEY_|API_?KEY|APIKEY|AUTH|BEARER|HEADERS|COOKIE|PRIVATE|\bPAT\b|_PAT\b|DSN|WEBHOOK|HELPER/i;
+// A value that carries its own secret whatever it is called: a URL with a user and
+// password, a link with a key in it, a token after "Bearer" or "Authorization:".
+const SECRET_VALUE =
+  /:\/\/[^/\s:@]+:[^/\s@]+@|[?&](api[_-]?key|key|token|secret|sig|signature|password)=[^&\s]{4,}|\bbearer\s+[\w.~+/=-]{8,}|\bauthorization:\s*\S+/i;
 const HIDDEN = '•••••• (hidden)';
 
 const SOURCES = {
@@ -149,7 +152,8 @@ const APPLIED = [
   'outsideFileToolWritesBlocked',
 ];
 
-// One value as a short line of text. `name` is the key it is under (a secret's is hidden).
+// One value as a short line of text. `name` is the key it is under: under a secret's name
+// everything is hidden, a list or an object whole (whatever its own keys are called).
 export function settingValue(value, name = '', max = 140) {
   if (value === null || value === undefined) return '';
   if (name && SECRET.test(name) && typeof value !== 'boolean') return HIDDEN;
@@ -160,8 +164,9 @@ export function settingValue(value, name = '', max = 140) {
   if (typeof value === 'number') return String(value);
   if (Array.isArray(value)) {
     if (!value.length) return '(none)';
+    // Item by item: one that carries a secret is hidden, the others show.
     const flat = value.every(x => x === null || typeof x !== 'object')
-      ? value.map(String).join(', ')
+      ? value.map(x => (typeof x === 'string' && SECRET_VALUE.test(x) ? HIDDEN : String(x))).join(', ')
       : null;
     return flat !== null && flat.length <= max
       ? flat
@@ -236,6 +241,9 @@ const SAID = {
 };
 
 function settingRows(key, value) {
+  // Under a secret's name nothing is split into rows: a child's own name says nothing
+  // (`credentials: { github: … }`).
+  if (SECRET.test(key)) return [[key, settingValue(value, key)]];
   if (isObject(value) && SAID[key]) return SAID[key](value);
   if (
     isObject(value) &&
@@ -666,9 +674,6 @@ export function notesStanding(newest, running) {
 }
 
 // -- activity ------------------------------------------------------------------------------------
-
-const grouped = n =>
-  String(Math.round(n ?? 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
 // Claude Code's stats cache as { through, facts, days: [{ date, messages, sessions,
 // tools }], models: [{ name, input, output, cacheRead, cacheWrite }] }.

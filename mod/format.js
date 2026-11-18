@@ -66,6 +66,11 @@ export function bytes(n) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
+// A whole number with its thousands apart: "12,345".
+export function grouped(n) {
+  return String(Math.round(n ?? 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
 // "1 file", "3 files", "2 matches" (`many` where an s does not do).
 export function plural(n, word, many) {
   return `${n} ${n === 1 ? word : (many ?? `${word}s`)}`;
@@ -130,7 +135,7 @@ export function homeOf(path) {
 export function shortPath(path, cwd, home) {
   if (!path || typeof path !== 'string') return '';
   if (cwd && path.startsWith(`${cwd}/`)) return path.slice(cwd.length + 1);
-  const under = home ?? homeOf(path);
+  const under = typeof home === 'string' && home ? home : homeOf(path);
   return under && path.startsWith(`${under}/`)
     ? `~${path.slice(under.length)}`
     : path;

@@ -18,6 +18,7 @@ import {
   stripAnsi,
   tokens,
 } from './format.js';
+import { FRESH_MS } from './asks.js';
 import { MODES } from './input.js';
 import {
   askSheet,
@@ -1496,8 +1497,11 @@ export function askAside(v, question, cx) {
       { subtype: 'side_question', question, history },
       { wait: 90, wake: true }
     );
-    if (got.ok) item.response = got.data.response ?? '';
-    else item.error = `Not answered: ${whyNot(got)}`;
+    // Answered with nothing (Claude Code had no answer to give): said, not an empty line.
+    if (!got.ok) item.error = `Not answered: ${whyNot(got)}`;
+    else if (typeof got.data.response === 'string' && got.data.response.trim())
+      item.response = got.data.response;
+    else item.none = true;
     cx.notify();
   });
 }
@@ -1532,7 +1536,10 @@ function btwSheet(v, t) {
             item.error
               ? div().text_size(SIZE.small).text_color(t.bad).child(item.error)
               : item.response === null
-                ? div().text_size(SIZE.small).text_color(t.dim).child(asideWaits(v.session.state))
+                ? div()
+                    .text_size(SIZE.small)
+                    .text_color(t.dim)
+                    .child(item.none ? 'No answer available.' : asideWaits(v.session.state))
                 : div()
                     .text_size(SIZE.small)
                     .when(Boolean(v.prose), el => el.font_family(v.prose))
@@ -1553,6 +1560,8 @@ function btwSheet(v, t) {
 // v.sheet: { path, directory, root, start } (start: the folder a pane starts in).
 function trustSheet(v, t) {
   const ask = v.sheet;
+  // Enter is its "yes" only while it has the keyboard: the button says so only then.
+  const enter = v.sheetFocus.is_focused() ? '  ⏎' : '';
   return v_flex()
     .w_full()
     .p(12)
@@ -1584,7 +1593,7 @@ function trustSheet(v, t) {
         .child(
           textButton(
             `${v.key}-trust-yes`,
-            ask.start ? 'Trust and start  ⏎' : 'Trust and move  ⏎',
+            `${ask.start ? 'Trust and start' : 'Trust and move'}${enter}`,
             t,
             (_e, cx) => cx.spawn(async cx => v.acceptTrust(cx)),
             { active: true }
@@ -1717,10 +1726,20 @@ defineSheets({
   trust: {
     title: 'Trust this folder?',
     body: trustSheet,
+    // Answered only by a key meant for it, as a card is: no Enter in its first moment (one
+    // on its way was meant for what was there before), and typing goes to the box, where
+    // its Enter is the box's.
     key(v, e, cx) {
-      if (e.key !== 'enter') return;
+      if (e.key === 'enter') {
+        cx.stop_propagation();
+        if (Date.now() - v.sheet.shownAt >= FRESH_MS) cx.spawn(async cx => v.acceptTrust(cx));
+        return;
+      }
+      if (!e.key_char || e.key === 'tab' || e.modifiers?.platform || e.modifiers?.control) return;
       cx.stop_propagation();
-      cx.spawn(async cx => v.acceptTrust(cx));
+      v.composer.focus();
+      v.composer.input.replace(e.key_char);
+      v.composer.changed(cx);
     },
   },
   help: { title: 'Keys and commands', body: helpSheet },

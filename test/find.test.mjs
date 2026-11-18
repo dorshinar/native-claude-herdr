@@ -145,8 +145,23 @@ test('find: lines past "show more" name what opens them', () => {
     'mc-t-tool-tool:x',
     'mc-t-tool-tool:x-out:all',
   ]);
-  // What no click can show is not found.
-  assert.equal(at('line 450 of'), undefined);
+  // By how many pages of "show more" (10 lines show, then 100 a page): at least so many,
+  // and at most so many (ten pages are drawn at once: with more, the line folds away above).
+  assert.deepEqual(at('line 30 of').pages, { 'mc-t-tool-tool:x-out:all': [1, 10] });
+  assert.deepEqual(at('line 3 of').pages, { 'mc-t-tool-tool:x-out:all': [0, 10] });
+  assert.deepEqual(at('line 450 of').open, [
+    'mc-t-tool-tool:x',
+    'mc-t-tool-tool:x-out:all',
+  ]);
+  assert.deepEqual(at('line 450 of').pages, { 'mc-t-tool-tool:x-out:all': [5, 14] });
+  assert.deepEqual(at('line 499 of').pages, { 'mc-t-tool-tool:x-out:all': [5, 14] });
+  // A row stops once, opened as far as its deepest match.
+  const both = stops([
+    ...search(f, [row], 'line 30 of'),
+    ...search(f, [row], 'line 450 of'),
+  ]);
+  assert.equal(both.length, 1);
+  assert.deepEqual(both[0].pages, { 'mc-t-tool-tool:x-out:all': [5, 14] });
 
   const user = {
     id: 'u1',
@@ -311,7 +326,7 @@ test('find: a web search by its answer and by the links that show', () => {
   assert.equal(answer[0].part, 'answer');
   assert.deepEqual(answer[0].open, [id]);
 
-  // 70 results: 10 show, 60 after "show more", the rest never.
+  // 70 results: 10 show, 60 after "show more", the rest after one more.
   const hits = Array.from({ length: 70 }, (_, i) => ({
     title: `Result number ${i + 1}.`,
     url: `https://example.org/page-${i + 1}/`,
@@ -336,7 +351,9 @@ test('find: a web search by its answer and by the links that show', () => {
   assert.deepEqual(at('result number 11.').open, [tool, `${tool}:all`]);
   assert.deepEqual(at('page-12/').open, [tool, `${tool}:all`]);
   assert.deepEqual(at('result number 60.').open, [tool, `${tool}:all`]);
-  assert.equal(at('result number 61.'), undefined);
+  assert.deepEqual(at('result number 10.').pages, {});
+  assert.deepEqual(at('result number 60.').pages, { [`${tool}:all`]: [1, Infinity] });
+  assert.deepEqual(at('result number 61.').pages, { [`${tool}:all`]: [2, Infinity] });
   assert.equal(search(f, [many], 'so many').length, 1);
 });
 
@@ -367,7 +384,7 @@ test('find: a turn that shows nothing is not a stop', () => {
   assert.equal(search(f, [{ ...failed, id: 'turn:y', echo: true }], 'reached 40').length, 0);
 });
 
-test('find: a match deep in a fenced block names its "Show all"', () => {
+test('find: a match deep in a fenced block names its "show more", and how far', () => {
   const code = Array.from({ length: 500 }, (_, i) => `print("line ${i}")`);
   const row = {
     id: 'msg:1',
@@ -381,8 +398,10 @@ test('find: a match deep in a fenced block names its "Show all"', () => {
   assert.deepEqual(at('print("line 39")').open, []);
   assert.deepEqual(at('print("line 40")').open, ['mc-t-md-msg:1-1:all']);
   assert.deepEqual(at('print("line 399")').open, ['mc-t-md-msg:1-1:all']);
-  // Past line 400 nothing shows.
-  assert.equal(at('print("line 400")'), undefined);
+  assert.deepEqual(at('print("line 139")').pages, { 'mc-t-md-msg:1-1:all': [1, 2] });
+  assert.deepEqual(at('print("line 140")').pages, { 'mc-t-md-msg:1-1:all': [2, 3] });
+  // Its last line too: nothing is out of reach.
+  assert.deepEqual(at('print("line 499")').pages, { 'mc-t-md-msg:1-1:all': [5, 6] });
   // The words around it are found as before, as markdown shows them.
   assert.equal(at('before it.').part, 'text');
   assert.deepEqual(at('after it.').open, []);

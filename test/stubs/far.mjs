@@ -27,7 +27,7 @@ export function piece(from, lines = [], more = {}) {
 
 // Time that went by on the far side while a call waited there: the caller's clock has
 // moved on by as much (a held clock moves, a real one is read that much later from now on).
-function passes(ms) {
+export function passes(ms) {
   if (globalThis.__held) globalThis.__held.now += ms;
   else {
     const now = Date.now;

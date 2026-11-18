@@ -14,10 +14,10 @@ import {
 import { div, image } from 'gpui-kit';
 import { appHome, checking, exec, window as appWindow } from 'herdr';
 
-import { COMMANDS, TERMINAL_ONLY, commandNamed } from './commands.js';
+import { COMMANDS, TERMINAL_ONLY, commandNamed, runsHere, terminalOnly } from './commands.js';
 import { promptsWith } from './find.js';
 import { findKeystroke, openFind } from './findbar.js';
-import { baseName, oneLine, tokens } from './format.js';
+import { baseName, joined, oneLine, tokens } from './format.js';
 import {
   MODES,
   applyMention,
@@ -44,7 +44,7 @@ import {
   stepHistory,
   windowTop,
 } from './input.js';
-import { isBusy } from './store.js';
+import { isBusy, shownMode } from './store.js';
 import { ansiRuns } from './tools.js';
 import { upload } from './transport.js';
 import { MOD, SIZE, alpha, icon } from './ui.js';
@@ -256,7 +256,7 @@ export class Composer {
       Boolean(text.trim()),
       Boolean(mention),
       mode === 'slash' || mention ? text : '',
-      Boolean(this.v.session.state.suggestion) && !text,
+      Boolean(this.suggestion) && !text,
     ].join('|');
     if (sign !== this.sign || hadError || this.picker) {
       this.sign = sign;
@@ -465,8 +465,16 @@ export class Composer {
     this.v.escape(cx);
   }
 
+  // The prompt Claude Code suggests next, when it may be offered. It is the model's text,
+  // and Tab then Enter sends it: one that would run a shell line or one of the pane's own
+  // commands (another mode, model or folder, with no card) is never offered.
+  get suggestion() {
+    const text = this.session.state.suggestion;
+    return text && !runsHere(text) ? text : null;
+  }
+
   acceptSuggestion(cx) {
-    const s = this.session.state.suggestion;
+    const s = this.suggestion;
     if (s && !this.text()) this.setText(s, cx);
   }
 
@@ -601,12 +609,32 @@ export class Composer {
     this.setText(picked, cx);
   }
 
-  cycleMode(cx) {
-    const s = this.session.state.session;
-    this.v.setMode(
-      nextMode(s.mode ?? 'default', {
-        bypass: true,
-        auto: (this.session.state.models ?? []).some(m => m.supportsAutoMode),
+  // The entry of the model list for the model in use: the one asked for while its answer
+  // is out, else the one the session named, else (before a first turn names one) the one
+  // this start was told to use. An id is written "…-20251001" or "…@20251001".
+  currentModel() {
+    const s = this.session.state;
+    const models = s.models ?? [];
+    const plain = id => String(id ?? '').replace('@', '-');
+    const id = plain(s.session.modelUsed ?? s.session.model ?? s.settings?.model);
+    return (
+      models.find(x => x.value === s.session.pendingModel) ??
+      (id
+        ? models.find(x => x.resolvedModel && id.startsWith(plain(x.resolvedModel)))
+        : models.find(x => x.value === (s.session.asked ?? this.v.p.opts?.model ?? 'default')))
+    );
+  }
+
+  // Shift+Tab: the next mode. `bypass: false` passes over the mode that asks nothing (a
+  // scripted step never lands there). Auto is a step only where the model in use takes
+  // it: asked of another, it is refused, the mode stays and the walk never gets past it.
+  cycleMode(cx, { bypass = true } = {}) {
+    const models = this.session.state.models ?? [];
+    const current = this.currentModel();
+    return this.v.setMode(
+      nextMode(shownMode(this.session.state), {
+        bypass,
+        auto: current ? Boolean(current.supportsAutoMode) : models.some(m => m.supportsAutoMode),
       }),
       cx
     );
@@ -713,8 +741,9 @@ export class Composer {
     }
     if (items.length) for (const item of items) this.attach(item.path, cx);
     else if (text) {
-      // Into the field that has the keyboard: the search's while it is open.
-      (this.search?.input ?? this.input).replace(text);
+      // Into the field that has the keyboard: the search's while it is open (one line).
+      if (this.search) this.search.input.replace(joined(text));
+      else this.input.replace(text);
       this.changed(cx);
     }
   }
@@ -779,6 +808,7 @@ export class Composer {
       this.setText(text, cx);
       return;
     }
+    const typed = text;
     // What was folded away when it was pasted goes out in full.
     text = expandPastes(text, this.pastes);
     // A prompt Claude waits on takes the text as its answer.
@@ -788,7 +818,7 @@ export class Composer {
       !text.startsWith('/')
     ) {
       this.clear(cx);
-      return this.v.answerWithText(text, cx);
+      return this.v.asks.answerWithText(text, cx);
     }
     // "!" first: a shell command, run in the session's folder and told to Claude.
     if (text.startsWith('!') && !files.length && text.trim().length > 1) {
@@ -815,11 +845,14 @@ export class Composer {
       const known = (this.session.state.commands ?? []).some(c => c.name === command.name);
       if (!known && TERMINAL_ONLY.has(command.name)) {
         this.clear(cx);
-        this.error = `/${command.name} opens a screen in the terminal. /terminal continues this conversation there.`;
+        this.error = terminalOnly(command.name, this.session.state.session.account);
         cx.notify();
         return;
       }
     }
+    // A folder nobody trusted yet takes no message: its question comes back instead, and
+    // the words stay in the box for after it.
+    if (this.v.askTrust(cx)) return void this.setText(typed, cx);
     this.clear(cx);
     this.sending += 1;
     this.v.sticky();
@@ -1228,7 +1261,7 @@ export class Composer {
     const m = this.menu();
     const walks = !this.text() || Boolean(this.past);
     const listContext = Boolean(m) || walks;
-    const modeKey = s.session.mode ?? 'default';
+    const modeKey = shownMode(s);
     const mode = MODES[modeKey] ?? MODES.default;
     const modeColor =
       mode.tone === 'muted' ? t.muted : (t[mode.tone] ?? t.muted);
@@ -1284,11 +1317,7 @@ export class Composer {
           (x.resolvedModel && (s.session.model ?? '').startsWith(x.resolvedModel)),
       }));
     // Thinking effort, where the session's model takes one.
-    const current = (s.models ?? []).find(
-      x =>
-        x.value === s.session.pendingModel ||
-        (x.resolvedModel && (s.session.model ?? '').startsWith(x.resolvedModel))
-    );
+    const current = this.currentModel();
     const levels =
       current?.supportedEffortLevels ??
       (s.models ?? []).find(x => x.supportsEffort)?.supportedEffortLevels ??
@@ -1348,7 +1377,9 @@ export class Composer {
       .on_action(ACTIONS.find, (_e, cx) => openFind(v, cx))
       .on_action(ACTIONS.history, (_e, cx) => this.openSearch(cx))
       .on_action(ACTIONS.newline, (_e, cx) => {
-        (this.search?.input ?? this.input).replace('\n');
+        // The search for earlier prompts is one line: no break is written into it.
+        if (this.search) return;
+        this.input.replace('\n');
         this.changed(cx);
       })
       .on_action(ACTIONS.background, (_e, cx) => cx.spawn(async cx => v.toBackground(null, cx)))
@@ -1500,7 +1531,7 @@ export class Composer {
           .child(send)
       );
 
-    const suggestion = !this.text() && !busy && !asking ? s.suggestion : null;
+    const suggestion = !this.text() && !busy && !asking ? this.suggestion : null;
     const notes = [...(s.pluginStatus?.entries?.() ?? [])];
     // The person's own status line: their command's words, in their colours.
     const status = s.statusLine

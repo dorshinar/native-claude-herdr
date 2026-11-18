@@ -27,9 +27,12 @@ case "$cmd" in
     run "$SB/run.sh status | head -20"
     ;;
   sync)
-    tar czf /tmp/mc-mod.tgz -C "$ROOT/mod" --exclude __pycache__ .
-    hc file write --on "$M" /tmp/mc-mod.tgz < /tmp/mc-mod.tgz >/dev/null
-    run "mkdir -p $SB/mods/my-claude && cd $SB/mods/my-claude && tar xzf /tmp/mc-mod.tgz 2>/dev/null && touch main.js && echo synced"
+    # A name of its own: a fixed one in a shared /tmp could be someone else's file.
+    pack=$(mktemp /tmp/mc-mod.XXXXXX.tgz)
+    tar czf "$pack" -C "$ROOT/mod" --exclude __pycache__ .
+    hc file write --on "$M" "$SB/mod.tgz" < "$pack" >/dev/null
+    rm -f "$pack"
+    run "mkdir -p $SB/mods/my-claude && cd $SB/mods/my-claude && tar xzf $SB/mod.tgz 2>/dev/null && rm -f $SB/mod.tgz && touch main.js && echo synced"
     ;;
   app) run "$SB/run.sh $*" ;;
   sh) run "export HERDR_APP_HOME=$SB HC_SESSION=mc-sandbox; $1" ;;

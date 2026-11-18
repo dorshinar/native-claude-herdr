@@ -9,15 +9,19 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 M=dorshinar-mac
 if [ "${1:-}" != "--check" ]; then
-  tar czf /tmp/mc-mod.tgz -C "$ROOT/mod" --exclude __pycache__ .
-  hc file write --on "$M" /tmp/mc-mod.tgz < /tmp/mc-mod.tgz >/dev/null
+  # Names of their own on both machines: a fixed name in a shared /tmp could be someone
+  # else's file.
+  pack=$(mktemp /tmp/mc-mod.XXXXXX.tgz)
+  tar czf "$pack" -C "$ROOT/mod" --exclude __pycache__ .
+  hc file write --on "$M" Code/dotfiles/herdr-app/mods/.my-claude.tgz < "$pack" >/dev/null
+  rm -f "$pack"
 fi
 hc exec --on "$M" -- sh -c '
   set -e
   D=$HOME/Code/dotfiles/herdr-app/mods/my-claude
   L=$HOME/.config/herdr-app/mods/my-claude
   if [ "$1" != "--check" ]; then
-    mkdir -p "$D" && cd "$D" && tar xzf /tmp/mc-mod.tgz
+    mkdir -p "$D" && cd "$D" && tar xzf "$D/../.my-claude.tgz" && rm -f "$D/../.my-claude.tgz"
     [ -e "$L" ] || ln -s "$D" "$L"
     touch -h "$L"
   fi

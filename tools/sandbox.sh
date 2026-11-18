@@ -26,6 +26,9 @@ export RUST_BACKTRACE=1
 
 x_env() {
   export DISPLAY=":$DISPLAY_NUM"
+  # The display takes only clients that hold its cookie (other users of the machine could
+  # otherwise watch and type into the sandbox app).
+  [ -f "$SB/run/xauth" ] && export XAUTHORITY="$SB/run/xauth"
   unset WAYLAND_DISPLAY
   export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
   export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
@@ -40,7 +43,10 @@ case "$cmd" in
   up)
     mkdir -p "$SB/home" "$SB/run"
     if ! [ -e "/tmp/.X11-unix/X$DISPLAY_NUM" ]; then
-      setsid nohup Xvfb ":$DISPLAY_NUM" -screen 0 "${SIZE}x24" -nolisten tcp >"$SB/run/xvfb.log" 2>&1 &
+      rm -f "$SB/run/xauth"
+      xauth -f "$SB/run/xauth" add ":$DISPLAY_NUM" . "$(mcookie)" 2>/dev/null
+      export XAUTHORITY="$SB/run/xauth"
+      setsid nohup Xvfb ":$DISPLAY_NUM" -screen 0 "${SIZE}x24" -nolisten tcp -auth "$SB/run/xauth" >"$SB/run/xvfb.log" 2>&1 &
       echo $! >"$SB/run/xvfb.pid"
       sleep 1
     fi

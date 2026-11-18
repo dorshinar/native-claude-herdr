@@ -954,6 +954,11 @@ export function askCard(v, ask) {
             choiceButton(v, ask, choice, index, st.cursor === index)
           )
         ),
+      // Said here because the box's own hint is hidden once there is text in it.
+      div()
+        .text_size(SIZE.tiny)
+        .text_color(t.dim)
+        .child('Text in the box, then Enter, answers No with those words.'),
     ]);
   }
   const req = ask.request ?? {};

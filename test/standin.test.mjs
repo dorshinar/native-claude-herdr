@@ -13,102 +13,170 @@ import {
   findPane,
   linesFor,
   machineOf,
+  named,
   orphans,
   placeOf,
   terminalsOf,
   withStandIn,
+  withoutBlock,
 } from '../mod/standin.js';
 
 const MOD = 'my-claude';
-const block = (id, content, more = {}) => ({
-  type: 'block',
-  id,
-  content,
-  ...more,
-});
-// A machine's layout document as Herdr 0.1 writes it: a tab's root is a row of blocks.
+// Ids as the app makes them (seen in a sandbox on Herdr 0.1.21): a letter or two and 32 hex.
+const hex = n => n.toString(16).padStart(2, '0').repeat(16);
+const SP = [`sp${hex(1)}`, `sp${hex(2)}`];
+const TB = [`tb${hex(1)}`, `tb${hex(2)}`, `tb${hex(3)}`];
+const P = [1, 2, 3, 4, 5, 6].map(n => `p${hex(n)}`);
+const NEW = `p${hex(0xee)}`;
+
+// A machine's layout document, copied in its shapes from real ones: a tab's root is a row
+// with the tab's own id, a split is a row or column inside it, a block shows a terminal
+// or a mod. Fields this code never reads (`color`, `keep`, `more`) stand for whatever
+// else a document may carry: they must come through a write untouched.
 const doc = () => ({
+  more: { of: ['the', 'document'] },
   spaces: [
     {
-      id: 'sp1',
-      name: 'one',
+      id: SP[0],
+      name: 'agents',
+      folder: '/tmp/mc-agents',
+      color: 'ansi6',
       tabs: [
         {
-          id: 'tb1',
+          id: TB[0],
           name: '',
           root: {
+            children: [
+              { content: { terminal: 't1' }, id: P[0], type: 'block' },
+            ],
+            id: TB[0],
             type: 'row',
-            id: 'tb1',
-            children: [block('p1', { terminal: 't1' })],
           },
         },
         {
-          id: 'tb2',
+          id: TB[1],
           name: 'claude',
+          keep: [1, { two: null }],
           root: {
-            type: 'row',
-            id: 'tb2',
             children: [
-              block(
-                'p2',
-                { mod: MOD, props: { slot: 'a' } },
-                { size: { weight: 1 } }
-              ),
               {
-                type: 'column',
-                id: 'c1',
+                content: {
+                  mod: MOD,
+                  props: {
+                    cwd: '/tmp/mc-agents',
+                    opts: { model: 'haiku' },
+                    slot: 'a',
+                  },
+                },
+                id: P[1],
+                size: { weight: 0.5 },
+                type: 'block',
+              },
+              {
                 children: [
-                  block('p3', { terminal: 't2' }),
-                  block('p4', { mod: MOD }),
+                  { content: { terminal: 't1k' }, id: P[2], type: 'block' },
+                  {
+                    content: { mod: MOD },
+                    id: P[3],
+                    type: 'block',
+                    hidden: false,
+                  },
                 ],
+                id: `s${hex(9)}`,
+                size: { weight: 0.5 },
+                type: 'column',
               },
             ],
+            id: TB[1],
+            type: 'row',
           },
         },
       ],
     },
     {
-      id: 'sp2',
-      name: 'two',
+      id: SP[1],
+      name: 'farspace',
+      folder: '/tmp/mc-agents',
       tabs: [
         {
-          id: 'tb3',
+          id: TB[2],
           name: '',
           root: {
+            children: [{ content: { mod: MOD }, id: P[4], type: 'block' }],
+            id: TB[2],
             type: 'row',
-            id: 'tb3',
-            children: [block('p5', { mod: MOD })],
           },
         },
       ],
     },
   ],
 });
+const tabOf = (d, id) => d.spaces.flatMap(s => s.tabs).find(t => t.id === id);
 
-test('ids of another machine lose its name', () => {
-  assert.equal(bare('cloudtop/tb2'), 'tb2');
-  assert.equal(bare('tb2'), 'tb2');
-  assert.equal(machineOf('cloudtop/t7'), 'cloudtop');
-  assert.equal(machineOf('t7'), null);
+test('names of another machine, as the app and that machine write them', () => {
+  // What the app showed for a space on machine "far" and what that machine's document held.
+  const seen = [
+    [
+      'far/sp0a0b215d9a2f3a534e39efd478335a8a',
+      'sp0a0b215d9a2f3a534e39efd478335a8a',
+    ],
+    [
+      'far/tb0fab996221d3aa09ee0db9816d2d6a77',
+      'tb0fab996221d3aa09ee0db9816d2d6a77',
+    ],
+    [
+      'far/pe5fa6c9bc1f8a678646e64788f9f8b42',
+      'pe5fa6c9bc1f8a678646e64788f9f8b42',
+    ],
+    ['far/t3', 't3'],
+    ['far/t10', 't10'],
+  ];
+  for (const [app, own] of seen) {
+    assert.equal(bare(app), own);
+    assert.equal(machineOf(app), 'far');
+    assert.equal(named('far', own), app);
+    assert.equal(
+      named('far', app),
+      app,
+      'a name already the app’s stays as it is'
+    );
+  }
+  // This machine's are bare everywhere (addresses are "t" and letters or digits).
+  for (const own of [
+    't1',
+    't19',
+    't1b',
+    't1g',
+    'pc01a09001f0863151bfe7ca3870ca04a',
+  ]) {
+    assert.equal(bare(own), own);
+    assert.equal(machineOf(own), null);
+    assert.equal(named(null, own), own);
+  }
+  // `hc run --on far` answers "far/t5"; the document on far wants "t5".
+  assert.equal(bare('far/t5'), 't5');
+  assert.equal(bare(null), '');
+  assert.equal(machineOf(undefined), null);
 });
 
 test('a pane is found by its slot, or by its tab when it has none', () => {
   assert.deepEqual(findPane(doc(), MOD, { match: p => p.slot === 'a' }), {
-    space: 'sp1',
-    tab: 'tb2',
-    pane: 'p2',
+    space: SP[0],
+    tab: TB[1],
+    pane: P[1],
   });
-  assert.deepEqual(findPane(doc(), MOD, { tab: 'tb2', match: p => !p.slot }), {
-    space: 'sp1',
-    tab: 'tb2',
-    pane: 'p4',
+  assert.deepEqual(findPane(doc(), MOD, { tab: TB[1], match: p => !p.slot }), {
+    space: SP[0],
+    tab: TB[1],
+    pane: P[3],
   });
+  // The app names a tab of another machine with the machine in front.
   assert.deepEqual(
-    findPane(doc(), MOD, { tab: 'cloudtop/tb3', match: p => !p.slot }),
+    findPane(doc(), MOD, { tab: `far/${TB[2]}`, match: p => !p.slot }),
     {
-      space: 'sp2',
-      tab: 'tb3',
-      pane: 'p5',
+      space: SP[1],
+      tab: TB[2],
+      pane: P[4],
     }
   );
   assert.equal(findPane(doc(), MOD, { match: p => p.slot === 'zz' }), null);
@@ -116,47 +184,145 @@ test('a pane is found by its slot, or by its tab when it has none', () => {
   assert.equal(findPane(null, MOD), null);
 });
 
-test('a stand-in goes last in its tab, takes no room, and leaves the rest as it was', () => {
-  const before = doc();
-  const after = withStandIn(before, 'tb2', 't9', 'p9');
-  assert.deepEqual(before, doc(), 'the document given is not changed');
-  const kids = after.spaces[0].tabs[1].root.children;
-  assert.deepEqual(kids.at(-1), {
-    type: 'block',
-    id: 'p9',
-    content: { terminal: 't9' },
-    size: { px: 0 },
-  });
-  kids.pop();
-  assert.deepEqual(after, doc());
-  assert.deepEqual(
-    placeOf(withStandIn(doc(), 'tb2', 't9', 'p9'), 't9').tab,
-    'tb2'
-  );
+test('a stand-in is one block more in one tab, and nothing else in the document moves', () => {
+  for (const tab of TB) {
+    for (const asked of [tab, `far/${tab}`]) {
+      const before = doc();
+      const after = withStandIn(before, asked, 't9', NEW);
+      assert.deepEqual(before, doc(), 'the document given is not changed');
+      // Every field of the document, every other space and every other tab: as they were.
+      assert.deepEqual(Object.keys(after), Object.keys(before));
+      assert.deepEqual(after.more, before.more);
+      assert.equal(after.spaces.length, before.spaces.length);
+      after.spaces.forEach((space, s) => {
+        const was = before.spaces[s];
+        assert.deepEqual({ ...space, tabs: null }, { ...was, tabs: null });
+        assert.equal(space.tabs.length, was.tabs.length);
+        space.tabs.forEach((t, i) => {
+          if (t.id !== tab) return assert.deepEqual(t, was.tabs[i]);
+          // The tab itself: its own fields and its root's, and every child it had.
+          assert.deepEqual(
+            { ...t, root: null },
+            { ...was.tabs[i], root: null }
+          );
+          assert.deepEqual(
+            { ...t.root, children: null },
+            { ...was.tabs[i].root, children: null }
+          );
+          assert.deepEqual(
+            t.root.children.slice(0, -1),
+            was.tabs[i].root.children
+          );
+          assert.deepEqual(t.root.children.at(-1), {
+            type: 'block',
+            id: NEW,
+            content: { terminal: 't9' },
+            size: { px: 0 },
+          });
+        });
+      });
+      // And to the byte: without the block the result is the document that was given.
+      tabOf(after, tab).root.children.pop();
+      assert.equal(JSON.stringify(after), JSON.stringify(before));
+    }
+  }
+  assert.equal(placeOf(withStandIn(doc(), TB[1], 't9', NEW), 't9').tab, TB[1]);
   assert.equal(placeOf(doc(), 't9'), null);
 });
 
-test('a tab that is gone, or made another way, is left alone', () => {
-  assert.equal(withStandIn(doc(), 'tb7', 't9', 'p9'), null);
-  const odd = doc();
-  odd.spaces[0].tabs[1].root = block('p2', { mod: MOD });
-  assert.equal(withStandIn(odd, 'tb2', 't9', 'p9'), null);
-  assert.equal(withStandIn({ spaces: 'no' }, 'tb2', 't9', 'p9'), null);
+test('nothing is written to a document or a tab of an unknown make', () => {
+  const refused = (change, tab = TB[1], terminal = 't9', id = NEW) => {
+    const d = doc();
+    change(d);
+    assert.equal(withStandIn(d, tab, terminal, id), null);
+  };
+  const root = d => tabOf(d, TB[1]).root;
+  refused(() => {}, `tb${hex(7)}`); // no such tab
+  refused(d => (root(d).type = 'column')); // a root that is not the row the app makes
+  refused(d => (root(d).type = 'stack'));
+  refused(d => (root(d).id = 'other'));
+  refused(d => (root(d).children = []));
+  refused(d => delete root(d).children);
+  refused(d => (root(d).children[1].type = 'stack')); // a node the app may read and this does not know
+  refused(d => (root(d).children[1].type = 'blok'));
+  refused(d => delete root(d).children[0].content);
+  refused(d => (root(d).children[0].content = { terminal: 't2', mod: MOD }));
+  refused(d => (root(d).children[0].content = {}));
+  refused(d => (root(d).children[0].size = { px: 'wide' }));
+  refused(d => (root(d).children[0].size = 3));
+  refused(d => delete root(d).children[1].children[0].id);
+  refused(d => root(d).children.push(null));
+  refused(d => d.spaces[1].tabs.push(tabOf(doc(), TB[1]))); // the tab's id twice
+  refused(d => (d.spaces = 'no'));
+  refused(d => delete d.spaces[1].tabs);
+  refused(d => d.spaces.push(null));
+  // A terminal that has a block already, and names that are not the app's.
+  refused(() => {}, TB[1], 't1k');
+  refused(() => {}, TB[1], 'far/t9');
+  refused(() => {}, TB[1], 't9; rm');
+  refused(() => {}, TB[1], 't9', 'p9');
+  refused(() => {}, TB[1], 't9', `far/${NEW}`);
+  assert.equal(withStandIn(null, TB[1], 't9', NEW), null);
+  assert.equal(withStandIn([], TB[1], 't9', NEW), null);
+  // What it does not read may be anything.
+  const d = doc();
+  d.spaces[0].tabs[0].root.children[0].content = { nothing: 'known' };
+  assert.ok(withStandIn(d, TB[1], 't9', NEW));
+});
+
+test('the block is taken out again, and only a block of that make', () => {
+  const placed = withStandIn(doc(), TB[1], 't9', NEW);
+  assert.deepEqual(withoutBlock(placed, NEW), doc());
+  assert.deepEqual(
+    placed,
+    withStandIn(doc(), TB[1], 't9', NEW),
+    'the document given is not changed'
+  );
+  // The app may have moved it into a split.
+  const moved = doc();
+  tabOf(moved, TB[1]).root.children[1].children.push(
+    placed.spaces[0].tabs[1].root.children.at(-1)
+  );
+  assert.deepEqual(withoutBlock(moved, NEW), doc());
+  // Not there; or a pane of the person's with that id: nothing is taken out.
+  assert.equal(withoutBlock(doc(), NEW), null);
+  assert.equal(withoutBlock(doc(), P[0]), null);
+  assert.equal(withoutBlock(doc(), P[1]), null);
+  assert.equal(withoutBlock({ spaces: 'no' }, NEW), null);
 });
 
 test('the terminals of a tab', () => {
-  assert.deepEqual(terminalsOf(doc(), 'tb2'), ['t2']);
-  assert.deepEqual(terminalsOf(withStandIn(doc(), 'cloudtop/tb2', 't9', 'p9'), 'tb2'), ['t2', 't9']);
-  assert.deepEqual(terminalsOf(doc(), 'tb9'), []);
+  assert.deepEqual(terminalsOf(doc(), TB[1]), ['t1k']);
+  assert.deepEqual(
+    terminalsOf(withStandIn(doc(), `far/${TB[1]}`, 't9', NEW), TB[1]),
+    ['t1k', 't9']
+  );
+  assert.deepEqual(terminalsOf(doc(), `tb${hex(7)}`), []);
 });
 
 test('stand-ins whose pane is gone are found', () => {
-  const list = [
-    { address: 't7', pane: 'p2' },
-    { address: 'cloudtop/t8', pane: 'cloudtop/p5' },
-    { address: 't9', pane: 'p77' },
-  ];
-  assert.deepEqual(orphans(doc(), MOD, list), ['t9']);
+  // On this machine and on another: panes as the app names them, labels as that machine does.
+  assert.deepEqual(
+    orphans(
+      [P[1], P[3]],
+      [
+        { address: 't7', pane: P[1] },
+        { address: 't9', pane: P[5] },
+      ]
+    ),
+    ['t9']
+  );
+  assert.deepEqual(
+    orphans(
+      [`far/${P[4]}`],
+      [
+        { address: 'far/t3', pane: P[4] },
+        { address: 'far/t5', pane: 'pdeadbeefdeadbeefdeadbeefdeadbeef' },
+      ]
+    ),
+    ['far/t5']
+  );
+  assert.deepEqual(orphans([], []), []);
 });
 
 test('what a stand-in is told', () => {
@@ -168,13 +334,15 @@ test('what a stand-in is told', () => {
     }),
     ['s state=working:app=claude-code', 't Fix the login bug', 'd /w']
   );
+  // Untitled, it is titled as its program.
   assert.deepEqual(linesFor({ status: 'blocked', kind: 'question' }), [
     's state=blocked:app=claude-code:kind=question',
+    't Claude Code',
   ]);
   // Herdr decides between done and idle itself, by whether the person looked.
   assert.deepEqual(
     linesFor({ status: 'done', kind: 'question', cwd: 'relative' }),
-    ['s state=idle:app=claude-code']
+    ['s state=idle:app=claude-code', 't Claude Code']
   );
 });
 

@@ -6,7 +6,11 @@
 // a terminal into a tab without showing it, so the block is written into the document
 // through the core's own API (`doc.get` / `doc.set`, guarded by the document's version).
 // The stand-in has none of Herdr's labels: without its block it is on no screen, and
-// Herdr neither adopts nor restores it.
+// Herdr neither adopts nor restores it (a block whose terminal is gone, the app drops).
+//
+// The stand-in lives on the machine of the pane's space, whichever machine Claude is on:
+// a tab shows only terminals of its own machine. The app names what is on another machine
+// with the machine in front ("far/t3", "far/p…"); `this.at` holds the bare ids.
 import * as fs from 'fs/promises';
 import {
   appHome,
@@ -19,7 +23,10 @@ import {
   panes,
   props,
   run,
+  setShared,
+  shared,
   terminals,
+  updates,
   window as appWindow,
 } from 'herdr';
 
@@ -31,16 +38,35 @@ import {
   findPane,
   linesFor,
   machineOf,
+  named,
   orphans,
   placeOf,
   terminalsOf,
   withStandIn,
+  withoutBlock,
 } from './standin.js';
 import { newUuid } from './transport.js';
 
 const MOD = 'my-claude';
 const DOC = 'herdr-app';
 const BIG_REQUEST = 30000; // longer than this goes to `hc connect` as a file (an argument holds 128 KiB)
+// Set when the app could not read a layout with a stand-in's block in it: { off, app,
+// why }. No pane writes one again under that version of the app.
+const SWITCH = 'my-claude.agent';
+
+// The app's version, asked once: it does not change while the app runs.
+let version;
+const appVersion = () => {
+  if (version !== undefined) return version;
+  try {
+    version = updates()?.app?.version ?? null;
+  } catch {
+    version = null;
+  }
+  return version;
+};
+const layoutOf = machine =>
+  machines().find(m => (m.name ?? null) === machine)?.layout ?? null;
 
 // One call to herdr-core's API on this machine: `hc connect` speaks it over stdin and
 // stdout. `guard` gives the call a deadline (see Session.guard).
@@ -109,7 +135,13 @@ function bindKeys(cx) {
     const index = FROM_AGENT.findIndex(c => c.action === key.action);
     if (index < 0 || key.section !== 'global') continue;
     try {
-      cx.bind_keys([{ keystroke: key.keys, action: `my_claude_agent_${index}`, context: KEYS }]);
+      cx.bind_keys([
+        {
+          keystroke: key.keys,
+          action: `my_claude_agent_${index}`,
+          context: KEYS,
+        },
+      ]);
     } catch {
       // A key the kit spells another way stays the app's alone.
     }
@@ -124,11 +156,13 @@ export class Agent {
     this.address = null; // the stand-in's terminal, as the app names it
     this.seen = false; // the app shows the stand-in's block among its panes
     this.told = null; // what the stand-in was last told
+    this.written = null; // a block just written, until the app is seen to take it
     this.busy = false;
     this.failures = 0;
     this.retryAt = 0; // after a failure: not before this
     this.lookAt = 0; // while the app does not show the stand-in: looked into again at this time
     this.looks = 0;
+    this.sweepAt = 0;
     this.handed = []; // when the keyboard was last handed to the pane
     this.closed = false;
     this.ownSlot = Boolean(props()?.slot); // else the pane is known by its tab
@@ -136,7 +170,10 @@ export class Agent {
 
   // `agent: false` in a pane's props leaves it out of Herdr's agents.
   get wanted() {
-    return !this.view.p.fixture && !checking() && this.view.p.agent !== false;
+    if (this.view.p.fixture || checking() || this.view.p.agent === false)
+      return false;
+    const off = shared(SWITCH);
+    return !(off?.off && off.app === appVersion());
   }
 
   // True while Herdr hears the pane's state through the stand-in: Herdr then rings and
@@ -146,12 +183,7 @@ export class Agent {
   }
 
   get paneId() {
-    return this.at ? this.named(this.at.pane) : null;
-  }
-
-  // An id or address of the pane's machine, as the app names it.
-  named(id) {
-    return `${this.at.machine ? `${this.at.machine}/` : ''}${bare(id)}`;
+    return this.at ? named(this.at.machine, this.at.pane) : null;
   }
 
   guard(promise, ms, what) {
@@ -165,17 +197,24 @@ export class Agent {
   // The pane's clock and every change of its state come here.
   tick() {
     const v = this.view;
-    if (!this.wanted || this.busy || this.closed) return;
+    if (this.busy || this.closed) return;
+    // A block that was written is watched even after the switch went off.
+    if (this.written && this.check()) return;
+    if (!this.wanted) return;
     // Until its log was read once, a pane does not know how its conversation stands.
     if (!v.session.snapshotAt) return;
     const now = Date.now();
     if (now < this.retryAt) return;
     // The app's own word: the stand-in's block is among the panes while its terminal
-    // lives. Not there (never made, ended, its block taken out by terminal.park or by
-    // another screen's older document): made or put back.
-    this.seen = Boolean(this.address) && panes().some(p => p.terminal === this.address);
-    if (this.seen) this.looks = 0;
-    else if (now >= this.lookAt) return this.work(() => this.attach());
+    // lives. Not there (never made, ended, its machine started again, its block taken
+    // out by terminal.park or by another screen's older document): made or put back.
+    const all = panes();
+    this.seen =
+      Boolean(this.address) && all.some(p => p.terminal === this.address);
+    if (this.seen) {
+      this.looks = 0;
+      if (now >= this.sweepAt) this.sweep(all);
+    } else if (now >= this.lookAt) return this.work(() => this.attach());
     if (!this.address) return;
     const lines = this.lines();
     if (lines.join('\n') !== this.told) this.work(() => this.tell(lines));
@@ -190,7 +229,8 @@ export class Agent {
     // hides the stand-in's: the end of a turn would ring and toast in front of the
     // person. So what starts while the pane is zoomed and in view is not told at all;
     // it is told as soon as the person looks away.
-    const inView = Date.now() - v.lastRender < 1500 && appWindow()?.active !== false;
+    const inView =
+      Date.now() - v.lastRender < 1500 && appWindow()?.active !== false;
     const quiet =
       inView &&
       Boolean(this.told?.startsWith('s state=idle')) &&
@@ -215,7 +255,8 @@ export class Agent {
         this.failures += 1;
         this.error = String(error?.message ?? error);
         // Tried again, ever more rarely: a machine that is away comes back.
-        this.retryAt = Date.now() + Math.min(300000, 4000 * 2 ** Math.min(this.failures, 7));
+        this.retryAt =
+          Date.now() + Math.min(300000, 4000 * 2 ** Math.min(this.failures, 7));
       }
     );
   }
@@ -229,13 +270,21 @@ export class Agent {
     if (!this.ownSlot && !tab) return null;
     const names = tab
       ? [machineOf(tab)]
-      : [...new Set([v.p.machine ?? null, null, ...machines().map(m => m.name ?? null)])];
+      : [
+          ...new Set([
+            v.p.machine ?? null,
+            null,
+            ...machines().map(m => m.name ?? null),
+          ]),
+        ];
     const slotOf = p =>
       String(p.slot ?? '')
         .toLowerCase()
         .replace(/[^a-z0-9_-]/g, '-')
         .slice(0, 28);
-    const match = this.ownSlot ? p => Boolean(p.slot) && slotOf(p) === v.slot : p => !p.slot;
+    const match = this.ownSlot
+      ? p => Boolean(p.slot) && slotOf(p) === v.slot
+      : p => !p.slot;
     for (const machine of names) {
       let doc;
       try {
@@ -250,35 +299,50 @@ export class Agent {
     return null;
   }
 
-  // The pane's stand-in that lives, or null: a terminal that carries the pane's id as
-  // its label. The app's list answers first. A terminal it does not list is asked of the
-  // core: the one this pane started last, and those with a block in the pane's tab (a
-  // second screen may have started it).
-  async standIn(doc) {
-    const { machine, pane, tab } = this.at;
-    const listed = terminals()
+  // The live stand-ins of a machine, from the app's list: [{ address, pane, created }].
+  standIns(machine) {
+    return terminals()
       .filter(
         t =>
-          t.state === 'live' && t.labels?.[LABEL] === pane && machineOf(t.address) === machine
+          t.state === 'live' &&
+          t.labels?.[LABEL] &&
+          machineOf(t.address) === machine
       )
-      .sort((a, b) => (a.created_ms ?? 0) - (b.created_ms ?? 0));
+      .map(t => ({
+        address: t.address,
+        pane: t.labels[LABEL],
+        created: t.created_ms ?? 0,
+      }));
+  }
+
+  // The pane's stand-in that lives, or null: a terminal that carries the pane's id as
+  // its label. The app's list answers first (it has every terminal of every machine it
+  // reaches). One it does not list yet is asked of the core: the terminals that have a
+  // block in the pane's tab.
+  async standIn(doc) {
+    const { machine, pane, tab } = this.at;
+    const listed = this.standIns(machine)
+      .filter(s => s.pane === pane)
+      .sort((a, b) => a.created - b.created);
     // One too many (two screens started one each): the oldest stays.
-    for (const extra of listed.slice(1)) hc(['kill', '--json', extra.address]).catch(() => {});
+    for (const extra of listed.slice(1))
+      hc(['kill', '--json', extra.address]).catch(() => {});
     if (listed[0]) return listed[0].address;
-    const asked = new Set(terminalsOf(doc, tab).map(t => this.named(t)));
-    const kept = localStorage.getItem(`standin:${pane}`);
-    if (kept) asked.add(kept);
-    for (const address of asked) {
-      const result = await this.guard(hc(['get', '--json', address]), 15000, 'hc get').catch(
-        () => null
-      );
-      let terminal = null;
+    for (const terminal of terminalsOf(doc, tab)) {
+      const address = named(machine, terminal);
+      const result = await this.guard(
+        hc(['get', '--json', address]),
+        15000,
+        'hc get'
+      ).catch(() => null);
+      let facts = null;
       try {
-        terminal = result?.code === 0 ? JSON.parse(result.stdout) : null;
+        facts = result?.code === 0 ? JSON.parse(result.stdout) : null;
       } catch {
-        terminal = null;
+        facts = null;
       }
-      if (terminal?.state === 'live' && terminal.labels?.[LABEL] === pane) return address;
+      if (facts?.state === 'live' && facts.labels?.[LABEL] === pane)
+        return address;
     }
     return null;
   }
@@ -289,6 +353,7 @@ export class Agent {
     // Not in a document yet (a pane just made), or not to be told apart: asked again later.
     if (!found) throw new Error('the pane is not in a layout document');
     this.at = found.at;
+    const { machine } = this.at;
     let doc = found.doc;
     let address = await this.standIn(doc.value);
     let made = false;
@@ -296,28 +361,32 @@ export class Agent {
       const lines = this.lines();
       address = await this.start(lines);
       this.told = lines.join('\n');
-      localStorage.setItem(`standin:${this.at.pane}`, address);
       made = true;
     }
     // Its block, written into the tab unless it is there. Another writer (the app, at
     // any change of a space or tab) makes the version stale: read again, then.
     const terminal = bare(address);
     for (let attempt = 0; !placeOf(doc.value, terminal); attempt += 1) {
+      // Only into a layout the app reads now: what it reads after is then this write's doing.
+      if (layoutOf(machine) !== 'ready')
+        throw new Error('the layout is not ready');
       const id = `p${newUuid().replace(/-/g, '')}`;
       const next = withStandIn(doc.value, this.at.tab, terminal, id);
-      if (!next) throw new Error('the tab is not in the layout document as expected');
+      if (!next)
+        throw new Error('the tab is not in the layout document as expected');
       try {
         await this.core('doc.set', {
           name: DOC,
-          on: this.at.machine,
+          on: machine,
           value: next,
           version: doc.version,
         });
+        this.written = { machine, block: id, at: Date.now() };
         made = true;
         break;
       } catch (error) {
         if (error.kind !== 'conflict' || attempt >= 3) throw error;
-        doc = await this.core('doc.get', { name: DOC, on: this.at.machine });
+        doc = await this.core('doc.get', { name: DOC, on: machine });
       }
     }
     this.address = address;
@@ -325,15 +394,56 @@ export class Agent {
     // does not show it, that is looked into ever more rarely.
     this.looks = made ? 0 : this.looks + 1;
     this.lookAt = Date.now() + Math.min(300000, 3000 * 2 ** this.looks);
-    // Stand-ins of panes that are gone from this machine's tabs (the app ended before
-    // their pane could take them along) end here.
-    const all = terminals()
-      .filter(
-        t => t.state === 'live' && t.labels?.[LABEL] && machineOf(t.address) === this.at.machine
-      )
-      .map(t => ({ address: t.address, pane: t.labels[LABEL] }));
-    for (const left of orphans(doc.value, MOD, all))
-      if (left !== address) hc(['kill', '--json', left]).catch(() => {});
+  }
+
+  // After a block was written, the app must go on reading that machine's layout. It
+  // reads a document whole or not at all: should a later version not take a block of
+  // this make, the machine's spaces could not be changed any more. Then the block comes
+  // out again and the switch goes off. True while that is being done.
+  check() {
+    const w = this.written;
+    if (layoutOf(w.machine) === 'unavailable') {
+      if (Date.now() >= this.retryAt) this.work(() => this.undo(w));
+      return true;
+    }
+    if (this.seen || Date.now() - w.at > 20000) this.written = null;
+    return false;
+  }
+
+  async undo(w) {
+    const doc = await this.core('doc.get', { name: DOC, on: w.machine });
+    const next = withoutBlock(doc.value, w.block);
+    if (next)
+      await this.core('doc.set', {
+        name: DOC,
+        on: w.machine,
+        value: next,
+        version: doc.version,
+      });
+    this.written = null;
+    setShared(SWITCH, {
+      off: true,
+      app: appVersion(),
+      why: 'the app could not read a layout with a stand-in block in it',
+      at: Date.now(),
+    });
+    if (this.address) hc(['kill', '--json', this.address]).catch(() => {});
+    this.address = null;
+    this.seen = false;
+  }
+
+  // Stand-ins of this machine whose native pane is gone (closed while its tab was not
+  // shown, or the app ended first) end here. Judged by the app's list of panes, and only
+  // while that list has this pane itself: a machine whose layout is not in says nothing.
+  sweep(all) {
+    this.sweepAt = Date.now() + 20000;
+    const { machine } = this.at;
+    if (!all.some(p => p.pane === this.paneId)) return;
+    const mine = all
+      .filter(p => p.mod === MOD && machineOf(p.pane) === machine)
+      .map(p => p.pane);
+    for (const left of orphans(mine, this.standIns(machine)))
+      if (left !== this.address) hc(['kill', '--json', left]).catch(() => {});
   }
 
   // Starts the stand-in on the machine of the pane's space; answers its address.
@@ -341,14 +451,24 @@ export class Agent {
     const { machine, pane } = this.at;
     const v = this.view;
     const base = ['run', '--bg', '--json', '--no-parent', '--rm'];
-    base.push('--label', `${LABEL}=${pane}`, '--label', `my-claude.slot=${v.slot}`);
+    base.push(
+      '--label',
+      `${LABEL}=${pane}`,
+      '--label',
+      `my-claude.slot=${v.slot}`
+    );
     if (machine) base.push('--on', machine);
     const program = ['--', 'sh', '-c', SCRIPT, 'sh', pane, ...lines];
     // It starts where Claude works when that is on its machine: a space with no other
     // terminal is named after this one's folder.
-    const folder = (v.p.machine ?? null) === machine ? (v.cwd ?? v.p.cwd ?? null) : null;
+    const folder =
+      (v.p.machine ?? null) === machine ? (v.cwd ?? v.p.cwd ?? null) : null;
     let result = folder
-      ? await this.guard(hc([...base, '--cwd', folder, ...program]), 40000, 'hc run')
+      ? await this.guard(
+          hc([...base, '--cwd', folder, ...program]),
+          40000,
+          'hc run'
+        )
       : null;
     if (!result || result.code !== 0)
       result = await this.guard(hc([...base, ...program]), 40000, 'hc run');
@@ -362,7 +482,7 @@ export class Agent {
       throw new Error(
         `could not start the pane's stand-in: ${(result.stderr || result.stdout).trim().split('\n').pop()}`
       );
-    return this.named(address);
+    return named(machine, address);
   }
 
   async tell(lines) {
@@ -393,7 +513,9 @@ export class Agent {
 
   // Runs a command that goes by the agent in front, with the stand-in in front.
   from([name, args]) {
-    const standIn = this.address ? panes().find(p => p.terminal === this.address) : null;
+    const standIn = this.address
+      ? panes().find(p => p.terminal === this.address)
+      : null;
     if (standIn) run('pane.focus', { pane: standIn.pane });
     run(name, args ?? {});
   }
@@ -411,7 +533,8 @@ export class Agent {
     run('pane.focus', { pane: this.paneId });
     // The app focuses the pane as a whole a moment after the command: the keyboard goes
     // to its place inside the pane after that.
-    for (const ms of [40, 160]) cx.timer.after(ms, () => this.view.takeKeyboard());
+    for (const ms of [40, 160])
+      cx.timer.after(ms, () => this.view.takeKeyboard());
   }
 
   // The pane closes. Its stand-in goes with it, unless the pane itself stays: the app

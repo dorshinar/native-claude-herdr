@@ -1649,6 +1649,7 @@ function fromBridge(state, d, at) {
         effort: d.effort ?? null,
         outputStyle: d.outputStyle ?? null,
         defaultMode: d.defaultMode ?? null,
+        model: d.model ?? null, // the one Claude Code will answer with, from the settings
         statusLine: Boolean(d.statusLine),
       };
       if (d.effort && !state.session.effort) state.session.effort = d.effort;

@@ -103,6 +103,7 @@ export default class MyClaude extends View {
     this.skip = 0;
     this.stick = true;
     this.away = 0;
+    this.heights = [];
     this.scroll = ScrollHandle.new();
     this.size = { width: 0, height: 0 };
     this.error = null;
@@ -349,10 +350,10 @@ export default class MyClaude extends View {
       (this.was.busy ||
         !this.statusAsked ||
         this.statusContext !== s.usage.context ||
-        this.statusPlace !== `${s.session.cwd}|${s.session.branch}`)
+        this.statusPlace !== `${s.session.cwd}|${s.session.branch}|${s.settings?.model}`)
     ) {
       this.statusContext = s.usage.context;
-      this.statusPlace = `${s.session.cwd}|${s.session.branch}`;
+      this.statusPlace = `${s.session.cwd}|${s.session.branch}|${s.settings?.model}`;
       this.refreshStatusLine();
     }
     const ask = s.asks[0]?.id ?? null;
@@ -425,7 +426,13 @@ export default class MyClaude extends View {
     // Before the first turn the session has not said its model: the one asked for stands in.
     const wanted = this.p.opts?.model ?? null;
     const alias = (s.models ?? []).find(m => m.value === (wanted ?? 'default'));
-    const id = s.session.modelUsed ?? s.session.model ?? alias?.resolvedModel ?? wanted ?? '';
+    const id =
+      s.session.modelUsed ??
+      s.session.model ??
+      s.settings?.model ??
+      alias?.resolvedModel ??
+      wanted ??
+      '';
     const known = (s.models ?? []).find(
       m => m.resolvedModel && id.replace(/@/, '-').startsWith(m.resolvedModel)
     );
@@ -2375,6 +2382,7 @@ export default class MyClaude extends View {
         ]
       : kids;
     this.endIndex = shownKids.length - 1;
+    this.heights.length = shownKids.length; // each child's height, as the layout reports it
     // While the view follows the conversation, a frame whose rows differ from the last
     // one's asks for the end again: rows drawn late (a long conversation fills in over a
     // few frames) and rows that grew push it away. A frame with the same rows leaves the
@@ -2427,10 +2435,20 @@ export default class MyClaude extends View {
               .items_center()
               .overflow_y_scrollbar()
               .track_scroll(this.scroll)
-              .on_scroll_wheel(e => {
+              .on_scroll_wheel((e, cx) => {
+                // How far the view is from the end, counted from the wheel (the kit does
+                // not say where a scroll area stands). It cannot be further than there is
+                // to scroll: without that bound, wheeling past the top was counted too, and
+                // the end was never "reached" again.
                 const dy = e?.delta?.y ?? 0;
-                this.away = Math.max(0, this.away + dy);
-                this.stick = this.away < 4;
+                const all = this.heights.reduce((sum, h) => sum + (h ?? 0), 0);
+                const room = Math.max(0, all - (this.viewH || 0));
+                this.away = Math.min(room, Math.max(0, this.away + dy));
+                const stick = this.away < 4;
+                if (stick === this.stick) return;
+                this.stick = stick;
+                if (stick) this.wantEnd = true;
+                cx.notify(); // the "Latest" button comes and goes with it
               })
               .on_mouse_down('left', (_e, cx) => {
                 if (this.composer.picker) {
@@ -2438,7 +2456,13 @@ export default class MyClaude extends View {
                   cx.notify();
                 }
               })
-              .children(shownKids)
+              .children(
+                shownKids.map((kid, i) =>
+                  kid.on_size_change(size => {
+                    this.heights[i] = size.height;
+                  })
+                )
+              )
           )
           .when(!this.stick && !empty, el =>
             el.child(

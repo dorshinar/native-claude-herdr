@@ -1282,6 +1282,7 @@ export class Composer {
       s.session.pendingModel ??
       s.session.modelUsed ??
       s.session.model ??
+      s.settings?.model ??
       (s.models ?? []).find(x => x.value === asked)?.resolvedModel ??
       (asked === 'default' ? 'model' : asked)
     )

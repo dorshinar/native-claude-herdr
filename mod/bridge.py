@@ -103,6 +103,15 @@ def find_transcript(session_id, cwd=None):
     return None
 
 
+def auto_is_default():
+    """Whether a terminal session of this person starts in auto mode when nothing says
+    otherwise. Claude Code does that for accounts it offers auto mode to, tells them once,
+    and notes that it told them; a headless session starts in "ask" all the same."""
+    home = os.environ.get("CLAUDE_CONFIG_DIR")
+    path = os.path.join(home, ".claude.json") if home else os.path.expanduser("~/.claude.json")
+    return bool((read_json(path, {}) or {}).get("hasSeenAutoDefaultNotice"))
+
+
 def find_claude():
     override = os.environ.get("MY_CLAUDE_BIN")
     if override:
@@ -1303,9 +1312,15 @@ class Daemon:
                 if self.status_waiting is not None:
                     waiting, self.status_waiting = self.status_waiting, None
                     threading.Thread(target=self.run_status_line, args=(waiting,), daemon=True).start()
+                default_mode = (eff.get("permissions") or {}).get("defaultMode")
                 self.note("settings", spinnerVerbs=eff.get("spinnerVerbs"), spinnerTipsEnabled=eff.get("spinnerTipsEnabled"),
                           effort=applied.get("effort") or eff.get("effortLevel"), outputStyle=eff.get("outputStyle"),
-                          defaultMode=(eff.get("permissions") or {}).get("defaultMode"), statusLine=bool(eff.get("statusLine")))
+                          model=applied.get("model"), defaultMode=default_mode, statusLine=bool(eff.get("statusLine")))
+                # The person's own defaults: model and effort Claude Code takes from the
+                # settings by itself. The mode it does not, headless: a pane that named none,
+                # with no defaultMode set, starts where a terminal would.
+                if not self.opts.get("mode") and not default_mode and self.mode in (None, "default") and auto_is_default():
+                    self.control({"subtype": "set_permission_mode", "mode": "auto"}, quiet="mode")
                 return
             if what == "context":
                 inner = (resp.get("response") or {}) if resp.get("subtype") == "success" else {}
@@ -1332,6 +1347,8 @@ class Daemon:
             if isinstance(inner, dict) and inner.get("session_state") and self.state == "starting":
                 self.state = inner["session_state"]
                 changed = True
+            if isinstance(inner, dict) and inner.get("current_permission_mode"):
+                self.mode = inner["current_permission_mode"]
             waiter = self.waiters.get(resp.get("request_id"))
             if waiter:
                 waiter[1] = resp

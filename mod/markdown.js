@@ -13,7 +13,7 @@ export function segments(text) {
   let prose = [];
   const flush = () => {
     const joined = prose.join('\n');
-    if (joined.trim()) out.push({ type: 'md', text: joined });
+    if (joined.trim()) out.push({ type: 'md', text: hardBreaks(joined) });
     prose = [];
   };
   let i = 0;
@@ -93,6 +93,23 @@ export function figureRuns(line) {
   }
   if (at < line.length) runs.push([line.slice(at), null]);
   return runs;
+}
+
+// Claude Code's terminal keeps the line breaks Claude writes (a poem, an address), where
+// plain markdown joins such lines into one. Two trailing spaces make each break a hard one,
+// except where a new line means structure (tables, lists, headings, quotes, rules).
+const STRUCTURE = /^\s*(?:[-*+]\s|\d+[.)]\s|#{1,6}\s|>|\||```|~~~|---+\s*$|===+\s*$|\*\*\*+\s*$|<)/;
+export function hardBreaks(text) {
+  const lines = String(text ?? '').split('\n');
+  for (let i = 0; i < lines.length - 1; i += 1) {
+    const line = lines[i];
+    const next = lines[i + 1];
+    if (!line.trim() || !next.trim()) continue;
+    if (line.endsWith('  ') || line.endsWith('\\')) continue;
+    if (STRUCTURE.test(line) || STRUCTURE.test(next)) continue;
+    lines[i] = `${line}  `;
+  }
+  return lines.join('\n');
 }
 
 // The plain text of some markdown, for one-line previews.

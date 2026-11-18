@@ -16,6 +16,7 @@ export function createState() {
     tools: new Map(), // tool_use id → its row (top level and inside subagents)
     queue: [], // messages sent while Claude works, not started yet
     asks: [], // prompts Claude is blocked on: permission, question, plan
+    askTools: new Map(), // ask id → the tool call it is about
     session: {
       id: null,
       cwd: null,
@@ -76,20 +77,17 @@ export function createState() {
     blockCount: new Map(), // message id → blocks finished so far
     cuts: 0,
     unknown: new Map(),
+    settings: null, // what the pane draws with: spinnerVerbs, effort
   };
 }
+
+// What a new conversation in the same pane keeps.
+const KEPT = new Set(['rev', 'seq', 'commands', 'models', 'outputStyles', 'settings']);
 
 export function reset(state) {
   const fresh = createState();
   for (const key of Object.keys(fresh)) {
-    if (
-      key === 'rev' ||
-      key === 'seq' ||
-      key === 'commands' ||
-      key === 'models' ||
-      key === 'outputStyles'
-    )
-      continue;
+    if (KEPT.has(key)) continue;
     state[key] = fresh[key];
   }
   state.rev += 1;
@@ -218,7 +216,7 @@ function fromClaude(state, d, at) {
     case 'control_request':
       return ask(state, d, at);
     case 'control_cancel_request':
-      return dropAsk(state, d.request_id, 'withdrawn');
+      return dropAsk(state, d.request_id, 'withdrawn', at);
     case 'control_response':
       return controlResponse(state, d.response ?? {});
     case 'command_lifecycle':
@@ -1204,6 +1202,7 @@ function ask(state, d, at) {
   }
   if (req.subtype === 'hook_callback' || req.subtype === 'mcp_message') return; // not ours to answer
   if (state.asks.some(a => a.id === d.request_id)) return;
+  if (req.tool_use_id) state.askTools.set(d.request_id, req.tool_use_id);
   state.asks.push({
     id: d.request_id,
     kind,
@@ -1219,14 +1218,15 @@ function ask(state, d, at) {
   state.run.state = 'requires_action';
 }
 
-function dropAsk(state, id, why) {
-  const had = state.asks.find(a => a.id === id);
-  if (!had) return;
+// An ask is over: answered here ("allow", "deny"), or taken back by Claude Code. Safe to
+// call twice (the pane calls it when the person answers, the log's echo calls it again).
+export function dropAsk(state, id, why, at) {
   state.asks = state.asks.filter(a => a.id !== id);
-  const tool = had.toolId ? state.tools.get(had.toolId) : null;
+  const toolId = state.askTools.get(id);
+  const tool = toolId ? state.tools.get(toolId) : null;
   if (tool && tool.state === 'asking') {
     tool.state = why === 'allow' ? 'running' : 'pending';
-    tool.startedAt ??= had.at;
+    if (why === 'allow') tool.startedAt = at || tool.startedAt || null;
     touch(tool);
   }
   if (!state.asks.length && state.run.state === 'requires_action')
@@ -1303,7 +1303,8 @@ function fromPane(state, d, at) {
         ? 'error'
         : behavior === 'deny'
           ? 'deny'
-          : 'allow'
+          : 'allow',
+      at
     );
     return;
   }
@@ -1323,6 +1324,9 @@ function fromBridge(state, d, at) {
   const run = state.run;
   switch (d.type) {
     case 'bridge':
+      // A daemon started: what follows is the conversation from its beginning (its history
+      // first, when it resumes one), so what was here before must not be shown twice.
+      reset(state);
       return;
     case 'spawn':
       run.state = 'starting';
@@ -1390,6 +1394,16 @@ function fromBridge(state, d, at) {
       return;
     case 'error':
       return void note(state, at, 'error', d.text, 'bridge');
+    case 'settings':
+      state.settings = {
+        spinnerVerbs: d.spinnerVerbs ?? null,
+        effort: d.effort ?? null,
+        outputStyle: d.outputStyle ?? null,
+        defaultMode: d.defaultMode ?? null,
+        statusLine: Boolean(d.statusLine),
+      };
+      if (d.effort && !state.session.effort) state.session.effort = d.effort;
+      return;
     case 'reaped':
     case 'bridge_exit':
       end(state);

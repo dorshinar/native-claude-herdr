@@ -15,7 +15,10 @@ export function alpha(color, a) {
     color.length === 4
       ? `#${color[1]}${color[1]}${color[2]}${color[2]}${color[3]}${color[3]}`
       : color.slice(0, 7);
-  const v = Math.max(0, Math.min(255, Math.round(a * 255)));
+  // A colour that is already see-through (many themes' border is white at 10%) keeps its
+  // own alpha as the starting point.
+  const own = color.length === 9 ? parseInt(color.slice(7, 9), 16) / 255 : 1;
+  const v = Math.max(0, Math.min(255, Math.round(a * own * 255)));
   return `${hex}${v.toString(16).padStart(2, '0')}`;
 }
 

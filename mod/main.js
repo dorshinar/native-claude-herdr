@@ -1,11 +1,5 @@
 import * as fs from 'fs/promises';
-import {
-  h_flex,
-  v_flex,
-  ScrollHandle,
-  TextareaState,
-  Textarea,
-} from 'gpui-base';
+import { h_flex, v_flex, ScrollHandle, TextView } from 'gpui-base';
 // my-claude: a native pane for Claude Code. The session runs headless on its machine behind
 // bridge.py (see transport.js); this pane draws its transcript and takes what the person types.
 //
@@ -14,38 +8,77 @@ import {
 //   slot: the name of this pane's session daemon on that machine (made up when absent);
 //   cwd: the folder Claude works in; machine: an hc machine, null for this one;
 //   resume: a session id to continue; fixture: a recorded log to show (tests).
+//
+// Commands (keys.json: "<key>": "my-claude.<command>"; they reach the shown panes):
+//   focus, send, stop, new, resume, mode, bottom, fill:<text>, attach:<path>, answer:<n>,
+//   open:<id>, stats.
 import { View, div } from 'gpui-kit';
-import { appHome, checking, nextCommand, props, settings, theme } from 'herdr';
+import {
+  appHome,
+  checking,
+  nextCommand,
+  notify,
+  playSound,
+  props,
+  run,
+  theme,
+  window as appWindow,
+} from 'herdr';
 
-import { isBusy, applyLines, createState } from './store.js';
+import {
+  askCard,
+  choicesOf,
+  questionResponse,
+  questionsAnswered,
+  responseFor,
+} from './asks.js';
+import { Composer, LOCAL } from './composer.js';
+import { MODES } from './input.js';
+import {
+  applyLines,
+  createState,
+  dropAsk,
+  isBusy,
+  lastOf,
+} from './store.js';
 import { rowsOf, userBubble } from './transcript.js';
-import { Session, newUuid } from './transport.js';
+import { Session, bridgeJson, newUuid } from './transport.js';
 import {
   COLUMN,
   SIZE,
+  ago,
   alpha,
+  bytes,
   codeFont,
   colors,
   cost,
   duration,
   icon,
+  iconButton,
+  oneLine,
   shortPath,
   tokens,
 } from './ui.js';
-import { verbFor } from './verbs.js';
+import { VERBS, verbFor } from './verbs.js';
 
 const WINDOW = 120; // rows drawn from the end; "show earlier" adds as many
+const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
 
 export default class MyClaude extends View {
   init(_props, cx) {
     const p = props() ?? {};
     this.p = p;
-    this.slot =
-      p.slot ?? localStorage.getItem('slot') ?? `p${newUuid().slice(0, 8)}`;
+    this.slot = String(
+      p.slot ?? localStorage.getItem('slot') ?? `p${newUuid().slice(0, 8)}`
+    )
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '-')
+      .slice(0, 28);
     if (!p.slot && !checking()) localStorage.setItem('slot', this.slot);
     this.key = `mc-${this.slot}`;
     this.open = new Map();
     this.cache = new Map();
+    this.asked = new Map(); // ask id → { cursor, picked, other }
     this.copied = null;
     this.shown = WINDOW;
     this.stick = true;
@@ -53,6 +86,14 @@ export default class MyClaude extends View {
     this.scroll = ScrollHandle.new();
     this.size = { width: 0, height: 0 };
     this.error = null;
+    this.sheet = null; // "resume" | "status" | "help": what covers the transcript
+    this.sessions = null;
+    this.sheetPick = 0;
+    this.lastRender = 0;
+    this.alert = null;
+    this.was = { busy: false, ask: null };
+    this.askFocus = cx.focus_handle();
+    this.sheetFocus = cx.focus_handle();
     this.session = new Session({
       slot: this.slot,
       machine: p.machine ?? null,
@@ -61,29 +102,26 @@ export default class MyClaude extends View {
       resume: p.resume ?? null,
     });
     this.session.onChange = () => this.changed();
-    this.input = TextareaState.new({ placeholder: 'Ask Claude…', value: '' });
-    this.input.set_auto_grow(1, 12);
-    this.typed = ['', ''];
-    this.input.on('change', () => {
-      const text = this.input.value();
-      if (text !== this.typed[1]) this.typed = [this.typed[1], text];
-    });
-    this.input.on('submit', (e, cx) => {
-      if (!e?.shift) cx.spawn(async cx => this.submit(cx));
-    });
+    this.composer = new Composer(this);
+    this.composer.init(cx);
 
     cx.spawn(async cx => {
       for (;;) {
         const command = await nextCommand();
-        await this.command(command, cx);
+        try {
+          await this.command(command, cx);
+        } catch (e) {
+          this.error = String(e?.message ?? e);
+        }
         cx.notify();
       }
     });
     if (checking()) return;
     if (p.fixture) cx.spawn(async cx => this.loadFixture(p.fixture, cx));
     else cx.spawn(async cx => this.session.run(cx));
-    // The working line's clock.
+    // The working line's clock, and alerts for a pane nobody is looking at.
     cx.timer.every(1000, cx => {
+      if (this.alert && Date.now() - this.alert.at > 900) this.fireAlert();
       if (isBusy(this.session.state)) cx.notify();
     });
   }
@@ -93,7 +131,7 @@ export default class MyClaude extends View {
     try {
       await this.session.send({ op: 'detach' }, 2000);
     } catch {
-      // The daemon reaps itself anyway.
+      // The daemon stops itself when nobody reads its log.
     }
   }
 
@@ -101,33 +139,128 @@ export default class MyClaude extends View {
     try {
       const text = await fs.readFile(path, 'utf8');
       const state = createState();
-      applyLines(state, text);
+      const until = this.p.until ?? Infinity;
+      if (until === Infinity) applyLines(state, text);
+      else
+        applyLines(
+          state,
+          text
+            .split('\n')
+            .filter(
+              line =>
+                line && Number(/^\{"s":(\d+)/.exec(line)?.[1] ?? 0) <= until
+            )
+            .join('\n')
+        );
       this.session.state = state;
       this.session.link = 'live';
+      this.changed();
     } catch (e) {
       this.error = `fixture: ${e?.message ?? e}`;
     }
     cx.notify();
   }
 
+  // -- what follows the session ----------------------------------------------------------------
+
+  // Called when the log brought something new.
   changed() {
+    const s = this.session.state;
     if (this.stick) this.scroll.scroll_to_item(1);
+    const busy = isBusy(s);
+    const ask = s.asks[0]?.id ?? null;
+    if (ask && ask !== this.was.ask)
+      this.alert = { kind: 'blocked', at: Date.now() };
+    else if (this.was.busy && !busy && !ask)
+      this.alert = { kind: 'done', at: Date.now() };
+    this.was = { busy, ask };
+    for (const id of [...this.asked.keys()])
+      if (!s.asks.some(a => a.id === id)) this.asked.delete(id);
   }
 
-  userScrolled() {}
+  // A sound and a note when Claude needs the person or finished, and this pane is not in view.
+  fireAlert() {
+    const alert = this.alert;
+    this.alert = null;
+    if (!alert || this.p.fixture) return;
+    const seen =
+      Date.now() - this.lastRender < 1500 && appWindow()?.active !== false;
+    if (seen) return;
+    const s = this.session.state;
+    const title =
+      s.session.title || shortPath(this.cwd ?? '', null) || 'Claude';
+    try {
+      if (alert.kind === 'blocked') {
+        playSound('blocked');
+        notify({
+          title: `${title} needs you`,
+          body: oneLine(this.askSummary(s.asks[0]), 140),
+          level: 'warning',
+        });
+      } else {
+        playSound('done');
+        const last = lastOf(s, 'text');
+        notify({
+          title: `${title} finished`,
+          body: oneLine(last?.text ?? '', 140),
+          level: 'success',
+        });
+      }
+    } catch {
+      // A missing sound file must not break the pane.
+    }
+  }
+
+  askSummary(ask) {
+    if (!ask) return '';
+    const req = ask.request ?? {};
+    if (ask.kind === 'question')
+      return req.input?.questions?.[0]?.question ?? 'A question';
+    if (ask.kind === 'plan') return 'A plan to approve';
+    return `${req.display_name ?? req.tool_name ?? 'A tool'}: ${req.input?.command ?? req.input?.file_path ?? req.input?.url ?? ''}`;
+  }
+
+  sticky() {
+    this.stick = true;
+    this.away = 0;
+    this.scroll.scroll_to_item(1);
+  }
+
+  userScrolled() {
+    this.stick = false;
+    this.away = Math.max(this.away, 40);
+  }
+
+  // -- commands --------------------------------------------------------------------------------
 
   async command(command, cx) {
-    if (command === 'focus') this.input.focus();
-    else if (command.startsWith('fill:'))
-      this.input.set_value(command.slice(5));
-    else if (command === 'send') await this.submit(cx);
-    else if (command === 'stop') await this.session.interrupt().catch(() => {});
-    else if (command === 'bottom') {
-      this.stick = true;
-      this.away = 0;
-      this.scroll.scroll_to_item(1);
+    const c = this.composer;
+    if (command === 'focus') c.focus();
+    else if (command.startsWith('fill:')) {
+      c.setText(command.slice(5), cx);
+      c.focus();
+    } else if (command === 'send') await c.submit(cx);
+    else if (command === 'stop') await this.stop(cx);
+    else if (command === 'new') await this.runLocal('clear', '', cx);
+    else if (command === 'resume') await this.runLocal('resume', '', cx);
+    else if (command === 'mode') c.cycleMode(cx);
+    else if (command.startsWith('mode:'))
+      await this.setMode(command.slice(5), cx);
+    else if (command === 'bottom') this.sticky();
+    else if (command.startsWith('attach:')) c.attach(command.slice(7), cx);
+    else if (command.startsWith('answer:')) {
+      const ask = this.session.state.asks[0];
+      const choice = ask ? choicesOf(ask)[Number(command.slice(7)) - 1] : null;
+      if (ask && ask.kind === 'question')
+        this.pickNumber(ask, Number(command.slice(7)), cx);
+      else if (choice) await this.answerAsk(ask, choice.key, cx);
+    } else if (command === 'answer') {
+      const ask = this.session.state.asks[0];
+      if (ask?.kind === 'question') await this.submitQuestions(ask, cx);
     } else if (command.startsWith('open:'))
       this.open.set(command.slice(5), true);
+    else if (command.startsWith('sheet:'))
+      await this.runLocal(command.slice(6), '', cx);
     else if (command === 'stats') await this.writeStats();
   }
 
@@ -138,7 +271,9 @@ export default class MyClaude extends View {
     for (let i = 1; i < at.length; i += 1) gaps.push(at[i] - at[i - 1]);
     const sorted = [...gaps].sort((a, b) => a - b);
     const pick = q =>
-      sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))] ?? null;
+      sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))] ??
+      null;
+    const s = this.session.state;
     const stats = {
       polls: this.session.polls,
       pieces: at.length,
@@ -147,6 +282,21 @@ export default class MyClaude extends View {
       max_ms: sorted[sorted.length - 1] ?? null,
       link: this.session.link,
       offset: this.session.offset,
+      rows: s.items.length,
+      asks: s.asks.map(a => a.kind),
+      run: s.run.state,
+      mode: s.session.mode,
+      model: s.session.model,
+      queue: s.queue.length,
+      error: this.error,
+      linkError: this.session.error,
+      box: this.composer.text(),
+      files: this.composer.files.map(f => ({
+        name: f.name,
+        error: f.error,
+        show: f.show,
+      })),
+      sheet: this.sheet,
     };
     await fs.mkdir(`${appHome()}/data/my-claude`, { recursive: true });
     await fs.writeFile(
@@ -155,25 +305,290 @@ export default class MyClaude extends View {
     );
   }
 
-  async submit(cx) {
-    const text = this.input.value().replace(/\s+$/, '');
-    if (!text.trim()) {
-      this.input.set_value(text);
-      return;
+  // The pane's own slash commands.
+  async runLocal(name, args, cx) {
+    const s = this.session.state;
+    this.error = null;
+    if (name === 'clear') {
+      this.open.clear();
+      this.cache.clear();
+      await this.session.restart({ resume: false, reason: 'clear' });
+      this.sticky();
+    } else if (name === 'resume') {
+      if (args) return this.resumeSession(args.trim(), cx);
+      this.sheet = 'resume';
+      this.sessions = null;
+      this.sheetPick = 0;
+      this.sheetFocus.focus();
+      cx.spawn(async cx => {
+        try {
+          const cmd = ['sessions', '--limit', '60'];
+          if (this.cwd) cmd.push('--cwd', this.cwd);
+          this.sessions =
+            (await bridgeJson(this.session.machine, cmd, 30000)).sessions ?? [];
+        } catch (e) {
+          this.sessions = [];
+          this.error = `Could not list sessions: ${e?.message ?? e}`;
+        }
+        cx.notify();
+      });
+    } else if (name === 'model') {
+      if (args) await this.setModel(args.trim(), cx);
+      else this.composer.picker = 'model';
+    } else if (name === 'mode') {
+      const wanted = Object.keys(MODES).find(
+        k =>
+          k.toLowerCase() === args.trim().toLowerCase() ||
+          MODES[k].short === args.trim().toLowerCase()
+      );
+      if (wanted) await this.setMode(wanted, cx);
+      else this.composer.picker = 'mode';
+    } else if (name === 'copy') {
+      const last = lastOf(s, 'text');
+      if (last) this.copy('last', last.text, cx);
+      else this.error = 'Nothing to copy yet';
+    } else if (name === 'terminal') {
+      if (!s.session.id) this.error = 'The session has not started yet';
+      else {
+        // One process per conversation: this pane's stops before the terminal's starts.
+        await this.session.send({ op: 'stop' }).catch(() => {});
+        run('terminal.open', {
+          argv: ['claude', '--resume', s.session.id],
+          folder: this.cwd ?? undefined,
+          place: 'right',
+        });
+      }
+    } else if (name === 'status' || name === 'help') {
+      this.sheet = this.sheet === name ? null : name;
+      if (this.sheet) this.sheetFocus.focus();
+    } else if (name === 'stop') await this.stop(cx);
+    else if (name === 'restart')
+      await this.session.restart({ resume: true, reason: 'restart' });
+    else if (name === 'context') await this.session.user({ text: '/context' });
+    cx.notify();
+  }
+
+  async resumeSession(id, cx) {
+    this.sheet = null;
+    this.open.clear();
+    this.cache.clear();
+    this.shown = WINDOW;
+    try {
+      await this.session.restart({ resume: id, reason: 'resume' });
+    } catch (e) {
+      this.error = `Could not resume: ${e?.message ?? e}`;
     }
-    this.input.set_value('');
-    this.typed = ['', ''];
-    this.stick = true;
-    this.away = 0;
+    this.sticky();
+    this.composer.focus();
+    cx.notify();
+  }
+
+  async stop(cx) {
+    this.session.state.run.stopping = true;
     cx.notify();
     try {
-      await this.session.user({ text });
+      await this.session.interrupt(true);
     } catch (e) {
-      this.error = `Not sent: ${e?.message ?? e}`;
-      this.input.set_value(text);
+      this.error = `Could not stop: ${e?.message ?? e}`;
     }
     cx.notify();
   }
+
+  // Esc from the box with nothing open: a pending prompt gets its "no", else Claude is stopped.
+  escape(cx) {
+    if (this.sheet) {
+      this.sheet = null;
+      return cx.notify();
+    }
+    const s = this.session.state;
+    const ask = s.asks[0];
+    if (ask) return void cx.spawn(async cx => this.answerAsk(ask, 'deny', cx));
+    if (isBusy(s)) cx.spawn(async cx => this.stop(cx));
+  }
+
+  async setMode(mode, cx) {
+    const state = this.session.state;
+    const before = state.session.mode;
+    state.session.mode = mode;
+    cx.notify();
+    try {
+      const reply = await this.session.control(
+        { subtype: 'set_permission_mode', mode },
+        15
+      );
+      if (reply.response?.subtype === 'error')
+        throw new Error(reply.response.error);
+    } catch (e) {
+      state.session.mode = before;
+      this.error = `Mode not changed: ${e?.message ?? e}`;
+    }
+    cx.notify();
+  }
+
+  async setModel(model, cx) {
+    const state = this.session.state;
+    state.session.pendingModel = model;
+    cx.notify();
+    try {
+      const reply = await this.session.control(
+        { subtype: 'set_model', model: model === 'default' ? null : model },
+        30
+      );
+      if (reply.response?.subtype === 'error')
+        throw new Error(reply.response.error);
+      state.session.model = reply.response?.response?.model ?? model;
+      state.session.modelUsed = null;
+    } catch (e) {
+      this.error = `Model not changed: ${e?.message ?? e}`;
+    }
+    state.session.pendingModel = null;
+    cx.notify();
+  }
+
+  // -- prompts Claude waits on -----------------------------------------------------------------
+
+  askState(ask) {
+    let st = this.asked.get(ask.id);
+    if (!st) {
+      st = { cursor: 0, picked: new Map(), other: new Map() };
+      this.asked.set(ask.id, st);
+    }
+    return st;
+  }
+
+  async answerAsk(ask, key, cx, text) {
+    const said = text ?? this.composer.text();
+    const response = responseFor(ask, key, said);
+    if (said && key === 'deny') this.composer.clear(cx);
+    await this.respond(ask, response, cx);
+  }
+
+  async respond(ask, response, cx) {
+    const s = this.session.state;
+    // Shown as answered at once; the log confirms it.
+    dropAsk(s, ask.id, response.behavior === 'deny' ? 'deny' : 'allow', Date.now());
+    const tool = ask.toolId ? s.tools.get(ask.toolId) : null;
+    if (tool && response.feedback) tool.feedback = response.feedback;
+    const { feedback: _feedback, ...payload } = response;
+    cx.notify();
+    try {
+      await this.session.respond(ask.id, payload);
+    } catch (e) {
+      this.error = `Answer not sent: ${e?.message ?? e}`;
+      if (!s.asks.some(a => a.id === ask.id)) s.asks.unshift(ask);
+    }
+    this.composer.focus();
+    cx.notify();
+  }
+
+  pickOption(ask, qi, oi, cx) {
+    const st = this.askState(ask);
+    const q = ask.request?.input?.questions?.[qi];
+    const had = st.picked.get(qi) ?? [];
+    if (q?.multiSelect)
+      st.picked.set(
+        qi,
+        had.includes(oi) ? had.filter(x => x !== oi) : [...had, oi]
+      );
+    else st.picked.set(qi, had.includes(oi) ? [] : [oi]);
+    cx.notify();
+    // One question with one choice needs no second step.
+    const questions = ask.request?.input?.questions ?? [];
+    if (questions.length === 1 && !q?.multiSelect && st.picked.get(qi).length)
+      cx.spawn(async cx => this.submitQuestions(ask, cx));
+  }
+
+  // The nth option of a question card, counting across its questions.
+  pickNumber(ask, n, cx) {
+    let seen = 0;
+    const questions = ask.request?.input?.questions ?? [];
+    for (let qi = 0; qi < questions.length; qi += 1) {
+      const count = questions[qi].options?.length ?? 0;
+      if (n <= seen + count) return this.pickOption(ask, qi, n - seen - 1, cx);
+      seen += count;
+    }
+  }
+
+  async submitQuestions(ask, cx) {
+    const st = this.askState(ask);
+    if (!questionsAnswered(ask, st.picked, st.other)) {
+      this.error = 'Pick an answer for every question first';
+      return cx.notify();
+    }
+    await this.respond(ask, questionResponse(ask, st.picked, st.other), cx);
+  }
+
+  // Text sent from the box while a prompt is open: a reason for a "no", or an answer of one's own.
+  async answerWithText(text, cx) {
+    const ask = this.session.state.asks[0];
+    if (!ask) return;
+    if (ask.kind === 'question') {
+      const st = this.askState(ask);
+      const questions = ask.request?.input?.questions ?? [];
+      const open = questions.findIndex(
+        (_, i) =>
+          !(st.picked.get(i) ?? []).length && !(st.other.get(i) ?? '').trim()
+      );
+      st.other.set(open < 0 ? 0 : open, text);
+      if (questionsAnswered(ask, st.picked, st.other))
+        return this.submitQuestions(ask, cx);
+      return cx.notify();
+    }
+    await this.answerAsk(ask, 'deny', cx, text);
+  }
+
+  askKey(e, cx) {
+    const ask = this.session.state.asks[0];
+    if (!ask) return;
+    const key = e.key;
+    const st = this.askState(ask);
+    const choices = choicesOf(ask);
+    const stopIt = () => cx.stop_propagation();
+    if (key === 'escape') {
+      stopIt();
+      return void cx.spawn(async cx => this.answerAsk(ask, 'deny', cx));
+    }
+    if (
+      /^[1-9]$/.test(key) &&
+      !e.modifiers?.platform &&
+      !e.modifiers?.control
+    ) {
+      stopIt();
+      if (ask.kind === 'question') return this.pickNumber(ask, Number(key), cx);
+      const choice = choices[Number(key) - 1];
+      if (choice) cx.spawn(async cx => this.answerAsk(ask, choice.key, cx));
+      return;
+    }
+    if (key === 'enter') {
+      stopIt();
+      if (ask.kind === 'question')
+        return void cx.spawn(async cx => this.submitQuestions(ask, cx));
+      const choice = choices[st.cursor] ?? choices[0];
+      if (choice) cx.spawn(async cx => this.answerAsk(ask, choice.key, cx));
+      return;
+    }
+    if (key === 'right' || key === 'down' || key === 'left' || key === 'up') {
+      stopIt();
+      const by = key === 'right' || key === 'down' ? 1 : -1;
+      if (choices.length)
+        st.cursor = (st.cursor + by + choices.length) % choices.length;
+      return cx.notify();
+    }
+    if (
+      key === 'tab' ||
+      (e.key_char && !e.modifiers?.platform && !e.modifiers?.control)
+    ) {
+      // Typing goes to the box: the text becomes the answer's words.
+      this.composer.focus();
+      if (e.key_char && key !== 'tab') {
+        stopIt();
+        this.composer.input.replace(e.key_char);
+        this.composer.changed(cx);
+      }
+    }
+  }
+
+  // -- small services for the rows --------------------------------------------------------------
 
   copy(id, text, cx) {
     cx.write_to_clipboard(text);
@@ -189,35 +604,61 @@ export default class MyClaude extends View {
     if (/^https?:\/\//.test(url)) cx.open_url(url);
   }
 
+  // Where a message's picture can be drawn from: its copy in the app's home.
   imagePath(img) {
     return img?.local ?? null;
   }
 
+  verbs() {
+    const custom = this.session.state.settings?.spinnerVerbs;
+    if (custom?.verbs?.length)
+      return custom.mode === 'replace'
+        ? custom.verbs
+        : [...VERBS, ...custom.verbs];
+    return VERBS;
+  }
+
+  // -- drawing ---------------------------------------------------------------------------------
+
   header(t) {
     const s = this.session.state;
+    const folder = shortPath(s.session.cwd ?? this.p.cwd ?? '', null);
     const title =
       s.session.title ||
-      shortPath(s.session.cwd ?? this.p.cwd ?? '', null) ||
-      'Claude';
+      (folder ? folder.slice(folder.lastIndexOf('/') + 1) || folder : 'Claude');
     const link = this.session.link;
+    const busy = isBusy(s);
     const dot =
       link === 'live'
-        ? isBusy(s)
-          ? t.working
-          : t.ok
+        ? s.asks.length
+          ? (t.blocked ?? t.warn)
+          : busy
+            ? (t.working ?? t.accent)
+            : t.ok
         : link === 'connecting'
           ? t.warn
-          : t.bad;
-    const model = (s.session.modelUsed ?? s.session.model ?? '')
-      .replace(/^claude-/, '')
-      .replace(/[@-]\d{8}$/, '');
+          : link === 'stopped'
+            ? t.dim
+            : t.bad;
+    const state =
+      link === 'offline'
+        ? 'offline'
+        : link === 'connecting'
+          ? 'connecting'
+          : link === 'stopped'
+            ? 'asleep'
+            : s.asks.length
+              ? 'needs you'
+              : busy
+                ? 'working'
+                : '';
     return h_flex()
       .id(`${this.key}-head`)
       .w_full()
       .h(34)
       .flex_none()
       .px(12)
-      .gap(10)
+      .gap(8)
       .items_center()
       .border_b(1)
       .border_color(t.line)
@@ -226,7 +667,7 @@ export default class MyClaude extends View {
       .child(
         div()
           .flex_none()
-          .max_w(360)
+          .max_w(320)
           .truncate()
           .font_medium()
           .text_color(t.foreground)
@@ -238,23 +679,56 @@ export default class MyClaude extends View {
           .min_w(0)
           .truncate()
           .text_color(t.dim)
-          .child(this.p.machine ? `${this.p.machine}` : '')
+          .child([this.p.machine, folder].filter(Boolean).join(' · '))
       )
-      .when(Boolean(model), el =>
-        el.child(div().flex_none().text_color(t.muted).child(model))
+      .when(Boolean(state), el =>
+        el.child(
+          div().flex_none().text_size(SIZE.tiny).text_color(dot).child(state)
+        )
+      )
+      .child(
+        div()
+          .size(7)
+          .flex_none()
+          .rounded(4)
+          .bg(dot)
+          .when(busy && link === 'live' && !s.asks.length, el =>
+            el.loop('opacity', { from: 0.35, to: 1, period: 1300 })
+          )
       )
       .when(s.usage.cost > 0, el =>
-        el.child(div().flex_none().text_color(t.dim).child(cost(s.usage.cost)))
-      )
-      .when(s.usage.context > 0 && s.usage.window > 0, el =>
         el.child(
           div()
             .flex_none()
+            .pl(4)
+            .text_size(SIZE.tiny)
             .text_color(t.dim)
-            .child(`${Math.round((s.usage.context / s.usage.window) * 100)}%`)
+            .child(cost(s.usage.cost))
         )
       )
-      .child(div().size(7).flex_none().rounded(4).bg(dot));
+      .child(
+        iconButton(`${this.key}-btn-new`, 'plus', t, (_e, cx) =>
+          cx.spawn(async cx => this.runLocal('clear', '', cx))
+        ).tooltip('New conversation')
+      )
+      .child(
+        iconButton(
+          `${this.key}-btn-resume`,
+          'history',
+          t,
+          (_e, cx) => cx.spawn(async cx => this.runLocal('resume', '', cx)),
+          { active: this.sheet === 'resume' }
+        ).tooltip('Earlier conversations')
+      )
+      .child(
+        iconButton(
+          `${this.key}-btn-status`,
+          'info',
+          t,
+          (_e, cx) => cx.spawn(async cx => this.runLocal('status', '', cx)),
+          { active: this.sheet === 'status' }
+        ).tooltip('Session')
+      );
   }
 
   working(t) {
@@ -262,8 +736,10 @@ export default class MyClaude extends View {
     const run = s.run;
     if (!isBusy(s) || s.asks.length) return null;
     const elapsed = run.since ? Date.now() - run.since : 0;
-    let label = `${verbFor(run.verb ?? 0)}…`;
-    if (run.status === 'compacting') label = 'Compacting conversation…';
+    let label = `${verbFor(run.verb ?? 0, this.verbs())}…`;
+    if (run.stopping) label = 'Stopping…';
+    else if (run.status === 'compacting')
+      label = 'Compacting the conversation…';
     else if (run.retry)
       label = `Retrying${run.retry.attempt ? ` (${run.retry.attempt}/${run.retry.max ?? '?'})` : ''}…`;
     const parts = [];
@@ -286,7 +762,7 @@ export default class MyClaude extends View {
           .flex_none()
           .text_color(t.spark)
           .text_size(14)
-          .frames(['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'], 130)
+          .frames(FRAMES, 130)
       )
       .child(div().flex_none().text_color(t.spark).child(label))
       .child(
@@ -309,17 +785,596 @@ export default class MyClaude extends View {
       );
   }
 
+  // The messages waiting behind the running turn.
+  queue(t) {
+    const s = this.session.state;
+    const waiting = [
+      ...s.queue,
+      ...this.session.outbox.filter(
+        m => !m.failed && isBusy(s) && !s.queue.some(q => q.uuid === m.uuid)
+      ),
+    ];
+    if (!waiting.length) return null;
+    return v_flex()
+      .id(`${this.key}-queue`)
+      .w_full()
+      .gap(3)
+      .pb(6)
+      .children(
+        waiting.map((m, index) =>
+          h_flex()
+            .id(`${this.key}-queued-${index}`)
+            .w_full()
+            .h(26)
+            .px(10)
+            .gap(8)
+            .items_center()
+            .rounded(8)
+            .bg(t.codeBg)
+      .border_1()
+      .border_color(t.line)
+            .text_size(SIZE.small)
+            .child(icon('clock', 12, t.dim))
+            .child(div().flex_none().text_color(t.dim).child('Queued'))
+            .child(
+              div()
+                .flex_1()
+                .min_w(0)
+                .truncate()
+                .text_color(t.muted)
+                .child(oneLine(m.text, 200))
+            )
+            .child(
+              div()
+                .id(`${this.key}-queued-x-${index}`)
+                .size(18)
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(9)
+                .cursor_pointer()
+                .text_color(t.dim)
+                .hover(st => st.bg(t.hover).text_color(t.foreground))
+                .on_click((_e, cx) =>
+                  cx.spawn(async cx => {
+                    try {
+                      await this.session.control(
+                        {
+                          subtype: 'cancel_async_message',
+                          message_uuid: m.uuid,
+                        },
+                        10
+                      );
+                    } catch (e) {
+                      this.error = `Could not cancel: ${e?.message ?? e}`;
+                    }
+                    cx.notify();
+                  })
+                )
+                .child(icon('x', 10))
+            )
+        )
+      );
+  }
+
+  // The checklist Claude keeps, pinned over the box while there is unfinished work.
+  todos(t) {
+    const todos = this.session.state.todos;
+    if (!todos?.length) return null;
+    const done = todos.filter(x => x.status === 'completed').length;
+    if (done === todos.length && !isBusy(this.session.state)) return null;
+    const id = `${this.key}-todos`;
+    const open = this.open.get(id) ?? false;
+    const current =
+      todos.find(x => x.status === 'in_progress') ??
+      todos.find(x => x.status !== 'completed');
+    const head = h_flex()
+      .id(id)
+      .w_full()
+      .h(26)
+      .px(10)
+      .gap(8)
+      .items_center()
+      .rounded(8)
+      .cursor_pointer()
+      .bg(t.codeBg)
+      .border_1()
+      .border_color(t.line)
+      .text_size(SIZE.small)
+      .hover(st => st.bg(t.hover))
+      .on_click((_e, cx) => {
+        this.open.set(id, !open);
+        cx.notify();
+      })
+      .child(icon('checklist', 12, t.accent))
+      .child(
+        div().flex_none().text_color(t.muted).child(`${done}/${todos.length}`)
+      )
+      .child(
+        div()
+          .flex_1()
+          .min_w(0)
+          .truncate()
+          .text_color(t.foreground)
+          .child(
+            current ? (current.activeForm ?? current.content ?? '') : 'All done'
+          )
+      )
+      .child(icon(open ? 'chevron-down' : 'chevron-up', 10, t.dim));
+    if (!open) return div().w_full().pb(6).child(head);
+    return v_flex()
+      .w_full()
+      .pb(6)
+      .gap(4)
+      .child(
+        v_flex()
+          .w_full()
+          .px(10)
+          .py(6)
+          .gap(2)
+          .rounded(8)
+          .bg(t.codeBg)
+          .children(
+            todos.map((todo, index) => {
+              const isDone = todo.status === 'completed';
+              const active = todo.status === 'in_progress';
+              return h_flex()
+                .id(`${id}-${index}`)
+                .gap(8)
+                .min_h(22)
+                .items_center()
+                .text_size(SIZE.small)
+                .child(
+                  icon(
+                    isDone ? 'square-check' : active ? 'circle-dot' : 'square',
+                    13,
+                    isDone ? t.ok : active ? t.accent : t.dim
+                  )
+                )
+                .child(
+                  div()
+                    .flex_1()
+                    .min_w(0)
+                    .truncate()
+                    .text_color(
+                      isDone ? t.dim : active ? t.foreground : t.muted
+                    )
+                    .child(todo.content ?? '')
+                );
+            })
+          )
+      )
+      .child(head);
+  }
+
+  emptyState(t) {
+    const link = this.session.link;
+    const s = this.session.state;
+    const starting = link === 'connecting' || s.run.state === 'starting';
+    const text =
+      link === 'offline'
+        ? 'Cannot reach the session'
+        : starting
+          ? 'Starting Claude…'
+          : 'What should we build?';
+    const detail =
+      link === 'offline'
+        ? this.session.error
+        : s.history.loading
+          ? 'Reading the conversation…'
+          : this.cwd
+            ? shortPath(this.cwd, null)
+            : '';
+    return v_flex()
+      .w_full()
+      .max_w(COLUMN)
+      .px(20)
+      .pt(90)
+      .gap(8)
+      .items_center()
+      .child(
+        link !== 'offline' && starting
+          ? div().text_color(t.spark).text_size(26).frames(FRAMES, 130)
+          : icon('spark', 28, link === 'offline' ? t.bad : t.spark)
+      )
+      .child(
+        div()
+          .text_size(15)
+          .text_color(link === 'offline' ? t.bad : t.muted)
+          .child(text)
+      )
+      .when(Boolean(detail), el =>
+        el.child(
+          div()
+            .max_w(560)
+            .text_size(SIZE.small)
+            .text_color(t.dim)
+            .child(String(detail))
+        )
+      );
+  }
+
+  // Claude Code is not running: why, and a way back.
+  stoppedNote(t) {
+    const s = this.session.state;
+    const link = this.session.link;
+    const exited = s.run.state === 'exited';
+    if (!exited && link !== 'stopped') return null;
+    const code = s.run.exit?.code;
+    const failed = exited && code !== 0 && code !== null && code !== undefined;
+    const lines = failed ? (s.run.exit?.stderr ?? []).slice(-6) : [];
+    const text = failed
+      ? `Claude Code stopped (exit ${code})`
+      : s.run.exit?.error
+        ? `Claude Code did not start: ${s.run.exit.error}`
+        : 'This conversation is asleep. Send a message to wake it.';
+    return v_flex()
+      .id(`${this.key}-stopped`)
+      .w_full()
+      .mt(12)
+      .px(12)
+      .py(8)
+      .gap(4)
+      .rounded(8)
+      .border_1()
+      .border_color(failed || s.run.exit?.error ? alpha(t.bad, 0.4) : t.line)
+      .bg(failed || s.run.exit?.error ? alpha(t.bad, 0.06) : t.codeBg)
+      .child(
+        h_flex()
+          .gap(8)
+          .items_center()
+          .text_size(SIZE.small)
+          .child(icon(failed ? 'alert' : 'clock', 13, failed ? t.bad : t.muted))
+          .child(
+            div()
+              .flex_1()
+              .min_w(0)
+              .text_color(failed ? t.bad : t.muted)
+              .child(text)
+          )
+          .child(
+            h_flex()
+              .id(`${this.key}-wake`)
+              .h(24)
+              .px(10)
+              .items_center()
+              .rounded(6)
+              .cursor_pointer()
+              .bg(t.selected)
+              .text_color(t.foreground)
+              .hover(st => st.bg(t.hover))
+              .on_click((_e, cx) =>
+                cx.spawn(async cx => {
+                  try {
+                    if (exited && this.session.link === 'live')
+                      await this.session.restart({
+                        resume: true,
+                        reason: 'wake',
+                      });
+                    else {
+                      await this.session.ensure();
+                      this.session.wake?.();
+                    }
+                  } catch (e) {
+                    this.error = `Could not start: ${e?.message ?? e}`;
+                  }
+                  cx.notify();
+                })
+              )
+              .child(div().child(failed ? 'Restart' : 'Wake'))
+          )
+      )
+      .when(lines.length > 0, el =>
+        el.child(
+          v_flex()
+            .font_family(this.font)
+            .text_size(SIZE.tiny)
+            .text_color(t.dim)
+            .children(lines.map(line => div().child(oneLine(line, 220))))
+        )
+      );
+  }
+
+  sheetView(t) {
+    const s = this.session.state;
+    const frame = (title, body) =>
+      v_flex()
+        .id(`${this.key}-sheet`)
+        .w_full()
+        .max_w(720)
+        
+        .rounded(12)
+        .border_1()
+        .border_color(t.line)
+        .bg(t.popover ?? t.surface)
+        .shadow_lg()
+        .overflow_hidden()
+        .track_focus(this.sheetFocus)
+        .on_key_down((e, cx) => this.sheetKey(e, cx))
+        .child(
+          h_flex()
+            .w_full()
+            .h(36)
+            .px(12)
+            .gap(8)
+            .items_center()
+            .border_b(1)
+            .border_color(t.line)
+            .text_size(SIZE.small)
+            .child(
+              div().flex_1().font_medium().text_color(t.foreground).child(title)
+            )
+            .child(div().text_size(SIZE.tiny).text_color(t.dim).child('esc'))
+            .child(
+              iconButton(
+                `${this.key}-sheet-x`,
+                'x',
+                t,
+                (_e, cx) => {
+                  this.sheet = null;
+                  this.composer.focus();
+                  cx.notify();
+                },
+                { size: 22, glyph: 12 }
+              )
+            )
+        )
+        .child(body);
+    if (this.sheet === 'resume') {
+      const list = this.sessions;
+      const rows =
+        list === null
+          ? [
+              div()
+                .p(16)
+                .text_size(SIZE.small)
+                .text_color(t.dim)
+                .child('Reading sessions…'),
+            ]
+          : !list.length
+            ? [
+                div()
+                  .p(16)
+                  .text_size(SIZE.small)
+                  .text_color(t.dim)
+                  .child('No earlier conversations in this folder.'),
+              ]
+            : list.map((item, index) => {
+                const current = item.id === s.session.id;
+                return h_flex()
+                  .id(`${this.key}-session-${index}`)
+                  .w_full()
+                  .min_h(44)
+                  .px(12)
+                  .py(6)
+                  .gap(10)
+                  .items_center()
+                  .cursor_pointer()
+                  .border_b(1)
+                  .border_color(alpha(t.line, 0.5))
+                  .when(index === this.sheetPick, el => el.bg(t.selected))
+                  .hover(st => st.bg(t.hover))
+                  .on_click((_e, cx) =>
+                    cx.spawn(async cx => this.resumeSession(item.id, cx))
+                  )
+                  .child(
+                    v_flex()
+                      .flex_1()
+                      .min_w(0)
+                      .gap(1)
+                      .child(
+                        div()
+                          .truncate()
+                          .text_size(SIZE.small)
+                          .text_color(t.foreground)
+                          .child(
+                            oneLine(
+                              item.title || item.first || item.last || item.id,
+                              160
+                            )
+                          )
+                      )
+                      .child(
+                        div()
+                          .truncate()
+                          .text_size(SIZE.tiny)
+                          .text_color(t.dim)
+                          .child(
+                            [
+                              item.title && item.first
+                                ? oneLine(item.first, 90)
+                                : null,
+                              item.branch && item.branch !== 'HEAD' ? item.branch : null,
+                              `${item.turns ?? 0} ${item.turns === 1 ? 'prompt' : 'prompts'}`,
+                              bytes(item.size),
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')
+                          )
+                      )
+                  )
+                  .when(current, el =>
+                    el.child(
+                      div()
+                        .flex_none()
+                        .px(6)
+                        .h(18)
+                        .flex()
+                        .items_center()
+                        .rounded(4)
+                        .bg(alpha(t.accent, 0.15))
+                        .text_size(SIZE.tiny)
+                        .text_color(t.accent)
+                        .child('open here')
+                    )
+                  )
+                  .child(
+                    div()
+                      .flex_none()
+                      .text_size(SIZE.tiny)
+                      .text_color(t.muted)
+                      .child(ago(item.mtime))
+                  );
+              });
+      return frame(
+        'Earlier conversations',
+        div()
+          .id(`${this.key}-sheet-body`)
+          .w_full()
+          .max_h(Math.max(180, Math.round((this.size.height || 700) * 0.62)))
+          .overflow_y_scrollbar()
+          .child(v_flex().w_full().children(rows))
+      );
+    }
+    if (this.sheet === 'status') {
+      const u = s.usage;
+      const mcp = (s.session.mcp ?? [])
+        .map(m => `${m.name} (${m.status})`)
+        .join(', ');
+      const facts = [
+        ['Session', s.session.id ?? 'not started'],
+        ['Folder', s.session.cwd ?? this.p.cwd ?? ''],
+        ['Machine', this.p.machine ?? 'this computer'],
+        ['Model', s.session.model ?? ''],
+        ['Mode', MODES[s.session.mode]?.label ?? s.session.mode ?? ''],
+        ['Output style', s.session.outputStyle ?? ''],
+        ['Claude Code', s.session.version ?? ''],
+        ['Cost', cost(u.cost)],
+        [
+          'Context',
+          u.window ? `${tokens(u.context)} of ${tokens(u.window)} tokens` : '',
+        ],
+        ['Tools', String(s.session.tools?.length ?? 0)],
+        ['Skills', String(s.session.skills?.length ?? 0)],
+        ['Agents', (s.session.agents ?? []).join(', ')],
+        ['Plugins', (s.session.plugins ?? []).map(p => p.name).join(', ')],
+        ['MCP servers', mcp],
+        ['Daemon', `mc-${this.slot} (hc read mc-${this.slot})`],
+        [
+          'Link',
+          `${this.session.link}${this.session.error ? `: ${this.session.error}` : ''}`,
+        ],
+      ].filter(([, value]) => value);
+      return frame(
+        'Session',
+        div()
+          .id(`${this.key}-sheet-body`)
+          .w_full()
+          .max_h(Math.max(180, Math.round((this.size.height || 700) * 0.62)))
+          .overflow_y_scrollbar()
+          .child(
+            v_flex()
+              .w_full()
+              .p(12)
+              .gap(4)
+              .children(
+                facts.map(([name, value], index) =>
+                  h_flex()
+                    .id(`${this.key}-fact-${index}`)
+                    .w_full()
+                    .gap(12)
+                    .items_start()
+                    .text_size(SIZE.small)
+                    .child(
+                      div().w(110).flex_none().text_color(t.dim).child(name)
+                    )
+                    .child(
+                      div()
+                        .flex_1()
+                        .min_w(0)
+                        .text_color(t.foreground)
+                        .child(String(value))
+                    )
+                )
+              )
+          )
+      );
+    }
+    const help = [
+      '| Key | Does |',
+      '|---|---|',
+      '| Enter | send |',
+      '| Shift+Enter | new line |',
+      '| Esc | stop Claude, or answer a prompt with no |',
+      '| Shift+Tab | next permission mode |',
+      '| ↑ ↓ | prompts typed before (empty box), or move in a list |',
+      "| Tab | complete the list's pick |",
+      '| / | commands and skills |',
+      '| @ | files of the folder |',
+      '| ! | (first character) a shell command |',
+      '| Cmd+V, drop | attach pictures and files |',
+      '| 1 2 3 | answer a prompt |',
+      '',
+      "**This pane's own commands**",
+      '',
+      ...LOCAL.map(
+        c => `- \`/${c.name}${c.hint ? ` ${c.hint}` : ''}\` ${c.description}`
+      ),
+      '',
+      'Everything else that starts with `/` goes to Claude Code as typed.',
+    ].join('\n');
+    return frame(
+      'Keys and commands',
+      div()
+        .id(`${this.key}-sheet-body`)
+        .w_full()
+          .max_h(Math.max(180, Math.round((this.size.height || 700) * 0.62)))
+          .overflow_y_scrollbar()
+        .child(
+          div()
+            .p(12)
+            .text_size(SIZE.small)
+            .child(TextView.markdown(`${this.key}-help`, help))
+        )
+    );
+  }
+
+  sheetKey(e, cx) {
+    if (e.key === 'escape') {
+      this.sheet = null;
+      this.composer.focus();
+      cx.stop_propagation();
+      return cx.notify();
+    }
+    if (this.sheet !== 'resume' || !this.sessions?.length) return;
+    if (e.key === 'down' || e.key === 'up') {
+      const n = this.sessions.length;
+      this.sheetPick = (this.sheetPick + (e.key === 'down' ? 1 : -1) + n) % n;
+      cx.stop_propagation();
+      cx.notify();
+    } else if (e.key === 'enter') {
+      const item = this.sessions[this.sheetPick];
+      cx.stop_propagation();
+      if (item) cx.spawn(async cx => this.resumeSession(item.id, cx));
+    }
+  }
+
   render(cx) {
     const t = colors(theme());
     this.t = t;
     this.font = codeFont();
+    this.lastRender = Date.now();
     const s = this.session.state;
     this.cwd = s.session.cwd ?? this.p.cwd ?? null;
+    this.composer.takeReturned(cx);
     const all = s.items;
     const from = Math.max(0, all.length - this.shown);
     const rows = rowsOf(this, from > 0 ? all.slice(from) : all);
-    const pending = this.session.outbox.filter(m => !m.failed);
     const busy = isBusy(s);
+    const pending = this.session.outbox.filter(m => !m.failed && !busy);
+    const failed = this.session.outbox.filter(m => m.failed);
+    const ask = s.asks[0] ?? null;
+    if (
+      ask &&
+      this.focusedAsk !== ask.id &&
+      this.composer.empty() &&
+      !checking()
+    ) {
+      this.focusedAsk = ask.id;
+      cx.timer.after(0, () => this.askFocus.focus());
+    }
+    const working = this.working(t);
+    const stopped = this.stoppedNote(t);
     const column = v_flex()
       .id(`${this.key}-column`)
       .w_full()
@@ -351,6 +1406,15 @@ export default class MyClaude extends View {
             )
         )
       )
+      .when(s.history.loading, el =>
+        el.child(
+          div()
+            .pb(8)
+            .text_size(SIZE.tiny)
+            .text_color(t.dim)
+            .child('Reading the conversation…')
+        )
+      )
       .children(rows)
       .children(
         pending.map(m =>
@@ -358,16 +1422,29 @@ export default class MyClaude extends View {
             .w_full()
             .pt(22)
             .child(
+              userBubble(this, { ...m, id: `out-${m.uuid}` }, { pending: true })
+            )
+        )
+      )
+      .children(
+        failed.map(m =>
+          div()
+            .w_full()
+            .pt(22)
+            .child(
               userBubble(
                 this,
-                { ...m, id: `out-${m.uuid}` },
-                { pending: !busy, queued: busy }
+                { ...m, id: `out-${m.uuid}`, delivery: 'cancelled' },
+                {}
               )
             )
         )
       )
-      .when(Boolean(this.working(t)), el => el.child(this.working(t)));
-    const empty = !all.length && !pending.length;
+      .when(Boolean(working), el => el.child(working))
+      .when(Boolean(stopped), el => el.child(stopped));
+    const empty = !all.length && !pending.length && !failed.length;
+    const queue = this.queue(t);
+    const todos = this.todos(t);
     return v_flex()
       .id(`${this.key}-root`)
       .size_full()
@@ -377,6 +1454,7 @@ export default class MyClaude extends View {
         this.size = size;
         cx.notify();
       })
+      .on_drop((e, cx) => this.composer.dropped(e.paths, cx))
       .child(this.header(t))
       .child(
         div()
@@ -396,19 +1474,83 @@ export default class MyClaude extends View {
                 this.away = Math.max(0, this.away + dy);
                 this.stick = this.away < 4;
               })
-              .child(empty ? this.emptyState(t) : column)
+              .on_mouse_down('left', (_e, cx) => {
+                if (this.composer.picker) {
+                  this.composer.picker = null;
+                  cx.notify();
+                }
+              })
+              .child(
+                empty
+                  ? v_flex()
+                      .w_full()
+                      .items_center()
+                      .child(this.emptyState(t))
+                      .when(Boolean(stopped), el =>
+                        el.child(
+                          div().w_full().max_w(COLUMN).px(20).child(stopped)
+                        )
+                      )
+                  : column
+              )
               .child(div().id(`${this.key}-end`).w_full().h(1).flex_none())
           )
-      )
-      .when(Boolean(this.error), el =>
-        el.child(
-          div()
-            .px(16)
-            .py(4)
-            .text_size(SIZE.tiny)
-            .text_color(t.bad)
-            .child(this.error)
-        )
+          .when(!this.stick && !empty, el =>
+            el.child(
+              h_flex()
+                .absolute()
+                .bottom(10)
+                .left(0)
+                .w_full()
+                .justify_center()
+                .child(
+                  h_flex()
+                    .id(`${this.key}-latest`)
+                    .h(26)
+                    .px(10)
+                    .gap(6)
+                    .items_center()
+                    .rounded(13)
+                    .cursor_pointer()
+                    .bg(t.popover ?? t.surface)
+                    .border_1()
+                    .border_color(t.line)
+                    .shadow_md()
+                    .text_size(SIZE.tiny)
+                    .text_color(t.muted)
+                    .hover(st => st.text_color(t.foreground))
+                    .on_click((_e, cx) => {
+                      this.sticky();
+                      cx.notify();
+                    })
+                    .child(icon('arrow-down', 11))
+                    .child(div().child(busy ? 'New output' : 'Latest'))
+                )
+            )
+          )
+          .when(Boolean(this.sheet), el =>
+            el.child(
+              v_flex()
+                .id(`${this.key}-veil`)
+                .absolute()
+                .inset_0()
+                .items_center()
+                .pt(24)
+                .px(16)
+                .bg(alpha(t.background, 0.82))
+                .on_mouse_down('left', (_e, cx) => {
+                  this.sheet = null;
+                  cx.notify();
+                })
+                .child(
+                  div()
+                    .w_full()
+                    .max_w(720)
+                    .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
+                    .child(this.sheetView(t))
+                )
+            )
+          )
       )
       .child(
         h_flex()
@@ -416,49 +1558,57 @@ export default class MyClaude extends View {
           .flex_none()
           .justify_center()
           .px(12)
-          .pb(12)
+          .pb(10)
           .child(
             v_flex()
-              .id(`${this.key}-box`)
               .w_full()
               .max_w(COLUMN)
-              .px(12)
-              .py(10)
-              .rounded(14)
-              .border_1()
-              .border_color(t.line)
-              .bg(t.codeBg)
-              .child(
-                Textarea.new(this.input)
-                  .w_full()
-                  .text_size(SIZE.text)
-                  .text_color(t.foreground)
+              .when(Boolean(this.error), el =>
+                el.child(
+                  h_flex()
+                    .id(`${this.key}-error`)
+                    .w_full()
+                    .pb(6)
+                    .gap(6)
+                    .items_center()
+                    .text_size(SIZE.tiny)
+                    .text_color(t.bad)
+                    .child(icon('alert', 11))
+                    .child(
+                      div()
+                        .flex_1()
+                        .min_w(0)
+                        .truncate()
+                        .child(String(this.error))
+                    )
+                    .child(
+                      div()
+                        .id(`${this.key}-error-x`)
+                        .cursor_pointer()
+                        .text_color(t.dim)
+                        .on_click((_e, cx) => {
+                          this.error = null;
+                          cx.notify();
+                        })
+                        .child(icon('x', 10))
+                    )
+                )
               )
+              .when(Boolean(ask), el =>
+                el.child(
+                  div()
+                    .id(`${this.key}-asks`)
+                    .w_full()
+                    .pb(6)
+                    .track_focus(this.askFocus)
+                    .on_key_down((e, cx) => this.askKey(e, cx))
+                    .child(askCard(this, ask))
+                )
+              )
+              .when(Boolean(todos), el => el.child(todos))
+              .when(Boolean(queue), el => el.child(queue))
+              .child(this.composer.render(t))
           )
-      );
-  }
-
-  emptyState(t) {
-    const link = this.session.link;
-    const text =
-      link === 'connecting'
-        ? 'Starting Claude…'
-        : link === 'offline'
-          ? `Cannot reach the session: ${this.session.error ?? ''}`
-          : 'What should we build?';
-    return v_flex()
-      .w_full()
-      .max_w(COLUMN)
-      .px(20)
-      .pt(80)
-      .gap(10)
-      .items_center()
-      .child(icon('spark', 28, link === 'offline' ? t.bad : t.spark))
-      .child(
-        div()
-          .text_size(15)
-          .text_color(link === 'offline' ? t.bad : t.muted)
-          .child(text)
       );
   }
 }

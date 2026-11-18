@@ -1,0 +1,1207 @@
+import * as fs from 'fs/promises';
+import { h_flex, v_flex, Popup, TextareaState, Textarea } from 'gpui-base';
+// The box the person types in, and what belongs to it: the "/" and "@" lists, attached
+// pictures and files, the prompts typed before, the mode and model controls, send and stop.
+// Typing never leaves this machine; only a finished message goes to Claude's.
+import { div, image } from 'gpui-kit';
+import { appHome, checking, exec, window as appWindow } from 'herdr';
+
+import {
+  MODES,
+  applyMention,
+  baseName,
+  commandOf,
+  enterAt,
+  extension,
+  highlighted,
+  isPicture,
+  labelsOf,
+  matches,
+  mentionAt,
+  messageOnEnter,
+  modeOf,
+  needsConversion,
+  nextMode,
+  parseClipboard,
+  slashQuery,
+  step,
+  stepHistory,
+  windowTop,
+} from './input.js';
+import { isBusy } from './store.js';
+import { bridgeJson, upload } from './transport.js';
+import { MOD, SIZE, alpha, icon, oneLine, tokens } from './ui.js';
+
+const ROWS = 8; // rows of a list before it scrolls
+const MAX_ROWS = 14; // rows the box grows to
+const SEARCH_MS = 90; // typing pauses this long before a file search goes out
+const DATA = `data/${MOD}`; // in the app's home: pictures pasted or dropped
+const BOX = 'MyClaudeBox';
+const LIST = 'MyClaudeList';
+const ACTIONS = {
+  up: 'my_claude_up',
+  down: 'my_claude_down',
+  tab: 'my_claude_tab',
+  escape: 'my_claude_escape',
+  mode: 'my_claude_mode',
+  paste: 'my_claude_paste',
+};
+let keysBound = false;
+let pictures = 0;
+
+function bindKeys(cx) {
+  if (keysBound) return;
+  const keys = [
+    { keystroke: 'up', action: ACTIONS.up, context: `${LIST} > Input` },
+    { keystroke: 'down', action: ACTIONS.down, context: `${LIST} > Input` },
+    { keystroke: 'tab', action: ACTIONS.tab, context: `${LIST} > Input` },
+    { keystroke: 'escape', action: ACTIONS.escape, context: `${BOX} > Input` },
+    { keystroke: 'shift-tab', action: ACTIONS.mode, context: `${BOX} > Input` },
+  ];
+  if (appWindow()?.platform === 'macos')
+    keys.push({
+      keystroke: 'cmd-v',
+      action: ACTIONS.paste,
+      context: `${BOX} > Input`,
+    });
+  cx.bind_keys(keys);
+  keysBound = true;
+}
+
+// Commands the pane answers itself; the rest go to Claude Code as typed.
+export const LOCAL = [
+  {
+    name: 'clear',
+    aliases: ['new', 'reset'],
+    description: 'Start a new conversation in this pane',
+    hint: '',
+    local: true,
+  },
+  {
+    name: 'resume',
+    aliases: ['continue'],
+    description: 'Pick an earlier conversation of this folder',
+    hint: '[session id]',
+    local: true,
+  },
+  {
+    name: 'model',
+    description: 'Choose the model',
+    hint: '[model]',
+    local: true,
+  },
+  {
+    name: 'mode',
+    aliases: ['permissions'],
+    description: 'Choose how much Claude asks before acting',
+    hint: '[mode]',
+    local: true,
+  },
+  {
+    name: 'copy',
+    description: "Copy Claude's last answer",
+    hint: '',
+    local: true,
+  },
+  {
+    name: 'terminal',
+    description: 'Continue this conversation in a terminal beside the pane',
+    hint: '',
+    local: true,
+  },
+  {
+    name: 'status',
+    description: "Show the session's facts",
+    hint: '',
+    local: true,
+  },
+  {
+    name: 'help',
+    description: 'Keys and commands of this pane',
+    hint: '',
+    local: true,
+  },
+  { name: 'stop', description: 'Stop Claude', hint: '', local: true },
+  {
+    name: 'restart',
+    description: 'Restart Claude Code and continue this conversation',
+    hint: '',
+    local: true,
+  },
+];
+
+export class Composer {
+  constructor(view) {
+    this.v = view;
+    this.files = []; // attached: { id, path, name, picture, show, there: Promise, error }
+    this.typed = ['', ''];
+    this.hasFocus = false;
+    this.pick = null; // the list row chosen with the arrows, for `pickText`
+    this.pickText = null;
+    this.top = 0;
+    this.closedAt = null; // the text Esc closed the list at
+    this.mention = null;
+    this.fileKey = null;
+    this.fileItems = [];
+    this.fileLists = new Map();
+    this.fileSeq = 0;
+    this.filePick = 0;
+    this.fileTop = 0;
+    this.fileClosed = null;
+    this.past = null; // walking the prompts typed before: { at, text }
+    this.prompts = null;
+    this.loadingPrompts = null;
+    this.sent = [];
+    this.picker = null; // "mode" | "model": the open control
+    this.error = null;
+    this.returnedSeq = 0;
+    this.mode = null;
+    this.sending = 0;
+  }
+
+  init(cx) {
+    const draft = (!checking() && localStorage.getItem('draft')) || '';
+    this.input = TextareaState.new({
+      placeholder: 'Ask Claude…',
+      value: draft,
+    });
+    this.input.set_auto_grow(1, MAX_ROWS);
+    this.typed = [draft, draft];
+    this.input.on('change', (_e, cx) => this.changed(cx));
+    this.input.on('submit', (e, cx) => {
+      if (!e?.shift) cx.spawn(async cx => this.submit(cx));
+    });
+    this.input.on('focus', (_e, cx) => {
+      this.hasFocus = true;
+      cx.notify();
+    });
+    this.input.on('blur', (_e, cx) => {
+      this.hasFocus = false;
+      cx.notify();
+    });
+    this.input.on('paste_other', (_e, cx) =>
+      cx.spawn(async cx => this.paste(cx, undefined))
+    );
+    bindKeys(cx);
+  }
+
+  get session() {
+    return this.v.session;
+  }
+
+  focus() {
+    this.input.focus();
+  }
+
+  text() {
+    return this.input.value();
+  }
+
+  empty() {
+    return !this.text().trim() && !this.files.length;
+  }
+
+  // -- what follows the text ------------------------------------------------------------------
+
+  changed(cx) {
+    const text = this.input.value();
+    if (text !== this.typed[1]) this.typed = [this.typed[1], text];
+    if (!checking()) localStorage.setItem('draft', text);
+    this.error = null;
+    if (this.past && text !== this.past.text) this.past = null;
+    const mode = modeOf(text);
+    if (mode === 'slash' && text !== this.pickText) {
+      this.pick = null;
+      this.top = 0;
+      this.pickText = text;
+    }
+    this.mode = mode;
+    const cursor = Math.min(
+      this.input.selected_range()?.start ?? text.length,
+      text.length
+    );
+    const mention = mentionAt(text, cursor);
+    if (mention) {
+      const key = `${this.v.cwd ?? ''}|${mention.query}`;
+      if (key !== this.fileKey) {
+        this.fileKey = key;
+        this.filePick = 0;
+        this.fileTop = 0;
+      }
+      this.mention = mention;
+      this.searchFiles(cx);
+    } else this.mention = null;
+    cx.notify();
+  }
+
+  setText(text, cx, cursor) {
+    this.typed = [text, text];
+    this.input.set_value(text);
+    const at = cursor ?? text.length;
+    this.input.set_selected_range({ start: at, end: at });
+    this.changed(cx);
+  }
+
+  // The commands a "/" lists: Claude Code's own (as the live session reports them), then the pane's.
+  commands() {
+    const live = (this.session.state.commands ?? []).map(c => ({
+      name: c.name,
+      description: c.description ?? '',
+      hint: c.argumentHint ?? '',
+      aliases: c.aliases ?? [],
+      source: c.plugin ? c.plugin : c.builtin ? 'claude' : 'skill',
+    }));
+    const names = new Set(LOCAL.flatMap(c => [c.name, ...(c.aliases ?? [])]));
+    return [
+      ...LOCAL.map(c => ({ ...c, source: 'pane', order: 1 })),
+      ...live.filter(c => !names.has(c.name)),
+    ];
+  }
+
+  // The "/" list for a text: { items, pick, top } or null.
+  slash(text) {
+    const query = slashQuery(text);
+    if (query === null || text === this.closedAt) return null;
+    const items = matches(this.commands(), query);
+    if (!items.length) return null;
+    const mine = this.pickText === text;
+    const pick =
+      mine && this.pick !== null
+        ? Math.min(this.pick, items.length - 1)
+        : highlighted(items);
+    return {
+      kind: 'slash',
+      items,
+      pick,
+      top: windowTop(
+        mine ? this.top : 0,
+        Math.max(pick, 0),
+        items.length,
+        ROWS
+      ),
+    };
+  }
+
+  // What floats over the box now: files for an "@", commands for a "/", or nothing.
+  menu() {
+    const text = this.text();
+    if (
+      this.mention &&
+      this.fileItems.length &&
+      this.fileClosed !== this.fileKey
+    ) {
+      const count = this.fileItems.length;
+      const pick = Math.min(this.filePick, count - 1);
+      return {
+        kind: 'file',
+        items: this.fileItems,
+        pick,
+        top: windowTop(this.fileTop, pick, count, ROWS),
+      };
+    }
+    return this.mode === 'slash' ? this.slash(text) : null;
+  }
+
+  searchFiles(cx) {
+    const key = this.fileKey;
+    const query = this.mention.query;
+    const had = this.fileLists.get(key);
+    if (had) {
+      this.fileItems = had;
+      return;
+    }
+    if (checking()) return;
+    const seq = (this.fileSeq += 1);
+    cx.timer.after(SEARCH_MS, cx => {
+      if (seq !== this.fileSeq) return;
+      cx.spawn(async cx => {
+        let items = null;
+        try {
+          const args = ['files', '--query', query, '--limit', '40'];
+          if (this.v.cwd) args.push('--cwd', this.v.cwd);
+          items =
+            (await bridgeJson(this.session.machine, args, 15000)).items ?? null;
+        } catch {
+          items = null;
+        }
+        if (!items) return;
+        if (this.fileLists.size > 300) this.fileLists.clear();
+        this.fileLists.set(key, items);
+        if (this.fileKey !== key) return;
+        this.fileItems = items;
+        cx.notify();
+      });
+    });
+  }
+
+  acceptFile(path, cx) {
+    const text = this.text();
+    const cursor = Math.min(
+      this.input.selected_range()?.start ?? text.length,
+      text.length
+    );
+    const token = mentionAt(text, cursor);
+    if (!token) return;
+    const next = applyMention(text, token, cursor, path);
+    this.setText(next.text, cx, next.cursor);
+    this.input.focus();
+  }
+
+  complete(command, cx) {
+    this.setText(`/${command.name} `, cx);
+    this.input.focus();
+  }
+
+  // -- keys -----------------------------------------------------------------------------------
+
+  listKey(key, cx) {
+    const m = this.menu();
+    if (!m) {
+      if (key === 'tab') return this.acceptSuggestion(cx);
+      return this.walkHistory(key === 'up' ? 1 : -1, cx);
+    }
+    if (key === 'tab') {
+      if (m.kind === 'file') return this.acceptFile(m.items[m.pick], cx);
+      return this.complete(m.items[Math.max(m.pick, 0)], cx);
+    }
+    const by = key === 'down' ? 1 : -1;
+    if (m.kind === 'file') {
+      this.filePick = step(m.pick, m.items.length, by);
+      this.fileTop = windowTop(m.top, this.filePick, m.items.length, ROWS);
+    } else {
+      this.pick = step(m.pick, m.items.length, by);
+      this.pickText = this.text();
+      this.top = windowTop(m.top, this.pick, m.items.length, ROWS);
+    }
+    cx.notify();
+  }
+
+  // Esc: closes what is open; else stops Claude; else gives a pending prompt its "no".
+  escape(cx) {
+    if (this.picker) {
+      this.picker = null;
+      return cx.notify();
+    }
+    const m = this.menu();
+    if (m) {
+      if (m.kind === 'file') this.fileClosed = this.fileKey;
+      else this.closedAt = this.text();
+      return cx.notify();
+    }
+    this.v.escape(cx);
+  }
+
+  acceptSuggestion(cx) {
+    const s = this.session.state.suggestion;
+    if (s && !this.text()) this.setText(s, cx);
+  }
+
+  // Up and down in an empty box walk the prompts typed before in this folder.
+  walkHistory(by, cx) {
+    if (this.text() && !this.past) return;
+    if (!this.prompts) {
+      if (!this.loadingPrompts && !checking()) {
+        const args = ['prompts', '--limit', '100'];
+        if (this.v.cwd) args.push('--cwd', this.v.cwd);
+        this.loadingPrompts = bridgeJson(
+          this.session.machine,
+          args,
+          15000
+        ).then(
+          r => r.prompts ?? [],
+          () => []
+        );
+        cx.spawn(async cx => {
+          this.prompts = await this.loadingPrompts;
+          this.loadingPrompts = null;
+          this.walkHistory(by, cx);
+        });
+      }
+      return;
+    }
+    const seen = new Set();
+    const list = [...this.sent, ...this.prompts].filter(p =>
+      seen.has(p) ? false : seen.add(p)
+    );
+    const at = stepHistory(this.past?.at ?? null, list.length, by);
+    if (at === (this.past?.at ?? null)) return;
+    const text = at === null ? '' : list[at];
+    this.past = at === null ? null : { at, text };
+    this.typed = [text, text];
+    this.input.set_value(text);
+    this.input.set_selected_range({ start: text.length, end: text.length });
+    this.mode = modeOf(text);
+    cx.notify();
+  }
+
+  cycleMode(cx) {
+    const s = this.session.state.session;
+    this.v.setMode(
+      nextMode(s.mode ?? 'default', {
+        bypass: true,
+        auto: (this.session.state.models ?? []).some(m => m.supportsAutoMode),
+      }),
+      cx
+    );
+  }
+
+  // -- pictures and files ---------------------------------------------------------------------
+
+  // Attaches a file to the message being written. A picture gets a copy in the app's home
+  // (where `image()` may read it); for a session on another machine the upload starts at
+  // once, so Enter does not wait for it.
+  attach(path, cx) {
+    if (!path || this.files.some(f => f.path === path)) return;
+    const picture = isPicture(path) || needsConversion(path);
+    const file = {
+      id: (pictures += 1),
+      path,
+      name: baseName(path),
+      picture,
+      show: null,
+      there: null,
+      error: null,
+    };
+    this.files = [...this.files, file];
+    file.there = (async () => {
+      let local = path;
+      if (picture) {
+        local = await this.keepPicture(path, file.id);
+        file.show = local.startsWith(`${appHome()}/`)
+          ? local.slice(appHome().length + 1)
+          : null;
+        cx.notify?.();
+      }
+      file.local = local;
+      if (!this.session.machine) return local;
+      return upload(
+        this.session.machine,
+        local,
+        `${Date.now()}-${file.id}-${baseName(local)}`
+      );
+    })().catch(e => {
+      file.error = String(e?.message ?? e);
+      return null;
+    });
+    cx.spawn(async cx => {
+      await file.there;
+      cx.notify();
+    });
+    cx.notify();
+  }
+
+  // A picture's copy under the app's home, as PNG when Claude cannot read its format.
+  async keepPicture(path, id) {
+    const home = appHome();
+    if (path.startsWith(`${home}/${DATA}/`) && !needsConversion(path))
+      return path;
+    await fs.mkdir(`${home}/${DATA}`, { recursive: true });
+    if (needsConversion(path) && appWindow()?.platform === 'macos') {
+      const out = `${home}/${DATA}/pic-${Date.now()}-${id}.png`;
+      const r = await exec(
+        'sips',
+        ['-s', 'format', 'png', path, '--out', out],
+        { timeout: 20000 }
+      );
+      if (r.code === 0) return out;
+    }
+    const out = `${home}/${DATA}/pic-${Date.now()}-${id}.${extension(path) || 'png'}`;
+    await fs.writeFile(out, await fs.readFile(path));
+    return out;
+  }
+
+  detach(id, cx) {
+    this.files = this.files.filter(f => f.id !== id);
+    this.input.focus();
+    cx.notify();
+  }
+
+  // Cmd+V: copied files and pictures are attached; anything else is pasted as text.
+  async paste(cx, text) {
+    let items = [];
+    if (appWindow()?.platform === 'macos' && !checking()) {
+      const picture = `${appHome()}/${DATA}/paste-${Date.now()}-${pictures + 1}.png`;
+      try {
+        await fs.mkdir(`${appHome()}/${DATA}`, { recursive: true });
+        const args = [
+          '-l',
+          'JavaScript',
+          `${appHome()}/mods/${MOD}/clipboard.jxa`,
+          picture,
+        ];
+        if (this.v.p.pasteboard) args.push(this.v.p.pasteboard);
+        items = parseClipboard(
+          (await exec('osascript', args, { timeout: 10000 })).stdout
+        );
+      } catch {
+        items = [];
+      }
+    }
+    if (items.length) for (const item of items) this.attach(item.path, cx);
+    else if (text) {
+      this.input.replace(text);
+      this.changed(cx);
+    }
+  }
+
+  dropped(paths, cx) {
+    for (const path of paths ?? []) this.attach(path, cx);
+    this.input.focus();
+  }
+
+  // -- sending --------------------------------------------------------------------------------
+
+  async submit(cx) {
+    // Enter on an open "@" list completes the path and sends nothing.
+    const now = this.text();
+    const before = now === this.typed[1] ? this.typed[0] : this.typed[1];
+    const at = enterAt(now, before);
+    const token = at >= 0 ? mentionAt(before, at) : null;
+    if (token) {
+      const key = `${this.v.cwd ?? ''}|${token.query}`;
+      const items = this.fileLists.get(key);
+      if (key !== this.fileClosed && items?.length) {
+        const next = applyMention(
+          before,
+          token,
+          at,
+          items[
+            Math.min(key === this.fileKey ? this.filePick : 0, items.length - 1)
+          ]
+        );
+        this.setText(next.text, cx, next.cursor);
+        return;
+      }
+    }
+    let text = messageOnEnter(now, this.typed);
+    const s = this.slash(text);
+    if (s && s.pick >= 0) {
+      const picked = s.items[s.pick];
+      // A command that takes arguments is completed for them; one that takes none runs.
+      if (picked.hint && !picked.local && text.trim() !== `/${picked.name}`)
+        return this.complete(picked, cx);
+      text = `/${picked.name}`;
+    }
+    const files = this.files;
+    if (!text.trim() && !files.length) {
+      this.setText(text, cx);
+      return;
+    }
+    // A prompt Claude waits on takes the text as its answer.
+    if (
+      this.session.state.asks.length &&
+      text.trim() &&
+      !text.startsWith('/')
+    ) {
+      this.clear(cx);
+      return this.v.answerWithText(text, cx);
+    }
+    const command = commandOf(text);
+    if (command && !files.length) {
+      const local = LOCAL.find(
+        c => c.name === command.name || (c.aliases ?? []).includes(command.name)
+      );
+      if (local) {
+        this.clear(cx);
+        return this.v.runLocal(local.name, command.args, cx);
+      }
+    }
+    this.clear(cx);
+    this.sending += 1;
+    this.v.sticky();
+    cx.notify();
+    try {
+      const images = [];
+      const others = [];
+      const shown = [];
+      for (const file of files) {
+        const there = await file.there;
+        if (!there)
+          throw new Error(
+            `${file.name} was not copied to Claude's machine (${file.error})`
+          );
+        if (file.picture) {
+          images.push(there);
+          shown.push(file.show);
+        } else others.push(there);
+      }
+      await this.session.user({
+        text,
+        images,
+        files: others,
+        local: { images: shown },
+      });
+      if (text.trim())
+        this.sent = [text, ...this.sent.filter(p => p !== text)].slice(0, 50);
+    } catch (e) {
+      this.error = `Not sent: ${e?.message ?? e}`;
+      this.files = [...files, ...this.files];
+      this.setText(this.text() ? `${text}\n${this.text()}` : text, cx);
+    }
+    this.sending -= 1;
+    cx.notify();
+  }
+
+  clear(cx) {
+    this.closedAt = null;
+    this.files = [];
+    this.past = null;
+    this.setText('', cx);
+  }
+
+  // A queued message that was cancelled comes back to the box.
+  takeReturned(cx) {
+    const r = this.session.state.returned;
+    if (!r || r.seq === this.returnedSeq) return;
+    this.returnedSeq = r.seq;
+    if (!r.text) return;
+    const had = this.text();
+    cx.timer.after(0, cx => {
+      this.setText(had ? `${r.text}\n${had}` : r.text, cx);
+      cx.notify();
+    });
+  }
+
+  // -- drawing --------------------------------------------------------------------------------
+
+  chips(t) {
+    const labels = labelsOf(this.files);
+    return h_flex()
+      .id(`${this.v.key}-chips`)
+      .w_full()
+      .gap(6)
+      .flex_wrap()
+      .pb(6)
+      .children(
+        this.files.map((file, index) => {
+          const close = div()
+            .id(`${this.v.key}-chip-x-${file.id}`)
+            .size(16)
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(8)
+            .cursor_pointer()
+            .text_color(t.dim)
+            .hover(s => s.bg(t.hover).text_color(t.foreground))
+            .on_click((_e, cx) => this.detach(file.id, cx))
+            .child(icon('x', 10));
+          if (file.picture && file.show) {
+            return h_flex()
+              .id(`${this.v.key}-chip-${file.id}`)
+              .h(48)
+              .pr(4)
+              .gap(6)
+              .items_center()
+              .rounded(8)
+              .border_1()
+              .border_color(file.error ? t.bad : t.line)
+              .bg(t.background)
+              .child(
+                div()
+                  .h(46)
+                  .w(64)
+                  .rounded(7)
+                  .overflow_hidden()
+                  .child(image(file.show).h(46))
+              )
+              .child(
+                div()
+                  .text_size(SIZE.tiny)
+                  .text_color(file.error ? t.bad : t.muted)
+                  .child(file.error ? 'not copied' : labels[index])
+              )
+              .child(close);
+          }
+          return h_flex()
+            .id(`${this.v.key}-chip-${file.id}`)
+            .h(24)
+            .pl(8)
+            .pr(4)
+            .gap(5)
+            .items_center()
+            .rounded(6)
+            .bg(t.selected)
+            .text_size(SIZE.tiny)
+            .text_color(file.error ? t.bad : t.muted)
+            .child(icon(file.picture ? 'image' : 'clip', 11))
+            .child(
+              div()
+                .max_w(260)
+                .truncate()
+                .child(
+                  file.error
+                    ? `${labels[index]}: ${oneLine(file.error, 60)}`
+                    : labels[index]
+                )
+            )
+            .child(close);
+        })
+      );
+  }
+
+  list(t, m) {
+    const v = this.v;
+    const row = (item, offset) => {
+      const index = m.top + offset;
+      const line = h_flex()
+        .id(`${v.key}-menu-${index}`)
+        .w_full()
+        .h(28)
+        .px(8)
+        .gap(10)
+        .items_center()
+        .rounded(6)
+        .cursor_pointer()
+        .when(index === m.pick, el => el.bg(t.selected))
+        .hover(s => s.bg(t.hover));
+      if (m.kind === 'file') {
+        const cut = item.replace(/\/$/, '').lastIndexOf('/');
+        return line
+          .on_click((_e, cx) => this.acceptFile(item, cx))
+          .child(icon(item.endsWith('/') ? 'folder' : 'file', 12, t.dim))
+          .child(
+            div()
+              .flex_none()
+              .max_w(360)
+              .truncate()
+              .font_family(v.font)
+              .text_size(SIZE.code - 0.5)
+              .text_color(t.foreground)
+              .child(item.slice(cut + 1))
+          )
+          .child(
+            div()
+              .flex_1()
+              .min_w(0)
+              .truncate()
+              .font_family(v.font)
+              .text_size(SIZE.tiny)
+              .text_color(t.dim)
+              .child(cut > 0 ? item.slice(0, cut) : '')
+          );
+      }
+      return line
+        .on_click((_e, cx) => this.complete(item, cx))
+        .child(
+          div()
+            .flex_none()
+            .font_family(v.font)
+            .text_size(SIZE.code - 0.5)
+            .text_color(t.foreground)
+            .child(`/${item.name}`)
+        )
+        .when(Boolean(item.hint), el =>
+          el.child(
+            div()
+              .flex_none()
+              .max_w(220)
+              .truncate()
+              .font_family(v.font)
+              .text_size(SIZE.tiny)
+              .text_color(t.dim)
+              .child(item.hint)
+          )
+        )
+        .child(
+          div()
+            .flex_1()
+            .min_w(0)
+            .truncate()
+            .text_color(t.muted)
+            .child(oneLine(item.description, 200))
+        )
+        .child(
+          div()
+            .flex_none()
+            .text_size(SIZE.tiny)
+            .text_color(t.dim)
+            .child(item.source ?? '')
+        );
+    };
+    const shown = m.items.slice(m.top, m.top + ROWS);
+    const count =
+      m.items.length > ROWS
+        ? `${m.top + 1}–${m.top + shown.length} of ${m.items.length}`
+        : null;
+    const hint =
+      m.kind === 'file'
+        ? '↵ or tab to pick'
+        : '↵ run · tab complete · esc close';
+    return v_flex()
+      .id(`${v.key}-menu`)
+      .w_full()
+      .p(4)
+      .rounded(10)
+      .bg(t.popover ?? t.surface)
+      .border_1()
+      .border_color(t.line)
+      .shadow_md()
+      .text_size(SIZE.small)
+      .children(shown.map(row))
+      .child(
+        h_flex()
+          .px(8)
+          .pt(4)
+          .pb(2)
+          .justify_between()
+          .text_size(SIZE.tiny)
+          .text_color(t.dim)
+          .child(div().child(hint))
+          .child(div().child(count ?? ''))
+      );
+  }
+
+  options(t, rows, onPick) {
+    const v = this.v;
+    return v_flex()
+      .id(`${v.key}-options`)
+      .w(320)
+      .p(4)
+      .rounded(10)
+      .bg(t.popover ?? t.surface)
+      .border_1()
+      .border_color(t.line)
+      .shadow_md()
+      .text_size(SIZE.small)
+      .children(
+        rows.map((row, index) =>
+          h_flex()
+            .id(`${v.key}-option-${index}`)
+            .w_full()
+            .min_h(34)
+            .px(8)
+            .py(4)
+            .gap(8)
+            .items_center()
+            .rounded(6)
+            .cursor_pointer()
+            .hover(s => s.bg(t.hover))
+            .when(Boolean(row.current), el => el.bg(t.selected))
+            .on_click((_e, cx) => {
+              this.picker = null;
+              onPick(row, cx);
+              cx.notify();
+            })
+            .child(
+              row.glyph
+                ? icon(row.glyph, 13, row.color ?? t.muted)
+                : div().w(13)
+            )
+            .child(
+              v_flex()
+                .flex_1()
+                .min_w(0)
+                .child(div().text_color(t.foreground).child(row.label))
+                .when(Boolean(row.about), el =>
+                  el.child(
+                    div()
+                      .text_size(SIZE.tiny)
+                      .text_color(t.dim)
+                      .truncate()
+                      .child(row.about)
+                  )
+                )
+            )
+            .when(Boolean(row.current), el =>
+              el.child(icon('check', 12, t.accent))
+            )
+        )
+      );
+  }
+
+  control(t, id, label, glyph, color, open, content) {
+    const v = this.v;
+    const trigger = h_flex()
+      .id(`${v.key}-ctl-${id}`)
+      .h(24)
+      .px(7)
+      .gap(5)
+      .items_center()
+      .flex_none()
+      .rounded(6)
+      .cursor_pointer()
+      .text_size(SIZE.tiny + 0.5)
+      .text_color(color ?? t.muted)
+      .hover(s => s.bg(t.hover))
+      .when(open, el => el.bg(t.selected))
+      .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => {
+        this.picker = this.picker === id ? null : id;
+        cx.notify();
+      })
+      .child(icon(glyph, 12))
+      .child(div().child(label))
+      .child(icon('chevron-down', 9, t.dim));
+    return Popup.new(`${v.key}-pop-${id}`, trigger)
+      .anchor('bottom_left')
+      .when(open && Boolean(content), el => el.content(content));
+  }
+
+  render(t) {
+    const v = this.v;
+    const s = this.session.state;
+    const busy = isBusy(s);
+    const asking = s.asks.length > 0;
+    const m = this.menu();
+    const walks = !this.text() || Boolean(this.past);
+    const listContext = Boolean(m) || walks;
+    const modeKey = s.session.mode ?? 'default';
+    const mode = MODES[modeKey] ?? MODES.default;
+    const modeColor =
+      mode.tone === 'muted' ? t.muted : (t[mode.tone] ?? t.muted);
+    const bash = this.mode === 'bash';
+    const edge = this.error
+      ? t.bad
+      : bash
+        ? t.magenta
+        : this.hasFocus
+          ? alpha(t.accent, 0.7)
+          : t.line;
+    const model = (
+      s.session.pendingModel ??
+      s.session.modelUsed ??
+      s.session.model ??
+      'model'
+    )
+      .replace(/^claude-/, '')
+      .replace(/[@-]\d{8}$/, '')
+      .replace(/\[1m\]$/, '');
+    const hasText = Boolean(this.text().trim()) || this.files.length > 0;
+    const placeholder = asking
+      ? 'Answer, or tell Claude what to do instead…'
+      : busy
+        ? 'Queue a message…'
+        : s.suggestion && !this.text()
+          ? `${s.suggestion}   (tab)`
+          : 'Ask Claude…';
+    this.placeholder = placeholder;
+
+    const modeRows = Object.entries(MODES)
+      .filter(
+        ([key]) =>
+          key !== 'dontAsk' &&
+          (key !== 'auto' || (s.models ?? []).some(x => x.supportsAutoMode))
+      )
+      .map(([key, def]) => ({
+        key,
+        label: def.label,
+        about: def.about,
+        glyph: def.glyph,
+        color: def.tone === 'muted' ? t.muted : t[def.tone],
+        current: key === modeKey,
+      }));
+    const modelRows = (s.models ?? []).map(x => ({
+      key: x.value,
+      label: x.displayName ?? x.value,
+      about: x.description ?? '',
+      glyph: 'cpu',
+      current:
+        x.value === (s.session.pendingModel ?? null) ||
+        (x.resolvedModel &&
+          (s.session.model ?? '').startsWith(x.resolvedModel)),
+    }));
+
+    const send = div()
+      .id(`${v.key}-send`)
+      .size(28)
+      .flex()
+      .flex_none()
+      .items_center()
+      .justify_center()
+      .rounded(14)
+      .cursor_pointer()
+      .bg(hasText ? t.accent : t.selected)
+      .text_color(hasText ? (t.accent_foreground ?? t.background) : t.dim)
+      .when(hasText, el => el.hover(st => st.opacity(0.85)))
+      .on_click((_e, cx) => cx.spawn(async cx => this.submit(cx)))
+      .child(icon('arrow-up', 15));
+    const stop = div()
+      .id(`${v.key}-stop`)
+      .size(28)
+      .flex()
+      .flex_none()
+      .items_center()
+      .justify_center()
+      .rounded(14)
+      .cursor_pointer()
+      .bg(alpha(t.bad, 0.16))
+      .text_color(t.bad)
+      .hover(st => st.bg(alpha(t.bad, 0.28)))
+      .on_click((_e, cx) => v.stop(cx))
+      .child(icon('stop', 13));
+    const used = s.usage.window
+      ? Math.min(1, s.usage.context / s.usage.window)
+      : 0;
+
+    const field = div()
+      .id(`${v.key}-field`)
+      .w_full()
+      .key_context(BOX)
+      .on_action(ACTIONS.escape, (_e, cx) => this.escape(cx))
+      .on_action(ACTIONS.mode, (_e, cx) => this.cycleMode(cx))
+      .on_action(ACTIONS.paste, (_e, cx) => {
+        const text = cx.read_from_clipboard?.();
+        cx.spawn(async cx => this.paste(cx, text));
+      })
+      .child(
+        div()
+          .id(`${v.key}-field-list`)
+          .w_full()
+          .when(listContext, el => el.key_context(LIST))
+          .on_action(ACTIONS.up, (_e, cx) => this.listKey('up', cx))
+          .on_action(ACTIONS.down, (_e, cx) => this.listKey('down', cx))
+          .on_action(ACTIONS.tab, (_e, cx) => this.listKey('tab', cx))
+          .child(
+            Textarea.new(this.input)
+              .w_full()
+              .text_size(SIZE.text)
+              .text_color(t.foreground)
+              .when(bash || this.mode === 'slash', el => el.font_family(v.font))
+          )
+      );
+
+    const card = v_flex()
+      .id(`${v.key}-box`)
+      .w_full()
+      .px(12)
+      .pt(10)
+      .pb(8)
+      .rounded(14)
+      .border_1()
+      .border_color(edge)
+      .bg(t.codeBg)
+      .on_drop((e, cx) => this.dropped(e.paths, cx))
+      .when(this.files.length > 0, el => el.child(this.chips(t)))
+      .child(
+        h_flex()
+          .w_full()
+          .items_start()
+          .gap(6)
+          .when(bash, el =>
+            el.child(
+              div()
+                .pt(1)
+                .font_family(v.font)
+                .font_bold()
+                .text_color(t.magenta)
+                .child('!')
+            )
+          )
+          .child(div().flex_1().min_w(0).child(field))
+      )
+      .child(
+        h_flex()
+          .w_full()
+          .pt(6)
+          .gap(4)
+          .items_center()
+          .child(
+            this.control(
+              t,
+              'mode',
+              mode.short,
+              mode.glyph,
+              modeColor,
+              this.picker === 'mode',
+              this.options(t, modeRows, (row, cx) => v.setMode(row.key, cx))
+            )
+          )
+          .child(
+            this.control(
+              t,
+              'model',
+              model,
+              'cpu',
+              t.muted,
+              this.picker === 'model',
+              modelRows.length
+                ? this.options(t, modelRows, (row, cx) =>
+                    v.setModel(row.key, cx)
+                  )
+                : null
+            )
+          )
+          .when(bash, el =>
+            el.child(
+              div()
+                .px(6)
+                .text_size(SIZE.tiny)
+                .text_color(t.magenta)
+                .child('shell command')
+            )
+          )
+          .child(div().flex_1())
+          .when(Boolean(this.error), el =>
+            el.child(
+              div()
+                .flex_none()
+                .max_w(420)
+                .truncate()
+                .text_size(SIZE.tiny)
+                .text_color(t.bad)
+                .child(this.error)
+            )
+          )
+          .when(this.sending > 0, el =>
+            el.child(
+              div()
+                .flex_none()
+                .text_size(SIZE.tiny)
+                .text_color(t.dim)
+                .child('sending…')
+            )
+          )
+          .when(used > 0, el =>
+            el.child(
+              h_flex()
+                .id(`${v.key}-ctx`)
+                .flex_none()
+                .gap(5)
+                .px(4)
+                .items_center()
+                .cursor_pointer()
+                .text_size(SIZE.tiny)
+                .text_color(used > 0.85 ? t.bad : used > 0.7 ? t.warn : t.dim)
+                .tooltip(
+                  `${tokens(s.usage.context)} of ${tokens(s.usage.window)} tokens in context`
+                )
+                .on_click((_e, cx) => v.runLocal('context', '', cx))
+                .child(
+                  div()
+                    .w(34)
+                    .h(4)
+                    .rounded(2)
+                    .bg(t.selected)
+                    .child(
+                      div()
+                        .h(4)
+                        .rounded(2)
+                        .w(Math.max(2, Math.round(34 * used)))
+                        .bg(used > 0.85 ? t.bad : used > 0.7 ? t.warn : t.muted)
+                    )
+                )
+                .child(div().child(`${Math.round(used * 100)}%`))
+            )
+          )
+          .when(busy && !asking, el => el.child(stop))
+          .child(send)
+      );
+
+    return v_flex()
+      .w_full()
+      .child(
+        Popup.new(`${v.key}-pop-list`, card)
+          .w_full()
+          .anchor('bottom_left')
+          .when(Boolean(m), el =>
+            el.content(
+              div()
+                .w(Math.max(320, Math.min((v.size.width || 800) - 48, 860)))
+                .pb(6)
+                .child(this.list(t, m))
+            )
+          )
+      );
+  }
+}

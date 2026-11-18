@@ -567,6 +567,17 @@ class Log:
         self.f = open(path, "ab", buffering=0)
         self.seq = 0
         self.size = self.f.tell()
+        # The numbering goes on where an earlier daemon of this slot stopped.
+        try:
+            with open(path, "rb") as f:
+                f.seek(max(0, self.size - 8192))
+                for line in reversed(f.read().split(b"\n")):
+                    m = re.match(rb'\{"s":(\d+),', line)
+                    if m:
+                        self.seq = int(m.group(1))
+                        break
+        except OSError:
+            pass
 
     def append(self, kind, data, limit=BIG):
         line = json.dumps({"s": 0, "t": now_ms(), "k": kind, "d": shrink(data, self.blobs, limit)}, separators=(",", ":"), ensure_ascii=False)
@@ -610,6 +621,7 @@ class Daemon:
         self.background = 0
         self.env = None
         self.env_from = None
+        self.quiet = {}  # request ids whose answers are handled here and kept out of the log
 
     def say(self, text):
         """A line for whoever reads this daemon's terminal (`hc read mc-<slot>`)."""
@@ -701,6 +713,8 @@ class Daemon:
         self.save()
         # The session answers `initialize` with its commands, models and account: logged for the pane.
         self.control({"subtype": "initialize"})
+        # Its settings are large: only what the pane draws with is noted.
+        self.control({"subtype": "get_settings"}, quiet="settings")
 
     def replay_history(self, session_id):
         path = find_transcript(session_id, self.cwd)
@@ -731,9 +745,13 @@ class Daemon:
             proc.stdin.write(raw)
             proc.stdin.flush()
 
-    def control(self, request, wait=0):
+    def control(self, request, wait=0, quiet=None):
         self.rid += 1
         rid = "mc-%d-%d" % (self.spawns, self.rid)
+        if quiet:
+            self.quiet[rid] = quiet
+            self.write({"type": "control_request", "request_id": rid, "request": request})
+            return {"request_id": rid}
         waiter = None
         if wait:
             waiter = [threading.Event(), None]
@@ -814,6 +832,7 @@ class Daemon:
             elif sub == "status":
                 if msg.get("permissionMode"):
                     self.mode = msg["permissionMode"]
+                    self.opts["mode"] = self.mode
                     changed = True
             elif sub == "session_state_changed":
                 self.state = msg.get("state") or self.state
@@ -832,6 +851,16 @@ class Daemon:
             changed = True
         elif t == "control_response":
             resp = msg.get("response") or {}
+            what = self.quiet.pop(resp.get("request_id"), None)
+            if what == "settings":
+                eff = ((resp.get("response") or {}).get("effective") or {}) if resp.get("subtype") == "success" else {}
+                applied = (resp.get("response") or {}).get("applied") or {}
+                self.note("settings", spinnerVerbs=eff.get("spinnerVerbs"), spinnerTipsEnabled=eff.get("spinnerTipsEnabled"),
+                          effort=applied.get("effort") or eff.get("effortLevel"), outputStyle=eff.get("outputStyle"),
+                          defaultMode=(eff.get("permissions") or {}).get("defaultMode"), statusLine=bool(eff.get("statusLine")))
+                return
+            if what:
+                return
             waiter = self.waiters.get(resp.get("request_id"))
             if waiter:
                 waiter[1] = resp
@@ -937,7 +966,16 @@ class Daemon:
         if op == "user":
             return self.user_message(cmd)
         if op == "control":
-            return dict(self.control(cmd.get("request") or {}, wait=float(cmd.get("wait") or 0)), ok=True)
+            req = cmd.get("request") or {}
+            # A mode or model the person chose stays chosen when Claude Code is started again.
+            if req.get("subtype") == "set_permission_mode" and req.get("mode"):
+                self.opts["mode"] = req["mode"]
+            elif req.get("subtype") == "set_model":
+                if req.get("model"):
+                    self.opts["model"] = req["model"]
+                else:
+                    self.opts.pop("model", None)
+            return dict(self.control(req, wait=float(cmd.get("wait") or 0)), ok=True)
         if op == "respond":
             rid = cmd.get("request_id")
             if cmd.get("error"):

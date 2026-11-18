@@ -535,10 +535,11 @@ export function toolRow(v, row, depth = 0) {
     d.open || row.state === 'asking' || (d.body === 'agent' && busy);
   const open = isOpen(v, id, autoOpen);
   const failed = row.state === 'error';
+  const began = row.startedAt ?? row.at;
   const elapsed = row.elapsed
     ? `${Math.round(row.elapsed)}s`
-    : row.endedAt && row.at && row.endedAt - row.at > 2500
-      ? duration(row.endedAt - row.at)
+    : row.endedAt && began && row.endedAt - began > 2500
+      ? duration(row.endedAt - began)
       : '';
   const stateNote =
     row.state === 'denied'

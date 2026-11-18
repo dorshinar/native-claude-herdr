@@ -122,6 +122,33 @@ export async function tail(machine, slot, offset, { wait = 0, client } = {}) {
 const sleep = (cx, ms) =>
   new Promise(resolve => cx.timer.after(ms, () => resolve()));
 
+// Copies a file of this machine to Claude's and answers its path there. The bytes go
+// through herdr-core (`hc file write --on`), which takes them from stdin as they are.
+export async function upload(machine, localPath, name) {
+  const safe = String(name).replace(/[^A-Za-z0-9._-]+/g, '-').slice(-120);
+  const target = `.local/state/my-claude/uploads/${safe}`;
+  const result = await exec(
+    'sh',
+    ['-c', 'exec hc file write --json --on "$1" "$2" < "$3"', 'sh', machine, target, localPath],
+    { timeout: 180000 }
+  );
+  if (result.code !== 0) {
+    const said = (result.stderr || result.stdout).trim();
+    let message = said.split('\n').pop() || `hc exited ${result.code}`;
+    try {
+      message = JSON.parse(said).error?.message ?? message;
+    } catch {
+      // Plain text.
+    }
+    throw new Error(message);
+  }
+  try {
+    return JSON.parse(result.stdout).path ?? `~/${target}`;
+  } catch {
+    return `~/${target}`;
+  }
+}
+
 export function newUuid() {
   const hex = createHash('sha256')
     .update(`${Date.now()}-${Math.random()}-${Math.random()}`)

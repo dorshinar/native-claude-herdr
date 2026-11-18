@@ -80,6 +80,16 @@ export const COMMANDS = [
     },
   },
   {
+    name: 'plan',
+    description: 'Plan mode: Claude reads and plans, changes nothing',
+    hint: '[what to plan]',
+    // As "/mode plan". What was typed after it stays in the box, to send in that mode.
+    run(v, args, cx) {
+      if (args.trim()) v.composer.setText(args.trim(), cx);
+      return v.setMode('plan', cx);
+    },
+  },
+  {
     name: 'cd',
     description: 'Move this conversation to another folder',
     hint: '<folder>',
@@ -405,21 +415,34 @@ export function commandNamed(name) {
 // points to /terminal instead of sending what would go nowhere.
 export const TERMINAL_ONLY = new Set([
   'bug',
+  'desktop',
   'doctor',
   'feedback',
   'ide',
   'install-github-app',
+  'keybindings',
   'login',
   'logout',
   'mobile',
+  'passes',
   'powerup',
   'privacy-settings',
+  'rc',
+  'remote-control',
   'remote-env',
+  'setup-bedrock',
+  'setup-vertex',
   'statusline',
+  'stickers',
   'teleport',
   'terminal-setup',
   'theme',
+  'tp',
+  'ultraplan',
+  'upgrade',
   'vim',
+  'voice',
+  'web-setup',
   'workflows',
 ]);
 

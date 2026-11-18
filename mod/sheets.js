@@ -1024,7 +1024,7 @@ function helpSheet(v) {
     "**This pane's own commands**",
     '',
     ...(v.sheet.commands ?? []).map(
-      c => `- \`/${c.name}${c.hint ? ` ${c.hint}` : ''}\` ${c.description}`
+      c => `- \`/${c.name}${c.hint ? ` ${c.hint}` : ''}\` ${c.description}${c.aliases?.length ? ` (also ${c.aliases.map(a => `/${a}`).join(', ')})` : ''}`
     ),
     '',
     'Everything else that starts with `/` goes to Claude Code as typed.',

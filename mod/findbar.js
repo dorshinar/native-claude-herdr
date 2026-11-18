@@ -32,6 +32,7 @@ import {
   startSearch,
   stops,
 } from './find.js';
+import { pagesOpen } from './rowparts.js';
 import { isBusy } from './store.js';
 import { changes, foldRuns, turnFooter } from './transcript.js';
 import { SIZE, alpha, icon, iconButton } from './ui.js';
@@ -93,7 +94,12 @@ export function openFind(v, cx, text) {
   const input = (v.findInput ??= makeInput(v));
   v.find ??= {
     input,
-    finder: createFinder({ key: v.key, cwd: v.cwd ?? null, footer: turnFooter }),
+    finder: createFinder({
+      key: v.key,
+      cwd: v.cwd ?? null,
+      home: v.home ?? null,
+      footer: turnFooter,
+    }),
     query: null,
     scan: null, // a search under way
     how: 'go',
@@ -103,7 +109,7 @@ export function openFind(v, cx, text) {
     at: -1, // which of them the search stands on, or would first
     now: null, // the stop it stands on
     marks: new Set(), // the rows that hold the text, by id
-    opened: [], // what was unfolded for `now`: [id, how it was]
+    opened: [], // what was unfolded for `now`: [id, how it was, how it was left]
     want: null, // the row to bring into sight: see findProbe
     under: null, // the row at the top edge, where the bar floats: it gets room above it
     pending: 0, // steps asked for while a search was under way
@@ -200,11 +206,7 @@ function pump(v, cx, scan) {
     // nearest one that does.
     f.now = null;
     if (steps) move(v, steps, cx);
-  } else if (
-    f.now &&
-    f.now.row === stand.row &&
-    f.now.open.join('\n') === stand.open.join('\n')
-  ) {
+  } else if (f.now && f.now.row === stand.row && sameOpen(f.now, stand)) {
     // Already there (it went ahead of the count, or more of the same words were typed).
     f.now = stand;
     if (steps) move(v, steps, cx);
@@ -249,12 +251,17 @@ function leave(v, f) {
   f.want = null;
 }
 
+// Whether two stops unfold the same things, as far down their long blocks.
+const sameOpen = (a, b) =>
+  a.open.join('\n') === b.open.join('\n') &&
+  a.open.every(id => (a.pages?.[id] ?? 0) === (b.pages?.[id] ?? 0));
+
 // What the last stop unfolded goes back to how it was, unless the person changed it
 // since. True when something was folded.
 function fold(v, f) {
   let changed = false;
-  for (const [id, had] of f.opened) {
-    if (v.open.get(id) !== true) continue;
+  for (const [id, had, left] of f.opened) {
+    if (v.open.get(id) !== left) continue;
     if (had === undefined) v.open.delete(id);
     else v.open.set(id, had);
     changed = true;
@@ -274,9 +281,14 @@ function goTo(v, cx, stop) {
   if (run) ids.push(run.id);
   for (const id of ids) {
     const had = v.open.has(id) ? v.open.get(id) : undefined;
-    f.opened.push([id, had]);
-    if (had !== true) reshaped = true;
-    v.open.set(id, true);
+    // A long block is opened as many pages down as the text is; one the person opened
+    // further stays as they left it.
+    const pages = stop.pages?.[id] ?? 0;
+    if (pages && pagesOpen(had) >= pages) continue;
+    const to = pages || true;
+    f.opened.push([id, had, to]);
+    if (had !== to) reshaped = true;
+    v.open.set(id, to);
   }
   f.now = stop;
   f.want = {

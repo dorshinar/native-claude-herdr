@@ -16,6 +16,7 @@ import {
   headNotes,
   ids,
   noticeLines,
+  pagesOpen,
   shownSteps,
   textParts,
   textShows,
@@ -25,6 +26,7 @@ import {
   userLines,
 } from './rowparts.js';
 import { errorHelp } from './states.js';
+import { isBusy } from './store.js';
 import { describe, diffLines, errorText } from './tools.js';
 import { alpha, icon, SIZE, textButton, prose } from './ui.js';
 import { pastFor } from './verbs.js';
@@ -51,6 +53,13 @@ function cached(v, row, name, compute) {
 // Whether a part of a row is unfolded: what the person chose, else its default.
 const isOpen = (v, id, fallback) =>
   v.open.has(id) ? v.open.get(id) : fallback;
+
+// How many lines of the block `id` show: `cap` of them folded, and a page more for each
+// "show more" (the count is kept where the folds are; rowparts.js `pagesOpen` reads it).
+function paged(v, id, total, cap, page = CAPS.page) {
+  const pages = pagesOpen(isOpen(v, ids.all(id), false));
+  return { pages, total, cap, page, shown: Math.min(total, cap + pages * page) };
+}
 
 // The same for a whole tool call or thought: "everything open" (Ctrl+O) is their default
 // while it is on.
@@ -162,14 +171,12 @@ function copyButton(v, id, text) {
 // A fenced code block: language, copy, coloured lines.
 export function codeBlock(v, id, code, lang, { open } = {}) {
   const t = v.t;
-  const expanded = isOpen(v, ids.all(id), false);
-  const limit = expanded ? CAPS.max : CAPS.code;
   // Coloured as far as it is shown: a long block that is still being written changes at
   // every piece, and colouring 2,000 lines for the 40 on screen cost the frame.
   const count = lineCount(code);
-  const shown = count > limit ? firstLines(code, limit) : code;
-  const lines = cachedText(v, `${id}|${limit}`, shown, () => highlight(shown, lang));
-  const all = { length: count };
+  const page = paged(v, id, count, CAPS.code);
+  const shown = count > page.shown ? firstLines(code, page.shown) : code;
+  const lines = cachedText(v, `${id}|lines`, shown, () => highlight(shown, lang));
   return v_flex()
     .w_full()
     .my(4)
@@ -201,12 +208,7 @@ export function codeBlock(v, id, code, lang, { open } = {}) {
         )
     )
     .child(div().w_full().px(10).py(8).child(codeLines(v, lines)))
-    .when(all.length > limit, el =>
-      el.child(more(v, ids.all(id), `Show all ${all.length} lines`, false))
-    )
-    .when(expanded && all.length > CAPS.code, el =>
-      el.child(more(v, ids.all(id), 'Show less', true))
-    );
+    .when(true, el => pager(el, v, id, page));
 }
 
 // Derived values keyed by the text itself, for blocks that are not rows.
@@ -233,10 +235,35 @@ function cachedText(v, id, text, compute) {
   return value;
 }
 
-function more(v, id, label, opened) {
+// Under a block longer than what shows of it: a line that shows a page more, a line that
+// folds it back. Each has a name of its own: as one element with one name, the click on
+// "more" under an open block folded it, and the lines past the first page were never seen.
+function pager(el, v, id, { pages, total, cap, page, shown }, word = 'line') {
+  const name = ids.all(id);
+  const set = to => (_e, cx) => {
+    v.open.set(name, to);
+    v.userScrolled?.();
+    cx.notify();
+  };
+  let out = el;
+  if (total > shown) {
+    const next = Math.min(page, total - shown);
+    const left = total - shown - next;
+    out = out.child(
+      more(v, name, `Show ${plural(next, `more ${word}`)}${left > 0 ? ` (${left} left)` : ''}`, false, {
+        onClick: set(pages + 1),
+      })
+    );
+  }
+  if (pages > 0 && total > cap)
+    out = out.child(more(v, name, 'Show less', true, { name: `${name}:less`, onClick: set(false) }));
+  return out;
+}
+
+function more(v, id, label, opened, { name = `${id}:more`, onClick = null } = {}) {
   const t = v.t;
   return h_flex()
-    .id(`${id}:more`)
+    .id(name)
     .w_full()
     .h(24)
     .px(10)
@@ -248,7 +275,7 @@ function more(v, id, label, opened) {
     .border_t(1)
     .border_color(t.line)
     .hover(s => s.bg(t.hover).text_color(t.foreground))
-    .on_click(toggle(v, id, opened ? true : false))
+    .on_click(onClick ?? toggle(v, id, opened ? true : false))
     .child(icon(opened ? 'chevron-up' : 'chevron-down', 11))
     .child(div().child(label));
 }
@@ -632,7 +659,7 @@ function statusGlyph(v, row, d) {
 
 export function toolRow(v, row, depth = 0) {
   const t = v.t;
-  const d = cached(v, row, 'describe', () => describe(row, v.cwd));
+  const d = cached(v, row, 'describe', () => describe(row, v.cwd, v.home));
   const id = ids.tool(v.key, row);
   const busy =
     row.state === 'running' ||
@@ -645,7 +672,7 @@ export function toolRow(v, row, depth = 0) {
   const failed = row.state === 'error';
   const began = row.startedAt ?? row.at;
   const elapsed = row.elapsed
-    ? `${Math.round(row.elapsed)}s`
+    ? duration(row.elapsed * 1000)
     : row.endedAt && began && row.endedAt - began > 2500
       ? duration(row.endedAt - began)
       : '';
@@ -741,17 +768,21 @@ export function toolRow(v, row, depth = 0) {
           .child(icon('external', 11))
       )
     )
-    // What Ctrl+B is in the terminal, for a command or agent that takes its time.
+    // What Ctrl+B is in the terminal, for a command or agent that takes its time. A call
+    // allowed on its card is "running"; one that needed no card stays "pending" until it
+    // answers. Only while the turn that waits for it runs.
     .when(
       depth === 0 &&
-        row.state === 'running' &&
+        (row.state === 'running' || row.state === 'pending') &&
+        Boolean(v.session?.state) &&
+        isBusy(v.session.state) &&
         !d.background &&
         (row.name === 'Bash' || d.body === 'agent') &&
         Date.now() - (began ?? Date.now()) > 4000,
       el =>
         el.child(
           textButton(`${id}-to-bg`, 'background', t, (_e, cx) =>
-            cx.spawn(async cx => v.toBackground(row.id, cx))
+            cx.spawn(async cx => v.toBackground(row.toolId, cx))
           )
         )
     )
@@ -797,12 +828,22 @@ export function toolRow(v, row, depth = 0) {
   return col;
 }
 
-function pre(v, id, text, { tone, limit = CAPS.output } = {}) {
+// Plain lines in the code font. An output can run to thousands of lines and is drawn at
+// every frame: its lines are counted once for the row, and only the ones that show are cut
+// out of it (splitting the whole text each frame cost more than drawing it).
+function pre(v, row, id, text, { tone, limit = CAPS.output } = {}) {
   const t = v.t;
-  const all = endTrimmed(text).split('\n');
-  const expanded = isOpen(v, ids.all(id), false);
-  const cap = expanded ? CAPS.max : limit;
-  const shown = all.length > cap ? all.slice(0, cap) : all;
+  const whole = () => {
+    const trimmed = endTrimmed(text);
+    return { text: trimmed, count: lineCount(trimmed), n: -1, lines: [] };
+  };
+  const kept = row ? cached(v, row, `pre:${id}`, whole) : whole();
+  const page = paged(v, id, kept.count, limit);
+  if (kept.n !== page.shown) {
+    kept.lines = firstLines(kept.text, page.shown).split('\n');
+    kept.n = page.shown;
+  }
+  const shown = kept.lines;
   return v_flex()
     .w_full()
     .rounded(6)
@@ -827,19 +868,7 @@ function pre(v, id, text, { tone, limit = CAPS.output } = {}) {
           )
         )
     )
-    .when(all.length > cap, el =>
-      el.child(
-        more(
-          v,
-          ids.all(id),
-          `Show ${all.length - cap} more ${all.length - cap === 1 ? 'line' : 'lines'}`,
-          false
-        )
-      )
-    )
-    .when(expanded && all.length > limit, el =>
-      el.child(more(v, ids.all(id), 'Show less', true))
-    );
+    .when(true, el => pager(el, v, id, page));
 }
 
 // A workflow's phases, each with its agents: how each stands, what it cost, what it said.
@@ -924,16 +953,19 @@ function diffBody(v, row, d, id) {
   const t = v.t;
   const lines = cached(v, row, 'diff', () => diffLines(row));
   if (!lines.length) return null;
-  const expanded = isOpen(v, ids.all(id), false);
-  const cap = expanded ? CAPS.max : CAPS.diff;
-  const shown = lines.length > cap ? lines.slice(0, cap) : lines;
+  const page = paged(v, id, lines.length, CAPS.diff);
+  const shown = lines.length > page.shown ? lines.slice(0, page.shown) : lines;
   const lang = languageOf(d.langPath ?? d.path);
-  const runs = cached(v, row, `diff-runs-${cap}`, () => {
+  // Coloured as far as it shows, kept until the row or how much shows changes.
+  const kept = cached(v, row, 'diff-runs', () => ({ n: -1, runs: [] }));
+  if (kept.n !== shown.length) {
     const colored = highlight(shown.map(l => l.text).join('\n'), lang);
-    return shown.map((l, i) =>
+    kept.runs = shown.map((l, i) =>
       l.type === 'gap' ? [['⋯', 'comment']] : (colored[i] ?? [])
     );
-  });
+    kept.n = shown.length;
+  }
+  const runs = kept.runs;
   const numbers = shown.map(l =>
     l.type === 'gap' ? '' : String(l.new ?? l.old ?? '')
   );
@@ -963,14 +995,7 @@ function diffBody(v, row, d, id) {
           })
         )
     )
-    .when(lines.length > cap, el =>
-      el.child(
-        more(v, ids.all(id), `Show ${plural(lines.length - cap, 'more line')}`, false)
-      )
-    )
-    .when(expanded && lines.length > CAPS.diff, el =>
-      el.child(more(v, ids.all(id), 'Show less', true))
-    );
+    .when(true, el => pager(el, v, id, page));
 }
 
 function todoList(v, todos, id) {
@@ -1083,12 +1108,16 @@ function findingList(v, findings, id) {
 function codeBody(v, row, part) {
   const t = v.t;
   const id = part.id;
-  const all = cached(v, row, 'code', () =>
-    highlight(part.code, languageOf(part.path))
-  );
-  const expanded = isOpen(v, ids.all(id), false);
-  const cap = expanded ? CAPS.max : CAPS.code;
-  const shown = all.slice(0, cap);
+  // Coloured as far as it shows (a file of 2,000 lines was coloured whole for the 40 on
+  // screen, and a frame interrupted inside that kept nothing of it): kept until the row or
+  // how much shows changes.
+  const kept = cached(v, row, 'code', () => ({ count: lineCount(part.code), n: -1, lines: [] }));
+  const page = paged(v, id, kept.count, CAPS.code);
+  if (kept.n !== page.shown) {
+    kept.lines = highlight(firstLines(part.code, page.shown), languageOf(part.path));
+    kept.n = page.shown;
+  }
+  const shown = kept.lines;
   return v_flex()
     .w_full()
     .rounded(6)
@@ -1107,22 +1136,15 @@ function codeBody(v, row, part) {
           })
         )
     )
-    .when(all.length > cap, el =>
-      el.child(
-        more(v, ids.all(id), `Show ${plural(all.length - cap, 'more line')}`, false)
-      )
-    )
-    .when(expanded && all.length > CAPS.code, el =>
-      el.child(more(v, ids.all(id), 'Show less', true))
-    );
+    .when(true, el => pager(el, v, id, page));
 }
 
 // What a search found, and under it what the search itself answered.
 function linksBody(v, part) {
   const t = v.t;
   const id = part.id;
-  const whole = isOpen(v, ids.all(id), false);
-  const shown = whole ? part.links : part.links.slice(0, CAPS.links);
+  const page = paged(v, id, part.count, CAPS.links, CAPS.linksPage);
+  const shown = part.links.slice(0, page.shown);
   return v_flex()
     .w_full()
     .gap(2)
@@ -1157,9 +1179,7 @@ function linksBody(v, part) {
           )
       )
     )
-    .when(part.count > shown.length, el =>
-      el.child(more(v, ids.all(id), `Show ${part.count - shown.length} more`, false))
-    )
+    .when(true, el => pager(el, v, id, page, 'result'))
     .when(Boolean(part.said), el =>
       el.child(
         div()
@@ -1264,8 +1284,8 @@ function stepsBody(v, part, depth) {
 
 // How each kind of part is drawn; rowparts.js says which parts a call's body has.
 const DRAW = {
-  pre: (v, _row, _d, part) =>
-    pre(v, part.id, part.text, { tone: v.t[part.tone], limit: part.cap }),
+  pre: (v, row, _d, part) =>
+    pre(v, row, part.id, part.text, { tone: v.t[part.tone], limit: part.cap }),
   note: (v, _row, _d, part) =>
     div().text_size(SIZE.tiny).text_color(v.t.dim).child(part.text),
   background: (v, _row, _d, part) =>
@@ -1547,7 +1567,7 @@ function bashRow(v, row) {
   const out = bashOutput(row);
   const failed = Boolean(row.code);
   const body = out
-    ? pre(v, ids.row(v.key, row), out, { tone: failed ? t.bad : t.muted })
+    ? pre(v, row, ids.row(v.key, row), out, { tone: failed ? t.bad : t.muted })
     : div().text_size(SIZE.tiny).text_color(t.dim).child('(no output)');
   if (!failed) return body;
   return v_flex()

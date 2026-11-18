@@ -3,10 +3,11 @@
 //
 // A row is searched by what it would show, part by part: a tool call's title and detail
 // show at once, its output only once the call is unfolded, the lines past "show more" only
-// once that is opened too. rowparts.js says what those parts are and what has to be open
-// for each to be seen: the same list the transcript draws from.
+// once that is opened too, as many pages down as the line is. rowparts.js says what those
+// parts are and what has to be open for each to be seen: the same list the transcript
+// draws from.
 import { endTrimmed } from './format.js';
-import { rowTexts } from './rowparts.js';
+import { pagesFor, rowTexts } from './rowparts.js';
 
 const lower = text => String(text ?? '').toLowerCase();
 
@@ -14,16 +15,6 @@ const lower = text => String(text ?? '').toLowerCase();
 // code, a line break counting as a space. The query loses the same, so nothing that would
 // match as typed is missed.
 const shown = text => lower(text).replace(/[*`]/g, '').replace(/\s+/g, ' ');
-
-// The first `lines` lines of a text.
-function firstLines(text, lines) {
-  let at = -1;
-  for (let n = 0; n < lines; n += 1) {
-    at = text.indexOf('\n', at + 1);
-    if (at < 0) return text;
-  }
-  return text.slice(0, at);
-}
 
 // Which line of `text` the character at `at` is on, from 0.
 function lineOf(text, at) {
@@ -38,7 +29,7 @@ function lineOf(text, at) {
 }
 
 // One text of a row (see rowparts.js) as what is looked through: { part, hay, md, open,
-// more }. Lines no click can show are left out; nothing to read, null.
+// more }. Nothing to read, null.
 function searchable({ name, text, md, open, more }) {
   if (md) {
     const said = shown(text);
@@ -46,8 +37,7 @@ function searchable({ name, text, md, open, more }) {
   }
   const said = endTrimmed(text);
   if (!said.trim()) return null;
-  const hay = lower(more ? firstLines(said, more.limit) : said);
-  return { part: name, hay, md, open, more };
+  return { part: name, hay: lower(said), md, open, more };
 }
 
 // What can be found in one row: { parts, nested }. `nested`: the rows inside it (an
@@ -55,17 +45,17 @@ function searchable({ name, text, md, open, more }) {
 // the row is.
 export function partsOf(
   row,
-  { key = '', cwd = null, footer = null } = {},
+  { key = '', cwd = null, home = null, footer = null } = {},
   depth = 0
 ) {
-  const { texts, nested } = rowTexts(row, { key, cwd, depth, footer });
+  const { texts, nested } = rowTexts(row, { key, cwd, home, depth, footer });
   return { parts: texts.map(searchable).filter(Boolean), nested };
 }
 
 // Keeps what each row can be found by until the row changes (`row.rev`), so a new query, or
 // the same one after more rows came, reads only the rows that are new or different.
-export function createFinder({ key = '', cwd = null, footer = null } = {}) {
-  return { key, cwd, footer, index: new WeakMap() };
+export function createFinder({ key = '', cwd = null, home = null, footer = null } = {}) {
+  return { key, cwd, home, footer, index: new WeakMap() };
 }
 
 function entryOf(finder, row, depth) {
@@ -90,8 +80,17 @@ function walk(finder, row, needle, outer, top, index, out, depth = 0) {
     const at = wanted ? p.hay.indexOf(wanted) : -1;
     if (at < 0) continue;
     const open = [...outer, ...p.open];
-    if (p.more && lineOf(p.hay, at) >= p.more.after) open.push(p.more.id);
-    out.push({ row: top, index, in: row.id, part: p.part, open });
+    // Past what shows folded: "show more" as well, and how many pages of it.
+    const pages = p.more ? pagesFor(p.more, lineOf(p.hay, at)) : 0;
+    if (pages) open.push(p.more.id);
+    out.push({
+      row: top,
+      index,
+      in: row.id,
+      part: p.part,
+      open,
+      pages: pages ? { [p.more.id]: pages } : {},
+    });
   }
   if (!entry.nested) return;
   // An agent's steps: all but the last ones are behind "earlier steps" as well.
@@ -113,10 +112,11 @@ function walk(finder, row, needle, outer, top, index, out, depth = 0) {
 }
 
 // Where `query` is in the conversation, top to bottom, whatever its case:
-// [{ row, index, in, part, open }]. `row` and `index` are the top-level row and its place
-// in `rows` (what the view can bring into sight); `in` is the row that holds the text,
-// which is another one inside an agent's call; `part` says where in it; `open` lists what
-// must be unfolded for the text to show.
+// [{ row, index, in, part, open, pages }]. `row` and `index` are the top-level row and its
+// place in `rows` (what the view can bring into sight); `in` is the row that holds the
+// text, which is another one inside an agent's call; `part` says where in it; `open` lists
+// what must be unfolded for the text to show, and `pages` how many pages of a long block's
+// "show more" (by its name in `open`).
 export function search(finder, rows, query) {
   const scan = startSearch(finder, rows, query);
   searchSome(scan);
@@ -159,18 +159,21 @@ export function searchSome(scan, ms = Infinity) {
 }
 
 // The places a search stops at: one per top-level row, since a row is what can be brought
-// into sight and marked. [{ row, index, parts, open }]: `open` is everything that has to
-// be unfolded for all of the row's matches to show.
+// into sight and marked. [{ row, index, parts, open, pages }]: `open` is everything that
+// has to be unfolded for all of the row's matches to show, `pages` how far each long block
+// among them.
 export function stops(matches) {
   const out = [];
   for (const m of matches) {
     let stop = out[out.length - 1];
     if (!stop || stop.index !== m.index) {
-      stop = { row: m.row, index: m.index, parts: [], open: [] };
+      stop = { row: m.row, index: m.index, parts: [], open: [], pages: {} };
       out.push(stop);
     }
     stop.parts.push(m.part);
     for (const id of m.open) if (!stop.open.includes(id)) stop.open.push(id);
+    for (const [id, n] of Object.entries(m.pages ?? {}))
+      stop.pages[id] = Math.max(stop.pages[id] ?? 0, n);
   }
   return out;
 }

@@ -24,8 +24,8 @@ the TUI's own behaviour, and my-composer.
 | A11 | Auth problems (`auth_status`), not logged in | P1 | part |
 | A12 | Rewind to before a message: code (file checkpoints), conversation, or both; message picker | P2 | done |
 | A13 | Export the conversation (`/export`: clipboard and a file), copy last response, copy any message | P2 | done |
-| A14 | Extra working directories (`/add-dir`), move session (`/cd`) | P3 | later |
-| A15 | Worktree sessions (`EnterWorktree`/`ExitWorktree` shown; `--worktree` start) | P3 | later |
+| A14 | Extra working directories (`/add-dir`), move session (`/cd`, with the trust question for a folder never used) | P3 | done |
+| A15 | Worktree sessions (`EnterWorktree`/`ExitWorktree` shown; `/worktree [name]` or `opts.worktree` starts one) | P3 | done |
 
 ## B. Composer
 
@@ -41,15 +41,15 @@ the TUI's own behaviour, and my-composer.
 | B8 | Attach files by drop / paste (copied to Claude's machine, sent as paths) | P1 | done |
 | B9 | Prompt history with ↑ ↓ (Claude Code's own history of the folder) | P1 | done |
 | B10 | `!` bash mode: run a shell command, output into the conversation | P1 | done |
-| B11 | `#` memory shortcut / `/memory` | P3 | later |
+| B11 | `/memory` (sheet). The `#` shortcut is gone from Claude Code itself (2.1 has none) | P3 | done |
 | B12 | Permission mode switch (Shift+Tab cycle and a picker): default, accept edits, plan, auto, bypass | P0 | done |
 | B13 | Model picker (`list_models`, `set_model`), fast mode | P1 | done |
 | B14 | Effort / thinking level picker (`/effort`, `set_max_thinking_tokens`) | P1 | done |
 | B15 | Prompt suggestions (`prompt_suggestion`): ghost text, Tab accepts | P2 | done |
 | B16 | Argument hint for the command being typed | P1 | done |
-| B17 | `@agent-<name>` mentions in the `@` list; MCP resource mentions not built | P3 | part |
+| B17 | `@agent-<name>` mentions in the `@` list. MCP resources: typed as `@server:uri` Claude reads them with its tool; no list, the protocol has none for a host | P3 | part |
 | B18 | Large paste folding (`[Pasted text +N lines]`) | P2 | done |
-| B19 | Side question (`/btw`) without touching the conversation | P3 | later |
+| B19 | Side question (`/btw`) without touching the conversation, also while Claude works; follow-ups | P3 | done |
 | B20 | Vim mode, custom keybindings | P3 | later |
 | B21 | Voice dictation | P3 | n/a |
 
@@ -79,7 +79,7 @@ the TUI's own behaviour, and my-composer.
 | C20 | Long sessions stay fast (windowed rendering, "show earlier") | P1 | done |
 | C21 | Interrupted marker (`[Request interrupted by user]`) | P1 | done |
 | C22 | Plugin UI lines (`ui_status`, `ui_toast`, `ui_log`, `ui_notify`) | P3 | part |
-| C23 | Output styles (shown in header; `/output-style`) | P2 | part |
+| C23 | Output styles (`/output-style` lists them; shown in `/status`) | P2 | done |
 
 ## D. Tools (each: compact row while running, result, expandable detail)
 

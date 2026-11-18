@@ -98,13 +98,16 @@ a sleeping conversation stays asleep on open, deadlines for every far call, larg
 the elicitation form, the status line, sheets for /diff /mcp /permissions /hooks /memory,
 branch in the header, /continue, agent mentions. Installed on the Mac.
 
+Third round (2026-11-18): `/skills`, `/agents`, `/cd`, `/add-dir`, `/worktree`, `/btw`,
+`/output-style`, the view settling at the end. Installed on the Mac.
+
 1. Whatever Dor reports from his real window (keys on macOS, Cmd+V, long sessions).
 2. Sidebar status: `my-spaces` could read `shared("my-claude.status")`. His mod: ask first.
-3. Smaller: `#` memory, `/btw`, MCP resource mentions, `/add-dir` and `/cd`, worktree
-   sessions, WebSearch rows (not answerable on Vertex here), plan limits in `/usage`.
-4. The rows marked `part` in FEATURES.md that only lack a real example to look at: MCP tool
+3. The rows marked `part` in FEATURES.md that only lack a real example to look at: MCP tool
    results, NotebookEdit, Workflow phases, cron, plugin UI lines, hook activity.
-5. Frame cost: 40 rows cost about 13 to 25 ms here; look for what can be cheaper per frame.
+4. Frame cost: 40 rows cost about 13 to 25 ms here; look for what can be cheaper per frame.
+5. Smaller: folder completion after `/cd` and `/add-dir`, vim mode, WebSearch rows and plan
+   limits (neither answerable on Vertex here).
 
 Working loop: edit `mod/`, `node --test test/`, `tools/sandbox.sh sync`, look with
 `tools/sandbox.sh shot <name>` (keys and mouse: `tools/x`), then `tools/install.sh` to update

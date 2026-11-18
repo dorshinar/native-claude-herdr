@@ -1,12 +1,12 @@
 # Where it stands
 
-Last written 2026-11-18, after the second round of work. PLAN.md has the phases and what is
-next, FEATURES.md the full list with status (90 done, 16 partly, 5 not built, 1 n/a),
+Last written 2026-11-18, after the third round of work. PLAN.md has the phases and what is
+next, FEATURES.md the full list with status (95 done, 15 partly, 1 not built: vim mode, 1 n/a),
 LOG.md every finding.
 
 ## The Mac has the current build
 
-Installed 2026-11-18 after the second round (`tools/install.sh`: check passed, the live app
+Installed 2026-11-18 after the third round (`tools/install.sh`: check passed, the live app
 reports no errors). Open native panes reload by themselves; a daemon of the first build is
 replaced the next time its pane connects while Claude is idle.
 
@@ -53,7 +53,7 @@ herdr-app do tab.new --name claude --mod my-claude \
 | Key | Does |
 |---|---|
 | Enter, Shift+Enter | send, new line |
-| Esc | stop Claude, or answer a prompt "no" |
+| Esc | stop Claude, or answer a prompt "no"; twice on an empty box: the rewind list |
 | Shift+Tab | next permission mode |
 | `/` `@` `!` | commands and skills, files, a shell command |
 | ↑ ↓ | earlier prompts (empty box) |
@@ -64,7 +64,24 @@ herdr-app do tab.new --name claude --mod my-claude \
 
 The pane's own commands (`/help` lists them): `/clear /resume /model /mode /effort /context
 /usage /copy /export /rewind /fork /continue /tasks /background /diff /mcp /permissions /hooks
-/memory /terminal /status /stop /restart`. Everything else that starts with `/` goes to Claude Code.
+/memory /skills /agents /output-style /cd /add-dir /worktree /btw /terminal /status /stop
+/restart`. Everything else that starts with `/` goes to Claude Code.
+
+## New in the third round
+
+- **`/cd <folder>`** moves the conversation (Claude Code moves its transcript too). A folder
+  Claude Code never worked in is asked about first, as in the terminal. The pane's slot
+  stays in the new folder from then on.
+- **`/add-dir <folder>`** gives Claude one more folder; kept for the slot's later starts.
+- **`/worktree [name]`** starts a new conversation in a git worktree of its own
+  (`claude --worktree`); the header shows its folder and branch.
+- **`/btw <question>`** answers beside the conversation, also while Claude works. `/btw`
+  again while the answer is open follows up.
+- **`/output-style`** lists your styles (Israeli among them) and sets one.
+- **`/skills`, `/agents`** sheets; `/status` also shows what Claude Code's own `/status` says.
+- **The view stays at the end.** Long text takes its height a moment after the frame that
+  describes it; a long conversation could open (or a `/cd` could leave it) somewhere in the
+  middle. The end is now asked for again for a second after the rows last changed.
 
 ## New in the second round
 
@@ -106,6 +123,7 @@ The pane's own commands (`/help` lists them): `/clear /resume /model /mode /effo
 | Resume sheet, mode / model / effort menus | yes | no |
 | Status line, file view, `/diff` sheet | yes | yes, over ssh (file read from the cloudtop) |
 | Background tasks, rewind, fork, other sheets, the form | yes | no |
+| `/cd` with the trust question, `/add-dir`, `/worktree`, `/btw`, `/output-style` | yes | no |
 | Session on the Mac itself (not remote) | n/a | yes (first build) |
 | Sound and notification when not looking | toast seen | not checked |
 
@@ -128,9 +146,10 @@ Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 piece
 - Herdr's sidebar does not know a native pane's status. Herdr counts only terminals with
   panes; the pane publishes `shared("my-claude.status")[slot]` so `my-spaces` could read it
   (a change in your mod, not done).
-- Not built: `#` memory shortcut, `/btw`, MCP resource mentions, `/add-dir` and `/cd`, vim
-  mode, worktree sessions. WebSearch rows could not be tried (no web search on Vertex here), plan
-  rate limits neither (they show in `/usage` when the account has them).
+- Not built: vim mode. No list of MCP resources in `@` (the protocol gives a host none;
+  `@server:uri` typed by hand works, Claude reads it with its tool). WebSearch rows could not
+  be tried (no web search on Vertex here), plan rate limits neither (they show in `/usage`
+  when the account has them).
 - Scroll keys go by your messages, not by screenfuls: the UI kit can only bring an element
   into view.
 - In your layout the pane frame is my-composer, which draws its head line ("my-claude") in a

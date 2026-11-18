@@ -206,3 +206,39 @@ Newest at the bottom. Findings, decisions, gotchas. Dates are 2026-11-17/18 (nig
   the pane, where each key used to cost one (14 to 24 ms here). `Composer.changed` asks for
   a frame only when something besides the text changes: first or last character, a list
   open, the kind of input, an error line. The draft is saved by the 1 s clock, not per key.
+
+
+## 2026-11-18, third round
+
+- **`set_cwd`** is the headless `/cd`: `{status: 'ok', cwd, changed, transcript_relocated}`,
+  `{status: 'rejected', reason, message}`, or `{status: 'needs_trust', directory, trust_root?}`,
+  answered by sending it again with `trust_accepted` and `trusted_directory`. The trust
+  question does come in a headless session (default mode, a folder used only under bypass
+  before). An `init` with the new cwd follows a move. The daemon follows only its own
+  `set_cwd` (`opts.cwd`, `opts.moved`): `init.cwd` also moves when Claude's shell `cd`s.
+- **`/add-dir` says "isn't available in this environment"** headless. `apply_flag_settings`
+  with `permissions.additionalDirectories` adds the folder to the running session
+  (`list_permission_rules` shows it under `workspaceDirectories`, `init` under
+  `additional_directories`); the daemon keeps the list for `--add-dir` at later starts.
+- **`/btw` is the `side_question` request**: `{question, history: [{question, response}]}` →
+  `{response, synthetic}`. Answers during a turn; nothing is added to the session.
+- **The `#` memory shortcut does not exist in 2.1.326** (no trace in the binary).
+- **MCP resources**: no request lists them for a host (`file_suggestions` has files only,
+  `mcp_read_resource` reads `ui://` only). `@server:uri` in a message is not expanded
+  headless; Claude reads it with `ReadMcpResourceTool`, which has its own row now.
+- **`/output-style <name>`** works headless and writes `.claude/settings.local.json` of the
+  folder, as in the terminal; `initialize` lists `available_output_styles`.
+- **`--worktree [name]`** works with `-p`: the worktree is `<repo>/.claude/worktrees/<name>`
+  on branch `worktree-<name>`. The daemon asks `get_status` for the cwd right after such a
+  start and moves there.
+- **The view was not at the end** after `/cd` (which draws every row anew) and could miss it
+  when a long conversation opened: the frame that asked for the end was the last frame, and
+  the long answers took their height after it. Seen with two 260-line answers. A trace of
+  frames (`stats` → `trace`) showed the ask in the right frame and nothing after. Now the
+  end is asked for again every 220 ms for a second after the rows last changed
+  (`settleSoon`), only while the view follows the conversation.
+- A daemon started again before a new conversation's first turn went back to the old one
+  (`opts.resume` outlived `/clear`); a fresh start drops it now. A moved slot keeps its
+  folder whatever folder its pane names.
+- `tools/x focus` took the last window of the display, which stopped being the app's once
+  `xsel` had one: it looks the window up by name now.

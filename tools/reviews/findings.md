@@ -247,3 +247,15 @@
 [ ] 2Q8 store.js:1422, 1647: run.stopping cleared only by a result: an Esc landing as the turn ends leaves it set (next turn "Stopping…", its failure hidden as an interrupt) → clear in end() and when begin() starts a turn
 [ ] 2Q9 format.js:94-98, tools.js:32: charset escape ESC ( B (tput sgr0) not stripped: "(B" left in output and status line → add \x1b[()*+][0-9A-Za-z] to both
 [ ] 2Q10 minor: rowparts.js:167, 175, 388 a non-string command / output / text throws outside describe's catch (coerce in describe); store.js:375 touch(row) at every input delta even when nothing was re-parsed; transcript.js:647 "600s" where everything else says "10m 0s"; format.js:35 ago(undefined) throws; store.js:1038 notification toasts never cut
+
+## P2 performance (lines as of cc2200d; times are node, the app is ~3.5× slower)
+[ ] 2F1 = 2R2 transport.js:456: a sleeping conversation is shown only up to the first 4 MB of its log (22.7 MB log: 705 of 4,000 rows, "asleep") → `&& !first.header.more`; catch-up reads 0.9 MB a round trip (tail.py:99): ask for 4 MB
+[ ] 2F2 transcript.js:803, tools.js:295, 330, find.js:46: `/\n+$/` is quadratic in a run of blank lines not at the end (20,000 lines: 0.86 s per call; one Bash result with 3,000 blank lines: every frame 24 ms node) → trim with a charCodeAt loop; in pre() use lineCount / firstLines (transcript.js:213) instead of splitting the whole output every frame
+[ ] 2F3 transcript.js:1088: a Read result is coloured whole to show 40 lines (60 KB: 10–12 ms node; interrupted inside the colouring nothing is cached) → highlight(firstLines(part.code, cap)), cached per cap, as codeBlock does
+[ ] 2F4 rowparts.js:30: "Show more" draws 400 lines at once; pass 1's F4 "page by 100" is not in the code → page by 100 (a count in v.open) (with 2Q3)
+[ ] 2F5 main.js:1837: a frame cut by the budget arms four more, and the last, cut again, arms four more: 96 redraws a minute in an idle pane for good (one "Show earlier" does it) → arm again only when view.from moved since the last cut frame
+[ ] 2F6 main.js:242: redraws every second while isBusy, which includes requires_action though the working line is not drawn then: a card left overnight redraws 3,600 times an hour → `&& !s.asks.length`
+[ ] 2F7 = 2A3 agent.js:395 (looks reset: 80 processes a minute per pane when a stand-in dies at once)
+[ ] 2F8 bridge.py:807: each "@" pause scores every name in a python loop: 170–230 ms on a 175,345-file list → one lowercased text searched with str.find, scoring only lines that hold the query (3–15 ms), the loose tier only when those are too few
+[ ] 2F9 small: tail.py:190 an idle long poll stats the log every 15 ms (1.2% of a core per idle pane): 100 ms while nothing streams; main.js:137 the 120 ms timer of a pane without props never stops; ui.js:59 with a `font` prop fonts() is read every frame
+[ ] 2F10 unverified, larger: cx.new(ViewClass, props) (ref/gpui-kit.d.ts:375) makes retained nested views rebuilt only on set_props: finished rows as such would end the per-frame rebuild → probe in the sandbox before deciding

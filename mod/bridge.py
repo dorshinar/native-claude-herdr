@@ -511,52 +511,83 @@ def cmd_prompts(args):
     print(json.dumps({"prompts": prompts}))
 
 
-def cmd_files(args):
-    """A plain file search under a folder for @ mentions, when the session cannot answer."""
-    cwd = os.path.abspath(os.path.expanduser(args.get("cwd") or os.getcwd()))
-    query = (args.get("query") or "").lower()
-    limit = int(args.get("limit") or 40)
+def list_files(cwd, max_age=120):
+    """The folder's files (git's view of them when it is a repository), kept for two minutes:
+    listing a large monorepo takes over a second, and an "@" asks on every pause in typing."""
+    cache_dir = os.path.join(STATE, "cache")
+    cache = os.path.join(cache_dir, "files-%s.txt" % hashlib.sha1(cwd.encode("utf-8", "replace")).hexdigest()[:16])
+    try:
+        if time.time() - os.path.getmtime(cache) < max_age:
+            with open(cache, "r", encoding="utf-8", errors="replace") as f:
+                return f.read().split("\n")
+    except OSError:
+        pass
     names = []
     try:
         res = subprocess.run(["git", "-C", cwd, "ls-files", "--cached", "--others", "--exclude-standard"],
-                             capture_output=True, text=True, timeout=10)
+                             capture_output=True, text=True, timeout=20)
         if res.returncode == 0:
-            names = res.stdout.split("\n")
+            names = [n for n in res.stdout.split("\n") if n]
     except Exception:
         names = []
     if not names:
         for base, dirs, files in os.walk(cwd):
-            dirs[:] = [d for d in dirs if not d.startswith(".") and d != "node_modules"]
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", "target", "dist", "build", "__pycache__")]
             for name in files:
                 names.append(os.path.relpath(os.path.join(base, name), cwd))
-            if len(names) > 20000:
+            if len(names) > 50000:
                 break
+    try:
+        os.makedirs(cache_dir, exist_ok=True)
+        tmp = "%s.%d" % (cache, os.getpid())
+        with open(tmp, "w", encoding="utf-8", errors="replace") as f:
+            f.write("\n".join(names))
+        os.replace(tmp, cache)
+    except OSError:
+        pass
+    return names
+
+
+def cmd_files(args):
+    """File search under a folder for "@" mentions: names that start with the query first,
+    then names that hold it, then paths that hold it, then loose matches."""
+    cwd = os.path.abspath(os.path.expanduser(args.get("cwd") or os.getcwd()))
+    query = (args.get("query") or "").lower()
+    limit = int(args.get("limit") or 40)
+    names = list_files(cwd)
+    if args.get("warm"):
+        print(json.dumps({"count": len(names)}))
+        return
     scored = []
+    loose = len(query) >= 2
     for name in names:
         if not name:
             continue
         low = name.lower()
-        base = low.rsplit("/", 1)[-1]
+        cut = low.rfind("/")
+        base = low[cut + 1:]
         if not query:
-            score = low.count("/")
+            if cut >= 0:
+                continue
+            score = 0
         elif base.startswith(query):
             score = 0
         elif query in base:
             score = 1
         elif query in low:
             score = 2
-        else:
+        elif loose:
             at = 0
-            ok = True
             for ch in query:
                 at = low.find(ch, at)
                 if at < 0:
-                    ok = False
                     break
                 at += 1
-            if not ok:
+            if at < 0:
                 continue
             score = 3
+        else:
+            continue
         scored.append((score, len(name), name))
     scored.sort()
     print(json.dumps({"items": [n for _, _, n in scored[:limit]]}))

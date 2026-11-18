@@ -99,6 +99,7 @@ export default class MyClaude extends View {
     this.was = { busy: false, ask: null };
     this.askFocus = cx.focus_handle();
     this.sheetFocus = cx.focus_handle();
+    this.rootFocus = cx.focus_handle();
     // A pane opened without props finds out which tab it is in a moment after it is made
     // (the app's own facts still name the tab before it until then).
     if (given.slot || given.fixture || checking()) this.start(this.identity(given), cx);
@@ -133,6 +134,10 @@ export default class MyClaude extends View {
     this.composer = new Composer(this);
     this.composer.init(cx);
     this.ready = true;
+    // A pane that was just opened has the keyboard: it belongs in the box.
+    if (!checking() && !p.fixture && panes().some(x => x.mod === MOD_NAME && x.focused)) {
+      cx.timer.after(80, () => this.composer.focus());
+    }
 
     cx.spawn(async cx => {
       for (;;) {
@@ -266,6 +271,12 @@ export default class MyClaude extends View {
       this.alert = { kind: 'done', at: Date.now() };
     this.was = { busy, ask };
     this.publish(ask ? 'blocked' : busy ? 'working' : 'idle');
+    // The folder's file list is read once ahead of the first "@".
+    const folder = s.session.cwd ?? this.p.cwd ?? null;
+    if (folder && !this.warmed && !this.p.fixture) {
+      this.warmed = true;
+      bridgeJson(this.session.machine, ['files', '--warm', '--cwd', folder], 60000).catch(() => {});
+    }
     // What Claude Code or a plugin would flash under its prompt goes to Herdr's toasts.
     const toasts = s.toasts ?? [];
     if (!settled) this.toasted = toasts.length;
@@ -689,6 +700,19 @@ export default class MyClaude extends View {
       return cx.notify();
     }
     await this.answerAsk(ask, 'deny', cx, text);
+  }
+
+  // A key that reaches the pane itself (it was clicked somewhere that takes no typing):
+  // text goes to the box, Esc does what it does there.
+  rootKey(e, cx) {
+    if (!this.ready || this.sheet) return;
+    if (e.key === 'escape') return this.escape(cx);
+    if (!e.key_char || e.modifiers?.platform || e.modifiers?.control || e.key === 'enter' || e.key === 'tab') return;
+    if (this.session.state.asks.length && /^[1-9]$/.test(e.key)) return this.askKey(e, cx);
+    cx.stop_propagation();
+    this.composer.focus();
+    this.composer.input.replace(e.key_char);
+    this.composer.changed(cx);
   }
 
   askKey(e, cx) {
@@ -1667,6 +1691,8 @@ export default class MyClaude extends View {
       .size_full()
       .bg(t.background)
       .text_color(t.foreground)
+      .track_focus(this.rootFocus)
+      .on_key_down((e, cx) => this.rootKey(e, cx))
       .on_size_change((size, cx) => {
         this.size = size;
         cx.notify();

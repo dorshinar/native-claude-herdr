@@ -30,7 +30,7 @@
 [x] U6 Cmd+V pastes into the box while the Ctrl+R search field has focus
 [x] U7 Enter on /cd, /add-dir, /btw in the list runs it bare → complete when hint starts with '<'
 [x] U8 first-run errors: python3 missing, folder gone (retried forever), claude missing: say what to do; "this machine" wording
-[ ] U9 docs: /effort listed as pane's own; 38 pass; WebSearch; current build; cmd-shift-j; PLAN file table + Next up; FEATURES rows without code path (A13 copy any message, B4 or kept, B13 fast mode, E1 edited input, E2 previews, F7 reconnecting, F1 style in header, H2 model command); main.js header props
+[x] U9 docs: /effort listed as pane's own; 38 pass; WebSearch; current build; cmd-shift-j; PLAN file table + Next up; FEATURES rows without code path (A13 copy any message, B4 or kept, B13 fast mode, E1 edited input, E2 previews, F7 reconnecting, F1 style in header, H2 model command); main.js header props
 [x] U10 words: /todos sheet titled Tasks; session→conversation; bridge/Daemon/Link; colour→color; two "Approve" buttons; error line cut
 [x] U11 Ctrl+V (image paste), Ctrl+J (new line), Ctrl+B (background) do nothing
 

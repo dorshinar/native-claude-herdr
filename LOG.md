@@ -353,3 +353,64 @@ slots' state (`~/.local/state/my-claude`) is one for the machine: slot names nee
   key in the sandbox.
 - `my-spaces` reads the published status (applied on the Mac on Dor's word; his file had
   uncommitted changes of his own: `git apply -R`, never `git checkout`).
+
+
+## 2026-11-18, the first review pass (ten reviewers, about 110 findings)
+
+The ledger of every finding is `tools/reviews/findings.md`. What is worth knowing beyond it:
+
+### Protocol facts the code did not know
+
+- **`initialize` without `perTaskStopAffordance: true`** means every interrupt also kills
+  background agents and commands ("absence fails closed"). The daemon sends it now.
+- **`session_state_changed` only arrives with `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`** in
+  the environment. Without it the daemon guessed "idle" during turns nobody typed (a
+  schedule, a watch) and could reap Claude mid-turn. Set now.
+- **`--enable-auth-status`** is needed for `auth_status` messages (a login command running).
+- **`can_use_tool` may carry `default_to_no` and `suppress_always_allow_rule`** (a call auto
+  mode's check held back): the card starts on No, takes no digit, offers no standing rule.
+- **A plan approval that sets a mode (`setMode`) clears the mode from before planning.** The
+  plain "Approve" sends no `updatedPermissions`, so auto or bypass come back by themselves.
+- A control answer's fields are only meaningful for its own request: `get_sandbox_dialog`
+  answers `mode: regular`, `get_context_usage` answers `agents: […]`. The store reads an
+  answer by the request's subtype; the daemon keeps answers to questions (`get_*`,
+  `mcp_status`, …) out of the log altogether.
+- `result.modelUsage` covers every model a turn called: the context window is the entry of
+  the session's own model. `background_tasks_changed` is one process's: empty at a new one.
+- `supersedes` on an assistant message names messages to remove; `peer_message_hold` says a
+  message from another session is parked.
+
+### The daemon
+
+- **Claude's stdout was read one byte at a time** (the pipe was unbuffered and `readline`
+  on it is a `read(1)` loop): 2.2 s of CPU per megabyte. Read through a buffer now.
+- **An approval carried the log's copy of the input**, where strings over 60,000 characters
+  are cut: a long Write would have been written with its middle missing. The daemon keeps
+  what was asked and puts the cut strings back (`uncut`).
+- **Answers to the pane's questions went into the log**: `/config` wrote every setting, the
+  environment included, into `events.jsonl`. Such answers go to the asker only; the log
+  starts over at every daemon start, so nothing old lingers.
+- One daemon per slot is held by a lock (`flock`) for its whole life; a pid file alone
+  could name anything after a reboot. `status` says alive from the moment the lock is held.
+- The socket refuses commands from the session's own process group: a command Claude runs
+  could otherwise answer its own permission question. (A process that leaves the group on
+  purpose is not caught.)
+- A pane's first folder is checked for trust before Claude Code starts in it
+  (`hasTrustDialogAccepted` of the folder or one above it in `~/.claude.json`, or the pane's
+  own `trusted.json`): a headless session reads a project's hooks and status line unasked.
+- `send.py` is the sender (34 ms where the whole bridge took 106); other one-shot commands
+  import the bridge as a module so python keeps its compiled form (68 ms).
+- "Bypass permissions" chosen in a pane lasts while its daemon does; auto mode set by the
+  daemon is never saved as the person's choice.
+
+### The pane
+
+- A card takes the keyboard only when it arrives while this pane's own box is empty and
+  focused, and takes no answer in its first 600 ms. What a card cuts off it says ("N more
+  lines not shown") and can show.
+- `asleep()` is asked at every connect and an answer that fails is not "no": a morning's
+  reconnect used to start Claude Code for every open pane.
+- A message whose send "failed" has often arrived: sent again unchanged it keeps its uuid,
+  and the daemon does not hand a uuid to Claude twice.
+- Tests load the UI modules in node against stand-ins (`test/stubs/`): they caught a
+  shadowed name that would have broken every "No" with words.

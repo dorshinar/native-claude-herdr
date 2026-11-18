@@ -115,6 +115,7 @@ export default class MyClaude extends View {
     this.floor = 0; // no row before this one is drawn: the find bar holds its row still
     this.stick = true;
     this.away = 0;
+    this.awayFrom = null; // the child a jump put at the top edge, until its distance is known
     this.heights = [];
     this.scroll = ScrollHandle.new();
     this.size = { width: 0, height: 0 };
@@ -239,7 +240,8 @@ export default class MyClaude extends View {
       const fewer = copies < (this.copies ?? copies);
       this.copies = copies;
       const stalled = !fewer && this.session.stalled();
-      if (!this.p.fixture && (fewer || stalled)) {
+      // (A sleeping conversation has no loop to lose: it waits for a message.)
+      if (!this.p.fixture && (fewer || stalled) && this.session.link !== 'stopped') {
         (this.kicks ??= []).push({ at: Date.now(), why: fewer ? 'a copy closed' : 'silent' });
         if (this.kicks.length > 20) this.kicks.shift();
         this.session.lastPollAt = Date.now();
@@ -598,6 +600,7 @@ export default class MyClaude extends View {
   sticky() {
     this.stick = true;
     this.away = 0;
+    this.awayFrom = null;
     this.keyAt = null;
     // The end is the conversation's own, wherever the find bar paged back to.
     this.skip = 0;
@@ -646,9 +649,13 @@ export default class MyClaude extends View {
     cx.notify();
   }
 
-  userScrolled() {
+  // The view left the end by something other than the wheel (a key, a find, a fold): how far
+  // is not known yet. `awayFrom` names the child that was brought to the top edge; the
+  // next frame works the distance out from the heights below it. Until then it is "far".
+  userScrolled(child = null) {
     this.stick = false;
-    this.away = Math.max(this.away, 40);
+    this.away = 1e9;
+    this.awayFrom = child ?? 0;
   }
 
   // -- commands --------------------------------------------------------------------------------
@@ -2168,6 +2175,23 @@ export default class MyClaude extends View {
     const s = this.session.state;
     const link = this.session.link;
     const exited = s.run.state === 'exited';
+    if (link === 'offline' && s.items.length)
+      return v_flex()
+        .id(`${this.key}-offline`)
+        .w_full()
+        .mt(12)
+        .px(12)
+        .py(8)
+        .rounded(8)
+        .border_1()
+        .border_color(t.line)
+        .text_size(SIZE.small)
+        .text_color(t.muted)
+        .child(
+          div().child(
+            `Not connected${this.session.error ? `: ${oneLine(this.session.error, 200)}` : ''}. Trying again; what Claude does meanwhile shows when the link is back.`
+          )
+        );
     if (!exited && link !== 'stopped') return null;
     const code = s.run.exit?.code;
     const failed = exited && code !== 0 && code !== null && code !== undefined;
@@ -2353,8 +2377,9 @@ export default class MyClaude extends View {
             .text_color(t.muted)
             .hover(st => st.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => {
-              if (this.floor) this.floor = 0;
-              else if (this.shown < MAX_ROWS) this.shown = Math.min(MAX_ROWS, this.shown + WINDOW);
+              // The find bar's hold on the window goes, and earlier rows come, in one click.
+              this.floor = 0;
+              if (this.shown < MAX_ROWS) this.shown = Math.min(MAX_ROWS, this.shown + WINDOW);
               else this.skip += WINDOW;
               this.stick = false;
               cx.notify();
@@ -2393,6 +2418,8 @@ export default class MyClaude extends View {
         : wrap(row);
       if (index !== stretch) return void kids.push(box);
       this.scroll.scroll_to_item(kids.length);
+      // This child is at the top edge now: the distance to the end is what lies below it.
+      if (this.awayFrom !== null) this.awayFrom = kids.length;
       kids.push(box.h(tall).flex_none().overflow_hidden());
       cx.timer.after(30, cx => cx.notify());
     });
@@ -2524,11 +2551,23 @@ export default class MyClaude extends View {
                 const dy = e?.delta?.y ?? 0;
                 const all = this.heights.reduce((sum, h) => sum + (h ?? 0), 0);
                 const room = Math.max(0, all - (this.viewH || 0));
+                if (this.awayFrom !== null) {
+                  // After a jump: the rows from the one at the top edge down, less a view.
+                  const below = this.heights
+                    .slice(this.awayFrom)
+                    .reduce((sum, h) => sum + (h ?? 0), 0);
+                  this.away = Math.max(0, below - (this.viewH || 0));
+                  this.awayFrom = null;
+                }
                 this.away = Math.min(room, Math.max(0, this.away + dy));
-                const stick = this.away < 4;
+                // The end of the rows drawn is the conversation's end only when nothing
+                // newer is paged out: with rows held back, the bottom is not "latest".
+                const stick = this.away < 4 && !this.skip;
                 if (stick === this.stick) return;
-                this.stick = stick;
-                if (stick) this.wantEnd = true;
+                // Following again is one thing, wherever it starts: the window, the find
+                // bar's hold and the key walk are all let go.
+                if (stick) this.sticky();
+                else this.stick = false;
                 cx.notify(); // the "Latest" button comes and goes with it
               })
               .on_mouse_down('left', (_e, cx) => {

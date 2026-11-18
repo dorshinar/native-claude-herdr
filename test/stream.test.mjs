@@ -686,6 +686,58 @@ test('a pane that opens on a conversation that went to a terminal knows it from 
   s.close();
 });
 
+// What `status` answers for a slot a pane marked: /terminal there found no daemon, so no
+// log line says where the conversation went.
+const MARKED = { ...ASLEEP, meta: { ...ASLEEP.meta, handed_off: 'terminal' } };
+
+test('a terminal took a conversation whose daemon was gone already: a pane that opens later knows it from the slot', async () => {
+  const { far, open, s, cx } = reading({
+    daemon: 'dead',
+    bridge: { ensure: START, status: () => (far.daemon === 'live' ? AWAKE : MARKED) },
+    snapshots: [
+      piece(0, [INIT, said('before')], { alive: false }),
+      piece(0, [INIT, said('before'), said('back')], { g: 2 }),
+    ],
+  });
+  await until('it sleeps', () => s.link === 'stopped');
+  assert.equal(s.handedOff, true);
+  await assert.rejects(() => s.send({ op: 'restart', resume: true }, 1000), /in a terminal/);
+  assert.equal(far.started(), false);
+  // The person's own message brings it back; when that daemon ends later the
+  // conversation only sleeps: the word of the slot was about the time before.
+  await s.user({ text: 'back here', takeBack: true });
+  assert.equal(s.handedOff, false);
+  await until('it reads again', () => open.length === 1);
+  open[0].answer([{ from: 0, o: 0, alive: true, g: 2, rewound: true }]);
+  await until('it reads the new log', () => open.length === 2);
+  cx.elapse(60000); // (a daemon just started is not believed dead)
+  far.daemon = 'dead';
+  open[1].answer(piece(open[1].offset, [line('b', { type: 'bridge_exit' })], { alive: false, g: 2 }));
+  await until('it sleeps again', () => s.link === 'stopped');
+  assert.equal(s.handedOff, false);
+  s.close();
+});
+
+test('a pane that sleeps beside the one that sent its conversation to a terminal learns it when it looks again', async () => {
+  let marked = false;
+  const { far, v, cx } = await watching({
+    daemon: 'dead',
+    bridge: { status: () => (marked ? MARKED : ASLEEP) },
+    snapshots: [piece(0, [INIT, said('yesterday')], { alive: false })],
+  });
+  await until('it sleeps', () => v.session.link === 'stopped');
+  assert.equal(v.session.handedOff, false);
+  marked = true;
+  v.lastRender = Date.now();
+  const drawn = cx.notified;
+  await pass(cx, 1000);
+  assert.equal(v.session.handedOff, true);
+  assert.ok(cx.notified > drawn, 'and says so');
+  assert.equal(v.session.link, 'stopped');
+  assert.equal(far.started(), false);
+  v.session.close();
+});
+
 test("a hand-over stands through the dying turn's last events, until Claude Code is started here again", async () => {
   farSide();
   const { v } = await realPane();

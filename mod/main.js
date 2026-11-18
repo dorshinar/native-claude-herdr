@@ -535,7 +535,9 @@ export default class MyClaude extends View {
     if (now - (this.lookedAt ?? 0) < LOOK_AGAIN_MS) return;
     if (looking) {
       this.lookedAt = now;
-      cx.spawn(async () => this.session.lookAgain());
+      cx.spawn(async cx => {
+        if (await this.session.lookAgain()) cx.notify();
+      });
     } else if (now - (this.askedToDraw ?? 0) >= LOOK_AGAIN_MS) {
       this.askedToDraw = now;
       cx.notify();

@@ -402,9 +402,17 @@ export class Session {
       10000,
       'status'
     );
+    this.marked = status.alive === false && status.meta?.handed_off === 'terminal';
     return (
       status.alive === false && status.log !== false && Boolean(status.meta?.session_id)
     );
+  }
+
+  // /terminal found no daemon: none is there to write in the log where the conversation
+  // went. The slot is told instead (`status` answers it): this pane reads it there after
+  // a reload, and so does every other pane of the conversation.
+  markHandedOff() {
+    return this.far(['handed', this.slot], 10000);
   }
 
   // Starts the daemon as an hc terminal on its machine: herdr-core keeps a terminal alive
@@ -641,6 +649,8 @@ export class Session {
       if (this.opening) this.state.returned = [];
       this.onChange?.(cx);
     }
+    // (What the slot said when this pane asked: see `markHandedOff`.)
+    if (this.marked) this.handedOff = true;
     cx.notify();
     await this.untilWoken(cx);
   }
@@ -654,6 +664,7 @@ export class Session {
     this.wake = null;
     this.link = 'connecting';
     this.deadLog = false; // somebody says a daemon is there: its log is waited on again
+    this.marked = false; // and what the slot said of the time before is over
     cx.notify();
   }
 
@@ -670,8 +681,11 @@ export class Session {
         10000,
         'status'
       );
-      if (!status.alive || this.link !== 'stopped') return false;
-      this.wake?.();
+      if (this.link !== 'stopped') return false;
+      if (status.alive) this.wake?.();
+      // Another pane sent the conversation to a terminal while this one slept.
+      else if (status.meta?.handed_off === 'terminal' && !this.handedOff) this.handedOff = true;
+      else return false;
       return true;
     } catch {
       return false; // no answer is not a yes

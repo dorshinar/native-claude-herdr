@@ -281,6 +281,8 @@ test('/terminal: the terminal opens once Claude Code is gone here, and the daemo
   assert.equal(v.session.handedOff, true);
   assert.equal(v.error, null);
   assert.equal(far.started(), false);
+  // (The daemon's log says where it went: the pane has nothing to add.)
+  assert.deepEqual(far.ran().filter(call => call.startsWith('handed')), []);
 });
 
 test('/terminal: a stop that failed or left Claude Code running opens no terminal, and says so', async () => {
@@ -304,6 +306,9 @@ test('/terminal on a conversation that sleeps: nothing runs here, the terminal o
   assert.equal(opened.length, 1);
   assert.equal(v.session.handedOff, true);
   assert.equal(far.started(), false);
+  // No daemon is there to write it in the log: the pane leaves the word with the slot,
+  // for itself after a reload and for every other pane of the conversation.
+  assert.deepEqual(far.ran().filter(call => call.startsWith('handed')), [`handed ${v.session.slot}`]);
 });
 
 test('/resume of a conversation that is not there: said, and nothing of the pane is reset', async () => {

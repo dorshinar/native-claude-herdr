@@ -9,7 +9,7 @@ The mod never holds a connection: it calls this file's short commands through `e
   ensure <slot> --cwd DIR [...]     start the daemon if it is not running; print its state
   tail <slot> <offset> [--wait S]   new log bytes from <offset>; blocks until there are some
   send <slot> <base64 json|@file>   one command for the daemon (user message, control, ...)
-  status <slot> | stop <slot> | list
+  status <slot> | stop <slot> | handed <slot> | list
   sessions --cwd DIR                resumable sessions of a folder
   prompts --cwd DIR                 prompts typed before in a folder (for the up arrow)
   files --cwd DIR --query Q         file search for @ mentions (fallback)
@@ -2944,6 +2944,16 @@ def main():
         pid = daemon_pid(rest[0]) or slot_locked(rest[0])
         meta = read_json(os.path.join(slot_dir(rest[0]), "meta.json"))
         print(json.dumps({"alive": bool(pid), "meta": meta, "log": os.path.exists(os.path.join(slot_dir(rest[0]), "events.jsonl"))}))
+    elif cmd == "handed":
+        # A terminal took a conversation whose daemon was gone already (no log line can
+        # say so): the slot's meta says it, as after a daemon's own hand-over, until a
+        # daemon starts here again.
+        path = os.path.join(slot_dir(rest[0]), "meta.json")
+        meta = read_json(path)
+        marked = bool(meta) and not (daemon_pid(rest[0]) or slot_locked(rest[0]))
+        if marked:
+            write_json(path, dict(meta, handed_off="terminal"))
+        print(json.dumps({"ok": marked}))
     elif cmd == "stop":
         try:
             print(json.dumps(talk(rest[0], {"op": "stop"}, timeout=10)))

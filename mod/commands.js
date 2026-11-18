@@ -201,6 +201,7 @@ export const COMMANDS = [
           return;
         }
         v.session.handedOff = true;
+        if (reply.dead) await v.session.markHandedOff();
         v.sticky();
       }
       runApp('terminal.open', {

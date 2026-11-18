@@ -36,7 +36,7 @@ import {
 
 const TITLES = {
   plugin: 'Plugins',
-  todos: 'Tasks',
+  todos: 'To-do list',
   config: 'Settings',
   sandbox: 'Sandbox',
   chrome: 'Claude in Chrome',
@@ -117,12 +117,12 @@ export async function openScreen(v, name, args, cx) {
     if (given) return say(v, `/color ${given}`, cx);
     const now = v.session.state.session.color ?? null;
     return v.openChoice(
-      'Colour of this conversation',
+      'Color of this conversation',
       [
         {
           key: 'default',
           label: 'default',
-          about: 'no colour',
+          about: 'no color',
           tone: v.t?.dim,
           current: !now,
         },

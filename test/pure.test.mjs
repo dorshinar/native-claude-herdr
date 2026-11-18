@@ -405,17 +405,21 @@ test('a notebook cell added or deleted has no phantom line', async () => {
 
 test('a pane without a folder starts where the terminal beside it is', async () => {
   const { startFolder } = await import('../mod/input.js');
-  const space = { folder: '/repo', tabs: [{ id: 'a' }, { id: 'b' }, { id: 'new' }] };
+  const space = { folder: '/repo', tabs: [{ id: 'lone' }, { id: 'a' }, { id: 'b' }, { id: 'new' }] };
   const all = [
     { tab: 'a', terminal: 't1', cwd: '/repo/first', focused: true },
     { tab: 'b', terminal: 't2', cwd: '/repo/web', focused: false },
     { tab: 'b', terminal: 't3', cwd: '/repo/api', focused: true },
     { tab: 'new', mod: 'my-claude', terminal: null, cwd: null, focused: true },
   ];
+  // A new tab: the focused terminal of the tab before it.
   assert.equal(startFolder(space, 'new', all), '/repo/api');
-  // No terminal beside it: the space's folder; a space without one: its first terminal's.
-  assert.equal(startFolder(space, 'a', all), '/repo');
-  assert.equal(startFolder({ folder: '', tabs: space.tabs }, 'a', all), '/repo/first');
+  // Split into a tab that has a terminal: that one, not the tab before.
+  assert.equal(startFolder(space, 'b', all), '/repo/api');
+  assert.equal(startFolder(space, 'a', all), '/repo/first');
+  // No terminal in it or before it: the space's folder; a space without one: its first terminal's.
+  assert.equal(startFolder(space, 'lone', all), '/repo');
+  assert.equal(startFolder({ folder: '', tabs: space.tabs }, 'lone', all), '/repo/first');
   assert.equal(startFolder(null, 'x', []), null);
 });
 

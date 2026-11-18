@@ -2133,7 +2133,7 @@ export default class MyClaude extends View {
     const starting = link === 'connecting' || s.run.state === 'starting';
     const text =
       link === 'offline'
-        ? 'Cannot reach the session'
+        ? 'Cannot reach Claude Code'
         : starting
           ? 'Starting Claude…'
           : 'What should we build?';

@@ -40,6 +40,15 @@ function cached(v, row, name, compute) {
   const had = v.cache.get(key);
   if (had && had.rev === row.rev) return had.value;
   const value = compute();
+  // Not for ever: past a few thousand entries the oldest go (a Map keeps the order they
+  // were put in; a row drawn again puts its own back).
+  if (v.cache.size > 4000) {
+    let drop = 1000;
+    for (const old of v.cache.keys()) {
+      v.cache.delete(old);
+      if ((drop -= 1) <= 0) break;
+    }
+  }
   v.cache.set(key, { rev: row.rev, value });
   return value;
 }

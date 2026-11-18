@@ -74,9 +74,7 @@ export function bridgePath(machine) {
       });
       path = result.code === 0 ? result.stdout.trim() : '';
       if (!path)
-        throw new Error(
-          `could not install the bridge: ${result.stderr.trim().split('\n').pop() || `python3 exited ${result.code}`}`
-        );
+        throw new Error(startTrouble(result, machine));
     }
     installed.set(key(machine), { path });
     return path;
@@ -90,6 +88,17 @@ const RUN = [
   'sys.path.insert(0,d);sys.argv=[p]+sys.argv[2:]',
   'sys.exit(__import__(n[:-3]).main())',
 ].join('\n');
+
+// Why the pane's helper could not be put on Claude's machine, and what to do about it.
+function startTrouble(result, machine) {
+  const where = machine ? `on ${machine}` : 'on this computer';
+  const said = result.stderr.trim().split('\n').pop() || `python3 exited ${result.code}`;
+  if (/python3.*(not found|No such file)|command not found|ENOENT/i.test(result.stderr) || result.code === 127)
+    return `python3 is missing ${where}: the pane needs it there. Install it and try again.`;
+  if (/Permission denied|Read-only|No space/i.test(said))
+    return `the pane could not write its helper ${where} (~/.local/state/my-claude): ${said}`;
+  return `the pane could not start its helper ${where}: ${said}`;
+}
 
 // One bridge command; its stdout.
 export async function bridge(machine, args, timeout = 30000) {
@@ -107,7 +116,7 @@ export async function bridge(machine, args, timeout = 30000) {
   }
   if (result.code !== 0)
     throw new Error(
-      result.stderr.trim().split('\n').pop() || `bridge exited ${result.code}`
+      result.stderr.trim().split('\n').pop() || `the pane's helper stopped (exit ${result.code})`
     );
   return result.stdout;
 }
@@ -117,7 +126,7 @@ export async function bridgeJson(machine, args, timeout) {
   try {
     return JSON.parse(out);
   } catch {
-    throw new Error(`the bridge answered something else: ${out.slice(0, 200)}`);
+    throw new Error(`the pane's helper answered something unexpected: ${out.slice(0, 200)}`);
   }
 }
 
@@ -593,7 +602,7 @@ export class Session {
       );
     }
     if (reply.ok === false)
-      throw new Error(reply.error ?? 'the bridge refused');
+      throw new Error(reply.error ?? 'Claude Code refused it');
     return reply;
   }
 

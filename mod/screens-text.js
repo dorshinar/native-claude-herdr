@@ -51,8 +51,8 @@ export const SCREEN_COMMANDS = [
   },
   {
     name: 'color',
-    description: "This conversation's colour (the mark in the header)",
-    hint: '[colour]',
+    description: "This conversation's color (the mark in the header)",
+    hint: '[color]',
     local: true,
   },
   {
@@ -105,7 +105,7 @@ export function colorTone(name, t) {
 const SECRET =
   /TOKEN(?!S)|SECRET|PASS(WORD|WD)?\b|PASS_|_PASS|CREDENTIAL|KEY\b|_KEY|KEY_|API_?KEY|APIKEY|AUTH|HEADERS|COOKIE|PRIVATE|\bPAT\b|_PAT\b|DSN|WEBHOOK|HELPER/i;
 // A value that carries its own secret whatever it is called: a URL with a user and password.
-const SECRET_VALUE = /:\/\/[^/\s:@]+:[^/\s@]+@/;
+const SECRET_VALUE = /:\/\/[^/\s:@]+:[^/\s@]+@|[?&](api[_-]?key|key|token|secret|sig|signature|password)=[^&\s]{4,}/i;
 const HIDDEN = '•••••• (hidden)';
 
 const SOURCES = {
@@ -217,8 +217,8 @@ const APPLIED = [
 // One value as a short line of text. `name` is the key it is under (a secret's is hidden).
 export function settingValue(value, name = '', max = 140) {
   if (value === null || value === undefined) return '';
-  if (typeof value === 'string' && ((name && SECRET.test(name)) || SECRET_VALUE.test(value)))
-    return HIDDEN;
+  if (name && SECRET.test(name) && typeof value !== 'boolean') return HIDDEN;
+  if (typeof value === 'string' && SECRET_VALUE.test(value)) return HIDDEN;
   if (typeof value === 'boolean') return value ? 'yes' : 'no';
   if (typeof value === 'string')
     return value === '' ? '(empty)' : cut(value, max);

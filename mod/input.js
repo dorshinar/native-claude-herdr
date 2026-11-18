@@ -311,16 +311,18 @@ export function expandPastes(text, pastes) {
 }
 
 // Where a pane opened without a folder starts, as Herdr starts a new terminal: in the folder
-// of the terminal the person was in. A new tab opens beside the one that was shown, so that
-// terminal is the focused one of the tab before this pane's. Then the space's own folder,
-// then its first terminal's, then (null) the machine's home.
+// of the terminal the person was in. A pane split into a tab is beside that tab's own
+// terminal; a new tab opens beside the one that was shown, so there it is the terminal of
+// the tab before. Then the space's own folder, then its first terminal's, then (null) the
+// machine's home.
 export function startFolder(space, tab, all) {
   const tabs = space?.tabs ?? [];
   const terminalsOf = id => all.filter(x => x.tab === id && x.terminal && x.cwd);
   const at = tabs.findIndex(t => t.id === tab);
+  const here = terminalsOf(tab);
   const beside = at > 0 ? terminalsOf(tabs[at - 1].id) : [];
-  const near = (beside.find(x => x.focused) ?? beside[0])?.cwd;
+  const nearest = list => (list.find(x => x.focused) ?? list[0])?.cwd;
   const first = tabs.flatMap(t => terminalsOf(t.id))[0]?.cwd;
-  return near || space?.folder || first || null;
+  return nearest(here) || nearest(beside) || space?.folder || first || null;
 }
 

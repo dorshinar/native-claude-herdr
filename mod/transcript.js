@@ -462,7 +462,7 @@ export function userBubble(v, row, { pending, queued } = {}) {
                     .child(
                       whole
                         ? 'Show less'
-                        : `Show ${every.length - lines.length} more lines`
+                        : `Show ${plural(every.length - lines.length, 'more line')}`
                     )
                 )
               )
@@ -967,7 +967,7 @@ function diffBody(v, row, d, id) {
     )
     .when(lines.length > cap, el =>
       el.child(
-        more(v, ids.all(id), `Show ${lines.length - cap} more lines`, false)
+        more(v, ids.all(id), `Show ${plural(lines.length - cap, 'more line')}`, false)
       )
     )
     .when(expanded && lines.length > CAPS.diff, el =>
@@ -1111,7 +1111,7 @@ function codeBody(v, row, part) {
     )
     .when(all.length > cap, el =>
       el.child(
-        more(v, ids.all(id), `Show ${all.length - cap} more lines`, false)
+        more(v, ids.all(id), `Show ${plural(all.length - cap, 'more line')}`, false)
       )
     )
     .when(expanded && all.length > CAPS.code, el =>
@@ -1626,7 +1626,7 @@ export function rowElement(v, row, depth = 0) {
       return rule(
         v,
         `${v.key}-cut`,
-        `${row.count} earlier messages are not shown`
+        `${plural(row.count, 'earlier message')} ${row.count === 1 ? 'is' : 'are'} not shown`
       );
     case 'bash':
       return bashRow(v, row);

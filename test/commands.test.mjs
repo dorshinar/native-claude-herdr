@@ -55,6 +55,7 @@ const DOES = [
   ['/model x', ['control set_model wait=30'], [], null, null, null],
   ['/mode', [], [], null, null, 'mode'],
   ['/mode plan', ['control set_permission_mode wait=15'], [], null, null, null],
+  ['/plan', ['control set_permission_mode wait=15'], [], null, null, null],
   ['/cd', [], [], null, 'Usage: /cd <folder>', null],
   ['/cd x', ['cd'], [], null, 'Not moved: no answer', null],
   ['/add-dir', [], [], null, 'Usage: /add-dir <folder>', null],
@@ -97,7 +98,7 @@ const DOES = [
   ['/copy', [], [], null, 'Nothing to copy yet', null],
   ['/terminal', [], [], null, null, null],
   ['/rewind', [], [], 'rewind', null, null],
-  ['/fork', [], [], null, 'The session has not started yet', null],
+  ['/fork', [], [], null, 'The conversation has not started yet', null],
   [
     '/export',
     ['control export_conversation wait=30'],
@@ -187,6 +188,15 @@ test('every command of the pane: what it sends, runs, opens and says', async () 
 test('every command of the pane is in that list', () => {
   const tried = new Set(DOES.map(([text]) => text.slice(1).split(' ')[0]));
   for (const c of COMMANDS) assert.ok(tried.has(c.name), c.name);
+});
+
+test('/plan sets plan mode as /mode plan does; words typed after it stay in the box', async () => {
+  const bare = await typed('/plan');
+  assert.equal(bare.v.session.state.session.mode, 'plan');
+  const worded = await typed('/plan tidy the tests');
+  assert.deepEqual(worded.far.sent(), ['control set_permission_mode wait=15']);
+  assert.equal(worded.v.session.state.session.mode, 'plan');
+  assert.equal(worded.v.composer.text(), 'tidy the tests');
 });
 
 test('a command that needs its argument is completed for it, not run', async () => {

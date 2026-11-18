@@ -33,7 +33,7 @@ const later = ms => Date.now() + ms;
 
 test('a mode Claude Code never confirmed is not shown: the one before comes back', async () => {
   for (const [answer, words] of [
-    [TIMEOUT, 'Mode not changed: no answer'],
+    [TIMEOUT, 'Mode not changed: Claude Code did not answer in time'],
     [REFUSED('not allowed here'), 'Mode not changed: not allowed here'],
   ]) {
     farSide({ control: { set_permission_mode: answer } });
@@ -57,7 +57,7 @@ test('a model Claude Code never confirmed is not shown', async () => {
   await v.setModel('opus', cx);
   assert.equal(v.session.state.session.model, 'claude-old');
   assert.equal(v.session.state.session.pendingModel, null);
-  assert.equal(v.error, 'Model not changed: no answer');
+  assert.equal(v.error, 'Model not changed: Claude Code did not answer in time');
   farSide({ control: { set_model: { model: 'claude-opus-9' } } });
   const ok = await realPane();
   await ok.v.setModel('opus', ok.cx);
@@ -85,10 +85,10 @@ test('stopping a task, moving one to the background: no answer is said, not take
   farSide({ control: { stop_task: TIMEOUT, background_tasks: TIMEOUT } });
   const { v, cx } = await realPane();
   await stopTask(v, 't1', cx);
-  assert.equal(v.error, 'Could not stop it: no answer');
+  assert.equal(v.error, 'Could not stop it: Claude Code did not answer in time');
   v.error = null;
   await v.toBackground(null, cx);
-  assert.equal(v.error, 'Could not move it to the background: no answer');
+  assert.equal(v.error, 'Could not move it to the background: Claude Code did not answer in time');
   // Neither starts a sleeping conversation: there is nothing running to act on.
   const far = farSide({ daemon: 'dead' });
   const asleep = await realPane();
@@ -102,7 +102,7 @@ test('/export: no answer is "no answer", not "the conversation is empty"', async
   farSide({ control: { export_conversation: TIMEOUT } });
   const { v, cx } = await realPane();
   await v.runLocal('export', '', cx);
-  assert.equal(v.error, 'Could not export: no answer');
+  assert.equal(v.error, 'Could not export: Claude Code did not answer in time');
   farSide({ control: { export_conversation: { text: '  ' } } });
   const empty = await realPane();
   await empty.v.runLocal('export', '', empty.cx);
@@ -123,7 +123,7 @@ test('earlier conversations: a call the app dropped ends, and the sheet says the
   await flush();
   v.session.tick(later(60000));
   await cx.settle();
-  assert.match(v.error, /^Could not list sessions: no answer/);
+  assert.match(v.error, /^Could not list the conversations: no answer/);
 });
 
 test('prompts typed before: a call the app dropped does not leave Up dead', async () => {

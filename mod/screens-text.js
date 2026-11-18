@@ -271,7 +271,7 @@ export function configGroups(reply) {
     .map(([key, v]) => ({ key, value: settingValue(v), from: '' }));
   if (now.length)
     groups.push({
-      title: 'In this session',
+      title: 'In this conversation',
       note: 'what applies right now',
       rows: now,
     });
@@ -356,12 +356,12 @@ export function sandboxFacts(r) {
     disabled: 'off',
   };
   const state = !data.supported
-    ? 'not supported on this machine'
+    ? "not supported on Claude's machine"
     : data.enabled
       ? (modes[data.mode] ?? `on (${data.mode})`)
       : data.enabled_in_settings
         ? `turned on in the settings, but not running${data.unavailable_reason ? `: ${data.unavailable_reason}` : ''}`
-        : 'off (this machine can run one)';
+        : "off (Claude's machine can run one)";
   const facts = [
     ['Sandbox', state],
     [
@@ -427,14 +427,14 @@ export function chromeFacts(r) {
         : data.wsl
           ? 'not supported under WSL'
           : !data.subscriber
-            ? 'needs a claude.ai subscription; this session has none (an API key, Bedrock or Vertex)'
+            ? 'needs a claude.ai subscription; this conversation has none (an API key, Bedrock or Vertex)'
             : data.connected
               ? `connected${data.paired_browser ? ` to ${data.paired_browser}` : ''}`
               : 'not connected',
     ],
     [
       'Extension',
-      data.installed ? 'found on this machine' : 'not found on this machine',
+      data.installed ? "found on Claude's machine" : "not found on Claude's machine",
     ],
     ['On by default', data.enabled_by_default ? 'yes' : 'no'],
   ];
@@ -655,11 +655,11 @@ export function parseNotes(text) {
 
 // What to say above the notes: how the newest one stands to the version that runs.
 export function notesStanding(newest, running) {
-  if (!newest) return 'No release notes are kept on this machine.';
+  if (!newest) return "No release notes are kept on Claude's machine.";
   if (!running) return `Notes up to ${newest}.`;
   const d = compareVersions(newest, running);
   if (d < 0)
-    return `Claude Code ${running} runs here; the notes kept on this machine end at ${newest}.`;
+    return `Claude Code ${running} runs here; the notes kept on Claude's machine end at ${newest}.`;
   if (d > 0)
     return `Claude Code ${running} runs here; ${newest} is the newest release.`;
   return `Claude Code ${running} runs here: the newest release in these notes.`;
@@ -692,7 +692,7 @@ export function statsSummary(stats) {
   const longest = data.longestSession;
   const pad = n => String(n).padStart(2, '0');
   const facts = [
-    ['Sessions', data.totalSessions ? grouped(data.totalSessions) : ''],
+    ['Conversations', data.totalSessions ? grouped(data.totalSessions) : ''],
     ['Messages', data.totalMessages ? grouped(data.totalMessages) : ''],
     ['Days with work', days.length ? String(days.length) : ''],
     [
@@ -700,7 +700,7 @@ export function statsSummary(stats) {
       data.firstSessionDate ? String(data.firstSessionDate).slice(0, 10) : '',
     ],
     [
-      'Longest session',
+      'Longest conversation',
       longest?.duration
         ? `${span(longest.duration)}, ${grouped(longest.messageCount ?? 0)} messages`
         : '',

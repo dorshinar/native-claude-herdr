@@ -33,7 +33,7 @@ export const COMMANDS = [
   {
     name: 'resume',
     description: 'Pick an earlier conversation of this folder',
-    hint: '[session id]',
+    hint: '[conversation id]',
     run: (v, args, cx) =>
       args.trim()
         ? v.resumeSession(args.trim(), cx)
@@ -53,7 +53,7 @@ export const COMMANDS = [
       );
       if (last) return v.resumeSession(last.id, cx);
       v.error = got.error
-        ? `Could not list sessions: ${got.error}`
+        ? `Could not list the conversations: ${got.error}`
         : 'No earlier conversation in this folder';
     },
   },
@@ -77,6 +77,16 @@ export const COMMANDS = [
       );
       if (wanted) return v.setMode(wanted, cx);
       v.composer.picker = 'mode';
+    },
+  },
+  {
+    name: 'plan',
+    description: 'Plan mode: Claude reads and plans, changes nothing',
+    hint: '[what to plan]',
+    // As "/mode plan". What was typed after it stays in the box, to send in that mode.
+    run(v, args, cx) {
+      if (args.trim()) v.composer.setText(args.trim(), cx);
+      return v.setMode('plan', cx);
     },
   },
   {
@@ -206,7 +216,7 @@ export const COMMANDS = [
     run(v) {
       if (v.session.state.session.id)
         return v.startOver({ resume: true, fork: true, reason: 'fork' });
-      v.error = 'The session has not started yet';
+      v.error = 'The conversation has not started yet';
     },
   },
   {
@@ -260,7 +270,7 @@ export const COMMANDS = [
   },
   {
     name: 'skills',
-    description: 'The skills of this session and what they cost in context',
+    description: 'The skills of this conversation and what they cost in context',
     hint: '',
     run: sheet('skills'),
   },
@@ -285,13 +295,13 @@ export const COMMANDS = [
   {
     name: 'usage',
     aliases: ['cost'],
-    description: 'Cost and tokens of this session, plan limits',
+    description: 'Cost and tokens of this conversation, plan limits',
     hint: '',
     run: sheet('usage'),
   },
   {
     name: 'status',
-    description: "Show the session's facts",
+    description: "Show this conversation's facts",
     hint: '',
     run: (v, _args, cx) => void toggleSheet(v, 'status', {}, cx),
   },
@@ -301,13 +311,13 @@ export const COMMANDS = [
   {
     name: 'plugin',
     aliases: ['plugins'],
-    description: 'The plugins of this session: what each brings, reload',
+    description: 'The plugins of this conversation: what each brings, reload',
     hint: '',
     run: sheet('plugin'),
   },
   {
     name: 'todos',
-    description: "Claude's task list for this conversation",
+    description: "Claude's to-do list for this conversation",
     hint: '',
     run: sheet('todos'),
   },
@@ -342,7 +352,7 @@ export const COMMANDS = [
   {
     name: 'stats',
     description:
-      'Your Claude Code activity: sessions, messages, tokens by model',
+      'Your Claude Code activity: conversations, messages, tokens by model',
     hint: '',
     run: sheet('stats'),
   },
@@ -405,21 +415,34 @@ export function commandNamed(name) {
 // points to /terminal instead of sending what would go nowhere.
 export const TERMINAL_ONLY = new Set([
   'bug',
+  'desktop',
   'doctor',
   'feedback',
   'ide',
   'install-github-app',
+  'keybindings',
   'login',
   'logout',
   'mobile',
+  'passes',
   'powerup',
   'privacy-settings',
+  'rc',
+  'remote-control',
   'remote-env',
+  'setup-bedrock',
+  'setup-vertex',
   'statusline',
+  'stickers',
   'teleport',
   'terminal-setup',
   'theme',
+  'tp',
+  'ultraplan',
+  'upgrade',
   'vim',
+  'voice',
+  'web-setup',
   'workflows',
 ]);
 

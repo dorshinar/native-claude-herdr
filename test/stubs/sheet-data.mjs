@@ -178,7 +178,7 @@ export const STATES = {
       items: [
         { question: 'one?', response: 'An answer.' },
         { question: 'two?', response: null },
-        { question: 'three?', response: null, error: 'No answer: no answer' },
+        { question: 'three?', response: null, error: 'Not answered: Claude Code did not answer in time' },
       ],
     },
   ],
@@ -230,7 +230,7 @@ export const STATES = {
       data: {},
       summary: {
         through: '2026-11-01',
-        facts: [['Sessions', '3']],
+        facts: [['Conversations', '3']],
         days: [
           { date: '2026-10-31', messages: 4, sessions: 1 },
           { date: '2026-11-01', messages: 9, sessions: 2 },

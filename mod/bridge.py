@@ -1895,7 +1895,7 @@ class Daemon:
                 # is not in the file" would be half a rewind.
                 parent = parent_of(find_transcript(self.session_id, self.cwd), uuid)
                 if parent is False:
-                    return {"ok": False, "error": "that message is not in the session's file yet"}
+                    return {"ok": False, "error": "that message is not in the conversation's file yet"}
             if cmd.get("dry") or cmd.get("code"):
                 answer = self.control({"subtype": "rewind_files", "user_message_id": uuid, "dry_run": bool(cmd.get("dry"))}, wait=30)
                 resp = answer.get("response") or {}

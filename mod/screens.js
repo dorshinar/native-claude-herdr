@@ -6,7 +6,7 @@
 import { h_flex, v_flex, Input, InputState } from 'gpui-base';
 import { div } from 'gpui-kit';
 
-import { ago, oneLine, tokens } from './format.js';
+import { ago, oneLine, plural, tokens } from './format.js';
 import {
   COLORS,
   chromeFacts,
@@ -450,7 +450,7 @@ function chromeBody(v, t, screen) {
 }
 
 const PLUGIN_STATES = {
-  loaded: ['in this session', 'ok'],
+  loaded: ['in this conversation', 'ok'],
   enabled: ['on', 'ok'],
   waiting: ['on, not loaded yet: reload', 'warn'],
   off: ['off', 'dim'],
@@ -660,7 +660,7 @@ function pluginBody(v, t, screen) {
         .text_color(t.dim)
         .child(
           div().child(
-            'To install one, in a shell on that machine, then reload here:'
+            "To install one, in a shell on Claude's machine, then reload here:"
           )
         )
         .child(
@@ -687,7 +687,7 @@ function todosBody(v, t, screen) {
   if (!list.total)
     return quiet(
       t,
-      'Claude keeps no task list in this conversation. It writes one when the work has several steps.'
+      'Claude keeps no to-do list in this conversation. It writes one when the work has several steps.'
     );
   return v_flex()
     .w_full()
@@ -876,7 +876,7 @@ function statsBody(v, t, screen) {
       el.child(
         quiet(
           t,
-          'Claude Code has counted nothing on this machine yet: it does when /usage is opened in a terminal.'
+          "Claude Code has counted nothing on Claude's machine yet: it does when /usage is opened in a terminal."
         )
       )
     )
@@ -916,7 +916,7 @@ function statsBody(v, t, screen) {
                       .rounded(2)
                       .bg(alpha(t.accent, 0.75))
                       .tooltip(
-                        `${d.date}: ${d.messages} messages, ${d.sessions} sessions`
+                        `${d.date}: ${plural(d.messages, 'message')}, ${plural(d.sessions, 'conversation')}`
                       )
                   )
                 )
@@ -1094,7 +1094,7 @@ defineSheets({
       v.sheet.data?.missing
         ? quiet(
             t,
-            'Claude Code keeps no release notes on this machine. "Fetch the latest" gets them from where it would.'
+            'Claude Code keeps no release notes on Claude\'s machine. "Fetch the latest" gets them from where it would.'
           )
         : notesBody(v, t, v.sheet),
   },

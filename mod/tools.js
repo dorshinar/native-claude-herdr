@@ -859,7 +859,7 @@ function describeCall(row, cwd) {
       // Who a message can go to: other sessions on this machine, agents of this one.
       const rows = objects(s?.sections).flatMap(section => objects(section.rows));
       const kinds = objects(s?.sections).map(section => section.kind);
-      const word = kinds.length === 1 && kinds[0] === 'sessions' ? 'session' : 'agent';
+      const word = kinds.length === 1 && kinds[0] === 'sessions' ? 'conversation' : 'agent';
       return {
         ...base,
         title: 'List agents',

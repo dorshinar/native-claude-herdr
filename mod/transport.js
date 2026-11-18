@@ -332,7 +332,7 @@ export class Session {
       const reply = await this.guard(
         bridgeJson(this.machine, args, 60000),
         66000,
-        'starting the session'
+        'starting the conversation'
       );
       if (reply.error) throw new Error(reply.error);
       if (reply.start) {
@@ -405,7 +405,7 @@ export class Session {
       } catch {
         // Plain text.
       }
-      throw new Error(`could not start the session's terminal: ${message}`);
+      throw new Error(`could not start the conversation's terminal: ${message}`);
     }
   }
 
@@ -684,7 +684,7 @@ export class Session {
     }
     if (reply.dead) return { asleep: true, handedOff: Boolean(this.handedOff) };
     const r = reply.response;
-    if (reply.timeout || !r) return { error: 'no answer' };
+    if (reply.timeout || !r) return { error: 'Claude Code did not answer in time' };
     if (r.subtype === 'error') return { error: r.error ?? 'refused', code: r.error_code ?? null };
     return { ok: true, data: r.response ?? {} };
   }

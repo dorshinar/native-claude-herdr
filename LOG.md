@@ -303,7 +303,7 @@ slots' state (`~/.local/state/my-claude`) is one for the machine: slot names nee
 - **`/config key=value` writes `~/.claude/settings.json`** (the person's real file), headless
   as in the terminal. A probe of the agent's added `"verbose": true` there and took it out.
 - `max_h` with `overflow_y_scrollbar` clips without scrolling: a scrolling body needs a
-  definite height. `frame()` measures the body now. After a click inside a sheet Esc did
+  definite height. `scrolled()` in sheet.js measures the body now. After a click inside a sheet Esc did
   nothing: `rootKey` closes it.
 - `claude plugin list --json` and `claude plugin details <id>` are fast and say everything
   the plugin screen says. `/stats` is an alias of `/usage` in 2.1.326; `stats-cache.json` is

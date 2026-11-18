@@ -25,9 +25,9 @@
   "No earlier conversations in this folder."
  ],
  "status, nothing said yet": [
-  "Session",
+  "Conversation",
   "esc",
-  "Session",
+  "Conversation ID",
   "not started",
   "Folder",
   "/w",
@@ -41,15 +41,17 @@
   "0",
   "Daemon",
   "mc-t (hc read mc-t)",
+  "Herdr agent",
+  "not listed yet",
   "Link",
   "live",
   "Login",
   "someone"
  ],
  "status, a conversation": [
-  "Session",
+  "Conversation",
   "esc",
-  "Session",
+  "Conversation ID",
   "ce128b5e-05a9-42a6-aa37-be4d62eff729",
   "Folder",
   "/tmp/mc-fx",
@@ -79,15 +81,17 @@
   "plugin:meticulous:meticulous (connected), plugin:slack:slack (connected), currents (connected)",
   "Daemon",
   "mc-t (hc read mc-t)",
+  "Herdr agent",
+  "not listed yet",
   "Link",
   "live",
   "Login",
   "someone"
  ],
  "status, Claude Code refuses": [
-  "Session",
+  "Conversation",
   "esc",
-  "Session",
+  "Conversation ID",
   "not started",
   "Folder",
   "/w",
@@ -101,6 +105,8 @@
   "0",
   "Daemon",
   "mc-t (hc read mc-t)",
+  "Herdr agent",
+  "not listed yet",
   "Link",
   "live"
  ],
@@ -133,7 +139,7 @@
   "$0.579",
   "Claude worked",
   "3m 44s",
-  "Session open",
+  "Conversation open",
   "27m 55s",
   "Lines changed",
   "+13  −0",
@@ -167,7 +173,7 @@
   "$0.579",
   "Claude worked",
   "3m 44s",
-  "Session open",
+  "Conversation open",
   "27m 55s",
   "Lines changed",
   "+13  −0",
@@ -278,17 +284,17 @@
  "help, nothing said yet": [
   "Keys and commands",
   "esc",
-  "| Key | Does |\n|---|---|\n| Enter | send |\n| Shift+Enter | new line |\n| Esc | stop Claude, or answer a prompt with no |\n| Shift+Tab | next permission mode |\n| ↑ ↓ | prompts typed before (empty box), or move in a list |\n| Tab | complete the list's pick |\n| / | commands and skills |\n| @ | files of the folder |\n| ! | (first character) a shell command |\n| Cmd+V, drop | attach pictures and files |\n| 1 2 3 | answer a prompt |\n| PgUp PgDn | your message before, after (Shift: the top, the end) |\n| Ctrl+O | unfold every tool call and thought, or fold them back |\n| Ctrl+F (Cmd+F on a Mac) | find in the conversation: Enter or ↓ the next place, Shift+Enter or ↑ the one before |\n| Ctrl+R | search the prompts typed before: Enter puts one in the box |\n\n**This pane's own commands**\n\n- `/clear` Start a new conversation in this pane\n- `/resume [session id]` Pick an earlier conversation of this folder\n- `/continue` Go on with the folder's most recent other conversation\n- `/model [model]` Choose the model\n- `/mode [mode]` Choose how much Claude asks before acting\n- `/cd <folder>` Move this conversation to another folder\n- `/add-dir <folder>` Let Claude work in one more folder\n- `/btw <question>` Ask a side question without interrupting Claude\n- `/worktree [name]` Start a new conversation in a git worktree of its own\n- `/output-style [style]` Choose how Claude writes\n- `/copy` Copy Claude's last answer\n- `/terminal` Continue this conversation in a terminal beside the pane\n- `/rewind` Go back to before one of your messages: code, conversation or both\n- `/fork` Continue in a copy of this conversation; this one stays in /resume\n- `/export` Copy the whole conversation as text, and save it to a file\n- `/tasks` Background commands and agents: output, stop\n- `/background` Let what Claude waits for go on in the background\n- `/diff` What changed in the folder (git)\n- `/mcp` MCP servers: state, reconnect, turn off\n- `/permissions` The permission rules in force\n- `/hooks` The hooks in force\n- `/skills` The skills of this session and what they cost in context\n- `/agents` The agents Claude can start here\n- `/memory` Memory files: open one to read it\n- `/context` What fills the context window\n- `/usage` Cost and tokens of this session, plan limits\n- `/status` Show the session's facts\n- `/plugin` The plugins of this session: what each brings, reload\n- `/todos` Claude's task list for this conversation\n- `/config [key=value]` The settings in force; key=value sets one\n- `/sandbox` How the commands Claude runs are sandboxed\n- `/chrome` Claude in Chrome: installed, connected\n- `/release-notes` What changed in Claude Code's versions\n- `/stats` Your Claude Code activity: sessions, messages, tokens by model\n- `/color [color]` This conversation's color (the mark in the header)\n- `/rename [name]` Name this conversation\n- `/help` Keys and commands of this pane\n- `/stop` Stop Claude\n- `/exit` Put the conversation to sleep (the next message wakes it)\n- `/restart` Restart Claude Code and continue this conversation\n\nEverything else that starts with `/` goes to Claude Code as typed."
+  "| Key | Does |\n|---|---|\n| Enter | send; in a list, take its pick |\n| Shift+Enter, Ctrl+J | new line |\n| Esc | close what is open; else answer a prompt with no; else stop Claude. Twice on an empty box: the rewind list |\n| Shift+Tab | next permission mode |\n| ↑ ↓ | earlier prompts (empty box), or move in a list |\n| Tab | complete the list's pick; take the suggested prompt (empty box) |\n| / @ ! | commands and skills; files of the folder; (first character) a shell command |\n| Cmd+V or Ctrl+V, drop | attach pictures and files; a long pasted text folds |\n| 1 2 3, or ← → then Enter | answer a prompt |\n| PgUp PgDn (Mac: fn+↑ fn+↓) | your message before, after; with Shift: the top, the end. Home, End too, while the keyboard is not in the box |\n| Ctrl+O | unfold every tool call and thought, or fold them back |\n| Ctrl+B | what Claude waits for goes on in the background |\n| Cmd+F (Ctrl+F on Linux) | find in the conversation: Enter or ↓ next, Shift+Enter or ↑ the one before |\n| Ctrl+R | search earlier prompts: Enter or Tab puts one in the box; Ctrl+R again, the next older |\n| Herdr's agent keys (next, the one before, whoever needs you) | as keys.json binds them, count from this pane |\n\n**This pane's own commands**\n\n- `/clear` Start a new conversation in this pane (also /new, /reset)\n- `/resume [conversation id]` Pick an earlier conversation of this folder\n- `/continue` Go on with the folder's most recent other conversation\n- `/model [model]` Choose the model\n- `/mode [mode]` Choose how much Claude asks before acting\n- `/plan [what to plan]` Plan mode: Claude reads and plans, changes nothing\n- `/cd <folder>` Move this conversation to another folder\n- `/add-dir <folder>` Let Claude work in one more folder\n- `/btw <question>` Ask a side question without interrupting Claude\n- `/worktree [name]` Start a new conversation in a git worktree of its own\n- `/output-style [style]` Choose how Claude writes\n- `/copy` Copy Claude's last answer\n- `/terminal` Continue this conversation in a terminal beside the pane\n- `/rewind` Go back to before one of your messages: code, conversation or both (also /checkpoint, /undo)\n- `/fork` Continue in a copy of this conversation; this one stays in /resume (also /branch)\n- `/export` Copy the whole conversation as text, and save it to a file\n- `/tasks` Background commands and agents: output, stop (also /bashes)\n- `/background` Let what Claude waits for go on in the background (also /bg)\n- `/diff` What changed in the folder (git)\n- `/mcp` MCP servers: state, reconnect, turn off\n- `/permissions` The permission rules in force (also /allowed-tools)\n- `/hooks` The hooks in force\n- `/skills` The skills of this conversation and what they cost in context\n- `/agents` The agents Claude can start here\n- `/memory` Memory files: open one to read it\n- `/context` What fills the context window\n- `/usage` Cost and tokens of this conversation, plan limits (also /cost)\n- `/status` Show this conversation's facts\n- `/plugin` The plugins of this conversation: what each brings, reload (also /plugins)\n- `/todos` Claude's to-do list for this conversation\n- `/config [key=value]` The settings in force; key=value sets one (also /settings)\n- `/sandbox` How the commands Claude runs are sandboxed\n- `/chrome` Claude in Chrome: installed, connected\n- `/release-notes` What changed in Claude Code's versions\n- `/stats` Your Claude Code activity: conversations, messages, tokens by model\n- `/color [color]` This conversation's color (the mark in the header)\n- `/rename [name]` Name this conversation (also /name)\n- `/help` Keys and commands of this pane\n- `/stop` Stop Claude\n- `/exit` Put the conversation to sleep (the next message wakes it) (also /quit)\n- `/restart` Restart Claude Code and continue this conversation\n\nEverything else that starts with `/` goes to Claude Code as typed."
  ],
  "help, a conversation": [
   "Keys and commands",
   "esc",
-  "| Key | Does |\n|---|---|\n| Enter | send |\n| Shift+Enter | new line |\n| Esc | stop Claude, or answer a prompt with no |\n| Shift+Tab | next permission mode |\n| ↑ ↓ | prompts typed before (empty box), or move in a list |\n| Tab | complete the list's pick |\n| / | commands and skills |\n| @ | files of the folder |\n| ! | (first character) a shell command |\n| Cmd+V, drop | attach pictures and files |\n| 1 2 3 | answer a prompt |\n| PgUp PgDn | your message before, after (Shift: the top, the end) |\n| Ctrl+O | unfold every tool call and thought, or fold them back |\n| Ctrl+F (Cmd+F on a Mac) | find in the conversation: Enter or ↓ the next place, Shift+Enter or ↑ the one before |\n| Ctrl+R | search the prompts typed before: Enter puts one in the box |\n\n**This pane's own commands**\n\n- `/clear` Start a new conversation in this pane\n- `/resume [session id]` Pick an earlier conversation of this folder\n- `/continue` Go on with the folder's most recent other conversation\n- `/model [model]` Choose the model\n- `/mode [mode]` Choose how much Claude asks before acting\n- `/cd <folder>` Move this conversation to another folder\n- `/add-dir <folder>` Let Claude work in one more folder\n- `/btw <question>` Ask a side question without interrupting Claude\n- `/worktree [name]` Start a new conversation in a git worktree of its own\n- `/output-style [style]` Choose how Claude writes\n- `/copy` Copy Claude's last answer\n- `/terminal` Continue this conversation in a terminal beside the pane\n- `/rewind` Go back to before one of your messages: code, conversation or both\n- `/fork` Continue in a copy of this conversation; this one stays in /resume\n- `/export` Copy the whole conversation as text, and save it to a file\n- `/tasks` Background commands and agents: output, stop\n- `/background` Let what Claude waits for go on in the background\n- `/diff` What changed in the folder (git)\n- `/mcp` MCP servers: state, reconnect, turn off\n- `/permissions` The permission rules in force\n- `/hooks` The hooks in force\n- `/skills` The skills of this session and what they cost in context\n- `/agents` The agents Claude can start here\n- `/memory` Memory files: open one to read it\n- `/context` What fills the context window\n- `/usage` Cost and tokens of this session, plan limits\n- `/status` Show the session's facts\n- `/plugin` The plugins of this session: what each brings, reload\n- `/todos` Claude's task list for this conversation\n- `/config [key=value]` The settings in force; key=value sets one\n- `/sandbox` How the commands Claude runs are sandboxed\n- `/chrome` Claude in Chrome: installed, connected\n- `/release-notes` What changed in Claude Code's versions\n- `/stats` Your Claude Code activity: sessions, messages, tokens by model\n- `/color [color]` This conversation's color (the mark in the header)\n- `/rename [name]` Name this conversation\n- `/help` Keys and commands of this pane\n- `/stop` Stop Claude\n- `/exit` Put the conversation to sleep (the next message wakes it)\n- `/restart` Restart Claude Code and continue this conversation\n\nEverything else that starts with `/` goes to Claude Code as typed."
+  "| Key | Does |\n|---|---|\n| Enter | send; in a list, take its pick |\n| Shift+Enter, Ctrl+J | new line |\n| Esc | close what is open; else answer a prompt with no; else stop Claude. Twice on an empty box: the rewind list |\n| Shift+Tab | next permission mode |\n| ↑ ↓ | earlier prompts (empty box), or move in a list |\n| Tab | complete the list's pick; take the suggested prompt (empty box) |\n| / @ ! | commands and skills; files of the folder; (first character) a shell command |\n| Cmd+V or Ctrl+V, drop | attach pictures and files; a long pasted text folds |\n| 1 2 3, or ← → then Enter | answer a prompt |\n| PgUp PgDn (Mac: fn+↑ fn+↓) | your message before, after; with Shift: the top, the end. Home, End too, while the keyboard is not in the box |\n| Ctrl+O | unfold every tool call and thought, or fold them back |\n| Ctrl+B | what Claude waits for goes on in the background |\n| Cmd+F (Ctrl+F on Linux) | find in the conversation: Enter or ↓ next, Shift+Enter or ↑ the one before |\n| Ctrl+R | search earlier prompts: Enter or Tab puts one in the box; Ctrl+R again, the next older |\n| Herdr's agent keys (next, the one before, whoever needs you) | as keys.json binds them, count from this pane |\n\n**This pane's own commands**\n\n- `/clear` Start a new conversation in this pane (also /new, /reset)\n- `/resume [conversation id]` Pick an earlier conversation of this folder\n- `/continue` Go on with the folder's most recent other conversation\n- `/model [model]` Choose the model\n- `/mode [mode]` Choose how much Claude asks before acting\n- `/plan [what to plan]` Plan mode: Claude reads and plans, changes nothing\n- `/cd <folder>` Move this conversation to another folder\n- `/add-dir <folder>` Let Claude work in one more folder\n- `/btw <question>` Ask a side question without interrupting Claude\n- `/worktree [name]` Start a new conversation in a git worktree of its own\n- `/output-style [style]` Choose how Claude writes\n- `/copy` Copy Claude's last answer\n- `/terminal` Continue this conversation in a terminal beside the pane\n- `/rewind` Go back to before one of your messages: code, conversation or both (also /checkpoint, /undo)\n- `/fork` Continue in a copy of this conversation; this one stays in /resume (also /branch)\n- `/export` Copy the whole conversation as text, and save it to a file\n- `/tasks` Background commands and agents: output, stop (also /bashes)\n- `/background` Let what Claude waits for go on in the background (also /bg)\n- `/diff` What changed in the folder (git)\n- `/mcp` MCP servers: state, reconnect, turn off\n- `/permissions` The permission rules in force (also /allowed-tools)\n- `/hooks` The hooks in force\n- `/skills` The skills of this conversation and what they cost in context\n- `/agents` The agents Claude can start here\n- `/memory` Memory files: open one to read it\n- `/context` What fills the context window\n- `/usage` Cost and tokens of this conversation, plan limits (also /cost)\n- `/status` Show this conversation's facts\n- `/plugin` The plugins of this conversation: what each brings, reload (also /plugins)\n- `/todos` Claude's to-do list for this conversation\n- `/config [key=value]` The settings in force; key=value sets one (also /settings)\n- `/sandbox` How the commands Claude runs are sandboxed\n- `/chrome` Claude in Chrome: installed, connected\n- `/release-notes` What changed in Claude Code's versions\n- `/stats` Your Claude Code activity: conversations, messages, tokens by model\n- `/color [color]` This conversation's color (the mark in the header)\n- `/rename [name]` Name this conversation (also /name)\n- `/help` Keys and commands of this pane\n- `/stop` Stop Claude\n- `/exit` Put the conversation to sleep (the next message wakes it) (also /quit)\n- `/restart` Restart Claude Code and continue this conversation\n\nEverything else that starts with `/` goes to Claude Code as typed."
  ],
  "help, Claude Code refuses": [
   "Keys and commands",
   "esc",
-  "| Key | Does |\n|---|---|\n| Enter | send |\n| Shift+Enter | new line |\n| Esc | stop Claude, or answer a prompt with no |\n| Shift+Tab | next permission mode |\n| ↑ ↓ | prompts typed before (empty box), or move in a list |\n| Tab | complete the list's pick |\n| / | commands and skills |\n| @ | files of the folder |\n| ! | (first character) a shell command |\n| Cmd+V, drop | attach pictures and files |\n| 1 2 3 | answer a prompt |\n| PgUp PgDn | your message before, after (Shift: the top, the end) |\n| Ctrl+O | unfold every tool call and thought, or fold them back |\n| Ctrl+F (Cmd+F on a Mac) | find in the conversation: Enter or ↓ the next place, Shift+Enter or ↑ the one before |\n| Ctrl+R | search the prompts typed before: Enter puts one in the box |\n\n**This pane's own commands**\n\n- `/clear` Start a new conversation in this pane\n- `/resume [session id]` Pick an earlier conversation of this folder\n- `/continue` Go on with the folder's most recent other conversation\n- `/model [model]` Choose the model\n- `/mode [mode]` Choose how much Claude asks before acting\n- `/cd <folder>` Move this conversation to another folder\n- `/add-dir <folder>` Let Claude work in one more folder\n- `/btw <question>` Ask a side question without interrupting Claude\n- `/worktree [name]` Start a new conversation in a git worktree of its own\n- `/output-style [style]` Choose how Claude writes\n- `/copy` Copy Claude's last answer\n- `/terminal` Continue this conversation in a terminal beside the pane\n- `/rewind` Go back to before one of your messages: code, conversation or both\n- `/fork` Continue in a copy of this conversation; this one stays in /resume\n- `/export` Copy the whole conversation as text, and save it to a file\n- `/tasks` Background commands and agents: output, stop\n- `/background` Let what Claude waits for go on in the background\n- `/diff` What changed in the folder (git)\n- `/mcp` MCP servers: state, reconnect, turn off\n- `/permissions` The permission rules in force\n- `/hooks` The hooks in force\n- `/skills` The skills of this session and what they cost in context\n- `/agents` The agents Claude can start here\n- `/memory` Memory files: open one to read it\n- `/context` What fills the context window\n- `/usage` Cost and tokens of this session, plan limits\n- `/status` Show the session's facts\n- `/plugin` The plugins of this session: what each brings, reload\n- `/todos` Claude's task list for this conversation\n- `/config [key=value]` The settings in force; key=value sets one\n- `/sandbox` How the commands Claude runs are sandboxed\n- `/chrome` Claude in Chrome: installed, connected\n- `/release-notes` What changed in Claude Code's versions\n- `/stats` Your Claude Code activity: sessions, messages, tokens by model\n- `/color [color]` This conversation's color (the mark in the header)\n- `/rename [name]` Name this conversation\n- `/help` Keys and commands of this pane\n- `/stop` Stop Claude\n- `/exit` Put the conversation to sleep (the next message wakes it)\n- `/restart` Restart Claude Code and continue this conversation\n\nEverything else that starts with `/` goes to Claude Code as typed."
+  "| Key | Does |\n|---|---|\n| Enter | send; in a list, take its pick |\n| Shift+Enter, Ctrl+J | new line |\n| Esc | close what is open; else answer a prompt with no; else stop Claude. Twice on an empty box: the rewind list |\n| Shift+Tab | next permission mode |\n| ↑ ↓ | earlier prompts (empty box), or move in a list |\n| Tab | complete the list's pick; take the suggested prompt (empty box) |\n| / @ ! | commands and skills; files of the folder; (first character) a shell command |\n| Cmd+V or Ctrl+V, drop | attach pictures and files; a long pasted text folds |\n| 1 2 3, or ← → then Enter | answer a prompt |\n| PgUp PgDn (Mac: fn+↑ fn+↓) | your message before, after; with Shift: the top, the end. Home, End too, while the keyboard is not in the box |\n| Ctrl+O | unfold every tool call and thought, or fold them back |\n| Ctrl+B | what Claude waits for goes on in the background |\n| Cmd+F (Ctrl+F on Linux) | find in the conversation: Enter or ↓ next, Shift+Enter or ↑ the one before |\n| Ctrl+R | search earlier prompts: Enter or Tab puts one in the box; Ctrl+R again, the next older |\n| Herdr's agent keys (next, the one before, whoever needs you) | as keys.json binds them, count from this pane |\n\n**This pane's own commands**\n\n- `/clear` Start a new conversation in this pane (also /new, /reset)\n- `/resume [conversation id]` Pick an earlier conversation of this folder\n- `/continue` Go on with the folder's most recent other conversation\n- `/model [model]` Choose the model\n- `/mode [mode]` Choose how much Claude asks before acting\n- `/plan [what to plan]` Plan mode: Claude reads and plans, changes nothing\n- `/cd <folder>` Move this conversation to another folder\n- `/add-dir <folder>` Let Claude work in one more folder\n- `/btw <question>` Ask a side question without interrupting Claude\n- `/worktree [name]` Start a new conversation in a git worktree of its own\n- `/output-style [style]` Choose how Claude writes\n- `/copy` Copy Claude's last answer\n- `/terminal` Continue this conversation in a terminal beside the pane\n- `/rewind` Go back to before one of your messages: code, conversation or both (also /checkpoint, /undo)\n- `/fork` Continue in a copy of this conversation; this one stays in /resume (also /branch)\n- `/export` Copy the whole conversation as text, and save it to a file\n- `/tasks` Background commands and agents: output, stop (also /bashes)\n- `/background` Let what Claude waits for go on in the background (also /bg)\n- `/diff` What changed in the folder (git)\n- `/mcp` MCP servers: state, reconnect, turn off\n- `/permissions` The permission rules in force (also /allowed-tools)\n- `/hooks` The hooks in force\n- `/skills` The skills of this conversation and what they cost in context\n- `/agents` The agents Claude can start here\n- `/memory` Memory files: open one to read it\n- `/context` What fills the context window\n- `/usage` Cost and tokens of this conversation, plan limits (also /cost)\n- `/status` Show this conversation's facts\n- `/plugin` The plugins of this conversation: what each brings, reload (also /plugins)\n- `/todos` Claude's to-do list for this conversation\n- `/config [key=value]` The settings in force; key=value sets one (also /settings)\n- `/sandbox` How the commands Claude runs are sandboxed\n- `/chrome` Claude in Chrome: installed, connected\n- `/release-notes` What changed in Claude Code's versions\n- `/stats` Your Claude Code activity: conversations, messages, tokens by model\n- `/color [color]` This conversation's color (the mark in the header)\n- `/rename [name]` Name this conversation (also /name)\n- `/help` Keys and commands of this pane\n- `/stop` Stop Claude\n- `/exit` Put the conversation to sleep (the next message wakes it) (also /quit)\n- `/restart` Restart Claude Code and continue this conversation\n\nEverything else that starts with `/` goes to Claude Code as typed."
  ],
  "mcp, nothing said yet": [
   "MCP servers",
@@ -420,12 +426,12 @@
  "skills, nothing said yet": [
   "Skills",
   "esc",
-  "1 skills, about 30 tokens of descriptions in the context.\n\n| Skill | From | Tokens | What for |\n|---|---|--:|---|\n| `tidy` | user | 30 | Tidies. |"
+  "1 skill, about 30 tokens of descriptions in the context.\n\n| Skill | From | Tokens | What for |\n|---|---|--:|---|\n| `tidy` | user | 30 | Tidies. |"
  ],
  "skills, a conversation": [
   "Skills",
   "esc",
-  "1 skills, about 30 tokens of descriptions in the context.\n\n| Skill | From | Tokens | What for |\n|---|---|--:|---|\n| `tidy` | user | 30 | Tidies. |"
+  "1 skill, about 30 tokens of descriptions in the context.\n\n| Skill | From | Tokens | What for |\n|---|---|--:|---|\n| `tidy` | user | 30 | Tidies. |"
  ],
  "skills, Claude Code refuses": [
   "Skills",
@@ -453,7 +459,7 @@
   "Reload skills",
   "esc",
   "No plugins are installed.",
-  "To install one, in a shell on that machine, then reload here:",
+  "To install one, in a shell on Claude's machine, then reload here:",
   "claude plugin install <plugin>@<marketplace>",
   "claude plugin enable or disable <plugin> turns one on or off."
  ],
@@ -465,29 +471,29 @@
   "frontend-skills",
   "1.0.11",
   "42 commands · 1 agent · from frontend-shared-knowledge",
-  "in this session",
+  "in this conversation",
   "meticulous",
   "1.0.0",
   "8 commands · MCP: meticulous · from meticulous",
-  "in this session",
+  "in this conversation",
   "prismantis",
   "0.47.0",
   "1 command · from prismantis",
-  "in this session",
+  "in this conversation",
   "quote-selection",
   "0.1.0",
   "1 command · from a folder given at start",
-  "in this session",
+  "in this conversation",
   "slack",
   "20260323.1",
   "2 commands · MCP: slack · from wiz-plugins",
-  "in this session",
+  "in this conversation",
   "usage-metrics-labels",
   "20261005.3",
   "from wiz-plugins",
-  "in this session",
+  "in this conversation",
   "Part of Claude Code: cc-plugin-agents-md, cc-plugin-plugin-authoring, cc-plugin-privacy",
-  "To install one, in a shell on that machine, then reload here:",
+  "To install one, in a shell on Claude's machine, then reload here:",
   "claude plugin install <plugin>@<marketplace>",
   "claude plugin enable or disable <plugin> turns one on or off."
  ],
@@ -497,24 +503,24 @@
   "Reload skills",
   "esc",
   "The plugins could not be listed: it broke",
-  "To install one, in a shell on that machine, then reload here:",
+  "To install one, in a shell on Claude's machine, then reload here:",
   "claude plugin install <plugin>@<marketplace>",
   "claude plugin enable or disable <plugin> turns one on or off."
  ],
  "todos, nothing said yet": [
   "To-do list",
   "esc",
-  "Claude keeps no task list in this conversation. It writes one when the work has several steps."
+  "Claude keeps no to-do list in this conversation. It writes one when the work has several steps."
  ],
  "todos, a conversation": [
   "To-do list",
   "esc",
-  "Claude keeps no task list in this conversation. It writes one when the work has several steps."
+  "Claude keeps no to-do list in this conversation. It writes one when the work has several steps."
  ],
  "todos, Claude Code refuses": [
   "To-do list",
   "esc",
-  "Claude keeps no task list in this conversation. It writes one when the work has several steps."
+  "Claude keeps no to-do list in this conversation. It writes one when the work has several steps."
  ],
  "config, nothing said yet": [
   "Settings",
@@ -537,7 +543,7 @@
   "Sandbox",
   "esc",
   "Sandbox",
-  "not supported on this machine",
+  "not supported on Claude's machine",
   "No paths, domains or commands are set apart in the sandbox settings.",
   "To read, not to change. /terminal continues there, where /sandbox sets it."
  ],
@@ -545,7 +551,7 @@
   "Sandbox",
   "esc",
   "Sandbox",
-  "not supported on this machine",
+  "not supported on Claude's machine",
   "No paths, domains or commands are set apart in the sandbox settings.",
   "To read, not to change. /terminal continues there, where /sandbox sets it."
  ],
@@ -560,7 +566,7 @@
   "Claude in Chrome",
   "not allowed by the organization's policy",
   "Extension",
-  "not found on this machine",
+  "not found on Claude's machine",
   "On by default",
   "no",
   "To read, not to change. The pages open in the browser of this computer; /terminal continues there, where /chrome sets it."
@@ -571,7 +577,7 @@
   "Claude in Chrome",
   "not allowed by the organization's policy",
   "Extension",
-  "not found on this machine",
+  "not found on Claude's machine",
   "On by default",
   "no",
   "To read, not to change. The pages open in the browser of this computer; /terminal continues there, where /chrome sets it."
@@ -596,7 +602,7 @@
   "Fetch the latest",
   "Open in the browser",
   "esc",
-  "Claude Code 2.1.326 runs here; the notes kept on this machine end at 2.1.0.",
+  "Claude Code 2.1.326 runs here; the notes kept on Claude's machine end at 2.1.0.",
   "As Claude Code last saved them, 2020-03-04. It fetches them itself only where nonessential traffic is allowed.",
   "2.1.0",
   "- a thing changed"
@@ -612,7 +618,7 @@
   "Activity",
   "esc",
   "As Claude Code counted it, up to 2026-11-01. It counts again when /usage is opened in a terminal (/terminal).",
-  "Sessions",
+  "Conversations",
   "3",
   "Messages",
   "40",
@@ -623,7 +629,7 @@
   "Activity",
   "esc",
   "As Claude Code counted it, up to 2026-11-01. It counts again when /usage is opened in a terminal (/terminal).",
-  "Sessions",
+  "Conversations",
   "3",
   "Messages",
   "40",
@@ -807,7 +813,7 @@
   "$0.579",
   "Claude worked",
   "3m 44s",
-  "Session open",
+  "Conversation open",
   "27m 55s",
   "Lines changed",
   "+13  −0",

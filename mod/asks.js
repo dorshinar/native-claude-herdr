@@ -950,7 +950,7 @@ export function askCard(v, ask) {
       div()
         .text_size(SIZE.tiny)
         .text_color(t.dim)
-        .child('Text in the box, then Enter, answers No with those words.'),
+        .child('Text in the box, then Enter, denies with those words.'),
     ]);
   }
   const req = ask.request ?? {};

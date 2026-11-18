@@ -52,15 +52,21 @@ herdr-app do tab.new --name claude --mod my-claude \
 
 | Key | Does |
 |---|---|
-| Enter, Shift+Enter | send, new line |
-| Esc | stop Claude, or answer a prompt "no"; twice on an empty box: the rewind list |
+| Enter | send; in a list, take its pick |
+| Shift+Enter, Ctrl+J | new line |
+| Esc | close what is open; else answer a prompt with no; else stop Claude. Twice on an empty box: the rewind list |
 | Shift+Tab | next permission mode |
-| `/` `@` `!` | commands and skills, files, a shell command |
-| ↑ ↓ | earlier prompts (empty box) |
-| Cmd+V, drop | pictures and files; a long pasted text folds into `[Pasted text #1 +40 lines]` |
-| 1 2 3 | answer a prompt |
-| PgUp PgDn | your message before, after; with Shift: the top, the end |
+| ↑ ↓ | earlier prompts (empty box), or move in a list |
+| Tab | complete the list's pick; take the suggested prompt (empty box) |
+| / @ ! | commands and skills; files of the folder; (first character) a shell command |
+| Cmd+V or Ctrl+V, drop | attach pictures and files; a long pasted text folds |
+| 1 2 3, or ← → then Enter | answer a prompt |
+| PgUp PgDn (Mac: fn+↑ fn+↓) | your message before, after; with Shift: the top, the end. Home, End too, while the keyboard is not in the box |
 | Ctrl+O | unfold every tool call and thought, or fold them back |
+| Ctrl+B | what Claude waits for goes on in the background |
+| Cmd+F (Ctrl+F on Linux) | find in the conversation: Enter or ↓ next, Shift+Enter or ↑ the one before |
+| Ctrl+R | search earlier prompts: Enter or Tab puts one in the box; Ctrl+R again, the next older |
+| Herdr's agent keys (next, the one before, whoever needs you) | as keys.json binds them, count from this pane |
 
 The pane's own commands (`/help` lists them): `/clear /resume /model /mode /context
 /usage /copy /export /rewind /fork /continue /tasks /background /diff /mcp /permissions /hooks

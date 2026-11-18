@@ -4,6 +4,7 @@ import { h_flex, v_flex } from 'gpui-base';
 import { div, PathBuilder } from 'gpui-kit';
 
 import { diagram } from './mermaid-layout.js';
+import { scene } from './mermaid-scenes.js';
 import { codeBlock } from './transcript.js';
 import { SIZE, alpha, icon } from './ui.js';
 
@@ -707,8 +708,110 @@ function drawXY(v, d) {
     .children(parts);
 }
 
+// -- scenes (gantt, quadrant, journey, kanban, git graph, timeline) -----------------------------
+
+// A colour name of a scene ("c2", "warn/0.3") as a colour of the theme.
+function tone(t, colors, name) {
+  if (!name) return null;
+  const [base, share] = String(name).split('/');
+  const index = /^c(\d)$/.exec(base);
+  const color = index
+    ? colors[Number(index[1]) % colors.length]
+    : ({
+        fg: t.foreground,
+        muted: t.muted,
+        dim: t.dim,
+        line: t.line,
+        bg: t.codeBg,
+        surface: t.background,
+        accent: t.accent,
+        ok: t.ok,
+        warn: t.warn,
+        bad: t.bad,
+      }[base] ?? t.foreground);
+  return share ? alpha(color, Number(share)) : color;
+}
+
+function drawScene(v, d) {
+  const t = v.t;
+  const colors = palette(t);
+  const paths = [];
+  const parts = [];
+  for (const r of d.rects) {
+    let el = div()
+      .absolute()
+      .left(r.x)
+      .top(r.y)
+      .w(r.w)
+      .h(r.h)
+      .rounded(r.r ?? 4);
+    if (r.fill) el = el.bg(tone(t, colors, r.fill));
+    if (r.stroke) el = el.border_1().border_color(tone(t, colors, r.stroke));
+    parts.push(el);
+  }
+  for (const l of d.lines) {
+    if (l.pts.length < 2) continue;
+    let builder = PathBuilder.stroke(l.w ?? 1.2).move_to(l.pts[0][0], l.pts[0][1]);
+    for (const [x, y] of l.pts.slice(1)) builder = builder.line_to(x, y);
+    if (l.dash) builder = builder.dash_array(l.dash);
+    paths.push(window.paint_path(builder.build(), tone(t, colors, l.color)));
+  }
+  for (const p of d.polys)
+    paths.push(
+      window.paint_path(
+        PathBuilder.fill().add_polygon(p.pts, true).build(),
+        tone(t, colors, p.fill)
+      )
+    );
+  const dots = d.dots.map(dot =>
+    div()
+      .absolute()
+      .left(dot.x - dot.r)
+      .top(dot.y - dot.r)
+      .w(dot.r * 2)
+      .h(dot.r * 2)
+      .rounded(dot.r)
+      .bg(tone(t, colors, dot.fill))
+  );
+  const texts = d.texts.map(text => {
+    // A box wide enough for the words whatever their real width, placed by its anchor.
+    const room = text.text.length * (text.size ?? 12) * 0.75 + 24;
+    const left =
+      text.anchor === 'middle'
+        ? text.x - room / 2
+        : text.anchor === 'end'
+          ? text.x - room
+          : text.x;
+    let el = h_flex()
+      .absolute()
+      .left(left)
+      .top(text.y)
+      .h(LINE)
+      .items_center()
+      .whitespace_nowrap()
+      .text_size(text.size ?? 12)
+      .text_color(tone(t, colors, text.color ?? 'fg'));
+    if (text.anchor !== 'start') el = el.w(room);
+    if (text.anchor === 'middle') el = el.justify_center();
+    if (text.anchor === 'end') el = el.justify_end();
+    if (text.bold && v.prose) el = el.font_family(v.prose).font_bold();
+    return el.child(text.text);
+  });
+  // Lines lie over the bands and boxes, under the dots and the words.
+  return div()
+    .relative()
+    .w(d.width)
+    .h(d.height)
+    .children(parts)
+    .child(layer(d.width, d.height, paths))
+    .children(dots)
+    .children(texts);
+}
+
 function draw(v, d) {
   switch (d.kind) {
+    case 'scene':
+      return drawScene(v, d);
     case 'graph':
       return drawGraph(v, d);
     case 'sequence':
@@ -728,7 +831,7 @@ export function mermaidBlock(v, id, text, open) {
   if (open) return codeBlock(v, id, text, 'mermaid', { open });
   let cached = v.cache.get(`${id}:diagram`);
   if (!cached || cached.text !== text) {
-    cached = { text, value: diagram(text) };
+    cached = { text, value: diagram(text) ?? scene(text) };
     v.cache.set(`${id}:diagram`, cached);
   }
   const d = cached.value;

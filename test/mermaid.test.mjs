@@ -194,3 +194,151 @@ test('garbage in does not throw', () => {
     assert.doesNotThrow(() => diagram(src));
   }
 });
+
+// -- the kinds drawn as scenes --------------------------------------------------------------------
+
+const scenes = await import('../mod/mermaid-scenes.js');
+
+test('scene kinds are recognised', () => {
+  assert.equal(scenes.sceneKind('gantt\n title x'), 'gantt');
+  assert.equal(scenes.sceneKind('quadrantChart\n'), 'quadrant');
+  assert.equal(scenes.sceneKind('journey'), 'journey');
+  assert.equal(scenes.sceneKind('kanban'), 'kanban');
+  assert.equal(scenes.sceneKind('gitGraph LR:'), 'gitgraph');
+  assert.equal(scenes.sceneKind('timeline'), 'timeline');
+  assert.equal(scenes.sceneKind('classDiagram'), 'class');
+  assert.equal(scenes.sceneKind('erDiagram'), 'er');
+  assert.equal(scenes.sceneKind('flowchart TD'), null);
+});
+
+test('gantt: dates, durations, after, milestones', () => {
+  const g = scenes.parseGantt(`gantt
+    title Plan
+    dateFormat YYYY-MM-DD
+    excludes weekends
+    section Build
+    Design      :done, d1, 2026-11-02, 5d
+    Implement   :active, i1, after d1, 10d
+    Loose       :3d
+    section Ship
+    Launch      :milestone, after i1, 0d`);
+  assert.equal(g.title, 'Plan');
+  assert.equal(g.tasks.length, 4);
+  const { tasks, absolute } = scenes.resolveGantt(g);
+  const day = 86400000;
+  assert.equal(absolute, true);
+  assert.equal(tasks[0].start, Date.UTC(2026, 10, 2));
+  assert.equal(tasks[0].end - tasks[0].start, 5 * day);
+  assert.equal(tasks[1].start, tasks[0].end);
+  assert.equal(tasks[1].end - tasks[1].start, 10 * day);
+  assert.equal(tasks[2].start, tasks[1].end, 'a task with no start follows the one before');
+  assert.equal(tasks[3].milestone, true);
+  assert.equal(tasks[3].start, tasks[1].end);
+  const s = scenes.layoutGantt(g);
+  assert.equal(s.kind, 'scene');
+  assert.ok(s.width > 500 && s.height > 100);
+  assert.equal(s.polys.length, 1, 'the milestone is a diamond');
+  assert.ok(s.texts.some(t => t.text === 'Nov 9'), 'weeks start on Monday');
+});
+
+test('gantt without dates counts from zero', () => {
+  const s = scenes.scene(`gantt
+    A :a, 2d
+    B :after a, 3d`);
+  assert.ok(s.texts.some(t => /^day \d/.test(t.text)));
+});
+
+test('time ticks: hours, days, months', () => {
+  const h = scenes.timeTicks(Date.UTC(2026, 0, 1, 9), Date.UTC(2026, 0, 1, 17), true);
+  assert.ok(h.length >= 4 && h.length <= 10);
+  assert.match(h[0].label, /^\d\d:\d\d$/);
+  const m = scenes.timeTicks(Date.UTC(2026, 0, 1), Date.UTC(2026, 6, 1), true);
+  assert.deepEqual(
+    m.map(t => t.label).slice(0, 3),
+    ['Jan 2026', 'Feb', 'Mar']
+  );
+  const y = scenes.timeTicks(Date.UTC(2015, 0, 1), Date.UTC(2026, 0, 1), true);
+  assert.ok(y.every(t => /^\d{4}$/.test(t.label)));
+});
+
+test('quadrant, journey, kanban, git graph, timeline', () => {
+  const q = scenes.parseQuadrant(`quadrantChart
+    x-axis Low --> High
+    y-axis Bad --> Good
+    quadrant-1 Do
+    A: [0.3, 0.6]
+    B:::cls: [0.9, 0.1]`);
+  assert.deepEqual(q.x, ['Low', 'High']);
+  assert.equal(q.points.length, 2);
+  assert.equal(q.points[1].label, 'B');
+  assert.ok(scenes.layoutQuadrant(q).dots.length === 2);
+
+  const j = scenes.parseJourney(`journey
+    section Morning
+      Make tea: 5: Me
+      Work: 1: Me, Cat`);
+  assert.deepEqual(j.tasks[1].actors, ['Me', 'Cat']);
+  assert.equal(j.tasks[0].section, 'Morning');
+  assert.ok(scenes.layoutJourney(j).width > 100);
+
+  const k = scenes.parseKanban(`kanban
+  Todo
+    [Write docs]
+    d2[Blog]@{ assigned: 'me', priority: 'High' }
+  id3[Done]`);
+  assert.deepEqual(
+    k.columns.map(c => [c.title, c.cards.length]),
+    [
+      ['Todo', 2],
+      ['Done', 0],
+    ]
+  );
+  assert.equal(k.columns[0].cards[1].meta.priority, 'High');
+  assert.ok(scenes.layoutKanban(k).rects.length >= 4);
+
+  const g = scenes.parseGit(`gitGraph
+    commit id: "a"
+    branch dev
+    commit
+    checkout main
+    merge dev tag: "v1"`);
+  assert.deepEqual(g.branches, ['main', 'dev']);
+  assert.equal(g.commits.length, 3);
+  assert.deepEqual(g.commits[2].parents, [0, 1]);
+  assert.equal(g.commits[2].tag, 'v1');
+  assert.ok(scenes.layoutGit(g).lines.length >= 2);
+
+  const t = scenes.parseTimeline(`timeline
+    title T
+    2002 : LinkedIn
+    2004 : Facebook : Google
+         : Orkut`);
+  assert.deepEqual(t.periods[1].events, ['Facebook', 'Google', 'Orkut']);
+  assert.ok(scenes.layoutTimeline(t).height > 60);
+});
+
+test('class and ER diagrams become graphs', () => {
+  const c = scenes.parseClass(`classDiagram
+    class Animal {
+      +String name
+      +eat()
+    }
+    Animal <|-- Dog
+    Dog "1" --> "*" Food : eats`);
+  assert.deepEqual([...c.nodes.keys()], ['Animal', 'Dog', 'Food']);
+  assert.match(c.nodes.get('Animal').label, /\+String name/);
+  assert.equal(c.edges[0].back, true);
+  assert.equal(c.edges[1].label, '1 eats *');
+  const er = scenes.scene(`erDiagram
+    CUSTOMER ||--o{ ORDER : places
+    CUSTOMER {
+      string name
+    }`);
+  assert.equal(er.kind, 'graph');
+  assert.equal(er.nodes.length, 2);
+});
+
+test('scenes: garbage in does not throw', () => {
+  for (const src of ['gantt', 'gantt\n :::', 'kanban\n', 'gitGraph\n merge nothing', 'journey\n x', 'timeline', 'quadrantChart\n a: [x]'])
+    assert.doesNotThrow(() => scenes.scene(src));
+});

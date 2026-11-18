@@ -68,7 +68,7 @@ import {
 } from './store.js';
 import { colorTone } from './screens-text.js';
 import { isScreen, openScreen } from './screens.js';
-import { Scroll } from './scroll.js';
+import { Scroll, TOP } from './scroll.js';
 import { INFO, sheetKey, sheetView } from './sheets.js';
 import { recentRows, userBubble } from './transcript.js';
 import { Session, bridgeJson, fetchBlob, newUuid } from './transport.js';
@@ -98,6 +98,7 @@ const FILE_LANG = {
   toml: 'yaml', yml: 'yaml', jsonc: 'json', svelte: 'html', vue: 'html', htm: 'html',
 };
 const BUDGET_MS = 22; // of a frame's time for the transcript's rows
+const SCROLLBAR = 16; // px at the right edge of the scroll area that are its scrollbar
 const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
 
 // Pictures pasted, dropped or fetched for drawing are copies under the app's home: the ones
@@ -635,6 +636,35 @@ export default class MyClaude extends View {
     cx.timer.after(90, tick);
   }
 
+  // The layout has said its sizes, or would have by now had anything changed: scroll.js
+  // looks where that leaves the view (`laid` there).
+  laidSoon(cx, ms = 0) {
+    cx.timer.after(ms, cx => {
+      if (this.pos.laid()) cx.notify();
+    });
+  }
+
+  // A pointer event reached the box around the scroll area. Over the rows the area heard
+  // it first and noted the box of what it scrolls: with this box, that says how far down
+  // the view is (scroll.js `look`). Null for an event over what floats above the rows.
+  place(e) {
+    const content = this.content;
+    this.content = null;
+    const box = e?.bounds;
+    if (!content || !box) return null;
+    this.viewBox = box;
+    return { top: box.y - content.y, total: content.height, viewH: box.height };
+  }
+
+  // A press outside the scroll area's children that is on its scrollbar.
+  onScrollbar(e) {
+    const box = this.viewBox;
+    const p = e?.position;
+    if (!box || !p) return false;
+    const right = box.x + box.width;
+    return p.x > right - SCROLLBAR && p.x <= right && p.y >= box.y && p.y <= box.y + box.height;
+  }
+
   // To the conversation's end, to stay (scroll.js says what that lets go of).
   sticky() {
     this.pos.follow();
@@ -654,9 +684,10 @@ export default class MyClaude extends View {
     cx.notify();
   }
 
-  // The view left the end by something other than the wheel (a fold opened or closed).
-  userScrolled(child = null) {
-    this.pos.detach(child);
+  // What is drawn changed shape under the person's hand (a fold opened or closed): the
+  // view stays where it is.
+  userScrolled() {
+    this.pos.reshaped();
   }
 
   // -- commands --------------------------------------------------------------------------------
@@ -761,6 +792,8 @@ export default class MyClaude extends View {
       shown: this.pos.limit,
       skip: this.pos.skip,
       following: this.pos.following,
+      top: Math.round(this.pos.top),
+      away: Math.round(this.pos.away),
       find: this.find && {
         query: this.find.query,
         stops: this.find.stops.length,
@@ -2414,21 +2447,24 @@ export default class MyClaude extends View {
     // view would not move. For the frame that asks, the message's box is made as tall as
     // the view: bringing that into sight puts the message at the top edge. The next frame
     // gives the box its own height back.
-    const keyed = pos.keyRow(view.users);
+    const keyed = pos.keyRow(view, Date.now());
+    if (keyed === TOP) this.scroll.scroll_to_item(0);
+    if (pos.again) cx.timer.after(pos.again, cx => cx.notify());
     // The find bar brings a row to the top edge the same way. The box is exactly as tall
     // as the view, not at least: its row may be taller than the view. It also marks the
     // rows that hold its text, by the box's own style: an element more around a row would
     // change the shape of what the scroll area holds (see findbar.js).
     const stretch = keyed >= 0 ? keyed : findProbe(this, view, cx);
     const tall = Math.max(120, Math.round(this.viewH || (this.size.height || 700) - 150));
+    const names = []; // the row each child draws
     rows.forEach((row, index) => {
       const box = this.find
         ? findMark(this, wrap(row), view.ids[index], index === stretch)
         : wrap(row);
+      names[kids.length] = view.ids[index];
       if (index !== stretch) return void kids.push(box);
       this.scroll.scroll_to_item(kids.length);
-      // This child is at the top edge now: the distance to the end is what lies below it.
-      pos.atTop(kids.length);
+      pos.atTop(kids.length, true);
       kids.push(box.h(tall).flex_none().overflow_hidden());
       cx.timer.after(30, cx => cx.notify());
     });
@@ -2483,6 +2519,11 @@ export default class MyClaude extends View {
         .w_full()
         .h(pos.endHeight(tall))
         .flex_none()
+        // A drag of the scrollbar says nothing while it lasts; its press is one outside
+        // every child of the scroll area.
+        .on_mouse_down_out((e, cx) => {
+          if (this.onScrollbar(e) && pos.grab()) cx.notify();
+        })
     );
     const shownKids = empty
       ? [
@@ -2495,7 +2536,7 @@ export default class MyClaude extends View {
         ]
       : kids;
     const endIndex = shownKids.length - 1;
-    pos.children(shownKids.length);
+    pos.children(shownKids.length, empty ? [] : names);
     // What this frame holds, in a word: while the view follows the conversation, a frame
     // that differs from the last one asks for the end again.
     const last = all[all.length - 1];
@@ -2503,6 +2544,7 @@ export default class MyClaude extends View {
     const end = pos.drew(drawn);
     if (end.ask) this.scroll.scroll_to_item(endIndex);
     if (end.settle) this.settleSoon(cx);
+    if (end.check) this.laidSoon(cx, 150);
     // Frames are noted once the `stats` command asked for them (how the end was followed).
     if (this.trace) {
       this.trace.push([Date.now() % 100000, drawn, end.ask ? 1 : 0, endIndex, Date.now() - began]);
@@ -2530,12 +2572,28 @@ export default class MyClaude extends View {
       .child(this.header(t))
       .child(
         div()
+          .id(`${this.key}-view`)
           .relative()
           .flex_1()
           .min_h(0)
           .w_full()
-          .on_size_change(size => {
+          .on_size_change((size, cx) => {
             this.viewH = size.height;
+            if (pos.view(size.height)) this.laidSoon(cx);
+          })
+          // Where the view is (`place`). The "Latest" button comes and goes with it.
+          .on_scroll_wheel((e, cx) => {
+            const at = this.place(e);
+            if (at && pos.wheel(e?.delta?.y ?? 0, at)) cx.notify();
+          })
+          .on_mouse_move((e, cx) => {
+            if (pos.saw(this.place(e))) cx.notify();
+          })
+          .on_mouse_down('left', (e, cx) => {
+            if (pos.saw(this.place(e))) cx.notify();
+          })
+          .on_mouse_up('left', (e, cx) => {
+            if (pos.dropped(this.place(e))) cx.notify();
           })
           .child(
             v_flex()
@@ -2544,11 +2602,17 @@ export default class MyClaude extends View {
               .items_center()
               .overflow_y_scrollbar()
               .track_scroll(this.scroll)
-              .on_scroll_wheel((e, cx) => {
-                // The "Latest" button comes and goes with following the end.
-                if (pos.wheel(e?.delta?.y ?? 0, this.viewH || 0)) cx.notify();
+              .on_scroll_wheel(e => {
+                this.content = e?.bounds ?? null;
               })
-              .on_mouse_down('left', (_e, cx) => {
+              .on_mouse_move(e => {
+                this.content = e?.bounds ?? null;
+              })
+              .on_mouse_up('left', e => {
+                this.content = e?.bounds ?? null;
+              })
+              .on_mouse_down('left', (e, cx) => {
+                this.content = e?.bounds ?? null;
                 if (this.composer.picker) {
                   this.composer.picker = null;
                   cx.notify();
@@ -2556,8 +2620,8 @@ export default class MyClaude extends View {
               })
               .children(
                 shownKids.map((kid, i) =>
-                  kid.on_size_change(size => {
-                    pos.sized(i, size.height);
+                  kid.on_size_change((size, cx) => {
+                    if (pos.sized(i, size.height)) this.laidSoon(cx);
                   })
                 )
               )

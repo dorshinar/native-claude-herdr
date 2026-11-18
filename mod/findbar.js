@@ -126,7 +126,7 @@ export function closeFind(v, cx) {
   if (!v.find) return;
   fold(v, v.find); // what the last stop unfolded goes back as it was
   v.find = null;
-  v.pos.release(v.viewH || 0);
+  v.pos.release();
   if (v.fieldFocus === v.findInput) v.fieldFocus = null;
   v.composer.focus();
   cx.notify();
@@ -341,6 +341,7 @@ export function findProbe(v, view, cx) {
   }
   // The window that starts at the row is what this frame draws: to its top.
   v.scroll.scroll_to_item(0);
+  v.pos.atTop(0);
   if (want.step === 'near') {
     // More rows below the row do not move it.
     want.step = 'more';

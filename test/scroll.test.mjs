@@ -34,38 +34,59 @@ test('wired: the wheel leaves the end and comes back to it', () => {
   const d = drive(conversation(200));
   d.run(2000);
   d.sent();
-  d.wheel(50);
+  d.scroll(50);
   assert.equal(d.seen.latest, true);
-  d.wheel(-50);
+  d.scroll(-50);
   assert.equal(d.seen.latest, false);
   assert.deepEqual(d.sent(), [d.seen.last]);
 });
 
 test('wired: wheeling past the top and back down reaches the end', () => {
   const d = drive(conversation(200));
-  d.wheel(100000);
+  d.scroll(100000);
   assert.equal(d.seen.latest, true);
-  d.wheel(-(ROOM - 10));
+  d.scroll(-(ROOM - 10));
   assert.equal(d.seen.latest, true);
-  d.wheel(-10);
+  d.scroll(-10);
   assert.equal(d.seen.latest, false);
 });
 
 test('wired: new output while scrolled away does not move the view; "Latest" goes to it', () => {
   const d = drive(conversation(100));
   d.run(2000);
-  d.wheel(300);
+  d.scroll(300);
   d.sent();
+  const read = d.first();
   d.news(conversation(3, { tag: 'n' }));
   d.run(2000);
   assert.deepEqual(d.sent(), []);
   assert.equal(d.seen.latest, true);
-  assert.equal(d.seen.earlier, 63);
+  // No row left the top of what is drawn: what is read is where it was.
+  assert.equal(d.seen.earlier, 60);
+  assert.equal(d.first(), read);
   d.click('latest');
   assert.equal(d.seen.latest, false);
+  assert.equal(d.seen.earlier, 63); // the window is the last 40 rows again
   assert.deepEqual(d.sent(), [d.seen.last]);
   d.news(conversation(3, { tag: 'm' }));
+  assert.equal(d.seen.earlier, 66);
   assert.deepEqual(d.sent(), [d.seen.last]);
+});
+
+test('wired: rows that come past what a frame can draw are left out, with a way to them', () => {
+  const d = drive(conversation(100));
+  d.run(2000);
+  d.scroll(300);
+  const read = d.first();
+  for (let n = 0; n < 5; n += 1) d.news(conversation(10, { tag: `n${n}` }));
+  assert.equal(d.seen.earlier, 60);
+  assert.equal(d.seen.later, 10); // 80 rows are drawn
+  assert.equal(d.first(), read);
+  assert.equal(d.seen.latest, true);
+  d.click('latest');
+  assert.equal(d.seen.later, 0);
+  assert.equal(d.seen.earlier, 110);
+  assert.equal(d.atEnd(), true);
 });
 
 test('wired: the keys walk the messages of the person', async () => {
@@ -75,10 +96,10 @@ test('wired: the keys walk the messages of the person', async () => {
   // Rows 160 to 199 are drawn; the person's are 160, 170, 180, 190: children 2, 12, 22, 32.
   await d.command('scroll:prev');
   assert.deepEqual(d.sent(), [32]);
-  assert.equal(d.seen.latest, true);
   assert.equal(d.seen.end, d.tall); // room for the last message to reach the top
   d.run(100);
   assert.equal(d.seen.stretched, null); // its own height again
+  assert.equal(d.seen.latest, true); // ten rows under it: the end is out of view
   await d.command('scroll:prev');
   assert.deepEqual(d.sent(), [22]);
   await d.command('scroll:next');
@@ -105,24 +126,26 @@ test('wired: after a key jump a small wheel movement does not snap to the end', 
   await d.command('scroll:prev');
   d.run(100);
   d.sent();
-  d.wheel(3);
-  d.wheel(-3);
-  d.wheel(-3);
+  d.scroll(3);
+  d.scroll(-3);
+  d.scroll(-3);
   assert.equal(d.seen.latest, true);
   assert.deepEqual(d.sent(), []);
-  // Child 32 is at the top: with it, 10 rows and the room at the end, less one view.
-  d.wheel(3);
-  d.wheel(-(10 * 100 - 10));
+  // Child 32 is at the top: with it, 10 rows and the end's 20 px, less one view. The
+  // room kept under the end for the keys is not on the way.
+  d.scroll(3);
+  d.scroll(-(10 * 100 + 20 - 500 - 10));
   assert.equal(d.seen.latest, true);
-  d.wheel(-10);
+  d.scroll(-10);
   assert.equal(d.seen.latest, false);
   assert.equal(d.seen.end, 20);
+  assert.equal(d.atEnd(), true);
 });
 
 test('wired: "Show earlier" draws more, then pages; "Show later" comes back', () => {
   const d = drive(conversation(300));
   d.run(2000);
-  d.wheel(100000);
+  d.scroll(100000);
   d.click('earlier');
   assert.equal(d.seen.earlier, 220); // 80 rows are drawn
   assert.equal(d.seen.later, 0);
@@ -138,17 +161,25 @@ test('wired: "Show earlier" draws more, then pages; "Show later" comes back', ()
   assert.equal(d.seen.later, 83);
   assert.deepEqual(d.sent(), []);
   // The bottom of these rows is not the conversation's end.
-  d.wheel(-100000);
+  d.scroll(-100000);
   assert.equal(d.seen.latest, true);
   assert.equal(d.seen.later, 83);
   d.click('later');
   d.click('later');
+  d.run(500);
   assert.equal(d.seen.later, 3);
   assert.equal(d.seen.latest, true);
+  // The last three: what was read stays, they come under it, and that is the end.
+  d.scroll(-100000);
+  const read = d.first();
   d.click('later');
+  d.run(500);
   assert.equal(d.seen.later, 0);
+  assert.equal(d.first(), read);
+  assert.equal(d.seen.latest, true);
+  d.scroll(-300);
   assert.equal(d.seen.latest, false);
-  assert.deepEqual(d.sent(), [d.seen.last]);
+  assert.equal(d.atEnd(), true);
 });
 
 test('wired: after "Show earlier" a small wheel movement does not snap to the end', () => {
@@ -156,9 +187,10 @@ test('wired: after "Show earlier" a small wheel movement does not snap to the en
   const d = drive(conversation(300));
   d.run(2000);
   d.click('earlier');
+  d.run(500);
   d.sent();
-  d.wheel(2);
-  d.wheel(-2);
+  d.scroll(2);
+  d.scroll(-2);
   assert.equal(d.seen.latest, true);
   assert.deepEqual(d.sent(), []);
 });
@@ -176,11 +208,12 @@ test('wired: a find among the rows drawn brings its row to the top, with room un
   await d.command('find:needle');
   // Row 195 of rows 160 to 199: child 37.
   assert.deepEqual(d.sent(), [37]);
-  assert.equal(d.seen.latest, true);
   assert.equal(d.seen.end, d.tall);
   assert.equal(d.seen.earlier, 160);
   d.run(500);
   assert.deepEqual(d.sent(), []);
+  assert.equal(d.first(), 'a195');
+  assert.equal(d.seen.latest, true); // the end is 20 px under the view
 });
 
 test('wired: closing the find bar leaves nothing of it behind', async () => {
@@ -196,9 +229,9 @@ test('wired: closing the find bar leaves nothing of it behind', async () => {
   assert.equal(d.seen.latest, true);
   // Row 195 was at the top: the wheel has 20 px to go to the end (5 rows and the end's
   // 20 px, in a view of 500), not the room that went as well.
-  d.wheel(-10);
+  d.scroll(-10);
   assert.equal(d.seen.latest, true);
-  d.wheel(-10);
+  d.scroll(-10);
   assert.equal(d.seen.latest, false);
 });
 
@@ -207,7 +240,7 @@ test('wired: closing the find bar on the last row is back at the end', async () 
   d.run(2000);
   await d.command('find:needle');
   d.run(500);
-  assert.equal(d.seen.latest, true);
+  assert.equal(d.seen.latest, false); // the last row at the top edge: the end is in view
   assert.equal(d.seen.end, d.tall);
   d.sent();
   await d.command('find:close');
@@ -247,7 +280,7 @@ test('wired: a find that paged back, then the wheel to the bottom: the newer row
   assert.equal(d.seen.earlier, 25);
   assert.equal(d.seen.later, 159);
   d.sent();
-  d.wheel(-100000);
+  d.scroll(-100000);
   // Not "at the end": both ways to the newer rows are there.
   assert.equal(d.seen.latest, true);
   assert.equal(d.seen.later, 159);
@@ -257,7 +290,7 @@ test('wired: a find that paged back, then the wheel to the bottom: the newer row
   assert.equal(d.seen.latest, true);
   // With the bar closed too.
   await d.command('find:close');
-  d.wheel(-100000);
+  d.scroll(-100000);
   assert.equal(d.seen.latest, true);
   assert.equal(d.seen.later, 119);
   d.click('latest');
@@ -274,7 +307,7 @@ test('wired: the wheel during a find takes the view back', async () => {
   d.run(500);
   await d.command('find:prev');
   d.sent();
-  d.wheel(10);
+  d.scroll(10);
   d.run(500);
   assert.deepEqual(d.sent(), []);
 });
@@ -317,387 +350,1032 @@ test('wired: opening the find bar again starts from where the view is', async ()
   assert.deepEqual(d.sent(), [37]);
 });
 
-// -- the decisions alone (mod/scroll.js) ----------------------------------------------------
+// -- where the view is, as the kit tells it ------------------------------------------------------
+//
+// These go by what the scroll area does (drive.mjs's Area): a wheel notch names 63 px and
+// scrolls 78, `d.scroll(px)` turns the wheel for that many px.
 
-const { MAX_ROWS, Scroll, WINDOW } = await import('../mod/scroll.js');
+const NOTCH = 63;
+const more = (n, tag) =>
+  Array.from({ length: n }, (_, i) => ({
+    id: `x${tag}${i}`,
+    kind: 'text',
+    rev: 1,
+    text: `more ${tag}${i}`,
+  }));
+
+test('wired: a fold opened at the end stays where it is, and a small move down follows again', () => {
+  const d = drive(conversation(30));
+  d.run(2000);
+  assert.equal(d.atEnd(), true);
+  const top = d.area.top;
+  d.fold('a29', 400); // the last row unfolds: 300 px more
+  d.run(300);
+  assert.equal(d.area.top, top); // the view stays with the fold
+  assert.equal(d.seen.latest, true); // and the end is out of view
+  // Rows that come now do not pull it away.
+  d.sent();
+  d.news(more(1, 'a'));
+  assert.deepEqual(d.sent(), []);
+  assert.equal(d.area.top, top);
+  for (let n = 0; n < 5; n += 1) d.wheel(-NOTCH); // 390 of the 400 px
+  assert.equal(d.seen.latest, true);
+  d.wheel(-NOTCH);
+  assert.equal(d.seen.latest, false);
+  d.run(300);
+  assert.equal(d.atEnd(), true);
+  // Folded again at the end, the view is at the end: no button.
+  d.fold('a29', 100);
+  d.run(300);
+  assert.equal(d.seen.latest, false);
+  assert.equal(d.atEnd(), true);
+  d.news(more(1, 'b'));
+  assert.equal(d.atEnd(), true);
+});
+
+test('wired: a fold closed above the end, and the view is at the end again: no "Latest"', () => {
+  const d = drive(conversation(30));
+  d.run(2000);
+  d.fold('a29', 400);
+  d.run(300);
+  assert.equal(d.seen.latest, true);
+  d.fold('a29', 100);
+  d.run(300);
+  assert.equal(d.atEnd(), true);
+  assert.equal(d.seen.latest, false);
+});
+
+test('wired: "Show earlier" and "Show later" keep the row that was first on screen first on screen', () => {
+  const d = drive(conversation(300));
+  d.run(2000);
+  d.drag(0); // to the top of what is drawn, where the button is
+  assert.equal(d.first(), 'u260');
+  d.click('earlier');
+  d.run(500);
+  assert.equal(d.seen.earlier, 220);
+  assert.equal(d.first(), 'u260');
+  assert.equal(d.seen.stretched, null);
+  assert.equal(d.seen.latest, true);
+  // The window slides: the newest rows go, the row read stays.
+  d.drag(0);
+  assert.equal(d.first(), 'u220');
+  d.click('earlier');
+  d.run(500);
+  assert.equal(d.seen.earlier, 180);
+  assert.equal(d.seen.later, 40);
+  assert.equal(d.first(), 'u220');
+  // And forward again, from the bottom of what is drawn.
+  d.drag(100000);
+  const read = d.first();
+  d.click('later');
+  d.run(500);
+  assert.equal(d.seen.later, 0);
+  assert.equal(d.first(), read);
+  assert.equal(d.seen.latest, true); // 40 rows are under it
+});
+
+test('wired: after a key jump "Latest" shows only while the end is out of view', async () => {
+  // Rows 0 to 22: the person's are 0, 10, 20; two answers under the last of them.
+  const d = drive(conversation(23));
+  d.run(2000);
+  await d.command('scroll:prev');
+  d.run(300);
+  assert.equal(d.first(), 'u20');
+  assert.equal(d.atEnd(), true); // the message at the top edge, the end 320 px under it
+  assert.equal(d.seen.latest, false);
+  await d.command('scroll:prev');
+  d.run(300);
+  assert.equal(d.first(), 'u10');
+  assert.equal(d.seen.latest, true);
+  await d.command('scroll:next');
+  d.run(300);
+  assert.equal(d.first(), 'u20');
+  assert.equal(d.seen.latest, false);
+  // What comes now is read from where the keys put the view: nothing pulls it to the end,
+  // and the button is back when the end has left the view.
+  d.sent();
+  d.news(more(1, 'a'));
+  d.run(300);
+  assert.deepEqual(d.sent(), []);
+  assert.equal(d.first(), 'u20');
+  assert.equal(d.seen.latest, false);
+  d.news(more(2, 'b'));
+  d.run(300);
+  assert.equal(d.first(), 'u20');
+  assert.equal(d.atEnd(), false);
+  assert.equal(d.seen.latest, true);
+});
+
+test('wired: a find that stops with the end in view shows no "Latest"', async () => {
+  const d = drive(conversation(60, { words: { 57: 'the needle', 31: 'a needle' } }));
+  d.run(2000);
+  await d.command('find:needle');
+  d.run(500);
+  assert.equal(d.first(), 'a57');
+  assert.equal(d.atEnd(), true);
+  assert.equal(d.seen.latest, false);
+  await d.command('find:prev');
+  d.run(500);
+  assert.equal(d.first(), 'a31');
+  assert.equal(d.seen.latest, true);
+  await d.command('find:next');
+  d.run(500);
+  assert.equal(d.seen.latest, false);
+  d.sent();
+  await d.command('find:close');
+  assert.equal(d.seen.latest, false);
+  assert.deepEqual(d.sent(), [d.seen.last]);
+});
+
+test('wired: rows that come while scrolled away add to the distance', () => {
+  const d = drive(conversation(100));
+  d.run(2000);
+  for (let n = 0; n < 3; n += 1) d.wheel(NOTCH);
+  const top = d.area.top;
+  d.news(more(3, 'a')); // 300 px under what was the end
+  d.run(2000);
+  assert.equal(d.area.top, top);
+  d.sent();
+  for (let n = 0; n < 3; n += 1) d.wheel(-NOTCH);
+  assert.equal(d.seen.latest, true); // back where the end was: 300 px short of it now
+  assert.deepEqual(d.sent(), []);
+  for (let n = 0; n < 3; n += 1) d.wheel(-NOTCH);
+  assert.equal(d.seen.latest, true);
+  d.wheel(-NOTCH);
+  assert.equal(d.seen.latest, false);
+  assert.equal(d.atEnd(), true);
+});
+
+test('wired: the keys go on into the rows before the ones drawn, and back', async () => {
+  const d = drive(conversation(300));
+  d.run(2000);
+  // Rows 260 to 299 are drawn.
+  for (const id of ['u290', 'u280', 'u270', 'u260']) {
+    await d.command('scroll:prev');
+    d.run(300);
+    assert.equal(d.first(), id);
+  }
+  assert.equal(d.seen.earlier, 260);
+  await d.command('scroll:prev');
+  d.run(500);
+  assert.equal(d.seen.earlier, 220);
+  assert.equal(d.first(), 'u250');
+  await d.command('scroll:next');
+  d.run(300);
+  assert.equal(d.first(), 'u260');
+  // On, past where the window can grow: it slides.
+  for (const id of ['u250', 'u240', 'u230', 'u220', 'u210']) {
+    await d.command('scroll:prev');
+    d.run(500);
+    assert.equal(d.first(), id);
+  }
+  assert.equal(d.seen.earlier, 180);
+  assert.equal(d.seen.later, 40);
+  // And forward into the rows left out, to the end.
+  for (const id of ['u220', 'u230', 'u240', 'u250', 'u260', 'u270']) {
+    await d.command('scroll:next');
+    d.run(500);
+    assert.equal(d.first(), id);
+  }
+  assert.equal(d.seen.later, 0);
+  await d.command('scroll:next');
+  await d.command('scroll:next');
+  await d.command('scroll:next');
+  d.run(500);
+  assert.equal(d.seen.latest, false);
+  assert.equal(d.atEnd(), true);
+});
+
+test('wired: the first rows of the conversation are the top for the keys', async () => {
+  const d = drive(conversation(45));
+  d.run(2000);
+  for (let n = 0; n < 4; n += 1) await d.command('scroll:prev');
+  d.run(500);
+  assert.equal(d.first(), 'u10');
+  assert.equal(d.seen.earlier, 5);
+  await d.command('scroll:prev');
+  d.run(500);
+  assert.equal(d.seen.earlier, 0);
+  assert.equal(d.first(), 'u0');
+  d.sent();
+  await d.command('scroll:prev');
+  assert.deepEqual(d.sent(), [0]);
+});
+
+test('wired: a drag of the scrollbar moves the view as the wheel does', () => {
+  const d = drive(conversation(100));
+  d.run(2000);
+  d.sent();
+  d.grab();
+  // The thumb is held: rows that come do not pull the view out of the hand.
+  d.news(more(3, 'a'));
+  d.run(2000);
+  assert.deepEqual(d.sent(), []);
+  d.drop(1000);
+  assert.equal(d.seen.latest, true);
+  d.news(more(1, 'b'));
+  assert.deepEqual(d.sent(), []);
+  d.drag(100000);
+  assert.equal(d.seen.latest, false);
+  assert.deepEqual(d.sent(), [d.seen.last]);
+  // A drag the pane saw nothing of but its end.
+  d.drop(500);
+  assert.equal(d.seen.latest, true);
+});
+
+test('wired: wheel notches that come before the app has painted all count', () => {
+  const d = drive(conversation(100));
+  d.run(2000);
+  d.burst([NOTCH, NOTCH, NOTCH]);
+  assert.equal(Math.round(d.away()), 3 * 78);
+  assert.equal(Math.round(d.v.pos.away), 3 * 78);
+  // The mouse moves as the wheel leaves the end: the event shows the end still, the view
+  // is not there any more.
+  d.scroll(-1e6);
+  assert.equal(d.seen.latest, false);
+  d.sent();
+  d.burst([NOTCH, 'move']);
+  assert.equal(d.seen.latest, true);
+  assert.deepEqual(d.sent(), []);
+  assert.equal(Math.round(d.away()), 78);
+});
+
+test('wired: the pane learns how far a wheel notch goes', () => {
+  // A wheel that scrolls exactly what it names (a touchpad).
+  const d = drive(conversation(100), { scale: 1 });
+  d.run(2000);
+  d.wheel(100);
+  d.wheel(100);
+  d.wheel(-100);
+  d.wheel(-90);
+  assert.equal(d.seen.latest, true); // 10 px short
+  d.wheel(-10);
+  assert.equal(d.seen.latest, false);
+});
+
+test('wired: a mouse move over the rows tells the pane where the view is', () => {
+  const d = drive(conversation(100), { scale: 2 });
+  d.run(2000);
+  d.wheel(10); // 20 px up; the pane takes it for less
+  d.wheel(-8); // 16 px down: 4 px short, and the pane takes it for the end
+  d.move();
+  assert.equal(d.atEnd(), d.seen.latest === false);
+});
+
+test('wired: whatever is done, "Latest" shows exactly while the end is out of view', async () => {
+  let seed = 20261118;
+  const rnd = n => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed % n;
+  };
+  const words = {};
+  for (let i = 3; i < 260; i += 17) words[i] = `needle ${i}`;
+  const d = drive(conversation(260, { words }));
+  d.run(2000);
+  let n = 0;
+  const done = [];
+  for (let step = 0; step < 700; step += 1) {
+    const what = rnd(16);
+    let did = `step ${step}: `;
+    if (what < 3) {
+      const dy = (rnd(2) ? 1 : -1) * (1 + rnd(6)) * NOTCH;
+      did += `wheel ${dy}`;
+      d.wheel(dy);
+    } else if (what === 3) {
+      const events = Array.from({ length: 1 + rnd(4) }, () =>
+        rnd(3) ? rnd(160) - 80 : 'move'
+      );
+      did += `burst ${events}`;
+      d.burst(events);
+    } else if (what === 4) {
+      const top = rnd(3) ? rnd(9000) : 100000;
+      did += `drag ${top}`;
+      d.drag(top);
+    } else if (what === 5) {
+      n += 1;
+      did += 'news';
+      d.news(more(1 + rnd(3), `r${n}`));
+    } else if (what < 10) {
+      const key = ['prev', 'prev', 'next', 'top', 'bottom'][rnd(5)];
+      did += `key ${key}`;
+      await d.command(`scroll:${key}`);
+    } else if (what === 10) {
+      const button = ['earlier', 'later', 'latest'][rnd(3)];
+      if (!d.seen[button]) continue;
+      did += `click ${button}`;
+      d.click(button);
+    } else if (what === 11) {
+      const names = d.seen.names.filter(Boolean);
+      const id = names[rnd(names.length)];
+      const height = [40, 100, 300, 900][rnd(4)];
+      did += `fold ${id} ${height}`;
+      d.fold(id, height);
+    } else if (what === 12) {
+      did += 'find';
+      await d.command('find:needle');
+    } else if (what === 13) {
+      did += 'find next/prev';
+      await d.command(rnd(2) ? 'find:next' : 'find:prev');
+    } else if (what === 14) {
+      did += 'find close';
+      await d.command('find:close');
+    } else {
+      did += 'wait';
+    }
+    done.push(did);
+    d.run(600);
+    d.move();
+    const why = () => `${done.slice(-6).join('; ')} (away ${d.away()}, later ${d.seen.later})`;
+    assert.equal(d.seen.latest, !d.v.pos.following, why());
+    assert.equal(d.seen.latest, !d.atEnd(), why());
+  }
+});
+
+// -- the decisions alone (mod/scroll.js) ----------------------------------------------------
+//
+// The pane's part is played here without the pane: frames that ask scroll.js what to draw
+// and tell it what they drew, on a scroll area that does what the kit's does (Area).
+
+const { MAX_ROWS, Scroll, TOP, WINDOW } = await import('../mod/scroll.js');
+const { Area } = await import('./drive.mjs');
 
 const VIEW = 500;
 
-// A view of `rows` rows of 100 px between the two spacers, laid out and following.
-function laid(rows = 40, count = 200) {
+// A conversation of `count` rows of 100 px (row i is `r<i>`, every tenth the person's),
+// drawn and following. `w.heights` names the rows that are taller or shorter.
+function world(count = 200, scale) {
   const s = new Scroll();
-  s.window(count);
-  layout(s, rows);
-  s.drew('first');
-  return s;
+  const area = new Area(VIEW, scale);
+  const heights = new Map();
+  let now = 0;
+  let shape = '';
+  let rev = 0;
+  const w = {
+    s,
+    area,
+    heights,
+    count,
+    asked: [], // every child the kit was sent to, in order
+    sending: [], // where the next frame sends it before anything else
+    asks: 0, // how often it was sent to the end
+    names: [],
+    // One frame, as mod/main.js draws it, and the layout after it.
+    frame() {
+      const { limit, skip, floor, until } = s.window(w.count);
+      assert.equal(until, w.count - skip);
+      assert.equal(floor === 0 || floor < until, true);
+      const from = Math.max(floor, until - limit, 0);
+      const ids = [];
+      const users = [];
+      for (let i = from; i < until; i += 1) {
+        if (i % 10 === 0) users.push(ids.length);
+        ids.push(`r${i}`);
+      }
+      const sent = w.sending.splice(0);
+      const row = s.keyRow({ users, ids, from }, now);
+      if (row === TOP) sent.push(0);
+      const names = [null];
+      if (from > 0) names.push(null); // "Show earlier"
+      let stretched = -1;
+      ids.forEach((id, index) => {
+        if (index === row) {
+          stretched = names.length;
+          s.atTop(stretched, true);
+          sent.push(stretched);
+        }
+        names.push(id);
+      });
+      if (skip > 0) names.push(null); // "Show later"
+      const end = s.endHeight(VIEW);
+      names.push(null);
+      s.children(names.length, names);
+      const drew = s.drew(`${names.length}|${from}|${w.count}|${rev}`);
+      if (drew.ask) {
+        assert.equal(s.following, true, 'the end asked for from elsewhere');
+        assert.equal(s.kept, false, 'the end asked for from a view that is kept');
+        sent.push(names.length - 1);
+        w.asks += 1;
+      }
+      w.asked.push(...sent);
+      w.names = names;
+      w.from = from;
+      w.skip = skip;
+      const laid = names.map((id, n) => {
+        if (n === 0) return 16;
+        if (n === names.length - 1) return end;
+        if (n === stretched) return VIEW;
+        return heights.get(id) ?? 100;
+      });
+      area.layout(laid, sent);
+      const next = laid.join(',');
+      let again = stretched >= 0 || s.again > 0;
+      if (next !== shape) {
+        shape = next;
+        s.view(VIEW);
+        laid.forEach((h, n) => s.sized(n, h));
+        again = s.laid() || again;
+      } else if (drew.check) again = s.laid() || again;
+      return again;
+    },
+    // Frames until the pane would ask for no more, the clock moving as its timers would;
+    // then the app has painted.
+    draw() {
+      for (let n = 0; n < 40; n += 1) {
+        if (!w.frame()) {
+          area.paint();
+          return w;
+        }
+        now += 100;
+      }
+      throw new Error('frames without end');
+    },
+    // What a pointer event says: the view as it was last painted.
+    at() {
+      return { top: area.shown, total: area.total, viewH: VIEW };
+    },
+    wheel(dy) {
+      s.wheel(dy, w.at());
+      area.wheel(dy);
+      return w.draw();
+    },
+    // Events that come before the app paints once: a number is a turn of the wheel,
+    // 'move' a move of the mouse.
+    burst(events) {
+      for (const e of events) {
+        if (e === 'move') s.saw(w.at());
+        else {
+          s.wheel(e, w.at());
+          area.wheel(e);
+        }
+      }
+      return w.draw();
+    },
+    // The wheel, for so many px of the area's way.
+    scroll(px) {
+      return w.wheel(px / area.scale);
+    },
+    move() {
+      s.saw(w.at());
+      return w.draw();
+    },
+    drag(top) {
+      s.saw(w.at());
+      s.grab();
+      w.draw();
+      area.top = top;
+      area.clamp();
+      area.paint();
+      s.dropped(w.at());
+      return w.draw();
+    },
+    key(what) {
+      if (s.key(what) === 'top') area.layout(area.heights, [0]);
+      return w.draw();
+    },
+    page(where) {
+      s.page(where);
+      return w.draw();
+    },
+    // A find, as mod/findbar.js goes about it: among the rows drawn, the row comes to the
+    // top edge with room under the end; otherwise the window starts at the row (and ends
+    // `below` rows under it), and the view goes to its top.
+    find(row, below = 15) {
+      s.goTo(row);
+      if (w.names.includes(`r${row}`) && !s.floor) {
+        s.holdHere();
+        s.bring = { id: `r${row}`, left: 1, next: 0 }; // findProbe names the row itself
+        return w.draw();
+      }
+      s.holdAt(row, below);
+      s.atTop(0);
+      w.sending.push(0);
+      return w.draw();
+    },
+    // Rows arrive.
+    news(n = 1) {
+      w.count += n;
+      rev += 1;
+      s.news();
+      return w.draw();
+    },
+    // A fold of row `id` is clicked: `height` px from then on.
+    fold(id, height) {
+      heights.set(id, height);
+      s.reshaped();
+      return w.draw();
+    },
+    // The row that is first on screen.
+    first() {
+      let y = 0;
+      for (let n = 0; n < area.heights.length; n += 1) {
+        y += area.heights[n];
+        if (w.names[n] != null && y > area.top + 1) return w.names[n];
+      }
+      return null;
+    },
+    // px from the view down to where following would put it, and whether that is the end.
+    away() {
+      return area.total - s.extra - VIEW - area.top;
+    },
+    atEnd() {
+      return !w.skip && w.away() < 4;
+    },
+  };
+  return w.draw();
 }
 
-function layout(s, rows, tall = null) {
-  s.children(rows + 2);
-  s.sized(0, 16);
-  for (let i = 1; i <= rows; i += 1) s.sized(i, i === tall ? VIEW : 100);
-  s.sized(rows + 1, s.endHeight(VIEW));
-}
-
-const roomOf = s =>
-  Math.max(0, s.heights.reduce((all, h) => all + (h ?? 0), 0) - VIEW);
-
-// What must hold after anything.
-function holds(s, why) {
-  if (s.following) {
-    assert.equal(s.skip, 0, `${why}: following with rows left out`);
-    assert.equal(s.floor, 0, `${why}: following with a floor`);
-    assert.equal(s.room, false, `${why}: following with room at the end`);
-    assert.equal(s.keyAt, null, `${why}: following on a key walk`);
-    assert.equal(s.away, 0, `${why}: following at a distance`);
-    assert.equal(s.from, null, `${why}: following after a jump`);
-    assert.equal(s.endRoom, false, why);
-  }
-  if (s.wantEnd) assert.equal(s.following, true, `${why}: the end asked for from elsewhere`);
+// What must hold after anything, once the frames are drawn.
+function holds(w, why) {
+  const { s, area } = w;
+  s.land(); // as anything that asks where the view is does first
   assert.equal(s.latest, !s.following, why);
+  if (s.following) assert.equal(s.skip, 0, `${why}: following with rows left out`);
+  // Where the view is believed to be is where it is.
+  assert.equal(Math.abs(s.top - area.top) < 0.01, true, `${why}: at ${area.top}, believed ${s.top}`);
+  assert.equal(s.top >= 0 && s.top <= Math.max(0, area.total - VIEW) + 0.01, true, why);
+  // Following exactly while the end is in view.
+  assert.equal(s.following, w.atEnd(), `${why}: ${w.away()} px from the end, ${s.skip} left out`);
   assert.equal(s.skip >= 0 && s.floor >= 0, true, why);
   assert.equal(s.limit >= 16 && s.limit <= MAX_ROWS, true, why);
+  assert.equal(s.pinned, false, `${why}: still waiting for a layout`);
 }
 
-test('scroll: following means nothing left out and no hold', () => {
-  const s = laid();
-  holds(s, 'new');
+test('scroll: following means the end in view and nothing left out', () => {
+  const w = world();
+  const { s } = w;
+  holds(w, 'new');
   // Each way of leaving the end, then each way back.
   const away = [
-    ['wheel', () => s.wheel(300, VIEW)],
-    ['key', () => s.key('prev')],
-    ['earlier', () => (s.page('earlier'), s.page('earlier'), s.page('earlier'))],
-    ['find here', () => (s.goTo(190), s.holdHere())],
-    ['find there', () => (s.goTo(20), s.holdAt(20, 5))],
-    ['fold', () => s.detach()],
+    ['wheel', () => w.scroll(300)],
+    ['scrollbar', () => w.drag(700)],
+    ['key', () => w.key('prev')],
+    ['top', () => w.key('top')],
+    ['earlier', () => (w.drag(0), w.page('earlier'), w.drag(0), w.page('earlier'))],
+    ['find here', () => w.find(170)],
+    ['find there', () => w.find(20, 5)],
+    ['fold', () => w.fold('r199', 900)],
   ];
   const back = [
-    ['follow', () => s.follow()],
-    ['bottom', () => s.key('bottom')],
-    ['later', () => { while (!s.following) s.page('later'); }],
-    ['wheel', () => { s.wheel(0, VIEW); s.wheel(-1e6, VIEW); }],
+    ['follow', () => (s.follow(), w.draw())],
+    ['bottom', () => w.key('bottom')],
+    ['wheel', () => w.scroll(-1e6)],
+    ['scrollbar', () => w.drag(1e6)],
   ];
   for (const [how, leave] of away)
     for (const [way, come] of back) {
-      s.keyRow([1, 11, 21, 31]);
+      w.heights.clear();
+      w.draw();
       leave();
       assert.equal(s.following, false, how);
-      assert.equal(s.latest, true, how);
-      holds(s, how);
-      if (way === 'wheel' && s.skip) continue; // the wheel alone does not bring rows back
+      holds(w, how);
+      // Where newer rows are left out, the bottom of what is drawn is not the end: the
+      // wheel and the scrollbar do not bring them back.
+      const stays = s.skip > 0 && (way === 'wheel' || way === 'scrollbar');
       come();
-      assert.equal(s.following, true, `${how}, then ${way}`);
-      assert.equal(s.wantEnd, true, `${how}, then ${way}`);
-      holds(s, `${how}, then ${way}`);
-      s.drew('again');
+      holds(w, `${how}, then ${way}`);
+      assert.equal(s.following, !stays, `${how}, then ${way}`);
+      if (stays) {
+        s.follow();
+        w.draw();
+      }
+      assert.deepEqual([s.skip, s.floor, s.room, s.keyId, s.limit], [0, 0, false, null, WINDOW]);
     }
 });
 
-test('scroll: the distance is never more than there is to scroll', () => {
-  const s = laid();
-  const room = roomOf(s);
-  assert.equal(room, 16 + 40 * 100 + 20 - VIEW);
+test('scroll: the view is never taken for further than there is to scroll', () => {
+  const w = world();
+  const { s, area } = w;
+  assert.equal(area.most, 16 + 100 + 40 * 100 + 20 - VIEW);
   for (const dy of [1e9, 50, -20, 1e9, 3, -1e9, -5, 7]) {
-    s.wheel(dy, VIEW);
-    assert.equal(s.away >= 0 && s.away <= room, true, `after ${dy}: ${s.away}`);
+    w.wheel(dy);
+    holds(w, `after ${dy}`);
   }
-  // After a jump it is what lies under the child at the top, less a view.
-  s.detach(31);
-  s.wheel(0, VIEW);
-  assert.equal(s.away, 10 * 100 + 20 - VIEW);
-  // Fewer rows than the count was made for: the bound is the new one.
-  s.wheel(1e9, VIEW);
-  layout(s, 10);
-  s.wheel(0, VIEW);
-  assert.equal(s.away, roomOf(s));
+  // Without what an event says (a kit that says less): by the heights alone.
+  s.wheel(1e9);
+  assert.equal(s.top, 0);
+  s.wheel(-1e9);
+  assert.equal(s.top, area.most);
+  assert.equal(s.following, true);
   // A child's height reported for a frame that is gone is not counted.
-  s.sized(30, 5000);
-  assert.equal(roomOf(s), 16 + 10 * 100 + 20 - VIEW);
-  // Nothing laid out yet: nothing to scroll.
+  s.sized(300, 5000);
+  s.laid();
+  assert.equal(s.total, area.total);
+  // Nothing laid out yet: nothing to scroll, and the pane follows.
   const blank = new Scroll();
-  assert.equal(blank.wheel(500, VIEW), false);
-  assert.equal(blank.away, 0);
+  assert.equal(blank.wheel(500), false);
+  assert.equal(blank.top, 0);
   assert.equal(blank.following, true);
 });
 
-test('scroll: wheeling past the top and back down reaches following', () => {
-  const s = laid();
-  assert.equal(s.wheel(1e6, VIEW), true);
-  assert.equal(s.wheel(1e6, VIEW), false);
-  assert.equal(s.following, false);
-  assert.equal(s.wheel(-(roomOf(s) - 100), VIEW), false);
-  assert.equal(s.following, false);
-  assert.equal(s.wheel(-98, VIEW), true); // within a few px of the end is the end
-  assert.equal(s.following, true);
-  assert.equal(s.wantEnd, true);
+test('scroll: within a few px of the end is the end', () => {
+  const w = world();
+  w.scroll(1e6);
+  w.scroll(-(w.area.most - 100));
+  assert.equal(w.s.following, false);
+  w.scroll(-98);
+  assert.equal(w.s.following, true);
+  assert.equal(w.asked.at(-1), w.names.length - 1);
+  holds(w, 'at the end');
+  // Not left by less than that either: the next row takes the view along.
+  w.scroll(3);
+  assert.equal(w.s.following, true);
+  const asks = w.asks;
+  w.news();
+  assert.equal(w.asks, asks + 1);
+  holds(w, 'a row came');
 });
 
-test('scroll: after a key jump a small wheel movement does not snap to the end', () => {
-  const s = laid();
-  s.keyRow([1, 11, 21, 31]);
-  assert.equal(s.key('prev'), null);
-  // The frame after: the last message of the person, child 31, is given the view's height.
-  assert.equal(s.keyRow([1, 11, 21, 31]), 31);
-  s.atTop(31);
-  layout(s, 40, 31);
-  assert.equal(s.drew('first').ask, false);
-  assert.equal(s.keyRow([1, 11, 21, 31]), -1); // asked for once
-  layout(s, 40);
-  for (const dy of [2, -2, -3, 1]) {
-    assert.equal(s.wheel(dy, VIEW), false);
-    assert.equal(s.following, false);
+test('scroll: how far a wheel event goes is learnt from the next look', () => {
+  for (const scale of [1, 2.5, 0.5]) {
+    const w = world(200, scale);
+    w.wheel(100);
+    w.wheel(100); // the second event says how far the first went
+    assert.equal(w.s.scale, scale);
+    for (const dy of [-60, 31, -170, 400, -333]) {
+      w.wheel(dy);
+      holds(w, `scale ${scale}, wheel ${dy}`);
+    }
+    // Not from a turn that the content's edge cut short.
+    w.wheel(1e7);
+    w.wheel(-10);
+    w.wheel(-1e7);
+    w.wheel(10);
+    assert.equal(w.s.scale, scale);
   }
-  // 10 rows from child 31 down, the room at the end, less a view; 2 px were wheeled.
-  assert.equal(s.away, 10 * 100 + VIEW - VIEW - 2);
-  // The same from the top, where no child is stretched.
-  assert.equal(s.key('top'), 'top');
-  s.wheel(-3, VIEW);
-  assert.equal(s.following, false);
-  assert.equal(s.away, roomOf(s) - 3);
+  // Wrong at first, right after a look.
+  const w = world(200, 2);
+  w.wheel(10);
+  assert.equal(Math.abs(w.s.top - w.area.top) > 1, true);
+  w.move();
+  holds(w, 'looked');
 });
 
-test('scroll: the keys go by the messages drawn, to the top before the first, to the end after the last', () => {
-  const s = laid();
-  const users = [1, 11, 21, 31];
-  s.keyRow(users);
-  const step = what => {
-    const told = s.key(what);
-    return told ?? (s.following ? 'end' : s.keyRow(users));
-  };
-  assert.equal(step('prev'), 31);
-  assert.equal(step('prev'), 21);
-  assert.equal(step('next'), 31);
-  assert.equal(step('next'), 'end');
-  assert.equal(step('next'), 'end');
-  assert.equal(step('prev'), 31);
-  assert.equal(step('top'), 'top');
-  assert.equal(step('next'), 'end'); // "top" is not a place among the messages
-  for (const _ of users) step('prev');
-  assert.equal(step('prev'), 'top');
-  assert.equal(s.keyAt, null);
-  assert.equal(step('bottom'), 'end');
-  // Fewer messages drawn than the walk stood on: it starts over.
-  step('prev');
-  step('prev');
-  assert.equal(s.keyAt, 2);
-  s.keyRow([5]);
-  assert.equal(s.keyAt, null);
-  // No message of the person among the rows: every key but "bottom" goes to the top.
-  s.keyRow([]);
-  assert.equal(s.key('prev'), 'top');
-  assert.equal(s.key('next'), 'top');
+test('scroll: events that come before the app has painted show the view where it was', () => {
+  const w = world();
+  const { s } = w;
+  // Three turns of the wheel at once: three turns, not one.
+  w.burst([63, 63, 63]);
+  assert.equal(w.away(), 3 * 78);
+  holds(w, 'three turns at once');
+  // The mouse moves as the wheel turns: what it shows is the end still, and the view has
+  // left it.
+  w.scroll(-1e6);
+  w.burst([63, 'move']);
+  assert.equal(s.following, false);
+  holds(w, 'a turn and a move');
+  w.burst([-63, 'move', 63, 'move', 'move', 63]);
+  holds(w, 'turns and moves');
+  assert.equal(w.away(), 2 * 78);
+  // The same with a wheel whose turns go another way than was taken: wrong until the
+  // next paint, and never taken for the end.
+  const other = world(200, 2);
+  other.burst([10, 'move', 10, 'move']);
+  assert.equal(other.s.following, false);
+  other.move();
+  holds(other, 'another wheel');
+  other.burst([-5, -5, 'move']);
+  other.move();
+  holds(other, 'another wheel, down');
 });
 
-test('scroll: "Show earlier" grows the window, then slides it; newer rows join the ones left out', () => {
-  const s = laid(40, 300);
-  assert.deepEqual(s.window(300), { limit: WINDOW, skip: 0, floor: 0, until: 300 });
-  s.page('earlier');
-  assert.deepEqual(s.window(300), { limit: MAX_ROWS, skip: 0, floor: 0, until: 300 });
+test('scroll: a fold stays where it was clicked, whatever it does to the end', () => {
+  const w = world();
+  const { s, area } = w;
+  const top = area.top;
+  const asks = w.asks;
+  w.fold('r199', 500);
+  assert.equal(area.top, top);
   assert.equal(s.following, false);
-  // The rows came above: the view is at their top, as far from the end as it can be.
-  layout(s, 80);
-  s.wheel(2, VIEW);
+  holds(w, 'opened at the end');
+  w.news(2);
+  assert.equal(area.top, top);
+  assert.equal(w.asks, asks);
+  w.scroll(-(400 + 200 - 10));
   assert.equal(s.following, false);
-  assert.equal(s.away, roomOf(s));
-  s.page('earlier');
-  s.page('earlier');
-  assert.deepEqual(s.window(300), { limit: MAX_ROWS, skip: 80, floor: 0, until: 220 });
-  assert.deepEqual(s.window(303), { limit: MAX_ROWS, skip: 83, floor: 0, until: 220 });
-  // A conversation cut short (a rewind): one row is drawn at least.
-  assert.deepEqual(s.window(50), { limit: MAX_ROWS, skip: 49, floor: 0, until: 1 });
-  assert.deepEqual(s.window(0), { limit: MAX_ROWS, skip: 0, floor: 0, until: 0 });
-  // While following, rows that come are simply the end.
+  w.scroll(-10);
+  holds(w, 'the wheel reached the end');
+  assert.equal(s.following, true);
+  // Closed at the end: the kit pulls the view in, and it is the end still.
+  w.fold('r199', 100);
+  holds(w, 'closed at the end');
+  assert.equal(s.following, true);
+  // Opened and closed above a view that is away: away as before, by as much.
+  w.scroll(1000);
+  const away = w.away();
+  w.fold(w.first(), 700);
+  assert.equal(w.away(), away + 600);
+  holds(w, 'opened above the end');
+  // A click that changes nothing says nothing: the pane asks all the same.
+  s.reshaped();
+  assert.equal(s.drew(s.drawn).check, true);
+  s.laid();
+  holds(w, 'a fold with nothing in it');
+});
+
+test('scroll: rows that come while the view is elsewhere push nothing off the top', () => {
+  const w = world(100);
+  const { s } = w;
+  w.scroll(234);
+  const read = w.first();
+  const asks = w.asks;
+  w.news(3);
+  assert.equal(w.first(), read);
+  assert.equal(w.from, 60);
+  assert.equal(w.away(), 534);
+  assert.equal(w.asks, asks);
+  holds(w, 'three rows came');
+  // Past what a frame can draw they are left out, and stay out until the person goes.
+  w.news(50);
+  assert.deepEqual([s.limit, s.skip, w.from], [MAX_ROWS, 13, 60]);
+  assert.equal(w.first(), read);
+  w.news(4);
+  assert.deepEqual([s.limit, s.skip, w.from], [MAX_ROWS, 17, 60]);
+  w.scroll(-1e6);
+  assert.equal(s.following, false);
+  holds(w, 'at the bottom of rows that are not the last');
   s.follow();
-  assert.deepEqual(s.window(10), { limit: MAX_ROWS, skip: 0, floor: 0, until: 10 });
+  w.draw();
+  assert.deepEqual([s.limit, s.skip, w.from], [WINDOW, 0, 117]);
+  holds(w, 'latest');
+  // Following, the window moves on with the end.
+  w.news(5);
+  assert.equal(w.from, 122);
+  holds(w, 'following');
+});
+
+test('scroll: the keys go by the messages drawn, and on into the rows before and after', () => {
+  const w = world(300);
+  const { s } = w;
+  const step = what => {
+    w.key(what);
+    holds(w, what);
+    return s.following ? 'end' : w.first();
+  };
+  assert.equal(step('prev'), 'r290');
+  assert.equal(s.endRoom, true); // room under the end for the last message to reach the top
+  assert.equal(step('prev'), 'r280');
+  assert.equal(step('next'), 'r290');
+  assert.equal(step('next'), 'end');
+  assert.equal(s.endRoom, false);
+  assert.equal(step('next'), 'end');
+  assert.equal(step('prev'), 'r290');
+  assert.equal(step('top'), 'r260');
+  assert.equal(w.area.top, 0);
+  assert.equal(step('next'), 'end'); // "top" is not a place among the messages
+  for (const id of ['r290', 'r280', 'r270', 'r260']) assert.equal(step('prev'), id);
+  // Before the first message drawn: a page of earlier rows, and on.
+  assert.equal(step('prev'), 'r250');
+  assert.deepEqual([s.limit, s.skip, w.from], [MAX_ROWS, 0, 220]);
+  for (const id of ['r240', 'r230', 'r220']) assert.equal(step('prev'), id);
+  assert.equal(step('prev'), 'r210');
+  assert.deepEqual([s.limit, s.skip, w.from], [MAX_ROWS, 40, 180]);
+  // And forward into the rows left out.
+  for (const id of ['r220', 'r230', 'r240', 'r250']) assert.equal(step('next'), id);
+  assert.equal(s.skip, 40);
+  assert.equal(step('next'), 'r260');
+  assert.equal(s.skip, 0);
+  for (const id of ['r270', 'r280', 'r290']) assert.equal(step('next'), id);
+  assert.equal(step('next'), 'end');
+  // The message the keys stood on is not drawn any more: the walk starts over.
+  step('prev');
+  assert.equal(s.keyId, 'r290');
+  s.holdAt(100, 5);
+  w.draw();
+  assert.equal(s.keyId, null);
+  s.follow();
+  w.draw();
+  // The start of the conversation: the top is the top.
+  const short = world(45);
+  for (let n = 0; n < 4; n += 1) short.key('prev');
+  assert.equal(short.first(), 'r10');
+  short.key('prev');
+  assert.equal(short.first(), 'r0');
+  assert.equal(short.from, 0);
+  short.key('prev');
+  assert.equal(short.area.top, 0);
+  assert.equal(short.s.keyId, null);
+  holds(short, 'the top of the conversation');
+  // No message of the person in the page that came: the top of what is drawn, and on
+  // from there with the next key.
+  const none = world(300);
+  none.frame = (frame =>
+    function quiet() {
+      return frame();
+    })(none.frame);
+  assert.equal(none.s.key('next'), null); // past the last message: the end
+  assert.equal(none.s.following, true);
+});
+
+test('scroll: "Show earlier" and "Show later" turn the page under a view that stays', () => {
+  const w = world(300);
+  const { s } = w;
+  assert.deepEqual(s.window(300), { limit: WINDOW, skip: 0, floor: 0, until: 300 });
+  w.drag(0);
+  assert.equal(w.first(), 'r260');
+  w.page('earlier');
+  assert.deepEqual([s.limit, s.skip, w.from], [MAX_ROWS, 0, 220]);
+  assert.equal(w.first(), 'r260');
+  holds(w, 'earlier');
+  w.drag(60); // the button half out of view
+  const read = w.first();
+  assert.equal(read, 'r220');
+  w.page('earlier');
+  assert.deepEqual([s.limit, s.skip, w.from], [MAX_ROWS, 40, 180]);
+  assert.equal(w.first(), read);
+  holds(w, 'earlier, the window slides');
+  w.drag(0);
+  w.page('earlier');
+  assert.equal(s.skip, 80);
+  assert.equal(w.first(), 'r180');
+  // Rows that come join the ones left out.
+  w.news(3);
+  assert.deepEqual([s.skip, w.from], [83, 140]);
+  assert.equal(w.first(), 'r180');
+  // Forward again, each time from the bottom of what is drawn, where the button is.
+  for (const left of [43, 3, 0]) {
+    w.drag(1e6);
+    const last = w.first();
+    w.page('later');
+    assert.equal(s.skip, left);
+    assert.equal(w.first(), last);
+    assert.equal(s.following, false);
+    holds(w, 'later');
+  }
+  w.scroll(-1e6);
+  assert.equal(s.following, true);
+  // A conversation cut short (a rewind): one row is drawn at least.
+  s.skip = 80;
+  assert.deepEqual(s.window(50), { limit: WINDOW, skip: 49, floor: 0, until: 1 });
+  assert.deepEqual(s.window(0), { limit: WINDOW, skip: 0, floor: 0, until: 0 });
   // A frame that came close to the app's limit gets fewer rows, never under 16.
   for (let i = 0; i < 20; i += 1) s.tighten();
   assert.equal(s.limit, 16);
   s.rows();
   assert.equal(s.limit, WINDOW);
-});
-
-test('scroll: a find that paged back, then the wheel to the bottom, hides no newer rows for good', () => {
-  const s = laid();
-  const since = s.goTo(20);
-  s.holdAt(20, 5);
-  assert.deepEqual(s.window(200), { limit: WINDOW, skip: 174, floor: 20, until: 26 });
-  layout(s, 6);
-  s.wheel(0, VIEW);
-  assert.equal(s.moved(since), true);
-  s.wheel(-1e6, VIEW);
-  // The bottom of these rows is not the end: "Latest" shows, "Show later" has rows.
-  assert.equal(s.away, 0);
-  assert.equal(s.following, false);
-  assert.equal(s.latest, true);
-  assert.equal(s.skip, 174);
-  holds(s, 'at the bottom of a find');
-  // The bar closed: the same.
-  s.release(VIEW);
-  s.wheel(-1e6, VIEW);
-  assert.equal(s.latest, true);
-  assert.equal(s.skip, 174);
-  // "Show later" until nothing is left out, or "Latest" at once.
-  s.page('later');
-  assert.equal(s.skip, 134);
-  assert.equal(s.following, false);
-  s.follow();
-  assert.deepEqual(s.window(200), { limit: WINDOW, skip: 0, floor: 0, until: 200 });
-  holds(s, 'latest');
+  // Clicked with the end in view (a pane that draws three rows): the rows come above, the
+  // end stays.
+  const end = world(300);
+  end.s.rows(3);
+  end.draw();
+  assert.equal(end.from, 297);
+  end.page('earlier');
+  assert.equal(end.from, 257);
+  assert.equal(end.s.following, true);
+  holds(end, 'earlier at the end');
 });
 
 test('scroll: a find holds the view until the person moves it', () => {
-  const s = laid();
+  const w = world();
+  const { s } = w;
   let since = s.goTo(150);
-  assert.equal(s.following, false);
   assert.equal(s.moved(since), false);
   // What is not the person's own move leaves the find at work.
-  s.window(203);
-  s.news();
-  s.detach();
-  s.drew('x');
+  w.news(3);
+  s.reshaped();
   s.settleTick(0);
   s.holdAt(150, 5);
   s.holdAt(150, 15);
+  s.saw(w.at());
+  w.draw();
   assert.equal(s.moved(since), false);
   assert.deepEqual(s.window(203), { limit: WINDOW, skip: 37, floor: 150, until: 166 });
+  assert.equal(s.following, false);
   for (const move of [
-    () => s.wheel(0, VIEW),
-    () => s.key('prev'),
-    () => s.key('top'),
-    () => s.page('earlier'),
-    () => s.page('later'),
+    () => w.wheel(10),
+    () => w.drag(300),
+    () => w.key('prev'),
+    () => w.key('top'),
+    () => w.page('earlier'),
+    () => w.page('later'),
     () => s.follow(),
   ]) {
     since = s.goTo(150);
     move();
     assert.equal(s.moved(since), true);
   }
-  // A find ends a walk by keys.
+  // A find ends a walk by keys, and the keys a find's row on its way.
   s.follow();
-  s.keyRow([1, 11]);
-  s.key('prev');
-  assert.equal(s.keyAt, 1);
+  w.draw();
+  w.key('prev');
+  assert.equal(s.keyId, 'r200');
   s.goTo(150);
-  assert.equal(s.keyAt, null);
-  assert.equal(s.keyRow([1, 11]), -1);
+  assert.equal(s.keyId, null);
+  assert.equal(s.bring, null);
+  // Where a new search starts: the end while following, else where the last one went.
+  s.follow();
+  w.draw();
+  assert.equal(s.anchor(203), 203);
+  w.find(150, 5);
+  assert.equal(s.anchor(203), 150);
 });
 
-test('scroll: closing the find bar leaves no stale hold', () => {
-  // Its row was among the rows drawn: the room under the end goes with the bar.
-  const s = laid();
-  s.goTo(190);
-  s.holdHere();
-  assert.equal(s.endRoom, true);
-  assert.equal(s.endHeight(VIEW), VIEW);
-  s.release(VIEW);
-  assert.equal(s.room, false);
-  assert.equal(s.endRoom, false);
-  assert.equal(s.endHeight(VIEW), 20);
-  // The bottom came nearer by the room that went. Child 36 at the top: 5 rows and 20 px
-  // are under it, in a view of 500.
-  const near = laid();
-  near.goTo(195);
-  near.holdHere();
-  near.atTop(36);
-  layout(near, 40);
-  near.release(VIEW);
-  assert.equal(near.following, false);
-  assert.equal(near.away, 20);
-  // The same after the wheel moved: counted to the room's bottom before, to the end now.
-  near.goTo(195);
-  near.holdHere();
-  near.atTop(36);
-  layout(near, 40);
-  near.wheel(-100, VIEW);
-  assert.equal(near.away, 400);
-  near.release(VIEW);
-  assert.equal(near.following, true);
-  // The last row: at the end once the room is gone, so following again.
-  const last = laid();
-  last.goTo(199);
-  last.holdHere();
-  last.atTop(40);
-  layout(last, 40);
-  last.release(VIEW);
-  assert.equal(last.following, true);
-  assert.equal(last.wantEnd, true);
-  holds(last, 'closed at the end');
-  // Closed before anything was laid out: nothing is concluded from no heights.
-  const early = new Scroll();
-  early.window(200);
-  early.goTo(199);
-  early.holdHere();
-  early.release(VIEW);
-  assert.equal(early.following, false);
-  assert.equal(early.room, false);
-  // Not while newer rows are left out, and a walk by keys keeps its room.
-  const walk = laid();
-  walk.goTo(199);
-  walk.holdHere();
-  walk.keyRow([1, 11]);
+test('scroll: a find with the end in view, and the bar closed', () => {
+  // The row is among the rows drawn: it comes to the top edge, with room under the end.
+  const find = (w, row) => w.find(row);
+  const near = find(world(), 195);
+  assert.equal(near.first(), 'r195');
+  assert.equal(near.s.endHeight(VIEW), VIEW);
+  assert.equal(near.away(), 20); // five rows and the end's 20 px, in a view of 500
+  assert.equal(near.s.following, false);
+  holds(near, 'a find near the end');
+  near.s.release();
+  near.draw();
+  assert.equal(near.s.endHeight(VIEW), 20);
+  assert.equal(near.away(), 20);
+  holds(near, 'closed near the end');
+  // The last row: the end is in view under it, so no "Latest"; nothing is gone after.
+  const last = find(world(), 199);
+  assert.equal(last.first(), 'r199');
+  assert.equal(last.s.following, true);
+  holds(last, 'a find on the last row');
+  const asks = last.asks;
+  last.news(1);
+  assert.equal(last.first(), 'r199');
+  assert.equal(last.asks, asks);
+  last.news(4); // now the end is out of view
+  assert.equal(last.s.following, false);
+  holds(last, 'rows came under a find');
+  // Closed with the end in view: following again, the room gone.
+  const closed = find(world(), 199);
+  closed.s.release();
+  closed.draw();
+  assert.equal(closed.s.room, false);
+  assert.equal(closed.asked.at(-1), closed.names.length - 1);
+  holds(closed, 'closed at the end');
+  // A walk by keys keeps its room.
+  const walk = find(world(), 199);
   walk.key('prev');
-  walk.release(VIEW);
-  assert.equal(walk.endRoom, true);
-  assert.equal(walk.following, false);
-  // Its row started the window: the window stays (the view would move otherwise), as a
-  // window any of the usual ways lets go of.
-  for (const leave of [
-    () => s.page('earlier'),
-    () => s.follow(),
-    () => { s.wheel(0, VIEW); s.wheel(-1e6, VIEW); },
-  ]) {
-    s.goTo(170);
-    s.holdAt(170, 100); // every row under it is drawn: its bottom is the end
-    s.release(VIEW);
-    assert.equal(s.window(200).floor, 170);
-    assert.equal(s.window(200).skip, 0);
+  walk.s.release();
+  assert.equal(walk.s.endRoom, true);
+  // Its row started the window: the window stays when the bar closes away from the end
+  // (the view would move otherwise), and any of the usual ways lets go of it.
+  const w = world();
+  const { s } = w;
+  for (const leave of [() => w.page('earlier'), () => (s.follow(), w.draw()), () => w.scroll(-1e6)]) {
+    w.heights.clear();
+    w.find(150, 100); // every row under it is drawn: its bottom is the end
+    assert.equal(s.following, false);
+    s.release();
+    w.draw();
+    assert.deepEqual([s.floor, s.skip], [150, 0]);
     leave();
-    assert.equal(s.window(200).floor, 0);
+    assert.equal(s.floor, 0);
     s.follow();
+    w.draw();
   }
   // A floor at or past the rows drawn holds nothing.
   s.goTo(20);
   s.holdAt(20, 5);
   assert.equal(s.window(10).floor, 0);
-  // Where a new search starts: the end while following, else where the last one went.
-  const t = laid();
-  assert.equal(t.anchor(200), 200);
-  t.goTo(150);
-  t.release(VIEW);
-  assert.equal(t.anchor(200), 150);
-  t.follow();
-  assert.equal(t.anchor(200), 200);
 });
 
 test('scroll: the end is asked for only while following, and again while rows settle', () => {
   const s = new Scroll();
   s.window(200);
   // The first frame, a frame that differs, and one that does not.
-  assert.deepEqual(s.drew('a'), { ask: true, settle: true });
-  assert.deepEqual(s.drew('a'), { ask: false, settle: false });
-  assert.deepEqual(s.drew('b'), { ask: true, settle: true });
+  assert.deepEqual(s.drew('a'), { ask: true, settle: true, check: false });
+  assert.deepEqual(s.drew('a'), { ask: false, settle: false, check: false });
+  assert.deepEqual(s.drew('b'), { ask: true, settle: true, check: false });
   // The settle timer: started once, fires until a second after the rows last changed.
   assert.equal(s.settleSoon(1000), true);
   assert.equal(s.settleSoon(1100), false);
   assert.deepEqual(s.settleTick(1190), { redraw: true, again: true });
   // The frame the timer asked for goes to the end and does not start the timer over.
-  assert.deepEqual(s.drew('b'), { ask: true, settle: false });
+  assert.deepEqual(s.drew('b'), { ask: true, settle: false, check: false });
   assert.deepEqual(s.settleTick(2100), { redraw: true, again: false });
   assert.equal(s.settleSoon(3000), true);
   // News while following asks for the end even if the frame looks the same.
   s.drew('b');
   s.news();
-  assert.deepEqual(s.drew('b'), { ask: true, settle: true });
-  // Away from the end: nothing asks, whatever came before the person left.
+  assert.deepEqual(s.drew('b'), { ask: true, settle: true, check: false });
+  // A fold was clicked: nothing is asked until the layout has said where that leaves the
+  // view, whatever came before.
   s.news();
-  s.detach();
-  assert.deepEqual(s.drew('c'), { ask: false, settle: false });
+  s.reshaped();
+  assert.deepEqual(s.drew('c'), { ask: false, settle: false, check: true });
+  // Away from the end: nothing asks.
+  s.leave();
+  s.pinned = false;
   s.news();
   assert.deepEqual(s.settleTick(3100), { redraw: false, again: true });
   assert.deepEqual(s.settleTick(4100), { redraw: false, again: false });
-  assert.deepEqual(s.drew('d'), { ask: false, settle: false });
+  assert.deepEqual(s.drew('d'), { ask: false, settle: false, check: false });
   s.follow();
-  assert.deepEqual(s.drew('d'), { ask: true, settle: true });
+  assert.deepEqual(s.drew('d'), { ask: true, settle: true, check: false });
+  // Text that grew after its frame: the layout says so, and the end is gone after.
+  const w = world();
+  const asks = w.asks;
+  w.heights.set('r199', 400);
+  w.s.view(VIEW);
+  w.area.layout(
+    w.area.heights.map((h, n) => (n === w.names.length - 2 ? 400 : h)),
+    []
+  );
+  w.area.heights.forEach((h, n) => w.s.sized(n, h));
+  assert.equal(w.s.laid(), true);
+  w.draw();
+  assert.equal(w.asks, asks + 1);
+  holds(w, 'text grew');
 });
 
 test('scroll: whatever is done in whatever order, the same things hold', () => {
@@ -707,46 +1385,42 @@ test('scroll: whatever is done in whatever order, the same things hold', () => {
     seed = (seed * 1103515245 + 12345) & 0x7fffffff;
     return seed % n;
   };
-  const s = laid();
-  let count = 200;
-  let rows = 40;
+  const w = world(200);
+  const { s } = w;
+  const find = () => w.find(rnd(w.count), rnd(20));
   const steps = [
-    () => s.follow(),
-    () => s.detach(rnd(3) ? null : rnd(rows + 2)),
-    () => s.wheel(rnd(2) ? rnd(900) : -rnd(900), VIEW),
-    () => s.wheel(rnd(2) ? 1e7 : -1e7, VIEW),
-    () => s.key(['prev', 'next', 'top', 'bottom'][rnd(4)]),
-    () => s.page(rnd(2) ? 'earlier' : 'later'),
-    () => s.goTo(rnd(count)),
-    () => s.holdHere(),
-    () => s.holdAt(rnd(count), rnd(20)),
-    () => s.release(VIEW),
-    () => s.news(),
-    () => s.atTop(rnd(rows + 2)),
-    () => s.tighten(),
-    () => s.settleTick(rnd(5000)),
-    () => {
-      count = Math.max(0, count + rnd(7) - 2);
-    },
+    ['follow', () => (s.follow(), w.draw())],
+    ['wheel', () => w.wheel((rnd(2) ? 1 : -1) * rnd(900))],
+    ['wheel', () => w.wheel((rnd(2) ? 1 : -1) * rnd(40))],
+    ['wheel far', () => w.wheel(rnd(2) ? 1e7 : -1e7)],
+    ['drag', () => w.drag(rnd(3) ? rnd(9000) : 1e7)],
+    ['key', () => w.key(['prev', 'prev', 'next', 'top', 'bottom'][rnd(5)])],
+    ['key', () => w.key(['prev', 'prev', 'next'][rnd(3)])],
+    ['page', () => w.page(rnd(2) ? 'earlier' : 'later')],
+    ['find', find],
+    ['close', () => (s.release(), w.draw())],
+    ['news', () => w.news(1 + rnd(6))],
+    ['fold', () => {
+      const rows = w.names.filter(Boolean);
+      w.fold(rows[rnd(rows.length)], [30, 100, 250, 1200][rnd(4)]);
+    }],
+    ['tighten', () => (s.tighten(), w.draw())],
+    ['settle', () => (s.settleTick(rnd(5000)).redraw ? w.draw() : w)],
+    ['move', () => w.move()],
+    ['burst', () =>
+      w.burst(Array.from({ length: 1 + rnd(5) }, () => (rnd(3) ? (rnd(2) ? 1 : -1) * rnd(300) : 'move')))],
+    ['rewind', () => {
+      if (rnd(40)) return;
+      w.count = Math.max(1, w.count - rnd(30));
+      s.follow();
+      w.draw();
+    }],
   ];
+  const done = [];
   for (let n = 0; n < 20000; n += 1) {
-    const step = rnd(steps.length);
-    steps[step]();
-    holds(s, `step ${n} (${step})`);
-    // A frame now and then, as the pane draws one.
-    if (rnd(3)) continue;
-    const w = s.window(count);
-    assert.equal(w.until, count - w.skip);
-    assert.equal(w.floor === 0 || w.floor < w.until, true);
-    assert.equal(count === 0 || w.until >= 1, true);
-    rows = Math.min(w.limit, w.until - w.floor);
-    s.keyRow(Array.from({ length: Math.floor(rows / 10) }, (_, i) => 1 + i * 10));
-    layout(s, rows);
-    const end = s.drew(`${rows}|${count}|${n % 5}`);
-    if (end.ask) assert.equal(s.following, true);
-    holds(s, `frame at step ${n}`);
-    s.wheel(0, VIEW);
-    assert.equal(s.away <= roomOf(s), true, `step ${n}: ${s.away} of ${roomOf(s)}`);
-    holds(s, `wheel at step ${n}`);
+    const [name, step] = steps[rnd(steps.length)];
+    done.push(name);
+    step();
+    holds(w, `step ${n}: ${done.slice(-8).join(', ')}`);
   }
 });

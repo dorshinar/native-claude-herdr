@@ -1,7 +1,8 @@
 // A real pane (mod/main.js) run in node. The kit's stand-ins note what each frame draws;
-// this plays the app's part around it: a frame after every notify, sizes reported after
-// each frame, timers on a clock the test moves. What a test reads is what a person would
-// see or what the kit was asked: which buttons are there, which child was scrolled to.
+// this plays the app's part around it: a frame after every notify, the layout and its
+// sizes after each frame, a scroll area that is where the kit's would be, timers on a
+// clock the test moves. What a test reads is what a person would see: which buttons are
+// there, which row is first on screen, whether the end is in view.
 import './stubs/register.mjs';
 
 import { chain } from './stubs/chain.mjs';
@@ -12,6 +13,77 @@ const { createState } = await import('../mod/store.js');
 
 let clock = 1_700_000_000_000;
 Date.now = () => clock; // each test file is a process of its own
+
+const BOX_Y = 121; // where the view's box is in the window
+const WIDTH = 800;
+
+// The kit's scroll area, as a probe in the sandbox showed it to be:
+// - it keeps its offset from the content's top when the content changes, and only pulls
+//   the view back inside the content;
+// - sent to a child, it moves by the least that brings the child into view, after the
+//   layout of the frame that asked;
+// - a wheel event names fewer px than the area then scrolls (63 for 78);
+// - a pointer event over it carries the content's box in the window, so its `y` moves
+//   with the scroll; the box around the area hears the same event with its own bounds.
+//   The boxes are those of the last paint: a second wheel event before the next paint
+//   still shows the view where it was before the first;
+// - a drag of the scrollbar says nothing until the button is let go: a press outside the
+//   children (`on_mouse_down_out`), then `on_mouse_up` with the new bounds.
+export class Area {
+  constructor(viewH, scale = 78 / 63) {
+    this.viewH = viewH;
+    this.scale = scale;
+    this.heights = [];
+    this.top = 0;
+    this.shown = 0; // `top` when the area was last painted
+  }
+
+  paint() {
+    this.shown = this.top;
+  }
+
+  get total() {
+    return this.heights.reduce((all, h) => all + h, 0);
+  }
+
+  get most() {
+    return Math.max(0, this.total - this.viewH);
+  }
+
+  clamp() {
+    this.top = Math.min(this.most, Math.max(0, this.top));
+  }
+
+  topOf(child) {
+    let y = 0;
+    for (let i = 0; i < child; i += 1) y += this.heights[i] ?? 0;
+    return y;
+  }
+
+  layout(heights, sent = []) {
+    this.heights = heights;
+    for (const child of sent) {
+      const y = this.topOf(child);
+      const bottom = y + (heights[child] ?? 0);
+      if (y < this.top) this.top = y;
+      else if (bottom > this.top + this.viewH) this.top = bottom - this.viewH;
+    }
+    this.clamp();
+  }
+
+  wheel(dy) {
+    this.top -= dy * this.scale;
+    this.clamp();
+  }
+
+  // What a pointer event says to the area and to the box around it.
+  bounds() {
+    return {
+      content: { x: 0, y: BOX_Y - this.shown, width: WIDTH, height: this.total },
+      box: { x: 0, y: BOX_Y, width: WIDTH, height: this.viewH },
+    };
+  }
+}
 
 // Rows of a made-up conversation: a message of the person every `every` rows, answers
 // between. `words[i]` replaces what row i says; `tag` keeps the ids of a second batch apart.
@@ -48,9 +120,13 @@ function field() {
   };
 }
 
-export function drive(rows, { viewH = 500, rowH = 100 } = {}) {
+// `rowH`: how tall every row is; `d.heights` names the ones that differ, by row id.
+// `scale`: px the area scrolls per px a wheel event names.
+export function drive(rows, { viewH = 500, rowH = 100, scale } = {}) {
   const timers = [];
   const sent = []; // the children the kit was asked to bring into sight, in order
+  const heights = new Map();
+  const area = new Area(viewH, scale);
   let dirty = false;
   const cx = {
     focus_handle: () => chain(),
@@ -78,15 +154,19 @@ export function drive(rows, { viewH = 500, rowH = 100 } = {}) {
   const key = v.key;
   const tall = Math.max(120, Math.round(viewH));
   let seen = null;
+  let asked = []; // where the kit was sent since the last layout
+  let shape = '';
 
-  // What the kit was sent to since the last look, a key's "to the top" between two frames
-  // included.
   const noteSent = calls => {
     for (const [name, args] of calls)
-      if (name === 'scroll_to_item') sent.push(args[0]);
+      if (name === 'scroll_to_item') {
+        sent.push(args[0]);
+        asked.push(args[0]);
+      }
   };
 
-  // One frame, then the layout's part: every child says how tall it is.
+  // One frame, then the layout's part: the view goes where it was sent, and every child
+  // says how tall it is when anything changed.
   function frame() {
     dirty = false;
     noteSent(kit.calls);
@@ -104,11 +184,11 @@ export function drive(rows, { viewH = 500, rowH = 100 } = {}) {
       return null;
     };
     const at = idAt(`${key}-scroll`);
-    // The area's own size report is the last one before the scroll area is described;
-    // its children's follow the area's handlers.
-    let area = null;
-    for (let i = at; i >= 0 && !area; i -= 1)
-      if (calls[i][0] === 'on_size_change') area = calls[i][1][0];
+    // The box's own size report is the last one before the scroll area is described; the
+    // children's follow the area's handlers.
+    let box = null;
+    for (let i = at; i >= 0 && !box; i -= 1)
+      if (calls[i][0] === 'on_size_change') box = calls[i][1][0];
     const sizes = [];
     let i = at;
     while (calls[i][0] !== 'on_mouse_down') i += 1;
@@ -120,8 +200,10 @@ export function drive(rows, { viewH = 500, rowH = 100 } = {}) {
       if (name !== 'h' || args[0] !== tall) return;
       if (calls[j + 1]?.[0] !== 'flex_none') return;
       if (calls[j + 2]?.[0] !== 'overflow_hidden') return;
-      if (calls[j - 1]?.[0] === 'scroll_to_item')
-        stretched = calls[j - 1][1][0];
+      const to = calls
+        .slice(Math.max(0, j - 3), j)
+        .find(([n]) => n === 'scroll_to_item');
+      if (to) stretched = to[1][0];
     });
     const label = start => {
       const call = calls.find(
@@ -131,8 +213,11 @@ export function drive(rows, { viewH = 500, rowH = 100 } = {}) {
       return call ? Number(/\((\d+)/.exec(call[1][0])[1]) : 0;
     };
     const end = after(`${key}-end`, 'h')[0];
+    const names = v.pos.names ?? [];
     seen = {
       after,
+      calls,
+      names,
       kids: sizes.length,
       last: sizes.length - 1, // the child that is the conversation's end
       stretched,
@@ -140,28 +225,70 @@ export function drive(rows, { viewH = 500, rowH = 100 } = {}) {
       earlier: label('Show earlier'), // rows before the first one drawn
       later: label('Show later'), // rows after the last one drawn
       end, // the height of the room under the last row
-      wheel: after(`${key}-scroll`, 'on_scroll_wheel')[0],
     };
-    area({ width: 800, height: viewH });
-    sizes.forEach((say, n) =>
-      say({
-        height:
-          n === 0
-            ? 16
-            : n === sizes.length - 1
-              ? end
-              : n === stretched
-                ? tall
-                : rowH,
-      })
-    );
+    const tallOf = n => {
+      if (n === 0) return 16;
+      if (n === sizes.length - 1) return end;
+      if (n === stretched) return tall;
+      return heights.get(names[n]) ?? rowH;
+    };
+    const laid = sizes.map((_, n) => tallOf(n));
+    area.layout(laid, asked);
+    asked = [];
+    const now = `${viewH}|${laid.join(',')}`;
+    if (now === shape) return;
+    shape = now;
+    box({ width: WIDTH, height: viewH }, cx);
+    sizes.forEach((say, n) => say({ height: laid[n] }, cx));
   }
 
-  // Frames until nothing asks for another.
-  function settle() {
+  // Timers that are due now, each followed by its frames.
+  function due(until) {
+    for (;;) {
+      timers.sort((a, b) => a.due - b.due);
+      if (!timers.length || timers[0].due > until) return;
+      const next = timers.shift();
+      clock = Math.max(clock, next.due);
+      next.f(cx);
+      frames();
+    }
+  }
+
+  function frames() {
     for (let n = 0; dirty && n < 50; n += 1) frame();
     if (dirty) throw new Error('the pane never stops asking for frames');
+  }
+
+  // Frames until nothing asks for another; what was put off "until the layout is done"
+  // (a timer of no delay) runs with them.
+  function settle() {
+    frames();
+    due(clock);
+    area.paint();
     return seen;
+  }
+
+  // A handler of the scroll area itself (`-scroll`) or of the box around it (`-view`): one
+  // named between the element's id and where its children begin.
+  function handler(id, name) {
+    const calls = seen.calls;
+    const from = calls.findIndex(([n, a]) => n === 'id' && a[0] === `${key}-${id}`);
+    if (from < 0) return null;
+    const stop = id === 'view' ? `${key}-scroll` : null;
+    for (let i = from + 1; i < calls.length; i += 1) {
+      const [n, a] = calls[i];
+      if (n === 'children' || (n === 'id' && a[0] === stop)) return null;
+      if (n === 'on_size_change' && id === 'scroll') return null;
+      if (n === name) return a.at(-1);
+    }
+    return null;
+  }
+
+  // A pointer event over the scroll area: the area hears it, then the box around it.
+  function point(name, e = {}) {
+    const { content, box } = area.bounds();
+    handler('scroll', name)?.({ ...e, bounds: content }, cx);
+    handler('view', name)?.({ ...e, bounds: box }, cx);
   }
 
   const d = {
@@ -169,6 +296,8 @@ export function drive(rows, { viewH = 500, rowH = 100 } = {}) {
     cx,
     state,
     tall,
+    area,
+    heights,
     get seen() {
       return seen;
     },
@@ -181,26 +310,80 @@ export function drive(rows, { viewH = 500, rowH = 100 } = {}) {
     // The clock moves on by `ms`; timers that come due run, each followed by its frames.
     run(ms) {
       const until = clock + ms;
-      for (;;) {
-        timers.sort((a, b) => a.due - b.due);
-        if (!timers.length || timers[0].due > until) break;
-        const next = timers.shift();
-        clock = Math.max(clock, next.due);
-        next.f(cx);
-        settle();
-      }
+      due(until);
       clock = until;
       return seen;
     },
+    // The wheel turns: the event says where the view was, then the area scrolls.
     wheel(dy) {
-      seen.wheel({ delta: { y: dy } }, cx);
+      point('on_scroll_wheel', { delta: { y: dy } });
+      area.wheel(dy);
       return settle();
+    },
+    // Events that come before the app paints once: a number is a turn of the wheel,
+    // 'move' a move of the mouse.
+    burst(events) {
+      for (const e of events) {
+        if (e === 'move')
+          point('on_mouse_move', { position: { x: 400, y: BOX_Y + 50 } });
+        else {
+          point('on_scroll_wheel', { delta: { y: e } });
+          area.wheel(e);
+        }
+      }
+      return settle();
+    },
+    // The same, by how far the area is to move: `px` up the content, or down when negative.
+    scroll(px) {
+      return d.wheel(px / area.scale);
+    },
+    // The mouse moves over the rows.
+    move() {
+      point('on_mouse_move', { position: { x: 400, y: BOX_Y + 50 } });
+      return settle();
+    },
+    // The scrollbar's thumb is pressed, dragged until the view is `top` px down the
+    // content, and let go. `grab` and `drop` are the two halves.
+    grab() {
+      // The pointer came over the rows to get there.
+      point('on_mouse_move', { position: { x: WIDTH - 6, y: BOX_Y + viewH / 2 } });
+      const out = seen.after(`${key}-end`, 'on_mouse_down_out');
+      out?.at(-1)(
+        {
+          position: { x: WIDTH - 6, y: BOX_Y + viewH / 2 },
+          bounds: {
+            x: 0,
+            y: BOX_Y - area.top + area.total - seen.end,
+            width: WIDTH,
+            height: seen.end,
+          },
+        },
+        cx
+      );
+      return settle();
+    },
+    drop(top) {
+      area.top = top;
+      area.clamp();
+      area.paint();
+      point('on_mouse_up', { position: { x: WIDTH - 6, y: BOX_Y + 20 } });
+      return settle();
+    },
+    drag(top) {
+      d.grab();
+      return d.drop(top);
     },
     click(name) {
       const handler = seen.after(`${key}-${name}`, 'on_click');
       if (!handler) throw new Error(`nothing to click: ${name}`);
       handler[0]({}, cx);
       return settle();
+    },
+    // A fold of row `id` is clicked, and the row is `height` px tall from then on.
+    fold(id, height) {
+      heights.set(id, height);
+      v.userScrolled();
+      return d.draw();
     },
     async command(command) {
       await v.command(command, cx);
@@ -212,6 +395,24 @@ export function drive(rows, { viewH = 500, rowH = 100 } = {}) {
       state.rev += 1;
       v.changed();
       return d.draw();
+    },
+    // The row that is first on screen, by its id.
+    first() {
+      let y = 0;
+      for (let n = 0; n < area.heights.length; n += 1) {
+        y += area.heights[n];
+        if (seen.names[n] != null && y > area.top + 1) return seen.names[n];
+      }
+      return null;
+    },
+    // px from the view's bottom edge down to where following would put it: the room a
+    // find or the keys keep under the end is not counted.
+    away() {
+      return area.total - (seen.end - 20) - area.viewH - area.top;
+    },
+    // Whether the conversation's end is in view.
+    atEnd() {
+      return d.away() < 4 && !seen.later;
     },
   };
   d.draw();

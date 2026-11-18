@@ -833,6 +833,166 @@ class Stopping(unittest.TestCase):
             self.assertEqual((len(d.started), alive(d)), (1, []))
 
 
+
+def folder(*parts):
+    path = os.path.join(*parts)
+    os.makedirs(path, exist_ok=True)
+    return os.path.realpath(path)
+
+
+def claude_trusts(*folders):
+    """An environment in which Claude Code's own record says these folders were trusted."""
+    config = tempfile.mkdtemp(prefix="mc-test-config-")
+    with open(os.path.join(config, ".claude.json"), "w") as f:
+        json.dump({"projects": {path: {"hasTrustDialogAccepted": True} for path in folders}}, f)
+    return {"CLAUDE_CONFIG_DIR": config}
+
+
+def pane_list():
+    return bridge.read_json(os.path.join(bridge.STATE, "trusted.json"), []) or []
+
+
+def home_is(path):
+    return mock.patch.object(bridge, "home_folder", lambda: path)
+
+
+class Trust(unittest.TestCase):
+    """Which folders count as trusted: as Claude Code reads its own record, and never by
+    way of the home folder."""
+
+    def setUp(self):
+        self.top = folder(tempfile.mkdtemp(prefix="mc-test-trust-"))
+        os.makedirs(os.path.join(bridge.STATE), exist_ok=True)
+
+    def test_trust_in_a_repository_covers_its_subfolders(self):
+        repo = folder(self.top, "repo")
+        folder(repo, ".git")
+        sub = folder(repo, "a", "b")
+        self.assertFalse(bridge.folder_trusted(sub, claude_trusts()))
+        self.assertTrue(bridge.folder_trusted(sub, claude_trusts(repo)))
+        self.assertTrue(bridge.folder_trusted(repo, claude_trusts(repo)))
+        self.assertTrue(bridge.trust_folder(repo))
+        self.assertTrue(bridge.folder_trusted(sub, claude_trusts()))
+
+    def test_a_plain_folders_trust_covers_plain_folders_below_it(self):
+        plain = folder(self.top, "plain")
+        self.assertTrue(bridge.folder_trusted(folder(plain, "x", "y"), claude_trusts(plain)))
+
+    def test_a_repository_inside_a_trusted_plain_folder_still_asks(self):
+        plain = folder(self.top, "plain")
+        repo = folder(plain, "clone")
+        folder(repo, ".git")
+        env = claude_trusts(plain)
+        bridge.trust_folder(plain)
+        self.assertFalse(bridge.folder_trusted(repo, env))
+        self.assertFalse(bridge.folder_trusted(folder(repo, "src"), env))
+        self.assertTrue(bridge.folder_trusted(folder(plain, "notes"), env))
+
+    def test_a_repository_inside_a_trusted_repository_still_asks(self):
+        outer = folder(self.top, "outer")
+        folder(outer, ".git")
+        inner = folder(outer, "vendor", "inner")
+        with open(os.path.join(inner, ".git"), "w") as f:
+            f.write("gitdir: /nowhere\n")  # a submodule or a stray file: a root all the same
+        self.assertFalse(bridge.folder_trusted(folder(inner, "src"), claude_trusts(outer)))
+
+    def worktree(self, main, where):
+        """A linked worktree of `main` as git lays it out, the link written from both ends."""
+        wt = folder(where)
+        link = folder(main, ".git", "worktrees", "w1")
+        with open(os.path.join(wt, ".git"), "w") as f:
+            f.write("gitdir: %s\n" % link)
+        with open(os.path.join(link, "commondir"), "w") as f:
+            f.write("../..\n")
+        with open(os.path.join(link, "gitdir"), "w") as f:
+            f.write(os.path.join(wt, ".git") + "\n")
+        return wt
+
+    def test_a_linked_worktree_is_trusted_with_its_repository(self):
+        main = folder(self.top, "main")
+        inside = self.worktree(main, os.path.join(main, ".claude", "worktrees", "w1"))
+        self.assertTrue(bridge.folder_trusted(folder(inside, "src"), claude_trusts(main)))
+        main2 = folder(self.top, "main2")
+        beside = self.worktree(main2, os.path.join(self.top, "beside"))
+        self.assertTrue(bridge.folder_trusted(beside, claude_trusts(main2)))
+        self.assertFalse(bridge.folder_trusted(beside, claude_trusts()))
+        # A folder that only claims to be a worktree of a trusted repository is none.
+        fake = folder(self.top, "fake")
+        with open(os.path.join(fake, ".git"), "w") as f:
+            f.write("gitdir: %s\n" % os.path.join(main2, ".git", "worktrees", "w1"))
+        self.assertFalse(bridge.folder_trusted(fake, claude_trusts(main2)))
+
+    def test_trust_in_the_home_folder_is_not_written_and_not_handed_down(self):
+        home = folder(self.top, "home", "me")
+        child = folder(home, "code", "clone")
+        with home_is(home):
+            self.assertFalse(bridge.trust_folder(home))
+            self.assertFalse(bridge.trust_folder(os.path.dirname(home)))
+            self.assertNotIn(home, pane_list())
+            # Whatever Claude Code's record or an older list of the pane says about them.
+            bridge.write_json(os.path.join(bridge.STATE, "trusted.json"), pane_list() + [home, os.path.dirname(home)])
+            env = claude_trusts(home, os.path.dirname(home), "/")
+            self.assertFalse(bridge.folder_trusted(home, env))
+            self.assertFalse(bridge.folder_trusted(child, env))
+            self.assertFalse(bridge.folder_trusted(os.path.dirname(home), env))
+            self.assertTrue(bridge.folder_trusted(child, claude_trusts(os.path.dirname(child))))
+
+    def test_a_yes_in_the_home_folder_holds_for_that_daemon_only(self):
+        home = folder(self.top, "home", "me")
+        with home_is(home):
+            d = a_daemon("tr1", cwd=home, trusted=False)
+            d.spawn(None)
+            self.assertEqual((d.started, notes(d, "untrusted")), ([], [{"type": "untrusted", "cwd": home, "root": None}]))
+            self.assertEqual(d.handle({"op": "trust", "cwd": home}), {"ok": True})
+            self.assertEqual(len(alive(d)), 1)
+            self.assertNotIn(home, pane_list())
+            # While that daemon lives the answer stands, and each Claude Code it starts is told.
+            d.handle({"op": "restart", "resume": False})
+            self.assertEqual(len(alive(d)), 1)
+            for claude in d.started:
+                self.assertEqual(claude.asked("initialize")[0]["request"]["workspaceTrust"], {"accepted": True, "directory": home})
+            # The next daemon asks again, and so does one in a folder below.
+            for slot, cwd in (("tr2", home), ("tr3", folder(home, "fresh-clone"))):
+                again = a_daemon(slot, cwd=cwd, trusted=False)
+                again.spawn(None)
+                self.assertEqual((again.started, len(notes(again, "untrusted"))), ([], 1), cwd)
+
+    def test_the_yes_at_the_panes_question_is_told_to_claude_code(self):
+        d = a_daemon("tr4", trusted=False)
+        here = os.path.realpath(d.cwd)
+        d.spawn(None)
+        d.handle({"op": "trust", "cwd": d.cwd})
+        hello = d.started[-1].asked("initialize")[0]["request"]
+        self.assertEqual(hello["workspaceTrust"], {"accepted": True, "directory": here})
+        self.assertTrue(hello["perTaskStopAffordance"])
+        self.assertIn(here, pane_list())
+        # Told again at later starts for as long as Claude Code's own record lacks it.
+        d.handle({"op": "restart", "resume": False})
+        self.assertEqual(d.started[-1].asked("initialize")[0]["request"]["workspaceTrust"]["directory"], here)
+
+    def test_a_folder_claude_code_trusts_itself_is_not_vouched_for(self):
+        cwd = folder(self.top, "known")
+        d = a_daemon("tr5", cwd=cwd, trusted=False, env=claude_trusts(cwd))
+        d.spawn(None)
+        self.assertNotIn("workspaceTrust", d.started[-1].asked("initialize")[0]["request"])
+
+    def test_the_question_names_the_repository_and_a_yes_to_it_covers_it(self):
+        repo = folder(self.top, "repo")
+        folder(repo, ".git")
+        sub = folder(repo, "pkg")
+        d = a_daemon("tr6", cwd=sub, trusted=False)
+        d.spawn(None)
+        self.assertEqual(notes(d, "untrusted"), [{"type": "untrusted", "cwd": sub, "root": repo}])
+        self.assertFalse(d.handle({"op": "trust", "cwd": self.top})["ok"])
+        self.assertFalse(d.handle({"op": "trust"})["ok"])
+        self.assertEqual(d.started, [])
+        self.assertEqual(d.handle({"op": "trust", "cwd": repo}), {"ok": True})
+        self.assertIn(repo, pane_list())
+        self.assertNotIn(sub, pane_list())
+        self.assertEqual(d.started[-1].asked("initialize")[0]["request"]["workspaceTrust"], {"accepted": True, "directory": repo})
+        self.assertTrue(bridge.folder_trusted(folder(repo, "other"), claude_trusts()))
+
+
 class History(unittest.TestCase):
     def write(self, entries):
         path = os.path.join(tempfile.mkdtemp(prefix="mc-test-hist-"), "s.jsonl")

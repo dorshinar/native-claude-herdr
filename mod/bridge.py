@@ -136,29 +136,119 @@ def config_file(env=None):
     return os.path.join(home, ".claude.json") if home else os.path.expanduser("~/.claude.json")
 
 
-def folder_trusted(cwd, env=None):
-    """Whether the person has said this folder, or one above it, may be worked in. A
-    terminal asks once per folder before Claude Code reads the project's settings, hooks
-    and status line and may run them; a headless session reads them unasked. So the daemon
-    asks: Claude Code's own record of the answers counts, and the pane's own list."""
-    projects = (read_json(config_file(env), {}) or {}).get("projects") or {}
-    mine = read_json(os.path.join(STATE, "trusted.json"), []) or []
-    at = os.path.realpath(cwd)
+def home_folder():
+    return os.path.realpath(os.path.expanduser("~"))
+
+
+def above_home(path):
+    """Whether a folder is the home folder or holds it. Trust is never kept for such a
+    folder and never read from one: it would cover every folder below, for good. (Claude
+    Code keeps the home folder's trust for one session; a fresh clone under it asks.)"""
+    home = home_folder()
+    return path == home or home.startswith(path.rstrip("/") + "/")
+
+
+def repo_root(at):
+    """The nearest folder, from `at` upwards, that holds a .git: a repository's root, or
+    the root of one of its linked worktrees. None outside a repository."""
     while True:
-        if (projects.get(at) or {}).get("hasTrustDialogAccepted") or at in mine:
-            return True
+        if os.path.lexists(os.path.join(at, ".git")):
+            return at
         up = os.path.dirname(at)
         if up == at:
-            return False
+            return None
         at = up
 
 
+def main_repo(root):
+    """For the root of a linked worktree, the root of the repository it belongs to: Claude
+    Code keeps one record of trust for both. `root` itself for anything else. The link is
+    believed only when it holds from both ends (the repository names this folder back),
+    or any folder could call itself a worktree of a trusted repository."""
+    try:
+        with open(os.path.join(root, ".git"), "r", encoding="utf-8") as f:
+            first = f.read(4096).strip()
+        if not first.startswith("gitdir:"):
+            return root
+        link = os.path.normpath(os.path.join(root, first[7:].strip()))
+        with open(os.path.join(link, "commondir"), "r", encoding="utf-8") as f:
+            common = os.path.normpath(os.path.join(link, f.read(4096).strip()))
+        if os.path.dirname(link) != os.path.join(common, "worktrees"):
+            return root
+        with open(os.path.join(link, "gitdir"), "r", encoding="utf-8") as f:
+            back = os.path.normpath(os.path.join(link, f.read(4096).strip()))
+        if os.path.realpath(back) != os.path.join(os.path.realpath(root), ".git"):
+            return root
+        return os.path.realpath(os.path.dirname(common) if os.path.basename(common) == ".git" else common)
+    except (OSError, UnicodeDecodeError):
+        return root
+
+
+def trust_keys(cwd):
+    """The folders whose trust covers `cwd`, nearest first, as Claude Code reads its own
+    record: the folder and those above it up to its repository's root (and the repository
+    a linked worktree belongs to); outside a repository, every folder above it. A
+    repository does not inherit from what is around it. Never the home folder or one
+    that holds it."""
+    at = os.path.realpath(cwd)
+    root = repo_root(at)
+    keys = []
+    while not above_home(at):
+        keys.append(at)
+        up = os.path.dirname(at)
+        if at == root or up == at:
+            break
+        at = up
+    if keys and root:
+        main = main_repo(root)
+        if main not in keys and not above_home(main):
+            keys.append(main)
+    return keys
+
+
+def trusted_by(cwd, env=None, held=None):
+    """Who said that this folder may be worked in. A terminal asks once per folder before
+    Claude Code reads the project's settings, hooks and status line and may run them; a
+    headless session reads them unasked, so the daemon asks. "claude": Claude Code's own
+    record of the answers has it. A folder's path: the person said yes to that folder at
+    the pane's question (it is in the pane's list, or `held` by a daemon for its own life
+    because it could not be kept: the home folder). None: nobody did."""
+    at = os.path.realpath(cwd)
+    keys = trust_keys(at)
+    projects = (read_json(config_file(env), {}) or {}).get("projects") or {}
+    if any((projects.get(key) or {}).get("hasTrustDialogAccepted") for key in keys):
+        return "claude"
+    if held and held == at:
+        return held
+    mine = read_json(os.path.join(STATE, "trusted.json"), []) or []
+    return next((key for key in keys if key in mine), None)
+
+
+def folder_trusted(cwd, env=None, held=None):
+    return trusted_by(cwd, env, held) is not None
+
+
+def repository_of(cwd):
+    """The root of the repository a folder is inside, when that is another folder and one
+    whose trust can be kept: what a trust question should name, since a yes covers the
+    whole repository (as Claude Code's own question does). None otherwise."""
+    at = os.path.realpath(cwd)
+    root = repo_root(at)
+    main = main_repo(root) if root else None
+    return main if main and main != at and not above_home(main) and not above_home(at) else None
+
+
 def trust_folder(cwd):
+    """Keeps the person's yes for a folder, and says whether it did: the home folder's, or
+    that of a folder holding it, is not kept (see above_home)."""
+    at = os.path.realpath(cwd)
+    if above_home(at):
+        return False
     path = os.path.join(STATE, "trusted.json")
     mine = read_json(path, []) or []
-    at = os.path.realpath(cwd)
     if at not in mine:
         write_json(path, mine + [at])
+    return True
 
 
 def auto_is_default(env=None):
@@ -1182,6 +1272,7 @@ class Daemon:
         self.asked = {}  # request id -> the whole input of a permission request
         self.scheduled = False  # the session has a schedule or a loop: it wakes by itself
         self.wants_trust = None  # what to start once the folder is trusted (a session id, or True)
+        self.trust_held = None  # a folder the person said yes to that is not kept beyond this daemon (home)
         self.handed_off = None  # where the conversation went on when this daemon was stopped for it ("terminal")
         self.serving = set()  # the threads that are answering a command right now
         self.reported = None
@@ -1300,10 +1391,12 @@ class Daemon:
             self.say("environment from %s, PATH has %d entries" % (self.env_from, len(self.env.get("PATH", "").split(":"))))
         # A folder nobody has trusted yet: Claude Code is not started in it (it would read
         # and may run the project's hooks and status line) until the person says so.
-        if not folder_trusted(self.cwd, self.ran_in()):
+        # `root`: the repository the folder is in, for the question to name.
+        trusted = trusted_by(self.cwd, self.ran_in(), self.trust_held)
+        if trusted is None:
             self.state = "stopped"
             self.wants_trust = resume or True
-            self.note("untrusted", cwd=os.path.realpath(self.cwd))
+            self.note("untrusted", cwd=os.path.realpath(self.cwd), root=repository_of(self.cwd))
             self.say("waiting for the folder to be trusted: %s" % self.cwd)
             self.save()
             self.up.set()
@@ -1353,7 +1446,15 @@ class Daemon:
         # The session answers `initialize` with its commands, models and account: logged for the pane.
         # perTaskStopAffordance: the pane can stop each background task by itself, so a Stop
         # ends the turn and leaves background agents and commands running.
-        self.control({"subtype": "initialize", "perTaskStopAffordance": True}, then=self.initialized)
+        hello = {"subtype": "initialize", "perTaskStopAffordance": True}
+        if trusted != "claude":
+            # The yes was given at the pane's question, and Claude Code's own record does
+            # not have it: without this it starts all the same, but leaves the project's
+            # .mcp.json servers, plugins and agent hooks off, and says nothing. Read once,
+            # in a process's first initialize; it then keeps the answer in its own record
+            # (the home folder's only for this session, so that one is told every time).
+            hello["workspaceTrust"] = {"accepted": True, "directory": trusted}
+        self.control(hello, then=self.initialized)
         # Its settings are large: only what the pane draws with is noted.
         self.control({"subtype": "get_settings"}, then=self.settings_read, shown=False)
         # How full the context is, for the meter: a resumed conversation has no turn to say so yet.
@@ -1419,6 +1520,10 @@ class Daemon:
             self.state = inner["session_state"]
         if inner.get("current_permission_mode"):
             self.mode = inner["current_permission_mode"]
+        if "workspace_trust_recorded" in inner:
+            # Not recorded: the home folder (trusted for this session only), or a folder
+            # the yes was not given for (a plain folder below the one that was named).
+            self.say("the folder's trust was told to Claude Code: %s" % ("recorded" if inner["workspace_trust_recorded"] else "not recorded"))
         self.save()
 
     def settings_read(self, resp):
@@ -2096,9 +2201,13 @@ class Daemon:
             return out
         if op == "trust":
             # The person's answer to "work in this folder?": remembered, and Claude starts.
-            if os.path.realpath(cmd.get("cwd") or "") != os.path.realpath(self.cwd):
+            # For the folder itself, or for the repository it is in (what the question named).
+            named = os.path.realpath(cmd["cwd"]) if isinstance(cmd.get("cwd"), str) and cmd["cwd"] else None
+            here = os.path.realpath(self.cwd)
+            if not named or named not in (here, repository_of(here)):
                 return {"ok": False, "error": "that is not this conversation's folder"}
-            trust_folder(self.cwd)
+            if not trust_folder(named):
+                self.trust_held = named
             with self.starting:
                 # Taken by one answer: the same answer come twice starts nothing more.
                 waiting, self.wants_trust = self.wants_trust, None

@@ -506,7 +506,11 @@ export class Composer {
       if (r.code === 0) return out;
     }
     const out = `${home}/${DATA}/pic-${Date.now()}-${id}.${extension(path) || 'png'}`;
-    await fs.writeFile(out, await fs.readFile(path));
+    // `cp`, not fs: a mod may read only under the home folder, and screenshots that are
+    // dragged in come from the system's temporary folders.
+    const copied = await exec('cp', [path, out], { timeout: 20000 });
+    if (copied.code !== 0)
+      throw new Error(copied.stderr.trim() || `cannot copy ${path}`);
     return out;
   }
 

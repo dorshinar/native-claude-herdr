@@ -531,8 +531,9 @@ export function toolRow(v, row, depth = 0) {
     row.state === 'running' ||
     row.state === 'pending' ||
     row.state === 'streaming';
+  // A call that waits for the person is shown by its card over the box, not twice.
   const autoOpen =
-    d.open || row.state === 'asking' || (d.body === 'agent' && busy);
+    row.state !== 'asking' && (d.open || (d.body === 'agent' && busy));
   const open = isOpen(v, id, autoOpen);
   const failed = row.state === 'error';
   const began = row.startedAt ?? row.at;

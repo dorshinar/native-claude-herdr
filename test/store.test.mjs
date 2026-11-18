@@ -536,7 +536,14 @@ test('a `!` command outlives Claude Code, not the daemon that runs it', () => {
   assert.equal(row.running, true);
   feed(state, { type: 'bridge_exit' }, 'b');
   assert.equal(row.running, false);
+  assert.match(row.stderr, /^The daemon stopped before this command ended/);
   assert.deepEqual(underWay(state, { own: true }), []);
+  // One that ended in time keeps what it printed.
+  const done = createState();
+  feed(done, { type: 'bash', uuid: 'b2', out: 'o2', command: 'ls' }, 'u');
+  feed(done, { type: 'bash_done', out: 'o2', stdout: 'a.txt', stderr: '', code: 0 }, 'b');
+  feed(done, { type: 'bridge_exit' }, 'b');
+  assert.deepEqual([done.byId.get('bash:o2').stdout, done.byId.get('bash:o2').stderr], ['a.txt', '']);
 });
 
 test('whenever Claude Code ends in a recorded conversation, nothing is left going on', () => {

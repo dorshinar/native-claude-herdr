@@ -59,7 +59,12 @@ def send(slot, text, **extra):
 
 def start(slot, opts):
     shutil.rmtree(bridge.slot_dir(slot), ignore_errors=True)
-    os.makedirs(WORK, exist_ok=True)
+    # A fixed name in a shared /tmp (the fixtures carry it): made private, and never used
+    # when it is someone else's or open to others.
+    os.makedirs(WORK, mode=0o700, exist_ok=True)
+    st = os.lstat(WORK)
+    if st.st_uid != os.getuid() or os.path.islink(WORK) or st.st_mode & 0o022:
+        sys.exit("%s is not a private folder of this user: move it away first" % WORK)
     import base64
     b64 = base64.b64encode(json.dumps(opts).encode()).decode()
     subprocess.run([sys.executable, os.path.join(ROOT, "mod", "bridge.py"), "ensure", slot, "--cwd", WORK, "--fresh", "--opts", b64], check=True,

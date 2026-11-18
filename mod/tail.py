@@ -24,7 +24,12 @@ MAX_SNAPSHOT = 4 * 1024 * 1024  # bytes of one answer: the caller's exec returns
 
 
 def snapshot_lines(path):
-    """The whole log without what is only needed live: output for a pane that opens."""
+    """The whole log without what is only needed live: output for a pane that opens.
+
+    Of a finished message the pieces are left out (its blocks follow whole), but not the
+    lines that say where the message and each of its blocks began: a row stands where it
+    first appeared, above what arrived while it was being written, and a thought took
+    as long as it took from there."""
     import re
     with open(path, "rb") as f:
         raw = f.read()
@@ -59,7 +64,8 @@ def snapshot_lines(path):
     for i, line in enumerate(lines):
         if b'"type":"stream_event"' in line:
             m = parent.search(line)
-            if i <= last_stop.get(m.group(1) if m else b"null", -1):
+            began = b'"type":"message_start"' in line or b'"type":"content_block_start"' in line
+            if i <= last_stop.get(m.group(1) if m else b"null", -1) and not began:
                 continue
         elif b'"subtype":"thinking_tokens"' in line and last_stop and i <= max(last_stop.values()):
             continue

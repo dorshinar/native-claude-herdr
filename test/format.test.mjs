@@ -53,6 +53,11 @@ test('how long ago, from a given now', () => {
     ),
     ['just now', '5m ago', '3h ago', '12d ago', '2026-10-09']
   );
+  // No time known is nothing said, not a throw while a sheet draws.
+  assert.deepEqual(
+    [undefined, null, NaN, 'yesterday'].map(when => ago(when, now)),
+    ['', '', '', '']
+  );
 });
 
 test('tokens, cost, money, bytes', () => {

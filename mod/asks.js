@@ -6,10 +6,12 @@ import { h_flex, v_flex, Input, InputState } from 'gpui-base';
 import { div } from 'gpui-kit';
 import { checking } from 'herdr';
 
-import { oneLine, shortPath, stripAnsi } from './format.js';
-import { highlight, languageOf, tokenColor } from './highlight.js';
+import { grouped, oneLine, plural, shortPath, stripAnsi } from './format.js';
+import { highlight, languageOf } from './highlight.js';
+import { CAPS } from './rowparts.js';
 import { dropAsk, reopenAsk } from './store.js';
 import { describe, diffLines, mcpName } from './tools.js';
+import { codeLines, diffRuns, diffView } from './transcript.js';
 import { SIZE, alpha, icon, prose } from './ui.js';
 
 // The suggestions "always allow" can say in words: only these are sent with it. One the
@@ -405,133 +407,170 @@ function formCard(v, ask) {
 
 // -- drawing ------------------------------------------------------------------------------------
 
-// A card shows the beginning of what it asks about and says how much more there is: a
-// line nobody saw must not be approved. `id` names the box for "show all".
-const CARD_LINES = 24;
-const CARD_ALL = 600;
+// A card shows the beginning of what it asks about, in the transcript's own code and diff
+// views (the same numbers and colours the row has once the call ran), and always says what
+// it does not show, opened or not: nothing is approved unseen without the card saying so.
+// `id` names the box for "show more".
 
-function moreLine(v, id, hidden, open) {
+// What the log left out of the strings of a request: the daemon cuts a string over 60,000
+// characters in its middle and marks the place (bridge.py `shrink`). The card holds the
+// two ends; the call that is approved is whole. Counted over every string, however deep.
+const CUT = /\n… \[(\d+) characters cut\] …\n/g;
+const CUT_LINE = /^… \[(\d+) characters cut\] …$/;
+export function cutChars(value) {
+  if (typeof value === 'string') {
+    let n = 0;
+    for (const found of value.matchAll(CUT)) n += Number(found[1]);
+    return n;
+  }
+  if (!value || typeof value !== 'object') return 0;
+  return Object.values(value).reduce((sum, inner) => sum + cutChars(inner), 0);
+}
+
+// The place of a cut said as what it is, not drawn as if it were a line of the text.
+const cutSaid = (runs, text) => {
+  const found = CUT_LINE.exec(text);
+  return found ? [[`⋯ ${grouped(found[1])} characters not shown ⋯`, 'comment']] : runs;
+};
+
+// What a card works out from its request is kept while the card is open (it is drawn
+// again at every key and every second): the request does not change.
+function kept(v, key, compute) {
+  const had = v.cache.get(key);
+  if (had) return had.value;
+  const value = compute();
+  v.cache.set(key, { value });
+  return value;
+}
+
+// The line over a box that holds more than it shows: how many lines are left out, in the
+// warning colour, and the clicks that show more, another part, or less.
+function moreLine(v, id, { total, from, count, open }) {
   const t = v.t;
-  return h_flex()
-    .id(`${id}:more`)
+  const line = h_flex()
     .w_full()
     .h(22)
     .px(8)
+    .gap(10)
     .items_center()
-    .cursor_pointer()
     .font_family(v.prose ?? v.font)
-    .text_size(SIZE.tiny)
-    .text_color(open ? t.dim : t.warn)
-    .hover(s => s.text_color(t.foreground))
-    .on_click((_e, cx) => {
-      v.open.set(id, !open);
-      cx.notify();
-    })
-    .child(open ? 'Show less' : `${hidden} more ${hidden === 1 ? 'line' : 'lines'} not shown: show all`);
+    .text_size(SIZE.tiny);
+  const click = (el, name, then) =>
+    el
+      .id(`${id}:${name}`)
+      .cursor_pointer()
+      .hover(s => s.text_color(t.foreground))
+      .on_click((_e, cx) => {
+        then();
+        cx.notify();
+      });
+  const hidden = total - count;
+  if (!open)
+    return click(line, 'more', () => v.open.set(id, true))
+      .text_color(t.warn)
+      .child(`${plural(hidden, 'more line')} not shown: show more`);
+  const page = (name, to) =>
+    click(div().flex_none().text_color(t.muted), name, () => v.open.set(`${id}:from`, to)).child(name);
+  return line
+    .when(hidden > 0, el =>
+      el.child(
+        div()
+          .flex_none()
+          .text_color(t.warn)
+          .child(
+            `${plural(hidden, 'line')} not shown: these are ${from + 1}–${from + count} of ${grouped(total)}`
+          )
+      )
+    )
+    .when(from > 0, el => el.child(page('earlier', Math.max(0, from - CAPS.cardPage))))
+    .when(from + count < total, el => el.child(page('later', from + count)))
+    .child(
+      click(div().flex_none().text_color(t.dim), 'more', () => {
+        v.open.set(id, false);
+        v.open.delete(`${id}:from`);
+      }).child('Show less')
+    );
+}
+
+// The box around what a card asks about: `total` lines, of which `view(from, count)`
+// draws some. Closed, the first `limit`; opened, a page of them that scrolls under the line
+// saying what is left out, and every other line by "earlier" and "later". (Never all of a
+// long one at once: the pane has some 50 ms to describe a frame, see LOG.md.)
+function cardBox(v, id, total, limit, view) {
+  const t = v.t;
+  const open = v.open.get(id) === true;
+  const from = open ? Math.min(v.open.get(`${id}:from`) ?? 0, Math.max(0, total - 1)) : 0;
+  const count = Math.min(total - from, open ? CAPS.cardPage : limit);
+  return v_flex()
+    .w_full()
+    .rounded(8)
+    .bg(t.background)
+    .border_1()
+    .border_color(t.line)
+    .overflow_hidden()
+    .when(total > limit, el => el.child(moreLine(v, id, { total, from, count, open })))
+    .child(
+      div()
+        .w_full()
+        .py(6)
+        .when(open && count > limit, el =>
+          el
+            // A new page starts at its top: the scroll area is another one.
+            .id(`${id}:box:${from}`)
+            .h(Math.min(count, 22) * 19 + 12)
+            .overflow_y_scrollbar()
+        )
+        .child(view(from, count))
+    );
+}
+
+// Lines as coloured runs for a card, while that stays cheap to draw: every coloured piece
+// is an element, so a page with too many of them (a minified file) is drawn plain.
+function cardRuns(texts, colored) {
+  let pieces = 0;
+  for (const runs of colored) pieces += runs.length;
+  return texts.map((text, i) =>
+    cutSaid(pieces > CAPS.cardPieces && text ? [[text, null]] : (colored[i] ?? []), text)
+  );
 }
 
 function codeBox(v, text, lang, id) {
-  const t = v.t;
-  const all = highlight(String(text ?? ''), lang);
-  const open = Boolean(id) && v.open.get(id) === true;
-  const lines = all.slice(0, open ? CARD_ALL : CARD_LINES);
-  const hidden = all.length - CARD_LINES;
-  return v_flex()
-    .w_full()
-    .px(10)
-    .py(8)
-    .rounded(8)
-    .bg(t.background)
-    .border_1()
-    .border_color(t.line)
-    .font_family(v.font)
-    .text_size(SIZE.code)
-    .line_height('19px')
-    .when(open && lines.length > CARD_LINES, el =>
-      el
-        .id(`${id}:box`)
-        .h(Math.min(lines.length, 22) * 19 + 16)
-        .overflow_y_scrollbar()
-    )
-    .when(hidden > 0 && Boolean(id), el => el.child(moreLine(v, id, hidden, open)))
-    .children(
-      lines.map(runs =>
-        h_flex()
-          .w_full()
-          .min_h(19)
-          .flex_wrap()
-          .children(
-            runs.length
-              ? runs.map(([run, kind]) => {
-                  const el = div().child(run.replace(/\t/g, '  '));
-                  return kind ? el.text_color(tokenColor(kind, t)) : el;
-                })
-              : [div().child(' ')]
-          )
+  const all = kept(v, `${id}|lines`, () => String(text ?? '').split('\n'));
+  return cardBox(v, id, all.length, CAPS.card, (from, count) =>
+    div()
+      .w_full()
+      .px(10)
+      .child(
+        codeLines(
+          v,
+          kept(v, `${id}|code|${from}|${count}`, () => {
+            const shown = all.slice(from, from + count);
+            // Coloured as far as it is shown, not the whole of a long file.
+            return cardRuns(shown, highlight(shown.join('\n'), lang));
+          })
+        )
       )
-    );
+  );
 }
 
-function diffBox(v, req, id) {
-  const t = v.t;
-  const all = diffLines({
-    name: req.tool_name,
-    input: req.input ?? {},
-    result: null,
-  });
+function diffBox(v, req, id, lang) {
+  const all = kept(v, `${id}|diff`, () =>
+    diffLines({ name: req.tool_name, input: req.input ?? {}, result: null })
+  );
   if (!all.length) return null;
-  const open = Boolean(id) && v.open.get(id) === true;
-  const lines = all.slice(0, open ? CARD_ALL : 18);
-  const hidden = all.length - 18;
-  return v_flex()
-    .w_full()
-    .py(4)
-    .rounded(8)
-    .bg(t.background)
-    .border_1()
-    .border_color(t.line)
-    .font_family(v.font)
-    .text_size(SIZE.code)
-    .line_height('19px')
-    .when(open && lines.length > 18, el =>
-      el
-        .id(`${id}:box`)
-        .h(Math.min(lines.length, 22) * 19 + 8)
-        .overflow_y_scrollbar()
-    )
-    .when(hidden > 0 && Boolean(id), el => el.child(moreLine(v, id, hidden, open)))
-    .children(
-      lines.map(line =>
-        h_flex()
-          .w_full()
-          .min_h(19)
-          .px(8)
-          .gap(6)
-          .when(line.type === 'add', el => el.bg(alpha(t.ok, 0.13)))
-          .when(line.type === 'del', el => el.bg(alpha(t.bad, 0.13)))
-          .child(
-            div()
-              .w(10)
-              .flex_none()
-              .text_color(
-                line.type === 'add' ? t.ok : line.type === 'del' ? t.bad : t.dim
-              )
-              .child(
-                line.type === 'add' ? '+' : line.type === 'del' ? '−' : ' '
-              )
-          )
-          .child(
-            div()
-              .flex_1()
-              .min_w(0)
-              .child(
-                line.type === 'gap'
-                  ? '⋯'
-                  : line.text.replace(/\t/g, '  ') || ' '
-              )
-          )
+  return cardBox(v, id, all.length, CAPS.cardDiff, (from, count) => {
+    const shown = all.slice(from, from + count);
+    return diffView(
+      v,
+      shown,
+      kept(v, `${id}|diff|${from}|${count}`, () =>
+        cardRuns(
+          shown.map(l => l.text),
+          diffRuns(shown, lang)
+        )
       )
     );
+  });
 }
 
 function permissionBody(v, ask) {
@@ -555,7 +594,7 @@ function permissionBody(v, ask) {
     const path = input.file_path ?? input.notebook_path ?? '';
     title = `${name === 'Write' ? 'Write' : 'Edit'} ${shortPath(path, v.cwd)}?`;
     body =
-      diffBox(v, req, boxId) ??
+      diffBox(v, req, boxId, languageOf(path)) ??
       codeBox(v, input.content ?? input.new_source ?? '', languageOf(path), boxId);
   } else if (name === 'WebFetch') {
     title = 'Fetch this page?';
@@ -577,6 +616,7 @@ function permissionBody(v, ask) {
   }
   const why = stripAnsi(req.decision_reason);
   const described = name === 'Bash' ? input.description : null;
+  const cut = kept(v, `${boxId}|cut`, () => cutChars(input));
   return {
     title,
     glyph: 'shield',
@@ -586,6 +626,14 @@ function permissionBody(v, ask) {
         ? div().text_size(SIZE.small).text_color(t.muted).child(described)
         : null,
       body,
+      cut
+        ? div()
+            .text_size(SIZE.tiny)
+            .text_color(t.warn)
+            .child(
+              `${grouped(cut)} characters in the middle are not shown. Allowing covers them too.`
+            )
+        : null,
       why && why !== 'This command requires approval'
         ? div().text_size(SIZE.tiny).text_color(t.dim).child(why)
         : null,

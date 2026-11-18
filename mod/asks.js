@@ -8,7 +8,7 @@ import { checking } from 'herdr';
 
 import { oneLine, shortPath, stripAnsi } from './format.js';
 import { highlight, languageOf, tokenColor } from './highlight.js';
-import { dropAsk } from './store.js';
+import { dropAsk, reopenAsk } from './store.js';
 import { describe, diffLines, mcpName } from './tools.js';
 import { SIZE, alpha, icon, prose } from './ui.js';
 
@@ -1153,8 +1153,10 @@ export class Asks {
     try {
       await this.session.respond(ask.id, payload);
     } catch (e) {
-      this.v.error = `Answer not sent: ${e?.message ?? e}`;
-      if (!s.asks.some(a => a.id === ask.id)) s.asks.unshift(ask);
+      // Back on screen to answer again, unless the log closed it meanwhile (the answer
+      // arrived all the same and only its reply was lost, or Claude Code waits no more).
+      if (reopenAsk(this.session.state, ask))
+        this.v.error = `Answer not sent: ${e?.message ?? e}`;
     }
     this.v.composer.focus();
     cx.notify();

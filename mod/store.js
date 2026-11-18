@@ -20,6 +20,9 @@ export function createState() {
     queue: [], // messages sent while Claude works, not started yet
     asks: [], // prompts Claude is blocked on: permission, question, plan
     askTools: new Map(), // ask id → the tool call it is about
+    // The asks Claude Code still waits on, as the log says: an answer given in the pane
+    // takes the card away at once, its echo in the log takes the id out of here.
+    waiting: new Set(),
     session: {
       id: null,
       cwd: null,
@@ -254,7 +257,7 @@ function fromClaude(state, d, at) {
     case 'control_request':
       return ask(state, d, at);
     case 'control_cancel_request':
-      return dropAsk(state, d.request_id, 'withdrawn', at);
+      return closeAsk(state, d.request_id, 'withdrawn', at);
     case 'control_response':
       return controlResponse(state, d.response ?? {});
     case 'command_lifecycle':
@@ -1525,6 +1528,7 @@ function ask(state, d, at) {
   if (req.subtype === 'hook_callback' || req.subtype === 'mcp_message') return; // not ours to answer
   if (state.asks.some(a => a.id === d.request_id)) return;
   if (req.tool_use_id) state.askTools.set(d.request_id, req.tool_use_id);
+  state.waiting.add(d.request_id);
   state.asks.push({
     id: d.request_id,
     kind,
@@ -1553,6 +1557,27 @@ export function dropAsk(state, id, why, at) {
   }
   if (!state.asks.length && state.run.state === 'requires_action')
     state.run.state = 'running';
+}
+
+// The log itself closed an ask: its answer was echoed, or Claude Code took it back.
+function closeAsk(state, id, why, at) {
+  state.waiting.delete(id);
+  dropAsk(state, id, why, at);
+}
+
+// The pane's answer did not get through: the ask is open again, and true. Not when the log
+// closed it meanwhile (the answer arrived all the same, Claude Code took the question back
+// or ended): a card put back then would stay for good.
+export function reopenAsk(state, ask) {
+  if (!state.waiting.has(ask.id)) return false;
+  if (!state.asks.some(a => a.id === ask.id)) state.asks.unshift(ask);
+  const tool = ask.toolId ? state.tools.get(ask.toolId) : null;
+  if (tool && !tool.result) {
+    tool.state = 'asking';
+    touch(tool);
+  }
+  state.run.state = 'requires_action';
+  return true;
 }
 
 function controlResponse(state, resp) {
@@ -1682,7 +1707,7 @@ function fromPane(state, d, at) {
   if (d.type === 'control_response') {
     const resp = d.response ?? {};
     const behavior = resp.response?.behavior;
-    dropAsk(
+    closeAsk(
       state,
       resp.request_id,
       resp.subtype === 'error'
@@ -1723,6 +1748,7 @@ function gone(state, at) {
     touch(row);
   }
   state.asks = [];
+  state.waiting.clear();
   for (const tool of state.tools.values()) {
     if (
       !tool.result &&
@@ -1763,6 +1789,7 @@ function fromBridge(state, d, at) {
       run.untrusted = null;
       run.exit = null;
       state.asks = [];
+      state.waiting.clear();
       state.stderr = [];
       state.session.cwd = d.cwd ?? state.session.cwd;
       // The home folder on Claude's machine: paths there are shortened with it.

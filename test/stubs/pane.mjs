@@ -1,0 +1,99 @@
+// A real pane for a test: the view class itself, started without the app, over a scripted
+// far side (far.mjs). What the app would call later (`cx.spawn`) starts at once and is
+// remembered: `settle()` waits for all of it. Import a register module first.
+import fs from 'node:fs';
+
+import { theme } from './tree.mjs';
+
+// A text field that holds its text: enough for the box.
+export function field(text = '') {
+  const f = {
+    text,
+    value: () => f.text,
+    set_value(next) {
+      f.text = next;
+    },
+    selected_range: () => ({ start: f.text.length, end: f.text.length }),
+    set_selected_range() {},
+    focus() {
+      f.focused = true;
+    },
+    replace(more) {
+      f.text += more;
+    },
+    on() {},
+    set_auto_grow() {},
+    release() {},
+  };
+  return f;
+}
+
+export function context() {
+  const tasks = [];
+  const cx = {
+    started: false, // tasks asked for while the pane is being made are not run
+    notified: 0,
+    clipboard: null,
+    opened: [],
+    notify() {
+      cx.notified += 1;
+    },
+    stop_propagation() {},
+    bind_keys() {},
+    focus_handle: () => {
+      const handle = {
+        focused: false,
+        focus() {
+          handle.focused = true;
+        },
+        is_focused: () => handle.focused,
+      };
+      return handle;
+    },
+    timer: { after() {}, every() {} },
+    spawn(fn) {
+      if (cx.started) tasks.push(fn(cx));
+    },
+    write_to_clipboard(text) {
+      cx.clipboard = text;
+    },
+    read_from_clipboard: () => '',
+    open_url(url) {
+      cx.opened.push(url);
+    },
+    async settle() {
+      while (tasks.length) await tasks.shift();
+    },
+  };
+  return cx;
+}
+
+// { v, cx }: a pane as the app would have it after its first frame. `fixture`: a recorded
+// log's name, read into the session's state (the session itself stays a live one).
+export async function realPane({ fixture, cwd = '/w', machine = null } = {}) {
+  const { default: MyClaude } = await import('../../mod/main.js');
+  const { applyLines } = await import('../../mod/store.js');
+  const cx = context();
+  const v = new MyClaude();
+  v.init({}, cx);
+  v.start({ slot: 't', cwd, machine }, cx);
+  cx.started = true;
+  v.composer.input = field();
+  v.session.link = 'live';
+  if (fixture)
+    applyLines(
+      v.session.state,
+      fs.readFileSync(
+        new URL(`../../fixtures/${fixture}`, import.meta.url),
+        'utf8'
+      )
+    );
+  // What a frame sets.
+  v.t = theme;
+  v.font = 'mono';
+  v.prose = null;
+  v.cwd = v.session.state.session.cwd ?? cwd;
+  v.size = { width: 900, height: 700 };
+  v.viewH = 500;
+  return { v, cx };
+}

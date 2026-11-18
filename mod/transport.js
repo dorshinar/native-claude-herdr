@@ -255,6 +255,14 @@ export function fetchBlob(machine, remotePath) {
   return work;
 }
 
+// What to say when a question got no answer (see Session.ask).
+export function whyNot(got) {
+  if (got.error) return got.error;
+  return got.handedOff
+    ? 'this conversation is in a terminal: a message here brings it back (quit Claude there first)'
+    : 'the conversation is asleep';
+}
+
 export function newUuid() {
   const hex = createHash('sha256')
     .update(`${Date.now()}-${Math.random()}-${Math.random()}`)
@@ -313,17 +321,13 @@ export class Session {
   }
 
   // Starts the daemon when it is not running. Safe to call again.
-  ensure(extra) {
+  ensure() {
     if (this.starting) return this.starting;
     const args = ['ensure', this.slot];
     if (this.cwd) args.push('--cwd', this.cwd);
-    const opts = { ...this.opts, ...(extra?.opts ?? {}) };
-    if (Object.keys(opts).length)
-      args.push('--opts', b64(JSON.stringify(opts)));
-    const resume = extra?.resume ?? this.resume;
-    if (resume) args.push('--resume', resume);
-    if (extra?.fresh) args.push('--fresh');
-    if (extra?.restart) args.push('--restart');
+    if (Object.keys(this.opts).length)
+      args.push('--opts', b64(JSON.stringify(this.opts)));
+    if (this.resume) args.push('--resume', this.resume);
     this.starting = (async () => {
       const reply = await this.guard(
         bridgeJson(this.machine, args, 60000),
@@ -657,9 +661,44 @@ export class Session {
     return uuid;
   }
 
-  // `revive: false` for what must not start a sleeping conversation's process again.
-  control(request, wait = 0, options) {
-    return this.send({ op: 'control', request, wait }, (wait + 30) * 1000, options);
+  // One question for Claude Code, and one shape for whatever comes of it:
+  //   { ok: true, data }   it answered;
+  //   { asleep: true }     nobody to ask: the conversation has no process and none was
+  //                        started for the question (`handedOff`: it went to a terminal);
+  //   { error, code }      it refused, no answer came within `wait` seconds, the call failed
+  //                        (`recorded`: the pane shows a recorded log).
+  // Nothing is thrown. `wake` starts a sleeping conversation for the question: only where
+  // the person asked for the thing itself (a mode, a model, a question on the side), never
+  // for what a sheet shows by itself. A conversation that went to a terminal is not
+  // started for any question: only the person's own message brings it back.
+  async ask(request, { wait = 20, wake = false } = {}) {
+    if (this.recorded)
+      return { error: 'A recorded conversation has no Claude Code to ask.', recorded: true };
+    let reply;
+    try {
+      reply = await this.send({ op: 'control', request, wait }, (wait + 30) * 1000, {
+        revive: wake && !this.handedOff,
+      });
+    } catch (e) {
+      return { error: String(e?.message ?? e) };
+    }
+    if (reply.dead) return { asleep: true, handedOff: Boolean(this.handedOff) };
+    const r = reply.response;
+    if (reply.timeout || !r) return { error: 'no answer' };
+    if (r.subtype === 'error') return { error: r.error ?? 'refused', code: r.error_code ?? null };
+    return { ok: true, data: r.response ?? {} };
+  }
+
+  // One of the bridge's one-shot commands on Claude's machine (sessions, files, prompts,
+  // plugins): { ok: true, data } | { error }. Nothing is thrown, and a call the app
+  // dropped ends at its deadline like any other (see `guard`).
+  async far(args, ms = 30000) {
+    try {
+      const data = await this.guard(bridgeJson(this.machine, args, ms), ms + 6000, args[0]);
+      return { ok: true, data };
+    } catch (e) {
+      return { error: String(e?.message ?? e) };
+    }
   }
 
   respond(requestId, response) {

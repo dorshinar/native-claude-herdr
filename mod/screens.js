@@ -23,7 +23,7 @@ import {
   statsSummary,
   todoRows,
 } from './screens-text.js';
-import { b64, bridgeJson } from './transport.js';
+import { b64 } from './transport.js';
 import { SIZE, alpha, icon, textButton, prose } from './ui.js';
 
 const TITLES = {
@@ -50,31 +50,6 @@ export function isScreen(name) {
 }
 
 // -- asking --------------------------------------------------------------------------------------
-
-// One question for Claude Code. A conversation that sleeps is left asleep unless `wake`:
-// { data } | { asleep } | { recorded } (a pane that shows a recorded log has nobody to ask).
-async function ask(v, request, { wake = false, wait = 20 } = {}) {
-  const reply = await v.session.control(request, wait, { revive: wake });
-  if (reply.recorded) return { recorded: true };
-  if (reply.dead) return { asleep: true };
-  const r = reply.response;
-  if (reply.timeout || !r) throw new Error('no answer');
-  if (r.subtype === 'error') {
-    const error = new Error(r.error ?? 'refused');
-    error.code = r.error_code ?? null;
-    throw error;
-  }
-  return { data: r.response ?? {} };
-}
-
-// One of the bridge's commands on Claude's machine, with a deadline of its own.
-function far(v, args, ms = 45000) {
-  return v.session.guard(
-    bridgeJson(v.session.machine, args, ms),
-    ms + 6000,
-    args[0]
-  );
-}
 
 const folderOf = v => v.cwd ?? v.session.state.session.cwd ?? v.p.cwd ?? null;
 
@@ -147,21 +122,12 @@ async function loadAsked(v, screen, cx, wake) {
   screen.asleep = false;
   screen.error = null;
   cx.notify();
-  try {
-    const got = await ask(
-      v,
-      { subtype: ASKS[screen.what] },
-      { wake, wait: 25 }
-    );
-    if (got.asleep) screen.asleep = true;
-    else if (got.recorded)
-      screen.error = 'A recorded conversation has no Claude Code to ask.';
-    else {
-      screen.data = got.data;
-      if (screen.what === 'config') screen.groups = configGroups(got.data);
-    }
-  } catch (e) {
-    screen.error = String(e?.message ?? e);
+  const got = await v.session.ask({ subtype: ASKS[screen.what] }, { wake, wait: 25 });
+  if (got.asleep) screen.asleep = true;
+  else if (got.error) screen.error = got.error;
+  else {
+    screen.data = got.data;
+    if (screen.what === 'config') screen.groups = configGroups(got.data);
   }
   screen.loading = false;
   cx.notify();
@@ -177,19 +143,16 @@ async function loadPlugins(v, screen, cx) {
   cx.notify();
   if (v.session.recorded) return;
   screen.reading = true;
-  try {
-    const cmd = ['plugins'];
-    const folder = folderOf(v);
-    if (folder) cmd.push('--cwd', folder);
-    const paths = (screen.loaded ?? [])
-      .map(p => p.path)
-      .filter(p => p && p !== 'builtin');
-    if (paths.length) cmd.push('--paths', b64(JSON.stringify(paths)));
-    screen.disk = await far(v, cmd, 60000);
-    screen.diskError = screen.disk.error ?? null;
-  } catch (e) {
-    screen.diskError = String(e?.message ?? e);
-  }
+  const cmd = ['plugins'];
+  const folder = folderOf(v);
+  if (folder) cmd.push('--cwd', folder);
+  const paths = (screen.loaded ?? [])
+    .map(p => p.path)
+    .filter(p => p && p !== 'builtin');
+  if (paths.length) cmd.push('--paths', b64(JSON.stringify(paths)));
+  const got = await v.session.far(cmd, 60000);
+  if (got.ok) screen.disk = got.data;
+  screen.diskError = got.ok ? (got.data.error ?? null) : got.error;
   screen.reading = false;
   cx.notify();
 }
@@ -200,67 +163,64 @@ async function reloadPlugins(v, screen, cx, force) {
   screen.busy = 'plugins';
   screen.said = null;
   cx.notify();
-  try {
-    const got = await ask(
-      v,
-      {
-        subtype: 'reload_plugins',
-        refuse_if_busy: true,
-        ...(force ? {} : { hold_on_cache_impact: true }),
-      },
-      { wait: 90 }
-    );
-    if (got.asleep)
-      screen.said = {
-        text: 'The conversation is asleep: it reads its plugins when it wakes.',
-      };
-    else if (got.recorded)
-      screen.said = { text: 'A recorded conversation has nothing to reload.' };
-    else if (got.data.held) {
-      const impact = got.data.cache_impact ?? {};
-      const changes = [
-        ...(impact.mcp_servers_added ?? []).map(n => `adds ${n}`),
-        ...(impact.mcp_servers_removed ?? []).map(n => `drops ${n}`),
-        impact.lsp_tool_change
-          ? `the LSP tool: ${impact.lsp_tool_change}`
-          : null,
-      ].filter(Boolean);
-      screen.said = {
-        held: true,
-        text: `Not reloaded: it would change Claude's tools${changes.length ? ` (${oneLine(changes.join(', '), 200)})` : ''}, so the conversation so far is read again in full at the next turn.`,
-      };
-    } else {
-      const data = got.data;
-      screen.loaded = Array.isArray(data.plugins)
-        ? data.plugins
-        : screen.loaded;
-      if (Array.isArray(data.plugins))
-        v.session.state.session.plugins = data.plugins;
-      screen.live = {
-        commands: data.commands,
-        agents: data.agents,
-        servers: data.mcpServers,
-      };
-      const real = (screen.loaded ?? []).filter(
-        p => !String(p.source ?? '').endsWith('@builtin')
-      );
-      screen.said = {
-        bad: data.error_count > 0,
-        text: `Reloaded: ${real.length} ${real.length === 1 ? 'plugin' : 'plugins'}${data.error_count ? `, ${data.error_count} ${data.error_count === 1 ? 'error' : 'errors'}` : ''}.`,
-      };
-      // What was read about each may have changed with it.
-      screen.open = null;
-      screen.details = new Map();
-      cx.spawn(async cx => loadPlugins(v, screen, cx));
-    }
-  } catch (e) {
+  const got = await v.session.ask(
+    {
+      subtype: 'reload_plugins',
+      refuse_if_busy: true,
+      ...(force ? {} : { hold_on_cache_impact: true }),
+    },
+    { wait: 90 }
+  );
+  if (got.asleep)
+    screen.said = {
+      text: 'The conversation is asleep: it reads its plugins when it wakes.',
+    };
+  else if (got.recorded)
+    screen.said = { text: 'A recorded conversation has nothing to reload.' };
+  else if (got.error)
     screen.said = {
       bad: true,
       text:
-        e?.code === 'reload_plugins_busy'
+        got.code === 'reload_plugins_busy'
           ? 'Claude is working: reload when the turn has ended.'
-          : `Not reloaded: ${e?.message ?? e}`,
+          : `Not reloaded: ${got.error}`,
     };
+  else if (got.data.held) {
+    const impact = got.data.cache_impact ?? {};
+    const changes = [
+      ...(impact.mcp_servers_added ?? []).map(n => `adds ${n}`),
+      ...(impact.mcp_servers_removed ?? []).map(n => `drops ${n}`),
+      impact.lsp_tool_change
+        ? `the LSP tool: ${impact.lsp_tool_change}`
+        : null,
+    ].filter(Boolean);
+    screen.said = {
+      held: true,
+      text: `Not reloaded: it would change Claude's tools${changes.length ? ` (${oneLine(changes.join(', '), 200)})` : ''}, so the conversation so far is read again in full at the next turn.`,
+    };
+  } else {
+    const data = got.data;
+    screen.loaded = Array.isArray(data.plugins)
+      ? data.plugins
+      : screen.loaded;
+    if (Array.isArray(data.plugins))
+      v.session.state.session.plugins = data.plugins;
+    screen.live = {
+      commands: data.commands,
+      agents: data.agents,
+      servers: data.mcpServers,
+    };
+    const real = (screen.loaded ?? []).filter(
+      p => !String(p.source ?? '').endsWith('@builtin')
+    );
+    screen.said = {
+      bad: data.error_count > 0,
+      text: `Reloaded: ${real.length} ${real.length === 1 ? 'plugin' : 'plugins'}${data.error_count ? `, ${data.error_count} ${data.error_count === 1 ? 'error' : 'errors'}` : ''}.`,
+    };
+    // What was read about each may have changed with it.
+    screen.open = null;
+    screen.details = new Map();
+    cx.spawn(async cx => loadPlugins(v, screen, cx));
   }
   screen.busy = null;
   cx.notify();
@@ -271,18 +231,16 @@ async function reloadSkills(v, screen, cx) {
   screen.busy = 'skills';
   screen.said = null;
   cx.notify();
-  try {
-    const got = await ask(v, { subtype: 'reload_skills' }, { wait: 60 });
-    screen.said = got.asleep
-      ? {
-          text: 'The conversation is asleep: it reads its skills when it wakes.',
-        }
-      : got.recorded
-        ? { text: 'A recorded conversation has nothing to reload.' }
+  const got = await v.session.ask({ subtype: 'reload_skills' }, { wait: 60 });
+  screen.said = got.asleep
+    ? {
+        text: 'The conversation is asleep: it reads its skills when it wakes.',
+      }
+    : got.recorded
+      ? { text: 'A recorded conversation has nothing to reload.' }
+      : got.error
+        ? { bad: true, text: `Not reloaded: ${got.error}` }
         : { text: `Skills read again: ${(got.data.skills ?? []).length}.` };
-  } catch (e) {
-    screen.said = { bad: true, text: `Not reloaded: ${e?.message ?? e}` };
-  }
   screen.busy = null;
   cx.notify();
 }
@@ -293,14 +251,11 @@ async function togglePlugin(v, screen, row, cx) {
   cx.notify();
   if (!screen.open || screen.details.has(row.id) || v.session.recorded) return;
   screen.details.set(row.id, { loading: true });
-  try {
-    const cmd = ['plugins', '--details', row.id];
-    const folder = folderOf(v);
-    if (folder) cmd.push('--cwd', folder);
-    screen.details.set(row.id, await far(v, cmd, 50000));
-  } catch (e) {
-    screen.details.set(row.id, { error: String(e?.message ?? e) });
-  }
+  const cmd = ['plugins', '--details', row.id];
+  const folder = folderOf(v);
+  if (folder) cmd.push('--cwd', folder);
+  const got = await v.session.far(cmd, 50000);
+  screen.details.set(row.id, got.ok ? got.data : { error: got.error });
   cx.notify();
 }
 
@@ -311,12 +266,9 @@ async function loadTodos(v, screen, cx) {
   cx.notify();
   const id = v.session.state.session.id;
   if (!id || v.session.recorded) return;
-  try {
-    screen.files =
-      (await far(v, ['todos', '--session', id], 20000)).tasks ?? [];
-  } catch {
-    // The conversation's own tool calls say enough.
-  }
+  // Without an answer the conversation's own tool calls say enough.
+  const got = await v.session.far(['todos', '--session', id], 20000);
+  if (got.ok) screen.files = got.data.tasks ?? [];
   cx.notify();
 }
 
@@ -325,38 +277,30 @@ async function loadNotes(v, screen, cx, { fetch = false, more = 0 }) {
   screen.busy = fetch ? 'fetch' : more ? 'more' : null;
   screen.error = null;
   cx.notify();
-  try {
-    const cmd = ['notes', '--limit', String(screen.limit)];
-    if (fetch) cmd.push('--fetch');
-    const got = await far(v, cmd, 40000);
-    screen.data = got;
-    screen.notes = parseNotes(got.text ?? '');
-    screen.fetchError = got.fetch_error ?? null;
-  } catch (e) {
-    screen.error = String(e?.message ?? e);
-  }
+  const cmd = ['notes', '--limit', String(screen.limit)];
+  if (fetch) cmd.push('--fetch');
+  const got = await v.session.far(cmd, 40000);
+  if (got.ok) {
+    screen.data = got.data;
+    screen.notes = parseNotes(got.data.text ?? '');
+    screen.fetchError = got.data.fetch_error ?? null;
+  } else screen.error = got.error;
   screen.loading = false;
   screen.busy = null;
   cx.notify();
 }
 
 async function loadStats(v, screen, cx) {
-  try {
-    const got = await far(v, ['stats'], 20000);
-    screen.data = got;
-    screen.summary = got.stats ? statsSummary(got.stats) : null;
-  } catch (e) {
-    screen.error = String(e?.message ?? e);
-  }
+  const got = await v.session.far(['stats'], 20000);
+  if (got.ok) {
+    screen.data = got.data;
+    screen.summary = got.data.stats ? statsSummary(got.data.stats) : null;
+  } else screen.error = got.error;
   screen.loading = false;
   cx.notify();
   // This session's own numbers, from a Claude Code that runs.
-  try {
-    const got = await ask(v, { subtype: 'get_session_cost' }, { wait: 15 });
-    screen.cost = got.data?.text ?? null;
-  } catch {
-    screen.cost = null;
-  }
+  const cost = await v.session.ask({ subtype: 'get_session_cost' }, { wait: 15 });
+  screen.cost = cost.data?.text ?? null;
   cx.notify();
 }
 

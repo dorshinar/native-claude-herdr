@@ -69,7 +69,7 @@ import { colorTone } from './screens-text.js';
 import { isScreen, openScreen } from './screens.js';
 import { INFO, sheetKey, sheetView } from './sheets.js';
 import { recentRows, userBubble } from './transcript.js';
-import { Session, bridgeJson, fetchBlob, newUuid } from './transport.js';
+import { Session, fetchBlob, newUuid, whyNot } from './transport.js';
 import {
   COLUMN,
   SIZE,
@@ -403,7 +403,7 @@ export default class MyClaude extends View {
     const folder = s.session.cwd ?? this.p.cwd ?? null;
     if (folder && !this.warmed && !this.p.fixture) {
       this.warmed = true;
-      bridgeJson(this.session.machine, ['files', '--warm', '--cwd', folder], 60000).catch(() => {});
+      this.session.far(['files', '--warm', '--cwd', folder], 60000);
     }
     // What Claude Code or a plugin would flash under its prompt goes to Herdr's toasts.
     const toasts = s.toasts ?? [];
@@ -805,16 +805,14 @@ export default class MyClaude extends View {
       this.sticky();
     } else if (name === 'continue') {
       // The folder's most recent conversation other than this one, without the list.
-      try {
-        const cmd = ['sessions', '--limit', '5'];
-        if (this.cwd) cmd.push('--cwd', this.cwd);
-        const list = (await bridgeJson(this.session.machine, cmd, 30000)).sessions ?? [];
-        const last = list.find(x => x.id !== s.session.id);
-        if (last) return this.resumeSession(last.id, cx);
-        this.error = 'No earlier conversation in this folder';
-      } catch (e) {
-        this.error = `Could not list sessions: ${e?.message ?? e}`;
-      }
+      const cmd = ['sessions', '--limit', '5'];
+      if (this.cwd) cmd.push('--cwd', this.cwd);
+      const got = await this.session.far(cmd, 30000);
+      const last = (got.data?.sessions ?? []).find(x => x.id !== s.session.id);
+      if (last) return this.resumeSession(last.id, cx);
+      this.error = got.error
+        ? `Could not list sessions: ${got.error}`
+        : 'No earlier conversation in this folder';
     } else if (name === 'resume') {
       if (args) return this.resumeSession(args.trim(), cx);
       this.sheet = 'resume';
@@ -822,15 +820,11 @@ export default class MyClaude extends View {
       this.sheetPick = 0;
       this.sheetFocus.focus();
       cx.spawn(async cx => {
-        try {
-          const cmd = ['sessions', '--limit', '60'];
-          if (this.cwd) cmd.push('--cwd', this.cwd);
-          this.sessions =
-            (await bridgeJson(this.session.machine, cmd, 30000)).sessions ?? [];
-        } catch (e) {
-          this.sessions = [];
-          this.error = `Could not list sessions: ${e?.message ?? e}`;
-        }
+        const cmd = ['sessions', '--limit', '60'];
+        if (this.cwd) cmd.push('--cwd', this.cwd);
+        const got = await this.session.far(cmd, 30000);
+        this.sessions = got.data?.sessions ?? [];
+        if (got.error) this.error = `Could not list sessions: ${got.error}`;
         cx.notify();
       });
     } else if (name === 'model') {
@@ -866,15 +860,9 @@ export default class MyClaude extends View {
       if (this.sheet) this.sheetFocus.focus();
       if (this.sheet === 'status')
         cx.spawn(async cx => {
-          try {
-            const reply = await this.session.control({ subtype: 'get_status' }, 15, {
-              revive: false,
-            });
-            if (reply.response?.subtype === 'success')
-              this.statusInfo = reply.response.response ?? null;
-          } catch {
-            // The pane's own facts are shown all the same.
-          }
+          // Without an answer the pane's own facts are shown all the same.
+          const got = await this.session.ask({ subtype: 'get_status' }, { wait: 15 });
+          if (got.ok) this.statusInfo = got.data;
           cx.notify();
         });
     } else if (name === 'mcp' && args.trim()) {
@@ -950,19 +938,11 @@ export default class MyClaude extends View {
       this.usageInfo = null;
       this.sheetFocus.focus();
       cx.spawn(async cx => {
-        try {
-          const reply = await this.session.control(
-            { subtype: 'get_usage', skip_behaviors: true },
-            25
-          );
-          if (reply.response?.subtype === 'error')
-            throw new Error(reply.response.error);
-          this.usageInfo = reply.response?.response ?? {
-            error: 'no answer',
-          };
-        } catch (e) {
-          this.usageInfo = { error: String(e?.message ?? e) };
-        }
+        const got = await this.session.ask(
+          { subtype: 'get_usage', skip_behaviors: true },
+          { wait: 25, wake: true }
+        );
+        this.usageInfo = got.ok ? got.data : { error: whyNot(got) };
         cx.notify();
       });
     } else if (name === 'export') await this.exportConversation(args, cx);
@@ -974,21 +954,15 @@ export default class MyClaude extends View {
       this.contextInfo = null;
       this.sheetFocus.focus();
       cx.spawn(async cx => {
-        try {
-          const reply = await this.session.control(
-            { subtype: 'get_context_usage' },
-            30
-          );
-          if (reply.response?.subtype === 'error')
-            throw new Error(reply.response.error);
-          this.contextInfo = reply.response?.response ?? { error: 'no answer' };
-          const u = this.session.state.usage;
-          if (this.contextInfo.maxTokens) {
-            u.context = this.contextInfo.totalTokens ?? u.context;
-            u.window = this.contextInfo.maxTokens;
-          }
-        } catch (e) {
-          this.contextInfo = { error: String(e?.message ?? e) };
+        const got = await this.session.ask(
+          { subtype: 'get_context_usage' },
+          { wait: 30, wake: true }
+        );
+        this.contextInfo = got.ok ? got.data : { error: whyNot(got) };
+        const u = this.session.state.usage;
+        if (this.contextInfo.maxTokens) {
+          u.context = this.contextInfo.totalTokens ?? u.context;
+          u.window = this.contextInfo.maxTokens;
         }
         cx.notify();
       });
@@ -1108,18 +1082,13 @@ export default class MyClaude extends View {
     this.sheet = 'btw';
     cx.notify();
     cx.spawn(async cx => {
-      try {
-        const reply = await this.session.control(
-          { subtype: 'side_question', question, history },
-          90
-        );
-        const resp = reply.response;
-        if (!resp) throw new Error('no answer in time');
-        if (resp.subtype === 'error') throw new Error(resp.error);
-        item.response = resp.response?.response ?? '';
-      } catch (e) {
-        item.error = `No answer: ${e?.message ?? e}`;
-      }
+      // A question is the person asking: a sleeping conversation is woken for it.
+      const got = await this.session.ask(
+        { subtype: 'side_question', question, history },
+        { wait: 90, wake: true }
+      );
+      if (got.ok) item.response = got.data.response ?? '';
+      else item.error = `No answer: ${whyNot(got)}`;
       cx.notify();
     });
   }
@@ -1152,57 +1121,36 @@ export default class MyClaude extends View {
     if (task?.kind === 'local_agent' || this.taskReading === id) return;
     this.taskReading = id;
     const live = this.taskLive(id);
-    try {
-      const reply = await this.session.control(
-        { subtype: 'get_task_output', task_id: id },
-        10
-      );
-      const r = reply.response;
-      if (r?.subtype === 'error') throw new Error(r.error);
+    // Read while the sheet is open, once a second: never a reason to start Claude Code.
+    const got = await this.session.ask({ subtype: 'get_task_output', task_id: id }, { wait: 10 });
+    if (got.ok)
       this.taskOut.set(id, {
-        text: r?.response?.output ?? '',
-        total: r?.response?.total_bytes ?? 0,
-        truncated: Boolean(r?.response?.truncated),
+        text: got.data.output ?? '',
+        total: got.data.total_bytes ?? 0,
+        truncated: Boolean(got.data.truncated),
         live,
         at: Date.now(),
       });
-    } catch (e) {
-      if (!this.taskOut.get(id)?.text)
-        this.taskOut.set(id, { error: String(e?.message ?? e), at: Date.now() });
-    }
+    else if (!this.taskOut.get(id)?.text)
+      this.taskOut.set(id, { error: whyNot(got), at: Date.now() });
     this.taskReading = null;
     cx.notify();
   }
 
   async stopTask(id, cx) {
-    try {
-      const reply = await this.session.control(
-        { subtype: 'stop_task', task_id: id },
-        10
-      );
-      if (reply.response?.subtype === 'error')
-        throw new Error(reply.response.error);
-    } catch (e) {
-      this.error = `Could not stop it: ${e?.message ?? e}`;
-    }
+    const got = await this.session.ask({ subtype: 'stop_task', task_id: id }, { wait: 10 });
+    if (!got.ok) this.error = `Could not stop it: ${whyNot(got)}`;
     cx.notify();
   }
 
   // What Ctrl+B does in the terminal: a command or agent Claude waits for goes on in the
   // background and the turn continues.
   async toBackground(toolId, cx) {
-    try {
-      const reply = await this.session.control(
-        toolId
-          ? { subtype: 'background_tasks', tool_use_id: toolId }
-          : { subtype: 'background_tasks' },
-        10
-      );
-      if (reply.response?.subtype === 'error')
-        throw new Error(reply.response.error);
-    } catch (e) {
-      this.error = `Could not move it to the background: ${e?.message ?? e}`;
-    }
+    const got = await this.session.ask(
+      toolId ? { subtype: 'background_tasks', tool_use_id: toolId } : { subtype: 'background_tasks' },
+      { wait: 10 }
+    );
+    if (!got.ok) this.error = `Could not move it to the background: ${whyNot(got)}`;
     cx.notify();
   }
 
@@ -1220,11 +1168,9 @@ export default class MyClaude extends View {
         this.info = { what, data: { agents: this.session.state.agentsInfo ?? [] } };
         return cx.notify();
       }
-      const reply = await this.session.control({ subtype: INFO[what].ask }, 30);
-      const r = reply.response;
-      if (reply.timeout) throw new Error('no answer');
-      if (r?.subtype === 'error') throw new Error(r.error);
-      if (this.info === mine) this.info = { what, data: r?.response ?? {} };
+      const got = await this.session.ask({ subtype: INFO[what].ask }, { wait: 30, wake: true });
+      if (!got.ok) throw new Error(whyNot(got));
+      if (this.info === mine) this.info = { what, data: got.data };
     } catch (e) {
       if (this.info === mine) this.info = { what, error: String(e?.message ?? e) };
     }
@@ -1233,12 +1179,8 @@ export default class MyClaude extends View {
 
   // A button of such a sheet: the request, then the sheet again with what changed.
   async infoAction(request, cx) {
-    try {
-      const reply = await this.session.control(request, 30);
-      if (reply.response?.subtype === 'error') throw new Error(reply.response.error);
-    } catch (e) {
-      this.error = `That did not work: ${e?.message ?? e}`;
-    }
+    const got = await this.session.ask(request, { wait: 30, wake: true });
+    if (!got.ok) this.error = `That did not work: ${whyNot(got)}`;
     if (this.sheet === 'info' && this.info) await this.openInfo(this.info.what, cx);
     cx.notify();
   }
@@ -1313,16 +1255,16 @@ export default class MyClaude extends View {
   // in the app's folder on this computer.
   async exportConversation(_args, cx) {
     try {
-      const reply = await this.session.control(
+      // The person asked for the text: a sleeping conversation is woken to give it.
+      const got = await this.session.ask(
         { subtype: 'export_conversation' },
-        30
+        { wait: 30, wake: true }
       );
-      const r = reply.response;
-      if (r?.subtype === 'error') throw new Error(r.error);
-      const text = r?.response?.text ?? '';
+      if (!got.ok) throw new Error(whyNot(got));
+      const text = got.data.text ?? '';
       if (!text.trim()) throw new Error('the conversation is empty');
       const name = String(
-        r?.response?.default_filename ?? `conversation-${Date.now()}.txt`
+        got.data.default_filename ?? `conversation-${Date.now()}.txt`
       ).replace(/[^\w.-]/g, '-');
       const folder = `${appHome()}/data/my-claude/exports`;
       await fs.mkdir(folder, { recursive: true });
@@ -1393,16 +1335,15 @@ export default class MyClaude extends View {
     const before = state.session.mode;
     state.session.mode = mode;
     cx.notify();
-    try {
-      const reply = await this.session.control(
-        { subtype: 'set_permission_mode', mode },
-        15
-      );
-      if (reply.response?.subtype === 'error')
-        throw new Error(reply.response.error);
-    } catch (e) {
+    // Shown at once; it stays only when Claude Code said yes. (A recorded conversation
+    // has nobody to say it: the pick is shown as it is.)
+    const got = await this.session.ask(
+      { subtype: 'set_permission_mode', mode },
+      { wait: 15, wake: true }
+    );
+    if (!got.ok && !got.recorded) {
       state.session.mode = before;
-      this.error = `Mode not changed: ${e?.message ?? e}`;
+      this.error = `Mode not changed: ${whyNot(got)}`;
     }
     cx.notify();
   }
@@ -1423,18 +1364,14 @@ export default class MyClaude extends View {
     const state = this.session.state;
     state.session.pendingModel = model;
     cx.notify();
-    try {
-      const reply = await this.session.control(
-        { subtype: 'set_model', model: model === 'default' ? null : model },
-        30
-      );
-      if (reply.response?.subtype === 'error')
-        throw new Error(reply.response.error);
-      state.session.model = reply.response?.response?.model ?? model;
+    const got = await this.session.ask(
+      { subtype: 'set_model', model: model === 'default' ? null : model },
+      { wait: 30, wake: true }
+    );
+    if (got.ok || got.recorded) {
+      state.session.model = got.data?.model ?? model;
       state.session.modelUsed = null;
-    } catch (e) {
-      this.error = `Model not changed: ${e?.message ?? e}`;
-    }
+    } else this.error = `Model not changed: ${whyNot(got)}`;
     state.session.pendingModel = null;
     cx.notify();
   }
@@ -1996,6 +1933,15 @@ export default class MyClaude extends View {
       );
   }
 
+  async cancelQueued(uuid, cx) {
+    const got = await this.session.ask(
+      { subtype: 'cancel_async_message', message_uuid: uuid },
+      { wait: 10 }
+    );
+    if (!got.ok) this.error = `Could not cancel: ${whyNot(got)}`;
+    cx.notify();
+  }
+
   // The messages waiting behind the running turn.
   queue(t) {
     const s = this.session.state;
@@ -2046,22 +1992,7 @@ export default class MyClaude extends View {
                 .cursor_pointer()
                 .text_color(t.dim)
                 .hover(st => st.bg(t.hover).text_color(t.foreground))
-                .on_click((_e, cx) =>
-                  cx.spawn(async cx => {
-                    try {
-                      await this.session.control(
-                        {
-                          subtype: 'cancel_async_message',
-                          message_uuid: m.uuid,
-                        },
-                        10
-                      );
-                    } catch (e) {
-                      this.error = `Could not cancel: ${e?.message ?? e}`;
-                    }
-                    cx.notify();
-                  })
-                )
+                .on_click((_e, cx) => cx.spawn(async cx => this.cancelQueued(m.uuid, cx)))
                 .child(icon('x', 10))
             )
         )

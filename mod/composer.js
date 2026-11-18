@@ -46,7 +46,7 @@ import {
 import { SCREEN_COMMANDS } from './screens-text.js';
 import { isBusy } from './store.js';
 import { ansiRuns } from './tools.js';
-import { bridgeJson, upload } from './transport.js';
+import { upload } from './transport.js';
 import { MOD, SIZE, alpha, icon } from './ui.js';
 
 const ROWS = 8; // rows of a list before it scrolls
@@ -573,17 +573,11 @@ export class Composer {
     cx.timer.after(SEARCH_MS, cx => {
       if (seq !== this.fileSeq) return;
       cx.spawn(async cx => {
-        let items = null;
-        try {
-          const args = dir
-            ? ['dirs', '--prefix', query, '--limit', '40']
-            : ['files', '--query', query, '--limit', '40'];
-          if (this.v.cwd) args.push('--cwd', this.v.cwd);
-          items =
-            (await bridgeJson(this.session.machine, args, 15000)).items ?? null;
-        } catch {
-          items = null;
-        }
+        const args = dir
+          ? ['dirs', '--prefix', query, '--limit', '40']
+          : ['files', '--query', query, '--limit', '40'];
+        if (this.v.cwd) args.push('--cwd', this.v.cwd);
+        let items = (await this.session.far(args, 15000)).data?.items ?? null;
         if (!items) return;
         // The session's agents can be named the same way: @agent-<name>.
         const q = query.toLowerCase();
@@ -682,19 +676,20 @@ export class Composer {
     if (s && !this.text()) this.setText(s, cx);
   }
 
-  // The folder's prompts from Claude Code's history file, read once; `then` when they came.
+  // The folder's prompts from Claude Code's history file, read once; `then` when the
+  // answer came. One that did not come (the call failed, or the app dropped it) leaves
+  // the pane with its own prompts for now: the folder's are asked for again at the next
+  // walk that starts from the box's own text.
   loadPrompts(cx, then) {
     if (this.prompts || this.loadingPrompts || checking()) return;
     const args = ['prompts', '--limit', '300'];
     if (this.v.cwd) args.push('--cwd', this.v.cwd);
-    this.loadingPrompts = bridgeJson(this.session.machine, args, 15000).then(
-      r => r.prompts ?? [],
-      () => []
-    );
+    this.loadingPrompts = this.session.far(args, 15000);
     cx.spawn(async cx => {
-      this.prompts = await this.loadingPrompts;
+      const got = await this.loadingPrompts;
       this.loadingPrompts = null;
-      then?.(cx);
+      this.prompts = got.ok ? (got.data.prompts ?? []) : null;
+      then?.(cx, !got.ok);
       cx.notify();
     });
   }
@@ -714,10 +709,11 @@ export class Composer {
   }
 
   // Up and down in an empty box walk the prompts typed before in this folder.
-  walkHistory(by, cx) {
+  // `unread`: the folder's prompts could not be read just now: this walk goes without them.
+  walkHistory(by, cx, unread = false) {
     if (this.text() && !this.past) return;
-    if (!this.prompts) {
-      this.loadPrompts(cx, cx => this.walkHistory(by, cx));
+    if (!this.prompts && !unread && !this.past) {
+      this.loadPrompts(cx, (cx, failed) => this.walkHistory(by, cx, failed));
       return;
     }
     const list = this.earlier();

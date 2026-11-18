@@ -8,10 +8,12 @@ import test from 'node:test';
 const { Session } = await import('../mod/transport.js');
 
 // One far side: answers by the kind of call, and remembers the kinds it saw.
-function farSide({ status, send }) {
+// `bridge`: answers of the bridge's one-shot commands by their verb (LOST: never answered).
+const LOST = Symbol('lost');
+function farSide({ status, send, bridge = {} }) {
   const calls = [];
   globalThis.__exec = async (_cmd, args) => {
-    const bridgeVerb = args.find(a => ['status', 'ensure'].includes(a));
+    const bridgeVerb = args.find(a => ['status', 'ensure', ...Object.keys(bridge)].includes(a));
     const kind = bridgeVerb ?? (args.includes('-S') ? (args.includes('--wait') ? 'tail' : 'send') : 'boot');
     calls.push(kind);
     const out = value => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
@@ -20,6 +22,12 @@ function farSide({ status, send }) {
       return out(status);
     }
     if (kind === 'ensure') return out({ started: false, meta: {} });
+    if (kind in bridge) {
+      if (bridge[kind] === LOST) return new Promise(() => {});
+      if (bridge[kind] instanceof Error) return { code: 1, stdout: '', stderr: bridge[kind].message };
+      return out(bridge[kind]);
+    }
+    if (kind === 'send' && send === LOST) return new Promise(() => {});
     if (kind === 'send') return out(typeof send === 'function' ? send(calls) : send);
     if (kind === 'tail') return { code: 0, stdout: '{"from":0,"o":0,"alive":false,"g":0}\n', stderr: '' };
     return { code: 0, stdout: '/x/bridge_abc.py', stderr: '' };
@@ -106,4 +114,129 @@ test('a message whose send failed keeps its uuid when sent again unchanged', asy
   assert.equal(s.unsent, null);
   // Changed text is a new message.
   assert.notEqual(await s.user({ text: 'hello again' }), first);
+});
+
+// -- a question for Claude Code: one shape for whatever comes of it ----------------------------
+
+const answer = response => ({ ok: true, request_id: 'r', response: { subtype: 'success', response }, timeout: false });
+
+test('ask: an answer is { ok, data }', async () => {
+  const calls = farSide({ status: {}, send: answer({ mode: 'plan' }) });
+  assert.deepEqual(await session().ask({ subtype: 'get_status' }), { ok: true, data: { mode: 'plan' } });
+  assert.deepEqual(calls.filter(c => c !== 'boot'), ['send']);
+  // An answer with nothing in it is still an answer.
+  farSide({ status: {}, send: { ok: true, response: { subtype: 'success' } } });
+  assert.deepEqual(await session().ask({ subtype: 'interrupt' }), { ok: true, data: {} });
+});
+
+test('ask: the wait goes to the daemon with the request', async () => {
+  let sent = null;
+  globalThis.__exec = async (_c, args) => {
+    if (args.includes('-S')) {
+      sent = JSON.parse(Buffer.from(args[5], 'base64').toString());
+      return { code: 0, stdout: JSON.stringify(answer({})), stderr: '' };
+    }
+    return { code: 0, stdout: '/x/bridge_abc.py', stderr: '' };
+  };
+  await session().ask({ subtype: 'get_usage' }, { wait: 25 });
+  assert.deepEqual(sent, { op: 'control', request: { subtype: 'get_usage' }, wait: 25 });
+});
+
+test('ask: no answer in time is an error, never a success', async () => {
+  farSide({ status: {}, send: { ok: true, request_id: 'r', response: null, timeout: true } });
+  assert.deepEqual(await session().ask({ subtype: 'set_model' }), { error: 'no answer' });
+});
+
+test('ask: an error answer carries its words and its code', async () => {
+  farSide({
+    status: {},
+    send: { ok: true, response: { subtype: 'error', error: 'busy', error_code: 'reload_plugins_busy' } },
+  });
+  assert.deepEqual(await session().ask({ subtype: 'reload_plugins' }), {
+    error: 'busy',
+    code: 'reload_plugins_busy',
+  });
+  farSide({ status: {}, send: { ok: true, response: { subtype: 'error' } } });
+  assert.deepEqual(await session().ask({ subtype: 'x' }), { error: 'refused', code: null });
+});
+
+test('ask: a sleeping conversation is left asleep, and woken only when told to', async () => {
+  const calls = farSide({ status: {}, send: DEAD });
+  assert.deepEqual(await session().ask({ subtype: 'get_usage' }), { asleep: true, handedOff: false });
+  assert.ok(!calls.includes('ensure'), calls.join(','));
+  let n = 0;
+  const woken = farSide({ status: {}, send: () => ((n += 1) === 1 ? DEAD : answer({ fine: true })) });
+  assert.deepEqual(await session().ask({ subtype: 'set_model' }, { wake: true }), {
+    ok: true,
+    data: { fine: true },
+  });
+  assert.deepEqual(woken.filter(c => c !== 'boot'), ['send', 'ensure', 'send']);
+});
+
+test('ask: a conversation handed to a terminal is never started for a question', async () => {
+  const calls = farSide({ status: {}, send: DEAD });
+  const s = session();
+  s.handedOff = true;
+  assert.deepEqual(await s.ask({ subtype: 'set_model' }, { wake: true }), {
+    asleep: true,
+    handedOff: true,
+  });
+  assert.ok(!calls.includes('ensure'), calls.join(','));
+  assert.equal(s.handedOff, true);
+});
+
+test('ask: a call that fails or is dropped is an error, and nothing is thrown', async () => {
+  farSide({ status: {}, send: { ok: false, error: 'Claude Code is not running' } });
+  assert.deepEqual(await session().ask({ subtype: 'x' }), { error: 'Claude Code is not running' });
+  // Dropped by the app: nothing ever comes back. The session's clock ends the wait.
+  farSide({ status: {}, send: LOST });
+  const s = session();
+  const pending = s.ask({ subtype: 'x' }, { wait: 5 });
+  await new Promise(resolve => setImmediate(resolve));
+  s.tick(Date.now() + 10 * 60 * 1000);
+  assert.deepEqual(await pending, { error: 'no answer (sending)' });
+});
+
+test('ask: a recorded conversation has nobody to ask', async () => {
+  const calls = farSide({ status: {}, send: answer({}) });
+  const s = session();
+  s.recorded = true;
+  const got = await s.ask({ subtype: 'get_usage' }, { wake: true });
+  assert.equal(got.recorded, true);
+  assert.match(got.error, /recorded conversation/);
+  assert.deepEqual(calls, []);
+});
+
+test('whyNot: what to say when there was no answer', async () => {
+  const { whyNot } = await import('../mod/transport.js');
+  assert.equal(whyNot({ error: 'busy' }), 'busy');
+  assert.equal(whyNot({ asleep: true, handedOff: false }), 'the conversation is asleep');
+  assert.match(whyNot({ asleep: true, handedOff: true }), /in a terminal/);
+});
+
+// -- one of the bridge's one-shot commands -------------------------------------------------------
+
+test('far: an answer is { ok, data }; a failure is { error }', async () => {
+  const calls = farSide({ status: {}, bridge: { sessions: { sessions: [{ id: 'A' }] } } });
+  assert.deepEqual(await session().far(['sessions', '--limit', '5']), {
+    ok: true,
+    data: { sessions: [{ id: 'A' }] },
+  });
+  assert.deepEqual(calls.filter(c => c !== 'boot'), ['sessions']);
+  farSide({ status: {}, bridge: { sessions: new Error('ssh: connection lost') } });
+  assert.deepEqual(await session().far(['sessions']), { error: 'ssh: connection lost' });
+});
+
+test('far: a call the app dropped ends at its deadline', async () => {
+  farSide({ status: {}, bridge: { prompts: LOST } });
+  const s = session();
+  const pending = s.far(['prompts', '--limit', '300'], 15000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(s.calls.size, 1);
+  // Not before its own deadline (the call's timeout and a little more).
+  s.tick(Date.now() + 15000);
+  assert.equal(s.calls.size, 1);
+  s.tick(Date.now() + 22000);
+  assert.deepEqual(await pending, { error: 'no answer (prompts)' });
+  assert.equal(s.calls.size, 0);
 });

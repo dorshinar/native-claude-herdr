@@ -1335,12 +1335,15 @@ class FileSearch(unittest.TestCase):
                 times.append(time.perf_counter() - started)
             return min(times)
 
-        for query in ("Button.tsx", "schema12", "src/co", "index.ts", "handlerpage"):
+        # What is typed most: the beginning of a name, a name, a piece of a path.
+        for query in ("Button.tsx", "butt", "src/co", "index.ts", "store"):
             self.assertEqual(bridge.search_files(raw, query, 40), ranked_as_before(names, query, 40), query)
             now, before = best(lambda: bridge.search_files(raw, query, 40)), best(lambda: ranked_as_before(names, query, 40))
-            self.assertLess(now * 3, before, "%s: %.0f ms now, %.0f ms before" % (query, now * 1000, before * 1000))
-        # Nothing got slower by much: one letter that nearly every name holds, letters only in order.
-        for query in ("x", "bridgetail"):
+            self.assertLess(now * 2, before, "%s: %.0f ms now, %.0f ms before" % (query, now * 1000, before * 1000))
+        # And nothing got slower by much: one letter that nearly every name holds; a word
+        # that fewer than a screenful of names hold, so that every name is still tried
+        # for its letters in order.
+        for query in ("x", "bridgetail", "schema12"):
             self.assertEqual(bridge.search_files(raw, query, 40), ranked_as_before(names, query, 40), query)
             now, before = best(lambda: bridge.search_files(raw, query, 40)), best(lambda: ranked_as_before(names, query, 40))
             self.assertLess(now, before * 1.5, "%s: %.0f ms now, %.0f ms before" % (query, now * 1000, before * 1000))

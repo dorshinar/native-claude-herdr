@@ -8,7 +8,7 @@ The mod never holds a connection: it calls this file's short commands through `e
 
   ensure <slot> --cwd DIR [...]     start the daemon if it is not running; print its state
   tail <slot> <offset> [--wait S]   new log bytes from <offset>; blocks until there are some
-  send <slot> <base64 json>         one command for the daemon (user message, control, ...)
+  send <slot> <base64 json|@file>   one command for the daemon (user message, control, ...)
   status <slot> | stop <slot> | list
   sessions --cwd DIR                resumable sessions of a folder
   prompts --cwd DIR                 prompts typed before in a folder (for the up arrow)
@@ -136,29 +136,119 @@ def config_file(env=None):
     return os.path.join(home, ".claude.json") if home else os.path.expanduser("~/.claude.json")
 
 
-def folder_trusted(cwd, env=None):
-    """Whether the person has said this folder, or one above it, may be worked in. A
-    terminal asks once per folder before Claude Code reads the project's settings, hooks
-    and status line and may run them; a headless session reads them unasked. So the daemon
-    asks: Claude Code's own record of the answers counts, and the pane's own list."""
-    projects = (read_json(config_file(env), {}) or {}).get("projects") or {}
-    mine = read_json(os.path.join(STATE, "trusted.json"), []) or []
-    at = os.path.realpath(cwd)
+def home_folder():
+    return os.path.realpath(os.path.expanduser("~"))
+
+
+def above_home(path):
+    """Whether a folder is the home folder or holds it. Trust is never kept for such a
+    folder and never read from one: it would cover every folder below, for good. (Claude
+    Code keeps the home folder's trust for one session; a fresh clone under it asks.)"""
+    home = home_folder()
+    return path == home or home.startswith(path.rstrip("/") + "/")
+
+
+def repo_root(at):
+    """The nearest folder, from `at` upwards, that holds a .git: a repository's root, or
+    the root of one of its linked worktrees. None outside a repository."""
     while True:
-        if (projects.get(at) or {}).get("hasTrustDialogAccepted") or at in mine:
-            return True
+        if os.path.lexists(os.path.join(at, ".git")):
+            return at
         up = os.path.dirname(at)
         if up == at:
-            return False
+            return None
         at = up
 
 
+def main_repo(root):
+    """For the root of a linked worktree, the root of the repository it belongs to: Claude
+    Code keeps one record of trust for both. `root` itself for anything else. The link is
+    believed only when it holds from both ends (the repository names this folder back),
+    or any folder could call itself a worktree of a trusted repository."""
+    try:
+        with open(os.path.join(root, ".git"), "r", encoding="utf-8") as f:
+            first = f.read(4096).strip()
+        if not first.startswith("gitdir:"):
+            return root
+        link = os.path.normpath(os.path.join(root, first[7:].strip()))
+        with open(os.path.join(link, "commondir"), "r", encoding="utf-8") as f:
+            common = os.path.normpath(os.path.join(link, f.read(4096).strip()))
+        if os.path.dirname(link) != os.path.join(common, "worktrees"):
+            return root
+        with open(os.path.join(link, "gitdir"), "r", encoding="utf-8") as f:
+            back = os.path.normpath(os.path.join(link, f.read(4096).strip()))
+        if os.path.realpath(back) != os.path.join(os.path.realpath(root), ".git"):
+            return root
+        return os.path.realpath(os.path.dirname(common) if os.path.basename(common) == ".git" else common)
+    except (OSError, UnicodeDecodeError):
+        return root
+
+
+def trust_keys(cwd):
+    """The folders whose trust covers `cwd`, nearest first, as Claude Code reads its own
+    record: the folder and those above it up to its repository's root (and the repository
+    a linked worktree belongs to); outside a repository, every folder above it. A
+    repository does not inherit from what is around it. Never the home folder or one
+    that holds it."""
+    at = os.path.realpath(cwd)
+    root = repo_root(at)
+    keys = []
+    while not above_home(at):
+        keys.append(at)
+        up = os.path.dirname(at)
+        if at == root or up == at:
+            break
+        at = up
+    if keys and root:
+        main = main_repo(root)
+        if main not in keys and not above_home(main):
+            keys.append(main)
+    return keys
+
+
+def trusted_by(cwd, env=None, held=None):
+    """Who said that this folder may be worked in. A terminal asks once per folder before
+    Claude Code reads the project's settings, hooks and status line and may run them; a
+    headless session reads them unasked, so the daemon asks. "claude": Claude Code's own
+    record of the answers has it. A folder's path: the person said yes to that folder at
+    the pane's question (it is in the pane's list, or `held` by a daemon for its own life
+    because it could not be kept: the home folder). None: nobody did."""
+    at = os.path.realpath(cwd)
+    keys = trust_keys(at)
+    projects = (read_json(config_file(env), {}) or {}).get("projects") or {}
+    if any((projects.get(key) or {}).get("hasTrustDialogAccepted") for key in keys):
+        return "claude"
+    if held and held == at:
+        return held
+    mine = read_json(os.path.join(STATE, "trusted.json"), []) or []
+    return next((key for key in keys if key in mine), None)
+
+
+def folder_trusted(cwd, env=None, held=None):
+    return trusted_by(cwd, env, held) is not None
+
+
+def repository_of(cwd):
+    """The root of the repository a folder is inside, when that is another folder and one
+    whose trust can be kept: what a trust question should name, since a yes covers the
+    whole repository (as Claude Code's own question does). None otherwise."""
+    at = os.path.realpath(cwd)
+    root = repo_root(at)
+    main = main_repo(root) if root else None
+    return main if main and main != at and not above_home(main) and not above_home(at) else None
+
+
 def trust_folder(cwd):
+    """Keeps the person's yes for a folder, and says whether it did: the home folder's, or
+    that of a folder holding it, is not kept (see above_home)."""
+    at = os.path.realpath(cwd)
+    if above_home(at):
+        return False
     path = os.path.join(STATE, "trusted.json")
     mine = read_json(path, []) or []
-    at = os.path.realpath(cwd)
     if at not in mine:
         write_json(path, mine + [at])
+    return True
 
 
 def auto_is_default(env=None):
@@ -342,16 +432,34 @@ def find_claude_in(env):
 CUT = re.compile(r"\n… \[\d+ characters cut\] …\n")
 
 
-def uncut(given, whole):
-    """`given` with every string that `shrink` cut put back from `whole` (the same value
-    before it was logged). Anything the sender really changed stays as given."""
+def uncut(given, whole, blobs=None):
+    """`given` with everything `shrink` took out put back from `whole` (the same value
+    before it was logged, with pictures kept in `blobs`): the middle of long strings, the
+    bytes of pictures and documents. Anything the sender really changed stays as given."""
     if isinstance(given, str):
         return whole if isinstance(whole, str) and given != whole and CUT.search(given) else given
     if isinstance(given, dict) and isinstance(whole, dict):
-        return {k: uncut(v, whole[k]) if k in whole else v for k, v in given.items()}
-    if isinstance(given, list) and isinstance(whole, list) and len(given) == len(whole):
-        return [uncut(a, b) for a, b in zip(given, whole)]
+        out = {k: uncut(v, whole[k], blobs) if k in whole else v for k, v in given.items()}
+        if moved_out(given.get("source"), whole.get("source")):
+            out["source"] = whole["source"]
+        return out
+    if isinstance(given, list) and isinstance(whole, list):
+        if len(given) == len(whole):
+            return [uncut(a, b, blobs) for a, b in zip(given, whole)]
+        # Items came or went, so places say nothing: an item that is still the log's copy
+        # of one that was asked goes back whole.
+        copies = [(shrink(item, blobs), item) for item in whole]
+        return [next((item for copy, item in copies if copy == g), g) for g in given]
     return given
+
+
+def moved_out(shown, source):
+    """Whether `shown` is what `shrink` left of a picture's or a document's `source`: the
+    same kind of data, emptied, with its size noted."""
+    return (isinstance(shown, dict) and isinstance(source, dict) and source.get("type") == "base64"
+            and isinstance(source.get("data"), str) and source["data"] != ""
+            and shown.get("type") == "base64" and shown.get("data") == "" and "bytes" in shown
+            and shown.get("media_type") == source.get("media_type"))
 
 
 def shrink(value, blobs=None, limit=BIG):
@@ -466,7 +574,9 @@ def read_history(path, limit=600, leaf=None):
                 e = shown_entry(history_line(f.readline()) or {})
             except OSError:
                 e = None
-            if e is not None:
+            # Claude Code may rewrite the file between the two passes: whatever line begins
+            # at that place now is only taken when it is still the entry that was sought.
+            if e is not None and e.get("uuid") == uuid:
                 out.append({k: e[k] for k in KEEP_HISTORY_KEYS if k in e})
     return out, extras
 
@@ -532,8 +642,10 @@ def stop_other_holders(session_id, keep):
         if meta.get("session_id") != session_id or not daemon_pid(name):
             continue
         try:
-            talk(name, {"op": "stop"}, timeout=10)
-            for _ in range(60):
+            # Asked to wait: its Claude Code is gone when it answers (a daemon from before
+            # that could be asked answers at once, and is waited for below all the same).
+            talk(name, {"op": "stop", "wait": True}, timeout=15)
+            for _ in range(80):
                 if not daemon_pid(name):
                     break
                 time.sleep(0.1)
@@ -724,20 +836,28 @@ def cmd_prompts(args):
     print(json.dumps({"prompts": prompts}))
 
 
-def list_files(cwd, max_age=120):
-    """The folder's files (git's view of them when it is a repository), kept for two minutes:
-    listing a large monorepo takes over a second, and an "@" asks on every pause in typing."""
+# Git as the daemon runs it in the person's folder, which may not be trusted yet: a folder's
+# own .git/config can name commands. Of what is run here, `ls-files --others` starts the
+# folder's core.fsmonitor program (seen); `branch --show-current` starts nothing. Hooks and
+# the pager are turned off all the same, as Claude Code does for its own git calls.
+GIT = ("git", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null")
+
+
+def files_raw(cwd, max_age=120):
+    """The folder's files, one a line (git's view of them when it is a repository), as the
+    bytes of the list kept for two minutes: listing a large monorepo takes over a second,
+    and an "@" asks on every pause in typing."""
     cache_dir = os.path.join(STATE, "cache")
     cache = os.path.join(cache_dir, "files-%s.txt" % hashlib.sha1(cwd.encode("utf-8", "replace")).hexdigest()[:16])
     try:
         if time.time() - os.path.getmtime(cache) < max_age:
-            with open(cache, "r", encoding="utf-8", errors="replace") as f:
-                return f.read().split("\n")
+            with open(cache, "rb") as f:
+                return f.read()
     except OSError:
         pass
     names = []
     try:
-        res = subprocess.run(["git", "-C", cwd, "ls-files", "--cached", "--others", "--exclude-standard"],
+        res = subprocess.run([*GIT, "-C", cwd, "ls-files", "--cached", "--others", "--exclude-standard"],
                              capture_output=True, text=True, timeout=20)
         if res.returncode == 0:
             names = [n for n in res.stdout.split("\n") if n]
@@ -750,15 +870,20 @@ def list_files(cwd, max_age=120):
                 names.append(os.path.relpath(os.path.join(base, name), cwd))
             if len(names) > 50000:
                 break
+    raw = "\n".join(names).encode("utf-8", "replace")
     try:
         os.makedirs(cache_dir, exist_ok=True)
         tmp = "%s.%d" % (cache, os.getpid())
-        with open(tmp, "w", encoding="utf-8", errors="replace") as f:
-            f.write("\n".join(names))
+        with open(tmp, "wb") as f:
+            f.write(raw)
         os.replace(tmp, cache)
     except OSError:
         pass
-    return names
+    return raw
+
+
+def list_files(cwd, max_age=120):
+    return files_raw(cwd, max_age).decode("utf-8", "replace").split("\n")
 
 
 def cmd_dirs(args):
@@ -790,51 +915,135 @@ def cmd_dirs(args):
     print(json.dumps({"items": items, "cwd": cwd}))
 
 
+def name_score(low, query, loose):
+    """How well one name (lowered) answers a query: 0 its last part starts with it, 1 its
+    last part holds it, 2 its path holds it, 3 its letters are there in order (asked only
+    of queries of two letters and more); None when it does not answer it at all."""
+    base = low[low.rfind("/") + 1:]
+    if base.startswith(query):
+        return 0
+    if query in base:
+        return 1
+    if query in low:
+        return 2
+    if not loose:
+        return None
+    at = 0
+    for ch in query:
+        at = low.find(ch, at)
+        if at < 0:
+            return None
+        at += 1
+    return 3
+
+
+def search_files(raw, query, limit=40):
+    """The names in `raw` (the list's bytes, one name a line) that answer `query`, best
+    first (see name_score), then shorter first. A large repository has a couple of
+    hundred thousand names and this is asked at every pause in typing after an "@", so
+    the names are not scored one by one: one lowered copy of all the bytes is searched
+    for the query and only the lines that hold it are looked at. Names that merely have
+    its letters in order are sought only when those lines are too few to fill the list."""
+    query = query.lower()
+    if "\n" in query:
+        return []
+    if not query:
+        # Nothing typed yet: what lies in the folder itself.
+        names = raw.decode("utf-8", "replace").split("\n")
+        return [n for _, n in sorted((len(n), n) for n in names if n and "/" not in n)[:limit]]
+    loose = len(query) >= 2
+    scored = []
+
+    def top():
+        return [n for _, _, n in sorted(scored)[:limit]]
+
+    plain = raw.isascii()
+    if not plain:
+        # Names with letters beyond ASCII (git itself lists such names spelled out in
+        # ASCII; a folder that is no repository has them as they are): lowering them is
+        # more than lowering bytes, and a place counted in bytes is not one counted in
+        # letters. They are few: scored one by one, and passed over below.
+        for line in raw.split(b"\n"):
+            if line and not line.isascii():
+                name = line.decode("utf-8", "replace")
+                score = name_score(name.lower(), query, loose)
+                if score is not None:
+                    scored.append((score, len(name), name))
+    try:
+        q = query.encode("ascii")
+    except UnicodeEncodeError:
+        return top()  # no other name holds such a letter
+    # Every line begins after a line break, the first one too. Lowered bytes keep their places.
+    raw = b"\n" + raw
+    low = raw.lower()
+    size = len(low)
+
+    def line_at(at):
+        """The line around a place: where it begins and ends, and its name (None for one scored above)."""
+        end = low.find(b"\n", at)
+        if end < 0:
+            end = size
+        start = low.rfind(b"\n", 0, at) + 1
+        line = raw[start:end]
+        return start, end, line.decode("ascii") if plain or line.isascii() else None
+
+    if b"/" not in q:
+        # First only where the query begins a name's last part: when those alone fill the
+        # list, nothing else can be in it.
+        firsts = len(scored)
+        for lead in (b"\n" + q, b"/" + q):
+            at = low.find(lead)
+            while at >= 0:
+                start, end, name = line_at(at + 1)
+                if low.find(b"/", at + 1, end) < 0:
+                    if name is not None:
+                        scored.append((0, end - start, name))
+                    at = low.find(lead, end)
+                else:
+                    at = low.find(lead, at + 1)
+        if len([1 for entry in scored if entry[0] == 0]) >= limit:
+            scored = [entry for entry in scored if entry[0] == 0]
+            return top()
+        del scored[firsts:]
+    # Every line that holds the query, scored by where it holds it.
+    at = low.find(q)
+    while at >= 0:
+        start, end, name = line_at(at)
+        if name is not None:
+            base = low.rfind(b"/", start, end) + 1 or start
+            score = 0 if low.startswith(q, base) else 1 if low.find(q, base, end) >= 0 else 2
+            scored.append((score, end - start, name))
+        at = low.find(q, end)
+    if len(scored) >= limit or not loose:
+        return top()
+    # Too few: the names that have the query's letters in order, among those that do not hold it.
+    start = 0
+    for line in low.split(b"\n"):
+        at = 0
+        for ch in q:
+            at = line.find(ch, at)
+            if at < 0:
+                break
+            at += 1
+        if at >= 0 and line and q not in line and (plain or line.isascii()):
+            scored.append((3, len(line), raw[start:start + len(line)].decode("ascii")))
+        start += len(line) + 1
+    return top()
+
+
 def cmd_files(args):
     """File search under a folder for "@" mentions: names that start with the query first,
     then names that hold it, then paths that hold it, then loose matches."""
     cwd = os.path.abspath(os.path.expanduser(args.get("cwd") or os.getcwd()))
-    query = (args.get("query") or "").lower()
+    query = args.get("query") if isinstance(args.get("query"), str) else ""
     limit = int(args.get("limit") or 40)
     # From the list as it is, up to a day old: the daemon renews it after every turn, so an
     # "@" never waits for a large repository to be listed again.
-    names = list_files(cwd, max_age=86400 if not args.get("warm") else 120)
+    raw = files_raw(cwd, max_age=86400 if not args.get("warm") else 120)
     if args.get("warm"):
-        print(json.dumps({"count": len(names)}))
+        print(json.dumps({"count": raw.count(b"\n") + 1 if raw else 0}))
         return
-    scored = []
-    loose = len(query) >= 2
-    for name in names:
-        if not name:
-            continue
-        low = name.lower()
-        cut = low.rfind("/")
-        base = low[cut + 1:]
-        if not query:
-            if cut >= 0:
-                continue
-            score = 0
-        elif base.startswith(query):
-            score = 0
-        elif query in base:
-            score = 1
-        elif query in low:
-            score = 2
-        elif loose:
-            at = 0
-            for ch in query:
-                at = low.find(ch, at)
-                if at < 0:
-                    break
-                at += 1
-            if at < 0:
-                continue
-            score = 3
-        else:
-            continue
-        scored.append((score, len(name), name))
-    scored.sort()
-    print(json.dumps({"items": [n for _, _, n in scored[:limit]]}))
+    print(json.dumps({"items": search_files(raw, query, limit)}))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1091,6 +1300,20 @@ class Log:
             self.size += len(raw)
 
 
+# What is answered to a command that would start Claude Code while its daemon is ending.
+GOING = "this conversation is being put to sleep: send that again"
+
+
+class Sent:
+    """A request the daemon sent Claude Code, kept until its answer comes."""
+
+    def __init__(self, then, shown):
+        self.then = then  # what takes the answer here in the daemon, if anything does
+        self.shown = shown  # request and answer are in the log, for the pane to read
+        self.answer = None
+        self.answered = threading.Event()
+
+
 class Daemon:
     def __init__(self, slot, opts):
         self.slot = slot
@@ -1105,12 +1328,22 @@ class Daemon:
         # One daemon per slot: a second one (two panes starting it at once) leaves before
         # it touches the log or the socket of the first.
         self.lock = open(os.path.join(self.dir, "lock"), "a")
-        try:
-            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            raise SystemExit("slot %s already has a daemon" % slot)
+        # Tried for a second: a reader that asks whether the slot is held (every tail
+        # does, see slot_locked) holds the lock itself for the moment it takes to ask.
+        deadline = time.time() + 1.0
+        while True:
+            try:
+                fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.time() >= deadline:
+                    raise SystemExit("slot %s already has a daemon" % slot)
+                time.sleep(0.02)
         self.log = Log(os.path.join(self.dir, "events.jsonl"), os.path.join(self.dir, "blobs"))
         self.proc = None
+        self.reader = None  # the thread that reads what the running Claude Code says
+        self.starting = threading.RLock()  # held by whoever ends or starts Claude Code
+        self.sending = threading.Lock()  # one message of the person at a time
         self.stdin_lock = threading.Lock()
         self.session_id = opts.get("resume") or None
         self.model = None
@@ -1118,7 +1351,7 @@ class Daemon:
         self.title = None
         self.state = "starting"
         self.pending = {}  # request_id -> subtype, for requests Claude is waiting on
-        self.waiters = {}  # request_id -> [event, response]
+        self.sent = {}  # request_id -> Sent, for requests of the daemon that Claude has not answered
         self.rid = 0
         self.deltas = {}  # (parent, index, kind) -> [template, text]
         self.delta_order = []
@@ -1145,12 +1378,14 @@ class Daemon:
         self.background = 0
         self.env = None
         self.env_from = None
-        self.quiet = {}  # request ids whose answers are handled here and kept out of the log
         self.defaulted = None  # a mode the daemon itself asked for, until Claude Code confirms it
         self.written = []  # uuids of the person's messages handed to Claude Code (the last 200)
         self.asked = {}  # request id -> the whole input of a permission request
         self.scheduled = False  # the session has a schedule or a loop: it wakes by itself
         self.wants_trust = None  # what to start once the folder is trusted (a session id, or True)
+        self.trust_held = None  # a folder the person said yes to that is not kept beyond this daemon (home)
+        self.handed_off = None  # where the conversation went on when this daemon was stopped for it ("terminal")
+        self.serving = set()  # the threads that are answering a command right now
         self.reported = None
 
     def report(self, state, kind=None):
@@ -1182,7 +1417,7 @@ class Daemon:
             "session_id": self.session_id, "model": self.model, "mode": self.mode, "title": self.title,
             "state": self.state, "pending": list(self.pending.keys()), "started_at": self.started_at,
             "size": self.log.size, "seq": self.log.seq, "exit": self.exit, "opts": self.opts,
-            "background": self.background, "scheduled": self.scheduled,
+            "background": self.background, "scheduled": self.scheduled, "handed_off": self.handed_off,
             "file": os.path.abspath(__file__),
         }
 
@@ -1236,9 +1471,24 @@ class Daemon:
         argv += [str(a) for a in (o.get("args") or [])]
         return argv
 
+    def launch(self, argv, env):
+        """Claude Code's process, in the session's folder. (The tests start a stand-in here.)"""
+        return subprocess.Popen(argv, cwd=self.cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, bufsize=0, start_new_session=True)
+
     def spawn(self, resume):
+        """Starts Claude Code, on the conversation `resume` or on a new one. One start at a
+        time, whoever asks for it: see start_over."""
+        with self.starting:
+            # A daemon that is being stopped starts nothing more.
+            if not self.stopping:
+                self.start(resume)
+
+    def start(self, resume):
         self.spawns += 1
         self.pending.clear()
+        self.unanswered()
+        self.defaulted = None
         self.state = "starting"
         self.up.clear()
         self.exit = None
@@ -1252,11 +1502,12 @@ class Daemon:
             self.say("environment from %s, PATH has %d entries" % (self.env_from, len(self.env.get("PATH", "").split(":"))))
         # A folder nobody has trusted yet: Claude Code is not started in it (it would read
         # and may run the project's hooks and status line) until the person says so.
-        ran_in = dict(self.env or {}, **{str(k): str(v) for k, v in (self.opts.get("env") or {}).items()})
-        if not folder_trusted(self.cwd, ran_in):
+        # `root`: the repository the folder is in, for the question to name.
+        trusted = trusted_by(self.cwd, self.ran_in(), self.trust_held)
+        if trusted is None:
             self.state = "stopped"
             self.wants_trust = resume or True
-            self.note("untrusted", cwd=os.path.realpath(self.cwd))
+            self.note("untrusted", cwd=os.path.realpath(self.cwd), root=repository_of(self.cwd))
             self.say("waiting for the folder to be trusted: %s" % self.cwd)
             self.save()
             self.up.set()
@@ -1265,28 +1516,33 @@ class Daemon:
             # Its file is gone: Claude Code would refuse to resume it, at every try.
             self.note("history", session_id=resume, found=False, count=0)
             resume = None
-            self.session_id = None
-            self.opts.pop("resume", None)
+            self.forget()
         if resume:
+            # A conversation picked up here may still have a process in another pane's
+            # slot (that pane took it over, or its tab closed while Claude worked): two
+            # would write one session file. A copy writes a file of its own.
+            if not self.fork_next:
+                stop_other_holders(resume, self.slot)
             self.replay_history(resume, self.opts.get("at"))
         else:
             self.opts.pop("at", None)
         argv = self.argv(resume)
-        env = dict(self.env)
+        env = self.ran_in()
         # File checkpoints, so that code can be rewound to before a message (off by default
         # for a headless session).
         env.setdefault("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "1")
         # Claude Code says when a turn starts and ends, whoever started it (a schedule, a
         # watch, a task that finished): the daemon must not take such a turn for idleness.
         env.setdefault("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1")
-        for key, value in (self.opts.get("env") or {}).items():
-            env[str(key)] = str(value)
+        if self.stopping:
+            # Told to end while this start was under way (asking the shell takes seconds).
+            self.up.set()
+            return
         self.note("spawn", argv=argv[1:], cwd=self.cwd, resume=resume, claude=argv[0], env_from=self.env_from,
                   model=self.opts.get("model"), home=os.path.expanduser("~"))
         self.say("starting claude%s in %s" % (" (resume %s)" % resume if resume else "", self.cwd))
         try:
-            self.proc = subprocess.Popen(argv, cwd=self.cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.PIPE, bufsize=0, start_new_session=True)
+            self.proc = self.launch(argv, env)
         except Exception as e:
             self.proc = None
             self.state = "exited"
@@ -1298,21 +1554,169 @@ class Daemon:
             return
         self.up.set()
         proc = self.proc
-        threading.Thread(target=self.read_stdout, args=(proc,), daemon=True).start()
+        self.reader = threading.Thread(target=self.read_stdout, args=(proc,), daemon=True)
+        self.reader.start()
         threading.Thread(target=self.read_stderr, args=(proc,), daemon=True).start()
         self.save()
         # The session answers `initialize` with its commands, models and account: logged for the pane.
         # perTaskStopAffordance: the pane can stop each background task by itself, so a Stop
         # ends the turn and leaves background agents and commands running.
-        self.control({"subtype": "initialize", "perTaskStopAffordance": True})
+        hello = {"subtype": "initialize", "perTaskStopAffordance": True}
+        if trusted != "claude":
+            # The yes was given at the pane's question, and Claude Code's own record does
+            # not have it: without this it starts all the same, but leaves the project's
+            # .mcp.json servers, plugins and agent hooks off, and says nothing. Read once,
+            # in a process's first initialize; it then keeps the answer in its own record
+            # (the home folder's only for this session, so that one is told every time).
+            hello["workspaceTrust"] = {"accepted": True, "directory": trusted}
+        self.control(hello, then=self.initialized)
         # Its settings are large: only what the pane draws with is noted.
-        self.control({"subtype": "get_settings"}, quiet="settings")
+        self.control({"subtype": "get_settings"}, then=self.settings_read, shown=False)
         # How full the context is, for the meter: a resumed conversation has no turn to say so yet.
         if resume:
-            self.control({"subtype": "get_context_usage", "detail": "summary"}, quiet="context")
+            self.control({"subtype": "get_context_usage", "detail": "summary"}, then=self.context_read, shown=False)
         elif self.ask_where:
             self.ask_where = False
-            self.control({"subtype": "get_status"}, quiet="where")
+            self.control({"subtype": "get_status"}, then=self.where_read, shown=False)
+
+    def start_over(self, resume, reason=None, at=None, fork=False):
+        """Ends the Claude Code that runs and starts one: on the conversation `resume`
+        (ending at the entry `at`; as a copy with `fork`), or on a new conversation. The
+        one place where a process is replaced, and under the one lock every start takes:
+        a command that comes while another start is still under way (the daemon's first
+        one takes seconds) waits for it, and then ends what that one started. Without
+        this a sleeping pane woken by /clear ran two Claude Codes."""
+        with self.starting:
+            if self.stopping:
+                return
+            self.kill_claude()
+            self.fork_next = bool(fork) and bool(resume)
+            if resume and at:
+                self.opts["at"] = at
+            else:
+                self.opts.pop("at", None)
+            self.note("reset", resume=resume or None, reason=reason, at=at if resume else None)
+            if resume:
+                self.session_id = resume
+            else:
+                self.forget()
+            self.spawn(resume or None)
+
+    def forget(self):
+        """The slot holds no conversation any more: a new one begins. A daemon started
+        again before that one's first turn must not pick the old one up."""
+        self.session_id = None
+        self.title = None
+        self.opts.pop("resume", None)
+        self.opts.pop("at", None)
+
+    def running(self):
+        return bool(self.proc) and self.proc.poll() is None
+
+    def unanswered(self):
+        """Claude Code is gone: what it was asked gets no answer, and nobody waits for one."""
+        sent, self.sent = self.sent, {}
+        for one in sent.values():
+            one.answered.set()
+
+    def ran_in(self):
+        """The environment Claude Code runs in: the person's shell's, and what the pane's
+        options add to it."""
+        return dict(self.env or {}, **{str(k): str(v) for k, v in (self.opts.get("env") or {}).items()})
+
+    # -- answers to the daemon's own requests (each named where its request is sent) ----------
+
+    def initialized(self, resp):
+        """`initialize` says how the session stands: a resumed one is idle from the start."""
+        inner = resp.get("response") if resp.get("subtype") == "success" else None
+        if not isinstance(inner, dict):
+            return
+        if inner.get("session_state") and self.state == "starting":
+            self.state = inner["session_state"]
+        if inner.get("current_permission_mode"):
+            self.mode = inner["current_permission_mode"]
+        if "workspace_trust_recorded" in inner:
+            # Not recorded: the home folder (trusted for this session only), or a folder
+            # the yes was not given for (a plain folder below the one that was named).
+            self.say("the folder's trust was told to Claude Code: %s" % ("recorded" if inner["workspace_trust_recorded"] else "not recorded"))
+        self.save()
+
+    def settings_read(self, resp):
+        eff = ((resp.get("response") or {}).get("effective") or {}) if resp.get("subtype") == "success" else {}
+        applied = (resp.get("response") or {}).get("applied") or {}
+        self.status_line = eff.get("statusLine") if isinstance(eff.get("statusLine"), dict) else None
+        self.settings_known = True
+        threading.Thread(target=self.note_branch, daemon=True).start()
+        if self.status_waiting is not None:
+            waiting, self.status_waiting = self.status_waiting, None
+            threading.Thread(target=self.run_status_line, args=(waiting,), daemon=True).start()
+        default_mode = (eff.get("permissions") or {}).get("defaultMode")
+        self.note("settings", spinnerVerbs=eff.get("spinnerVerbs"), spinnerTipsEnabled=eff.get("spinnerTipsEnabled"),
+                  effort=applied.get("effort") or eff.get("effortLevel"), outputStyle=eff.get("outputStyle"),
+                  model=applied.get("model"), defaultMode=default_mode, statusLine=bool(eff.get("statusLine")))
+        # The person's own defaults: model and effort Claude Code takes from the
+        # settings by itself. The mode it does not, headless: a pane that named none,
+        # with no defaultMode set, starts where a terminal would.
+        # Only on a real answer (a failed one says nothing about defaultMode), and
+        # never kept as the person's choice: it is worked out again at every start.
+        if (resp.get("subtype") == "success" and not self.opts.get("mode") and not default_mode
+                and self.mode in (None, "default") and auto_is_default(self.ran_in())):
+            self.defaulted = "auto"
+            self.control({"subtype": "set_permission_mode", "mode": "auto"}, then=self.mode_defaulted, shown=False)
+
+    def mode_defaulted(self, resp):
+        """The answer to the daemon's own "start in auto". Taken: the `status` event right
+        behind it finds `defaulted` and so does not keep the mode as the person's choice.
+        Refused: nothing of the daemon's stands, and the same mode chosen by the person
+        later is theirs."""
+        inner = resp.get("response") if resp.get("subtype") == "success" else None
+        if isinstance(inner, dict) and inner.get("mode") == self.defaulted:
+            self.mode = inner["mode"]
+        else:
+            self.defaulted = None
+
+    def context_read(self, resp):
+        inner = (resp.get("response") or {}) if resp.get("subtype") == "success" else {}
+        if inner.get("maxTokens"):
+            self.note("context", totalTokens=inner.get("totalTokens"), maxTokens=inner.get("maxTokens"))
+
+    def where_read(self, resp):
+        """A session started with --worktree works in the worktree's folder: the daemon
+        moves there too, so later starts need no flag."""
+        sections = ((resp.get("response") or {}).get("sections") or []) if resp.get("subtype") == "success" else []
+        where = next((row.get("value") for sec in sections for row in sec.get("rows") or [] if row.get("label") == "cwd"), None)
+        if where and os.path.isdir(where) and where != self.cwd:
+            self.moved_to(where, worktree=True)
+
+    def moved_to(self, cwd, noted=True, **how):
+        """The session works in another folder from now on, and so do later starts."""
+        self.cwd = cwd
+        self.opts["cwd"] = cwd
+        self.opts["moved"] = True
+        self.save()
+        if noted:
+            self.note("moved", cwd=cwd, **how)
+        threading.Thread(target=self.note_branch, daemon=True).start()
+
+    def model_chosen(self, model, resp):
+        """A model the person chose stays chosen when Claude Code is started again, once
+        Claude Code took it: one it refused would be handed to every later start."""
+        if resp.get("subtype") != "success":
+            return
+        if model and model != "default":
+            self.opts["model"] = model
+        else:
+            self.opts.pop("model", None)
+        self.save()
+
+    def mode_chosen(self, resp):
+        """The same for a mode. (A mode that changes by itself is kept from the `status`
+        event; one asked for while it already stood brings no such event.)"""
+        inner = resp.get("response") if resp.get("subtype") == "success" else None
+        if isinstance(inner, dict) and inner.get("mode"):
+            self.mode = inner["mode"]
+            self.opts["mode"] = inner["mode"]
+            self.save()
 
     def replay_history(self, session_id, leaf=None):
         path = find_transcript(session_id, self.cwd)
@@ -1375,29 +1779,46 @@ class Daemon:
             proc.stdin.write(raw)
             proc.stdin.flush()
 
-    def control(self, request, wait=0, quiet=None):
+    def control(self, request, wait=0, then=None, shown=None):
+        """One request for Claude Code. `then` takes its answer here in the daemon. `shown`:
+        request and answer go into the log for the pane; not what the daemon asks for
+        itself, and not a question asked for a sheet, which is answered to the one who
+        asked and nowhere else (see is_private). With `wait`, the answer is waited for
+        that many seconds."""
         self.rid += 1
         rid = "mc-%d-%d" % (self.spawns, self.rid)
-        if quiet:
-            self.quiet[rid] = quiet
+        if shown is None:
+            shown = not is_private(request)
+        sent = self.sent[rid] = Sent(then, shown)
+        try:
             self.write({"type": "control_request", "request_id": rid, "request": request})
-            return {"request_id": rid}
-        waiter = None
-        if wait:
-            waiter = [threading.Event(), None]
-            self.waiters[rid] = waiter
-        # A question asked for a sheet is answered to the one who asked and nowhere else.
-        private = is_private(request)
-        if private:
-            self.quiet[rid] = "private"
-        self.write({"type": "control_request", "request_id": rid, "request": request})
-        if not private:
+        except Exception:
+            self.sent.pop(rid, None)
+            raise
+        if shown:
             self.log.append("u", {"type": "control_request", "request_id": rid, "request": request})
-        if not waiter:
+        if not wait:
             return {"request_id": rid}
-        waiter[0].wait(wait)
-        self.waiters.pop(rid, None)
-        return {"request_id": rid, "response": waiter[1], "timeout": waiter[1] is None}
+        sent.answered.wait(wait)
+        if sent.answer is None and not shown and self.sent.pop(rid, None):
+            # Nobody reads this answer any more (one that is shown is still the log's):
+            # Claude Code is told, and gives up what it can give up (a side question
+            # would otherwise run on for minutes).
+            self.withdraw(rid)
+        return {"request_id": rid, "response": sent.answer, "timeout": sent.answer is None}
+
+    def withdraw(self, rid):
+        try:
+            self.write({"type": "control_cancel_request", "request_id": rid})
+        except Exception:
+            pass
+
+    def settled(self, rid):
+        """A question of Claude Code's is over: answered from here, or withdrawn there."""
+        self.pending.pop(rid, None)
+        self.asked.pop(rid, None)
+        if not self.pending and self.state == "requires_action":
+            self.state = "running"
 
     def read_stderr(self, proc):
         err = io.BufferedReader(proc.stderr, 1 << 14)
@@ -1427,6 +1848,7 @@ class Daemon:
             self.state = "exited"
             self.exit = {"code": code}
             self.pending.clear()
+            self.unanswered()
             self.note("exit", code=code, session_id=self.session_id)
             self.report("idle" if code == 0 else "error")
             self.say("claude exited with %s" % code)
@@ -1489,7 +1911,11 @@ class Daemon:
                 self.title = msg.get("title") or self.title
                 changed = True
             elif sub == "background_tasks_changed":
-                self.background = len(msg.get("tasks") or [])
+                # Only what ends with this process counts: an `ambient` task is part of the
+                # session's furniture and an `off_host` one works somewhere else, so neither
+                # keeps the daemon from resting, being reaped or being replaced.
+                self.background = sum(1 for task in msg.get("tasks") or []
+                                      if isinstance(task, dict) and not task.get("ambient") and not task.get("off_host"))
         elif t == "control_request":
             self.pending[msg.get("request_id")] = (msg.get("request") or {}).get("subtype")
             if isinstance((msg.get("request") or {}).get("input"), dict):
@@ -1497,75 +1923,20 @@ class Daemon:
             self.state = "requires_action"
             changed = True
         elif t == "control_cancel_request":
-            self.pending.pop(msg.get("request_id"), None)
-            self.asked.pop(msg.get("request_id"), None)
-            if not self.pending and self.state == "requires_action":
-                self.state = "running"
+            self.settled(msg.get("request_id"))
             changed = True
         elif t == "control_response":
             resp = msg.get("response") or {}
-            what = self.quiet.pop(resp.get("request_id"), None)
-            if what == "settings":
-                eff = ((resp.get("response") or {}).get("effective") or {}) if resp.get("subtype") == "success" else {}
-                applied = (resp.get("response") or {}).get("applied") or {}
-                self.status_line = eff.get("statusLine") if isinstance(eff.get("statusLine"), dict) else None
-                self.settings_known = True
-                threading.Thread(target=self.note_branch, daemon=True).start()
-                if self.status_waiting is not None:
-                    waiting, self.status_waiting = self.status_waiting, None
-                    threading.Thread(target=self.run_status_line, args=(waiting,), daemon=True).start()
-                default_mode = (eff.get("permissions") or {}).get("defaultMode")
-                self.note("settings", spinnerVerbs=eff.get("spinnerVerbs"), spinnerTipsEnabled=eff.get("spinnerTipsEnabled"),
-                          effort=applied.get("effort") or eff.get("effortLevel"), outputStyle=eff.get("outputStyle"),
-                          model=applied.get("model"), defaultMode=default_mode, statusLine=bool(eff.get("statusLine")))
-                # The person's own defaults: model and effort Claude Code takes from the
-                # settings by itself. The mode it does not, headless: a pane that named none,
-                # with no defaultMode set, starts where a terminal would.
-                # Only on a real answer (a failed one says nothing about defaultMode), and
-                # never kept as the person's choice: it is worked out again at every start.
-                ran_in = dict(self.env or {}, **{str(k): str(v) for k, v in (self.opts.get("env") or {}).items()})
-                if (resp.get("subtype") == "success" and not self.opts.get("mode") and not default_mode
-                        and self.mode in (None, "default") and auto_is_default(ran_in)):
-                    self.defaulted = "auto"
-                    self.control({"subtype": "set_permission_mode", "mode": "auto"}, quiet="mode")
+            sent = self.sent.pop(resp.get("request_id"), None)
+            if sent:
+                if sent.then:
+                    sent.then(resp)
+                sent.answer = resp
+                sent.answered.set()
+            # Not for the log: an answer nobody here asked for or still waits for (it may
+            # be to a question for a sheet), and one the daemon or a sheet asked for.
+            if not sent or not sent.shown:
                 return
-            if what == "context":
-                inner = (resp.get("response") or {}) if resp.get("subtype") == "success" else {}
-                if inner.get("maxTokens"):
-                    self.note("context", totalTokens=inner.get("totalTokens"), maxTokens=inner.get("maxTokens"))
-                return
-            if what == "where":
-                # A session started with --worktree works in the worktree's folder: the
-                # daemon moves there too, so later starts need no flag.
-                sections = ((resp.get("response") or {}).get("sections") or []) if resp.get("subtype") == "success" else []
-                where = next((row.get("value") for sec in sections for row in sec.get("rows") or [] if row.get("label") == "cwd"), None)
-                if where and os.path.isdir(where) and where != self.cwd:
-                    self.cwd = where
-                    self.opts["cwd"] = where
-                    self.opts["moved"] = True
-                    self.save()
-                    self.note("moved", cwd=where, worktree=True)
-                    threading.Thread(target=self.note_branch, daemon=True).start()
-                return
-            if what == "private":
-                waiter = self.waiters.get(resp.get("request_id"))
-                if waiter:
-                    waiter[1] = resp
-                    waiter[0].set()
-                return
-            if what:
-                return
-            # `initialize` says how the session stands: a resumed one is idle from the start.
-            inner = resp.get("response") if resp.get("subtype") == "success" else None
-            if isinstance(inner, dict) and inner.get("session_state") and self.state == "starting":
-                self.state = inner["session_state"]
-                changed = True
-            if isinstance(inner, dict) and inner.get("current_permission_mode"):
-                self.mode = inner["current_permission_mode"]
-            waiter = self.waiters.get(resp.get("request_id"))
-            if waiter:
-                waiter[1] = resp
-                waiter[0].set()
         elif t == "result":
             if self.state != "requires_action":
                 self.state = "idle"
@@ -1620,9 +1991,15 @@ class Daemon:
                 pass
 
     def kill_claude(self):
-        proc = self.proc
-        if not proc or proc.poll() is not None:
-            return
+        """Ends Claude Code and comes back once it is gone and its last words are in the
+        log: what is noted next (a reset, a hand-over) then stands after its `exit`."""
+        proc, reader = self.proc, self.reader
+        if proc and proc.poll() is None:
+            self.end_process(proc)
+        if reader and reader is not threading.current_thread():
+            reader.join(3)
+
+    def end_process(self, proc):
         try:
             proc.stdin.close()
         except Exception:
@@ -1648,16 +2025,45 @@ class Daemon:
     # -- commands from the pane ---------------------------------------------------------------
 
     def user_message(self, cmd):
-        # A send whose answer was lost on the way is sent again under the same uuid.
-        if cmd.get("uuid") and cmd["uuid"] in self.written:
-            return {"ok": True, "again": True}
-        # Claude Code is gone but its daemon lives (it exited, or was stopped): a message
-        # starts it again, as the pane says it will.
-        if not self.stopping and (not self.proc or self.proc.poll() is not None) and self.state != "starting":
-            self.note("reset", resume=self.session_id or None, reason="wake")
-            self.spawn(self.session_id)
-        if getattr(self, "wants_trust", None):
-            return {"ok": False, "error": "this folder is not trusted yet: answer the question in the pane first"}
+        # One at a time: the same message sent again (its answer was lost on the way, or
+        # was slow to come while Claude Code started) waits for the first to be written
+        # or not, and is then known by its uuid.
+        with self.sending:
+            uuid = cmd.get("uuid")
+            if uuid and uuid in self.written:
+                return {"ok": True, "again": True}
+            if self.stopping:
+                return {"ok": False, "error": GOING}
+            self.wake()
+            if self.wants_trust:
+                return {"ok": False, "error": "this folder is not trusted yet: answer the question in the pane first"}
+            # Noted before the write, taken back when the write fails: the message can
+            # then be sent again.
+            if uuid:
+                self.written.append(uuid)
+                del self.written[:-200]
+            try:
+                self.write(self.user_frame(cmd))
+            except Exception:
+                if uuid in self.written:
+                    self.written.remove(uuid)
+                raise
+            self.log.append("u", {"type": "user", "uuid": uuid, "text": cmd.get("text") or "", "images": cmd.get("images") or [],
+                                  "files": cmd.get("files") or [], "local": cmd.get("local") or None})
+            if self.state in ("idle", "starting"):
+                self.state = "running"
+            return {"ok": True}
+
+    def wake(self):
+        """Claude Code is gone but its daemon lives (it exited, or was stopped): a message
+        starts it again, as the pane says it will. Looked at under the lock: while a
+        start is under way there is nothing to wake."""
+        with self.starting:
+            if not self.stopping and not self.running():
+                self.start_over(self.session_id, reason="wake", at=self.opts.get("at"))
+
+    def user_frame(self, cmd):
+        """A message of the person as Claude Code takes it: words, pictures, files named."""
         content = []
         for path in cmd.get("images") or []:
             try:
@@ -1680,15 +2086,7 @@ class Daemon:
             msg["uuid"] = cmd["uuid"]
         if cmd.get("priority"):
             msg["priority"] = cmd["priority"]
-        self.write(msg)
-        if cmd.get("uuid"):
-            self.written.append(cmd["uuid"])
-            del self.written[:-200]
-        self.log.append("u", {"type": "user", "uuid": cmd.get("uuid"), "text": cmd.get("text") or "", "images": cmd.get("images") or [],
-                              "files": files, "local": cmd.get("local") or None})
-        if self.state in ("idle", "starting"):
-            self.state = "running"
-        return {"ok": True}
+        return msg
 
     def watch_file(self):
         """What Claude is told that the stream does not carry: a Monitor's events start a
@@ -1743,7 +2141,7 @@ class Daemon:
     def note_branch(self):
         """The git branch of the session's folder, noted when it changes."""
         try:
-            done = subprocess.run(["git", "-C", self.cwd, "branch", "--show-current"], stdout=subprocess.PIPE,
+            done = subprocess.run([*GIT, "-C", self.cwd, "branch", "--show-current"], stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, timeout=4, env=self.env or None)
             name = done.stdout.decode("utf-8", "replace").strip() if done.returncode == 0 else ""
         except Exception:
@@ -1829,17 +2227,17 @@ class Daemon:
         if op == "bash":
             threading.Thread(target=self.run_shell, args=(cmd,), daemon=True).start()
             return {"ok": True}
+        if self.stopping and op in ("restart", "rewind", "trust"):
+            return {"ok": False, "error": GOING}
         if op == "control":
             req = cmd.get("request") or {}
-            # A mode or model the person chose stays chosen when Claude Code is started again.
-            if req.get("subtype") == "set_permission_mode" and req.get("mode"):
-                self.opts["mode"] = req["mode"]
+            then = None
+            if req.get("subtype") == "set_permission_mode":
+                then = self.mode_chosen
             elif req.get("subtype") == "set_model":
-                if req.get("model"):
-                    self.opts["model"] = req["model"]
-                else:
-                    self.opts.pop("model", None)
-            return dict(self.control(req, wait=float(cmd.get("wait") or 0)), ok=True)
+                model = req.get("model")
+                then = lambda resp: self.model_chosen(model, resp)  # noqa: E731
+            return dict(self.control(req, wait=float(cmd.get("wait") or 0), then=then), ok=True)
         if op == "respond":
             rid = cmd.get("request_id")
             if cmd.get("error"):
@@ -1847,19 +2245,21 @@ class Daemon:
             else:
                 answer = cmd.get("response") or {}
                 # The pane answers from the log's copy of the request, where long strings
-                # are cut: what was cut goes back in, or a long file would be written
-                # with its middle missing.
+                # are cut and pictures emptied: what was taken out goes back in, or a long
+                # file would be written with its middle missing. An input that comes back
+                # as it was asked is not sent at all: Claude Code then runs its own.
                 asked = self.asked.pop(rid, None)
                 if asked is not None and isinstance(answer.get("updatedInput"), dict):
-                    answer = dict(answer, updatedInput=uncut(answer["updatedInput"], asked))
+                    whole = uncut(answer["updatedInput"], asked, self.log.blobs)
+                    if whole == asked:
+                        answer = {k: v for k, v in answer.items() if k != "updatedInput"}
+                    else:
+                        answer = dict(answer, updatedInput=whole)
                 resp = {"subtype": "success", "request_id": rid, "response": answer}
-            self.asked.pop(rid, None)
             self.write({"type": "control_response", "response": resp})
-            self.pending.pop(rid, None)
+            self.settled(rid)
             if not self.pending:
                 self.report("working")
-            if not self.pending and self.state == "requires_action":
-                self.state = "running"
             self.log.append("u", {"type": "control_response", "response": resp})
             self.save()
             return {"ok": True}
@@ -1869,27 +2269,21 @@ class Daemon:
                 req["cancel_queued"] = True
             return dict(self.control(req, wait=float(cmd.get("wait") or 0)), ok=True)
         if op == "restart":
-            self.kill_claude()
-            self.worktree_next = cmd.get("worktree") or None
-            for key in ("model", "mode", "effort", "name", "continue", "args", "add_dirs"):
-                if key in cmd:
-                    self.opts[key] = cmd[key]
             resume = cmd.get("resume", True)
-            if resume is True:
-                resume = self.session_id
-            else:
-                self.opts.pop("at", None)
-                if resume:
-                    stop_other_holders(resume, self.slot)
-            if not resume:
-                self.session_id = None
-                self.title = None
-                # A daemon started again before the new conversation's first turn must
-                # not pick the old one up.
-                self.opts.pop("resume", None)
-            self.fork_next = bool(cmd.get("fork")) and bool(resume)
-            self.note("reset", resume=resume or None, reason=cmd.get("reason"))
-            self.spawn(resume or None)
+            # Looked up before anything ends: a name that is no conversation would end
+            # the running turn and leave an empty conversation behind.
+            if isinstance(resume, str) and not find_transcript(resume, self.cwd):
+                return {"ok": False, "error": "there is no conversation %s on this machine: nothing was changed" % resume}
+            with self.starting:
+                self.worktree_next = cmd.get("worktree") or None
+                for key in ("model", "mode", "effort", "name", "continue", "args", "add_dirs"):
+                    if key in cmd:
+                        self.opts[key] = cmd[key]
+                if resume is True:
+                    # The same conversation, cut where a rewind left it.
+                    self.start_over(self.session_id, cmd.get("reason"), at=self.opts.get("at"), fork=cmd.get("fork"))
+                else:
+                    self.start_over(resume or None, cmd.get("reason"), fork=cmd.get("fork"))
             return {"ok": True, "meta": self.meta()}
         if op == "statusline":
             threading.Thread(target=self.run_status_line, args=(cmd.get("input") or {},), daemon=True).start()
@@ -1919,27 +2313,23 @@ class Daemon:
                 if cmd.get("dry"):
                     return out
             if cmd.get("conversation"):
-                self.kill_claude()
-                self.fork_next = bool(cmd.get("fork")) and bool(parent)
-                if parent:
-                    self.opts["at"] = parent
-                else:
-                    self.opts.pop("at", None)
-                self.note("reset", resume=self.session_id if parent else None, reason="rewind", at=parent)
-                if not parent:
-                    self.session_id = None
-                    self.title = None
-                    self.opts.pop("resume", None)  # as /clear: not picked up again later
-                self.spawn(self.session_id if parent else None)
+                # Before the first message there is no conversation: a new one, as /clear.
+                self.start_over(self.session_id if parent else None, "rewind", at=parent, fork=cmd.get("fork"))
             return out
         if op == "trust":
             # The person's answer to "work in this folder?": remembered, and Claude starts.
-            if os.path.realpath(cmd.get("cwd") or "") != os.path.realpath(self.cwd):
+            # For the folder itself, or for the repository it is in (what the question named).
+            named = os.path.realpath(cmd["cwd"]) if isinstance(cmd.get("cwd"), str) and cmd["cwd"] else None
+            here = os.path.realpath(self.cwd)
+            if not named or named not in (here, repository_of(here)):
                 return {"ok": False, "error": "that is not this conversation's folder"}
-            trust_folder(self.cwd)
-            waiting = self.wants_trust
-            self.wants_trust = None
-            self.spawn(waiting if isinstance(waiting, str) else self.session_id)
+            if not trust_folder(named):
+                self.trust_held = named
+            with self.starting:
+                # Taken by one answer: the same answer come twice starts nothing more.
+                waiting, self.wants_trust = self.wants_trust, None
+                if waiting:
+                    self.spawn(waiting if isinstance(waiting, str) else self.session_id)
             return {"ok": True}
         if op == "cd":
             # /cd: Claude Code moves the session and its transcript file; the daemon follows,
@@ -1956,13 +2346,7 @@ class Daemon:
                 return {"ok": False, "error": resp.get("error") or "the folder could not be changed"}
             inner = resp.get("response") or {}
             if inner.get("status") == "ok" and inner.get("cwd"):
-                self.cwd = inner["cwd"]
-                self.opts["cwd"] = self.cwd
-                self.opts["moved"] = True
-                self.save()
-                if inner.get("changed"):
-                    self.note("moved", cwd=self.cwd)
-                threading.Thread(target=self.note_branch, daemon=True).start()
+                self.moved_to(inner["cwd"], noted=bool(inner.get("changed")))
             return {"ok": True, "result": inner}
         if op == "adddir":
             # /add-dir has no headless twin: the folder goes into the session's flag settings
@@ -1985,8 +2369,25 @@ class Daemon:
             self.detached_at = time.time()
             return {"ok": True}
         if op == "stop":
+            # The daemon ends, and Claude Code with it, within a second or so. Asked to
+            # `wait`, the answer comes once Claude Code is gone: whoever continues the
+            # conversation elsewhere must not start a second process on its file.
+            # `handoff` says where it goes on ("terminal"): noted in the log, after
+            # Claude Code's own end, for any pane that reads the log before the next start.
+            handoff = str(cmd["handoff"])[:40] if cmd.get("handoff") else None
             self.stopping = True
-            return {"ok": True}
+            if not cmd.get("wait") and not handoff:
+                return {"ok": True}
+            with self.starting:
+                self.kill_claude()
+                if handoff and not self.handed_off:
+                    self.handed_off = handoff
+                    self.note("handed_off", to=handoff, session_id=self.session_id)
+                    self.save()
+            reply = {"ok": True, "gone": not self.running(), "session_id": self.session_id}
+            if handoff:
+                reply["handed_off"] = handoff
+            return reply
         if op == "status":
             return {"ok": True, "meta": self.meta()}
         return {"ok": False, "error": "unknown op %r" % (op,)}
@@ -2003,26 +2404,45 @@ class Daemon:
 
     def from_claude(self, conn):
         """Whether the process on the other end was started by this session's Claude Code
-        (a command it ran, a script of a tool). Such a caller could answer the session's own
-        permission questions or switch its mode: the socket is the person's, not Claude's.
-        A process that left Claude's process group on purpose is not caught: this stops the
+        (a command it ran, a script of a tool), or by this daemon in any other way. Such a
+        caller could answer the session's own permission questions or switch its mode: the
+        socket is the person's, not Claude's. Told by its parents: Claude Code runs each
+        command in a session and a process group of the command's own, so those say
+        nothing. The pane's own senders come through herdr-core or ssh, never from here.
+        A caller that is gone already is refused too: a sender waits for its answer, and
+        of one that left nothing can be read any more. A process that cut itself loose on
+        purpose (its parent ended, so it belongs to init) is not caught: this stops the
         accident and the easy path, not a determined program of the same user."""
+        try:
+            pid = peer_pid(conn)
+        except Exception:
+            pid = 0
+        if not pid:
+            return False  # nothing is known about the caller: as before
+        if pid == os.getpid():
+            return False
+        watch = peer_handle(conn)
+        try:
+            parents = parents_of(pid)
+            # Still the process that connected, not another that got its number since.
+            if parents is None or (watch is not None and ended(watch)):
+                return True
+        finally:
+            if watch is not None:
+                os.close(watch)
         proc = self.proc
+        mine = [os.getpid()] + ([proc.pid] if proc and proc.poll() is None else [])
+        if any(p in parents for p in mine):
+            return True
         if not proc or proc.poll() is not None:
             return False
         try:
-            if hasattr(socket, "SO_PEERCRED"):
-                import struct
-                pid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))[0]
-            else:
-                pid = struct_pid(conn)
-            if not pid:
-                return False
             return os.getsid(pid) == os.getsid(proc.pid) or os.getpgid(pid) == os.getpgid(proc.pid)
         except Exception:
             return False
 
     def serve_one(self, conn):
+        self.serving.add(threading.current_thread())
         try:
             conn.settimeout(120)
             buf = b""
@@ -2047,6 +2467,7 @@ class Daemon:
                 conn.close()
             except Exception:
                 pass
+            self.serving.discard(threading.current_thread())
 
     def run(self):
         sock_path = os.path.join(self.dir, "sock")
@@ -2069,19 +2490,29 @@ class Daemon:
                 except OSError:
                     pass
         self.note("bridge", version=VERSION, pid=os.getpid(), cwd=self.cwd)
+        # The slot's state is this daemon's from here on: what the one before left in the
+        # file (stopped, handed over) is not read as how things stand while this one starts.
+        self.save()
         self.say("my-claude bridge, slot %s, pid %d. The pane reads %s" % (self.slot, os.getpid(), self.log.path))
         threading.Thread(target=self.flusher, daemon=True).start()
-        threading.Thread(target=self.serve_socket, args=(server,), daemon=True).start()
-        threading.Thread(target=tidy_state, args=(self.slot,), daemon=True).start()
-        threading.Thread(target=self.watch_file, daemon=True).start()
-        self.spawn(self.session_id)
 
         def on_term(_sig, _frame):
             self.stopping = True
 
-        signal.signal(signal.SIGTERM, on_term)
-        signal.signal(signal.SIGINT, on_term)
-        signal.signal(signal.SIGHUP, on_term)
+        # Before the first start: a daemon told to end while it starts Claude Code (the
+        # pane ends a terminal whose name it needs) must still end Claude Code with it.
+        # (Signals are the main thread's: a daemon that a test runs on another has none.)
+        if threading.current_thread() is threading.main_thread():
+            signal.signal(signal.SIGTERM, on_term)
+            signal.signal(signal.SIGINT, on_term)
+            signal.signal(signal.SIGHUP, on_term)
+        # The first start holds the lock from before the socket answers: a command that
+        # comes at once (the pane sends as soon as the socket is there) waits for it.
+        with self.starting:
+            threading.Thread(target=self.serve_socket, args=(server,), daemon=True).start()
+            threading.Thread(target=tidy_state, args=(self.slot,), daemon=True).start()
+            threading.Thread(target=self.watch_file, daemon=True).start()
+            self.spawn(self.session_id)
         while not self.stopping:
             time.sleep(1.0)
             try:
@@ -2096,7 +2527,8 @@ class Daemon:
                 self.say("nobody has looked for %d s: stopping" % int(quiet))
                 break
         self.stopping = True
-        self.kill_claude()
+        with self.starting:
+            self.kill_claude()
         self.state = "stopped"
         self.note("bridge_exit")
         self.save()
@@ -2109,19 +2541,91 @@ class Daemon:
             os.unlink(os.path.join(self.dir, "pid"))
         except OSError:
             pass
+        # Answers still on their way out leave first (the one to "stop, and wait" above
+        # all): the threads that write them end with the process.
+        deadline = time.time() + 3
+        for thread in list(self.serving):
+            thread.join(max(0.0, deadline - time.time()))
 
 
 # ---------------------------------------------------------------------------------------------
 # The short commands
 
 
-def struct_pid(conn):
-    """The peer's pid on macOS (LOCAL_PEERPID), 0 when it cannot be read."""
+def peer_pid(conn):
+    """The pid of the process on the other end of a unix socket, as it was when it
+    connected; 0 when it cannot be told."""
+    import struct
+    if hasattr(socket, "SO_PEERCRED"):
+        return struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))[0]
     try:
-        import struct
+        # macOS: LOCAL_PEERPID.
         return struct.unpack("i", conn.getsockopt(0, 0x002, struct.calcsize("i")))[0]
     except Exception:
         return 0
+
+
+def peer_handle(conn):
+    """A handle on the process that connected (Linux 6.5 and later: SO_PEERPIDFD), which
+    tells whether that very process still lives; None where there is none."""
+    # The option's number where python has no name for it: 77 on the common machines
+    # (another number means something else on a few rare ones, so only on these).
+    option = getattr(socket, "SO_PEERPIDFD", 77 if os.uname().machine in ("x86_64", "aarch64", "arm64") else None)
+    if not sys.platform.startswith("linux") or option is None:
+        return None
+    try:
+        import struct
+        return struct.unpack("i", conn.getsockopt(socket.SOL_SOCKET, option, struct.calcsize("i")))[0]
+    except Exception:
+        return None
+
+
+def ended(handle):
+    import select
+    try:
+        return bool(select.select([handle], [], [], 0)[0])
+    except Exception:
+        return False
+
+
+def parent_pid(pid):
+    """A process's parent as /proc has it; None when the process is gone."""
+    try:
+        with open("/proc/%d/stat" % pid, "rb") as f:
+            # The name, in brackets, may hold anything: the fields are counted after it.
+            return int(f.read().rsplit(b")", 1)[1].split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def ps_parents():
+    """Every process's parent, asked of `ps` once: where there is no /proc (macOS)."""
+    try:
+        out = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, timeout=5).stdout
+        return {int(a): int(b) for a, b in (line.split()[:2] for line in out.splitlines() if len(line.split()) >= 2)}
+    except Exception:
+        return {}
+
+
+def parents_of(pid, read=None, most=64):
+    """The parents of a process, nearest first, up to pid 1 (at most `most`: nothing is
+    that deep); None when the process itself is gone. Nothing is kept between calls."""
+    if read is None:
+        read = parent_pid if os.path.exists("/proc/self/stat") else ps_parents().get
+    chain = []
+    for _ in range(2):  # a parent that ended while it was read: once more, from the start
+        chain, at = [], pid
+        while at and at > 1 and len(chain) < most:
+            up = read(at)
+            if up is None:
+                if at == pid:
+                    return None
+                break
+            chain.append(up)
+            at = up
+        else:
+            return chain
+    return chain
 
 
 def is_daemon(pid, slot):
@@ -2140,11 +2644,13 @@ def is_daemon(pid, slot):
 
 
 def slot_locked(slot):
-    """Whether a daemon holds the slot: it keeps a lock on it for its whole life."""
+    """Whether a daemon holds the slot: it keeps a lock on it for its whole life. Asked
+    with a shared lock (as tail.py asks), so that two who ask at once do not take each
+    other for a daemon."""
     try:
         with open(os.path.join(slot_dir(slot), "lock"), "a") as f:
             try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
                 fcntl.flock(f, fcntl.LOCK_UN)
                 return False
             except OSError:
@@ -2309,20 +2815,12 @@ def main():
         print(json.dumps({"version": VERSION, "python": sys.version.split()[0], "claude": find_claude()}))
     elif cmd == "ensure":
         cmd_ensure(rest[0], args)
-    elif cmd == "tail":
-        # The pane runs tail.py's source directly (python -c): this file is too long to
-        # compile on every poll. This branch is for a person at a shell.
-        beside = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tail.py")
+    elif cmd in ("tail", "send"):
+        # The pane runs tail.py's and send.py's source directly (python -c): this file is
+        # too long to compile on every poll and every message. This branch is for a person
+        # at a shell, and runs the same two files: there is one reader and one sender.
+        beside = os.path.join(os.path.dirname(os.path.abspath(__file__)), cmd + ".py")
         os.execv(sys.executable, [sys.executable, "-I", "-S", beside] + argv[1:])
-    elif cmd == "send":
-        payload = json.loads(base64.b64decode(rest[1]).decode("utf-8"))
-        deadline = time.time() + float(args.get("wait_sock") or 0)
-        while time.time() < deadline and not (daemon_pid(rest[0]) and os.path.exists(os.path.join(slot_dir(rest[0]), "sock"))):
-            time.sleep(0.05)
-        try:
-            print(json.dumps(talk(rest[0], payload)))
-        except Exception as e:
-            print(json.dumps({"ok": False, "error": "bridge is not running: %s" % e, "dead": True}))
     elif cmd == "status":
         # Alive from the moment a daemon holds the slot, before it has written its pid.
         pid = daemon_pid(rest[0]) or slot_locked(rest[0])

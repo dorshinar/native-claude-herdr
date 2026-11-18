@@ -275,3 +275,16 @@ Newest at the bottom. Findings, decisions, gotchas. Dates are 2026-11-17/18 (nig
 - **Line numbers one digit per line** (Dor's first minutes with it, an edit at line 258 of
   his settings): the number column was sized by how many lines the diff has, not by the
   numbers in it. Every test edit so far had been near a file's top.
+- **Defaults.** A headless session takes model and effort from the settings by itself
+  (`get_settings` → `applied.model`, `applied.effort`: for Dor `claude-fable-5-2` and `xhigh`,
+  the latter from `modelSettings`, where `/effort` saves a model's level). The pane showed
+  the models list's "default" entry (Opus 5.5), which is the CLI's built-in default, not the
+  person's. The mode is different: a terminal starts eligible accounts in auto mode with no
+  setting at all (`hasSeenAutoDefaultNotice` in `~/.claude.json` records that it did), a
+  headless session starts in "ask". The daemon sets auto once settings are known, when the
+  pane named no mode, no `permissions.defaultMode` is set, and that note is there.
+- **"Latest" stayed at the end.** The distance from the end is counted from wheel events
+  (the kit has no scroll position). Wheeling past the top was counted too, so the count
+  never came back to zero; and the button was not redrawn when the count did reach zero
+  with nothing else happening. Now bounded by the content's height (each child reports
+  its own through `on_size_change`) and redrawn when it flips.

@@ -320,6 +320,19 @@ export class Session {
     }
   }
 
+  // The conversation went on in a terminal. The daemon's log says so from the hand-over
+  // until Claude Code is started here again (see the store): every pane of the slot reads
+  // it there, after a reload of the mod or a restart of the app too. Set from here for
+  // the moment before that line is read, and where the daemon was gone already and
+  // nothing could write it.
+  get handedOff() {
+    return Boolean(this.state.run.handedOff);
+  }
+
+  set handedOff(on) {
+    this.state.run.handedOff = on ? 'terminal' : null;
+  }
+
   // Starts the daemon when it is not running. Safe to call again.
   ensure() {
     if (this.starting) return this.starting;

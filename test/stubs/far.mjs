@@ -1,16 +1,19 @@
 // A far side for a test: what a slot's daemon and the bridge's one-shot commands answer,
 // and what was asked of them, in order.
 //   control: { <subtype>: answer | (request) => answer }   Claude Code's answers
-//     (TIMEOUT: none came in time; REFUSED(text, code): an error answer)
+//     (TIMEOUT: none came in time, and the wait the request was given has passed;
+//     ENDED: none came because Claude Code ended, said at once; REFUSED(text, code): an
+//     error answer)
 //   bridge: { <verb>: answer | (args) => answer | Error }  `bridge.py <verb> …`
 //     (`ensure`: what a start answers; without one, "it runs already")
 //   daemon: 'live' | 'dead' (no process: a send says so until `ensure` was asked for)
 //   ops: { <op>: reply | (cmd) => reply }                   the daemon's own commands
-//   tail: ({ offset, wait, client, gen }) => [header, body] | header | Error | LOST
+//   tail: ({ offset, wait, client, gen, max? }) => [header, body] | header | Error | LOST
 //     one read of the log (see `piece`), or a promise of one: a long poll the test answers
 //     when it likes. Without it no read is ever answered: a loop that was started waits.
 //   hc: (args) => { code, stdout, stderr }                   herdr-core's own commands
 export const TIMEOUT = Symbol('timeout');
+export const ENDED = Symbol('ended');
 export const REFUSED = (error, code) => ({ refused: error, code });
 // A call the app dropped: it never answers (the session's own deadline ends it).
 export const LOST = Symbol('lost');
@@ -20,6 +23,16 @@ export const LOST = Symbol('lost');
 export function piece(from, lines = [], more = {}) {
   const body = lines.map(line => `${typeof line === 'string' ? line : JSON.stringify(line)}\n`).join('');
   return [{ from, o: from + Buffer.byteLength(body), alive: true, g: 1, ...more }, body];
+}
+
+// Time that went by on the far side while a call waited there: the caller's clock has
+// moved on by as much (a held clock moves, a real one is read that much later from now on).
+function passes(ms) {
+  if (globalThis.__held) globalThis.__held.now += ms;
+  else {
+    const now = Date.now;
+    Date.now = () => now() + ms;
+  }
 }
 
 export function farSide({
@@ -51,6 +64,7 @@ export function farSide({
           client: option('--client'),
           gen: option('--gen') === null ? null : Number(option('--gen')),
         };
+        if (option('--max') !== null) call.max = Number(option('--max'));
         far.tails.push(call);
         // Never "nothing, at offset 0": on that a loop reads from 0 again at once, for
         // ever, and nothing else in the test gets to run.
@@ -68,7 +82,8 @@ export function farSide({
       if (cmd.op === 'control') {
         const said = answer(control, cmd.request?.subtype, cmd.request);
         if (said === LOST) return new Promise(() => {});
-        if (said === TIMEOUT)
+        if (said === TIMEOUT) passes((cmd.wait ?? 0) * 1000);
+        if (said === TIMEOUT || said === ENDED)
           return out({
             ok: true,
             request_id: 'r',

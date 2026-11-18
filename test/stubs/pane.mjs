@@ -33,6 +33,7 @@ export function field(text = '') {
 let held = null;
 export function holdClock(at = 1_700_000_000_000) {
   held = { now: at };
+  globalThis.__held = held; // the far side's waits move it too (far.mjs)
   Date.now = () => held.now;
   return held;
 }

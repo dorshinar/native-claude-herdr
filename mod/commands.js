@@ -180,14 +180,27 @@ export const COMMANDS = [
     name: 'terminal',
     description: 'Continue this conversation in a terminal beside the pane',
     hint: '',
-    // One process per conversation: this pane's stops before the terminal's starts.
+    // One process per conversation: this pane's is gone before the terminal's starts. The
+    // daemon answers once it is, and notes in its log where the conversation went on.
     // With no conversation yet (nobody logged in, say) the terminal starts a plain one.
     async run(v) {
       const id = v.session.state.session.id;
       if (id) {
-        await v.session
-          .send({ op: 'stop' }, 30000, { revive: false })
-          .catch(() => {});
+        let reply;
+        try {
+          reply = await v.session.send({ op: 'stop', wait: true, handoff: 'terminal' }, 30000, {
+            revive: false,
+          });
+        } catch (e) {
+          v.error = `Not opened in a terminal: Claude Code could not be stopped here (${e?.message ?? e})`;
+          return;
+        }
+        // (A daemon that was gone already has nothing running; nor has a recorded conversation.)
+        if (!reply.dead && !reply.recorded && reply.gone !== true) {
+          v.error =
+            'Not opened in a terminal: Claude Code is still running here. Try /terminal again in a moment.';
+          return;
+        }
         v.session.handedOff = true;
         v.sticky();
       }

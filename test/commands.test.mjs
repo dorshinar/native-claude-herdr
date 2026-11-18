@@ -250,10 +250,76 @@ test('with a conversation: fork, copy, the terminal, continue', async () => {
   const copy = await typed('/copy', { fixture: 'tools.jsonl' });
   assert.ok(copy.cx.clipboard.length > 0);
   assert.equal(copy.v.copied, 'last');
-  // The pane's Claude Code stops before the terminal's starts.
-  const term = await typed('/terminal', { fixture: 'tools.jsonl' });
-  assert.deepEqual(term.far.sent(), ['stop']);
-  assert.equal(term.v.session.handedOff, true);
+});
+
+// -- a conversation handed to a terminal -----------------------------------------------------------
+
+// /terminal on a pane with a conversation, over a daemon that answers `stop` so.
+async function toTerminal(stop, daemon = 'live') {
+  const far = farSide({ daemon, ops: { stop } });
+  globalThis.__ran = [];
+  try {
+    const { v, cx } = await realPane({ fixture: 'tools.jsonl' });
+    await v.runLocal('terminal', '', cx);
+    return { far, v, opened: globalThis.__ran.filter(call => call[0] === 'terminal.open') };
+  } finally {
+    globalThis.__ran = undefined;
+  }
+}
+
+test('/terminal: the terminal opens once Claude Code is gone here, and the daemon is told where it goes on', async () => {
+  const { far, v, opened } = await toTerminal({ ok: true, gone: true, session_id: 'S', handed_off: 'terminal' });
+  // The daemon answers when Claude Code is gone, and notes the hand-over in its log.
+  const stop = far.asked.find(a => a.op === 'stop');
+  assert.equal(stop.wait, true);
+  assert.equal(stop.handoff, 'terminal');
+  assert.equal(opened.length, 1);
+  assert.deepEqual(opened[0][1].argv, ['claude', '--resume', v.session.state.session.id]);
+  assert.equal(v.session.handedOff, true);
+  assert.equal(v.error, null);
+  assert.equal(far.started(), false);
+});
+
+test('/terminal: a stop that failed or left Claude Code running opens no terminal, and says so', async () => {
+  for (const [answer, words] of [
+    [{ ok: true, gone: false, session_id: 'S' }, /Claude Code is still running here/],
+    // A daemon of an older version only says it will stop.
+    [{ ok: true }, /Claude Code is still running here/],
+    [{ ok: false, error: 'the socket closed' }, /could not be stopped here \(the socket closed\)/],
+  ]) {
+    const { v, opened } = await toTerminal(answer);
+    assert.deepEqual(opened, [], JSON.stringify(answer));
+    assert.match(v.error, words);
+    assert.match(v.error, /^Not opened in a terminal/);
+    assert.equal(v.session.handedOff, false);
+  }
+});
+
+test('/terminal on a conversation that sleeps: nothing runs here, the terminal opens and nothing is started', async () => {
+  const { far, v, opened } = await toTerminal(undefined, 'dead');
+  assert.deepEqual(far.sent(), ['stop']);
+  assert.equal(opened.length, 1);
+  assert.equal(v.session.handedOff, true);
+  assert.equal(far.started(), false);
+});
+
+test('/resume of a conversation that is not there: said, and nothing of the pane is reset', async () => {
+  const none = 'there is no conversation nope on this machine: nothing was changed';
+  const far = farSide({ ops: { restart: cmd => (cmd.resume === 'nope' ? { ok: false, error: none } : { ok: true }) } });
+  const { v, cx } = await realPane({ fixture: 'tools.jsonl' });
+  const kept = () => [v.open.size, v.cache.size, v.pos.limit];
+  v.open.set('a-row', true);
+  v.cache.set('a-row', {});
+  v.pos.rows(321);
+  await v.runLocal('resume', 'nope', cx);
+  assert.equal(v.error, `Could not resume: ${none}`);
+  assert.deepEqual(kept(), [1, 1, 321]);
+  // One that is there: what was drawn of the conversation before is forgotten.
+  await v.runLocal('resume', 'yes', cx);
+  assert.equal(v.error, null);
+  assert.deepEqual(kept(), [0, 0, v.pos.base]);
+  assert.notEqual(v.pos.limit, 321);
+  assert.equal(far.sent().length, 2);
 });
 
 test('/continue resumes the newest other conversation of the folder', async () => {

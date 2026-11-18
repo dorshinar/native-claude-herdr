@@ -339,7 +339,6 @@ export default class MyClaude extends View {
       this.refreshSoon();
     }
     const busy = isBusy(s);
-    if (busy) this.session.handedOff = false;
     // Claude Code waits for a word on a folder nobody trusted yet: asked once per folder.
     if (s.run.untrusted && this.trustAsked !== s.run.untrusted && !this.p.fixture) {
       this.trustAsked = s.run.untrusted;
@@ -766,9 +765,9 @@ export default class MyClaude extends View {
   // A new process for this pane, and nothing kept of how the old one was drawn: a new
   // conversation, a copy of this one, one in a worktree.
   async startOver(options) {
+    await this.session.restart(options);
     this.open.clear();
     this.cache.clear();
-    await this.session.restart(options);
     this.sticky();
   }
 
@@ -937,11 +936,13 @@ export default class MyClaude extends View {
 
   async resumeSession(id, cx) {
     this.sheet = null;
-    this.open.clear();
-    this.cache.clear();
-    this.pos.rows();
     try {
+      // (A conversation the daemon does not find is refused, and this one goes on as it
+      // was: nothing of how it is drawn is forgotten before the answer.)
       await this.session.restart({ resume: id, reason: 'resume' });
+      this.open.clear();
+      this.cache.clear();
+      this.pos.rows();
     } catch (e) {
       this.error = `Could not resume: ${e?.message ?? e}`;
     }

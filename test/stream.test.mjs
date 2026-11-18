@@ -650,3 +650,61 @@ test('a pane that closes tells its daemon nobody is looking, and never starts on
   assert.equal(far.started(), false);
   assert.equal(v.session.closed, true);
 });
+
+// -- a conversation that went to a terminal --------------------------------------------------------
+
+const { apply, isBusy } = await import('../mod/store.js');
+
+// The end of a daemon that was stopped for a terminal, as it writes it.
+const HANDED = [
+  line('b', { type: 'exit', code: 143 }),
+  line('b', { type: 'handed_off', to: 'terminal', session_id: 'S' }),
+  line('b', { type: 'bridge_exit' }),
+];
+
+test('a pane that opens on a conversation that went to a terminal knows it from the log, and starts nothing beside it', async () => {
+  const { far, s } = reading({
+    daemon: 'dead',
+    bridge: { ensure: START, status: () => (far.daemon === 'live' ? AWAKE : ASLEEP) },
+    snapshots: [piece(0, [INIT, said('before'), ...HANDED], { alive: false })],
+  });
+  await until('it sleeps', () => s.link === 'stopped');
+  assert.equal(s.handedOff, true);
+  // A mode, a model, a sheet's question: none starts a second Claude Code on the same file.
+  assert.deepEqual(await s.ask({ subtype: 'set_permission_mode', mode: 'plan' }, { wake: true }), {
+    asleep: true,
+    handedOff: true,
+  });
+  await assert.rejects(() => s.send({ op: 'restart', resume: true }, 1000), /in a terminal/);
+  assert.equal(far.started(), false);
+  assert.deepEqual(far.hc, []);
+  // The person's own message brings it back.
+  await s.user({ text: 'back here', takeBack: true });
+  assert.equal(far.started(), true);
+  assert.equal(s.handedOff, false);
+  s.close();
+});
+
+test("a hand-over stands through the dying turn's last events, until Claude Code is started here again", async () => {
+  farSide();
+  const { v } = await realPane();
+  const state = v.session.state;
+  const logged = (k, d) => {
+    apply(state, { s: state.seq + 1, t: 1, k, d });
+    v.changed();
+  };
+  logged('b', { type: 'spawn', cwd: '/w' });
+  logged('c', WORKING.d);
+  // /terminal was answered: Claude Code is gone here. What its turn still wrote arrives after.
+  v.session.handedOff = true;
+  logged('c', {
+    type: 'stream_event',
+    event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+  });
+  assert.equal(isBusy(state), true);
+  assert.equal(v.session.handedOff, true);
+  for (const end of HANDED) logged(end.k, end.d);
+  assert.equal(v.session.handedOff, true);
+  logged('b', { type: 'spawn', cwd: '/w' });
+  assert.equal(v.session.handedOff, false);
+});

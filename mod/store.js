@@ -56,6 +56,7 @@ export function createState() {
       hook: null, // the hook running now, by name
       exit: null,
       streaming: false,
+      handedOff: null, // where the conversation went on ("terminal"), until it is started here again
     },
     usage: {
       cost: 0,
@@ -1569,8 +1570,11 @@ function controlResponse(state, resp) {
   // was refused and the one before stands.
   if (asked === 'set_model') {
     state.session.pendingModel = null;
-    if (answered && typeof r.model === 'string') {
-      state.session.model = r.model;
+    // A failure names the model in force too: "set_model failed" can follow a switch
+    // that was applied.
+    const model = answered ? r.model : resp.subtype === 'error' ? resp.model : null;
+    if (typeof model === 'string') {
+      state.session.model = model;
       state.session.modelUsed = null;
     }
     return;
@@ -1761,6 +1765,7 @@ function fromBridge(state, d, at) {
       run.state = 'starting';
       run.spawnedAt = at; // a sheet that waited for a running Claude Code asks again
       run.untrusted = null;
+      run.handedOff = null;
       run.exit = null;
       state.asks = [];
       state.stderr = [];
@@ -1771,6 +1776,12 @@ function fromBridge(state, d, at) {
       return;
     case 'reset':
       reset(state);
+      return;
+    case 'handed_off':
+      // The daemon ended so that the conversation goes on somewhere else (a terminal). It
+      // stands in the log, after Claude Code's own end, for every pane that reads it: until
+      // Claude Code is started here again (`spawn`, or the next daemon's `bridge`).
+      run.handedOff = d.to ?? 'terminal';
       return;
     case 'history_begin':
       state.history = { loading: true, count: d.count ?? 0 };
@@ -1977,6 +1988,13 @@ export function lastOf(state, kind) {
   for (let i = state.items.length - 1; i >= 0; i -= 1)
     if (state.items[i].kind === kind) return state.items[i];
   return null;
+}
+
+// The background work that ends with Claude Code's process. An `ambient` task is part of
+// the session's furniture and an `off_host` one works somewhere else: neither is counted
+// (the daemon, which stays up for background work, counts the same way).
+export function ownBackground(state) {
+  return (state.background ?? []).filter(task => !task?.ambient && !task?.off_host);
 }
 
 export function isBusy(state) {

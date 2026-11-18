@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
-import { apply, applyLines, createState, isBusy, reset } from '../mod/store.js';
+import { apply, applyLines, createState, isBusy, ownBackground, reset } from '../mod/store.js';
 import { describe } from '../mod/tools.js';
 
 const fixtures = fs.readdirSync(new URL('../fixtures/', import.meta.url)).filter(n => n.endsWith('.jsonl'));
@@ -764,4 +764,72 @@ test('how full the context is comes from a whole message too: a pane that opens 
   message({ input_tokens: 0, output_tokens: 3 });
   message(undefined);
   assert.equal(state.usage.context, 4000);
+});
+
+// -- the link to the daemon ------------------------------------------------------------------------
+
+test('a conversation handed to a terminal stays so until Claude Code is started here again', () => {
+  const state = createState();
+  assert.equal(state.run.handedOff, null);
+  feed(state, { type: 'bridge' }, 'b');
+  feed(state, { type: 'spawn', cwd: '/w' }, 'b');
+  feed(state, { type: 'system', subtype: 'init' });
+  feed(state, { type: 'stream_event', event: { type: 'message_start', message: { id: 'm' } } });
+  assert.equal(isBusy(state), true);
+  // Claude Code's end, the daemon's word for where the conversation went, the daemon's own end.
+  feed(state, { type: 'exit', code: 143 }, 'b');
+  feed(state, { type: 'handed_off', to: 'terminal', session_id: 'S' }, 'b');
+  feed(state, { type: 'bridge_exit' }, 'b');
+  assert.equal(state.run.handedOff, 'terminal');
+  assert.equal(state.run.state, 'stopped');
+  // Started here again by the daemon that is there…
+  feed(state, { type: 'spawn', cwd: '/w' }, 'b');
+  assert.equal(state.run.handedOff, null);
+  // …or by the next one.
+  feed(state, { type: 'handed_off', to: 'terminal' }, 'b');
+  assert.equal(state.run.handedOff, 'terminal');
+  feed(state, { type: 'bridge' }, 'b');
+  assert.equal(state.run.handedOff, null);
+});
+
+test('a model change that failed names the model in force: that one is the session\'s', () => {
+  const state = createState();
+  feed(state, { type: 'system', subtype: 'init', model: 'claude-old' });
+  const ask = id =>
+    feed(state, { type: 'control_request', request_id: id, request: { subtype: 'set_model', model: 'opus' } }, 'u');
+  const fail = (id, more) =>
+    feed(state, {
+      type: 'control_response',
+      response: { subtype: 'error', request_id: id, error: 'set_model failed', ...more },
+    });
+  // "set_model failed" can follow a switch that was applied: the answer says how it stands.
+  ask('1');
+  fail('1', { model: 'claude-opus-4-8' });
+  assert.equal(state.session.pendingModel, null);
+  assert.equal(state.session.model, 'claude-opus-4-8');
+  // A failure that names none leaves the model as it was.
+  ask('2');
+  fail('2', {});
+  assert.equal(state.session.model, 'claude-opus-4-8');
+  // An error that answers something else names no model of the session's.
+  feed(state, { type: 'control_request', request_id: '3', request: { subtype: 'get_usage' } }, 'u');
+  fail('3', { model: 'claude-other' });
+  assert.equal(state.session.model, 'claude-opus-4-8');
+});
+
+test('background work is what ends with the process: not an ambient task, not one that works elsewhere', () => {
+  const state = createState();
+  feed(state, {
+    type: 'system',
+    subtype: 'background_tasks_changed',
+    tasks: [
+      { task_id: 'a', task_type: 'local_bash' },
+      { task_id: 'b', task_type: 'local_agent', ambient: true },
+      { task_id: 'c', task_type: 'remote_agent', off_host: true },
+    ],
+  });
+  assert.deepEqual(ownBackground(state).map(task => task.task_id), ['a']);
+  // The whole set is still the state's: the tasks sheet lists every one.
+  assert.equal(state.background.length, 3);
+  assert.deepEqual(ownBackground(createState()), []);
 });

@@ -194,3 +194,37 @@ test('a message that waits in the queue counts as arrived too', async () => {
   frame(pane.v, pane.cx);
   assert.equal(pane.c.text(), '');
 });
+
+// -- the search for earlier prompts (Ctrl+R) is one line ---------------------------------------
+
+const { elements } = await import('./stubs/tree.mjs');
+const { field } = await import('./stubs/pane.mjs');
+
+// What the box does on one of its key actions, by the action's name.
+function action(v, cx, name) {
+  const box = elements(v.composer.render(v.t)).find(el =>
+    el.calls.some(([n, a]) => n === 'id' && a[0] === `${v.key}-field`)
+  );
+  const call = box.calls.find(([n, a]) => n === 'on_action' && a[0] === name);
+  return call[1][1]({}, cx);
+}
+
+test('Ctrl+J breaks the line in the box, and writes nothing into the one-line search', async () => {
+  farSide();
+  const { v, cx } = await realPane();
+  const c = v.composer;
+  c.input.text = 'first';
+  action(v, cx, 'my_claude_newline');
+  assert.equal(c.text(), 'first\n');
+  c.searchInput = field();
+  c.openSearch(cx, 'deploy');
+  action(v, cx, 'my_claude_newline');
+  assert.equal(c.search.input.text, 'deploy');
+  assert.equal(c.input.text, 'first\n', 'nor into the box behind it');
+  // Pasted text with line breaks goes in as one line.
+  await c.paste(cx, 'to\n  staging\nnow');
+  assert.equal(c.search.input.text, 'deployto staging now');
+  c.closeSearch(cx);
+  await c.paste(cx, 'a\nb');
+  assert.equal(c.text(), 'first\na\nb');
+});

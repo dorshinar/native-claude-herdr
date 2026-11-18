@@ -4,7 +4,7 @@
 //   { name, aliases, description, hint, run(v, args, cx) }
 // `v` is the pane, `args` what was typed after the name. The "/" list and /help read this
 // table, and running one is a lookup here (`commandNamed`). Whatever else starts with "/"
-// goes to Claude Code as typed, except the names in TERMINAL_ONLY.
+// goes to Claude Code as typed, except the names in TERMINAL_ONLY (`terminalOnly` says why).
 //
 // SCRIPTED: what a key binding or `herdr-app do` can ask of the pane
 // (keys.json: "<key>": "my-claude.<name>", or "my-claude.<name>:<argument>").
@@ -387,7 +387,7 @@ export const COMMANDS = [
   {
     name: 'exit',
     aliases: ['quit'],
-    description: 'Put the conversation to sleep (the next message wakes it)',
+    description: 'Put the conversation to sleep: the next message wakes it',
     hint: '',
     // The session's process ends; the conversation stays, asleep, in this pane.
     run: v =>
@@ -445,6 +445,40 @@ export const TERMINAL_ONLY = new Set([
   'web-setup',
   'workflows',
 ]);
+
+// Of those, the ones Claude Code offers only to some logins (their `availability` in
+// 2.1.327): without that login the terminal has no such command either, so the pane says
+// what is missing instead of pointing there. "anthropic": claude.ai or an API key of the
+// Console, not Bedrock or Vertex.
+const NEEDS_LOGIN = {
+  desktop: 'claude.ai',
+  passes: 'claude.ai',
+  'privacy-settings': 'claude.ai',
+  rc: 'claude.ai',
+  'remote-control': 'claude.ai',
+  'remote-env': 'claude.ai',
+  teleport: 'claude.ai',
+  tp: 'claude.ai',
+  ultraplan: 'claude.ai',
+  upgrade: 'claude.ai',
+  voice: 'claude.ai',
+  'web-setup': 'claude.ai',
+  'install-github-app': 'anthropic',
+};
+
+// What the pane says when one of TERMINAL_ONLY is typed. `account`: what Claude Code said
+// of the login when it started (`state.session.account`); null when it never did.
+export function terminalOnly(name, account) {
+  const needs = NEEDS_LOGIN[name];
+  const claudeAi = Boolean(account?.subscriptionType) || account?.tokenSource === 'claude.ai';
+  if (needs === 'claude.ai' && !claudeAi)
+    return account
+      ? `/${name} needs a claude.ai login; this conversation has none (an API key, Bedrock or Vertex).`
+      : `/${name} needs a claude.ai login. With one, /terminal continues this conversation where it opens.`;
+  if (needs === 'anthropic' && account?.apiProvider && account.apiProvider !== 'firstParty')
+    return `/${name} needs a login at Anthropic (claude.ai or an API key); this conversation has none.`;
+  return `/${name} opens a screen in the terminal. /terminal continues this conversation there.`;
+}
 
 // -- scripted ------------------------------------------------------------------------------------
 

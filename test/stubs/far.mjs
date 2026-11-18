@@ -52,8 +52,8 @@ export function farSide({
           gen: option('--gen') === null ? null : Number(option('--gen')),
         };
         far.tails.push(call);
-        // (An answer of "nothing, at offset 0" here made a loop that reads from 0 again
-        // at once, for ever, without letting anything else run.)
+        // Never "nothing, at offset 0": on that a loop reads from 0 again at once, for
+        // ever, and nothing else in the test gets to run.
         if (!tail) return new Promise(() => {});
         const said = await tail(call);
         if (said === LOST) return new Promise(() => {});

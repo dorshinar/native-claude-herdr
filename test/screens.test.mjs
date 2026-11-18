@@ -62,6 +62,55 @@ test('settings: a value as one short line; secrets stay hidden', () => {
   );
 });
 
+test('settings: everything under a secret name is hidden, at any depth, in objects and lists', () => {
+  const groups = configGroups({
+    effective: {
+      // A parent whose name says it, with children whose names do not.
+      credentials: { github: 'ghp_SECRET1', gitlab: { token: 'glpat-SECRET2' } },
+      customHeaders: { 'X-Team': 'SECRET3' },
+      auth: [{ value: 'SECRET4' }, 'SECRET5'],
+      // A list is looked through item by item.
+      registries: ['https://dor:SECRET6@npm.test/', 'https://plain.test/'],
+      proxy: { fallbacks: ['http://u:SECRET7@p.test'], port: 8080 },
+      // Names that were not on the list.
+      passphrase: 'SECRET8',
+      signing: { passphrase: 'SECRET9', DB_PWD: 'SECRET10', bearer: 'SECRET11', algorithm: 'ed25519' },
+      env: {
+        DB_PWD: 'SECRET12',
+        GIT_BEARER: 'SECRET13',
+        SSH_PASSPHRASE: 'SECRET14',
+        PWD: '/home/dor/proj',
+        OLDPWD: '/tmp',
+      },
+      // A token inside a command line.
+      statusLine: { type: 'command', command: 'curl -H "Authorization: Bearer SECRET15abcdef" x.test' },
+      permissions: { additionalDirectories: ['/a', 'https://u:SECRET16@h.test/x'] },
+    },
+    sources: [],
+    applied: {},
+  });
+  const all = JSON.stringify(groups);
+  for (let n = 1; n <= 16; n += 1) assert.equal(all.includes(`SECRET${n}`), false, `SECRET${n} shows`);
+  const rows = Object.fromEntries(groups.flatMap(g => g.rows.map(r => [r.key, r.value])));
+  // One row for the whole of a secret thing, not a row a child.
+  assert.match(rows.credentials, /hidden/);
+  assert.match(rows.customHeaders, /hidden/);
+  assert.match(rows.auth, /hidden/);
+  assert.equal('credentials.github' in rows, false);
+  // What is not a secret beside it still shows.
+  assert.equal(rows.registries, '•••••• (hidden), https://plain.test/');
+  assert.equal(rows['proxy.port'], '8080');
+  assert.equal(rows['proxy.fallbacks'], '•••••• (hidden)');
+  assert.equal(rows['signing.algorithm'], 'ed25519');
+  assert.equal(rows.PWD, '/home/dor/proj');
+  assert.equal(rows.OLDPWD, '/tmp');
+  assert.equal(rows['permissions.additionalDirectories'], '/a, •••••• (hidden)');
+  // A switch under such a name is no secret.
+  assert.equal(settingValue(true, 'skipAuth'), 'yes');
+  assert.match(settingValue({ a: 'x' }, 'credentials'), /hidden/);
+  assert.match(settingValue(['x'], 'apiKeys_private'), /hidden/);
+});
+
 const SETTINGS = {
   effective: {
     model: 'opus',

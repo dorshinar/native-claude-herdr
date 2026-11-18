@@ -333,3 +333,40 @@ test('the error line goes when what it spoke of is over: the next turn, Claude C
   await v.setMode('plan', cx);
   assert.equal(v.error, null);
 });
+
+// -- a question nobody waits for any more ------------------------------------------------------------
+
+test('a Question row says it waits for an answer only while Claude Code does', async () => {
+  const { apply } = await import('../mod/store.js');
+  farSide();
+  const { v, cx } = await realPane();
+  const state = v.session.state;
+  let at = 1000;
+  const logged = (k, d) => {
+    apply(state, { s: state.seq + 1, t: (at += 1000), k, d });
+    v.changed(cx);
+  };
+  const row = () => texts(v.render(cx)).filter(text => /answer|interrupted/.test(text));
+  logged('b', { type: 'spawn', cwd: '/w' });
+  logged('c', { type: 'system', subtype: 'init' });
+  logged('c', { type: 'stream_event', event: { type: 'message_start', message: { id: 'm' } } });
+  logged('c', {
+    type: 'assistant',
+    uuid: 'A1',
+    message: {
+      id: 'm',
+      content: [
+        {
+          type: 'tool_use',
+          id: 'toolu_q',
+          name: 'AskUserQuestion',
+          input: { questions: [{ question: 'Red or blue?', header: 'Colour', options: [{ label: 'Red' }, { label: 'Blue' }] }] },
+        },
+      ],
+    },
+  });
+  assert.deepEqual(row(), ['waiting for your answer…']);
+  // Claude Code ended under the question (its daemon was killed, the turn was stopped).
+  logged('b', { type: 'exit', code: 143 });
+  assert.deepEqual(row(), ['interrupted', '(no answer)']);
+});

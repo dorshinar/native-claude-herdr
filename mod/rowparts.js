@@ -393,7 +393,8 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
           type: 'question',
           id,
           questions,
-          answered: Boolean(row.result),
+          // (A call cut short has no result either, and nobody is asked any more.)
+          answered: Boolean(row.result) || row.state === 'interrupted',
           texts: () => [
             lines(
               'question',

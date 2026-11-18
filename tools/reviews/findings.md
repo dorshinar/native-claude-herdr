@@ -26,7 +26,7 @@
 [x] U2 a new prompt card takes the keyboard without checking this pane has it → focus only when composer/root has focus
 [x] U3 lost link: only "offline" in header; say "Offline: <error>. Trying again." in the note; working line keeps spinning
 [x] U4 Enter with text while a card is open sends it as a "no": say so on the card
-[ ] U5 /help vs MORNING key tables; Mac key names (fn+↑/↓); Esc twice; Cmd+F, Ctrl+R, Tab
+[x] U5 /help vs MORNING key tables; Mac key names (fn+↑/↓); Esc twice; Cmd+F, Ctrl+R, Tab
 [x] U6 Cmd+V pastes into the box while the Ctrl+R search field has focus
 [x] U7 Enter on /cd, /add-dir, /btw in the list runs it bare → complete when hint starts with '<'
 [x] U8 first-run errors: python3 missing, folder gone (retried forever), claude missing: say what to do; "this machine" wording
@@ -179,13 +179,13 @@
 [ ] 2X10 tests that assert nothing: pure.test.mjs:292 (asks.js does not load there, the elicitation test returns early: register the stubs, drop the return; 443 and ui.test.mjs:122 would go silent the same way); ui.test.mjs:113 `length >= 0`; screens.test.mjs:38 (the URL rule at screens-text.js:156 is removable); the stubs take any method name (.on_clik is green) → throw on names not in ref/gpui-kit.d.ts
 
 ## P2 words and docs (the reviewer applies its own report in worktree `words`, branch agent/words)
-[ ] 2W1 documents say the layout is untouched; an open pane writes one block: MORNING (fifth round, props `agent`, known gaps), FEATURES H8, a /status row for the agent
-[ ] 2W2 U5: one key table for /help (sheets.js:1005-1021) and MORNING (Ctrl+J, Ctrl+B, Ctrl+V, Esc closing and twice, Tab, find, Ctrl+R, card arrows, agent keys, fn+arrows, Home/End); FEATURES I6
-[ ] 2W3 sheets.js:1471 + transport.js:687: "No answer: no answer"
-[ ] 2W4 PLAN.md: seven modules missing from the file table, test rows, "Next up"
-[ ] 2W5 aliases not shown in /help; TERMINAL_ONLY misses terminal screens of 2.1.326; /plan → the pane sets plan mode
-[ ] 2W6 words: plurals by hand ("1 skills"), "session" beside "conversation", three names for Claude's machine, "task list" vs "to-do list", "answers No" under "Deny"
-[ ] 2W7 MORNING test counts; LOG.md:306 names a function that is gone
+[x] 2W1 documents say the layout is untouched; an open pane writes one block: MORNING (fifth round, props `agent`, known gaps), FEATURES H8, a /status row for the agent
+[x] 2W2 U5: one key table for /help (sheets.js:1005-1021) and MORNING (Ctrl+J, Ctrl+B, Ctrl+V, Esc closing and twice, Tab, find, Ctrl+R, card arrows, agent keys, fn+arrows, Home/End); FEATURES I6
+[x] 2W3 sheets.js:1471 + transport.js:687: "No answer: no answer"
+[x] 2W4 PLAN.md: seven modules missing from the file table, test rows, "Next up"
+[x] 2W5 aliases not shown in /help; TERMINAL_ONLY misses terminal screens of 2.1.326; /plan → the pane sets plan mode
+[x] 2W6 words: plurals by hand ("1 skills"), "session" beside "conversation", three names for Claude's machine, "task list" vs "to-do list", "answers No" under "Deny"
+[x] 2W7 MORNING test counts; LOG.md:306 names a function that is gone
 [ ] 2W8 to check on the Mac: agent.next / agent.prev / mod.open:attention are in keys.json's `global` section (agent.js reads no other); Cmd+A in the pane's box: select all or the jump?
 
 ## P2 protocol (lines as of cc2200d)
@@ -269,3 +269,8 @@
 [ ] 2S6 commands.js:444-447, 454-462, main.js:721-725: scripted commands: `answer:1` approves without focus, without the 600 ms wait, and on a default_to_no card; `mode` cycles to bypass unguarded; fill + send; attach:<path>. New only for Claude's own command when the app is on Claude's machine or reachable through hc → answer honours guarded(ask) and shownAt; answer and both forms of mode need the keyboard in the pane; scripted mode never lands on bypass (with 2D8)
 [ ] 2S7 store.js:273-274, composer.js:468-471, 795-799: a prompt suggestion is model text and can be a command: Tab then Enter on a suggested `!curl … | sh` runs it with no card; `/mode bypass` switches mode → drop a suggestion that starts with "!" or names one of the pane's own commands
 [ ] 2S8 small: screens-text.js:161-168 list items skip the value check (`https://user:pw@host` in a list shows; names passphrase, *_PWD, bearer show); tools/mac.sh:16 (/tmp/herdr-my-claude-test, whose run.sh `up` executes) and tools/scenario.py:19 (/tmp/mc-fx) are fixed names in a shared /tmp
+
+## Left by the words fixer
+[ ] 2W9 Ctrl+J while Ctrl+R is open writes a line break into the one-line search field
+[ ] 2W10 /exit's help line ends with two parentheses in a row
+[ ] 2W11 several TERMINAL_ONLY names are claude.ai-only (as teleport was): on Vertex the pointer to /terminal leads to a command the terminal does not offer → say "needs a claude.ai login" for those

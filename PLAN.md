@@ -16,16 +16,16 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 ┌───────────────────────────┐  exec, long-poll  ┌──────────────────────────────────────┐
 │ mod my-claude (gpui-kit)  │ ───────────────►  │ bridge.py  (python3, stdlib only)    │
 │  store.js   events→state  │  through hc core  │  daemon per pane ("slot")            │
-│  view/*     transcript    │ ◄───────────────  │  runs: claude -p --input-format      │
+│  transcript.js  rows      │ ◄───────────────  │  runs: claude -p --input-format      │
 │  composer   typing local  │   new event bytes │        stream-json --output-format   │
-│  dialogs    permissions   │                   │        stream-json (host protocol)   │
+│  asks.js    cards         │                   │        stream-json (host protocol)   │
 └───────────────────────────┘                   │  events.jsonl  append-only log       │
                                                 │  sock          commands in           │
                                                 └──────────────────────────────────────┘
 ```
 
 - Typing never crosses the wire. Only a finished message does (one `exec`).
-- Output streams as token deltas. The mod long-polls `bridge.py tail <slot> <offset>`; the call
+- Output streams as token deltas. The mod long-polls `tail.py <slot> <offset>`; the call
   blocks on the remote until there are new bytes, so there is no busy polling.
 - The daemon outlives the app and ssh drops. On reconnect the mod reads the log from its offset.
 - Sessions are ordinary Claude Code sessions (same transcript files), so `claude --resume <id>`
@@ -37,25 +37,35 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 
 | File | What |
 |---|---|
-| `mod/main.js` | the pane: wiring, layout, commands |
+| `mod/main.js` | the pane: wiring, render |
+| `mod/commands.js` | one table: the slash commands the pane answers (`COMMANDS`), the scripted ones for keys and `herdr-app do` (`SCRIPTED`), the names that need a terminal (`TERMINAL_ONLY`) |
 | `mod/bridge.py` | daemon on Claude's machine + its commands (ensure, send, sessions, files, prompts) |
 | `mod/tail.py`, `mod/send.py` | the log reader and the sender the pane runs all the time (kept tiny: python's start-up is their cost) |
 | `mod/transport.js` | bridge install, daemon start through `hc run`, the pool of waiting tails, uploads |
 | `mod/store.js` | pure reducer: protocol events → view state |
 | `mod/transcript.js` | transcript rows: markdown, code, thinking, tools, diffs, notices |
 | `mod/tools.js` | what each tool call says on its row (pure) |
+| `mod/rowparts.js` | what each row shows, part by part, and what unfolds it (pure): the transcript draws from it, find reads it |
+| `mod/scroll.js` | where the view stands: the window of rows, following the end, the scroll keys (pure; the kit has no scroll position) |
+| `mod/format.js` | how numbers, times, paths and text are said (pure) |
 | `mod/markdown.js`, `mod/highlight.js` | text segmenting and syntax colours (pure) |
 | `mod/mermaid-layout.js`, `mod/mermaid.js` | diagram parsing and layout (pure), native painting |
 | `mod/composer.js`, `mod/input.js` | text box, `/` and `@` lists, attachments, history, controls |
 | `mod/asks.js` | permission, question, plan approval cards |
+| `mod/sheet.js` | the registry of sheets: one way to open, close, draw, size and key what covers the transcript |
 | `mod/sheets.js` | what covers the transcript: resume, session, tasks, usage, context, rewind, file, help |
 | `mod/screens.js`, `mod/screens-text.js` | sheets for Claude Code's terminal screens (plugins, settings, release notes, activity, …): drawing, and the pure text behind it |
 | `mod/find.js`, `mod/findbar.js` | find in the conversation: matching (pure), the bar and going to a row |
 | `mod/states.js`, `mod/notes.js` | limits, logins and what a stopped session says (pure), the login card |
 | `mod/clipboard.jxa`, `mod/mod.json` | reading a picture from the Mac's clipboard; the mod's manifest |
 | `mod/mermaid-scenes.js` | gantt, quadrant, journey, kanban, git graph, timeline (pure); class and ER as graphs |
+| `mod/agent.js`, `mod/standin.js` | the pane as one of Herdr's agents: the stand-in terminal and its block in the layout document; the script and the document's shapes (pure) |
 | `mod/ui.js`, `mod/verbs.js`, `mod/icons/` | small shared parts |
-| `test/*.mjs`, `test/stubs/` | node tests: the pure parts driven by `fixtures/`, and the UI modules loaded against stand-ins for the app's kit |
+| `test/store.test.mjs`, `rows.test.mjs`, `screens.test.mjs`, `format.test.mjs`, `input.test.mjs`, `mermaid.test.mjs`, `standin.test.mjs` | the pure modules alone, on `fixtures/` |
+| `test/pure.test.mjs`, `find.test.mjs`, `rowparts.test.mjs`, `asks.test.mjs`, `sheet.test.mjs`, `transport.test.mjs`, `ui.test.mjs` | UI modules loaded against stand-ins for the kit |
+| `test/pane.test.mjs`, `commands.test.mjs`, `sheets.test.mjs`, `scroll.test.mjs` | the real pane over a scripted far side; each sheet's words are in `test/golden/sheets.json` |
+| `test/stubs/`, `test/drive.mjs` | the stand-ins (kit, app, far side, pane); `drive.mjs` plays the app around a real pane |
+| `test/dump.mjs`, `test/rows.mjs`, `test/bench.mjs` | by hand: a fixture as the store has it, as its rows read, how long the pure parts take |
 | `test/test_bridge.py` | python tests for the daemon's pure parts and the log reader |
 | `tools/reviews/` | the review loop: the reviewers' brief, the lenses, the ledger of findings |
 | `tools/sandbox.sh`, `tools/x` | sandbox Herdr on the cloudtop, fake keyboard and mouse |
@@ -104,21 +114,15 @@ until they are all clean"; subagents may be used to keep the main session's cont
 `tools/reviews/brief.md` is what every reviewer reads first; `tools/reviews/findings.md`
 is the ledger of every finding and what was done about it.
 
-Where it stands (end of the first pass's fixes): ten reviewers reported about 110
-findings; about 90 are fixed and on the Mac, 3 declined with reasons. Still open, in the
+Where it stands (second pass under way): the first pass's findings are fixed, 3 declined.
+Merged since: the thermo refactors (`scroll.js`, `sheet.js`, `commands.js`, `format.js`,
+`rowparts.js`, `Session.ask`) and the pane as one of Herdr's agents. Still open, in the
 ledger as `[ ]`:
 
-1. The thermo refactors, each with tests first: `scroll.js` owning the scroll state
-   (T3, X7), one registry for the sheets (T5), one table for the commands (T6), `format.js`
-   for the pure formatters (T7), `Session.ask()` everywhere (T2), find sharing the row
-   parts with the transcript (T1, Q4, Q6, P6b), leftovers (T8).
-2. Small: F10a/b/c, X6, H7 (does the kit fetch remote images in markdown: unverified).
-3. Documents: U5 (key tables, Mac key names), U9 (MORNING, FEATURES, PLAN file table).
-4. A subagent is making the native pane an agent in Herdr's eyes (Agents panel, Cmd+A):
-   worktree `~/Code/herdr-my-claude-wt/agents`, branch `agent/agents`, its own sandbox
-   (`~/.cache/my-claude-sandbox-agents`, display :98). Merge its branch when it reports;
-   a patch for Dor's own mods, if it brings one, needs his word.
-5. Then the second pass of all ten reviewers on the result, and so on until clean.
+1. Scroll: SC1 to SC8. Tool rows: TB1.
+2. The agent: AG1 to AG4; AG5 needs the Mac (the real hop, macOS `/bin/sh`).
+3. Documents: U5 (one key table for `/help` and MORNING.md).
+4. The second pass's own findings (2T1 and on), then a third pass, until one is clean.
 
 Also from Dor's hands on it (2026-11-18): the key `cmd-shift-j` opens a native tab; a pane
 starts in the folder of the terminal he was in, in auto mode, on his settings' model;

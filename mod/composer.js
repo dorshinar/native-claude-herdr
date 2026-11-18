@@ -17,8 +17,12 @@ import {
   isPicture,
   labelsOf,
   matches,
+  expandPastes,
+  foldable,
+  insertedChunk,
   mentionAt,
   messageOnEnter,
+  pasteToken,
   modeOf,
   needsConversion,
   nextMode,
@@ -234,6 +238,17 @@ export class Composer {
     });
     this.input.set_auto_grow(1, MAX_ROWS);
     this.typed = [draft, draft];
+    // Texts folded out of the box when they were pasted, by the number in their token.
+    this.pastes = new Map();
+    try {
+      if (!checking())
+        this.pastes = new Map(
+          JSON.parse(localStorage.getItem(`pastes:${this.v.slot}`) ?? '[]')
+        );
+    } catch {
+      this.pastes = new Map();
+    }
+    this.pasteSeq = Math.max(0, ...this.pastes.keys());
     this.input.on('change', (_e, cx) => this.changed(cx));
     this.input.on('submit', (e, cx) => {
       if (!e?.shift) cx.spawn(async cx => this.submit(cx));
@@ -272,7 +287,21 @@ export class Composer {
 
   changed(cx) {
     const text = this.input.value();
-    if (text !== this.typed[1]) this.typed = [this.typed[1], text];
+    if (text !== this.typed[1]) {
+      // A long text that arrived in one step (a paste) is folded into a token.
+      const chunk = insertedChunk(this.typed[1], text);
+      const lines = chunk ? foldable(chunk.text) : 0;
+      if (lines) {
+        this.pasteSeq += 1;
+        this.pastes.set(this.pasteSeq, chunk.text);
+        this.savePastes();
+        const token = pasteToken(this.pasteSeq, lines);
+        const next =
+          text.slice(0, chunk.at) + token + text.slice(chunk.at + chunk.text.length);
+        return this.setText(next, cx, chunk.at + token.length);
+      }
+      this.typed = [this.typed[1], text];
+    }
     if (!checking()) localStorage.setItem(`draft:${this.v.slot}`, text);
     this.error = null;
     if (this.past && text !== this.past.text) this.past = null;
@@ -299,6 +328,13 @@ export class Composer {
       this.searchFiles(cx);
     } else this.mention = null;
     cx.notify();
+  }
+
+  savePastes() {
+    if (checking()) return;
+    if (this.pastes.size)
+      localStorage.setItem(`pastes:${this.v.slot}`, JSON.stringify([...this.pastes]));
+    else localStorage.removeItem(`pastes:${this.v.slot}`);
   }
 
   setText(text, cx, cursor) {
@@ -675,6 +711,8 @@ export class Composer {
       this.setText(text, cx);
       return;
     }
+    // What was folded away when it was pasted goes out in full.
+    text = expandPastes(text, this.pastes);
     // A prompt Claude waits on takes the text as its answer.
     if (
       this.session.state.asks.length &&
@@ -757,6 +795,8 @@ export class Composer {
     this.closedAt = null;
     this.files = [];
     this.past = null;
+    this.pastes = new Map();
+    this.savePastes();
     this.setText('', cx);
   }
 

@@ -337,7 +337,11 @@ function textRow(v, row) {
 
 export function userBubble(v, row, { pending, queued } = {}) {
   const t = v.t;
-  const lines = String(row.text ?? '').split('\n');
+  const every = String(row.text ?? '').split('\n');
+  // A long message (a pasted log, say) shows its head; the rest is one click away.
+  const whole = isOpen(v, `${v.key}-user-all-${row.id}`, false);
+  const long = every.length > 16;
+  const lines = long && !whole ? every.slice(0, 12) : every;
   const mono = row.slash || row.bash || /^[/!]/.test(row.text ?? '');
   const images = row.images ?? [];
   const note = pending
@@ -409,6 +413,23 @@ export function userBubble(v, row, { pending, queued } = {}) {
                   div()
                     .min_h(19)
                     .child(line || ' ')
+                )
+              )
+              .when(long, b =>
+                b.child(
+                  div()
+                    .id(`${v.key}-user-all-${row.id}`)
+                    .pt(4)
+                    .cursor_pointer()
+                    .text_size(SIZE.tiny)
+                    .text_color(t.dim)
+                    .hover(st => st.text_color(t.foreground))
+                    .on_click(toggle(v, `${v.key}-user-all-${row.id}`, false))
+                    .child(
+                      whole
+                        ? 'Show less'
+                        : `Show ${every.length - lines.length} more lines`
+                    )
                 )
               )
           )

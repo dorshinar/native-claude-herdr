@@ -268,3 +268,39 @@ export const MODES = {
     about: 'Refuses what is not already allowed',
   },
 };
+
+// -- large pastes -------------------------------------------------------------------------------
+// A long text put into the box in one step is kept aside and stands in the box as a short
+// token, as in the terminal; the message sent has the text again.
+
+const PASTE_LINES = 12;
+const PASTE_CHARS = 1600;
+const PASTE_TOKEN = /\[Pasted text #(\d+) \+\d+ lines\]/g;
+
+// What was put into `now` in one step, seen against `before`: { at, text }, or null when
+// nothing was added.
+export function insertedChunk(before, now) {
+  if (now.length <= before.length) return null;
+  let head = 0;
+  while (head < before.length && before[head] === now[head]) head += 1;
+  let tail = 0;
+  while (
+    tail < before.length - head &&
+    before[before.length - 1 - tail] === now[now.length - 1 - tail]
+  )
+    tail += 1;
+  return { at: head, text: now.slice(head, now.length - tail) };
+}
+
+// The number of lines of a chunk worth folding, 0 for one that stays as typed.
+export function foldable(text) {
+  const lines = text.split('\n').length;
+  return lines >= PASTE_LINES || text.length >= PASTE_CHARS ? lines : 0;
+}
+
+export const pasteToken = (n, lines) => `[Pasted text #${n} +${lines} lines]`;
+
+export function expandPastes(text, pastes) {
+  return String(text).replace(PASTE_TOKEN, (all, n) => pastes.get(Number(n)) ?? all);
+}
+

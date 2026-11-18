@@ -275,3 +275,19 @@ test('file paths in prose become links; link targets are read', async () => {
   assert.match(seg[0].text, /mc-file:a\/b\.js/);
   assert.equal(seg[1].text, 'const p = `a/b.js`;');
 });
+
+test('large pastes fold into a token and come back on send', async () => {
+  const input = await import('../mod/input.js');
+  const big = Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n');
+  const chunk = input.insertedChunk('see: ', `see: ${big}`);
+  assert.deepEqual(chunk, { at: 5, text: big });
+  assert.equal(input.foldable(big), 30);
+  assert.equal(input.foldable('a few\nlines'), 0);
+  assert.equal(input.insertedChunk('abc', 'ab'), null);
+  // In the middle of what is there.
+  assert.deepEqual(input.insertedChunk('ab', 'aXYb'), { at: 1, text: 'XY' });
+  const token = input.pasteToken(2, 30);
+  const pastes = new Map([[2, big]]);
+  assert.equal(input.expandPastes(`see: ${token} ok`, pastes), `see: ${big} ok`);
+  assert.equal(input.expandPastes('[Pasted text #9 +3 lines]', pastes), '[Pasted text #9 +3 lines]');
+});

@@ -1011,9 +1011,13 @@ function findingList(v, findings, id) {
     .w_full()
     .gap(8)
     .children(
-      (findings ?? []).map((f, index) => {
+      (findings ?? []).map((raw, index) => {
+        // Drawn while still being typed: every field may be missing or half there.
+        const f = {};
+        for (const [key, value] of Object.entries(raw ?? {}))
+          f[key] = typeof value === 'object' ? '' : String(value ?? '');
         const where = `${f.file ?? ''}${f.line ? `:${f.line}` : ''}`;
-        const state = f.outcome ?? f.verdict ?? '';
+        const state = f.outcome || f.verdict || '';
         return v_flex()
           .id(`${id}-finding-${index}`)
           .w_full()
@@ -1036,7 +1040,8 @@ function findingList(v, findings, id) {
                   .cursor_pointer()
                   .on_click((_e, cx) => {
                     cx.stop_propagation();
-                    if (f.file) cx.spawn(async cx => v.openFile(cx, f.file, f.line ?? null));
+                    if (f.file)
+                      cx.spawn(async cx => v.openFile(cx, f.file, Number(f.line) || null));
                   })
                   .child(where || 'somewhere')
               )

@@ -1,8 +1,9 @@
 // What each tool call says on its row: an icon, a title, a detail, and what its body shows.
 // Pure: the view turns these descriptions into elements.
+import { span } from './states.js';
 
 const short = (path, cwd) => {
-  if (!path) return '';
+  if (!path || typeof path !== 'string') return '';
   if (cwd && path.startsWith(`${cwd}/`)) return path.slice(cwd.length + 1);
   return path
     .replace(/^\/(?:Users|home)\/[^/]+\//, '~/')
@@ -16,14 +17,6 @@ const flat = (text, max = 200) => {
 };
 const count = (n, word, many) =>
   `${n} ${n === 1 ? word : (many ?? `${word}s`)}`;
-// Seconds in a few characters: "45s", "5m", "1h 5m".
-const span = seconds => {
-  const s = Math.max(0, Math.round(Number(seconds) || 0));
-  if (s < 90) return `${s}s`;
-  const m = Math.round(s / 60);
-  if (m < 60) return `${m}m`;
-  return m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 60)}h`;
-};
 // The objects of what should be a list of them (a tool's input is drawn half typed).
 const objects = value => (Array.isArray(value) ? value.filter(x => x && typeof x === 'object') : []);
 
@@ -274,7 +267,25 @@ const VERBS = {
 //   "links", "findings", "workflow", or "none" when the line says it all);
 //   open: the body shows without a click.
 export function describe(row, cwd) {
-  const d = describeCall(row, cwd);
+  let d;
+  try {
+    d = describeCall(row, cwd);
+  } catch {
+    // Values of the wrong kind (a call is drawn before anything has checked it): its name
+    // and its JSON are what there is to show.
+    d = {
+      icon: VERBS[row.name] ?? 'wrench',
+      title: row.name,
+      detail: '',
+      mono: false,
+      meta: '',
+      body: 'json',
+      open: false,
+      text: resultText(row.result),
+    };
+  }
+  for (const key of ['title', 'detail', 'meta'])
+    d[key] = typeof d[key] === 'string' ? d[key] : flat(d[key] ?? '');
   // A refused call ran nothing: its line says so. What was refused stays in view only where
   // that is the point (the plan, the edit).
   if (row.state === 'denied' && d.body !== 'plan' && d.body !== 'diff') d.open = false;
@@ -462,7 +473,7 @@ function describeCall(row, cwd) {
         title: 'Scheduled jobs',
         meta: row.result ? count(jobs.length, 'job') : '',
         body: jobs.length ? 'list' : 'text',
-        list: objects(jobs).map(j => `${j.humanSchedule ?? j.cron ?? ''}: ${flat(j.prompt, 120)}`),
+        list: jobs.map(j => `${j.humanSchedule ?? j.cron ?? ''}: ${flat(j.prompt, 120)}`),
         text,
       };
     }
@@ -925,7 +936,7 @@ function describeCall(row, cwd) {
         ...base,
         title: 'Wake up',
         detail: flat(input.reason ?? '', 160),
-        meta: delay === undefined || delay === null ? '' : `in ${span(delay)}`,
+        meta: Number.isFinite(delay) ? `in ${span(delay * 1000)}` : '',
         body: 'text',
         text: input.prompt ?? '',
       };

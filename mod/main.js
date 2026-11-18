@@ -189,11 +189,12 @@ export default class MyClaude extends View {
     // The working line's clock, and alerts for a pane nobody is looking at.
     cx.timer.every(1000, cx => {
       if (this.alert && Date.now() - this.alert.at > 900) this.fireAlert();
-      // Notifications asked for later: raised when due, dropped when the person came back
-      // first and that was the condition.
+      // Notifications asked for later are raised when due. One meant for a person who is
+      // away ("until back") is dropped when they came back first, or are here when it is due.
       const looking = Date.now() - this.lastRender < 1500 && appWindow()?.active !== false;
       for (const toast of this.held ?? []) {
-        if (toast.untilBack && looking) toast.cancelled = true;
+        if (toast.untilBack && !looking) toast.away = true;
+        else if (toast.untilBack && (toast.away || toast.due <= Date.now())) toast.cancelled = true;
         if (toast.due <= Date.now()) this.raise(toast);
       }
       if (this.held?.length) this.held = this.held.filter(x => !x.cancelled && x.due > Date.now());

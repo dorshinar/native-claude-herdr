@@ -1,6 +1,8 @@
 // The app's own API with nothing behind it. A test that needs an answer from `exec`, `hc`
-// or shared state sets it on globalThis (__exec, __hc, __shared, __panes, __spaces,
-// __readTextFile).
+// or the app's lists sets it on globalThis (__exec, __hc, __panes, __spaces, __machines,
+// __terminals, __focused, __props, __readTextFile); what the mod runs as a command of the
+// app is noted in __ran when a test made that list. Shared state is kept by its key, as
+// the app keeps it (__shared holds all of it).
 export const appHome = () => '/app',
   checking = () => false,
   window = () => ({ active: true, platform: 'linux' }),
@@ -8,19 +10,21 @@ export const appHome = () => '/app',
   notify = () => {},
   playSound = () => {},
   panes = () => globalThis.__panes ?? [],
-  props = () => ({}),
-  run = () => {},
-  setShared = (_key, value) => {
-    globalThis.__shared = value;
+  props = () => globalThis.__props ?? {},
+  run = (...call) => {
+    globalThis.__ran?.push(call);
   },
-  shared = () => globalThis.__shared ?? null,
+  setShared = (key, value) => {
+    (globalThis.__shared ??= {})[key] = value;
+  },
+  shared = key => globalThis.__shared?.[key] ?? null,
   spaces = () => globalThis.__spaces ?? [],
   theme = () => ({}),
   fonts = () => [],
   home = () => '/home/x',
   settings = () => ({}),
-  focused = () => null,
-  terminals = () => [],
+  focused = () => globalThis.__focused ?? null,
+  terminals = () => globalThis.__terminals ?? [],
   keys = () => globalThis.__keys ?? [],
   updates = () => ({ app: { version: '0.0.0-test' } }),
   machines = () => globalThis.__machines ?? [],

@@ -279,8 +279,13 @@ class GitInThePersonsFolder(unittest.TestCase):
         repo = os.path.join(root, "repo")
         os.makedirs(repo)
 
+        # The test's own git commands run without the person's git settings: with
+        # core.fsmonitor=true there, the first `git add` in a new repository starts a
+        # watcher process that outlives the test (hundreds were left behind).
+        apart = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
         def git(*args):
-            return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=20)
+            return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=20, env=apart)
 
         if git("init", "-q").returncode != 0:
             self.skipTest("no git here")

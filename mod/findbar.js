@@ -7,11 +7,12 @@ import { h_flex, Input, InputState } from 'gpui-base';
 // bring a direct child of the scroll area into sight, and the transcript draws a window
 // of rows, so there are two ways:
 //
-// - The row is among the rows drawn: it is given the view's height for one frame, as the
-//   scroll keys do, which puts it at the top edge where it is.
-// - It is not, or the frames run out of time above it: the window is made to start at the
-//   row (`view.floor`) and the view is sent to the window's top. Nothing is above the row
-//   then but "Show earlier", so nothing can push it away later.
+// - The row is among the rows drawn, and Claude is not working: it is given the view's
+//   height for one frame, as the scroll keys do, which puts it at the top edge where it is.
+// - Else (it is outside the window, the frames run out of time above it, or rows keep
+//   coming): the window is made to start at the row (`view.floor`) and the view is sent
+//   to the window's top. Nothing is above the row then but "Show earlier", so nothing can
+//   push it away later.
 //
 // What has to stay true for the view to stay where it was put: a change in the shape of
 // what the scroll area holds (a row unfolded, an element more around a row), or in the
@@ -31,6 +32,7 @@ import {
   startSearch,
   stops,
 } from './find.js';
+import { isBusy } from './store.js';
 import { foldRuns } from './transcript.js';
 import { SIZE, alpha, icon, iconButton } from './ui.js';
 
@@ -328,7 +330,9 @@ export function findProbe(v, view, cx) {
   const near = Math.max(0, last - want.index - NEAR);
   const at = view.ids.indexOf(want.row);
   if (want.step === null) {
-    if (at >= 0 && !v.floor && !view.cut) {
+    // While Claude works, rows come and change shape all the time: only a window that
+    // starts at the row keeps it in place then.
+    if (at >= 0 && !v.floor && !view.cut && !isBusy(v.session.state)) {
       // Among the rows drawn, and what is above it was drawn before: to the top edge,
       // where the bar is, so with room above it.
       f.under = want.row;

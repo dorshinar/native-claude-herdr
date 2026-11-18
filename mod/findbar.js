@@ -33,7 +33,7 @@ import {
   stops,
 } from './find.js';
 import { isBusy } from './store.js';
-import { foldRuns } from './transcript.js';
+import { changes, foldRuns } from './transcript.js';
 import { SIZE, alpha, icon, iconButton } from './ui.js';
 
 const BAR = 'MyClaudeFind';
@@ -268,7 +268,7 @@ function goTo(v, cx, stop) {
   const rows = v.session.state.items;
   let reshaped = fold(v, f);
   const ids = [...stop.open];
-  const run = foldRuns(rows).find(
+  const run = foldRuns(rows, changes(v)).find(
     r => r.start <= stop.index && stop.index <= r.end
   );
   if (run) ids.push(run.id);

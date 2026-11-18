@@ -555,3 +555,39 @@ test('rows: the folded runs are worked out again only when the rows changed', ()
   last.rev -= 1;
   assert.deepEqual(foldRuns([]), []);
 });
+
+test('rows: a row before the last one that changes alone is seen at once', () => {
+  const state = load('rows.jsonl');
+  const rows = state.items;
+  const before = foldRuns(rows, state.rev);
+  assert.equal(foldRuns(rows, state.rev), before);
+  // A late answer to an earlier call: the reducer touches that row and counts the change;
+  // the last row is as it was.
+  const run = before[0];
+  const row = rows[run.start + 1];
+  const was = row.state;
+  row.state = 'running';
+  row.rev += 1;
+  state.rev += 1;
+  const after = foldRuns(rows, state.rev);
+  assert.notEqual(after, before);
+  assert.equal(
+    after.some(r => r.start <= run.start + 1 && run.start + 1 <= r.end),
+    false
+  );
+  // And nothing is read again while nothing changes.
+  assert.equal(foldRuns(rows, state.rev), after);
+  row.state = was;
+  state.rev += 1;
+  assert.deepEqual(foldRuns(rows, state.rev), before);
+  // The pane draws by the same count: the run is drawn row by row at once.
+  const v = pane(state);
+  v.session = { state };
+  const lines = () => recentRows(v, rows, { limit: 400, budget: 1e9 }).ids.filter(id => id === null).length;
+  const folded = lines();
+  row.state = 'running';
+  row.rev += 1;
+  state.rev += 1;
+  assert.equal(lines() < folded || after.length === before.length, true);
+  assert.equal(recentRows(v, rows, { limit: 400, budget: 1e9 }).ids.includes(row.id), true);
+});

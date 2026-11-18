@@ -13,6 +13,8 @@ The mod never holds a connection: it calls this file's short commands through `e
   sessions --cwd DIR                resumable sessions of a folder
   prompts --cwd DIR                 prompts typed before in a folder (for the up arrow)
   files --cwd DIR --query Q         file search for @ mentions (fallback)
+  plugins --cwd DIR | notes | stats | todos --session ID
+                                    what Claude Code keeps here: plugins, release notes, activity, tasks
 
 Python 3.8+, standard library only.
 """
@@ -342,7 +344,7 @@ def read_history(path, limit=600, leaf=None):
                 except Exception:
                     continue
                 t = e.get("type")
-                if t in ("custom-title", "ai-title", "summary", "cost-state"):
+                if t in ("custom-title", "ai-title", "summary", "cost-state", "agent-color"):
                     extras[t] = e
                     continue
                 uuid = e.get("uuid")
@@ -699,6 +701,198 @@ def cmd_files(args):
 
 
 # ---------------------------------------------------------------------------------------------
+# What Claude Code keeps on this machine, for the sheets that stand in for its terminal screens
+
+NOTES_URL = "https://raw.githubusercontent.com/anthropics/claude-code/refs/heads/main/CHANGELOG.md"
+
+
+def config_root():
+    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+
+
+def plugin_about(path):
+    """What a plugin's folder says about it: its manifest's words, and what it holds."""
+    if not isinstance(path, str) or not os.path.isabs(path) or not os.path.isdir(path):
+        return None
+    manifest = read_json(os.path.join(path, ".claude-plugin", "plugin.json"), None)
+    if not isinstance(manifest, dict):
+        manifest = {}
+    author = manifest.get("author")
+    about = {
+        "description": str(manifest.get("description") or "")[:600],
+        "title": str(manifest.get("displayName") or "")[:120],
+        "author": str((author.get("name") if isinstance(author, dict) else author) or "")[:120],
+        "homepage": str(manifest.get("homepage") or manifest.get("repository") or "")[:300],
+    }
+
+    def count(folder, test):
+        try:
+            return sum(1 for n in os.listdir(os.path.join(path, folder)) if test(os.path.join(path, folder, n), n))
+        except OSError:
+            return 0
+
+    about["skills"] = count("skills", lambda p, n: os.path.isfile(os.path.join(p, "SKILL.md")))
+    about["commands"] = count("commands", lambda p, n: n.endswith(".md"))
+    about["agents"] = count("agents", lambda p, n: n.endswith(".md"))
+    hooks = read_json(os.path.join(path, "hooks", "hooks.json"), None)
+    if not isinstance(hooks, dict):
+        hooks = manifest.get("hooks") if isinstance(manifest.get("hooks"), dict) else {}
+    # A mod of Claude Code's interface is a plugin whose hooks file names code modules.
+    about["modules"] = len(hooks["modules"]) if isinstance(hooks.get("modules"), list) else 0
+    events = hooks["hooks"] if isinstance(hooks.get("hooks"), dict) else {k: v for k, v in hooks.items() if k != "modules"}
+    about["hooks"] = sorted(str(k) for k in events)[:30]
+    servers = read_json(os.path.join(path, ".mcp.json"), None)
+    servers = servers.get("mcpServers", servers) if isinstance(servers, dict) else manifest.get("mcpServers")
+    about["mcp"] = sorted(str(k) for k in servers)[:30] if isinstance(servers, dict) else []
+    return about
+
+
+def cmd_plugins(args):
+    """The plugins installed on this machine as Claude Code itself lists them (`claude
+    plugin list --json`, run in the session's folder), what each one's folder holds, and
+    where its marketplace comes from. `--details ID` is the CLI's own account of one."""
+    cwd = os.path.abspath(os.path.expanduser(args.get("cwd") or os.getcwd()))
+    if not os.path.isdir(cwd):
+        cwd = os.path.expanduser("~")
+    claude = find_claude()
+    if isinstance(args.get("details"), str):
+        name = args["details"]
+        if not re.fullmatch(r"[\w.@:+-]{1,200}", name):
+            print(json.dumps({"error": "not a plugin name"}))
+            return
+        try:
+            res = subprocess.run([claude, "plugin", "details", name], cwd=cwd, capture_output=True, text=True, timeout=40,
+                                 stdin=subprocess.DEVNULL)
+            text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", res.stdout or "").strip()
+            print(json.dumps({"text": text[:20000]} if res.returncode == 0 and text
+                             else {"error": (res.stderr or res.stdout or "no answer").strip().split("\n")[-1][:300]}))
+        except Exception as e:
+            print(json.dumps({"error": str(e)[:300]}))
+        return
+    out = {"cwd": cwd, "installed": None, "about": {}, "markets": {}}
+    try:
+        res = subprocess.run([claude, "plugin", "list", "--json"], cwd=cwd, capture_output=True, text=True, timeout=40,
+                             stdin=subprocess.DEVNULL)
+        listed = json.loads(res.stdout)
+        if isinstance(listed, list):
+            # An install made for another project's folder is not this session's.
+            def here(p):
+                project = p.get("projectPath")
+                return not project or cwd == project or cwd.startswith(str(project).rstrip("/") + "/")
+
+            listed = [p for p in listed if isinstance(p, dict)]
+            out["installed"] = [p for p in listed if here(p)][:400]
+            out["elsewhere"] = len({p.get("id") for p in listed} - {p.get("id") for p in out["installed"]})
+    except Exception as e:
+        out["error"] = "claude plugin list: %s" % str(e)[:200]
+    paths = []
+    if isinstance(args.get("paths"), str):
+        try:
+            paths = [p for p in json.loads(base64.b64decode(args["paths"]).decode("utf-8")) if isinstance(p, str)]
+        except Exception:
+            paths = []
+    for p in out["installed"] or []:
+        paths += [p.get("readFromFolder"), p.get("installPath")]
+    for path in paths[:400]:
+        if path and path not in out["about"]:
+            about = plugin_about(path)
+            if about:
+                out["about"][path] = about
+    known = read_json(os.path.join(config_root(), "plugins", "known_marketplaces.json"), {})
+    for name, market in (known.items() if isinstance(known, dict) else []):
+        source = market.get("source") if isinstance(market, dict) else None
+        if isinstance(source, dict):
+            out["markets"][name] = {"kind": source.get("source"), "where": source.get("repo") or source.get("path") or source.get("url")}
+    print(json.dumps(out))
+
+
+def note_sections(path):
+    """A changelog file as its "## version" sections, in the file's order."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read(4 * 1024 * 1024)
+        at = os.path.getmtime(path)
+    except OSError:
+        return None
+    parts = re.split(r"(?m)^(?=## )", text)
+    return {"sections": [p for p in parts if p.startswith("## ")], "at": int(at * 1000)}
+
+
+def version_key(section):
+    m = re.match(r"## \[?v?(\d+(?:\.\d+)*)", section)
+    return tuple(int(n) for n in m.group(1).split(".")) if m else ()
+
+
+def cmd_notes(args):
+    """Claude Code's release notes, newest first: the copy the CLI keeps (cache/changelog.md
+    in its folder), or the one `--fetch` got from where the CLI gets its own, whichever
+    reaches further. Nothing is fetched unless asked: the CLI itself does not when
+    nonessential traffic is turned off."""
+    limit = max(1, min(60, int(args.get("limit") or 6)))
+    mine = os.path.join(STATE, "cache", "changelog.md")
+    out = {}
+    if args.get("fetch"):
+        try:
+            import urllib.request
+            with urllib.request.urlopen(urllib.request.Request(NOTES_URL, headers={"User-Agent": "my-claude"}), timeout=15) as res:
+                body = res.read(4 * 1024 * 1024)
+            if b"\n## " not in body:
+                raise ValueError("not a changelog")
+            os.makedirs(os.path.dirname(mine), exist_ok=True)
+            tmp = "%s.%d" % (mine, os.getpid())
+            with open(tmp, "wb") as f:
+                f.write(body)
+            os.replace(tmp, mine)
+        except Exception as e:
+            out["fetch_error"] = str(e)[:200]
+    best = None
+    for path, where in ((os.path.join(config_root(), "cache", "changelog.md"), "claude"), (mine, "fetched")):
+        found = note_sections(path)
+        if not found or not found["sections"]:
+            continue
+        found["sections"].sort(key=version_key, reverse=True)
+        if best is None or version_key(found["sections"][0]) > version_key(best["sections"][0]):
+            best = dict(found, where=where)
+    if not best:
+        print(json.dumps(dict(out, missing=True)))
+        return
+    print(json.dumps(dict(out, text="".join(best["sections"][:limit]), count=len(best["sections"]), shown=min(limit, len(best["sections"])),
+                          at=best["at"], where=best["where"])))
+
+
+def cmd_stats(_args):
+    """The activity counts Claude Code keeps for its own stats screen (stats-cache.json):
+    it brings them up to date only when that screen is opened in a terminal."""
+    path = os.path.join(config_root(), "stats-cache.json")
+    stats = read_json(path, None)
+    if not isinstance(stats, dict):
+        print(json.dumps({"missing": True}))
+        return
+    keep = {k: stats.get(k) for k in ("lastComputedDate", "modelUsage", "totalSessions", "totalMessages", "longestSession",
+                                      "firstSessionDate", "hourCounts")}
+    daily = stats.get("dailyActivity")
+    keep["dailyActivity"] = daily[-90:] if isinstance(daily, list) else []
+    print(json.dumps({"stats": keep, "at": int(os.path.getmtime(path) * 1000)}))
+
+
+def cmd_todos(args):
+    """A conversation's task list as Claude Code keeps it (tasks/<session id>/<n>.json)."""
+    session = args.get("session") if isinstance(args.get("session"), str) else ""
+    tasks = []
+    if re.fullmatch(r"[\w-]{1,80}", session):
+        folder = os.path.join(config_root(), "tasks", session)
+        try:
+            names = [n for n in os.listdir(folder) if n.endswith(".json")]
+        except OSError:
+            names = []
+        for name in names[:500]:
+            task = read_json(os.path.join(folder, name), None)
+            if isinstance(task, dict) and task.get("id") is not None:
+                tasks.append({k: task.get(k) for k in ("id", "subject", "description", "activeForm", "status", "owner", "blockedBy")})
+    print(json.dumps({"tasks": tasks}))
+
+
+# ---------------------------------------------------------------------------------------------
 # The daemon
 
 
@@ -950,7 +1144,9 @@ class Daemon:
                     break
         if title:
             self.title = title
-        self.note("history_end", session_id=session_id, title=title, cost=(extras.get("cost-state") or {}).get("totalCostUSD"))
+        # The colour /color gave the session: its file keeps the last one.
+        self.note("history_end", session_id=session_id, title=title, cost=(extras.get("cost-state") or {}).get("totalCostUSD"),
+                  color=(extras.get("agent-color") or {}).get("agentColor"))
 
     def replay_workflows(self, path, entries):
         """A workflow's phases and agents are not in the session's file. Its run keeps them
@@ -1815,6 +2011,14 @@ def main():
         cmd_files(args)
     elif cmd == "dirs":
         cmd_dirs(args)
+    elif cmd == "plugins":
+        cmd_plugins(args)
+    elif cmd == "notes":
+        cmd_notes(args)
+    elif cmd == "stats":
+        cmd_stats(args)
+    elif cmd == "todos":
+        cmd_todos(args)
     elif cmd == "serve":
         opts = json.loads(base64.b64decode(args["opts"]).decode("utf-8")) if args.get("opts") else {}
         opts.setdefault("cwd", os.getcwd())

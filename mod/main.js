@@ -115,7 +115,7 @@ export default class MyClaude extends View {
     this.key = 'mc-new';
     this.open = new Map();
     this.cache = new Map();
-    this.asked = new Map(); // ask id → { cursor, picked, other }
+    this.asked = new Map(); // ask id → what its card keeps while it is open (askState)
     this.copied = null;
     this.pos = new Scroll(); // which rows are drawn and whether the view follows the end
     this.scroll = ScrollHandle.new();

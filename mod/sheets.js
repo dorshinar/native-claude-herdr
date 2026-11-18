@@ -255,10 +255,12 @@ export function taskList(state) {
   return [...live, ...ended];
 }
 
-// What the tasks sheet keeps while the pane lives: the task that is unfolded, and what
-// was read of each task's output ({ text, total, truncated, live, error, at }).
+// What the tasks sheet keeps while the pane lives (its `kept`, made when it first opens):
+// the task that is unfolded, and what was read of each task's output
+// ({ text, total, truncated, live, error, at }). By the pane, not by the open sheet: a
+// read may come back after the sheet closed.
 function tasksKept(v) {
-  const kept = ((v.kept ??= {}).tasks ??= {});
+  const kept = v.kept.tasks;
   kept.out ??= new Map();
   return kept;
 }

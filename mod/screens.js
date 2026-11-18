@@ -69,7 +69,7 @@ export function pickColor(v, cx) {
 
 // -- plugins -------------------------------------------------------------------------------------
 
-async function loadPlugins(v, screen, cx) {
+async function loadPlugins(v, cx, screen) {
   const s = v.session.state;
   screen.loaded ??= s.session.plugins?.length ? s.session.plugins : null;
   screen.details ??= new Map();
@@ -91,7 +91,7 @@ async function loadPlugins(v, screen, cx) {
 }
 
 // `force`: reload although it changes Claude's tools (the prompt cache is then read anew).
-async function reloadPlugins(v, screen, cx, force) {
+async function reloadPlugins(v, cx, screen, force) {
   if (screen.busy) return; // one at a time: a second click while it reloads does nothing
   // A reload changes commands, agents and hooks under a running turn: `refuse_if_busy`
   // has Claude Code refuse it then. One that does not say in its `init` that it reads the
@@ -162,13 +162,13 @@ async function reloadPlugins(v, screen, cx, force) {
     // What was read about each may have changed with it.
     screen.open = null;
     screen.details = new Map();
-    cx.spawn(async cx => loadPlugins(v, screen, cx));
+    cx.spawn(async cx => loadPlugins(v, cx, screen));
   }
   screen.busy = null;
   cx.notify();
 }
 
-async function reloadSkills(v, screen, cx) {
+async function reloadSkills(v, cx, screen) {
   if (screen.busy) return;
   screen.busy = 'skills';
   screen.said = null;
@@ -188,7 +188,7 @@ async function reloadSkills(v, screen, cx) {
 }
 
 // A plugin's row opened: Claude Code's own account of it (`claude plugin details`).
-async function togglePlugin(v, screen, row, cx) {
+async function togglePlugin(v, cx, screen, row) {
   screen.open = screen.open === row.id ? null : row.id;
   cx.notify();
   if (!screen.open || screen.details.has(row.id) || v.session.recorded) return;
@@ -203,7 +203,7 @@ async function togglePlugin(v, screen, row, cx) {
 
 // -- tasks, notes, activity ----------------------------------------------------------------------
 
-async function loadTodos(v, screen, cx) {
+async function loadTodos(v, cx, screen) {
   const id = v.session.state.session.id;
   if (!id || v.session.recorded) return;
   // Without an answer the conversation's own tool calls say enough.
@@ -212,7 +212,7 @@ async function loadTodos(v, screen, cx) {
   cx.notify();
 }
 
-async function loadNotes(v, screen, cx, { fetch = false, more = 0 }) {
+async function loadNotes(v, cx, screen, { fetch = false, more = 0 } = {}) {
   screen.limit = (screen.limit ?? NOTES_STEP) + more;
   screen.busy = fetch ? 'fetch' : more ? 'more' : null;
   screen.error = null;
@@ -230,7 +230,7 @@ async function loadNotes(v, screen, cx, { fetch = false, more = 0 }) {
   cx.notify();
 }
 
-async function loadStats(v, screen, cx) {
+async function loadStats(v, cx, screen) {
   const got = await v.session.far(['stats'], 20000);
   if (got.ok) {
     screen.data = got.data;
@@ -294,7 +294,8 @@ function heading(t, title, note) {
     );
 }
 
-function configBody(v, t, screen) {
+function configBody(v, t) {
+  const screen = v.sheet;
   // What /config can set, once Claude Code has said it in this conversation. Shown open
   // when it was asked for from this sheet; else one line that unfolds.
   const keys = configKeys(v.session.state.items);
@@ -382,7 +383,8 @@ function configBody(v, t, screen) {
     );
 }
 
-function sandboxBody(v, t, screen) {
+function sandboxBody(v, t) {
+  const screen = v.sheet;
   const { facts, lists, problems } = sandboxFacts(screen.data);
   return v_flex()
     .w_full()
@@ -431,7 +433,8 @@ function sandboxBody(v, t, screen) {
     );
 }
 
-function chromeBody(v, t, screen) {
+function chromeBody(v, t) {
+  const screen = v.sheet;
   const { facts, links } = chromeFacts(screen.data);
   return v_flex()
     .w_full()
@@ -466,7 +469,8 @@ const PLUGIN_STATES = {
   off: ['off', 'dim'],
 };
 
-function pluginBody(v, t, screen) {
+function pluginBody(v, t) {
+  const screen = v.sheet;
   const s = v.session.state;
   const rows = pluginRows({
     loaded: screen.loaded,
@@ -508,7 +512,7 @@ function pluginBody(v, t, screen) {
                 'Reload anyway',
                 t,
                 (_e, cx) =>
-                  cx.spawn(async cx => reloadPlugins(v, screen, cx, true))
+                  cx.spawn(async cx => reloadPlugins(v, cx, screen, true))
               )
             )
           )
@@ -547,7 +551,7 @@ function pluginBody(v, t, screen) {
               .cursor_pointer()
               .hover(st => st.bg(t.hover))
               .on_click((_e, cx) =>
-                cx.spawn(async cx => togglePlugin(v, screen, row, cx))
+                cx.spawn(async cx => togglePlugin(v, cx, screen, row))
               )
               .child(div().mt(5).size(8).flex_none().rounded(4).bg(t[tone]))
               .child(
@@ -692,7 +696,8 @@ const TODO_ICONS = {
   in_progress: ['circle-dot', 'accent'],
 };
 
-function todosBody(v, t, screen) {
+function todosBody(v, t) {
+  const screen = v.sheet;
   const list = todoRows(v.session.state.todos, screen.files);
   if (!list.total)
     return quiet(
@@ -771,7 +776,8 @@ function todosBody(v, t, screen) {
     .child(div().h(8));
 }
 
-function notesBody(v, t, screen) {
+function notesBody(v, t) {
+  const screen = v.sheet;
   const data = screen.data ?? {};
   const notes = screen.notes ?? [];
   const running = v.session.state.session.version ?? null;
@@ -857,7 +863,7 @@ function notesBody(v, t, screen) {
               t,
               (_e, cx) =>
                 cx.spawn(async cx =>
-                  loadNotes(v, screen, cx, { more: NOTES_STEP })
+                  loadNotes(v, cx, screen, { more: NOTES_STEP })
                 )
             )
           )
@@ -868,7 +874,8 @@ function notesBody(v, t, screen) {
 // A count of tokens over many days: billions are no rarity there.
 const big = n => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : tokens(n));
 
-function statsBody(v, t, screen) {
+function statsBody(v, t) {
+  const screen = v.sheet;
   const sum = screen.summary;
   const days = (sum?.days ?? []).slice(-45);
   const top = Math.max(1, ...days.map(d => d.messages));
@@ -1022,27 +1029,27 @@ const FAR = "Reading on Claude's machine…";
 defineSheets({
   plugin: {
     title: 'Plugins',
-    load: (v, cx, sheet) => loadPlugins(v, sheet, cx),
+    load: loadPlugins,
     actions: (v, t) => [
       textButton(
         `${v.key}-scr-pl-reload`,
         v.sheet.busy === 'plugins' ? 'Reloading…' : 'Reload plugins',
         t,
-        (_e, cx) => cx.spawn(async cx => reloadPlugins(v, v.sheet, cx, false))
+        (_e, cx) => cx.spawn(async cx => reloadPlugins(v, cx, v.sheet, false))
       ),
       textButton(
         `${v.key}-scr-pl-skills`,
         v.sheet.busy === 'skills' ? 'Reloading…' : 'Reload skills',
         t,
-        (_e, cx) => cx.spawn(async cx => reloadSkills(v, v.sheet, cx))
+        (_e, cx) => cx.spawn(async cx => reloadSkills(v, cx, v.sheet))
       ),
     ],
-    body: (v, t) => pluginBody(v, t, v.sheet),
+    body: pluginBody,
   },
   todos: {
     title: 'To-do list',
-    load: (v, cx, sheet) => loadTodos(v, sheet, cx),
-    body: (v, t) => todosBody(v, t, v.sheet),
+    load: loadTodos,
+    body: todosBody,
   },
   config: {
     title: 'Settings',
@@ -1070,31 +1077,31 @@ defineSheets({
         ),
       ];
     },
-    body: (v, t) => configBody(v, t, v.sheet),
+    body: configBody,
   },
   sandbox: {
     title: 'Sandbox',
     ask: { subtype: 'get_sandbox_dialog' },
     wait: 25,
     tells: 'its sandbox',
-    body: (v, t) => sandboxBody(v, t, v.sheet),
+    body: sandboxBody,
   },
   chrome: {
     title: 'Claude in Chrome',
     ask: { subtype: 'get_chrome_dialog' },
     wait: 25,
-    body: (v, t) => chromeBody(v, t, v.sheet),
+    body: chromeBody,
   },
   'release-notes': {
     title: 'Release notes',
     waiting: FAR,
-    load: (v, cx, sheet) => loadNotes(v, sheet, cx, {}),
+    load: loadNotes,
     actions: (v, t) => [
       textButton(
         `${v.key}-scr-note-fetch`,
         v.sheet.busy === 'fetch' ? 'Fetching…' : 'Fetch the latest',
         t,
-        (_e, cx) => cx.spawn(async cx => loadNotes(v, v.sheet, cx, { fetch: true }))
+        (_e, cx) => cx.spawn(async cx => loadNotes(v, cx, v.sheet, { fetch: true }))
       ),
       textButton(`${v.key}-scr-note-web`, 'Open in the browser', t, (_e, cx) =>
         cx.open_url(NOTES_PAGE)
@@ -1106,13 +1113,13 @@ defineSheets({
             t,
             'Claude Code keeps no release notes on Claude\'s machine. "Fetch the latest" gets them from where it would.'
           )
-        : notesBody(v, t, v.sheet),
+        : notesBody(v, t),
   },
   stats: {
     title: 'Activity',
     waiting: FAR,
-    load: (v, cx, sheet) => loadStats(v, sheet, cx),
-    body: (v, t) => statsBody(v, t, v.sheet),
+    load: loadStats,
+    body: statsBody,
   },
   rename: { title: 'Name this conversation', body: renameBody },
 });

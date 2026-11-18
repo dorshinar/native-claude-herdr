@@ -449,7 +449,7 @@ export class Composer {
     cx.notify();
   }
 
-  // Esc: closes what is open; else stops Claude; else gives a pending prompt its "no".
+  // Esc: closes what is open; else gives a pending prompt its "no"; else stops Claude.
   escape(cx) {
     if (this.picker) {
       this.picker = null;
@@ -1257,14 +1257,6 @@ export class Composer {
     // While earlier prompts are looked through, Enter picks one: nothing to send.
     const hasText =
       !this.search && (Boolean(this.text().trim()) || this.files.length > 0);
-    const placeholder = asking
-      ? 'Answer, or tell Claude what to do instead…'
-      : busy
-        ? 'Queue a message…'
-        : s.suggestion && !this.text()
-          ? `${s.suggestion}   (tab)`
-          : 'Ask Claude…';
-    this.placeholder = placeholder;
 
     const modeRows = () =>
       Object.entries(MODES)

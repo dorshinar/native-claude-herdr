@@ -814,6 +814,18 @@ function lifecycle(state, d, at) {
     if (q) q.state = 'queued';
   } else if (d.state === 'started') {
     if (q) placeUser(state, { uuid, text: q.text, images: q.images, at });
+    // A turn nobody typed: a scheduled prompt (CronCreate, a missed-tasks notice) or the
+    // wakeup of a /loop. The prompt itself is not in the stream.
+    if (d.wakeup_source)
+      note(
+        state,
+        at,
+        'info',
+        d.wakeup_source === 'loop_wakeup'
+          ? 'The loop woke up'
+          : 'A scheduled prompt started this turn',
+        'scheduled'
+      );
     begin(state, at);
   } else if (
     d.state === 'cancelled' ||

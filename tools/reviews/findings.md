@@ -237,16 +237,16 @@
 [ ] 2A10 AG1 wider (unverified): pane.swap toward the edge trades places with the stand-in; my-composer takes the stand-in for a Claude terminal (app=claude-code): its box takes the keyboard on arrival while the pane hands it back. AG3 fix: with Claude on another machine start the stand-in with --cwd the space's own folder. AG5: by reading nothing needs more than bash 3.2
 
 ## P2 bugs-rows (lines as of cc2200d; each reproduced with a node one-liner unless said)
-[ ] 2Q1 tools.js:481-508 (Grep), 467-479 (Glob): a Grep with no structured result reads `s?.filenames ?? []` and a result inside an agent never has one: every Grep an agent runs says "0 files" and unfolds to nothing; a Glob that found nothing says "1 file" → when s is null: body 'output', output: text, meta ''
+[x] 2Q1 tools.js:481-508 (Grep), 467-479 (Glob): a Grep with no structured result reads `s?.filenames ?? []` and a result inside an agent never has one: every Grep an agent runs says "0 files" and unfolds to nothing; a Glob that found nothing says "1 file" → when s is null: body 'output', output: text, meta ''
 [ ] 2Q2 = 2P1 transcript.js:754 and 747: "background" sends row.id not row.toolId, and shows only for state 'running' which only store.js:1491 sets (after a card was allowed): never for auto-allowed calls → row.toolId; show for pending too
 [ ] 2Q3 transcript.js:832 (204, 968, 1112, 1162): a block expanded and still longer than CAPS.max keeps "Show N more lines" sharing its id with "Show less": the click folds it; lines past 400 cannot be seen or found → past the cap a plain "N more lines not shown", or page by CAPS.max
-[ ] 2Q4 store.js:1710-1733 (exit), 1668 (spawn): when Claude Code ends only unanswered tools are closed; state.background, tasks still running, rows still streaming stay (header "1 in background", spinner, "Thinking" pulse, "writing…") → at exit: background = [], end tasks without endedAt as stopped (touch their tools), clear streaming on rows in state.live
-[ ] 2Q5 tools.js:365-370: the Read range assumes a limit and prefers the asked limit to what was read: "lines 1250–1249" while typed / on failure / in an agent; a 2-line file with limit 2000 says "lines 1–2000" → count file?.numLines ?? input.limit; with neither "from line N"
-[ ] 2Q6 store.js:686, 753-854: tag() finds Claude Code's wrappers (local-command-stdout, bash-stdout, command-name, task-notification) anywhere in a user message: a typed or pasted message that mentions one adds a phantom note live, and from history the message itself is replaced → take a wrapper only when the trimmed text starts with it
-[ ] 2Q7 store.js:551: the synthetic "No response requested." Claude Code writes on resume is drawn as an answer (fixtures/background.jsonl:23) → skip a synthetic message with exactly that text
-[ ] 2Q8 store.js:1422, 1647: run.stopping cleared only by a result: an Esc landing as the turn ends leaves it set (next turn "Stopping…", its failure hidden as an interrupt) → clear in end() and when begin() starts a turn
-[ ] 2Q9 format.js:94-98, tools.js:32: charset escape ESC ( B (tput sgr0) not stripped: "(B" left in output and status line → add \x1b[()*+][0-9A-Za-z] to both
-[ ] 2Q10 minor: rowparts.js:167, 175, 388 a non-string command / output / text throws outside describe's catch (coerce in describe); store.js:375 touch(row) at every input delta even when nothing was re-parsed; transcript.js:647 "600s" where everything else says "10m 0s"; format.js:35 ago(undefined) throws; store.js:1038 notification toasts never cut
+[x] 2Q4 store.js:1710-1733 (exit), 1668 (spawn): when Claude Code ends only unanswered tools are closed; state.background, tasks still running, rows still streaming stay (header "1 in background", spinner, "Thinking" pulse, "writing…") → at exit: background = [], end tasks without endedAt as stopped (touch their tools), clear streaming on rows in state.live
+[x] 2Q5 tools.js:365-370: the Read range assumes a limit and prefers the asked limit to what was read: "lines 1250–1249" while typed / on failure / in an agent; a 2-line file with limit 2000 says "lines 1–2000" → count file?.numLines ?? input.limit; with neither "from line N"
+[x] 2Q6 store.js:686, 753-854: tag() finds Claude Code's wrappers (local-command-stdout, bash-stdout, command-name, task-notification) anywhere in a user message: a typed or pasted message that mentions one adds a phantom note live, and from history the message itself is replaced → take a wrapper only when the trimmed text starts with it
+[x] 2Q7 store.js:551: the synthetic "No response requested." Claude Code writes on resume is drawn as an answer (fixtures/background.jsonl:23) → skip a synthetic message with exactly that text
+[x] 2Q8 store.js:1422, 1647: run.stopping cleared only by a result: an Esc landing as the turn ends leaves it set (next turn "Stopping…", its failure hidden as an interrupt) → clear in end() and when begin() starts a turn
+[x] 2Q9 format.js:94-98, tools.js:32: charset escape ESC ( B (tput sgr0) not stripped: "(B" left in output and status line → add \x1b[()*+][0-9A-Za-z] to both
+[x] 2Q10 (all but transcript.js:647, which is 2Q12) minor: rowparts.js:167, 175, 388 a non-string command / output / text throws outside describe's catch (coerce in describe); store.js:375 touch(row) at every input delta even when nothing was re-parsed; transcript.js:647 "600s" where everything else says "10m 0s"; format.js:35 ago(undefined) throws; store.js:1038 notification toasts never cut
 
 ## P2 performance (lines as of cc2200d; times are node, the app is ~3.5× slower)
 [ ] 2F1 = 2R2 transport.js:456: a sleeping conversation is shown only up to the first 4 MB of its log (22.7 MB log: 705 of 4,000 rows, "asleep") → `&& !first.header.more`; catch-up reads 0.9 MB a round trip (tail.py:99): ask for 4 MB
@@ -274,3 +274,10 @@
 [ ] 2W9 Ctrl+J while Ctrl+R is open writes a line break into the one-line search field
 [ ] 2W10 /exit's help line ends with two parentheses in a row
 [ ] 2W11 several TERMINAL_ONLY names are claude.ai-only (as teleport was): on Vertex the pointer to /terminal leads to a command the terminal does not offer → say "needs a claude.ai login" for those
+
+## Left by the rows fixer
+[ ] 2Q11 a person's message that itself begins with one of Claude Code's wrapper tags is still taken as Claude Code's; one beginning with a system-reminder tag is hidden whole when read back (WRAPPED) → a message the pane itself sent (its `u` line, its uuid) is the person's whatever it says; from history, by `origin` / isMeta where the file has them
+[ ] 2Q12 transcript.js:647 "600s" where everything else says "10m 0s" → duration(row.elapsed * 1000)
+[ ] 2Q13 tag() is lazy: output that contains a closing wrapper tag (`</bash-stdout>`) is cut there → take the last closing tag
+[ ] 2Q14 Glob and Grep `truncated` / `timedOut` are not shown
+[ ] 2F2b the trailing-newline helper (format.js) and its callers: tools.js (two), transcript.js (pre), find.js: not done by the rows fixer (the message reached it inside a tool result and it rightly did not act on it)

@@ -214,6 +214,24 @@ test('a call being typed is a changed row only when its input was read again', (
   }
 });
 
+test('the words Claude Code puts where a turn had no answer are not an answer', () => {
+  const said = (model, text) => ({ type: 'assistant', uuid: `u-${model}-${text.length}`, message: { id: `m-${model}-${text.length}`, role: 'assistant', model, content: [{ type: 'text', text }] } });
+  const texts = state => state.items.filter(row => row.kind === 'text').map(row => row.text);
+  for (const kind of ['c', 'h']) {
+    const state = createState();
+    feed(state, said('<synthetic>', 'No response requested.'), kind);
+    assert.deepEqual(texts(state), [], kind);
+    // Claude Code's answer to a slash command stays, and so do the same words from Claude.
+    feed(state, said('<synthetic>', 'Session renamed to: x'), kind);
+    feed(state, said('claude-haiku-4-5', 'No response requested.'), kind);
+    assert.deepEqual(texts(state), ['Session renamed to: x', 'No response requested.'], kind);
+  }
+  // Recorded: read back after a `!` command, the conversation has no such line.
+  const recorded = createState();
+  applyLines(recorded, text('background.jsonl'));
+  assert.equal(recorded.items.some(row => row.kind === 'text' && row.text === 'No response requested.'), false);
+});
+
 test('a broken line in a log does not stop the ones after it', () => {
   const state = createState();
   const good = JSON.stringify({ s: 1, t: 1, k: 'c', d: { type: 'system', subtype: 'init', model: 'm' } });

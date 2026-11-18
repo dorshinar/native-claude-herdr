@@ -527,6 +527,10 @@ function assistant(state, message, parent, at, wrapper) {
       parent
     );
   }
+  // What Claude Code writes in Claude's name where a turn had no answer (after a `!`
+  // command, say), so that the API sees one: nothing anybody said.
+  if (message.model === '<synthetic>' && textOf(message.content).trim() === 'No response requested.')
+    return;
   const mid = message.id ?? `m${state.seq}`;
   // How full the context is, from the whole message too: a pane that opens later is not
   // given the stream it was first counted from.

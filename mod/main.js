@@ -12,7 +12,8 @@ import { h_flex, v_flex, EditorState, InputState, ScrollHandle, TextView } from 
 // Commands (keys.json: "<key>": "my-claude.<command>"; they reach the shown panes):
 //   focus, send, stop, new, resume, mode, bottom, paste, fill:<text>, attach:<path>,
 //   answer:<n>, open:<id>, sheet:<name>, scroll:prev|next|top|bottom, details,
-//   file:<path>, stats, usage:<path> (the /usage sheet from a recorded answer, for tests).
+//   file:<path>, stats, usage:<path> (the /usage sheet from a recorded answer, for tests),
+//   find, find:<text>, find:next|prev|close, history, history:<text>.
 import { View, div } from 'gpui-kit';
 import {
   appHome,
@@ -42,6 +43,15 @@ import {
   responseFor,
 } from './asks.js';
 import { Composer, LOCAL } from './composer.js';
+import {
+  closeFind,
+  findBar,
+  findCommand,
+  findKeystroke,
+  findMark,
+  findProbe,
+  openFind,
+} from './findbar.js';
 import { MODES, startFolder } from './input.js';
 import { fileTarget } from './markdown.js';
 import { authCard } from './notes.js';
@@ -101,6 +111,7 @@ export default class MyClaude extends View {
     this.copied = null;
     this.shown = WINDOW;
     this.skip = 0;
+    this.floor = 0; // no row before this one is drawn: the find bar holds its row still
     this.stick = true;
     this.away = 0;
     this.heights = [];
@@ -585,6 +596,10 @@ export default class MyClaude extends View {
     this.stick = true;
     this.away = 0;
     this.keyAt = null;
+    // The end is the conversation's own, wherever the find bar paged back to.
+    this.skip = 0;
+    this.floor = 0;
+    this.room = false;
     this.wantEnd = true; // asked for at the next frame, when the last child is known
   }
 
@@ -680,6 +695,10 @@ export default class MyClaude extends View {
         this.usageInfo = { error: String(e?.message ?? e) };
       }
     }
+    else if (command === 'find' || command.startsWith('find:'))
+      findCommand(this, command.slice(5), cx);
+    else if (command === 'history' || command.startsWith('history:'))
+      c.openSearch(cx, command.slice(8));
   }
 
   // How the stream arrived, for looking at smoothness: data/my-claude/stats-<slot>.json.
@@ -724,6 +743,16 @@ export default class MyClaude extends View {
       prose: this.prose,
       phase: this.session.phase,
       shown: this.shown,
+      skip: this.skip,
+      find: this.find && {
+        query: this.find.query,
+        stops: this.find.stops.length,
+        at: this.find.at,
+        row: this.find.now?.row ?? null,
+        index: this.find.now?.index ?? null,
+        busy: this.find.busy,
+      },
+      floor: this.floor,
     };
     await fs.mkdir(`${appHome()}/data/my-claude`, { recursive: true });
     await fs.writeFile(
@@ -1286,6 +1315,7 @@ export default class MyClaude extends View {
       this.sheet = null;
       return cx.notify();
     }
+    if (this.find) return closeFind(this, cx);
     const s = this.session.state;
     const ask = s.asks[0];
     if (ask && isForm(ask))
@@ -1532,6 +1562,10 @@ export default class MyClaude extends View {
     if (e.key === 'o' && e.modifiers?.control) {
       cx.stop_propagation();
       return this.toggleDetails(cx);
+    }
+    if (e.keystroke === findKeystroke()) {
+      cx.stop_propagation();
+      return openFind(this, cx);
     }
     if (!e.key_char || e.modifiers?.platform || e.modifiers?.control || e.key === 'enter' || e.key === 'tab') return;
     if (this.session.state.asks.length && /^[1-9]$/.test(e.key)) return this.askKey(e, cx);
@@ -2234,12 +2268,17 @@ export default class MyClaude extends View {
     this.composer.takeReturned(cx);
     const all = s.items;
     // `skip` newest rows are left out while the person reads further back than one
-    // frame can draw.
+    // frame can draw. Rows that come meanwhile join them: what is read stays in place.
+    if (this.skip > 0 && all.length > (this.rowCount ?? all.length))
+      this.skip += all.length - this.rowCount;
+    this.rowCount = all.length;
     this.skip = Math.max(0, Math.min(this.skip, Math.max(0, all.length - 1)));
     const until = all.length - this.skip;
+    if (this.floor >= until) this.floor = 0;
     const view = recentRows(this, until < all.length ? all.slice(0, until) : all, {
       limit: this.shown,
       budget: BUDGET_MS,
+      floor: this.floor,
     });
     const rows = view.elements;
     const from = view.from;
@@ -2284,7 +2323,8 @@ export default class MyClaude extends View {
             .text_color(t.muted)
             .hover(st => st.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => {
-              if (this.shown < MAX_ROWS) this.shown = Math.min(MAX_ROWS, this.shown + WINDOW);
+              if (this.floor) this.floor = 0;
+              else if (this.shown < MAX_ROWS) this.shown = Math.min(MAX_ROWS, this.shown + WINDOW);
               else this.skip += WINDOW;
               this.stick = false;
               cx.notify();
@@ -2308,12 +2348,22 @@ export default class MyClaude extends View {
     // gives the box its own height back.
     this.userCount = view.users.length;
     if (this.keyAt !== null && this.keyAt >= view.users.length) this.keyAt = null;
-    const stretch = this.wantProbe && this.keyAt !== null ? view.users[this.keyAt] : -1;
+    // The find bar brings a row to the top edge the same way. The box is exactly as tall
+    // as the view, not at least: its row may be taller than the view. It also marks the
+    // rows that hold its text, by the box's own style: an element more around a row would
+    // change the shape of what the scroll area holds (see findbar.js).
+    const stretch =
+      this.wantProbe && this.keyAt !== null
+        ? (view.users[this.keyAt] ?? -1)
+        : findProbe(this, view, cx);
     const tall = Math.max(120, Math.round(this.viewH || (this.size.height || 700) - 150));
     rows.forEach((row, index) => {
-      if (index !== stretch) return void kids.push(wrap(row));
+      const box = this.find
+        ? findMark(this, wrap(row), view.ids[index], index === stretch)
+        : wrap(row);
+      if (index !== stretch) return void kids.push(box);
       this.scroll.scroll_to_item(kids.length);
-      kids.push(wrap(row).min_h(tall));
+      kids.push(box.h(tall).flex_none().overflow_hidden());
       cx.timer.after(30, cx => cx.notify());
     });
     this.wantProbe = false;
@@ -2363,12 +2413,13 @@ export default class MyClaude extends View {
     if (working && !this.skip) kids.push(wrap(working));
     // An element has one place: with nothing said yet the note goes under the greeting.
     if (stopped && !empty) kids.push(wrap(stopped));
-    // While the keys walk the messages, the end has room for the last one to reach the top.
+    // While the keys walk the messages, the end has room for the last one to reach the top;
+    // the same for the row the find bar went to (`room`).
     kids.push(
       div()
         .id(`${this.key}-end`)
         .w_full()
-        .h(this.keyAt !== null ? tall : 20)
+        .h(this.keyAt !== null || this.room ? tall : 20)
         .flex_none()
     );
     const shownKids = empty
@@ -2497,6 +2548,7 @@ export default class MyClaude extends View {
                 )
             )
           )
+          .when(Boolean(this.find), el => el.child(findBar(this, t)))
           .when(Boolean(this.sheet), el =>
             el.child(
               v_flex()

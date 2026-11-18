@@ -1806,9 +1806,9 @@ const ALWAYS = 6; // rows drawn whatever they cost
 // The app gives a view about 50 ms to describe itself and interrupts one that takes longer,
 // so the transcript is drawn from its newest row backwards until `budget` ms are spent or
 // `limit` rows are in. Runs of quiet steps in finished turns are folded into one line.
-// Returns { elements (oldest first), from: the index of the first row drawn, cut: the
-// budget ended it }.
-export function recentRows(v, rows, { limit, budget }) {
+// No row before `floor` is drawn. Returns { elements (oldest first), from: the index of
+// the first row drawn, cut: the budget ended it }.
+export function recentRows(v, rows, { limit, budget, floor = 0 }) {
   const began = Date.now();
   const built = [];
   const runs = foldRuns(rows);
@@ -1816,7 +1816,7 @@ export function recentRows(v, rows, { limit, budget }) {
   const startsAt = new Map(runs.map(run => [run.start, run]));
   let from = rows.length;
   let cut = false;
-  for (let i = rows.length - 1; i >= 0 && built.length < limit; i -= 1) {
+  for (let i = rows.length - 1; i >= floor && built.length < limit; i -= 1) {
     if (built.length >= ALWAYS && Date.now() - began > budget) {
       cut = true;
       break;
@@ -1856,5 +1856,6 @@ export function recentRows(v, rows, { limit, budget }) {
       .when(gap > 0, w => w.pt(gap))
       .child(el);
   });
-  return { elements, from, cut, users };
+  // `ids`: the row each element draws (none for a folded run's line).
+  return { elements, from, cut, users, ids: built.map(b => b.row.id ?? null) };
 }

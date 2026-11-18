@@ -1017,6 +1017,8 @@ function helpSheet(v) {
     '| 1 2 3 | answer a prompt |',
     '| PgUp PgDn | your message before, after (Shift: the top, the end) |',
     '| Ctrl+O | unfold every tool call and thought, or fold them back |',
+    '| Ctrl+F (Cmd+F on a Mac) | find in the conversation: Enter or ↓ the next place, Shift+Enter or ↑ the one before |',
+    '| Ctrl+R | search the prompts typed before: Enter puts one in the box |',
     '',
     "**This pane's own commands**",
     '',

@@ -1,11 +1,21 @@
 import * as fs from 'fs/promises';
-import { h_flex, v_flex, Popup, TextareaState, Textarea } from 'gpui-base';
+import {
+  h_flex,
+  v_flex,
+  Input,
+  InputState,
+  Popup,
+  TextareaState,
+  Textarea,
+} from 'gpui-base';
 // The box the person types in, and what belongs to it: the "/" and "@" lists, attached
 // pictures and files, the prompts typed before, the mode and model controls, send and stop.
 // Typing never leaves this machine; only a finished message goes to Claude's.
 import { div, image } from 'gpui-kit';
 import { appHome, checking, exec, window as appWindow } from 'herdr';
 
+import { promptsWith } from './find.js';
+import { findKeystroke, openFind } from './findbar.js';
 import {
   MODES,
   applyMention,
@@ -57,6 +67,8 @@ const ACTIONS = {
   top: 'my_claude_scroll_top',
   bottom: 'my_claude_scroll_bottom',
   details: 'my_claude_details',
+  find: 'my_claude_find',
+  history: 'my_claude_history',
 };
 let keysBound = false;
 let pictures = 0;
@@ -74,6 +86,8 @@ function bindKeys(cx) {
     { keystroke: 'shift-pageup', action: ACTIONS.top, context: `${BOX} > Input` },
     { keystroke: 'shift-pagedown', action: ACTIONS.bottom, context: `${BOX} > Input` },
     { keystroke: 'ctrl-o', action: ACTIONS.details, context: `${BOX} > Input` },
+    { keystroke: 'ctrl-r', action: ACTIONS.history, context: `${BOX} > Input` },
+    { keystroke: findKeystroke(), action: ACTIONS.find, context: `${BOX} > Input` },
   ];
   if (appWindow()?.platform === 'macos')
     keys.push({
@@ -329,6 +343,7 @@ export class Composer {
     this.loadingPrompts = null;
     this.sent = [];
     this.picker = null; // "mode" | "model": the open control
+    this.search = null; // looking through earlier prompts (Ctrl+R): { input, pick, top }
     this.error = null;
     this.returnedSeq = 0;
     this.mode = null;
@@ -378,7 +393,7 @@ export class Composer {
   }
 
   focus() {
-    this.input.focus();
+    (this.search?.input ?? this.input).focus();
   }
 
   text() {
@@ -513,8 +528,10 @@ export class Composer {
     };
   }
 
-  // What floats over the box now: files for an "@", commands for a "/", or nothing.
+  // What floats over the box now: earlier prompts while they are looked through, files
+  // for an "@", commands for a "/", or nothing.
   menu() {
+    if (this.search) return this.searchMenu();
     const text = this.text();
     if (
       this.mention &&
@@ -619,6 +636,12 @@ export class Composer {
       if (key === 'tab') return this.acceptSuggestion(cx);
       return this.walkHistory(key === 'up' ? 1 : -1, cx);
     }
+    if (m.kind === 'history') {
+      if (key === 'tab') return this.acceptPrompt(cx);
+      this.search.pick = step(m.pick, m.items.length, key === 'down' ? 1 : -1);
+      this.search.top = windowTop(m.top, this.search.pick, m.items.length, ROWS);
+      return cx.notify();
+    }
     if (key === 'tab') {
       if (m.kind === 'file') return this.acceptFile(m.items[m.pick], cx);
       return this.complete(m.items[Math.max(m.pick, 0)], cx);
@@ -641,6 +664,7 @@ export class Composer {
       this.picker = null;
       return cx.notify();
     }
+    if (this.search) return this.closeSearch(cx);
     const m = this.menu();
     if (m) {
       if (m.kind === 'file') this.fileClosed = this.fileKey;
@@ -655,39 +679,45 @@ export class Composer {
     if (s && !this.text()) this.setText(s, cx);
   }
 
-  // Up and down in an empty box walk the prompts typed before in this folder.
-  walkHistory(by, cx) {
-    if (this.text() && !this.past) return;
-    if (!this.prompts) {
-      if (!this.loadingPrompts && !checking()) {
-        const args = ['prompts', '--limit', '100'];
-        if (this.v.cwd) args.push('--cwd', this.v.cwd);
-        this.loadingPrompts = bridgeJson(
-          this.session.machine,
-          args,
-          15000
-        ).then(
-          r => r.prompts ?? [],
-          () => []
-        );
-        cx.spawn(async cx => {
-          this.prompts = await this.loadingPrompts;
-          this.loadingPrompts = null;
-          this.walkHistory(by, cx);
-        });
-      }
-      return;
-    }
-    // Newest first: what this pane sent, this conversation's own prompts (a headless
-    // session is not in Claude Code's history file), then the folder's history.
+  // The folder's prompts from Claude Code's history file, read once; `then` when they came.
+  loadPrompts(cx, then) {
+    if (this.prompts || this.loadingPrompts || checking()) return;
+    const args = ['prompts', '--limit', '300'];
+    if (this.v.cwd) args.push('--cwd', this.v.cwd);
+    this.loadingPrompts = bridgeJson(this.session.machine, args, 15000).then(
+      r => r.prompts ?? [],
+      () => []
+    );
+    cx.spawn(async cx => {
+      this.prompts = await this.loadingPrompts;
+      this.loadingPrompts = null;
+      then?.(cx);
+      cx.notify();
+    });
+  }
+
+  // The prompts typed before, newest first: what this pane sent, this conversation's own
+  // prompts (a headless session is not in Claude Code's history file), then the folder's
+  // history.
+  earlier() {
     const own = this.session.state.items
       .filter(row => row.kind === 'user' && row.text)
       .map(row => row.text)
       .reverse();
     const seen = new Set();
-    const list = [...this.sent, ...own, ...this.prompts].filter(p =>
+    return [...this.sent, ...own, ...(this.prompts ?? [])].filter(p =>
       seen.has(p) ? false : seen.add(p)
     );
+  }
+
+  // Up and down in an empty box walk the prompts typed before in this folder.
+  walkHistory(by, cx) {
+    if (this.text() && !this.past) return;
+    if (!this.prompts) {
+      this.loadPrompts(cx, cx => this.walkHistory(by, cx));
+      return;
+    }
+    const list = this.earlier();
     const at = stepHistory(this.past?.at ?? null, list.length, by);
     if (at === (this.past?.at ?? null)) return;
     const text = at === null ? '' : list[at];
@@ -697,6 +727,80 @@ export class Composer {
     this.input.set_selected_range({ start: text.length, end: text.length });
     this.mode = modeOf(text);
     cx.notify();
+  }
+
+  // -- looking through earlier prompts (Ctrl+R) -------------------------------------------------
+
+  // The box becomes a field to look through the prompts typed before: what is typed is
+  // the words to look for, the list over the box shows the prompts that hold them. What
+  // was being written stays in its own field, untouched, and is back when this closes.
+  openSearch(cx, text = '') {
+    // Again while it is open: the next one further back, as in a shell.
+    if (this.search && !text) return this.listKey('down', cx);
+    if (!this.searchInput) {
+      const input = InputState.new({ placeholder: 'Search earlier prompts…' });
+      input.on('change', (_e, cx) => {
+        if (!this.search) return;
+        this.search.pick = 0;
+        this.search.top = 0;
+        cx.notify();
+      });
+      input.on('submit', (_e, cx) => this.acceptPrompt(cx));
+      // While the field has the keyboard, the pane must not take its keys for the box.
+      input.on('focus', () => {
+        this.v.fieldFocus = input;
+      });
+      // It lives while it has the keyboard. A click on one of the list's rows takes the
+      // keyboard for a moment too: that is given time to land.
+      input.on('blur', (_e, cx) => {
+        if (this.v.fieldFocus === input) this.v.fieldFocus = null;
+        cx.timer.after(250, cx => {
+          if (this.search && this.v.fieldFocus !== input) this.closeSearch(cx, false);
+        });
+      });
+      this.searchInput = input;
+    }
+    this.searchInput.set_value(text);
+    this.search = { input: this.searchInput, pick: 0, top: 0 };
+    this.picker = null;
+    this.loadPrompts(cx);
+    this.focus();
+    cx.timer.after(40, () => this.focus());
+    cx.notify();
+  }
+
+  // Back to the box as it was. `focus`: the keyboard goes back to it too.
+  closeSearch(cx, focus = true) {
+    if (!this.search) return;
+    this.search = null;
+    if (this.v.fieldFocus === this.searchInput) this.v.fieldFocus = null;
+    if (focus) {
+      this.focus();
+      // The box is drawn again in the frame that follows.
+      cx.timer.after(40, () => this.focus());
+    }
+    cx.notify();
+  }
+
+  searchMenu() {
+    const items = promptsWith(this.earlier(), this.search.input.value());
+    const pick = Math.min(this.search.pick, items.length - 1);
+    return {
+      kind: 'history',
+      items,
+      pick,
+      top: windowTop(this.search.top, Math.max(pick, 0), items.length, ROWS),
+    };
+  }
+
+  // Puts an earlier prompt in the box, not sent: the list's pick, or `text`.
+  acceptPrompt(cx, text) {
+    if (!this.search) return;
+    const m = this.menu();
+    const picked = text ?? m.items[m.pick];
+    if (picked === undefined) return;
+    this.closeSearch(cx);
+    this.setText(picked, cx);
   }
 
   cycleMode(cx) {
@@ -1064,6 +1168,28 @@ export class Composer {
         .cursor_pointer()
         .when(index === m.pick, el => el.bg(t.selected))
         .hover(s => s.bg(t.hover));
+      if (m.kind === 'history') {
+        const more = item.split('\n').length - 1;
+        return line
+          .on_click((_e, cx) => this.acceptPrompt(cx, item))
+          .child(
+            div()
+              .flex_1()
+              .min_w(0)
+              .truncate()
+              .text_color(t.foreground)
+              .child(oneLine(item, 240))
+          )
+          .when(more > 0, el =>
+            el.child(
+              div()
+                .flex_none()
+                .text_size(SIZE.tiny)
+                .text_color(t.dim)
+                .child(`+${more} ${more === 1 ? 'line' : 'lines'}`)
+            )
+          );
+      }
       if (m.kind === 'file') {
         const cut = item.replace(/\/$/, '').lastIndexOf('/');
         return line
@@ -1140,7 +1266,15 @@ export class Composer {
         ? `${m.top + 1}–${m.top + shown.length} of ${m.items.length}`
         : null;
     const hint =
-      m.dir
+      m.kind === 'history'
+        ? m.items.length
+          ? '↵ puts it in the box · esc close'
+          : this.loadingPrompts
+            ? 'Reading the prompts typed before…'
+            : this.search.input.value()
+              ? 'No earlier prompt has that'
+              : 'No earlier prompts yet'
+        : m.dir
         ? 'tab completes · ↵ runs the command'
         : m.kind === 'file'
         ? '↵ or tab to pick'
@@ -1272,7 +1406,7 @@ export class Composer {
       ? t.bad
       : bash
         ? t.magenta
-        : this.hasFocus
+        : this.hasFocus || this.search
           ? alpha(t.accent, 0.7)
           : t.line;
     // Before the first turn says which model answers: the one asked for, as the list of
@@ -1289,7 +1423,9 @@ export class Composer {
       .replace(/^claude-/, '')
       .replace(/[@-]\d{8}$/, '')
       .replace(/\[1m\]$/, '');
-    const hasText = Boolean(this.text().trim()) || this.files.length > 0;
+    // While earlier prompts are looked through, Enter picks one: nothing to send.
+    const hasText =
+      !this.search && (Boolean(this.text().trim()) || this.files.length > 0);
     const placeholder = asking
       ? 'Answer, or tell Claude what to do instead…'
       : busy
@@ -1384,6 +1520,8 @@ export class Composer {
       .on_action(ACTIONS.top, (_e, cx) => v.scrollKey('top', cx))
       .on_action(ACTIONS.bottom, (_e, cx) => v.scrollKey('bottom', cx))
       .on_action(ACTIONS.details, (_e, cx) => v.toggleDetails(cx))
+      .on_action(ACTIONS.find, (_e, cx) => openFind(v, cx))
+      .on_action(ACTIONS.history, (_e, cx) => this.openSearch(cx))
       .on_action(ACTIONS.paste, (_e, cx) => {
         const text = cx.read_from_clipboard?.();
         cx.spawn(async cx => this.paste(cx, text));
@@ -1397,11 +1535,17 @@ export class Composer {
           .on_action(ACTIONS.down, (_e, cx) => this.listKey('down', cx))
           .on_action(ACTIONS.tab, (_e, cx) => this.listKey('tab', cx))
           .child(
-            Textarea.new(this.input)
-              .w_full()
-              .text_size(SIZE.text)
-              .text_color(t.foreground)
-              .when(bash || this.mode === 'slash', el => el.font_family(v.font))
+            // While earlier prompts are looked through, their field stands in for the box's.
+            this.search
+              ? Input.new(this.search.input)
+                  .w_full()
+                  .text_size(SIZE.text)
+                  .text_color(t.foreground)
+              : Textarea.new(this.input)
+                  .w_full()
+                  .text_size(SIZE.text)
+                  .text_color(t.foreground)
+                  .when(bash || this.mode === 'slash', el => el.font_family(v.font))
           )
       );
 
@@ -1422,7 +1566,7 @@ export class Composer {
           .w_full()
           .items_start()
           .gap(6)
-          .when(bash, el =>
+          .when(bash && !this.search, el =>
             el.child(
               div()
                 .pt(1)
@@ -1431,6 +1575,9 @@ export class Composer {
                 .text_color(t.magenta)
                 .child('!')
             )
+          )
+          .when(Boolean(this.search), el =>
+            el.child(div().pt(3).child(icon('history', 13, t.accent)))
           )
           .child(div().flex_1().min_w(0).child(field))
       )

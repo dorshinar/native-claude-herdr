@@ -870,11 +870,14 @@ export default class MyClaude extends View {
   // first moment starts again (it takes no Enter in it).
   trustQuestion(folder, cx, keyboard) {
     const open = this.sheet?.what === 'trust' && this.sheet.start ? this.sheet : null;
-    if (!open || open.directory !== folder)
+    // The repository the daemon named with the folder: the question says that a yes
+    // covers it, and the yes is sent for it (`acceptTrust`).
+    const root = this.session.state.run.untrustedRoot ?? null;
+    if (!open || open.directory !== folder || open.root !== root)
       return void openSheet(
         this,
         'trust',
-        { path: folder, directory: folder, root: null, start: true, keyboard },
+        { path: folder, directory: folder, root, start: true, keyboard },
         cx
       );
     if (keyboard) {
@@ -903,7 +906,7 @@ export default class MyClaude extends View {
     if (!ask.start) return this.changeFolder(ask.path, cx, ask.directory);
     closeSheet(this, cx);
     try {
-      await this.session.send({ op: 'trust', cwd: ask.directory }, 60000);
+      await this.session.send({ op: 'trust', cwd: ask.root ?? ask.directory }, 60000);
     } catch (e) {
       // Not answered after all: the question is back, under the line that says why.
       this.error = `Not started: ${e?.message ?? e}`;

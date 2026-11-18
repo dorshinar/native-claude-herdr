@@ -168,6 +168,30 @@ test('a "trust" that did not reach the daemon puts the question back', async () 
   assert.equal(pane.v.error, 'Not started: the socket closed');
 });
 
+test('a folder inside a repository: the question names the repository, and the yes is for it', async () => {
+  const pane = await waiting();
+  assert.equal(pane.said().some(line => line.includes('whole repository')), false);
+  // The daemon names the repository in a later word (the folder was moved under one).
+  logged(pane.v, pane.cx, { type: 'spawn', cwd: FOLDER });
+  logged(pane.v, pane.cx, { type: 'untrusted', cwd: FOLDER, root: '/w' });
+  assert.ok(pane.said().includes('Trusting it trusts the whole repository at /w.'));
+  pane.cx.elapse(1000);
+  await pane.key('enter');
+  assert.deepEqual(pane.trusted(), ['/w']);
+
+  // Refused: the question that comes back says the same, and asks for the same.
+  const again = await waiting({ ops: { trust: { ok: false, error: 'the socket closed' } } });
+  logged(again.v, again.cx, { type: 'spawn', cwd: FOLDER });
+  logged(again.v, again.cx, { type: 'untrusted', cwd: FOLDER, root: '/w' });
+  again.cx.elapse(1000);
+  await again.key('enter');
+  assert.equal(again.shown(), true);
+  assert.ok(again.said().includes('Trusting it trusts the whole repository at /w.'));
+  again.cx.elapse(1000);
+  await again.key('enter');
+  assert.deepEqual(again.trusted(), ['/w', '/w']);
+});
+
 test('a message sent by a command opens the question without handing it the keyboard', async () => {
   // The pane is alone in its tab and the person types in a terminal beside it.
   const pane = await waiting({ focus: false });

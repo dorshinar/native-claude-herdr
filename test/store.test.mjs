@@ -880,6 +880,18 @@ test('a folder nobody trusted yet: Claude Code was not started, and the state sa
   assert.equal(state.run.state, 'starting');
 });
 
+test('the repository an untrusted folder is in is kept with it, and forgotten with it', () => {
+  const state = createState();
+  feed(state, { type: 'untrusted', cwd: '/w/repo/part', root: '/w/repo' }, 'b');
+  assert.equal(state.run.untrustedRoot, '/w/repo');
+  // A folder that is its own repository, or in none: no root to name.
+  feed(state, { type: 'untrusted', cwd: '/w/alone', root: null }, 'b');
+  assert.equal(state.run.untrustedRoot, null);
+  feed(state, { type: 'untrusted', cwd: '/w/repo/part', root: '/w/repo' }, 'b');
+  feed(state, { type: 'spawn', cwd: '/w/repo/part' }, 'b');
+  assert.equal(state.run.untrustedRoot, null);
+});
+
 test('how full the context is comes from a whole message too: a pane that opens was not given the stream', () => {
   const state = createState();
   let n = 0;

@@ -1937,11 +1937,14 @@ function fromBridge(state, d, at) {
       end(state);
       run.state = 'stopped';
       run.untrusted = d.cwd ?? null;
+      // The repository that folder is in, when a yes would cover all of it.
+      run.untrustedRoot = d.root ?? null;
       return;
     case 'spawn':
       run.state = 'starting';
       run.spawnedAt = at; // a sheet that waited for a running Claude Code asks again
       run.untrusted = null;
+      run.untrustedRoot = null;
       run.handedOff = null;
       run.exit = null;
       state.asks = [];

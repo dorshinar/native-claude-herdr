@@ -10,9 +10,9 @@ import { h_flex, Input, InputState } from 'gpui-base';
 // - The row is among the rows drawn, and Claude is not working: it is given the view's
 //   height for one frame, as the scroll keys do, which puts it at the top edge where it is.
 // - Else (it is outside the window, the frames run out of time above it, or rows keep
-//   coming): the window is made to start at the row (`view.floor`) and the view is sent
-//   to the window's top. Nothing is above the row then but "Show earlier", so nothing can
-//   push it away later.
+//   coming): the window is made to start at the row (`holdAt` in scroll.js) and the view
+//   is sent to the window's top. Nothing is above the row then but "Show earlier", so
+//   nothing can push it away later.
 //
 // What has to stay true for the view to stay where it was put: a change in the shape of
 // what the scroll area holds (a row unfolded, an element more around a row), or in the
@@ -49,7 +49,6 @@ const AFTER = 15; // and when a frame has the time for them
 const HEAVY_MS = 12; // a frame that took longer has no time to spare for more rows
 const LOOKS = 12; // frames spent on bringing one row into sight at most
 const UNDER = 46; // what the bar covers at the top of the view
-const FAR = 1e6; // further from the end than the wheel will scroll back by itself
 let keysBound = false;
 
 // The key that opens the bar, as a binding and a key event spell it.
@@ -127,6 +126,7 @@ export function closeFind(v, cx) {
   if (!v.find) return;
   fold(v, v.find); // what the last stop unfolded goes back as it was
   v.find = null;
+  v.pos.release(v.viewH || 0);
   if (v.fieldFocus === v.findInput) v.fieldFocus = null;
   v.composer.focus();
   cx.notify();
@@ -155,11 +155,7 @@ function runFind(v, cx, how = 'go') {
   f.early = false;
   // It starts from where it stands; else from where the view is, which is the end while
   // the view follows the conversation.
-  f.anchor = f.now
-    ? f.now.index
-    : v.stick
-      ? rows.length
-      : (v.findAt ?? rows.length);
+  f.anchor = f.now ? f.now.index : v.pos.anchor(rows.length);
   f.scan = startSearch(f.finder, rows, f.query);
   pump(v, cx, f.scan);
 }
@@ -283,16 +279,11 @@ function goTo(v, cx, stop) {
     v.open.set(id, true);
   }
   f.now = stop;
-  v.findAt = stop.index;
-  // As when scrolling by keys, the view stops following the end; and the wheel's own
-  // count of how far it is from there must not bring it back after a few notches.
-  v.userScrolled();
-  v.away = Math.max(v.away, FAR);
-  v.keyAt = null;
   f.want = {
     row: stop.row,
     index: stop.index,
-    away: v.away,
+    // As when scrolling by keys, the view stops following the end.
+    since: v.pos.goTo(stop.index),
     // Rows were unfolded: where the row is put in that same frame is where it would be
     // without the long texts above it. It is put there once more, a moment later.
     twice: reshaped,
@@ -309,8 +300,8 @@ export function findProbe(v, view, cx) {
   const f = v.find;
   const want = f?.want;
   if (!want) return -1;
-  // The wheel moved since: the view is the person's.
-  if (v.away !== want.away) {
+  // The person moved the view since (the wheel, a key, a button): it is theirs.
+  if (v.pos.moved(want.since)) {
     f.want = null;
     return -1;
   }
@@ -325,17 +316,15 @@ export function findProbe(v, view, cx) {
     f.want = null;
     return -1;
   }
-  const last = v.session.state.items.length - 1;
-  const near = Math.max(0, last - want.index - NEAR);
   const at = view.ids.indexOf(want.row);
   if (want.step === null) {
     // While Claude works, rows come and change shape all the time: only a window that
     // starts at the row keeps it in place then.
-    if (at >= 0 && !v.floor && !view.cut && !isBusy(v.session.state)) {
+    if (at >= 0 && !v.pos.floor && !view.cut && !isBusy(v.session.state)) {
       // Among the rows drawn, and what is above it was drawn before: to the top edge,
       // where the bar is, so with room above it.
       f.under = want.row;
-      v.room = true;
+      v.pos.holdHere();
       if (want.twice) {
         want.twice = false;
         again(80);
@@ -344,9 +333,7 @@ export function findProbe(v, view, cx) {
     }
     // The window starts at the row and ends just below it, to be drawn for sure. "Show
     // earlier" stands between the row and the bar, but not above the very first row.
-    v.floor = want.index;
-    v.skip = near;
-    v.room = false;
+    v.pos.holdAt(want.index, NEAR);
     f.under = want.index ? null : want.row;
     want.step = 'near';
     again(0);
@@ -357,21 +344,21 @@ export function findProbe(v, view, cx) {
   if (want.step === 'near') {
     // More rows below the row do not move it.
     want.step = 'more';
-    v.skip = Math.min(v.skip, Math.max(0, last - want.index - AFTER));
+    v.pos.holdAt(want.index, AFTER);
     again(40);
   } else if (want.step === 'more' || want.step === 'again') {
     // Not if they take the frame's time: the row is the first one it would leave out.
     // This frame draws them for the first time; how long the one after it took is what
     // counts.
     if (at < 0) {
-      v.skip = near;
+      v.pos.holdAt(want.index, NEAR);
       f.want = null;
     } else {
       want.step = want.step === 'more' ? 'again' : 'timed';
       again(40);
     }
   } else {
-    if (v.perf.render > HEAVY_MS) v.skip = near;
+    if (v.perf.render > HEAVY_MS) v.pos.holdAt(want.index, NEAR);
     f.want = null;
   }
   return -1;

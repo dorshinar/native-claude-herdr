@@ -234,3 +234,241 @@ test('earlier prompts: the ones that hold the words, in their order', () => {
   assert.deepEqual(promptsWith(prompts, 'x y z'), []);
   assert.deepEqual(promptsWith(prompts, 'the login'), ['Fix the login bug']);
 });
+
+// -- found by what shows (rowparts.js is what the transcript draws from, too) ---------------
+
+const toolRows = (state, name) =>
+  state.items.filter(row => row.kind === 'tool' && row.name === name);
+
+test('find: a call that shows nothing when unfolded is found by its line only', () => {
+  const s = load('rows');
+  // TaskUpdate rows: "Task started  #1 Buy milk". Their input is {"taskId": "1", "status":
+  // "in_progress"} and their result "Updated task #1 status": neither is drawn.
+  const updates = toolRows(s, 'TaskUpdate');
+  assert.equal(updates.length >= 4, true);
+  for (const row of updates)
+    assert.deepEqual(
+      partsOf(row, finder()).parts.map(p => p.part),
+      ['title']
+    );
+  const inRows = (query, name) =>
+    find(s, query).filter(m => rowOf(s, m).name === name);
+  assert.equal(inRows('in_progress', 'TaskUpdate').length, 0);
+  assert.equal(inRows('taskid', 'TaskUpdate').length, 0);
+  assert.equal(inRows('updated task #1', 'TaskUpdate').length, 0);
+  assert.equal(inRows('task started', 'TaskUpdate').length, 1);
+  assert.equal(inRows('buy milk', 'TaskUpdate').length, 2);
+  // The same in the conversations the other tests read.
+  const two = load('twoturns');
+  assert.equal(
+    find(two, '"status"').filter(m => rowOf(two, m).name === 'TaskUpdate').length,
+    0
+  );
+  // Once it failed, what it shows is the error.
+  const failed = {
+    ...updates[0],
+    id: 'tool:failed',
+    rev: 1,
+    state: 'error',
+    result: { content: 'Task not found', is_error: true },
+  };
+  const parts = partsOf(failed, finder()).parts;
+  assert.deepEqual(
+    parts.map(p => p.part),
+    ['title', 'error']
+  );
+  assert.deepEqual(parts[1].open, ['mc-t-tool-tool:failed']);
+  assert.equal(parts[1].more.id, 'mc-t-tool-tool:failed-err:all');
+});
+
+test('find: findings are found as the row words them', () => {
+  const s = load('rows');
+  const [row] = toolRows(s, 'ReportFindings');
+  const parts = partsOf(row, finder()).parts;
+  assert.deepEqual(
+    parts.map(p => p.part),
+    ['title', 'findings']
+  );
+  assert.deepEqual(parts[1].open, [`mc-t-tool-${row.id}`]);
+  const here = query => find(s, query).filter(m => m.row === row.id);
+  assert.equal(here('readme.md:5').length, 1);
+  assert.equal(here('goes wrong when:').length, 1);
+  assert.equal(here('correctness · confirmed').length, 1);
+  // Not by the JSON the call was made with.
+  assert.equal(here('failure_scenario').length, 0);
+  assert.equal(here('"level": "high"').length, 0);
+});
+
+test('find: a web search by its answer and by the links that show', () => {
+  const s = load('rows');
+  const [row] = toolRows(s, 'WebSearch');
+  const id = `mc-t-tool-${row.id}`;
+  // What the search itself answered is drawn under the links.
+  const answer = find(s, "here's what i found about the gpui").filter(
+    m => m.row === row.id
+  );
+  assert.equal(answer.length, 1);
+  assert.equal(answer[0].part, 'answer');
+  assert.deepEqual(answer[0].open, [id]);
+
+  // 70 results: 10 show, 60 after "show more", the rest never.
+  const hits = Array.from({ length: 70 }, (_, i) => ({
+    title: `Result number ${i + 1}.`,
+    url: `https://example.org/page-${i + 1}/`,
+  }));
+  const many = {
+    id: 'tool:search',
+    kind: 'tool',
+    name: 'WebSearch',
+    rev: 1,
+    state: 'done',
+    input: { query: 'numbers' },
+    result: {
+      content: 'results',
+      structured: { query: 'numbers', results: [{ content: hits }, 'So many.'] },
+    },
+  };
+  const f = finder();
+  const at = query => search(f, [many], query).find(m => m.part === 'links');
+  const tool = 'mc-t-tool-tool:search';
+  assert.deepEqual(at('result number 10.').open, [tool]);
+  assert.deepEqual(at('page-10/').open, [tool]);
+  assert.deepEqual(at('result number 11.').open, [tool, `${tool}:all`]);
+  assert.deepEqual(at('page-12/').open, [tool, `${tool}:all`]);
+  assert.deepEqual(at('result number 60.').open, [tool, `${tool}:all`]);
+  assert.equal(at('result number 61.'), undefined);
+  assert.equal(search(f, [many], 'so many').length, 1);
+});
+
+test('find: a turn that shows nothing is not a stop', () => {
+  // Nobody logged in: the error is a row of its own, and the turn that ended with the
+  // same words is not drawn.
+  const s = load('logged-out-turn');
+  const found = find(s, 'not logged in');
+  assert.equal(found.length, 1);
+  assert.equal(rowOf(s, found[0]).kind, 'error');
+  assert.equal(stops(found).length, 1);
+  for (const name of ['auth', 'limits', 'slash'])
+    for (const row of load(name).items)
+      if (row.kind === 'turn' && (row.echo || row.local))
+        assert.deepEqual(partsOf(row, finder()).parts, [], `${name} ${row.id}`);
+  // A turn that failed for a reason of its own says so, and is found by it.
+  const failed = {
+    id: 'turn:x',
+    kind: 'turn',
+    rev: 1,
+    failed: true,
+    subtype: 'error_max_turns',
+    error: 'Reached 40 turns',
+  };
+  const f = finder();
+  assert.equal(search(f, [failed], 'turn limit').length, 1);
+  assert.equal(search(f, [failed], 'reached 40').length, 1);
+  assert.equal(search(f, [{ ...failed, id: 'turn:y', echo: true }], 'reached 40').length, 0);
+});
+
+test('find: a match deep in a fenced block names its "Show all"', () => {
+  const code = Array.from({ length: 500 }, (_, i) => `print("line ${i}")`);
+  const row = {
+    id: 'msg:1',
+    kind: 'text',
+    rev: 1,
+    text: `Before it.\n\n\`\`\`python\n${code.join('\n')}\n\`\`\`\n\nAfter **it**.`,
+  };
+  const f = finder();
+  const at = query => search(f, [row], query)[0];
+  // The block is the row's second part: its first 40 lines show.
+  assert.deepEqual(at('print("line 39")').open, []);
+  assert.deepEqual(at('print("line 40")').open, ['mc-t-md-msg:1-1:all']);
+  assert.deepEqual(at('print("line 399")').open, ['mc-t-md-msg:1-1:all']);
+  // Past line 400 nothing shows.
+  assert.equal(at('print("line 400")'), undefined);
+  // The words around it are found as before, as markdown shows them.
+  assert.equal(at('before it.').part, 'text');
+  assert.deepEqual(at('after it.').open, []);
+  // A block still being written counts the same.
+  const open = { ...row, id: 'msg:2', text: `\`\`\`\n${code.join('\n')}` };
+  assert.deepEqual(search(f, [open], 'line 77')[0].open, ['mc-t-md-msg:2-0:all']);
+});
+
+test('find: an agent shows its last steps; earlier ones are one more fold down', () => {
+  const steps = Array.from({ length: 20 }, (_, i) => ({
+    id: `step:${i}`,
+    kind: 'text',
+    rev: 1,
+    text: `step number ${i}.`,
+  }));
+  const agent = {
+    id: 'tool:agent',
+    kind: 'tool',
+    name: 'Agent',
+    rev: 1,
+    state: 'done',
+    input: { description: 'Count', prompt: 'Count to twenty', subagent_type: 'x' },
+    result: { content: 'step number 19.' },
+    children: steps,
+  };
+  const f = finder();
+  const at = query => search(f, [agent], query).find(m => m.in !== agent.id);
+  const tool = 'mc-t-tool-tool:agent';
+  assert.deepEqual(at('step number 5.').open, [tool]);
+  assert.deepEqual(at('step number 4.').open, [tool, `${tool}:steps`]);
+  assert.deepEqual(at('step number 19.').open, [tool]);
+  // Its report is its last step's words: drawn once, found once.
+  assert.equal(search(f, [agent], 'step number 19.').length, 1);
+});
+
+test('find: a to-do by what its line says, a refusal by who refused', () => {
+  const s = load('todos');
+  const [list] = toolRows(s, 'TodoWrite');
+  const todos = partsOf(list, finder()).parts.find(p => p.part === 'todos');
+  // The one being done says what is being done; the others what is to do.
+  assert.equal(todos.hay, 'buy milk\nwalking the dog\nsleep');
+  const d = load('denied');
+  const refused = find(d, 'refused:');
+  assert.equal(refused.length > 0, true);
+  assert.equal(refused[0].part, 'title');
+  assert.deepEqual(refused[0].open, []);
+});
+
+test('find: a window that starts inside a folded run draws its steps from there on', async () => {
+  // The drawing code, against the kit's stand-ins (the find itself needs none).
+  await import('./stubs/register.mjs');
+  const { chain } = await import('./stubs/chain.mjs');
+  const { foldRuns, recentRows } = await import('../mod/transcript.js');
+  const s = load('twoturns');
+  const [run] = foldRuns(s.items);
+  assert.deepEqual([run.start, run.end], [1, 10]);
+  const draw = (floor, open = new Map()) => {
+    const real = { key: 'mc-t', cwd: '/tmp/mc-fx', cache: new Map(), open };
+    const anything = chain();
+    const v = new Proxy(real, { get: (o, k) => (k in o ? o[k] : anything) });
+    return recentRows(v, s.items, { limit: 1e6, budget: 1e9, floor });
+  };
+  // No floor: the run is one line, drawn in the place of its ten rows.
+  const all = draw(0);
+  assert.equal(all.from, 0);
+  assert.deepEqual(all.ids.slice(0, 3), [s.items[0].id, null, s.items[11].id]);
+  // A find went to a thought in the middle of the run (row 3) and its bar closed, which
+  // folds the run back: the window still starts at that row. Rows 3 to 10 themselves,
+  // nothing from before the floor, no line that would stand for all ten.
+  const thought = find(s, 'user wants me to do these steps in order')[0];
+  assert.equal(thought.index, 3);
+  const part = draw(thought.index);
+  assert.equal(part.from, 3);
+  assert.deepEqual(
+    part.ids.slice(0, 9),
+    s.items.slice(3, 12).map(row => row.id)
+  );
+  assert.equal(part.ids.includes(null), false);
+  // A window that starts at the run's first row holds all of it: folded; or, once open,
+  // its rows under its line.
+  const whole = draw(1);
+  assert.equal(whole.from, 1);
+  assert.equal(whole.ids[0], null);
+  const opened = draw(1, new Map([[run.id, true]]));
+  assert.equal(opened.from, 1);
+  assert.deepEqual(opened.ids.slice(0, 2), [null, s.items[1].id]);
+  // Past it, the floor is where the rows begin.
+  assert.equal(draw(11).from, 11);
+});

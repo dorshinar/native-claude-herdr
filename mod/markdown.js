@@ -5,7 +5,7 @@ const FENCE = /^( {0,3})(`{3,}|~{3,})\s*([^\s`]*)[^`]*$/;
 const ALERT = /^ {0,3}>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i;
 const DIAGRAMS = new Set(['mermaid', 'mmd']);
 
-// Returns [{ type: "md" | "code" | "mermaid" | "figure" | "alert", text, lang?, open?, level? }].
+// Returns [{ type: "md" | "code" | "mermaid" | "figure" | "alert", text, raw?, lang?, open?, level? }].
 // `open`: the fence has not been closed yet (the text is still streaming).
 export function segments(text) {
   const out = [];
@@ -13,8 +13,9 @@ export function segments(text) {
   let prose = [];
   const flush = () => {
     const joined = prose.join('\n');
+    // `raw`: as Claude wrote it, which is what a find reads.
     if (joined.trim())
-      out.push({ type: 'md', text: linkPaths(hardBreaks(joined)) });
+      out.push({ type: 'md', text: linkPaths(hardBreaks(joined)), raw: joined });
     prose = [];
   };
   let i = 0;

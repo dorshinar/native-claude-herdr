@@ -4,17 +4,27 @@ import { h_flex, v_flex, TextView } from 'gpui-base';
 import { div, image } from 'gpui-kit';
 
 import { highlight, languageOf, tokenColor } from './highlight.js';
-import { figureRuns, segments } from './markdown.js';
+import { figureRuns } from './markdown.js';
 import { mermaidBlock } from './mermaid.js';
-import { errorHelp } from './states.js';
 import {
-  deniedReason,
-  describe,
-  diffLines,
-  errorText,
-  resultImages,
-  resultText,
-} from './tools.js';
+  CAPS,
+  bashOutput,
+  bodyParts,
+  failureTitle,
+  failureWords,
+  headNotes,
+  ids,
+  noticeLines,
+  shownSteps,
+  textParts,
+  textShows,
+  thinkingShows,
+  todoText,
+  turnShows,
+  userLines,
+} from './rowparts.js';
+import { errorHelp } from './states.js';
+import { describe, diffLines, errorText } from './tools.js';
 import {
   alpha,
   cost,
@@ -28,12 +38,6 @@ import {
   prose,
 } from './ui.js';
 import { pastFor } from './verbs.js';
-
-const OUTPUT_LINES = 10; // a tool's output before "show more"
-const DIFF_LINES = 28;
-const AGENT_STEPS = 15; // steps of an agent shown before "N earlier steps"
-const CODE_LINES = 40;
-const MAX_LINES = 400; // and after it
 
 // What a row derives from its data is kept until the row changes.
 function cached(v, row, name, compute) {
@@ -168,8 +172,8 @@ function copyButton(v, id, text) {
 // A fenced code block: language, copy, coloured lines.
 export function codeBlock(v, id, code, lang, { open } = {}) {
   const t = v.t;
-  const expanded = isOpen(v, `${id}:all`, false);
-  const limit = expanded ? MAX_LINES : CODE_LINES;
+  const expanded = isOpen(v, ids.all(id), false);
+  const limit = expanded ? CAPS.max : CAPS.code;
   // Coloured as far as it is shown: a long block that is still being written changes at
   // every piece, and colouring 2,000 lines for the 40 on screen cost the frame.
   const count = lineCount(code);
@@ -208,10 +212,10 @@ export function codeBlock(v, id, code, lang, { open } = {}) {
     )
     .child(div().w_full().px(10).py(8).child(codeLines(v, lines)))
     .when(all.length > limit, el =>
-      el.child(more(v, `${id}:all`, `Show all ${all.length} lines`, false))
+      el.child(more(v, ids.all(id), `Show all ${all.length} lines`, false))
     )
-    .when(expanded && all.length > CODE_LINES, el =>
-      el.child(more(v, `${id}:all`, 'Show less', true))
+    .when(expanded && all.length > CAPS.code, el =>
+      el.child(more(v, ids.all(id), 'Show less', true))
     );
 }
 
@@ -347,11 +351,11 @@ function alert(v, id, level, text) {
 
 // An assistant's text: prose through the native markdown view, the rest by hand.
 function textRow(v, row) {
-  const parts = cached(v, row, 'segments', () => segments(row.text));
+  const parts = cached(v, row, 'segments', () => textParts(row, v.key));
   const t = v.t;
   let col = v_flex().id(`${v.key}-text-${row.id}`).w_full().gap(2);
-  parts.forEach((part, index) => {
-    const id = `${v.key}-md-${row.id}-${index}`;
+  parts.forEach(part => {
+    const id = part.id;
     if (part.type === 'md') col = col.child(markdown(v, id, part.text));
     else if (part.type === 'code')
       col = col.child(
@@ -378,11 +382,10 @@ function textRow(v, row) {
 
 export function userBubble(v, row, { pending, queued } = {}) {
   const t = v.t;
-  const every = String(row.text ?? '').split('\n');
   // A long message (a pasted log, say) shows its head; the rest is one click away.
-  const whole = isOpen(v, `${v.key}-user-all-${row.id}`, false);
-  const long = every.length > 16;
-  const lines = long && !whole ? every.slice(0, 12) : every;
+  const allId = ids.userAll(v.key, row);
+  const whole = isOpen(v, allId, false);
+  const { every, long, lines } = userLines(row, whole);
   const mono = row.slash || row.bash || /^[/!]/.test(row.text ?? '');
   const images = row.images ?? [];
   const note = pending
@@ -459,13 +462,13 @@ export function userBubble(v, row, { pending, queued } = {}) {
               .when(long, b =>
                 b.child(
                   div()
-                    .id(`${v.key}-user-all-${row.id}`)
+                    .id(allId)
                     .pt(4)
                     .cursor_pointer()
                     .text_size(SIZE.tiny)
                     .text_color(t.dim)
                     .hover(st => st.text_color(t.foreground))
-                    .on_click(toggle(v, `${v.key}-user-all-${row.id}`, false))
+                    .on_click(toggle(v, allId, false))
                     .child(
                       whole
                         ? 'Show less'
@@ -565,7 +568,7 @@ function thumb(v, img, id) {
 
 function thinkingRow(v, row) {
   const t = v.t;
-  const id = `${v.key}-think-${row.id}`;
+  const id = ids.thinking(v.key, row);
   const open = rowOpen(v, id, false);
   const live = row.streaming;
   const last = live
@@ -637,18 +640,10 @@ function statusGlyph(v, row, d) {
   return icon('spinner', 14, t.working ?? t.accent).spin(900);
 }
 
-// Whether an agent's last words, already among its rows, are its report.
-function saidLast(kids, report) {
-  for (let i = kids.length - 1; i >= 0; i -= 1)
-    if (kids[i].kind === 'text')
-      return String(kids[i].text ?? '').trim() === String(report).trim();
-  return false;
-}
-
 export function toolRow(v, row, depth = 0) {
   const t = v.t;
   const d = cached(v, row, 'describe', () => describe(row, v.cwd));
-  const id = `${v.key}-tool-${row.id}`;
+  const id = ids.tool(v.key, row);
   const busy =
     row.state === 'running' ||
     row.state === 'pending' ||
@@ -785,16 +780,16 @@ export function toolRow(v, row, depth = 0) {
           .child(message)
       );
   }
-  if (row.state === 'denied' && row.feedback) {
+  const { said, refused } = headNotes(row);
+  if (said) {
     col = col.child(
       div()
         .ml(28)
         .text_size(SIZE.tiny)
         .text_color(t.muted)
-        .child(`You said: ${row.feedback}`)
+        .child(said)
     );
   }
-  const refused = row.state === 'denied' && !row.feedback ? deniedReason(row) : '';
   if (refused) {
     col = col.child(
       div()
@@ -812,13 +807,13 @@ export function toolRow(v, row, depth = 0) {
   return col;
 }
 
-function pre(v, id, text, { tone, limit = OUTPUT_LINES } = {}) {
+function pre(v, id, text, { tone, limit = CAPS.output } = {}) {
   const t = v.t;
   const all = String(text ?? '')
     .replace(/\n+$/, '')
     .split('\n');
-  const expanded = isOpen(v, `${id}:all`, false);
-  const cap = expanded ? MAX_LINES : limit;
+  const expanded = isOpen(v, ids.all(id), false);
+  const cap = expanded ? CAPS.max : limit;
   const shown = all.length > cap ? all.slice(0, cap) : all;
   return v_flex()
     .w_full()
@@ -848,31 +843,21 @@ function pre(v, id, text, { tone, limit = OUTPUT_LINES } = {}) {
       el.child(
         more(
           v,
-          `${id}:all`,
+          ids.all(id),
           `Show ${all.length - cap} more ${all.length - cap === 1 ? 'line' : 'lines'}`,
           false
         )
       )
     )
     .when(expanded && all.length > limit, el =>
-      el.child(more(v, `${id}:all`, 'Show less', true))
+      el.child(more(v, ids.all(id), 'Show less', true))
     );
 }
 
 // A workflow's phases, each with its agents: how each stands, what it cost, what it said.
-function workflowBody(v, d, id) {
+function workflowBody(v, groups, id) {
   const t = v.t;
   const tone = { done: t.ok, running: t.accent, failed: t.bad, error: t.bad };
-  const titles = new Map((d.phases ?? []).map(p => [p.index, p.title]));
-  const groups = new Map();
-  for (const a of d.agents ?? []) {
-    const key = a.phaseIndex ?? 0;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(a);
-  }
-  // Phases not started yet are listed too, so the whole plan shows from the start.
-  for (const p of d.phases ?? []) if (!groups.has(p.index)) groups.set(p.index, []);
-  const order = [...groups.keys()].sort((a, b) => a - b);
   return v_flex()
     .w_full()
     .gap(6)
@@ -881,7 +866,7 @@ function workflowBody(v, d, id) {
     .border_1()
     .border_color(t.line)
     .children(
-      order.map(key =>
+      groups.map(group =>
         v_flex()
           .w_full()
           .gap(2)
@@ -890,10 +875,10 @@ function workflowBody(v, d, id) {
               .text_size(SIZE.tiny)
               .text_color(t.muted)
               .font_medium()
-              .child(titles.get(key) ?? groups.get(key)[0]?.phaseTitle ?? 'Agents')
+              .child(group.title)
           )
           .children(
-            groups.get(key).map(a =>
+            group.agents.map(a =>
               h_flex()
                 .id(`${id}-wf-${a.index}`)
                 .w_full()
@@ -915,7 +900,7 @@ function workflowBody(v, d, id) {
                     .min_w(0)
                     .truncate()
                     .text_color(t.foreground)
-                    .child(oneLine(a.label ?? a.promptPreview ?? `agent ${a.index}`, 120))
+                    .child(oneLine(a.label, 120))
                 )
                 .when(Boolean(a.resultPreview), el =>
                   el.child(
@@ -951,8 +936,8 @@ function diffBody(v, row, d, id) {
   const t = v.t;
   const lines = cached(v, row, 'diff', () => diffLines(row));
   if (!lines.length) return null;
-  const expanded = isOpen(v, `${id}:all`, false);
-  const cap = expanded ? MAX_LINES : DIFF_LINES;
+  const expanded = isOpen(v, ids.all(id), false);
+  const cap = expanded ? CAPS.max : CAPS.diff;
   const shown = lines.length > cap ? lines.slice(0, cap) : lines;
   const lang = languageOf(d.langPath ?? d.path);
   const runs = cached(v, row, `diff-runs-${cap}`, () => {
@@ -992,11 +977,11 @@ function diffBody(v, row, d, id) {
     )
     .when(lines.length > cap, el =>
       el.child(
-        more(v, `${id}:all`, `Show ${lines.length - cap} more lines`, false)
+        more(v, ids.all(id), `Show ${lines.length - cap} more lines`, false)
       )
     )
-    .when(expanded && lines.length > DIFF_LINES, el =>
-      el.child(more(v, `${id}:all`, 'Show less', true))
+    .when(expanded && lines.length > CAPS.diff, el =>
+      el.child(more(v, ids.all(id), 'Show less', true))
     );
 }
 
@@ -1032,11 +1017,7 @@ function todoList(v, todos, id) {
               .min_w(0)
               .text_color(done ? t.dim : active ? t.foreground : t.muted)
               .when(active, el => el.font_medium())
-              .child(
-                active && todo.activeForm
-                  ? todo.activeForm
-                  : (todo.content ?? '')
-              )
+              .child(todoText(todo))
           );
       })
     );
@@ -1050,13 +1031,7 @@ function findingList(v, findings, id) {
     .w_full()
     .gap(8)
     .children(
-      (findings ?? []).map((raw, index) => {
-        // Drawn while still being typed: every field may be missing or half there.
-        const f = {};
-        for (const [key, value] of Object.entries(raw ?? {}))
-          f[key] = typeof value === 'object' ? '' : String(value ?? '');
-        const where = `${f.file ?? ''}${f.line ? `:${f.line}` : ''}`;
-        const state = f.outcome || f.verdict || '';
+      findings.map((f, index) => {
         return v_flex()
           .id(`${id}-finding-${index}`)
           .w_full()
@@ -1082,7 +1057,7 @@ function findingList(v, findings, id) {
                     if (f.file)
                       cx.spawn(async cx => v.openFile(cx, f.file, Number(f.line) || null));
                   })
-                  .child(where || 'somewhere')
+                  .child(f.where || 'somewhere')
               )
               .child(
                 div()
@@ -1091,365 +1066,300 @@ function findingList(v, findings, id) {
                   .truncate()
                   .font_medium()
                   .text_color(t.foreground)
-                  .child(f.short_summary || oneLine(f.summary ?? '', 120))
+                  .child(f.short || oneLine(f.summary, 120))
               )
               .child(
                 div()
                   .flex_none()
                   .text_size(SIZE.tiny)
-                  .text_color(tone[state] ?? t.dim)
-                  .child(
-                    [f.category, state.toLowerCase().replace(/_/g, ' ')]
-                      .filter(Boolean)
-                      .join(' · ')
-                  )
+                  .text_color(tone[f.state] ?? t.dim)
+                  .child(f.label)
               )
           )
-          .when(Boolean(f.short_summary && f.summary), el =>
+          .when(Boolean(f.short && f.summary), el =>
             el.child(div().text_size(SIZE.small).text_color(t.muted).child(f.summary))
           )
-          .when(Boolean(f.failure_scenario), el =>
+          .when(Boolean(f.risk), el =>
             el.child(
               div()
                 .text_size(SIZE.small)
                 .text_color(t.dim)
-                .child(`Goes wrong when: ${f.failure_scenario}`)
+                .child(f.risk)
             )
           );
       })
     );
 }
 
-function toolBody(v, row, d, id, depth) {
+// A file that was read: its lines, numbered from where the read began.
+function codeBody(v, row, part) {
   const t = v.t;
-  const err = row.state === 'error' ? errorText(row) : '';
-  switch (d.body) {
-    case 'output': {
-      const parts = [];
-      if (d.command && (d.command.includes('\n') || d.command.length > 90))
-        parts.push(
-          pre(v, `${id}-cmd`, `$ ${d.command}`, {
-            tone: t.foreground,
-            limit: 6,
-          })
-        );
-      const out = err || d.output;
-      if (out && out.trim())
-        parts.push(pre(v, `${id}-out`, out, { tone: err ? t.bad : t.muted }));
-      else if (row.result && !d.background)
-        parts.push(
-          div().text_size(SIZE.tiny).text_color(t.dim).child('(no output)')
-        );
-      if (d.background && d.taskId)
-        parts.push(
-          h_flex()
-            .gap(8)
-            .items_center()
-            .text_size(SIZE.tiny)
-            .text_color(t.dim)
-            .child(
-              div().child(
-                d.running
-                  ? 'Runs in the background.'
-                  : 'Ran in the background.'
-              )
-            )
-            .child(
-              textButton(`${id}-bg-out`, 'Output', t, (_e, cx) =>
-                v.openTasks(cx, d.taskId)
-              )
-            )
-        );
-      return parts.length ? v_flex().w_full().gap(4).children(parts) : null;
-    }
-    case 'diff':
-      return err
-        ? pre(v, `${id}-err`, err, { tone: t.bad })
-        : diffBody(v, row, d, id);
-    case 'code': {
-      if (err) return pre(v, `${id}-err`, err, { tone: t.bad });
-      if (!d.code) return null;
-      const all = cached(v, row, 'code', () =>
-        highlight(d.code, languageOf(d.path))
-      );
-      const expanded = isOpen(v, `${id}:all`, false);
-      const cap = expanded ? MAX_LINES : CODE_LINES;
-      const shown = all.slice(0, cap);
-      return v_flex()
+  const id = part.id;
+  const all = cached(v, row, 'code', () =>
+    highlight(part.code, languageOf(part.path))
+  );
+  const expanded = isOpen(v, ids.all(id), false);
+  const cap = expanded ? CAPS.max : CAPS.code;
+  const shown = all.slice(0, cap);
+  return v_flex()
+    .w_full()
+    .rounded(6)
+    .bg(t.codeBg)
+    .border_1()
+    .border_color(t.line)
+    .overflow_hidden()
+    .child(
+      div()
         .w_full()
-        .rounded(6)
-        .bg(t.codeBg)
-        .border_1()
-        .border_color(t.line)
-        .overflow_hidden()
+        .py(6)
+        .pl(4)
         .child(
-          div()
-            .w_full()
-            .py(6)
-            .pl(4)
-            .child(
-              codeLines(v, shown, {
-                numbers: shown.map((_, i) => String((d.startLine ?? 1) + i)),
-              })
-            )
+          codeLines(v, shown, {
+            numbers: shown.map((_, i) => String(part.startLine + i)),
+          })
         )
-        .when(all.length > cap, el =>
-          el.child(
-            more(v, `${id}:all`, `Show ${all.length - cap} more lines`, false)
+    )
+    .when(all.length > cap, el =>
+      el.child(
+        more(v, ids.all(id), `Show ${all.length - cap} more lines`, false)
+      )
+    )
+    .when(expanded && all.length > CAPS.code, el =>
+      el.child(more(v, ids.all(id), 'Show less', true))
+    );
+}
+
+// What a search found, and under it what the search itself answered.
+function linksBody(v, part) {
+  const t = v.t;
+  const id = part.id;
+  const whole = isOpen(v, ids.all(id), false);
+  const shown = whole ? part.links : part.links.slice(0, CAPS.links);
+  return v_flex()
+    .w_full()
+    .gap(2)
+    .children(
+      shown.map((link, index) =>
+        h_flex()
+          .id(`${id}-link-${index}`)
+          .gap(8)
+          .min_h(22)
+          .items_center()
+          .cursor_pointer()
+          .text_size(SIZE.small)
+          .hover(s => s.text_color(t.accent))
+          .on_click((_e, cx) => v.openLink(link.url, cx))
+          .child(icon('external', 11, t.dim))
+          .child(
+            div()
+              .flex_none()
+              .max_w(420)
+              .truncate()
+              .text_color(t.foreground)
+              .child(link.title)
           )
-        )
-        .when(expanded && all.length > CODE_LINES, el =>
-          el.child(more(v, `${id}:all`, 'Show less', true))
-        );
-    }
-    case 'workflow':
-      return workflowBody(v, d, id);
-    case 'list':
-      if (err) return pre(v, `${id}-err`, err, { tone: t.bad });
-      return d.list?.length
-        ? pre(
-            v,
-            `${id}-list`,
-            d.list
-              .map(x => (typeof x === 'string' ? x : JSON.stringify(x)))
-              .join('\n')
+          .child(
+            div()
+              .flex_1()
+              .min_w(0)
+              .truncate()
+              .text_color(t.dim)
+              .text_size(SIZE.tiny)
+              .child(link.url)
           )
-        : null;
-    case 'links': {
-      const every = d.links ?? [];
-      const whole = isOpen(v, `${id}:all`, false);
-      const shown = whole ? every.slice(0, 60) : every.slice(0, 10);
-      return v_flex()
-        .w_full()
-        .gap(2)
-        .children(
-          shown.map((link, index) =>
-            h_flex()
-              .id(`${id}-link-${index}`)
-              .gap(8)
-              .min_h(22)
-              .items_center()
-              .cursor_pointer()
+      )
+    )
+    .when(part.count > shown.length, el =>
+      el.child(more(v, ids.all(id), `Show ${part.count - shown.length} more`, false))
+    )
+    .when(Boolean(part.said), el =>
+      el.child(
+        div()
+          .w_full()
+          .mt(4)
+          .px(10)
+          .py(6)
+          .rounded(6)
+          .bg(t.codeBg)
+          .border_1()
+          .border_color(t.line)
+          .child(markdown(v, part.saidId, part.said, t.muted))
+      )
+    );
+}
+
+function questionBody(v, part) {
+  const t = v.t;
+  return v_flex()
+    .w_full()
+    .gap(6)
+    .children(
+      part.questions.map((q, index) =>
+        v_flex()
+          .id(`${part.id}-q-${index}`)
+          .gap(2)
+          .child(
+            div()
               .text_size(SIZE.small)
-              .hover(s => s.text_color(t.accent))
-              .on_click((_e, cx) => v.openLink(link.url, cx))
-              .child(icon('external', 11, t.dim))
-              .child(
-                div()
-                  .flex_none()
-                  .max_w(420)
-                  .truncate()
-                  .text_color(t.foreground)
-                  .child(link.title)
-              )
-              .child(
-                div()
-                  .flex_1()
-                  .min_w(0)
-                  .truncate()
-                  .text_color(t.dim)
-                  .text_size(SIZE.tiny)
-                  .child(link.url)
-              )
+              .text_color(t.muted)
+              .child(q.question)
           )
-        )
-        .when(every.length > shown.length, el =>
-          el.child(more(v, `${id}:all`, `Show ${every.length - shown.length} more`, false))
-        )
-        .when(Boolean(d.text && d.text.trim()), el =>
-          el.child(
+          .child(
             div()
-              .w_full()
-              .mt(4)
-              .px(10)
-              .py(6)
-              .rounded(6)
-              .bg(t.codeBg)
-              .border_1()
-              .border_color(t.line)
-              .child(markdown(v, `${id}-said`, d.text, t.muted))
-          )
-        );
-    }
-    case 'findings':
-      return findingList(v, d.findings, id);
-    case 'none':
-      return err ? pre(v, `${id}-err`, err, { tone: t.bad }) : null;
-    case 'todos':
-      return todoList(v, d.todos, id);
-    case 'question': {
-      const answers = d.answers ?? {};
-      return v_flex()
-        .w_full()
-        .gap(6)
-        .children(
-          (d.questions ?? []).map((q, index) =>
-            v_flex()
-              .id(`${id}-q-${index}`)
-              .gap(2)
+              .text_size(SIZE.small)
+              .font_medium()
+              .text_color(q.answer ? t.foreground : t.dim)
               .child(
-                div()
-                  .text_size(SIZE.small)
-                  .text_color(t.muted)
-                  .child(q.question ?? '')
-              )
-              .child(
-                div()
-                  .text_size(SIZE.small)
-                  .font_medium()
-                  .text_color(answers[q.question] ? t.foreground : t.dim)
-                  .child(
-                    answers[q.question]
-                      ? `→ ${Array.isArray(answers[q.question]) ? answers[q.question].join(', ') : answers[q.question]}`
-                      : row.result
-                        ? '(no answer)'
-                        : 'waiting for your answer…'
-                  )
+                q.answer
+                  ? `→ ${q.answer}`
+                  : part.answered
+                    ? '(no answer)'
+                    : 'waiting for your answer…'
               )
           )
-        );
-    }
-    case 'plan':
-      return d.plan
-        ? div()
-            .w_full()
-            .px(12)
-            .py(8)
-            .rounded(8)
-            .border_1()
-            .border_color(alpha(t.accent, 0.4))
-            .bg(alpha(t.accent, 0.05))
-            .child(markdown(v, `${id}-plan`, d.plan))
-        : null;
-    case 'agent': {
-      // The last steps, with the earlier ones behind one line: an agent with a hundred steps
-      // is open while it works and drawn again at every piece of its output.
-      const every = row.children ?? [];
-      const showAll = isOpen(v, `${id}:steps`, false);
-      const kids = showAll || every.length <= AGENT_STEPS ? every : every.slice(-AGENT_STEPS);
-      const nested = every.length
-        ? v_flex()
-            .w_full()
-            .pl(10)
-            .border_l(2)
-            .border_color(t.line)
-            .gap(2)
-            .when(every.length > AGENT_STEPS, el =>
-              el.child(
-                more(
-                  v,
-                  `${id}:steps`,
-                  showAll ? 'Show only the last steps' : `${every.length - AGENT_STEPS} earlier steps`,
-                  showAll
-                )
-              )
-            )
-            .children(rowsOf(v, kids, depth + 1))
-        : null;
-      const openPrompt = isOpen(v, `${id}:prompt`, false);
-      return v_flex()
-        .w_full()
-        .gap(4)
-        .when(Boolean(d.prompt), el =>
-          el.child(
-            v_flex()
-              .w_full()
-              .child(
-                h_flex()
-                  .id(`${id}:prompt`)
-                  .gap(5)
-                  .h(20)
-                  .items_center()
-                  .cursor_pointer()
-                  .text_size(SIZE.tiny)
-                  .text_color(t.dim)
-                  .hover(s => s.text_color(t.foreground))
-                  .on_click(toggle(v, `${id}:prompt`, false))
-                  .child(
-                    icon(openPrompt ? 'chevron-down' : 'chevron-right', 10)
-                  )
-                  .child(div().child('Prompt'))
-              )
-              .when(openPrompt, p =>
-                p.child(
-                  div()
-                    .pl(14)
-                    .child(markdown(v, `${id}-prompt-md`, d.prompt, t.muted))
-                )
-              )
-          )
+      )
+    );
+}
+
+// An agent's prompt, behind one line.
+function promptFold(v, part, id) {
+  const t = v.t;
+  const open = isOpen(v, part.id, false);
+  return v_flex()
+    .w_full()
+    .child(
+      h_flex()
+        .id(part.id)
+        .gap(5)
+        .h(20)
+        .items_center()
+        .cursor_pointer()
+        .text_size(SIZE.tiny)
+        .text_color(t.dim)
+        .hover(s => s.text_color(t.foreground))
+        .on_click(toggle(v, part.id, false))
+        .child(icon(open ? 'chevron-down' : 'chevron-right', 10))
+        .child(div().child('Prompt'))
+    )
+    .when(open, p =>
+      p.child(
+        div()
+          .pl(14)
+          .child(markdown(v, `${id}-prompt-md`, part.text, t.muted))
+      )
+    );
+}
+
+// An agent's steps: the last ones, with the earlier ones behind one line. An agent with a
+// hundred steps is open while it works and drawn again at every piece of its output.
+function stepsBody(v, part, depth) {
+  const every = part.rows;
+  const showAll = isOpen(v, part.id, false);
+  return v_flex()
+    .w_full()
+    .pl(10)
+    .border_l(2)
+    .border_color(v.t.line)
+    .gap(2)
+    .when(every.length > CAPS.steps, el =>
+      el.child(
+        more(
+          v,
+          part.id,
+          showAll ? 'Show only the last steps' : `${every.length - CAPS.steps} earlier steps`,
+          showAll
         )
-        .when(Boolean(nested), el => el.child(nested))
-        .when(Boolean(err), el =>
-          el.child(pre(v, `${id}-err`, err, { tone: t.bad }))
+      )
+    )
+    .children(rowsOf(v, shownSteps(every, showAll), depth + 1));
+}
+
+// How each kind of part is drawn; rowparts.js says which parts a call's body has.
+const DRAW = {
+  pre: (v, _row, _d, part) =>
+    pre(v, part.id, part.text, { tone: v.t[part.tone], limit: part.cap }),
+  note: (v, _row, _d, part) =>
+    div().text_size(SIZE.tiny).text_color(v.t.dim).child(part.text),
+  background: (v, _row, _d, part) =>
+    h_flex()
+      .gap(8)
+      .items_center()
+      .text_size(SIZE.tiny)
+      .text_color(v.t.dim)
+      .child(
+        div().child(
+          part.running
+            ? 'Runs in the background.'
+            : 'Ran in the background.'
         )
-        .when(
-          Boolean(d.report) &&
-            row.state === 'done' &&
-            depth === 0 &&
-            !saidLast(kids, d.report),
-          el =>
-          el.child(
-            div()
-              .w_full()
-              .px(10)
-              .py(6)
-              .rounded(6)
-              .bg(t.codeBg)
-              .border_1()
-              .border_color(t.line)
-              .child(markdown(v, `${id}-report`, d.report, t.muted))
-          )
-        );
-    }
-    case 'images': {
-      const images = resultImages(row.result);
-      if (!images.length)
-        return err ? pre(v, `${id}-err`, err, { tone: t.bad }) : null;
-      return h_flex()
-        .gap(6)
-        .flex_wrap()
-        .children(
-          images.map((img, index) => thumb(v, img, `${row.id}-r${index}`))
-        );
-    }
-    case 'text': {
-      const said = err || d.text || resultText(row.result);
-      if (!said || !said.trim()) return null;
-      return err
-        ? pre(v, `${id}-err`, said, { tone: t.bad })
-        : div()
-            .w_full()
-            .px(10)
-            .py(6)
-            .rounded(6)
-            .bg(t.codeBg)
-            .border_1()
-            .border_color(t.line)
-            .child(markdown(v, `${id}-text`, said, t.muted));
-    }
-    default: {
-      const input = JSON.stringify(row.input ?? {}, null, 2);
-      const said = err || resultText(row.result);
-      return v_flex()
-        .w_full()
-        .gap(4)
-        .when(input !== '{}', el =>
-          el.child(pre(v, `${id}-in`, input, { limit: 12 }))
+      )
+      .child(
+        textButton(part.id, 'Output', v.t, (_e, cx) =>
+          v.openTasks(cx, part.taskId)
         )
-        .when(Boolean(said && said.trim()), el =>
-          el.child(pre(v, `${id}-out`, said, { tone: err ? t.bad : t.muted }))
-        );
-    }
+      ),
+  diff: (v, row, d, part) => diffBody(v, row, d, part.id),
+  code: (v, row, _d, part) => codeBody(v, row, part),
+  workflow: (v, _row, _d, part) => workflowBody(v, part.groups, part.id),
+  links: (v, _row, _d, part) => linksBody(v, part),
+  findings: (v, _row, _d, part) => findingList(v, part.findings, part.id),
+  todos: (v, _row, _d, part) => todoList(v, part.todos, part.id),
+  question: (v, _row, _d, part) => questionBody(v, part),
+  // Markdown in a box: a plan to approve stands out, what a tool answered does not.
+  box: (v, _row, _d, part) =>
+    part.look === 'plan'
+      ? div()
+          .w_full()
+          .px(12)
+          .py(8)
+          .rounded(8)
+          .border_1()
+          .border_color(alpha(v.t.accent, 0.4))
+          .bg(alpha(v.t.accent, 0.05))
+          .child(markdown(v, part.id, part.text))
+      : div()
+          .w_full()
+          .px(10)
+          .py(6)
+          .rounded(6)
+          .bg(v.t.codeBg)
+          .border_1()
+          .border_color(v.t.line)
+          .child(markdown(v, part.id, part.text, v.t.muted)),
+  prompt: (v, _row, _d, part, id) => promptFold(v, part, id),
+  steps: (v, _row, _d, part, _id, depth) => stepsBody(v, part, depth),
+  images: (v, row, _d, part) =>
+    h_flex()
+      .gap(6)
+      .flex_wrap()
+      .children(
+        part.images.map((img, index) => thumb(v, img, `${row.id}-r${index}`))
+      ),
+};
+
+// What unfolding a tool call shows: its parts, each drawn as its kind.
+function toolBody(v, row, d, id, depth) {
+  const { parts, stacked } = bodyParts(row, d, id, {
+    depth,
+    allSteps: isOpen(v, ids.steps(id), false),
+  });
+  const drawn = [];
+  for (const part of parts) {
+    const el = DRAW[part.type](v, row, d, part, id, depth);
+    if (el) drawn.push(el);
   }
+  if (!drawn.length) return null;
+  return stacked ? v_flex().w_full().gap(4).children(drawn) : drawn[0];
 }
 
 // -- the small rows -----------------------------------------------------------------------------
 
 function turnRow(v, row) {
   const t = v.t;
-  if (row.local || row.echo) return null;
-  if (row.failed) {
+  const shows = turnShows(row);
+  if (!shows) return null;
+  if (shows === 'failure') {
+    const words = failureWords(row);
     return h_flex()
       .id(`${v.key}-${row.id}`)
       .w_full()
@@ -1477,18 +1387,16 @@ function turnRow(v, row) {
               .text_color(t.bad)
               .child(failureTitle(row))
           )
-          .when(Boolean(row.error) && row.error !== row.subtype, el =>
+          .when(Boolean(words), el =>
             el.child(
               div()
                 .text_size(SIZE.small)
                 .text_color(t.muted)
-                .child(String(row.error))
+                .child(words)
             )
           )
       );
   }
-  if (row.interrupted) return null;
-  if (!row.ms && !row.cost) return null;
   const parts = [`${pastFor(row.at ?? 0)} for ${duration(row.ms)}`];
   if (row.tokens) parts.push(`${tokens(row.tokens)} tokens`);
   if (row.cost) parts.push(cost(row.cost));
@@ -1502,21 +1410,6 @@ function turnRow(v, row) {
     .text_color(t.dim)
     .child(icon('spark', 11, t.dim))
     .child(div().child(parts.join(' · ')));
-}
-
-function failureTitle(row) {
-  switch (row.subtype) {
-    case 'error_max_turns':
-      return 'Stopped: reached the turn limit';
-    case 'error_max_budget_usd':
-      return 'Stopped: reached the budget';
-    case 'error_during_execution':
-      return 'The turn failed';
-    case 'error_max_structured_output_retries':
-      return 'Stopped: could not produce the required output';
-    default:
-      return 'The turn failed';
-  }
 }
 
 function noticeRow(v, row) {
@@ -1540,7 +1433,7 @@ function noticeRow(v, row) {
   if (row.plugin) {
     // A plugin's words: under its name, so they cannot pass for the app's own, and as
     // plain text, never as markup.
-    const lines = String(row.text).split('\n').slice(0, 40);
+    const lines = noticeLines(row);
     return h_flex()
       .id(`${v.key}-${row.id}`)
       .w_full()
@@ -1616,7 +1509,7 @@ function rule(v, id, label, onClick, open) {
 }
 
 function compactRow(v, row) {
-  const id = `${v.key}-${row.id}`;
+  const id = ids.row(v.key, row);
   const open = isOpen(v, id, false);
   const label = row.preTokens
     ? `Conversation compacted (${tokens(row.preTokens)} tokens before)`
@@ -1658,10 +1551,10 @@ function bashRow(v, row) {
       .child(icon('spinner', 13, t.working ?? t.accent).spin(900))
       .child(div().child('Running…'));
   }
-  const out = [row.stdout, row.stderr].filter(x => x && x.trim()).join('\n');
+  const out = bashOutput(row);
   const failed = Boolean(row.code);
   const body = out
-    ? pre(v, `${v.key}-${row.id}`, out, { tone: failed ? t.bad : t.muted })
+    ? pre(v, ids.row(v.key, row), out, { tone: failed ? t.bad : t.muted })
     : div().text_size(SIZE.tiny).text_color(t.dim).child('(no output)');
   if (!failed) return body;
   return v_flex()
@@ -1719,11 +1612,9 @@ export function rowElement(v, row, depth = 0) {
     case 'user':
       return userBubble(v, row);
     case 'text':
-      return row.text?.trim() ? textRow(v, row) : null;
+      return textShows(row) ? textRow(v, row) : null;
     case 'thinking':
-      return row.text || row.streaming || row.redacted
-        ? thinkingRow(v, row)
-        : null;
+      return thinkingShows(row) ? thinkingRow(v, row) : null;
     case 'tool':
       return toolRow(v, row, depth);
     case 'turn':
@@ -1777,10 +1668,6 @@ export function rowsOf(v, rows, depth = 0) {
 }
 
 
-// The app gives a view about 50 ms to describe itself and interrupts one that takes longer,
-// so the transcript is drawn from its newest row backwards until `budget` ms are spent or
-// `limit` rows are in. Returns { elements (oldest first), from: the index of the first row
-// drawn, cut: the budget ended it }.
 // Steps that read and look things up, as against the ones that change or run something.
 const QUIET = new Set([
   'Read', 'Glob', 'Grep', 'LS', 'ToolSearch', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet',
@@ -1796,7 +1683,22 @@ function quiet(row) {
 }
 
 // Runs of quiet steps in the turns before the last message of the person: [{ start, end, id }].
+// Asked for at every frame, and reading every row each time is the one cost that grows
+// with the whole conversation: the answer is kept under the last row, until that row
+// changes or the rows are more or fewer. (A row before the last one that changes alone, a
+// late answer to an earlier call, is seen when the next row comes.)
+const runsOf = new WeakMap();
 export function foldRuns(rows) {
+  const tail = rows[rows.length - 1];
+  if (!tail) return [];
+  const had = runsOf.get(tail);
+  if (had && had.count === rows.length && had.rev === tail.rev) return had.runs;
+  const runs = findRuns(rows);
+  runsOf.set(tail, { count: rows.length, rev: tail.rev, runs });
+  return runs;
+}
+
+function findRuns(rows) {
   let last = -1;
   for (let i = rows.length - 1; i >= 0; i -= 1) {
     if (rows[i].kind === 'user') {
@@ -1854,8 +1756,9 @@ const ALWAYS = 6; // rows drawn whatever they cost
 // The app gives a view about 50 ms to describe itself and interrupts one that takes longer,
 // so the transcript is drawn from its newest row backwards until `budget` ms are spent or
 // `limit` rows are in. Runs of quiet steps in finished turns are folded into one line.
-// No row before `floor` is drawn. Returns { elements (oldest first), from: the index of
-// the first row drawn, cut: the budget ended it }.
+// No row before `floor` is drawn: a run that begins before it is not folded, its steps
+// from `floor` on are drawn one by one. Returns { elements (oldest first), from: the index
+// of the first row drawn, cut: the budget ended it }.
 export function recentRows(v, rows, { limit, budget, floor = 0 }) {
   const began = Date.now();
   const built = [];
@@ -1870,7 +1773,7 @@ export function recentRows(v, rows, { limit, budget, floor = 0 }) {
       break;
     }
     const folded = endsAt.get(i);
-    if (folded && !v.open.get(folded.id)) {
+    if (folded && folded.start >= floor && !v.open.get(folded.id)) {
       built.push({ row: { kind: 'tool' }, el: foldLine(v, rows, folded, false) });
       i = folded.start;
       from = i;

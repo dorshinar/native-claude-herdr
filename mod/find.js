@@ -7,7 +7,7 @@
 // parts are and what has to be open for each to be seen: the same list the transcript
 // draws from.
 import { endTrimmed } from './format.js';
-import { pagesFor, rowTexts } from './rowparts.js';
+import { pagesFor, pagesUpTo, rowTexts } from './rowparts.js';
 
 const lower = text => String(text ?? '').toLowerCase();
 
@@ -80,8 +80,11 @@ function walk(finder, row, needle, outer, top, index, out, depth = 0) {
     const at = wanted ? p.hay.indexOf(wanted) : -1;
     if (at < 0) continue;
     const open = [...outer, ...p.open];
-    // Past what shows folded: "show more" as well, and how many pages of it.
-    const pages = p.more ? pagesFor(p.more, lineOf(p.hay, at)) : 0;
+    // Past what shows folded: "show more" as well, and how many pages of it: at least so
+    // many, and at most so many (with more, a long block folds its first lines away).
+    const line = p.more ? lineOf(p.hay, at) : 0;
+    const pages = p.more ? pagesFor(p.more, line) : 0;
+    const most = p.more ? pagesUpTo(p.more, line) : Infinity;
     if (pages) open.push(p.more.id);
     out.push({
       row: top,
@@ -89,7 +92,7 @@ function walk(finder, row, needle, outer, top, index, out, depth = 0) {
       in: row.id,
       part: p.part,
       open,
-      pages: pages ? { [p.more.id]: pages } : {},
+      pages: pages || Number.isFinite(most) ? { [p.more.id]: [pages, most] } : {},
     });
   }
   if (!entry.nested) return;
@@ -116,7 +119,7 @@ function walk(finder, row, needle, outer, top, index, out, depth = 0) {
 // place in `rows` (what the view can bring into sight); `in` is the row that holds the
 // text, which is another one inside an agent's call; `part` says where in it; `open` lists
 // what must be unfolded for the text to show, and `pages` how many pages of a long block's
-// "show more" (by its name in `open`).
+// "show more", by its name: [at least, at most].
 export function search(finder, rows, query) {
   const scan = startSearch(finder, rows, query);
   searchSome(scan);
@@ -172,8 +175,8 @@ export function stops(matches) {
     }
     stop.parts.push(m.part);
     for (const id of m.open) if (!stop.open.includes(id)) stop.open.push(id);
-    for (const [id, n] of Object.entries(m.pages ?? {}))
-      stop.pages[id] = Math.max(stop.pages[id] ?? 0, n);
+    for (const [id, range] of Object.entries(m.pages ?? {}))
+      if (!stop.pages[id] || range[0] > stop.pages[id][0]) stop.pages[id] = range;
   }
   return out;
 }

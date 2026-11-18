@@ -145,22 +145,23 @@ test('find: lines past "show more" name what opens them', () => {
     'mc-t-tool-tool:x',
     'mc-t-tool-tool:x-out:all',
   ]);
-  assert.deepEqual(at('line 30 of').pages, { 'mc-t-tool-tool:x-out:all': 1 });
-  assert.deepEqual(at('line 3 of').pages, {});
-  // Further down, by how many pages of "show more" (10 lines show, then 100 a page).
+  // By how many pages of "show more" (10 lines show, then 100 a page): at least so many,
+  // and at most so many (ten pages are drawn at once: with more, the line folds away above).
+  assert.deepEqual(at('line 30 of').pages, { 'mc-t-tool-tool:x-out:all': [1, 10] });
+  assert.deepEqual(at('line 3 of').pages, { 'mc-t-tool-tool:x-out:all': [0, 10] });
   assert.deepEqual(at('line 450 of').open, [
     'mc-t-tool-tool:x',
     'mc-t-tool-tool:x-out:all',
   ]);
-  assert.deepEqual(at('line 450 of').pages, { 'mc-t-tool-tool:x-out:all': 5 });
-  assert.deepEqual(at('line 499 of').pages, { 'mc-t-tool-tool:x-out:all': 5 });
+  assert.deepEqual(at('line 450 of').pages, { 'mc-t-tool-tool:x-out:all': [5, 14] });
+  assert.deepEqual(at('line 499 of').pages, { 'mc-t-tool-tool:x-out:all': [5, 14] });
   // A row stops once, opened as far as its deepest match.
   const both = stops([
     ...search(f, [row], 'line 30 of'),
     ...search(f, [row], 'line 450 of'),
   ]);
   assert.equal(both.length, 1);
-  assert.deepEqual(both[0].pages, { 'mc-t-tool-tool:x-out:all': 5 });
+  assert.deepEqual(both[0].pages, { 'mc-t-tool-tool:x-out:all': [5, 14] });
 
   const user = {
     id: 'u1',
@@ -350,8 +351,9 @@ test('find: a web search by its answer and by the links that show', () => {
   assert.deepEqual(at('result number 11.').open, [tool, `${tool}:all`]);
   assert.deepEqual(at('page-12/').open, [tool, `${tool}:all`]);
   assert.deepEqual(at('result number 60.').open, [tool, `${tool}:all`]);
-  assert.deepEqual(at('result number 60.').pages, { [`${tool}:all`]: 1 });
-  assert.deepEqual(at('result number 61.').pages, { [`${tool}:all`]: 2 });
+  assert.deepEqual(at('result number 10.').pages, {});
+  assert.deepEqual(at('result number 60.').pages, { [`${tool}:all`]: [1, Infinity] });
+  assert.deepEqual(at('result number 61.').pages, { [`${tool}:all`]: [2, Infinity] });
   assert.equal(search(f, [many], 'so many').length, 1);
 });
 
@@ -396,10 +398,10 @@ test('find: a match deep in a fenced block names its "show more", and how far', 
   assert.deepEqual(at('print("line 39")').open, []);
   assert.deepEqual(at('print("line 40")').open, ['mc-t-md-msg:1-1:all']);
   assert.deepEqual(at('print("line 399")').open, ['mc-t-md-msg:1-1:all']);
-  assert.deepEqual(at('print("line 139")').pages, { 'mc-t-md-msg:1-1:all': 1 });
-  assert.deepEqual(at('print("line 140")').pages, { 'mc-t-md-msg:1-1:all': 2 });
+  assert.deepEqual(at('print("line 139")').pages, { 'mc-t-md-msg:1-1:all': [1, 4] });
+  assert.deepEqual(at('print("line 140")').pages, { 'mc-t-md-msg:1-1:all': [2, 5] });
   // Its last line too: nothing is out of reach.
-  assert.deepEqual(at('print("line 499")').pages, { 'mc-t-md-msg:1-1:all': 5 });
+  assert.deepEqual(at('print("line 499")').pages, { 'mc-t-md-msg:1-1:all': [5, 8] });
   // The words around it are found as before, as markdown shows them.
   assert.equal(at('before it.').part, 'text');
   assert.deepEqual(at('after it.').open, []);

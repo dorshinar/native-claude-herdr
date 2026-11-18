@@ -17,6 +17,7 @@ import {
   ids,
   noticeLines,
   pagesOpen,
+  shownRange,
   shownSteps,
   textParts,
   textShows,
@@ -54,11 +55,15 @@ function cached(v, row, name, compute) {
 const isOpen = (v, id, fallback) =>
   v.open.has(id) ? v.open.get(id) : fallback;
 
-// How many lines of the block `id` show: `cap` of them folded, and a page more for each
-// "show more" (the count is kept where the folds are; rowparts.js `pagesOpen` reads it).
-function paged(v, id, total, cap, page = CAPS.page) {
+// Which lines of the block `id` show: `cap` of them folded, and a page more for each
+// "show more" (the count is kept where the folds are; rowparts.js `pagesOpen` reads it),
+// from line `start` up to but not `shown`: at most `window` at once (rowparts.js
+// `shownRange`), so that no block, however far it is paged, costs a frame more than that.
+function paged(v, id, total, cap, { page = CAPS.page, window = CAPS.window } = {}) {
   const pages = pagesOpen(isOpen(v, ids.all(id), false));
-  return { pages, total, cap, page, shown: Math.min(total, cap + pages * page) };
+  const { start, end } = shownRange({ after: cap, page, window }, pages);
+  const shown = Math.min(total, end);
+  return { pages, total, cap, page, shown, start: Math.min(start, shown) };
 }
 
 // The same for a whole tool call or thought: "everything open" (Ctrl+O) is their default
@@ -175,7 +180,8 @@ export function codeBlock(v, id, code, lang, { open } = {}) {
   // every piece, and colouring 2,000 lines for the 40 on screen cost the frame.
   const count = lineCount(code);
   const page = paged(v, id, count, CAPS.code);
-  const shown = count > page.shown ? firstLines(code, page.shown) : code;
+  const shown =
+    count > page.shown || page.start ? lineRange(code, page.start, page.shown) : code;
   const lines = cachedText(v, `${id}|lines`, shown, () => highlight(shown, lang));
   return v_flex()
     .w_full()
@@ -207,6 +213,7 @@ export function codeBlock(v, id, code, lang, { open } = {}) {
             : copyButton(v, `${id}:copy`, code)
         )
     )
+    .when(true, el => pagerTop(el, v, id, page))
     .child(div().w_full().px(10).py(8).child(codeLines(v, lines)))
     .when(true, el => pager(el, v, id, page));
 }
@@ -218,13 +225,20 @@ function lineCount(text) {
   return n;
 }
 
-function firstLines(text, n) {
-  let at = -1;
-  for (let i = 0; i < n; i += 1) {
-    at = text.indexOf('\n', at + 1);
-    if (at < 0) return text;
+// The lines of a text from line `from` (0 is the first) up to but not line `to`.
+function lineRange(text, from, to) {
+  let start = 0;
+  for (let i = 0; i < from; i += 1) {
+    const at = text.indexOf('\n', start);
+    if (at < 0) return '';
+    start = at + 1;
   }
-  return text.slice(0, at);
+  let end = start - 1;
+  for (let i = from; i < to; i += 1) {
+    end = text.indexOf('\n', end + 1);
+    if (end < 0) return text.slice(start);
+  }
+  return text.slice(start, end);
 }
 
 function cachedText(v, id, text, compute) {
@@ -235,16 +249,35 @@ function cachedText(v, id, text, compute) {
   return value;
 }
 
+// What a click on one of a block's paging lines does: so many pages open from then on.
+const pagesTo = (v, name, to) => (_e, cx) => {
+  v.open.set(name, to);
+  v.userScrolled?.();
+  cx.notify();
+};
+
+// Over a block whose first lines have folded away (it was paged past what is drawn at
+// once): a line that brings the page before back.
+function pagerTop(el, v, id, { pages, page, start }) {
+  if (!start) return el;
+  const name = ids.all(id);
+  return el.child(
+    more(
+      v,
+      name,
+      `Show ${plural(Math.min(page, start), 'line')} before (lines 1–${start} are folded away)`,
+      true,
+      { name: `${name}:before`, onClick: pagesTo(v, name, pages - 1), under: true }
+    )
+  );
+}
+
 // Under a block longer than what shows of it: a line that shows a page more, a line that
 // folds it back. Each has a name of its own: as one element with one name, the click on
 // "more" under an open block folded it, and the lines past the first page were never seen.
 function pager(el, v, id, { pages, total, cap, page, shown }, word = 'line') {
   const name = ids.all(id);
-  const set = to => (_e, cx) => {
-    v.open.set(name, to);
-    v.userScrolled?.();
-    cx.notify();
-  };
+  const set = to => pagesTo(v, name, to);
   let out = el;
   if (total > shown) {
     const next = Math.min(page, total - shown);
@@ -260,7 +293,8 @@ function pager(el, v, id, { pages, total, cap, page, shown }, word = 'line') {
   return out;
 }
 
-function more(v, id, label, opened, { name = `${id}:more`, onClick = null } = {}) {
+// `under`: the line stands over what it belongs to, and is ruled off below.
+function more(v, id, label, opened, { name = `${id}:more`, onClick = null, under = false } = {}) {
   const t = v.t;
   return h_flex()
     .id(name)
@@ -272,7 +306,8 @@ function more(v, id, label, opened, { name = `${id}:more`, onClick = null } = {}
     .cursor_pointer()
     .text_size(SIZE.tiny)
     .text_color(t.muted)
-    .border_t(1)
+    .when(under, el => el.border_b(1))
+    .when(!under, el => el.border_t(1))
     .border_color(t.line)
     .hover(s => s.bg(t.hover).text_color(t.foreground))
     .on_click(onClick ?? toggle(v, id, opened ? true : false))
@@ -838,10 +873,11 @@ function pre(v, row, id, text, { tone, limit = CAPS.output } = {}) {
     return { text: trimmed, count: lineCount(trimmed), n: -1, lines: [] };
   };
   const kept = row ? cached(v, row, `pre:${id}`, whole) : whole();
-  const page = paged(v, id, kept.count, limit);
-  if (kept.n !== page.shown) {
-    kept.lines = firstLines(kept.text, page.shown).split('\n');
-    kept.n = page.shown;
+  const page = paged(v, id, kept.count, limit, { window: CAPS.windowPlain });
+  const range = `${page.start}-${page.shown}`;
+  if (kept.n !== range) {
+    kept.lines = lineRange(kept.text, page.start, page.shown).split('\n');
+    kept.n = range;
   }
   const shown = kept.lines;
   return v_flex()
@@ -851,6 +887,7 @@ function pre(v, row, id, text, { tone, limit = CAPS.output } = {}) {
     .border_1()
     .border_color(t.line)
     .overflow_hidden()
+    .when(true, el => pagerTop(el, v, id, page))
     .child(
       v_flex()
         .w_full()
@@ -954,16 +991,18 @@ function diffBody(v, row, d, id) {
   const lines = cached(v, row, 'diff', () => diffLines(row));
   if (!lines.length) return null;
   const page = paged(v, id, lines.length, CAPS.diff);
-  const shown = lines.length > page.shown ? lines.slice(0, page.shown) : lines;
+  const shown =
+    lines.length > page.shown || page.start ? lines.slice(page.start, page.shown) : lines;
   const lang = languageOf(d.langPath ?? d.path);
-  // Coloured as far as it shows, kept until the row or how much shows changes.
-  const kept = cached(v, row, 'diff-runs', () => ({ n: -1, runs: [] }));
-  if (kept.n !== shown.length) {
+  // Coloured as far as it shows, kept until the row or what shows changes.
+  const kept = cached(v, row, 'diff-runs', () => ({ n: '', runs: [] }));
+  const range = `${page.start}-${page.shown}`;
+  if (kept.n !== range) {
     const colored = highlight(shown.map(l => l.text).join('\n'), lang);
     kept.runs = shown.map((l, i) =>
       l.type === 'gap' ? [['⋯', 'comment']] : (colored[i] ?? [])
     );
-    kept.n = shown.length;
+    kept.n = range;
   }
   const runs = kept.runs;
   const numbers = shown.map(l =>
@@ -983,6 +1022,7 @@ function diffBody(v, row, d, id) {
     .border_1()
     .border_color(t.line)
     .overflow_hidden()
+    .when(true, el => pagerTop(el, v, id, page))
     .child(
       div()
         .w_full()
@@ -1110,12 +1150,14 @@ function codeBody(v, row, part) {
   const id = part.id;
   // Coloured as far as it shows (a file of 2,000 lines was coloured whole for the 40 on
   // screen, and a frame interrupted inside that kept nothing of it): kept until the row or
-  // how much shows changes.
-  const kept = cached(v, row, 'code', () => ({ count: lineCount(part.code), n: -1, lines: [] }));
+  // what shows changes. (Paged so far that its first lines fold away, it is coloured from
+  // the first line drawn: a comment or string that began above may lose its colour.)
+  const kept = cached(v, row, 'code', () => ({ count: lineCount(part.code), n: '', lines: [] }));
   const page = paged(v, id, kept.count, CAPS.code);
-  if (kept.n !== page.shown) {
-    kept.lines = highlight(firstLines(part.code, page.shown), languageOf(part.path));
-    kept.n = page.shown;
+  const range = `${page.start}-${page.shown}`;
+  if (kept.n !== range) {
+    kept.lines = highlight(lineRange(part.code, page.start, page.shown), languageOf(part.path));
+    kept.n = range;
   }
   const shown = kept.lines;
   return v_flex()
@@ -1125,6 +1167,7 @@ function codeBody(v, row, part) {
     .border_1()
     .border_color(t.line)
     .overflow_hidden()
+    .when(true, el => pagerTop(el, v, id, page))
     .child(
       div()
         .w_full()
@@ -1132,7 +1175,7 @@ function codeBody(v, row, part) {
         .pl(4)
         .child(
           codeLines(v, shown, {
-            numbers: shown.map((_, i) => String(part.startLine + i)),
+            numbers: shown.map((_, i) => String(part.startLine + page.start + i)),
           })
         )
     )
@@ -1143,7 +1186,7 @@ function codeBody(v, row, part) {
 function linksBody(v, part) {
   const t = v.t;
   const id = part.id;
-  const page = paged(v, id, part.count, CAPS.links, CAPS.linksPage);
+  const page = paged(v, id, part.count, CAPS.links, { page: CAPS.linksPage, window: Infinity });
   const shown = part.links.slice(0, page.shown);
   return v_flex()
     .w_full()

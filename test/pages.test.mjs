@@ -75,3 +75,25 @@ test('wired: more of the same words, found further down the same block, opens it
   await d.command('find:close');
   assert.equal(pagesOpen(d.v.open.get(all)), 0);
 });
+
+test('wired: a find in lines that folded away above brings them back, then puts the block as it was', async () => {
+  const d = drive(withLongOutput({ 5: 'the needle is here' }));
+  const all = `${d.v.key}-tool-tool:big-out:all`;
+  // Paged to the end: ten pages are drawn at once, the first thousand lines have folded away.
+  d.v.open.set(all, 20);
+  d.draw();
+  assert.equal(said(d).includes('line 1999 of it'), true);
+  assert.equal(said(d).includes('the needle is here'), false);
+  assert.equal(said(d).includes('Show 100 lines before (lines 1–1010 are folded away)'), true);
+  await d.command('find:the needle');
+  d.run(400);
+  assert.equal(said(d).includes('the needle is here'), true);
+  await d.command('find:close');
+  assert.equal(pagesOpen(d.v.open.get(all)), 20);
+  assert.equal(said(d).includes('line 1999 of it'), true);
+  // The line that pages back does: a page at a time.
+  d.click('tool-tool:big-out:all:before');
+  assert.equal(pagesOpen(d.v.open.get(all)), 19);
+  assert.equal(said(d).includes('line 910 of it'), true);
+  assert.equal(said(d).includes('line 1910 of it'), false);
+});

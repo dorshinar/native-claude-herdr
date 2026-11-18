@@ -77,7 +77,7 @@ const median = list =>
 for (const [name, row, how] of cases) {
   const id = ids.tool('k', row);
   const block = row.name === 'Bash' ? `${id}-out` : id;
-  for (const pages of [0, 1, 4]) {
+  for (const pages of [0, 1, 4, 20]) {
     const open = new Map(how === 'open' ? [[id, true]] : []);
     if (pages) open.set(ids.all(block), pages);
     const v = pane(open);

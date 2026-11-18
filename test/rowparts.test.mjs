@@ -16,6 +16,8 @@ const {
   linesShown,
   pagesFor,
   pagesOpen,
+  pagesUpTo,
+  shownRange,
   rowTexts,
   shownSteps,
   turnShows,
@@ -159,6 +161,7 @@ test('parts: each kind of body, and its error in its place', () => {
     id: 'T:all',
     after: 40,
     page: 100,
+    window: 400,
   });
   assert.deepEqual(types(ok, { body: 'code', code: '' }), []);
   errorOnly({ body: 'code', code: 'a' });
@@ -753,6 +756,7 @@ test('pages: "show more" adds 100 lines at each click, down to the last line', (
     const v = pane(null, open);
     const more = `${ids.all(block)}:more`;
     const less = `${ids.all(block)}:less`;
+    const before = `${ids.all(block)}:before`;
     const count = d => d.said.filter(s => s.startsWith(`${word} `) && s.endsWith(' here')).length;
     let d = drawing(v, row);
     assert.equal(count(d), cap, name);
@@ -768,17 +772,47 @@ test('pages: "show more" adds 100 lines at each click, down to the last line', (
     d = drawing(v, row);
     assert.equal(count(d), cap + 200, name);
     assert.equal(pagesOpen(open.get(ids.all(block))), 2, name);
+    assert.equal(d.click(before), null, name);
     // On to the end: the last page is what is left, and then there is nothing to ask for.
+    // No frame draws more of a block than its window: the first lines fold away.
+    const window = row.name === 'Bash' ? CAPS.windowPlain : CAPS.window;
+    let most = 0;
     for (let n = 0; n < 30 && d.click(more); n += 1) {
       d.click(more)({}, cx);
       d = drawing(v, row);
+      most = Math.max(most, count(d));
     }
-    assert.equal(count(d), 2000, name);
+    assert.equal(most <= cap + window, true, `${name}: ${most} lines in a frame`);
+    // (The last page is the lines that are left: fewer than a page.)
+    assert.equal(count(d) <= window && count(d) > window - CAPS.page, true, `${name}: ${count(d)}`);
     assert.equal(d.said.includes(`${word} 1999 here`), true, name);
+    assert.equal(d.said.includes(`${word} 0 here`), false, name);
+    // What folded away is a click back, a page at a time.
+    const folded = 2000 - count(d);
+    assert.equal(d.said.includes(`Show 100 lines before (lines 1–${folded} are folded away)`), true, name);
+    d.click(before)({}, cx);
+    d = drawing(v, row);
+    assert.equal(d.said.includes(`${word} ${folded - 100} here`), true, name);
+    assert.equal(d.said.includes(`${word} ${folded - 101} here`), false, name);
+    assert.equal(d.said.includes(`${word} 1999 here`), false, name);
     d.click(less)({}, cx);
     d = drawing(v, row);
     assert.equal(count(d), cap, name);
+    assert.equal(d.said.includes(`${word} 0 here`), true, name);
   }
+});
+
+test('pages: a file paged past its window keeps its line numbers', () => {
+  const [, read] = longBlocks().find(([name]) => name === 'a file read');
+  const block = ids.tool('k', read);
+  // 40 lines, then 100 a page: with 10 pages open, lines 641 to 1040 are drawn.
+  const d = drawing(pane(null, new Map([[block, true], [ids.all(block), 10]])), read);
+  assert.equal(d.said.includes('read 640 here'), true);
+  assert.equal(d.said.includes('641'), true);
+  assert.equal(d.said.includes('read 639 here'), false);
+  assert.equal(d.said.includes('640'), false);
+  assert.equal(d.said.includes('1040'), true);
+  assert.equal(d.said.includes('1041'), false);
 });
 
 test('pages: no frame draws more than a page more than the one before', () => {
@@ -843,27 +877,41 @@ test('agree: a find past the first page says how many pages to open, and the dra
       assert.equal(found.length, 1, `${name}: ${needle}`);
       const [stop] = stops(found);
       const open = new Map(stop.open.map(id => [id, true]));
-      for (const [id, pages] of Object.entries(stop.pages)) open.set(id, pages);
-      assert.equal(
-        drawing(pane(null, open), row).said.includes(needle),
-        true,
-        `${name}: ${needle} is found and not drawn with what the find opens`
-      );
-      // Not a page more than it takes.
-      const pages = stop.pages[ids.all(block)] ?? 0;
-      if (!pages) continue;
-      open.set(ids.all(block), pages - 1);
-      assert.equal(drawing(pane(null, open), row).said.includes(needle), false, `${name}: ${needle}`);
+      const [least, most] = stop.pages[ids.all(block)];
+      // Drawn with as many pages open as the find says, at least and at most; not with
+      // one fewer, nor with one more (the line has folded away above by then).
+      const shows = pages => {
+        open.set(ids.all(block), pages);
+        return drawing(pane(null, open), row).said.includes(needle);
+      };
+      assert.equal(shows(least), true, `${name}: ${needle} is found and not drawn with what the find opens`);
+      assert.equal(shows(most), true, `${name}: ${needle}, ${most} pages`);
+      if (least) assert.equal(shows(least - 1), false, `${name}: ${needle}, ${least - 1} pages`);
+      assert.equal(shows(most + 1), false, `${name}: ${needle}, ${most + 1} pages`);
     }
   }
-  const more = { id: 'x', after: 10, page: 100 };
+  const more = { id: 'x', after: 10, page: 100, window: 400 };
   assert.deepEqual(
     [0, 9, 10, 109, 110, 1999].map(line => pagesFor(more, line)),
     [0, 0, 1, 1, 2, 20]
   );
   assert.deepEqual([0, 1, 20].map(pages => linesShown(more, pages)), [10, 110, 2010]);
-  // A long message of the person opens whole.
-  assert.equal(pagesFor({ id: 'u', after: 12, page: Infinity }, 5000), 1);
+  // Four pages are drawn at once: the fifth folds the first lines away.
+  assert.deepEqual(
+    [0, 4, 5, 20].map(pages => shownRange(more, pages)),
+    [
+      { start: 0, end: 10 },
+      { start: 0, end: 410 },
+      { start: 110, end: 510 },
+      { start: 1610, end: 2010 },
+    ]
+  );
+  assert.deepEqual([0, 9, 10, 110, 1999].map(line => pagesUpTo(more, line)), [4, 4, 4, 5, 23]);
+  // A long message of the person opens whole, and stays whole.
+  const whole = { id: 'u', after: 12, page: Infinity, window: Infinity };
+  assert.equal(pagesFor(whole, 5000), 1);
+  assert.equal(pagesUpTo(whole, 5000), Infinity);
+  assert.deepEqual(shownRange(whole, 1), { start: 0, end: Infinity });
 });
 
 // -- what a frame costs ---------------------------------------------------------------------

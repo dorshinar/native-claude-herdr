@@ -254,7 +254,7 @@ function leave(v, f) {
 // Whether two stops unfold the same things, as far down their long blocks.
 const sameOpen = (a, b) =>
   a.open.join('\n') === b.open.join('\n') &&
-  a.open.every(id => (a.pages?.[id] ?? 0) === (b.pages?.[id] ?? 0));
+  a.open.every(id => (a.pages?.[id]?.[0] ?? 0) === (b.pages?.[id]?.[0] ?? 0));
 
 // What the last stop unfolded goes back to how it was, unless the person changed it
 // since. True when something was folded.
@@ -279,15 +279,23 @@ function goTo(v, cx, stop) {
     r => r.start <= stop.index && stop.index <= r.end
   );
   if (run) ids.push(run.id);
+  const pages = stop.pages ?? {};
   for (const id of ids) {
+    if (pages[id]) continue;
     const had = v.open.has(id) ? v.open.get(id) : undefined;
-    // A long block is opened as many pages down as the text is; one the person opened
-    // further stays as they left it.
-    const pages = stop.pages?.[id] ?? 0;
-    if (pages && pagesOpen(had) >= pages) continue;
-    const to = pages || true;
+    f.opened.push([id, had, true]);
+    if (had !== true) reshaped = true;
+    v.open.set(id, true);
+  }
+  // A long block is opened as many pages down as the text is. One the person has open
+  // far enough, and not so far that the text has folded away above, stays as they left it.
+  for (const [id, [least, most]] of Object.entries(pages)) {
+    const had = v.open.has(id) ? v.open.get(id) : undefined;
+    const now = pagesOpen(had);
+    if (now >= least && now <= most) continue;
+    const to = least || false;
     f.opened.push([id, had, to]);
-    if (had !== to) reshaped = true;
+    reshaped = true;
     v.open.set(id, to);
   }
   f.now = stop;

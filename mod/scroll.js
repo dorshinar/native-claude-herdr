@@ -352,6 +352,9 @@ export class Scroll {
   // that grew after its frame has pushed the end away, and the pane is about to go after.)
   saw(at) {
     if (!at) return false;
+    // While the scrollbar is dragged no such event comes: its button was let go where
+    // the pane does not hear it.
+    if (this.grabbed) return this.dropped(at);
     this.look(at);
     if (!this.settled || this.following || !this.atEnd) return false;
     this.resume();
@@ -359,7 +362,8 @@ export class Scroll {
   }
 
   // A press on the scrollbar: the view is in the person's hand until the button is let go.
-  grab() {
+  grab(at = null) {
+    this.look(at);
     this.grabbed = true;
     this.byHand();
     if (!this.following) return false;
@@ -370,14 +374,11 @@ export class Scroll {
   // The button was let go over the scroll area; `at` as for `look`. After a drag of the
   // scrollbar, seen to begin or not, the view is somewhere else.
   dropped(at) {
-    if (!at) {
-      this.grabbed = false;
-      return false;
-    }
-    this.land();
-    const was = this.top;
     const held = this.grabbed;
     this.grabbed = false;
+    if (!at) return false;
+    this.land();
+    const was = this.top;
     if (!held && Math.abs(at.top - was) <= AT_END) return this.saw(at);
     this.look(at);
     if (held) this.byHand();

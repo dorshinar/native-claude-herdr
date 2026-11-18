@@ -384,13 +384,18 @@ export function drive(rows, { viewH = 500, rowH = 100, scale, collapse = false }
     grab() {
       // The pointer came over the rows to get there.
       point('on_mouse_move', { position: { x: WIDTH - 6, y: BOX_Y + viewH / 2 } });
+      return d.press(WIDTH - 6, BOX_Y + viewH / 2);
+    },
+    // A press at a point that is not on a row (the scrollbar, the box to type in): every
+    // child of the scroll area hears of a press outside it, the room under the end too.
+    press(x = 400, y = BOX_Y + viewH + 40) {
       const out = seen.after(`${key}-end`, 'on_mouse_down_out');
       out?.at(-1)(
         {
-          position: { x: WIDTH - 6, y: BOX_Y + viewH / 2 },
+          position: { x, y },
           bounds: {
             x: 0,
-            y: BOX_Y - area.top + area.total - seen.end,
+            y: BOX_Y - area.shown + area.total - seen.end,
             width: WIDTH,
             height: seen.end,
           },
@@ -399,11 +404,14 @@ export function drive(rows, { viewH = 500, rowH = 100, scale, collapse = false }
       );
       return settle();
     },
-    drop(top) {
+    // The thumb is let go with the view `top` px down; `outside`: below the scroll area,
+    // where the pane hears nothing of it.
+    drop(top, outside = false) {
       area.top = top;
       area.clamp();
       area.paint();
-      point('on_mouse_up', { position: { x: WIDTH - 6, y: BOX_Y + 20 } });
+      if (!outside)
+        point('on_mouse_up', { position: { x: WIDTH - 6, y: BOX_Y + 20 } });
       return settle();
     },
     drag(top) {

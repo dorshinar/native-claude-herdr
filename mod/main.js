@@ -669,6 +669,16 @@ export default class MyClaude extends View {
     return { top: box.y - content.y, total: content.height, viewH: box.height };
   }
 
+  // A press anywhere outside the room under the end says where that room is, and with
+  // it how far down the view is: as `place`, without the scroll area's part.
+  endAt(e) {
+    const box = this.viewBox;
+    const end = e?.bounds;
+    if (!box || !end) return null;
+    const total = this.pos.total;
+    return { top: box.y + total - (end.y + end.height), total, viewH: box.height };
+  }
+
   // A press outside the scroll area's children that is on its scrollbar.
   onScrollbar(e) {
     const box = this.viewBox;
@@ -2542,9 +2552,11 @@ export default class MyClaude extends View {
         .h(pos.endHeight(tall))
         .flex_none()
         // A drag of the scrollbar says nothing while it lasts; its press is one outside
-        // every child of the scroll area.
+        // every child of the scroll area. Any other press is a look at where the view is
+        // (the button of a drag may have been let go where the pane does not hear it).
         .on_mouse_down_out((e, cx) => {
-          if (this.onScrollbar(e) && pos.grab()) cx.notify();
+          const at = this.endAt(e);
+          if (this.onScrollbar(e) ? pos.grab(at) : pos.saw(at)) cx.notify();
         })
     );
     const shownKids = empty

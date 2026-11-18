@@ -653,6 +653,23 @@ test('wired: a drag of the scrollbar moves the view as the wheel does', () => {
   // A drag the pane saw nothing of but its end.
   d.drop(500);
   assert.equal(d.seen.latest, true);
+  // The button let go under the scroll area, with the view at the end: the pane hears
+  // nothing, until the mouse comes over the rows again, or the next press anywhere.
+  for (const next of [() => d.move(), () => d.press()]) {
+    d.drag(700);
+    d.grab();
+    d.drop(100000, true);
+    assert.equal(d.seen.latest, true);
+    next();
+    assert.equal(d.seen.latest, false);
+    assert.equal(d.v.pos.following, true);
+    d.run(300);
+  }
+  // And any press says where the view is.
+  d.wheel(NOTCH);
+  d.v.pos.top += 300; // taken for elsewhere
+  d.press();
+  assert.equal(Math.round(d.v.pos.away), 78);
 });
 
 test('wired: wheel notches that come before the app has painted all count', () => {

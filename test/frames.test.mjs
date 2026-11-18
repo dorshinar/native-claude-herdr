@@ -1,0 +1,204 @@
+// node --test test/
+// What asks the pane for a frame, and what a frame reads: a pane nobody touches draws
+// nothing, whatever it shows.
+import './stubs/register-tree.mjs';
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { farSide } from './stubs/far.mjs';
+import { context, holdClock, realPane } from './stubs/pane.mjs';
+
+const clock = holdClock();
+// (Before the first frame: the pane's choice of a prose font is made once.)
+globalThis.__fonts = ['Inter', 'Comic Neue'];
+const { default: MyClaude } = await import('../mod/main.js');
+const { proseFont } = await import('../mod/ui.js');
+
+// The app's part for a while: a frame whenever the pane asked for one. How many it drew.
+function framesIn(v, cx, ms) {
+  let frames = 0;
+  let seen = cx.notified;
+  for (let t = 0; t < ms; t += 50) {
+    cx.elapse(50);
+    for (let n = 0; cx.notified !== seen && n < 20; n += 1) {
+      seen = cx.notified;
+      v.render(cx);
+      frames += 1;
+    }
+  }
+  return frames;
+}
+
+// Rows that each take 5 ms of the held clock to draw: more of them than a frame's time.
+const slowRows = n =>
+  Array.from({ length: n }, (_, i) => ({
+    id: `slow${i}`,
+    kind: 'text',
+    rev: 1,
+    get text() {
+      clock.now += 5;
+      return `answer ${i}`;
+    },
+  }));
+
+test('frames: an idle pane draws nothing', async () => {
+  farSide();
+  const { v, cx } = await realPane();
+  v.session.state.items.push({ id: 'a', kind: 'text', rev: 1, text: 'done' });
+  v.render(cx);
+  // (The first frames settle where the view is.)
+  framesIn(v, cx, 5000);
+  assert.equal(framesIn(v, cx, 60_000), 0);
+});
+
+test('frames: rows that do not fit a frame get a few more frames, not four for ever', async () => {
+  farSide();
+  const { v, cx } = await realPane();
+  v.session.state.items.push(...slowRows(60));
+  v.render(cx);
+  const first = v.pos.from ?? null;
+  // The frame was cut short by its time: "Show earlier" stands above what it drew.
+  const minute = framesIn(v, cx, 60_000);
+  // (It was 96 a minute and more: every cut frame asked for four more. What is left are
+  // the frames that settle the view, and one round for the cut.)
+  assert.equal(minute <= 12, true, `${minute} frames in an idle minute`);
+  assert.equal(minute >= 1, true, 'a cut frame is given another go');
+  // And none at all in the minute after.
+  assert.equal(framesIn(v, cx, 60_000), 0, `first row drawn: ${first}`);
+});
+
+test('frames: a cut frame that reaches further back than the last is given more', async () => {
+  farSide();
+  const { v, cx } = await realPane();
+  // Slow the first time they are read, as a row whose colours are then kept: each frame
+  // gets a few rows further.
+  const read = new Set();
+  const rows = Array.from({ length: 40 }, (_, i) => ({
+    id: `warm${i}`,
+    kind: 'text',
+    rev: 1,
+    get text() {
+      if (!read.has(i)) clock.now += 5;
+      read.add(i);
+      return `answer ${i}`;
+    },
+  }));
+  v.session.state.items.push(...rows);
+  v.render(cx);
+  assert.equal(read.size < 40, true);
+  framesIn(v, cx, 60_000);
+  assert.equal(read.size, 40, 'the frames went on until every row was drawn');
+  assert.equal(framesIn(v, cx, 60_000), 0);
+});
+
+test('frames: the clock draws the working line each second, and nothing while a card waits', async () => {
+  farSide();
+  const { v, cx } = await realPane();
+  const s = v.session.state;
+  s.run.state = 'running';
+  s.run.since = Date.now();
+  v.render(cx);
+  framesIn(v, cx, 5000);
+  const working = framesIn(v, cx, 10_000);
+  assert.equal(
+    working >= 9 && working <= 11,
+    true,
+    `${working} frames in 10 s of work`
+  );
+  // A card left overnight: the working line is not drawn, nothing counts up.
+  s.run.state = 'requires_action';
+  s.asks.push({
+    id: 'ask1',
+    kind: 'permission',
+    tool: 'Bash',
+    input: { command: 'ls' },
+    at: Date.now(),
+  });
+  v.render(cx);
+  cx.elapse(2000); // the card's own first moments (it takes no key at once)
+  v.render(cx);
+  assert.equal(framesIn(v, cx, 60_000), 0);
+});
+
+test('frames: a pane opened without props stops looking for its tab once it has started', () => {
+  farSide();
+  const cx = context();
+  const v = new MyClaude();
+  v.init({}, cx);
+  assert.deepEqual(cx.every(), [120]);
+  // Not on screen yet: it goes on looking.
+  cx.elapse(1000);
+  assert.equal(v.ready, false);
+  assert.deepEqual(cx.every(), [120]);
+  v.render(cx);
+  cx.elapse(120);
+  assert.equal(v.ready, true);
+  assert.equal(cx.every().includes(120), false, 'the 120 ms timer still runs');
+});
+
+test('frames: the installed fonts are read once for a font that was asked for, not at every frame', () => {
+  const before = globalThis.__fontsRead ?? 0;
+  for (let frame = 0; frame < 50; frame += 1) assert.equal(proseFont('Comic Neue'), 'Comic Neue');
+  assert.equal((globalThis.__fontsRead ?? 0) - before, 1);
+  // One that is not installed: the pane's own choice, and that too is kept.
+  for (let frame = 0; frame < 50; frame += 1) assert.equal(proseFont('Not Installed'), 'Inter');
+  assert.equal((globalThis.__fontsRead ?? 0) - before, 2);
+  assert.equal(proseFont(undefined), 'Inter');
+});
+
+test('frames: rows are described with the home folder the daemon said', async () => {
+  farSide();
+  const { v, cx } = await realPane();
+  const s = v.session.state;
+  s.items.push({
+    id: 'tool:r',
+    kind: 'tool',
+    toolId: 'r',
+    name: 'Read',
+    rev: 1,
+    state: 'done',
+    input: { file_path: '/data/people/dor/notes/a.md' },
+    result: { content: 'x' },
+  });
+  v.render(cx);
+  assert.equal(v.home, null);
+  assert.equal(
+    v.cache.get('tool:r|describe').value.detail,
+    '/data/people/dor/notes/a.md'
+  );
+  // The daemon's word arrives: what was described without it is described again.
+  s.session.home = '/data/people/dor';
+  v.render(cx);
+  assert.equal(v.home, '/data/people/dor');
+  assert.equal(v.cache.get('tool:r|describe').value.detail, '~/notes/a.md');
+});
+
+test('background: one call asked to go on in the background, and Claude Code moved nothing: said', async () => {
+  const far = farSide({
+    control: {
+      background_tasks: request =>
+        request.tool_use_id
+          ? { backgrounded: request.tool_use_id === 'toolu_1' }
+          : {},
+    },
+  });
+  const { v, cx } = await realPane();
+  await v.toBackground('toolu_9', cx);
+  assert.equal(
+    v.error,
+    'Not moved to the background: it is not running in the foreground any more'
+  );
+  v.error = null;
+  await v.toBackground('toolu_1', cx);
+  assert.equal(v.error, null);
+  // All of them (Ctrl+B, /background): the answer is empty, and that is a yes.
+  await v.toBackground(null, cx);
+  assert.equal(v.error, null);
+  assert.deepEqual(
+    far.asked
+      .filter(a => a.op === 'control')
+      .map(a => a.request.tool_use_id ?? null),
+    ['toolu_9', 'toolu_1', null]
+  );
+});

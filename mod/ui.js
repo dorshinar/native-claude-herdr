@@ -55,9 +55,11 @@ const PROSE = [
   'Inter', 'SF Pro Text', 'SF Pro', 'Helvetica Neue', 'Segoe UI', 'Noto Sans', 'DejaVu Sans',
   'Liberation Sans', 'Arial',
 ];
-let proseChoice;
+// The answer is kept for each `wanted`: a frame asks, and the list of fonts is long.
+const proseChoice = new Map();
 export function proseFont(wanted) {
-  if (proseChoice !== undefined && !wanted) return proseChoice;
+  const key = wanted || '';
+  if (proseChoice.has(key)) return proseChoice.get(key);
   let installed = [];
   try {
     installed = fonts();
@@ -65,9 +67,9 @@ export function proseFont(wanted) {
     installed = [];
   }
   const has = new Set(installed);
-  if (wanted && has.has(wanted)) return wanted;
-  proseChoice = PROSE.find(name => has.has(name)) ?? null;
-  return proseChoice;
+  const choice = wanted && has.has(wanted) ? wanted : (PROSE.find(name => has.has(name)) ?? null);
+  proseChoice.set(key, choice);
+  return choice;
 }
 
 export function codeFont() {

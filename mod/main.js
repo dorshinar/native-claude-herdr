@@ -134,10 +134,12 @@ export default class MyClaude extends View {
     else {
       // A pane opened without props is known by its tab, and it can only tell which tab
       // that is while it is on screen: a copy that is not shown (another tab, or every
-      // copy after the mod's files were saved) waits for its first frame.
-      cx.timer.every(120, cx => {
+      // copy after the mod's files were saved) waits for its first frame. Once it knows,
+      // the looking ends.
+      const look = cx.timer.every(120, cx => {
         if (this.ready || !this.seen || Date.now() - this.seen > 400) return;
         this.start(this.identity(given), cx);
+        look.cancel();
         cx.notify();
       });
     }
@@ -240,7 +242,9 @@ export default class MyClaude extends View {
         cx.spawn(async cx => this.session.run(cx));
       }
       if (this.sheet) sheetTick(this, cx);
-      if (isBusy(this.session.state)) cx.notify();
+      // The working line counts the seconds. While a card waits it is not drawn (a card
+      // left overnight redrew the pane 3,600 times an hour).
+      if (isBusy(this.session.state) && !this.session.state.asks.length) cx.notify();
     });
   }
 
@@ -860,6 +864,9 @@ export default class MyClaude extends View {
       { wait: 10 }
     );
     if (!got.ok) this.error = `Could not move it to the background: ${whyNot(got)}`;
+    // Asked for one call, Claude Code says whether it found it waiting in the foreground.
+    else if (toolId && got.data.backgrounded === false)
+      this.error = 'Not moved to the background: it is not running in the foreground any more';
     cx.notify();
   }
 
@@ -1875,9 +1882,13 @@ export default class MyClaude extends View {
     const began = Date.now();
     const s = this.session.state;
     const folderNow = s.session.cwd ?? this.p.cwd ?? null;
-    // Rows show paths relative to the folder: a new folder, a new description of each.
-    if (folderNow !== this.cwd && this.cwd !== undefined) this.cache.clear();
+    const homeNow = s.session.home ?? null;
+    // Rows show paths relative to the folder, and "~/…" under the home on Claude's
+    // machine: a new folder or home, a new description of each.
+    if ((folderNow !== this.cwd && this.cwd !== undefined) || homeNow !== (this.home ?? null))
+      this.cache.clear();
     this.cwd = folderNow;
+    this.home = homeNow;
     this.agent.frame(cx);
     this.composer.takeReturned(cx);
     const all = s.items;
@@ -1890,7 +1901,17 @@ export default class MyClaude extends View {
     });
     const rows = view.elements;
     const from = view.from;
-    if (view.cut && !this.refreshes?.length) this.refreshSoon();
+    // A frame its time cut short is given a few more: what the rows derive is kept, so the
+    // next one reaches further back. Only while it does: frames that stop where the last
+    // did would be asked for without end (96 a minute, in a pane nobody touches).
+    const span = `${until}|${all.length}`;
+    if (span !== this.cutSpan) this.cutFrom = Infinity;
+    this.cutSpan = span;
+    if (!view.cut) this.cutFrom = Infinity;
+    else if (from < this.cutFrom) {
+      this.cutFrom = from;
+      if (!this.refreshes?.length) this.refreshSoon();
+    }
     const busy = isBusy(s);
     const pending = this.session.outbox.filter(m => !m.failed && !busy);
     const failed = this.session.outbox.filter(m => m.failed);

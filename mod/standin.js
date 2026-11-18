@@ -110,6 +110,17 @@ export function placeOf(doc, terminal) {
   return null;
 }
 
+// The terminals that have a block in a tab, as that machine names them.
+export function terminalsOf(doc, tab) {
+  const found = [];
+  for (const at of tabsOf(doc)) {
+    if (at.tab.id !== bare(tab)) continue;
+    for (const block of blocksOf(at.tab.root))
+      if (block.content?.terminal) found.push(block.content.terminal);
+  }
+  return found;
+}
+
 // The document with a block for the stand-in's terminal put last in the tab, or null when
 // the tab is not there or is not made the way this knows. `size: { px: 0 }`: the block is
 // part of the tab and takes no room in it. (Not `hidden`: Herdr counts a terminal as

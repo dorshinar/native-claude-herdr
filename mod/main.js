@@ -173,7 +173,7 @@ export default class MyClaude extends View {
     this.session.recorded = Boolean(p.fixture);
     this.composer = new Composer(this);
     this.composer.init(cx);
-    this.agent = new Agent(this); // the pane's place among Herdr's agents
+    this.agent = new Agent(this, cx); // the pane's place among Herdr's agents
     this.ready = true;
     // A pane that was just opened has the keyboard: it belongs in the box.
     if (!checking() && !p.fixture && panes().some(x => x.mod === MOD_NAME && x.focused)) {
@@ -2523,6 +2523,7 @@ export default class MyClaude extends View {
       .bg(t.background)
       .text_color(t.foreground)
       .track_focus(this.rootFocus)
+      .when(true, el => this.agent.keyed(el))
       .on_key_down((e, cx) => this.rootKey(e, cx))
       .on_size_change((size, cx) => {
         this.size = size;

@@ -15,6 +15,7 @@ import {
   machineOf,
   orphans,
   placeOf,
+  terminalsOf,
   withStandIn,
 } from '../mod/standin.js';
 
@@ -141,6 +142,12 @@ test('a tab that is gone, or made another way, is left alone', () => {
   odd.spaces[0].tabs[1].root = block('p2', { mod: MOD });
   assert.equal(withStandIn(odd, 'tb2', 't9', 'p9'), null);
   assert.equal(withStandIn({ spaces: 'no' }, 'tb2', 't9', 'p9'), null);
+});
+
+test('the terminals of a tab', () => {
+  assert.deepEqual(terminalsOf(doc(), 'tb2'), ['t2']);
+  assert.deepEqual(terminalsOf(withStandIn(doc(), 'cloudtop/tb2', 't9', 'p9'), 'tb2'), ['t2', 't9']);
+  assert.deepEqual(terminalsOf(doc(), 'tb9'), []);
 });
 
 test('stand-ins whose pane is gone are found', () => {

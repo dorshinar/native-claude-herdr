@@ -77,6 +77,9 @@ import { VERBS, verbFor } from './verbs.js';
 const MOD_NAME = 'my-claude';
 const BUDGET_MS = 22; // of a frame's time for the transcript's rows
 const SCROLLBAR = 16; // px at the right edge of the scroll area that are its scrollbar
+// How often a sleeping pane in view asks whether its conversation was woken elsewhere:
+// each time is one process started on Claude's machine (two a minute at most).
+const LOOK_AGAIN_MS = 30000;
 const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
 
 // Pictures pasted, dropped or fetched for drawing are copies under the app's home: the ones
@@ -242,6 +245,7 @@ export default class MyClaude extends View {
         this.session.lastPollAt = Date.now();
         cx.spawn(async cx => this.session.run(cx));
       }
+      if (!this.p.fixture) this.lookAgain(looking, cx);
       if (this.sheet) sheetTick(this, cx);
       // The working line counts the seconds. While a card waits it is not drawn (a card
       // left overnight redrew the pane 3,600 times an hour).
@@ -516,6 +520,26 @@ export default class MyClaude extends View {
         at: Date.now(),
       };
     setShared('my-claude.status', all);
+  }
+
+  // A conversation that sleeps may have been woken from another pane of its slot: this
+  // one would show "asleep" until its own next message. So it asks, with one short call
+  // to Claude's machine, at most every LOOK_AGAIN_MS and only in view: an idle pane is
+  // not drawn, so it first asks to be (a pane out of view is not), and a second later
+  // knows. A tab shown again is drawn by the app: it asks at once, if it has not just
+  // done so. (Counted from the moment it fell asleep: a daemon on its way out still
+  // holds the slot.)
+  lookAgain(looking, cx) {
+    const now = Date.now();
+    if (this.session.link !== 'stopped') this.lookedAt = now;
+    if (now - (this.lookedAt ?? 0) < LOOK_AGAIN_MS) return;
+    if (looking) {
+      this.lookedAt = now;
+      cx.spawn(async () => this.session.lookAgain());
+    } else if (now - (this.askedToDraw ?? 0) >= LOOK_AGAIN_MS) {
+      this.askedToDraw = now;
+      cx.notify();
+    }
   }
 
   // True while the person can see this pane: it was drawn a moment ago, in the window

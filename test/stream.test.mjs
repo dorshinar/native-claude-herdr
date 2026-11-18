@@ -1078,3 +1078,84 @@ test('a pane that slept on a daemon that lives after all reads on once it is wok
   assert.equal(far.hc.length, 0);
   s.close();
 });
+
+// -- a conversation woken from elsewhere ---------------------------------------------------------------
+
+// A pane in view, left alone: the app draws it when it asks to be drawn, not otherwise.
+// A second at a time.
+async function inView(v, cx, ms) {
+  let drawn = cx.notified;
+  for (let at = 0; at < ms; at += 1000) {
+    cx.elapse(1000);
+    await settled();
+    if (cx.notified !== drawn) v.lastRender = Date.now();
+    drawn = cx.notified;
+  }
+}
+const slept = () => ({
+  daemon: 'dead',
+  snapshots: [piece(0, [INIT, said('yesterday')], { alive: false })],
+});
+const statusAsked = far => far.ran().filter(call => call.startsWith('status')).length;
+
+test('a sleeping pane in view asks now and then whether its conversation was woken elsewhere; out of view it asks nothing', async () => {
+  const { far, open, v, cx } = await watching(slept());
+  await until('it sleeps', () => v.session.link === 'stopped');
+  const before = statusAsked(far);
+  // Another tab is shown: nothing is asked, however long that lasts.
+  await pass(cx, 300000);
+  assert.equal(statusAsked(far), before);
+  // In view: no more than two questions a minute, and nothing else.
+  const others = () => [far.tails.length, far.sent(), far.hc.length, far.started()];
+  const quiet = others();
+  await inView(v, cx, 120000);
+  const asked = statusAsked(far) - before;
+  assert.ok(asked >= 3 && asked <= 4, `${asked} questions in two minutes`);
+  assert.deepEqual(others(), quiet);
+  assert.equal(v.session.link, 'stopped');
+  // Another pane of the slot sent a message: the daemon runs, and this pane reads on.
+  far.daemon = 'live';
+  let waited = 0;
+  for (; !open.length && waited < 60000; waited += 1000) await inView(v, cx, 1000);
+  assert.ok(waited <= 32000, `it read again after ${waited / 1000} s`);
+  assert.equal(v.session.link, 'live');
+  assert.deepEqual(far.hc, [], 'nothing was started from here');
+  // Awake, it has no such question to ask.
+  const awake = statusAsked(far);
+  await inView(v, cx, 20000);
+  assert.equal(statusAsked(far), awake);
+  v.session.close();
+});
+
+test('a sleeping pane whose tab is shown again asks at once', async () => {
+  const { far, open, v, cx } = await watching(slept());
+  await until('it sleeps', () => v.session.link === 'stopped');
+  await pass(cx, 300000);
+  const before = statusAsked(far);
+  far.daemon = 'live';
+  v.lastRender = Date.now(); // the app draws the tab it shows
+  cx.elapse(1000);
+  await until('it reads again', () => open.length === 1);
+  assert.equal(statusAsked(far) > before, true);
+  v.session.close();
+});
+
+test('a pane that just fell asleep does not ask at once: the daemon may still be on its way out', async () => {
+  const { far, open, v, cx } = await watching({ snapshots: [piece(0, [INIT, said('one')])] });
+  await until('it reads on', () => open.length === 1);
+  // Awake and in view for half a minute (its reads are answered: nothing new).
+  await inView(v, cx, 15000);
+  open[0].answer(piece(open[0].offset));
+  await until('it reads on', () => open.length === 2);
+  await inView(v, cx, 15000);
+  far.daemon = 'dead';
+  open[1].answer(piece(open[1].offset, [], { alive: false }));
+  await until('it sleeps', () => v.session.link === 'stopped');
+  const before = statusAsked(far);
+  v.lastRender = Date.now();
+  await inView(v, cx, 20000);
+  assert.equal(statusAsked(far), before);
+  await inView(v, cx, 15000);
+  assert.equal(statusAsked(far), before + 1);
+  v.session.close();
+});

@@ -657,6 +657,29 @@ export class Session {
     cx.notify();
   }
 
+  // A conversation that sleeps here may have been woken from elsewhere (another pane of
+  // its slot, a shell): one question to its machine, and the reading goes on when a
+  // daemon is there. Nothing is started. Asked by the pane's clock, rarely, and only
+  // while the pane is in view.
+  async lookAgain() {
+    if (this.link !== 'stopped' || this.recorded || this.asking) return false;
+    this.asking = true;
+    try {
+      const status = await this.guard(
+        bridgeJson(this.machine, ['status', this.slot], 8000),
+        10000,
+        'status'
+      );
+      if (!status.alive || this.link !== 'stopped') return false;
+      this.wake?.();
+      return true;
+    } catch {
+      return false; // no answer is not a yes
+    } finally {
+      this.asking = false;
+    }
+  }
+
   settleOutbox() {
     if (!this.outbox.length) return;
     const s = this.state;

@@ -414,3 +414,74 @@ The ledger of every finding is `tools/reviews/findings.md`. What is worth knowin
   and the daemon does not hand a uuid to Claude twice.
 - Tests load the UI modules in node against stand-ins (`test/stubs/`): they caught a
   shadowed name that would have broken every "No" with words.
+
+## 2026-11-18, after the first pass: three refactors and the pane as an agent
+
+### The pane as one of Herdr's agents (`agent.js`, `standin.js`)
+
+Supersedes the "Status:" entry above: reporting on the daemon's terminal is not enough.
+
+- Herdr's agent is a terminal that reports OSC 7501 **and** has a block in a tab's tree.
+  That tree lives in each machine's core document `herdr-app`. A mod pane can do neither,
+  so each pane keeps a stand-in: a small `sh` script, labelled `my-claude.agent=<pane id>`,
+  fed state, title and folder through a fifo, with a block of size `{px: 0}` in the pane's
+  tab. Only `doc.get` / `doc.set` through `hc connect` can write that block
+  (version-guarded); no app command puts a terminal into a tab without showing it.
+- Labels `herdr.space` / `herdr.tab` make Herdr adopt a terminal (visible pane, kept by the
+  core). A block written into the document does it without labels, adoption or keep.
+- `hidden: true` on a block works but Herdr never counts a hidden agent as looked at: it
+  toasts at every turn's end. A zero-size block is drawn with its tab, so toasts, "done"
+  and `herdr.seen` behave as for a terminal.
+- The app reads a layout document whole or not at all: a block it cannot read makes that
+  machine's layout `unavailable` and freezes its structure until a good document is
+  written. So `withStandIn` refuses any document or tab it does not fully recognise, checks
+  that its result is the input plus one block, and the pane watches after a write that the
+  app still reads the layout: if not, it takes the block out, ends the stand-in and turns
+  the feature off for that app version (shared key `my-claude.agent`).
+- The app drops a block whose terminal is dead within about 2 s. The block lives only in
+  the core document: layout files never contain it; `tab.move` keeps it with its tab.
+- The app prefixes another machine's ids (`far/tb…`, `far/t3`); that machine's own
+  document, labels and `hc` have them bare.
+- `agent.next` / `agent.prev` count from the focused pane's agent; from a pane that is no
+  agent they count from the list's first. So the pane takes the keys bound to `agent.next`,
+  `agent.prev` and `mod.open:attention`, focuses its stand-in, then runs the command. A
+  mod's binding in its own key context comes before `keys.json`. Keys are read once per
+  run of the app.
+- `close()` has 250 ms and also runs when the app quits; a closed pane leaves `panes()`
+  about 100 ms in: that is how a closed pane is told from a quitting app.
+- Mod panes in tabs not yet shown are not started: after an app restart a pane's status
+  is stale until its tab is first shown.
+- `localStorage` after an `await` wrote into another mod's store (the `tabs` mod): not
+  used here any more.
+- Verified against an emulated remote machine (a second core session added through a
+  socat `--via` transport), local and remote agents mixed. Not yet on the real Mac hop,
+  nor with macOS `/bin/sh` running the script.
+- Known: `pane.go` stops on the stand-in and bounces to the pane; 8 px gap at the tab's
+  edge; the stand-in is a real terminal (in `terminals()`, `panes()`, `hc ls`, titled
+  "Claude Code"), so a native-only tab counts two panes.
+
+### Scroll (`scroll.js`) and what a row shows (`rowparts.js`)
+
+- Wheel events still arrive when the area is at its bottom; the kit keeps its offset when
+  rows are added above, and clamps the view when the end spacer shrinks.
+- The real view is driven in node (`test/drive.mjs`): the scroll tests were written against
+  the old code first, then the state moved into one class.
+- Find reads the same parts the transcript draws (`bodyParts`, `rowTexts`): a test checks
+  that every id a find names is one the drawing asks about, and every line find reads is
+  given to the kit.
+
+### Commands, sheets, asking (`commands.js`, `sheet.js`, `Session.ask`)
+
+- `set_permission_mode` success carries `{ mode }`, `set_model` carries `{ model }`; a
+  refusal has `error_code` (`auto_mode_model`). The store sets a mode or model only from a
+  confirmed answer: a refused `auto` used to stay in the control, set from the log's echo
+  of the request.
+- Nothing wakes a sleeping conversation by looking: sheets that need a running Claude Code
+  say so and offer to wake it; a sheet that found it asleep asks again once it runs.
+- The native markdown view draws no pictures and fetches none (probed with a local
+  server): `![alt](url)`, `![alt][ref]` and `<img>` become links.
+- `read_history` keeps offsets in a first pass and reads only the shown lines whole: a
+  186 MB session file took 2.7 s and held the whole file in memory; now 1.2 s.
+- `tools/lint.sh` (oxlint borrowed from another checkout): names that do not exist and
+  unused imports, which a merge of three branches leaves behind. A test keeps the tests'
+  stand-in for the app's API complete (`what the mod takes from the app exists there`).

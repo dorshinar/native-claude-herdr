@@ -365,13 +365,6 @@ function openRename(v, cx) {
   if (!v.renameInput) {
     const input = InputState.new({ placeholder: 'Empty: Claude picks a name' });
     input.on('submit', (_e, cx) => cx.spawn(async cx => submitRename(v, cx)));
-    // While the field has the keyboard, the pane must not take its keys for the box.
-    input.on('focus', () => {
-      v.fieldFocus = input;
-    });
-    input.on('blur', () => {
-      if (v.fieldFocus === input) v.fieldFocus = null;
-    });
     v.renameInput = input;
   }
   const title = v.session.state.session.title ?? '';
@@ -531,7 +524,12 @@ function configBody(v, t, screen) {
         .when(open, el2 =>
           el2.children(
             keys.map((k, index) =>
-              row(`${v.key}-scr-set-key-${index}`, k.key, k.values || 'any text', '')
+              row(
+                `${v.key}-scr-set-key-${index}`,
+                k.key,
+                k.values || 'any text',
+                ''
+              )
             )
           )
         )
@@ -1210,7 +1208,11 @@ export function screenSheet(v, t) {
     );
   // The keys /config takes are Claude Code's to list: a bare /config, sent as typed, is
   // answered with them in the conversation, and the sheet shows them from there.
-  if (what === 'config' && screen.groups && !configKeys(v.session.state.items).length)
+  if (
+    what === 'config' &&
+    screen.groups &&
+    !configKeys(v.session.state.items).length
+  )
     actions.push(
       textButton(
         `${v.key}-scr-set-keys`,

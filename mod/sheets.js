@@ -185,6 +185,16 @@ function statusSheet(v, t) {
     ],
     ['Daemon', `mc-${v.slot} (hc read mc-${v.slot})`],
     [
+      'Herdr agent',
+      !v.agent.wanted
+        ? 'off'
+        : v.agent.speaks
+          ? 'listed'
+          : v.agent.error
+            ? `not listed: ${v.agent.error}`
+            : 'not listed yet',
+    ],
+    [
       'Link',
       `${v.session.link}${v.session.error ? `: ${v.session.error}` : ''}${v.session.phase ? ` (${v.session.phase})` : ''}`,
     ],

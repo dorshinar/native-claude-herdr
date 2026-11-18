@@ -603,6 +603,7 @@ function planCard(v, ask) {
         .child(
           div()
             .text_size(SIZE.text)
+            .when(Boolean(v.prose), el => el.font_family(v.prose))
             .child(
               TextView.markdown(`${v.key}-plan-md-${ask.id}`, plan).selectable()
             )

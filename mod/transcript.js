@@ -58,6 +58,7 @@ function markdown(v, id, text, color) {
     .w_full()
     .text_size(SIZE.text)
     .text_color(color ?? v.t.foreground)
+    .when(Boolean(v.prose), el => el.font_family(v.prose))
     .child(
       TextView.markdown(id, text)
         .selectable()

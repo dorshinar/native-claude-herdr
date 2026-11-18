@@ -10,8 +10,8 @@ import { h_flex, v_flex, ScrollHandle, TextView } from 'gpui-base';
 //   resume: a session id to continue; fixture: a recorded log to show (tests).
 //
 // Commands (keys.json: "<key>": "my-claude.<command>"; they reach the shown panes):
-//   focus, send, stop, new, resume, mode, bottom, fill:<text>, attach:<path>, answer:<n>,
-//   open:<id>, stats.
+//   focus, send, stop, new, resume, mode, bottom, paste, fill:<text>, attach:<path>,
+//   answer:<n>, open:<id>, stats.
 import { View, div } from 'gpui-kit';
 import {
   appHome,
@@ -21,6 +21,7 @@ import {
   playSound,
   panes,
   props,
+  readTextFile,
   run,
   setShared,
   shared,
@@ -54,6 +55,7 @@ import {
   alpha,
   bytes,
   codeFont,
+  proseFont,
   colors,
   cost,
   duration,
@@ -210,7 +212,14 @@ export default class MyClaude extends View {
 
   async loadFixture(path, cx) {
     try {
-      const text = await fs.readFile(path, 'utf8');
+      // readTextFile reaches any folder but stops at 1 MiB; fs reads more, under home only.
+      let text = null;
+      try {
+        text = await readTextFile(path);
+      } catch {
+        text = null;
+      }
+      text ??= await fs.readFile(path, 'utf8');
       const began = Date.now();
       const state = createState();
       const until = this.p.until ?? Infinity;
@@ -389,6 +398,7 @@ export default class MyClaude extends View {
       this.open.set(command.slice(5), true);
     else if (command.startsWith('sheet:'))
       await this.runLocal(command.slice(6), '', cx);
+    else if (command === 'paste') await c.paste(cx, cx.read_from_clipboard?.());
     else if (command === 'stats') await this.writeStats();
   }
 
@@ -426,6 +436,7 @@ export default class MyClaude extends View {
       })),
       sheet: this.sheet,
       perf: this.perf,
+      prose: this.prose,
       phase: this.session.phase,
       shown: this.shown,
     };
@@ -1510,6 +1521,7 @@ export default class MyClaude extends View {
     const t = colors(theme());
     this.t = t;
     this.font = codeFont();
+    this.prose = proseFont(this.p?.font);
     this.lastRender = Date.now();
     if (!this.ready) {
       this.seen = Date.now();

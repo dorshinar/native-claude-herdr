@@ -2,7 +2,7 @@ import { h_flex } from 'gpui-base';
 // Small things every part of the pane draws with: sizes, colours derived from the theme,
 // number and time formats, icons.
 import { div, svg } from 'gpui-kit';
-import { home, settings } from 'herdr';
+import { fonts, home, settings } from 'herdr';
 
 export const MOD = 'my-claude';
 export const SIZE = { text: 13.5, small: 12, tiny: 11, code: 12.5, head: 12.5 };
@@ -37,6 +37,28 @@ export function colors(t) {
     cyan: t.ansi6 ?? t.accent,
     spark: t.ansi3 ?? t.working ?? t.accent,
   };
+}
+
+// The font for Claude's prose. Herdr's own interface font (Geist) comes in one weight, so
+// **bold** and *italic* would look like plain text in it: prose uses the first installed
+// family that has those faces. `wanted` (the pane's `font` prop) wins when it is installed.
+const PROSE = [
+  'Inter', 'SF Pro Text', 'SF Pro', 'Helvetica Neue', 'Segoe UI', 'Noto Sans', 'DejaVu Sans',
+  'Liberation Sans', 'Arial',
+];
+let proseChoice;
+export function proseFont(wanted) {
+  if (proseChoice !== undefined && !wanted) return proseChoice;
+  let installed = [];
+  try {
+    installed = fonts();
+  } catch {
+    installed = [];
+  }
+  const has = new Set(installed);
+  if (wanted && has.has(wanted)) return wanted;
+  proseChoice = PROSE.find(name => has.has(name)) ?? null;
+  return proseChoice;
 }
 
 export function codeFont() {

@@ -2,13 +2,17 @@
 folder. Run: python3 -m unittest discover -s test -p 'test_*.py'
 """
 import base64
+import fcntl
 import importlib.util
 import io
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from contextlib import redirect_stdout
 
@@ -27,6 +31,7 @@ def load(name):
 
 bridge = load("bridge")
 tail = load("tail")
+send = load("send")
 
 
 def said(fn, *args):
@@ -253,6 +258,202 @@ class Tail(unittest.TestCase):
         self.assertTrue(head.get("snapshot"))
         kept = [json.loads(l)["s"] for l in body.split(b"\n") if l]
         self.assertEqual(kept, [1, 4, 5])
+
+    def call(self, *argv):
+        """As `read`, in this process: the same function without python's start-up."""
+        raw = io.BytesIO()
+        out = io.TextIOWrapper(raw, encoding="utf-8", write_through=True)
+        with redirect_stdout(out):
+            tail.fast_tail(list(argv))
+        head, _, body = raw.getvalue().partition(b"\n")
+        return json.loads(head), body
+
+    def stream(self, s, event, parent=None):
+        return self.line(s, {"type": "stream_event", "parent_tool_use_id": parent, "event": event})
+
+    def test_a_snapshot_keeps_where_a_finished_message_and_its_blocks_began(self):
+        # A row stands where its block began: above what arrived while it was written.
+        lines = [
+            self.stream(1, {"type": "message_start", "message": {"id": "m"}}),
+            self.stream(2, {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking"}}),
+            self.stream(3, {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "hm"}}),
+            self.line(4, {"type": "system", "subtype": "task_notification"}),
+            self.line(5, {"type": "assistant", "message": {"id": "m"}}),
+            self.stream(6, {"type": "content_block_stop", "index": 0}),
+            self.stream(7, {"type": "message_delta", "usage": {"output_tokens": 3}}),
+            self.stream(8, {"type": "message_stop"}),
+            # A subagent's message that is still being written: all of it stays.
+            self.stream(9, {"type": "message_start", "message": {"id": "s"}}, parent="toolu_1"),
+            self.stream(10, {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "so far"}}, parent="toolu_1"),
+        ]
+        self.slot("t9", lines)
+        _, body = self.call("t9", "0")
+        self.assertEqual([json.loads(l)["s"] for l in body.split(b"\n") if l], [1, 2, 4, 5, 9, 10])
+
+    def test_a_read_says_that_somebody_is_looking(self):
+        # The daemon stops itself when nobody reads its log: it knows by this file's time.
+        d = self.slot("t5", [self.line(1, {"type": "x"})])
+        seen = os.path.join(d, "seen")
+        self.assertFalse(os.path.exists(seen))
+        self.call("t5", "0")
+        os.utime(seen, (1000, 1000))
+        self.call("t5", "5", "--raw")
+        self.assertGreater(os.path.getmtime(seen), time.time() - 60)
+
+    def test_the_readers_of_one_client_take_turns(self):
+        a, b, c = (self.line(n, {"type": "x", "n": n}) for n in (1, 2, 3))
+        d = self.slot("t6", [a, b])
+        sent_from = str(len(a))  # several reads are sent from the same offset and wait
+        head, body = self.call("t6", sent_from, "--client", "one")
+        self.assertEqual(body, b)
+        # The next one's turn: what the first took is not given again.
+        head, body = self.call("t6", sent_from, "--client", "one")
+        self.assertEqual((head["from"], head["o"], body), (len(a + b), len(a + b), b""))
+        with open(os.path.join(d, "events.jsonl"), "ab") as f:
+            f.write(c)
+        head, body = self.call("t6", sent_from, "--client", "one")
+        self.assertEqual((head["from"], head["o"], body), (len(a + b), len(a + b + c), c))
+        # Another reader (another pane, a loop that started over) has its own place.
+        head, body = self.call("t6", sent_from, "--client", "two")
+        self.assertEqual(body, b + c)
+        # While one of them holds the turn and the wait is over: nothing for this one.
+        with open(os.path.join(d, "cursor-one"), "a+") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            head, body = self.call("t6", sent_from, "--client", "one")
+        self.assertEqual((head["from"], head["o"], body), (None, None, b""))
+
+    def test_a_snapshot_begins_at_the_last_start_or_reset(self):
+        note = lambda s, d: self.line(s, d).replace(b'"k":"c"', b'"k":"b"')
+        lines = [
+            note(1, {"type": "bridge"}),
+            self.line(2, {"type": "user", "text": "before"}),
+            note(3, {"resume": None, "reason": "clear", "type": "reset"}),
+            self.line(4, {"type": "user", "text": "after"}),
+            # Claude's words about a reset are no reset.
+            self.line(5, {"type": "reset"}),
+            self.line(6, {"type": "user", "text": '{"k":"b","d":{"type":"reset"}}'}),
+        ]
+        self.slot("t7", lines)
+        head, body = self.call("t7", "0")
+        self.assertEqual(body, b"".join(lines[2:]))
+        self.assertEqual((head["from"], head["o"]), (0, len(b"".join(lines))))
+        # A daemon's own start is one too: a resumed session's history follows it.
+        self.slot("t7", lines + [note(7, {"type": "bridge"}), self.line(8, {"type": "user", "text": "resumed"})])
+        _, body = self.call("t7", "0")
+        self.assertEqual([json.loads(l)["s"] for l in body.split(b"\n") if l], [7, 8])
+
+    def test_a_snapshot_over_four_megabytes_stops_at_a_line_and_says_there_is_more(self):
+        lines = [self.line(n, {"type": "x", "text": "z" * 600000}) for n in range(1, 10)]
+        self.slot("t8", lines)
+        whole = b"".join(lines)
+        head, body = self.call("t8", "0")
+        self.assertTrue(head["more"])
+        # The first line that takes it over the size is the last one: seven of 600 KB.
+        self.assertEqual(body, b"".join(lines[:7]))
+        self.assertEqual(head["o"], len(body))
+        self.assertLess(head["o"], len(whole))
+        # The reader goes on from there with plain reads, and has all of it.
+        rest = b""
+        at = head["o"]
+        while at < len(whole):
+            head, more = self.call("t8", str(at))
+            self.assertGreater(head["o"], at)
+            rest += more
+            at = head["o"]
+        self.assertEqual(body + rest, whole)
+        self.assertNotIn("more", head)
+
+    def test_a_slot_name_cannot_leave_the_state_folder(self):
+        # A folder beside the slots, with a log in it that must not be read.
+        outside = os.path.join(STATE_HOME, "my-claude", "x")
+        os.makedirs(outside, exist_ok=True)
+        with open(os.path.join(outside, "events.jsonl"), "wb") as f:
+            f.write(self.line(1, {"type": "secret"}))
+        for name in ("../x", "..", "a/b", "Upper", "x" * 29, "sp ace", ""):
+            head, body = self.call(name, "0")
+            self.assertEqual((head, body), ({"error": "bad slot name"}, b""), name)
+        self.assertEqual(os.listdir(outside), ["events.jsonl"])  # no `seen` was left there
+
+
+class Send(unittest.TestCase):
+    """One command to a slot's daemon (send.py), against a socket that stands for it."""
+
+    def send(self, *argv):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = send.main(list(argv))
+        return code, json.loads(out.getvalue())
+
+    def packed(self, cmd, **how):
+        return base64.b64encode(json.dumps(cmd, **how).encode()).decode()
+
+    def daemon(self, slot, answer):
+        """A socket where the slot's daemon would listen: takes one command, answers it."""
+        d = os.path.join(STATE_HOME, "my-claude", "slots", slot)
+        os.makedirs(d, exist_ok=True)
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(os.path.join(d, "sock"))
+        server.listen(1)
+        got = []
+
+        def one():
+            conn, _ = server.accept()
+            buf = b""
+            while not buf.endswith(b"\n"):
+                buf += conn.recv(65536)
+            got.append(buf)
+            if answer is not None:
+                conn.sendall(answer)
+            conn.close()
+            server.close()
+
+        thread = threading.Thread(target=one, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 5)
+        return got
+
+    def test_no_daemon_is_said_as_dead_and_is_not_a_failure_of_the_command(self):
+        # The pane starts a daemon on this word, and on no other error.
+        code, reply = self.send("s1", self.packed({"op": "status"}))
+        self.assertEqual(code, 0)
+        self.assertIs(reply["dead"], True)
+        self.assertIs(reply["ok"], False)
+        self.assertIn("bridge is not running", reply["error"])
+
+    def test_the_command_goes_as_one_line_and_the_answer_comes_back(self):
+        cmd = {"op": "user", "text": "two\nlines", "uuid": "u1"}
+        got = self.daemon("s2", b'{"ok": true, "again": false}\n')
+        # Written over several lines (a command from a file may be): one line to the daemon.
+        code, reply = self.send("s2", self.packed(cmd, indent=2))
+        self.assertEqual((code, reply), (0, {"ok": True, "again": False}))
+        self.assertEqual(got[0].count(b"\n"), 1)
+        self.assertEqual(json.loads(got[0]), cmd)
+
+    def test_a_command_too_long_for_an_argument_is_read_from_a_file_and_the_file_removed(self):
+        cmd = {"op": "user", "text": "x" * 200000}
+        path = os.path.join(tempfile.mkdtemp(prefix="mc-test-send-"), "command.json")
+        with open(path, "w") as f:
+            json.dump(cmd, f)
+        got = self.daemon("s3", b'{"ok": true}\n')
+        code, reply = self.send("s3", "@" + path)
+        self.assertEqual((code, reply), (0, {"ok": True}))
+        self.assertEqual(json.loads(got[0]), cmd)
+        self.assertFalse(os.path.exists(path))
+        # A file that is not there is said, and nothing is sent.
+        code, reply = self.send("s3", "@" + path)
+        self.assertEqual(code, 2)
+        self.assertIn("could not be read", reply["error"])
+        self.assertNotIn("dead", reply)
+
+    def test_a_daemon_that_says_nothing_is_not_taken_for_gone(self):
+        self.daemon("s4", None)
+        code, reply = self.send("s4", self.packed({"op": "status"}))
+        self.assertEqual((code, reply), (0, {"ok": False, "error": "no answer"}))
+
+    def test_a_slot_name_cannot_leave_the_state_folder(self):
+        for name in ("../x", "a/b", "Upper", "x" * 29, ""):
+            code, reply = self.send(name, self.packed({"op": "stop"}))
+            self.assertEqual((code, reply), (2, {"ok": False, "error": "send <slot> <payload>"}), name)
 
 
 if __name__ == "__main__":

@@ -438,7 +438,8 @@ export default class MyClaude extends View {
       effort: s.session.effort ? { level: s.session.effort } : undefined,
       permission_mode: s.session.mode ?? undefined,
     };
-    this.session.send({ op: 'statusline', input }, 15000).catch(() => {});
+    // Never wakes a sleeping conversation: its last status line is in the log already.
+    this.session.send({ op: 'statusline', input }, 15000, { revive: false }).catch(() => {});
   }
 
   // Herdr knows the status of agents in terminals, not of a mod pane. So that a sidebar

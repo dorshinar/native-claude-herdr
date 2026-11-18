@@ -739,9 +739,12 @@ class StartingOver(unittest.TestCase):
     def test_a_daemon_that_is_stopping_starts_nothing(self):
         d, claude = running("so13")
         d.stopping = True
-        d.handle({"op": "restart", "resume": False})
+        for late in ({"op": "restart", "resume": False}, {"op": "user", "text": "x", "uuid": "late"},
+                     {"op": "rewind", "uuid": "u1", "conversation": True}, {"op": "trust", "cwd": d.cwd}):
+            reply = d.handle(late)
+            self.assertEqual((reply["ok"], reply["error"]), (False, bridge.GOING), late["op"])
         self.assertEqual(len(d.started), 1)
-        self.assertFalse(d.handle({"op": "user", "text": "x", "uuid": "late"}).get("ok"))
+        self.assertEqual(notes(d, "reset"), [])
 
     def test_what_was_asked_of_a_claude_code_that_ended_is_not_waited_for(self):
         d, claude = running("so14")
@@ -828,8 +831,8 @@ class Stopping(unittest.TestCase):
         with Served("st4") as d:
             bridge.talk("st4", {"op": "stop", "wait": True, "handoff": "terminal"}, timeout=20)
             # What still reaches the daemon in its last moment starts no second Claude Code.
-            d.handle({"op": "restart", "resume": True})
-            d.handle({"op": "control", "request": {"subtype": "set_model", "model": "x"}}) if d.running() else None
+            self.assertFalse(d.handle({"op": "restart", "resume": True})["ok"])
+            self.assertFalse(d.handle({"op": "user", "text": "x", "uuid": "late"})["ok"])
             self.assertEqual((len(d.started), alive(d)), (1, []))
 
 

@@ -1290,6 +1290,10 @@ class Log:
             self.size += len(raw)
 
 
+# What is answered to a command that would start Claude Code while its daemon is ending.
+GOING = "this conversation is being put to sleep: send that again"
+
+
 class Sent:
     """A request the daemon sent Claude Code, kept until its answer comes."""
 
@@ -2015,7 +2019,7 @@ class Daemon:
             if uuid and uuid in self.written:
                 return {"ok": True, "again": True}
             if self.stopping:
-                return {"ok": False, "error": "this conversation is being put to sleep: send it again"}
+                return {"ok": False, "error": GOING}
             self.wake()
             if self.wants_trust:
                 return {"ok": False, "error": "this folder is not trusted yet: answer the question in the pane first"}
@@ -2209,6 +2213,8 @@ class Daemon:
         if op == "bash":
             threading.Thread(target=self.run_shell, args=(cmd,), daemon=True).start()
             return {"ok": True}
+        if self.stopping and op in ("restart", "rewind", "trust"):
+            return {"ok": False, "error": GOING}
         if op == "control":
             req = cmd.get("request") or {}
             then = None

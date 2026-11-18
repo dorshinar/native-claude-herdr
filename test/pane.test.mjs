@@ -290,3 +290,46 @@ test('a refused mode does not come back with the log: what was asked is not what
   assert.equal(s.session.model, 'claude-old');
   assert.equal(s.session.pendingModel, null);
 });
+
+// -- the error line --------------------------------------------------------------------------------
+
+test('the error line goes when what it spoke of is over: the next turn, Claude Code started again, the same thing done again', async () => {
+  const { apply } = await import('../mod/store.js');
+  farSide({ control: { set_permission_mode: {} } });
+  const { v, cx } = await realPane();
+  const state = v.session.state;
+  let at = 1000;
+  const logged = (k, d) => {
+    apply(state, { s: state.seq + 1, t: (at += 1000), k, d });
+    v.changed(cx);
+  };
+  const turn = () => logged('c', { type: 'stream_event', event: { type: 'message_start', message: { id: 'm' } } });
+  const ends = () => logged('c', { type: 'result', subtype: 'success', num_turns: 1, duration_api_ms: 5 });
+  logged('b', { type: 'spawn', cwd: '/w' });
+  logged('c', { type: 'system', subtype: 'init' });
+  // Said while a turn runs: it stays through that turn's news and its end (nobody may
+  // have read it yet), and goes when the next turn begins.
+  turn();
+  v.error = 'Could not cancel: Claude Code did not answer in time';
+  logged('c', { type: 'tool_use_summary', summary: 'still at it' });
+  ends();
+  assert.equal(v.error, 'Could not cancel: Claude Code did not answer in time');
+  turn();
+  assert.equal(v.error, null);
+  ends();
+  // Said at rest: Claude Code started again is another conversation with the machine.
+  v.error = 'Could not resume: no answer (sending)';
+  logged('b', { type: 'branch', name: 'main' });
+  assert.equal(v.error, 'Could not resume: no answer (sending)');
+  logged('b', { type: 'spawn', cwd: '/w' });
+  assert.equal(v.error, null);
+  // What a line said of a turn that began meanwhile stands: it is newer than that turn.
+  turn();
+  v.error = 'Usage: /add-dir <folder>';
+  logged('c', { type: 'tool_use_summary', summary: 'at it' });
+  assert.equal(v.error, 'Usage: /add-dir <folder>');
+  // A mode or a model asked for again: the old failure is not left above the new answer.
+  v.error = 'Mode not changed: Claude Code did not answer in time';
+  await v.setMode('plan', cx);
+  assert.equal(v.error, null);
+});

@@ -338,10 +338,27 @@ export default class MyClaude extends View {
 
   // -- what follows the session ----------------------------------------------------------------
 
+  // The line above the box: the last thing that did not work, in words. Kept with where
+  // the conversation stood when it was said: `changed` takes the line away once that is
+  // the past.
+  get error() {
+    return this.failed?.text ?? null;
+  }
+
+  set error(text) {
+    const run = this.session?.state.run;
+    this.failed = text ? { text, spawnedAt: run?.spawnedAt, since: run?.since } : null;
+  }
+
   // Called when the log brought something new.
   changed(cx) {
     const s = this.session.state;
     this.pos.news();
+    // A turn that began after the error line was said, or Claude Code started again: what
+    // the line spoke of is over, and it would only be read as news of now.
+    const failed = this.failed;
+    if (failed && (s.run.spawnedAt !== failed.spawnedAt || (s.run.since && s.run.since !== failed.since)))
+      this.error = null;
     const lastRow = s.items[s.items.length - 1];
     if (lastRow?.kind === 'user' && lastRow.images?.length && lastRow.id !== this.pictured) {
       this.pictured = lastRow.id;
@@ -1105,6 +1122,7 @@ export default class MyClaude extends View {
   async choose(request, wait, cx) {
     const state = this.session.state;
     const id = `pane-${newUuid()}`;
+    this.error = null; // (what an earlier try said is not left above this one's answer)
     apply(state, { k: 'u', d: { type: 'control_request', request_id: id, request } });
     cx.notify();
     const got = await this.session.ask(request, { wait, wake: true });

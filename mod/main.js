@@ -314,9 +314,13 @@ export default class MyClaude extends View {
     if (
       s.settings?.statusLine &&
       !busy &&
-      (this.was.busy || !this.statusAsked || this.statusContext !== s.usage.context)
+      (this.was.busy ||
+        !this.statusAsked ||
+        this.statusContext !== s.usage.context ||
+        this.statusPlace !== `${s.session.cwd}|${s.session.branch}`)
     ) {
       this.statusContext = s.usage.context;
+      this.statusPlace = `${s.session.cwd}|${s.session.branch}`;
       this.refreshStatusLine();
     }
     const ask = s.asks[0]?.id ?? null;
@@ -743,6 +747,22 @@ export default class MyClaude extends View {
     }
     else if (name === 'background') await this.toBackground(null, cx);
     else if (name === 'cd') await this.changeFolder(args.trim(), cx);
+    else if (name === 'worktree') {
+      // As `claude --worktree`: a new conversation, in a new worktree of this repository.
+      const wanted = args.trim();
+      if (wanted && !/^[\w.-]+$/.test(wanted))
+        this.error = 'A worktree name has letters, digits, dots, dashes';
+      else {
+        this.open.clear();
+        this.cache.clear();
+        await this.session.restart({
+          resume: false,
+          worktree: wanted || true,
+          reason: 'worktree',
+        });
+        this.sticky();
+      }
+    }
     else if (name === 'output-style') {
       // Claude Code's own command takes a name; the list of names is the pane's part.
       const styles = s.outputStyles ?? [];

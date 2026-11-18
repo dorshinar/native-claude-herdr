@@ -144,6 +144,12 @@ export const LOCAL = [
     local: true,
   },
   {
+    name: 'worktree',
+    description: 'Start a new conversation in a git worktree of its own',
+    hint: '[name]',
+    local: true,
+  },
+  {
     name: 'output-style',
     description: 'Choose how Claude writes',
     hint: '[style]',

@@ -1530,7 +1530,13 @@ function fromBridge(state, d, at) {
       return;
     case 'moved':
       state.session.cwd = d.cwd ?? state.session.cwd;
-      return void note(state, at, 'info', `Working folder is now ${d.cwd}`, 'folder');
+      return void note(
+        state,
+        at,
+        'info',
+        d.worktree ? `Working in the worktree ${d.cwd}` : `Working folder is now ${d.cwd}`,
+        'folder'
+      );
     case 'dirs':
       state.session.dirs = d.dirs ?? [];
       return void note(

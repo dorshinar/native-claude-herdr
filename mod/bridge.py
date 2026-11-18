@@ -750,6 +750,8 @@ class Daemon:
         self.exit = None
         self.spawns = 0
         self.fork_next = False  # the next start of Claude forks the session it resumes
+        self.worktree_next = opts.pop("worktree", None)  # one new conversation in a worktree
+        self.ask_where = False
         self.status_line = None  # the person's statusLine setting, once the settings were read
         self.status_text = None
         self.status_lock = threading.Lock()
@@ -829,6 +831,14 @@ class Daemon:
             self.fork_next = False
         elif o.get("continue"):
             argv.append("--continue")
+        elif self.worktree_next:
+            # A new conversation in a git worktree of its own, once; Claude Code names it
+            # when no name is given. Where it is, is asked when it runs (see "where").
+            argv.append("--worktree")
+            if isinstance(self.worktree_next, str):
+                argv.append(self.worktree_next)
+            self.worktree_next = None
+            self.ask_where = True
         for flag, key in (("--model", "model"), ("--permission-mode", "mode"), ("--effort", "effort"), ("--name", "name")):
             if o.get(key):
                 argv += [flag, str(o[key])]
@@ -883,6 +893,9 @@ class Daemon:
         # How full the context is, for the meter: a resumed conversation has no turn to say so yet.
         if resume:
             self.control({"subtype": "get_context_usage"}, quiet="context")
+        elif self.ask_where:
+            self.ask_where = False
+            self.control({"subtype": "get_status"}, quiet="where")
 
     def replay_history(self, session_id, leaf=None):
         path = find_transcript(session_id, self.cwd)
@@ -1042,6 +1055,19 @@ class Daemon:
                 inner = (resp.get("response") or {}) if resp.get("subtype") == "success" else {}
                 if inner.get("maxTokens"):
                     self.note("context", totalTokens=inner.get("totalTokens"), maxTokens=inner.get("maxTokens"))
+                return
+            if what == "where":
+                # A session started with --worktree works in the worktree's folder: the
+                # daemon moves there too, so later starts need no flag.
+                sections = ((resp.get("response") or {}).get("sections") or []) if resp.get("subtype") == "success" else []
+                where = next((row.get("value") for sec in sections for row in sec.get("rows") or [] if row.get("label") == "cwd"), None)
+                if where and os.path.isdir(where) and where != self.cwd:
+                    self.cwd = where
+                    self.opts["cwd"] = where
+                    self.opts["moved"] = True
+                    self.save()
+                    self.note("moved", cwd=where, worktree=True)
+                    threading.Thread(target=self.note_branch, daemon=True).start()
                 return
             if what:
                 return
@@ -1289,6 +1315,7 @@ class Daemon:
             return {"ok": True}
         if op == "restart":
             self.kill_claude()
+            self.worktree_next = cmd.get("worktree") or None
             for key in ("model", "mode", "effort", "name", "continue", "args", "add_dirs"):
                 if key in cmd:
                     self.opts[key] = cmd[key]
@@ -1300,6 +1327,9 @@ class Daemon:
             if not resume:
                 self.session_id = None
                 self.title = None
+                # A daemon started again before the new conversation's first turn must
+                # not pick the old one up.
+                self.opts.pop("resume", None)
             self.fork_next = bool(cmd.get("fork")) and bool(resume)
             self.note("reset", resume=resume or None, reason=cmd.get("reason"))
             self.spawn(resume or None)
@@ -1567,7 +1597,7 @@ def cmd_ensure(slot, args):
     opts = dict(kept, **given) if args.get("restart") or not old.get("session_id") else dict(given, **kept)
     cwd = args.get("cwd") or opts.get("cwd") or old.get("cwd") or os.path.expanduser("~")
     # A conversation moved with /cd lives in its new folder, wherever its pane was opened.
-    if kept.get("moved") and kept.get("cwd") and old.get("session_id") and not args.get("restart"):
+    if kept.get("moved") and kept.get("cwd") and os.path.isdir(kept["cwd"]) and not args.get("restart"):
         cwd = kept["cwd"]
     cwd = os.path.abspath(os.path.expanduser(cwd))
     if not os.path.isdir(cwd):

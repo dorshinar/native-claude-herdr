@@ -206,6 +206,15 @@ def trust_keys(cwd):
     return keys
 
 
+def trust_key(cwd):
+    """The folder under whose name Claude Code records the trust of `cwd`: its repository's
+    root (for a linked worktree, the repository it belongs to), or outside a repository
+    the folder itself."""
+    at = os.path.realpath(cwd)
+    root = repo_root(at)
+    return main_repo(root) if root else at
+
+
 def trusted_by(cwd, env=None, held=None):
     """Who said that this folder may be worked in. A terminal asks once per folder before
     Claude Code reads the project's settings, hooks and status line and may run them; a
@@ -220,8 +229,14 @@ def trusted_by(cwd, env=None, held=None):
         return "claude"
     if held and held == at:
         return held
+    # The pane's list counts where Claude Code takes the daemon's word, which it does for
+    # a folder recorded under the same name as this one: a repository's root and what is
+    # on the way down to here, or this very folder outside a repository. Told of a plain
+    # folder above, it records nothing and leaves the project's servers and plugins off
+    # at every start, without a word: there the person is asked for this folder.
     mine = read_json(os.path.join(STATE, "trusted.json"), []) or []
-    return next((key for key in keys if key in mine), None)
+    name = trust_key(at)
+    return next((key for key in keys if key in mine and trust_key(key) == name), None)
 
 
 def folder_trusted(cwd, env=None, held=None):
@@ -857,20 +872,22 @@ def files_raw(cwd, max_age=120):
         pass
     names = []
     try:
-        res = subprocess.run([*GIT, "-C", cwd, "ls-files", "--cached", "--others", "--exclude-standard"],
-                             capture_output=True, text=True, timeout=20)
+        # -z: every name as it is spelled. Without it git writes a name with a letter
+        # beyond ASCII, a quote or a tab in octal between quotes, which no "@" finds.
+        res = subprocess.run([*GIT, "-C", cwd, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                             capture_output=True, timeout=20)
         if res.returncode == 0:
-            names = [n for n in res.stdout.split("\n") if n]
+            names = [n for n in res.stdout.split(b"\0") if n]
     except Exception:
         names = []
     if not names:
         for base, dirs, files in os.walk(cwd):
             dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", "target", "dist", "build", "__pycache__")]
             for name in files:
-                names.append(os.path.relpath(os.path.join(base, name), cwd))
+                names.append(os.fsencode(os.path.relpath(os.path.join(base, name), cwd)))
             if len(names) > 50000:
                 break
-    raw = "\n".join(names).encode("utf-8", "replace")
+    raw = laid_out(names)
     try:
         os.makedirs(cache_dir, exist_ok=True)
         tmp = "%s.%d" % (cache, os.getpid())
@@ -882,8 +899,44 @@ def files_raw(cwd, max_age=120):
     return raw
 
 
+# In a kept list of names: the line after which the names with letters beyond ASCII come.
+# No name can be it (a name holds no NUL).
+BEYOND = b"\n\0\n"
+
+
+def laid_out(names):
+    """A list of names (bytes) as it is kept: one a line, the plain ASCII ones first and
+    the others behind a line of their own, so that a search can go through the many plain
+    ones as bytes and look at the few others one by one. A name that cannot be a line
+    (it holds a line break) or cannot be said to Claude Code (it is not UTF-8) is left out."""
+    plain, others = [], []
+    for name in names:
+        if b"\n" in name:
+            continue
+        if name.isascii():
+            plain.append(name)
+            continue
+        try:
+            name.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        others.append(name)
+    return b"\n".join(plain) + (BEYOND + b"\n".join(others) if others else b"")
+
+
+def two_parts(raw):
+    """A kept list's plain names and its others (see laid_out). A list that was not laid
+    out so has everything in the first."""
+    cut = -1 if raw.isascii() else raw.rfind(BEYOND)
+    return (raw, b"") if cut < 0 else (raw[:cut], raw[cut + len(BEYOND):])
+
+
+def names_of(raw):
+    return [n for part in two_parts(raw) if part for n in part.decode("utf-8", "replace").split("\n")]
+
+
 def list_files(cwd, max_age=120):
-    return files_raw(cwd, max_age).decode("utf-8", "replace").split("\n")
+    return names_of(files_raw(cwd, max_age))
 
 
 def cmd_dirs(args):
@@ -945,30 +998,32 @@ def search_files(raw, query, limit=40):
     for the query and only the lines that hold it are looked at. Names that merely have
     its letters in order are sought only when those lines are too few to fill the list."""
     query = query.lower()
-    if "\n" in query:
+    if "\n" in query or "\0" in query:
         return []
     if not query:
         # Nothing typed yet: what lies in the folder itself.
-        names = raw.decode("utf-8", "replace").split("\n")
-        return [n for _, n in sorted((len(n), n) for n in names if n and "/" not in n)[:limit]]
+        return [n for _, n in sorted((len(n), n) for n in names_of(raw) if n and "/" not in n)[:limit]]
     loose = len(query) >= 2
     scored = []
 
     def top():
         return [n for _, _, n in sorted(scored)[:limit]]
 
+    # Names with letters beyond ASCII: lowering them is more than lowering bytes, and a
+    # place counted in bytes is not one counted in letters. They are few and kept apart
+    # (see laid_out): scored one by one. In a list that was not laid out they are sought
+    # among all the lines, and passed over below.
+    raw, others = two_parts(raw)
     plain = raw.isascii()
+    others = others.split(b"\n") if others else []
     if not plain:
-        # Names with letters beyond ASCII (git itself lists such names spelled out in
-        # ASCII; a folder that is no repository has them as they are): lowering them is
-        # more than lowering bytes, and a place counted in bytes is not one counted in
-        # letters. They are few: scored one by one, and passed over below.
-        for line in raw.split(b"\n"):
-            if line and not line.isascii():
-                name = line.decode("utf-8", "replace")
-                score = name_score(name.lower(), query, loose)
-                if score is not None:
-                    scored.append((score, len(name), name))
+        others += [line for line in raw.split(b"\n") if not line.isascii()]
+    for line in others:
+        if line:
+            name = line.decode("utf-8", "replace")
+            score = name_score(name.lower(), query, loose)
+            if score is not None:
+                scored.append((score, len(name), name))
     try:
         q = query.encode("ascii")
     except UnicodeEncodeError:
@@ -1041,7 +1096,7 @@ def cmd_files(args):
     # "@" never waits for a large repository to be listed again.
     raw = files_raw(cwd, max_age=86400 if not args.get("warm") else 120)
     if args.get("warm"):
-        print(json.dumps({"count": raw.count(b"\n") + 1 if raw else 0}))
+        print(json.dumps({"count": sum(part.count(b"\n") + 1 for part in two_parts(raw) if part)}))
         return
     print(json.dumps({"items": search_files(raw, query, limit)}))
 
@@ -1093,10 +1148,24 @@ def plugin_about(path):
     return about
 
 
+def nowhere():
+    """An empty folder of the daemon's own, to run one of Claude Code's commands where no
+    project's settings apply. Emptied when anything got into it."""
+    path = os.path.join(private_folder(STATE), "nowhere")
+    try:
+        if os.path.islink(path) or not os.path.isdir(path):
+            os.unlink(path)
+        elif os.listdir(path):
+            shutil.rmtree(path)
+    except OSError:
+        pass
+    return private_folder(path)
+
+
 def cmd_plugins(args):
     """The plugins installed on this machine as Claude Code itself lists them (`claude
-    plugin list --json`, run in the session's folder), what each one's folder holds, and
-    where its marketplace comes from. `--details ID` is the CLI's own account of one."""
+    plugin list --json`), what each one's folder holds, and where its marketplace comes
+    from. `--details ID` is the CLI's own account of one."""
     cwd = os.path.abspath(os.path.expanduser(args.get("cwd") or os.getcwd()))
     if not os.path.isdir(cwd):
         cwd = os.path.expanduser("~")
@@ -1105,13 +1174,20 @@ def cmd_plugins(args):
     env, _ = login_env()
     claude = find_claude_in(env)
     cwd = os.path.realpath(cwd)
+    # The command reads the settings of the folder it runs in (the plugins and marketplaces
+    # a project names, the environment it sets): in the session's folder only once the
+    # person trusts it, by the rule Claude Code itself is started by. Before that in an
+    # empty folder, where the person's own settings alone count: the sheet still lists
+    # what is installed, without the project's say on what is turned on.
+    trusted = folder_trusted(cwd, env)
+    run_in = cwd if trusted else nowhere()
     if isinstance(args.get("details"), str):
         name = args["details"]
         if not re.fullmatch(r"[\w@][\w.@:+-]{0,199}", name):
             print(json.dumps({"error": "not a plugin name"}))
             return
         try:
-            res = subprocess.run([claude, "plugin", "details", name], cwd=cwd, capture_output=True, text=True, timeout=40,
+            res = subprocess.run([claude, "plugin", "details", name], cwd=run_in, capture_output=True, text=True, timeout=40,
                                  stdin=subprocess.DEVNULL, env=env)
             text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", res.stdout or "").strip()
             print(json.dumps({"text": text[:20000]} if res.returncode == 0 and text
@@ -1119,9 +1195,9 @@ def cmd_plugins(args):
         except Exception as e:
             print(json.dumps({"error": str(e)[:300]}))
         return
-    out = {"cwd": cwd, "installed": None, "about": {}, "markets": {}}
+    out = {"cwd": cwd, "trusted": trusted, "installed": None, "about": {}, "markets": {}}
     try:
-        res = subprocess.run([claude, "plugin", "list", "--json"], cwd=cwd, capture_output=True, text=True, timeout=40,
+        res = subprocess.run([claude, "plugin", "list", "--json"], cwd=run_in, capture_output=True, text=True, timeout=40,
                              stdin=subprocess.DEVNULL, env=env)
         if res.returncode != 0:
             raise RuntimeError((res.stderr or res.stdout or "exit %d" % res.returncode).strip().split("\n")[-1])
@@ -1300,6 +1376,11 @@ class Log:
             self.size += len(raw)
 
 
+LOCK_WAIT_S = 1.0  # a daemon tries this long for its slot's lock: readers hold it for a moment to ask
+TURN_END_S = 5.0  # a turn told to stop is given this long to end and be written
+HEARD_S = 0.5  # Claude Code at rest is given this long to say that it heard (it takes a hundredth of a second)
+LEAVE_S = 6.0  # Claude Code, its input closed, is given this long to leave by itself
+
 # What is answered to a command that would start Claude Code while its daemon is ending.
 GOING = "this conversation is being put to sleep: send that again"
 
@@ -1330,7 +1411,7 @@ class Daemon:
         self.lock = open(os.path.join(self.dir, "lock"), "a")
         # Tried for a second: a reader that asks whether the slot is held (every tail
         # does, see slot_locked) holds the lock itself for the moment it takes to ask.
-        deadline = time.time() + 1.0
+        deadline = time.time() + LOCK_WAIT_S
         while True:
             try:
                 fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1384,7 +1465,10 @@ class Daemon:
         self.scheduled = False  # the session has a schedule or a loop: it wakes by itself
         self.wants_trust = None  # what to start once the folder is trusted (a session id, or True)
         self.trust_held = None  # a folder the person said yes to that is not kept beyond this daemon (home)
-        self.handed_off = None  # where the conversation went on when this daemon was stopped for it ("terminal")
+        self.goes_to = None  # where the conversation is to go on, said by the command that stops this daemon ("terminal")
+        self.handed_off = None  # the same, once Claude Code is gone and the log says so
+        self.ending = threading.Event()  # set with `stopping` by a command: the main loop need not wait out its second
+        self.rested = threading.Event()  # set whenever a turn ends: an interrupted one is waited for here
         self.serving = set()  # the threads that are answering a command right now
         self.reported = None
 
@@ -1636,8 +1720,8 @@ class Daemon:
         if inner.get("current_permission_mode"):
             self.mode = inner["current_permission_mode"]
         if "workspace_trust_recorded" in inner:
-            # Not recorded: the home folder (trusted for this session only), or a folder
-            # the yes was not given for (a plain folder below the one that was named).
+            # Not recorded: the home folder (trusted for this session only), or a record
+            # that could not be written.
             self.say("the folder's trust was told to Claude Code: %s" % ("recorded" if inner["workspace_trust_recorded"] else "not recorded"))
         self.save()
 
@@ -1906,6 +1990,8 @@ class Daemon:
                     changed = True
             elif sub == "session_state_changed":
                 self.state = msg.get("state") or self.state
+                if self.state == "idle":
+                    self.rested.set()
                 changed = True
             elif sub == "session_title_changed":
                 self.title = msg.get("title") or self.title
@@ -1940,6 +2026,7 @@ class Daemon:
         elif t == "result":
             if self.state != "requires_action":
                 self.state = "idle"
+            self.rested.set()
             # A turn after a rewind: the session's file now ends on the new branch.
             if msg.get("num_turns"):
                 self.opts.pop("at", None)
@@ -1999,17 +2086,51 @@ class Daemon:
         if reader and reader is not threading.current_thread():
             reader.join(3)
 
+    def put_down(self):
+        """Ends Claude Code for good and, when the conversation goes on elsewhere, says so
+        right after Claude Code's own end. The command that stops the daemon does this and
+        so do the daemon's last steps, each as soon as it can: whichever comes first, the
+        note is in the log before the daemon's own end."""
+        with self.starting:
+            self.kill_claude()
+            if self.goes_to and not self.handed_off:
+                self.handed_off = self.goes_to
+                self.note("handed_off", to=self.handed_off, session_id=self.session_id)
+                self.save()
+
     def end_process(self, proc):
+        """Ends Claude Code the way it ends by itself: with its input closed it runs the
+        person's SessionEnd hooks and leaves, in a tenth of a second (measured). But it
+        first finishes what it is at: a turn, however long, and after a turn the
+        suggestion for the next prompt (three seconds, and more than six were seen). So
+        it is told to stop before, as Stop does: a turn ends and is written into the
+        session's file, a suggestion is dropped. Each step is over as soon as what it
+        waits for happened; only a process that does not leave is signalled."""
+        busy = self.state in ("running", "requires_action")
+        # (Not from the thread that reads Claude Code: no answer could arrive.)
+        if (busy or self.state == "idle") and threading.current_thread() is not self.reader:
+            heard = threading.Event()
+            self.rested.clear()
+            try:
+                self.control({"subtype": "interrupt"}, then=lambda _answer: heard.set(), shown=False)
+                deadline = time.time() + (TURN_END_S if busy else HEARD_S)
+                while proc.poll() is None and time.time() < deadline:
+                    if heard.wait(0.02) and (not busy or self.rested.wait(0.02)):
+                        break
+            except Exception:
+                pass
         try:
             proc.stdin.close()
         except Exception:
             pass
-        for sig, grace in ((signal.SIGTERM, 4), (signal.SIGKILL, 2)):
+        for sig, patience in ((signal.SIGTERM, LEAVE_S), (signal.SIGKILL, 2), (None, 2)):
             try:
-                proc.wait(grace if sig == signal.SIGTERM else 0.1)
+                proc.wait(patience)
                 return
             except Exception:
                 pass
+            if sig is None:
+                return
             try:
                 os.killpg(proc.pid, sig)
             except Exception:
@@ -2017,10 +2138,6 @@ class Daemon:
                     proc.send_signal(sig)
                 except Exception:
                     pass
-        try:
-            proc.wait(2)
-        except Exception:
-            pass
 
     # -- commands from the pane ---------------------------------------------------------------
 
@@ -2375,15 +2492,13 @@ class Daemon:
             # `handoff` says where it goes on ("terminal"): noted in the log, after
             # Claude Code's own end, for any pane that reads the log before the next start.
             handoff = str(cmd["handoff"])[:40] if cmd.get("handoff") else None
+            if handoff and not self.goes_to:
+                self.goes_to = handoff
             self.stopping = True
+            self.ending.set()
             if not cmd.get("wait") and not handoff:
                 return {"ok": True}
-            with self.starting:
-                self.kill_claude()
-                if handoff and not self.handed_off:
-                    self.handed_off = handoff
-                    self.note("handed_off", to=handoff, session_id=self.session_id)
-                    self.save()
+            self.put_down()
             reply = {"ok": True, "gone": not self.running(), "session_id": self.session_id}
             if handoff:
                 reply["handed_off"] = handoff
@@ -2419,6 +2534,9 @@ class Daemon:
             pid = 0
         if not pid:
             return False  # nothing is known about the caller: as before
+        proc = self.proc
+        if proc and proc.poll() is None and pid == proc.pid:
+            return True
         if pid == os.getpid():
             return False
         watch = peer_handle(conn)
@@ -2430,7 +2548,6 @@ class Daemon:
         finally:
             if watch is not None:
                 os.close(watch)
-        proc = self.proc
         mine = [os.getpid()] + ([proc.pid] if proc and proc.poll() is None else [])
         if any(p in parents for p in mine):
             return True
@@ -2514,7 +2631,9 @@ class Daemon:
             threading.Thread(target=self.watch_file, daemon=True).start()
             self.spawn(self.session_id)
         while not self.stopping:
-            time.sleep(1.0)
+            self.ending.wait(1.0)
+            if self.stopping:
+                break
             try:
                 seen = os.path.getmtime(os.path.join(self.dir, "seen"))
                 if seen > self.last_read:
@@ -2527,8 +2646,7 @@ class Daemon:
                 self.say("nobody has looked for %d s: stopping" % int(quiet))
                 break
         self.stopping = True
-        with self.starting:
-            self.kill_claude()
+        self.put_down()
         self.state = "stopped"
         self.note("bridge_exit")
         self.save()

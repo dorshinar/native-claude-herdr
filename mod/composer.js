@@ -44,7 +44,7 @@ import {
   stepHistory,
   windowTop,
 } from './input.js';
-import { isBusy } from './store.js';
+import { isBusy, shownMode } from './store.js';
 import { ansiRuns } from './tools.js';
 import { upload } from './transport.js';
 import { MOD, SIZE, alpha, icon } from './ui.js';
@@ -613,9 +613,8 @@ export class Composer {
   // Shift+Tab: the next mode. `bypass: false` passes over the mode that asks nothing (a
   // scripted step never lands there).
   cycleMode(cx, { bypass = true } = {}) {
-    const s = this.session.state.session;
     return this.v.setMode(
-      nextMode(s.mode ?? 'default', {
+      nextMode(shownMode(this.session.state), {
         bypass,
         auto: (this.session.state.models ?? []).some(m => m.supportsAutoMode),
       }),
@@ -1242,7 +1241,7 @@ export class Composer {
     const m = this.menu();
     const walks = !this.text() || Boolean(this.past);
     const listContext = Boolean(m) || walks;
-    const modeKey = s.session.mode ?? 'default';
+    const modeKey = shownMode(s);
     const mode = MODES[modeKey] ?? MODES.default;
     const modeColor =
       mode.tone === 'muted' ? t.muted : (t[mode.tone] ?? t.muted);

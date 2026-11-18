@@ -50,6 +50,7 @@ import { fileTarget } from './markdown.js';
 import { authCard } from './notes.js';
 import { exitHelp } from './states.js';
 import {
+  apply,
   applyLines,
   createState,
   isBusy,
@@ -968,21 +969,29 @@ export default class MyClaude extends View {
     this.escAt = now;
   }
 
-  async setMode(mode, cx) {
+  // A mode or a model the person picked, which Claude Code has to confirm. The pane says
+  // its request and what came of it to the store in the log's own words: "asked, then
+  // confirmed" is the reducer's alone (store.js), so the pick shows at once, stays as
+  // Claude Code confirmed it and goes when it refused or did not answer. The log's own
+  // copies of both lines arrive too and say the same. (A recorded conversation has nobody
+  // to confirm: there the pick stands as asked.)
+  async choose(request, wait, cx) {
     const state = this.session.state;
-    const before = state.session.mode;
-    state.session.mode = mode;
+    const id = `pane-${newUuid()}`;
+    apply(state, { k: 'u', d: { type: 'control_request', request_id: id, request } });
     cx.notify();
-    // Shown at once; it stays only when Claude Code said yes. (A recorded conversation
-    // has nobody to say it: the pick is shown as it is.)
-    const got = await this.session.ask(
-      { subtype: 'set_permission_mode', mode },
-      { wait: 15, wake: true }
-    );
-    if (!got.ok && !got.recorded) {
-      state.session.mode = before;
-      this.error = `Mode not changed: ${whyNot(got)}`;
-    }
+    const got = await this.session.ask(request, { wait, wake: true });
+    const response =
+      got.ok || got.recorded
+        ? { subtype: 'success', request_id: id, response: got.data ?? {} }
+        : { subtype: 'error', request_id: id, error: whyNot(got) };
+    apply(state, { k: 'c', d: { type: 'control_response', response } });
+    return got;
+  }
+
+  async setMode(mode, cx) {
+    const got = await this.choose({ subtype: 'set_permission_mode', mode }, 15, cx);
+    if (!got.ok && !got.recorded) this.error = `Mode not changed: ${whyNot(got)}`;
     cx.notify();
   }
 
@@ -999,18 +1008,12 @@ export default class MyClaude extends View {
   }
 
   async setModel(model, cx) {
-    const state = this.session.state;
-    state.session.pendingModel = model;
-    cx.notify();
-    const got = await this.session.ask(
+    const got = await this.choose(
       { subtype: 'set_model', model: model === 'default' ? null : model },
-      { wait: 30, wake: true }
+      30,
+      cx
     );
-    if (got.ok || got.recorded) {
-      state.session.model = got.data?.model ?? model;
-      state.session.modelUsed = null;
-    } else this.error = `Model not changed: ${whyNot(got)}`;
-    state.session.pendingModel = null;
+    if (!got.ok && !got.recorded) this.error = `Model not changed: ${whyNot(got)}`;
     cx.notify();
   }
 

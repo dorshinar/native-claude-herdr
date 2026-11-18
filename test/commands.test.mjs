@@ -358,8 +358,7 @@ test('scripted: no mode is changed from outside the pane, and none becomes bypas
   farSide();
   const { v, cx } = await realPane();
   v.session.state.session.mode = 'plan';
-  v.composer.cycleMode(cx);
-  await cx.settle();
+  await v.composer.cycleMode(cx);
   assert.equal(v.session.state.session.mode, 'bypassPermissions');
 });
 

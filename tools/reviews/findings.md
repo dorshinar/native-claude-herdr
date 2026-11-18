@@ -133,14 +133,14 @@
 [-] S10 prompts visible in ps: declined (second round trip per message on a single-user machine); large payloads go by file with F8
 
 ## Found by the scroll refactor (handed back to its agent)
-[ ] SC1 a fold opened at the end counts the view as far away: a small move down does not follow again
-[ ] SC2 "Show earlier" leaves the view at the top of the added rows, not where the person read
-[ ] SC3 "Latest" stays after a key jump or an in-window find although the end is in view
-[ ] SC4 rows arriving while away are not added to the distance: following resumes early, the view jumps
-[ ] SC5 PgUp stops at the window's top
-[ ] SC6 foldRuns cache sees a change to an earlier row only when the next row arrives
-[ ] SC7 find reads a diagram's source; turn footers and error help text are not searched
-[ ] SC8 scrollbar drags are invisible to the pane (kit: no scroll position)
+[x] SC1 a fold opened at the end counts the view as far away: a small move down does not follow again
+[x] SC2 "Show earlier" leaves the view at the top of the added rows, not where the person read
+[x] SC3 "Latest" stays after a key jump or an in-window find although the end is in view
+[x] SC4 rows arriving while away are not added to the distance: following resumes early, the view jumps
+[x] SC5 PgUp stops at the window's top
+[x] SC6 foldRuns cache sees a change to an earlier row only when the next row arrives
+[x] SC7 find reads a diagram's source; turn footers and error help text are not searched
+[x] SC8 scrollbar drags are seen (a pointer event on the scroll area carries the content's box); limit: a drag released outside the rows is seen at the next press or move over them
 
 ## Found by the tables refactor and the agents work (pass 2 picks these up)
 [ ] TB1 tool rows shorten paths by the path's shape, not by session.home

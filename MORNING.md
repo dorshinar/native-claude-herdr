@@ -84,8 +84,14 @@ The pane's own commands (`/help` lists them): `/clear /resume /model /mode /effo
   the box in its colours.
 - **MCP elicitation** is a real form (text, number, choice, yes/no).
 - **Hand-off** to a terminal and back works; a sleeping conversation stays asleep on open.
+- **Typing costs nothing.** The text field draws its own text; the pane is drawn again only
+  when something else changes (a list opens, the first character, an error line). Before,
+  every key redrew the transcript.
 - **Sturdier link.** Every call to the far side has a deadline; the reader restarts when
-  another native pane closes (the app cancels a mod's pending calls then).
+  another native pane closes (the app cancels a mod's pending calls then). Tried: a tab
+  closed during a long stream, the stream went on.
+- **Housekeeping.** A slot's log starts over when its daemon starts with a large one; old
+  cursors, pictures and the logs of slots unused for ten days are removed.
 
 ## What was checked, and where
 

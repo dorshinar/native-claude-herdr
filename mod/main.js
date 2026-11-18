@@ -7,7 +7,8 @@ import { h_flex, v_flex, EditorState, InputState, ScrollHandle, TextView } from 
 //   { slot, cwd, machine, opts: { model, mode, effort, ... }, resume, fixture }
 //   slot: the name of this pane's session daemon on that machine (made up when absent);
 //   cwd: the folder Claude works in; machine: an hc machine, null for this one;
-//   resume: a session id to continue; fixture: a recorded log to show (tests).
+//   resume: a session id to continue; fixture: a recorded log to show (tests);
+//   agent: false keeps the pane out of Herdr's agents (see agent.js).
 //
 // Commands (keys.json: "<key>": "my-claude.<command>"; they reach the shown panes):
 //   focus, send, stop, new, resume, mode, bottom, paste, fill:<text>, attach:<path>,

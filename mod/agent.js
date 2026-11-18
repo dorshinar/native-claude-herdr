@@ -20,6 +20,7 @@ import {
   props,
   run,
   terminals,
+  window as appWindow,
 } from 'herdr';
 
 import {
@@ -181,10 +182,24 @@ export class Agent {
   }
 
   lines() {
-    const report = this.view.report();
+    const v = this.view;
+    const report = v.report();
     // Its folder means something only where Claude's folders are.
-    const here = (this.view.p.machine ?? null) === (this.at?.machine ?? null);
-    return linesFor({ ...report, cwd: here ? report.cwd : null });
+    const here = (v.p.machine ?? null) === (this.at?.machine ?? null);
+    // Herdr takes an agent as looked at while its block is drawn, and a zoomed pane
+    // hides the stand-in's: the end of a turn would ring and toast in front of the
+    // person. So what starts while the pane is zoomed and in view is not told at all;
+    // it is told as soon as the person looks away.
+    const inView = Date.now() - v.lastRender < 1500 && appWindow()?.active !== false;
+    const quiet =
+      inView &&
+      Boolean(this.told?.startsWith('s state=idle')) &&
+      panes().some(p => p.pane === this.paneId && p.zoomed);
+    return linesFor({
+      ...report,
+      status: quiet ? 'idle' : report.status,
+      cwd: here ? report.cwd : null,
+    });
   }
 
   work(job) {

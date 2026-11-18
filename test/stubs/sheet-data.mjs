@@ -178,7 +178,7 @@ export const STATES = {
       items: [
         { question: 'one?', response: 'An answer.' },
         { question: 'two?', response: null },
-        { question: 'three?', response: null, error: 'No answer: no answer' },
+        { question: 'three?', response: null, error: 'Not answered: Claude Code did not answer in time' },
       ],
     },
   ],

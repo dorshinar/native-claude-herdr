@@ -144,7 +144,7 @@ test('ask: the wait goes to the daemon with the request', async () => {
 
 test('ask: no answer in time is an error, never a success', async () => {
   farSide({ status: {}, send: { ok: true, request_id: 'r', response: null, timeout: true } });
-  assert.deepEqual(await session().ask({ subtype: 'set_model' }), { error: 'no answer' });
+  assert.deepEqual(await session().ask({ subtype: 'set_model' }), { error: 'Claude Code did not answer in time' });
 });
 
 test('ask: an error answer carries its words and its code', async () => {

@@ -684,7 +684,7 @@ export class Session {
     }
     if (reply.dead) return { asleep: true, handedOff: Boolean(this.handedOff) };
     const r = reply.response;
-    if (reply.timeout || !r) return { error: 'no answer' };
+    if (reply.timeout || !r) return { error: 'Claude Code did not answer in time' };
     if (r.subtype === 'error') return { error: r.error ?? 'refused', code: r.error_code ?? null };
     return { ok: true, data: r.response ?? {} };
   }

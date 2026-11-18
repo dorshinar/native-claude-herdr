@@ -1468,7 +1468,7 @@ export function askAside(v, question, cx) {
       { wait: 90, wake: true }
     );
     if (got.ok) item.response = got.data.response ?? '';
-    else item.error = `No answer: ${whyNot(got)}`;
+    else item.error = `Not answered: ${whyNot(got)}`;
     cx.notify();
   });
 }

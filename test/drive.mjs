@@ -16,6 +16,9 @@ Date.now = () => clock; // each test file is a process of its own
 
 const BOX_Y = 121; // where the view's box is in the window
 const WIDTH = 800;
+export const LONG = 600;
+export const SHORT = 10;
+const WHOLE_MS = 70; // how long the short pass lasts
 
 // The kit's scroll area, as a probe in the sandbox showed it to be:
 // - it keeps its offset from the content's top when the content changes, and only pulls
@@ -27,8 +30,13 @@ const WIDTH = 800;
 //   with the scroll; the box around the area hears the same event with its own bounds.
 //   The boxes are those of the last paint: a second wheel event before the next paint
 //   still shows the view where it was before the first;
+// - a child says its height when that changed; one with an id of its own (the room under
+//   the end) is known by it and says nothing when it only moved down the list;
 // - a drag of the scrollbar says nothing until the button is let go: a press outside the
-//   children (`on_mouse_down_out`), then `on_mouse_up` with the new bounds.
+//   children (`on_mouse_down_out`), then `on_mouse_up` with the new bounds;
+// - long text (a row of LONG px and more, here) is laid out SHORT px tall for one pass
+//   when the rows around it change, and whole a moment later; the view is pulled back
+//   inside the short content and left there (`collapse` in `drive` turns this on).
 export class Area {
   constructor(viewH, scale = 78 / 63) {
     this.viewH = viewH;
@@ -121,8 +129,9 @@ function field() {
 }
 
 // `rowH`: how tall every row is; `d.heights` names the ones that differ, by row id.
-// `scale`: px the area scrolls per px a wheel event names.
-export function drive(rows, { viewH = 500, rowH = 100, scale } = {}) {
+// `scale`: px the area scrolls per px a wheel event names. `collapse`: long rows have
+// their short pass.
+export function drive(rows, { viewH = 500, rowH = 100, scale, collapse = false } = {}) {
   const timers = [];
   const sent = []; // the children the kit was asked to bring into sight, in order
   const heights = new Map();
@@ -156,6 +165,10 @@ export function drive(rows, { viewH = 500, rowH = 100, scale } = {}) {
   let seen = null;
   let asked = []; // where the kit was sent since the last layout
   let shape = '';
+  let drawnRows = ''; // which rows the last frame drew
+  let shortUntil = 0; // long rows are laid out short until then
+  let say = null; // the last frame's size reports
+  let endWas = null; // how tall the room under the end was when it last said so
 
   const noteSent = calls => {
     for (const [name, args] of calls)
@@ -226,20 +239,43 @@ export function drive(rows, { viewH = 500, rowH = 100, scale } = {}) {
       later: label('Show later'), // rows after the last one drawn
       end, // the height of the room under the last row
     };
-    const tallOf = n => {
-      if (n === 0) return 16;
+    // A row brought back with part of it above the edge: the child before it is that
+    // much taller for the frame.
+    const into = stretched === null ? 0 : (v.pos.into ?? 0);
+    const tallOf = (n, short) => {
+      const more = n === stretched - 1 ? into : 0;
+      if (n === 0) return 16 + more;
       if (n === sizes.length - 1) return end;
       if (n === stretched) return tall;
-      return heights.get(names[n]) ?? rowH;
+      const own = heights.get(names[n]) ?? rowH;
+      return (short && names[n] != null && own >= LONG ? SHORT : own) + more;
     };
-    const laid = sizes.map((_, n) => tallOf(n));
+    const rowsNow = names.join(',');
+    if (collapse && rowsNow !== drawnRows) {
+      shortUntil = clock + WHOLE_MS;
+      timers.push({ due: shortUntil, f: () => lay(false) });
+    }
+    drawnRows = rowsNow;
+    say = { box, sizes, tallOf };
+    lay(clock < shortUntil);
+  }
+
+  // A layout pass of what the last frame drew, long rows `short` or whole: the view goes
+  // where it was sent, and every child says how tall it is when anything changed.
+  function lay(short) {
+    const laid = say.sizes.map((_, n) => say.tallOf(n, short));
     area.layout(laid, asked);
     asked = [];
     const now = `${viewH}|${laid.join(',')}`;
     if (now === shape) return;
     shape = now;
-    box({ width: WIDTH, height: viewH }, cx);
-    sizes.forEach((say, n) => say({ height: laid[n] }, cx));
+    say.box({ width: WIDTH, height: viewH }, cx);
+    const last = laid.length - 1;
+    say.sizes.forEach((size, n) => {
+      if (n === last && laid[n] === endWas) return;
+      size({ height: laid[n] }, cx);
+    });
+    endWas = laid[last];
   }
 
   // Timers that are due now, each followed by its frames.
@@ -312,6 +348,7 @@ export function drive(rows, { viewH = 500, rowH = 100, scale } = {}) {
       const until = clock + ms;
       due(until);
       clock = until;
+      area.paint();
       return seen;
     },
     // The wheel turns: the event says where the view was, then the area scrolls.
@@ -383,6 +420,7 @@ export function drive(rows, { viewH = 500, rowH = 100, scale } = {}) {
     fold(id, height) {
       heights.set(id, height);
       v.userScrolled();
+      drawnRows = ''; // a row changed shape: long text has its short pass
       return d.draw();
     },
     async command(command) {
@@ -398,10 +436,16 @@ export function drive(rows, { viewH = 500, rowH = 100, scale } = {}) {
     },
     // The row that is first on screen, by its id.
     first() {
+      return d.place()?.id ?? null;
+    },
+    // The same, with how many px of the row are above the view's edge.
+    place() {
       let y = 0;
       for (let n = 0; n < area.heights.length; n += 1) {
+        const top = y;
         y += area.heights[n];
-        if (seen.names[n] != null && y > area.top + 1) return seen.names[n];
+        if (seen.names[n] != null && y > area.top + 1)
+          return { id: seen.names[n], into: Math.max(0, Math.round(area.top - top)) };
       }
       return null;
     },

@@ -11,6 +11,8 @@
 // - the kit keeps the view's offset from the content's top when the content changes, pulls
 //   it back inside when the content got shorter, and goes where it was sent
 //   (`scroll_to_item`: the least movement that shows the child) after the frame's layout;
+// - long text is laid out a few px tall for one pass when the rows around it change, and
+//   whole in the next: the kit pulls the view back for the short pass and leaves it there;
 // - a drag of the scrollbar says nothing while it lasts: a press outside the area's
 //   children when it starts, the button let go when it ends.
 // So `top` is where the view is believed to be: exact at every pointer event, worked out
@@ -22,7 +24,9 @@
 //   find or the keys is not counted);
 // - "Latest" shows exactly while not following;
 // - the end is asked for only while following and nothing keeps the view where it is
-//   (a find's row or window, a walk by keys, a fold just clicked, the scrollbar held).
+//   (a find's row or window, a walk by keys, a fold just clicked, the scrollbar held);
+// - a view that does not go after the end stays on what the person reads (`spot`):
+//   whatever the layout does around it, it is brought back there.
 
 export const WINDOW = 40; // rows drawn from the end; "Show earlier" adds as many
 export const MAX_ROWS = 80; // more than this in one frame is too slow: older rows are paged
@@ -31,9 +35,13 @@ const FEWEST = 16; // a slow frame never leaves fewer rows than this
 const AT_END = 4; // px: nearer to the end than this is at the end
 const END = 20; // px of room under the last row
 const SETTLE_MS = 1000; // how long after the rows last changed the end is asked for again
-// A row brought to the top edge among rows drawn for the first time is brought there once
-// more: long text takes its height after the frame, and moves the row.
-const AGAIN_MS = 80;
+// A layout may take a few passes (long text takes its height after the frame that drew
+// it): it is done when no size has come for this long.
+const REST_MS = 120;
+// A row that was this tall and is this short is long text in its short pass (see above).
+const DIP_FROM = 400;
+const DIP_TO = 40;
+const FIXES = 4; // how often in a row the view is put back before it is left where it is
 // px the area scrolls for each px a wheel event names (63 named, 78 scrolled, on the
 // machine this was measured on), until two events in a row show what it is here.
 const WHEEL = 78 / 63;
@@ -59,9 +67,11 @@ export class Scroll {
     this.extra = 0; // px the room under the end is taller by, as last drawn
     this.following = true;
     // The person changed what is drawn or where the view is (a fold, a jump): whether the
-    // end is in view is known when the layout has said its sizes. Until then nothing is
-    // asked of the kit, and "Latest" stays as it was.
+    // end is in view is known when the layout is done with it. Until then nothing is
+    // asked of the kit: the view stays where that left it (`rest`).
     this.pinned = false;
+    this.resting = false; // the pane's timer for `rest` runs
+    this.sizedAt = 0; // when the layout last said its sizes
     this.grabbed = false; // the scrollbar is held
     this.top = 0; // px from the content's top down to the view's top edge
     this.viewH = 0;
@@ -75,8 +85,15 @@ export class Scroll {
     this.scale = WHEEL;
     this.keyId = null; // the message of the person the keys are on
     this.walk = null; // the keys went past the rows drawn: { of, dir }, for the next frame
-    this.bring = null; // the row the next frames bring to the top edge: { id, left, next }
-    this.again = 0; // ms after which the pane is to draw again, for `bring`
+    // The row the next frame brings to the view's top edge, with `into` px of it above
+    // the edge: { id, into }. `into` is the one `keyRow` last gave out.
+    this.bring = null;
+    this.into = 0;
+    // Where the person reads while the view does not go after the end: the row at the
+    // top edge and how much of it is above the edge, { id, into }.
+    this.spot = null;
+    this.fixes = 0; // how often in a row the view was put back there
+    this.known = new Map(); // row → its height when last laid out whole (`dipped`)
     this.userIds = []; // the person's messages among the rows drawn
     this.before = 0; // rows before the first one drawn
     this.names = []; // the row each child draws, by its id; null for what is not a row
@@ -187,6 +204,8 @@ export class Scroll {
     this.floor = 0;
     this.room = false;
     this.limit = Math.min(this.limit, this.base);
+    this.spot = null;
+    this.fixes = 0;
     this.wantEnd = true;
     this.moves += 1;
   }
@@ -204,6 +223,74 @@ export class Scroll {
     else this.follow();
   }
 
+  // Nothing is being laid out or put in place: what the sizes say is how things are.
+  get settled() {
+    return !this.pinned && !this.resting && this.stretch === null && !this.grabbed;
+  }
+
+  // Where the person reads is noted, to find it again when the layout moves it.
+  mark() {
+    this.spot = null;
+    let y = 0;
+    for (let i = 0; i < this.heights.length; i += 1) {
+      const h = this.heights[i] ?? 0;
+      if (this.names[i] != null && y + h > this.top + 1) {
+        // Less than nothing when the edge is above the row, in what is not a row.
+        this.spot = { id: this.names[i], into: this.top - y };
+        return;
+      }
+      y += h;
+    }
+  }
+
+  // How far down the view is to be for the person to read on where they did; null when
+  // that row is not drawn.
+  where() {
+    const child = this.spot ? this.names.indexOf(this.spot.id) : -1;
+    if (child < 0) return null;
+    const into = Math.min(this.spot.into, Math.max(0, (this.heights[child] ?? 0) - 1));
+    const most = Math.max(0, this.total - this.viewH);
+    return Math.min(sum(this.heights, child) + into, most);
+  }
+
+  // The view is not where the person reads (the kit pulled it back in a layout's short
+  // pass, rows came or went above it): the next frame brings it back. True when it is to.
+  keep() {
+    if (this.chasing || this.grabbed || this.stretch !== null) return false;
+    if (this.bring || this.walk) return false;
+    const want = this.where();
+    if (want === null || Math.abs(want - this.top) <= 1) {
+      this.fixes = 0;
+      return false;
+    }
+    if (this.fixes >= FIXES) {
+      // It does not hold there: where the view is now is the place.
+      this.fixes = 0;
+      this.mark();
+      return false;
+    }
+    this.fixes += 1;
+    this.bring = { ...this.spot };
+    return true;
+  }
+
+  // Whether this layout shows long text in its short pass. Heights that are not are
+  // remembered, to tell.
+  dipped(sure = false) {
+    let dip = false;
+    for (let i = 0; i < this.heights.length; i += 1) {
+      const id = this.names[i];
+      if (id == null || i === this.stretch) continue;
+      const h = this.heights[i] ?? 0;
+      if (!sure && h < DIP_TO && (this.known.get(id) ?? 0) > DIP_FROM) dip = true;
+      else this.known.set(id, h);
+    }
+    if (this.known.size > 4 * MAX_ROWS)
+      for (const id of [...this.known.keys()])
+        if (!this.names.includes(id)) this.known.delete(id);
+    return dip;
+  }
+
   // The person moved the view and it is known where to: following or not, by that.
   // `down`: towards the end, which lets go of what a find or the keys kept. True when the
   // "Latest" button comes or goes.
@@ -214,14 +301,17 @@ export class Scroll {
       this.follow();
       return true;
     }
+    this.mark();
     if (atEnd === this.following) return false;
     this.leave();
     return true;
   }
 
   // What is drawn changed shape under the person's hand (a fold opened or closed): the
-  // view stays where it is, and the next layout tells whether the end is still in view.
+  // view stays on what it shows, and when the layout is done with it, it is known
+  // whether the end is still in view.
   reshaped() {
+    if (this.chasing) this.mark();
     this.pinned = true;
     this.wantEnd = false;
   }
@@ -232,6 +322,7 @@ export class Scroll {
     this.sent.push(child);
     this.trail.length = 0;
     this.pinned = true;
+    this.spot = null; // `children` names the row, `rest` whatever is there otherwise
     if (stretched) this.stretch = child;
   }
 
@@ -262,8 +353,7 @@ export class Scroll {
   saw(at) {
     if (!at) return false;
     this.look(at);
-    if (this.grabbed || this.pinned || this.stretch !== null) return false;
-    if (this.following || !this.atEnd) return false;
+    if (!this.settled || this.following || !this.atEnd) return false;
     this.resume();
     return true;
   }
@@ -333,7 +423,7 @@ export class Scroll {
       this.walk = { of: ids[0] ?? null, dir };
     } else if (at < ids.length) {
       this.keyId = ids[at];
-      this.bring = { id: this.keyId, left: 1, next: 0 };
+      this.bring = { id: this.keyId, into: 0 };
     } else if (this.skip && ids.length) {
       this.turn('later');
       this.walk = { of: ids[ids.length - 1], dir };
@@ -357,25 +447,15 @@ export class Scroll {
   }
 
   // "Show earlier" and "Show later": the page turns under the view, which stays where the
-  // person reads: the row that is first on screen is brought back to the top edge.
+  // person reads.
   page(where) {
     this.byHand();
     this.land();
-    const id = this.rowAt(this.top);
+    this.mark();
     this.turn(where);
     this.wantEnd = false;
     this.pinned = true;
-    if (id !== null) this.bring = { id, left: 2, next: 0 };
-  }
-
-  // The first row that reaches below `edge` px down the content, by its id.
-  rowAt(edge) {
-    let y = 0;
-    for (let i = 0; i < this.heights.length; i += 1) {
-      y += this.heights[i] ?? 0;
-      if (this.names[i] != null && y > edge + 1) return this.names[i];
-    }
-    return null;
+    if (this.spot) this.bring = { ...this.spot };
   }
 
   // Whether the "Latest" button shows.
@@ -392,6 +472,7 @@ export class Scroll {
     this.keyId = null;
     this.bring = null;
     this.walk = null;
+    this.spot = null;
     this.wantEnd = false;
     this.pinned = true;
     this.at = index;
@@ -464,11 +545,11 @@ export class Scroll {
   // `ids`, the row each element draws; `from`, how many rows come before them. Returns
   // the element to bring to the top edge now (a key asked, or a page turned and the row
   // that was read goes back there), TOP when the keys found no message in the page they
-  // turned, or -1. `again` then says when to draw again.
-  keyRow({ users, ids, from }, now = 0) {
+  // turned, or -1. `into` then says how many px of that row go above the edge.
+  keyRow({ users, ids, from }) {
     this.before = from;
     this.userIds = users.map(i => ids[i]);
-    this.again = 0;
+    this.into = 0;
     if (this.keyId !== null && !this.userIds.includes(this.keyId)) {
       this.keyId = null;
       if (this.following) this.wantEnd = true; // the room under the end goes
@@ -480,7 +561,7 @@ export class Scroll {
         walk.of === null ? this.userIds.length : this.userIds.indexOf(walk.of);
       const id = (here < 0 ? null : this.userIds[here + walk.dir]) ?? null;
       this.keyId = id;
-      if (id !== null) this.bring = { id, left: 2, next: 0 };
+      if (id !== null) this.bring = { id, into: 0 };
       else if (walk.dir > 0) {
         // No message of the person in the rows that came: on to the end, when they are
         // its rows.
@@ -491,18 +572,9 @@ export class Scroll {
       }
     }
     const bring = this.bring;
-    if (!bring) return -1;
-    if (now < bring.next) {
-      this.again = bring.next - now + 5;
-      return -1;
-    }
-    const row = ids.indexOf(bring.id);
-    bring.left -= 1;
-    if (row < 0 || !bring.left) this.bring = null;
-    else {
-      bring.next = now + AGAIN_MS;
-      this.again = AGAIN_MS + 5;
-    }
+    this.bring = null;
+    const row = bring ? ids.indexOf(bring.id) : -1;
+    if (row >= 0) this.into = Math.max(0, Math.round(bring.into));
     return row;
   }
 
@@ -519,11 +591,17 @@ export class Scroll {
   }
 
   // The scroll area has `n` children this frame, `names[i]` the id of the row child i
-  // draws; each says its height after the layout.
+  // draws; each says its height after the layout. Not the last one, the room under the
+  // end, while its height stays the same: the kit knows it by its id and says nothing
+  // when it only moved. Its height is the one `endHeight` gave.
   children(n, names = []) {
     if (n !== this.heights.length) this.fresh = false;
     this.heights.length = n;
+    if (n) this.heights[n - 1] = END + this.extra;
     this.names = names;
+    // The row this frame brings to the top edge is where the person reads from here on.
+    const id = this.stretch === null ? null : names[this.stretch];
+    if (id != null) this.spot = { id, into: this.into };
   }
 
   // True for the first size of a layout: the pane then calls `laid` when all are in.
@@ -533,35 +611,61 @@ export class Scroll {
     return this.batch();
   }
 
-  // The layout is done and has said its sizes (or would have, had anything changed). The
-  // view is where the kit left it; whether that is the end may have changed with no move
-  // of the person: rows grew or came under a view that something keeps in place, a fold
-  // closed, a find's row arrived. True when the pane is to draw again: "Latest" comes or
-  // goes, or the end got away from a view that follows it.
-  laid() {
+  // A layout has said its sizes, at `now`. The view is where the kit left it. `redraw`:
+  // the pane is to draw again (the end got away from a view that goes after it, or the
+  // view from where the person reads). `check`: start the timer that calls `rest`.
+  laid(now = 0) {
     this.sizing = false;
+    this.sizedAt = now;
     this.land();
+    const dip = this.dipped();
     // A row has the view's height for this frame: the next one tells.
-    if (this.stretch !== null || this.grabbed) return false;
-    const atEnd = this.atEnd;
+    if (this.stretch !== null || this.grabbed) return { redraw: false, check: false };
     if (this.chasing) {
       // Following, and text grew after the frame that drew it: after the end again.
-      if (!atEnd) this.wantEnd = true;
-      return !atEnd;
+      if (!this.atEnd) this.wantEnd = true;
+      return { redraw: !this.atEnd, check: false };
     }
+    const check = !this.resting;
+    this.resting = true;
+    // Long text in its short pass: the next pass says how things are.
+    return { redraw: !dip && this.keep(), check };
+  }
+
+  // The pane's timer, a moment after `drew` or `laid` said `check`. A layout may take a
+  // few passes: when no size has come for a while, it is done, and the view is where it
+  // stays. Whether that is the end may have changed with no move of the person: a fold,
+  // rows that grew or came under a view that is kept in place, a find's row arriving.
+  // `redraw`: "Latest" comes or goes, or the view is put back where the person reads.
+  // `again`: not done yet, ask once more in a moment.
+  rest(now) {
+    if (this.grabbed) {
+      this.resting = false;
+      return { redraw: false, again: false };
+    }
+    const busy = this.stretch !== null || this.bring || this.walk;
+    if (busy || now - this.sizedAt < REST_MS) return { redraw: false, again: true };
+    this.land();
+    this.dipped(true);
+    if (this.keep()) return { redraw: true, again: true };
+    this.resting = false;
+    const chased = this.chasing;
     this.pinned = false;
-    if (atEnd === this.following) return false;
-    if (atEnd) this.resume();
-    else this.leave();
-    return true;
+    if (chased) return { redraw: false, again: false };
+    const was = this.following;
+    if (!this.atEnd) this.leave();
+    else if (!was) this.resume();
+    if (this.chasing) this.spot = null;
+    else if (!this.spot) this.mark();
+    return { redraw: this.following !== was || this.wantEnd, again: false };
   }
 
   // The frame is described; `drawn` says in a word what it holds. `ask`: send the kit to
   // the end. While following, a frame whose rows differ from the last one's asks again:
   // rows drawn late (a long conversation fills in over a few frames) and rows that grew
   // push the end away; a frame with the same rows leaves the view where it is. `settle`:
-  // start asking again for a while (`settleSoon`). `check`: call `laid` in a moment even
-  // if no size comes (a layout that changed nothing says nothing).
+  // start asking again for a while (`settleSoon`). `check`: start the timer that calls
+  // `rest`.
   drew(drawn) {
     const ask = this.chasing && (this.wantEnd || drawn !== this.drawn);
     const settle = ask && !this.settling;
@@ -572,7 +676,9 @@ export class Scroll {
     this.wantEnd = false;
     this.settling = false;
     this.drawn = drawn;
-    return { ask, settle, check: this.pinned };
+    const check = this.pinned && !this.resting;
+    if (check) this.resting = true;
+    return { ask, settle, check };
   }
 
   // The log brought something new.

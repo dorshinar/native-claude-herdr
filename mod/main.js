@@ -638,10 +638,23 @@ export default class MyClaude extends View {
 
   // The layout has said its sizes, or would have by now had anything changed: scroll.js
   // looks where that leaves the view (`laid` there).
-  laidSoon(cx, ms = 0) {
-    cx.timer.after(ms, cx => {
-      if (this.pos.laid()) cx.notify();
+  laidSoon(cx) {
+    cx.timer.after(0, cx => {
+      const { redraw, check } = this.pos.laid(Date.now());
+      if (redraw) cx.notify();
+      if (check) this.restSoon(cx);
     });
+  }
+
+  // A fold or a jump leaves the view where the layout puts it, and a layout may take a
+  // few passes: scroll.js looks when the sizes have stopped coming (`rest` there).
+  restSoon(cx) {
+    const tick = cx => {
+      const { redraw, again } = this.pos.rest(Date.now());
+      if (redraw) cx.notify();
+      if (again) cx.timer.after(60, tick);
+    };
+    cx.timer.after(130, tick);
   }
 
   // A pointer event reached the box around the scroll area. Over the rows the area heard
@@ -2447,9 +2460,8 @@ export default class MyClaude extends View {
     // view would not move. For the frame that asks, the message's box is made as tall as
     // the view: bringing that into sight puts the message at the top edge. The next frame
     // gives the box its own height back.
-    const keyed = pos.keyRow(view, Date.now());
+    const keyed = pos.keyRow(view);
     if (keyed === TOP) this.scroll.scroll_to_item(0);
-    if (pos.again) cx.timer.after(pos.again, cx => cx.notify());
     // The find bar brings a row to the top edge the same way. The box is exactly as tall
     // as the view, not at least: its row may be taller than the view. It also marks the
     // rows that hold its text, by the box's own style: an element more around a row would
@@ -2463,6 +2475,16 @@ export default class MyClaude extends View {
         : wrap(row);
       names[kids.length] = view.ids[index];
       if (index !== stretch) return void kids.push(box);
+      // With `into` px of the row above the edge (the view goes back to where it was
+      // read): the child before it is as much taller for this frame, so the box starts
+      // that much lower, and the view stays there when both have their own height back.
+      const into = index === keyed ? pos.into : 0;
+      if (into > 0) {
+        const before = kids.length - 1;
+        kids[before] = before
+          ? kids[before].pb(into)
+          : div().id(`${this.key}-top`).w_full().h(16 + into).flex_none();
+      }
       this.scroll.scroll_to_item(kids.length);
       pos.atTop(kids.length, true);
       kids.push(box.h(tall).flex_none().overflow_hidden());
@@ -2544,7 +2566,7 @@ export default class MyClaude extends View {
     const end = pos.drew(drawn);
     if (end.ask) this.scroll.scroll_to_item(endIndex);
     if (end.settle) this.settleSoon(cx);
-    if (end.check) this.laidSoon(cx, 150);
+    if (end.check) this.restSoon(cx);
     // Frames are noted once the `stats` command asked for them (how the end was followed).
     if (this.trace) {
       this.trace.push([Date.now() % 100000, drawn, end.ask ? 1 : 0, endIndex, Date.now() - began]);

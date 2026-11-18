@@ -99,6 +99,7 @@ test('wired: the keys walk the messages of the person', async () => {
   assert.equal(d.seen.end, d.tall); // room for the last message to reach the top
   d.run(100);
   assert.equal(d.seen.stretched, null); // its own height again
+  d.run(300);
   assert.equal(d.seen.latest, true); // ten rows under it: the end is out of view
   await d.command('scroll:prev');
   assert.deepEqual(d.sent(), [22]);
@@ -182,17 +183,21 @@ test('wired: "Show earlier" draws more, then pages; "Show later" comes back', ()
   assert.equal(d.atEnd(), true);
 });
 
-test('wired: after "Show earlier" a small wheel movement does not snap to the end', () => {
-  // The button can be reached without the wheel (the scrollbar, a short window).
+test('wired: "Show earlier" reached with the end in view leaves the view at the end', () => {
+  // The button can be reached without leaving the end (a short window, a tall pane).
   const d = drive(conversation(300));
   d.run(2000);
+  const read = d.place();
   d.click('earlier');
   d.run(500);
+  assert.equal(d.seen.earlier, 220);
+  assert.deepEqual(d.place(), read);
+  assert.equal(d.atEnd(), true);
+  assert.equal(d.seen.latest, false);
+  // And it goes on following.
   d.sent();
-  d.scroll(2);
-  d.scroll(-2);
-  assert.equal(d.seen.latest, true);
-  assert.deepEqual(d.sent(), []);
+  d.news(conversation(1, { tag: 'n' }));
+  assert.deepEqual(d.sent(), [d.seen.last]);
 });
 
 const NEEDLES = {
@@ -506,6 +511,73 @@ test('wired: rows that come while scrolled away add to the distance', () => {
   assert.equal(d.atEnd(), true);
 });
 
+// Long text is laid out a few px tall for one pass when the rows around it change: the
+// kit pulls the view back inside the short content, and leaves it there.
+function long(d, ...ids) {
+  for (const id of ids) d.heights.set(id, 2000);
+  d.draw();
+  d.run(600);
+  return d;
+}
+
+test('wired: a view that is away stays on what is read while long text is laid out short', () => {
+  const d = long(drive(conversation(100), { collapse: true }), 'a75', 'a88');
+  d.run(2000);
+  assert.equal(d.atEnd(), true);
+  d.scroll(700); // into the long row
+  const read = d.place();
+  assert.equal(read.id, 'a88');
+  d.sent();
+  // Rows come: the long rows are 10 px for a pass, and the kit pulls the view back.
+  d.news(more(2, 'a'));
+  assert.notDeepEqual(d.place(), read);
+  d.run(600);
+  assert.deepEqual(d.place(), read);
+  assert.equal(d.seen.latest, true);
+  assert.equal(d.sent().includes(d.seen.last), false);
+  // The same while the view is kept by the keys, and after a fold.
+  d.news(more(1, 'b'));
+  d.run(600);
+  assert.deepEqual(d.place(), read);
+  d.fold('a95', 300);
+  d.run(600);
+  assert.deepEqual(d.place(), read);
+  assert.equal(d.v.pos.following, false);
+});
+
+test('wired: a fold at the end stays put where long text is laid out short', () => {
+  const d = long(drive(conversation(100), { collapse: true }), 'a91');
+  d.run(2000);
+  assert.equal(d.atEnd(), true);
+  const read = d.place();
+  d.fold('a99', 400);
+  d.run(600);
+  assert.deepEqual(d.place(), read);
+  assert.equal(d.seen.latest, true);
+  d.scroll(-300);
+  assert.equal(d.seen.latest, false);
+  d.run(600);
+  assert.equal(d.atEnd(), true);
+});
+
+test('wired: "Show earlier" keeps the place to the px, long text or not', () => {
+  const d = long(drive(conversation(300), { collapse: true }), 'a262', 'a255', 'a231');
+  d.run(2000);
+  d.drag(40); // the button half out of view
+  const read = d.place();
+  d.click('earlier');
+  d.run(800);
+  assert.equal(d.seen.earlier, 220);
+  assert.deepEqual(d.place(), read);
+  assert.equal(d.seen.stretched, null);
+  d.drag(1900); // in the middle of a long row
+  const deep = d.place();
+  assert.equal(deep.into > 200, true);
+  d.news(more(3, 'c'));
+  d.run(800);
+  assert.deepEqual(d.place(), deep);
+});
+
 test('wired: the keys go on into the rows before the ones drawn, and back', async () => {
   const d = drive(conversation(300));
   d.run(2000);
@@ -630,7 +702,10 @@ test('wired: whatever is done, "Latest" shows exactly while the end is out of vi
   };
   const words = {};
   for (let i = 3; i < 260; i += 17) words[i] = `needle ${i}`;
-  const d = drive(conversation(260, { words }));
+  // Some rows are long text, laid out short for a pass whenever the rows drawn change.
+  const d = drive(conversation(260, { words }), { collapse: true });
+  for (let i = 5; i < 260; i += 9) d.heights.set(`a${i}`, 700 + 100 * (i % 7));
+  d.draw();
   d.run(2000);
   let n = 0;
   const done = [];
@@ -654,7 +729,12 @@ test('wired: whatever is done, "Latest" shows exactly while the end is out of vi
     } else if (what === 5) {
       n += 1;
       did += 'news';
+      d.run(600);
+      const read = d.v.pos.following ? null : d.place();
       d.news(more(1 + rnd(3), `r${n}`));
+      d.run(600);
+      // Rows that come under a view that is elsewhere leave it on what is read.
+      if (read) assert.deepEqual(d.place(), read, `${done.slice(-6).join('; ')}; ${did}`);
     } else if (what < 10) {
       const key = ['prev', 'prev', 'next', 'top', 'bottom'][rnd(5)];
       did += `key ${key}`;
@@ -697,19 +777,34 @@ test('wired: whatever is done, "Latest" shows exactly while the end is out of vi
 // and tell it what they drew, on a scroll area that does what the kit's does (Area).
 
 const { MAX_ROWS, Scroll, TOP, WINDOW } = await import('../mod/scroll.js');
-const { Area } = await import('./drive.mjs');
+const { Area, LONG, SHORT } = await import('./drive.mjs');
 
 const VIEW = 500;
 
 // A conversation of `count` rows of 100 px (row i is `r<i>`, every tenth the person's),
-// drawn and following. `w.heights` names the rows that are taller or shorter.
-function world(count = 200, scale) {
+// drawn and following. `w.heights` names the rows that are taller or shorter. `collapse`:
+// long rows are laid out short for one pass when the rows drawn change (see Area).
+function world(count = 200, scale, collapse = false) {
   const s = new Scroll();
   const area = new Area(VIEW, scale);
   const heights = new Map();
   let now = 0;
   let shape = '';
   let rev = 0;
+  let drawnRows = '';
+  let endWas = null;
+  let whole = null; // the layout pass that follows a short one
+  const say = laid => {
+    const next = laid.join(',');
+    if (next === shape) return false;
+    shape = next;
+    s.view(VIEW);
+    // The room under the end says its height only when that changed (see Area).
+    const last = laid.length - 1;
+    laid.forEach((h, n) => (n === last && h === endWas ? null : s.sized(n, h)));
+    endWas = laid[last];
+    return s.laid(now).redraw;
+  };
   const w = {
     s,
     area,
@@ -732,7 +827,7 @@ function world(count = 200, scale) {
         ids.push(`r${i}`);
       }
       const sent = w.sending.splice(0);
-      const row = s.keyRow({ users, ids, from }, now);
+      const row = s.keyRow({ users, ids, from });
       if (row === TOP) sent.push(0);
       const names = [null];
       if (from > 0) names.push(null); // "Show earlier"
@@ -760,32 +855,42 @@ function world(count = 200, scale) {
       w.names = names;
       w.from = from;
       w.skip = skip;
-      const laid = names.map((id, n) => {
-        if (n === 0) return 16;
+      const tallOf = (id, n, short) => {
+        const more = n === stretched - 1 ? s.into : 0;
+        if (n === 0) return 16 + more;
         if (n === names.length - 1) return end;
         if (n === stretched) return VIEW;
-        return heights.get(id) ?? 100;
-      });
-      area.layout(laid, sent);
-      const next = laid.join(',');
-      let again = stretched >= 0 || s.again > 0;
-      if (next !== shape) {
-        shape = next;
-        s.view(VIEW);
-        laid.forEach((h, n) => s.sized(n, h));
-        again = s.laid() || again;
-      } else if (drew.check) again = s.laid() || again;
+        const own = heights.get(id) ?? 100;
+        return (short && id != null && own >= LONG ? SHORT : own) + more;
+      };
+      const rowsNow = names.join(',');
+      const short = collapse && rowsNow !== drawnRows;
+      drawnRows = rowsNow;
+      area.layout(names.map((id, n) => tallOf(id, n, short)), sent);
+      let again = say(area.heights) || stretched >= 0;
+      // The pass that lays long rows out whole comes by itself, a moment later.
+      whole = short ? names.map((id, n) => tallOf(id, n, false)) : null;
+      if (whole) {
+        now += 70;
+        area.layout(whole, []);
+        again = say(whole) || again;
+      }
       return again;
     },
     // Frames until the pane would ask for no more, the clock moving as its timers would;
     // then the app has painted.
     draw() {
-      for (let n = 0; n < 40; n += 1) {
-        if (!w.frame()) {
-          area.paint();
-          return w;
-        }
+      for (let n = 0; n < 60; n += 1) {
+        const again = w.frame();
         now += 100;
+        if (again) continue;
+        // The pane's timer for `rest` runs while scroll.js waits for it.
+        if (s.resting) {
+          const rest = s.rest(now);
+          if (rest.redraw || rest.again) continue;
+        }
+        area.paint();
+        return w;
       }
       throw new Error('frames without end');
     },
@@ -843,7 +948,7 @@ function world(count = 200, scale) {
       s.goTo(row);
       if (w.names.includes(`r${row}`) && !s.floor) {
         s.holdHere();
-        s.bring = { id: `r${row}`, left: 1, next: 0 }; // findProbe names the row itself
+        s.bring = { id: `r${row}`, into: 0 }; // findProbe names the row itself
         return w.draw();
       }
       s.holdAt(row, below);
@@ -864,12 +969,17 @@ function world(count = 200, scale) {
       s.reshaped();
       return w.draw();
     },
-    // The row that is first on screen.
+    // The row that is first on screen, and how many px of it are above the edge.
     first() {
+      return w.place()?.id ?? null;
+    },
+    place() {
       let y = 0;
       for (let n = 0; n < area.heights.length; n += 1) {
+        const top = y;
         y += area.heights[n];
-        if (w.names[n] != null && y > area.top + 1) return w.names[n];
+        if (w.names[n] != null && y > area.top + 1)
+          return { id: w.names[n], into: Math.max(0, Math.round(area.top - top)) };
       }
       return null;
     },
@@ -959,6 +1069,7 @@ test('scroll: the view is never taken for further than there is to scroll', () =
   // A child's height reported for a frame that is gone is not counted.
   s.sized(300, 5000);
   s.laid();
+  s.rest(1e9);
   assert.equal(s.total, area.total);
   // Nothing laid out yet: nothing to scroll, and the pane follows.
   const blank = new Scroll();
@@ -1038,6 +1149,46 @@ test('scroll: events that come before the app has painted show the view where it
   holds(other, 'another wheel, down');
 });
 
+test('scroll: long text laid out short for a pass moves nothing for good', () => {
+  const w = world(100, undefined, true);
+  const { s, area } = w;
+  w.heights.set('r75', 2000).set('r88', 2000);
+  w.draw();
+  w.scroll(700);
+  const read = w.place();
+  assert.equal(read.id, 'r88');
+  // The short pass, by hand: the kit pulls the view back, and nothing is concluded from
+  // it, neither that the end is in view nor where the row read has gone.
+  const whole = area.heights.slice();
+  const short = whole.map((h, n) => (w.names[n] && h >= LONG ? SHORT : h));
+  area.layout(short, []);
+  short.forEach((h, n) => s.sized(n, h));
+  assert.deepEqual(s.laid(1000), { redraw: false, check: true });
+  assert.equal(s.top, area.top);
+  assert.equal(s.following, false);
+  assert.equal(s.bring, null);
+  assert.deepEqual(s.rest(1050), { redraw: false, again: true });
+  // The whole pass: the view is not where it was read, the next frame puts it back.
+  area.layout(whole, []);
+  whole.forEach((h, n) => s.sized(n, h));
+  assert.deepEqual(s.laid(1070), { redraw: true, check: false });
+  assert.deepEqual(s.bring, s.spot);
+  w.draw();
+  assert.deepEqual(w.place(), read);
+  holds(w, 'put back');
+  // Rows come, a fold opens, the window turns a page: the same.
+  w.news(3);
+  assert.deepEqual(w.place(), read);
+  w.fold('r99', 300);
+  assert.deepEqual(w.place(), read);
+  holds(w, 'rows and a fold');
+  // A row that really became short (a thought folded) is taken for what it is when no
+  // other pass follows.
+  w.fold('r88', 30);
+  assert.equal(s.following, true); // what was under it fits in the view now
+  holds(w, 'folded for good');
+});
+
 test('scroll: a fold stays where it was clicked, whatever it does to the end', () => {
   const w = world();
   const { s, area } = w;
@@ -1065,11 +1216,32 @@ test('scroll: a fold stays where it was clicked, whatever it does to the end', (
   w.fold(w.first(), 700);
   assert.equal(w.away(), away + 600);
   holds(w, 'opened above the end');
-  // A click that changes nothing says nothing: the pane asks all the same.
+  // A click that changes nothing says nothing: the pane looks all the same, a moment on.
   s.reshaped();
   assert.equal(s.drew(s.drawn).check, true);
-  s.laid();
+  assert.equal(s.drew(s.drawn).check, false); // one timer
+  assert.deepEqual(s.rest(1e9), { redraw: false, again: false });
   holds(w, 'a fold with nothing in it');
+  // A layout that takes two passes: the fold's row grows after the first sizes are in.
+  // Nothing goes after the end between them.
+  w.scroll(-1e6);
+  const before = area.top;
+  s.reshaped();
+  assert.equal(s.drew(s.drawn).check, true);
+  s.sized(0, 16);
+  assert.equal(s.laid(5000).redraw, false); // the first pass says what was there before
+  assert.equal(s.following, true);
+  const grown = area.heights.map((h, n) => (n === w.names.length - 2 ? 900 : h));
+  area.layout(grown, []);
+  grown.forEach((h, n) => s.sized(n, h));
+  assert.equal(s.laid(5050).redraw, false); // the second: the row has grown
+  assert.equal(s.drew(s.drawn).ask, false);
+  assert.deepEqual(s.rest(5100), { redraw: false, again: true }); // sizes came just now
+  // No more of them: the end is out of view, "Latest" shows.
+  assert.deepEqual(s.rest(5200), { redraw: true, again: false });
+  assert.equal(area.top, before);
+  assert.equal(s.following, false);
+  assert.equal(s.pinned, false);
 });
 
 test('scroll: rows that come while the view is elsewhere push nothing off the top', () => {
@@ -1354,8 +1526,8 @@ test('scroll: the end is asked for only while following, and again while rows se
   s.reshaped();
   assert.deepEqual(s.drew('c'), { ask: false, settle: false, check: true });
   // Away from the end: nothing asks.
+  s.rest(1e9);
   s.leave();
-  s.pinned = false;
   s.news();
   assert.deepEqual(s.settleTick(3100), { redraw: false, again: true });
   assert.deepEqual(s.settleTick(4100), { redraw: false, again: false });
@@ -1372,7 +1544,7 @@ test('scroll: the end is asked for only while following, and again while rows se
     []
   );
   w.area.heights.forEach((h, n) => w.s.sized(n, h));
-  assert.equal(w.s.laid(), true);
+  assert.deepEqual(w.s.laid(), { redraw: true, check: false });
   w.draw();
   assert.equal(w.asks, asks + 1);
   holds(w, 'text grew');
@@ -1385,7 +1557,10 @@ test('scroll: whatever is done in whatever order, the same things hold', () => {
     seed = (seed * 1103515245 + 12345) & 0x7fffffff;
     return seed % n;
   };
-  const w = world(200);
+  // Some rows are long text, laid out short for a pass whenever the rows drawn change.
+  const w = world(200, undefined, true);
+  for (let i = 3; i < 400; i += 11) w.heights.set(`r${i}`, 700 + 100 * (i % 6));
+  w.draw();
   const { s } = w;
   const find = () => w.find(rnd(w.count), rnd(20));
   const steps = [
@@ -1399,7 +1574,12 @@ test('scroll: whatever is done in whatever order, the same things hold', () => {
     ['page', () => w.page(rnd(2) ? 'earlier' : 'later')],
     ['find', find],
     ['close', () => (s.release(), w.draw())],
-    ['news', () => w.news(1 + rnd(6))],
+    ['news', () => {
+      // Rows that come under a view that is elsewhere leave it on what is read.
+      const read = s.following ? null : w.place();
+      w.news(1 + rnd(6));
+      if (read) assert.deepEqual(w.place(), read, 'rows came');
+    }],
     ['fold', () => {
       const rows = w.names.filter(Boolean);
       w.fold(rows[rnd(rows.length)], [30, 100, 250, 1200][rnd(4)]);

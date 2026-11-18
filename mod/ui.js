@@ -197,3 +197,25 @@ export function iconButton(
     .on_click(onClick)
     .child(icon(name, glyph));
 }
+
+// A small button with a word on it.
+export function textButton(id, label, t, onClick, { tone, active } = {}) {
+  return div()
+    .id(id)
+    .h(22)
+    .px(8)
+    .flex()
+    .flex_none()
+    .items_center()
+    .rounded(5)
+    .cursor_pointer()
+    .border_1()
+    .border_color(active ? (tone ?? t.accent) : t.line)
+    .text_size(SIZE.tiny)
+    .text_color(tone ?? (active ? t.foreground : t.muted))
+    .when(Boolean(active), el => el.bg(t.selected))
+    .hover(s => s.bg(t.hover).text_color(tone ?? t.foreground))
+    .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
+    .on_click(onClick)
+    .child(label);
+}

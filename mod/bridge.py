@@ -655,6 +655,7 @@ class Daemon:
         self.stopping = False
         self.exit = None
         self.spawns = 0
+        self.up = threading.Event()  # set once claude was started, or could not be
         self.busy_since = None
         self.background = 0
         self.env = None
@@ -735,6 +736,7 @@ class Daemon:
         self.spawns += 1
         self.pending.clear()
         self.state = "starting"
+        self.up.clear()
         self.exit = None
         if resume:
             self.replay_history(resume)
@@ -757,7 +759,9 @@ class Daemon:
             self.note("exit", error="cannot start claude: %s" % e)
             self.say("cannot start claude: %s" % e)
             self.save()
+            self.up.set()
             return
+        self.up.set()
         proc = self.proc
         threading.Thread(target=self.read_stdout, args=(proc,), daemon=True).start()
         threading.Thread(target=self.read_stderr, args=(proc,), daemon=True).start()
@@ -788,6 +792,10 @@ class Daemon:
         self.note("history_end", session_id=session_id, title=title, cost=(extras.get("cost-state") or {}).get("totalCostUSD"))
 
     def write(self, obj):
+        # A message that arrives while Claude is being started (the history is read and
+        # the shell's environment asked for first) waits for it.
+        if self.state == "starting" and not self.up.is_set():
+            self.up.wait(45)
         proc = self.proc
         if not proc or proc.poll() is not None:
             raise RuntimeError("claude is not running")
@@ -1300,9 +1308,11 @@ def cmd_ensure(slot, args):
                 pass
             time.sleep(0.5)
     old = read_json(os.path.join(d, "meta.json"), {}) or {}
-    opts = dict(old.get("opts") or {})
-    if args.get("opts"):
-        opts.update(json.loads(base64.b64decode(args["opts"]).decode("utf-8")))
+    # The options a pane was opened with are where a slot starts; what was chosen in the
+    # pane since (mode, model) is kept in meta and outlives them, unless a restart says so.
+    given = json.loads(base64.b64decode(args["opts"]).decode("utf-8")) if args.get("opts") else {}
+    kept = dict(old.get("opts") or {})
+    opts = dict(kept, **given) if args.get("restart") or not old.get("session_id") else dict(given, **kept)
     cwd = args.get("cwd") or opts.get("cwd") or old.get("cwd") or os.path.expanduser("~")
     cwd = os.path.abspath(os.path.expanduser(cwd))
     if not os.path.isdir(cwd):

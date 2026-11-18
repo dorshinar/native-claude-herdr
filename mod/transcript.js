@@ -14,13 +14,14 @@ import {
   resultText,
 } from './tools.js';
 import {
-  SIZE,
   alpha,
   cost,
   duration,
   icon,
   oneLine,
   plural,
+  SIZE,
+  textButton,
   tokens,
 } from './ui.js';
 import { pastFor } from './verbs.js';
@@ -520,8 +521,16 @@ function statusGlyph(v, row, d) {
   if (row.state === 'error') return icon('x', 14, t.bad);
   if (row.state === 'denied') return icon('x', 14, t.muted);
   if (row.state === 'interrupted') return icon('minus', 14, t.muted);
-  if (row.state === 'done') return icon(d.icon, 14, t.muted);
+  if (row.state === 'done' && !d.running) return icon(d.icon, 14, t.muted);
   return icon('spinner', 14, t.working ?? t.accent).spin(900);
+}
+
+// Whether an agent's last words, already among its rows, are its report.
+function saidLast(kids, report) {
+  for (let i = kids.length - 1; i >= 0; i -= 1)
+    if (kids[i].kind === 'text')
+      return String(kids[i].text ?? '').trim() === String(report).trim();
+  return false;
 }
 
 export function toolRow(v, row, depth = 0) {
@@ -613,6 +622,20 @@ export function toolRow(v, row, depth = 0) {
       el.child(
         div().flex_none().text_size(SIZE.tiny).text_color(t.dim).child(elapsed)
       )
+    )
+    // What Ctrl+B is in the terminal, for a command or agent that takes its time.
+    .when(
+      depth === 0 &&
+        row.state === 'running' &&
+        !d.background &&
+        (row.name === 'Bash' || d.body === 'agent') &&
+        Date.now() - (began ?? Date.now()) > 4000,
+      el =>
+        el.child(
+          textButton(`${id}-to-bg`, 'background', t, (_e, cx) =>
+            cx.spawn(async cx => v.toBackground(row.id, cx))
+          )
+        )
     )
     .child(icon(open ? 'chevron-down' : 'chevron-right', 11, t.dim));
   let col = v_flex().w_full().child(head);
@@ -803,9 +826,29 @@ function toolBody(v, row, d, id, depth) {
       const out = err || d.output;
       if (out && out.trim())
         parts.push(pre(v, `${id}-out`, out, { tone: err ? t.bad : t.muted }));
-      else if (row.result)
+      else if (row.result && !d.background)
         parts.push(
           div().text_size(SIZE.tiny).text_color(t.dim).child('(no output)')
+        );
+      if (d.background && d.taskId)
+        parts.push(
+          h_flex()
+            .gap(8)
+            .items_center()
+            .text_size(SIZE.tiny)
+            .text_color(t.dim)
+            .child(
+              div().child(
+                d.running
+                  ? 'Runs in the background.'
+                  : 'Ran in the background.'
+              )
+            )
+            .child(
+              textButton(`${id}-bg-out`, 'Output', t, (_e, cx) =>
+                v.openTasks(cx, d.taskId)
+              )
+            )
         );
       return parts.length ? v_flex().w_full().gap(4).children(parts) : null;
     }
@@ -989,7 +1032,12 @@ function toolBody(v, row, d, id, depth) {
         .when(Boolean(err), el =>
           el.child(pre(v, `${id}-err`, err, { tone: t.bad }))
         )
-        .when(Boolean(d.report) && row.state === 'done' && depth === 0, el =>
+        .when(
+          Boolean(d.report) &&
+            row.state === 'done' &&
+            depth === 0 &&
+            !saidLast(kids, d.report),
+          el =>
           el.child(
             div()
               .w_full()

@@ -71,11 +71,11 @@ function bindKeys(cx) {
 // Commands the pane answers itself; the rest go to Claude Code as typed.
 // Claude Code commands that are screens of its terminal UI and not offered to a host.
 const SCREENS = new Set([
-  'add-dir', 'agents', 'bashes', 'bug', 'chrome', 'diff', 'doctor', 'feedback', 'hooks', 'ide',
+  'add-dir', 'agents', 'bug', 'chrome', 'diff', 'doctor', 'feedback', 'hooks', 'ide',
   'install-github-app', 'login', 'logout', 'memory', 'mobile', 'plugin', 'plugins', 'powerup',
   'privacy-settings', 'release-notes', 'remote-env', 'rewind', 'checkpoint', 'sandbox', 'skills',
-  'stats', 'statusline', 'tasks', 'teleport', 'terminal-setup', 'theme', 'todos', 'undo', 'vim',
-  'workflows', 'export', 'permissions', 'allowed-tools', 'background', 'bg', 'branch', 'btw',
+  'stats', 'statusline', 'teleport', 'terminal-setup', 'theme', 'todos', 'undo', 'vim',
+  'workflows', 'permissions', 'allowed-tools', 'branch', 'btw',
 ]);
 
 export const LOCAL = [
@@ -115,6 +115,33 @@ export const LOCAL = [
   {
     name: 'terminal',
     description: 'Continue this conversation in a terminal beside the pane',
+    hint: '',
+    local: true,
+  },
+  {
+    name: 'export',
+    description: 'Copy the whole conversation as text, and save it to a file',
+    hint: '',
+    local: true,
+  },
+  {
+    name: 'tasks',
+    aliases: ['bashes'],
+    description: 'Background commands and agents: output, stop',
+    hint: '',
+    local: true,
+  },
+  {
+    name: 'background',
+    aliases: ['bg'],
+    description: 'Let what Claude waits for go on in the background',
+    hint: '',
+    local: true,
+  },
+  {
+    name: 'usage',
+    aliases: ['cost'],
+    description: 'Cost and tokens of this session, plan limits',
     hint: '',
     local: true,
   },

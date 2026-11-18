@@ -178,6 +178,25 @@ function note(state, at, level, text, subtype, extra) {
   });
 }
 
+// The line that says background work ended. Claude Code reports it twice (an event, and
+// the message Claude is given): the nth of each for a task is the same news.
+function taskNote(state, at, id, nth, text, status) {
+  if (!id) return note(state, at, 'info', text, 'task', { status });
+  const key = `tasknote:${id}:${nth}`;
+  const had = state.byId.get(key);
+  if (had) return had;
+  return add(state, {
+    id: key,
+    kind: 'notice',
+    level: status === 'failed' ? 'error' : 'info',
+    text: String(text),
+    subtype: 'task',
+    status: status ?? null,
+    task: id,
+    at,
+  });
+}
+
 function textOf(content) {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
@@ -686,15 +705,23 @@ function user(state, d, at, historical) {
       at,
     });
   }
-  const task = tag(text, 'task-notification');
-  if (task !== null) {
-    return void note(
+  const told = tag(text, 'task-notification');
+  if (told !== null) {
+    const id = tag(told, 'task-id');
+    const record = id ? (state.tasks.get(id) ?? { id }) : null;
+    if (record) {
+      state.tasks.set(id, record);
+      record.told = (record.told ?? 0) + 1;
+      const report = tag(told, 'result');
+      if (report && !record.report) record.report = report;
+    }
+    return void taskNote(
       state,
       at,
-      'info',
-      tag(task, 'summary') ?? 'A background task finished',
-      'task',
-      { status: tag(task, 'status') }
+      id,
+      record?.told ?? 0,
+      tag(told, 'summary') ?? 'A background task finished',
+      tag(told, 'status')
     );
   }
   if (
@@ -946,6 +973,8 @@ function system(state, d, at) {
         toolId: d.tool_use_id ?? null,
         description: d.description,
         type: d.subagent_type ?? d.task_type ?? null,
+        kind: d.task_type ?? null,
+        hidden: Boolean(d.skip_transcript),
         background: Boolean(d.is_backgrounded),
         status: 'running',
         startedAt: at,
@@ -955,24 +984,53 @@ function system(state, d, at) {
       return;
     case 'task_progress':
       task(state, d.task_id, {
-        description: d.description,
+        progress: d.description,
         last: d.last_tool_name ?? null,
         usage: d.usage ?? null,
         summary: d.summary ?? null,
       });
       return;
-    case 'task_updated':
-      task(state, d.task_id, d.patch ?? {});
+    case 'task_updated': {
+      const patch = { ...(d.patch ?? {}) };
+      if (patch.is_backgrounded) patch.background = true;
+      if (patch.status === 'killed') patch.status = 'stopped';
+      task(state, d.task_id, patch);
       return;
-    case 'task_notification':
+    }
+    case 'task_notification': {
+      const before = state.tasks.get(d.task_id) ?? {};
+      const agent = before.kind === 'local_agent' || Boolean(d.summary_is_report);
       task(state, d.task_id, {
+        id: d.task_id,
+        toolId: d.tool_use_id ?? null,
         status: d.status ?? 'completed',
         summary: d.summary ?? null,
+        report: d.summary_is_report ? d.summary : null,
         usage: d.usage ?? null,
         endedAt: at,
         output: d.output_file ?? null,
+        noted: (before.noted ?? 0) + 1,
       });
+      const now = state.tasks.get(d.task_id);
+      // Work Claude waited for shows its end on its own row; background work gets a line.
+      if (now?.background && !now.hidden) {
+        const how =
+          d.status === 'failed' ? 'failed' : d.status === 'stopped' ? 'was stopped' : 'finished';
+        taskNote(
+          state,
+          at,
+          d.task_id,
+          now.noted,
+          agent
+            ? `Agent "${now.description ?? 'task'}" ${how}`
+            : d.summary && d.summary !== now.description
+              ? d.summary
+              : `Background command "${now.description ?? 'task'}" ${how}`,
+          d.status ?? 'completed'
+        );
+      }
       return;
+    }
     case 'background_tasks_changed':
       state.background = d.tasks ?? [];
       return;

@@ -245,6 +245,24 @@ export class Session {
     return this.starting;
   }
 
+  // A conversation that was put to sleep (nobody looked for a while, or it went on in a
+  // terminal) stays asleep when its pane opens: the log is shown as it was left, and the
+  // first message wakes it. Asked once per pane; anything else is started.
+  async asleep() {
+    if (this.peeked || this.resume) return false;
+    this.peeked = true;
+    try {
+      const status = await bridgeJson(this.machine, ['status', this.slot], 20000);
+      return (
+        status.alive === false &&
+        status.meta?.state === 'stopped' &&
+        Boolean(status.meta?.session_id)
+      );
+    } catch {
+      return false;
+    }
+  }
+
   // Starts the daemon as an hc terminal on its machine: herdr-core keeps a terminal alive
   // across ssh drops and app restarts, and ends what a plain remote exec leaves behind.
   // The terminal has no Herdr labels, so no screen shows it; `hc read mc-<slot>` does.
@@ -286,7 +304,7 @@ export class Session {
       try {
         if (this.link !== 'live') {
           this.phase = 'ensure';
-          await this.ensure();
+          if (!(await this.asleep())) await this.ensure();
           this.link = 'live';
           this.error = null;
           cx.notify();
@@ -433,9 +451,10 @@ export class Session {
   }
 
   // One command for the daemon; restarts a daemon that is gone, once.
-  async send(cmd, timeout = 30000) {
+  async send(cmd, timeout = 30000, { revive = true } = {}) {
     const args = ['send', this.slot, b64(JSON.stringify(cmd))];
     let reply = await bridgeJson(this.machine, args, timeout);
+    if (reply.dead && !revive) return reply;
     if (reply.dead) {
       await this.ensure();
       this.wake?.();

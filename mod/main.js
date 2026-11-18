@@ -46,6 +46,7 @@ import {
   isBusy,
   lastOf,
 } from './store.js';
+import { sheetKey, sheetView } from './sheets.js';
 import { recentRows, userBubble } from './transcript.js';
 import { Session, bridgeJson, fetchBlob, newUuid } from './transport.js';
 import {
@@ -91,8 +92,11 @@ export default class MyClaude extends View {
     this.scroll = ScrollHandle.new();
     this.size = { width: 0, height: 0 };
     this.error = null;
-    this.sheet = null; // "resume" | "status" | "help": what covers the transcript
+    this.sheet = null; // a name from sheets.js: what covers the transcript
     this.sessions = null;
+    this.taskOpen = null; // the background task whose output the tasks sheet shows
+    this.taskOut = new Map(); // task id → { text, total, truncated, error, at }
+    this.usageInfo = null;
     this.sheetPick = 0;
     this.lastRender = 0;
     this.alert = null;
@@ -171,6 +175,15 @@ export default class MyClaude extends View {
         this.session.lastPollAt = Date.now();
         cx.spawn(async cx => this.session.run(cx));
       }
+      // The tasks sheet follows the output of the task it shows, and its clocks.
+      if (this.sheet === 'tasks') {
+        const id = this.taskOpen;
+        const out = id ? this.taskOut.get(id) : null;
+        // One read after the task ended brings its last lines.
+        if (id && (this.taskLive(id) || !out || out.live))
+          cx.spawn(async cx => this.readTask(id, cx));
+        cx.notify();
+      }
       if (isBusy(this.session.state)) cx.notify();
     });
   }
@@ -208,8 +221,10 @@ export default class MyClaude extends View {
   async close() {
     if (!this.session) return;
     this.session.close();
+    if (this.p.fixture) return;
     try {
-      await this.session.send({ op: 'detach' }, 2000);
+      // Never wake a daemon just to tell it nobody is looking.
+      await this.session.send({ op: 'detach' }, 2000, { revive: false });
     } catch {
       // The daemon stops itself when nobody reads its log.
     }
@@ -262,6 +277,7 @@ export default class MyClaude extends View {
       this.refreshSoon();
     }
     const busy = isBusy(s);
+    if (busy) this.handedOff = false;
     const ask = s.asks[0]?.id ?? null;
     // What a pane reads when it opens (a snapshot, a resumed history) is not news.
     const settled = Date.now() - (this.session.snapshotAt ?? 0) > 3000;
@@ -505,6 +521,8 @@ export default class MyClaude extends View {
       else {
         // One process per conversation: this pane's stops before the terminal's starts.
         await this.session.send({ op: 'stop' }).catch(() => {});
+        this.handedOff = true;
+        this.sticky();
         run('terminal.open', {
           argv: ['claude', '--resume', s.session.id],
           folder: this.cwd ?? undefined,
@@ -514,10 +532,146 @@ export default class MyClaude extends View {
     } else if (name === 'status' || name === 'help') {
       this.sheet = this.sheet === name ? null : name;
       if (this.sheet) this.sheetFocus.focus();
-    } else if (name === 'stop') await this.stop(cx);
+    } else if (name === 'tasks') this.openTasks(cx, null);
+    else if (name === 'background') await this.toBackground(null, cx);
+    else if (name === 'usage') {
+      this.sheet = 'usage';
+      this.usageInfo = null;
+      this.sheetFocus.focus();
+      cx.spawn(async cx => {
+        try {
+          const reply = await this.session.control(
+            { subtype: 'get_usage', skip_behaviors: true },
+            25
+          );
+          if (reply.response?.subtype === 'error')
+            throw new Error(reply.response.error);
+          this.usageInfo = reply.response?.response ?? {
+            error: 'no answer',
+          };
+        } catch (e) {
+          this.usageInfo = { error: String(e?.message ?? e) };
+        }
+        cx.notify();
+      });
+    } else if (name === 'export') await this.exportConversation(args, cx);
+    else if (name === 'stop') await this.stop(cx);
     else if (name === 'restart')
       await this.session.restart({ resume: true, reason: 'restart' });
     else if (name === 'context') await this.session.user({ text: '/context' });
+    cx.notify();
+  }
+
+  // -- background work ---------------------------------------------------------------------------
+
+  openTasks(cx, id) {
+    this.sheet = 'tasks';
+    this.sheetFocus.focus();
+    if (id) {
+      this.taskOpen = id;
+      cx.spawn(async cx => this.readTask(id, cx));
+    }
+    cx.notify();
+  }
+
+  toggleTask(id, cx) {
+    this.taskOpen = this.taskOpen === id ? null : id;
+    if (this.taskOpen) cx.spawn(async cx => this.readTask(id, cx));
+    cx.notify();
+  }
+
+  taskLive(id) {
+    return (this.session.state.background ?? []).some(b => b.task_id === id);
+  }
+
+  // The end of a shell task's output; an agent's report is already in the state.
+  async readTask(id, cx) {
+    const task = this.session.state.tasks.get(id);
+    if (task?.kind === 'local_agent' || this.taskReading === id) return;
+    this.taskReading = id;
+    const live = this.taskLive(id);
+    try {
+      const reply = await this.session.control(
+        { subtype: 'get_task_output', task_id: id },
+        10
+      );
+      const r = reply.response;
+      if (r?.subtype === 'error') throw new Error(r.error);
+      this.taskOut.set(id, {
+        text: r?.response?.output ?? '',
+        total: r?.response?.total_bytes ?? 0,
+        truncated: Boolean(r?.response?.truncated),
+        live,
+        at: Date.now(),
+      });
+    } catch (e) {
+      if (!this.taskOut.get(id)?.text)
+        this.taskOut.set(id, { error: String(e?.message ?? e), at: Date.now() });
+    }
+    this.taskReading = null;
+    cx.notify();
+  }
+
+  async stopTask(id, cx) {
+    try {
+      const reply = await this.session.control(
+        { subtype: 'stop_task', task_id: id },
+        10
+      );
+      if (reply.response?.subtype === 'error')
+        throw new Error(reply.response.error);
+    } catch (e) {
+      this.error = `Could not stop it: ${e?.message ?? e}`;
+    }
+    cx.notify();
+  }
+
+  // What Ctrl+B does in the terminal: a command or agent Claude waits for goes on in the
+  // background and the turn continues.
+  async toBackground(toolId, cx) {
+    try {
+      const reply = await this.session.control(
+        toolId
+          ? { subtype: 'background_tasks', tool_use_id: toolId }
+          : { subtype: 'background_tasks' },
+        10
+      );
+      if (reply.response?.subtype === 'error')
+        throw new Error(reply.response.error);
+    } catch (e) {
+      this.error = `Could not move it to the background: ${e?.message ?? e}`;
+    }
+    cx.notify();
+  }
+
+  // The conversation as text, the way /export writes it: to the clipboard and to a file
+  // in the app's folder on this computer.
+  async exportConversation(_args, cx) {
+    try {
+      const reply = await this.session.control(
+        { subtype: 'export_conversation' },
+        30
+      );
+      const r = reply.response;
+      if (r?.subtype === 'error') throw new Error(r.error);
+      const text = r?.response?.text ?? '';
+      if (!text.trim()) throw new Error('the conversation is empty');
+      const name = String(
+        r?.response?.default_filename ?? `conversation-${Date.now()}.txt`
+      ).replace(/[^\w.-]/g, '-');
+      const folder = `${appHome()}/data/my-claude/exports`;
+      await fs.mkdir(folder, { recursive: true });
+      await fs.writeFile(`${folder}/${name}`, text);
+      cx.write_to_clipboard(text);
+      notify({
+        title: 'Conversation exported',
+        body: `Copied to the clipboard. Saved in ${folder.replace(/^\/(Users|home)\/[^/]+/, '~')}`,
+        level: 'success',
+        timeout: 8000,
+      });
+    } catch (e) {
+      this.error = `Could not export: ${e?.message ?? e}`;
+    }
     cx.notify();
   }
 
@@ -903,7 +1057,7 @@ export default class MyClaude extends View {
             .text_size(SIZE.tiny)
             .text_color(t.accent)
             .tooltip('Background work of this session')
-            .on_click((_e, cx) => cx.spawn(async cx => this.runLocal('status', '', cx)))
+            .on_click((_e, cx) => this.openTasks(cx, null))
             .child(icon('layers', 11))
             .child(div().child(`${s.background.length} in background`))
         )
@@ -1219,7 +1373,9 @@ export default class MyClaude extends View {
       ? `Claude Code stopped (exit ${code})`
       : s.run.exit?.error
         ? `Claude Code did not start: ${s.run.exit.error}`
-        : 'This conversation is asleep. Send a message to wake it.';
+        : this.handedOff
+          ? 'This conversation went to a terminal. A message here brings it back: quit Claude there first.'
+          : 'This conversation is asleep. Send a message to wake it.';
     return v_flex()
       .id(`${this.key}-stopped`)
       .w_full()
@@ -1273,7 +1429,11 @@ export default class MyClaude extends View {
                   cx.notify();
                 })
               )
-              .child(div().child(failed ? 'Restart' : 'Wake'))
+              .child(
+                div().child(
+                  failed ? 'Restart' : this.handedOff ? 'Continue here' : 'Wake'
+                )
+              )
           )
       )
       .when(lines.length > 0, el =>
@@ -1288,283 +1448,11 @@ export default class MyClaude extends View {
   }
 
   sheetView(t) {
-    const s = this.session.state;
-    const frame = (title, body) =>
-      v_flex()
-        .id(`${this.key}-sheet`)
-        .w_full()
-        .max_w(720)
-        
-        .rounded(12)
-        .border_1()
-        .border_color(t.line)
-        .bg(t.popover ?? t.surface)
-        .shadow_lg()
-        .overflow_hidden()
-        .track_focus(this.sheetFocus)
-        .on_key_down((e, cx) => this.sheetKey(e, cx))
-        .child(
-          h_flex()
-            .w_full()
-            .h(36)
-            .px(12)
-            .gap(8)
-            .items_center()
-            .border_b(1)
-            .border_color(t.line)
-            .text_size(SIZE.small)
-            .child(
-              div().flex_1().font_medium().text_color(t.foreground).child(title)
-            )
-            .child(div().text_size(SIZE.tiny).text_color(t.dim).child('esc'))
-            .child(
-              iconButton(
-                `${this.key}-sheet-x`,
-                'x',
-                t,
-                (_e, cx) => {
-                  this.sheet = null;
-                  this.composer.focus();
-                  cx.notify();
-                },
-                { size: 22, glyph: 12 }
-              )
-            )
-        )
-        .child(body);
-    if (this.sheet === 'resume') {
-      const list = this.sessions;
-      const rows =
-        list === null
-          ? [
-              div()
-                .p(16)
-                .text_size(SIZE.small)
-                .text_color(t.dim)
-                .child('Reading sessions…'),
-            ]
-          : !list.length
-            ? [
-                div()
-                  .p(16)
-                  .text_size(SIZE.small)
-                  .text_color(t.dim)
-                  .child('No earlier conversations in this folder.'),
-              ]
-            : list.map((item, index) => {
-                const current = item.id === s.session.id;
-                return h_flex()
-                  .id(`${this.key}-session-${index}`)
-                  .w_full()
-                  .min_h(44)
-                  .px(12)
-                  .py(6)
-                  .gap(10)
-                  .items_center()
-                  .cursor_pointer()
-                  .border_b(1)
-                  .border_color(alpha(t.line, 0.5))
-                  .when(index === this.sheetPick, el => el.bg(t.selected))
-                  .hover(st => st.bg(t.hover))
-                  .on_click((_e, cx) =>
-                    cx.spawn(async cx => this.resumeSession(item.id, cx))
-                  )
-                  .child(
-                    v_flex()
-                      .flex_1()
-                      .min_w(0)
-                      .gap(1)
-                      .child(
-                        div()
-                          .truncate()
-                          .text_size(SIZE.small)
-                          .text_color(t.foreground)
-                          .child(
-                            oneLine(
-                              item.title || item.first || item.last || item.id,
-                              160
-                            )
-                          )
-                      )
-                      .child(
-                        div()
-                          .truncate()
-                          .text_size(SIZE.tiny)
-                          .text_color(t.dim)
-                          .child(
-                            [
-                              item.title && item.first
-                                ? oneLine(item.first, 90)
-                                : null,
-                              item.branch && item.branch !== 'HEAD' ? item.branch : null,
-                              `${item.turns ?? 0} ${item.turns === 1 ? 'prompt' : 'prompts'}`,
-                              bytes(item.size),
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')
-                          )
-                      )
-                  )
-                  .when(current, el =>
-                    el.child(
-                      div()
-                        .flex_none()
-                        .px(6)
-                        .h(18)
-                        .flex()
-                        .items_center()
-                        .rounded(4)
-                        .bg(alpha(t.accent, 0.15))
-                        .text_size(SIZE.tiny)
-                        .text_color(t.accent)
-                        .child('open here')
-                    )
-                  )
-                  .child(
-                    div()
-                      .flex_none()
-                      .text_size(SIZE.tiny)
-                      .text_color(t.muted)
-                      .child(ago(item.mtime))
-                  );
-              });
-      return frame(
-        'Earlier conversations',
-        div()
-          .id(`${this.key}-sheet-body`)
-          .w_full()
-          .max_h(Math.max(180, Math.round((this.size.height || 700) * 0.62)))
-          .overflow_y_scrollbar()
-          .child(v_flex().w_full().children(rows))
-      );
-    }
-    if (this.sheet === 'status') {
-      const u = s.usage;
-      const mcp = (s.session.mcp ?? [])
-        .map(m => `${m.name} (${m.status})`)
-        .join(', ');
-      const facts = [
-        ['Session', s.session.id ?? 'not started'],
-        ['Folder', s.session.cwd ?? this.p.cwd ?? ''],
-        ['Machine', this.p.machine ?? 'this computer'],
-        ['Model', s.session.model ?? ''],
-        ['Mode', MODES[s.session.mode]?.label ?? s.session.mode ?? ''],
-        ['Output style', s.session.outputStyle ?? ''],
-        ['Claude Code', s.session.version ?? ''],
-        ['Cost', cost(u.cost)],
-        [
-          'Context',
-          u.window ? `${tokens(u.context)} of ${tokens(u.window)} tokens` : '',
-        ],
-        ['Tools', String(s.session.tools?.length ?? 0)],
-        ['Skills', String(s.session.skills?.length ?? 0)],
-        ['Agents', (s.session.agents ?? []).join(', ')],
-        ['Plugins', (s.session.plugins ?? []).map(p => p.name).join(', ')],
-        ['MCP servers', mcp],
-        [
-          'Background',
-          (s.background ?? [])
-            .map(task => task.description ?? task.summary ?? task.task_type ?? task.task_id)
-            .join(' · '),
-        ],
-        ['Daemon', `mc-${this.slot} (hc read mc-${this.slot})`],
-        [
-          'Link',
-          `${this.session.link}${this.session.error ? `: ${this.session.error}` : ''}${this.session.phase ? ` (${this.session.phase})` : ''}`,
-        ],
-      ].filter(([, value]) => value);
-      return frame(
-        'Session',
-        div()
-          .id(`${this.key}-sheet-body`)
-          .w_full()
-          .max_h(Math.max(180, Math.round((this.size.height || 700) * 0.62)))
-          .overflow_y_scrollbar()
-          .child(
-            v_flex()
-              .w_full()
-              .p(12)
-              .gap(4)
-              .children(
-                facts.map(([name, value], index) =>
-                  h_flex()
-                    .id(`${this.key}-fact-${index}`)
-                    .w_full()
-                    .gap(12)
-                    .items_start()
-                    .text_size(SIZE.small)
-                    .child(
-                      div().w(110).flex_none().text_color(t.dim).child(name)
-                    )
-                    .child(
-                      div()
-                        .flex_1()
-                        .min_w(0)
-                        .text_color(t.foreground)
-                        .child(String(value))
-                    )
-                )
-              )
-          )
-      );
-    }
-    const help = [
-      '| Key | Does |',
-      '|---|---|',
-      '| Enter | send |',
-      '| Shift+Enter | new line |',
-      '| Esc | stop Claude, or answer a prompt with no |',
-      '| Shift+Tab | next permission mode |',
-      '| ↑ ↓ | prompts typed before (empty box), or move in a list |',
-      "| Tab | complete the list's pick |",
-      '| / | commands and skills |',
-      '| @ | files of the folder |',
-      '| ! | (first character) a shell command |',
-      '| Cmd+V, drop | attach pictures and files |',
-      '| 1 2 3 | answer a prompt |',
-      '',
-      "**This pane's own commands**",
-      '',
-      ...LOCAL.map(
-        c => `- \`/${c.name}${c.hint ? ` ${c.hint}` : ''}\` ${c.description}`
-      ),
-      '',
-      'Everything else that starts with `/` goes to Claude Code as typed.',
-    ].join('\n');
-    return frame(
-      'Keys and commands',
-      div()
-        .id(`${this.key}-sheet-body`)
-        .w_full()
-          .max_h(Math.max(180, Math.round((this.size.height || 700) * 0.62)))
-          .overflow_y_scrollbar()
-        .child(
-          div()
-            .p(12)
-            .text_size(SIZE.small)
-            .child(TextView.markdown(`${this.key}-help`, help))
-        )
-    );
+    return sheetView(this, t);
   }
 
   sheetKey(e, cx) {
-    if (e.key === 'escape') {
-      this.sheet = null;
-      this.composer.focus();
-      cx.stop_propagation();
-      return cx.notify();
-    }
-    if (this.sheet !== 'resume' || !this.sessions?.length) return;
-    if (e.key === 'down' || e.key === 'up') {
-      const n = this.sessions.length;
-      this.sheetPick = (this.sheetPick + (e.key === 'down' ? 1 : -1) + n) % n;
-      cx.stop_propagation();
-      cx.notify();
-    } else if (e.key === 'enter') {
-      const item = this.sessions[this.sheetPick];
-      cx.stop_propagation();
-      if (item) cx.spawn(async cx => this.resumeSession(item.id, cx));
-    }
+    return sheetKey(this, e, cx);
   }
 
   render(cx) {

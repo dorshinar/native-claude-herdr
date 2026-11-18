@@ -18,6 +18,13 @@ const count = (n, word, many) =>
   `${n} ${n === 1 ? word : (many ?? `${word}s`)}`;
 
 // Terminal colour and cursor codes, which programs print and a pane cannot use.
+// How a task ended, in a word; null while it runs (or when nothing is known of it).
+function taskEnded(task) {
+  const status = task?.status;
+  if (!status || status === 'running' || status === 'pending') return null;
+  return status === 'completed' ? 'finished' : status;
+}
+
 export function stripAnsi(text) {
   return String(text ?? '')
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
@@ -207,6 +214,11 @@ export function describe(row, cwd) {
         ? stripAnsi([s.stdout, s.stderr].filter(Boolean).join('\n'))
         : text;
       const lines = out ? out.replace(/\n+$/, '').split('\n').length : 0;
+      const task = row.task;
+      const background = Boolean(
+        input.run_in_background || s?.backgroundTaskId || task?.background
+      );
+      const ended = taskEnded(task);
       return {
         ...base,
         title: input.description || 'Bash',
@@ -216,12 +228,16 @@ export function describe(row, cwd) {
         open: failed || Boolean(out && out.trim()),
         command: input.command ?? '',
         output: out,
-        meta: input.run_in_background
-          ? 'background'
+        meta: background
+          ? ended
+            ? `background · ${ended}`
+            : 'background'
           : lines > 12
             ? count(lines, 'line')
             : '',
-        background: Boolean(input.run_in_background || s?.backgroundTaskId),
+        background,
+        taskId: s?.backgroundTaskId ?? task?.id ?? null,
+        running: background && Boolean(task) && !ended,
       };
     }
     case 'BashOutput':
@@ -389,10 +405,17 @@ export function describe(row, cwd) {
     case 'Task':
     case 'Agent': {
       const task = row.task;
+      // An agent started in the background answers at once with a note for Claude; its
+      // report comes with the task's end.
+      const detached = Boolean(s?.isAsync);
+      const ended = taskEnded(task);
       const uses =
         s?.totalToolUseCount ??
+        task?.usage?.tool_uses ??
         (row.children ?? []).filter(c => c.kind === 'tool').length;
       const parts = [];
+      if (detached && !ended) parts.push('background');
+      else if (detached && ended !== 'finished') parts.push(ended);
       if (uses) parts.push(count(uses, 'tool use'));
       if (s?.totalTokens ?? task?.usage?.total_tokens)
         parts.push(
@@ -408,14 +431,20 @@ export function describe(row, cwd) {
         meta: parts.join(' · '),
         body: 'agent',
         prompt: input.prompt ?? '',
-        report: Array.isArray(s?.content)
-          ? s.content
-              .filter(b => b.type === 'text')
-              .map(b => b.text)
-              .join('\n')
-          : text,
-        background: Boolean(input.run_in_background || task?.background),
-        ms: s?.totalDurationMs ?? null,
+        report: detached
+          ? (task?.report ?? '')
+          : Array.isArray(s?.content)
+            ? s.content
+                .filter(b => b.type === 'text')
+                .map(b => b.text)
+                .join('\n')
+            : text,
+        background: Boolean(
+          input.run_in_background || task?.background || detached
+        ),
+        taskId: task?.id ?? s?.agentId ?? null,
+        running: detached && !ended,
+        ms: s?.totalDurationMs ?? task?.usage?.duration_ms ?? null,
       };
     }
     case 'TodoWrite': {

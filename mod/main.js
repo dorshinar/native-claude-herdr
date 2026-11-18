@@ -22,6 +22,8 @@ import {
   panes,
   props,
   run,
+  setShared,
+  shared,
   spaces,
   theme,
   window as appWindow,
@@ -242,8 +244,29 @@ export default class MyClaude extends View {
     else if (settled && this.was.busy && !busy && !ask)
       this.alert = { kind: 'done', at: Date.now() };
     this.was = { busy, ask };
+    this.publish(ask ? 'blocked' : busy ? 'working' : 'idle');
     for (const id of [...this.asked.keys()])
       if (!s.asks.some(a => a.id === id)) this.asked.delete(id);
+  }
+
+  // Herdr knows the status of agents in terminals, not of a mod pane. So that a sidebar
+  // can show it all the same, each native pane keeps its word under one shared key:
+  // shared("my-claude.status") = { [slot]: { status, title, cwd, machine, at } }.
+  publish(status) {
+    if (status === this.published || this.p.fixture || checking()) return;
+    this.published = status;
+    const s = this.session.state;
+    const all = { ...(shared('my-claude.status') ?? {}) };
+    const day = Date.now() - 24 * 60 * 60 * 1000;
+    for (const [slot, entry] of Object.entries(all)) if (!entry || entry.at < day) delete all[slot];
+    all[this.slot] = {
+      status,
+      title: s.session.title ?? null,
+      cwd: this.cwd ?? this.p.cwd ?? null,
+      machine: this.p.machine ?? null,
+      at: Date.now(),
+    };
+    setShared('my-claude.status', all);
   }
 
   // A sound and a note when Claude needs the person or finished, and this pane is not in view.

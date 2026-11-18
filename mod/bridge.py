@@ -629,6 +629,19 @@ class Daemon:
         self.env = None
         self.env_from = None
         self.quiet = {}  # request ids whose answers are handled here and kept out of the log
+        self.reported = None
+
+    def report(self, state, kind=None):
+        """Tells herdr-core how the session stands (OSC 7501), as agents in terminals do:
+        `hc ls` shows it and `hc wait mc-<slot>` waits on it."""
+        if state == self.reported:
+            return
+        self.reported = state
+        try:
+            sys.stdout.write("\033]7501;state=%s:app=claude-code%s\033\\" % (state, ":kind=%s" % kind if kind else ""))
+            sys.stdout.flush()
+        except Exception:
+            pass
 
     def say(self, text):
         """A line for whoever reads this daemon's terminal (`hc read mc-<slot>`)."""
@@ -798,6 +811,7 @@ class Daemon:
             self.exit = {"code": code}
             self.pending.clear()
             self.note("exit", code=code, session_id=self.session_id)
+            self.report("idle" if code == 0 else "error")
             self.say("claude exited with %s" % code)
             self.save()
 
@@ -882,6 +896,17 @@ class Daemon:
                 self.state = "idle"
             changed = True
         self.log.append("c", msg)
+        if t == "control_request":
+            name = (msg.get("request") or {}).get("tool_name")
+            self.report("blocked", "question" if name == "AskUserQuestion" else "permission")
+        elif t == "result" and not self.pending:
+            self.report("idle")
+        elif t == "stream_event" or (t == "system" and msg.get("subtype") == "status" and msg.get("status")):
+            if not self.pending:
+                self.report("working")
+        elif t == "system" and msg.get("subtype") == "session_state_changed":
+            state = msg.get("state")
+            self.report("idle" if state == "idle" else "working" if state == "running" else "blocked", None if state != "requires_action" else "permission")
         if changed:
             self.save()
 
@@ -1035,6 +1060,8 @@ class Daemon:
                 resp = {"subtype": "success", "request_id": rid, "response": cmd.get("response") or {}}
             self.write({"type": "control_response", "response": resp})
             self.pending.pop(rid, None)
+            if not self.pending:
+                self.report("working")
             if not self.pending and self.state == "requires_action":
                 self.state = "running"
             self.log.append("u", {"type": "control_response", "response": resp})

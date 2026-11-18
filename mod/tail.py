@@ -20,6 +20,9 @@ def _pid_alive(d):
         return False
 
 
+MAX_SNAPSHOT = 4 * 1024 * 1024  # bytes of one answer: the caller's exec returns at most 8 MiB
+
+
 def snapshot_lines(path):
     """The whole log without what is only needed live: output for a pane that opens."""
     import re
@@ -29,6 +32,13 @@ def snapshot_lines(path):
     lines = raw[:end].split(b"\n")
     if lines and not lines[-1]:
         lines.pop()
+    # Where each line ends in the file: a snapshot that would be too large for one answer
+    # stops at a line, and the reader goes on from there with plain reads.
+    ends = []
+    at = 0
+    for line in lines:
+        at += len(line) + 1
+        ends.append(at)
     start = 0
     for i in range(len(lines) - 1, -1, -1):
         line = lines[i]
@@ -45,6 +55,7 @@ def snapshot_lines(path):
             m = parent.search(line)
             last_stop[m.group(1) if m else b"null"] = i
     out = []
+    size = 0
     for i, line in enumerate(lines):
         if b'"type":"stream_event"' in line:
             m = parent.search(line)
@@ -53,6 +64,9 @@ def snapshot_lines(path):
         elif b'"subtype":"thinking_tokens"' in line and last_stop and i <= max(last_stop.values()):
             continue
         out.append(line)
+        size += len(line) + 1
+        if size > MAX_SNAPSHOT:
+            return out, ends[start + i]
     return out, end
 
 
@@ -150,12 +164,18 @@ def fast_tail(argv):
                 lines, end = snapshot_lines(path)
                 body = b"\n".join(lines) + (b"\n" if lines else b"")
                 flags.append('"snapshot":true')
+                if end < size:
+                    flags.append('"more":true')
             else:
                 if wait:
                     time.sleep(0.03)  # a burst arrives together
                 with open(path, "rb") as f:
                     f.seek(offset)
                     chunk = f.read(limit)
+                    # A line longer than one answer holds is read whole: cut at the limit
+                    # it had no end, and the same nothing was answered for ever.
+                    if b"\n" not in chunk:
+                        chunk += f.readline()
                 cut = chunk.rfind(b"\n") + 1
                 body = chunk[:cut]
                 end = offset + cut

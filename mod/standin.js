@@ -236,20 +236,24 @@ export function withoutBlock(doc, id) {
 }
 
 // pane.swap trades two blocks' places, and the size stays with the place: a pane that
-// traded with a stand-in sits in the place of no room and is not to be seen, and the
-// stand-in has its place. Answers the two to trade back, { standIn, other } (block ids),
-// or null: the stand-in has its place of no room, or it is not clear who has it instead.
+// traded with a stand-in sits in the stand-in's place and has no room (or the little a
+// drag in the gap gave that place), and the stand-in has the pane's. The stand-in's place
+// is known by its size in px: the app sizes every other place by weight, also after a
+// drag of a divider (seen on 0.1.16). Answers the two to trade back, { standIn, other }
+// (block ids), or null: the stand-in is in a place sized in px (its own), or it is not
+// clear who has that place instead.
 // `standIns`: the terminals of that machine that are stand-ins, as it names them.
+const inPx = block => typeof block.size?.px === 'number';
 export function traded(doc, tab, terminal, standIns = []) {
   const at = [...tabsOf(doc)].find(a => a.tab?.id === bare(tab));
   if (!at) return null;
   const blocks = [...blocksOf(at.tab.root)];
   const own = blocks.find(b => b.content?.terminal === terminal);
-  if (!own || own.size?.px === 0) return null;
+  if (!own || inPx(own)) return null;
   const others = blocks.filter(
     b =>
       b !== own &&
-      b.size?.px === 0 &&
+      inPx(b) &&
       b.max !== 0 &&
       !standIns.includes(b.content?.terminal)
   );

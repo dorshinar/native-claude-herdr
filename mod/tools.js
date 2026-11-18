@@ -1,9 +1,13 @@
 // What each tool call says on its row: an icon, a title, a detail, and what its body shows.
 // Pure: the view turns these descriptions into elements.
-import { oneLine, plural, shortPath, span, stripAnsi } from './format.js';
+import { endTrimmed, oneLine, plural, shortPath, span, stripAnsi } from './format.js';
 
 // The objects of what should be a list of them (a tool's input is drawn half typed).
 const objects = value => (Array.isArray(value) ? value.filter(x => x && typeof x === 'object') : []);
+
+// A value of any kind as text to show: nothing for none, JSON for a list or an object.
+const asText = value =>
+  value === null || value === undefined ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
 
 // How a task ended, in a word; null while it runs (or when nothing is known of it).
 function taskEnded(task) {
@@ -29,7 +33,7 @@ function colour256(n) {
 export function ansiRuns(text) {
   const runs = [];
   let style = { fg: null, bold: false, dim: false, italic: false, link: null };
-  const re = /\x1b\[([0-9;]*)m|\x1b\]8;[^;]*;([^\x07\x1b]*)(?:\x07|\x1b\\)|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/g;
+  const re = /\x1b\[([0-9;]*)m|\x1b\]8;[^;]*;([^\x07\x1b]*)(?:\x07|\x1b\\)|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[ -/]*[0-Z\\-~]/g;
   const src = String(text ?? '');
   let at = 0;
   const push = chunk => {
@@ -264,6 +268,10 @@ export function describe(row, cwd) {
   }
   for (const key of ['title', 'detail', 'meta'])
     d[key] = typeof d[key] === 'string' ? d[key] : oneLine(d[key] ?? '', 200);
+  // What unfolding it reads as text is text: a call refused for a value of the wrong kind
+  // then shows the refusal, not a row that could not be drawn.
+  for (const key of ['command', 'output', 'text', 'code', 'plan', 'prompt', 'report'])
+    if (key in d && typeof d[key] !== 'string') d[key] = asText(d[key]);
   // A refused call ran nothing: its line says so. What was refused stays in view only where
   // that is the point (the plan, the edit).
   if (row.state === 'denied' && d.body !== 'plan' && d.body !== 'diff') d.open = false;
@@ -287,12 +295,15 @@ function describeCall(row, cwd) {
     open: false,
   };
   const failed = row.state === 'error';
+  // Answered with what was asked for (not an error, not a refusal): only then is the text
+  // of an answer that has no structured form (an agent's own calls) read for what it says.
+  const ran = row.state === 'done' && Boolean(row.result) && !row.result.isError;
   switch (row.name) {
     case 'Bash': {
       const out = s
         ? stripAnsi([s.stdout, s.stderr].filter(Boolean).join('\n'))
         : text;
-      const lines = out ? out.replace(/\n+$/, '').split('\n').length : 0;
+      const lines = out ? endTrimmed(out).split('\n').length : 0;
       const task = row.task;
       const background = Boolean(
         input.run_in_background || s?.backgroundTaskId || task?.background
@@ -327,7 +338,7 @@ function describeCall(row, cwd) {
         task?.output ?? ([s?.stdout, s?.stderr].filter(Boolean).join('\n') || text)
       );
       const status = task?.status ?? s?.status ?? '';
-      const lines = out ? out.replace(/\n+$/, '').split('\n').length : 0;
+      const lines = out ? endTrimmed(out).split('\n').length : 0;
       return {
         ...base,
         title: 'Output',
@@ -347,27 +358,42 @@ function describeCall(row, cwd) {
     case 'KillShell':
     case 'TaskStop': {
       const kind = { local_bash: 'command', local_agent: 'agent', local_workflow: 'workflow' };
+      // The answer is JSON as text inside a subagent, an object at the top.
+      const told = s ?? (ran ? jsonObject(text) : null);
       return {
         ...base,
         title: 'Stop task',
         detail: oneLine(
-          s?.command ?? s?.description ?? input.shell_id ?? input.task_id ?? '',
+          told?.command ?? told?.description ?? input.shell_id ?? input.task_id ?? '',
           160
         ),
         mono: true,
-        meta: kind[s?.task_type] ?? '',
+        meta: kind[told?.task_type] ?? '',
         body: 'text',
-        text: s?.message ?? text,
+        text: told?.message ?? text,
       };
     }
     case 'Read': {
       const file = s?.file;
-      const range =
-        input.offset || input.limit
-          ? `lines ${input.offset ?? 1}–${(input.offset ?? 1) + (input.limit ?? file?.numLines ?? 0) - 1}`
-          : file?.numLines
-            ? plural(file.numLines, 'line')
-            : '';
+      const positive = value => (Number.isInteger(value) && value > 0 ? value : undefined);
+      // Inside a subagent the answer is only what Claude reads: the lines, numbered.
+      const numbered = !file && ran ? text.split('\n').filter(l => NUMBERED.test(l)) : [];
+      const from =
+        positive(file?.startLine) ??
+        (numbered.length ? parseInt(numbered[0], 10) : positive(input.offset)) ??
+        1;
+      // The lines that were read; before there is an answer, the ones asked for.
+      const count = file ? positive(file.numLines) : numbered.length || positive(input.limit);
+      const all =
+        from === 1 &&
+        (positive(file?.totalLines) ? count >= file.totalLines : !(input.offset || input.limit));
+      const range = !count
+        ? from > 1
+          ? `from line ${from}`
+          : ''
+        : all
+          ? plural(count, 'line')
+          : `lines ${from}–${from + count - 1}`;
       const images = s?.type === 'image' || resultImages(row.result).length > 0;
       return {
         ...base,
@@ -378,7 +404,7 @@ function describeCall(row, cwd) {
         body: images ? 'images' : 'code',
         path: input.file_path,
         code: file?.content ?? stripNumbers(text),
-        startLine: file?.startLine ?? input.offset ?? 1,
+        startLine: from,
       };
     }
     case 'Write': {
@@ -449,7 +475,7 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: 'Scheduled jobs',
-        meta: row.result ? plural(jobs.length, 'job') : '',
+        meta: row.result && s ? plural(jobs.length, 'job') : '',
         body: jobs.length ? 'list' : 'text',
         list: jobs.map(j => `${j.humanSchedule ?? j.cron ?? ''}: ${oneLine(j.prompt, 120)}`),
         text,
@@ -465,22 +491,53 @@ function describeCall(row, cwd) {
         text,
       };
     case 'Glob': {
-      const files =
-        s?.filenames ?? (text ? text.split('\n').filter(Boolean) : []);
+      // Inside a subagent the answer is only what Claude reads: the paths, or a sentence in
+      // their place, and a note in brackets when not all are listed.
+      const lines = !s && ran && text !== NO_FILES ? text.split('\n').filter(Boolean) : [];
+      const files = s?.filenames ?? lines;
+      const notes = lines.filter(l => /^\((?:Results are truncated\.|Showing) .*\)$/.test(l));
       return {
         ...base,
         title: 'Glob',
         detail:
           (input.pattern ?? '') + (input.path ? ` in ${shortPath(input.path, cwd)}` : ''),
         mono: true,
-        meta: row.result ? plural(s?.numFiles ?? files.length, 'file') : '',
+        meta: s || ran ? plural(s?.numFiles ?? files.length - notes.length, 'file') : '',
         body: 'list',
         list: files.map(f => shortPath(f, cwd)),
       };
     }
     case 'Grep': {
-      const files = s?.filenames ?? [];
       const mode = s?.mode ?? input.output_mode ?? 'files_with_matches';
+      // Inside a subagent the answer is only what Claude reads: "Found 2 files" and their
+      // paths, the matching lines, the counts and their total, or a sentence saying there
+      // is nothing. Words of another shape are shown as they are, and nothing is counted.
+      const said = !s && ran ? text : null;
+      const found = said === null ? null : /^Found (\d+) files?[^\n]*\n([\s\S]*)$/.exec(said);
+      const total =
+        said === null ? null : /\nFound (\d+) total occurrences? across \d+ files?\.[^\n]*$/.exec(said);
+      const nothing = said !== null && /^(?:No (?:files|matches) found$|No entries at this offset)/.test(said);
+      const files = s?.filenames ?? (found ? found[2].split('\n').filter(Boolean) : []);
+      // How many lines, matches or files; null when not answered, or in words that do not say.
+      const count = s
+        ? mode === 'content'
+          ? (s.numLines ?? text.split('\n').length)
+          : mode === 'count'
+            ? (s.numMatches ?? 0)
+            : (s.numFiles ?? files.length)
+        : said === null
+          ? null
+          : mode === 'content'
+            ? nothing
+              ? 0
+              : said.split('\n').length
+            : mode === 'count'
+              ? total && Number(total[1])
+              : found
+                ? Number(found[1])
+                : said === NO_FILES
+                  ? 0
+                  : null;
       const where = [
         input.path ? shortPath(input.path, cwd) : null,
         input.glob ?? null,
@@ -488,20 +545,22 @@ function describeCall(row, cwd) {
       ]
         .filter(Boolean)
         .join(' ');
-      const meta = !row.result
-        ? ''
-        : mode === 'content'
-          ? plural(s?.numLines ?? text.split('\n').length, 'line')
-          : mode === 'count'
-            ? plural(s?.numMatches ?? 0, 'match', 'matches')
-            : plural(s?.numFiles ?? files.length, 'file');
+      const meta =
+        count === null
+          ? ''
+          : mode === 'content'
+            ? plural(count, 'line')
+            : mode === 'count'
+              ? plural(count, 'match', 'matches')
+              : plural(count, 'file');
       return {
         ...base,
         title: 'Grep',
         detail: `${input.pattern ?? ''}${where ? `  in ${where}` : ''}`,
         mono: true,
         meta,
-        body: mode === 'content' ? 'output' : 'list',
+        // The files that match are a list; lines, and counts by file, are the answer's text.
+        body: mode === 'files_with_matches' && (said === null || count !== null) ? 'list' : 'output',
         output: s?.content ?? text,
         list: files.map(f => shortPath(f, cwd)),
       };
@@ -588,7 +647,8 @@ function describeCall(row, cwd) {
           input.run_in_background || task?.background || detached
         ),
         taskId: task?.id ?? s?.agentId ?? null,
-        running: detached && !ended,
+        // (Read back from the session's file, one that never reported has no task: unknown.)
+        running: detached && Boolean(task) && !ended,
         ms: s?.totalDurationMs ?? task?.usage?.duration_ms ?? null,
       };
     }
@@ -859,7 +919,7 @@ function describeCall(row, cwd) {
       // Who a message can go to: other sessions on this machine, agents of this one.
       const rows = objects(s?.sections).flatMap(section => objects(section.rows));
       const kinds = objects(s?.sections).map(section => section.kind);
-      const word = kinds.length === 1 && kinds[0] === 'sessions' ? 'session' : 'agent';
+      const word = kinds.length === 1 && kinds[0] === 'sessions' ? 'conversation' : 'agent';
       return {
         ...base,
         title: 'List agents',
@@ -993,10 +1053,25 @@ function describeCall(row, cwd) {
 }
 
 // "   12\tcode" → "code": the Read tool numbers its lines for the model.
+const NUMBERED = /^\s*\d+[\t→]/;
 function stripNumbers(text) {
   const lines = String(text ?? '').split('\n');
-  if (!lines.length || !/^\s*\d+[\t→]/.test(lines[0])) return text;
-  return lines.map(l => l.replace(/^\s*\d+[\t→]/, '')).join('\n');
+  if (!lines.length || !NUMBERED.test(lines[0])) return text;
+  return lines.map(l => l.replace(NUMBERED, '')).join('\n');
+}
+
+// What a search answers in the place of paths when there are none.
+const NO_FILES = 'No files found';
+
+// A JSON object given as text, or null.
+function jsonObject(text) {
+  if (!text.startsWith('{')) return null;
+  try {
+    const value = JSON.parse(text);
+    return value && typeof value === 'object' ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 // Why a call was refused without the person being asked, in a line; '' when the person

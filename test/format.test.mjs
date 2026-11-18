@@ -53,6 +53,11 @@ test('how long ago, from a given now', () => {
     ),
     ['just now', '5m ago', '3h ago', '12d ago', '2026-10-09']
   );
+  // No time known is nothing said, not a throw while a sheet draws.
+  assert.deepEqual(
+    [undefined, null, NaN, 'yesterday'].map(when => ago(when, now)),
+    ['', '', '', '']
+  );
 });
 
 test('tokens, cost, money, bytes', () => {
@@ -95,6 +100,15 @@ test('terminal codes go: colours, links, cursor moves', () => {
   assert.equal(stripAnsi('\x1b]8;;http://x\x07link\x1b]8;;\x07'), 'link');
   assert.equal(stripAnsi('\x1b[?25lgone\x1b[2K'), 'gone');
   assert.equal(stripAnsi(null), '');
+});
+
+test('terminal codes go: a character set switch, a saved cursor, a keypad mode', () => {
+  // `tput sgr0` ends its colours with ESC ( B.
+  assert.equal(stripAnsi('\x1b[1mbold\x1b(B\x1b[m plain'), 'bold plain');
+  assert.equal(stripAnsi('\x1b)0lines\x1b(B'), 'lines');
+  assert.equal(stripAnsi('\x1b7saved\x1b8 \x1b=keys\x1b>'), 'saved keys');
+  // Text in brackets is text.
+  assert.equal(stripAnsi('(B) and [m]'), '(B) and [m]');
 });
 
 test("a path's last part", () => {
@@ -151,4 +165,21 @@ test('no other module keeps a formatter of its own', () => {
     const found = copies.exec(fs.readFileSync(new URL(name, folder), 'utf8'));
     assert.equal(found, null, `${name} defines ${found?.[1]}`);
   }
+});
+
+test('a text loses the line breaks at its end, and takes no time over blank lines in its middle', async () => {
+  const { endTrimmed } = await import('../mod/format.js');
+  assert.equal(endTrimmed(''), '');
+  assert.equal(endTrimmed(null), '');
+  assert.equal(endTrimmed('a'), 'a');
+  assert.equal(endTrimmed('a\n'), 'a');
+  assert.equal(endTrimmed('a\r\n\r\n'), 'a');
+  assert.equal(endTrimmed('\n\n\n'), '');
+  assert.equal(endTrimmed('a  \n'), 'a  '); // spaces are the text's own
+  assert.equal(endTrimmed('a\n\n\nb\n'), 'a\n\n\nb');
+  // The pattern this replaced took most of a second on such a text.
+  const long = `${'\n'.repeat(200000)}x`;
+  const began = performance.now();
+  assert.equal(endTrimmed(long), long);
+  assert.ok(performance.now() - began < 20, 'linear in the text');
 });

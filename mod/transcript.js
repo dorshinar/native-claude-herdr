@@ -3,7 +3,7 @@ import { h_flex, v_flex } from 'gpui-base';
 // elements; what is open, what is cached and what a click does belong to the view (`v`).
 import { div, image } from 'gpui-kit';
 
-import { cost, duration, oneLine, plural, tokens } from './format.js';
+import { cost, duration, endTrimmed, oneLine, plural, tokens } from './format.js';
 import { highlight, languageOf, tokenColor } from './highlight.js';
 import { figureRuns } from './markdown.js';
 import { mermaidBlock } from './mermaid.js';
@@ -462,7 +462,7 @@ export function userBubble(v, row, { pending, queued } = {}) {
                     .child(
                       whole
                         ? 'Show less'
-                        : `Show ${every.length - lines.length} more lines`
+                        : `Show ${plural(every.length - lines.length, 'more line')}`
                     )
                 )
               )
@@ -799,9 +799,7 @@ export function toolRow(v, row, depth = 0) {
 
 function pre(v, id, text, { tone, limit = CAPS.output } = {}) {
   const t = v.t;
-  const all = String(text ?? '')
-    .replace(/\n+$/, '')
-    .split('\n');
+  const all = endTrimmed(text).split('\n');
   const expanded = isOpen(v, ids.all(id), false);
   const cap = expanded ? CAPS.max : limit;
   const shown = all.length > cap ? all.slice(0, cap) : all;
@@ -967,7 +965,7 @@ function diffBody(v, row, d, id) {
     )
     .when(lines.length > cap, el =>
       el.child(
-        more(v, ids.all(id), `Show ${lines.length - cap} more lines`, false)
+        more(v, ids.all(id), `Show ${plural(lines.length - cap, 'more line')}`, false)
       )
     )
     .when(expanded && lines.length > CAPS.diff, el =>
@@ -1111,7 +1109,7 @@ function codeBody(v, row, part) {
     )
     .when(all.length > cap, el =>
       el.child(
-        more(v, ids.all(id), `Show ${all.length - cap} more lines`, false)
+        more(v, ids.all(id), `Show ${plural(all.length - cap, 'more line')}`, false)
       )
     )
     .when(expanded && all.length > CAPS.code, el =>
@@ -1626,7 +1624,7 @@ export function rowElement(v, row, depth = 0) {
       return rule(
         v,
         `${v.key}-cut`,
-        `${row.count} earlier messages are not shown`
+        `${plural(row.count, 'earlier message')} ${row.count === 1 ? 'is' : 'are'} not shown`
       );
     case 'bash':
       return bashRow(v, row);

@@ -328,10 +328,16 @@ test('a pane that traded places with a stand-in is found, and only then', () => 
   const kids = tabOf(placed, TB[1]).root.children;
   kids.push(kids.shift());
   assert.equal(traded(placed, TB[1], 't9'), null);
-  // Its place has a size (a drag) and nobody sits in a place of none: nothing to trade.
+  // A drag in the gap gave its place a size (in px, as the app writes it there; nothing
+  // shows, the block has `max` 0): still its own place, nothing to trade.
   const dragged = withStandIn(doc(), TB[1], 't9', NEW);
   tabOf(dragged, TB[1]).root.children.at(-1).size = { px: 364 };
   assert.equal(traded(dragged, TB[1], 't9'), null);
+  // And a swap after that drag: the pane sits in the place of 364 px, the stand-in in
+  // the pane's, sized by weight like every place but the stand-in's.
+  const both = swapped();
+  tabOf(both, TB[1]).root.children[2].size = { px: 364.0 };
+  assert.deepEqual(traded(both, TB[1], 't9'), { standIn: NEW, other: P[1] });
   // Two panes with no room: not clear which traded. Another stand-in in its own place
   // (one made before blocks had `max`) is not a pane that lost its room.
   const two = swapped();

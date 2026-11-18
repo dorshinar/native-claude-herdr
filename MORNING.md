@@ -1,7 +1,7 @@
 # Where it stands
 
-Last written 2026-11-18, after the fourth round of work. PLAN.md has the phases and what is
-next, FEATURES.md the full list with status (104 done, 5 partly, 3 n/a),
+Last written 2026-11-18, after the fifth round of work. PLAN.md has the phases and what is
+next, FEATURES.md the full list with status (105 done, 6 partly, 3 n/a),
 LOG.md every finding.
 
 ## The Mac has the current build
@@ -13,8 +13,10 @@ replaced the next time its pane connects while Claude is idle.
 ## How to try it
 
 Installed at `~/Code/dotfiles/herdr-app/mods/my-claude`, linked into
-`~/.config/herdr-app/mods/`. Your layout, keys and my-composer are untouched, and nothing
-shows until you open a pane with it.
+`~/.config/herdr-app/mods/`. my-composer and your layout files are untouched; keys.json
+has one new binding (below). Nothing shows until you open a pane with it; an open pane
+keeps one zero-size block in its tab, in herdr-core's `herdr-app` document (see the fifth
+round).
 
 Open a native Claude tab in the selected space (its folder, its machine), from a Mac terminal:
 
@@ -38,7 +40,8 @@ herdr-app do tab.new --name claude --mod my-claude \
 - `slot`: a name of your choice (a-z 0-9 - _, up to 28), one per pane. A pane opened without
   props is known by its tab, so only one prop-less native pane per tab.
 - Other props: `opts` (`{"model": "...", "mode": "plan", "effort": "high"}`), `font` (a font
-  family for Claude's prose). What you choose in the pane later (mode, model) outlives them.
+  family for Claude's prose), `agent` (`false` keeps the pane out of Herdr's agents). What
+  you choose in the pane later (mode, model) outlives them.
 - It is an ordinary Claude Code session: `claude --resume <id>` in a terminal continues it,
   `/resume` in the pane lists the folder's sessions (terminal ones too), `/terminal` moves
   the conversation to a terminal beside the pane.
@@ -52,17 +55,23 @@ herdr-app do tab.new --name claude --mod my-claude \
 
 | Key | Does |
 |---|---|
-| Enter, Shift+Enter | send, new line |
-| Esc | stop Claude, or answer a prompt "no"; twice on an empty box: the rewind list |
+| Enter | send; in a list, take its pick |
+| Shift+Enter, Ctrl+J | new line |
+| Esc | close what is open; else answer a prompt with no; else stop Claude. Twice on an empty box: the rewind list |
 | Shift+Tab | next permission mode |
-| `/` `@` `!` | commands and skills, files, a shell command |
-| ↑ ↓ | earlier prompts (empty box) |
-| Cmd+V, drop | pictures and files; a long pasted text folds into `[Pasted text #1 +40 lines]` |
-| 1 2 3 | answer a prompt |
-| PgUp PgDn | your message before, after; with Shift: the top, the end |
+| ↑ ↓ | earlier prompts (empty box), or move in a list |
+| Tab | complete the list's pick; take the suggested prompt (empty box) |
+| / @ ! | commands and skills; files of the folder; (first character) a shell command |
+| Cmd+V or Ctrl+V, drop | attach pictures and files; a long pasted text folds |
+| 1 2 3, or ← → then Enter | answer a prompt |
+| PgUp PgDn (Mac: fn+↑ fn+↓) | your message before, after; with Shift: the top, the end. Home, End too, while the keyboard is not in the box |
 | Ctrl+O | unfold every tool call and thought, or fold them back |
+| Ctrl+B | what Claude waits for goes on in the background |
+| Cmd+F (Ctrl+F on Linux) | find in the conversation: Enter or ↓ next, Shift+Enter or ↑ the one before |
+| Ctrl+R | search earlier prompts: Enter or Tab puts one in the box; Ctrl+R again, the next older |
+| Herdr's agent keys (next, the one before, whoever needs you) | as keys.json binds them, count from this pane |
 
-The pane's own commands (`/help` lists them): `/clear /resume /model /mode /context
+The pane's own commands (`/help` lists them): `/clear /resume /model /mode /plan /context
 /usage /copy /export /rewind /fork /continue /tasks /background /diff /mcp /permissions /hooks
 /memory /skills /agents /output-style /cd /add-dir /worktree /btw /terminal /status /stop
 /exit /restart /plugin /config /stats /release-notes /todos /sandbox /chrome /color /rename`.
@@ -96,8 +105,8 @@ Everything else that starts with `/` goes to Claude Code.
 ## New in the second round
 
 - **Background work.** The header chip and `/tasks` list background commands and agents,
-  with live output and Stop. A running command or agent gets a "background" button (Ctrl+B
-  in the terminal). The transcript says when background work ends.
+  with live output and Stop. A running command or agent gets a "background" button (Ctrl+B,
+  as in the terminal). The transcript says when background work ends.
 - **Rewind and fork.** The small arrow under each of your messages (or `/rewind`): restore
   code, conversation or both to before that message, or fork from there. `/fork` copies the
   whole conversation.
@@ -134,6 +143,21 @@ Everything else that starts with `/` goes to Claude Code.
   settings name before the first turn, and opens in the folder of the terminal you were in.
 - **Sidebar**: `my-spaces` shows a native pane's status on its space.
 - `cmd-shift-j` opens a native tab.
+
+## New in the fifth round
+
+- **The pane is one of Herdr's agents.** It is in the agent lists with its state (working,
+  blocked, idle) and the conversation's title; the keys for the next agent, the one
+  before and whoever needs you land on it and count from it; Herdr rings and toasts for
+  it as for a terminal, and the pane's own sound and note stay quiet meanwhile.
+  How: Herdr lists only terminals, so each pane keeps a stand-in terminal (a script that
+  runs nothing) with a zero-size block in its tab, written to herdr-core's `herdr-app`
+  document, never to a layout file. If the app cannot read the layout after such a
+  write, the block comes out and this turns itself off for that version of the app.
+  `/status` says whether Herdr lists the pane ("Herdr agent").
+- **To leave a pane out**: `"agent": false` in its props (`"props": {"agent": false}` in
+  the key's `args`). Props are fixed when a pane opens.
+- **`/plan`** sets plan mode, as in the terminal; `/help` names each command's other names.
 
 ## What was checked, and where
 
@@ -181,12 +205,15 @@ Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 piece
   when the account has them).
 - Scroll keys go by your messages, not by screenfuls: the UI kit can only bring an element
   into view.
+- The agent: its stand-in is a real terminal (`hc ls` shows it); `pane.go` stops on it for a
+  moment; 8 px gap at the tab's edge; after an app restart the status is stale until the tab
+  is shown; not tried on the Mac.
 - In your layout the pane frame is my-composer, which draws its head line ("my-claude") in a
   60 px band under the pane.
 
 ## Where things are
 
-- Source and tests: `~/Code/herdr-my-claude` on the cloudtop (`node --test test/`, 109 pass; `python3 -m unittest discover -s test -p 'test_*.py'`, 17 pass).
+- Source and tests: `~/Code/herdr-my-claude` on the cloudtop (`node --test test/`, 265 pass; `python3 -m unittest discover -s test -p 'test_*.py'`, 19 pass).
   `tools/install.sh` copies `mod/` to the Mac and touches the link so open panes reload.
 - Sandbox Herdr on the cloudtop: `tools/sandbox.sh up|shot|sync|down`, keys with `tools/x`.
   It is still running (display :97, core session `mc-sandbox`) with a live test session in

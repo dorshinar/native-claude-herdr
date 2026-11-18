@@ -77,7 +77,7 @@ export function retryCause(code, status) {
 export function errorHelp(code, text) {
   switch (code) {
     case 'authentication_failed':
-      return 'Nobody is logged in to Claude Code on this machine. /terminal opens it in a terminal: log in there with /login, then send the message again.';
+      return "Nobody is logged in to Claude Code on Claude's machine. /terminal opens it in a terminal: log in there with /login, then send the message again.";
     case 'oauth_org_not_allowed':
       return 'This login cannot be used here. /terminal opens Claude Code in a terminal: /login there with another account.';
     case 'account_on_hold':

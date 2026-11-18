@@ -143,7 +143,7 @@ built-ins `/clear /compact /config /context /effort /fast /model /mcp /rename /u
 | # | Feature | P | Status |
 |---|---|---|---|
 | G1 | Pass-through commands work and show their output (`local_command_output`) | P0 | done |
-| G2 | Native: every command `/help` lists (about forty: `/clear /resume /model /mode /context /usage /copy /export /rewind /fork /tasks /background /diff /mcp /permissions /hooks /memory /skills /agents /plugin /config /stats /release-notes /todos /cd /add-dir /worktree /btw /output-style /color /rename /terminal /status /exit …`); `/effort` is Claude Code's own, with a menu in the box | P1 | done |
+| G2 | Native: every command `/help` lists (about forty: `/clear /resume /model /mode /plan /context /usage /copy /export /rewind /fork /tasks /background /diff /mcp /permissions /hooks /memory /skills /agents /plugin /config /stats /release-notes /todos /cd /add-dir /worktree /btw /output-style /color /rename /terminal /status /exit …`); `/effort` is Claude Code's own, with a menu in the box | P1 | done |
 | G3 | Unsupported TUI-only command: say so and offer "open in terminal" | P1 | done |
 | G4 | Command list updates live (`commands_changed`) | P1 | done |
 
@@ -157,7 +157,8 @@ built-ins `/clear /compact /config /context /effort /fast /model /mcp /rename /u
 | H4 | Agent status visible to the sidebar: the pane publishes it, `my-spaces` reads it (space row and folded group) | P2 | done |
 | H5 | Theme-following colours, the user's fonts, zoom | P0 | done |
 | H6 | Works local (Claude on the Mac) and remote (any hc machine) | P0 | done |
-| H7 | Does not touch my-composer or the live layout | P0 | done |
+| H7 | Does not touch my-composer or the layout files (an open pane adds one zero-size block to its tab: H8) | P0 | done |
+| H8 | The pane is one of Herdr's agents (lists, agent keys, Herdr's toasts and sounds) through a stand-in terminal; `agent: false` opts out | P1 | part |
 
 ## I. Keyboard
 
@@ -168,3 +169,4 @@ built-ins `/clear /compact /config /context /effort /fast /model /mcp /rename /u
 | I3 | Cmd+V image paste, drop files | P0 | part |
 | I4 | Answer prompts from the keyboard (1/2/3, Enter, Esc) | P1 | done |
 | I5 | Scroll keys: PgUp/PgDn walk your messages, Shift+PgUp/PgDn top and end; Ctrl+O unfolds every tool call and thought | P2 | done |
+| I6 | Find (Cmd+F; Ctrl+F on Linux), earlier prompts (Ctrl+R), Ctrl+J, Ctrl+B, Ctrl+V, Esc twice for the rewind list | P2 | done |

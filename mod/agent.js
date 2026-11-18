@@ -307,22 +307,32 @@ export class Agent {
     this.error = null;
     if (this.retired || checking() || this.view.p.fixture) return;
     this.retired = true;
-    const slot = this.view.slot;
-    const left = terminals()
-      .filter(
-        t =>
-          t.state === 'live' &&
-          t.labels?.[LABEL] &&
-          Boolean(slot) &&
-          t.labels[SLOT] === slot
-      )
-      .map(t => t.address);
+    const left = this.leftovers().map(s => s.address);
     for (const address of new Set([this.address, ...left]))
       if (address) hc(['kill', '--json', address]).catch(() => {});
     this.address = null;
     this.seen = false;
     this.told = null;
     this.toldStatus = null;
+  }
+
+  // The stand-ins that carry this pane's conversation's name, by the app's list alone:
+  // [{ address, pane }], the pane's id as the app names it. What stands for the pane
+  // before it has looked for its stand-in (one an earlier run of the app left).
+  leftovers() {
+    const slot = this.view.slot;
+    if (!slot) return [];
+    return terminals()
+      .filter(
+        t =>
+          t.state === 'live' &&
+          isPaneId(t.labels?.[LABEL]) &&
+          t.labels[SLOT] === slot
+      )
+      .map(t => ({
+        address: t.address,
+        pane: named(machineOf(t.address), t.labels[LABEL]),
+      }));
   }
 
   // Finds the pane in a machine's document. A pane opened without props is the mod's pane
@@ -697,11 +707,7 @@ export class Agent {
     if (!terminal) return null;
     if (this.address) return terminal === this.address ? this.paneId : null;
     if (!this.wanted) return null;
-    const labels = terminals().find(t => t.address === terminal)?.labels;
-    const slot = this.view.slot;
-    if (!isPaneId(labels?.[LABEL]) || !slot || labels[SLOT] !== slot)
-      return null;
-    return named(machineOf(terminal), labels[LABEL]);
+    return this.leftovers().find(s => s.address === terminal)?.pane ?? null;
   }
 
   // Every frame of the pane. Herdr gives the keyboard to the stand-in when the person
@@ -746,16 +752,29 @@ export class Agent {
   // An attach that is out at this time ends what it made once it comes back (see leave).
   close(cx) {
     this.closed = true;
-    this.gone = new Promise(resolve =>
-      cx.timer.after(200, () => {
-        const pane = this.paneId;
-        resolve(Boolean(pane) && !panes().some(p => p.pane === pane));
-      })
+    const mine = this.address
+      ? [{ address: this.address, pane: this.paneId }]
+      : this.wanted
+        ? this.leftovers()
+        : [];
+    // Nothing stands for the pane and nothing is on its way: nothing to wait for.
+    if (!mine.length && !this.busy) {
+      this.gone = Promise.resolve(false);
+      return this.gone;
+    }
+    const looked = new Promise(resolve =>
+      cx.timer.after(200, () => resolve(new Set(panes().map(p => p.pane))))
     );
-    return this.gone.then(gone =>
-      gone && this.address
-        ? hc(['kill', '--json', this.address]).catch(() => null)
-        : null
+    this.gone = looked.then(listed => {
+      const pane = this.paneId ?? mine[0]?.pane ?? null;
+      return Boolean(pane) && !listed.has(pane);
+    });
+    return looked.then(listed =>
+      Promise.all(
+        mine
+          .filter(s => !listed.has(s.pane))
+          .map(s => hc(['kill', '--json', s.address]).catch(() => null))
+      )
     );
   }
 }

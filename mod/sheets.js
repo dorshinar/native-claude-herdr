@@ -13,6 +13,7 @@ import {
   duration,
   money,
   oneLine,
+  plural,
   span,
   stripAnsi,
   tokens,
@@ -42,7 +43,7 @@ async function loadSessions(v, _cx, sheet) {
   if (v.cwd) cmd.push('--cwd', v.cwd);
   const got = await v.session.far(cmd, 30000);
   sheet.sessions = got.data?.sessions ?? [];
-  if (got.error) v.error = `Could not list sessions: ${got.error}`;
+  if (got.error) v.error = `Could not list the conversations: ${got.error}`;
 }
 
 function resumeSheet(v, t) {
@@ -158,7 +159,7 @@ function statusSheet(v, t) {
     .map(m => `${m.name} (${m.status})`)
     .join(', ');
   const facts = [
-    ['Session', s.session.id ?? 'not started'],
+    ['Conversation ID', s.session.id ?? 'not started'],
     ['Folder', s.session.cwd ?? v.p.cwd ?? ''],
     ['Added folders', (s.session.dirs ?? []).join(', ')],
     ['Machine', v.p.machine ?? 'this computer'],
@@ -183,6 +184,16 @@ function statusSheet(v, t) {
         .join(' · '),
     ],
     ['Daemon', `mc-${v.slot} (hc read mc-${v.slot})`],
+    [
+      'Herdr agent',
+      !v.agent.wanted
+        ? 'off'
+        : v.agent.speaks
+          ? 'listed'
+          : v.agent.error
+            ? `not listed: ${v.agent.error}`
+            : 'not listed yet',
+    ],
     [
       'Link',
       `${v.session.link}${v.session.error ? `: ${v.session.error}` : ''}${v.session.phase ? ` (${v.session.phase})` : ''}`,
@@ -324,7 +335,7 @@ function tasksSheet(v, t) {
             : t.bad;
         const detail = [
           task.agent ?? kind,
-          task.usage?.tool_uses ? `${task.usage.tool_uses} tool uses` : null,
+          task.usage?.tool_uses ? plural(task.usage.tool_uses, 'tool use') : null,
           task.usage?.total_tokens
             ? `${tokens(task.usage.total_tokens)} tokens`
             : null,
@@ -586,7 +597,7 @@ function usageSheet(v, t) {
         said([
         ['Cost', cost(session.total_cost_usd ?? 0)],
         ['Claude worked', duration(session.total_api_duration_ms ?? 0)],
-        ['Session open', duration(session.total_duration_ms ?? 0)],
+        ['Conversation open', duration(session.total_duration_ms ?? 0)],
         [
           'Lines changed',
           session.total_lines_added || session.total_lines_removed
@@ -623,7 +634,7 @@ function usageSheet(v, t) {
                 ? 'Plan limits'
                 : info.rate_limits_available
                   ? 'Plan limits: nothing reported yet.'
-                  : 'Plan limits do not apply to this session (API key, Bedrock or Vertex).'
+                  : 'Plan limits do not apply to this conversation (API key, Bedrock or Vertex).'
             )
         )
         .children(bars)
@@ -1004,26 +1015,26 @@ function helpSheet(v) {
   const help = [
     '| Key | Does |',
     '|---|---|',
-    '| Enter | send |',
-    '| Shift+Enter | new line |',
-    '| Esc | stop Claude, or answer a prompt with no |',
+    '| Enter | send; in a list, take its pick |',
+    '| Shift+Enter, Ctrl+J | new line |',
+    '| Esc | close what is open; else answer a prompt with no; else stop Claude. Twice on an empty box: the rewind list |',
     '| Shift+Tab | next permission mode |',
-    '| ↑ ↓ | prompts typed before (empty box), or move in a list |',
-    "| Tab | complete the list's pick |",
-    '| / | commands and skills |',
-    '| @ | files of the folder |',
-    '| ! | (first character) a shell command |',
-    '| Cmd+V, drop | attach pictures and files |',
-    '| 1 2 3 | answer a prompt |',
-    '| PgUp PgDn | your message before, after (Shift: the top, the end) |',
+    '| ↑ ↓ | earlier prompts (empty box), or move in a list |',
+    "| Tab | complete the list's pick; take the suggested prompt (empty box) |",
+    '| / @ ! | commands and skills; files of the folder; (first character) a shell command |',
+    '| Cmd+V or Ctrl+V, drop | attach pictures and files; a long pasted text folds |',
+    '| 1 2 3, or ← → then Enter | answer a prompt |',
+    '| PgUp PgDn (Mac: fn+↑ fn+↓) | your message before, after; with Shift: the top, the end. Home, End too, while the keyboard is not in the box |',
     '| Ctrl+O | unfold every tool call and thought, or fold them back |',
-    '| Ctrl+F (Cmd+F on a Mac) | find in the conversation: Enter or ↓ the next place, Shift+Enter or ↑ the one before |',
-    '| Ctrl+R | search the prompts typed before: Enter puts one in the box |',
+    '| Ctrl+B | what Claude waits for goes on in the background |',
+    '| Cmd+F (Ctrl+F on Linux) | find in the conversation: Enter or ↓ next, Shift+Enter or ↑ the one before |',
+    '| Ctrl+R | search earlier prompts: Enter or Tab puts one in the box; Ctrl+R again, the next older |',
+    "| Herdr's agent keys (next, the one before, whoever needs you) | as keys.json binds them, count from this pane |",
     '',
     "**This pane's own commands**",
     '',
     ...(v.sheet.commands ?? []).map(
-      c => `- \`/${c.name}${c.hint ? ` ${c.hint}` : ''}\` ${c.description}`
+      c => `- \`/${c.name}${c.hint ? ` ${c.hint}` : ''}\` ${c.description}${c.aliases?.length ? ` (also ${c.aliases.map(a => `/${a}`).join(', ')})` : ''}`
     ),
     '',
     'Everything else that starts with `/` goes to Claude Code as typed.',
@@ -1049,7 +1060,7 @@ async function mcpAction(v, request, cx) {
 
 function mcpRows(v, t, data) {
   const servers = data.mcpServers ?? [];
-  if (!servers.length) return quiet(t, 'No MCP servers in this session.');
+  if (!servers.length) return quiet(t, 'No MCP servers in this conversation.');
   return v_flex()
     .w_full()
     .children(
@@ -1096,7 +1107,7 @@ function mcpRows(v, t, data) {
                     [
                       server.name,
                       server.transport ?? server.config?.type,
-                      server.tools ? `${server.tools.length} tools` : null,
+                      server.tools ? plural(server.tools.length, 'tool') : null,
                       server.source ?? server.scope,
                       server.error ? oneLine(server.error, 80) : null,
                     ]
@@ -1180,7 +1191,7 @@ function skillsText(data) {
   if (!skills.length) return 'No skills.';
   const total = skills.reduce((sum, x) => sum + (x.tokens ?? 0), 0);
   return [
-    `${skills.length} skills, about ${tokens(total)} tokens of descriptions in the context.`,
+    `${plural(skills.length, 'skill')}, about ${tokens(total)} tokens of descriptions in the context.`,
     '',
     '| Skill | From | Tokens | What for |',
     '|---|---|--:|---|',
@@ -1468,7 +1479,7 @@ export function askAside(v, question, cx) {
       { wait: 90, wake: true }
     );
     if (got.ok) item.response = got.data.response ?? '';
-    else item.error = `No answer: ${whyNot(got)}`;
+    else item.error = `Not answered: ${whyNot(got)}`;
     cx.notify();
   });
 }
@@ -1626,12 +1637,12 @@ function fileTitle(v) {
 defineSheets({
   resume: {
     title: 'Earlier conversations',
-    waiting: 'Reading sessions…',
+    waiting: 'Reading the conversations…',
     load: loadSessions,
     body: resumeSheet,
     key: resumeKey,
   },
-  status: { title: 'Session', load: loadStatus, body: statusSheet },
+  status: { title: 'Conversation', load: loadStatus, body: statusSheet },
   tasks: { title: 'Background work', load: loadTasks, tick: tasksTick, body: tasksSheet },
   usage: {
     title: 'Usage',

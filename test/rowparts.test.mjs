@@ -7,12 +7,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 
-import { chain } from './stubs/chain.mjs';
+import { anything } from './stubs/chain.mjs';
 
 const { CAPS, bodyParts, ids, rowTexts, shownSteps, turnShows, userLines } =
   await import('../mod/rowparts.js');
 const { createFinder, partsOf } = await import('../mod/find.js');
 const { applyLines, createState } = await import('../mod/store.js');
+const { describe } = await import('../mod/tools.js');
 const { foldRuns, recentRows, rowElement, toolRow } =
   await import('../mod/transcript.js');
 
@@ -41,8 +42,8 @@ function pane(state, open = new Map()) {
     copied: null,
     imagePath: () => null,
   };
-  const anything = chain();
-  return new Proxy(real, { get: (o, k) => (k in o ? o[k] : anything) });
+  const rest = anything();
+  return new Proxy(real, { get: (o, k) => (k in o ? o[k] : rest) });
 }
 
 // Every fold open, and a note of each name the drawing asked about.
@@ -525,6 +526,50 @@ test('draw: every kind of body, with rows no recording has', () => {
     }),
   ];
   for (const row of rows) assert.ok(toolRow(v, row, 0), row.name);
+});
+
+test('draw: a call with a value of the wrong kind shows what Claude Code answered', () => {
+  // Nothing has checked a call when its row is first drawn; Claude Code then refuses it
+  // with the reason, and that reason is what the row has to show.
+  const v = pane(null, everythingOpen().open);
+  const refused = (name, input, structured = null) =>
+    tool(name, {
+      state: 'error',
+      input,
+      result: {
+        content: `InputValidationError: ${name} failed: a parameter is of the wrong type`,
+        isError: true,
+        structured,
+      },
+    });
+  const rows = [
+    refused('Bash', { command: 9 }),
+    refused('Bash', { command: { run: 'ls' } }),
+    refused('Monitor', { command: 9 }),
+    refused('TaskCreate', { subject: 1, description: 25 }),
+    refused('ScheduleWakeup', { prompt: 26 }),
+    refused('Grep', { pattern: 'x', output_mode: 'content' }, { content: 10 }),
+    refused('Read', { file_path: 5 }, { file: { content: 5 } }),
+    refused('WebFetch', { url: 11 }, { result: 12 }),
+  ];
+  for (const row of rows) {
+    const d = describe(row, '/w');
+    const said = bodyParts(row, d, 'T').parts.flatMap(p => p.texts?.() ?? []);
+    assert.equal(
+      said.some(t => t.name === 'error' && /^InputValidationError: /.test(t.text)),
+      true,
+      `${row.name} ${JSON.stringify(row.input)}`
+    );
+    assert.ok(toolRow(v, row, 0), row.name);
+  }
+  // Answered all the same, such a value is drawn as the text it would be.
+  const ran = tool('Bash', {
+    input: { command: 9 },
+    result: { content: 'out', structured: { stdout: 10, stderr: '' } },
+  });
+  const d = describe(ran, '/w');
+  assert.deepEqual([d.command, d.output], ['9', '10']);
+  assert.ok(toolRow(v, ran, 0));
 });
 
 // -- the rows drawn --------------------------------------------------------------------------

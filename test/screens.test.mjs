@@ -47,6 +47,19 @@ test('settings: a value as one short line; secrets stay hidden', () => {
     settingValue({ apiKey: 'abc', theme: 'dark' }),
     'apiKey: •••••• (hidden), theme: dark'
   );
+  // By what it holds, whatever it is called: an address with a password in it, a link
+  // with a key in it.
+  assert.match(settingValue('http://dor:hunter2@proxy.test:8080', 'HTTPS_PROXY'), /hidden/);
+  assert.match(settingValue('https://x.test/hook?page=2&token=abcdef', 'url'), /hidden/);
+  assert.equal(
+    settingValue({ proxy: 'http://dor:hunter2@proxy.test', theme: 'dark' }),
+    'proxy: •••••• (hidden), theme: dark'
+  );
+  // An address without one is shown.
+  assert.equal(
+    settingValue('http://proxy.test:8080/a?page=2', 'HTTPS_PROXY'),
+    'http://proxy.test:8080/a?page=2'
+  );
 });
 
 const SETTINGS = {
@@ -100,7 +113,7 @@ test('settings: grouped rows, said where they come from', () => {
   const groups = configGroups(SETTINGS);
   const titles = groups.map(g => g.title);
   assert.deepEqual(titles, [
-    'In this session',
+    'In this conversation',
     'Model',
     'Permissions',
     'Interface',
@@ -202,7 +215,7 @@ test('sandbox: what the dialog says, in words', () => {
     excluded_commands: [],
     restrictions: { fs_allow_write: [], network_allowed_domains: [] },
   });
-  assert.deepEqual(off.facts, [['Sandbox', 'off (this machine can run one)']]);
+  assert.deepEqual(off.facts, [['Sandbox', "off (Claude's machine can run one)"]]);
   assert.deepEqual(off.lists, []);
   assert.deepEqual(off.problems, []);
   const on = sandboxFacts({
@@ -244,7 +257,7 @@ test('sandbox: what the dialog says, in words', () => {
   ]);
   assert.equal(
     sandboxFacts({ supported: false }).facts[0][1],
-    'not supported on this machine'
+    "not supported on Claude's machine"
   );
   assert.match(
     sandboxFacts({
@@ -270,7 +283,7 @@ test('chrome: why it works or does not, and the pages worth opening', () => {
     urls,
   });
   assert.match(none.facts[0][1], /needs a claude.ai subscription/);
-  assert.equal(none.facts[1][1], 'not found on this machine');
+  assert.equal(none.facts[1][1], "not found on Claude's machine");
   assert.deepEqual(none.links, [['Install the extension', urls.install]]);
   const live = chromeFacts({
     allowed: true,
@@ -576,11 +589,11 @@ test("activity: Claude Code's own counts, said plainly", () => {
   });
   assert.equal(sum.through, '2026-10-25');
   assert.deepEqual(sum.facts, [
-    ['Sessions', '130'],
+    ['Conversations', '130'],
     ['Messages', '35,200'],
     ['Days with work', '2'],
     ['Since', '2026-10-07'],
-    ['Longest session', '7d, 2,229 messages'],
+    ['Longest conversation', '7d, 2,229 messages'],
     ['Busiest day', '2026-10-08, 3,900 messages'],
     ['Busiest hour', '10:00 to 11:00'],
   ]);

@@ -116,6 +116,164 @@ test('nothing is written while the app has not read the layout', async () => {
   assert.equal(p.agent.speaks, false);
 });
 
+// From the tests written beside these (main's test/agent.test.mjs), on this fake core.
+test('before its log was read once, a pane says nothing about itself', async () => {
+  const p = pane(null, 1);
+  p.view.session.snapshotAt = undefined;
+  await world.advance(5000);
+  assert.deepEqual(world.log, []);
+  p.view.session.snapshotAt = 1;
+  await world.advance(3000);
+  assert.ok(standIn(p));
+});
+
+test('`agent: false` in the props leaves the pane out', async () => {
+  const p = pane(null, 1, { view: { agent: false } });
+  await world.advance(60000);
+  assert.deepEqual(world.log, []);
+  assert.equal(p.agent.speaks, false);
+});
+
+test('a document that keeps changing is written to four times at most, then left for later', async () => {
+  const p = pane(null, 1);
+  let changes = 0;
+  // The app saves the document between each of the pane's reads and its write.
+  world.before = method => {
+    if (method !== 'doc.set' || changes >= 8) return;
+    changes += 1;
+    world.machine(null).doc.value.spaces[0].name = `work ${changes}`;
+    world.changed(world.machine(null), true);
+  };
+  await world.advance(1000);
+  assert.equal(world.count('doc.set'), 4);
+  assert.equal(world.children(p.tab).length, 1);
+  assert.equal(p.agent.error, 'the document changed');
+  // Not at once again: after eight seconds.
+  await world.advance(7000);
+  assert.equal(world.count('doc.set'), 4);
+  await world.advance(2000);
+  assert.equal(world.count('doc.set'), 8);
+  // And once the document rests, onto it; with the stand-in that runs, not a second one.
+  await world.advance(30000);
+  assert.equal(world.count('doc.set'), 9);
+  assert.ok(blockOf(p, standIn(p)));
+  assert.equal(world.machine(null).doc.value.spaces[0].name, 'work 8');
+  assert.equal(world.count('hc run'), 1);
+});
+
+test('any other failure of a write is not tried again on the spot', async () => {
+  const p = pane(null, 1);
+  world.before = method => {
+    if (method === 'doc.set') throw new Error('the core is busy');
+  };
+  await world.advance(1000);
+  assert.deepEqual(
+    world.log.filter(e => e.what.startsWith('doc.')).map(e => e.what),
+    ['doc.get', 'doc.set']
+  );
+  assert.equal(p.agent.error, 'the core is busy');
+  assert.equal(world.children(p.tab).length, 1);
+});
+
+test('a tab of a make this code does not know is never written to', async () => {
+  const p = pane(null, 1, {
+    open: {
+      blocks: [
+        {
+          type: 'stack',
+          id: `s${'7'.repeat(32)}`,
+          children: [
+            { type: 'block', id: ids.pane(1), content: { mod: 'my-claude', props: {} } },
+          ],
+        },
+      ],
+    },
+  });
+  const before = structuredClone(world.machine(null).doc.value);
+  await world.advance(600000);
+  assert.equal(world.count('doc.set'), 0);
+  assert.deepEqual(world.machine(null).doc.value, before);
+  assert.equal(p.agent.error, 'the tab is not in the layout document as expected');
+  assert.equal(world.count('hc run'), 1, 'the stand-in that runs waits for a tab it knows');
+});
+
+test('two stand-ins for one pane (two screens made one each): the oldest stays', async () => {
+  const p = pane(null, 1);
+  const add = (address, created_ms) =>
+    world.terms.set(address, {
+      address,
+      machine: null,
+      state: 'live',
+      labels: { [LABEL]: bare(p.pane), 'my-claude.slot': 'slot-1' },
+      created_ms,
+      heard: [],
+      fifo: true,
+    });
+  add('t31', 2000);
+  add('t30', 1000);
+  await world.advance(3000);
+  assert.deepEqual(
+    world.log.filter(e => e.what === 'hc kill').map(e => e.address),
+    ['t31']
+  );
+  assert.equal(world.count('hc run'), 0);
+  assert.equal(p.agent.address, 't30');
+  assert.equal(world.children(p.tab).at(-1).content.terminal, 't30');
+  assert.equal(p.agent.speaks, true);
+});
+
+test('the stand-in is told what the pane says of itself when that changes, and only then', async () => {
+  const p = pane(null, 1, { view: { cwd: '/w' } });
+  await world.advance(30000);
+  assert.equal(world.count('feed'), 0, 'it was started with these lines');
+  p.view.title = 'the\nrefactor';
+  await world.advance(1000);
+  assert.deepEqual(
+    world.log.filter(e => e.what === 'feed').map(e => [e.pane, e.machine, e.lines]),
+    [[bare(p.pane), null, ['s state=idle:app=claude-code', 't the refactor', 'd /w']]]
+  );
+  await world.advance(600000);
+  assert.equal(world.count('feed'), 1);
+  // Its fifo is gone while the app still shows its block: it is not told again and
+  // again; it is ended, and a new one is made that starts with what there is to say.
+  const first = standIn(p);
+  first.fifo = false;
+  p.view.title = 'the tests';
+  await world.advance(600000);
+  assert.equal(world.count('feed'), 2);
+  assert.equal(world.count('hc run'), 2);
+  assert.equal(first.state, 'gone');
+  assert.ok(standIn(p).heard.includes('t the tests'));
+  assert.equal(world.children(p.tab).length, 2);
+});
+
+// The rule as it is now (it was: twenty seconds, and the app's word alone).
+test('once the app showed the block, or forty seconds on, a layout that goes away is not looked into', async () => {
+  const shown = pane('far', 1);
+  await world.advance(5000);
+  assert.equal(shown.agent.speaks, true);
+  world.cannotRead = (doc, name) => name === 'far';
+  world.machine('far').readAt = world.now;
+  await world.advance(120000);
+  assert.equal(world.machine('far').layout, 'unavailable');
+  assert.equal(world.count('doc.set'), 1);
+  assert.equal(shared(SWITCH), null);
+
+  world.reset();
+  world.machine('far');
+  // An app that is slow to read: the block is not shown, forty seconds pass.
+  world.appLag = 43000;
+  const slow = pane('far', 2);
+  await world.advance(42000);
+  assert.equal(slow.agent.speaks, false);
+  world.cannotRead = (doc, name) => name === 'far';
+  await world.advance(120000);
+  assert.equal(world.machine('far').layout, 'unavailable');
+  assert.equal(world.count('doc.set'), 1);
+  assert.equal(shared(SWITCH), null);
+  assert.ok(standIn(slow));
+});
+
 // 2A1
 test('when the switch goes off every pane stops speaking for Herdr and ends its stand-in, once', async () => {
   const a = pane(null, 1);
@@ -563,14 +721,29 @@ test('the sweep ends stand-ins whose pane is gone, and only those', async () => 
       .sort(),
     [standIn(p).address, standIn(far).address, 't41'].sort()
   );
-  // A list of panes that lacks this pane itself (a layout half in) says nothing about
-  // which panes are gone.
-  add('far/t43', 'far', { [LABEL]: ids.pane(79) });
-  const model = world.machine('far').model;
-  const kids = model.spaces[0].tabs[0].root.children;
-  kids.splice(kids.findIndex(b => b.content.mod), 1);
+});
+
+test('a list of panes without this pane itself says nothing: no stand-in is ended by it', async () => {
+  const far = pane('far', 2);
+  await world.advance(3000);
+  world.terms.set('far/t43', {
+    address: 'far/t43',
+    machine: 'far',
+    state: 'live',
+    labels: { [LABEL]: ids.pane(79) },
+    heard: [],
+    created_ms: world.now,
+  });
+  // The layout is half in: the app lists the stand-in's block and not the pane.
+  const kids = world.machine('far').model.spaces[0].tabs[0].root.children;
+  kids.splice(
+    kids.findIndex(b => b.content.mod),
+    1
+  );
   await world.advance(25000);
-  assert.ok(world.terms.get('far/t43').state === 'live');
+  assert.equal(world.count('hc kill'), 0);
+  assert.equal(world.terms.get('far/t43').state, 'live');
+  assert.equal(standIn(far).state, 'live');
 });
 
 // 2A10
@@ -642,6 +815,30 @@ test('a shell that traded places with the stand-in gets its place back; a pane p
     swaps
   );
   assert.equal(world.count('doc.get', e => e.machine === null) <= 4, true);
+});
+
+test('after a drag gave the stand-in\'s place a size, a pane that trades places with it still gets its place back', async () => {
+  const p = pane(null, 1);
+  await world.advance(3000);
+  const block = blockOf(p, standIn(p));
+  // The gap beside the stand-in is dragged: its place has 364 px now (nothing shows).
+  block.size = { px: 364 };
+  world.changed(world.machine(null), true);
+  await world.advance(5000);
+  assert.equal(world.ran.filter(([name]) => name === 'pane.swap').length, 0);
+  world.swap(p.pane, block.id);
+  assert.deepEqual(world.children(p.tab)[1].size, { px: 364 });
+  assert.equal(world.children(p.tab)[1].content.mod, 'my-claude');
+  await world.advance(2000);
+  const kids = world.children(p.tab);
+  assert.deepEqual(
+    kids.map(b => [b.content.mod ?? 'stand-in', b.size ?? null]),
+    [
+      ['my-claude', null],
+      ['stand-in', { px: 364 }],
+    ]
+  );
+  assert.equal(kids[1].max, 0);
 });
 
 test('the block is made so that no drag gives it room', async () => {

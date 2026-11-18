@@ -1,9 +1,13 @@
-// Anything called on it, or read from it, gives the same thing back: enough for a builder API.
+// Anything read from it gives the same thing back, and so does any call by a name the kit
+// has: enough for a builder API. A call by a name the kit does not have throws, as it does
+// in the app (kit-names.mjs).
 //
 // A test that wants to know what was drawn sets `globalThis.__kit = { calls: [] }`: every
 // call is then noted there as [name, args], in the order the code made them (an element's
 // `.id(…)` comes before its handlers, so "the first on_click after id X" is X's click).
-export const chain = () => {
+import { mustExist } from './kit-names.mjs';
+
+const make = check => {
   const links = new Map();
   let p = null;
   const at = k => {
@@ -17,6 +21,7 @@ export const chain = () => {
     f = new Proxy(function () {}, {
       get: (_t, k) => at(k),
       apply: (_t, _self, args) => {
+        check(name);
         globalThis.__kit?.calls.push([name, args]);
         // As in the kit: what `when` is given runs only if its condition holds.
         if (name === 'when' && args[0] && typeof args[1] === 'function')
@@ -31,3 +36,9 @@ export const chain = () => {
   p = link('');
   return p;
 };
+
+// Something of the kit's: an element, a component, the window, a handle.
+export const chain = () => make(mustExist);
+
+// Something of the pane's own (the view in a test that draws one part of it): any call.
+export const anything = () => make(() => {});

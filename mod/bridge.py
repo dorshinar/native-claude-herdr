@@ -1042,6 +1042,16 @@ def cmd_todos(args):
 # The daemon
 
 
+def should_reap(quiet, state, pending=None, background=0, scheduled=False, detached=None):
+    """Whether a daemon whose log nobody has read for `quiet` seconds stops itself."""
+    idle = state in ("idle", "exited", "starting") and not pending and not background
+    # A session with a schedule or a loop wakes by itself: it is given a day.
+    limit = FORGOTTEN_S if scheduled else DETACHED_REAP_S if detached else IDLE_REAP_S
+    # Nobody looked for a day: whatever it waits for (a question nobody will answer,
+    # a command left running) is not coming, and the slot would be held for good.
+    return bool((idle and quiet > limit) or quiet > FORGOTTEN_S)
+
+
 class Log:
     def __init__(self, path, blobs):
         self.path = path
@@ -1895,7 +1905,7 @@ class Daemon:
                 # is not in the file" would be half a rewind.
                 parent = parent_of(find_transcript(self.session_id, self.cwd), uuid)
                 if parent is False:
-                    return {"ok": False, "error": "that message is not in the session's file yet"}
+                    return {"ok": False, "error": "that message is not in the conversation's file yet"}
             if cmd.get("dry") or cmd.get("code"):
                 answer = self.control({"subtype": "rewind_files", "user_message_id": uuid, "dry_run": bool(cmd.get("dry"))}, wait=30)
                 resp = answer.get("response") or {}
@@ -2081,12 +2091,7 @@ class Daemon:
             except OSError:
                 pass
             quiet = time.time() - self.last_read
-            idle = self.state in ("idle", "exited", "starting") and not self.pending and not self.background
-            # A session with a schedule or a loop wakes by itself: it is given a day.
-            limit = FORGOTTEN_S if self.scheduled else DETACHED_REAP_S if self.detached_at else IDLE_REAP_S
-            # Nobody looked for a day: whatever it waits for (a question nobody will answer,
-            # a command left running) is not coming, and the slot would be held for good.
-            if (idle and quiet > limit) or quiet > FORGOTTEN_S:
+            if should_reap(quiet, self.state, self.pending, self.background, self.scheduled, self.detached_at):
                 self.note("reaped", quiet_s=int(quiet), background=self.background, scheduled=self.scheduled)
                 self.say("nobody has looked for %d s: stopping" % int(quiet))
                 break

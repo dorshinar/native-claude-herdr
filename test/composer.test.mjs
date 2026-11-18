@@ -1,0 +1,196 @@
+// What the box does with a message once Enter was pressed, on a real pane over a far side
+// that refuses, loses or echoes it: nothing typed may be lost, and nothing sent twice.
+import './stubs/register-tree.mjs';
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { farSide } from './stubs/far.mjs';
+import { holdClock, realPane } from './stubs/pane.mjs';
+
+const { apply } = await import('../mod/store.js');
+
+holdClock();
+
+const REFUSED = { ok: false, error: 'the socket closed' };
+
+async function typed(text, { ops, fixture, until, files = [] } = {}) {
+  const far = farSide({ ops });
+  const { v, cx } = await realPane({ fixture, until });
+  for (const path of files) v.composer.attach(path, cx);
+  v.composer.input.text = text;
+  await v.composer.submit(cx);
+  await cx.settle();
+  return { far, v, cx, c: v.composer };
+}
+
+// One more line of the log, as the daemon would write it.
+const logged = (v, k, d) => {
+  const s = v.session.state;
+  apply(s, { s: s.seq + 1, t: Date.now(), k, d });
+  v.changed();
+};
+// A frame, and the moment after it (the box is written to between frames, never in one).
+const frame = (v, cx) => {
+  v.render(cx);
+  cx.elapse(0);
+};
+
+test('a message that was not sent comes back to the box, with its files', async () => {
+  const { far, c } = await typed('look at these', {
+    ops: { user: REFUSED },
+    files: ['/w/notes.txt', '/w/data.csv'],
+  });
+  assert.deepEqual(far.sent(), ['user look at these']);
+  assert.equal(c.text(), 'look at these');
+  assert.deepEqual(
+    c.files.map(f => f.path),
+    ['/w/notes.txt', '/w/data.csv']
+  );
+  assert.equal(c.error, 'Not sent: the socket closed');
+  // Sent: the box is empty and the files went with the message.
+  const sent = await typed('look at these', { files: ['/w/notes.txt'] });
+  assert.equal(sent.c.text(), '');
+  assert.deepEqual(sent.c.files, []);
+  assert.equal(sent.c.error, null);
+  assert.deepEqual(sent.far.asked.at(-1).files, ['/w/notes.txt']);
+});
+
+test('what was typed while the send was out stays, under the message that came back', async () => {
+  let pane = null;
+  const far = farSide({
+    ops: {
+      user: () => {
+        // The answer is on its way; the person goes on typing and attaches something.
+        pane.v.composer.input.text = 'and one more thing';
+        pane.v.composer.attach('/w/later.txt', pane.cx);
+        return REFUSED;
+      },
+    },
+  });
+  pane = await realPane();
+  const c = pane.v.composer;
+  c.attach('/w/first.txt', pane.cx);
+  c.input.text = 'the message';
+  await c.submit(pane.cx);
+  await pane.cx.settle();
+  assert.equal(far.sent().length, 1);
+  assert.equal(c.text(), 'the message\nand one more thing');
+  assert.deepEqual(
+    c.files.map(f => f.path),
+    ['/w/first.txt', '/w/later.txt']
+  );
+});
+
+test('"!" first is a shell command for the session\'s folder, not a message', async () => {
+  const { far, c } = await typed('! ls -la');
+  assert.deepEqual(
+    far.asked.map(a => [a.op, a.command]),
+    [['bash', 'ls -la']]
+  );
+  assert.equal(c.text(), '');
+  assert.deepEqual(c.sent, ['! ls -la']); // Up brings it back like any prompt
+  // One that could not be run is back in the box, and said.
+  const refused = await typed('!make', { ops: { bash: REFUSED } });
+  assert.equal(refused.c.text(), '!make');
+  assert.equal(refused.c.error, 'Not run: the socket closed');
+  assert.deepEqual(refused.c.sent, []);
+  // A lone "!" and a "!" with a file attached are messages.
+  assert.deepEqual((await typed('!')).far.sent(), ['user !']);
+  assert.deepEqual((await typed('!see', { files: ['/w/a.txt'] })).far.sent(), [
+    'user !see',
+  ]);
+});
+
+test('messages a Stop gave back come to the box once, in the order typed, above what is there', async () => {
+  // The recording at a moment Claude works and one message of the person waits.
+  farSide();
+  const { v, cx } = await realPane({ fixture: 'interrupt.jsonl', until: 174 });
+  const c = v.composer;
+  const [waiting] = v.session.state.queue;
+  assert.equal(waiting.text, 'queued while busy: say hi after you finish');
+  logged(v, 'u', {
+    type: 'user',
+    uuid: 'second-uuid',
+    text: 'and then the tests',
+  });
+  c.input.text = 'half a thought';
+  frame(v, cx);
+  assert.equal(c.text(), 'half a thought', 'nothing came back yet');
+  for (const uuid of [waiting.uuid, 'second-uuid'])
+    logged(v, 'c', {
+      type: 'command_lifecycle',
+      command_uuid: uuid,
+      state: 'cancelled',
+    });
+  frame(v, cx);
+  assert.equal(
+    c.text(),
+    'queued while busy: say hi after you finish\nand then the tests\nhalf a thought'
+  );
+  // The frames after that bring nothing back again, whatever the person did with it.
+  c.input.text = '';
+  frame(v, cx);
+  frame(v, cx);
+  assert.equal(c.text(), '');
+  // One more given back later comes alone.
+  logged(v, 'u', { type: 'user', uuid: 'third-uuid', text: 'a third' });
+  logged(v, 'c', {
+    type: 'command_lifecycle',
+    command_uuid: 'third-uuid',
+    state: 'discarded',
+  });
+  frame(v, cx);
+  assert.equal(c.text(), 'a third');
+});
+
+test('a message said to be not sent that arrived all the same: its copy leaves the box', async () => {
+  const failed = () =>
+    typed('did this arrive?', { ops: { user: REFUSED }, files: ['/w/a.txt'] });
+  const echo = ({ v }) =>
+    logged(v, 'u', {
+      type: 'user',
+      uuid: v.session.unsent.uuid,
+      text: 'did this arrive?',
+    });
+
+  const pane = await failed();
+  frame(pane.v, pane.cx);
+  assert.equal(
+    pane.c.text(),
+    'did this arrive?',
+    'not before the log shows it'
+  );
+  assert.equal(pane.c.error, 'Not sent: the socket closed');
+  echo(pane);
+  frame(pane.v, pane.cx);
+  assert.equal(pane.c.text(), '');
+  assert.deepEqual(pane.c.files, []);
+  assert.equal(pane.c.error, null);
+  // It is settled: Enter on the same words later is a new message.
+  assert.equal(pane.v.session.unsent, null);
+
+  // Words the person changed meanwhile are theirs: they stay.
+  const edited = await failed();
+  edited.c.input.text = 'did this arrive? (again)';
+  echo(edited);
+  frame(edited.v, edited.cx);
+  assert.equal(edited.c.text(), 'did this arrive? (again)');
+  assert.equal(edited.v.session.unsent, null);
+});
+
+test('a message that waits in the queue counts as arrived too', async () => {
+  const pane = await typed('next: the docs', {
+    ops: { user: REFUSED },
+    fixture: 'interrupt.jsonl',
+    until: 174,
+  });
+  logged(pane.v, 'u', {
+    type: 'user',
+    uuid: pane.v.session.unsent.uuid,
+    text: 'next: the docs',
+  });
+  assert.equal(pane.v.session.state.queue.length, 2);
+  frame(pane.v, pane.cx);
+  assert.equal(pane.c.text(), '');
+});

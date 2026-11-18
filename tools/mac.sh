@@ -13,13 +13,14 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 M=dorshinar-mac
-SB=/tmp/herdr-my-claude-test
+# Under the home folder there, not in a shared /tmp: `up` runs a script from it.
+SB=/Users/dorshinar/.cache/herdr-my-claude-test
 run() { hc exec --on "$M" -- sh -c "$1"; }
 cmd=${1:-}
 [ $# -gt 0 ] && shift
 case "$cmd" in
   setup)
-    run "mkdir -p $SB && cd ~/.config/herdr-app && rsync -aL --delete --exclude gpui-kit.d.ts --exclude jsconfig.json layouts mods themes $SB/ 2>/dev/null; cp keys.json settings.json $SB/ 2>/dev/null; [ -f programs.json ] && cp programs.json $SB/; printf '%s' '{\"layout\":\"my-layout\",\"frame.welcomed\":\"skipped\",\"workspace.panels\":[]}' > $SB/shared.json; printf '%s\n' '#!/bin/sh' 'export HERDR_APP_HOME=$SB HC_SESSION=mc-sandbox RUST_BACKTRACE=1' 'exec \"\$HOME/Applications/Herdr.app/Contents/MacOS/Herdr\" \"\$@\"' > $SB/run.sh; chmod +x $SB/run.sh; ls $SB; cat $SB/run.sh"
+    run "mkdir -p $SB && chmod 700 $SB && cd ~/.config/herdr-app && rsync -aL --delete --exclude gpui-kit.d.ts --exclude jsconfig.json layouts mods themes $SB/ 2>/dev/null; cp keys.json settings.json $SB/ 2>/dev/null; [ -f programs.json ] && cp programs.json $SB/; printf '%s' '{\"layout\":\"my-layout\",\"frame.welcomed\":\"skipped\",\"workspace.panels\":[]}' > $SB/shared.json; printf '%s\n' '#!/bin/sh' 'export HERDR_APP_HOME=$SB HC_SESSION=mc-sandbox RUST_BACKTRACE=1' 'exec \"\$HOME/Applications/Herdr.app/Contents/MacOS/Herdr\" \"\$@\"' > $SB/run.sh; chmod +x $SB/run.sh; ls $SB; cat $SB/run.sh"
     ;;
   up)
     hc run --on "$M" --bg --name mc-sandbox-app --outlive-parent -- "$SB/run.sh" >/dev/null 2>&1 || true

@@ -46,10 +46,7 @@ export function enterAt(now, before) {
 
 // The message to send when Enter is reported. `typed` holds the last two texts the box reported.
 export function messageOnEnter(now, typed) {
-  return withoutEnter(now, now === typed[1] ? typed[0] : typed[1]).replace(
-    /\s+$/,
-    ''
-  );
+  return withoutEnter(now, now === typed[1] ? typed[0] : typed[1]).trimEnd();
 }
 
 // The "@" mention the cursor is in: { start, query } or null.

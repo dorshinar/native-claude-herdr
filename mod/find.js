@@ -5,6 +5,7 @@
 // show at once, its output only once the call is unfolded, the lines past "show more" only
 // once that is opened too. rowparts.js says what those parts are and what has to be open
 // for each to be seen: the same list the transcript draws from.
+import { endTrimmed } from './format.js';
 import { rowTexts } from './rowparts.js';
 
 const lower = text => String(text ?? '').toLowerCase();
@@ -43,7 +44,7 @@ function searchable({ name, text, md, open, more }) {
     const said = shown(text);
     return said.trim() ? { part: name, hay: said, md, open, more: null } : null;
   }
-  const said = text.replace(/\n+$/, '');
+  const said = endTrimmed(text);
   if (!said.trim()) return null;
   const hay = lower(more ? firstLines(said, more.limit) : said);
   return { part: name, hay, md, open, more };

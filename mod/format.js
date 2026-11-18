@@ -25,8 +25,9 @@ export function span(ms) {
     : `${Math.floor(h / 24)}d`;
 }
 
-// "just now", "5m ago", "3h ago", "12d ago", then the date.
+// "just now", "5m ago", "3h ago", "12d ago", then the date; nothing for no time.
 export function ago(ms, now = Date.now()) {
+  if (!Number.isFinite(ms)) return '';
   const s = Math.max(0, (now - ms) / 1000);
   if (s < 60) return 'just now';
   if (s < 3600) return `${Math.floor(s / 60)}m ago`;
@@ -85,6 +86,15 @@ export function oneLine(text, max = 160) {
   );
 }
 
+// A text without the line breaks at its end. (A pattern for this, /\n+$/, tries every run
+// of blank lines in the text and gives each up at its end: seconds on a long output.)
+export function endTrimmed(text) {
+  const s = String(text ?? '');
+  let end = s.length;
+  while (end > 0 && (s.charCodeAt(end - 1) === 10 || s.charCodeAt(end - 1) === 13)) end -= 1;
+  return end === s.length ? s : s.slice(0, end);
+}
+
 // A text's lines as one, nothing left out.
 export function joined(text) {
   return String(text ?? '').replace(/\s*\n\s*/g, ' ');
@@ -95,7 +105,7 @@ export function stripAnsi(text) {
   return String(text ?? '')
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
-    .replace(/\x1b[@-Z\\-_]/g, '');
+    .replace(/\x1b[ -/]*[0-Z\\-~]/g, '');
 }
 
 // A path's last part ("/a/b/" is "b").

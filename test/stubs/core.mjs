@@ -73,6 +73,7 @@ class World {
     this.held = new Map(); // what → promises a call of that kind waits for
     this.cannotRead = () => false;
     this.onRun = null; // (terminal) => void, as it starts
+    this.before = null; // (method, params) => void, ahead of every call of the core's API
     this.appLag = 1000; // from a change of a document (or a link coming back) to the app's reading
     this.version = '0.0.0-test';
     this.keyList = [];
@@ -332,6 +333,13 @@ class World {
       error: { message, data: { kind } },
     });
     this.log.push({ what: method, machine: name, version: params.version });
+    // What happens first: another writer gets in, or the core says no (it throws).
+    try {
+      this.before?.(method, params);
+    } catch (error) {
+      this.log[this.log.length - 1].failed = true;
+      return fail(String(error.message));
+    }
     if (!m) return fail(`no machine "${name}"`, 'machine_unknown');
     if (m.away) return fail(`${name} is unreachable`, 'unavailable');
     if (method === 'doc.get')

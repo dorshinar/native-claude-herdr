@@ -70,7 +70,8 @@ export function openSheet(v, what, state, cx) {
   return sheet;
 }
 
-// Closed, and the keyboard is back in the box.
+// Closed, and the keyboard is back in the box. (A sheet is open for as long as v.sheet
+// holds it: where something else takes the keyboard next, dropping v.sheet is all of it.)
 export function closeSheet(v, cx) {
   v.sheet = null;
   v.composer.focus();

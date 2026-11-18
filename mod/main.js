@@ -24,7 +24,6 @@ import {
   panes,
   props,
   readTextFile,
-  run,
   setShared,
   shared,
   spaces,
@@ -54,7 +53,7 @@ import {
   openFind,
 } from './findbar.js';
 import { cost, duration, homeOf, oneLine, shortPath, tokens } from './format.js';
-import { MODES, startFolder } from './input.js';
+import { startFolder } from './input.js';
 import { fileTarget } from './markdown.js';
 import { authCard } from './notes.js';
 import { exitHelp } from './states.js';
@@ -747,7 +746,7 @@ export default class MyClaude extends View {
     return copies <= 1 || this.composer.hasFocus || this.askFocus.is_focused();
   }
 
-  // -- folders ---------------------------------------------------------------------------------------
+  // -- folders ----------------------------------------------------------------------------------
 
   // /cd. Claude Code moves the session; a folder it has never worked in is asked about
   // first (`trusted` is the answer to that question).
@@ -1161,10 +1160,9 @@ export default class MyClaude extends View {
     if (!this.ready) return;
     if (this.sheet) {
       // A sheet whose button was clicked has lost the keyboard to the pane: Esc still
-      // closes it.
-      if (e.key !== 'escape') return;
-      this.escape(cx);
-      return this.composer.focus();
+      // closes it (and the keyboard goes back to the box).
+      if (e.key === 'escape') this.escape(cx);
+      return;
     }
     if (this.fieldFocus && e.key !== 'escape') return;
     if (e.key === 'escape') return this.escape(cx);

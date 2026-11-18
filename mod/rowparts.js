@@ -12,6 +12,9 @@
 // lines from `after` on show only once `id` is open, and none past `limit`.
 import { joined } from './format.js';
 import { segments } from './markdown.js';
+import { diagram } from './mermaid-layout.js';
+import { scene } from './mermaid-scenes.js';
+import { errorHelp } from './states.js';
 import {
   deniedReason,
   describe,
@@ -480,12 +483,45 @@ export const bashOutput = row =>
 // What a fenced block of a text figure shows: its lines without the {tone:…} marks.
 const figureText = text => text.replace(/\{[a-z]+:([^{}]*)\}/g, '$1');
 
+// The words on a diagram that is drawn as a picture, one a line (mod/mermaid.js draws
+// them from the same fields); null for one that cannot be laid out and shows as its source.
+const WORDS = new Set([
+  'title',
+  'lines',
+  'rows',
+  'label',
+  'word',
+  'text',
+  'name',
+  'xLabel',
+  'yLabel',
+]);
+export function diagramWords(source) {
+  const d = diagram(source) ?? scene(source);
+  if (!d) return null;
+  const words = [];
+  const walk = (value, key) => {
+    if (typeof value === 'string') {
+      if (WORDS.has(key) && value.trim()) words.push(value);
+    } else if (Array.isArray(value)) value.forEach(item => walk(item, key));
+    else if (value && typeof value === 'object')
+      for (const [k, item] of Object.entries(value)) walk(item, k);
+  };
+  walk(d, '');
+  return words;
+}
+
 // -- what can be read in a row -----------------------------------------------------------------
 
 // Everything a find can stop at in one row: { texts, nested }. `nested`: the rows inside
 // it (an agent's steps), { rows, open, steps, last }: they show once `open` is unfolded,
-// and all but the `last` ones only once `steps` is open too.
-export function rowTexts(row, { key = '', cwd = null, depth = 0 } = {}) {
+// and all but the `last` ones only once `steps` is open too. `footer`: what the pane
+// writes under a turn that ended well (its words are made where the numbers are
+// formatted, mod/transcript.js `turnFooter`); without it no footer is read.
+export function rowTexts(
+  row,
+  { key = '', cwd = null, depth = 0, footer = null } = {}
+) {
   const only = texts => ({ texts, nested: null });
   switch (row.kind) {
     case 'user': {
@@ -517,7 +553,14 @@ export function rowTexts(row, { key = '', cwd = null, depth = 0 } = {}) {
           if (part.type === 'alert') return prose('text', part.text);
           if (part.type === 'figure')
             return lines('text', figureText(part.text));
-          // A fenced block; a diagram too, whose source shows the same way when asked for.
+          // A diagram is a picture: the words on it. (Its source, one click away, says
+          // the same words.) While it is being written, and when it cannot be laid out,
+          // it shows as the fenced block it is.
+          const words =
+            part.type === 'mermaid' && !(part.open && row.streaming)
+              ? diagramWords(part.text)
+              : null;
+          if (words) return lines('diagram', words.join('\n'));
           return lines('block', part.text, fold(part.id, CAPS.code));
         })
       );
@@ -565,8 +608,13 @@ export function rowTexts(row, { key = '', cwd = null, depth = 0 } = {}) {
         lines('output', bashOutput(row), fold(ids.row(key, row), CAPS.output)),
       ]);
     case 'error':
-      return only([lines('text', row.text)]);
+      return only([
+        lines('text', row.text),
+        lines('help', errorHelp(row.code, row.text) ?? ''),
+      ]);
     case 'turn':
+      if (turnShows(row) === 'footer')
+        return only(footer ? [lines('text', footer(row))] : []);
       if (turnShows(row) !== 'failure') return only([]);
       return only([
         lines('text', `${failureTitle(row)}\n${failureWords(row)}`),

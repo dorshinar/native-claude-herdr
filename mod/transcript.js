@@ -1385,10 +1385,6 @@ function turnRow(v, row) {
           )
       );
   }
-  const parts = [`${pastFor(row.at ?? 0)} for ${duration(row.ms)}`];
-  if (row.tokens) parts.push(`${tokens(row.tokens)} tokens`);
-  if (row.cost) parts.push(cost(row.cost));
-  if (row.denials) parts.push(plural(row.denials, 'denial'));
   return h_flex()
     .id(`${v.key}-${row.id}`)
     .w_full()
@@ -1397,7 +1393,16 @@ function turnRow(v, row) {
     .text_size(SIZE.tiny)
     .text_color(t.dim)
     .child(icon('spark', 11, t.dim))
-    .child(div().child(parts.join(' · ')));
+    .child(div().child(turnFooter(row)));
+}
+
+// What is written under a turn that ended well; the find reads the same words.
+export function turnFooter(row) {
+  const parts = [`${pastFor(row.at ?? 0)} for ${duration(row.ms)}`];
+  if (row.tokens) parts.push(`${tokens(row.tokens)} tokens`);
+  if (row.cost) parts.push(cost(row.cost));
+  if (row.denials) parts.push(plural(row.denials, 'denial'));
+  return parts.join(' · ');
 }
 
 function noticeRow(v, row) {
@@ -1672,19 +1677,27 @@ function quiet(row) {
 
 // Runs of quiet steps in the turns before the last message of the person: [{ start, end, id }].
 // Asked for at every frame, and reading every row each time is the one cost that grows
-// with the whole conversation: the answer is kept under the last row, until that row
-// changes or the rows are more or fewer. (A row before the last one that changes alone, a
-// late answer to an earlier call, is seen when the next row comes.)
+// with the whole conversation: the answer is kept under the last row until something
+// changed. `rev` is the store's count of changes (`state.rev`: every line of the log
+// bumps it, so a late answer to an earlier call is seen at once); a frame that follows
+// no change reads no row. Without it, the last row and the number of rows tell.
 const runsOf = new WeakMap();
-export function foldRuns(rows) {
+export function foldRuns(rows, rev = null) {
   const tail = rows[rows.length - 1];
   if (!tail) return [];
   const had = runsOf.get(tail);
-  if (had && had.count === rows.length && had.rev === tail.rev) return had.runs;
+  if (had && had.count === rows.length && had.rev === tail.rev && had.at === rev)
+    return had.runs;
   const runs = findRuns(rows);
-  runsOf.set(tail, { count: rows.length, rev: tail.rev, runs });
+  runsOf.set(tail, { count: rows.length, rev: tail.rev, at: rev, runs });
   return runs;
 }
+
+// The store's count of changes, for `foldRuns`.
+export const changes = v => {
+  const rev = v.session?.state?.rev;
+  return typeof rev === 'number' ? rev : null;
+};
 
 function findRuns(rows) {
   let last = -1;
@@ -1750,7 +1763,7 @@ const ALWAYS = 6; // rows drawn whatever they cost
 export function recentRows(v, rows, { limit, budget, floor = 0 }) {
   const began = Date.now();
   const built = [];
-  const runs = foldRuns(rows);
+  const runs = foldRuns(rows, changes(v));
   const endsAt = new Map(runs.map(run => [run.end, run]));
   const startsAt = new Map(runs.map(run => [run.start, run]));
   let from = rows.length;
@@ -1762,7 +1775,7 @@ export function recentRows(v, rows, { limit, budget, floor = 0 }) {
     }
     const folded = endsAt.get(i);
     if (folded && folded.start >= floor && !v.open.get(folded.id)) {
-      built.push({ row: { kind: 'tool' }, el: foldLine(v, rows, folded, false) });
+      built.push({ row: { kind: 'tool' }, name: folded.id, el: foldLine(v, rows, folded, false) });
       i = folded.start;
       from = i;
       continue;
@@ -1780,7 +1793,7 @@ export function recentRows(v, rows, { limit, budget, floor = 0 }) {
     if (el) built.push({ row: rows[i], el });
     const opened = startsAt.get(i);
     if (opened && v.open.get(opened.id)) {
-      built.push({ row: { kind: 'tool' }, el: foldLine(v, rows, opened, true) });
+      built.push({ row: { kind: 'tool' }, name: opened.id, el: foldLine(v, rows, opened, true) });
     }
   }
   built.reverse();
@@ -1795,6 +1808,14 @@ export function recentRows(v, rows, { limit, budget, floor = 0 }) {
       .when(gap > 0, w => w.pt(gap))
       .child(el);
   });
-  // `ids`: the row each element draws (none for a folded run's line).
-  return { elements, from, cut, users, ids: built.map(b => b.row.id ?? null) };
+  // `ids`: the row each element draws (none for a folded run's line). `names`: what each
+  // element is, a run's line too: the same from frame to frame.
+  return {
+    elements,
+    from,
+    cut,
+    users,
+    ids: built.map(b => b.row.id ?? null),
+    names: built.map(b => b.row.id ?? b.name),
+  };
 }

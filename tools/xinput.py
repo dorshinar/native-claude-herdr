@@ -4,6 +4,7 @@
   tools/xinput.py click X Y [button]      press and release at a point (1 left, 3 right)
   tools/xinput.py move X Y
   tools/xinput.py scroll X Y up|down [n]  wheel notches at a point
+  tools/xinput.py drag X1 Y1 X2 Y2        press at a point, move to another, release (a scrollbar)
   tools/xinput.py key NAME [NAME...]      keysyms, with modifiers: Return, Escape, shift+Tab, ctrl+c
   tools/xinput.py type "some text"        types text (US layout)
   tools/xinput.py focus                   gives the keyboard to the app's window
@@ -167,6 +168,17 @@ elif cmd == "click":
 elif cmd == "scroll":
     move(args[1], args[2])
     button(4 if args[3] == "up" else 5, int(args[4]) if len(args) > 4 else 3)
+elif cmd == "drag":
+    x1, y1, x2, y2 = (int(a) for a in args[1:5])
+    move(x1, y1)
+    xtst.XTestFakeButtonEvent(dpy, 1, 1, 0)
+    x11.XFlush(dpy)
+    time.sleep(0.1)
+    for step in range(1, 11):
+        move(x1 + (x2 - x1) * step / 10, y1 + (y2 - y1) * step / 10)
+    time.sleep(0.1)
+    xtst.XTestFakeButtonEvent(dpy, 1, 0, 0)
+    x11.XFlush(dpy)
 elif cmd == "key":
     for name in args[1:]:
         press(name)

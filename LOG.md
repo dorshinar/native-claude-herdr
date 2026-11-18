@@ -485,3 +485,22 @@ Supersedes the "Status:" entry above: reporting on the daemon's terminal is not 
 - `tools/lint.sh` (oxlint borrowed from another checkout): names that do not exist and
   unused imports, which a merge of three branches leaves behind. A test keeps the tests'
   stand-in for the app's API complete (`what the mod takes from the app exists there`).
+
+### Scroll, second round (SC1 to SC8)
+
+- A pointer event on the scroll area carries the content's box as of the last paint; with
+  the surrounding box's bounds that gives the scroll offset. So scrollbar drags are seen
+  after all; the kit has no mouse-up outside an element, so a drag released outside the
+  rows is seen at the next press or mouse move over them.
+- A wheel notch names 63 px and scrolls 78.
+- `on_size_change` fires only on change, keyed by id, or by list position without one:
+  every child of the scroll area has an id now.
+- The long-markdown short pass shows up in the size reports and the kit clamps the view
+  for good: the pane puts the view back.
+- The scroll tests' random walk runs against a simulated kit scroll area
+  (`test/drive.mjs`), with two invariants: never following while the end is out of view;
+  "Latest" shown exactly when not following.
+- `tail.py`'s snapshot dropped the `message_start` and `content_block_start` lines of
+  finished messages: a row was then made only when its whole block arrived, below a note
+  that came in mid-thought, and thoughts lost their duration. It keeps those two kinds
+  now (`test/snapshot.test.mjs` compares every fixture live and through a snapshot).

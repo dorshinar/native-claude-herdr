@@ -106,7 +106,7 @@ export function openFind(v, cx, text) {
     marks: new Set(), // the rows that hold the text, by id
     opened: [], // what was unfolded for `now`: [id, how it was]
     want: null, // the row to bring into sight: see findProbe
-    under: null, // the row put at the top edge, where the bar is: it gets room above it
+    under: null, // the row at the top edge, where the bar floats: it gets room above it
     pending: 0, // steps asked for while a search was under way
   };
   if (text !== undefined) input.set_value(text);
@@ -250,7 +250,6 @@ function leave(v, f) {
   fold(v, f);
   f.now = null;
   f.want = null;
-  f.under = null;
 }
 
 // What the last stop unfolded goes back to how it was, unless the person changed it
@@ -283,7 +282,6 @@ function goTo(v, cx, stop) {
     v.open.set(id, true);
   }
   f.now = stop;
-  f.under = null;
   v.findAt = stop.index;
   // As when scrolling by keys, the view stops following the end; and the wheel's own
   // count of how far it is from there must not bring it back after a few notches.
@@ -343,10 +341,12 @@ export function findProbe(v, view, cx) {
       } else f.want = null;
       return at;
     }
-    // The window starts at the row and ends just below it, to be drawn for sure.
+    // The window starts at the row and ends just below it, to be drawn for sure. "Show
+    // earlier" stands between the row and the bar, but not above the very first row.
     v.floor = want.index;
     v.skip = near;
     v.room = false;
+    f.under = want.index ? null : want.row;
     want.step = 'near';
     again(0);
     return -1;
@@ -376,24 +376,23 @@ export function findProbe(v, view, cx) {
   return -1;
 }
 
-// The box of a row that holds the text, marked: a line at its left edge, and a tint for
-// the one the search stands on. Styles only (see the top of this file). `stretched`: this
-// frame gives the box the view's height.
+// The box of a row, as the bar wants it: a row that holds the text has a line at its left
+// edge, the one the search stands on a tint as well, and the row at the top edge, where
+// the bar floats, room above it. Styles only (see the top of this file). `stretched`:
+// this frame gives the box the view's height.
 export function findMark(v, box, id, stretched) {
   const f = v.find;
-  const now = f.now?.row === id;
-  if (!id || (!now && !f.marks.has(id))) return box;
+  if (!id) return box;
   const color = v.t.accent;
-  if (!now) return box.pl(18).border_l(2).border_color(alpha(color, 0.45));
-  const marked = box
-    .pl(17)
-    .border_l(3)
-    .border_color(color)
-    .bg(alpha(color, 0.08));
-  if (f.under !== id) return marked;
-  // The bar floats over the top edge. In the frame that puts the row there the room is
-  // inside the box, which is what is brought into sight; after it, above the box.
-  return stretched ? marked.pt(UNDER) : marked.mt(UNDER);
+  let el = box;
+  if (f.now?.row === id)
+    el = el.pl(17).border_l(3).border_color(color).bg(alpha(color, 0.08));
+  else if (f.marks.has(id))
+    el = el.pl(18).border_l(2).border_color(alpha(color, 0.45));
+  if (f.under !== id) return el;
+  // In the frame that puts the row at the edge the room is inside the box, which is what
+  // is brought into sight; after it, above the box.
+  return stretched ? el.pt(UNDER) : el.mt(UNDER);
 }
 
 export function findBar(v, t) {

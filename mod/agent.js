@@ -307,12 +307,14 @@ export class Agent {
     this.error = null;
     if (this.retired || checking() || this.view.p.fixture) return;
     this.retired = true;
+    const slot = this.view.slot;
     const left = terminals()
       .filter(
         t =>
           t.state === 'live' &&
           t.labels?.[LABEL] &&
-          t.labels[SLOT] === this.view.slot
+          Boolean(slot) &&
+          t.labels[SLOT] === slot
       )
       .map(t => t.address);
     for (const address of new Set([this.address, ...left]))
@@ -696,7 +698,8 @@ export class Agent {
     if (this.address) return terminal === this.address ? this.paneId : null;
     if (!this.wanted) return null;
     const labels = terminals().find(t => t.address === terminal)?.labels;
-    if (!isPaneId(labels?.[LABEL]) || labels[SLOT] !== this.view.slot)
+    const slot = this.view.slot;
+    if (!isPaneId(labels?.[LABEL]) || !slot || labels[SLOT] !== slot)
       return null;
     return named(machineOf(terminal), labels[LABEL]);
   }

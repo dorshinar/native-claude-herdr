@@ -1,0 +1,58 @@
+# The review loop
+
+Dor's standing instruction (2026-11-18): run every review, fix everything found, run them
+again, until a pass comes back clean. Reviews run in subagents; so may fixes.
+
+## How one pass goes
+
+1. One subagent per lens below, all at once, each told: "First read
+   `tools/reviews/brief.md` in the repo (what the project is, the rules, the report
+   format). Your lens: <the lens text>." For a pass after the first, add: "`tools/reviews/
+   findings.md` lists what earlier passes found and what was done about each ([x] fixed,
+   [-] declined with the reason). Check that the fixes hold and did not break something
+   else, then look for what is still wrong. Do not report a declined item again unless you
+   have a new argument."
+2. Reviewers are read-only: they must not start the app, a daemon or `claude`, nor touch
+   `~/.claude` (one agent's probe once wrote to the real settings file).
+3. Collect the findings in `tools/reviews/findings.md` (one line each, `[ ]`), fix them
+   (tests first for anything a refactor could break), mark `[x]`, or `[-]` with the reason.
+4. `node --test test/`, `python3 -m unittest discover -s test -p 'test_*.py'`, the sandbox
+   (`tools/sandbox.sh sync`, look at the thing), then `tools/install.sh`.
+5. Next pass. Clean means: no reviewer reports a real defect.
+
+## Lenses
+
+- **bugs-daemon**: correctness of `mod/bridge.py`, `mod/tail.py`, `mod/send.py`,
+  `mod/transport.js`, `mod/screens.js`, `mod/screens-text.js`: anything written or sent the
+  person did not ask for, command execution, paths from ids, secrets shown or logged,
+  threads and state, what wakes a sleeping conversation or starts a second process.
+- **bugs-rows**: `mod/store.js`, `mod/tools.js`, `mod/transcript.js`, `mod/states.js`,
+  `mod/notes.js`: the same conversation arriving live, as a snapshot and as history must
+  give the same rows; rows drawn while a tool's input still streams (every `input.*` may be
+  missing); notices shown twice or never; maps that only grow; cache keys.
+- **bugs-pane**: `mod/main.js`, `mod/composer.js`, `mod/input.js`, `mod/find.js`,
+  `mod/findbar.js`, `mod/asks.js`, `mod/sheets.js`: redraw loops, the scroll state as a
+  whole (stuck away from the end, yanked while reading), find and prompt search, cards and
+  keys (can anything but the person's own key approve), drafts lost or sent by mistake,
+  acting on the wrong pane.
+- **thermo**: load the skill `frontend-skills:thermo-nuclear-code-quality-review` and apply
+  its bar to `mod/` (drop what only fits React or the Wiz monorepo): giant files, god
+  objects, chains grown by accretion, scattered state machines, duplication, leftovers. For
+  each: the refactor, its risk, how to verify; say which big ones not to do now.
+- **security**: threat model is content handled for the person (Claude's text steered by an
+  injection, file names, tool and MCP results, plugin metadata, fetched text) and other
+  local processes: command execution, files and modes, the socket, secrets, rendering
+  untrusted text and links, things written or sent unasked, the permission flow.
+- **performance**: long real sessions: work per frame, per event, per key; timers and
+  polling; the daemon's threads and file reads; `tail.py` and `send.py` cost per call; size
+  limits (10 MB results, 5,000-line diffs).
+- **robustness**: ssh drops, the app reloading the mod at any moment, a message whose send
+  timed out, two panes on one slot, a conversation also open in a terminal, the daemon
+  replaced or killed, Claude Code crashing or hanging, start-up races, what is left behind.
+- **protocol**: every request sent and every message read against `ref/protocol/*.txt`
+  (`tools/schema.py`), and `/tmp/claude-strings.txt` when it exists: wrong or missing
+  fields, units, messages silently dropped, lifecycle rules, capabilities.
+- **tests**: what the tests would not catch: weak assertions, untested logic that has
+  bitten (see LOG.md), pure logic stuck in UI modules; give the tests to add.
+- **words-and-docs**: keys (conflicts, macOS), commands vs `/help`, words on screen, and
+  `MORNING.md` / `FEATURES.md` / `PLAN.md` against the code.

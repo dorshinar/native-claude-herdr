@@ -1,0 +1,132 @@
+# Findings to fix (round 1 of reviews). [ ] open, [x] fixed, [-] declined (why)
+
+## R1 bugs: screens + daemon
+[x] 1 /config (and other queries) copy replies with secrets into the slot log → private control (no log)
+[x] 2 /sandbox reply `mode` taken as permission mode → only MODES keys; private replies
+[x] 3 /config hides less than it says: pass key at settingRows; wider secret names; url userinfo
+[x] 4 auto mode: need success reply; do not persist the daemon's own request; config dir from Claude's env
+[x] 5 sheets (wake, colour, name) revive a conversation handed to a terminal → central guard in Session.send
+[x] 6 plugins: run claude in login env; report stderr on non-zero; realpath compare
+[x] 7a bridge copy retention by last use (touch on use)
+[x] 7b changelog limit cap 60 vs count
+[x] 7c Reload: in-flight guard; capability check for refuse_if_busy
+
+## Thermo
+[ ] T1 find.js is a hand copy of toolBody: shared rowparts (caps, ids), none/findings/links cases
+[ ] T2 control callers treat "no answer" differently: Session.ask()/far() used everywhere; prompts pending forever
+[ ] T3 scroll state: one owner (scroll.js) with follow/detach/wheel/page/holdAt/window + tests
+[x] T4 bridge: one start_over(); rewind-to-first keeps opts.resume; fix tools/scenario.py (ensure without --spawn)
+[ ] T5 three generations of sheet → one registry
+[ ] T6 slash command in three files → commands.js table; rename SCREENS
+[ ] T7 pure formatters copied (short/flat/count/cut/span/baseName/strip) → format.js; header shortens with Mac home
+[ ] T8 leftovers: trace, pill, stampOf, ensure(extra), op raw, --restart, orphan comments, VERBS name
+
+## UX and docs
+[x] U1 Shift+Tab order: plan → bypass → auto → default as Claude Code; test nextMode
+[x] U2 a new prompt card takes the keyboard without checking this pane has it → focus only when composer/root has focus
+[x] U3 lost link: only "offline" in header; say "Offline: <error>. Trying again." in the note; working line keeps spinning
+[x] U4 Enter with text while a card is open sends it as a "no": say so on the card
+[ ] U5 /help vs MORNING key tables; Mac key names (fn+↑/↓); Esc twice; Cmd+F, Ctrl+R, Tab
+[x] U6 Cmd+V pastes into the box while the Ctrl+R search field has focus
+[x] U7 Enter on /cd, /add-dir, /btw in the list runs it bare → complete when hint starts with '<'
+[x] U8 first-run errors: python3 missing, folder gone (retried forever), claude missing: say what to do; "this machine" wording
+[ ] U9 docs: /effort listed as pane's own; 38 pass; WebSearch; current build; cmd-shift-j; PLAN file table + Next up; FEATURES rows without code path (A13 copy any message, B4 or kept, B13 fast mode, E1 edited input, E2 previews, F7 reconnecting, F1 style in header, H2 model command); main.js header props
+[x] U10 words: /todos sheet titled Tasks; session→conversation; bridge/Daemon/Link; colour→color; two "Approve" buttons; error line cut
+[x] U11 Ctrl+V (image paste), Ctrl+J (new line), Ctrl+B (background) do nothing
+
+## Security
+[x] S1 env probe file in /tmp with a guessable name → mkdtemp 0700
+[x] S2 permission card cuts at 24 lines / 18 diff lines with no sign → "+N more lines" (or all, scrolling)
+[x] S3 markdown views without on_link_click (asks 353/845, sheets 461/1395/1472, screens 1007) → one helper
+[x] S4 first folder never checked for trust; project statusLine runs shell=True on open → trust check before spawn + trust card; status line only from user settings or trusted folder
+[x] S5 card takes keyboard; Enter/digits answer at once → focus only when pane has keyboard; ignore keys ~500 ms after a card first draws; scripted answer:/mode: only in the focused copy
+[x] S6 "Always allow" sends suggestions the label did not describe → send only described; scope first; label wraps
+[x] S7 logs hold settings with env (existing slots too) → private replies (done) + log starts over at every daemon start; trimfixture drops such replies
+[x] S8 hide rule: objects under a secret name; ?key= in URLs  (strings/top-level done)
+[x] S9 tools: Xvfb without -auth; /tmp/mc-fx fixed; /tmp/mc-mod.tgz fixed name
+[-] S10 prompts as base64 argv visible in ps: declined (a second round trip per message on a machine only Dor logs into); long commands go by file (F8)
+[x] H1 state folder 0700 from BOOT; uploads modes
+[x] H2 socket: refuse respond/mode/bash/restart from Claude's own descendants (peer creds)
+[x] H3 saved bypass mode comes back at a later daemon start → drop kept bypass in ensure
+[x] H4 fetchBlob copies any source.path → only under blobs/ uploads/ (and where pictures really are)
+[x] H5 ids: plugin id starting with '-'; resume/session ids with ../
+[x] H6 stale pid file: SIGTERM to an unrelated process after reboot
+[ ] H7 remote images in markdown (unverified)
+
+## R3 bugs: pane wiring + find
+[x] P1 a new ask takes the keyboard from the find / Ctrl+R field (guard is only composer.empty())
+[x] P2 after a key jump the wheel throws the view to the end at once (away=40) → away=1e6 in scrollKey
+[x] P3 wheel sets stick without sticky(): skip/floor/room survive → stick only when !skip; sticky() on flip
+[x] P4 Ctrl+R open: Cmd+V / rootKey text / send button / my-claude.send act on the hidden draft; acceptPrompt keeps pastes
+[x] P5 startFolder: prefer this tab's own terminals, then the previous tab; `focused` meaning
+[x] P6a closeFind drops f.opened without fold()
+[ ] P6b match past line 40 of a fenced block: "Show all" not opened
+[x] P6c Down / Ctrl+R while prompts load sets pick=-1; Enter then does nothing
+[x] P6d after the window slides past a stale floor, first "Show earlier" only clears it
+
+## Protocol
+[x] C1 initialize bare → perTaskStopAffordance:true (Esc kills background agents otherwise)
+[x] C2 session_state_changed never arrives → CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1; leave requires_action on cancel when pending empties (reaper kills mid-turn / never reaps)
+[x] C3 argv lacks --enable-auth-status
+[x] C4 can_use_tool default_to_no / suppress_always_allow_rule never read → cursor on Deny, no digits; no "Always allow"
+[x] C5 plan approvals both send setMode → a choice with no updatedPermissions (keeps the mode before planning)
+[x] C6 controlResponse applies fields from any answer → by request subtype (initialize, reload_plugins, set_permission_mode)
+[x] C7 usage.window takes the last modelUsage entry → modelUsage[session.model]
+[x] C8 background set survives a new process → createState key; zero in spawn()
+[x] C9 returned is one slot; queue lost on exit → list; move queue into it on exit
+[x] C10a stop hook wording (prevented_continuation = it stopped Claude; stop_reason)
+[x] C10b supersedes ignored
+[x] C10c system/peer_message_hold unknown
+[x] C10d get_context_usage without detail:"summary"
+
+## Tests (defects found + tests to add)
+[x] D1 another pane closing restarts every pane's loop and wakes sleeping conversations → skip the kick when link === 'stopped'
+[x] D2 = C8 state.background survives reset
+[x] D3 declined plan / rule refusal: denied live, error from history; the person's words dropped (store.js:594 sentences)
+[x] D4 tail.py: a line longer than --max answers from==o, more forever → read to the next newline
+[x] D5 Log seq restarts at 1 when the last line exceeds 8192 bytes
+[x] X1 test stubs so UI modules load in node (test/stubs + resolver); fix pure.test asks test that asserts nothing
+[x] X2 transport tests: asleep stays asleep; send revive:false; run() while stopped
+[x] X3 store: reset leaves nothing; live/snapshot/history same rows; synthetic branches
+[x] X4 asks: responseFor / choicesOf
+[x] X5 python tests: tail.py, cmd_ensure opts, read_history/parent_of, Log
+[ ] X6 input.js: nextMode, messageOnEnter, matches, windowTop; weak tests (rows doesNotThrow, find timings)
+[ ] X7 scroll decisions pure + tests (with T3)
+
+## R2 bugs: rows and states
+[x] Q1 denied depends on wire-only fields: history shows refusals as errors; permission_denied after the result stays error → widen the content regex; set denied when the row holds an error result (= D3)
+[x] Q2 a skill's body goes to the wrong Skill row when two are called → remember the Skill call whose result arrived last
+[x] Q3 limit warnings compared only with the event before → last announced status per rateLimitType
+[ ] Q4 find vs drawn: hidden echo turn is a stop; body none → JSON; links summary not searched, 12 vs 10 (with T1)
+[x] Q5 state.toasts only grows → drop cancelled / past-due beyond a tail (with the pane's toasted counter)
+[ ] Q6 a closed folded run that crosses floor is drawn whole → unfolded down to floor
+
+## Robustness
+[x] B1 a failed send is treated as not delivered: text returns, Enter sends it twice → keep the uuid, resend with it; daemon acknowledges a uuid it already wrote; clear restored text when echoed
+[x] B2 returned holds one message; every snapshot rebuilds it (old cancelled text back in the box) → list; null after snapshot
+[x] B3 newer bridge replaces a daemon with background work; idle reap ignores loops/cron; nothing is said → background in meta + resting; wakeup/cron not idle; notice on replace and reap
+[x] B4 a wake calls ensure twice: name clash kills the daemon just started → skip ensure in run within 25 s of launch; status before kill; stop counting an outbox entry after 60 s
+[x] B5 daemon never reaped while pending/background; background never zeroed at spawn; /resume of a conversation live in another slot starts a second Claude → zero both; stop after ~24 h unread; stop the other slot first
+[x] B6 asleep() says "no" on a failed/slow status, an unclean death, and always after its first ask → rethrow on error; ask again after offline; any dead daemon with a log; SIGHUP like SIGTERM
+[x] B7 /terminal sends stop without revive:false (done with the handed-off fix)
+[x] B8 Claude exited but daemon lives: message refused while the note says "send a message to wake it"; queued vanish on Restart; --resume passed with no transcript → user_message spawns; exit returns the queue; drop resume when no transcript
+[x] B9 upload outside guard; box cleared before await → guard the upload
+[x] B10 "both" rewind changes files before checking the message is in the file → parent_of first
+[x] B11 file lists never tidied (4.6 MB); pasted/fetched pictures on the Mac never deleted → tidy; age sweep
+[x] B12a log not ending in newline glues the next marker → newline at open
+[x] B12b stale pid SIGTERM → flock for the daemon's life (also no two daemons on one slot)  (= H6)
+
+## Performance
+[x] F1 Claude's stdout read one byte at a time (2.2 s CPU per MB) → BufferedReader
+[x] F2 = D4 tail line over the limit never passes; waiter replies logged whole (tasks sheet adds 8 KiB/s) → readline; stub for replies a waiter took
+[x] F3 allow answers with the log's copy of the input, cut at 60,000 chars → a long Write is written with its middle cut! daemon keeps each pending input and puts it back
+[x] F4 a running agent row draws all its children every frame → last 15 under "N earlier steps"; page MAX_LINES by 100
+[x] F5 every @ query / send starts python and compiles 90 KB (100 ms), rescans the list; 1.2 s git ls-files when cache is old → import the bridge as a module (pyc); refresh the file cache in the daemon at each result
+[x] F6 streaming code block highlighted whole each frame; partialJson re-parses the whole input per delta → only shown lines; re-parse after 5% growth
+[x] F7 snapshot has no size limit (exec returns at most 8 MiB) → whole lines up to 4 MB, o where it stopped
+[x] F8 one argv string over 131,072 bytes is refused: a message over ~98 KB cannot be sent → large payloads as a file
+[x] F9 v.cache never shrinks → drop the oldest past 2,000
+[ ] F10a foldRuns scans all rows every frame
+[ ] F10b composer builds three closed picker lists every frame
+[ ] F10c read_history parses the whole session file to keep 600 entries
+[-] S10 prompts visible in ps: declined (second round trip per message on a single-user machine); large payloads go by file with F8

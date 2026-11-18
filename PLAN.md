@@ -92,26 +92,35 @@ Status marks: [ ] todo, [~] in progress, [x] done, [!] blocked (see LOG.md).
 
 Read MORNING.md first for the state, LOG.md for the findings that cost time to learn.
 
-Done since the first list (2026-11-18): background work sheet, usage, context, export,
-rewind and fork, file view, the other mermaid kinds, scroll keys, hand-off both ways,
-a sleeping conversation stays asleep on open, deadlines for every far call, large pastes,
-the elicitation form, the status line, sheets for /diff /mcp /permissions /hooks /memory,
-branch in the header, /continue, agent mentions. Installed on the Mac.
+**The review loop is the work now** (Dor, 2026-11-18: "run all the reviews again and again
+until they are all clean"; subagents may be used to keep the main session's context small).
+`tools/reviews/lenses.md` says how a pass goes and what each reviewer looks at;
+`tools/reviews/brief.md` is what every reviewer reads first; `tools/reviews/findings.md`
+is the ledger of every finding and what was done about it.
 
-Third round (2026-11-18): `/skills`, `/agents`, `/cd`, `/add-dir`, `/worktree`, `/btw`,
-`/output-style`, the view settling at the end. Installed on the Mac.
+Where it stands (end of the first pass's fixes): ten reviewers reported about 110
+findings; about 90 are fixed and on the Mac, 3 declined with reasons. Still open, in the
+ledger as `[ ]`:
 
-1. Whatever Dor reports from his real window (keys on macOS, Cmd+V, long sessions).
-2. Sidebar status: `my-spaces` could read `shared("my-claude.status")`. His mod: ask first.
-3. What is still `part` in FEATURES.md needs something this machine does not have: plugin
-   UI lines (a plugin that sends them), WebSearch and plan limits (not on Vertex), an auth
-   failure, `request_user_dialog`, Cmd+V on the Mac itself.
-4. Vim mode (the only feature not built).
+1. The thermo refactors, each with tests first: `scroll.js` owning the scroll state
+   (T3, X7), one registry for the sheets (T5), one table for the commands (T6), `format.js`
+   for the pure formatters (T7), `Session.ask()` everywhere (T2), find sharing the row
+   parts with the transcript (T1, Q4, Q6, P6b), leftovers (T8).
+2. Small: F10a/b/c, X6, H7 (does the kit fetch remote images in markdown: unverified).
+3. Documents: U5 (key tables, Mac key names), U9 (MORNING, FEATURES, PLAN file table).
+4. A subagent is making the native pane an agent in Herdr's eyes (Agents panel, Cmd+A):
+   worktree `~/Code/herdr-my-claude-wt/agents`, branch `agent/agents`, its own sandbox
+   (`~/.cache/my-claude-sandbox-agents`, display :98). Merge its branch when it reports;
+   a patch for Dor's own mods, if it brings one, needs his word.
+5. Then the second pass of all ten reviewers on the result, and so on until clean.
 
-Frame cost was measured again (2026-11-18): 3 to 5 ms a frame while a 150-line answer
-streams, 10 to 14 ms for a frame that draws every row anew. Nothing to do there.
+Also from Dor's hands on it (2026-11-18): the key `cmd-shift-j` opens a native tab; a pane
+starts in the folder of the terminal he was in, in auto mode, on his settings' model;
+`my-spaces` shows the pane's status (applied on the Mac on his word). Things only he can
+try: Cmd+V of a picture, typing on the Mac itself.
 
-Working loop: edit `mod/`, `node --test test/`, `tools/sandbox.sh sync`, look with
+Working loop: edit `mod/`, `node --test test/` and
+`python3 -m unittest discover -s test -p 'test_*.py'`, `tools/sandbox.sh sync`, look with
 `tools/sandbox.sh shot <name>` (keys and mouse: `tools/x`), then `tools/install.sh` to update
 the Mac. Commit after each working step. A new fixture from a markdown answer:
 `tools/mkfixture.py answer.md fixtures/name.jsonl`.

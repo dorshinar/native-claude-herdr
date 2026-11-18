@@ -59,6 +59,12 @@ export function mentionAt(text, cursor) {
     : null;
 }
 
+// The folder being typed after "/cd " or "/add-dir ": { start, query, dir } or null.
+export function folderArgAt(text, cursor) {
+  const found = /^\/(?:cd|add-dir)[ \t]+(\S*)$/.exec(text.slice(0, cursor));
+  return found ? { start: cursor - found[1].length, query: found[1], dir: true } : null;
+}
+
 // The text with that mention completed to `path`, and where the cursor goes.
 export function applyMention(text, token, cursor, path) {
   const folder = path.endsWith('/');

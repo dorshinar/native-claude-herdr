@@ -624,6 +624,35 @@ def list_files(cwd, max_age=120):
     return names
 
 
+def cmd_dirs(args):
+    """Folders for a path being typed (after /cd or /add-dir): the children of what is
+    typed so far whose names start with its last part, spelled the way it was typed."""
+    cwd = os.path.abspath(os.path.expanduser(args.get("cwd") or os.getcwd()))
+    typed = args.get("prefix") if isinstance(args.get("prefix"), str) else ""
+    limit = int(args.get("limit") or 40)
+    head, _, last = typed.rpartition("/")
+    shown = head + "/" if "/" in typed else ""
+    base = os.path.join(cwd, os.path.expanduser(shown or "."))
+    items = []
+    try:
+        names = sorted(os.listdir(base), key=str.lower)
+    except OSError:
+        names = []
+    low = last.lower()
+    for name in names:
+        if name.startswith(".") and not last.startswith("."):
+            continue
+        if low and not name.lower().startswith(low):
+            continue
+        if os.path.isdir(os.path.join(base, name)):
+            items.append(shown + name + "/")
+            if len(items) >= limit:
+                break
+    if typed in ("~", ".."):
+        items.insert(0, typed + "/")
+    print(json.dumps({"items": items, "cwd": cwd}))
+
+
 def cmd_files(args):
     """File search under a folder for "@" mentions: names that start with the query first,
     then names that hold it, then paths that hold it, then loose matches."""
@@ -1699,6 +1728,8 @@ def main():
         cmd_prompts(args)
     elif cmd == "files":
         cmd_files(args)
+    elif cmd == "dirs":
+        cmd_dirs(args)
     elif cmd == "serve":
         opts = json.loads(base64.b64decode(args["opts"]).decode("utf-8")) if args.get("opts") else {}
         opts.setdefault("cwd", os.getcwd())

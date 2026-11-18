@@ -20,6 +20,7 @@ import {
   expandPastes,
   foldable,
   insertedChunk,
+  folderArgAt,
   mentionAt,
   messageOnEnter,
   pasteToken,
@@ -412,9 +413,9 @@ export class Composer {
       this.input.selected_range()?.start ?? text.length,
       text.length
     );
-    const mention = mentionAt(text, cursor);
+    const mention = mentionAt(text, cursor) ?? folderArgAt(text, cursor);
     if (mention) {
-      const key = `${this.v.cwd ?? ''}|${mention.query}`;
+      const key = `${this.v.cwd ?? ''}|${mention.dir ? 'dir:' : ''}${mention.query}`;
       if (key !== this.fileKey) {
         this.fileKey = key;
         this.filePick = 0;
@@ -514,6 +515,7 @@ export class Composer {
       const pick = Math.min(this.filePick, count - 1);
       return {
         kind: 'file',
+        dir: Boolean(this.mention.dir),
         items: this.fileItems,
         pick,
         top: windowTop(this.fileTop, pick, count, ROWS),
@@ -525,6 +527,7 @@ export class Composer {
   searchFiles(cx) {
     const key = this.fileKey;
     const query = this.mention.query;
+    const dir = Boolean(this.mention.dir);
     const had = this.fileLists.get(key);
     if (had) {
       this.fileItems = had;
@@ -537,7 +540,9 @@ export class Composer {
       cx.spawn(async cx => {
         let items = null;
         try {
-          const args = ['files', '--query', query, '--limit', '40'];
+          const args = dir
+            ? ['dirs', '--prefix', query, '--limit', '40']
+            : ['files', '--query', query, '--limit', '40'];
           if (this.v.cwd) args.push('--cwd', this.v.cwd);
           items =
             (await bridgeJson(this.session.machine, args, 15000)).items ?? null;
@@ -547,9 +552,11 @@ export class Composer {
         if (!items) return;
         // The session's agents can be named the same way: @agent-<name>.
         const q = query.toLowerCase();
-        const agents = (this.session.state.session.agents ?? [])
-          .map(name => `agent-${name}`)
-          .filter(name => q && name.toLowerCase().includes(q));
+        const agents = dir
+          ? []
+          : (this.session.state.session.agents ?? [])
+              .map(name => `agent-${name}`)
+              .filter(name => q && name.toLowerCase().includes(q));
         if (agents.length)
           items = q.startsWith('ag') ? [...agents, ...items] : [...items.slice(0, 30), ...agents];
         if (this.fileLists.size > 300) this.fileLists.clear();
@@ -567,6 +574,16 @@ export class Composer {
       this.input.selected_range()?.start ?? text.length,
       text.length
     );
+    const folder = folderArgAt(text, cursor);
+    if (folder) {
+      // A folder argument is completed as typed in a shell: no "@", and one can go deeper.
+      this.setText(
+        text.slice(0, folder.start) + path + text.slice(cursor),
+        cx,
+        folder.start + path.length
+      );
+      return this.input.focus();
+    }
     const token = mentionAt(text, cursor);
     if (!token) return;
     const next = applyMention(text, token, cursor, path);
@@ -1108,7 +1125,9 @@ export class Composer {
         ? `${m.top + 1}–${m.top + shown.length} of ${m.items.length}`
         : null;
     const hint =
-      m.kind === 'file'
+      m.dir
+        ? 'tab completes · ↵ runs the command'
+        : m.kind === 'file'
         ? '↵ or tab to pick'
         : '↵ run · tab complete · esc close';
     return v_flex()

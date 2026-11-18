@@ -340,3 +340,37 @@ test('terminal colours become runs', async () => {
   );
   assert.equal(tools.ansiRuns('plain').length, 1);
 });
+
+test('a folder argument after /cd or /add-dir is found; other text is not', async () => {
+  const input = await import('../mod/input.js');
+  assert.deepEqual(input.folderArgAt('/cd ~/Co', 8), { start: 4, query: '~/Co', dir: true });
+  assert.deepEqual(input.folderArgAt('/add-dir ', 9), { start: 9, query: '', dir: true });
+  assert.equal(input.folderArgAt('/cd', 3), null);
+  assert.equal(input.folderArgAt('/cd a b', 7), null);
+  assert.equal(input.folderArgAt('say /cd x', 9), null);
+});
+
+test('store: workflow progress lands on the tool row; a scheduled turn is noted', async () => {
+  const { createState, apply } = await import('../mod/store.js');
+  const state = createState();
+  const ev = (d, k = 'c') => apply(state, { s: (state.seq ?? 0) + 1, t: 1, k, d });
+  ev({
+    type: 'assistant',
+    message: { id: 'm1', role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Workflow', input: {} }] },
+  });
+  ev({ type: 'system', subtype: 'task_started', task_id: 'w1', tool_use_id: 't1', task_type: 'local_workflow', workflow_name: 'flow' });
+  ev({
+    type: 'system',
+    subtype: 'task_progress',
+    task_id: 'w1',
+    workflow_progress: [
+      { type: 'workflow_phase', index: 1, title: 'Greet' },
+      { type: 'workflow_agent', index: 1, phaseIndex: 1, label: 'hi', state: 'done' },
+    ],
+  });
+  const tool = state.tools.get('t1');
+  assert.equal(tool.task.workflowName, 'flow');
+  assert.equal(tool.task.workflow.length, 2);
+  ev({ type: 'command_lifecycle', command_uuid: 'x', state: 'started', wakeup_source: 'schedule_wakeup' });
+  assert.ok(state.items.some(r => r.kind === 'notice' && /scheduled/.test(r.text)));
+});

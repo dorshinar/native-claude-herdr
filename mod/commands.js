@@ -478,10 +478,10 @@ export const SCRIPTED = {
     const ask = v.session.state.asks[0];
     if (!ask || !v.aloneOrFocused()) return undefined;
     if (n === null)
-      return ask.kind === 'question' ? v.submitQuestions(ask, cx) : undefined;
-    if (ask.kind === 'question') return v.pickNumber(ask, Number(n), cx);
+      return ask.kind === 'question' ? v.asks.submitQuestions(ask, cx) : undefined;
+    if (ask.kind === 'question') return v.asks.pickNumber(ask, Number(n), cx);
     const choice = choicesOf(ask)[Number(n) - 1];
-    return choice ? v.answerAsk(ask, choice.key, cx) : undefined;
+    return choice ? v.asks.answer(ask, choice.key, cx) : undefined;
   },
   // open:<id>: a row unfolded.
   open: (v, id) => (id === null ? undefined : void v.open.set(id, true)),

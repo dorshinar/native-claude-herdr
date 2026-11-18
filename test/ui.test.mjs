@@ -24,6 +24,8 @@ const linesOf = name =>
 // everything else something that answers any call.
 function pane(state, over = {}) {
   const asked = new Map();
+  const rest = anything();
+  const loose = real => new Proxy(real, { get: (o, k) => (k in o ? o[k] : rest) });
   const real = {
     key: 'k',
     slot: 'slot',
@@ -50,24 +52,25 @@ function pane(state, over = {}) {
       phase: 'stream',
       outbox: [],
     },
-    askState(ask) {
-      if (!asked.has(ask.id))
-        asked.set(ask.id, {
-          cursor: 0,
-          shownAt: 0,
-          picked: new Map(),
-          other: new Map(),
-          inputs: new Map(),
-          values: new Map(),
-          error: null,
-          errorKey: null,
-        });
-      return asked.get(ask.id);
-    },
+    asks: loose({
+      state(ask) {
+        if (!asked.has(ask.id))
+          asked.set(ask.id, {
+            cursor: 0,
+            shownAt: 0,
+            picked: new Map(),
+            other: new Map(),
+            inputs: new Map(),
+            values: new Map(),
+            error: null,
+            errorKey: null,
+          });
+        return asked.get(ask.id);
+      },
+    }),
     ...over,
   };
-  const rest = anything();
-  return new Proxy(real, { get: (o, k) => (k in o ? o[k] : rest) });
+  return loose(real);
 }
 
 test('every module of the mod loads', async () => {

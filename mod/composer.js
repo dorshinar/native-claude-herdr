@@ -789,7 +789,7 @@ export class Composer {
       !text.startsWith('/')
     ) {
       this.clear(cx);
-      return this.v.answerWithText(text, cx);
+      return this.v.asks.answerWithText(text, cx);
     }
     // "!" first: a shell command, run in the session's folder and told to Claude.
     if (text.startsWith('!') && !files.length && text.trim().length > 1) {

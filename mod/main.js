@@ -1,5 +1,5 @@
 import * as fs from 'fs/promises';
-import { h_flex, v_flex, InputState, ScrollHandle } from 'gpui-base';
+import { h_flex, v_flex, ScrollHandle } from 'gpui-base';
 // my-claude: a native pane for Claude Code. The session runs headless on its machine behind
 // bridge.py (see transport.js); this pane draws its transcript and takes what the person types.
 //
@@ -33,17 +33,7 @@ import {
 } from 'herdr';
 
 import { Agent } from './agent.js';
-import {
-  askCard,
-  choicesOf,
-  guarded,
-  elicitAnswer,
-  elicitFields,
-  isForm,
-  questionResponse,
-  questionsAnswered,
-  responseFor,
-} from './asks.js';
+import { Asks, askCard } from './asks.js';
 import { commandNamed, runScripted } from './commands.js';
 import { Composer } from './composer.js';
 import {
@@ -62,7 +52,6 @@ import { exitHelp } from './states.js';
 import {
   applyLines,
   createState,
-  dropAsk,
   isBusy,
   lastOf,
 } from './store.js';
@@ -113,7 +102,6 @@ export default class MyClaude extends View {
     this.key = 'mc-new';
     this.open = new Map();
     this.cache = new Map();
-    this.asked = new Map(); // ask id → { cursor, picked, other }
     this.copied = null;
     this.pos = new Scroll(); // which rows are drawn and whether the view follows the end
     this.scroll = ScrollHandle.new();
@@ -124,7 +112,7 @@ export default class MyClaude extends View {
     this.lastRender = 0;
     this.alert = null;
     this.was = { busy: false, ask: null };
-    this.askFocus = cx.focus_handle();
+    this.asks = new Asks(this, cx); // the cards of what Claude waits on (asks.js)
     this.sheetFocus = cx.focus_handle();
     this.rootFocus = cx.focus_handle();
     // A pane opened without props finds out which tab it is in a moment after it is made
@@ -393,15 +381,7 @@ export default class MyClaude extends View {
       if (toast?.due > Date.now()) (this.held ??= []).push(toast);
       else if (settled) this.raise(toast);
     }
-    this.prepareForms();
-    for (const [id, st] of [...this.asked])
-      if (!s.asks.some(a => a.id === id)) {
-        for (const input of st.inputs?.values() ?? []) {
-          if (this.fieldFocus === input) this.fieldFocus = null;
-          input.release();
-        }
-        this.asked.delete(id);
-      }
+    this.asks.changed();
   }
 
   // A line of Claude Code or of a plugin, as one of Herdr's notifications.
@@ -534,8 +514,7 @@ export default class MyClaude extends View {
   takeKeyboard() {
     const ask = this.session.state.asks[0];
     if (!ask || !this.composer.empty()) return this.composer.focus();
-    const first = isForm(ask) ? [...this.askState(ask).inputs.values()][0] : null;
-    return (first ?? this.askFocus).focus();
+    return this.asks.focus(ask);
   }
 
   // A sound and a note when Claude needs the person or finished, and this pane is not in view.
@@ -721,7 +700,7 @@ export default class MyClaude extends View {
   aloneOrFocused() {
     const tab = this.p?.tab;
     const copies = panes().filter(x => x.mod === MOD_NAME && (!tab || x.tab === tab)).length;
-    return copies <= 1 || this.composer.hasFocus || this.askFocus.is_focused();
+    return copies <= 1 || this.composer.hasFocus || this.asks.hasFocus;
   }
 
   // -- folders ----------------------------------------------------------------------------------
@@ -911,9 +890,7 @@ export default class MyClaude extends View {
     if (this.find) return closeFind(this, cx);
     const s = this.session.state;
     const ask = s.asks[0];
-    if (ask && isForm(ask))
-      return void cx.spawn(async cx => this.respond(ask, { action: 'cancel' }, cx));
-    if (ask) return void cx.spawn(async cx => this.answerAsk(ask, 'deny', cx));
+    if (ask) return this.asks.deny(ask, cx);
     if (isBusy(s)) return void cx.spawn(async cx => this.stop(cx));
     // Esc twice with nothing to stop and an empty box: back in time, as in the terminal.
     const now = Date.now();
@@ -970,167 +947,6 @@ export default class MyClaude extends View {
     cx.notify();
   }
 
-  // -- prompts Claude waits on -----------------------------------------------------------------
-
-  askState(ask) {
-    let st = this.asked.get(ask.id);
-    if (!st) {
-      st = {
-        // On "no" where Claude Code asks for it (a call auto mode's check held back).
-        cursor: guarded(ask) ? Math.max(0, choicesOf(ask).findIndex(c => c.key === 'deny')) : 0,
-        shownAt: Date.now(),
-        picked: new Map(),
-        other: new Map(),
-        inputs: new Map(), // a form's text fields: key → InputState
-        values: new Map(), // a form's picked values
-        error: null,
-        errorKey: null,
-      };
-      this.asked.set(ask.id, st);
-    }
-    return st;
-  }
-
-  // The text fields of the forms servers ask for. The kit lets state be made anywhere but
-  // while drawing, so they are made when the ask arrives.
-  prepareForms() {
-    for (const ask of this.session.state.asks) {
-      if (!isForm(ask)) continue;
-      for (const field of elicitFields(ask.request))
-        if (field.type !== 'enum' && field.type !== 'boolean') this.formInput(ask, field, true);
-    }
-  }
-
-  formInput(ask, field, make = false) {
-    const st = this.askState(ask);
-    let input = st.inputs.get(field.key);
-    if (!input && make) {
-      input = InputState.new({
-        placeholder: field.format ?? (field.type === 'string' ? '' : field.type),
-        value: field.def === undefined || field.def === null ? '' : String(field.def),
-      });
-      input.on('submit', (_e, cx) => cx.spawn(async cx => this.submitForm(ask, cx)));
-      // While a field has the keyboard, the pane must not take its keys for the box.
-      input.on('focus', () => {
-        this.fieldFocus = input;
-      });
-      input.on('blur', () => {
-        if (this.fieldFocus === input) this.fieldFocus = null;
-      });
-      input.on('change', (_e, cx) => {
-        if (st.error) {
-          st.error = null;
-          st.errorKey = null;
-          cx.notify();
-        }
-      });
-      st.inputs.set(field.key, input);
-    }
-    return input;
-  }
-
-  async submitForm(ask, cx) {
-    const st = this.askState(ask);
-    const fields = elicitFields(ask.request);
-    const values = new Map(st.values);
-    for (const [key, input] of st.inputs) values.set(key, input.value());
-    const answer = elicitAnswer(fields, values);
-    if (answer.error) {
-      st.error = answer.error;
-      st.errorKey = answer.key;
-      st.inputs.get(answer.key)?.focus();
-      return cx.notify();
-    }
-    await this.respond(ask, { action: 'accept', content: answer.content }, cx);
-  }
-
-  async answerAsk(ask, key, cx, text) {
-    const said = text ?? this.composer.text();
-    const response = responseFor(ask, key, said);
-    if (said && key === 'deny') this.composer.clear(cx);
-    await this.respond(ask, response, cx);
-  }
-
-  async respond(ask, response, cx) {
-    const s = this.session.state;
-    // Shown as answered at once; the log confirms it.
-    dropAsk(s, ask.id, response.behavior === 'deny' ? 'deny' : 'allow', Date.now());
-    const tool = ask.toolId ? s.tools.get(ask.toolId) : null;
-    if (tool && response.feedback) tool.feedback = response.feedback;
-    const { feedback: _feedback, ...payload } = response;
-    cx.notify();
-    try {
-      await this.session.respond(ask.id, payload);
-    } catch (e) {
-      this.error = `Answer not sent: ${e?.message ?? e}`;
-      if (!s.asks.some(a => a.id === ask.id)) s.asks.unshift(ask);
-    }
-    this.composer.focus();
-    cx.notify();
-  }
-
-  pickOption(ask, qi, oi, cx) {
-    const st = this.askState(ask);
-    const q = ask.request?.input?.questions?.[qi];
-    const had = st.picked.get(qi) ?? [];
-    if (q?.multiSelect)
-      st.picked.set(
-        qi,
-        had.includes(oi) ? had.filter(x => x !== oi) : [...had, oi]
-      );
-    else st.picked.set(qi, had.includes(oi) ? [] : [oi]);
-    cx.notify();
-    // One question with one choice needs no second step.
-    const questions = ask.request?.input?.questions ?? [];
-    if (questions.length === 1 && !q?.multiSelect && st.picked.get(qi).length)
-      cx.spawn(async cx => this.submitQuestions(ask, cx));
-  }
-
-  // The nth option of a question card, counting across its questions.
-  pickNumber(ask, n, cx) {
-    let seen = 0;
-    const questions = ask.request?.input?.questions ?? [];
-    for (let qi = 0; qi < questions.length; qi += 1) {
-      const count = questions[qi].options?.length ?? 0;
-      if (n <= seen + count) return this.pickOption(ask, qi, n - seen - 1, cx);
-      seen += count;
-    }
-  }
-
-  async submitQuestions(ask, cx) {
-    const st = this.askState(ask);
-    if (!questionsAnswered(ask, st.picked, st.other)) {
-      this.error = 'Pick an answer for every question first';
-      return cx.notify();
-    }
-    await this.respond(ask, questionResponse(ask, st.picked, st.other), cx);
-  }
-
-  // Text sent from the box while a prompt is open: a reason for a "no", or an answer of one's own.
-  async answerWithText(text, cx) {
-    const ask = this.session.state.asks[0];
-    if (!ask) return;
-    if (isForm(ask)) {
-      // A form is answered in its own fields: the words stay in the box.
-      this.composer.setText(text, cx);
-      this.error = 'Fill in the form above first (Esc cancels it)';
-      return cx.notify();
-    }
-    if (ask.kind === 'question') {
-      const st = this.askState(ask);
-      const questions = ask.request?.input?.questions ?? [];
-      const open = questions.findIndex(
-        (_, i) =>
-          !(st.picked.get(i) ?? []).length && !(st.other.get(i) ?? '').trim()
-      );
-      st.other.set(open < 0 ? 0 : open, text);
-      if (questionsAnswered(ask, st.picked, st.other))
-        return this.submitQuestions(ask, cx);
-      return cx.notify();
-    }
-    await this.answerAsk(ask, 'deny', cx, text);
-  }
-
   // A key that reaches the pane itself (it was clicked somewhere that takes no typing):
   // text goes to the box, Esc does what it does there.
   rootKey(e, cx) {
@@ -1157,7 +973,7 @@ export default class MyClaude extends View {
       return openFind(this, cx);
     }
     if (!e.key_char || e.modifiers?.platform || e.modifiers?.control || e.key === 'enter' || e.key === 'tab') return;
-    if (this.session.state.asks.length && /^[1-9]$/.test(e.key)) return this.askKey(e, cx);
+    if (this.session.state.asks.length && /^[1-9]$/.test(e.key)) return this.asks.key(e, cx);
     cx.stop_propagation();
     // A key typed on the pane goes to the field in use: the prompt search's while it is
     // open (the draft under it is not what the person sees).
@@ -1166,70 +982,6 @@ export default class MyClaude extends View {
     else this.composer.focus();
     (search?.input ?? this.composer.input).replace(e.key_char);
     this.composer.changed(cx);
-  }
-
-  askKey(e, cx) {
-    const ask = this.session.state.asks[0];
-    if (!ask) return;
-    const key = e.key;
-    const st = this.askState(ask);
-    const choices = choicesOf(ask);
-    const stopIt = () => cx.stop_propagation();
-    // A card that just appeared takes no answer for a moment: the Enter or digit on its
-    // way was meant for what was there before. Esc ("no") is always taken.
-    if (key !== 'escape' && Date.now() - st.shownAt < 600) return stopIt();
-    // A form's fields take the typing themselves; only Esc is the card's.
-    if (isForm(ask)) {
-      if (key === 'escape') {
-        stopIt();
-        cx.spawn(async cx => this.respond(ask, { action: 'cancel' }, cx));
-      }
-      return;
-    }
-    if (key === 'escape') {
-      stopIt();
-      return void cx.spawn(async cx => this.answerAsk(ask, 'deny', cx));
-    }
-    if (
-      /^[1-9]$/.test(key) &&
-      !e.modifiers?.platform &&
-      !e.modifiers?.control
-    ) {
-      stopIt();
-      if (ask.kind === 'question') return this.pickNumber(ask, Number(key), cx);
-      // Claude Code asked that this one is not approved by a single key.
-      if (guarded(ask)) return;
-      const choice = choices[Number(key) - 1];
-      if (choice) cx.spawn(async cx => this.answerAsk(ask, choice.key, cx));
-      return;
-    }
-    if (key === 'enter') {
-      stopIt();
-      if (ask.kind === 'question')
-        return void cx.spawn(async cx => this.submitQuestions(ask, cx));
-      const choice = choices[st.cursor] ?? choices[0];
-      if (choice) cx.spawn(async cx => this.answerAsk(ask, choice.key, cx));
-      return;
-    }
-    if (key === 'right' || key === 'down' || key === 'left' || key === 'up') {
-      stopIt();
-      const by = key === 'right' || key === 'down' ? 1 : -1;
-      if (choices.length)
-        st.cursor = (st.cursor + by + choices.length) % choices.length;
-      return cx.notify();
-    }
-    if (
-      key === 'tab' ||
-      (e.key_char && !e.modifiers?.platform && !e.modifiers?.control)
-    ) {
-      // Typing goes to the box: the text becomes the answer's words.
-      this.composer.focus();
-      if (e.key_char && key !== 'tab') {
-        stopIt();
-        this.composer.input.replace(e.key_char);
-        this.composer.changed(cx);
-      }
-    }
   }
 
   // -- small services for the rows --------------------------------------------------------------
@@ -1839,26 +1591,7 @@ export default class MyClaude extends View {
     const pending = this.session.outbox.filter(m => !m.failed && !busy);
     const failed = this.session.outbox.filter(m => m.failed);
     const ask = s.asks[0] ?? null;
-    // Decided once, when the card arrives. It takes the keyboard only from this pane's
-    // own empty box: someone typing in a terminal or another pane, in the find bar or the
-    // prompt search, keeps it (their next key would have answered the card), and a click
-    // into the box later stays in the box.
-    const arrived = ask && this.focusedAsk !== ask.id && !checking();
-    if (arrived) this.focusedAsk = ask.id;
-    if (
-      arrived &&
-      this.composer.empty() &&
-      this.composer.hasFocus &&
-      !this.composer.search &&
-      !this.find &&
-      !this.fieldFocus
-    ) {
-      cx.timer.after(0, () => {
-        const first = isForm(ask) ? [...this.askState(ask).inputs.values()][0] : null;
-        if (first) first.focus();
-        else this.askFocus.focus();
-      });
-    }
+    if (ask) this.asks.arrive(ask, cx);
     const working = this.working(t);
     const stopped = this.stoppedNote(t) ?? authCard(this, t);
     const empty = !all.length && !pending.length && !failed.length;
@@ -2134,8 +1867,8 @@ export default class MyClaude extends View {
                     .id(`${this.key}-asks`)
                     .w_full()
                     .pb(6)
-                    .track_focus(this.askFocus)
-                    .on_key_down((e, cx) => this.askKey(e, cx))
+                    .track_focus(this.asks.handle)
+                    .on_key_down((e, cx) => this.asks.key(e, cx))
                     .child(askCard(this, ask))
                 )
               )

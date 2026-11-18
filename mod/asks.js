@@ -1,12 +1,14 @@
-import { h_flex, v_flex, Input } from 'gpui-base';
+import { h_flex, v_flex, Input, InputState } from 'gpui-base';
 // The prompts Claude is blocked on, drawn above the box: a permission request, questions
 // (AskUserQuestion), a plan to approve (ExitPlanMode), an MCP server asking for input.
 // Each has numbered choices; the keys work while the card has the keyboard, and whatever
 // is typed in the box below goes with the answer (a reason for a "no", a free answer).
 import { div } from 'gpui-kit';
+import { checking } from 'herdr';
 
 import { oneLine, shortPath, stripAnsi } from './format.js';
 import { highlight, languageOf, tokenColor } from './highlight.js';
+import { dropAsk } from './store.js';
 import { describe, diffLines, mcpName } from './tools.js';
 import { SIZE, alpha, icon, prose } from './ui.js';
 
@@ -266,7 +268,7 @@ function chip(v, id, label, picked, onClick) {
 function formCard(v, ask) {
   const t = v.t;
   const req = ask.request ?? {};
-  const st = v.askState(ask);
+  const st = v.asks.state(ask);
   const fields = elicitFields(req);
   const rows = fields.map(f => {
     let control;
@@ -293,7 +295,7 @@ function formCard(v, ask) {
           )
         );
     } else {
-      const input = v.formInput(ask, f);
+      const input = v.asks.formInput(ask, f);
       if (!input) control = div().h(30);
       else
         // The click is the field's own: the card around it would take the keyboard.
@@ -381,12 +383,12 @@ function formCard(v, ask) {
         .items_center()
         .child(
           button('send', 'Send', t.ok, (_e, cx) =>
-            cx.spawn(async cx => v.submitForm(ask, cx))
+            cx.spawn(async cx => v.asks.submitForm(ask, cx))
           )
         )
         .child(
           button('decline', 'Decline', null, (_e, cx) =>
-            cx.spawn(async cx => v.respond(ask, { action: 'decline' }, cx))
+            cx.spawn(async cx => v.asks.respond(ask, { action: 'decline' }, cx))
           )
         )
         .child(
@@ -613,7 +615,7 @@ function choiceButton(v, ask, choice, index, picked) {
     .border_color(picked ? alpha(color, 0.7) : t.line)
     .bg(picked ? alpha(color, 0.12) : t.background)
     .hover(s => s.bg(alpha(color, 0.14)).border_color(alpha(color, 0.6)))
-    .on_click((_e, cx) => v.answerAsk(ask, choice.key, cx))
+    .on_click((_e, cx) => v.asks.answer(ask, choice.key, cx))
     .child(
       div()
         .w(16)
@@ -696,7 +698,7 @@ function frame(v, ask, { title, glyph, color }, children) {
 function questionCard(v, ask) {
   const t = v.t;
   const questions = ask.request?.input?.questions ?? [];
-  const st = v.askState(ask);
+  const st = v.asks.state(ask);
   const done = questionsAnswered(ask, st.picked, st.other);
   let number = 0;
   const blocks = questions.map((q, qi) => {
@@ -763,7 +765,7 @@ function questionCard(v, ask) {
             .border_color(on ? alpha(t.accent, 0.7) : t.line)
             .bg(on ? alpha(t.accent, 0.1) : t.background)
             .hover(s => s.bg(alpha(t.accent, 0.08)))
-            .on_click((_e, cx) => v.pickOption(ask, qi, oi, cx))
+            .on_click((_e, cx) => v.asks.pickOption(ask, qi, oi, cx))
             .child(
               div()
                 .w(16)
@@ -833,7 +835,7 @@ function questionCard(v, ask) {
     .font_medium()
     .bg(done ? t.accent : t.selected)
     .text_color(done ? (t.accent_foreground ?? t.background) : t.dim)
-    .on_click((_e, cx) => v.submitQuestions(ask, cx))
+    .on_click((_e, cx) => v.asks.submitQuestions(ask, cx))
     .child(div().child('Answer'))
     .child(div().text_size(SIZE.tiny).opacity(0.7).child('↵'));
   const skip = h_flex()
@@ -846,7 +848,7 @@ function questionCard(v, ask) {
     .text_size(SIZE.small)
     .text_color(t.muted)
     .hover(s => s.bg(t.hover))
-    .on_click((_e, cx) => v.answerAsk(ask, 'deny', cx))
+    .on_click((_e, cx) => v.asks.answer(ask, 'deny', cx))
     .child(div().child('Skip (esc)'));
   return frame(
     v,
@@ -884,7 +886,7 @@ function planCard(v, ask) {
   const t = v.t;
   const plan = ask.request?.input?.plan ?? '';
   const choices = choicesOf(ask);
-  const st = v.askState(ask);
+  const st = v.asks.state(ask);
   return frame(
     v,
     ask,
@@ -931,7 +933,7 @@ export function askCard(v, ask) {
   if (ask.kind === 'question') return questionCard(v, ask);
   if (ask.kind === 'plan') return planCard(v, ask);
   if (isForm(ask)) return formCard(v, ask);
-  const st = v.askState(ask);
+  const st = v.asks.state(ask);
   const choices = choicesOf(ask);
   if (ask.kind === 'permission') {
     const body = permissionBody(v, ask);
@@ -986,4 +988,292 @@ export function askCard(v, ask) {
         ),
     ].filter(Boolean)
   );
+}
+
+// -- the cards' controller -----------------------------------------------------------------------
+
+// What the open cards hold, whether one has the keyboard, and what a click or a key on one
+// does. The pane keeps one, beside its Composer and its Agent: `view` is the pane.
+export class Asks {
+  constructor(view, cx) {
+    this.v = view;
+    this.held = new Map(); // ask id → what its card holds (see `state`)
+    this.handle = cx.focus_handle(); // focused while a card has the keyboard
+    this.met = null; // the ask whose arrival was decided on
+  }
+
+  get session() {
+    return this.v.session;
+  }
+
+  get hasFocus() {
+    return this.handle.is_focused();
+  }
+
+  state(ask) {
+    let st = this.held.get(ask.id);
+    if (!st) {
+      st = {
+        // On "no" where Claude Code asks for it (a call auto mode's check held back).
+        cursor: guarded(ask) ? Math.max(0, choicesOf(ask).findIndex(c => c.key === 'deny')) : 0,
+        shownAt: Date.now(),
+        picked: new Map(),
+        other: new Map(),
+        inputs: new Map(), // a form's text fields: key → InputState
+        values: new Map(), // a form's picked values
+        error: null,
+        errorKey: null,
+      };
+      this.held.set(ask.id, st);
+    }
+    return st;
+  }
+
+  // Called when the log brought something new: the forms that came get their fields, and
+  // what the cards that are gone held is let go.
+  changed() {
+    this.prepareForms();
+    for (const [id, st] of [...this.held])
+      if (!this.session.state.asks.some(a => a.id === id)) {
+        for (const input of st.inputs?.values() ?? []) {
+          if (this.v.fieldFocus === input) this.v.fieldFocus = null;
+          input.release();
+        }
+        this.held.delete(id);
+      }
+  }
+
+  // Decided once, when the card arrives. It takes the keyboard only from this pane's
+  // own empty box: someone typing in a terminal or another pane, in the find bar or the
+  // prompt search, keeps it (their next key would have answered the card), and a click
+  // into the box later stays in the box.
+  arrive(ask, cx) {
+    if (this.met === ask.id || checking()) return;
+    this.met = ask.id;
+    const v = this.v;
+    if (
+      v.composer.empty() &&
+      v.composer.hasFocus &&
+      !v.composer.search &&
+      !v.find &&
+      !v.fieldFocus
+    )
+      cx.timer.after(0, () => this.focus(ask));
+  }
+
+  // The keyboard to a card: a form's first field, else the card itself.
+  focus(ask) {
+    const first = isForm(ask) ? [...this.state(ask).inputs.values()][0] : null;
+    return (first ?? this.handle).focus();
+  }
+
+  // The text fields of the forms servers ask for. The kit lets state be made anywhere but
+  // while drawing, so they are made when the ask arrives.
+  prepareForms() {
+    for (const ask of this.session.state.asks) {
+      if (!isForm(ask)) continue;
+      for (const field of elicitFields(ask.request))
+        if (field.type !== 'enum' && field.type !== 'boolean') this.formInput(ask, field, true);
+    }
+  }
+
+  formInput(ask, field, make = false) {
+    const st = this.state(ask);
+    let input = st.inputs.get(field.key);
+    if (!input && make) {
+      input = InputState.new({
+        placeholder: field.format ?? (field.type === 'string' ? '' : field.type),
+        value: field.def === undefined || field.def === null ? '' : String(field.def),
+      });
+      input.on('submit', (_e, cx) => cx.spawn(async cx => this.submitForm(ask, cx)));
+      // While a field has the keyboard, the pane must not take its keys for the box.
+      input.on('focus', () => {
+        this.v.fieldFocus = input;
+      });
+      input.on('blur', () => {
+        if (this.v.fieldFocus === input) this.v.fieldFocus = null;
+      });
+      input.on('change', (_e, cx) => {
+        if (st.error) {
+          st.error = null;
+          st.errorKey = null;
+          cx.notify();
+        }
+      });
+      st.inputs.set(field.key, input);
+    }
+    return input;
+  }
+
+  async submitForm(ask, cx) {
+    const st = this.state(ask);
+    const fields = elicitFields(ask.request);
+    const values = new Map(st.values);
+    for (const [key, input] of st.inputs) values.set(key, input.value());
+    const answer = elicitAnswer(fields, values);
+    if (answer.error) {
+      st.error = answer.error;
+      st.errorKey = answer.key;
+      st.inputs.get(answer.key)?.focus();
+      return cx.notify();
+    }
+    await this.respond(ask, { action: 'accept', content: answer.content }, cx);
+  }
+
+  // The choice `key` of a card; the words in the box go with a "no".
+  async answer(ask, key, cx, text) {
+    const said = text ?? this.v.composer.text();
+    const response = responseFor(ask, key, said);
+    if (said && key === 'deny') this.v.composer.clear(cx);
+    await this.respond(ask, response, cx);
+  }
+
+  // Esc, on the card or anywhere in the pane: a form is cancelled, any other card gets
+  // its "no".
+  deny(ask, cx) {
+    cx.spawn(async cx =>
+      isForm(ask)
+        ? this.respond(ask, { action: 'cancel' }, cx)
+        : this.answer(ask, 'deny', cx)
+    );
+  }
+
+  async respond(ask, response, cx) {
+    const s = this.session.state;
+    // Shown as answered at once; the log confirms it.
+    dropAsk(s, ask.id, response.behavior === 'deny' ? 'deny' : 'allow', Date.now());
+    const tool = ask.toolId ? s.tools.get(ask.toolId) : null;
+    if (tool && response.feedback) tool.feedback = response.feedback;
+    const { feedback: _feedback, ...payload } = response;
+    cx.notify();
+    try {
+      await this.session.respond(ask.id, payload);
+    } catch (e) {
+      this.v.error = `Answer not sent: ${e?.message ?? e}`;
+      if (!s.asks.some(a => a.id === ask.id)) s.asks.unshift(ask);
+    }
+    this.v.composer.focus();
+    cx.notify();
+  }
+
+  pickOption(ask, qi, oi, cx) {
+    const st = this.state(ask);
+    const q = ask.request?.input?.questions?.[qi];
+    const had = st.picked.get(qi) ?? [];
+    if (q?.multiSelect)
+      st.picked.set(
+        qi,
+        had.includes(oi) ? had.filter(x => x !== oi) : [...had, oi]
+      );
+    else st.picked.set(qi, had.includes(oi) ? [] : [oi]);
+    cx.notify();
+    // One question with one choice needs no second step.
+    const questions = ask.request?.input?.questions ?? [];
+    if (questions.length === 1 && !q?.multiSelect && st.picked.get(qi).length)
+      cx.spawn(async cx => this.submitQuestions(ask, cx));
+  }
+
+  // The nth option of a question card, counting across its questions.
+  pickNumber(ask, n, cx) {
+    let seen = 0;
+    const questions = ask.request?.input?.questions ?? [];
+    for (let qi = 0; qi < questions.length; qi += 1) {
+      const count = questions[qi].options?.length ?? 0;
+      if (n <= seen + count) return this.pickOption(ask, qi, n - seen - 1, cx);
+      seen += count;
+    }
+  }
+
+  async submitQuestions(ask, cx) {
+    const st = this.state(ask);
+    if (!questionsAnswered(ask, st.picked, st.other)) {
+      this.v.error = 'Pick an answer for every question first';
+      return cx.notify();
+    }
+    await this.respond(ask, questionResponse(ask, st.picked, st.other), cx);
+  }
+
+  // Text sent from the box while a prompt is open: a reason for a "no", or an answer of one's own.
+  async answerWithText(text, cx) {
+    const ask = this.session.state.asks[0];
+    if (!ask) return;
+    if (isForm(ask)) {
+      // A form is answered in its own fields: the words stay in the box.
+      this.v.composer.setText(text, cx);
+      this.v.error = 'Fill in the form above first (Esc cancels it)';
+      return cx.notify();
+    }
+    if (ask.kind === 'question') {
+      const st = this.state(ask);
+      const questions = ask.request?.input?.questions ?? [];
+      const open = questions.findIndex(
+        (_, i) =>
+          !(st.picked.get(i) ?? []).length && !(st.other.get(i) ?? '').trim()
+      );
+      st.other.set(open < 0 ? 0 : open, text);
+      if (questionsAnswered(ask, st.picked, st.other))
+        return this.submitQuestions(ask, cx);
+      return cx.notify();
+    }
+    await this.answer(ask, 'deny', cx, text);
+  }
+
+  // A key on the card that has the keyboard (and a digit typed on the pane itself).
+  key(e, cx) {
+    const ask = this.session.state.asks[0];
+    if (!ask) return;
+    const key = e.key;
+    const st = this.state(ask);
+    const choices = choicesOf(ask);
+    const stopIt = () => cx.stop_propagation();
+    // A card that just appeared takes no answer for a moment: the Enter or digit on its
+    // way was meant for what was there before. Esc ("no") is always taken.
+    if (key !== 'escape' && Date.now() - st.shownAt < 600) return stopIt();
+    if (key === 'escape') {
+      stopIt();
+      return this.deny(ask, cx);
+    }
+    // A form's fields take the typing themselves; only Esc is the card's.
+    if (isForm(ask)) return;
+    if (
+      /^[1-9]$/.test(key) &&
+      !e.modifiers?.platform &&
+      !e.modifiers?.control
+    ) {
+      stopIt();
+      if (ask.kind === 'question') return this.pickNumber(ask, Number(key), cx);
+      // Claude Code asked that this one is not approved by a single key.
+      if (guarded(ask)) return;
+      const choice = choices[Number(key) - 1];
+      if (choice) cx.spawn(async cx => this.answer(ask, choice.key, cx));
+      return;
+    }
+    if (key === 'enter') {
+      stopIt();
+      if (ask.kind === 'question')
+        return void cx.spawn(async cx => this.submitQuestions(ask, cx));
+      const choice = choices[st.cursor] ?? choices[0];
+      if (choice) cx.spawn(async cx => this.answer(ask, choice.key, cx));
+      return;
+    }
+    if (key === 'right' || key === 'down' || key === 'left' || key === 'up') {
+      stopIt();
+      const by = key === 'right' || key === 'down' ? 1 : -1;
+      if (choices.length)
+        st.cursor = (st.cursor + by + choices.length) % choices.length;
+      return cx.notify();
+    }
+    if (
+      key === 'tab' ||
+      (e.key_char && !e.modifiers?.platform && !e.modifiers?.control)
+    ) {
+      // Typing goes to the box: the text becomes the answer's words.
+      this.v.composer.focus();
+      if (e.key_char && key !== 'tab') {
+        stopIt();
+        this.v.composer.input.replace(e.key_char);
+        this.v.composer.changed(cx);
+      }
+    }
+  }
 }

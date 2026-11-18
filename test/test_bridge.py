@@ -280,6 +280,27 @@ class GitInThePersonsFolder(unittest.TestCase):
         self.assertEqual(bridge.list_files(repo, max_age=0), ["a.txt"])
         self.assertFalse(os.path.exists(self.ran))
 
+    def test_names_are_listed_as_they_are_spelled(self):
+        # Without -z git spells a name beyond ASCII in octal between quotes, and one with
+        # a quote or a tab too: nothing a person types after "@" finds those.
+        repo, git = self.repo()
+        for name in ("שלום עולם.txt", "docs/קובץ.md", "with space/my file.txt", 'said "so".txt', "two\nlines.txt"):
+            os.makedirs(os.path.dirname(os.path.join(repo, name)) or repo, exist_ok=True)
+            open(os.path.join(repo, name), "w").close()
+        git("add", "docs")
+        names = bridge.list_files(repo, max_age=0)
+        self.assertEqual(sorted(names), sorted(["a.txt", "שלום עולם.txt", "docs/קובץ.md", "with space/my file.txt", 'said "so".txt']))
+
+        def found(query):
+            return said(bridge.cmd_files, {"cwd": repo, "query": query})["items"]
+
+        self.assertEqual(found("שלום"), ["שלום עולם.txt"])
+        self.assertEqual(found("קובץ"), ["docs/קובץ.md"])
+        self.assertEqual(found("my file"), ["with space/my file.txt"])
+        self.assertEqual(found("said"), ['said "so".txt'])
+        self.assertEqual(found(""), ["a.txt", 'said "so".txt', "שלום עולם.txt"])
+        self.assertEqual(said(bridge.cmd_files, {"cwd": repo, "warm": True}), {"count": 5})
+
     def test_asking_for_the_branch_runs_nothing_of_the_folder(self):
         repo, git = self.repo()
         d = a_daemon("g1", cwd=repo)
@@ -1450,10 +1471,25 @@ class FileSearch(unittest.TestCase):
                 self.assertEqual(bridge.search_files("\n".join(names).encode(), query, 40), ranked_as_before(names, query, 40), (names, query))
         self.assertEqual(bridge.search_files(b"a\nb", "a\nb", 40), [])
 
+    def test_a_list_kept_with_its_names_beyond_ascii_apart_answers_the_same(self):
+        names = many_names(600) + ["שלום עולם.txt", "docs/קובץ.md", "src/Ünïcode/index.ts", "İndex.tsx"]
+        kept = bridge.laid_out([n.encode() for n in names])
+        self.assertEqual(sorted(bridge.names_of(kept)), sorted(names))
+        self.assertTrue(kept[:kept.rfind(bridge.BEYOND)].isascii())
+        for limit in (40, 5):
+            for query in self.QUERIES + ["שלום", "קובץ", "docs/ק", "index", "i", "ו"]:
+                self.assertEqual(bridge.search_files(kept, query, limit), ranked_as_before(names, query, limit), (query, limit))
+        # Names that cannot be a line, or be said to Claude Code, are left out.
+        self.assertEqual(bridge.names_of(bridge.laid_out([b"a", b"two\nlines", b"bad\xff\xfe", "ק".encode()])), ["a", "ק"])
+        for few in ([], [b"a"], ["ק".encode()], ["ק".encode(), b"a/b"]):
+            self.assertEqual(sorted(bridge.names_of(bridge.laid_out(few))), sorted(n.decode() for n in few))
+            self.assertEqual(sorted(bridge.search_files(bridge.laid_out(few), "", 40)), sorted(n.decode() for n in few if b"/" not in n))
+
     def test_a_large_repository_is_searched_much_faster_than_before(self):
-        # As git lists a repository's files: a great many, nearly all of them plain ASCII.
-        names = [n for n in many_names(15000) if n.isascii()]
-        raw = "\n".join(names).encode()
+        # As a repository's files are kept: a great many, nearly all of them plain ASCII.
+        names = many_names(15000)
+        self.assertFalse(all(n.isascii() for n in names))
+        raw = bridge.laid_out([n.encode() for n in names])
 
         def best(work, runs):
             times = []

@@ -872,20 +872,22 @@ def files_raw(cwd, max_age=120):
         pass
     names = []
     try:
-        res = subprocess.run([*GIT, "-C", cwd, "ls-files", "--cached", "--others", "--exclude-standard"],
-                             capture_output=True, text=True, timeout=20)
+        # -z: every name as it is spelled. Without it git writes a name with a letter
+        # beyond ASCII, a quote or a tab in octal between quotes, which no "@" finds.
+        res = subprocess.run([*GIT, "-C", cwd, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                             capture_output=True, timeout=20)
         if res.returncode == 0:
-            names = [n for n in res.stdout.split("\n") if n]
+            names = [n for n in res.stdout.split(b"\0") if n]
     except Exception:
         names = []
     if not names:
         for base, dirs, files in os.walk(cwd):
             dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", "target", "dist", "build", "__pycache__")]
             for name in files:
-                names.append(os.path.relpath(os.path.join(base, name), cwd))
+                names.append(os.fsencode(os.path.relpath(os.path.join(base, name), cwd)))
             if len(names) > 50000:
                 break
-    raw = "\n".join(names).encode("utf-8", "replace")
+    raw = laid_out(names)
     try:
         os.makedirs(cache_dir, exist_ok=True)
         tmp = "%s.%d" % (cache, os.getpid())
@@ -897,8 +899,44 @@ def files_raw(cwd, max_age=120):
     return raw
 
 
+# In a kept list of names: the line after which the names with letters beyond ASCII come.
+# No name can be it (a name holds no NUL).
+BEYOND = b"\n\0\n"
+
+
+def laid_out(names):
+    """A list of names (bytes) as it is kept: one a line, the plain ASCII ones first and
+    the others behind a line of their own, so that a search can go through the many plain
+    ones as bytes and look at the few others one by one. A name that cannot be a line
+    (it holds a line break) or cannot be said to Claude Code (it is not UTF-8) is left out."""
+    plain, others = [], []
+    for name in names:
+        if b"\n" in name:
+            continue
+        if name.isascii():
+            plain.append(name)
+            continue
+        try:
+            name.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        others.append(name)
+    return b"\n".join(plain) + (BEYOND + b"\n".join(others) if others else b"")
+
+
+def two_parts(raw):
+    """A kept list's plain names and its others (see laid_out). A list that was not laid
+    out so has everything in the first."""
+    cut = -1 if raw.isascii() else raw.rfind(BEYOND)
+    return (raw, b"") if cut < 0 else (raw[:cut], raw[cut + len(BEYOND):])
+
+
+def names_of(raw):
+    return [n for part in two_parts(raw) if part for n in part.decode("utf-8", "replace").split("\n")]
+
+
 def list_files(cwd, max_age=120):
-    return files_raw(cwd, max_age).decode("utf-8", "replace").split("\n")
+    return names_of(files_raw(cwd, max_age))
 
 
 def cmd_dirs(args):
@@ -960,30 +998,32 @@ def search_files(raw, query, limit=40):
     for the query and only the lines that hold it are looked at. Names that merely have
     its letters in order are sought only when those lines are too few to fill the list."""
     query = query.lower()
-    if "\n" in query:
+    if "\n" in query or "\0" in query:
         return []
     if not query:
         # Nothing typed yet: what lies in the folder itself.
-        names = raw.decode("utf-8", "replace").split("\n")
-        return [n for _, n in sorted((len(n), n) for n in names if n and "/" not in n)[:limit]]
+        return [n for _, n in sorted((len(n), n) for n in names_of(raw) if n and "/" not in n)[:limit]]
     loose = len(query) >= 2
     scored = []
 
     def top():
         return [n for _, _, n in sorted(scored)[:limit]]
 
+    # Names with letters beyond ASCII: lowering them is more than lowering bytes, and a
+    # place counted in bytes is not one counted in letters. They are few and kept apart
+    # (see laid_out): scored one by one. In a list that was not laid out they are sought
+    # among all the lines, and passed over below.
+    raw, others = two_parts(raw)
     plain = raw.isascii()
+    others = others.split(b"\n") if others else []
     if not plain:
-        # Names with letters beyond ASCII (git itself lists such names spelled out in
-        # ASCII; a folder that is no repository has them as they are): lowering them is
-        # more than lowering bytes, and a place counted in bytes is not one counted in
-        # letters. They are few: scored one by one, and passed over below.
-        for line in raw.split(b"\n"):
-            if line and not line.isascii():
-                name = line.decode("utf-8", "replace")
-                score = name_score(name.lower(), query, loose)
-                if score is not None:
-                    scored.append((score, len(name), name))
+        others += [line for line in raw.split(b"\n") if not line.isascii()]
+    for line in others:
+        if line:
+            name = line.decode("utf-8", "replace")
+            score = name_score(name.lower(), query, loose)
+            if score is not None:
+                scored.append((score, len(name), name))
     try:
         q = query.encode("ascii")
     except UnicodeEncodeError:
@@ -1056,7 +1096,7 @@ def cmd_files(args):
     # "@" never waits for a large repository to be listed again.
     raw = files_raw(cwd, max_age=86400 if not args.get("warm") else 120)
     if args.get("warm"):
-        print(json.dumps({"count": raw.count(b"\n") + 1 if raw else 0}))
+        print(json.dumps({"count": sum(part.count(b"\n") + 1 for part in two_parts(raw) if part)}))
         return
     print(json.dumps({"items": search_files(raw, query, limit)}))
 

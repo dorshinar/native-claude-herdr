@@ -12,9 +12,9 @@
 [x] 7c Reload: in-flight guard; capability check for refuse_if_busy
 
 ## Thermo
-[ ] T1 find.js is a hand copy of toolBody: shared rowparts (caps, ids), none/findings/links cases
+[x] T1 find.js is a hand copy of toolBody: shared rowparts (caps, ids), none/findings/links cases → mod/rowparts.js: the drawing and find read the same parts
 [ ] T2 control callers treat "no answer" differently: Session.ask()/far() used everywhere; prompts pending forever
-[ ] T3 scroll state: one owner (scroll.js) with follow/detach/wheel/page/holdAt/window + tests
+[x] T3 scroll state: one owner (scroll.js) with follow/detach/wheel/page/holdAt/window + tests → mod/scroll.js (pure Scroll class, v.pos) + test/scroll.test.mjs, test/drive.mjs
 [x] T4 bridge: one start_over(); rewind-to-first keeps opts.resume; fix tools/scenario.py (ensure without --spawn)
 [ ] T5 three generations of sheet → one registry
 [ ] T6 slash command in three files → commands.js table; rename SCREENS
@@ -61,7 +61,7 @@
 [x] P4 Ctrl+R open: Cmd+V / rootKey text / send button / my-claude.send act on the hidden draft; acceptPrompt keeps pastes
 [x] P5 startFolder: prefer this tab's own terminals, then the previous tab; `focused` meaning
 [x] P6a closeFind drops f.opened without fold()
-[ ] P6b match past line 40 of a fenced block: "Show all" not opened
+[x] P6b match past line 40 of a fenced block: "Show all" not opened
 [x] P6c Down / Ctrl+R while prompts load sets pick=-1; Enter then does nothing
 [x] P6d after the window slides past a stale floor, first "Show earlier" only clears it
 
@@ -92,15 +92,15 @@
 [x] X4 asks: responseFor / choicesOf
 [x] X5 python tests: tail.py, cmd_ensure opts, read_history/parent_of, Log
 [x] X6 input.js: test/input.test.mjs (Enter, mentions, commands, rank, lists, history walk, files); windowTop without a pick no longer answers -1
-[ ] X7 scroll decisions pure + tests (with T3)
+[x] X7 scroll decisions pure + tests (with T3)
 
 ## R2 bugs: rows and states
 [x] Q1 denied depends on wire-only fields: history shows refusals as errors; permission_denied after the result stays error → widen the content regex; set denied when the row holds an error result (= D3)
 [x] Q2 a skill's body goes to the wrong Skill row when two are called → remember the Skill call whose result arrived last
 [x] Q3 limit warnings compared only with the event before → last announced status per rateLimitType
-[ ] Q4 find vs drawn: hidden echo turn is a stop; body none → JSON; links summary not searched, 12 vs 10 (with T1)
+[x] Q4 find vs drawn: hidden echo turn is a stop; body none → JSON; links summary not searched, 12 vs 10 (with T1)
 [x] Q5 state.toasts only grows → drop cancelled / past-due beyond a tail (with the pane's toasted counter)
-[ ] Q6 a closed folded run that crosses floor is drawn whole → unfolded down to floor
+[x] Q6 a closed folded run that crosses floor is drawn whole → unfolded down to floor
 
 ## Robustness
 [x] B1 a failed send is treated as not delivered: text returns, Enter sends it twice → keep the uuid, resend with it; daemon acknowledges a uuid it already wrote; clear restored text when echoed
@@ -127,7 +127,17 @@
 [x] F7 snapshot has no size limit (exec returns at most 8 MiB) → whole lines up to 4 MB, o where it stopped
 [x] F8 one argv string over 131,072 bytes is refused: a message over ~98 KB cannot be sent → large payloads as a file
 [x] F9 v.cache never shrinks → drop the oldest past 2,000
-[ ] F10a foldRuns scans all rows every frame
+[x] F10a foldRuns scans all rows every frame → cached under the last row
 [ ] F10b composer builds three closed picker lists every frame
 [x] F10c read_history: offsets in the first pass, only the shown lines read whole (186 MB file: 2.7 s → 1.2 s, no whole file in memory)
 [-] S10 prompts visible in ps: declined (second round trip per message on a single-user machine); large payloads go by file with F8
+
+## Found by the scroll refactor (handed back to its agent)
+[ ] SC1 a fold opened at the end counts the view as far away: a small move down does not follow again
+[ ] SC2 "Show earlier" leaves the view at the top of the added rows, not where the person read
+[ ] SC3 "Latest" stays after a key jump or an in-window find although the end is in view
+[ ] SC4 rows arriving while away are not added to the distance: following resumes early, the view jumps
+[ ] SC5 PgUp stops at the window's top
+[ ] SC6 foldRuns cache sees a change to an earlier row only when the next row arrives
+[ ] SC7 find reads a diagram's source; turn footers and error help text are not searched
+[ ] SC8 scrollbar drags are invisible to the pane (kit: no scroll position)

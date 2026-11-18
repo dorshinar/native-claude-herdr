@@ -1,7 +1,7 @@
 # Where it stands
 
 Last written 2026-11-18, after the third round of work. PLAN.md has the phases and what is
-next, FEATURES.md the full list with status (95 done, 15 partly, 1 not built: vim mode, 1 n/a),
+next, FEATURES.md the full list with status (100 done, 10 partly, 1 not built: vim mode, 1 n/a),
 LOG.md every finding.
 
 ## The Mac has the current build
@@ -65,13 +65,14 @@ herdr-app do tab.new --name claude --mod my-claude \
 The pane's own commands (`/help` lists them): `/clear /resume /model /mode /effort /context
 /usage /copy /export /rewind /fork /continue /tasks /background /diff /mcp /permissions /hooks
 /memory /skills /agents /output-style /cd /add-dir /worktree /btw /terminal /status /stop
-/restart`. Everything else that starts with `/` goes to Claude Code.
+/exit /restart`. Everything else that starts with `/` goes to Claude Code.
 
 ## New in the third round
 
 - **`/cd <folder>`** moves the conversation (Claude Code moves its transcript too). A folder
   Claude Code never worked in is asked about first, as in the terminal. The pane's slot
-  stays in the new folder from then on.
+  stays in the new folder from then on. Folders complete while you type (Tab), here and
+  after `/add-dir`.
 - **`/add-dir <folder>`** gives Claude one more folder; kept for the slot's later starts.
 - **`/worktree [name]`** starts a new conversation in a git worktree of its own
   (`claude --worktree`); the header shows its folder and branch.
@@ -79,6 +80,11 @@ The pane's own commands (`/help` lists them): `/clear /resume /model /mode /effo
   again while the answer is open follows up.
 - **`/output-style`** lists your styles (Israeli among them) and sets one.
 - **`/skills`, `/agents`** sheets; `/status` also shows what Claude Code's own `/status` says.
+- **`/exit`** puts the conversation to sleep (its process ends); the next message wakes it.
+- **Rows checked against real calls**: a notebook cell edit is a diff, cron jobs
+  (schedule, list, cancel), an MCP tool's JSON, MCP resources, a workflow with its phases
+  and agents (live; a conversation opened again later shows only that it finished), hooks
+  that block a tool or a prompt. A turn a schedule started says so.
 - **The view stays at the end.** Long text takes its height a moment after the frame that
   describes it; a long conversation could open (or a `/cd` could leave it) somewhere in the
   middle. The end is now asked for again for a second after the rows last changed.

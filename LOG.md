@@ -242,3 +242,20 @@ Newest at the bottom. Findings, decisions, gotchas. Dates are 2026-11-17/18 (nig
   folder whatever folder its pane names.
 - `tools/x focus` took the last window of the display, which stopped being the app's once
   `xsel` had one: it looks the window up by name now.
+
+- **Rows against real calls** (haiku in the sandbox): `NotebookEdit` answers with
+  `old_source` / `new_source` (now a diff), `CronCreate` with `{id, humanSchedule, recurring}`,
+  `CronList` with `jobs[]`, an MCP tool with its JSON as text. A cron fire starts a turn
+  with no user message: only `command_lifecycle {state: started, wakeup_source:
+  'schedule_wakeup'}` says why (`loop_wakeup` for a `/loop`); the transcript notes it.
+- **Workflow**: the tool answers at once (`async_launched`, `taskId`, `workflowName`,
+  `transcriptDir`); `task_progress.workflow_progress` then carries the whole plan each time:
+  `workflow_phase {index, title}` and `workflow_agent {index, phaseIndex, label, state,
+  tokens, durationMs, resultPreview, model}`. None of it is in the session file.
+- **Hooks** (a test `.claude/settings.json`): a PreToolUse hook that exits 2 gives a denied
+  tool row with the hook's words and a `hook_response` with `outcome` not success; a
+  UserPromptSubmit hook that blocks gives an `informational` line with the reason and the
+  original prompt, and a result with no turn.
+- **A header without its branch after `/restart`**: the daemon noted the branch only when
+  it changed, and the pane had started over. Noted again at every start.
+- Frame cost while streaming, 40 rows: 3 to 5 ms, worst 10.

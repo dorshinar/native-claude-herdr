@@ -103,11 +103,15 @@ Third round (2026-11-18): `/skills`, `/agents`, `/cd`, `/add-dir`, `/worktree`, 
 
 1. Whatever Dor reports from his real window (keys on macOS, Cmd+V, long sessions).
 2. Sidebar status: `my-spaces` could read `shared("my-claude.status")`. His mod: ask first.
-3. The rows marked `part` in FEATURES.md that only lack a real example to look at: MCP tool
-   results, NotebookEdit, Workflow phases, cron, plugin UI lines, hook activity.
-4. Frame cost: 40 rows cost about 13 to 25 ms here; look for what can be cheaper per frame.
-5. Smaller: folder completion after `/cd` and `/add-dir`, vim mode, WebSearch rows and plan
-   limits (neither answerable on Vertex here).
+3. What is still `part` in FEATURES.md needs something this machine does not have: plugin
+   UI lines (a plugin that sends them), WebSearch and plan limits (not on Vertex), an auth
+   failure, `request_user_dialog`, Cmd+V on the Mac itself.
+4. Vim mode (the only feature not built).
+5. A workflow's agents in a conversation opened again: the progress is not in the session
+   file; the run's folder (`transcriptDir` in the tool result) has it.
+
+Frame cost was measured again (2026-11-18): 3 to 5 ms a frame while a 150-line answer
+streams, 10 to 14 ms for a frame that draws every row anew. Nothing to do there.
 
 Working loop: edit `mod/`, `node --test test/`, `tools/sandbox.sh sync`, look with
 `tools/sandbox.sh shot <name>` (keys and mouse: `tools/x`), then `tools/install.sh` to update

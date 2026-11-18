@@ -200,7 +200,7 @@ export default class MyClaude extends View {
       if (this.alert && Date.now() - this.alert.at > 900) this.fireAlert();
       // Notifications asked for later are raised when due. One meant for a person who is
       // away ("until back") is dropped when they came back first, or are here when it is due.
-      const looking = Date.now() - this.lastRender < 1500 && appWindow()?.active !== false;
+      const looking = this.looking();
       for (const toast of this.held ?? []) {
         if (toast.untilBack && !looking) toast.away = true;
         else if (toast.untilBack && (toast.away || toast.due <= Date.now())) toast.cancelled = true;
@@ -221,10 +221,10 @@ export default class MyClaude extends View {
         }
       }
       // Looked at again: what finished unseen is not news any more.
-      if (this.unseenDone && Date.now() - this.lastRender < 1500 && appWindow()?.active !== false) {
-        this.unseenDone = false;
-        this.publish(this.standing());
-      }
+      if (this.unseenDone && looking) this.unseenDone = false;
+      // (Said every second: who speaks for the pane, itself or its stand-in, changes
+      // without a word from the log.)
+      this.publish(this.standing());
       if (this.statusDue) this.refreshStatusLine();
       // A read loop that went silent is replaced by a new one, from where it stopped. So
       // is one whose calls the app just cancelled: it does that to every copy of a mod
@@ -504,6 +504,9 @@ export default class MyClaude extends View {
   // `status` is one of Herdr's own words: "working", "blocked", "done" (finished while
   // nobody looked), "idle". `space` is the space's id when the pane knows its tab.
   publish(status) {
+    // As one of Herdr's agents the pane is listed by Herdr itself, which also knows
+    // whether a turn's end was seen: a word here would say all of that a second time.
+    if (this.agent?.speaks) status = null;
     if (status === this.published || this.p.fixture || checking()) return;
     this.published = status;
     const s = this.session.state;
@@ -523,6 +526,12 @@ export default class MyClaude extends View {
         at: Date.now(),
       };
     setShared('my-claude.status', all);
+  }
+
+  // True while the person can see this pane: it was drawn a moment ago, in the window
+  // that is in front.
+  looking() {
+    return Date.now() - this.lastRender < 1500 && appWindow()?.active !== false;
   }
 
   // What the pane says of itself now: a turn that ended unseen stays "done" until looked at.
@@ -556,16 +565,14 @@ export default class MyClaude extends View {
   fireAlert() {
     const alert = this.alert;
     this.alert = null;
-    if (!alert || this.p.fixture) return;
-    const seen =
-      Date.now() - this.lastRender < 1500 && appWindow()?.active !== false;
-    if (seen) return;
+    if (!alert || this.p.fixture || this.looking()) return;
+    // As one of Herdr's agents the pane is rung and toasted for by Herdr itself, which
+    // keeps the turn's end "done" until it is looked at too.
+    if (this.agent.speaks) return;
     if (alert.kind === 'done') {
       this.unseenDone = true;
       this.publish(this.standing());
     }
-    // As one of Herdr's agents the pane is rung and toasted for by Herdr itself.
-    if (this.agent.speaks) return;
     const s = this.session.state;
     const folder = String(this.cwd ?? '');
     const title =

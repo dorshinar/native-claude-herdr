@@ -355,7 +355,8 @@ export class Composer {
       }
       this.typed = [this.typed[1], text];
     }
-    if (!checking()) localStorage.setItem(`draft:${this.v.slot}`, text);
+    this.draftDirty = true; // saved by the pane's clock, not at every key
+    const hadError = Boolean(this.error);
     this.error = null;
     if (this.past && text !== this.past.text) this.past = null;
     const mode = modeOf(text);
@@ -380,7 +381,28 @@ export class Composer {
       this.mention = mention;
       this.searchFiles(cx);
     } else this.mention = null;
-    cx.notify();
+    // Typing plain words changes nothing the pane draws besides the text itself, which
+    // the text field shows on its own: the whole pane is drawn again only when something
+    // else changes with it (the box got its first character or lost its last, a list is
+    // open, the kind of input changed, an error line went away).
+    const sign = [
+      mode,
+      Boolean(text.trim()),
+      Boolean(mention),
+      mode === 'slash' || mention ? text : '',
+      Boolean(this.v.session.state.suggestion) && !text,
+    ].join('|');
+    if (sign !== this.sign || hadError || this.picker) {
+      this.sign = sign;
+      cx.notify();
+    }
+  }
+
+  // The draft, kept for the next time the pane opens. Called by the pane's clock.
+  saveDraft() {
+    if (!this.draftDirty || checking()) return;
+    this.draftDirty = false;
+    localStorage.setItem(`draft:${this.v.slot}`, this.input.value());
   }
 
   savePastes() {

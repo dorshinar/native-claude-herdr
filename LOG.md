@@ -201,3 +201,8 @@ Newest at the bottom. Findings, decisions, gotchas. Dates are 2026-11-17/18 (nig
   height now follows the transcript's area: it reached behind the box there.
 - `herdr-app do my-claude.<command>` words with spaces need quoting on the far shell
   (`tools/mac.sh sh "…/run.sh do 'my-claude.fill:some words'"`); backticks get executed.
+- **Typing no longer redraws the pane.** The text field draws its own text (and grows) with
+  no help from the view: 43 characters typed in a 388-row conversation cost 3 frames of
+  the pane, where each key used to cost one (14 to 24 ms here). `Composer.changed` asks for
+  a frame only when something besides the text changes: first or last character, a list
+  open, the kind of input, an error line. The draft is saved by the 1 s clock, not per key.

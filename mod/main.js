@@ -188,6 +188,7 @@ export default class MyClaude extends View {
     cx.timer.every(1000, cx => {
       if (this.alert && Date.now() - this.alert.at > 900) this.fireAlert();
       this.session.tick();
+      this.composer.saveDraft();
       if (this.statusDue) this.refreshStatusLine();
       // A read loop that went silent is replaced by a new one, from where it stopped. So
       // is one whose calls the app just cancelled: it does that to every copy of a mod
@@ -247,6 +248,7 @@ export default class MyClaude extends View {
 
   async close() {
     if (!this.session) return;
+    this.composer?.saveDraft();
     this.session.close();
     if (this.p.fixture) return;
     try {

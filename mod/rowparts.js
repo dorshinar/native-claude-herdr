@@ -8,8 +8,10 @@
 // A tool call's body is a list of parts (`bodyParts`): each says how it is drawn (`type`,
 // with what that kind of drawing needs) and what of it can be read (`texts`). A text that
 // can be read: { name, text, md, open, more }. `md`: drawn from markdown. `open`: what has
-// to be unfolded for it to show, besides the row itself. `more`: { id, after, limit },
-// lines from `after` on show only once `id` is open, and none past `limit`.
+// to be unfolded for it to show, besides the row itself. `more`: { id, after, page, window },
+// lines from `after` on show only once `id` is open, `page` more of them for each time
+// "show more" was asked (the pane keeps that count under `id`: see `pagesOpen`), and at
+// most `window` of them at once: paging further folds the first ones away (`shownRange`).
 import { joined } from './format.js';
 import { segments } from './markdown.js';
 import { diagram } from './mermaid-layout.js';
@@ -30,9 +32,14 @@ export const CAPS = {
   input: 12, // of a call's input, shown as JSON
   diff: 28,
   code: 40, // of a file that was read, and of a fenced block in an answer
-  max: 400, // lines shown once "show more" is open: nothing past them shows
+  page: 100, // lines each "show more" adds: a long block is never drawn whole at one click
+  // Lines of one block drawn at once (a frame that takes over 50 ms is not drawn at all):
+  // coloured ones, each a dozen elements (400 lines of code took a frame 45 ms in the
+  // app), and plain ones (1,000 take 7 ms).
+  window: 200,
+  windowPlain: 1000,
   links: 10, // search results before "show more"
-  linksMax: 60, // and after it
+  linksPage: 50, // and what each "show more" adds
   steps: 15, // steps of an agent shown before "N earlier steps"
   userLong: 16, // a message of the person with more lines than this is folded
   userHead: 12, // to this many
@@ -69,11 +76,48 @@ const prose = (name, text, open = []) => ({
   open,
   more: null,
 });
-const fold = (id, after, limit = CAPS.max) => ({
+const fold = (id, after, window = CAPS.window) => ({
   id: ids.all(id),
   after,
-  limit,
+  page: CAPS.page,
+  window,
 });
+
+// How many pages of a block are open, from what the pane keeps under the block's "show
+// more": none while it is folded, one for a plain "open" (a scripted command), else the
+// number of times more was asked for.
+export const pagesOpen = kept =>
+  kept === true ? 1 : typeof kept === 'number' && kept > 0 ? Math.floor(kept) : 0;
+
+// How far down a block's lines show with that many pages open.
+export const linesShown = (more, pages) =>
+  pages > 0 ? more.after + pages * more.page : more.after;
+
+// How many pages of a block are drawn at once.
+const pagesKept = more =>
+  Number.isFinite(more.window) ? Math.max(1, Math.floor(more.window / more.page)) : Infinity;
+
+// The lines of a block that show with that many pages open: { start, end }, from line
+// `start` up to but not `end`. The first lines fold away once more pages are open than
+// are drawn at once.
+export function shownRange(more, pages) {
+  const kept = pagesKept(more);
+  return {
+    start: pages > kept ? more.after + (pages - kept) * more.page : 0,
+    end: linesShown(more, pages),
+  };
+}
+
+// How many pages have to be open for the line `line` (from 0) to show.
+export const pagesFor = (more, line) =>
+  line < more.after
+    ? 0
+    : more.page === Infinity
+      ? 1
+      : Math.ceil((line + 1 - more.after) / more.page);
+
+// And how many at most: with more than that, the line has folded away above.
+export const pagesUpTo = (more, line) => Math.max(pagesFor(more, line), 1) + pagesKept(more) - 1;
 
 // -- the parts of a tool call's body -----------------------------------------------------------
 
@@ -84,7 +128,7 @@ const pre = (name, id, text, { tone = 'muted', cap = CAPS.output } = {}) => ({
   text,
   tone,
   cap,
-  texts: () => [lines(name, text, fold(id, cap))],
+  texts: () => [lines(name, text, fold(id, cap, CAPS.windowPlain))],
 });
 
 // Markdown in a box: "quiet" for what a tool answered, "plan" for a plan to approve.
@@ -267,14 +311,14 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
     case 'links': {
       // Search results, two lines each for a find (what it is called, where it is), and
       // under them what the search itself answered.
-      const links = (d.links ?? []).slice(0, CAPS.linksMax);
+      const links = d.links ?? [];
       const said = d.text && d.text.trim() ? d.text : '';
       return one([
         {
           type: 'links',
           id,
           links,
-          count: (d.links ?? []).length,
+          count: links.length,
           said,
           saidId: `${id}-said`,
           texts: () => [
@@ -286,7 +330,8 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
               {
                 id: ids.all(id),
                 after: CAPS.links * 2,
-                limit: CAPS.linksMax * 2,
+                page: CAPS.linksPage * 2,
+                window: Infinity,
               }
             ),
             prose('answer', said),
@@ -524,14 +569,14 @@ export function diagramWords(source) {
 // formatted, mod/transcript.js `turnFooter`); without it no footer is read.
 export function rowTexts(
   row,
-  { key = '', cwd = null, depth = 0, footer = null } = {}
+  { key = '', cwd = null, home = null, depth = 0, footer = null } = {}
 ) {
   const only = texts => ({ texts, nested: null });
   switch (row.kind) {
     case 'user': {
       const { long } = userLines(row, true);
       return only([
-        // A long message shows whole once it is opened: no limit.
+        // A long message shows whole once it is opened: one page, of any length.
         lines(
           'text',
           row.text,
@@ -539,7 +584,8 @@ export function rowTexts(
             ? {
                 id: ids.userAll(key, row),
                 after: CAPS.userHead,
-                limit: Infinity,
+                page: Infinity,
+                window: Infinity,
               }
             : null
         ),
@@ -572,7 +618,7 @@ export function rowTexts(
       if (!thinkingShows(row)) return only([]);
       return only([prose('thinking', row.text, [ids.thinking(key, row)])]);
     case 'tool': {
-      const d = describe(row, cwd);
+      const d = describe(row, cwd, home);
       const id = ids.tool(key, row);
       const { said, refused } = headNotes(row);
       const texts = [
@@ -609,7 +655,7 @@ export function rowTexts(
     case 'bash':
       if (row.running) return only([]);
       return only([
-        lines('output', bashOutput(row), fold(ids.row(key, row), CAPS.output)),
+        lines('output', bashOutput(row), fold(ids.row(key, row), CAPS.output, CAPS.windowPlain)),
       ]);
     case 'error':
       return only([

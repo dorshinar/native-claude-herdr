@@ -20,7 +20,10 @@ export const appHome = () => '/app',
   shared = key => globalThis.__shared?.[key] ?? null,
   spaces = () => globalThis.__spaces ?? [],
   theme = () => ({}),
-  fonts = () => [],
+  fonts = () => {
+    globalThis.__fontsRead = (globalThis.__fontsRead ?? 0) + 1;
+    return globalThis.__fonts ?? [];
+  },
   home = () => '/home/x',
   settings = () => ({}),
   focused = () => globalThis.__focused ?? null,

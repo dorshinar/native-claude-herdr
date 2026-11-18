@@ -9,9 +9,21 @@ import { test } from 'node:test';
 
 import { anything } from './stubs/chain.mjs';
 
-const { CAPS, bodyParts, ids, rowTexts, shownSteps, turnShows, userLines } =
-  await import('../mod/rowparts.js');
-const { createFinder, partsOf } = await import('../mod/find.js');
+const {
+  CAPS,
+  bodyParts,
+  ids,
+  linesShown,
+  pagesFor,
+  pagesOpen,
+  pagesUpTo,
+  shownRange,
+  rowTexts,
+  shownSteps,
+  turnShows,
+  userLines,
+} = await import('../mod/rowparts.js');
+const { createFinder, partsOf, search, stops } = await import('../mod/find.js');
 const { applyLines, createState } = await import('../mod/store.js');
 const { describe } = await import('../mod/tools.js');
 const { foldRuns, recentRows, rowElement, toolRow, turnFooter } =
@@ -34,6 +46,7 @@ function pane(state, open = new Map()) {
   const real = {
     key: 'k',
     cwd: state?.session.cwd ?? '/w',
+    home: null,
     font: 'mono',
     prose: null,
     cache: new Map(),
@@ -91,10 +104,10 @@ test('parts: a command and what it printed', () => {
     ]
   );
   assert.deepEqual(
-    texts(row, long).map(t => [t.name, t.more.id, t.more.after, t.more.limit]),
+    texts(row, long).map(t => [t.name, t.more.id, t.more.after, t.more.page]),
     [
-      ['command', 'T-cmd:all', 6, 400],
-      ['output', 'T-out:all', 10, 400],
+      ['command', 'T-cmd:all', 6, 100],
+      ['output', 'T-out:all', 10, 100],
     ]
   );
   // Nothing printed is said, and is nothing to find.
@@ -147,7 +160,8 @@ test('parts: each kind of body, and its error in its place', () => {
   assert.deepEqual(code.parts[0].texts()[0].more, {
     id: 'T:all',
     after: 40,
-    limit: 400,
+    page: 100,
+    window: 200,
   });
   assert.deepEqual(types(ok, { body: 'code', code: '' }), []);
   errorOnly({ body: 'code', code: 'a' });
@@ -487,9 +501,11 @@ test('agree: what a find reads in a row is drawn once the row is unfolded', () =
         if (row.kind === 'text' && text.name !== 'diagram') continue;
         if (text.text.trim())
           kinds.set(`${row.kind}/${text.name}`, (kinds.get(`${row.kind}/${text.name}`) ?? 0) + 1);
-        const all = text.text.split('\n').filter(line => line.trim());
-        // What "show more" stops at is not drawn, and is not read by the find either.
-        const shown = text.more ? all.slice(0, text.more.limit) : all;
+        const all = text.text.split('\n');
+        // Everything is open here, which for a long block is its first page more.
+        const shown = (text.more ? all.slice(0, linesShown(text.more, 1)) : all).filter(line =>
+          line.trim()
+        );
         for (const line of shown) {
           read += 1;
           assert.equal(
@@ -673,4 +689,423 @@ test('rows: a row before the last one that changes alone is seen at once', () =>
   state.rev += 1;
   assert.equal(lines() < folded || after.length === before.length, true);
   assert.equal(recentRows(v, rows, { limit: 400, budget: 1e9 }).ids.includes(row.id), true);
+});
+
+// -- long blocks, a page at a time ------------------------------------------------------------
+
+// What drawing a row gives the kit: every string, and the click of the element named `id`.
+function drawing(v, row) {
+  const kit = (globalThis.__kit = { calls: [] });
+  try {
+    rowElement(v, row, 0);
+    const calls = kit.calls.slice();
+    return {
+      said: calls.flatMap(([, args]) => args.filter(a => typeof a === 'string')),
+      click(id) {
+        const from = calls.findIndex(([n, a]) => n === 'id' && a[0] === id);
+        for (let i = from + 1; from >= 0 && i < calls.length; i += 1) {
+          if (calls[i][0] === 'id') break;
+          if (calls[i][0] === 'on_click') return calls[i][1][0];
+        }
+        return null;
+      },
+    };
+  } finally {
+    delete globalThis.__kit;
+  }
+}
+
+const numbered = (n, word) => Array.from({ length: n }, (_, i) => `${word} ${i} here`);
+
+// Rows whose block is longer than any page: [name, row, the block's name, lines before
+// "show more", how one of its lines reads].
+function longBlocks() {
+  const bash = tool('Bash', {
+    input: { command: 'seq 2000' },
+    result: { content: numbered(2000, 'out').join('\n') },
+  });
+  const read = tool('Read', {
+    input: { file_path: '/w/big.txt' },
+    result: {
+      content: 'x',
+      structured: { file: { content: numbered(2000, 'read').join('\n'), startLine: 1, numLines: 2000 } },
+    },
+  });
+  const write = tool('Write', {
+    input: { file_path: '/w/new.txt', content: numbered(2000, 'wrote').join('\n') },
+    result: { content: 'ok' },
+  });
+  const answer = {
+    id: 'msg:long',
+    kind: 'text',
+    rev: 1,
+    text: `Here:\n\n\`\`\`\n${numbered(2000, 'fenced').join('\n')}\n\`\`\``,
+  };
+  return [
+    ['a command', bash, `${ids.tool('k', bash)}-out`, CAPS.output, 'out'],
+    ['a file read', read, ids.tool('k', read), CAPS.code, 'read'],
+    ['a file written', write, ids.tool('k', write), CAPS.diff, 'wrote'],
+    ['a fenced block', answer, ids.md('k', answer, 1), CAPS.code, 'fenced'],
+  ];
+}
+
+test('pages: "show more" adds 100 lines at each click, down to the last line', () => {
+  const cx = { notify() {} };
+  for (const [name, row, block, cap, word] of longBlocks()) {
+    const open = new Map([[ids.tool('k', row), true]]);
+    const v = pane(null, open);
+    const more = `${ids.all(block)}:more`;
+    const less = `${ids.all(block)}:less`;
+    const before = `${ids.all(block)}:before`;
+    const count = d => d.said.filter(s => s.startsWith(`${word} `) && s.endsWith(' here')).length;
+    let d = drawing(v, row);
+    assert.equal(count(d), cap, name);
+    assert.equal(d.said.includes(`Show 100 more lines (${2000 - cap - 100} left)`), true, name);
+    assert.equal(d.click(less), null, `${name}: nothing to fold yet`);
+    d.click(more)({}, cx);
+    d = drawing(v, row);
+    assert.equal(count(d), cap + 100, name);
+    // Open and still longer: the click on "more" shows more (it used to fold the block:
+    // "more" and "less" were one element with one name).
+    assert.ok(d.click(less), `${name}: "Show less" is a line of its own`);
+    d.click(more)({}, cx);
+    d = drawing(v, row);
+    assert.equal(count(d), cap + 200, name);
+    assert.equal(pagesOpen(open.get(ids.all(block))), 2, name);
+    assert.equal(d.click(before), null, name);
+    // On to the end: the last page is what is left, and then there is nothing to ask for.
+    // No frame draws more of a block than its window: the first lines fold away.
+    const window = row.name === 'Bash' ? CAPS.windowPlain : CAPS.window;
+    let most = 0;
+    for (let n = 0; n < 30 && d.click(more); n += 1) {
+      d.click(more)({}, cx);
+      d = drawing(v, row);
+      most = Math.max(most, count(d));
+    }
+    assert.equal(most <= cap + window, true, `${name}: ${most} lines in a frame`);
+    // (The last page is the lines that are left: fewer than a page.)
+    assert.equal(count(d) <= window && count(d) > window - CAPS.page, true, `${name}: ${count(d)}`);
+    assert.equal(d.said.includes(`${word} 1999 here`), true, name);
+    assert.equal(d.said.includes(`${word} 0 here`), false, name);
+    // What folded away is a click back, a page at a time.
+    const folded = 2000 - count(d);
+    assert.equal(d.said.includes(`Show 100 lines before (lines 1–${folded} are folded away)`), true, name);
+    d.click(before)({}, cx);
+    d = drawing(v, row);
+    assert.equal(d.said.includes(`${word} ${folded - 100} here`), true, name);
+    assert.equal(d.said.includes(`${word} ${folded - 101} here`), false, name);
+    assert.equal(d.said.includes(`${word} 1999 here`), false, name);
+    d.click(less)({}, cx);
+    d = drawing(v, row);
+    assert.equal(count(d), cap, name);
+    assert.equal(d.said.includes(`${word} 0 here`), true, name);
+  }
+});
+
+test('pages: a file paged past its window keeps its line numbers', () => {
+  const [, read] = longBlocks().find(([name]) => name === 'a file read');
+  const block = ids.tool('k', read);
+  // 40 lines, then 100 a page, two pages drawn at once: with 10 pages open, lines 841 to
+  // 1040 are drawn.
+  const d = drawing(pane(null, new Map([[block, true], [ids.all(block), 10]])), read);
+  assert.equal(d.said.includes('read 840 here'), true);
+  assert.equal(d.said.includes('841'), true);
+  assert.equal(d.said.includes('read 839 here'), false);
+  assert.equal(d.said.includes('840'), false);
+  assert.equal(d.said.includes('1040'), true);
+  assert.equal(d.said.includes('1041'), false);
+});
+
+test('pages: no frame draws more than a page more than the one before', () => {
+  // "Show more" used to draw 400 lines at once.
+  const cx = { notify() {} };
+  for (const [name, row, block, cap, word] of longBlocks()) {
+    const v = pane(null, new Map([[ids.tool('k', row), true]]));
+    const count = d => d.said.filter(s => s.startsWith(`${word} `) && s.endsWith(' here')).length;
+    let d = drawing(v, row);
+    d.click(`${ids.all(block)}:more`)({}, cx);
+    d = drawing(v, row);
+    assert.equal(count(d) - cap, CAPS.page, name);
+  }
+});
+
+test('pages: a plain "open" of a block (a scripted command) is its first page', () => {
+  const [, row, block, cap] = longBlocks()[0];
+  const v = pane(null, new Map([[ids.all(block), true]]));
+  const d = drawing(v, row);
+  assert.equal(d.said.filter(s => /^out \d+ here$/.test(s)).length, cap + 100);
+  assert.deepEqual([pagesOpen(true), pagesOpen(false), pagesOpen(undefined), pagesOpen(3)], [1, 0, 0, 3]);
+});
+
+test('pages: search results past the first ones come 50 at a time, all of them', () => {
+  const hits = Array.from({ length: 130 }, (_, i) => ({
+    title: `Result number ${i + 1}.`,
+    url: `https://example.org/page-${i + 1}/`,
+  }));
+  const row = tool('WebSearch', {
+    input: { query: 'numbers' },
+    result: { content: 'results', structured: { query: 'numbers', results: [{ content: hits }] } },
+  });
+  const cx = { notify() {} };
+  const block = ids.tool('k', row);
+  const open = new Map([[block, true]]);
+  const v = pane(null, open);
+  const count = d => d.said.filter(s => /^Result number \d+\.$/.test(s)).length;
+  let d = drawing(v, row);
+  assert.equal(count(d), 10);
+  assert.equal(d.said.includes('Show 50 more results (70 left)'), true);
+  d.click(`${ids.all(block)}:more`)({}, cx);
+  d = drawing(v, row);
+  assert.equal(count(d), 60);
+  d.click(`${ids.all(block)}:more`)({}, cx);
+  d = drawing(v, row);
+  assert.equal(count(d), 110);
+  assert.equal(d.said.includes('Show 20 more results'), true);
+  d.click(`${ids.all(block)}:more`)({}, cx);
+  d = drawing(v, row);
+  assert.equal(count(d), 130);
+  assert.equal(d.click(`${ids.all(block)}:more`), null);
+  d.click(`${ids.all(block)}:less`)({}, cx);
+  assert.equal(count(drawing(v, row)), 10);
+});
+
+test('agree: a find past the first page says how many pages to open, and the drawing shows the line then', () => {
+  for (const [name, row, block, , word] of longBlocks()) {
+    const finder = createFinder({ key: 'k', cwd: '/w' });
+    for (const line of [5, 150, 777, 1999]) {
+      const needle = `${word} ${line} here`;
+      const found = search(finder, [row], needle);
+      assert.equal(found.length, 1, `${name}: ${needle}`);
+      const [stop] = stops(found);
+      const open = new Map(stop.open.map(id => [id, true]));
+      const [least, most] = stop.pages[ids.all(block)];
+      // Drawn with as many pages open as the find says, at least and at most; not with
+      // one fewer, nor with one more (the line has folded away above by then).
+      const shows = pages => {
+        open.set(ids.all(block), pages);
+        return drawing(pane(null, open), row).said.includes(needle);
+      };
+      assert.equal(shows(least), true, `${name}: ${needle} is found and not drawn with what the find opens`);
+      assert.equal(shows(most), true, `${name}: ${needle}, ${most} pages`);
+      if (least) assert.equal(shows(least - 1), false, `${name}: ${needle}, ${least - 1} pages`);
+      assert.equal(shows(most + 1), false, `${name}: ${needle}, ${most + 1} pages`);
+    }
+  }
+  const more = { id: 'x', after: 10, page: 100, window: 400 };
+  assert.deepEqual(
+    [0, 9, 10, 109, 110, 1999].map(line => pagesFor(more, line)),
+    [0, 0, 1, 1, 2, 20]
+  );
+  assert.deepEqual([0, 1, 20].map(pages => linesShown(more, pages)), [10, 110, 2010]);
+  // Four pages are drawn at once: the fifth folds the first lines away.
+  assert.deepEqual(
+    [0, 4, 5, 20].map(pages => shownRange(more, pages)),
+    [
+      { start: 0, end: 10 },
+      { start: 0, end: 410 },
+      { start: 110, end: 510 },
+      { start: 1610, end: 2010 },
+    ]
+  );
+  assert.deepEqual([0, 9, 10, 110, 1999].map(line => pagesUpTo(more, line)), [4, 4, 4, 5, 23]);
+  // A long message of the person opens whole, and stays whole.
+  const whole = { id: 'u', after: 12, page: Infinity, window: Infinity };
+  assert.equal(pagesFor(whole, 5000), 1);
+  assert.equal(pagesUpTo(whole, 5000), Infinity);
+  assert.deepEqual(shownRange(whole, 1), { start: 0, end: Infinity });
+});
+
+// -- what a frame costs ---------------------------------------------------------------------
+
+// The lengths of the texts split into pieces while `work` runs.
+function splitsDuring(work) {
+  const lengths = [];
+  const split = String.prototype.split;
+  // eslint-disable-next-line no-extend-native
+  String.prototype.split = function (...args) {
+    lengths.push(this.length);
+    return split.apply(this, args);
+  };
+  try {
+    work();
+  } finally {
+    // eslint-disable-next-line no-extend-native
+    String.prototype.split = split;
+  }
+  return lengths;
+}
+
+test('cost: a frame cuts a long output to the lines it shows, it does not split it whole', () => {
+  const out = numbered(30000, 'out').join('\n');
+  const row = tool('Bash', { input: { command: 'seq 30000' }, result: { content: out } });
+  const v = pane(null, new Map());
+  rowElement(v, row, 0);
+  // The row did not change: the next frame, and every one after, splits ten lines.
+  const again = splitsDuring(() => rowElement(v, row, 0));
+  assert.equal(Math.max(0, ...again) < 1000, true, `split a text of ${Math.max(0, ...again)} characters`);
+  // The same for what a `!` command printed.
+  const bang = { id: 'bash:1', kind: 'bash', rev: 1, stdout: out, stderr: '' };
+  rowElement(v, bang, 0);
+  const bangAgain = splitsDuring(() => rowElement(v, bang, 0));
+  assert.equal(Math.max(0, ...bangAgain) < 1000, true);
+  // A page more is cut out once, then kept.
+  v.open.set(`${ids.all(`${ids.tool('k', row)}-out`)}`, 3);
+  rowElement(v, row, 0);
+  assert.equal(Math.max(0, ...splitsDuring(() => rowElement(v, row, 0))) < 1000, true);
+});
+
+test('cost: a file that was read is coloured as far as it shows, from its first frame', () => {
+  const code = numbered(30000, 'read').join('\n');
+  const row = tool('Read', {
+    input: { file_path: '/w/big.txt' },
+    result: { content: 'x', structured: { file: { content: code, startLine: 1, numLines: 30000 } } },
+  });
+  const v = pane(null, new Map([[ids.tool('k', row), true]]));
+  const first = splitsDuring(() => rowElement(v, row, 0));
+  assert.equal(
+    Math.max(0, ...first) < code.length / 10,
+    true,
+    `the first frame split a text of ${Math.max(0, ...first)} of ${code.length} characters`
+  );
+  // Kept: the next frame colours nothing.
+  assert.deepEqual(splitsDuring(() => rowElement(v, row, 0)).filter(n => n > 200), []);
+  // A page more: that much, not the file.
+  v.open.set(ids.all(ids.tool('k', row)), 1);
+  const paged = splitsDuring(() => rowElement(v, row, 0));
+  assert.equal(Math.max(0, ...paged) < code.length / 10, true);
+  assert.deepEqual(splitsDuring(() => rowElement(v, row, 0)).filter(n => n > 200), []);
+});
+
+// -- a tool call's line ----------------------------------------------------------------------
+
+test('line: how long a call took reads as every other time does', () => {
+  const v = pane(null, new Map());
+  const said = row => drawing(v, row).said;
+  const ten = said(tool('Bash', { id: 'tool:ten', input: { command: 'sleep 600' }, elapsed: 600 }));
+  assert.equal(ten.includes('10m 0s'), true);
+  assert.equal(ten.includes('600s'), false);
+  assert.equal(said(tool('Bash', { id: 'tool:short', input: { command: 'x' }, elapsed: 42 })).includes('42s'), true);
+});
+
+test('line: "background" is offered for a call that runs without having been asked about, and names the call', async () => {
+  const asked = [];
+  const pane2 = (state = {}) => {
+    const v = pane(null, new Map());
+    return new Proxy(v, {
+      get: (o, k) =>
+        k === 'toBackground'
+          ? id => asked.push(id)
+          : k === 'session'
+            ? { state: { run: { since: 0, state: 'idle', ...state } } }
+            : o[k],
+    });
+  };
+  const running = { since: 1, state: 'running' };
+  const cx = { spawn: work => work(cx), notify() {}, stop_propagation() {} };
+  const long = Date.now() - 6000;
+  // Allowed without a card (a rule, the mode): the call is "pending" until it answers.
+  const row = tool('Bash', {
+    id: 'tool:toolu_01',
+    toolId: 'toolu_01',
+    state: 'pending',
+    at: long,
+    input: { command: 'sleep 60' },
+  });
+  const button = `${ids.tool('k', row)}-to-bg`;
+  const click = drawing(pane2(running), row).click(button);
+  assert.ok(click, 'no "background" on a call that was not asked about');
+  click({}, cx);
+  assert.deepEqual(asked, ['toolu_01']);
+  // And for one allowed on its card, and for an agent.
+  assert.ok(drawing(pane2(running), { ...row, state: 'running', startedAt: long }).click(button));
+  const agent = tool('Agent', {
+    id: 'tool:toolu_02',
+    toolId: 'toolu_02',
+    state: 'pending',
+    at: long,
+    input: { prompt: 'look', description: 'Look' },
+  });
+  assert.ok(drawing(pane2(running), agent).click(`${ids.tool('k', agent)}-to-bg`));
+  // Not in its first seconds, not once it runs in the background or has answered, not for
+  // a call left unanswered by a turn that is over, not for a quick tool.
+  const none = (r, state = running) => assert.equal(drawing(pane2(state), r).click(`${ids.tool('k', r)}-to-bg`), null);
+  none({ ...row, at: Date.now() - 1000 });
+  none({ ...row, input: { command: 'sleep 60', run_in_background: true } });
+  none({ ...row, state: 'done', result: { content: 'ok' } });
+  none(row, { since: 0, state: 'idle' });
+  none(tool('Read', { id: 'tool:toolu_03', toolId: 'toolu_03', state: 'pending', at: long, input: { file_path: '/w/a' } }));
+});
+
+test('line: a path under the home folder the daemon reports is shortened by it', () => {
+  const read = path => tool('Read', { input: { file_path: path } });
+  const { describe: say } = { describe };
+  // The home is known: that one is "~", whatever its shape; another machine's is not.
+  assert.equal(say(read('/data/people/dor/notes/a.md'), '/w', '/data/people/dor').detail, '~/notes/a.md');
+  assert.equal(say(read('/home/other/a.md'), '/w', '/data/people/dor').detail, '/home/other/a.md');
+  // Not known: by the path's shape, as before.
+  assert.equal(say(read('/home/dor/a.md'), '/w').detail, '~/a.md');
+  assert.equal(say(read('/data/people/dor/a.md'), '/w').detail, '/data/people/dor/a.md');
+  // Under the folder first.
+  assert.equal(say(read('/data/people/dor/w/a.md'), '/data/people/dor/w', '/data/people/dor').detail, 'a.md');
+  // Every tool that shows a path.
+  const home = '/srv/h';
+  const d = (name, input, structured) =>
+    say(tool(name, { input, result: structured ? { content: '', structured } : null }), '/w', home);
+  assert.equal(d('Write', { file_path: '/srv/h/x.txt', content: 'a' }).detail, '~/x.txt');
+  assert.equal(d('Edit', { file_path: '/srv/h/x.txt', old_string: 'a', new_string: 'b' }).detail, '~/x.txt');
+  assert.equal(d('NotebookEdit', { notebook_path: '/srv/h/n.ipynb' }).detail, '~/n.ipynb');
+  assert.equal(d('LS', { path: '/srv/h/dir' }).detail, '~/dir');
+  assert.equal(d('Glob', { pattern: '*.js', path: '/srv/h/src' }).detail, '*.js in ~/src');
+  assert.deepEqual(
+    d('Glob', { pattern: '*.js' }, { filenames: ['/srv/h/src/a.js'], numFiles: 1, truncated: false }).list,
+    ['~/src/a.js']
+  );
+  assert.equal(d('Grep', { pattern: 'x', path: '/srv/h/src' }).detail, 'x  in ~/src');
+  assert.deepEqual(
+    d('Grep', { pattern: 'x' }, { mode: 'files_with_matches', filenames: ['/srv/h/a.js'], numFiles: 1 }).list,
+    ['~/a.js']
+  );
+  assert.equal(d('EnterWorktree', { path: '/srv/h/wt' }).detail, '~/wt');
+  assert.equal(d('ExitWorktree', {}, { worktreePath: '/srv/h/wt', action: 'keep' }).detail, '~/wt');
+  // The row is drawn, and found, with the home the pane knows.
+  const v = new Proxy(pane(null, new Map()), { get: (o, k) => (k === 'home' ? '/srv/h' : o[k]) });
+  assert.equal(drawing(v, read('/srv/h/deep/a.md')).said.includes('~/deep/a.md'), true);
+  const finder = createFinder({ key: 'k', cwd: '/w', home: '/srv/h' });
+  assert.equal(search(finder, [read('/srv/h/deep/a.md')], '~/deep/a.md').length, 1);
+});
+
+test('line: a search that was cut short, or stopped at its time limit, says so', () => {
+  const meta = (name, input, structured) =>
+    describe(tool(name, { input, result: { content: '', structured } }), '/w').meta;
+  const files = n => Array.from({ length: n }, (_, i) => `/w/f${i}.js`);
+  const glob = over => meta('Glob', { pattern: '**/*.js' }, { filenames: files(100), numFiles: 100, ...over });
+  assert.equal(glob({ truncated: false }), '100 files');
+  assert.equal(glob({ truncated: true }), 'first 100 files');
+  assert.equal(glob({ truncated: true, totalMatches: 342, countIsComplete: true }), '100 of 342 files');
+  assert.equal(glob({ truncated: true, totalMatches: 342, countIsComplete: false }), '100 of over 342 files');
+  assert.equal(glob({ truncated: false, timedOut: true }), '100 files · timed out');
+  assert.equal(glob({ truncated: true, timedOut: true }), 'first 100 files · timed out');
+  const grep = over =>
+    meta('Grep', { pattern: 'x' }, { mode: 'files_with_matches', filenames: files(3), numFiles: 3, ...over });
+  assert.equal(grep({}), '3 files');
+  assert.equal(grep({ timedOut: true }), '3 files · timed out');
+  assert.equal(grep({ appliedLimit: 3 }), 'first 3 files');
+  assert.equal(grep({ appliedLimit: 3, totalFiles: 40 }), '3 of 40 files');
+  assert.equal(
+    meta('Grep', { pattern: 'x', output_mode: 'content' }, { mode: 'content', content: 'a\nb', numLines: 2, appliedLimit: 2, totalLines: 90, filenames: [], numFiles: 0 }),
+    '2 of 90 lines'
+  );
+  assert.equal(
+    meta('Grep', { pattern: 'x', output_mode: 'content' }, { mode: 'content', content: 'a\nb', numLines: 2, timedOut: true, filenames: [], numFiles: 0 }),
+    '2 lines · timed out'
+  );
+  // Inside an agent the answer is only text: its note that not all are listed is not a file.
+  const inAgent = describe(
+    tool('Glob', {
+      input: { pattern: '*' },
+      result: { content: '/w/a.js\n/w/b.js\n(Results are truncated. Consider using a more specific path or pattern.)' },
+    }),
+    '/w'
+  );
+  assert.equal(inAgent.meta, 'first 2 files');
 });

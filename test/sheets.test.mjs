@@ -309,6 +309,29 @@ test('a side question keeps the keyboard in the box, and a second one follows up
   assert.ok(said(v).includes('and then?'));
 });
 
+test('a side question Claude Code has no answer to says so, and is no part of the next one', async () => {
+  for (const nothing of [{ response: null }, {}, { response: '  ' }]) {
+    const { v, cx, far } = await opened('btw', {
+      args: 'what is this?',
+      far: { control: { ...ANSWERS, side_question: request => (request.question === 'and then?' ? { response: 'This.' } : nothing) } },
+    });
+    assert.ok(said(v).includes('No answer available.'), JSON.stringify(nothing));
+    assert.equal(said(v).includes('Thinking…'), false);
+    await v.runLocal('btw', 'and then?', cx);
+    await cx.settle();
+    const asked = far.asked.filter(a => a.request?.subtype === 'side_question');
+    assert.deepEqual(asked[1].request.history, []);
+    assert.ok(said(v).includes('No answer available.'));
+  }
+});
+
+test('help: a command with other names does not end in two parentheses in a row', async () => {
+  const { v } = await opened('help');
+  const lines = said(v).join('\n').split('\n');
+  assert.equal(lines.some(line => line.includes('(also /quit)')), true);
+  assert.deepEqual(lines.filter(line => /\)\s*\(/.test(line)), []);
+});
+
 test('the session sheet and the help sheet close when asked for again', async () => {
   for (const name of ['status', 'help']) {
     const { v, cx } = await opened(name);

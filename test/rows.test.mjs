@@ -445,9 +445,13 @@ test('rows: a search inside an agent says what its text says', () => {
   assert.deepEqual(empty.list, []);
   // The note that not all are listed is read, and is not a file.
   const cut = glob('a.js\nb.js\n(Results are truncated. Consider using a more specific path or pattern.)');
-  assert.equal(cut.meta, '2 files');
+  assert.equal(cut.meta, 'first 2 files');
   assert.equal(cut.list.length, 3);
-  assert.equal(glob('a.js\n(Showing 1 of 9 matching files; 8 more are not listed. Narrow the pattern or path to see the rest.)').meta, '1 file');
+  assert.equal(glob('a.js\n(Showing 1 of 9 matching files; 8 more are not listed. Narrow the pattern or path to see the rest.)').meta, '1 of 9 files');
+  assert.equal(
+    glob('a.js\nb.js\n(Showing the first 2 files; there are more than 100 matches. Narrow the pattern or path to see the rest.)').meta,
+    '2 of over 100 files'
+  );
   const failed = glob('Directory does not exist: /nowhere', {
     state: 'error',
     result: { content: 'Directory does not exist: /nowhere', isError: true, structured: null },

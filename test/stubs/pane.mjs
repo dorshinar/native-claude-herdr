@@ -40,6 +40,16 @@ export function holdClock(at = 1_700_000_000_000) {
 export function context() {
   const tasks = [];
   const timers = []; // what the pane asked its clock for: { due, f, every }
+  const task = timer => {
+    timers.push(timer);
+    return {
+      cancel() {
+        const at = timers.indexOf(timer);
+        if (at >= 0) timers.splice(at, 1);
+      },
+      is_done: () => !timers.includes(timer),
+    };
+  };
   const cx = {
     started: false, // tasks asked for while the pane is being made are not run
     notified: 0,
@@ -60,15 +70,18 @@ export function context() {
       };
       return handle;
     },
-    // Kept, and run only when the test lets time pass (`elapse`).
+    // Kept, and run only when the test lets time pass (`elapse`). As in the kit, each is a
+    // task that can be cancelled.
     timer: {
       after(ms, f) {
-        timers.push({ due: Date.now() + ms, f });
+        return task({ due: Date.now() + ms, f });
       },
       every(ms, f) {
-        timers.push({ due: Date.now() + ms, f, every: ms });
+        return task({ due: Date.now() + ms, f, every: ms });
       },
     },
+    // The repeating timers still running, by their interval.
+    every: () => timers.filter(t => t.every).map(t => t.every),
     // The held clock moves on by `ms`: every timer that comes due runs, at its own time
     // and in order, one that repeats as often as it fits.
     elapse(ms) {

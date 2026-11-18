@@ -1479,8 +1479,11 @@ export function askAside(v, question, cx) {
       { subtype: 'side_question', question, history },
       { wait: 90, wake: true }
     );
-    if (got.ok) item.response = got.data.response ?? '';
-    else item.error = `Not answered: ${whyNot(got)}`;
+    // Answered with nothing (Claude Code had no answer to give): said, not an empty line.
+    if (!got.ok) item.error = `Not answered: ${whyNot(got)}`;
+    else if (typeof got.data.response === 'string' && got.data.response.trim())
+      item.response = got.data.response;
+    else item.none = true;
     cx.notify();
   });
 }
@@ -1508,7 +1511,10 @@ function btwSheet(v, t) {
             item.error
               ? div().text_size(SIZE.small).text_color(t.bad).child(item.error)
               : item.response === null
-                ? div().text_size(SIZE.small).text_color(t.dim).child('Thinking…')
+                ? div()
+                    .text_size(SIZE.small)
+                    .text_color(t.dim)
+                    .child(item.none ? 'No answer available.' : 'Thinking…')
                 : div()
                     .text_size(SIZE.small)
                     .when(Boolean(v.prose), el => el.font_family(v.prose))

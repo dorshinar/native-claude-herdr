@@ -574,6 +574,50 @@ test('what the pane takes from Claude Code is meant: every name and alias it sha
       }
 });
 
+test('a terminal screen that exists only with a claude.ai login says so, where there is none', async () => {
+  const { terminalOnly } = await import('../mod/commands.js');
+  const terminal = name => `/${name} opens a screen in the terminal. /terminal continues this conversation there.`;
+  // Vertex, Bedrock, an API key: the terminal would not have the command either.
+  for (const account of [{ apiProvider: 'vertex' }, { apiProvider: 'bedrock' }, { apiProvider: 'firstParty', tokenSource: 'none' }])
+    assert.equal(
+      terminalOnly('teleport', account),
+      '/teleport needs a claude.ai login; this conversation has none.'
+    );
+  // With one, it is there: in the terminal.
+  const claudeAi = { apiProvider: 'firstParty', tokenSource: 'claude.ai', subscriptionType: 'max', email: 'd@x.test' };
+  assert.equal(terminalOnly('teleport', claudeAi), terminal('teleport'));
+  // Nothing known of the login yet (the conversation never started): both are said.
+  assert.equal(
+    terminalOnly('teleport', null),
+    '/teleport needs a claude.ai login. With one, it opens in /terminal.'
+  );
+  // Each of them, and none of the others.
+  const needs = ['desktop', 'passes', 'privacy-settings', 'rc', 'remote-control', 'remote-env', 'teleport', 'tp', 'ultraplan', 'upgrade', 'voice', 'web-setup'];
+  for (const name of TERMINAL_ONLY)
+    assert.equal(
+      /needs a claude\.ai login/.test(terminalOnly(name, { apiProvider: 'vertex' })),
+      needs.includes(name),
+      name
+    );
+  assert.equal(terminalOnly('vim', { apiProvider: 'vertex' }), terminal('vim'));
+  // An Anthropic login of either kind (claude.ai or an API key of the Console): not Bedrock or Vertex.
+  assert.equal(
+    terminalOnly('install-github-app', { apiProvider: 'vertex' }),
+    '/install-github-app needs a login at Anthropic; this conversation has none.'
+  );
+  assert.equal(terminalOnly('install-github-app', null), terminal('install-github-app'));
+  assert.equal(terminalOnly('install-github-app', { apiProvider: 'firstParty', tokenSource: 'none' }), terminal('install-github-app'));
+  // As typed in the box.
+  const far = farSide();
+  const pane = await realPane();
+  pane.v.session.state.session.account = { apiProvider: 'vertex' };
+  pane.v.composer.input.text = '/teleport';
+  await pane.v.composer.submit(pane.cx);
+  await pane.cx.settle();
+  assert.deepEqual(far.sent(), []);
+  assert.match(pane.v.composer.error, /^\/teleport needs a claude\.ai login; this conversation has none/);
+});
+
 test('the names that are only screens of the terminal are not the pane\'s', () => {
   for (const name of TERMINAL_ONLY) assert.equal(commandNamed(name), undefined, name);
 });

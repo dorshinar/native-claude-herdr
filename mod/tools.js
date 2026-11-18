@@ -248,10 +248,12 @@ const ICONS = {
 //   "code", "text", "json", "todos", "agent", "question", "plan", "images", "list",
 //   "links", "findings", "workflow", or "none" when the line says it all);
 //   open: the body shows without a click.
-export function describe(row, cwd) {
+// `home`: the home folder on Claude's machine, when the daemon said it (paths under it
+// show as "~/…").
+export function describe(row, cwd, home) {
   let d;
   try {
-    d = describeCall(row, cwd);
+    d = describeCall(row, cwd, home);
   } catch {
     // Values of the wrong kind (a call is drawn before anything has checked it): its name
     // and its JSON are what there is to show.
@@ -278,7 +280,21 @@ export function describe(row, cwd) {
   return d;
 }
 
-function describeCall(row, cwd) {
+// How many a search found, as its line says it. Not all of them listed (`cut`): "100 of
+// 342 files" when the whole count is known (`over`: it is at least that), else "first 100
+// files". `timedOut`: the search stopped at its time limit, there may be more.
+function foundCount(count, word, many, { cut, total, over, timedOut } = {}) {
+  const all = plural(count, word, many);
+  const said = !cut
+    ? all
+    : Number.isFinite(total) && total > count
+      ? `${count} of ${over ? 'over ' : ''}${plural(total, word, many)}`
+      : `first ${all}`;
+  return timedOut ? `${said} · timed out` : said;
+}
+
+function describeCall(row, cwd, home) {
+  const short = path => shortPath(path, cwd, home);
   const input = row.input && typeof row.input === 'object' ? row.input : {};
   const s =
     row.result?.structured && typeof row.result.structured === 'object'
@@ -398,7 +414,7 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: 'Read',
-        detail: shortPath(input.file_path, cwd),
+        detail: short(input.file_path),
         mono: true,
         meta: images ? 'image' : range,
         body: images ? 'images' : 'code',
@@ -414,7 +430,7 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: update ? 'Update' : 'Write',
-        detail: shortPath(input.file_path, cwd),
+        detail: short(input.file_path),
         mono: true,
         meta: stats
           ? `+${stats.added} −${stats.removed}`
@@ -431,7 +447,7 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: 'Edit',
-        detail: shortPath(input.file_path, cwd),
+        detail: short(input.file_path),
         mono: true,
         meta: `+${stats.added} −${stats.removed}`,
         body: 'diff',
@@ -448,7 +464,7 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: mode === 'insert' ? 'Add cell' : mode === 'delete' ? 'Delete cell' : 'Edit cell',
-        detail: `${shortPath(input.notebook_path, cwd)}${cell ? ` · ${cell}` : ''}`,
+        detail: `${short(input.notebook_path)}${cell ? ` · ${cell}` : ''}`,
         mono: true,
         meta: `+${stats.added} −${stats.removed}`,
         body: 'diff',
@@ -496,15 +512,26 @@ function describeCall(row, cwd) {
       const lines = !s && ran && text !== NO_FILES ? text.split('\n').filter(Boolean) : [];
       const files = s?.filenames ?? lines;
       const notes = lines.filter(l => /^\((?:Results are truncated\.|Showing) .*\)$/.test(l));
+      // The note may say how many there are in all, or at least.
+      const inAll = /^\(Showing \d+ of (\d+) matching files/.exec(notes[0] ?? '');
+      const atLeast = /there are more than (\d+) matches/.exec(notes[0] ?? '');
       return {
         ...base,
         title: 'Glob',
         detail:
-          (input.pattern ?? '') + (input.path ? ` in ${shortPath(input.path, cwd)}` : ''),
+          (input.pattern ?? '') + (input.path ? ` in ${short(input.path)}` : ''),
         mono: true,
-        meta: s || ran ? plural(s?.numFiles ?? files.length - notes.length, 'file') : '',
+        meta:
+          s || ran
+            ? foundCount(s?.numFiles ?? files.length - notes.length, 'file', undefined, {
+                cut: s ? s.truncated === true : notes.length > 0,
+                total: s ? s.totalMatches : Number((inAll ?? atLeast)?.[1]),
+                over: s ? s.countIsComplete === false : Boolean(atLeast),
+                timedOut: s?.timedOut === true,
+              })
+            : '',
         body: 'list',
-        list: files.map(f => shortPath(f, cwd)),
+        list: files.map(f => short(f)),
       };
     }
     case 'Grep': {
@@ -539,20 +566,26 @@ function describeCall(row, cwd) {
                   ? 0
                   : null;
       const where = [
-        input.path ? shortPath(input.path, cwd) : null,
+        input.path ? short(input.path) : null,
         input.glob ?? null,
         input.type ? `*.${input.type}` : null,
       ]
         .filter(Boolean)
         .join(' ');
+      // Not all listed when a limit was applied; the whole count is said for lines and files.
+      const part = {
+        cut: Number.isFinite(s?.appliedLimit),
+        total: mode === 'content' ? s?.totalLines : mode === 'count' ? undefined : s?.totalFiles,
+        timedOut: s?.timedOut === true,
+      };
       const meta =
         count === null
           ? ''
           : mode === 'content'
-            ? plural(count, 'line')
+            ? foundCount(count, 'line', undefined, part)
             : mode === 'count'
-              ? plural(count, 'match', 'matches')
-              : plural(count, 'file');
+              ? foundCount(count, 'match', 'matches', part)
+              : foundCount(count, 'file', undefined, part);
       return {
         ...base,
         title: 'Grep',
@@ -562,14 +595,14 @@ function describeCall(row, cwd) {
         // The files that match are a list; lines, and counts by file, are the answer's text.
         body: mode === 'files_with_matches' && (said === null || count !== null) ? 'list' : 'output',
         output: s?.content ?? text,
-        list: files.map(f => shortPath(f, cwd)),
+        list: files.map(f => short(f)),
       };
     }
     case 'LS':
       return {
         ...base,
         title: 'List',
-        detail: shortPath(input.path, cwd),
+        detail: short(input.path),
         mono: true,
         body: 'output',
         output: text,
@@ -933,7 +966,7 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: input.path ? 'Enter worktree' : 'New worktree',
-        detail: shortPath(s?.worktreePath ?? input.path, cwd) || (input.name ?? ''),
+        detail: short(s?.worktreePath ?? input.path) || (input.name ?? ''),
         mono: true,
         meta: s?.worktreeBranch ?? '',
         body: 'text',
@@ -948,7 +981,7 @@ function describeCall(row, cwd) {
       return {
         ...base,
         title: 'Leave worktree',
-        detail: shortPath(s?.worktreePath, cwd),
+        detail: short(s?.worktreePath),
         mono: true,
         meta: [
           action === 'remove' ? 'removed' : action === 'keep' ? 'kept' : '',

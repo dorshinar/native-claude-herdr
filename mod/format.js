@@ -135,7 +135,7 @@ export function homeOf(path) {
 export function shortPath(path, cwd, home) {
   if (!path || typeof path !== 'string') return '';
   if (cwd && path.startsWith(`${cwd}/`)) return path.slice(cwd.length + 1);
-  const under = home ?? homeOf(path);
+  const under = typeof home === 'string' && home ? home : homeOf(path);
   return under && path.startsWith(`${under}/`)
     ? `~${path.slice(under.length)}`
     : path;

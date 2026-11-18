@@ -14,10 +14,10 @@ import {
 import { div, image } from 'gpui-kit';
 import { appHome, checking, exec, window as appWindow } from 'herdr';
 
-import { COMMANDS, TERMINAL_ONLY, commandNamed, runsHere } from './commands.js';
+import { COMMANDS, TERMINAL_ONLY, commandNamed, runsHere, terminalOnly } from './commands.js';
 import { promptsWith } from './find.js';
 import { findKeystroke, openFind } from './findbar.js';
-import { baseName, oneLine, tokens } from './format.js';
+import { baseName, joined, oneLine, tokens } from './format.js';
 import {
   MODES,
   applyMention,
@@ -742,8 +742,9 @@ export class Composer {
     }
     if (items.length) for (const item of items) this.attach(item.path, cx);
     else if (text) {
-      // Into the field that has the keyboard: the search's while it is open.
-      (this.search?.input ?? this.input).replace(text);
+      // Into the field that has the keyboard: the search's while it is open (one line).
+      if (this.search) this.search.input.replace(joined(text));
+      else this.input.replace(text);
       this.changed(cx);
     }
   }
@@ -845,7 +846,7 @@ export class Composer {
       const known = (this.session.state.commands ?? []).some(c => c.name === command.name);
       if (!known && TERMINAL_ONLY.has(command.name)) {
         this.clear(cx);
-        this.error = `/${command.name} opens a screen in the terminal. /terminal continues this conversation there.`;
+        this.error = terminalOnly(command.name, this.session.state.session.account);
         cx.notify();
         return;
       }
@@ -1384,7 +1385,9 @@ export class Composer {
       .on_action(ACTIONS.find, (_e, cx) => openFind(v, cx))
       .on_action(ACTIONS.history, (_e, cx) => this.openSearch(cx))
       .on_action(ACTIONS.newline, (_e, cx) => {
-        (this.search?.input ?? this.input).replace('\n');
+        // The search for earlier prompts is one line: no break is written into it.
+        if (this.search) return;
+        this.input.replace('\n');
         this.changed(cx);
       })
       .on_action(ACTIONS.background, (_e, cx) => cx.spawn(async cx => v.toBackground(null, cx)))

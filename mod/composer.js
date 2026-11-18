@@ -160,7 +160,8 @@ export class Composer {
   }
 
   init(cx) {
-    const draft = (!checking() && localStorage.getItem('draft')) || '';
+    const draft =
+      (!checking() && localStorage.getItem(`draft:${this.v.slot}`)) || '';
     this.input = TextareaState.new({
       placeholder: 'Ask Claude…',
       value: draft,
@@ -206,7 +207,7 @@ export class Composer {
   changed(cx) {
     const text = this.input.value();
     if (text !== this.typed[1]) this.typed = [this.typed[1], text];
-    if (!checking()) localStorage.setItem('draft', text);
+    if (!checking()) localStorage.setItem(`draft:${this.v.slot}`, text);
     this.error = null;
     if (this.past && text !== this.past.text) this.past = null;
     const mode = modeOf(text);
@@ -470,6 +471,7 @@ export class Composer {
         file.show = local.startsWith(`${appHome()}/`)
           ? local.slice(appHome().length + 1)
           : null;
+        this.v.refreshSoon();
         cx.notify?.();
       }
       file.local = local;

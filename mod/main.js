@@ -21,6 +21,7 @@ import {
   playSound,
   props,
   run,
+  spaces,
   theme,
   window as appWindow,
 } from 'herdr';
@@ -66,15 +67,12 @@ const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
 
 export default class MyClaude extends View {
   init(_props, cx) {
-    const p = props() ?? {};
+    const p = this.identity(props() ?? {});
     this.p = p;
-    this.slot = String(
-      p.slot ?? localStorage.getItem('slot') ?? `p${newUuid().slice(0, 8)}`
-    )
+    this.slot = String(p.slot)
       .toLowerCase()
       .replace(/[^a-z0-9_-]/g, '-')
       .slice(0, 28);
-    if (!p.slot && !checking()) localStorage.setItem('slot', this.slot);
     this.key = `mc-${this.slot}`;
     this.open = new Map();
     this.cache = new Map();
@@ -120,10 +118,47 @@ export default class MyClaude extends View {
     if (p.fixture) cx.spawn(async cx => this.loadFixture(p.fixture, cx));
     else cx.spawn(async cx => this.session.run(cx));
     // The working line's clock, and alerts for a pane nobody is looking at.
-    cx.timer.every(1000, cx => {
+cx.timer.every(250, cx => {
+      if (this.refreshes?.length) {
+        this.refreshAt = (this.refreshAt ?? 0) + 250;
+        if (this.refreshAt >= this.refreshes[0]) {
+          this.refreshes.shift();
+          if (!this.refreshes.length) this.refreshAt = 0;
+          cx.notify();
+        }
+      }
+    });
+        cx.timer.every(1000, cx => {
       if (this.alert && Date.now() - this.alert.at > 900) this.fireAlert();
       if (isBusy(this.session.state)) cx.notify();
     });
+  }
+
+  // Who this pane is. Props say it best ({ slot, cwd, machine }). A pane opened with none
+  // (a plain key binding: tab.new { mod: "my-claude" }) is known by the tab it was opened
+  // in: its session is made up once, with the space's folder and machine, and remembered
+  // under that tab's id. The mod's storage is one for all its panes, so nothing else here
+  // tells two such panes apart: a second native pane in the same tab needs a slot of its own.
+  identity(p) {
+    if (p.slot || p.fixture || checking()) return { slot: 'check', ...p };
+    const space = spaces().find(s => s.active) ?? null;
+    const tab = space?.tabs.find(t => t.active) ?? null;
+    const key = `tab:${tab?.id ?? 'none'}`;
+    let known = null;
+    try {
+      known = JSON.parse(localStorage.getItem(key) ?? 'null');
+    } catch {
+      known = null;
+    }
+    if (!known?.slot) {
+      known = {
+        slot: `p${newUuid().replace(/-/g, '').slice(0, 12)}`,
+        cwd: p.cwd ?? space?.folder ?? null,
+        machine: p.machine ?? space?.machine ?? null,
+      };
+      localStorage.setItem(key, JSON.stringify(known));
+    }
+    return { ...known, ...p, slot: known.slot };
   }
 
   async close() {
@@ -167,6 +202,11 @@ export default class MyClaude extends View {
   changed() {
     const s = this.session.state;
     if (this.stick) this.scroll.scroll_to_item(1);
+    const lastRow = s.items[s.items.length - 1];
+    if (lastRow?.kind === 'user' && lastRow.images?.length && lastRow.id !== this.pictured) {
+      this.pictured = lastRow.id;
+      this.refreshSoon();
+    }
     const busy = isBusy(s);
     const ask = s.asks[0]?.id ?? null;
     if (ask && ask !== this.was.ask)
@@ -218,6 +258,12 @@ export default class MyClaude extends View {
       return req.input?.questions?.[0]?.question ?? 'A question';
     if (ask.kind === 'plan') return 'A plan to approve';
     return `${req.display_name ?? req.tool_name ?? 'A tool'}: ${req.input?.command ?? req.input?.file_path ?? req.input?.url ?? ''}`;
+  }
+
+  // Pictures are decoded after the frame that first shows them: a few later frames
+  // let them appear without waiting for the next key or event.
+  refreshSoon() {
+    this.refreshes = [150, 500, 1200, 2500];
   }
 
   sticky() {

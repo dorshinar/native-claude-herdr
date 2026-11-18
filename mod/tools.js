@@ -375,18 +375,18 @@ function describeCall(row, cwd) {
     }
     case 'Read': {
       const file = s?.file;
-      const whole = value => (Number.isInteger(value) && value > 0 ? value : undefined);
+      const positive = value => (Number.isInteger(value) && value > 0 ? value : undefined);
       // Inside a subagent the answer is only what Claude reads: the lines, numbered.
       const numbered = !file && ran ? text.split('\n').filter(l => NUMBERED.test(l)) : [];
       const from =
-        whole(file?.startLine) ??
-        (numbered.length ? parseInt(numbered[0], 10) : whole(input.offset)) ??
+        positive(file?.startLine) ??
+        (numbered.length ? parseInt(numbered[0], 10) : positive(input.offset)) ??
         1;
       // The lines that were read; before there is an answer, the ones asked for.
-      const count = file ? whole(file.numLines) : numbered.length || whole(input.limit);
+      const count = file ? positive(file.numLines) : numbered.length || positive(input.limit);
       const all =
         from === 1 &&
-        (whole(file?.totalLines) ? count >= file.totalLines : !(input.offset || input.limit));
+        (positive(file?.totalLines) ? count >= file.totalLines : !(input.offset || input.limit));
       const range = !count
         ? from > 1
           ? `from line ${from}`

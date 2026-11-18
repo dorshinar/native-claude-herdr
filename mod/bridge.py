@@ -853,6 +853,7 @@ class Daemon:
         self.state = "starting"
         self.up.clear()
         self.exit = None
+        self.branch = None  # noted again: the pane starts over with each start
         if resume:
             self.replay_history(resume, self.opts.get("at"))
         else:

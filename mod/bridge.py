@@ -843,15 +843,16 @@ def cmd_prompts(args):
 GIT = ("git", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null")
 
 
-def list_files(cwd, max_age=120):
-    """The folder's files (git's view of them when it is a repository), kept for two minutes:
-    listing a large monorepo takes over a second, and an "@" asks on every pause in typing."""
+def files_raw(cwd, max_age=120):
+    """The folder's files, one a line (git's view of them when it is a repository), as the
+    bytes of the list kept for two minutes: listing a large monorepo takes over a second,
+    and an "@" asks on every pause in typing."""
     cache_dir = os.path.join(STATE, "cache")
     cache = os.path.join(cache_dir, "files-%s.txt" % hashlib.sha1(cwd.encode("utf-8", "replace")).hexdigest()[:16])
     try:
         if time.time() - os.path.getmtime(cache) < max_age:
-            with open(cache, "r", encoding="utf-8", errors="replace") as f:
-                return f.read().split("\n")
+            with open(cache, "rb") as f:
+                return f.read()
     except OSError:
         pass
     names = []
@@ -869,15 +870,20 @@ def list_files(cwd, max_age=120):
                 names.append(os.path.relpath(os.path.join(base, name), cwd))
             if len(names) > 50000:
                 break
+    raw = "\n".join(names).encode("utf-8", "replace")
     try:
         os.makedirs(cache_dir, exist_ok=True)
         tmp = "%s.%d" % (cache, os.getpid())
-        with open(tmp, "w", encoding="utf-8", errors="replace") as f:
-            f.write("\n".join(names))
+        with open(tmp, "wb") as f:
+            f.write(raw)
         os.replace(tmp, cache)
     except OSError:
         pass
-    return names
+    return raw
+
+
+def list_files(cwd, max_age=120):
+    return files_raw(cwd, max_age).decode("utf-8", "replace").split("\n")
 
 
 def cmd_dirs(args):
@@ -909,51 +915,135 @@ def cmd_dirs(args):
     print(json.dumps({"items": items, "cwd": cwd}))
 
 
+def name_score(low, query, loose):
+    """How well one name (lowered) answers a query: 0 its last part starts with it, 1 its
+    last part holds it, 2 its path holds it, 3 its letters are there in order (asked only
+    of queries of two letters and more); None when it does not answer it at all."""
+    base = low[low.rfind("/") + 1:]
+    if base.startswith(query):
+        return 0
+    if query in base:
+        return 1
+    if query in low:
+        return 2
+    if not loose:
+        return None
+    at = 0
+    for ch in query:
+        at = low.find(ch, at)
+        if at < 0:
+            return None
+        at += 1
+    return 3
+
+
+def search_files(raw, query, limit=40):
+    """The names in `raw` (the list's bytes, one name a line) that answer `query`, best
+    first (see name_score), then shorter first. A large repository has a couple of
+    hundred thousand names and this is asked at every pause in typing after an "@", so
+    the names are not scored one by one: one lowered copy of all the bytes is searched
+    for the query and only the lines that hold it are looked at. Names that merely have
+    its letters in order are sought only when those lines are too few to fill the list."""
+    query = query.lower()
+    if "\n" in query:
+        return []
+    if not query:
+        # Nothing typed yet: what lies in the folder itself.
+        names = raw.decode("utf-8", "replace").split("\n")
+        return [n for _, n in sorted((len(n), n) for n in names if n and "/" not in n)[:limit]]
+    loose = len(query) >= 2
+    scored = []
+
+    def top():
+        return [n for _, _, n in sorted(scored)[:limit]]
+
+    plain = raw.isascii()
+    if not plain:
+        # Names with letters beyond ASCII (git itself lists such names spelled out in
+        # ASCII; a folder that is no repository has them as they are): lowering them is
+        # more than lowering bytes, and a place counted in bytes is not one counted in
+        # letters. They are few: scored one by one, and passed over below.
+        for line in raw.split(b"\n"):
+            if line and not line.isascii():
+                name = line.decode("utf-8", "replace")
+                score = name_score(name.lower(), query, loose)
+                if score is not None:
+                    scored.append((score, len(name), name))
+    try:
+        q = query.encode("ascii")
+    except UnicodeEncodeError:
+        return top()  # no other name holds such a letter
+    # Every line begins after a line break, the first one too. Lowered bytes keep their places.
+    raw = b"\n" + raw
+    low = raw.lower()
+    size = len(low)
+
+    def line_at(at):
+        """The line around a place: where it begins and ends, and its name (None for one scored above)."""
+        end = low.find(b"\n", at)
+        if end < 0:
+            end = size
+        start = low.rfind(b"\n", 0, at) + 1
+        line = raw[start:end]
+        return start, end, line.decode("ascii") if plain or line.isascii() else None
+
+    if b"/" not in q:
+        # First only where the query begins a name's last part: when those alone fill the
+        # list, nothing else can be in it.
+        firsts = len(scored)
+        for lead in (b"\n" + q, b"/" + q):
+            at = low.find(lead)
+            while at >= 0:
+                start, end, name = line_at(at + 1)
+                if low.find(b"/", at + 1, end) < 0:
+                    if name is not None:
+                        scored.append((0, end - start, name))
+                    at = low.find(lead, end)
+                else:
+                    at = low.find(lead, at + 1)
+        if len([1 for entry in scored if entry[0] == 0]) >= limit:
+            scored = [entry for entry in scored if entry[0] == 0]
+            return top()
+        del scored[firsts:]
+    # Every line that holds the query, scored by where it holds it.
+    at = low.find(q)
+    while at >= 0:
+        start, end, name = line_at(at)
+        if name is not None:
+            base = low.rfind(b"/", start, end) + 1 or start
+            score = 0 if low.startswith(q, base) else 1 if low.find(q, base, end) >= 0 else 2
+            scored.append((score, end - start, name))
+        at = low.find(q, end)
+    if len(scored) >= limit or not loose:
+        return top()
+    # Too few: the names that have the query's letters in order, among those that do not hold it.
+    start = 0
+    for line in low.split(b"\n"):
+        at = 0
+        for ch in q:
+            at = line.find(ch, at)
+            if at < 0:
+                break
+            at += 1
+        if at >= 0 and line and q not in line and (plain or line.isascii()):
+            scored.append((3, len(line), raw[start:start + len(line)].decode("ascii")))
+        start += len(line) + 1
+    return top()
+
+
 def cmd_files(args):
     """File search under a folder for "@" mentions: names that start with the query first,
     then names that hold it, then paths that hold it, then loose matches."""
     cwd = os.path.abspath(os.path.expanduser(args.get("cwd") or os.getcwd()))
-    query = (args.get("query") or "").lower()
+    query = args.get("query") if isinstance(args.get("query"), str) else ""
     limit = int(args.get("limit") or 40)
     # From the list as it is, up to a day old: the daemon renews it after every turn, so an
     # "@" never waits for a large repository to be listed again.
-    names = list_files(cwd, max_age=86400 if not args.get("warm") else 120)
+    raw = files_raw(cwd, max_age=86400 if not args.get("warm") else 120)
     if args.get("warm"):
-        print(json.dumps({"count": len(names)}))
+        print(json.dumps({"count": raw.count(b"\n") + 1 if raw else 0}))
         return
-    scored = []
-    loose = len(query) >= 2
-    for name in names:
-        if not name:
-            continue
-        low = name.lower()
-        cut = low.rfind("/")
-        base = low[cut + 1:]
-        if not query:
-            if cut >= 0:
-                continue
-            score = 0
-        elif base.startswith(query):
-            score = 0
-        elif query in base:
-            score = 1
-        elif query in low:
-            score = 2
-        elif loose:
-            at = 0
-            for ch in query:
-                at = low.find(ch, at)
-                if at < 0:
-                    break
-                at += 1
-            if at < 0:
-                continue
-            score = 3
-        else:
-            continue
-        scored.append((score, len(name), name))
-    scored.sort()
-    print(json.dumps({"items": [n for _, _, n in scored[:limit]]}))
+    print(json.dumps({"items": search_files(raw, query, limit)}))
 
 
 # ---------------------------------------------------------------------------------------------

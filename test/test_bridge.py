@@ -1230,6 +1230,133 @@ class OneSender(unittest.TestCase):
             self.assertEqual(reply["meta"]["pid"], os.getpid())
 
 
+
+def ranked_as_before(names, query, limit=40):
+    """The file search as it was, every name scored in a loop: what the quicker one must
+    still answer."""
+    query = query.lower()
+    scored = []
+    loose = len(query) >= 2
+    for name in names:
+        if not name:
+            continue
+        low = name.lower()
+        cut = low.rfind("/")
+        base = low[cut + 1:]
+        if not query:
+            if cut >= 0:
+                continue
+            score = 0
+        elif base.startswith(query):
+            score = 0
+        elif query in base:
+            score = 1
+        elif query in low:
+            score = 2
+        elif loose:
+            at = 0
+            for ch in query:
+                at = low.find(ch, at)
+                if at < 0:
+                    break
+                at += 1
+            if at < 0:
+                continue
+            score = 3
+        else:
+            continue
+        scored.append((score, len(name), name))
+    scored.sort()
+    return [n for _, _, n in scored[:limit]]
+
+
+def many_names(count, seed=7):
+    """File names as a large repository has them, the same ones at every run."""
+    import random
+    rnd = random.Random(seed)
+    words = ["src", "app", "web", "core", "utils", "Button", "index", "main", "test", "README", "config", "portal", "graph",
+             "Table", "store", "bridge", "tail", "send", "handler", "schema", "types", "api", "common", "ui", "icons", "hooks",
+             "service", "model", "view", "list", "item", "form", "page", "layout", "theme", "query", "mutation", "fragment"]
+    ends = [".ts", ".tsx", ".py", ".go", ".md", ".json", ".gql", ".css", "", ".test.ts", ".spec.tsx"]
+    names = ["README.md", "Makefile", "package.json", "go.mod", ".gitignore", "docs/Ünïcode notes.md", "docs/İstanbul.txt",
+             "a/b/c/d/e/f/g/deep.txt", "with space/file name.txt", "x/y", "x/yy/y", "UPPER/CASE/FILE.TXT"]
+    seen = set(names)
+    while len(names) < count:
+        depth = rnd.randint(0, 6)
+        parts = [rnd.choice(words) + (str(rnd.randint(0, 40)) if rnd.random() < 0.3 else "") for _ in range(depth)]
+        name = "/".join(parts + [rnd.choice(words) + rnd.choice(["", "-" + rnd.choice(words), rnd.choice(words).title()]) + rnd.choice(ends)])
+        if name not in seen:
+            seen.add(name)
+            names.append(name)
+    return names
+
+
+class FileSearch(unittest.TestCase):
+    QUERIES = ["", "a", "in", "ind", "index", "INDEX", "button", "Button", "src/co", "src/", "btn", "idx", "zzzz", "readme", "ünï",
+               "notes", "x/y", "y", "deep", "file name", "case/file", ".tsx", "test.ts", "bridgetail", "mkfl", "pkg", "go.", "/",
+               "store12", "handlerpage", "apicommonui", "q", "tt", "portal/graph", "istanbul"]
+
+    def test_the_answers_and_their_order_are_what_they_were(self):
+        names = many_names(6000)
+        text = "\n".join(names).encode()
+        for limit in (40, 5, 400):
+            for query in self.QUERIES:
+                self.assertEqual(bridge.search_files(text, query, limit), ranked_as_before(names, query, limit), (query, limit))
+
+    def test_words_taken_from_the_names_themselves(self):
+        import random
+        rnd = random.Random(3)
+        names = many_names(3000, seed=11)
+        text = "\n".join(names).encode()
+        for _ in range(300):
+            name = rnd.choice(names)
+            a = rnd.randrange(len(name))
+            query = name[a:a + rnd.randint(1, 9)]
+            if rnd.random() < 0.3:
+                query = "".join(c for c in query if rnd.random() < 0.7)  # letters left out: a loose match
+            self.assertEqual(bridge.search_files(text, query, 40), ranked_as_before(names, query, 40), query)
+
+    def test_small_lists_and_odd_ones(self):
+        for names in ([], [""], ["one"], ["a/b", "", "c"], ["İ/İİ.txt", "i/x.txt", "plain.txt"]):
+            for query in ("", "a", "i", "x.t", "ix", "plain"):
+                self.assertEqual(bridge.search_files("\n".join(names).encode(), query, 40), ranked_as_before(names, query, 40), (names, query))
+        self.assertEqual(bridge.search_files(b"a\nb", "a\nb", 40), [])
+
+    def test_a_large_repository_is_searched_much_faster_than_before(self):
+        # As git lists a repository: names beyond ASCII come spelled out in ASCII.
+        names = [n for n in many_names(60000) if n.isascii()]
+        raw = "\n".join(names).encode()
+
+        def best(work):
+            times = []
+            for _ in range(2):
+                started = time.perf_counter()
+                work()
+                times.append(time.perf_counter() - started)
+            return min(times)
+
+        for query in ("Button.tsx", "schema12", "src/co", "index.ts", "handlerpage"):
+            self.assertEqual(bridge.search_files(raw, query, 40), ranked_as_before(names, query, 40), query)
+            now, before = best(lambda: bridge.search_files(raw, query, 40)), best(lambda: ranked_as_before(names, query, 40))
+            self.assertLess(now * 3, before, "%s: %.0f ms now, %.0f ms before" % (query, now * 1000, before * 1000))
+        # Nothing got slower by much: one letter that nearly every name holds, letters only in order.
+        for query in ("x", "bridgetail"):
+            self.assertEqual(bridge.search_files(raw, query, 40), ranked_as_before(names, query, 40), query)
+            now, before = best(lambda: bridge.search_files(raw, query, 40)), best(lambda: ranked_as_before(names, query, 40))
+            self.assertLess(now, before * 1.5, "%s: %.0f ms now, %.0f ms before" % (query, now * 1000, before * 1000))
+
+    def test_the_command_answers_from_the_folders_list(self):
+        cwd = tempfile.mkdtemp(prefix="mc-test-files-")
+        for name in ("alpha.py", "beta.txt", "sub/alpha_test.py", "sub/deep/gamma.md"):
+            os.makedirs(os.path.dirname(os.path.join(cwd, name)), exist_ok=True)
+            open(os.path.join(cwd, name), "w").close()
+        self.assertEqual(said(bridge.cmd_files, {"cwd": cwd, "warm": True}), {"count": 4})
+        self.assertEqual(said(bridge.cmd_files, {"cwd": cwd, "query": "alpha"})["items"], ["alpha.py", "sub/alpha_test.py"])
+        self.assertEqual(said(bridge.cmd_files, {"cwd": cwd, "query": ""})["items"], ["alpha.py", "beta.txt"])
+        self.assertEqual(said(bridge.cmd_files, {"cwd": cwd, "query": "gm"})["items"], ["sub/deep/gamma.md"])
+        self.assertEqual(sorted(bridge.list_files(cwd)), ["alpha.py", "beta.txt", "sub/alpha_test.py", "sub/deep/gamma.md"])
+
+
 class History(unittest.TestCase):
     def write(self, entries):
         path = os.path.join(tempfile.mkdtemp(prefix="mc-test-hist-"), "s.jsonl")

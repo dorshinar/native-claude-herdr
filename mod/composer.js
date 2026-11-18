@@ -736,10 +736,12 @@ export class Composer {
               .child(
                 div()
                   .h(46)
-                  .w(64)
+                  .min_w(46)
+                  .max_w(140)
+                  .flex_none()
                   .rounded(7)
                   .overflow_hidden()
-                  .child(image(file.show).h(46))
+                  .child(image(file.show).h(46).flex_none())
               )
               .child(
                 div()

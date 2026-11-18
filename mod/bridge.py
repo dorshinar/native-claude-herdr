@@ -1524,6 +1524,10 @@ class Daemon:
         # Claude Code says when a turn starts and ends, whoever started it (a schedule, a
         # watch, a task that finished): the daemon must not take such a turn for idleness.
         env.setdefault("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1")
+        if self.stopping:
+            # Told to end while this start was under way (asking the shell takes seconds).
+            self.up.set()
+            return
         self.note("spawn", argv=argv[1:], cwd=self.cwd, resume=resume, claude=argv[0], env_from=self.env_from,
                   model=self.opts.get("model"), home=os.path.expanduser("~"))
         self.say("starting claude%s in %s" % (" (resume %s)" % resume if resume else "", self.cwd))
@@ -2478,6 +2482,17 @@ class Daemon:
         self.note("bridge", version=VERSION, pid=os.getpid(), cwd=self.cwd)
         self.say("my-claude bridge, slot %s, pid %d. The pane reads %s" % (self.slot, os.getpid(), self.log.path))
         threading.Thread(target=self.flusher, daemon=True).start()
+
+        def on_term(_sig, _frame):
+            self.stopping = True
+
+        # Before the first start: a daemon told to end while it starts Claude Code (the
+        # pane ends a terminal whose name it needs) must still end Claude Code with it.
+        # (Signals are the main thread's: a daemon that a test runs on another has none.)
+        if threading.current_thread() is threading.main_thread():
+            signal.signal(signal.SIGTERM, on_term)
+            signal.signal(signal.SIGINT, on_term)
+            signal.signal(signal.SIGHUP, on_term)
         # The first start holds the lock from before the socket answers: a command that
         # comes at once (the pane sends as soon as the socket is there) waits for it.
         with self.starting:
@@ -2485,15 +2500,6 @@ class Daemon:
             threading.Thread(target=tidy_state, args=(self.slot,), daemon=True).start()
             threading.Thread(target=self.watch_file, daemon=True).start()
             self.spawn(self.session_id)
-
-        def on_term(_sig, _frame):
-            self.stopping = True
-
-        # (Signals are the main thread's: a daemon that a test runs on another has none.)
-        if threading.current_thread() is threading.main_thread():
-            signal.signal(signal.SIGTERM, on_term)
-            signal.signal(signal.SIGINT, on_term)
-            signal.signal(signal.SIGHUP, on_term)
         while not self.stopping:
             time.sleep(1.0)
             try:

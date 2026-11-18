@@ -746,6 +746,18 @@ class StartingOver(unittest.TestCase):
         self.assertEqual(len(d.started), 1)
         self.assertEqual(notes(d, "reset"), [])
 
+    def test_a_daemon_told_to_stop_while_it_starts_claude_code_starts_none(self):
+        d = a_daemon("so15")
+        d.env = None
+        with slow_shell(0.3):
+            first = threading.Thread(target=lambda: d.spawn(d.session_id))
+            first.start()
+            time.sleep(0.05)
+            d.stopping = True  # as a signal does, or a stop on the socket
+            first.join(20)
+        self.assertEqual((d.started, notes(d, "spawn")), ([], []))
+        self.assertTrue(d.up.is_set())
+
     def test_what_was_asked_of_a_claude_code_that_ended_is_not_waited_for(self):
         d, claude = running("so14")
         started = time.time()

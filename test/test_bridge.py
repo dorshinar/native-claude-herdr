@@ -1058,6 +1058,43 @@ class TrustedFolders(unittest.TestCase):
         d.handle({"op": "restart", "resume": False})
         self.assertEqual(d.started[-1].asked("initialize")[0]["request"]["workspaceTrust"]["directory"], here)
 
+    def test_a_plain_folder_below_one_the_pane_was_told_yes_for_is_asked_about(self):
+        # Claude Code takes the daemon's word only for the folder its own record would
+        # name: outside a repository, the very folder. Told of the one above it records
+        # nothing, and leaves the project's servers and plugins off at every start
+        # without a word: so the person is asked here, once, and both then agree.
+        above = folder(self.top, "plain")
+        below = folder(above, "notes", "today")
+        bridge.trust_folder(above)
+        self.assertEqual(bridge.trusted_by(above, claude_trusts()), above)
+        self.assertIsNone(bridge.trusted_by(below, claude_trusts()))
+        d = a_daemon("tr7", cwd=below, trusted=False)
+        d.spawn(None)
+        self.assertEqual((d.started, notes(d, "untrusted")), ([], [{"type": "untrusted", "cwd": below, "root": None}]))
+        self.assertEqual(d.handle({"op": "trust", "cwd": below}), {"ok": True})
+        self.assertEqual(d.started[-1].asked("initialize")[0]["request"]["workspaceTrust"], {"accepted": True, "directory": below})
+        self.assertIn(below, pane_list())
+        # Claude Code's own record of the folder above does cover it, as in a terminal.
+        self.assertEqual(bridge.trusted_by(below, claude_trusts(above)), "claude")
+
+    def test_what_the_daemon_vouches_with_is_recorded_under_the_same_name_as_the_folder(self):
+        # Inside a repository every folder is recorded under the repository's root, so a
+        # yes for the root or for a folder on the way down is one Claude Code takes.
+        repo = folder(self.top, "repo")
+        folder(repo, ".git")
+        deep = folder(repo, "pkg", "src")
+        bridge.trust_folder(os.path.join(repo, "pkg"))
+        self.assertEqual(bridge.trusted_by(deep, claude_trusts()), os.path.join(repo, "pkg"))
+        self.assertEqual(bridge.trust_key(deep), bridge.trust_key(os.path.join(repo, "pkg")))
+        self.assertIsNone(bridge.trusted_by(folder(repo, "other"), claude_trusts()))
+        main = folder(self.top, "main")
+        beside = self.worktree(main, os.path.join(self.top, "beside"))
+        bridge.trust_folder(main)
+        self.assertEqual(bridge.trusted_by(folder(beside, "src"), claude_trusts()), main)
+        self.assertEqual(bridge.trust_key(folder(beside, "src")), main)
+        plain = folder(self.top, "loose", "inner")
+        self.assertEqual(bridge.trust_key(plain), plain)
+
     def test_a_folder_claude_code_trusts_itself_is_not_vouched_for(self):
         cwd = folder(self.top, "known")
         d = a_daemon("tr5", cwd=cwd, trusted=False, env=claude_trusts(cwd))
@@ -1991,10 +2028,12 @@ class Trust(unittest.TestCase):
         self.assertFalse(trusted("also-no"))
         self.assertFalse(trusted("mine/inner"))
         self.assertFalse(trusted(""))
-        # The pane's own list, written when the person answers its question.
+        # The pane's own list, written when the person answers its question: for that
+        # folder. A plain folder below it is asked about (Claude Code would not take the
+        # daemon's word for it: see TrustedFolders).
         bridge.trust_folder(os.path.join(home, "mine"))
         self.assertTrue(trusted("mine"))
-        self.assertTrue(trusted("mine/inner"))
+        self.assertFalse(trusted("mine/inner"))
         self.assertFalse(trusted("no"))
         # Another config folder knows nothing of the first one's answers.
         self.assertFalse(bridge.folder_trusted(os.path.join(home, "yes"), {"CLAUDE_CONFIG_DIR": os.path.join(home, "no")}))

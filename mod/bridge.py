@@ -206,6 +206,15 @@ def trust_keys(cwd):
     return keys
 
 
+def trust_key(cwd):
+    """The folder under whose name Claude Code records the trust of `cwd`: its repository's
+    root (for a linked worktree, the repository it belongs to), or outside a repository
+    the folder itself."""
+    at = os.path.realpath(cwd)
+    root = repo_root(at)
+    return main_repo(root) if root else at
+
+
 def trusted_by(cwd, env=None, held=None):
     """Who said that this folder may be worked in. A terminal asks once per folder before
     Claude Code reads the project's settings, hooks and status line and may run them; a
@@ -220,8 +229,14 @@ def trusted_by(cwd, env=None, held=None):
         return "claude"
     if held and held == at:
         return held
+    # The pane's list counts where Claude Code takes the daemon's word, which it does for
+    # a folder recorded under the same name as this one: a repository's root and what is
+    # on the way down to here, or this very folder outside a repository. Told of a plain
+    # folder above, it records nothing and leaves the project's servers and plugins off
+    # at every start, without a word: there the person is asked for this folder.
     mine = read_json(os.path.join(STATE, "trusted.json"), []) or []
-    return next((key for key in keys if key in mine), None)
+    name = trust_key(at)
+    return next((key for key in keys if key in mine and trust_key(key) == name), None)
 
 
 def folder_trusted(cwd, env=None, held=None):
@@ -1642,8 +1657,8 @@ class Daemon:
         if inner.get("current_permission_mode"):
             self.mode = inner["current_permission_mode"]
         if "workspace_trust_recorded" in inner:
-            # Not recorded: the home folder (trusted for this session only), or a folder
-            # the yes was not given for (a plain folder below the one that was named).
+            # Not recorded: the home folder (trusted for this session only), or a record
+            # that could not be written.
             self.say("the folder's trust was told to Claude Code: %s" % ("recorded" if inner["workspace_trust_recorded"] else "not recorded"))
         self.save()
 

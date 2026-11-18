@@ -9,182 +9,23 @@ import fs from 'node:fs';
 import test from 'node:test';
 
 import { LOST, REFUSED, farSide } from './stubs/far.mjs';
+import { ANSWERS, BRIDGE, OPS, STATES } from './stubs/sheet-data.mjs';
 import { realPane } from './stubs/pane.mjs';
-import { click, ids, texts, theme } from './stubs/tree.mjs';
+import { click, elements, given, ids, texts, theme } from './stubs/tree.mjs';
 
 // Times in the drawings ("3h ago", "resets in 2h") are told from one fixed moment.
 const NOW = Date.parse('2026-11-18T12:00:00Z');
 Date.now = () => NOW;
 
-const { sheetKey, sheetView } = await import('../mod/sheets.js');
+await import('../mod/main.js');
+const { SHEETS, sheetKey, sheetView } = await import('../mod/sheet.js');
 
 // The sheet that covers the transcript, by name; its list's pick.
-const shown = v =>
-  (v.sheet === 'info'
-    ? v.info?.what
-    : v.sheet === 'screen'
-      ? v.screen?.what
-      : v.sheet) ?? null;
-const pickOf = v => v.sheetPick;
+const shown = v => v.sheet?.what ?? null;
+const pickOf = v => v.sheet.pick;
 
 const said = v => texts(sheetView(v, theme));
 const key = (v, cx, name) => sheetKey(v, { key: name }, cx);
-const OLD = Date.parse('2020-03-04T05:06:07Z');
-
-// What Claude Code answers, by request.
-const ANSWERS = {
-  get_status: {
-    sections: [
-      {
-        rows: [
-          { label: 'Login', value: 'someone' },
-          { label: 'Model', value: 'x' },
-        ],
-      },
-    ],
-  },
-  get_usage: JSON.parse(
-    fs.readFileSync(
-      new URL('../fixtures/usage-limits.json', import.meta.url),
-      'utf8'
-    )
-  ),
-  get_context_usage: {
-    maxTokens: 200000,
-    totalTokens: 50000,
-    model: 'claude-test',
-    isAutoCompactEnabled: true,
-    autoCompactThreshold: 180000,
-    categories: [
-      { name: 'Messages', tokens: 30000, kind: 'used' },
-      { name: 'System prompt', tokens: 4000, kind: 'used' },
-      { name: 'MCP tools', tokens: 5000, kind: 'deferred' },
-    ],
-    memoryFiles: [{ path: '/w/CLAUDE.md', type: 'project', tokens: 900 }],
-  },
-  mcp_status: {
-    mcpServers: [
-      { name: 'alpha', status: 'connected', tools: [{}, {}], scope: 'user' },
-      { name: 'beta', status: 'failed', error: 'it fell over' },
-      { name: 'gamma', status: 'disabled' },
-    ],
-  },
-  list_permission_rules: {
-    state: {
-      rules: [
-        { behavior: 'allow', source: 'userSettings', rule: 'Bash(ls)' },
-        { behavior: 'deny', source: 'projectSettings', rule: 'Read(.env)' },
-      ],
-      workspaceDirectories: ['/elsewhere'],
-    },
-  },
-  get_hooks_listing: {
-    hooks: [
-      {
-        event: 'Stop',
-        matcher: '*',
-        sourceLabel: 'user',
-        timeout: 5,
-        displayText: 'echo done',
-      },
-    ],
-    events: [{ name: 'Stop', summary: 'when a turn ends' }],
-  },
-  get_memory_dialog: {
-    files: [
-      { path: '/w/CLAUDE.md', label: 'Project memory', exists: true },
-      {
-        path: '/home/x/.claude/CLAUDE.md',
-        label: 'User memory',
-        exists: false,
-      },
-    ],
-    auto_memory: { enabled: true },
-    folders: [{ path: '/home/x/.claude/memory' }],
-  },
-  get_workspace_diff: {
-    diff: {
-      perFileStats: [
-        { path: 'a.js', status: 'modified', added: 1, removed: 1 },
-      ],
-      hunks: [
-        {
-          path: 'a.js',
-          hunks: [
-            {
-              oldStart: 1,
-              oldLines: 2,
-              newStart: 1,
-              newLines: 2,
-              lines: ['-old', '+new', ' same'],
-            },
-          ],
-        },
-      ],
-      stats: { filesCount: 1, linesAdded: 1, linesRemoved: 1 },
-      source: { kind: 'working-tree' },
-    },
-  },
-  get_skills_dialog: {
-    skills: [
-      { name: 'tidy', source: 'user', tokens: 30, description: 'Tidies.' },
-    ],
-  },
-  get_settings: {},
-  get_sandbox_dialog: {},
-  get_chrome_dialog: {},
-  get_session_cost: { text: 'Total cost: $1.00' },
-  side_question: { response: 'An answer on the side.' },
-  get_task_output: { output: 'one\ntwo', total_bytes: 7, truncated: false },
-  export_conversation: { text: 'the conversation', default_filename: 'c.txt' },
-};
-const BRIDGE = {
-  sessions: {
-    sessions: [
-      {
-        id: 'S1',
-        title: 'First',
-        first: 'hello there',
-        branch: 'main',
-        turns: 2,
-        size: 2048,
-        mtime: OLD,
-      },
-      { id: 'S2', first: 'another one', turns: 1, size: 100, mtime: OLD },
-    ],
-  },
-  plugins: { installed: [], about: {}, markets: {}, elsewhere: 0 },
-  todos: { tasks: [] },
-  notes: {
-    text: '# Changelog\n\n## 2.1.0\n\n- a thing changed\n',
-    count: 1,
-    at: OLD,
-    where: 'cache',
-  },
-  stats: {
-    stats: {
-      totalSessions: 3,
-      totalMessages: 40,
-      lastComputedDate: '2026-11-01',
-    },
-  },
-};
-const OPS = {
-  rewind: {
-    ok: true,
-    files: {
-      canRewind: true,
-      filesChanged: ['/tmp/mc-fx/a.js'],
-      insertions: 2,
-      deletions: 1,
-    },
-  },
-  cd: {
-    ok: true,
-    result: { status: 'needs_trust', directory: '/x', trust_root: '/repo' },
-  },
-};
-
 // Each sheet's command, as typed.
 const COMMANDS = [
   'resume',
@@ -224,14 +65,16 @@ async function opened(name, { fixture, far = {}, args = '' } = {}) {
 const OTHERS = {
   async file() {
     const pane = await opened('help');
-    await pane.v.openFile(pane.cx, 'src/a.js', 3);
+    pane.v.openFile(pane.cx, 'src/a.js', 3);
+    await pane.cx.settle();
     return pane;
   },
   async 'file missing'() {
     const pane = await opened('help');
     globalThis.__readTextFile = async () => null;
     try {
-      await pane.v.openFile(pane.cx, '/nowhere/a.js', null);
+      pane.v.openFile(pane.cx, '/nowhere/a.js', null);
+      await pane.cx.settle();
     } finally {
       globalThis.__readTextFile = undefined;
     }
@@ -363,9 +206,14 @@ test('Esc closes a sheet also after a click inside it took the keyboard to the p
 });
 
 test('the close button and a click beside the sheet close it', async () => {
+  const { sheetVeil } = await import('../mod/sheet.js');
   const { v, cx } = await opened('help');
   click(sheetView(v, theme), 'mc-t-sheet-x', cx);
   assert.equal(shown(v), null);
+  const again = await opened('help');
+  given(sheetVeil(again.v, theme), 'mc-t-veil', 'on_mouse_down')[1]({}, again.cx);
+  assert.equal(shown(again.v), null);
+  assert.equal(again.v.composer.input.focused, true);
 });
 
 test('earlier conversations: arrows walk the list, Enter resumes the pick', async () => {
@@ -505,11 +353,15 @@ test('background work: a task opened shows its output, read from Claude Code', a
 });
 
 test('a wide sheet: a file and the diff', async () => {
-  const wide = v =>
-    v.sheet === 'file' || (v.sheet === 'info' && v.info?.what === 'diff');
-  assert.equal(wide((await OTHERS.file()).v), true);
-  assert.equal(wide((await opened('diff')).v), true);
-  assert.equal(wide((await opened('mcp')).v), false);
+  // The width is said in one place: the veil's box around the sheet.
+  const { sheetVeil } = await import('../mod/sheet.js');
+  const width = v =>
+    elements(sheetVeil(v, theme))
+      .flatMap(el => el.calls.filter(([name]) => name === 'max_w'))
+      .map(([, args]) => args[0]);
+  assert.deepEqual(width((await OTHERS.file()).v), [1040]);
+  assert.deepEqual(width((await opened('diff')).v), [1040]);
+  assert.deepEqual(width((await opened('mcp')).v), [720]);
 });
 
 test('no two elements of a sheet share an id', async () => {
@@ -522,4 +374,188 @@ test('no two elements of a sheet share an id', async () => {
       `${name}: ${all.filter((id, i) => all.indexOf(id) !== i)}`
     );
   }
+});
+
+// -- the registry: one way to open, close, draw, size and key a sheet ----------------------------
+
+const EVERY = [{}, { loading: true }, { asleep: true }, { asleep: true, handedOff: true }, { error: 'it broke' }];
+
+test('every entry of the registry draws in every state, on an empty pane and a full one', async () => {
+  for (const fixture of [undefined, 'background.jsonl']) {
+    farSide();
+    const { v } = await realPane({ fixture });
+    for (const [what, entry] of Object.entries(SHEETS))
+      for (const own of [...EVERY, { data: {} }, ...STATES[what]]) {
+        const kept = (v.kept[what] = own.kept ?? {});
+        v.sheet = { what, pick: 0, ...own, kept };
+        const drawn = sheetView(v, theme);
+        const words = texts(drawn);
+        const title = typeof entry.title === 'function' ? entry.title(v) : entry.title;
+        if (title) assert.equal(words[0], title, `${what} ${JSON.stringify(Object.keys(own))}`);
+        assert.ok(words.includes('esc'), what);
+        const all = ids(drawn);
+        assert.equal(new Set(all).size, all.length, `${what}: an id twice`);
+      }
+  }
+});
+
+test('every sheet of the registry has a state with data in these tests, and a title and a body', () => {
+  assert.deepEqual(Object.keys(STATES).sort(), Object.keys(SHEETS).sort());
+  for (const [what, entry] of Object.entries(SHEETS)) {
+    assert.ok(entry.title !== undefined, `${what}: title`);
+    assert.equal(typeof entry.body, 'function', `${what}: body`);
+    assert.ok(!(entry.ask && entry.load), `${what}: asks or loads, not both`);
+  }
+});
+
+test('where a sheet\'s reading stands is said the same way by every sheet', async () => {
+  farSide();
+  const { v } = await realPane();
+  for (const [what, entry] of Object.entries(SHEETS)) {
+    const draw = own => {
+      v.sheet = { what, pick: 0, kept: {}, ...own };
+      return texts(sheetView(v, theme));
+    };
+    const failed = draw({ error: 'it broke' });
+    assert.ok(failed.some(line => line.endsWith('it broke')), `${what}: ${failed.join(' | ')}`);
+    assert.ok(draw({ asleep: true }).some(line => /^This conversation is asleep/.test(line)), what);
+    assert.ok(draw({ asleep: true }).includes('Wake it and ask'), what);
+    // Nothing is offered for a conversation that went to a terminal.
+    const gone = draw({ asleep: true, handedOff: true });
+    assert.ok(gone.some(line => /^This conversation went to a terminal/.test(line)), what);
+    assert.ok(!gone.includes('Wake it and ask'), what);
+    if (entry.ask || entry.waiting) assert.ok(draw({ loading: true }).length >= 3, what);
+  }
+});
+
+test('a sheet never wakes a sleeping conversation by itself', async () => {
+  for (const name of COMMANDS) {
+    const far = farSide({ daemon: 'dead', control: ANSWERS, bridge: BRIDGE, ops: OPS });
+    const { v, cx } = await realPane();
+    await v.runLocal(name, '', cx);
+    await cx.settle();
+    // The tasks sheet reads once a second while it is open.
+    v.kept.tasks = { open: 't1', out: new Map() };
+    const { sheetTick } = await import('../mod/sheet.js');
+    sheetTick(v, cx);
+    await cx.settle();
+    assert.equal(far.started(), false, `${name} started Claude Code`);
+    assert.equal(shown(v), name === 'color' ? 'choice' : name, name);
+    // One that needs a running Claude Code says so, and offers to wake it.
+    if (SHEETS[shown(v)].ask) {
+      assert.ok(said(v).includes('Wake it and ask'), `${name}: ${said(v).join(' | ')}`);
+      assert.equal(v.sheet.asleep, true, name);
+    }
+  }
+});
+
+test('the person asks: "Wake it and ask" starts Claude Code and shows the answer', async () => {
+  const far = farSide({ daemon: 'dead', control: ANSWERS });
+  const { v, cx } = await realPane();
+  await v.runLocal('context', '', cx);
+  await cx.settle();
+  assert.equal(far.started(), false);
+  click(sheetView(v, theme), 'mc-t-sheet-wake', cx);
+  await cx.settle();
+  assert.equal(far.started(), true);
+  assert.ok(said(v).includes('50k of 200k tokens (25%)'), said(v).join(' | '));
+});
+
+test('a conversation that went to a terminal: the sheet says so, offers nothing, starts nothing', async () => {
+  const far = farSide({ daemon: 'dead', control: ANSWERS });
+  const { v, cx } = await realPane();
+  v.session.handedOff = true;
+  for (const name of ['usage', 'mcp', 'config']) {
+    await v.runLocal(name, '', cx);
+    await cx.settle();
+    const words = said(v);
+    assert.ok(words.some(line => /^This conversation went to a terminal/.test(line)), `${name}: ${words.join(' | ')}`);
+    assert.ok(!words.includes('Wake it and ask'), name);
+    assert.ok(!ids(sheetView(v, theme)).includes('mc-t-sheet-wake'), name);
+  }
+  assert.equal(far.started(), false);
+  assert.equal(v.session.handedOff, true);
+});
+
+test('a button of the MCP sheet does not wake a conversation that fell asleep under it', async () => {
+  const far = farSide({ control: ANSWERS });
+  const { v, cx } = await realPane();
+  await v.runLocal('mcp', '', cx);
+  await cx.settle();
+  const drawn = sheetView(v, theme);
+  far.daemon = 'dead';
+  click(drawn, 'mc-t-mcp-re-1', cx);
+  await cx.settle();
+  assert.equal(far.started(), false);
+  assert.ok(said(v).includes('Wake it and ask'));
+});
+
+test('a sheet opened with its data asks for nothing', async () => {
+  const { openSheet } = await import('../mod/sheet.js');
+  const far = farSide({ control: ANSWERS });
+  const { v, cx } = await realPane();
+  openSheet(v, 'usage', { data: ANSWERS.get_usage }, cx);
+  await cx.settle();
+  assert.deepEqual(far.sent(), []);
+  assert.equal(v.sheet.loading, false);
+  assert.ok(said(v).includes('Cost'));
+});
+
+test('a sheet keeps what it says it keeps from one opening to the next, and nothing else', async () => {
+  farSide({ control: ANSWERS });
+  const { v, cx } = await realPane({ fixture: 'background.jsonl' });
+  v.openTasks(cx, 'bouz7t4p0');
+  await cx.settle();
+  key(v, cx, 'escape');
+  await v.runLocal('tasks', '', cx);
+  await cx.settle();
+  // The task that was unfolded is unfolded again, with what was read of it.
+  assert.ok(said(v).includes('one\ntwo'), said(v).join(' | '));
+  // A list's pick starts over.
+  const resume = await opened('resume');
+  key(resume.v, resume.cx, 'down');
+  key(resume.v, resume.cx, 'escape');
+  await resume.v.runLocal('resume', '', resume.cx);
+  await resume.cx.settle();
+  assert.equal(pickOf(resume.v), 0);
+});
+
+test('an answer that comes after its sheet was closed or replaced changes nothing on screen', async () => {
+  let release;
+  const held = new Promise(resolve => (release = resolve));
+  farSide({ control: { ...ANSWERS, get_usage: undefined } });
+  const { v, cx } = await realPane();
+  const ask = v.session.ask.bind(v.session);
+  v.session.ask = async (request, options) => {
+    if (request.subtype === 'get_usage') await held;
+    return ask(request, options);
+  };
+  await v.runLocal('usage', '', cx);
+  const first = v.sheet;
+  await v.runLocal('help', '', cx);
+  release();
+  await cx.settle();
+  assert.equal(shown(v), 'help');
+  assert.notEqual(v.sheet, first);
+  assert.equal(v.sheet.data, undefined);
+});
+
+test('a file: one code view lives at a time, and the one before is let go', async () => {
+  farSide();
+  const { v, cx } = await realPane();
+  v.openFile(cx, 'a.js', null);
+  await cx.settle();
+  assert.equal(v.kept.file.editor, v.sheet.state);
+  let released = 0;
+  v.kept.file.editor = { release: () => (released += 1) };
+  key(v, cx, 'escape');
+  v.openFile(cx, 'b.js', 2);
+  await cx.settle();
+  assert.equal(released, 1);
+  assert.equal(shown(v), 'file');
+  assert.equal(said(v)[0], 'b.js:2');
+  // A path under home is the home of Claude's machine.
+  v.session.state.session.home = '/data/dor';
+  v.openFile(cx, '~/notes.md', null);
+  assert.equal(v.sheet.path, '/data/dor/notes.md');
 });

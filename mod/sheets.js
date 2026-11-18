@@ -1,10 +1,11 @@
 // What covers the transcript for a moment: earlier conversations, the session's facts,
-// background work, usage, keys and commands. Each takes the pane (v) the way the
-// transcript's rows do.
-import { h_flex, v_flex, Editor, TextView } from 'gpui-base';
+// background work, usage, what Claude Code knows, a file, keys and commands. Each is an
+// entry of the sheets' registry (sheet.js): what it reads when it opens, what it shows
+// and its keys. The screens of Claude Code's terminal UI are in screens.js.
+import { h_flex, v_flex, Editor, EditorState } from 'gpui-base';
 import { div } from 'gpui-kit';
+import { readTextFile, theme } from 'herdr';
 
-import { LOCAL } from './composer.js';
 import {
   ago,
   bytes,
@@ -17,117 +18,36 @@ import {
   tokens,
 } from './format.js';
 import { MODES } from './input.js';
-import { screenSheet } from './screens.js';
+import {
+  askSheet,
+  closeSheet,
+  defineSheets,
+  factRows,
+  openSheet,
+  quiet,
+  roomFor,
+  walked,
+} from './sheet.js';
 import { limitNote } from './states.js';
-import { SIZE, alpha, icon, iconButton, textButton, prose } from './ui.js';
+import { whyNot } from './transport.js';
+import { SIZE, alpha, colors, icon, textButton, prose } from './ui.js';
 
-export const SHEETS = {
-  resume: 'Earlier conversations',
-  status: 'Session',
-  tasks: 'Background work',
-  usage: 'Usage',
-  context: 'Context',
-  rewind: 'Rewind',
-  file: 'File',
-  btw: 'Side question',
-  trust: 'Trust this folder?',
-  help: 'Keys and commands',
-};
-
-function close(v, cx) {
-  v.sheet = null;
-  v.composer.focus();
-  cx.notify();
-}
-
-// `bare`: the body sizes and scrolls itself (the code view).
-function frame(v, t, title, body, { bare = false, wide = false, actions = [] } = {}) {
-  return v_flex()
-    .id(`${v.key}-sheet`)
-    .w_full()
-    .max_w(wide ? 1040 : 720)
-    .rounded(12)
-    .border_1()
-    .border_color(t.line)
-    .bg(t.popover ?? t.surface)
-    .shadow_lg()
-    .overflow_hidden()
-    .track_focus(v.sheetFocus)
-    .on_key_down((e, cx) => sheetKey(v, e, cx))
-    .child(
-      h_flex()
-        .w_full()
-        .h(36)
-        .px(12)
-        .gap(8)
-        .items_center()
-        .border_b(1)
-        .border_color(t.line)
-        .text_size(SIZE.small)
-        .child(
-          div()
-            .flex_1()
-            .min_w(0)
-            .truncate()
-            .font_medium()
-            .text_color(t.foreground)
-            .child(title)
-        )
-        .children(actions)
-        .child(div().text_size(SIZE.tiny).text_color(t.dim).child('esc'))
-        .child(
-          iconButton(`${v.key}-sheet-x`, 'x', t, (_e, cx) => close(v, cx), {
-            size: 22,
-            glyph: 12,
-          })
-        )
-    )
-    .child(bare ? body : scrolled(v, body));
-}
-
-// A sheet's body in a scroll area no taller than the room there is. The kit's scroll
-// area scrolls only when its height is given: one that is merely capped cuts what is
-// below and the wheel does nothing. So the body's own height is measured, and one taller
-// than the room gets the room as its height.
-function scrolled(v, body) {
-  const room = roomFor(v);
-  const key = `${v.sheet}:${v.info?.what ?? ''}:${v.screen?.what ?? ''}`;
-  const tall = v.sheetBody?.key === key && v.sheetBody.height > room;
-  return div()
-    .id(`${v.key}-sheet-body`)
-    .w_full()
-    .when(tall, el => el.h(room))
-    .when(!tall, el => el.max_h(room))
-    .overflow_y_scrollbar()
-    .child(
-      div()
-        .w_full()
-        .on_size_change((size, cx) => {
-          if (v.sheetBody?.key === key && v.sheetBody.height === size.height) return;
-          v.sheetBody = { key, height: size.height };
-          cx.notify();
-        })
-        .child(body)
-    );
-}
-
-// The height a sheet's body may take: what the transcript's area has, less the sheet's
-// own head and the air around it.
-function roomFor(v) {
-  const area = v.viewH || (v.size.height || 700) * 0.7;
-  return Math.max(160, Math.round(area - 84));
-}
-
-function quiet(t, text) {
-  return div().p(16).text_size(SIZE.small).text_color(t.dim).child(text);
-}
+// The rows of a list of facts that have something to say.
+const said = facts => facts.filter(([, value]) => value);
 
 // -- earlier conversations -----------------------------------------------------------------------
 
+async function loadSessions(v, _cx, sheet) {
+  const cmd = ['sessions', '--limit', '60'];
+  if (v.cwd) cmd.push('--cwd', v.cwd);
+  const got = await v.session.far(cmd, 30000);
+  sheet.sessions = got.data?.sessions ?? [];
+  if (got.error) v.error = `Could not list sessions: ${got.error}`;
+}
+
 function resumeSheet(v, t) {
   const s = v.session.state;
-  const list = v.sessions;
-  if (list === null) return quiet(t, 'Reading sessions…');
+  const list = v.sheet.sessions ?? [];
   if (!list.length) return quiet(t, 'No earlier conversations in this folder.');
   return v_flex()
     .w_full()
@@ -145,7 +65,7 @@ function resumeSheet(v, t) {
           .cursor_pointer()
           .border_b(1)
           .border_color(alpha(t.line, 0.5))
-          .when(index === v.sheetPick, el => el.bg(t.selected))
+          .when(index === v.sheet.pick, el => el.bg(t.selected))
           .hover(st => st.bg(t.hover))
           .on_click((_e, cx) =>
             cx.spawn(async cx => v.resumeSession(item.id, cx))
@@ -212,33 +132,23 @@ function resumeSheet(v, t) {
     );
 }
 
+function resumeKey(v, e, cx) {
+  const list = v.sheet.sessions ?? [];
+  if (!list.length) return;
+  if (walked(v, e, list.length, cx)) return cx.stop_propagation();
+  if (e.key !== 'enter') return;
+  const item = list[v.sheet.pick];
+  cx.stop_propagation();
+  if (item) cx.spawn(async cx => v.resumeSession(item.id, cx));
+}
+
 // -- the session's facts -------------------------------------------------------------------------
 
-function factRows(v, t, facts) {
-  return v_flex()
-    .w_full()
-    .p(12)
-    .gap(4)
-    .children(
-      facts
-        .filter(([, value]) => value)
-        .map(([name, value], index) =>
-          h_flex()
-            .id(`${v.key}-fact-${index}`)
-            .w_full()
-            .gap(12)
-            .items_start()
-            .text_size(SIZE.small)
-            .child(div().w(110).flex_none().text_color(t.dim).child(name))
-            .child(
-              div()
-                .flex_1()
-                .min_w(0)
-                .text_color(t.foreground)
-                .child(String(value))
-            )
-        )
-    );
+// What Claude Code's own /status says is asked of one that runs; without an answer the
+// pane's own facts are shown all the same. Kept: it shows at once the next time.
+async function loadStatus(v, _cx, sheet) {
+  const got = await v.session.ask({ subtype: 'get_status' }, { wait: 15 });
+  if (got.ok) sheet.kept.info = got.data;
 }
 
 function statusSheet(v, t) {
@@ -247,7 +157,7 @@ function statusSheet(v, t) {
   const mcp = (s.session.mcp ?? [])
     .map(m => `${m.name} (${m.status})`)
     .join(', ');
-  return factRows(v, t, [
+  const facts = [
     ['Session', s.session.id ?? 'not started'],
     ['Folder', s.session.cwd ?? v.p.cwd ?? ''],
     ['Added folders', (s.session.dirs ?? []).join(', ')],
@@ -278,12 +188,13 @@ function statusSheet(v, t) {
       `${v.session.link}${v.session.error ? `: ${v.session.error}` : ''}${v.session.phase ? ` (${v.session.phase})` : ''}`,
     ],
     // What Claude Code's own /status says, where the pane has not said it already.
-    ...(v.statusInfo?.sections ?? []).flatMap(section =>
+    ...(v.sheet.kept.info?.sections ?? []).flatMap(section =>
       (section.rows ?? [])
         .filter(row => !['Version', 'Session ID', 'cwd', 'Model'].includes(row.label))
         .map(row => [row.label, row.value])
     ),
-  ]);
+  ];
+  return factRows(v, t, 'fact', said(facts), { name: 110, pad: 12 });
 }
 
 // -- background work -----------------------------------------------------------------------------
@@ -323,7 +234,70 @@ export function taskList(state) {
   return [...live, ...ended];
 }
 
+// What the tasks sheet keeps while the pane lives: the task that is unfolded, and what
+// was read of each task's output ({ text, total, truncated, live, error, at }).
+function tasksKept(v) {
+  const kept = ((v.kept ??= {}).tasks ??= {});
+  kept.out ??= new Map();
+  return kept;
+}
+
+const taskLive = (v, id) => (v.session.state.background ?? []).some(b => b.task_id === id);
+
+// The end of a shell task's output; an agent's report is already in the state.
+async function readTask(v, id, cx) {
+  const kept = tasksKept(v);
+  const task = v.session.state.tasks.get(id);
+  if (task?.kind === 'local_agent' || kept.reading === id) return;
+  kept.reading = id;
+  const live = taskLive(v, id);
+  // Read while the sheet is open, once a second: never a reason to start Claude Code.
+  const got = await v.session.ask({ subtype: 'get_task_output', task_id: id }, { wait: 10 });
+  if (got.ok)
+    kept.out.set(id, {
+      text: got.data.output ?? '',
+      total: got.data.total_bytes ?? 0,
+      truncated: Boolean(got.data.truncated),
+      live,
+      at: Date.now(),
+    });
+  else if (!kept.out.get(id)?.text) kept.out.set(id, { error: whyNot(got), at: Date.now() });
+  kept.reading = null;
+  cx.notify();
+}
+
+function toggleTask(v, id, cx) {
+  const kept = tasksKept(v);
+  kept.open = kept.open === id ? null : id;
+  if (kept.open) cx.spawn(async cx => readTask(v, id, cx));
+  cx.notify();
+}
+
+export async function stopTask(v, id, cx) {
+  const got = await v.session.ask({ subtype: 'stop_task', task_id: id }, { wait: 10 });
+  if (!got.ok) v.error = `Could not stop it: ${whyNot(got)}`;
+  cx.notify();
+}
+
+// `show`: the task to unfold as the sheet opens.
+async function loadTasks(v, cx, sheet) {
+  if (!sheet.show) return;
+  tasksKept(v).open = sheet.show;
+  await readTask(v, sheet.show, cx);
+}
+
+// The sheet follows the output of the task it shows, and its clocks.
+function tasksTick(v, cx) {
+  const kept = tasksKept(v);
+  const id = kept.open;
+  const out = id ? kept.out.get(id) : null;
+  // One read after the task ended brings its last lines.
+  if (id && (taskLive(v, id) || !out || out.live)) cx.spawn(async cx => readTask(v, id, cx));
+  cx.notify();
+}
+
 function tasksSheet(v, t) {
+  const kept = tasksKept(v);
   const list = taskList(v.session.state);
   if (!list.length)
     return quiet(
@@ -335,8 +309,8 @@ function tasksSheet(v, t) {
     .children(
       list.map((task, index) => {
         const [glyph, kind] = TASK_KINDS[task.kind] ?? ['layers', task.kind];
-        const open = v.taskOpen === task.id;
-        const out = v.taskOut.get(task.id) ?? null;
+        const open = kept.open === task.id;
+        const out = kept.out.get(task.id) ?? null;
         const shell = task.kind !== 'local_agent';
         const state = task.live
           ? `running ${duration(Date.now() - (task.startedAt ?? Date.now()))}`
@@ -411,7 +385,7 @@ function tasksSheet(v, t) {
                   `${v.key}-task-out-${index}`,
                   shell ? 'Output' : 'Report',
                   t,
-                  (_e, cx) => v.toggleTask(task.id, cx),
+                  (_e, cx) => toggleTask(v, task.id, cx),
                   { active: open }
                 )
               )
@@ -421,7 +395,7 @@ function tasksSheet(v, t) {
                     `${v.key}-task-stop-${index}`,
                     'Stop',
                     t,
-                    (_e, cx) => cx.spawn(async cx => v.stopTask(task.id, cx)),
+                    (_e, cx) => cx.spawn(async cx => stopTask(v, task.id, cx)),
                     { tone: t.bad }
                   )
                 )
@@ -548,9 +522,7 @@ function meter(v, t, key, label, used, note) {
 }
 
 function usageSheet(v, t) {
-  const info = v.usageInfo;
-  if (!info) return quiet(t, 'Reading usage…');
-  if (info.error) return quiet(t, `Usage is not available: ${info.error}`);
+  const info = v.sheet.data ?? {};
   const session = info.session ?? {};
   const models = Object.entries(session.model_usage ?? {});
   const table = [
@@ -607,7 +579,11 @@ function usageSheet(v, t) {
   return v_flex()
     .w_full()
     .child(
-      factRows(v, t, [
+      factRows(
+        v,
+        t,
+        'fact',
+        said([
         ['Cost', cost(session.total_cost_usd ?? 0)],
         ['Claude worked', duration(session.total_api_duration_ms ?? 0)],
         ['Session open', duration(session.total_duration_ms ?? 0)],
@@ -618,7 +594,9 @@ function usageSheet(v, t) {
             : '',
         ],
         ['Plan', String(info.subscription_type ?? '').replace(/^./, c => c.toUpperCase())],
-      ])
+        ]),
+        { name: 110, pad: 12 }
+      )
     )
     .when(models.length > 0, el =>
       el.child(
@@ -689,9 +667,36 @@ export function rewindChoices(r) {
   }));
 }
 
+// With a message picked (`uuid`), what going back to it would change is asked for.
+async function loadRewind(v, _cx, sheet) {
+  if (!sheet.uuid) return;
+  try {
+    const reply = await v.session.send({ op: 'rewind', uuid: sheet.uuid, dry: true }, 45000);
+    sheet.files = reply.files ?? { canRewind: false };
+    sheet.filesError = reply.files_error ?? reply.files?.error ?? null;
+  } catch (e) {
+    sheet.files = { canRewind: false };
+    sheet.filesError = String(e?.message ?? e);
+  }
+}
+
+function rewindKey(v, e, cx) {
+  const r = v.sheet;
+  cx.stop_propagation();
+  if (r.uuid) {
+    const choice = rewindChoices(r)[Number(e.key) - 1];
+    if (choice && !choice.off) cx.spawn(async cx => v.doRewind(choice.key, cx));
+    else if (e.key === 'backspace' || e.key === 'left') v.openRewind(cx, null);
+    return;
+  }
+  const list = rewindTargets(v.session.state);
+  if (!list.length || walked(v, e, list.length, cx)) return;
+  if (e.key === 'enter' && list[r.pick]) v.openRewind(cx, list[r.pick]);
+}
+
 function rewindSheet(v, t) {
-  const r = v.rewind;
-  if (!r) {
+  const r = v.sheet;
+  if (!r.uuid) {
     const list = rewindTargets(v.session.state);
     if (!list.length) return quiet(t, 'Nothing to go back to yet.');
     return v_flex()
@@ -718,7 +723,7 @@ function rewindSheet(v, t) {
             .cursor_pointer()
             .border_b(1)
             .border_color(alpha(t.line, 0.5))
-            .when(index === v.sheetPick, el => el.bg(t.selected))
+            .when(index === r.pick, el => el.bg(t.selected))
             .hover(st => st.bg(t.hover))
             .on_click((_e, cx) => v.openRewind(cx, row))
             .child(icon('undo', 12, t.dim))
@@ -741,7 +746,7 @@ function rewindSheet(v, t) {
         )
       );
   }
-  const files = r.files;
+  const files = r.files ?? null;
   const changed = files?.filesChanged ?? [];
   const cwd = v.cwd ? `${v.cwd}/` : '';
   const names = changed
@@ -751,8 +756,8 @@ function rewindSheet(v, t) {
   const found =
     files === null
       ? 'Looking at what changed since…'
-      : r.error
-        ? `Code cannot be restored: ${r.error}`
+      : r.filesError
+        ? `Code cannot be restored: ${r.filesError}`
         : !files.canRewind
           ? 'There is no file checkpoint for this message.'
           : !changed.length
@@ -787,7 +792,7 @@ function rewindSheet(v, t) {
     .child(
       div()
         .text_size(SIZE.tiny)
-        .text_color(r.error ? t.warn : t.muted)
+        .text_color(r.filesError ? t.warn : t.muted)
         .child(found)
     )
     .children(
@@ -837,7 +842,7 @@ function rewindSheet(v, t) {
                 div().text_size(SIZE.tiny).text_color(t.dim).child(c.hint)
               )
           )
-          .when(v.rewindBusy === c.key, el =>
+          .when(r.busy === c.key, el =>
             el.child(icon('spinner', 13, t.accent).spin(900))
           )
       )
@@ -847,9 +852,7 @@ function rewindSheet(v, t) {
 // -- what fills the context ----------------------------------------------------------------------
 
 function contextSheet(v, t) {
-  const info = v.contextInfo;
-  if (!info) return quiet(t, 'Measuring the context…');
-  if (info.error) return quiet(t, `Context is not available: ${info.error}`);
+  const info = v.sheet.data ?? {};
   const max = info.maxTokens || 1;
   const used = (info.categories ?? []).filter(
     c => c.kind === 'used' && c.tokens > 0
@@ -996,6 +999,7 @@ function contextSheet(v, t) {
 
 // -- keys and commands ---------------------------------------------------------------------------
 
+// v.sheet.commands: the pane's own commands, as /help was opened with them (commands.js).
 function helpSheet(v) {
   const help = [
     '| Key | Does |',
@@ -1018,7 +1022,7 @@ function helpSheet(v) {
     '',
     "**This pane's own commands**",
     '',
-    ...LOCAL.map(
+    ...(v.sheet.commands ?? []).map(
       c => `- \`/${c.name}${c.hint ? ` ${c.hint}` : ''}\` ${c.description}`
     ),
     '',
@@ -1033,17 +1037,15 @@ function helpSheet(v) {
 
 // -- what Claude Code knows: servers, rules, hooks, memory, the diff -----------------------------
 
-export const INFO = {
-  mcp: { title: 'MCP servers', ask: 'mcp_status' },
-  permissions: { title: 'Permission rules', ask: 'list_permission_rules' },
-  hooks: { title: 'Hooks', ask: 'get_hooks_listing' },
-  memory: { title: 'Memory', ask: 'get_memory_dialog' },
-  diff: { title: 'Changes in the folder', ask: 'get_workspace_diff' },
-  skills: { title: 'Skills', ask: 'get_skills_dialog' },
-  agents: { title: 'Agents', ask: 'initialize-agents' },
-};
-
 const fence = text => `\`\`\`\n${String(text).replace(/\`\`\`/g, "'''")}\n\`\`\``;
+
+// A button of the servers' sheet: the request, then the sheet again with what changed.
+async function mcpAction(v, request, cx) {
+  const sheet = v.sheet;
+  const got = await v.session.ask(request, { wait: 30 });
+  if (got.error) v.error = `That did not work: ${got.error}`;
+  if (v.sheet === sheet) await askSheet(v, cx, sheet);
+}
 
 function mcpRows(v, t, data) {
   const servers = data.mcpServers ?? [];
@@ -1108,7 +1110,7 @@ function mcpRows(v, t, data) {
             el.child(
               textButton(`${v.key}-mcp-re-${index}`, 'Reconnect', t, (_e, cx) =>
                 cx.spawn(async cx =>
-                  v.infoAction({ subtype: 'mcp_reconnect', serverName: server.name }, cx)
+                  mcpAction(v, { subtype: 'mcp_reconnect', serverName: server.name }, cx)
                 )
               )
             )
@@ -1116,7 +1118,8 @@ function mcpRows(v, t, data) {
           .child(
             textButton(`${v.key}-mcp-tg-${index}`, off ? 'Enable' : 'Disable', t, (_e, cx) =>
               cx.spawn(async cx =>
-                v.infoAction(
+                mcpAction(
+                  v,
                   { subtype: 'mcp_toggle', serverName: server.name, enabled: off },
                   cx
                 )
@@ -1367,35 +1370,46 @@ function diffRows(v, t, data) {
     .children(blocks);
 }
 
-function infoSheet(v, t) {
-  const info = v.info;
-  if (!info) return quiet(t, '');
-  if (info.loading) return quiet(t, 'Asking Claude Code…');
-  if (info.error) return quiet(t, `Not available: ${info.error}`);
-  const data = info.data ?? {};
-  if (info.what === 'mcp') return mcpRows(v, t, data);
-  if (info.what === 'memory') return memoryRows(v, t, data);
-  if (info.what === 'diff') return diffRows(v, t, data);
-  const text =
-    info.what === 'permissions'
-      ? rulesText(data)
-      : info.what === 'skills'
-        ? skillsText(data)
-        : info.what === 'agents'
-          ? agentsText(data)
-          : hooksText(data);
-  return div()
-    .p(12)
-    .text_size(SIZE.small)
-    .when(Boolean(v.prose), el => el.font_family(v.prose))
-    .child(prose(v, `${v.key}-info-${info.what}`, text));
-}
+// A sheet that is words: what Claude Code answered (or `from` the pane), said as markdown.
+const told =
+  (text, from = v => v.sheet.data ?? {}) =>
+  (v, t) =>
+    div()
+      .p(12)
+      .text_size(SIZE.small)
+      .when(Boolean(v.prose), el => el.font_family(v.prose))
+      .child(prose(v, `${v.key}-info-${v.sheet.what}`, text(from(v))));
 
 // -- one of a few ----------------------------------------------------------------------------------
 
-// v.choice = { title, rows: [{ key, label, about, current, tone }], onPick(row, cx) }.
+// A short list to pick one of: rows are { key, label, about, current, tone }; the pick
+// goes to onPick(row, cx) once the sheet has closed.
+export function openChoice(v, title, rows, onPick, cx) {
+  openSheet(
+    v,
+    'choice',
+    { title, rows, onPick, pick: Math.max(0, rows.findIndex(r => r.current)) },
+    cx
+  );
+}
+
+function pickChoice(v, index, cx) {
+  const { rows, onPick } = v.sheet;
+  if (!rows[index]) return;
+  closeSheet(v, cx);
+  onPick(rows[index], cx);
+}
+
+function choiceKey(v, e, cx) {
+  const n = v.sheet.rows.length;
+  cx.stop_propagation();
+  if (walked(v, e, n, cx)) return;
+  if (e.key === 'enter') pickChoice(v, v.sheet.pick, cx);
+  else if (/^[1-9]$/.test(e.key) && Number(e.key) <= n) pickChoice(v, Number(e.key) - 1, cx);
+}
+
 function choiceSheet(v, t) {
-  const rows = v.choice?.rows ?? [];
+  const rows = v.sheet.rows ?? [];
   return v_flex()
     .w_full()
     .p(4)
@@ -1411,9 +1425,9 @@ function choiceSheet(v, t) {
           .rounded(6)
           .cursor_pointer()
           .text_size(SIZE.small)
-          .when(i === v.sheetPick, el => el.bg(t.selected))
+          .when(i === v.sheet.pick, el => el.bg(t.selected))
           .hover(st => st.bg(t.hover))
-          .on_click((_e, cx) => v.pickChoice(i, cx))
+          .on_click((_e, cx) => pickChoice(v, i, cx))
           .child(
             div()
               .w(12)
@@ -1436,9 +1450,31 @@ function choiceSheet(v, t) {
 
 // -- a side question, a folder to trust -----------------------------------------------------------
 
-// Answered beside the conversation: nothing of it is added to what Claude remembers.
+// /btw: answered from the conversation so far, beside it: nothing of it is added to what
+// Claude remembers. While the sheet stays open the questions before are handed on, so one
+// can follow up.
+export function askAside(v, question, cx) {
+  const thread = v.sheet?.what === 'btw' ? v.sheet : openSheet(v, 'btw', { items: [] }, cx);
+  const history = thread.items
+    .filter(x => x.response)
+    .map(x => ({ question: x.question, response: x.response }));
+  const item = { question, response: null, error: null };
+  thread.items.push(item);
+  cx.notify();
+  cx.spawn(async cx => {
+    // A question is the person asking: a sleeping conversation is woken for it.
+    const got = await v.session.ask(
+      { subtype: 'side_question', question, history },
+      { wait: 90, wake: true }
+    );
+    if (got.ok) item.response = got.data.response ?? '';
+    else item.error = `No answer: ${whyNot(got)}`;
+    cx.notify();
+  });
+}
+
 function btwSheet(v, t) {
-  const items = v.btw?.items ?? [];
+  const items = v.sheet.items ?? [];
   if (!items.length) return quiet(t, 'Type /btw and a question.');
   return v_flex()
     .w_full()
@@ -1478,9 +1514,9 @@ function btwSheet(v, t) {
     );
 }
 
+// v.sheet: { path, directory, root, start } (start: the folder a pane starts in).
 function trustSheet(v, t) {
-  const ask = v.trust;
-  if (!ask) return quiet(t, '');
+  const ask = v.sheet;
   return v_flex()
     .w_full()
     .p(12)
@@ -1519,120 +1555,187 @@ function trustSheet(v, t) {
           )
         )
         .child(
-          textButton(`${v.key}-trust-no`, 'Cancel', t, (_e, cx) => close(v, cx))
+          textButton(`${v.key}-trust-no`, 'Cancel', t, (_e, cx) => closeSheet(v, cx))
         )
     );
 }
 
 // -- a file --------------------------------------------------------------------------------------
 
-function fileSheet(v, t) {
-  const f = v.file;
-  const height = roomFor(v);
-  const body = !f
-    ? quiet(t, 'No file.')
-    : f.error
-      ? quiet(t, f.error)
-      : !f.state
-        ? quiet(t, 'Reading the file…')
-        : Editor.new(f.state).w_full().h(height);
-  const path = f?.path ?? '';
+// Languages the kit's code view knows under another name.
+const FILE_LANG = {
+  ts: 'js', tsx: 'js', mts: 'js', cts: 'js', jsx: 'js', mjs: 'js', cjs: 'js',
+  toml: 'yaml', yml: 'yaml', jsonc: 'json', svelte: 'html', vue: 'html', htm: 'html',
+};
+
+// v.sheet: { path, line, state (the code view's) }. The file is read on Claude's machine.
+// The code view before this one is let go here: one lives at a time, kept by the sheet.
+async function loadFile(v, _cx, sheet) {
+  sheet.kept.editor?.release();
+  sheet.kept.editor = null;
+  let text;
+  try {
+    text = await readTextFile(sheet.path, { on: v.session.machine });
+  } catch (e) {
+    throw new Error(`Cannot show this file: ${String(e?.message ?? e).slice(0, 160)}`);
+  }
+  if (text === null || text === undefined) throw new Error('This file is not there.');
+  if (text.includes('\0')) throw new Error('A binary file: nothing to read here.');
+  const t = v.t ?? colors(theme());
+  const ext = /\.([A-Za-z0-9]+)$/.exec(sheet.path)?.[1]?.toLowerCase() ?? 'txt';
+  const shown = text.length > 400000 ? `${text.slice(0, 400000)}\n… (cut here)` : text;
+  const state = EditorState.new({
+    language: FILE_LANG[ext] ?? ext,
+    readonly: true,
+    value: shown,
+    font_family: v.font,
+    font_size: 12,
+    syntax: {
+      keyword: t.ansi5,
+      string: t.ansi2,
+      comment: t.dim,
+      function: t.ansi4,
+      type: t.ansi3,
+      number: t.ansi1,
+      constant: t.ansi6,
+    },
+  });
+  sheet.kept.editor = state;
+  // Another file was opened meanwhile: this view is not shown (the next one lets it go).
+  if (v.sheet !== sheet) return;
+  sheet.state = state;
+  if (sheet.line && sheet.line > 1) {
+    // The cursor on that line brings it into view.
+    let at = 0;
+    for (let n = 1; n < sheet.line && at >= 0; n += 1) at = shown.indexOf('\n', at) + 1 || -1;
+    if (at > 0) {
+      const end = shown.indexOf('\n', at);
+      state.set_selected_range({ start: at, end: end < 0 ? shown.length : end });
+    }
+  }
+}
+
+function fileTitle(v) {
+  const { path = '', line } = v.sheet;
   const cwd = v.cwd ? `${v.cwd}/` : '';
-  const title = `${cwd && path.startsWith(cwd) ? path.slice(cwd.length) : path}${f?.line ? `:${f.line}` : ''}`;
-  return frame(v, t, title, body, {
-    bare: Boolean(f?.state),
+  return `${cwd && path.startsWith(cwd) ? path.slice(cwd.length) : path}${line ? `:${line}` : ''}`;
+}
+
+// -- the registry --------------------------------------------------------------------------------
+
+defineSheets({
+  resume: {
+    title: 'Earlier conversations',
+    waiting: 'Reading sessions…',
+    load: loadSessions,
+    body: resumeSheet,
+    key: resumeKey,
+  },
+  status: { title: 'Session', load: loadStatus, body: statusSheet },
+  tasks: { title: 'Background work', load: loadTasks, tick: tasksTick, body: tasksSheet },
+  usage: {
+    title: 'Usage',
+    ask: { subtype: 'get_usage', skip_behaviors: true },
+    wait: 25,
+    waiting: 'Reading usage…',
+    failed: 'Usage is not available',
+    tells: 'its usage',
+    body: usageSheet,
+  },
+  context: {
+    title: 'Context',
+    ask: { subtype: 'get_context_usage' },
+    wait: 30,
+    waiting: 'Measuring the context…',
+    failed: 'Context is not available',
+    tells: 'what fills its context',
+    // The bar under the box shows the same numbers.
+    took(v, sheet) {
+      const u = v.session.state.usage;
+      if (!sheet.data.maxTokens) return;
+      u.context = sheet.data.totalTokens ?? u.context;
+      u.window = sheet.data.maxTokens;
+    },
+    body: contextSheet,
+  },
+  rewind: { title: 'Rewind', load: loadRewind, body: rewindSheet, key: rewindKey },
+  file: {
+    title: fileTitle,
     wide: true,
-    actions: [
+    waiting: 'Reading the file…',
+    failed: '',
+    load: loadFile,
+    bare: v => Boolean(v.sheet.state),
+    actions: (v, t) => [
       textButton(
         `${v.key}-file-copy`,
         v.copied === 'file-path' ? 'Copied' : 'Copy path',
         t,
-        (_e, cx) => v.copy('file-path', path, cx)
+        (_e, cx) => v.copy('file-path', v.sheet.path, cx)
       ),
     ],
-  });
-}
-
-export function sheetView(v, t) {
-  if (v.sheet === 'file') return fileSheet(v, t);
-  if (v.sheet === 'choice') return frame(v, t, v.choice?.title ?? '', choiceSheet(v, t));
-  if (v.sheet === 'screen') {
-    const screen = screenSheet(v, t);
-    return frame(v, t, screen.title, screen.body, { actions: screen.actions });
-  }
-  if (v.sheet === 'info')
-    return frame(v, t, INFO[v.info?.what]?.title ?? '', infoSheet(v, t), {
-      wide: v.info?.what === 'diff',
-    });
-  const body =
-    v.sheet === 'resume'
-      ? resumeSheet(v, t)
-      : v.sheet === 'status'
-        ? statusSheet(v, t)
-        : v.sheet === 'tasks'
-          ? tasksSheet(v, t)
-          : v.sheet === 'usage'
-            ? usageSheet(v, t)
-            : v.sheet === 'context'
-              ? contextSheet(v, t)
-              : v.sheet === 'rewind'
-                ? rewindSheet(v, t)
-                : v.sheet === 'btw'
-                  ? btwSheet(v, t)
-                  : v.sheet === 'trust'
-                    ? trustSheet(v, t)
-                    : helpSheet(v);
-  return frame(v, t, SHEETS[v.sheet] ?? '', body);
-}
-
-export function sheetKey(v, e, cx) {
-  if (e.key === 'escape') {
-    cx.stop_propagation();
-    return close(v, cx);
-  }
-  if (v.sheet === 'rewind') {
-    cx.stop_propagation();
-    if (v.rewind) {
-      const choice = rewindChoices(v.rewind)[Number(e.key) - 1];
-      if (choice && !choice.off)
-        cx.spawn(async cx => v.doRewind(choice.key, cx));
-      else if (e.key === 'backspace' || e.key === 'left') v.openRewind(cx, null);
-      return;
-    }
-    const list = rewindTargets(v.session.state);
-    if (!list.length) return;
-    if (e.key === 'down' || e.key === 'up') {
-      v.sheetPick =
-        (v.sheetPick + (e.key === 'down' ? 1 : -1) + list.length) % list.length;
-      cx.notify();
-    } else if (e.key === 'enter' && list[v.sheetPick])
-      v.openRewind(cx, list[v.sheetPick]);
-    return;
-  }
-  if (v.sheet === 'choice' && v.choice) {
-    const n = v.choice.rows.length;
-    cx.stop_propagation();
-    if (e.key === 'down' || e.key === 'up') {
-      v.sheetPick = (v.sheetPick + (e.key === 'down' ? 1 : -1) + n) % n;
-      cx.notify();
-    } else if (e.key === 'enter') v.pickChoice(v.sheetPick, cx);
-    else if (/^[1-9]$/.test(e.key) && Number(e.key) <= n) v.pickChoice(Number(e.key) - 1, cx);
-    return;
-  }
-  if (v.sheet === 'trust' && v.trust && e.key === 'enter') {
-    const ask = v.trust;
-    cx.stop_propagation();
-    return void cx.spawn(async cx => v.acceptTrust(cx));
-  }
-  if (v.sheet !== 'resume' || !v.sessions?.length) return;
-  if (e.key === 'down' || e.key === 'up') {
-    const n = v.sessions.length;
-    v.sheetPick = (v.sheetPick + (e.key === 'down' ? 1 : -1) + n) % n;
-    cx.stop_propagation();
-    cx.notify();
-  } else if (e.key === 'enter') {
-    const item = v.sessions[v.sheetPick];
-    cx.stop_propagation();
-    if (item) cx.spawn(async cx => v.resumeSession(item.id, cx));
-  }
-}
+    body: v => Editor.new(v.sheet.state).w_full().h(roomFor(v)),
+  },
+  // The keyboard stays in the box: "/btw" again follows up.
+  btw: { title: 'Side question', keyboard: false, body: btwSheet },
+  trust: {
+    title: 'Trust this folder?',
+    body: trustSheet,
+    key(v, e, cx) {
+      if (e.key !== 'enter') return;
+      cx.stop_propagation();
+      cx.spawn(async cx => v.acceptTrust(cx));
+    },
+  },
+  help: { title: 'Keys and commands', body: helpSheet },
+  choice: { title: v => v.sheet.title ?? '', body: choiceSheet, key: choiceKey },
+  // What Claude Code knows: servers, rules, hooks, memory files, the folder's diff.
+  mcp: {
+    title: 'MCP servers',
+    ask: { subtype: 'mcp_status' },
+    wait: 30,
+    tells: 'its servers',
+    body: (v, t) => mcpRows(v, t, v.sheet.data ?? {}),
+  },
+  permissions: {
+    title: 'Permission rules',
+    ask: { subtype: 'list_permission_rules' },
+    wait: 30,
+    tells: 'its rules',
+    body: told(rulesText),
+  },
+  hooks: {
+    title: 'Hooks',
+    ask: { subtype: 'get_hooks_listing' },
+    wait: 30,
+    tells: 'its hooks',
+    body: told(hooksText),
+  },
+  memory: {
+    title: 'Memory',
+    ask: { subtype: 'get_memory_dialog' },
+    wait: 30,
+    tells: 'its memory files',
+    body: (v, t) => memoryRows(v, t, v.sheet.data ?? {}),
+  },
+  diff: {
+    title: 'Changes in the folder',
+    wide: true,
+    ask: { subtype: 'get_workspace_diff' },
+    wait: 30,
+    tells: 'what changed',
+    body: (v, t) => diffRows(v, t, v.sheet.data ?? {}),
+  },
+  skills: {
+    title: 'Skills',
+    ask: { subtype: 'get_skills_dialog' },
+    wait: 30,
+    tells: 'its skills',
+    body: told(skillsText),
+  },
+  // Known since the session said hello: nothing to ask.
+  agents: {
+    title: 'Agents',
+    body: told(agentsText, v => ({ agents: v.session.state.agentsInfo ?? [] })),
+  },
+});

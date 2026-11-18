@@ -1,5 +1,5 @@
 import * as fs from 'fs/promises';
-import { h_flex, v_flex, EditorState, InputState, ScrollHandle, TextView } from 'gpui-base';
+import { h_flex, v_flex, InputState, ScrollHandle } from 'gpui-base';
 // my-claude: a native pane for Claude Code. The session runs headless on its machine behind
 // bridge.py (see transport.js); this pane draws its transcript and takes what the person types.
 //
@@ -9,11 +9,11 @@ import { h_flex, v_flex, EditorState, InputState, ScrollHandle, TextView } from 
 //   cwd: the folder Claude works in; machine: an hc machine, null for this one;
 //   resume: a session id to continue; fixture: a recorded log to show (tests).
 //
-// Commands (keys.json: "<key>": "my-claude.<command>"; they reach the shown panes):
-//   focus, send, stop, new, resume, mode, bottom, paste, fill:<text>, attach:<path>,
-//   answer:<n>, open:<id>, sheet:<name>, scroll:prev|next|top|bottom, details,
-//   file:<path>, stats, usage:<path> (the /usage sheet from a recorded answer, for tests),
-//   find, find:<text>, find:next|prev|close, history, history:<text>.
+// Commands (keys.json: "<key>": "my-claude.<command>"; they reach the shown panes) are the
+// SCRIPTED table of commands.js: focus, send, stop, new, resume, mode, bottom, paste,
+// fill:<text>, attach:<path>, answer:<n>, open:<id>, sheet:<name>, scroll:…, details,
+// file:<path>, stats, usage:<path>, find, find:<text>, history, history:<text>.
+// The slash commands the pane answers itself are the COMMANDS table there.
 import { View, div } from 'gpui-kit';
 import {
   appHome,
@@ -43,11 +43,11 @@ import {
   questionsAnswered,
   responseFor,
 } from './asks.js';
-import { Composer, LOCAL } from './composer.js';
+import { commandNamed, runScripted } from './commands.js';
+import { Composer } from './composer.js';
 import {
   closeFind,
   findBar,
-  findCommand,
   findKeystroke,
   findMark,
   findProbe,
@@ -57,7 +57,7 @@ import { cost, duration, homeOf, oneLine, shortPath, tokens } from './format.js'
 import { MODES, startFolder } from './input.js';
 import { fileTarget } from './markdown.js';
 import { authCard } from './notes.js';
-import { exitHelp, rebaseUsage } from './states.js';
+import { exitHelp } from './states.js';
 import {
   applyLines,
   createState,
@@ -66,8 +66,7 @@ import {
   lastOf,
 } from './store.js';
 import { colorTone } from './screens-text.js';
-import { isScreen, openScreen } from './screens.js';
-import { INFO, sheetKey, sheetView } from './sheets.js';
+import { closeSheet, openSheet, sheetTick, sheetVeil } from './sheet.js';
 import { recentRows, userBubble } from './transcript.js';
 import { Session, fetchBlob, newUuid, whyNot } from './transport.js';
 import {
@@ -83,11 +82,6 @@ import {
 import { VERBS, verbFor } from './verbs.js';
 
 const MOD_NAME = 'my-claude';
-// Languages the kit's code view knows under another name.
-const FILE_LANG = {
-  ts: 'js', tsx: 'js', mts: 'js', cts: 'js', jsx: 'js', mjs: 'js', cjs: 'js',
-  toml: 'yaml', yml: 'yaml', jsonc: 'json', svelte: 'html', vue: 'html', htm: 'html',
-};
 const WINDOW = 40; // rows drawn from the end; "show earlier" adds as many
 const MAX_ROWS = 80; // more than this in one frame is too slow: older rows are paged
 const BUDGET_MS = 22; // of a frame's time for the transcript's rows
@@ -131,19 +125,9 @@ export default class MyClaude extends View {
     this.scroll = ScrollHandle.new();
     this.size = { width: 0, height: 0 };
     this.error = null;
-    this.sheet = null; // a name from sheets.js: what covers the transcript
-    this.sessions = null;
-    this.taskOpen = null; // the background task whose output the tasks sheet shows
-    this.taskOut = new Map(); // task id → { text, total, truncated, error, at }
-    this.usageInfo = null;
-    this.contextInfo = null;
-    this.file = null; // the file the file sheet shows: { path, line, state, error }
-    this.info = null; // what the info sheet shows: { what, loading | data | error }
-    this.screen = null; // what a sheet of screens.js shows: { what, … }
+    this.sheet = null; // what covers the transcript: { what, …its own state } (sheet.js)
+    this.kept = {}; // what each sheet keeps from one opening to the next, by its name
     this.keyAt = null; // which of the shown messages the scroll keys are on
-    this.rewind = null; // the message the rewind sheet is about: { uuid, text, files, error }
-    this.rewindBusy = null;
-    this.sheetPick = 0;
     this.lastRender = 0;
     this.alert = null;
     this.was = { busy: false, ask: null };
@@ -181,7 +165,7 @@ export default class MyClaude extends View {
       opts: p.opts ?? {},
       resume: p.resume ?? null,
     });
-    this.session.onChange = () => this.changed();
+    this.session.onChange = cx => this.changed(cx);
     this.session.recorded = Boolean(p.fixture);
     this.composer = new Composer(this);
     this.composer.init(cx);
@@ -259,15 +243,7 @@ export default class MyClaude extends View {
         this.session.lastPollAt = Date.now();
         cx.spawn(async cx => this.session.run(cx));
       }
-      // The tasks sheet follows the output of the task it shows, and its clocks.
-      if (this.sheet === 'tasks') {
-        const id = this.taskOpen;
-        const out = id ? this.taskOut.get(id) : null;
-        // One read after the task ended brings its last lines.
-        if (id && (this.taskLive(id) || !out || out.live))
-          cx.spawn(async cx => this.readTask(id, cx));
-        cx.notify();
-      }
+      if (this.sheet) sheetTick(this, cx);
       if (isBusy(this.session.state)) cx.notify();
     });
   }
@@ -356,7 +332,7 @@ export default class MyClaude extends View {
   // -- what follows the session ----------------------------------------------------------------
 
   // Called when the log brought something new.
-  changed() {
+  changed(cx) {
     const s = this.session.state;
     if (this.stick) {
       this.wantEnd = true;
@@ -372,9 +348,12 @@ export default class MyClaude extends View {
     // Claude Code waits for a word on a folder nobody trusted yet: asked once per folder.
     if (s.run.untrusted && this.trustAsked !== s.run.untrusted && !this.p.fixture) {
       this.trustAsked = s.run.untrusted;
-      this.trust = { path: s.run.untrusted, directory: s.run.untrusted, root: null, start: true };
-      this.sheet = 'trust';
-      this.sheetFocus.focus();
+      openSheet(
+        this,
+        'trust',
+        { path: s.run.untrusted, directory: s.run.untrusted, root: null, start: true },
+        cx
+      );
     }
     // The person's status line is asked for again when a turn ends, and once at the start.
     if (
@@ -679,59 +658,9 @@ export default class MyClaude extends View {
 
   // -- commands --------------------------------------------------------------------------------
 
+  // A scripted command (commands.js).
   async command(command, cx) {
-    const c = this.composer;
-    if (command === 'focus') c.focus();
-    else if (command.startsWith('fill:')) {
-      c.setText(command.slice(5), cx);
-      c.focus();
-    } else if (command === 'send') await c.submit(cx);
-    else if (command === 'stop') await this.stop(cx);
-    else if (command === 'new') await this.runLocal('clear', '', cx);
-    else if (command === 'resume') await this.runLocal('resume', '', cx);
-    else if (command === 'mode') c.cycleMode(cx);
-    else if (
-      (command.startsWith('mode:') || command.startsWith('answer') || command === 'send') &&
-      !this.aloneOrFocused()
-    )
-      return; // a command sent to a tab reaches each native pane in it: only one acts
-    else if (command.startsWith('mode:')) await this.setMode(command.slice(5), cx);
-    else if (command === 'bottom') this.sticky();
-    else if (command.startsWith('attach:')) c.attach(command.slice(7), cx);
-    else if (command.startsWith('answer:')) {
-      const ask = this.session.state.asks[0];
-      const choice = ask ? choicesOf(ask)[Number(command.slice(7)) - 1] : null;
-      if (ask && ask.kind === 'question')
-        this.pickNumber(ask, Number(command.slice(7)), cx);
-      else if (choice) await this.answerAsk(ask, choice.key, cx);
-    } else if (command === 'answer') {
-      const ask = this.session.state.asks[0];
-      if (ask?.kind === 'question') await this.submitQuestions(ask, cx);
-    } else if (command.startsWith('open:'))
-      this.open.set(command.slice(5), true);
-    else if (command.startsWith('sheet:'))
-      await this.runLocal(command.slice(6), '', cx);
-    else if (command === 'paste') await c.paste(cx, cx.read_from_clipboard?.());
-    else if (command.startsWith('scroll:')) this.scrollKey(command.slice(7), cx);
-    else if (command === 'details') this.toggleDetails(cx);
-    else if (command.startsWith('file:'))
-      await this.openFile(cx, command.slice(5), null);
-    else if (command === 'stats') await this.writeStats();
-    else if (command.startsWith('usage:')) {
-      // Plan limits are answered only to a claude.ai login: a recorded answer to
-      // get_usage (a JSON file) shows the sheet without one.
-      this.sheet = 'usage';
-      this.sheetFocus.focus();
-      try {
-        this.usageInfo = rebaseUsage(JSON.parse(await readTextFile(command.slice(6))), Date.now());
-      } catch (e) {
-        this.usageInfo = { error: String(e?.message ?? e) };
-      }
-    }
-    else if (command === 'find' || command.startsWith('find:'))
-      findCommand(this, command.slice(5), cx);
-    else if (command === 'history' || command.startsWith('history:'))
-      c.openSearch(cx, command.slice(8));
+    await runScripted(this, command, cx);
   }
 
   // How the stream arrived, for looking at smoothness: data/my-claude/stats-<slot>.json.
@@ -771,7 +700,7 @@ export default class MyClaude extends View {
         error: f.error,
         show: f.show,
       })),
-      sheet: this.sheet,
+      sheet: this.sheet?.what ?? null,
       perf: this.perf,
       prose: this.prose,
       phase: this.session.phase,
@@ -794,180 +723,20 @@ export default class MyClaude extends View {
     );
   }
 
-  // The pane's own slash commands.
+  // One of the pane's own slash commands (commands.js), by its name or an alias.
   async runLocal(name, args, cx) {
-    const s = this.session.state;
     this.error = null;
-    if (name === 'clear') {
-      this.open.clear();
-      this.cache.clear();
-      await this.session.restart({ resume: false, reason: 'clear' });
-      this.sticky();
-    } else if (name === 'continue') {
-      // The folder's most recent conversation other than this one, without the list.
-      const cmd = ['sessions', '--limit', '5'];
-      if (this.cwd) cmd.push('--cwd', this.cwd);
-      const got = await this.session.far(cmd, 30000);
-      const last = (got.data?.sessions ?? []).find(x => x.id !== s.session.id);
-      if (last) return this.resumeSession(last.id, cx);
-      this.error = got.error
-        ? `Could not list sessions: ${got.error}`
-        : 'No earlier conversation in this folder';
-    } else if (name === 'resume') {
-      if (args) return this.resumeSession(args.trim(), cx);
-      this.sheet = 'resume';
-      this.sessions = null;
-      this.sheetPick = 0;
-      this.sheetFocus.focus();
-      cx.spawn(async cx => {
-        const cmd = ['sessions', '--limit', '60'];
-        if (this.cwd) cmd.push('--cwd', this.cwd);
-        const got = await this.session.far(cmd, 30000);
-        this.sessions = got.data?.sessions ?? [];
-        if (got.error) this.error = `Could not list sessions: ${got.error}`;
-        cx.notify();
-      });
-    } else if (name === 'model') {
-      if (args) await this.setModel(args.trim(), cx);
-      else this.composer.picker = 'model';
-    } else if (name === 'mode') {
-      const wanted = Object.keys(MODES).find(
-        k =>
-          k.toLowerCase() === args.trim().toLowerCase() ||
-          MODES[k].short === args.trim().toLowerCase()
-      );
-      if (wanted) await this.setMode(wanted, cx);
-      else this.composer.picker = 'mode';
-    } else if (name === 'copy') {
-      const last = lastOf(s, 'text');
-      if (last) this.copy('last', last.text, cx);
-      else this.error = 'Nothing to copy yet';
-    } else if (name === 'terminal') {
-      // One process per conversation: this pane's stops before the terminal's starts.
-      // With no conversation yet (nobody logged in, say) the terminal starts a plain one.
-      if (s.session.id) {
-        await this.session.send({ op: 'stop' }, 30000, { revive: false }).catch(() => {});
-        this.session.handedOff = true;
-        this.sticky();
-      }
-      run('terminal.open', {
-        argv: s.session.id ? ['claude', '--resume', s.session.id] : ['claude'],
-        folder: this.cwd ?? undefined,
-        place: 'right',
-      });
-    } else if (name === 'status' || name === 'help') {
-      this.sheet = this.sheet === name ? null : name;
-      if (this.sheet) this.sheetFocus.focus();
-      if (this.sheet === 'status')
-        cx.spawn(async cx => {
-          // Without an answer the pane's own facts are shown all the same.
-          const got = await this.session.ask({ subtype: 'get_status' }, { wait: 15 });
-          if (got.ok) this.statusInfo = got.data;
-          cx.notify();
-        });
-    } else if (name === 'mcp' && args.trim()) {
-      // "/mcp reconnect <server>" and the like are Claude Code's own to do.
-      await this.session.user({ text: `/mcp ${args.trim()}` });
-    } else if (name === 'exit') {
-      // The session's process ends; the conversation stays, asleep, in this pane.
-      await this.session.send({ op: 'stop' }, 30000, { revive: false }).catch(() => {});
-    } else if (INFO[name]) cx.spawn(async cx => this.openInfo(name, cx));
-    else if (isScreen(name)) await openScreen(this, name, args, cx);
-    else if (name === 'tasks') this.openTasks(cx, null);
-    else if (name === 'rewind') this.openRewind(cx, null);
-    else if (name === 'fork') {
-      if (!s.session.id) this.error = 'The session has not started yet';
-      else {
-        // A copy of the conversation under a new id; the one so far stays in /resume.
-        this.open.clear();
-        this.cache.clear();
-        await this.session.restart({ resume: true, fork: true, reason: 'fork' });
-        this.sticky();
-      }
-    }
-    else if (name === 'background') await this.toBackground(null, cx);
-    else if (name === 'cd') await this.changeFolder(args.trim(), cx);
-    else if (name === 'worktree') {
-      // As `claude --worktree`: a new conversation, in a new worktree of this repository.
-      const wanted = args.trim();
-      if (wanted && !/^[A-Za-z0-9][\w.-]*$/.test(wanted))
-        this.error = 'A worktree name starts with a letter or digit; then letters, digits, dots, dashes';
-      else {
-        this.open.clear();
-        this.cache.clear();
-        await this.session.restart({
-          resume: false,
-          worktree: wanted || true,
-          reason: 'worktree',
-        });
-        this.sticky();
-      }
-    }
-    else if (name === 'output-style') {
-      // Claude Code's own command takes a name; the list of names is the pane's part.
-      const styles = s.outputStyles ?? [];
-      const set = async name => {
-        try {
-          await this.session.user({ text: `/output-style ${name}` });
-        } catch (e) {
-          this.error = `Style not changed: ${e?.message ?? e}`;
-        }
-      };
-      if (args.trim()) await set(args.trim());
-      else if (!styles.length) this.error = 'The styles are known once Claude Code has started';
-      else
-        this.openChoice(
-          'Output style',
-          styles.map(key => ({
-            key,
-            label: key,
-            current: key === (s.session.outputStyle ?? 'default'),
-          })),
-          (row, cx) =>
-            cx.spawn(async cx => {
-              await set(row.key);
-              cx.notify();
-            }),
-          cx
-        );
-    }
-    else if (name === 'add-dir') await this.addFolder(args.trim(), cx);
-    else if (name === 'btw') this.sideQuestion(args.trim(), cx);
-    else if (name === 'usage') {
-      this.sheet = 'usage';
-      this.usageInfo = null;
-      this.sheetFocus.focus();
-      cx.spawn(async cx => {
-        const got = await this.session.ask(
-          { subtype: 'get_usage', skip_behaviors: true },
-          { wait: 25, wake: true }
-        );
-        this.usageInfo = got.ok ? got.data : { error: whyNot(got) };
-        cx.notify();
-      });
-    } else if (name === 'export') await this.exportConversation(args, cx);
-    else if (name === 'stop') await this.stop(cx);
-    else if (name === 'restart')
-      await this.session.restart({ resume: true, reason: 'restart' });
-    else if (name === 'context') {
-      this.sheet = 'context';
-      this.contextInfo = null;
-      this.sheetFocus.focus();
-      cx.spawn(async cx => {
-        const got = await this.session.ask(
-          { subtype: 'get_context_usage' },
-          { wait: 30, wake: true }
-        );
-        this.contextInfo = got.ok ? got.data : { error: whyNot(got) };
-        const u = this.session.state.usage;
-        if (this.contextInfo.maxTokens) {
-          u.context = this.contextInfo.totalTokens ?? u.context;
-          u.window = this.contextInfo.maxTokens;
-        }
-        cx.notify();
-      });
-    }
+    await commandNamed(name)?.run(this, args ?? '', cx);
     cx.notify();
+  }
+
+  // A new process for this pane, and nothing kept of how the old one was drawn: a new
+  // conversation, a copy of this one, one in a worktree.
+  async startOver(options) {
+    this.open.clear();
+    this.cache.clear();
+    await this.session.restart(options);
+    this.sticky();
   }
 
   // Whether a scripted command that changes or answers something is this pane's to carry
@@ -978,26 +747,7 @@ export default class MyClaude extends View {
     return copies <= 1 || this.composer.hasFocus || this.askFocus.is_focused();
   }
 
-  // A short list to pick one of, over the transcript.
-  openChoice(title, rows, onPick, cx) {
-    this.choice = { title, rows, onPick };
-    this.sheet = 'choice';
-    this.sheetPick = Math.max(0, rows.findIndex(r => r.current));
-    this.sheetFocus.focus();
-    cx.notify();
-  }
-
-  pickChoice(index, cx) {
-    const choice = this.choice;
-    const row = choice?.rows[index];
-    if (!row) return;
-    this.sheet = null;
-    this.composer.focus();
-    choice.onPick(row, cx);
-    cx.notify();
-  }
-
-  // -- folders, a question on the side -----------------------------------------------------------
+  // -- folders ---------------------------------------------------------------------------------------
 
   // /cd. Claude Code moves the session; a folder it has never worked in is asked about
   // first (`trusted` is the answer to that question).
@@ -1010,18 +760,16 @@ export default class MyClaude extends View {
       this.error = 'Claude is working: /cd when the turn has ended';
       return cx.notify();
     }
-    this.sheet = this.sheet === 'trust' ? null : this.sheet;
+    if (this.sheet?.what === 'trust') this.sheet = null;
     try {
       const reply = await this.session.send(
         { op: 'cd', path, trusted: trusted ?? null },
         45000
       );
       const r = reply.result ?? {};
-      if (r.status === 'needs_trust') {
-        this.trust = { path, directory: r.directory, root: r.trust_root ?? null };
-        this.sheet = 'trust';
-        this.sheetFocus.focus();
-      } else if (r.status !== 'ok' && !reply.recorded)
+      if (r.status === 'needs_trust')
+        openSheet(this, 'trust', { path, directory: r.directory, root: r.trust_root ?? null }, cx);
+      else if (r.status !== 'ok' && !reply.recorded)
         this.error = r.message ?? `Not moved: ${r.reason ?? r.status ?? 'no answer'}`;
       else {
         // Paths on tool rows are shown relative to the folder.
@@ -1038,11 +786,10 @@ export default class MyClaude extends View {
   // "Trust" on the folder question: for a move (/cd) Claude Code records the answer itself;
   // for the folder a pane starts in, the daemon does, and starts Claude Code.
   async acceptTrust(cx) {
-    const ask = this.trust;
-    if (!ask) return;
+    const ask = this.sheet;
+    if (ask?.what !== 'trust') return;
     if (!ask.start) return this.changeFolder(ask.path, cx, ask.directory);
-    this.sheet = null;
-    this.composer.focus();
+    closeSheet(this, cx);
     try {
       await this.session.send({ op: 'trust', cwd: ask.directory }, 60000);
     } catch (e) {
@@ -1065,82 +812,11 @@ export default class MyClaude extends View {
     cx.notify();
   }
 
-  // /btw: answered from the conversation so far, beside it. While the sheet stays open
-  // the questions before are handed on, so one can follow up.
-  sideQuestion(question, cx) {
-    if (!question) {
-      this.error = 'Usage: /btw <question>';
-      return cx.notify();
-    }
-    if (this.sheet !== 'btw' || !this.btw) this.btw = { items: [] };
-    const thread = this.btw;
-    const history = thread.items
-      .filter(x => x.response)
-      .map(x => ({ question: x.question, response: x.response }));
-    const item = { question, response: null, error: null };
-    thread.items.push(item);
-    this.sheet = 'btw';
-    cx.notify();
-    cx.spawn(async cx => {
-      // A question is the person asking: a sleeping conversation is woken for it.
-      const got = await this.session.ask(
-        { subtype: 'side_question', question, history },
-        { wait: 90, wake: true }
-      );
-      if (got.ok) item.response = got.data.response ?? '';
-      else item.error = `No answer: ${whyNot(got)}`;
-      cx.notify();
-    });
-  }
-
   // -- background work ---------------------------------------------------------------------------
 
+  // The tasks sheet; with an id, that task's output unfolded.
   openTasks(cx, id) {
-    this.sheet = 'tasks';
-    this.sheetFocus.focus();
-    if (id) {
-      this.taskOpen = id;
-      cx.spawn(async cx => this.readTask(id, cx));
-    }
-    cx.notify();
-  }
-
-  toggleTask(id, cx) {
-    this.taskOpen = this.taskOpen === id ? null : id;
-    if (this.taskOpen) cx.spawn(async cx => this.readTask(id, cx));
-    cx.notify();
-  }
-
-  taskLive(id) {
-    return (this.session.state.background ?? []).some(b => b.task_id === id);
-  }
-
-  // The end of a shell task's output; an agent's report is already in the state.
-  async readTask(id, cx) {
-    const task = this.session.state.tasks.get(id);
-    if (task?.kind === 'local_agent' || this.taskReading === id) return;
-    this.taskReading = id;
-    const live = this.taskLive(id);
-    // Read while the sheet is open, once a second: never a reason to start Claude Code.
-    const got = await this.session.ask({ subtype: 'get_task_output', task_id: id }, { wait: 10 });
-    if (got.ok)
-      this.taskOut.set(id, {
-        text: got.data.output ?? '',
-        total: got.data.total_bytes ?? 0,
-        truncated: Boolean(got.data.truncated),
-        live,
-        at: Date.now(),
-      });
-    else if (!this.taskOut.get(id)?.text)
-      this.taskOut.set(id, { error: whyNot(got), at: Date.now() });
-    this.taskReading = null;
-    cx.notify();
-  }
-
-  async stopTask(id, cx) {
-    const got = await this.session.ask({ subtype: 'stop_task', task_id: id }, { wait: 10 });
-    if (!got.ok) this.error = `Could not stop it: ${whyNot(got)}`;
-    cx.notify();
+    openSheet(this, 'tasks', id ? { show: id } : {}, cx);
   }
 
   // What Ctrl+B does in the terminal: a command or agent Claude waits for goes on in the
@@ -1154,72 +830,19 @@ export default class MyClaude extends View {
     cx.notify();
   }
 
-  // -- what Claude Code knows --------------------------------------------------------------------
-
-  // what: a key of INFO (sheets.js): servers, rules, hooks, memory files, the folder's diff.
-  async openInfo(what, cx) {
-    const mine = (this.info = { what, loading: true });
-    this.sheet = 'info';
-    this.sheetFocus.focus();
-    cx.notify();
-    try {
-      if (what === 'agents') {
-        // Known since the session said hello.
-        this.info = { what, data: { agents: this.session.state.agentsInfo ?? [] } };
-        return cx.notify();
-      }
-      const got = await this.session.ask({ subtype: INFO[what].ask }, { wait: 30, wake: true });
-      if (!got.ok) throw new Error(whyNot(got));
-      if (this.info === mine) this.info = { what, data: got.data };
-    } catch (e) {
-      if (this.info === mine) this.info = { what, error: String(e?.message ?? e) };
-    }
-    cx.notify();
-  }
-
-  // A button of such a sheet: the request, then the sheet again with what changed.
-  async infoAction(request, cx) {
-    const got = await this.session.ask(request, { wait: 30, wake: true });
-    if (!got.ok) this.error = `That did not work: ${whyNot(got)}`;
-    if (this.sheet === 'info' && this.info) await this.openInfo(this.info.what, cx);
-    cx.notify();
-  }
-
   // -- rewind ------------------------------------------------------------------------------------
 
   // Back to before a message of the person. With a row, its choices are shown (and which
   // files would change); without, the messages to pick from.
   openRewind(cx, row) {
-    this.sheet = 'rewind';
-    this.sheetPick = 0;
-    this.sheetFocus.focus();
-    this.rewind = row
-      ? { uuid: row.uuid, text: row.text ?? '', files: null, error: null }
-      : null;
-    cx.notify();
-    if (!row) return;
-    const mine = this.rewind;
-    cx.spawn(async cx => {
-      try {
-        const reply = await this.session.send(
-          { op: 'rewind', uuid: row.uuid, dry: true },
-          45000
-        );
-        mine.files = reply.files ?? { canRewind: false };
-        mine.error = reply.files_error ?? reply.files?.error ?? null;
-      } catch (e) {
-        mine.files = { canRewind: false };
-        mine.error = String(e?.message ?? e);
-      }
-      cx.notify();
-    });
+    openSheet(this, 'rewind', row ? { uuid: row.uuid, text: row.text ?? '' } : {}, cx);
   }
 
   // what: "both" | "conversation" | "code" | "fork"
   async doRewind(what, cx) {
-    const r = this.rewind;
-    if (!r || this.rewindBusy) return;
-    this.rewindBusy = what;
+    const r = this.sheet;
+    if (r?.what !== 'rewind' || !r.uuid || r.busy) return;
+    r.busy = what;
     cx.notify();
     try {
       await this.session.send(
@@ -1241,19 +864,17 @@ export default class MyClaude extends View {
         if (!this.composer.text().trim()) this.composer.setText(r.text, cx);
         this.sticky();
       }
-      this.sheet = null;
-      this.rewind = null;
-      this.composer.focus();
+      closeSheet(this, cx);
     } catch (e) {
       this.error = `Could not rewind: ${e?.message ?? e}`;
     }
-    this.rewindBusy = null;
+    r.busy = null;
     cx.notify();
   }
 
   // The conversation as text, the way /export writes it: to the clipboard and to a file
   // in the app's folder on this computer.
-  async exportConversation(_args, cx) {
+  async exportConversation(cx) {
     try {
       // The person asked for the text: a sleeping conversation is woken to give it.
       const got = await this.session.ask(
@@ -1310,10 +931,7 @@ export default class MyClaude extends View {
 
   // Esc from the box with nothing open: a pending prompt gets its "no", else Claude is stopped.
   escape(cx) {
-    if (this.sheet) {
-      this.sheet = null;
-      return cx.notify();
-    }
+    if (this.sheet) return closeSheet(this, cx);
     if (this.find) return closeFind(this, cx);
     const s = this.session.state;
     const ask = s.asks[0];
@@ -1658,59 +1276,14 @@ export default class MyClaude extends View {
   }
 
   // A file of Claude's machine, to look at: read there and shown over the transcript.
-  async openFile(cx, path, line) {
+  openFile(cx, path, line) {
     let abs = String(path);
     const folder = this.cwd ?? this.session.state.session.cwd ?? this.p.cwd ?? '';
     if (abs.startsWith('~/')) {
       const home = this.session.state.session.home ?? homeOf(folder);
       if (home) abs = `${home}${abs.slice(1)}`;
     } else if (!abs.startsWith('/')) abs = `${folder}/${abs.replace(/^\.\//, '')}`;
-    this.file?.state?.release();
-    const mine = (this.file = { path: abs, line: line ?? null, state: null, error: null });
-    this.sheet = 'file';
-    this.sheetFocus.focus();
-    cx.notify();
-    try {
-      const text = await readTextFile(abs, { on: this.session.machine });
-      if (this.file !== mine) return;
-      if (text === null || text === undefined) mine.error = 'This file is not there.';
-      else if (text.includes('\0')) mine.error = 'A binary file: nothing to read here.';
-      else {
-        const t = this.t ?? colors(theme());
-        const ext = /\.([A-Za-z0-9]+)$/.exec(abs)?.[1]?.toLowerCase() ?? 'txt';
-        const shown =
-          text.length > 400000 ? `${text.slice(0, 400000)}\n… (cut here)` : text;
-        mine.state = EditorState.new({
-          language: FILE_LANG[ext] ?? ext,
-          readonly: true,
-          value: shown,
-          font_family: this.font,
-          font_size: 12,
-          syntax: {
-            keyword: t.ansi5,
-            string: t.ansi2,
-            comment: t.dim,
-            function: t.ansi4,
-            type: t.ansi3,
-            number: t.ansi1,
-            constant: t.ansi6,
-          },
-        });
-        if (line && line > 1) {
-          // The cursor on that line brings it into view.
-          let at = 0;
-          for (let n = 1; n < line && at >= 0; n += 1) at = shown.indexOf('\n', at) + 1 || -1;
-          if (at > 0) {
-            const end = shown.indexOf('\n', at);
-            mine.state.set_selected_range({ start: at, end: end < 0 ? shown.length : end });
-          }
-        }
-      }
-    } catch (e) {
-      if (this.file === mine)
-        mine.error = `Cannot show this file: ${String(e?.message ?? e).slice(0, 160)}`;
-    }
-    cx.notify();
+    openSheet(this, 'file', { path: abs, line: line ?? null }, cx);
   }
 
   // Where a message's picture can be drawn from: its copy in the app's home.
@@ -1865,7 +1438,7 @@ export default class MyClaude extends View {
           'history',
           t,
           (_e, cx) => cx.spawn(async cx => this.runLocal('resume', '', cx)),
-          { active: this.sheet === 'resume' }
+          { active: this.sheet?.what === 'resume' }
         ).tooltip('Earlier conversations')
       )
       .child(
@@ -1874,7 +1447,7 @@ export default class MyClaude extends View {
           'info',
           t,
           (_e, cx) => cx.spawn(async cx => this.runLocal('status', '', cx)),
-          { active: this.sheet === 'status' }
+          { active: this.sheet?.what === 'status' }
         ).tooltip('Session')
       );
   }
@@ -2252,14 +1825,6 @@ export default class MyClaude extends View {
       );
   }
 
-  sheetView(t) {
-    return sheetView(this, t);
-  }
-
-  sheetKey(e, cx) {
-    return sheetKey(this, e, cx);
-  }
-
   render(cx) {
     const t = colors(theme());
     this.t = t;
@@ -2588,33 +2153,7 @@ export default class MyClaude extends View {
             )
           )
           .when(Boolean(this.find), el => el.child(findBar(this, t)))
-          .when(Boolean(this.sheet), el =>
-            el.child(
-              v_flex()
-                .id(`${this.key}-veil`)
-                .absolute()
-                .inset_0()
-                .items_center()
-                .pt(24)
-                .px(16)
-                .bg(alpha(t.background, 0.82))
-                .on_mouse_down('left', (_e, cx) => {
-                  this.sheet = null;
-                  cx.notify();
-                })
-                .child(
-                  div()
-                    .w_full()
-                    .max_w(
-                      this.sheet === 'file' || (this.sheet === 'info' && this.info?.what === 'diff')
-                        ? 1040
-                        : 720
-                    )
-                    .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
-                    .child(this.sheetView(t))
-                )
-            )
-          )
+          .when(Boolean(this.sheet), el => el.child(sheetVeil(this, t)))
       )
       .child(
         h_flex()

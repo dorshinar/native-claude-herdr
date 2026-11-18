@@ -9,15 +9,10 @@ import test from 'node:test';
 import { farSide } from './stubs/far.mjs';
 import { realPane } from './stubs/pane.mjs';
 
-const { LOCAL } = await import('../mod/composer.js');
+const { COMMANDS } = await import('../mod/commands.js');
 
 // The sheet that covers the transcript, by name.
-const shown = v =>
-  (v.sheet === 'info'
-    ? v.info?.what
-    : v.sheet === 'screen'
-      ? v.screen?.what
-      : v.sheet) ?? null;
+const shown = v => v.sheet?.what ?? null;
 
 async function typed(text, { fixture } = {}) {
   const far = farSide({ bridge: { sessions: { sessions: [] } } });
@@ -191,7 +186,7 @@ test('every command of the pane: what it sends, runs, opens and says', async () 
 
 test('every command of the pane is in that list', () => {
   const tried = new Set(DOES.map(([text]) => text.slice(1).split(' ')[0]));
-  for (const c of LOCAL) assert.ok(tried.has(c.name), c.name);
+  for (const c of COMMANDS) assert.ok(tried.has(c.name), c.name);
 });
 
 test('a command that needs its argument is completed for it, not run', async () => {
@@ -347,4 +342,128 @@ test('scripted: a command for one pane of a tab is not carried out by the others
   } finally {
     globalThis.__panes = [];
   }
+});
+
+// -- the table itself ------------------------------------------------------------------------------
+
+const { SCRIPTED, TERMINAL_ONLY, commandNamed } = await import('../mod/commands.js');
+const fs = await import('node:fs');
+
+// Claude Code's own commands, as its sessions said them when they started (the answers to
+// `initialize` in the recorded logs): name → aliases.
+function claudeCommands() {
+  const all = new Map();
+  const folder = new URL('../fixtures/', import.meta.url);
+  for (const name of fs.readdirSync(folder).filter(n => n.endsWith('.jsonl')))
+    for (const line of fs.readFileSync(new URL(name, folder), 'utf8').split('\n')) {
+      if (!line.includes('"control_response"') || !line.includes('"commands"')) continue;
+      const answer = JSON.parse(line).d?.response?.response;
+      if (!Array.isArray(answer?.commands) || !answer.models) continue;
+      for (const c of answer.commands)
+        all.set(c.name, new Set([...(all.get(c.name) ?? []), ...(c.aliases ?? [])]));
+    }
+  return all;
+}
+
+test('the table: every command has a name, what the list says of it, and a run', () => {
+  for (const c of COMMANDS) {
+    assert.match(c.name, /^[a-z][a-z-]*$/, c.name);
+    assert.equal(typeof c.run, 'function', `${c.name}: run`);
+    assert.ok(c.description && c.description.length < 90, `${c.name}: description`);
+    assert.equal(typeof c.hint, 'string', `${c.name}: hint`);
+    // "<…>" must be given, "[…]" may be: the box completes the one and runs the other.
+    assert.match(c.hint, /^$|^<[^>]+>$|^\[[^\]]+\]$/, `${c.name}: hint`);
+    for (const alias of c.aliases ?? []) assert.match(alias, /^[a-z][a-z-]*$/, alias);
+    assert.deepEqual(
+      Object.keys(c).filter(k => !['name', 'aliases', 'description', 'hint', 'run'].includes(k)),
+      [],
+      c.name
+    );
+  }
+});
+
+test('no two commands share a name or an alias, and each is found by any of them', () => {
+  const names = COMMANDS.flatMap(c => [c.name, ...(c.aliases ?? [])]);
+  assert.deepEqual(
+    names.filter((n, i) => names.indexOf(n) !== i),
+    []
+  );
+  for (const c of COMMANDS)
+    for (const n of [c.name, ...(c.aliases ?? [])]) assert.equal(commandNamed(n), c, n);
+  assert.equal(commandNamed('compact'), undefined);
+  assert.equal(commandNamed('toString'), undefined);
+});
+
+test('what the pane takes from Claude Code is meant: every name and alias it shadows', () => {
+  const theirs = claudeCommands();
+  assert.ok(theirs.size > 50, `commands read from the recordings: ${theirs.size}`);
+  // A name or alias of the pane that is also Claude Code's → the command of Claude Code's
+  // it stands in front of.
+  const shadows = {};
+  for (const c of COMMANDS)
+    for (const n of [c.name, ...(c.aliases ?? [])])
+      for (const [name, aliases] of theirs) if (n === name || aliases.has(n)) shadows[n] = name;
+  assert.deepEqual(shadows, {
+    clear: 'clear',
+    new: 'clear',
+    reset: 'clear',
+    model: 'model',
+    'output-style': 'output-style',
+    mcp: 'mcp',
+    agents: 'agents',
+    context: 'context',
+    usage: 'usage',
+    cost: 'usage',
+    config: 'config',
+    settings: 'config',
+    // Claude Code's /stats is its /usage; here it is a sheet of its own: the activity of
+    // many days, which Claude Code shows on a tab of that screen.
+    stats: 'usage',
+    color: 'color',
+    rename: 'rename',
+    name: 'rename',
+  });
+  // Where the pane answers a command of Claude Code's, it answers every alias of it too,
+  // with the same command: "/settings" must not go one way and "/config" another.
+  const apart = { stats: 'stats' };
+  for (const [n, name] of Object.entries(shadows))
+    if (commandNamed(name))
+      for (const alias of theirs.get(name)) {
+        assert.ok(commandNamed(alias), `/${alias} (Claude Code's /${name}) is not the pane's`);
+        assert.equal(commandNamed(alias).name, apart[alias] ?? commandNamed(name).name, alias);
+      }
+});
+
+test('the names that are only screens of the terminal are not the pane\'s', () => {
+  for (const name of TERMINAL_ONLY) assert.equal(commandNamed(name), undefined, name);
+});
+
+test('the "/" list and /help read the table', async () => {
+  farSide();
+  const { v, cx } = await realPane({ fixture: 'tools.jsonl' });
+  const list = v.composer.commands();
+  const mine = list.filter(c => c.source === 'pane');
+  assert.deepEqual(mine.map(c => c.name), COMMANDS.map(c => c.name));
+  // One of Claude Code's that the pane answers is listed once, as the pane's.
+  for (const name of ['usage', 'clear', 'config', 'model'])
+    assert.deepEqual(list.filter(c => c.name === name).map(c => c.source), ['pane'], name);
+  // Its others are listed too.
+  assert.ok(list.some(c => c.name === 'compact' && c.source === 'claude'));
+  await v.runLocal('help', '', cx);
+  const { sheetView } = await import('../mod/sheet.js');
+  const { texts, theme } = await import('./stubs/tree.mjs');
+  const help = texts(sheetView(v, theme)).join('\n');
+  for (const c of COMMANDS)
+    assert.ok(help.includes(`\`/${c.name}${c.hint ? ` ${c.hint}` : ''}\` ${c.description}`), c.name);
+});
+
+test('scripted: every entry is a function, an unknown name is nothing, an argument may hold colons', async () => {
+  for (const [name, run] of Object.entries(SCRIPTED)) assert.equal(typeof run, 'function', name);
+  const { far, v } = await scripted('nothing-of-the-kind:x');
+  assert.deepEqual(far.asked, []);
+  assert.equal(v.error, null);
+  // Without their argument these do nothing.
+  for (const name of ['fill', 'attach', 'open', 'sheet', 'scroll', 'file', 'usage'])
+    assert.deepEqual((await scripted(name)).far.asked, [], name);
+  assert.equal((await scripted('constructor')).v.error, null);
 });

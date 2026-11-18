@@ -129,19 +129,26 @@ test('every card draws at the moment it asks', async () => {
 
 test('every sheet draws, empty and with a conversation', async () => {
   const { createState, applyLines } = await mod('store');
-  const { SHEETS, INFO, sheetView } = await mod('sheets');
+  // Their modules add them to the registry: the pane's own sheets and the screens'.
+  await mod('sheets');
+  await mod('screens');
+  const { SHEETS, sheetView, sheetVeil, sheetKey } = await mod('sheet');
+  const { STATES } = await import('./stubs/sheet-data.mjs');
+  assert.ok(Object.keys(SHEETS).length >= 25, Object.keys(SHEETS).join(' '));
   const empty = createState();
   const full = createState();
-  applyLines(full, linesOf('tools.jsonl').join('\n'));
-  for (const state of [empty, full]) {
-    for (const sheet of Object.keys(SHEETS))
-      sheetView(pane(state, { sheet }), chain());
-    for (const what of Object.keys(INFO))
-      for (const info of [
-        { what, loading: true },
-        { what, error: 'no' },
-        { what, data: {} },
-      ])
-        sheetView(pane(state, { sheet: 'info', info }), chain());
-  }
+  applyLines(full, linesOf('background.jsonl').join('\n'));
+  const every = [{}, { loading: true }, { asleep: true }, { asleep: true, handedOff: true }, { error: 'no' }, { data: {} }];
+  for (const state of [empty, full])
+    for (const what of Object.keys(SHEETS)) {
+      assert.ok(STATES[what]?.length, `no state with data for the sheet ${what}`);
+      for (const own of [...every, ...STATES[what]]) {
+        const kept = own.kept ?? {};
+        const v = pane(state, { kept: { [what]: kept }, sheet: { what, pick: 0, ...own, kept } });
+        sheetView(v, chain());
+        sheetVeil(v, chain());
+        // A key the sheet does not know is nothing to it (asked of a sheet as it is opened).
+        if (STATES[what].includes(own)) sheetKey(v, { key: 'f9' }, chain());
+      }
+    }
 });

@@ -27,6 +27,7 @@ test("the header shortens the folder with the home of Claude's machine, not this
 // -- an answer that does not come ------------------------------------------------------------------
 
 const { LOST, REFUSED, TIMEOUT } = await import('./stubs/far.mjs');
+const { stopTask } = await import('../mod/sheets.js');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const later = ms => Date.now() + ms;
 
@@ -83,7 +84,7 @@ test('a mode or a model is the person asking: a sleeping conversation is woken f
 test('stopping a task, moving one to the background: no answer is said, not taken for done', async () => {
   farSide({ control: { stop_task: TIMEOUT, background_tasks: TIMEOUT } });
   const { v, cx } = await realPane();
-  await v.stopTask('t1', cx);
+  await stopTask(v, 't1', cx);
   assert.equal(v.error, 'Could not stop it: no answer');
   v.error = null;
   await v.toBackground(null, cx);
@@ -92,7 +93,7 @@ test('stopping a task, moving one to the background: no answer is said, not take
   const far = farSide({ daemon: 'dead' });
   const asleep = await realPane();
   await asleep.v.toBackground(null, asleep.cx);
-  await asleep.v.stopTask('t1', asleep.cx);
+  await stopTask(asleep.v, 't1', asleep.cx);
   assert.equal(far.started(), false);
   assert.equal(asleep.v.error, 'Could not stop it: the conversation is asleep');
 });

@@ -14,6 +14,7 @@ import {
 import { div, image } from 'gpui-kit';
 import { appHome, checking, exec, window as appWindow } from 'herdr';
 
+import { COMMANDS, TERMINAL_ONLY, commandNamed } from './commands.js';
 import { promptsWith } from './find.js';
 import { findKeystroke, openFind } from './findbar.js';
 import { baseName, oneLine, tokens } from './format.js';
@@ -43,7 +44,6 @@ import {
   stepHistory,
   windowTop,
 } from './input.js';
-import { SCREEN_COMMANDS } from './screens-text.js';
 import { isBusy } from './store.js';
 import { ansiRuns } from './tools.js';
 import { upload } from './transport.js';
@@ -101,210 +101,6 @@ function bindKeys(cx) {
   cx.bind_keys(keys);
   keysBound = true;
 }
-
-// Commands the pane answers itself; the rest go to Claude Code as typed.
-// Claude Code commands that are screens of its terminal UI and not offered to a host.
-const SCREENS = new Set([
-  'bug', 'doctor', 'feedback', 'ide',
-  'install-github-app', 'login', 'logout', 'mobile', 'powerup',
-  'privacy-settings', 'remote-env',
-  'statusline', 'teleport', 'terminal-setup', 'theme', 'vim',
-  'workflows',
-]);
-
-export const LOCAL = [
-  {
-    name: 'clear',
-    aliases: ['new', 'reset'],
-    description: 'Start a new conversation in this pane',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'resume',
-    description: 'Pick an earlier conversation of this folder',
-    hint: '[session id]',
-    local: true,
-  },
-  {
-    name: 'continue',
-    description: "Go on with the folder's most recent other conversation",
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'model',
-    description: 'Choose the model',
-    hint: '[model]',
-    local: true,
-  },
-  {
-    name: 'mode',
-    description: 'Choose how much Claude asks before acting',
-    hint: '[mode]',
-    local: true,
-  },
-  {
-    name: 'cd',
-    description: 'Move this conversation to another folder',
-    hint: '<folder>',
-    local: true,
-  },
-  {
-    name: 'add-dir',
-    description: 'Let Claude work in one more folder',
-    hint: '<folder>',
-    local: true,
-  },
-  {
-    name: 'btw',
-    description: 'Ask a side question without interrupting Claude',
-    hint: '<question>',
-    local: true,
-  },
-  {
-    name: 'worktree',
-    description: 'Start a new conversation in a git worktree of its own',
-    hint: '[name]',
-    local: true,
-  },
-  {
-    name: 'output-style',
-    description: 'Choose how Claude writes',
-    hint: '[style]',
-    local: true,
-  },
-  {
-    name: 'copy',
-    description: "Copy Claude's last answer",
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'terminal',
-    description: 'Continue this conversation in a terminal beside the pane',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'rewind',
-    aliases: ['checkpoint', 'undo'],
-    description: 'Go back to before one of your messages: code, conversation or both',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'fork',
-    aliases: ['branch'],
-    description: 'Continue in a copy of this conversation; this one stays in /resume',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'export',
-    description: 'Copy the whole conversation as text, and save it to a file',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'tasks',
-    aliases: ['bashes'],
-    description: 'Background commands and agents: output, stop',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'background',
-    aliases: ['bg'],
-    description: 'Let what Claude waits for go on in the background',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'diff',
-    description: 'What changed in the folder (git)',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'mcp',
-    description: 'MCP servers: state, reconnect, turn off',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'permissions',
-    aliases: ['allowed-tools'],
-    description: 'The permission rules in force',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'hooks',
-    description: 'The hooks in force',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'skills',
-    description: 'The skills of this session and what they cost in context',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'agents',
-    description: 'The agents Claude can start here',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'memory',
-    description: 'Memory files: open one to read it',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'context',
-    description: 'What fills the context window',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'usage',
-    aliases: ['cost'],
-    description: 'Cost and tokens of this session, plan limits',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'status',
-    description: "Show the session's facts",
-    hint: '',
-    local: true,
-  },
-  // What Claude Code draws as screens of its terminal: the pane's own sheets (screens.js).
-  ...SCREEN_COMMANDS,
-  {
-    name: 'help',
-    description: 'Keys and commands of this pane',
-    hint: '',
-    local: true,
-  },
-  { name: 'stop', description: 'Stop Claude', hint: '', local: true },
-  {
-    name: 'exit',
-    aliases: ['quit'],
-    description: 'Put the conversation to sleep (the next message wakes it)',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'restart',
-    description: 'Restart Claude Code and continue this conversation',
-    hint: '',
-    local: true,
-  },
-];
 
 // A status line's text as lines of coloured runs, worked out once per text.
 function cachedRuns(composer, text) {
@@ -500,10 +296,9 @@ export class Composer {
       aliases: c.aliases ?? [],
       source: c.plugin ? c.plugin : c.builtin ? 'claude' : 'skill',
     }));
-    const names = new Set(LOCAL.flatMap(c => [c.name, ...(c.aliases ?? [])]));
     return [
-      ...LOCAL.map(c => ({ ...c, source: 'pane', order: 1 })),
-      ...live.filter(c => !names.has(c.name)),
+      ...COMMANDS.map(c => ({ ...c, source: 'pane', order: 1 })),
+      ...live.filter(c => !commandNamed(c.name)),
     ];
   }
 
@@ -974,7 +769,7 @@ export class Composer {
       // A command that takes arguments is completed for them; one that takes none runs.
       if (
         picked.hint &&
-        (!picked.local || picked.hint.startsWith('<')) &&
+        (picked.source !== 'pane' || picked.hint.startsWith('<')) &&
         text.trim() !== `/${picked.name}`
       )
         return this.complete(picked, cx);
@@ -1012,17 +807,14 @@ export class Composer {
     }
     const command = commandOf(text);
     if (command && !files.length) {
-      const local = LOCAL.find(
-        c => c.name === command.name || (c.aliases ?? []).includes(command.name)
-      );
-      if (local) {
+      if (commandNamed(command.name)) {
         this.clear(cx);
-        return this.v.runLocal(local.name, command.args, cx);
+        return this.v.runLocal(command.name, command.args, cx);
       }
       // A command that only draws a screen in the terminal has nothing to answer with
       // here: say so, and how to get to it.
       const known = (this.session.state.commands ?? []).some(c => c.name === command.name);
-      if (!known && SCREENS.has(command.name)) {
+      if (!known && TERMINAL_ONLY.has(command.name)) {
         this.clear(cx);
         this.error = `/${command.name} opens a screen in the terminal. /terminal continues this conversation there.`;
         cx.notify();

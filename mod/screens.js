@@ -1,12 +1,9 @@
 // Sheets for the Claude Code commands that are screens of its terminal UI, which a
 // headless session cannot draw: /plugin, /todos, /config, /sandbox, /chrome,
 // /release-notes, /stats, and the two that only needed a question asked first, /color and
-// /rename. What they say is worked out in screens-text.js; here it is asked for and drawn.
-//
-// Nothing here wakes a sleeping conversation by itself: what the pane or the bridge knows
-// is shown at once, and what only a running Claude Code can tell is asked of one that
-// runs. A sheet that needs it says so and offers to wake it.
-import { h_flex, v_flex, Input, InputState, TextView } from 'gpui-base';
+// /rename. What they say is worked out in screens-text.js; here are their entries of the
+// sheets' registry (sheet.js): what each reads when it opens, and how it is drawn.
+import { h_flex, v_flex, Input, InputState } from 'gpui-base';
 import { div } from 'gpui-kit';
 
 import { ago, oneLine, tokens } from './format.js';
@@ -23,51 +20,18 @@ import {
   statsSummary,
   todoRows,
 } from './screens-text.js';
+import { closeSheet, defineSheets, factRows, openSheet, quiet } from './sheet.js';
+import { openChoice } from './sheets.js';
 import { b64 } from './transport.js';
 import { SIZE, alpha, icon, textButton, prose } from './ui.js';
 
-const TITLES = {
-  plugin: 'Plugins',
-  todos: 'To-do list',
-  config: 'Settings',
-  sandbox: 'Sandbox',
-  chrome: 'Claude in Chrome',
-  'release-notes': 'Release notes',
-  stats: 'Activity',
-  rename: 'Name this conversation',
-};
-// The request whose answer a sheet is drawn from.
-const ASKS = {
-  config: 'get_settings',
-  sandbox: 'get_sandbox_dialog',
-  chrome: 'get_chrome_dialog',
-};
 const NOTES_PAGE = 'https://code.claude.com/docs/en/changelog';
 const NOTES_STEP = 3; // versions shown, and added by "older"
 
-export function isScreen(name) {
-  return name === 'color' || name in TITLES;
-}
-
-// -- asking --------------------------------------------------------------------------------------
-
 const folderOf = v => v.cwd ?? v.session.state.session.cwd ?? v.p.cwd ?? null;
 
-function show(v, screen, cx) {
-  v.screen = screen;
-  v.sheet = 'screen';
-  v.sheetFocus.focus();
-  cx.notify();
-  return screen;
-}
-
-function close(v, cx) {
-  v.sheet = null;
-  v.composer.focus();
-  cx.notify();
-}
-
-async function say(v, text, cx) {
+// A command that is Claude Code's own to do, sent as typed.
+export async function say(v, text, cx) {
   try {
     await v.session.user({ text });
   } catch (e) {
@@ -76,61 +40,30 @@ async function say(v, text, cx) {
   cx.notify();
 }
 
-// The pane's answer to one of these commands. With an argument, /config, /color and
-// /rename are Claude Code's own to do: the text goes to it as typed.
-export async function openScreen(v, name, args, cx) {
-  const given = String(args ?? '').trim();
-  if (name === 'color') {
-    if (given) return say(v, `/color ${given}`, cx);
-    const now = v.session.state.session.color ?? null;
-    return v.openChoice(
-      'Color of this conversation',
-      [
-        {
-          key: 'default',
-          label: 'default',
-          about: 'no color',
-          tone: v.t?.dim,
-          current: !now,
-        },
-        ...COLORS.map(c => ({
-          key: c,
-          label: c,
-          tone: colorTone(c, v.t ?? {}),
-          current: c === now,
-        })),
-      ],
-      (row, cx) => cx.spawn(async cx => say(v, `/color ${row.key}`, cx)),
-      cx
-    );
-  }
-  if (name === 'rename') {
-    if (given) return say(v, `/rename ${given}`, cx);
-    return openRename(v, cx);
-  }
-  if (name === 'config' && given) return say(v, `/config ${given}`, cx);
-  const screen = show(v, { what: name, loading: true }, cx);
-  if (ASKS[name]) return loadAsked(v, screen, cx, false);
-  if (name === 'plugin') return loadPlugins(v, screen, cx);
-  if (name === 'todos') return loadTodos(v, screen, cx);
-  if (name === 'release-notes') return loadNotes(v, screen, cx, {});
-  if (name === 'stats') return loadStats(v, screen, cx);
-}
-
-async function loadAsked(v, screen, cx, wake) {
-  screen.loading = true;
-  screen.asleep = false;
-  screen.error = null;
-  cx.notify();
-  const got = await v.session.ask({ subtype: ASKS[screen.what] }, { wake, wait: 25 });
-  if (got.asleep) screen.asleep = true;
-  else if (got.error) screen.error = got.error;
-  else {
-    screen.data = got.data;
-    if (screen.what === 'config') screen.groups = configGroups(got.data);
-  }
-  screen.loading = false;
-  cx.notify();
+// /color: the colours to pick from; the pick goes to Claude Code as its own command.
+export function pickColor(v, cx) {
+  const now = v.session.state.session.color ?? null;
+  openChoice(
+    v,
+    'Color of this conversation',
+    [
+      {
+        key: 'default',
+        label: 'default',
+        about: 'no color',
+        tone: v.t?.dim,
+        current: !now,
+      },
+      ...COLORS.map(c => ({
+        key: c,
+        label: c,
+        tone: colorTone(c, v.t ?? {}),
+        current: c === now,
+      })),
+    ],
+    (row, cx) => cx.spawn(async cx => say(v, `/color ${row.key}`, cx)),
+    cx
+  );
 }
 
 // -- plugins -------------------------------------------------------------------------------------
@@ -139,7 +72,6 @@ async function loadPlugins(v, screen, cx) {
   const s = v.session.state;
   screen.loaded ??= s.session.plugins?.length ? s.session.plugins : null;
   screen.details ??= new Map();
-  screen.loading = false;
   cx.notify();
   if (v.session.recorded) return;
   screen.reading = true;
@@ -262,8 +194,6 @@ async function togglePlugin(v, screen, row, cx) {
 // -- tasks, notes, activity ----------------------------------------------------------------------
 
 async function loadTodos(v, screen, cx) {
-  screen.loading = false;
-  cx.notify();
   const id = v.session.state.session.id;
   if (!id || v.session.recorded) return;
   // Without an answer the conversation's own tool calls say enough.
@@ -307,32 +237,28 @@ async function loadStats(v, screen, cx) {
 // -- a name --------------------------------------------------------------------------------------
 
 // The field is made here, in a command's handler: the kit lets no state be made while
-// drawing. One field serves the pane for as long as it lives.
-function openRename(v, cx) {
-  if (!v.renameInput) {
+// drawing. One field serves the pane for as long as it lives (the sheet keeps it).
+export function openRename(v, cx) {
+  const sheet = openSheet(v, 'rename', {}, cx);
+  if (!sheet.kept.input) {
     const input = InputState.new({ placeholder: 'Empty: Claude picks a name' });
     input.on('submit', (_e, cx) => cx.spawn(async cx => submitRename(v, cx)));
-    v.renameInput = input;
+    sheet.kept.input = input;
   }
   const title = v.session.state.session.title ?? '';
-  v.renameInput.set_value(title);
-  v.renameInput.set_selected_range({ start: 0, end: title.length });
-  show(v, { what: 'rename' }, cx);
-  cx.timer.after(40, () => v.renameInput.focus());
+  sheet.kept.input.set_value(title);
+  sheet.kept.input.set_selected_range({ start: 0, end: title.length });
+  cx.timer.after(40, () => sheet.kept.input.focus());
 }
 
 async function submitRename(v, cx) {
-  if (v.sheet !== 'screen' || v.screen?.what !== 'rename') return;
-  const name = oneLine(v.renameInput.value(), 200);
-  close(v, cx);
+  if (v.sheet?.what !== 'rename') return;
+  const name = oneLine(v.sheet.kept.input.value(), 200);
+  closeSheet(v, cx);
   await say(v, name ? `/rename ${name}` : '/rename', cx);
 }
 
 // -- drawing -------------------------------------------------------------------------------------
-
-function quiet(t, text) {
-  return div().p(16).text_size(SIZE.small).text_color(t.dim).child(text);
-}
 
 function small(t, text) {
   return div().px(12).py(8).text_size(SIZE.tiny).text_color(t.dim).child(text);
@@ -355,55 +281,6 @@ function heading(t, title, note) {
     )
     .when(Boolean(note), el =>
       el.child(div().text_size(SIZE.tiny).text_color(t.dim).child(note))
-    );
-}
-
-// Name and value, one under the other: the value wraps.
-function factRows(v, t, key, rows, width = 150) {
-  return v_flex()
-    .w_full()
-    .px(12)
-    .py(8)
-    .gap(4)
-    .children(
-      rows.map(([name, value], index) =>
-        h_flex()
-          .id(`${v.key}-scr-${key}-${index}`)
-          .w_full()
-          .gap(12)
-          .items_start()
-          .text_size(SIZE.small)
-          .child(div().w(width).flex_none().text_color(t.dim).child(name))
-          .child(
-            div()
-              .flex_1()
-              .min_w(0)
-              .text_color(t.foreground)
-              .child(String(value))
-          )
-      )
-    );
-}
-
-function asleep(v, t, screen, what) {
-  return v_flex()
-    .w_full()
-    .p(16)
-    .gap(10)
-    .child(
-      div()
-        .text_size(SIZE.small)
-        .text_color(t.dim)
-        .child(
-          `This conversation is asleep, and only a running Claude Code can tell ${what}.`
-        )
-    )
-    .child(
-      h_flex().child(
-        textButton(`${v.key}-scr-wake`, 'Wake it and ask', t, (_e, cx) =>
-          cx.spawn(async cx => loadAsked(v, screen, cx, true))
-        )
-      )
     );
 }
 
@@ -1071,7 +948,7 @@ function statsBody(v, t, screen) {
 }
 
 function renameBody(v, t) {
-  const input = v.renameInput;
+  const input = v.sheet.kept.input;
   if (!input) return quiet(t, '');
   return v_flex()
     .w_full()
@@ -1116,7 +993,7 @@ function renameBody(v, t) {
         )
         .child(
           textButton(`${v.key}-scr-name-no`, 'Cancel', t, (_e, cx) =>
-            close(v, cx)
+            closeSheet(v, cx)
           )
         )
         .child(
@@ -1128,91 +1005,104 @@ function renameBody(v, t) {
     );
 }
 
-// What sheets.js frames for the sheet named "screen": { title, body, actions }.
-export function screenSheet(v, t) {
-  const screen = v.screen;
-  const what = screen?.what;
-  const title = TITLES[what] ?? '';
-  if (!screen) return { title, body: quiet(t, ''), actions: [] };
-  if (what === 'rename') return { title, body: renameBody(v, t), actions: [] };
-  const actions = [];
-  if (what === 'plugin')
-    actions.push(
+// -- the registry --------------------------------------------------------------------------------
+
+const FAR = "Reading on Claude's machine…";
+
+defineSheets({
+  plugin: {
+    title: 'Plugins',
+    load: (v, cx, sheet) => loadPlugins(v, sheet, cx),
+    actions: (v, t) => [
       textButton(
         `${v.key}-scr-pl-reload`,
-        screen.busy === 'plugins' ? 'Reloading…' : 'Reload plugins',
+        v.sheet.busy === 'plugins' ? 'Reloading…' : 'Reload plugins',
         t,
-        (_e, cx) => cx.spawn(async cx => reloadPlugins(v, screen, cx, false))
+        (_e, cx) => cx.spawn(async cx => reloadPlugins(v, v.sheet, cx, false))
       ),
       textButton(
         `${v.key}-scr-pl-skills`,
-        screen.busy === 'skills' ? 'Reloading…' : 'Reload skills',
+        v.sheet.busy === 'skills' ? 'Reloading…' : 'Reload skills',
         t,
-        (_e, cx) => cx.spawn(async cx => reloadSkills(v, screen, cx))
-      )
-    );
-  // The keys /config takes are Claude Code's to list: a bare /config, sent as typed, is
-  // answered with them in the conversation, and the sheet shows them from there.
-  if (
-    what === 'config' &&
-    screen.groups &&
-    !configKeys(v.session.state.items).length
-  )
-    actions.push(
-      textButton(
-        `${v.key}-scr-set-keys`,
-        screen.asked ? 'Asking…' : 'What can be set',
-        t,
-        (_e, cx) => {
-          if (screen.asked) return;
-          screen.asked = true;
-          cx.spawn(async cx => say(v, '/config', cx));
-        }
-      )
-    );
-  if (what === 'release-notes')
-    actions.push(
+        (_e, cx) => cx.spawn(async cx => reloadSkills(v, v.sheet, cx))
+      ),
+    ],
+    body: (v, t) => pluginBody(v, t, v.sheet),
+  },
+  todos: {
+    title: 'To-do list',
+    load: (v, cx, sheet) => loadTodos(v, sheet, cx),
+    body: (v, t) => todosBody(v, t, v.sheet),
+  },
+  config: {
+    title: 'Settings',
+    ask: { subtype: 'get_settings' },
+    wait: 25,
+    tells: 'its settings',
+    took(_v, sheet) {
+      sheet.groups = configGroups(sheet.data);
+    },
+    // The keys /config takes are Claude Code's to list: a bare /config, sent as typed, is
+    // answered with them in the conversation, and the sheet shows them from there.
+    actions(v, t) {
+      const sheet = v.sheet;
+      if (!sheet.groups || configKeys(v.session.state.items).length) return [];
+      return [
+        textButton(
+          `${v.key}-scr-set-keys`,
+          sheet.asked ? 'Asking…' : 'What can be set',
+          t,
+          (_e, cx) => {
+            if (sheet.asked) return;
+            sheet.asked = true;
+            cx.spawn(async cx => say(v, '/config', cx));
+          }
+        ),
+      ];
+    },
+    body: (v, t) => configBody(v, t, v.sheet),
+  },
+  sandbox: {
+    title: 'Sandbox',
+    ask: { subtype: 'get_sandbox_dialog' },
+    wait: 25,
+    tells: 'its sandbox',
+    body: (v, t) => sandboxBody(v, t, v.sheet),
+  },
+  chrome: {
+    title: 'Claude in Chrome',
+    ask: { subtype: 'get_chrome_dialog' },
+    wait: 25,
+    body: (v, t) => chromeBody(v, t, v.sheet),
+  },
+  'release-notes': {
+    title: 'Release notes',
+    waiting: FAR,
+    load: (v, cx, sheet) => loadNotes(v, sheet, cx, {}),
+    actions: (v, t) => [
       textButton(
         `${v.key}-scr-note-fetch`,
-        screen.busy === 'fetch' ? 'Fetching…' : 'Fetch the latest',
+        v.sheet.busy === 'fetch' ? 'Fetching…' : 'Fetch the latest',
         t,
-        (_e, cx) =>
-          cx.spawn(async cx => loadNotes(v, screen, cx, { fetch: true }))
+        (_e, cx) => cx.spawn(async cx => loadNotes(v, v.sheet, cx, { fetch: true }))
       ),
       textButton(`${v.key}-scr-note-web`, 'Open in the browser', t, (_e, cx) =>
         cx.open_url(NOTES_PAGE)
-      )
-    );
-  let body;
-  if (screen.loading)
-    body = quiet(
-      t,
-      ASKS[what] ? 'Asking Claude Code…' : "Reading on Claude's machine…"
-    );
-  else if (screen.asleep)
-    body = asleep(
-      v,
-      t,
-      screen,
-      what === 'config'
-        ? 'its settings'
-        : what === 'sandbox'
-          ? 'its sandbox'
-          : 'this'
-    );
-  else if (screen.error) body = quiet(t, `Not available: ${screen.error}`);
-  else if (what === 'config') body = configBody(v, t, screen);
-  else if (what === 'sandbox') body = sandboxBody(v, t, screen);
-  else if (what === 'chrome') body = chromeBody(v, t, screen);
-  else if (what === 'plugin') body = pluginBody(v, t, screen);
-  else if (what === 'todos') body = todosBody(v, t, screen);
-  else if (what === 'release-notes')
-    body = screen.data?.missing
-      ? quiet(
-          t,
-          'Claude Code keeps no release notes on this machine. "Fetch the latest" gets them from where it would.'
-        )
-      : notesBody(v, t, screen);
-  else body = statsBody(v, t, screen);
-  return { title, body, actions };
-}
+      ),
+    ],
+    body: (v, t) =>
+      v.sheet.data?.missing
+        ? quiet(
+            t,
+            'Claude Code keeps no release notes on this machine. "Fetch the latest" gets them from where it would.'
+          )
+        : notesBody(v, t, v.sheet),
+  },
+  stats: {
+    title: 'Activity',
+    waiting: FAR,
+    load: (v, cx, sheet) => loadStats(v, sheet, cx),
+    body: (v, t) => statsBody(v, t, v.sheet),
+  },
+  rename: { title: 'Name this conversation', body: renameBody },
+});

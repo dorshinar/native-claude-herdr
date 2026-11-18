@@ -3,68 +3,6 @@
 // colour. Pure (no host calls), so it runs under node for the tests; screens.js draws it.
 import { cut, plural, span } from './format.js';
 
-// The pane's own commands for those screens (composer.js lists them with the others).
-export const SCREEN_COMMANDS = [
-  {
-    name: 'plugin',
-    aliases: ['plugins'],
-    description: 'The plugins of this session: what each brings, reload',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'todos',
-    description: "Claude's task list for this conversation",
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'config',
-    aliases: ['settings'],
-    description: 'The settings in force; key=value sets one',
-    hint: '[key=value]',
-    local: true,
-  },
-  {
-    name: 'sandbox',
-    description: 'How the commands Claude runs are sandboxed',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'chrome',
-    description: 'Claude in Chrome: installed, connected',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'release-notes',
-    description: "What changed in Claude Code's versions",
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'stats',
-    description:
-      'Your Claude Code activity: sessions, messages, tokens by model',
-    hint: '',
-    local: true,
-  },
-  {
-    name: 'color',
-    description: "This conversation's color (the mark in the header)",
-    hint: '[color]',
-    local: true,
-  },
-  {
-    name: 'rename',
-    aliases: ['name'],
-    description: 'Name this conversation',
-    hint: '[name]',
-    local: true,
-  },
-];
-
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 // -- the session's colour ------------------------------------------------------------------------

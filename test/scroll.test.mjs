@@ -622,6 +622,14 @@ test('scroll: closing the find bar leaves no stale hold', () => {
   assert.equal(last.following, true);
   assert.equal(last.wantEnd, true);
   holds(last, 'closed at the end');
+  // Closed before anything was laid out: nothing is concluded from no heights.
+  const early = new Scroll();
+  early.window(200);
+  early.goTo(199);
+  early.holdHere();
+  early.release(VIEW);
+  assert.equal(early.following, false);
+  assert.equal(early.room, false);
   // Not while newer rows are left out, and a walk by keys keeps its room.
   const walk = laid();
   walk.goTo(199);

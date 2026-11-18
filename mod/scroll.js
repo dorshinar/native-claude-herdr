@@ -87,6 +87,7 @@ export class Scroll {
     this.from = child ?? 0;
   }
 
+  // No longer following, wherever the view is: nothing sends it to the end from here on.
   leave() {
     this.following = false;
     this.wantEnd = false;
@@ -213,7 +214,9 @@ export class Scroll {
     this.room = false;
     if (this.endRoom) return; // a walk by keys keeps the room
     if (this.from !== null) {
-      this.away = sum(this.heights, this.from) - viewH;
+      const under = sum(this.heights, this.from);
+      if (!under) return; // not laid out yet: the wheel's next turn works it out
+      this.away = under - viewH;
       this.from = null;
     }
     this.away = Math.max(0, this.away - this.extra);

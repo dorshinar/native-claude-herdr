@@ -86,10 +86,17 @@ function frame(v, t, title, body, { bare = false, wide = false, actions = [] } =
         : div()
             .id(`${v.key}-sheet-body`)
             .w_full()
-            .max_h(Math.max(180, Math.round((v.size.height || 700) * 0.66)))
+            .max_h(roomFor(v))
             .overflow_y_scrollbar()
             .child(body)
     );
+}
+
+// The height a sheet's body may take: what the transcript's area has, less the sheet's
+// own head and the air around it.
+function roomFor(v) {
+  const area = v.viewH || (v.size.height || 700) * 0.7;
+  return Math.max(160, Math.round(area - 84));
 }
 
 function quiet(t, text) {
@@ -1323,7 +1330,7 @@ function infoSheet(v, t) {
 
 function fileSheet(v, t) {
   const f = v.file;
-  const height = Math.max(200, Math.round((v.size.height || 700) * 0.72));
+  const height = roomFor(v);
   const body = !f
     ? quiet(t, 'No file.')
     : f.error

@@ -475,6 +475,16 @@ function assistant(state, message, parent, at, wrapper) {
     );
   }
   const mid = message.id ?? `m${state.seq}`;
+  // How full the context is, from the whole message too: a pane that opens later is not
+  // given the stream it was first counted from.
+  const used = message.usage;
+  if (!parent && used && message.model !== '<synthetic>') {
+    const total =
+      (used.input_tokens ?? 0) +
+      (used.cache_read_input_tokens ?? 0) +
+      (used.cache_creation_input_tokens ?? 0);
+    if (total > 0) state.usage.context = total;
+  }
   for (const block of Array.isArray(message.content) ? message.content : []) {
     const index = state.blockCount.get(mid) ?? 0;
     state.blockCount.set(mid, index + 1);

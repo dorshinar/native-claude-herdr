@@ -11,7 +11,8 @@ import { h_flex, v_flex, EditorState, InputState, ScrollHandle, TextView } from 
 //
 // Commands (keys.json: "<key>": "my-claude.<command>"; they reach the shown panes):
 //   focus, send, stop, new, resume, mode, bottom, paste, fill:<text>, attach:<path>,
-//   answer:<n>, open:<id>, stats.
+//   answer:<n>, open:<id>, sheet:<name>, scroll:prev|next|top|bottom, details,
+//   file:<path>, stats.
 import { View, div } from 'gpui-kit';
 import {
   appHome,
@@ -187,6 +188,7 @@ export default class MyClaude extends View {
     cx.timer.every(1000, cx => {
       if (this.alert && Date.now() - this.alert.at > 900) this.fireAlert();
       this.session.tick();
+      if (this.statusDue) this.refreshStatusLine();
       // A read loop that went silent is replaced by a new one, from where it stopped. So
       // is one whose calls the app just cancelled: it does that to every copy of a mod
       // when one of them closes.
@@ -304,8 +306,14 @@ export default class MyClaude extends View {
     const busy = isBusy(s);
     if (busy) this.handedOff = false;
     // The person's status line is asked for again when a turn ends, and once at the start.
-    if (s.settings?.statusLine && !busy && (this.was.busy || !this.statusAsked))
+    if (
+      s.settings?.statusLine &&
+      !busy &&
+      (this.was.busy || !this.statusAsked || this.statusContext !== s.usage.context)
+    ) {
+      this.statusContext = s.usage.context;
       this.refreshStatusLine();
+    }
     const ask = s.asks[0]?.id ?? null;
     // What a pane reads when it opens (a snapshot, a resumed history) is not news.
     const settled = Date.now() - (this.session.snapshotAt ?? 0) > 3000;
@@ -354,11 +362,16 @@ export default class MyClaude extends View {
   // tell it; its answer comes back through the log (state.statusLine).
   refreshStatusLine() {
     if (this.p.fixture || checking()) return;
-    if (Date.now() - (this.statusAsked ?? 0) < 2500) return;
+    // Not more often than every few seconds: one that comes too soon is kept for the clock.
+    this.statusDue = Date.now() - (this.statusAsked ?? 0) < 2500;
+    if (this.statusDue) return;
     this.statusAsked = Date.now();
     const s = this.session.state;
     const u = s.usage;
-    const id = s.session.modelUsed ?? s.session.model ?? '';
+    // Before the first turn the session has not said its model: the one asked for stands in.
+    const wanted = this.p.opts?.model ?? null;
+    const alias = (s.models ?? []).find(m => m.value === (wanted ?? 'default'));
+    const id = s.session.modelUsed ?? s.session.model ?? alias?.resolvedModel ?? wanted ?? '';
     const known = (s.models ?? []).find(
       m => m.resolvedModel && id.replace(/@/, '-').startsWith(m.resolvedModel)
     );
@@ -552,6 +565,10 @@ export default class MyClaude extends View {
     else if (command.startsWith('sheet:'))
       await this.runLocal(command.slice(6), '', cx);
     else if (command === 'paste') await c.paste(cx, cx.read_from_clipboard?.());
+    else if (command.startsWith('scroll:')) this.scrollKey(command.slice(7), cx);
+    else if (command === 'details') this.toggleDetails(cx);
+    else if (command.startsWith('file:'))
+      await this.openFile(cx, command.slice(5), null);
     else if (command === 'stats') await this.writeStats();
   }
 
@@ -1299,7 +1316,7 @@ export default class MyClaude extends View {
   // A file of Claude's machine, to look at: read there and shown over the transcript.
   async openFile(cx, path, line) {
     let abs = String(path);
-    const folder = this.cwd ?? '';
+    const folder = this.cwd ?? this.session.state.session.cwd ?? this.p.cwd ?? '';
     if (abs.startsWith('~/')) {
       const home = /^(\/(?:Users|home)\/[^/]+|\/usr\/local\/google\/home\/[^/]+|\/root)/.exec(folder)?.[1];
       if (home) abs = `${home}${abs.slice(1)}`;

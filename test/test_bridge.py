@@ -337,6 +337,182 @@ class Approvals(unittest.TestCase):
         self.assertEqual(self.answer(d2)["updatedInput"], {"command": "ls -la"})
 
 
+
+def running(slot, **opts):
+    """A daemon whose stand-in for Claude Code has been started."""
+    d = a_daemon(slot, **opts)
+    d.spawn(d.session_id)
+    return d, d.started[-1]
+
+
+def answer_to(d, claude, subtype, response=None, error=None, nth=-1):
+    """Claude Code's answer to the daemon's request of that kind, as it arrives."""
+    rid = claude.asked(subtype)[nth]["request_id"]
+    inner = {"subtype": "error", "request_id": rid, "error": error} if error else \
+        {"subtype": "success", "request_id": rid, "response": response or {}}
+    d.on_message({"type": "control_response", "response": inner})
+    return rid
+
+
+def answers_in_log(d, rid):
+    return [e for e in log_of(d) if e["d"].get("type") == "control_response" and e["d"]["response"].get("request_id") == rid]
+
+
+class OwnRequests(unittest.TestCase):
+    """What the daemon asks Claude Code itself: each answer goes to what asked for it."""
+
+    def test_the_settings_are_read_here_and_kept_out_of_the_log(self):
+        d, claude = running("own1")
+        rid = answer_to(d, claude, "get_settings", {"effective": {"outputStyle": "terse", "env": {"TOKEN": "secret"}},
+                                                    "applied": {"model": "claude-x", "effort": "high"}})
+        self.assertEqual(notes(d, "settings")[-1]["model"], "claude-x")
+        self.assertEqual(notes(d, "settings")[-1]["outputStyle"], "terse")
+        self.assertTrue(d.settings_known)
+        self.assertEqual(answers_in_log(d, rid), [])
+        self.assertNotIn("secret", open(d.log.path).read())
+
+    def test_initialize_says_how_a_session_stands_and_its_answer_is_shown(self):
+        d, claude = running("own2")
+        self.assertEqual(d.state, "starting")
+        rid = answer_to(d, claude, "initialize", {"session_state": "idle", "current_permission_mode": "plan", "commands": []})
+        self.assertEqual((d.state, d.mode), ("idle", "plan"))
+        self.assertEqual(len(answers_in_log(d, rid)), 1)
+        self.assertEqual(bridge.read_json(os.path.join(d.dir, "meta.json"))["state"], "idle")
+
+    def test_a_session_started_in_a_worktree_is_followed_there(self):
+        d = a_daemon("own3", worktree="w1")
+        d.spawn(None)
+        claude = d.started[-1]
+        self.assertIn("--worktree", claude.argv)
+        there = tempfile.mkdtemp(prefix="mc-test-wt-")
+        rid = answer_to(d, claude, "get_status", {"sections": [{"rows": [{"label": "cwd", "value": there}]}]})
+        self.assertEqual((d.cwd, d.opts["cwd"], d.opts["moved"]), (there, there, True))
+        self.assertEqual(notes(d, "moved")[-1], {"type": "moved", "cwd": there, "worktree": True})
+        self.assertEqual(answers_in_log(d, rid), [])
+
+    def test_a_question_for_a_sheet_is_answered_to_the_asker_alone(self):
+        d, claude = running("own4")
+        got = {}
+        asker = threading.Thread(target=lambda: got.update(d.handle({"op": "control", "request": {"subtype": "get_usage"}, "wait": 5})))
+        asker.start()
+        self.assertTrue(until(lambda: claude.asked("get_usage")))
+        rid = answer_to(d, claude, "get_usage", {"tokens": 7})
+        asker.join(5)
+        self.assertEqual((got["ok"], got["timeout"], got["response"]["response"]), (True, False, {"tokens": 7}))
+        self.assertEqual(answers_in_log(d, rid), [])
+        self.assertNotIn("get_usage", open(d.log.path).read())
+
+    def test_a_question_of_claudes_is_over_when_answered_or_withdrawn(self):
+        d, claude = running("own5")
+        for rid in ("q1", "q2"):
+            d.on_message({"type": "control_request", "request_id": rid, "request": {"subtype": "can_use_tool", "input": {"command": "ls"}}})
+        self.assertEqual(d.state, "requires_action")
+        d.on_message({"type": "control_cancel_request", "request_id": "q1"})
+        self.assertEqual((d.state, list(d.pending), list(d.asked)), ("requires_action", ["q2"], ["q2"]))
+        d.handle({"op": "respond", "request_id": "q2", "response": {"behavior": "deny", "message": "no"}})
+        self.assertEqual((d.state, d.pending, d.asked), ("running", {}, {}))
+
+
+class ChosenModeAndModel(unittest.TestCase):
+    """A mode or a model is the slot's, for later starts, only once Claude Code took it."""
+
+    def kept(self, d):
+        d.save()
+        return bridge.read_json(os.path.join(d.dir, "meta.json"))["opts"]
+
+    def test_a_model_that_was_refused_or_never_answered_is_not_kept(self):
+        d, claude = running("cm1", model="haiku")
+        before = self.kept(d)
+        d.handle({"op": "control", "request": {"subtype": "set_model", "model": "no-such-model"}})
+        self.assertEqual(self.kept(d), before)  # asked, not answered
+        answer_to(d, claude, "set_model", error="unknown model")
+        self.assertEqual(self.kept(d), before)
+        self.assertEqual(d.opts["model"], "haiku")
+
+    def test_a_model_claude_code_took_is_kept_and_default_forgets_it(self):
+        d, claude = running("cm2")
+        d.handle({"op": "control", "request": {"subtype": "set_model", "model": "sonnet"}})
+        self.assertNotIn("model", d.opts)
+        rid = answer_to(d, claude, "set_model", {"model": "claude-sonnet-9"})
+        self.assertEqual(bridge.read_json(os.path.join(d.dir, "meta.json"))["opts"]["model"], "sonnet")
+        self.assertEqual(len(answers_in_log(d, rid)), 1)  # the pane reads the answer too
+        d.handle({"op": "control", "request": {"subtype": "set_model", "model": "default"}})
+        answer_to(d, claude, "set_model", {})
+        self.assertNotIn("model", self.kept(d))
+
+    def test_a_mode_that_was_refused_is_not_kept(self):
+        d, claude = running("cm3")
+        d.handle({"op": "control", "request": {"subtype": "set_permission_mode", "mode": "bypassPermissions"}})
+        self.assertNotIn("mode", self.kept(d))
+        answer_to(d, claude, "set_permission_mode", error="not allowed here")
+        self.assertNotIn("mode", self.kept(d))
+        d.handle({"op": "control", "request": {"subtype": "set_permission_mode", "mode": "plan"}})
+        answer_to(d, claude, "set_permission_mode", {"mode": "plan"})
+        self.assertEqual(self.kept(d)["mode"], "plan")
+
+    def auto_by_default(self, slot):
+        """A daemon that asks for auto mode by itself, as for a person whose terminal starts there."""
+        config = tempfile.mkdtemp(prefix="mc-test-config-")
+        with open(os.path.join(config, ".claude.json"), "w") as f:
+            json.dump({"hasSeenAutoDefaultNotice": True}, f)
+        d, claude = running(slot, env={"CLAUDE_CONFIG_DIR": config})
+        answer_to(d, claude, "get_settings", {"effective": {}, "applied": {}})
+        self.assertEqual(claude.asked("set_permission_mode")[-1]["request"]["mode"], "auto")
+        return d, claude
+
+    def test_auto_set_by_the_daemon_is_not_the_persons_choice(self):
+        d, claude = self.auto_by_default("cm4")
+        rid = answer_to(d, claude, "set_permission_mode", {"mode": "auto"})
+        d.on_message({"type": "system", "subtype": "status", "status": None, "permissionMode": "auto"})
+        self.assertEqual((d.mode, d.defaulted), ("auto", None))
+        self.assertNotIn("mode", self.kept(d))
+        self.assertEqual(answers_in_log(d, rid), [])
+
+    def test_a_refused_auto_of_the_daemon_does_not_swallow_the_persons_own(self):
+        d, claude = self.auto_by_default("cm5")
+        answer_to(d, claude, "set_permission_mode", error="auto mode is not available")
+        self.assertIsNone(d.defaulted)
+        # Later the person picks auto, and this time it is taken.
+        d.on_message({"type": "system", "subtype": "status", "status": None, "permissionMode": "auto"})
+        self.assertEqual(self.kept(d)["mode"], "auto")
+
+
+class Withdrawn(unittest.TestCase):
+    """A request whose asker stopped waiting is withdrawn, when nobody else reads its answer."""
+
+    def cancels(self, claude):
+        return [m["request_id"] for m in claude.got if m.get("type") == "control_cancel_request"]
+
+    def test_a_side_question_nobody_waits_for_is_withdrawn(self):
+        d, claude = running("wd1")
+        reply = d.handle({"op": "control", "request": {"subtype": "side_question", "question": "why?"}, "wait": 0.05})
+        self.assertTrue(reply["timeout"])
+        self.assertEqual(self.cancels(claude), [reply["request_id"]])
+        # What still comes for it is nobody's: not the log's either.
+        d.on_message({"type": "control_response", "response": {"subtype": "error", "request_id": reply["request_id"], "error": "Side question cancelled"}})
+        self.assertEqual(answers_in_log(d, reply["request_id"]), [])
+
+    def test_an_answer_the_log_still_wants_is_not_withdrawn(self):
+        d, claude = running("wd2")
+        reply = d.handle({"op": "control", "request": {"subtype": "set_model", "model": "sonnet"}, "wait": 0.05})
+        self.assertTrue(reply["timeout"])
+        self.assertEqual(self.cancels(claude), [])
+        rid = answer_to(d, claude, "set_model", {"model": "sonnet"})
+        self.assertEqual(len(answers_in_log(d, rid)), 1)
+        self.assertEqual(d.opts["model"], "sonnet")
+
+    def test_a_question_answered_in_time_is_not_withdrawn(self):
+        d, claude = running("wd3")
+        got = {}
+        asker = threading.Thread(target=lambda: got.update(d.handle({"op": "control", "request": {"subtype": "side_question", "question": "q"}, "wait": 5})))
+        asker.start()
+        self.assertTrue(until(lambda: claude.asked("side_question")))
+        answer_to(d, claude, "side_question", {"response": "because"})
+        asker.join(5)
+        self.assertEqual(got["response"]["response"], {"response": "because"})
+        self.assertEqual(self.cancels(claude), [])
+
+
 class History(unittest.TestCase):
     def write(self, entries):
         path = os.path.join(tempfile.mkdtemp(prefix="mc-test-hist-"), "s.jsonl")

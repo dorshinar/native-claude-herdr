@@ -1108,6 +1108,16 @@ class Log:
             self.size += len(raw)
 
 
+class Sent:
+    """A request the daemon sent Claude Code, kept until its answer comes."""
+
+    def __init__(self, then, shown):
+        self.then = then  # what takes the answer here in the daemon, if anything does
+        self.shown = shown  # request and answer are in the log, for the pane to read
+        self.answer = None
+        self.answered = threading.Event()
+
+
 class Daemon:
     def __init__(self, slot, opts):
         self.slot = slot
@@ -1135,7 +1145,7 @@ class Daemon:
         self.title = None
         self.state = "starting"
         self.pending = {}  # request_id -> subtype, for requests Claude is waiting on
-        self.waiters = {}  # request_id -> [event, response]
+        self.sent = {}  # request_id -> Sent, for requests of the daemon that Claude has not answered
         self.rid = 0
         self.deltas = {}  # (parent, index, kind) -> [template, text]
         self.delta_order = []
@@ -1162,7 +1172,6 @@ class Daemon:
         self.background = 0
         self.env = None
         self.env_from = None
-        self.quiet = {}  # request ids whose answers are handled here and kept out of the log
         self.defaulted = None  # a mode the daemon itself asked for, until Claude Code confirms it
         self.written = []  # uuids of the person's messages handed to Claude Code (the last 200)
         self.asked = {}  # request id -> the whole input of a permission request
@@ -1253,6 +1262,11 @@ class Daemon:
         argv += [str(a) for a in (o.get("args") or [])]
         return argv
 
+    def launch(self, argv, env):
+        """Claude Code's process, in the session's folder. (The tests start a stand-in here.)"""
+        return subprocess.Popen(argv, cwd=self.cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, bufsize=0, start_new_session=True)
+
     def spawn(self, resume):
         self.spawns += 1
         self.pending.clear()
@@ -1269,8 +1283,7 @@ class Daemon:
             self.say("environment from %s, PATH has %d entries" % (self.env_from, len(self.env.get("PATH", "").split(":"))))
         # A folder nobody has trusted yet: Claude Code is not started in it (it would read
         # and may run the project's hooks and status line) until the person says so.
-        ran_in = dict(self.env or {}, **{str(k): str(v) for k, v in (self.opts.get("env") or {}).items()})
-        if not folder_trusted(self.cwd, ran_in):
+        if not folder_trusted(self.cwd, self.ran_in()):
             self.state = "stopped"
             self.wants_trust = resume or True
             self.note("untrusted", cwd=os.path.realpath(self.cwd))
@@ -1289,21 +1302,18 @@ class Daemon:
         else:
             self.opts.pop("at", None)
         argv = self.argv(resume)
-        env = dict(self.env)
+        env = self.ran_in()
         # File checkpoints, so that code can be rewound to before a message (off by default
         # for a headless session).
         env.setdefault("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "1")
         # Claude Code says when a turn starts and ends, whoever started it (a schedule, a
         # watch, a task that finished): the daemon must not take such a turn for idleness.
         env.setdefault("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1")
-        for key, value in (self.opts.get("env") or {}).items():
-            env[str(key)] = str(value)
         self.note("spawn", argv=argv[1:], cwd=self.cwd, resume=resume, claude=argv[0], env_from=self.env_from,
                   model=self.opts.get("model"), home=os.path.expanduser("~"))
         self.say("starting claude%s in %s" % (" (resume %s)" % resume if resume else "", self.cwd))
         try:
-            self.proc = subprocess.Popen(argv, cwd=self.cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.PIPE, bufsize=0, start_new_session=True)
+            self.proc = self.launch(argv, env)
         except Exception as e:
             self.proc = None
             self.state = "exited"
@@ -1321,15 +1331,110 @@ class Daemon:
         # The session answers `initialize` with its commands, models and account: logged for the pane.
         # perTaskStopAffordance: the pane can stop each background task by itself, so a Stop
         # ends the turn and leaves background agents and commands running.
-        self.control({"subtype": "initialize", "perTaskStopAffordance": True})
+        self.control({"subtype": "initialize", "perTaskStopAffordance": True}, then=self.initialized)
         # Its settings are large: only what the pane draws with is noted.
-        self.control({"subtype": "get_settings"}, quiet="settings")
+        self.control({"subtype": "get_settings"}, then=self.settings_read, shown=False)
         # How full the context is, for the meter: a resumed conversation has no turn to say so yet.
         if resume:
-            self.control({"subtype": "get_context_usage", "detail": "summary"}, quiet="context")
+            self.control({"subtype": "get_context_usage", "detail": "summary"}, then=self.context_read, shown=False)
         elif self.ask_where:
             self.ask_where = False
-            self.control({"subtype": "get_status"}, quiet="where")
+            self.control({"subtype": "get_status"}, then=self.where_read, shown=False)
+
+    def ran_in(self):
+        """The environment Claude Code runs in: the person's shell's, and what the pane's
+        options add to it."""
+        return dict(self.env or {}, **{str(k): str(v) for k, v in (self.opts.get("env") or {}).items()})
+
+    # -- answers to the daemon's own requests (each named where its request is sent) ----------
+
+    def initialized(self, resp):
+        """`initialize` says how the session stands: a resumed one is idle from the start."""
+        inner = resp.get("response") if resp.get("subtype") == "success" else None
+        if not isinstance(inner, dict):
+            return
+        if inner.get("session_state") and self.state == "starting":
+            self.state = inner["session_state"]
+        if inner.get("current_permission_mode"):
+            self.mode = inner["current_permission_mode"]
+        self.save()
+
+    def settings_read(self, resp):
+        eff = ((resp.get("response") or {}).get("effective") or {}) if resp.get("subtype") == "success" else {}
+        applied = (resp.get("response") or {}).get("applied") or {}
+        self.status_line = eff.get("statusLine") if isinstance(eff.get("statusLine"), dict) else None
+        self.settings_known = True
+        threading.Thread(target=self.note_branch, daemon=True).start()
+        if self.status_waiting is not None:
+            waiting, self.status_waiting = self.status_waiting, None
+            threading.Thread(target=self.run_status_line, args=(waiting,), daemon=True).start()
+        default_mode = (eff.get("permissions") or {}).get("defaultMode")
+        self.note("settings", spinnerVerbs=eff.get("spinnerVerbs"), spinnerTipsEnabled=eff.get("spinnerTipsEnabled"),
+                  effort=applied.get("effort") or eff.get("effortLevel"), outputStyle=eff.get("outputStyle"),
+                  model=applied.get("model"), defaultMode=default_mode, statusLine=bool(eff.get("statusLine")))
+        # The person's own defaults: model and effort Claude Code takes from the
+        # settings by itself. The mode it does not, headless: a pane that named none,
+        # with no defaultMode set, starts where a terminal would.
+        # Only on a real answer (a failed one says nothing about defaultMode), and
+        # never kept as the person's choice: it is worked out again at every start.
+        if (resp.get("subtype") == "success" and not self.opts.get("mode") and not default_mode
+                and self.mode in (None, "default") and auto_is_default(self.ran_in())):
+            self.defaulted = "auto"
+            self.control({"subtype": "set_permission_mode", "mode": "auto"}, then=self.mode_defaulted, shown=False)
+
+    def mode_defaulted(self, resp):
+        """The answer to the daemon's own "start in auto". Taken: the `status` event right
+        behind it finds `defaulted` and so does not keep the mode as the person's choice.
+        Refused: nothing of the daemon's stands, and the same mode chosen by the person
+        later is theirs."""
+        inner = resp.get("response") if resp.get("subtype") == "success" else None
+        if isinstance(inner, dict) and inner.get("mode") == self.defaulted:
+            self.mode = inner["mode"]
+        else:
+            self.defaulted = None
+
+    def context_read(self, resp):
+        inner = (resp.get("response") or {}) if resp.get("subtype") == "success" else {}
+        if inner.get("maxTokens"):
+            self.note("context", totalTokens=inner.get("totalTokens"), maxTokens=inner.get("maxTokens"))
+
+    def where_read(self, resp):
+        """A session started with --worktree works in the worktree's folder: the daemon
+        moves there too, so later starts need no flag."""
+        sections = ((resp.get("response") or {}).get("sections") or []) if resp.get("subtype") == "success" else []
+        where = next((row.get("value") for sec in sections for row in sec.get("rows") or [] if row.get("label") == "cwd"), None)
+        if where and os.path.isdir(where) and where != self.cwd:
+            self.moved_to(where, worktree=True)
+
+    def moved_to(self, cwd, noted=True, **how):
+        """The session works in another folder from now on, and so do later starts."""
+        self.cwd = cwd
+        self.opts["cwd"] = cwd
+        self.opts["moved"] = True
+        self.save()
+        if noted:
+            self.note("moved", cwd=cwd, **how)
+        threading.Thread(target=self.note_branch, daemon=True).start()
+
+    def model_chosen(self, model, resp):
+        """A model the person chose stays chosen when Claude Code is started again, once
+        Claude Code took it: one it refused would be handed to every later start."""
+        if resp.get("subtype") != "success":
+            return
+        if model and model != "default":
+            self.opts["model"] = model
+        else:
+            self.opts.pop("model", None)
+        self.save()
+
+    def mode_chosen(self, resp):
+        """The same for a mode. (A mode that changes by itself is kept from the `status`
+        event; one asked for while it already stood brings no such event.)"""
+        inner = resp.get("response") if resp.get("subtype") == "success" else None
+        if isinstance(inner, dict) and inner.get("mode"):
+            self.mode = inner["mode"]
+            self.opts["mode"] = inner["mode"]
+            self.save()
 
     def replay_history(self, session_id, leaf=None):
         path = find_transcript(session_id, self.cwd)
@@ -1392,29 +1497,46 @@ class Daemon:
             proc.stdin.write(raw)
             proc.stdin.flush()
 
-    def control(self, request, wait=0, quiet=None):
+    def control(self, request, wait=0, then=None, shown=None):
+        """One request for Claude Code. `then` takes its answer here in the daemon. `shown`:
+        request and answer go into the log for the pane; not what the daemon asks for
+        itself, and not a question asked for a sheet, which is answered to the one who
+        asked and nowhere else (see is_private). With `wait`, the answer is waited for
+        that many seconds."""
         self.rid += 1
         rid = "mc-%d-%d" % (self.spawns, self.rid)
-        if quiet:
-            self.quiet[rid] = quiet
+        if shown is None:
+            shown = not is_private(request)
+        sent = self.sent[rid] = Sent(then, shown)
+        try:
             self.write({"type": "control_request", "request_id": rid, "request": request})
-            return {"request_id": rid}
-        waiter = None
-        if wait:
-            waiter = [threading.Event(), None]
-            self.waiters[rid] = waiter
-        # A question asked for a sheet is answered to the one who asked and nowhere else.
-        private = is_private(request)
-        if private:
-            self.quiet[rid] = "private"
-        self.write({"type": "control_request", "request_id": rid, "request": request})
-        if not private:
+        except Exception:
+            self.sent.pop(rid, None)
+            raise
+        if shown:
             self.log.append("u", {"type": "control_request", "request_id": rid, "request": request})
-        if not waiter:
+        if not wait:
             return {"request_id": rid}
-        waiter[0].wait(wait)
-        self.waiters.pop(rid, None)
-        return {"request_id": rid, "response": waiter[1], "timeout": waiter[1] is None}
+        sent.answered.wait(wait)
+        if sent.answer is None and not shown and self.sent.pop(rid, None):
+            # Nobody reads this answer any more (one that is shown is still the log's):
+            # Claude Code is told, and gives up what it can give up (a side question
+            # would otherwise run on for minutes).
+            self.withdraw(rid)
+        return {"request_id": rid, "response": sent.answer, "timeout": sent.answer is None}
+
+    def withdraw(self, rid):
+        try:
+            self.write({"type": "control_cancel_request", "request_id": rid})
+        except Exception:
+            pass
+
+    def settled(self, rid):
+        """A question of Claude Code's is over: answered from here, or withdrawn there."""
+        self.pending.pop(rid, None)
+        self.asked.pop(rid, None)
+        if not self.pending and self.state == "requires_action":
+            self.state = "running"
 
     def read_stderr(self, proc):
         err = io.BufferedReader(proc.stderr, 1 << 14)
@@ -1518,75 +1640,20 @@ class Daemon:
             self.state = "requires_action"
             changed = True
         elif t == "control_cancel_request":
-            self.pending.pop(msg.get("request_id"), None)
-            self.asked.pop(msg.get("request_id"), None)
-            if not self.pending and self.state == "requires_action":
-                self.state = "running"
+            self.settled(msg.get("request_id"))
             changed = True
         elif t == "control_response":
             resp = msg.get("response") or {}
-            what = self.quiet.pop(resp.get("request_id"), None)
-            if what == "settings":
-                eff = ((resp.get("response") or {}).get("effective") or {}) if resp.get("subtype") == "success" else {}
-                applied = (resp.get("response") or {}).get("applied") or {}
-                self.status_line = eff.get("statusLine") if isinstance(eff.get("statusLine"), dict) else None
-                self.settings_known = True
-                threading.Thread(target=self.note_branch, daemon=True).start()
-                if self.status_waiting is not None:
-                    waiting, self.status_waiting = self.status_waiting, None
-                    threading.Thread(target=self.run_status_line, args=(waiting,), daemon=True).start()
-                default_mode = (eff.get("permissions") or {}).get("defaultMode")
-                self.note("settings", spinnerVerbs=eff.get("spinnerVerbs"), spinnerTipsEnabled=eff.get("spinnerTipsEnabled"),
-                          effort=applied.get("effort") or eff.get("effortLevel"), outputStyle=eff.get("outputStyle"),
-                          model=applied.get("model"), defaultMode=default_mode, statusLine=bool(eff.get("statusLine")))
-                # The person's own defaults: model and effort Claude Code takes from the
-                # settings by itself. The mode it does not, headless: a pane that named none,
-                # with no defaultMode set, starts where a terminal would.
-                # Only on a real answer (a failed one says nothing about defaultMode), and
-                # never kept as the person's choice: it is worked out again at every start.
-                ran_in = dict(self.env or {}, **{str(k): str(v) for k, v in (self.opts.get("env") or {}).items()})
-                if (resp.get("subtype") == "success" and not self.opts.get("mode") and not default_mode
-                        and self.mode in (None, "default") and auto_is_default(ran_in)):
-                    self.defaulted = "auto"
-                    self.control({"subtype": "set_permission_mode", "mode": "auto"}, quiet="mode")
+            sent = self.sent.pop(resp.get("request_id"), None)
+            if sent:
+                if sent.then:
+                    sent.then(resp)
+                sent.answer = resp
+                sent.answered.set()
+            # Not for the log: an answer nobody here asked for or still waits for (it may
+            # be to a question for a sheet), and one the daemon or a sheet asked for.
+            if not sent or not sent.shown:
                 return
-            if what == "context":
-                inner = (resp.get("response") or {}) if resp.get("subtype") == "success" else {}
-                if inner.get("maxTokens"):
-                    self.note("context", totalTokens=inner.get("totalTokens"), maxTokens=inner.get("maxTokens"))
-                return
-            if what == "where":
-                # A session started with --worktree works in the worktree's folder: the
-                # daemon moves there too, so later starts need no flag.
-                sections = ((resp.get("response") or {}).get("sections") or []) if resp.get("subtype") == "success" else []
-                where = next((row.get("value") for sec in sections for row in sec.get("rows") or [] if row.get("label") == "cwd"), None)
-                if where and os.path.isdir(where) and where != self.cwd:
-                    self.cwd = where
-                    self.opts["cwd"] = where
-                    self.opts["moved"] = True
-                    self.save()
-                    self.note("moved", cwd=where, worktree=True)
-                    threading.Thread(target=self.note_branch, daemon=True).start()
-                return
-            if what == "private":
-                waiter = self.waiters.get(resp.get("request_id"))
-                if waiter:
-                    waiter[1] = resp
-                    waiter[0].set()
-                return
-            if what:
-                return
-            # `initialize` says how the session stands: a resumed one is idle from the start.
-            inner = resp.get("response") if resp.get("subtype") == "success" else None
-            if isinstance(inner, dict) and inner.get("session_state") and self.state == "starting":
-                self.state = inner["session_state"]
-                changed = True
-            if isinstance(inner, dict) and inner.get("current_permission_mode"):
-                self.mode = inner["current_permission_mode"]
-            waiter = self.waiters.get(resp.get("request_id"))
-            if waiter:
-                waiter[1] = resp
-                waiter[0].set()
         elif t == "result":
             if self.state != "requires_action":
                 self.state = "idle"
@@ -1852,15 +1919,13 @@ class Daemon:
             return {"ok": True}
         if op == "control":
             req = cmd.get("request") or {}
-            # A mode or model the person chose stays chosen when Claude Code is started again.
-            if req.get("subtype") == "set_permission_mode" and req.get("mode"):
-                self.opts["mode"] = req["mode"]
+            then = None
+            if req.get("subtype") == "set_permission_mode":
+                then = self.mode_chosen
             elif req.get("subtype") == "set_model":
-                if req.get("model"):
-                    self.opts["model"] = req["model"]
-                else:
-                    self.opts.pop("model", None)
-            return dict(self.control(req, wait=float(cmd.get("wait") or 0)), ok=True)
+                model = req.get("model")
+                then = lambda resp: self.model_chosen(model, resp)  # noqa: E731
+            return dict(self.control(req, wait=float(cmd.get("wait") or 0), then=then), ok=True)
         if op == "respond":
             rid = cmd.get("request_id")
             if cmd.get("error"):
@@ -1879,13 +1944,10 @@ class Daemon:
                     else:
                         answer = dict(answer, updatedInput=whole)
                 resp = {"subtype": "success", "request_id": rid, "response": answer}
-            self.asked.pop(rid, None)
             self.write({"type": "control_response", "response": resp})
-            self.pending.pop(rid, None)
+            self.settled(rid)
             if not self.pending:
                 self.report("working")
-            if not self.pending and self.state == "requires_action":
-                self.state = "running"
             self.log.append("u", {"type": "control_response", "response": resp})
             self.save()
             return {"ok": True}
@@ -1982,13 +2044,7 @@ class Daemon:
                 return {"ok": False, "error": resp.get("error") or "the folder could not be changed"}
             inner = resp.get("response") or {}
             if inner.get("status") == "ok" and inner.get("cwd"):
-                self.cwd = inner["cwd"]
-                self.opts["cwd"] = self.cwd
-                self.opts["moved"] = True
-                self.save()
-                if inner.get("changed"):
-                    self.note("moved", cwd=self.cwd)
-                threading.Thread(target=self.note_branch, daemon=True).start()
+                self.moved_to(inner["cwd"], noted=bool(inner.get("changed")))
             return {"ok": True, "result": inner}
         if op == "adddir":
             # /add-dir has no headless twin: the folder goes into the session's flag settings

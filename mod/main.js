@@ -19,6 +19,7 @@ import {
   nextCommand,
   notify,
   playSound,
+  panes,
   props,
   run,
   spaces,
@@ -62,18 +63,16 @@ import {
 } from './ui.js';
 import { VERBS, verbFor } from './verbs.js';
 
+const MOD_NAME = 'my-claude';
 const WINDOW = 120; // rows drawn from the end; "show earlier" adds as many
 const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
 
 export default class MyClaude extends View {
   init(_props, cx) {
-    const p = this.identity(props() ?? {});
-    this.p = p;
-    this.slot = String(p.slot)
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]/g, '-')
-      .slice(0, 28);
-    this.key = `mc-${this.slot}`;
+    const given = props() ?? {};
+    this.ready = false;
+    this.p = given;
+    this.key = 'mc-new';
     this.open = new Map();
     this.cache = new Map();
     this.asked = new Map(); // ask id → { cursor, picked, other }
@@ -92,6 +91,28 @@ export default class MyClaude extends View {
     this.was = { busy: false, ask: null };
     this.askFocus = cx.focus_handle();
     this.sheetFocus = cx.focus_handle();
+    // A pane opened without props finds out which tab it is in a moment after it is made
+    // (the app's own facts still name the tab before it until then).
+    if (given.slot || given.fixture || checking()) this.start(this.identity(given), cx);
+    else {
+      // A pane opened without props is known by its tab, and it can only tell which tab
+      // that is while it is on screen: a copy that is not shown (another tab, or every
+      // copy after the mod's files were saved) waits for its first frame.
+      cx.timer.every(120, cx => {
+        if (this.ready || !this.seen || Date.now() - this.seen > 400) return;
+        this.start(this.identity(given), cx);
+        cx.notify();
+      });
+    }
+  }
+
+  start(p, cx) {
+    this.p = p;
+    this.slot = String(p.slot)
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '-')
+      .slice(0, 28);
+    this.key = `mc-${this.slot}`;
     this.session = new Session({
       slot: this.slot,
       machine: p.machine ?? null,
@@ -102,6 +123,7 @@ export default class MyClaude extends View {
     this.session.onChange = () => this.changed();
     this.composer = new Composer(this);
     this.composer.init(cx);
+    this.ready = true;
 
     cx.spawn(async cx => {
       for (;;) {
@@ -117,8 +139,7 @@ export default class MyClaude extends View {
     if (checking()) return;
     if (p.fixture) cx.spawn(async cx => this.loadFixture(p.fixture, cx));
     else cx.spawn(async cx => this.session.run(cx));
-    // The working line's clock, and alerts for a pane nobody is looking at.
-cx.timer.every(250, cx => {
+    cx.timer.every(250, cx => {
       if (this.refreshes?.length) {
         this.refreshAt = (this.refreshAt ?? 0) + 250;
         if (this.refreshAt >= this.refreshes[0]) {
@@ -128,7 +149,8 @@ cx.timer.every(250, cx => {
         }
       }
     });
-        cx.timer.every(1000, cx => {
+    // The working line's clock, and alerts for a pane nobody is looking at.
+    cx.timer.every(1000, cx => {
       if (this.alert && Date.now() - this.alert.at > 900) this.fireAlert();
       if (isBusy(this.session.state)) cx.notify();
     });
@@ -142,8 +164,11 @@ cx.timer.every(250, cx => {
   identity(p) {
     if (p.slot || p.fixture || checking()) return { slot: 'check', ...p };
     const space = spaces().find(s => s.active) ?? null;
-    const tab = space?.tabs.find(t => t.active) ?? null;
-    const key = `tab:${tab?.id ?? 'none'}`;
+    // The pane that was just made has the keyboard; one that the app brings back at its
+    // start is in the tab being shown.
+    const mine = panes().find(x => x.mod === MOD_NAME && x.focused) ?? null;
+    const tab = mine?.tab ?? space?.tabs.find(t => t.active)?.id ?? 'none';
+    const key = `tab:${tab}`;
     let known = null;
     try {
       known = JSON.parse(localStorage.getItem(key) ?? 'null');
@@ -162,6 +187,7 @@ cx.timer.every(250, cx => {
   }
 
   async close() {
+    if (!this.session) return;
     this.session.close();
     try {
       await this.session.send({ op: 'detach' }, 2000);
@@ -1417,6 +1443,16 @@ cx.timer.every(250, cx => {
     this.t = t;
     this.font = codeFont();
     this.lastRender = Date.now();
+    if (!this.ready) {
+      this.seen = Date.now();
+      return v_flex()
+        .id('mc-starting')
+        .size_full()
+        .items_center()
+        .justify_center()
+        .bg(t.background)
+        .child(div().text_color(t.spark).text_size(24).frames(FRAMES, 130));
+    }
     const s = this.session.state;
     this.cwd = s.session.cwd ?? this.p.cwd ?? null;
     this.composer.takeReturned(cx);

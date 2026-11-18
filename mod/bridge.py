@@ -1340,6 +1340,46 @@ class Daemon:
                     self.title = None
                 self.spawn(self.session_id if parent else None)
             return out
+        if op == "cd":
+            # /cd: Claude Code moves the session and its transcript file; the daemon follows,
+            # so a later start is in the new folder. `trusted` answers a needs_trust reply.
+            req = {"subtype": "set_cwd", "path": cmd.get("path") or ""}
+            if cmd.get("trusted"):
+                req["trust_accepted"] = True
+                req["trusted_directory"] = cmd["trusted"]
+            answer = self.control(req, wait=30)
+            if answer.get("timeout"):
+                return {"ok": False, "error": "no answer from Claude Code"}
+            resp = answer.get("response") or {}
+            if resp.get("subtype") != "success":
+                return {"ok": False, "error": resp.get("error") or "the folder could not be changed"}
+            inner = resp.get("response") or {}
+            if inner.get("status") == "ok" and inner.get("cwd"):
+                self.cwd = inner["cwd"]
+                self.opts["cwd"] = self.cwd
+                self.opts["moved"] = True
+                self.save()
+                if inner.get("changed"):
+                    self.note("moved", cwd=self.cwd)
+                threading.Thread(target=self.note_branch, daemon=True).start()
+            return {"ok": True, "result": inner}
+        if op == "adddir":
+            # /add-dir has no headless twin: the folder goes into the session's flag settings
+            # now, and into --add-dir whenever Claude Code is started again.
+            path = os.path.realpath(os.path.join(self.cwd, os.path.expanduser(cmd.get("path") or "")))
+            if not os.path.isdir(path):
+                return {"ok": False, "error": "no such folder: %s" % path}
+            dirs = [d for d in (self.opts.get("add_dirs") or []) if d != path] + [path]
+            if self.proc and self.proc.poll() is None:
+                answer = self.control({"subtype": "apply_flag_settings",
+                                       "settings": {"permissions": {"additionalDirectories": dirs}}}, wait=15)
+                resp = answer.get("response") or {}
+                if answer.get("timeout") or resp.get("subtype") != "success":
+                    return {"ok": False, "error": resp.get("error") or "Claude Code did not take the folder"}
+            self.opts["add_dirs"] = dirs
+            self.save()
+            self.note("dirs", dirs=dirs, added=path)
+            return {"ok": True, "dirs": dirs, "path": path}
         if op == "detach":
             self.detached_at = time.time()
             return {"ok": True}
@@ -1526,6 +1566,9 @@ def cmd_ensure(slot, args):
     kept = dict(old.get("opts") or {})
     opts = dict(kept, **given) if args.get("restart") or not old.get("session_id") else dict(given, **kept)
     cwd = args.get("cwd") or opts.get("cwd") or old.get("cwd") or os.path.expanduser("~")
+    # A conversation moved with /cd lives in its new folder, wherever its pane was opened.
+    if kept.get("moved") and kept.get("cwd") and old.get("session_id") and not args.get("restart"):
+        cwd = kept["cwd"]
     cwd = os.path.abspath(os.path.expanduser(cwd))
     if not os.path.isdir(cwd):
         print(json.dumps({"error": "no such folder: %s" % cwd}))

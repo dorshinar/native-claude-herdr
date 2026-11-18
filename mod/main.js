@@ -487,6 +487,26 @@ export default class MyClaude extends View {
     this.refreshes = [150, 500, 1200, 2500];
   }
 
+  // Long text takes its real height a moment after the frame that describes it, with no
+  // frame of the pane to notice: the end asked for in that frame is not the end any more.
+  // While the view follows the conversation, the end is asked for again a few times
+  // after the rows last changed.
+  settleSoon(cx) {
+    this.settleDue = Date.now() + 1000;
+    if (this.settleArmed) return;
+    this.settleArmed = true;
+    const tick = cx => {
+      if (this.stick && this.keyAt === null) {
+        this.wantEnd = true;
+        this.settleTick = true;
+        cx.notify();
+      }
+      if (Date.now() < this.settleDue) cx.timer.after(220, tick);
+      else this.settleArmed = false;
+    };
+    cx.timer.after(90, tick);
+  }
+
   sticky() {
     this.stick = true;
     this.away = 0;
@@ -596,6 +616,7 @@ export default class MyClaude extends View {
       recent: gaps.slice(-90),
       last_arrivals: at.slice(-60),
       kicks: this.kicks ?? [],
+      trace: this.trace ?? [],
       copies: this.copies ?? null,
       link: this.session.link,
       offset: this.session.offset,
@@ -721,6 +742,9 @@ export default class MyClaude extends View {
       }
     }
     else if (name === 'background') await this.toBackground(null, cx);
+    else if (name === 'cd') await this.changeFolder(args.trim(), cx);
+    else if (name === 'add-dir') await this.addFolder(args.trim(), cx);
+    else if (name === 'btw') this.sideQuestion(args.trim(), cx);
     else if (name === 'usage') {
       this.sheet = 'usage';
       this.usageInfo = null;
@@ -770,6 +794,91 @@ export default class MyClaude extends View {
       });
     }
     cx.notify();
+  }
+
+  // -- folders, a question on the side -----------------------------------------------------------
+
+  // /cd. Claude Code moves the session; a folder it has never worked in is asked about
+  // first (`trusted` is the answer to that question).
+  async changeFolder(path, cx, trusted) {
+    if (!path) {
+      this.error = 'Usage: /cd <folder>';
+      return cx.notify();
+    }
+    if (isBusy(this.session.state)) {
+      this.error = 'Claude is working: /cd when the turn has ended';
+      return cx.notify();
+    }
+    this.sheet = this.sheet === 'trust' ? null : this.sheet;
+    try {
+      const reply = await this.session.send(
+        { op: 'cd', path, trusted: trusted ?? null },
+        45000
+      );
+      const r = reply.result ?? {};
+      if (r.status === 'needs_trust') {
+        this.trust = { path, directory: r.directory, root: r.trust_root ?? null };
+        this.sheet = 'trust';
+        this.sheetFocus.focus();
+      } else if (r.status !== 'ok' && !reply.recorded)
+        this.error = r.message ?? `Not moved: ${r.reason ?? r.status ?? 'no answer'}`;
+      else {
+        // Paths on tool rows are shown relative to the folder.
+        this.cache.clear();
+        this.sticky();
+        this.composer.focus();
+      }
+    } catch (e) {
+      this.error = `Not moved: ${e?.message ?? e}`;
+    }
+    cx.notify();
+  }
+
+  async addFolder(path, cx) {
+    if (!path) {
+      this.error = 'Usage: /add-dir <folder>';
+      return cx.notify();
+    }
+    try {
+      await this.session.send({ op: 'adddir', path }, 30000);
+      this.sticky();
+    } catch (e) {
+      this.error = `Not added: ${e?.message ?? e}`;
+    }
+    cx.notify();
+  }
+
+  // /btw: answered from the conversation so far, beside it. While the sheet stays open
+  // the questions before are handed on, so one can follow up.
+  sideQuestion(question, cx) {
+    if (!question) {
+      this.error = 'Usage: /btw <question>';
+      return cx.notify();
+    }
+    if (this.sheet !== 'btw' || !this.btw) this.btw = { items: [] };
+    const thread = this.btw;
+    const history = thread.items
+      .filter(x => x.response)
+      .map(x => ({ question: x.question, response: x.response }));
+    const item = { question, response: null, error: null };
+    thread.items.push(item);
+    this.sheet = 'btw';
+    cx.notify();
+    cx.spawn(async cx => {
+      try {
+        const reply = await this.session.control(
+          { subtype: 'side_question', question, history },
+          90
+        );
+        const resp = reply.response;
+        if (!resp) throw new Error('no answer in time');
+        if (resp.subtype === 'error') throw new Error(resp.error);
+        item.response = resp.response?.response ?? '';
+      } catch (e) {
+        item.error = `No answer: ${e?.message ?? e}`;
+      }
+      cx.notify();
+    });
   }
 
   // -- background work ---------------------------------------------------------------------------
@@ -2099,10 +2208,15 @@ export default class MyClaude extends View {
     // view where the person may have dragged it.
     const last = all[all.length - 1];
     const drawn = `${shownKids.length}|${from}|${view.cut}|${last?.id}|${last?.rev}|${Boolean(working)}|${s.asks.length}`;
-    if (this.wantEnd || (this.stick && this.keyAt === null && drawn !== this.drawn)) {
+    const asked = this.wantEnd || (this.stick && this.keyAt === null && drawn !== this.drawn);
+    if (asked) {
       this.wantEnd = false;
       this.scroll.scroll_to_item(this.endIndex);
+      if (!this.settleTick) this.settleSoon(cx);
     }
+    this.settleTick = false;
+    (this.trace ??= []).push([Date.now() % 100000, drawn, asked ? 1 : 0, this.endIndex, Date.now() - began]);
+    if (this.trace.length > 60) this.trace.shift();
     this.drawn = drawn;
     const queue = this.queue(t);
     const todos = this.todos(t);

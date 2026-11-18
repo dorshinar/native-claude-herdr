@@ -859,6 +859,7 @@ function system(state, d, at) {
       s.effort = d.effort ?? s.effort;
       s.fastMode = d.fast_mode_state ?? s.fastMode;
       s.memoryPaths = d.memory_paths ?? s.memoryPaths;
+      s.dirs = d.additional_directories ?? s.dirs;
       s.slashNames = d.slash_commands ?? s.slashNames;
       if (run.state === 'starting') run.state = 'idle';
       return;
@@ -1527,6 +1528,18 @@ function fromBridge(state, d, at) {
     case 'branch':
       state.session.branch = d.name || null;
       return;
+    case 'moved':
+      state.session.cwd = d.cwd ?? state.session.cwd;
+      return void note(state, at, 'info', `Working folder is now ${d.cwd}`, 'folder');
+    case 'dirs':
+      state.session.dirs = d.dirs ?? [];
+      return void note(
+        state,
+        at,
+        'info',
+        `Added ${d.added} as a working folder`,
+        'folder'
+      );
     case 'context':
       // Asked once when a conversation is picked up again; a turn's own count is newer.
       if (!state.usage.turns) {

@@ -29,6 +29,8 @@ export const SHEETS = {
   context: 'Context',
   rewind: 'Rewind',
   file: 'File',
+  btw: 'Side question',
+  trust: 'Trust this folder?',
   help: 'Keys and commands',
 };
 
@@ -231,6 +233,7 @@ function statusSheet(v, t) {
   return factRows(v, t, [
     ['Session', s.session.id ?? 'not started'],
     ['Folder', s.session.cwd ?? v.p.cwd ?? ''],
+    ['Added folders', (s.session.dirs ?? []).join(', ')],
     ['Machine', v.p.machine ?? 'this computer'],
     ['Model', s.session.model ?? ''],
     ['Mode', MODES[s.session.mode]?.label ?? s.session.mode ?? ''],
@@ -1367,6 +1370,96 @@ function infoSheet(v, t) {
     .child(TextView.markdown(`${v.key}-info-${info.what}`, text).selectable());
 }
 
+// -- a side question, a folder to trust -----------------------------------------------------------
+
+// Answered beside the conversation: nothing of it is added to what Claude remembers.
+function btwSheet(v, t) {
+  const items = v.btw?.items ?? [];
+  if (!items.length) return quiet(t, 'Type /btw and a question.');
+  return v_flex()
+    .w_full()
+    .p(12)
+    .gap(12)
+    .children(
+      items.map((item, i) =>
+        v_flex()
+          .w_full()
+          .gap(4)
+          .child(
+            div()
+              .text_size(SIZE.small)
+              .font_medium()
+              .text_color(t.foreground)
+              .child(item.question)
+          )
+          .child(
+            item.error
+              ? div().text_size(SIZE.small).text_color(t.bad).child(item.error)
+              : item.response === null
+                ? div().text_size(SIZE.small).text_color(t.dim).child('Thinking…')
+                : div()
+                    .text_size(SIZE.small)
+                    .when(Boolean(v.prose), el => el.font_family(v.prose))
+                    .child(
+                      TextView.markdown(`${v.key}-btw-${i}`, item.response).selectable()
+                    )
+          )
+      )
+    )
+    .child(
+      div()
+        .text_size(SIZE.tiny)
+        .text_color(t.dim)
+        .child('Not added to the conversation. /btw again follows up; Esc closes.')
+    );
+}
+
+function trustSheet(v, t) {
+  const ask = v.trust;
+  if (!ask) return quiet(t, '');
+  return v_flex()
+    .w_full()
+    .p(12)
+    .gap(10)
+    .text_size(SIZE.small)
+    .child(
+      div()
+        .text_color(t.foreground)
+        .child(
+          'Claude Code has not worked in this folder before. In a trusted folder it reads the project settings, hooks and instructions found there, and may run them.'
+        )
+    )
+    .child(
+      div()
+        .font_family(v.font)
+        .text_color(t.foreground)
+        .child(ask.directory)
+    )
+    .when(Boolean(ask.root), el =>
+      el.child(
+        div()
+          .text_color(t.dim)
+          .child(`Trusting it trusts the whole repository at ${ask.root}.`)
+      )
+    )
+    .child(
+      h_flex()
+        .gap(8)
+        .child(
+          textButton(
+            `${v.key}-trust-yes`,
+            'Trust and move  ⏎',
+            t,
+            (_e, cx) => cx.spawn(async cx => v.changeFolder(ask.path, cx, ask.directory)),
+            { active: true }
+          )
+        )
+        .child(
+          textButton(`${v.key}-trust-no`, 'Cancel', t, (_e, cx) => close(v, cx))
+        )
+    );
+}
+
 // -- a file --------------------------------------------------------------------------------------
 
 function fileSheet(v, t) {
@@ -1415,7 +1508,11 @@ export function sheetView(v, t) {
               ? contextSheet(v, t)
               : v.sheet === 'rewind'
                 ? rewindSheet(v, t)
-                : helpSheet(v);
+                : v.sheet === 'btw'
+                  ? btwSheet(v, t)
+                  : v.sheet === 'trust'
+                    ? trustSheet(v, t)
+                    : helpSheet(v);
   return frame(v, t, SHEETS[v.sheet] ?? '', body);
 }
 
@@ -1442,6 +1539,11 @@ export function sheetKey(v, e, cx) {
     } else if (e.key === 'enter' && list[v.sheetPick])
       v.openRewind(cx, list[v.sheetPick]);
     return;
+  }
+  if (v.sheet === 'trust' && v.trust && e.key === 'enter') {
+    const ask = v.trust;
+    cx.stop_propagation();
+    return void cx.spawn(async cx => v.changeFolder(ask.path, cx, ask.directory));
   }
   if (v.sheet !== 'resume' || !v.sessions?.length) return;
   if (e.key === 'down' || e.key === 'up') {

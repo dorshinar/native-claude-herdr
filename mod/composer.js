@@ -86,11 +86,11 @@ function bindKeys(cx) {
 // Commands the pane answers itself; the rest go to Claude Code as typed.
 // Claude Code commands that are screens of its terminal UI and not offered to a host.
 const SCREENS = new Set([
-  'add-dir', 'bug', 'chrome', 'doctor', 'feedback', 'ide',
+  'bug', 'chrome', 'doctor', 'feedback', 'ide',
   'install-github-app', 'login', 'logout', 'mobile', 'plugin', 'plugins', 'powerup',
   'privacy-settings', 'release-notes', 'remote-env', 'sandbox',
   'stats', 'statusline', 'teleport', 'terminal-setup', 'theme', 'todos', 'vim',
-  'workflows', 'btw',
+  'workflows',
 ]);
 
 export const LOCAL = [
@@ -123,6 +123,24 @@ export const LOCAL = [
     name: 'mode',
     description: 'Choose how much Claude asks before acting',
     hint: '[mode]',
+    local: true,
+  },
+  {
+    name: 'cd',
+    description: 'Move this conversation to another folder',
+    hint: '<folder>',
+    local: true,
+  },
+  {
+    name: 'add-dir',
+    description: 'Let Claude work in one more folder',
+    hint: '<folder>',
+    local: true,
+  },
+  {
+    name: 'btw',
+    description: 'Ask a side question without interrupting Claude',
+    hint: '<question>',
     local: true,
   },
   {

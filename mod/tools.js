@@ -605,6 +605,47 @@ export function describe(row, cwd) {
         body: 'list',
         list: s?.matches ?? [],
       };
+    case 'ReadMcpResourceTool': {
+      // The answer is the server's JSON: its text parts are what there is to read.
+      let said = text;
+      try {
+        const parts = JSON.parse(text).contents ?? [];
+        said = parts.map(c => c.text ?? `(${c.mimeType ?? 'binary'})`).join('\n\n');
+      } catch {
+        // Not JSON: shown as it came.
+      }
+      return {
+        ...base,
+        icon: 'plug',
+        title: 'Read resource',
+        detail: input.uri ?? '',
+        mono: true,
+        meta: input.server ?? '',
+        body: 'text',
+        text: said,
+      };
+    }
+    case 'ListMcpResourcesTool': {
+      let list = [];
+      try {
+        const parsed = JSON.parse(text);
+        list = (Array.isArray(parsed) ? parsed : (parsed.resources ?? [])).map(r =>
+          [r.server, r.uri ?? r.name].filter(Boolean).join(': ')
+        );
+      } catch {
+        // Nothing listed, or not JSON.
+      }
+      return {
+        ...base,
+        icon: 'plug',
+        title: 'List resources',
+        detail: input.server ?? 'every server',
+        meta: list.length ? count(list.length, 'resource') : '',
+        body: list.length ? 'list' : 'text',
+        list,
+        text,
+      };
+    }
     case 'SendMessage':
       return {
         ...base,

@@ -1360,7 +1360,9 @@ function noticeRow(v, row) {
       : row.subtype === 'memory'
         ? 'pin'
         : row.subtype === 'task'
-          ? 'layers'
+          ? row.status === 'event'
+            ? 'eye'
+            : 'layers'
           : 'info';
   if (row.subtype === 'command_output' || String(row.text).includes('\n')) {
     return h_flex()

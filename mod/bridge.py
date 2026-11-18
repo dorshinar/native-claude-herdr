@@ -1219,6 +1219,49 @@ class Daemon:
             self.state = "running"
         return {"ok": True}
 
+    def watch_file(self):
+        """What Claude is told that the stream does not carry: a Monitor's events start a
+        turn with nothing to say why. They are in the session's file, read as it grows."""
+        path = None
+        sid = None
+        offset = 0
+        while not self.stopping:
+            time.sleep(1.0)
+            try:
+                if not self.session_id or not (self.proc and self.proc.poll() is None):
+                    continue
+                if sid != self.session_id or not path or not os.path.exists(path):
+                    found = find_transcript(self.session_id, self.cwd)
+                    if not found:
+                        continue
+                    # What the file holds by now is the past: shown as history, or seen live.
+                    path, sid, offset = found, self.session_id, os.path.getsize(found)
+                    continue
+                size = os.path.getsize(path)
+                if size <= offset:
+                    offset = size
+                    continue
+                with open(path, "rb") as f:
+                    f.seek(offset)
+                    chunk = f.read(size - offset)
+                cut = chunk.rfind(b"\n")
+                if cut < 0:
+                    continue
+                offset += cut + 1
+                for raw in chunk[:cut].split(b"\n"):
+                    if b"<event>" not in raw or b"task-notification" not in raw:
+                        continue
+                    try:
+                        e = json.loads(raw)
+                    except ValueError:
+                        continue
+                    content = (e.get("message") or {}).get("content")
+                    if e.get("type") == "user" and (e.get("origin") or {}).get("kind") == "task-notification" and isinstance(content, str):
+                        self.log.append("c", {"type": "user", "message": {"role": "user", "content": content}, "uuid": e.get("uuid"),
+                                              "session_id": self.session_id, "from_file": True})
+            except Exception:
+                pass
+
     def note_branch(self):
         """The git branch of the session's folder, noted when it changes."""
         try:
@@ -1508,6 +1551,7 @@ class Daemon:
         threading.Thread(target=self.flusher, daemon=True).start()
         threading.Thread(target=self.serve_socket, args=(server,), daemon=True).start()
         threading.Thread(target=tidy_state, args=(self.slot,), daemon=True).start()
+        threading.Thread(target=self.watch_file, daemon=True).start()
         self.spawn(self.session_id)
 
         def on_term(_sig, _frame):

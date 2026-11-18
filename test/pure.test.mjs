@@ -374,3 +374,24 @@ test('store: workflow progress lands on the tool row; a scheduled turn is noted'
   ev({ type: 'command_lifecycle', command_uuid: 'x', state: 'started', wakeup_source: 'schedule_wakeup' });
   assert.ok(state.items.some(r => r.kind === 'notice' && /scheduled/.test(r.text)));
 });
+
+test('store: a watch event is a note and does not end its task', async () => {
+  const { createState, apply } = await import('../mod/store.js');
+  const state = createState();
+  const ev = d => apply(state, { s: (state.seq ?? 0) + 1, t: 1, k: 'c', d });
+  ev({ type: 'system', subtype: 'task_started', task_id: 'm1', task_type: 'local_bash', description: 'Watch x' });
+  const told = n =>
+    ev({
+      type: 'user',
+      message: {
+        role: 'user',
+        content: `<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event: "Watch x"</summary>\n<event>tick ${n}</event>\n</task-notification>`,
+      },
+    });
+  told(2);
+  told(4);
+  const notes = state.items.filter(r => r.kind === 'notice' && r.status === 'event');
+  assert.deepEqual(notes.map(r => r.text), ['Watch x: tick 2', 'Watch x: tick 4']);
+  assert.equal(state.tasks.get('m1').status, 'running');
+  assert.equal(state.tasks.get('m1').events, 2);
+});

@@ -728,6 +728,21 @@ function user(state, d, at, historical) {
   const told = tag(text, 'task-notification');
   if (told !== null) {
     const id = tag(told, 'task-id');
+    // A watch that saw something: the task goes on, Claude is woken with what it saw.
+    const event = tag(told, 'event');
+    if (event !== null) {
+      const record = id ? (state.tasks.get(id) ?? {}) : {};
+      if (id) task(state, id, { id, events: (record.events ?? 0) + 1, lastEvent: event });
+      const about = (tag(told, 'summary') ?? 'Monitor event').replace(/^Monitor event: /, '');
+      return void taskNote(
+        state,
+        at,
+        id ? `${id}#event` : null,
+        (record.events ?? 0) + 1,
+        `${about.replace(/^"|"$/g, '')}: ${event.trim()}`,
+        'event'
+      );
+    }
     if (id) {
       // In a conversation read back from its file this message is all there is of the
       // task: it ends the row of the call that started it.

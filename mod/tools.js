@@ -650,6 +650,23 @@ export function describe(row, cwd) {
         body: 'list',
         list: s?.matches ?? [],
       };
+    case 'Monitor': {
+      const task = row.task;
+      const ended = taskEnded(task);
+      const seen = task?.events ?? 0;
+      return {
+        ...base,
+        title: 'Watch',
+        detail: flat(input.description ?? input.command ?? '', 160),
+        meta: [seen ? count(seen, 'event') : null, ended ?? (task ? 'watching' : null)]
+          .filter(Boolean)
+          .join(' · '),
+        body: 'output',
+        command: input.command ?? '',
+        output: [task?.lastEvent, text].filter(Boolean).join('\n\n'),
+        taskId: task?.id ?? s?.taskId ?? null,
+      };
+    }
     case 'ReadMcpResourceTool': {
       // The answer is the server's JSON: its text parts are what there is to read.
       let said = text;

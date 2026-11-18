@@ -343,7 +343,8 @@ class Tail(unittest.TestCase):
         self.assertEqual([json.loads(l)["s"] for l in body.split(b"\n") if l], [7, 8])
 
     def test_a_snapshot_over_four_megabytes_stops_at_a_line_and_says_there_is_more(self):
-        lines = [self.line(n, {"type": "x", "text": "z" * 600000}) for n in range(1, 10)]
+        # (Written as bytes: nine times 600 KB through json takes longer than the test.)
+        lines = [b'{"s":%d,"t":1,"k":"c","d":{"type":"x","text":"%s"}}\n' % (n, b"z" * 600000) for n in range(1, 10)]
         self.slot("t8", lines)
         whole = b"".join(lines)
         head, body = self.call("t8", "0")
@@ -454,6 +455,180 @@ class Send(unittest.TestCase):
         for name in ("../x", "a/b", "Upper", "x" * 29, ""):
             code, reply = self.send(name, self.packed({"op": "stop"}))
             self.assertEqual((code, reply), (2, {"ok": False, "error": "send <slot> <payload>"}), name)
+
+
+class Reap(unittest.TestCase):
+    """When a daemon nobody reads stops itself."""
+
+    def test_a_resting_daemon_goes_after_half_an_hour_a_working_one_after_a_day(self):
+        MIN, HOUR, DAY = 60, 3600, 24 * 3600
+        reap = bridge.should_reap
+        for state in ("idle", "exited", "starting"):
+            self.assertFalse(reap(30 * MIN, state), state)
+            self.assertTrue(reap(30 * MIN + 1, state), state)
+        # Claude works, or waits for an answer: not while that may still come.
+        for state in ("running", "requires_action"):
+            self.assertFalse(reap(23 * HOUR, state), state)
+        self.assertFalse(reap(23 * HOUR, "idle", pending={"r1": "can_use_tool"}))
+        self.assertFalse(reap(23 * HOUR, "idle", background=1))
+        # The pane said it closed: five minutes.
+        self.assertFalse(reap(5 * MIN, "idle", detached=1700000000.0))
+        self.assertTrue(reap(5 * MIN + 1, "idle", detached=1700000000.0))
+        self.assertFalse(reap(23 * HOUR, "running", detached=1700000000.0))
+        # A session with a schedule or a loop wakes by itself: a day, closed pane or not.
+        self.assertFalse(reap(23 * HOUR, "idle", scheduled=True))
+        self.assertFalse(reap(23 * HOUR, "idle", scheduled=True, detached=1700000000.0))
+        self.assertTrue(reap(DAY + 1, "idle", scheduled=True))
+        # Nobody looked for a day: whatever it waits for is not coming.
+        self.assertFalse(reap(DAY, "running", pending={"r1": "x"}, background=2))
+        self.assertTrue(reap(DAY + 1, "running", pending={"r1": "x"}, background=2))
+        self.assertTrue(reap(DAY + 1, "requires_action"))
+
+
+class Replace(unittest.TestCase):
+    """`ensure` on a slot whose daemon runs: a newer bridge file replaces it only at rest."""
+
+    def ensure(self, slot, meta):
+        """With a daemon that answers `meta` to a status and goes when told to stop."""
+        told = []
+        running = [True]
+
+        def talk(_slot, cmd, timeout=130):
+            told.append(cmd["op"])
+            if cmd["op"] == "stop":
+                running[0] = False
+            return {"ok": True, "meta": meta}
+
+        real = bridge.daemon_pid, bridge.talk
+        bridge.daemon_pid = lambda _slot: 4242 if running[0] else None
+        bridge.talk = talk
+        try:
+            reply = said(bridge.cmd_ensure, slot, {"cwd": tempfile.mkdtemp()})
+        finally:
+            bridge.daemon_pid, bridge.talk = real
+        return reply, told
+
+    def test_only_a_stale_daemon_at_rest_is_replaced(self):
+        this = os.path.abspath(bridge.__file__)
+        old = "/somewhere/bridge_0123.py"
+        # The same file, however idle: it stays.
+        reply, told = self.ensure("r1", {"file": this, "state": "idle"})
+        self.assertEqual((reply["started"], reply["stale"], told), (False, False, ["status"]))
+        # An older file at rest: stopped, and a start is answered.
+        for n, state in enumerate(("idle", "exited", "stopped", "starting")):
+            reply, told = self.ensure("r2%d" % n, {"file": old, "state": state})
+            self.assertEqual(told, ["status", "stop"], state)
+            self.assertEqual(reply["name"], "mc-r2%d" % n)
+            self.assertIn("serve", reply["start"]["argv"])
+        # An older file with something under way: what it holds would end with it.
+        for n, meta in enumerate((
+            {"state": "running"},
+            {"state": "requires_action"},
+            {"state": "idle", "pending": ["r1"]},
+            {"state": "idle", "background": 1},
+            {"state": "idle", "scheduled": True},
+        )):
+            reply, told = self.ensure("r3%d" % n, dict(meta, file=old))
+            self.assertEqual(told, ["status"], meta)
+            self.assertEqual((reply["started"], reply["stale"]), (False, True), meta)
+            self.assertNotIn("start", reply)
+
+
+class Tidy(unittest.TestCase):
+    def test_the_logs_of_slots_nobody_used_for_days_go_and_nothing_else(self):
+        root = os.path.join(STATE_HOME, "my-claude")
+        day = 24 * 3600
+        now = time.time()
+
+        def put(path, age, text="x"):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(text)
+            os.utime(path, (now - age, now - age))
+            return path
+
+        def slot(name, age, newest=None):
+            d = os.path.join(root, "slots", name)
+            files = [put(os.path.join(d, f), age) for f in ("events.jsonl", "meta.json", "gen", "blobs/a.png")]
+            if newest is not None:
+                os.utime(files[0], (now - newest, now - newest))
+            for folder in (os.path.join(d, "blobs"), d):
+                os.utime(folder, (now - age, now - age))
+            return d
+
+        left = lambda d: sorted(os.listdir(d))
+        whole = ["blobs", "events.jsonl", "gen", "meta.json"]
+        old = slot("k-old", 11 * day)
+        almost = slot("k-almost", 10 * day - 60)
+        used = slot("k-used", 30 * day, newest=day)  # one file of it was written yesterday
+        alive = slot("k-alive", 30 * day)
+        mine = slot("k-mine", 30 * day)
+        uploads = [put(os.path.join(root, folder, name), age) for folder in ("uploads", "cache")
+                   for name, age in (("old", 7 * day + 60), ("new", 7 * day - 60))]
+
+        def tidy(keep):
+            real = bridge.daemon_pid
+            bridge.daemon_pid = lambda name: 4242 if name == "k-alive" else None
+            try:
+                bridge.tidy_state(keep)
+            finally:
+                bridge.daemon_pid = real
+
+        tidy("k-mine")
+        # The session is still found by the pane: its meta stays.
+        self.assertEqual(left(old), ["meta.json"])
+        self.assertEqual(left(almost), whole)
+        self.assertEqual(left(used), whole)
+        self.assertEqual(left(alive), whole)
+        # The caller's own slot keeps its log however old (its daemon is starting: no pid
+        # yet); the pictures of its old turns go.
+        self.assertEqual(left(mine), whole)
+        self.assertEqual(left(os.path.join(mine, "blobs")), [])
+        self.assertEqual([os.path.exists(p) for p in uploads], [False, True, False, True])
+
+        # In its own slot: the cursors of readers long gone, the pictures of old turns.
+        reader = slot("k-reader", 0)
+        put(os.path.join(reader, "cursor-gone"), 601)
+        put(os.path.join(reader, "cursor-reading"), 599)
+        put(os.path.join(reader, "blobs", "old.png"), 7 * day + 60)
+        put(os.path.join(reader, "blobs", "new.png"), 7 * day - 60)
+        put(os.path.join(almost, "cursor-gone"), 601)  # another slot's are not this one's to judge
+        tidy("k-reader")
+        self.assertEqual(left(reader), ["blobs", "cursor-reading", "events.jsonl", "gen", "meta.json"])
+        self.assertEqual(left(os.path.join(reader, "blobs")), ["a.png", "new.png"])
+        self.assertEqual(left(almost), ["blobs", "cursor-gone", "events.jsonl", "gen", "meta.json"])
+
+
+class Trust(unittest.TestCase):
+    def test_a_folder_is_trusted_where_the_person_said_so_or_below(self):
+        home = os.path.realpath(tempfile.mkdtemp(prefix="mc-test-trust-"))
+        for name in ("yes/inner/deep", "no", "mine/inner", "also-no"):
+            os.makedirs(os.path.join(home, name))
+        os.symlink(os.path.join(home, "yes"), os.path.join(home, "link"))
+        env = {"CLAUDE_CONFIG_DIR": os.path.join(home, "config")}
+        os.makedirs(env["CLAUDE_CONFIG_DIR"])
+        bridge.write_json(os.path.join(env["CLAUDE_CONFIG_DIR"], ".claude.json"), {"projects": {
+            os.path.join(home, "yes"): {"hasTrustDialogAccepted": True},
+            os.path.join(home, "no"): {"hasTrustDialogAccepted": False},
+            os.path.join(home, "also-no"): {},
+        }})
+        trusted = lambda name: bridge.folder_trusted(os.path.join(home, name), env)
+        # Claude Code's own record: the folder, what is under it, and it by another name.
+        self.assertTrue(trusted("yes"))
+        self.assertTrue(trusted("yes/inner/deep"))
+        self.assertTrue(trusted("link/inner"))
+        # Asked and not accepted, never asked, and the folder above a trusted one.
+        self.assertFalse(trusted("no"))
+        self.assertFalse(trusted("also-no"))
+        self.assertFalse(trusted("mine/inner"))
+        self.assertFalse(trusted(""))
+        # The pane's own list, written when the person answers its question.
+        bridge.trust_folder(os.path.join(home, "mine"))
+        self.assertTrue(trusted("mine"))
+        self.assertTrue(trusted("mine/inner"))
+        self.assertFalse(trusted("no"))
+        # Another config folder knows nothing of the first one's answers.
+        self.assertFalse(bridge.folder_trusted(os.path.join(home, "yes"), {"CLAUDE_CONFIG_DIR": os.path.join(home, "no")}))
 
 
 if __name__ == "__main__":

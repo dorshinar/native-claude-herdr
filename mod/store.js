@@ -77,7 +77,7 @@ export function createState() {
     auth: null,
     pluginStatus: new Map(), // plugin → pinned status line
     toasts: [],
-    returned: [], // queued messages that were cancelled, in order: they go back to the box
+    returned: [], // queued messages that were cancelled, in order: the box takes them out
     background: [], // the process's background work (whole set each time it changes)
     requests: new Map(), // request id → subtype of what was asked (answers are read by it)
     limitsSaid: {}, // rate limit window → the status last announced for it
@@ -1408,7 +1408,6 @@ function giveBack(state, q, reason) {
     images: q.images ?? [],
     files: q.files ?? [],
     reason,
-    seq: state.seq + state.returned.length / 1000,
   });
   if (state.returned.length > 20) state.returned.shift();
 }

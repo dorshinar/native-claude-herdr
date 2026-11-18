@@ -77,7 +77,6 @@ test('every queued message a Stop cancels comes back, and the queue is given bac
   feed(state, { type: 'command_lifecycle', command_uuid: 'a', state: 'cancelled' });
   feed(state, { type: 'command_lifecycle', command_uuid: 'b', state: 'cancelled' });
   assert.deepEqual(state.returned.map(r => r.text), ['text a', 'text b']);
-  assert.ok(state.returned[0].seq < state.returned[1].seq);
   feed(state, { type: 'exit', code: 1 }, 'b');
   assert.deepEqual(state.returned.map(r => r.text), ['text a', 'text b', 'text c']);
   assert.equal(state.queue.length, 0);

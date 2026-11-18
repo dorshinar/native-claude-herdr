@@ -194,3 +194,32 @@ test('a message that waits in the queue counts as arrived too', async () => {
   frame(pane.v, pane.cx);
   assert.equal(pane.c.text(), '');
 });
+
+test('a message given back after the daemon was replaced still reaches the box', async () => {
+  farSide();
+  const { v, cx } = await realPane({ fixture: 'interrupt.jsonl', until: 174 });
+  const c = v.composer;
+  const [waiting] = v.session.state.queue;
+  logged(v, 'c', { type: 'command_lifecycle', command_uuid: waiting.uuid, state: 'cancelled' });
+  frame(v, cx);
+  assert.equal(c.text(), waiting.text);
+  c.input.text = '';
+  // A new daemon: its log starts over, and so do the numbers of its lines.
+  let seq = 0;
+  const anew = (k, d) => {
+    apply(v.session.state, { s: (seq += 1), t: Date.now(), k, d });
+    v.changed();
+  };
+  anew('b', { type: 'bridge' });
+  anew('b', { type: 'spawn', cwd: '/w' });
+  anew('c', { type: 'system', subtype: 'init' });
+  anew('c', { type: 'stream_event', event: { type: 'message_start', message: { id: 'm' } } });
+  anew('u', { type: 'user', uuid: 'typed-ahead', text: 'typed ahead' });
+  anew('c', { type: 'command_lifecycle', command_uuid: 'typed-ahead', state: 'cancelled' });
+  frame(v, cx);
+  assert.equal(c.text(), 'typed ahead');
+  // Once: the frames after bring nothing back again.
+  c.input.text = '';
+  frame(v, cx);
+  assert.equal(c.text(), '');
+});

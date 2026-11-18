@@ -144,7 +144,6 @@ export class Composer {
     this.picker = null; // "mode" | "model": the open control
     this.search = null; // looking through earlier prompts (Ctrl+R): { input, pick, top }
     this.error = null;
-    this.returnedSeq = 0;
     this.mode = null;
     this.sending = 0;
   }
@@ -871,9 +870,10 @@ export class Composer {
   takeReturned(cx) {
     this.settleUnsent(cx);
     // Every message a Stop gave back, in the order they were typed, above what is there.
-    const back = (this.session.state.returned ?? []).filter(r => r.seq > this.returnedSeq);
+    // Taken out of the list as they are taken: "newer than the last one" would have to
+    // go by the log's numbers, and those start over with every daemon.
+    const back = (this.session.state.returned ?? []).splice(0);
     if (!back.length) return;
-    this.returnedSeq = back[back.length - 1].seq;
     const texts = back.map(r => r.text).filter(Boolean);
     if (!texts.length) return;
     const had = this.text();

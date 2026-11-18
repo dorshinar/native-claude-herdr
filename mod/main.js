@@ -609,6 +609,18 @@ export default class MyClaude extends View {
       this.cache.clear();
       await this.session.restart({ resume: false, reason: 'clear' });
       this.sticky();
+    } else if (name === 'continue') {
+      // The folder's most recent conversation other than this one, without the list.
+      try {
+        const cmd = ['sessions', '--limit', '5'];
+        if (this.cwd) cmd.push('--cwd', this.cwd);
+        const list = (await bridgeJson(this.session.machine, cmd, 30000)).sessions ?? [];
+        const last = list.find(x => x.id !== s.session.id);
+        if (last) return this.resumeSession(last.id, cx);
+        this.error = 'No earlier conversation in this folder';
+      } catch (e) {
+        this.error = `Could not list sessions: ${e?.message ?? e}`;
+      }
     } else if (name === 'resume') {
       if (args) return this.resumeSession(args.trim(), cx);
       this.sheet = 'resume';
@@ -1429,7 +1441,11 @@ export default class MyClaude extends View {
           .min_w(0)
           .truncate()
           .text_color(t.dim)
-          .child([this.p.machine, folder].filter(Boolean).join(' · '))
+          .child(
+            [this.p.machine, folder, s.session.branch ? `⎇ ${s.session.branch}` : null]
+              .filter(Boolean)
+              .join(' · ')
+          )
       )
       .when(Boolean(state), el =>
         el.child(

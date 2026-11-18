@@ -1309,6 +1309,11 @@ function controlResponse(state, resp) {
   if (Array.isArray(r.available_output_styles))
     state.outputStyles = r.available_output_styles;
   if (r.account) state.session.account = r.account;
+  // What `init` also says, but only once a turn has run: known from the start this way.
+  if (Array.isArray(r.agents) && !state.session.agents?.length)
+    state.session.agents = r.agents.map(a => a?.name ?? a).filter(Boolean);
+  if (r.claude_code_version && !state.session.version)
+    state.session.version = r.claude_code_version;
   if (r.output_style) state.session.outputStyle = r.output_style;
   if (r.current_permission_mode && !state.session.mode)
     state.session.mode = r.current_permission_mode;
@@ -1496,6 +1501,9 @@ function fromBridge(state, d, at) {
       return;
     case 'statusline':
       state.statusLine = d.text ?? '';
+      return;
+    case 'branch':
+      state.session.branch = d.name || null;
       return;
     case 'context':
       // Asked once when a conversation is picked up again; a turn's own count is newer.

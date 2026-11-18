@@ -103,9 +103,14 @@ export const LOCAL = [
   },
   {
     name: 'resume',
-    aliases: ['continue'],
     description: 'Pick an earlier conversation of this folder',
     hint: '[session id]',
+    local: true,
+  },
+  {
+    name: 'continue',
+    description: "Go on with the folder's most recent other conversation",
+    hint: '',
     local: true,
   },
   {
@@ -476,6 +481,13 @@ export class Composer {
           items = null;
         }
         if (!items) return;
+        // The session's agents can be named the same way: @agent-<name>.
+        const q = query.toLowerCase();
+        const agents = (this.session.state.session.agents ?? [])
+          .map(name => `agent-${name}`)
+          .filter(name => q && name.toLowerCase().includes(q));
+        if (agents.length)
+          items = q.startsWith('ag') ? [...agents, ...items] : [...items.slice(0, 30), ...agents];
         if (this.fileLists.size > 300) this.fileLists.clear();
         this.fileLists.set(key, items);
         if (this.fileKey !== key) return;
@@ -960,7 +972,13 @@ export class Composer {
         const cut = item.replace(/\/$/, '').lastIndexOf('/');
         return line
           .on_click((_e, cx) => this.acceptFile(item, cx))
-          .child(icon(item.endsWith('/') ? 'folder' : 'file', 12, t.dim))
+          .child(
+            icon(
+              item.endsWith('/') ? 'folder' : item.startsWith('agent-') ? 'bot' : 'file',
+              12,
+              t.dim
+            )
+          )
           .child(
             div()
               .flex_none()

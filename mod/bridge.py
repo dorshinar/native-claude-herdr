@@ -682,6 +682,7 @@ class Daemon:
         self.status_line = None  # the person's statusLine setting, once the settings were read
         self.status_text = None
         self.status_lock = threading.Lock()
+        self.branch = None
         self.status_waiting = None  # asked for before the settings were known
         self.settings_known = False
         self.up = threading.Event()  # set once claude was started, or could not be
@@ -958,6 +959,7 @@ class Daemon:
                 applied = (resp.get("response") or {}).get("applied") or {}
                 self.status_line = eff.get("statusLine") if isinstance(eff.get("statusLine"), dict) else None
                 self.settings_known = True
+                threading.Thread(target=self.note_branch, daemon=True).start()
                 if self.status_waiting is not None:
                     waiting, self.status_waiting = self.status_waiting, None
                     threading.Thread(target=self.run_status_line, args=(waiting,), daemon=True).start()
@@ -987,6 +989,7 @@ class Daemon:
             # A turn after a rewind: the session's file now ends on the new branch.
             if msg.get("num_turns"):
                 self.opts.pop("at", None)
+            threading.Thread(target=self.note_branch, daemon=True).start()
             changed = True
         self.log.append("c", msg)
         if t == "control_request":
@@ -1088,6 +1091,18 @@ class Daemon:
         if self.state in ("idle", "starting"):
             self.state = "running"
         return {"ok": True}
+
+    def note_branch(self):
+        """The git branch of the session's folder, noted when it changes."""
+        try:
+            done = subprocess.run(["git", "-C", self.cwd, "branch", "--show-current"], stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, timeout=4, env=self.env or None)
+            name = done.stdout.decode("utf-8", "replace").strip() if done.returncode == 0 else ""
+        except Exception:
+            name = ""
+        if name != self.branch:
+            self.branch = name
+            self.note("branch", name=name)
 
     def run_status_line(self, data):
         """The person's status line: their command, fed what Claude Code feeds it, its first

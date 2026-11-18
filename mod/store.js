@@ -329,6 +329,7 @@ function stream(state, d, at) {
   const parent = d.parent_tool_use_id || null;
   const live = liveOf(state, parent);
   if (ev.type === 'message_start') {
+    settle(state, parent, at);
     live.messageId = ev.message?.id ?? d.api_message_id ?? `m${state.seq}`;
     live.blocks = new Map();
     if (!parent) {
@@ -405,6 +406,24 @@ function stream(state, d, at) {
     live.messageId = null;
     live.blocks = new Map();
   }
+}
+
+// The rows of a message still being written are closed where they stand: its stream broke
+// off without saying so (a Stop, another try, the end of an agent or of the process).
+// `parent`: whose message, an agent's call or none for Claude's own.
+function settle(state, parent, at) {
+  const live = state.live.get(parent || '');
+  if (!live) return;
+  for (const row of live.blocks.values()) {
+    if (!row.streaming) continue;
+    row.streaming = false;
+    if (row.kind === 'thinking' && !row.ms) row.ms = Math.max(0, at - (row.at ?? at));
+    // A call whose input never came whole was never made.
+    if (row.kind === 'tool' && row.state === 'streaming') row.state = 'interrupted';
+    touch(row);
+    if (parent) touch(state.tools.get(parent) ?? row);
+  }
+  live.blocks = new Map();
 }
 
 // A turn begins: the clock for the working line.
@@ -1154,6 +1173,8 @@ function system(state, d, at) {
         output: d.output_file ?? null,
         noted: (before.noted ?? 0) + 1,
       });
+      // An agent that ended (stopped, say) is not writing any more.
+      if (d.tool_use_id) settle(state, d.tool_use_id, at);
       const now = state.tasks.get(d.task_id);
       // Work Claude waited for shows its end on its own row; background work gets a line.
       if (now?.background && !now.hidden) {
@@ -1396,6 +1417,14 @@ function retract(state, uuid) {
   }
 }
 
+// Work that ran in Claude Code's process (a command or an agent in the background, a watch,
+// a workflow) and never said it ended: it ended with the process.
+function stopTasks(state, at) {
+  for (const t of [...state.tasks.values()])
+    if (!t.status || t.status === 'running' || t.status === 'pending')
+      task(state, t.id, { status: 'stopped', endedAt: at });
+}
+
 function task(state, id, patch) {
   if (!id) return;
   const had = state.tasks.get(id) ?? { id };
@@ -1459,6 +1488,7 @@ function result(state, d, at) {
     denials: d.permission_denials?.length ?? 0,
   });
   state.suggestion = null;
+  settle(state, null, at);
   end(state);
   if (state.run.state !== 'requires_action') state.run.state = 'idle';
 }
@@ -1663,6 +1693,39 @@ function fromPane(state, d, at) {
 
 // -- notes of the bridge ------------------------------------------------------------------------
 
+// Claude Code's process is over, and so is whatever it had under way: nothing of it is shown
+// as going on. What it wrote and ran so far stays.
+function gone(state, at) {
+  end(state);
+  // What it never took goes back to the box: the queue, and a message still being sent.
+  for (const q of state.queue) giveBack(state, q, 'discarded');
+  state.queue = [];
+  for (const row of state.items) {
+    if (row.kind !== 'user' || row.delivery !== 'sending') continue;
+    giveBack(state, row, 'discarded');
+    row.delivery = 'discarded';
+    touch(row);
+  }
+  state.asks = [];
+  for (const tool of state.tools.values()) {
+    if (
+      !tool.result &&
+      (tool.state === 'pending' ||
+        tool.state === 'running' ||
+        tool.state === 'asking' ||
+        tool.state === 'streaming')
+    ) {
+      tool.state = 'interrupted';
+      touch(tool);
+    }
+  }
+  for (const parent of [...state.live.keys()]) settle(state, parent, at);
+  // Its background work, and a login command it ran.
+  state.background = [];
+  stopTasks(state, at);
+  if (state.auth?.authenticating) state.auth = { ...state.auth, authenticating: false };
+}
+
 function fromBridge(state, d, at) {
   const run = state.run;
   switch (d.type) {
@@ -1710,6 +1773,7 @@ function fromBridge(state, d, at) {
           touch(tool);
         }
       }
+      stopTasks(state, at);
       return;
     case 'history':
       if (d.found === false)
@@ -1722,28 +1786,13 @@ function fromBridge(state, d, at) {
         );
       return;
     case 'exit':
-      end(state);
-      for (const q of state.queue) giveBack(state, q, 'discarded');
-      state.queue = [];
+      gone(state, at);
       run.state = 'exited';
       run.exit = {
         code: d.code ?? null,
         error: d.error ?? null,
         stderr: state.stderr.slice(-12),
       };
-      state.asks = [];
-      for (const tool of state.tools.values()) {
-        if (
-          !tool.result &&
-          (tool.state === 'pending' ||
-            tool.state === 'running' ||
-            tool.state === 'asking' ||
-            tool.state === 'streaming')
-        ) {
-          tool.state = 'interrupted';
-          touch(tool);
-        }
-      }
       return;
     case 'stderr':
       state.stderr.push(d.text);
@@ -1823,7 +1872,14 @@ function fromBridge(state, d, at) {
       run.state = 'stopped';
       return;
     case 'bridge_exit':
-      end(state);
+      // The daemon is over, Claude Code with it (said or not: a machine that restarted
+      // says nothing), and so is a `!` command, which the daemon runs itself.
+      gone(state, at);
+      for (const row of state.items) {
+        if (row.kind !== 'bash' || !row.running) continue;
+        row.running = false;
+        touch(row);
+      }
       run.state = 'stopped';
       return;
     default:

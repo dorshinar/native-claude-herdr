@@ -647,7 +647,8 @@ function describeCall(row, cwd) {
           input.run_in_background || task?.background || detached
         ),
         taskId: task?.id ?? s?.agentId ?? null,
-        running: detached && !ended,
+        // (Read back from the session's file, one that never reported has no task: unknown.)
+        running: detached && Boolean(task) && !ended,
         ms: s?.totalDurationMs ?? task?.usage?.duration_ms ?? null,
       };
     }

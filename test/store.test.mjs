@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 
 import { apply, applyLines, createState, reset } from '../mod/store.js';
+import { describe } from '../mod/tools.js';
 
 const fixtures = fs.readdirSync(new URL('../fixtures/', import.meta.url)).filter(n => n.endsWith('.jsonl'));
 const text = name => fs.readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8');
@@ -259,6 +260,237 @@ test('a Stop that lands as the turn ends is not the next turn\'s', () => {
   stop();
   feed(state, { type: 'exit', code: 1 }, 'b');
   assert.equal(state.run.stopping, false);
+});
+
+// -- what is under way when something ends -------------------------------------------------------
+
+// Everything a state shows as still going on, by name: empty once nothing is.
+function underWay(state, { own = false } = {}) {
+  const going = [];
+  const walk = rows => {
+    for (const row of rows) {
+      if (row.streaming) going.push(`${row.id} is being written`);
+      if (row.kind === 'tool' && ['pending', 'running', 'asking', 'streaming'].includes(row.state))
+        going.push(`${row.id} is ${row.state}`);
+      if (row.kind === 'tool' && describe(row, state.session.cwd).running) going.push(`${row.id} runs in the background`);
+      if (row.kind === 'user' && row.delivery === 'sending') going.push(`${row.id} is being sent`);
+      // A `!` command is the daemon's own: it outlives Claude Code, not the daemon.
+      if (own && row.kind === 'bash' && row.running) going.push(`${row.id} runs`);
+      if (row.children) walk(row.children);
+    }
+  };
+  walk(state.items);
+  for (const task of state.tasks.values())
+    if (!task.status || task.status === 'running' || task.status === 'pending') going.push(`task ${task.id} runs`);
+  if (state.background.length) going.push('background work');
+  if (state.asks.length) going.push('a question');
+  if (state.queue.length) going.push('a queued message');
+  for (const [key, live] of state.live) if (live.blocks.size) going.push(`a message of ${key || 'Claude'} is open`);
+  const run = state.run;
+  for (const key of ['since', 'status', 'retry', 'hook', 'streaming', 'thinkingTokens', 'stopping'])
+    if (run[key]) going.push(`run.${key}`);
+  if (state.auth?.authenticating) going.push('a login');
+  return going;
+}
+
+// A conversation with one of everything under way: an answer and a thought being written,
+// a call being typed, one waiting to be allowed, an agent writing, a background command, a
+// watch, a hook, a login, a message queued.
+function busy() {
+  const state = createState();
+  const stream = (event, parent = null) => feed(state, { type: 'stream_event', parent_tool_use_id: parent, event });
+  const open = (index, content_block, parent) => stream({ type: 'content_block_start', index, content_block }, parent);
+  const delta = (index, d, parent) => stream({ type: 'content_block_delta', index, delta: d }, parent);
+  feed(state, { type: 'system', subtype: 'init', session_id: 's' });
+  feed(state, { type: 'user', uuid: 'u1', text: 'go', images: [], files: [] }, 'u');
+  feed(state, { type: 'user', uuid: 'u1', isReplay: true, message: { role: 'user', content: [{ type: 'text', text: 'go' }] } });
+  // An agent, a background command and a watch, started by a message that is whole.
+  feed(state, {
+    type: 'assistant',
+    message: {
+      id: 'm0',
+      role: 'assistant',
+      content: [
+        { type: 'tool_use', id: 'agent', name: 'Agent', input: { description: 'look', prompt: 'p' } },
+        { type: 'tool_use', id: 'bash', name: 'Bash', input: { command: 'sleep 99', run_in_background: true } },
+        { type: 'tool_use', id: 'watch', name: 'Monitor', input: { command: 'tail -f log' } },
+        { type: 'tool_use', id: 'rm', name: 'Bash', input: { command: 'rm x' } },
+      ],
+    },
+  });
+  feed(state, { type: 'system', subtype: 'task_started', task_id: 'ta', tool_use_id: 'agent', task_type: 'local_agent', description: 'look' });
+  feed(state, { type: 'system', subtype: 'task_started', task_id: 'tb', tool_use_id: 'bash', task_type: 'local_bash', description: 'sleep 99', is_backgrounded: true });
+  feed(state, {
+    type: 'user',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'bash', content: 'Command running in background with ID: tb' }] },
+    tool_use_result: { stdout: '', stderr: '', backgroundTaskId: 'tb' },
+  });
+  feed(state, { type: 'system', subtype: 'task_started', task_id: 'tw', tool_use_id: 'watch', task_type: 'monitor', description: 'tail', is_backgrounded: true });
+  feed(state, { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'watch', content: 'Monitor started' }] }, tool_use_result: { taskId: 'tw' } });
+  feed(state, { type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'tb' }, { task_id: 'tw' }] });
+  feed(state, { type: 'control_request', request_id: 'ask1', request: { subtype: 'can_use_tool', tool_name: 'Bash', tool_use_id: 'rm', input: {} } });
+  // The agent is writing.
+  stream({ type: 'message_start', message: { id: 'ma' } }, 'agent');
+  open(0, { type: 'text', text: '' }, 'agent');
+  delta(0, { type: 'text_delta', text: 'Looking at' }, 'agent');
+  // So is Claude: a thought, an answer, a call.
+  stream({ type: 'message_start', message: { id: 'm1' } });
+  open(0, { type: 'thinking', thinking: '' });
+  delta(0, { type: 'thinking_delta', thinking: 'Let me' });
+  open(1, { type: 'text', text: '' });
+  delta(1, { type: 'text_delta', text: 'Half an ans' });
+  open(2, { type: 'tool_use', id: 'write', name: 'Write', input: {} });
+  delta(2, { type: 'input_json_delta', partial_json: '{"file_path":"/w/a' });
+  feed(state, { type: 'system', subtype: 'thinking_tokens', estimated_tokens: 40 });
+  feed(state, { type: 'system', subtype: 'hook_started', hook_id: 'h', hook_name: 'PreToolUse' });
+  feed(state, { type: 'auth_status', isAuthenticating: true, output: ['open https://login'] });
+  feed(state, { type: 'user', uuid: 'u2', text: 'and then this', images: [], files: [] }, 'u');
+  return state;
+}
+
+test('when Claude Code ends, nothing it had under way is shown as going on', () => {
+  for (const ending of ['exit', 'bridge_exit']) {
+    const state = busy();
+    assert.equal(underWay(state).length > 12, true, underWay(state).join('; '));
+    feed(state, ending === 'exit' ? { type: 'exit', code: 137 } : { type: 'bridge_exit' }, 'b');
+    assert.deepEqual(underWay(state), [], ending);
+    assert.equal(state.run.state, ending === 'exit' ? 'exited' : 'stopped');
+    // What there was of it stays: the words so far, the calls, the tasks and how they ended.
+    const rows = new Map([...state.byId].map(([id, row]) => [id, row]));
+    assert.equal(rows.get('m1:1').text, 'Half an ans');
+    assert.equal(rows.get('m1:0').text, 'Let me');
+    assert.equal(rows.get('ma:0').text, 'Looking at');
+    assert.deepEqual(
+      ['agent', 'bash', 'watch', 'rm', 'write'].map(id => state.tools.get(id).state),
+      ['interrupted', 'done', 'done', 'interrupted', 'interrupted']
+    );
+    assert.deepEqual([...state.tasks.values()].map(t => [t.id, t.status]), [['ta', 'stopped'], ['tb', 'stopped'], ['tw', 'stopped']]);
+    assert.equal(describe(state.tools.get('bash')).meta, 'background · stopped');
+    // The message that was waiting goes back to the box.
+    assert.deepEqual(state.returned.map(r => r.text), ['and then this']);
+    assert.equal(state.auth.authenticating, false);
+  }
+});
+
+test('when Claude Code ends, a message it never took is given back and says so', () => {
+  const state = createState();
+  feed(state, { type: 'spawn', cwd: '/w' }, 'b');
+  feed(state, { type: 'user', uuid: 'u1', text: 'are you there', images: [], files: [] }, 'u');
+  assert.equal(state.byId.get('user:u1').delivery, 'sending');
+  feed(state, { type: 'exit', code: 1 }, 'b');
+  assert.equal(state.byId.get('user:u1').delivery, 'discarded');
+  assert.deepEqual(state.returned.map(r => r.text), ['are you there']);
+  // One that Claude Code took stays as it is.
+  const taken = createState();
+  feed(taken, { type: 'user', uuid: 'u1', text: 'hello', images: [], files: [] }, 'u');
+  feed(taken, { type: 'user', uuid: 'u1', isReplay: true, message: { role: 'user', content: [{ type: 'text', text: 'hello' }] } });
+  feed(taken, { type: 'exit', code: 1 }, 'b');
+  assert.equal(taken.byId.get('user:u1').delivery, 'delivered');
+  assert.deepEqual(taken.returned, []);
+});
+
+test('a `!` command outlives Claude Code, not the daemon that runs it', () => {
+  const state = createState();
+  feed(state, { type: 'bash', uuid: 'b1', out: 'o1', command: 'sleep 60' }, 'u');
+  const row = state.byId.get('bash:o1');
+  feed(state, { type: 'exit', code: 0 }, 'b');
+  assert.equal(row.running, true);
+  feed(state, { type: 'bridge_exit' }, 'b');
+  assert.equal(row.running, false);
+  assert.deepEqual(underWay(state, { own: true }), []);
+});
+
+test('whenever Claude Code ends in a recorded conversation, nothing is left going on', () => {
+  let cuts = 0;
+  for (const name of fixtures) {
+    const lines = text(name).split('\n').filter(Boolean);
+    // Cut at some forty places, and wherever something was being written.
+    const step = Math.max(1, Math.floor(lines.length / 40));
+    const state = createState();
+    const places = [];
+    lines.forEach((line, i) => {
+      apply(state, JSON.parse(line));
+      const open = [...state.live.values()].some(live => live.blocks.size);
+      if (i % step === 0 || (open && i % 9 === 0) || state.asks.length || state.queue.length) places.push(i);
+    });
+    for (const [n, at] of places.entries()) {
+      const cut = createState();
+      for (let i = 0; i <= at; i += 1) apply(cut, JSON.parse(lines[i]));
+      const ending = n % 2 ? 'bridge_exit' : 'exit';
+      feed(cut, ending === 'exit' ? { type: 'exit', code: 1 } : { type: 'bridge_exit' }, 'b');
+      assert.deepEqual(underWay(cut, { own: ending === 'bridge_exit' }), [], `${name} cut after line ${at + 1}, ${ending}`);
+      cuts += 1;
+    }
+  }
+  assert.equal(cuts > 400, true, `cuts: ${cuts}`);
+});
+
+test('a turn that ends closes what was being written, and leaves a background agent writing', () => {
+  const state = createState();
+  const stream = (event, parent = null) => feed(state, { type: 'stream_event', parent_tool_use_id: parent, event });
+  feed(state, { type: 'assistant', message: { id: 'm0', role: 'assistant', content: [{ type: 'tool_use', id: 'agent', name: 'Agent', input: {} }] } });
+  feed(state, { type: 'system', subtype: 'task_started', task_id: 'ta', tool_use_id: 'agent', task_type: 'local_agent', is_backgrounded: true });
+  stream({ type: 'message_start', message: { id: 'ma' } }, 'agent');
+  stream({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }, 'agent');
+  stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'one' } }, 'agent');
+  stream({ type: 'message_start', message: { id: 'm1' } });
+  stream({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } });
+  stream({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } });
+  stream({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Half' } });
+  stream({ type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'w', name: 'Write', input: {} } });
+  // A Stop: the stream just ends, then the turn does.
+  feed(state, { type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } });
+  feed(state, { type: 'result', subtype: 'error_during_execution', is_error: true });
+  assert.deepEqual(
+    ['m1:0', 'm1:1'].map(id => state.byId.get(id).streaming),
+    [false, false]
+  );
+  assert.equal(state.byId.get('m1:1').text, 'Half');
+  assert.equal(state.tools.get('w').state, 'interrupted');
+  // The agent in the background writes on.
+  assert.equal(state.byId.get('ma:0').streaming, true);
+  stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: ' two' } }, 'agent');
+  assert.equal(state.byId.get('ma:0').text, 'one two');
+  // Until it ends: stopped, it closes what it was writing.
+  feed(state, { type: 'system', subtype: 'task_notification', task_id: 'ta', tool_use_id: 'agent', status: 'stopped' });
+  assert.equal(state.byId.get('ma:0').streaming, false);
+  assert.equal(state.byId.get('ma:0').text, 'one two');
+});
+
+test('a message that starts closes one before it whose stream broke off', () => {
+  const state = createState();
+  const stream = event => feed(state, { type: 'stream_event', parent_tool_use_id: null, event });
+  stream({ type: 'message_start', message: { id: 'm1' } });
+  stream({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+  stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Half' } });
+  stream({ type: 'message_start', message: { id: 'm2' } });
+  assert.equal(state.byId.get('m1:0').streaming, false);
+  stream({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+  stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Again' } });
+  assert.deepEqual(['m1:0', 'm2:0'].map(id => state.byId.get(id).text), ['Half', 'Again']);
+});
+
+test('a conversation read back shows nothing of the old process as running', () => {
+  const state = createState();
+  const tool = (id, name, input) => ({ type: 'assistant', uuid: `a-${id}`, message: { id: `m-${id}`, role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+  const result = (id, content, toolUseResult) => ({ type: 'user', uuid: `r-${id}`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] }, toolUseResult });
+  feed(state, { type: 'history_begin', session_id: 's', count: 6 }, 'b');
+  // A background agent that never reported, a workflow the process died in, a watch.
+  feed(state, tool('agent', 'Agent', { description: 'look', prompt: 'p', run_in_background: true }), 'h');
+  feed(state, result('agent', 'Async agent launched successfully.', { isAsync: true, status: 'async_launched', agentId: 'ta' }), 'h');
+  feed(state, tool('flow', 'Workflow', { name: 'review' }), 'h');
+  feed(state, result('flow', 'started', { taskType: 'local_workflow', taskId: 'tf', runId: 'r1' }), 'h');
+  feed(state, { type: 'system', subtype: 'task_started', task_id: 'tf', tool_use_id: 'flow', task_type: 'local_workflow', skip_transcript: true });
+  feed(state, { type: 'system', subtype: 'task_progress', task_id: 'tf', tool_use_id: 'flow', workflow_progress: [{ type: 'workflow_agent', index: 0, state: 'running', label: 'reader' }] });
+  feed(state, { type: 'system', subtype: 'task_updated', task_id: 'tf', tool_use_id: 'flow', patch: { status: 'running' } });
+  feed(state, { type: 'user', uuid: 'e1', origin: { kind: 'task-notification' }, message: { role: 'user', content: '<task-notification>\n<task-id>tw</task-id>\n<summary>Monitor event: "log"</summary>\n<event>line</event>\n</task-notification>' } }, 'h');
+  feed(state, { type: 'history_end', session_id: 's' }, 'b');
+  assert.deepEqual(underWay(state), []);
+  assert.equal(state.tasks.get('tf').status, 'stopped');
+  assert.equal(state.tasks.get('tw').status, 'stopped');
+  const agent = describe(state.tools.get('agent'));
+  assert.deepEqual([agent.running, agent.meta], [false, 'background']);
+  assert.match(describe(state.tools.get('flow')).meta, /stopped$/);
 });
 
 test('a broken line in a log does not stop the ones after it', () => {

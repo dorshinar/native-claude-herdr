@@ -195,7 +195,10 @@ export default class MyClaude extends View {
       const copies = panes().filter(x => x.mod === MOD_NAME).length;
       const fewer = copies < (this.copies ?? copies);
       this.copies = copies;
-      if (!this.p.fixture && (fewer || this.session.stalled())) {
+      const stalled = !fewer && this.session.stalled();
+      if (!this.p.fixture && (fewer || stalled)) {
+        (this.kicks ??= []).push({ at: Date.now(), why: fewer ? 'a copy closed' : 'silent' });
+        if (this.kicks.length > 20) this.kicks.shift();
         this.session.lastPollAt = Date.now();
         cx.spawn(async cx => this.session.run(cx));
       }
@@ -588,6 +591,10 @@ export default class MyClaude extends View {
       median_ms: pick(0.5),
       p90_ms: pick(0.9),
       max_ms: sorted[sorted.length - 1] ?? null,
+      recent: gaps.slice(-90),
+      last_arrivals: at.slice(-60),
+      kicks: this.kicks ?? [],
+      copies: this.copies ?? null,
       link: this.session.link,
       offset: this.session.offset,
       rows: s.items.length,

@@ -50,7 +50,7 @@ the TUI's own behaviour, and my-composer.
 | B17 | `@agent-<name>` mentions in the `@` list. MCP resources: typed as `@server:uri` Claude reads them with its tool; no list, the protocol has none for a host | P3 | part |
 | B18 | Large paste folding (`[Pasted text +N lines]`) | P2 | done |
 | B19 | Side question (`/btw`) without touching the conversation, also while Claude works; follow-ups | P3 | done |
-| B20 | Vim mode, custom keybindings | P3 | later |
+| B20 | Vim mode, custom keybindings (not built; your settings have no `editorMode`) | P3 | later |
 | B21 | Voice dictation | P3 | n/a |
 
 ## C. Transcript
@@ -99,7 +99,7 @@ the TUI's own behaviour, and my-composer.
 | D12 | ExitPlanMode / EnterPlanMode: see E3 | P0 | done |
 | D13 | MCP tools (`mcp__server__tool`): server, tool, input, text/image results | P1 | done |
 | D14 | NotebookEdit | P2 | done |
-| D15 | ToolSearch, ListAgents, SendMessage, Monitor, TaskStop, TaskGet | P2 | part |
+| D15 | ToolSearch, Monitor (its events shown as they wake Claude), TaskStop checked with real calls; ListAgents, SendMessage, TaskGet drawn from their schema | P2 | part |
 | D16 | Workflow: phases and agents (`workflow_phase`, `workflow_agent`) | P2 | done |
 | D17 | Cron / ScheduleWakeup / scheduled task fire | P3 | done |
 | D18 | Tool progress (`tool_progress`: elapsed time on long calls), tool use summaries | P1 | done |
@@ -113,7 +113,7 @@ the TUI's own behaviour, and my-composer.
 | E2 | AskUserQuestion: single / multi select, "other" free text, several questions, previews | P0 | done |
 | E3 | Plan approval (ExitPlanMode): plan as markdown; approve (auto-accept / manual), keep planning with feedback | P0 | done |
 | E4 | MCP elicitation: a form (text, number, choice, yes/no, checks) and URL mode | P2 | done |
-| E5 | `request_user_dialog` (generic host dialogs) | P3 | part |
+| E5 | `request_user_dialog`: sent only to a host that declares dialog kinds; none are documented, the pane declares none | P3 | n/a |
 | E6 | Withdrawn prompts (`control_cancel_request`) disappear | P0 | done |
 | E7 | Auto-denied tools shown (`permission_denied`) | P1 | done |
 | E8 | Permission rules viewer (`/permissions`: the rules in force, by behaviour and source) | P3 | done |

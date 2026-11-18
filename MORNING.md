@@ -1,7 +1,7 @@
 # Where it stands
 
 Last written 2026-11-18, after the third round of work. PLAN.md has the phases and what is
-next, FEATURES.md the full list with status (100 done, 10 partly, 1 not built: vim mode, 1 n/a),
+next, FEATURES.md the full list with status (100 done, 9 partly, 1 not built: vim mode, 2 n/a),
 LOG.md every finding.
 
 ## The Mac has the current build

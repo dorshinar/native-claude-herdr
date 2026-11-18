@@ -1267,11 +1267,15 @@ export class Composer {
         : this.hasFocus
           ? alpha(t.accent, 0.7)
           : t.line;
+    // Before the first turn says which model answers: the one asked for, as the list of
+    // models resolves it, else the default's.
+    const asked = s.session.asked ?? v.p.opts?.model ?? 'default';
     const model = (
       s.session.pendingModel ??
       s.session.modelUsed ??
       s.session.model ??
-      'model'
+      (s.models ?? []).find(x => x.value === asked)?.resolvedModel ??
+      (asked === 'default' ? 'model' : asked)
     )
       .replace(/^claude-/, '')
       .replace(/[@-]\d{8}$/, '')

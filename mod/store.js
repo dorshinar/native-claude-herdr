@@ -739,7 +739,7 @@ function user(state, d, at, historical) {
         at,
         id ? `${id}#event` : null,
         (record.events ?? 0) + 1,
-        `${about.replace(/^"|"$/g, '')}: ${event.trim()}`,
+        `${about.replace(/^"|"$/g, '')}: ${event.trim().replace(/^\[(.*)\]$/s, '$1')}`,
         'event'
       );
     }
@@ -1482,6 +1482,7 @@ function fromBridge(state, d, at) {
       state.asks = [];
       state.stderr = [];
       state.session.cwd = d.cwd ?? state.session.cwd;
+      state.session.asked = d.model ?? null; // the model this start was told to use
       return;
     case 'reset':
       reset(state);

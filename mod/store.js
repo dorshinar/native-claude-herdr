@@ -415,6 +415,8 @@ function begin(state, at) {
     run.tokens = 0;
     run.tokensBefore = 0;
     run.verb = (state.seq * 7 + 3) % 1000;
+    // A Stop that landed as the turn before ended is not asked of this one.
+    run.stopping = false;
   }
   if (run.state !== 'requires_action') run.state = 'running';
 }
@@ -427,6 +429,7 @@ function end(state) {
   run.retry = null;
   run.hook = null;
   run.thinkingTokens = 0;
+  run.stopping = false;
 }
 
 function blockRow(state, id, block, parent, at, streaming) {

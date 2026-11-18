@@ -232,6 +232,35 @@ test('the words Claude Code puts where a turn had no answer are not an answer', 
   assert.equal(recorded.items.some(row => row.kind === 'text' && row.text === 'No response requested.'), false);
 });
 
+test('a Stop that lands as the turn ends is not the next turn\'s', () => {
+  const state = createState();
+  const send = uuid => feed(state, { type: 'user', uuid, text: 'go', images: [], files: [] }, 'u');
+  const stop = () => feed(state, { type: 'control_request', request_id: 'i', request: { subtype: 'interrupt' } }, 'u');
+  const turns = () => state.items.filter(row => row.kind === 'turn');
+  feed(state, { type: 'system', subtype: 'init' });
+  // Asked for while the turn runs: the working line says so, and the turn's end is an
+  // interruption, not a failure.
+  send('a');
+  stop();
+  assert.equal(state.run.stopping, true);
+  feed(state, { type: 'result', subtype: 'error_during_execution', is_error: true, uuid: 'r1' });
+  assert.equal(state.run.stopping, false);
+  assert.deepEqual([turns()[0].interrupted, turns()[0].failed], [true, false]);
+  // Asked for as the turn ends: the request lands after its result.
+  send('b');
+  feed(state, { type: 'result', subtype: 'success', uuid: 'r2' });
+  stop();
+  send('c');
+  assert.equal(state.run.stopping, false);
+  feed(state, { type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['boom'], uuid: 'r3' });
+  assert.deepEqual([turns()[2].interrupted, turns()[2].failed, turns()[2].error], [false, true, 'boom']);
+  // Asked for, and Claude Code ended instead of answering.
+  send('d');
+  stop();
+  feed(state, { type: 'exit', code: 1 }, 'b');
+  assert.equal(state.run.stopping, false);
+});
+
 test('a broken line in a log does not stop the ones after it', () => {
   const state = createState();
   const good = JSON.stringify({ s: 1, t: 1, k: 'c', d: { type: 'system', subtype: 'init', model: 'm' } });

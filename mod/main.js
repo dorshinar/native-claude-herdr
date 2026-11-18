@@ -888,6 +888,26 @@ export default class MyClaude extends View {
             el.loop('opacity', { from: 0.35, to: 1, period: 1300 })
           )
       )
+      .when((s.background ?? []).length > 0, el =>
+        el.child(
+          h_flex()
+            .id(`${this.key}-bg`)
+            .flex_none()
+            .h(20)
+            .px(6)
+            .gap(5)
+            .items_center()
+            .rounded(5)
+            .cursor_pointer()
+            .bg(alpha(t.accent, 0.14))
+            .text_size(SIZE.tiny)
+            .text_color(t.accent)
+            .tooltip('Background work of this session')
+            .on_click((_e, cx) => cx.spawn(async cx => this.runLocal('status', '', cx)))
+            .child(icon('layers', 11))
+            .child(div().child(`${s.background.length} in background`))
+        )
+      )
       .when(s.usage.cost > 0, el =>
         el.child(
           div()
@@ -1441,6 +1461,12 @@ export default class MyClaude extends View {
         ['Agents', (s.session.agents ?? []).join(', ')],
         ['Plugins', (s.session.plugins ?? []).map(p => p.name).join(', ')],
         ['MCP servers', mcp],
+        [
+          'Background',
+          (s.background ?? [])
+            .map(task => task.description ?? task.summary ?? task.task_type ?? task.task_id)
+            .join(' · '),
+        ],
         ['Daemon', `mc-${this.slot} (hc read mc-${this.slot})`],
         [
           'Link',

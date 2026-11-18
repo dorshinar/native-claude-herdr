@@ -69,6 +69,15 @@ function bindKeys(cx) {
 }
 
 // Commands the pane answers itself; the rest go to Claude Code as typed.
+// Claude Code commands that are screens of its terminal UI and not offered to a host.
+const SCREENS = new Set([
+  'add-dir', 'agents', 'bashes', 'bug', 'chrome', 'diff', 'doctor', 'feedback', 'hooks', 'ide',
+  'install-github-app', 'login', 'logout', 'memory', 'mobile', 'plugin', 'plugins', 'powerup',
+  'privacy-settings', 'release-notes', 'remote-env', 'rewind', 'checkpoint', 'sandbox', 'skills',
+  'stats', 'statusline', 'tasks', 'teleport', 'terminal-setup', 'theme', 'todos', 'undo', 'vim',
+  'workflows', 'export', 'permissions', 'allowed-tools', 'background', 'bg', 'branch', 'btw',
+]);
+
 export const LOCAL = [
   {
     name: 'clear',
@@ -640,6 +649,15 @@ export class Composer {
       if (local) {
         this.clear(cx);
         return this.v.runLocal(local.name, command.args, cx);
+      }
+      // A command that only draws a screen in the terminal has nothing to answer with
+      // here: say so, and how to get to it.
+      const known = (this.session.state.commands ?? []).some(c => c.name === command.name);
+      if (!known && SCREENS.has(command.name)) {
+        this.clear(cx);
+        this.error = `/${command.name} opens a screen in the terminal. /terminal continues this conversation there.`;
+        cx.notify();
+        return;
       }
     }
     this.clear(cx);

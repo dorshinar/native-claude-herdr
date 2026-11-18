@@ -94,16 +94,17 @@ Read MORNING.md first for the state, LOG.md for the findings that cost time to l
 
 Done since the first list (2026-11-18): background work sheet, usage, context, export,
 rewind and fork, file view, the other mermaid kinds, scroll keys, hand-off both ways,
-a sleeping conversation stays asleep on open, deadlines for every far call.
+a sleeping conversation stays asleep on open, deadlines for every far call, large pastes,
+the elicitation form, the status line, sheets for /diff /mcp /permissions /hooks /memory,
+branch in the header, /continue, agent mentions. Installed on the Mac.
 
 1. Whatever Dor reports from his real window (keys on macOS, Cmd+V, long sessions).
-2. Install on the Mac when its link is back (`tools/install.sh`): the copy there is from
-   the morning of 11-18 and lacks everything above.
-3. Large pastes folded in the box; MCP elicitation as a real form; the user's status line.
-4. Smaller: `#` memory, `/btw`, `@agent` mentions, permission rules viewer, `/add-dir`,
-   branch in the header, WebSearch rows (not answerable on Vertex here).
-5. Sidebar status: `my-spaces` could read `shared("my-claude.status")`. His mod: ask first.
-6. Frame cost: 40 rows cost about 13 to 25 ms here; look for what can be cheaper per frame.
+2. Sidebar status: `my-spaces` could read `shared("my-claude.status")`. His mod: ask first.
+3. Smaller: `#` memory, `/btw`, MCP resource mentions, `/add-dir` and `/cd`, worktree
+   sessions, WebSearch rows (not answerable on Vertex here), plan limits in `/usage`.
+4. The rows marked `part` in FEATURES.md that only lack a real example to look at: MCP tool
+   results, NotebookEdit, Workflow phases, cron, plugin UI lines, hook activity.
+5. Frame cost: 40 rows cost about 13 to 25 ms here; look for what can be cheaper per frame.
 
 Working loop: edit `mod/`, `node --test test/`, `tools/sandbox.sh sync`, look with
 `tools/sandbox.sh shot <name>` (keys and mouse: `tools/x`), then `tools/install.sh` to update

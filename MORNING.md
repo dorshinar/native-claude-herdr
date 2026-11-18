@@ -1,24 +1,14 @@
 # Where it stands
 
 Last written 2026-11-18, after the second round of work. PLAN.md has the phases and what is
-next, FEATURES.md the full list with status (87 done, 16 partly, 8 not built, 1 n/a),
+next, FEATURES.md the full list with status (90 done, 16 partly, 5 not built, 1 n/a),
 LOG.md every finding.
 
-## The copy on your Mac is behind
+## The Mac has the current build
 
-The link from the cloudtop to the Mac went down mid-morning (`hc exec --on dorshinar-mac`
-gets no answer), so the mod installed on the Mac is the first morning's build. Everything
-under "New in the second round" is only on the cloudtop until this runs with the link up:
-
-```bash
-~/Code/herdr-my-claude/tools/install.sh
-```
-
-The link comes back when the Mac's ssh master to the cloudtop does (on the Mac):
-
-```bash
-ssh -O check dorshinar || ssh -o ControlMaster=auto -o ControlPersist=yes dorshinar true
-```
+Installed 2026-11-18 after the second round (`tools/install.sh`: check passed, the live app
+reports no errors). Open native panes reload by themselves; a daemon of the first build is
+replaced the next time its pane connects while Claude is idle.
 
 ## How to try it
 
@@ -73,8 +63,8 @@ herdr-app do tab.new --name claude --mod my-claude \
 | Ctrl+O | unfold every tool call and thought, or fold them back |
 
 The pane's own commands (`/help` lists them): `/clear /resume /model /mode /effort /context
-/usage /copy /export /rewind /fork /tasks /background /diff /mcp /permissions /hooks /memory
-/terminal /status /stop /restart`. Everything else that starts with `/` goes to Claude Code.
+/usage /copy /export /rewind /fork /continue /tasks /background /diff /mcp /permissions /hooks
+/memory /terminal /status /stop /restart`. Everything else that starts with `/` goes to Claude Code.
 
 ## New in the second round
 
@@ -99,17 +89,18 @@ The pane's own commands (`/help` lists them): `/clear /resume /model /mode /effo
 
 ## What was checked, and where
 
-| Area | Linux sandbox (real keys and mouse) | Mac sandbox (first morning's build) |
+| Area | Linux sandbox (real keys and mouse) | Mac sandbox (by command, background window) |
 |---|---|---|
 | Streaming, thinking, tools, diffs, markdown, tables | yes | yes, over ssh to the cloudtop |
 | Permission, question and plan cards | yes (keys 1 2 3, Enter, Esc) | drawn only |
 | `/` list, `@` files, ↑ history, Shift+Tab, Esc stop, queue | yes | no |
 | Pictures: attach, upload, Claude reads them | yes | yes, upload over ssh |
 | Paste from the clipboard | text, with folding | a picture from a named pasteboard, not Cmd+V itself |
-| Mermaid (all kinds), figures, alerts, bold and italic | yes | the first six kinds |
+| Mermaid, figures, alerts, bold and italic | yes, all kinds | yes (gantt and quadrant of the new kinds looked at) |
 | Resume sheet, mode / model / effort menus | yes | no |
-| Background tasks, rewind, fork, file view, sheets, status line, form | yes | no (not installed there) |
-| Session on the Mac itself (not remote) | n/a | yes |
+| Status line, file view, `/diff` sheet | yes | yes, over ssh (file read from the cloudtop) |
+| Background tasks, rewind, fork, other sheets, the form | yes | no |
+| Session on the Mac itself (not remote) | n/a | yes (first build) |
 | Sound and notification when not looking | toast seen | not checked |
 
 Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 pieces, median gap
@@ -123,16 +114,16 @@ Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 piece
 - **A long real session** (`/resume` one of yours): the app interrupts a view that takes over
   about 50 ms to draw, so the transcript draws 40 rows and pages older ones. If you ever
   see "This view could not be re-rendered", tell me.
-- **The status line's glyphs**: the branch icon is from a Nerd Font; it shows if the pane's
-  code font (your terminal font) has it.
+- **The status line's glyphs**: the branch icon is from a Nerd Font. In the test window it
+  drew as a box; it shows if the pane's code font (your terminal font) has it.
 
 ## Known gaps
 
 - Herdr's sidebar does not know a native pane's status. Herdr counts only terminals with
   panes; the pane publishes `shared("my-claude.status")[slot]` so `my-spaces` could read it
   (a change in your mod, not done).
-- Not built: `#` memory shortcut, `/btw`, `@agent` mentions, `/add-dir` and `/cd`, vim mode,
-  worktree sessions. WebSearch rows could not be tried (no web search on Vertex here), plan
+- Not built: `#` memory shortcut, `/btw`, MCP resource mentions, `/add-dir` and `/cd`, vim
+  mode, worktree sessions. WebSearch rows could not be tried (no web search on Vertex here), plan
   rate limits neither (they show in `/usage` when the account has them).
 - Scroll keys go by your messages, not by screenfuls: the UI kit can only bring an element
   into view.

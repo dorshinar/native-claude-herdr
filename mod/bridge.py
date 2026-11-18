@@ -552,8 +552,10 @@ def stop_other_holders(session_id, keep):
         if meta.get("session_id") != session_id or not daemon_pid(name):
             continue
         try:
-            talk(name, {"op": "stop"}, timeout=10)
-            for _ in range(60):
+            # Asked to wait: its Claude Code is gone when it answers (a daemon from before
+            # that could be asked answers at once, and is waited for below all the same).
+            talk(name, {"op": "stop", "wait": True}, timeout=15)
+            for _ in range(80):
                 if not daemon_pid(name):
                     break
                 time.sleep(0.1)
@@ -1180,6 +1182,8 @@ class Daemon:
         self.asked = {}  # request id -> the whole input of a permission request
         self.scheduled = False  # the session has a schedule or a loop: it wakes by itself
         self.wants_trust = None  # what to start once the folder is trusted (a session id, or True)
+        self.handed_off = None  # where the conversation went on when this daemon was stopped for it ("terminal")
+        self.serving = set()  # the threads that are answering a command right now
         self.reported = None
 
     def report(self, state, kind=None):
@@ -1211,7 +1215,7 @@ class Daemon:
             "session_id": self.session_id, "model": self.model, "mode": self.mode, "title": self.title,
             "state": self.state, "pending": list(self.pending.keys()), "started_at": self.started_at,
             "size": self.log.size, "seq": self.log.seq, "exit": self.exit, "opts": self.opts,
-            "background": self.background, "scheduled": self.scheduled,
+            "background": self.background, "scheduled": self.scheduled, "handed_off": self.handed_off,
             "file": os.path.abspath(__file__),
         }
 
@@ -2139,8 +2143,25 @@ class Daemon:
             self.detached_at = time.time()
             return {"ok": True}
         if op == "stop":
+            # The daemon ends, and Claude Code with it, within a second or so. Asked to
+            # `wait`, the answer comes once Claude Code is gone: whoever continues the
+            # conversation elsewhere must not start a second process on its file.
+            # `handoff` says where it goes on ("terminal"): noted in the log, after
+            # Claude Code's own end, for any pane that reads the log before the next start.
+            handoff = str(cmd["handoff"])[:40] if cmd.get("handoff") else None
             self.stopping = True
-            return {"ok": True}
+            if not cmd.get("wait") and not handoff:
+                return {"ok": True}
+            with self.starting:
+                self.kill_claude()
+                if handoff and not self.handed_off:
+                    self.handed_off = handoff
+                    self.note("handed_off", to=handoff, session_id=self.session_id)
+                    self.save()
+            reply = {"ok": True, "gone": not self.running(), "session_id": self.session_id}
+            if handoff:
+                reply["handed_off"] = handoff
+            return reply
         if op == "status":
             return {"ok": True, "meta": self.meta()}
         return {"ok": False, "error": "unknown op %r" % (op,)}
@@ -2177,6 +2198,7 @@ class Daemon:
             return False
 
     def serve_one(self, conn):
+        self.serving.add(threading.current_thread())
         try:
             conn.settimeout(120)
             buf = b""
@@ -2201,6 +2223,7 @@ class Daemon:
                 conn.close()
             except Exception:
                 pass
+            self.serving.discard(threading.current_thread())
 
     def run(self):
         sock_path = os.path.join(self.dir, "sock")
@@ -2274,6 +2297,11 @@ class Daemon:
             os.unlink(os.path.join(self.dir, "pid"))
         except OSError:
             pass
+        # Answers still on their way out leave first (the one to "stop, and wait" above
+        # all): the threads that write them end with the process.
+        deadline = time.time() + 3
+        for thread in list(self.serving):
+            thread.join(max(0.0, deadline - time.time()))
 
 
 # ---------------------------------------------------------------------------------------------

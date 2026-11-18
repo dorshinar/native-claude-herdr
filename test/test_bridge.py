@@ -107,6 +107,7 @@ class StandIn:
         self.pid = 90000000 + StandIn.count
         self.got = []
         self.code = None
+        self.lingers = 0  # seconds it takes to end once its input closed
         self.done = threading.Event()
         out, self.mouth = os.pipe()
         err, self.err = os.pipe()
@@ -121,7 +122,10 @@ class StandIn:
         pass
 
     def close(self):
-        self.end(0)
+        if self.lingers:
+            threading.Timer(self.lingers, self.end, (0,)).start()
+        else:
+            self.end(0)
 
     def says(self, message):
         os.write(self.mouth, (json.dumps(message) + "\n").encode())
@@ -746,6 +750,87 @@ class StartingOver(unittest.TestCase):
                            lambda: (until(lambda: claude.asked("get_usage")), claude.end(0)))
         self.assertTrue(replies[0]["timeout"])
         self.assertLess(time.time() - started, 5)
+
+
+
+class Served:
+    """A daemon that runs for real on a thread of the test: its socket takes commands, a
+    stand-in is its Claude Code. Left with `with`, it is stopped and its slot is free."""
+
+    def __init__(self, slot, **opts):
+        self.d = a_daemon(slot, **opts)
+        self.thread = threading.Thread(target=self.d.run)
+
+    def __enter__(self):
+        self.thread.start()
+        assert until(lambda: os.path.exists(os.path.join(self.d.dir, "sock")) and self.d.up.is_set())
+        return self.d
+
+    def __exit__(self, *exc):
+        if self.thread.is_alive():
+            try:
+                bridge.talk(self.d.slot, {"op": "stop"}, timeout=10)
+            except OSError:
+                pass
+        self.thread.join(20)
+        self.d.lock.close()
+
+
+def kinds(d):
+    return [e["d"].get("type") for e in log_of(d) if e["k"] == "b"]
+
+
+class Stopping(unittest.TestCase):
+    def test_a_stop_that_was_asked_to_wait_answers_once_claude_code_is_gone(self):
+        with Served("st1") as d:
+            d.session_id = "sess-st1"
+            claude = d.started[-1]
+            claude.lingers = 0.3
+            reply = bridge.talk("st1", {"op": "stop", "wait": True}, timeout=20)
+            gone_by_then = claude.poll() is not None
+            said = kinds(d)
+        self.assertEqual(reply, {"ok": True, "gone": True, "session_id": "sess-st1"})
+        self.assertTrue(gone_by_then)
+        self.assertIn("exit", said)  # its last word was in the log before the answer left
+        self.assertNotIn("handed_off", kinds(d))
+        self.assertIsNone(bridge.read_json(os.path.join(d.dir, "meta.json")).get("handed_off"))
+
+    def test_a_stop_that_was_not_asked_to_wait_answers_at_once_as_before(self):
+        with Served("st2") as d:
+            d.started[-1].lingers = 0.3
+            started = time.time()
+            reply = bridge.talk("st2", {"op": "stop"}, timeout=20)
+            took = time.time() - started
+        self.assertEqual(reply, {"ok": True})
+        self.assertLess(took, 0.25)
+        self.assertEqual(kinds(d)[-2:], ["exit", "bridge_exit"])
+
+    def test_a_hand_over_is_said_in_the_log_and_in_the_slots_state_until_the_next_start(self):
+        with Served("st3") as d:
+            d.session_id = "sess-st3"
+            d.started[-1].lingers = 0.2
+            reply = bridge.talk("st3", {"op": "stop", "wait": True, "handoff": "terminal"}, timeout=20)
+        self.assertEqual(reply, {"ok": True, "gone": True, "session_id": "sess-st3", "handed_off": "terminal"})
+        # After Claude Code's own end, before the daemon's: a pane that reads the log later
+        # (after the app restarted, or a second pane) knows where the conversation went.
+        self.assertEqual(kinds(d)[-3:], ["exit", "handed_off", "bridge_exit"])
+        self.assertEqual(notes(d, "handed_off"), [{"type": "handed_off", "to": "terminal", "session_id": "sess-st3"}])
+        self.assertEqual(bridge.read_json(os.path.join(d.dir, "meta.json"))["handed_off"], "terminal")
+        lines, _ = tail.snapshot_lines(d.log.path)
+        self.assertTrue(any(b'"handed_off"' in line for line in lines))
+        # The next daemon of the slot starts Claude Code again: the hand-over is over.
+        with Served("st3") as again:
+            self.assertIsNone(again.meta()["handed_off"])
+            self.assertEqual(notes(again, "handed_off"), [])
+            self.assertIsNone(bridge.read_json(os.path.join(again.dir, "meta.json"))["handed_off"])
+
+    def test_nothing_is_started_beside_a_conversation_that_was_handed_over(self):
+        with Served("st4") as d:
+            bridge.talk("st4", {"op": "stop", "wait": True, "handoff": "terminal"}, timeout=20)
+            # What still reaches the daemon in its last moment starts no second Claude Code.
+            d.handle({"op": "restart", "resume": True})
+            d.handle({"op": "control", "request": {"subtype": "set_model", "model": "x"}}) if d.running() else None
+            self.assertEqual((len(d.started), alive(d)), (1, []))
 
 
 class History(unittest.TestCase):

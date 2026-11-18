@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """Drives a bridge slot through scripted turns and saves the log as a fixture.
 
-usage: tools/scenario.py <name>      (scenarios are defined below; `all` runs every one)
+usage: tools/scenario.py [--work DIR] [--out DIR] [--prefix P] <name>...
+       (scenarios are defined below; `all` runs every one)
 Fixtures land in fixtures/<name>.jsonl. Uses haiku to keep it cheap.
+
+A trial that must leave the checked-in fixtures and the live slots alone names its own
+places: --work the folder Claude Code works in, --out where the logs are saved, --prefix
+what the slots' names begin with instead of "fx-" (and XDG_STATE_HOME for the slots).
 """
 import json
 import os
@@ -17,10 +22,22 @@ sys.path.insert(0, os.path.join(ROOT, "mod"))
 import bridge  # noqa: E402
 
 WORK = "/tmp/mc-fx"
+OUT = os.path.join(ROOT, "fixtures")
+PREFIX = "fx-"
+STARTED = []  # the slots whose daemons this run started
+
+
+def real(slot):
+    """A scenario's slot as it is named in this run."""
+    return PREFIX + slot[3:] if slot.startswith("fx-") else slot
+
+
+def talk(slot, cmd, **how):
+    return bridge.talk(real(slot), cmd, **how)
 
 
 def events(slot):
-    path = os.path.join(bridge.slot_dir(slot), "events.jsonl")
+    path = os.path.join(bridge.slot_dir(real(slot)), "events.jsonl")
     out = []
     try:
         with open(path) as f:
@@ -54,11 +71,24 @@ def is_ask(d, e):
 def send(slot, text, **extra):
     cmd = {"op": "user", "text": text, "uuid": str(uuid.uuid4())}
     cmd.update(extra)
-    return bridge.talk(slot, cmd)
+    return talk(slot, cmd)
+
+
+def stop(slot):
+    """Ends a slot's daemon and waits until it is gone, Claude Code with it."""
+    try:
+        talk(slot, {"op": "stop", "wait": True}, timeout=40)
+    except OSError:
+        pass
+    deadline = time.time() + 20
+    while bridge.slot_locked(real(slot)) and time.time() < deadline:
+        time.sleep(0.1)
 
 
 def start(slot, opts):
-    shutil.rmtree(bridge.slot_dir(slot), ignore_errors=True)
+    if bridge.slot_locked(real(slot)):
+        stop(slot)  # left by a run that did not end
+    shutil.rmtree(bridge.slot_dir(real(slot)), ignore_errors=True)
     # A fixed name in a shared /tmp (the fixtures carry it): made private, and never used
     # when it is someone else's or open to others.
     os.makedirs(WORK, mode=0o700, exist_ok=True)
@@ -67,9 +97,17 @@ def start(slot, opts):
         sys.exit("%s is not a private folder of this user: move it away first" % WORK)
     import base64
     b64 = base64.b64encode(json.dumps(opts).encode()).decode()
-    subprocess.run([sys.executable, os.path.join(ROOT, "mod", "bridge.py"), "ensure", slot, "--cwd", WORK, "--fresh", "--opts", b64], check=True,
-                   stdout=subprocess.DEVNULL)
-    wait_for(slot, lambda d, e: d.get("type") == "control_response")
+    # --spawn: the daemon is started here. (Without it `ensure` only answers how to start
+    # one, for the pane, which starts it as a terminal of its own.)
+    STARTED.append(slot)
+    subprocess.run([sys.executable, os.path.join(ROOT, "mod", "bridge.py"), "ensure", real(slot), "--cwd", WORK, "--fresh", "--opts", b64, "--spawn"],
+                   check=True, stdout=subprocess.DEVNULL)
+    # Claude Code is started only in a folder the person trusts, and the daemon asks about
+    # any other: this one is the script's own, so it answers.
+    i, e = wait_for(slot, lambda d, e: d.get("type") in ("control_response", "untrusted"))
+    if e["d"].get("type") == "untrusted":
+        talk(slot, {"op": "trust", "cwd": e["d"]["cwd"]})
+        wait_for(slot, lambda d, e: d.get("type") == "control_response", start=i)
 
 
 def turn(slot, text, answers=None, timeout=240, **extra):
@@ -88,16 +126,15 @@ def turn(slot, text, answers=None, timeout=240, **extra):
         if resp is None:
             continue
         time.sleep(1.0)  # so the fixture shows the pane a pending prompt for a moment
-        bridge.talk(slot, {"op": "respond", "request_id": d["request_id"], "response": resp})
+        talk(slot, {"op": "respond", "request_id": d["request_id"], "response": resp})
 
 
 def finish(slot, name):
     time.sleep(1.5)
-    bridge.talk(slot, {"op": "stop"})
-    time.sleep(1.0)
-    os.makedirs(os.path.join(ROOT, "fixtures"), exist_ok=True)
-    shutil.copy(os.path.join(bridge.slot_dir(slot), "events.jsonl"), os.path.join(ROOT, "fixtures", name + ".jsonl"))
-    print("saved fixtures/%s.jsonl (%d events)" % (name, len(events(slot))))
+    stop(slot)  # the log is whole once the daemon is gone
+    os.makedirs(OUT, exist_ok=True)
+    shutil.copy(os.path.join(bridge.slot_dir(real(slot)), "events.jsonl"), os.path.join(OUT, name + ".jsonl"))
+    print("saved %s (%d events)" % (os.path.join(OUT, name + ".jsonl"), len(events(slot))))
 
 
 BYPASS = {"model": "haiku", "mode": "bypassPermissions"}
@@ -173,7 +210,7 @@ def interrupt():
     time.sleep(2.5)
     send("fx-int", "queued while busy: say hi after you finish")
     time.sleep(1.0)
-    bridge.talk("fx-int", {"op": "interrupt", "cancel_queued": True, "wait": 20})
+    talk("fx-int", {"op": "interrupt", "cancel_queued": True, "wait": 20})
     wait_for("fx-int", is_result, start=n)
     time.sleep(1)
     turn("fx-int", "Reply with just: still here")
@@ -230,9 +267,26 @@ def errors():
 SCENARIOS = {f.__name__: f for f in (tools, permission, question, plan, subagent, interrupt, slash, image, errors)}
 
 if __name__ == "__main__":
-    names = sys.argv[1:] or ["all"]
-    if names == ["all"]:
+    names = sys.argv[1:]
+    while names and names[0] in ("--work", "--out", "--prefix") and len(names) > 1:
+        if names[0] == "--work":
+            WORK = os.path.abspath(names[1])
+        elif names[0] == "--out":
+            OUT = os.path.abspath(names[1])
+        else:
+            PREFIX = names[1]
+        names = names[2:]
+    if not names or names == ["all"]:
         names = list(SCENARIOS)
-    for name in names:
-        print("==", name)
-        SCENARIOS[name]()
+    unknown = [name for name in names if name not in SCENARIOS]
+    if unknown:
+        sys.exit("no such scenario: %s (there are: %s)" % (", ".join(unknown), ", ".join(SCENARIOS)))
+    try:
+        for name in names:
+            print("==", name)
+            SCENARIOS[name]()
+    finally:
+        # A scenario that gave up half-way leaves no daemon and no Claude Code behind.
+        for slot in STARTED:
+            if bridge.slot_locked(real(slot)):
+                stop(slot)

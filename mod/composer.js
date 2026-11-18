@@ -1031,6 +1031,23 @@ export class Composer {
         (x.resolvedModel &&
           (s.session.model ?? '').startsWith(x.resolvedModel)),
     }));
+    // Thinking effort, where the session's model takes one.
+    const current = (s.models ?? []).find(
+      x =>
+        x.value === s.session.pendingModel ||
+        (x.resolvedModel && (s.session.model ?? '').startsWith(x.resolvedModel))
+    );
+    const levels =
+      current?.supportedEffortLevels ??
+      (s.models ?? []).find(x => x.supportsEffort)?.supportedEffortLevels ??
+      [];
+    const effort = s.session.effort ?? s.settings?.effort ?? null;
+    const effortRows = levels.map(level => ({
+      key: level,
+      label: level,
+      glyph: 'zap',
+      current: level === effort,
+    }));
 
     const send = div()
       .id(`${v.key}-send`)
@@ -1152,6 +1169,19 @@ export class Composer {
                 : null
             )
           )
+          .when(effortRows.length > 0, el =>
+            el.child(
+              this.control(
+                t,
+                'effort',
+                effort ?? 'effort',
+                'zap',
+                t.muted,
+                this.picker === 'effort',
+                this.options(t, effortRows, (row, cx) => v.setEffort(row.key, cx))
+              )
+            )
+          )
           .when(bash, el =>
             el.child(
               div()
@@ -1218,8 +1248,41 @@ export class Composer {
           .child(send)
       );
 
+    const suggestion = !this.text() && !busy && !asking ? s.suggestion : null;
+    const notes = [...(s.pluginStatus?.entries?.() ?? [])];
     return v_flex()
       .w_full()
+      .when(Boolean(suggestion), el =>
+        el.child(
+          h_flex()
+            .id(`${v.key}-suggestion`)
+            .w_full()
+            .pb(6)
+            .gap(6)
+            .items_center()
+            .cursor_pointer()
+            .text_size(SIZE.small)
+            .text_color(t.dim)
+            .hover(st => st.text_color(t.foreground))
+            .on_click((_e, cx) => {
+              this.acceptSuggestion(cx);
+              this.input.focus();
+            })
+            .child(
+              div()
+                .px(5)
+                .h(17)
+                .flex()
+                .items_center()
+                .rounded(4)
+                .border_1()
+                .border_color(t.line)
+                .text_size(SIZE.tiny)
+                .child('tab')
+            )
+            .child(div().flex_1().min_w(0).truncate().child(suggestion ?? ''))
+        )
+      )
       .child(
         Popup.new(`${v.key}-pop-list`, card)
           .w_full()
@@ -1232,6 +1295,19 @@ export class Composer {
                 .child(this.list(t, m))
             )
           )
+      )
+      .children(
+        notes.map(([plugin, text], index) =>
+          div()
+            .id(`${v.key}-plugin-status-${index}`)
+            .w_full()
+            .pt(4)
+            .px(4)
+            .truncate()
+            .text_size(SIZE.tiny)
+            .text_color(t.dim)
+            .child(`${plugin}: ${text}`)
+        )
       );
   }
 }

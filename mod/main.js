@@ -252,6 +252,24 @@ export default class MyClaude extends View {
       this.alert = { kind: 'done', at: Date.now() };
     this.was = { busy, ask };
     this.publish(ask ? 'blocked' : busy ? 'working' : 'idle');
+    // What Claude Code or a plugin would flash under its prompt goes to Herdr's toasts.
+    const toasts = s.toasts ?? [];
+    if (!settled) this.toasted = toasts.length;
+    while ((this.toasted ?? 0) < toasts.length) {
+      const toast = toasts[this.toasted];
+      this.toasted += 1;
+      if (!toast?.text || checking()) continue;
+      try {
+        notify({
+          title: toast.plugin ?? s.session.title ?? 'Claude Code',
+          body: oneLine(toast.text, 240),
+          level: 'info',
+          timeout: toast.timeout ?? 6000,
+        });
+      } catch {
+        // Not worth breaking the pane for.
+      }
+    }
     for (const id of [...this.asked.keys()])
       if (!s.asks.some(a => a.id === id)) this.asked.delete(id);
   }
@@ -528,6 +546,18 @@ export default class MyClaude extends View {
     } catch (e) {
       state.session.mode = before;
       this.error = `Mode not changed: ${e?.message ?? e}`;
+    }
+    cx.notify();
+  }
+
+  // Effort is set as Claude Code's own command, so the conversation shows the change.
+  async setEffort(level, cx) {
+    this.session.state.session.effort = level;
+    cx.notify();
+    try {
+      await this.session.user({ text: `/effort ${level}` });
+    } catch (e) {
+      this.error = `Effort not changed: ${e?.message ?? e}`;
     }
     cx.notify();
   }

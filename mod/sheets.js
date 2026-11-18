@@ -7,6 +7,7 @@ import { div } from 'gpui-kit';
 import { LOCAL } from './composer.js';
 import { MODES } from './input.js';
 import { screenSheet } from './screens.js';
+import { limitNote, money, span } from './states.js';
 import { stripAnsi } from './tools.js';
 import {
   SIZE,
@@ -501,7 +502,7 @@ function until(iso) {
   if (!Number.isFinite(at)) return '';
   const ms = at - Date.now();
   if (ms <= 0) return 'resets now';
-  return `resets in ${duration(ms)}`;
+  return `resets in ${span(ms)}`;
 }
 
 function meter(v, t, key, label, used, note) {
@@ -595,12 +596,18 @@ function usageSheet(v, t) {
           'Extra usage',
           extra.utilization,
           extra.monthly_limit
-            ? `${extra.used_credits ?? 0} of ${extra.monthly_limit} ${extra.currency ?? ''}`
-            : ''
+            ? `${money(extra.used_credits, extra.currency)} of ${money(extra.monthly_limit, extra.currency)} this month`
+            : extra.used_credits
+              ? `${money(extra.used_credits, extra.currency)} this month`
+              : ''
         )
       );
   }
-  const live = v.session.state.rateLimit ?? null;
+  // What the stream last said of a limit, in the transcript's words; nothing once the
+  // window it spoke of has reset.
+  const last = v.session.state.rateLimit ?? null;
+  const live =
+    last?.resetsAt && last.resetsAt * 1000 <= Date.now() ? null : limitNote(last, null, Date.now());
   return v_flex()
     .w_full()
     .child(
@@ -614,7 +621,7 @@ function usageSheet(v, t) {
             ? `+${session.total_lines_added ?? 0}  −${session.total_lines_removed ?? 0}`
             : '',
         ],
-        ['Plan', info.subscription_type ?? ''],
+        ['Plan', String(info.subscription_type ?? '').replace(/^./, c => c.toUpperCase())],
       ])
     )
     .when(models.length > 0, el =>
@@ -646,14 +653,12 @@ function usageSheet(v, t) {
             )
         )
         .children(bars)
-        .when(Boolean(live?.status && live.status !== 'allowed'), el =>
+        .when(Boolean(live), el =>
           el.child(
             div()
               .text_size(SIZE.tiny)
-              .text_color(live.status === 'rejected' ? t.bad : t.warn)
-              .child(
-                `${live.status === 'rejected' ? 'Limit reached' : 'Close to a limit'}${live.rateLimitType ? ` (${String(live.rateLimitType).replace(/_/g, ' ')})` : ''}${live.resetsAt ? `, ${until(new Date(live.resetsAt * 1000).toISOString())}` : ''}`
-              )
+              .text_color(live.level === 'error' ? t.bad : t.warn)
+              .child(live.text)
           )
         )
     );

@@ -1,0 +1,81 @@
+{
+ "recorded_at": "2026-11-18T11:06:40.000Z",
+ "session": {
+  "total_cost_usd": 0.5786986499999999,
+  "total_api_duration_ms": 223518,
+  "total_duration_ms": 1675019,
+  "total_lines_added": 13,
+  "total_lines_removed": 0,
+  "model_usage": {
+   "claude-haiku-4-5@20251001": {
+    "inputTokens": 19139,
+    "outputTokens": 15790,
+    "cacheReadInputTokens": 2238994,
+    "cacheCreationInputTokens": 76615,
+    "webSearchRequests": 1,
+    "costUSD": 0.4277571499999999,
+    "contextWindow": 200000,
+    "maxOutputTokens": 32000,
+    "thinkingTokens": 10710,
+    "canonicalModel": "claude-haiku-4-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   },
+   "claude-sonnet-5-5": {
+    "inputTokens": 6,
+    "outputTokens": 503,
+    "cacheReadInputTokens": 106145,
+    "cacheCreationInputTokens": 54114,
+    "webSearchRequests": 0,
+    "costUSD": 0.15094149999999998,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 110,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  }
+ },
+ "subscription_type": "max",
+ "rate_limits_available": true,
+ "rate_limits": {
+  "five_hour": {
+   "utilization": 87,
+   "resets_at": "2026-11-18T13:16:40.000Z"
+  },
+  "seven_day": {
+   "utilization": 41.5,
+   "resets_at": "2026-11-22T14:06:40.000Z"
+  },
+  "seven_day_oauth_apps": null,
+  "seven_day_opus": {
+   "utilization": 96,
+   "resets_at": "2026-11-22T14:06:40.000Z"
+  },
+  "seven_day_sonnet": {
+   "utilization": 12,
+   "resets_at": "2026-11-22T14:06:40.000Z"
+  },
+  "model_scoped": [
+   {
+    "display_name": "Fable",
+    "utilization": 73,
+    "resets_at": "2026-11-20T11:06:40.000Z"
+   },
+   {
+    "display_name": "Haiku",
+    "utilization": null,
+    "resets_at": null
+   }
+  ],
+  "extra_usage": {
+   "is_enabled": true,
+   "monthly_limit": 5000,
+   "used_credits": 1240,
+   "utilization": 24.8,
+   "currency": "USD"
+  }
+ },
+ "behaviors": null
+}

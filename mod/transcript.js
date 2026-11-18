@@ -6,7 +6,9 @@ import { div, image } from 'gpui-kit';
 import { highlight, languageOf, tokenColor } from './highlight.js';
 import { figureRuns, segments } from './markdown.js';
 import { mermaidBlock } from './mermaid.js';
+import { errorHelp } from './states.js';
 import {
+  deniedReason,
   describe,
   diffLines,
   errorText,
@@ -753,6 +755,17 @@ export function toolRow(v, row, depth = 0) {
         .child(`You said: ${row.feedback}`)
     );
   }
+  const refused = row.state === 'denied' && !row.feedback ? deniedReason(row) : '';
+  if (refused) {
+    col = col.child(
+      div()
+        .ml(28)
+        .mr(6)
+        .text_size(SIZE.tiny)
+        .text_color(t.muted)
+        .child(refused)
+    );
+  }
   if (open) {
     const body = toolBody(v, row, d, id, depth);
     if (body) col = col.child(div().w_full().pl(28).pr(4).pb(4).child(body));
@@ -990,6 +1003,84 @@ function todoList(v, todos, id) {
     );
 }
 
+// A review's findings: where, what, and what goes wrong.
+function findingList(v, findings, id) {
+  const t = v.t;
+  const tone = { fixed: t.ok, skipped: t.dim, no_change_needed: t.dim, CONFIRMED: t.warn };
+  return v_flex()
+    .w_full()
+    .gap(8)
+    .children(
+      (findings ?? []).map((raw, index) => {
+        // Drawn while still being typed: every field may be missing or half there.
+        const f = {};
+        for (const [key, value] of Object.entries(raw ?? {}))
+          f[key] = typeof value === 'object' ? '' : String(value ?? '');
+        const where = `${f.file ?? ''}${f.line ? `:${f.line}` : ''}`;
+        const state = f.outcome || f.verdict || '';
+        return v_flex()
+          .id(`${id}-finding-${index}`)
+          .w_full()
+          .gap(1)
+          .child(
+            h_flex()
+              .w_full()
+              .gap(8)
+              .items_center()
+              .text_size(SIZE.small)
+              .child(
+                div()
+                  .id(`${id}-finding-${index}-file`)
+                  .flex_none()
+                  .max_w(320)
+                  .truncate()
+                  .font_family(v.font)
+                  .text_size(SIZE.code - 0.5)
+                  .text_color(t.accent)
+                  .cursor_pointer()
+                  .on_click((_e, cx) => {
+                    cx.stop_propagation();
+                    if (f.file)
+                      cx.spawn(async cx => v.openFile(cx, f.file, Number(f.line) || null));
+                  })
+                  .child(where || 'somewhere')
+              )
+              .child(
+                div()
+                  .flex_1()
+                  .min_w(0)
+                  .truncate()
+                  .font_medium()
+                  .text_color(t.foreground)
+                  .child(f.short_summary || oneLine(f.summary ?? '', 120))
+              )
+              .child(
+                div()
+                  .flex_none()
+                  .text_size(SIZE.tiny)
+                  .text_color(tone[state] ?? t.dim)
+                  .child(
+                    [f.category, state.toLowerCase().replace(/_/g, ' ')]
+                      .filter(Boolean)
+                      .join(' · ')
+                  )
+              )
+          )
+          .when(Boolean(f.short_summary && f.summary), el =>
+            el.child(div().text_size(SIZE.small).text_color(t.muted).child(f.summary))
+          )
+          .when(Boolean(f.failure_scenario), el =>
+            el.child(
+              div()
+                .text_size(SIZE.small)
+                .text_color(t.dim)
+                .child(`Goes wrong when: ${f.failure_scenario}`)
+            )
+          );
+      })
+    );
+}
+
 function toolBody(v, row, d, id, depth) {
   const t = v.t;
   const err = row.state === 'error' ? errorText(row) : '';
@@ -1085,12 +1176,15 @@ function toolBody(v, row, d, id, depth) {
               .join('\n')
           )
         : null;
-    case 'links':
+    case 'links': {
+      const every = d.links ?? [];
+      const whole = isOpen(v, `${id}:all`, false);
+      const shown = whole ? every.slice(0, 60) : every.slice(0, 10);
       return v_flex()
         .w_full()
         .gap(2)
         .children(
-          (d.links ?? []).slice(0, 12).map((link, index) =>
+          shown.map((link, index) =>
             h_flex()
               .id(`${id}-link-${index}`)
               .gap(8)
@@ -1119,7 +1213,29 @@ function toolBody(v, row, d, id, depth) {
                   .child(link.url)
               )
           )
+        )
+        .when(every.length > shown.length, el =>
+          el.child(more(v, `${id}:all`, `Show ${every.length - shown.length} more`, false))
+        )
+        .when(Boolean(d.text && d.text.trim()), el =>
+          el.child(
+            div()
+              .w_full()
+              .mt(4)
+              .px(10)
+              .py(6)
+              .rounded(6)
+              .bg(t.codeBg)
+              .border_1()
+              .border_color(t.line)
+              .child(markdown(v, `${id}-said`, d.text, t.muted))
+          )
         );
+    }
+    case 'findings':
+      return findingList(v, d.findings, id);
+    case 'none':
+      return err ? pre(v, `${id}-err`, err, { tone: t.bad }) : null;
     case 'todos':
       return todoList(v, d.todos, id);
     case 'question': {
@@ -1136,7 +1252,7 @@ function toolBody(v, row, d, id, depth) {
                 div()
                   .text_size(SIZE.small)
                   .text_color(t.muted)
-                  .child(q.question)
+                  .child(q.question ?? '')
               )
               .child(
                 div()
@@ -1279,7 +1395,7 @@ function toolBody(v, row, d, id, depth) {
 
 function turnRow(v, row) {
   const t = v.t;
-  if (row.local) return null;
+  if (row.local || row.echo) return null;
   if (row.failed) {
     return h_flex()
       .id(`${v.key}-${row.id}`)
@@ -1359,11 +1475,35 @@ function noticeRow(v, row) {
       ? 'alert'
       : row.subtype === 'memory'
         ? 'pin'
-        : row.subtype === 'task'
+        : row.subtype === 'plugin'
+          ? 'plug'
+          : row.subtype === 'peer'
+            ? 'message'
+            : row.subtype === 'task'
           ? row.status === 'event'
             ? 'eye'
             : 'layers'
           : 'info';
+  if (row.plugin) {
+    // A plugin's words: under its name, so they cannot pass for the app's own, and as
+    // plain text, never as markup.
+    const lines = String(row.text).split('\n').slice(0, 40);
+    return h_flex()
+      .id(`${v.key}-${row.id}`)
+      .w_full()
+      .gap(8)
+      .items_start()
+      .text_size(SIZE.small)
+      .text_color(color)
+      .child(div().pt(2).child(icon(glyph, 12, color)))
+      .child(div().flex_none().child(`${row.plugin}:`))
+      .child(
+        v_flex()
+          .flex_1()
+          .min_w(0)
+          .children(lines.map(line => div().child(line || ' ')))
+      );
+  }
   if (row.subtype === 'command_output' || String(row.text).includes('\n')) {
     return h_flex()
       .id(`${v.key}-${row.id}`)
@@ -1480,6 +1620,7 @@ function bashRow(v, row) {
 
 function errorRow(v, row) {
   const t = v.t;
+  const help = errorHelp(row.code, row.text);
   return h_flex()
     .id(`${v.key}-${row.id}`)
     .w_full()
@@ -1496,12 +1637,13 @@ function errorRow(v, row) {
         .child(icon('alert', 14, t.bad))
     )
     .child(
-      div()
+      v_flex()
         .flex_1()
         .min_w(0)
+        .gap(2)
         .text_size(SIZE.small)
-        .text_color(t.foreground)
-        .child(row.text)
+        .child(div().text_color(t.foreground).child(row.text))
+        .when(Boolean(help), el => el.child(div().text_color(t.muted).child(help)))
     );
 }
 

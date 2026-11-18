@@ -1,0 +1,4 @@
+{"s":1,"t":1795000000040,"k":"b","d":{"version":2,"pid":1,"cwd":"/tmp/mc-fx","type":"bridge"}}
+{"s":2,"t":1795000000080,"k":"b","d":{"cwd":"/tmp/mc-fx","model":"claude-opus-4-8","type":"spawn"}}
+{"s":3,"t":1795000000120,"k":"b","d":{"text":"Not logged in. Run claude auth login to authenticate.","type":"stderr"}}
+{"s":4,"t":1795000000160,"k":"b","d":{"code":1,"session_id":null,"type":"exit"}}

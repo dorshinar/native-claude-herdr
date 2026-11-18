@@ -45,6 +45,23 @@ test("what stands in for the pane's own parts takes any call", () => {
   v.toggle('row').whatever();
 });
 
+// The kit's methods are written with underscores and the mod's own are not, so this reads
+// the code no test draws too.
+test('every method with an underscore that the mod calls is one the kit has', () => {
+  const folder = new URL('../mod/', import.meta.url);
+  const unknown = [];
+  let calls = 0;
+  for (const name of fs.readdirSync(folder).filter(n => n.endsWith('.js'))) {
+    const source = fs.readFileSync(new URL(name, folder), 'utf8');
+    for (const [, method] of source.matchAll(/\.([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\(/g)) {
+      calls += 1;
+      if (!kitNames().has(method)) unknown.push(`${name}: .${method}(`);
+    }
+  }
+  assert.deepEqual(unknown, []);
+  assert.ok(calls > 1000, `calls read: ${calls}`);
+});
+
 test("the names kept for the stand-ins are the ones in the kit's declarations", t => {
   if (!fs.existsSync(DECLARATIONS))
     return t.skip(

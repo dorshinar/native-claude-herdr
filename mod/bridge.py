@@ -36,6 +36,9 @@ import threading
 BIG = 60000  # longer strings in the log are cut (tool output, file contents)
 DELTA_MS = 35  # stream deltas are merged for this long before they are written
 IDLE_REAP_S = 30 * 60  # nobody read the log for this long and Claude is idle: stop
+LOG_START_OVER = 1500000  # bytes of log a daemon's start does not carry on from
+OLD_SLOT_S = 10 * 24 * 3600  # a slot nobody used for this long loses its log (not its session)
+OLD_UPLOAD_S = 7 * 24 * 3600
 DETACHED_REAP_S = 5 * 60  # the same, after the pane said it closed
 
 
@@ -401,6 +404,56 @@ def parent_of(path, uuid):
     return False
 
 
+def tidy_state(keep):
+    """Old leftovers go: the logs of slots nobody used for days (their meta stays, so the
+    pane still finds its session), and uploaded files of past conversations."""
+    now = time.time()
+    root = os.path.join(STATE, "slots")
+    try:
+        names = os.listdir(root)
+    except OSError:
+        names = []
+    for name in names:
+        d = os.path.join(root, name)
+        if name == keep or daemon_pid(name):
+            continue
+        try:
+            newest = max(os.path.getmtime(os.path.join(d, f)) for f in os.listdir(d))
+        except (OSError, ValueError):
+            continue
+        if now - newest < OLD_SLOT_S:
+            continue
+        for f in os.listdir(d):
+            if f == "meta.json":
+                continue
+            target = os.path.join(d, f)
+            try:
+                if os.path.isdir(target):
+                    shutil.rmtree(target, ignore_errors=True)
+                else:
+                    os.unlink(target)
+            except OSError:
+                pass
+    # This slot's own: the cursors of readers long gone, pictures of old turns.
+    mine = os.path.join(root, keep)
+    for folder, prefix, age in ((mine, "cursor-", 600), (os.path.join(mine, "blobs"), "", OLD_UPLOAD_S)):
+        try:
+            for f in os.listdir(folder):
+                target = os.path.join(folder, f)
+                if f.startswith(prefix) and os.path.isfile(target) and now - os.path.getmtime(target) > age:
+                    os.unlink(target)
+        except OSError:
+            pass
+    uploads = os.path.join(STATE, "uploads")
+    try:
+        for f in os.listdir(uploads):
+            target = os.path.join(uploads, f)
+            if now - os.path.getmtime(target) > OLD_UPLOAD_S:
+                os.unlink(target)
+    except OSError:
+        pass
+
+
 def first_text(message):
     content = (message or {}).get("content")
     if isinstance(content, str):
@@ -639,6 +692,24 @@ class Log:
                         break
         except OSError:
             pass
+        # A daemon's start is where a pane's reading begins (the conversation so far is
+        # read back from the session's file), so a log that grew large starts over here.
+        # The generation number tells a reader that holds an offset into the old one.
+        if self.size > LOG_START_OVER:
+            gen_path = os.path.join(os.path.dirname(path), "gen")
+            try:
+                gen = int(open(gen_path).read().strip() or 0)
+            except (OSError, ValueError):
+                gen = 0
+            try:
+                with open(gen_path + ".tmp", "w") as g:
+                    g.write(str(gen + 1))
+                os.replace(gen_path + ".tmp", gen_path)
+                self.f.close()
+                self.f = open(path, "wb", buffering=0)
+                self.size = 0
+            except OSError:
+                self.f = open(path, "ab", buffering=0)
 
     def append(self, kind, data, limit=BIG):
         line = json.dumps({"s": 0, "t": now_ms(), "k": kind, "d": shrink(data, self.blobs, limit)}, separators=(",", ":"), ensure_ascii=False)
@@ -1336,6 +1407,7 @@ class Daemon:
         self.say("my-claude bridge, slot %s, pid %d. The pane reads %s" % (self.slot, os.getpid(), self.log.path))
         threading.Thread(target=self.flusher, daemon=True).start()
         threading.Thread(target=self.serve_socket, args=(server,), daemon=True).start()
+        threading.Thread(target=tidy_state, args=(self.slot,), daemon=True).start()
         self.spawn(self.session_id)
 
         def on_term(_sig, _frame):
@@ -1530,7 +1602,7 @@ def main():
     elif cmd == "status":
         pid = daemon_pid(rest[0])
         meta = read_json(os.path.join(slot_dir(rest[0]), "meta.json"))
-        print(json.dumps({"alive": bool(pid), "meta": meta}))
+        print(json.dumps({"alive": bool(pid), "meta": meta, "log": os.path.exists(os.path.join(slot_dir(rest[0]), "events.jsonl"))}))
     elif cmd == "stop":
         try:
             print(json.dumps(talk(rest[0], {"op": "stop"}, timeout=10)))

@@ -92,6 +92,18 @@ def fast_tail(argv):
         pass
     flags = []
     body = b""
+    # The log starts over when a daemon starts with a large one: a reader that holds an
+    # offset into the one before (it says which with --gen) begins again.
+    try:
+        with open(os.path.join(d, "gen")) as g:
+            gen = int(g.read().strip() or 0)
+    except (OSError, ValueError):
+        gen = 0
+    stale = opts.get("gen") is not None and str(opts.get("gen")) != str(gen)
+    if stale:
+        offset = 0
+        flags.append('"rewound":true')
+    flags.append('"g":%d' % gen)
     start = offset
     end = offset
     lock = None
@@ -121,7 +133,7 @@ def fast_tail(argv):
         if lock is not None:
             lock.seek(0)
             stored = lock.read().strip()
-            if stored.isdigit():
+            if stored.isdigit() and not stale:
                 offset = max(offset, int(stored)) if not opts.get("reset") else offset
             start = end = offset
         flags.append('"c":"%s"' % safe)

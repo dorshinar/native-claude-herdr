@@ -94,11 +94,12 @@ export async function bridgeJson(machine, args, timeout) {
 }
 
 // One read of a slot's log: { header, body }. See tail.py for the header's fields.
-export async function tail(machine, slot, offset, { wait = 0, client } = {}) {
+export async function tail(machine, slot, offset, { wait = 0, client, gen } = {}) {
   tailSource ??= await readTextFile(`${appHome()}/mods/${MOD}/tail.py`);
   if (!tailSource) throw new Error("tail.py is missing from the mod's folder");
   const args = ['-I', '-S', '-c', tailSource, slot, String(offset), '--wait', String(wait)];
   if (client) args.push('--client', client);
+  if (gen !== null && gen !== undefined && offset > 0) args.push('--gen', String(gen));
   const result = await exec('python3', args, { on: machine, timeout: (wait + 30) * 1000 });
   if (result.code !== 0)
     throw new Error(result.stderr.trim().split('\n').pop() || `tail exited ${result.code}`);
@@ -286,6 +287,7 @@ export class Session {
       );
       return (
         status.alive === false &&
+        status.log !== false &&
         status.meta?.state === 'stopped' &&
         Boolean(status.meta?.session_id)
       );
@@ -356,6 +358,7 @@ export class Session {
           reset(this.state);
           if (first.body) applyLines(this.state, first.body);
           this.offset = first.header.o ?? 0;
+          this.gen = first.header.g ?? null;
           this.settleOutbox();
           this.onChange?.(cx);
           cx.notify();
@@ -395,7 +398,7 @@ export class Session {
       inflight.set(
         id,
         this.guard(
-          tail(this.machine, this.slot, this.offset, { wait: POLL_S, client }),
+          tail(this.machine, this.slot, this.offset, { wait: POLL_S, client, gen: this.gen }),
           (POLL_S + 34) * 1000,
           'reading the log'
         ).then(

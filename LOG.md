@@ -179,3 +179,25 @@ Newest at the bottom. Findings, decisions, gotchas. Dates are 2026-11-17/18 (nig
   "Transcript saving is off" seen there is the sandbox's own: its core was started from a
   Claude session and hands `CLAUDE_CODE_CHILD_SESSION` on. The daemon strips those.
 
+
+## 2026-11-18, housekeeping and the Mac again
+
+- **The log grows.** A day of tests made one slot's `events.jsonl` 4.6 MB, with a cursor
+  file per reader. A daemon's start is where a pane's reading begins anyway (history comes
+  from the session file), so a log over 1.5 MB starts over there; `gen` in the slot folder
+  counts these, `tail.py` answers "rewound" to a reader that names another generation.
+  The same start tidies: cursors of readers gone, pictures older than a week, and the logs
+  (not the `meta.json`) of slots nobody used for ten days. A slot without a log is started,
+  not shown asleep.
+- **Context after a reload.** The context count came from `message_start` stream events,
+  which a snapshot leaves out for finished messages: the meter and the status line showed
+  0 after a pane reopened. It is taken from the whole `assistant` message as well.
+- **A closing pane.** Tried for real: with a long stream running, another native pane's tab
+  was closed (`tab.close --id`, not `--tab`: four earlier "tests" closed nothing). The reader
+  was restarted 0.2 s later ("a copy closed") and the stream went on.
+- **Mac, current build**, in the sandbox window by command: gantt and quadrant drawn, a
+  live turn over ssh, the status line (the Nerd Font branch glyph is a box with the
+  sandbox's font), the file view reading from the cloudtop, the `/diff` sheet. A sheet's
+  height now follows the transcript's area: it reached behind the box there.
+- `herdr-app do my-claude.<command>` words with spaces need quoting on the far shell
+  (`tools/mac.sh sh "…/run.sh do 'my-claude.fill:some words'"`); backticks get executed.

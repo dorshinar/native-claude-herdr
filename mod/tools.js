@@ -157,11 +157,19 @@ export function diffLines(row) {
       .split('\n')
       .map((text, i) => ({ type: 'add', text, old: null, new: i + 1 }));
   }
-  const edits = Array.isArray(input.edits)
-    ? input.edits
-    : input.old_string !== undefined || input.new_string !== undefined
-      ? [input]
-      : [];
+  const edits =
+    row.name === 'NotebookEdit'
+      ? [
+          {
+            old_string: s?.old_source ?? '',
+            new_string: input.edit_mode === 'delete' ? '' : (input.new_source ?? s?.new_source ?? ''),
+          },
+        ]
+      : Array.isArray(input.edits)
+        ? input.edits
+        : input.old_string !== undefined || input.new_string !== undefined
+          ? [input]
+          : [];
   edits.forEach((edit, index) => {
     if (index > 0) lines.push({ type: 'gap', text: '' });
     const before = String(edit.old_string ?? '').split('\n');
@@ -375,15 +383,52 @@ export function describe(row, cwd) {
         stats,
       };
     }
-    case 'NotebookEdit':
+    case 'NotebookEdit': {
+      const stats = diffStats(diffLines(row));
+      const mode = input.edit_mode ?? s?.edit_mode ?? 'replace';
+      const cell = input.cell_id ?? s?.cell_id;
+      const kind = input.cell_type ?? s?.cell_type ?? 'code';
       return {
         ...base,
-        title: 'Edit notebook',
-        detail: short(input.notebook_path, cwd),
+        title: mode === 'insert' ? 'Add cell' : mode === 'delete' ? 'Delete cell' : 'Edit cell',
+        detail: `${short(input.notebook_path, cwd)}${cell ? ` · ${cell}` : ''}`,
         mono: true,
-        body: 'code',
-        code: input.new_source ?? '',
-        path: 'cell.py',
+        meta: `+${stats.added} −${stats.removed}`,
+        body: 'diff',
+        open: true,
+        path: input.notebook_path,
+        langPath: kind === 'markdown' ? 'cell.md' : `cell.${s?.language === 'python' || !s?.language ? 'py' : s.language}`,
+        stats,
+      };
+    }
+    case 'CronCreate':
+      return {
+        ...base,
+        title: 'Schedule',
+        detail: flat(`${s?.humanSchedule ?? input.cron ?? ''}: ${input.prompt ?? ''}`, 160),
+        meta: (s?.recurring ?? input.recurring) === false ? 'once' : row.result ? 'recurring' : '',
+        body: 'text',
+        text,
+      };
+    case 'CronList': {
+      const jobs = s?.jobs ?? [];
+      return {
+        ...base,
+        title: 'Scheduled jobs',
+        meta: row.result ? count(jobs.length, 'job') : '',
+        body: jobs.length ? 'list' : 'text',
+        list: jobs.map(j => `${j.humanSchedule ?? j.cron}: ${flat(j.prompt, 120)}`),
+        text,
+      };
+    }
+    case 'CronDelete':
+      return {
+        ...base,
+        title: 'Cancel schedule',
+        detail: input.id ?? '',
+        mono: true,
+        body: 'text',
+        text,
       };
     case 'Glob': {
       const files =

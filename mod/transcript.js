@@ -814,7 +814,7 @@ function diffBody(v, row, d, id) {
   const expanded = isOpen(v, `${id}:all`, false);
   const cap = expanded ? MAX_LINES : DIFF_LINES;
   const shown = lines.length > cap ? lines.slice(0, cap) : lines;
-  const lang = languageOf(d.path);
+  const lang = languageOf(d.langPath ?? d.path);
   const runs = cached(v, row, `diff-runs-${cap}`, () => {
     const colored = highlight(shown.map(l => l.text).join('\n'), lang);
     return shown.map((l, i) =>

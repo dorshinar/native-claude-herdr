@@ -631,5 +631,207 @@ class Trust(unittest.TestCase):
         self.assertFalse(bridge.folder_trusted(os.path.join(home, "yes"), {"CLAUDE_CONFIG_DIR": os.path.join(home, "no")}))
 
 
+class FakeClaude:
+    """What a Daemon holds as its Claude Code: a process that runs, and is never written to
+    (the daemon's `write` is replaced)."""
+
+    def __init__(self, pid=None):
+        self.pid = pid or os.getpid()
+        self.ended = None
+
+    def poll(self):
+        return self.ended
+
+
+class DaemonOps(unittest.TestCase):
+    """The daemon's commands and its reading of Claude Code, on a real Daemon whose process
+    is a stand-in: what goes to Claude Code is kept in `sent`, what it says is fed to
+    `on_message`."""
+
+    slots = 0
+
+    def daemon(self, **opts):
+        DaemonOps.slots += 1
+        out = redirect_stdout(io.StringIO())  # it tells its terminal how it stands
+        out.__enter__()
+        self.addCleanup(out.__exit__, None, None, None)
+        d = bridge.Daemon("d%d" % DaemonOps.slots, dict({"cwd": tempfile.mkdtemp(prefix="mc-test-daemon-")}, **opts))
+        self.addCleanup(d.lock.close)
+        self.addCleanup(d.log.f.close)
+        d.proc = FakeClaude()
+        d.sent = []
+        d.write = d.sent.append
+        d.note_branch = lambda: None  # a look at git, off to the side
+        d.state = "idle"
+        d.up.set()
+        return d
+
+    def logged(self, d):
+        with open(d.log.path, encoding="utf-8") as f:
+            return [json.loads(line) for line in f if line.strip()]
+
+    def test_an_approval_puts_back_what_the_log_cut(self):
+        d = self.daemon()
+        whole = {"file_path": "/w/big.txt", "content": "x" * 70000, "edits": [{"new": "y" * 70000}, {"new": "short"}]}
+        d.on_message({"type": "control_request", "request_id": "r1",
+                      "request": {"subtype": "can_use_tool", "tool_name": "Write", "input": whole}})
+        self.assertEqual(d.state, "requires_action")
+        # The pane answers from the log's copy of the request, where long strings are cut.
+        shown = self.logged(d)[-1]["d"]["request"]["input"]
+        self.assertNotEqual(shown["content"], whole["content"])
+        reply = d.handle({"op": "respond", "request_id": "r1", "response": {"behavior": "allow", "updatedInput": shown}})
+        self.assertEqual(reply, {"ok": True})
+        self.assertEqual(d.sent, [{"type": "control_response", "response": {
+            "subtype": "success", "request_id": "r1", "response": {"behavior": "allow", "updatedInput": whole}}}])
+        self.assertEqual(d.state, "running")
+        self.assertEqual(d.pending, {})
+        # What the person changed in the answer stays as they gave it.
+        d.on_message({"type": "control_request", "request_id": "r2",
+                      "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}})
+        d.handle({"op": "respond", "request_id": "r2", "response": {"behavior": "allow", "updatedInput": {"command": "ls -la"}}})
+        self.assertEqual(d.sent[-1]["response"]["response"]["updatedInput"], {"command": "ls -la"})
+        # A "no" goes as it is, and an error as an error.
+        d.handle({"op": "respond", "request_id": "r3", "response": {"behavior": "deny", "message": "no"}})
+        self.assertEqual(d.sent[-1]["response"]["response"], {"behavior": "deny", "message": "no"})
+        d.handle({"op": "respond", "request_id": "r4", "error": "the pane closed"})
+        self.assertEqual(d.sent[-1]["response"], {"subtype": "error", "request_id": "r4", "error": "the pane closed"})
+
+    def test_a_message_sent_again_under_its_uuid_is_handed_to_claude_once(self):
+        d = self.daemon()
+        d.session_id = "S"
+        cmd = {"op": "user", "uuid": "u1", "text": "look", "files": ["/w/a.txt"], "priority": "next"}
+        self.assertEqual(d.handle(cmd), {"ok": True})
+        # Its answer was lost on the way: the pane sends the same message again.
+        self.assertEqual(d.handle(cmd), {"ok": True, "again": True})
+        self.assertEqual(d.sent, [{
+            "type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "look\n\n@/w/a.txt"}]},
+            "parent_tool_use_id": None, "session_id": "S", "uuid": "u1", "priority": "next"}])
+        self.assertEqual([e["d"]["uuid"] for e in self.logged(d) if e["k"] == "u"], ["u1"])
+        self.assertEqual(d.state, "running")
+        # Another message, and one without a uuid, are their own.
+        d.handle({"op": "user", "uuid": "u2", "text": "more"})
+        d.handle({"op": "user", "text": "plain"})
+        d.handle({"op": "user", "text": "plain"})
+        self.assertEqual(len(d.sent), 4)
+
+    def test_an_answer_for_a_sheet_reaches_the_one_who_asked_and_not_the_log(self):
+        d = self.daemon()
+
+        def claude(obj):
+            """Claude Code answers at once: its line is read before the asker waits."""
+            d.sent.append(obj)
+            request = obj["request"]
+            answer = {"apiKey": "sk-secret"} if request["subtype"] == "get_settings" else {"model": "claude-x"}
+            d.on_message({"type": "control_response", "response": {
+                "subtype": "success", "request_id": obj["request_id"], "response": answer}})
+
+        d.write = claude
+        reply = d.handle({"op": "control", "request": {"subtype": "get_settings"}, "wait": 1})
+        self.assertEqual(reply["response"]["response"], {"apiKey": "sk-secret"})
+        self.assertIs(reply["timeout"], False)
+        with open(d.log.path, encoding="utf-8") as f:
+            text = f.read()
+        self.assertNotIn("sk-secret", text)
+        self.assertNotIn("get_settings", text)
+        # What changes the session is the conversation's: asked and answered in the log.
+        reply = d.handle({"op": "control", "request": {"subtype": "set_model", "model": "opus"}, "wait": 1})
+        self.assertEqual(reply["response"]["response"], {"model": "claude-x"})
+        kinds = sorted((e["k"], e["d"]["type"]) for e in self.logged(d))
+        self.assertEqual(kinds, [("c", "control_response"), ("u", "control_request")])
+        self.assertEqual(d.opts["model"], "opus")  # and is kept for the next start
+
+    def test_no_answer_in_time_is_said_as_a_timeout(self):
+        d = self.daemon()
+        reply = d.handle({"op": "control", "request": {"subtype": "get_usage"}, "wait": 0.01})
+        self.assertEqual((reply["response"], reply["timeout"], reply["ok"]), (None, True, True))
+        self.assertEqual(d.waiters, {})
+
+    def talk(self, d, cmd):
+        """A command over a socket, as the daemon's own server takes one."""
+        mine, theirs = socket.socketpair()
+        self.addCleanup(mine.close)
+        mine.sendall((json.dumps(cmd) + "\n").encode())
+        d.serve_one(theirs)
+        return json.loads(mine.recv(65536).decode())
+
+    def test_claudes_own_process_may_not_drive_the_daemon(self):
+        d = self.daemon()
+        # Both ends of the socket are this process: it stands for a command Claude ran,
+        # in the session of Claude Code's own process.
+        d.proc = FakeClaude(os.getpid())
+        reply = self.talk(d, {"op": "respond", "request_id": "r1", "response": {"behavior": "allow"}})
+        self.assertIs(reply["ok"], False)
+        self.assertIn("may not drive", reply["error"])
+        self.assertEqual(d.sent, [])
+        self.assertEqual(self.talk(d, {"op": "control", "request": {"subtype": "set_permission_mode", "mode": "bypassPermissions"}})["ok"], False)
+        self.assertNotIn("mode", d.opts)
+        # How it stands may be asked by anyone.
+        self.assertEqual(self.talk(d, {"op": "status"})["meta"]["slot"], d.slot)
+        # A caller outside Claude Code's session is the person's: taken.
+        other = subprocess.Popen(["sleep", "30"], start_new_session=True)
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        d.proc = FakeClaude(other.pid)
+        self.assertEqual(self.talk(d, {"op": "respond", "request_id": "r1", "response": {"behavior": "allow"}}), {"ok": True})
+        self.assertEqual(len(d.sent), 1)
+        # So is anyone once Claude Code has ended.
+        d.proc = FakeClaude(os.getpid())
+        d.proc.ended = 0
+        self.assertEqual(self.talk(d, {"op": "detach"}), {"ok": True})
+
+    def settings(self, d, effective, ok=True):
+        """The daemon asks for the settings at a start; this is Claude Code's answer."""
+        rid = d.control({"subtype": "get_settings"}, quiet="settings")["request_id"]
+        d.sent.clear()
+        response = {"subtype": "success", "request_id": rid, "response": {"effective": effective}}
+        if not ok:
+            response = {"subtype": "error", "request_id": rid, "error": "not now"}
+        d.on_message({"type": "control_response", "response": response})
+        return [m["request"] for m in d.sent]
+
+    def account(self, auto=True):
+        """A config folder of someone whose terminal sessions start in auto mode, or not."""
+        home = tempfile.mkdtemp(prefix="mc-test-config-")
+        bridge.write_json(os.path.join(home, ".claude.json"), {"hasSeenAutoDefaultNotice": True} if auto else {})
+        return {"CLAUDE_CONFIG_DIR": home}
+
+    def test_auto_mode_is_asked_for_only_where_a_terminal_would_start_in_it(self):
+        AUTO = [{"subtype": "set_permission_mode", "mode": "auto"}]
+        d = self.daemon()
+        d.env = self.account()
+        self.assertEqual(self.settings(d, {}), AUTO)
+        # Claude Code confirms it: not kept as the person's choice, worked out at every start.
+        d.on_message({"type": "system", "subtype": "status", "permissionMode": "auto"})
+        self.assertNotIn("mode", d.opts)
+        self.assertEqual(d.mode, "auto")
+        # A mode that comes later is the person's, and is kept.
+        d.on_message({"type": "system", "subtype": "status", "permissionMode": "plan"})
+        self.assertEqual(d.opts["mode"], "plan")
+
+        # Not with a default mode in the settings, a mode named by the pane, a session
+        # that is in another mode already, an account that has no auto, a failed answer.
+        cases = {
+            "the settings say a mode": (dict(), {"permissions": {"defaultMode": "plan"}}, True, True, None),
+            "the pane named a mode": (dict(mode="acceptEdits"), {}, True, True, None),
+            "the session is in a mode": (dict(), {}, True, True, "acceptEdits"),
+            "no auto for this account": (dict(), {}, False, True, None),
+            "the answer failed": (dict(), {}, True, False, None),
+        }
+        for why, (opts, effective, auto, ok, mode) in cases.items():
+            d = self.daemon(**opts)
+            d.env = self.account(auto)
+            d.mode = mode
+            self.assertEqual(self.settings(d, effective, ok), [], why)
+            self.assertIsNone(d.defaulted, why)
+        # The environment Claude Code runs in names the config folder: the pane's own env too.
+        d = self.daemon(env=self.account())
+        d.env = self.account(False)
+        self.assertEqual(self.settings(d, {}), AUTO)
+        d = self.daemon()
+        d.env = self.account()
+        d.mode = "default"
+        self.assertEqual(self.settings(d, {}), AUTO)
+
+
 if __name__ == "__main__":
     unittest.main()

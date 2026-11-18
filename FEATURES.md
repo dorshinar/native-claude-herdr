@@ -50,7 +50,7 @@ the TUI's own behaviour, and my-composer.
 | B17 | `@agent-<name>` mentions in the `@` list. MCP resources: typed as `@server:uri` Claude reads them with its tool; no list, the protocol has none for a host | P3 | part |
 | B18 | Large paste folding (`[Pasted text +N lines]`) | P2 | done |
 | B19 | Side question (`/btw`) without touching the conversation, also while Claude works; follow-ups | P3 | done |
-| B20 | Vim mode, custom keybindings (not built; your settings have no `editorMode`) | P3 | later |
+| B20 | Vim mode, custom keybindings: not wanted (Dor, 2026-11-18) | P3 | n/a |
 | B21 | Voice dictation | P3 | n/a |
 
 ## C. Transcript

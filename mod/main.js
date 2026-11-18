@@ -97,6 +97,7 @@ export default class MyClaude extends View {
     this.taskOpen = null; // the background task whose output the tasks sheet shows
     this.taskOut = new Map(); // task id → { text, total, truncated, error, at }
     this.usageInfo = null;
+    this.contextInfo = null;
     this.sheetPick = 0;
     this.lastRender = 0;
     this.alert = null;
@@ -558,7 +559,30 @@ export default class MyClaude extends View {
     else if (name === 'stop') await this.stop(cx);
     else if (name === 'restart')
       await this.session.restart({ resume: true, reason: 'restart' });
-    else if (name === 'context') await this.session.user({ text: '/context' });
+    else if (name === 'context') {
+      this.sheet = 'context';
+      this.contextInfo = null;
+      this.sheetFocus.focus();
+      cx.spawn(async cx => {
+        try {
+          const reply = await this.session.control(
+            { subtype: 'get_context_usage' },
+            30
+          );
+          if (reply.response?.subtype === 'error')
+            throw new Error(reply.response.error);
+          this.contextInfo = reply.response?.response ?? { error: 'no answer' };
+          const u = this.session.state.usage;
+          if (this.contextInfo.maxTokens) {
+            u.context = this.contextInfo.totalTokens ?? u.context;
+            u.window = this.contextInfo.maxTokens;
+          }
+        } catch (e) {
+          this.contextInfo = { error: String(e?.message ?? e) };
+        }
+        cx.notify();
+      });
+    }
     cx.notify();
   }
 

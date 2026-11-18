@@ -770,6 +770,9 @@ class Daemon:
         self.control({"subtype": "initialize"})
         # Its settings are large: only what the pane draws with is noted.
         self.control({"subtype": "get_settings"}, quiet="settings")
+        # How full the context is, for the meter: a resumed conversation has no turn to say so yet.
+        if resume:
+            self.control({"subtype": "get_context_usage"}, quiet="context")
 
     def replay_history(self, session_id):
         path = find_transcript(session_id, self.cwd)
@@ -918,6 +921,11 @@ class Daemon:
                 self.note("settings", spinnerVerbs=eff.get("spinnerVerbs"), spinnerTipsEnabled=eff.get("spinnerTipsEnabled"),
                           effort=applied.get("effort") or eff.get("effortLevel"), outputStyle=eff.get("outputStyle"),
                           defaultMode=(eff.get("permissions") or {}).get("defaultMode"), statusLine=bool(eff.get("statusLine")))
+                return
+            if what == "context":
+                inner = (resp.get("response") or {}) if resp.get("subtype") == "success" else {}
+                if inner.get("maxTokens"):
+                    self.note("context", totalTokens=inner.get("totalTokens"), maxTokens=inner.get("maxTokens"))
                 return
             if what:
                 return

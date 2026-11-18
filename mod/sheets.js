@@ -26,6 +26,7 @@ export const SHEETS = {
   status: 'Session',
   tasks: 'Background work',
   usage: 'Usage',
+  context: 'Context',
   rewind: 'Rewind',
   help: 'Keys and commands',
 };
@@ -613,6 +614,156 @@ function usageSheet(v, t) {
     );
 }
 
+// -- what fills the context ----------------------------------------------------------------------
+
+function contextSheet(v, t) {
+  const info = v.contextInfo;
+  if (!info) return quiet(t, 'Measuring the context…');
+  if (info.error) return quiet(t, `Context is not available: ${info.error}`);
+  const max = info.maxTokens || 1;
+  const used = (info.categories ?? []).filter(
+    c => c.kind === 'used' && c.tokens > 0
+  );
+  const later = (info.categories ?? []).filter(
+    c => c.kind === 'deferred' && c.tokens > 0
+  );
+  const width = 300;
+  const row = (c, index, dim) => {
+    const share = Math.min(1, c.tokens / max);
+    return h_flex()
+      .id(`${v.key}-ctx-${dim ? 'd' : 'u'}${index}`)
+      .w_full()
+      .gap(12)
+      .items_center()
+      .text_size(SIZE.small)
+      .child(
+        div()
+          .w(190)
+          .flex_none()
+          .truncate()
+          .text_color(dim ? t.dim : t.foreground)
+          .child(c.name)
+      )
+      .child(
+        div()
+          .w(width)
+          .h(6)
+          .flex_none()
+          .rounded(3)
+          .bg(dim ? alpha(t.selected, 0.5) : t.selected)
+          .child(
+            div()
+              .h(6)
+              .rounded(3)
+              .w(Math.max(2, Math.round(width * share)))
+              .bg(dim ? t.dim : t.accent)
+          )
+      )
+      .child(
+        div()
+          .w(56)
+          .flex_none()
+          .text_color(dim ? t.dim : t.muted)
+          .child(tokens(c.tokens))
+      )
+      .child(
+        div()
+          .flex_1()
+          .min_w(0)
+          .text_size(SIZE.tiny)
+          .text_color(t.dim)
+          .child(dim ? '' : `${(share * 100).toFixed(share < 0.1 ? 1 : 0)}%`)
+      );
+  };
+  const share = Math.min(1, (info.totalTokens ?? 0) / max);
+  const files = info.memoryFiles ?? [];
+  return v_flex()
+    .w_full()
+    .p(12)
+    .gap(6)
+    .child(
+      h_flex()
+        .w_full()
+        .gap(10)
+        .items_center()
+        .pb(4)
+        .child(
+          div()
+            .text_size(SIZE.text)
+            .font_medium()
+            .text_color(
+              share > 0.85 ? t.bad : share > 0.7 ? t.warn : t.foreground
+            )
+            .child(
+              `${tokens(info.totalTokens ?? 0)} of ${tokens(max)} tokens (${Math.round(share * 100)}%)`
+            )
+        )
+        .child(
+          div()
+            .flex_1()
+            .text_size(SIZE.tiny)
+            .text_color(t.dim)
+            .child(
+              [
+                info.model,
+                info.isAutoCompactEnabled && info.autoCompactThreshold
+                  ? `compacts by itself at ${tokens(info.autoCompactThreshold)}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            )
+        )
+    )
+    .children(used.map((c, index) => row(c, index, false)))
+    .when(later.length > 0, el =>
+      el
+        .child(
+          div()
+            .pt(8)
+            .text_size(SIZE.tiny)
+            .text_color(t.dim)
+            .child('Loaded only when needed (not counted)')
+        )
+        .children(later.map((c, index) => row(c, index, true)))
+    )
+    .when(files.length > 0, el =>
+      el
+        .child(
+          div()
+            .pt(8)
+            .text_size(SIZE.tiny)
+            .text_color(t.dim)
+            .child('Memory files')
+        )
+        .children(
+          files.map((f, index) =>
+            h_flex()
+              .id(`${v.key}-ctx-f${index}`)
+              .w_full()
+              .gap(12)
+              .text_size(SIZE.small)
+              .child(
+                div()
+                  .flex_1()
+                  .min_w(0)
+                  .truncate()
+                  .font_family(v.font)
+                  .text_size(SIZE.code - 0.5)
+                  .text_color(t.muted)
+                  .child(f.path ?? '')
+              )
+              .child(
+                div()
+                  .flex_none()
+                  .text_color(t.dim)
+                  .child(`${f.type ?? ''} · ${tokens(f.tokens ?? 0)}`)
+              )
+          )
+        )
+    );
+}
+
 // -- keys and commands ---------------------------------------------------------------------------
 
 function helpSheet(v) {
@@ -655,7 +806,9 @@ export function sheetView(v, t) {
           ? tasksSheet(v, t)
           : v.sheet === 'usage'
             ? usageSheet(v, t)
-            : helpSheet(v);
+            : v.sheet === 'context'
+              ? contextSheet(v, t)
+              : helpSheet(v);
   return frame(v, t, SHEETS[v.sheet] ?? '', body);
 }
 

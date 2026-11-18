@@ -139,6 +139,12 @@ export const LOCAL = [
     local: true,
   },
   {
+    name: 'context',
+    description: 'What fills the context window',
+    hint: '',
+    local: true,
+  },
+  {
     name: 'usage',
     aliases: ['cost'],
     description: 'Cost and tokens of this session, plan limits',

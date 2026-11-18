@@ -5,6 +5,7 @@
 import './stubs/register.mjs';
 
 import { chain } from './stubs/chain.mjs';
+import { field } from './stubs/pane.mjs';
 
 const kit = (globalThis.__kit ??= { calls: [] });
 const { default: MyClaude } = await import('../mod/main.js');
@@ -34,20 +35,6 @@ export function conversation(n, { every = 10, words = {}, tag = '' } = {}) {
   return rows;
 }
 
-// What the find bar's text field is to the bar: something that holds the words.
-function field() {
-  let text = '';
-  return {
-    value: () => text,
-    set_value(next) {
-      text = next;
-    },
-    set_selected_range() {},
-    focus() {},
-    on() {},
-  };
-}
-
 export function drive(rows, { viewH = 500, rowH = 100 } = {}) {
   const timers = [];
   const sent = []; // the children the kit was asked to bring into sight, in order
@@ -70,6 +57,9 @@ export function drive(rows, { viewH = 500, rowH = 100 } = {}) {
   const v = new MyClaude();
   v.init({}, cx);
   v.start({ slot: 'scroll-test', fixture: 'none' }, cx);
+  // What the app's text fields are to the box and to the find bar: something that holds
+  // the words (the kit's own would give back an element where the code wants a string).
+  v.composer.input = field();
   v.findInput = field();
   const state = createState();
   state.items.push(...rows);

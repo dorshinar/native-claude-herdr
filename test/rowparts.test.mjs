@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 
-import { chain } from './stubs/chain.mjs';
+import { anything } from './stubs/chain.mjs';
 
 const { CAPS, bodyParts, ids, rowTexts, shownSteps, turnShows, userLines } =
   await import('../mod/rowparts.js');
@@ -41,8 +41,8 @@ function pane(state, open = new Map()) {
     copied: null,
     imagePath: () => null,
   };
-  const anything = chain();
-  return new Proxy(real, { get: (o, k) => (k in o ? o[k] : anything) });
+  const rest = anything();
+  return new Proxy(real, { get: (o, k) => (k in o ? o[k] : rest) });
 }
 
 // Every fold open, and a note of each name the drawing asked about.

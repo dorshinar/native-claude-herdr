@@ -342,16 +342,34 @@ def find_claude_in(env):
 CUT = re.compile(r"\n… \[\d+ characters cut\] …\n")
 
 
-def uncut(given, whole):
-    """`given` with every string that `shrink` cut put back from `whole` (the same value
-    before it was logged). Anything the sender really changed stays as given."""
+def uncut(given, whole, blobs=None):
+    """`given` with everything `shrink` took out put back from `whole` (the same value
+    before it was logged, with pictures kept in `blobs`): the middle of long strings, the
+    bytes of pictures and documents. Anything the sender really changed stays as given."""
     if isinstance(given, str):
         return whole if isinstance(whole, str) and given != whole and CUT.search(given) else given
     if isinstance(given, dict) and isinstance(whole, dict):
-        return {k: uncut(v, whole[k]) if k in whole else v for k, v in given.items()}
-    if isinstance(given, list) and isinstance(whole, list) and len(given) == len(whole):
-        return [uncut(a, b) for a, b in zip(given, whole)]
+        out = {k: uncut(v, whole[k], blobs) if k in whole else v for k, v in given.items()}
+        if moved_out(given.get("source"), whole.get("source")):
+            out["source"] = whole["source"]
+        return out
+    if isinstance(given, list) and isinstance(whole, list):
+        if len(given) == len(whole):
+            return [uncut(a, b, blobs) for a, b in zip(given, whole)]
+        # Items came or went, so places say nothing: an item that is still the log's copy
+        # of one that was asked goes back whole.
+        copies = [(shrink(item, blobs), item) for item in whole]
+        return [next((item for copy, item in copies if copy == g), g) for g in given]
     return given
+
+
+def moved_out(shown, source):
+    """Whether `shown` is what `shrink` left of a picture's or a document's `source`: the
+    same kind of data, emptied, with its size noted."""
+    return (isinstance(shown, dict) and isinstance(source, dict) and source.get("type") == "base64"
+            and isinstance(source.get("data"), str) and source["data"] != ""
+            and shown.get("type") == "base64" and shown.get("data") == "" and "bytes" in shown
+            and shown.get("media_type") == source.get("media_type"))
 
 
 def shrink(value, blobs=None, limit=BIG):
@@ -466,7 +484,9 @@ def read_history(path, limit=600, leaf=None):
                 e = shown_entry(history_line(f.readline()) or {})
             except OSError:
                 e = None
-            if e is not None:
+            # Claude Code may rewrite the file between the two passes: whatever line begins
+            # at that place now is only taken when it is still the entry that was sought.
+            if e is not None and e.get("uuid") == uuid:
                 out.append({k: e[k] for k in KEEP_HISTORY_KEYS if k in e})
     return out, extras
 
@@ -724,6 +744,13 @@ def cmd_prompts(args):
     print(json.dumps({"prompts": prompts}))
 
 
+# Git as the daemon runs it in the person's folder, which may not be trusted yet: a folder's
+# own .git/config can name commands. Of what is run here, `ls-files --others` starts the
+# folder's core.fsmonitor program (seen); `branch --show-current` starts nothing. Hooks and
+# the pager are turned off all the same, as Claude Code does for its own git calls.
+GIT = ("git", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null")
+
+
 def list_files(cwd, max_age=120):
     """The folder's files (git's view of them when it is a repository), kept for two minutes:
     listing a large monorepo takes over a second, and an "@" asks on every pause in typing."""
@@ -737,7 +764,7 @@ def list_files(cwd, max_age=120):
         pass
     names = []
     try:
-        res = subprocess.run(["git", "-C", cwd, "ls-files", "--cached", "--others", "--exclude-standard"],
+        res = subprocess.run([*GIT, "-C", cwd, "ls-files", "--cached", "--others", "--exclude-standard"],
                              capture_output=True, text=True, timeout=20)
         if res.returncode == 0:
             names = [n for n in res.stdout.split("\n") if n]
@@ -1479,7 +1506,11 @@ class Daemon:
                 self.title = msg.get("title") or self.title
                 changed = True
             elif sub == "background_tasks_changed":
-                self.background = len(msg.get("tasks") or [])
+                # Only what ends with this process counts: an `ambient` task is part of the
+                # session's furniture and an `off_host` one works somewhere else, so neither
+                # keeps the daemon from resting, being reaped or being replaced.
+                self.background = sum(1 for task in msg.get("tasks") or []
+                                      if isinstance(task, dict) and not task.get("ambient") and not task.get("off_host"))
         elif t == "control_request":
             self.pending[msg.get("request_id")] = (msg.get("request") or {}).get("subtype")
             if isinstance((msg.get("request") or {}).get("input"), dict):
@@ -1733,7 +1764,7 @@ class Daemon:
     def note_branch(self):
         """The git branch of the session's folder, noted when it changes."""
         try:
-            done = subprocess.run(["git", "-C", self.cwd, "branch", "--show-current"], stdout=subprocess.PIPE,
+            done = subprocess.run([*GIT, "-C", self.cwd, "branch", "--show-current"], stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, timeout=4, env=self.env or None)
             name = done.stdout.decode("utf-8", "replace").strip() if done.returncode == 0 else ""
         except Exception:
@@ -1837,11 +1868,16 @@ class Daemon:
             else:
                 answer = cmd.get("response") or {}
                 # The pane answers from the log's copy of the request, where long strings
-                # are cut: what was cut goes back in, or a long file would be written
-                # with its middle missing.
+                # are cut and pictures emptied: what was taken out goes back in, or a long
+                # file would be written with its middle missing. An input that comes back
+                # as it was asked is not sent at all: Claude Code then runs its own.
                 asked = self.asked.pop(rid, None)
                 if asked is not None and isinstance(answer.get("updatedInput"), dict):
-                    answer = dict(answer, updatedInput=uncut(answer["updatedInput"], asked))
+                    whole = uncut(answer["updatedInput"], asked, self.log.blobs)
+                    if whole == asked:
+                        answer = {k: v for k, v in answer.items() if k != "updatedInput"}
+                    else:
+                        answer = dict(answer, updatedInput=whole)
                 resp = {"subtype": "success", "request_id": rid, "response": answer}
             self.asked.pop(rid, None)
             self.write({"type": "control_response", "response": resp})

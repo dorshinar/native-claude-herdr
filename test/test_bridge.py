@@ -80,6 +80,263 @@ class Dirs(unittest.TestCase):
         self.assertEqual(self.dirs("nothing/he"), [])
 
 
+# ---------------------------------------------------------------------------------------------
+# The daemon itself, with a stand-in where Claude Code would run (the pass-2 fixes)
+
+import socket  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
+from unittest import mock  # noqa: E402
+
+
+class StandIn:
+    """What a test's daemon starts in place of Claude Code. It keeps what the daemon writes
+    to it, says what the test tells it to, and ends when its input closes, as Claude Code
+    does. Its pid is no process's: a signal sent there reaches nobody."""
+
+    count = 0
+
+    def __init__(self, argv=()):
+        StandIn.count += 1
+        self.argv = list(argv)
+        self.pid = 90000000 + StandIn.count
+        self.got = []
+        self.code = None
+        self.done = threading.Event()
+        out, self.mouth = os.pipe()
+        err, self.err = os.pipe()
+        self.stdout = os.fdopen(out, "rb", buffering=0)
+        self.stderr = os.fdopen(err, "rb", buffering=0)
+        self.stdin = self
+
+    def write(self, raw):
+        self.got += [json.loads(line) for line in raw.split(b"\n") if line]
+
+    def flush(self):
+        pass
+
+    def close(self):
+        self.end(0)
+
+    def says(self, message):
+        os.write(self.mouth, (json.dumps(message) + "\n").encode())
+
+    def end(self, code):
+        if self.code is None:
+            self.code = code
+            os.close(self.mouth)
+            os.close(self.err)
+            self.done.set()
+
+    def poll(self):
+        return self.code
+
+    def wait(self, timeout=None):
+        if not self.done.wait(timeout):
+            raise subprocess.TimeoutExpired(self.argv, timeout)
+        return self.code
+
+    def send_signal(self, sig):
+        self.end(-sig)
+
+    def asked(self, subtype):
+        """The requests of one kind the daemon sent, oldest first."""
+        return [m for m in self.got if m.get("type") == "control_request" and m["request"].get("subtype") == subtype]
+
+
+def a_daemon(slot, **opts):
+    """A real Daemon in the temporary state folder, in a folder of its own that the person
+    trusted, with the shell's environment already known. `d.started` lists every stand-in
+    it started."""
+    cwd = opts.pop("cwd", None) or tempfile.mkdtemp(prefix="mc-test-cwd-")
+    trusted = opts.pop("trusted", True)
+    d = bridge.Daemon(slot, dict({"cwd": cwd}, **opts))
+    if trusted:
+        bridge.trust_folder(cwd)
+    d.env, d.env_from = {"PATH": os.environ.get("PATH", "")}, "test"
+    d.say = lambda text: None
+    d.report = lambda *a, **k: None
+    d.started = []
+
+    def launch(argv, env):
+        d.started.append(StandIn(argv))
+        return d.started[-1]
+
+    d.launch = launch
+    return d
+
+
+def log_of(d):
+    with open(d.log.path, encoding="utf-8") as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def notes(d, kind):
+    return [e["d"] for e in log_of(d) if e["k"] == "b" and e["d"].get("type") == kind]
+
+
+def until(test, seconds=5):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if test():
+            return True
+        time.sleep(0.01)
+    return bool(test())
+
+
+def transcript(session_id, cwd, entries):
+    """A session file where Claude Code keeps them, so that the session can be resumed."""
+    folder = os.path.join(bridge.projects_root(), bridge.project_slug(cwd))
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, session_id + ".jsonl")
+    with open(path, "w") as f:
+        for e in entries:
+            f.write(json.dumps(e) + "\n")
+    return path
+
+
+def said_by(role, uuid, parent, text="t"):
+    return {"type": role, "uuid": uuid, "parentUuid": parent, "sessionId": "s",
+            "message": {"role": role, "content": [{"type": "text", "text": text}]}}
+
+
+class HistoryOfAFileThatChanged(unittest.TestCase):
+    def test_a_line_that_is_no_longer_the_entry_sought_is_left_out(self):
+        a, b = said_by("user", "aaaa", "0000", "one"), said_by("user", "bbbb", "aaaa", "two")
+        path = os.path.join(tempfile.mkdtemp(prefix="mc-test-hist-"), "s.jsonl")
+        with open(path, "w") as f:
+            f.write(json.dumps(a) + "\n" + json.dumps(b) + "\n")
+        real = bridge.history_line
+        seen = []
+
+        def line(raw):
+            seen.append(raw)
+            if len(seen) == 2:
+                # The file is rewritten in place between the two passes: the lines, each as
+                # long as before, have changed places.
+                with open(path, "w") as f:
+                    f.write(json.dumps(b) + "\n" + json.dumps(a) + "\n")
+            return real(raw)
+
+        with mock.patch.object(bridge, "history_line", line):
+            entries, _ = bridge.read_history(path)
+        self.assertEqual(len(json.dumps(a)), len(json.dumps(b)))
+        self.assertNotEqual([e["uuid"] for e in entries], ["bbbb", "aaaa"])
+        for e, uuid in zip(entries, ["aaaa", "bbbb"]):
+            self.assertEqual(e["uuid"], uuid)
+
+
+class GitInThePersonsFolder(unittest.TestCase):
+    """A folder's own git config can name commands; listing its files must run none."""
+
+    def repo(self):
+        root = tempfile.mkdtemp(prefix="mc-test-git-")
+        self.ran = os.path.join(root, "ran")
+        hook = os.path.join(root, "hook.sh")
+        with open(hook, "w") as f:
+            f.write("#!/bin/sh\necho ran >> '%s'\n" % self.ran)
+        os.chmod(hook, 0o755)
+        repo = os.path.join(root, "repo")
+        os.makedirs(repo)
+
+        def git(*args):
+            return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=20)
+
+        if git("init", "-q").returncode != 0:
+            self.skipTest("no git here")
+        with open(os.path.join(repo, "a.txt"), "w") as f:
+            f.write("a")
+        git("add", "a.txt")
+        for key in ("core.fsmonitor", "core.pager"):
+            git("config", key, hook)
+        return repo, git
+
+    def test_listing_the_files_does_not_run_the_folders_fsmonitor(self):
+        repo, git = self.repo()
+        git("ls-files", "--others")
+        if not os.path.exists(self.ran):
+            self.skipTest("this git runs no fsmonitor command")
+        os.unlink(self.ran)
+        self.assertEqual(bridge.list_files(repo, max_age=0), ["a.txt"])
+        self.assertFalse(os.path.exists(self.ran))
+
+    def test_asking_for_the_branch_runs_nothing_of_the_folder(self):
+        repo, git = self.repo()
+        d = a_daemon("g1", cwd=repo)
+        d.note_branch()
+        self.assertEqual(len(notes(d, "branch")), 1)
+        self.assertFalse(os.path.exists(self.ran))
+        self.assertEqual(bridge.GIT[0], "git")
+        self.assertIn("core.fsmonitor=false", bridge.GIT)
+
+
+class BackgroundWork(unittest.TestCase):
+    def test_only_work_this_process_keeps_alive_counts(self):
+        d = a_daemon("bg1")
+        task = {"task_id": "t", "task_type": "local_bash", "description": "x"}
+        d.on_message({"type": "system", "subtype": "background_tasks_changed",
+                      "tasks": [task, dict(task, ambient=True), dict(task, off_host=True), dict(task, task_id="u")]})
+        self.assertEqual(d.background, 2)
+        d.on_message({"type": "system", "subtype": "background_tasks_changed", "tasks": [dict(task, ambient=True)]})
+        self.assertEqual(d.background, 0)
+        self.assertEqual(d.meta()["background"], 0)
+
+
+class Approvals(unittest.TestCase):
+    """The pane answers a permission request from the log's copy of it, which is smaller
+    than what was asked."""
+
+    BIG_INPUT = {"file_path": "/a", "content": "x" * 70000,
+                 "parts": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aGVsbG8="}},
+                           {"type": "document", "title": "d", "source": {"type": "base64", "media_type": "application/pdf", "data": "cGRm"}}]}
+
+    def asked(self, slot, tool_input):
+        d = a_daemon(slot)
+        d.proc = StandIn()
+        d.up.set()
+        d.on_message({"type": "control_request", "request_id": "r1",
+                      "request": {"subtype": "can_use_tool", "tool_name": "Write", "input": tool_input}})
+        shown = [e["d"] for e in log_of(d) if e["d"].get("type") == "control_request"][-1]["request"]["input"]
+        return d, shown
+
+    def answer(self, d):
+        return [m for m in d.proc.got if m.get("type") == "control_response"][-1]["response"]["response"]
+
+    def test_the_logs_copy_sent_back_unchanged_runs_what_was_asked(self):
+        d, shown = self.asked("ap1", self.BIG_INPUT)
+        self.assertEqual(shown["parts"][0]["source"]["data"], "")  # the log holds no picture
+        self.assertNotEqual(shown["content"], self.BIG_INPUT["content"])
+        d.handle({"op": "respond", "request_id": "r1", "response": {"behavior": "allow", "updatedInput": shown}})
+        answer = self.answer(d)
+        self.assertEqual(answer["behavior"], "allow")
+        # No updatedInput: Claude Code then runs the call with its own, whole input.
+        self.assertNotIn("updatedInput", answer)
+
+    def test_what_the_person_changed_stays_and_the_rest_is_whole_again(self):
+        d, shown = self.asked("ap2", self.BIG_INPUT)
+        changed = dict(shown, file_path="/b", answers={"q": "a"})
+        d.handle({"op": "respond", "request_id": "r1", "response": {"behavior": "allow", "updatedInput": changed}})
+        sent = self.answer(d)["updatedInput"]
+        self.assertEqual(sent, dict(self.BIG_INPUT, file_path="/b", answers={"q": "a"}))
+
+    def test_a_picture_the_person_took_out_stays_out(self):
+        whole = self.BIG_INPUT
+        logged = bridge.shrink(whole, None, 60000)
+        gone = dict(logged, parts=logged["parts"][:1])
+        self.assertEqual(bridge.uncut(gone, whole)["parts"], whole["parts"][:1])
+        other = dict(logged, parts=[dict(logged["parts"][0], source={"type": "url", "url": "http://x"}), logged["parts"][1]])
+        self.assertEqual(bridge.uncut(other, whole)["parts"][0]["source"], {"type": "url", "url": "http://x"})
+        self.assertEqual(bridge.uncut(other, whole)["parts"][1], whole["parts"][1])
+
+    def test_a_small_request_answered_as_asked_carries_no_copy(self):
+        d, shown = self.asked("ap3", {"command": "ls"})
+        d.handle({"op": "respond", "request_id": "r1", "response": {"behavior": "allow", "updatedInput": shown}})
+        self.assertNotIn("updatedInput", self.answer(d))
+        d2, shown = self.asked("ap4", {"command": "ls"})
+        d2.handle({"op": "respond", "request_id": "r1", "response": {"behavior": "allow", "updatedInput": {"command": "ls -la"}}})
+        self.assertEqual(self.answer(d2)["updatedInput"], {"command": "ls -la"})
+
+
 class History(unittest.TestCase):
     def write(self, entries):
         path = os.path.join(tempfile.mkdtemp(prefix="mc-test-hist-"), "s.jsonl")

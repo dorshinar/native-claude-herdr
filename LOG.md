@@ -104,3 +104,37 @@ Newest at the bottom. Findings, decisions, gotchas. Dates are 2026-11-17/18 (nig
 - Dor's settings.json has custom `spinnerVerbs` (replace mode): the working line must use them.
 - In Dor's layout the pane frame is `my-composer`: for a mod pane it draws only its head line
   ("my-claude") in a 60 px band under the pane.
+
+## Findings while building the pane (2026-11-18)
+
+- **A view has about 50 ms to describe itself.** A render that takes longer is interrupted
+  and the pane shows "This view could not be re-rendered". Measured here: 85 rows of a real
+  long session 49 ms (fine), 105 rows interrupted. So the transcript is drawn newest-first
+  within a 22 ms budget, 40 rows by default, at most 80 in a frame, older ones by paging; a
+  frame over 36 ms shrinks the window. The engine is fast (2.3 MB of log applied in 85 ms),
+  the cost is the number of elements.
+- A mod's `localStorage` is one file per distinct props (`data/<mod>/store-<hash>.json`), and
+  all prop-less copies share `store.json`. A prop-less pane is therefore known by its tab
+  (`tab:<id>` → slot, cwd, machine), which it can only read once it is on screen: right
+  after `tab.new`, `spaces()` still names the previous tab as active, and copies that are
+  not shown re-run `init` on every save of the mod.
+- `fs/promises` reads only under the home folder: pictures are copied with `cp` (a dragged
+  screenshot comes from the system's temp folder). Pictures are decoded after the frame
+  that first shows them, so a few later frames are scheduled.
+- Status: `ESC ] 7501 ; state=working:app=claude-code ESC \` on the daemon's terminal is
+  recorded by herdr-core (`hc ls`, `hc wait mc-<slot>`). Herdr's screens count only
+  terminals with panes: labelling the daemon terminal with `herdr.space` / `herdr.tab` makes
+  the app show it as a pane beside the mod pane, and `terminal.park` strips the labels
+  again. So the sidebar cannot be told through the core; each pane also writes
+  `shared("my-claude.status")[slot] = { status, title, cwd, machine, at }` for a sidebar mod
+  that wants it.
+- `!` commands: run by the bridge in the login environment, then told to Claude as
+  `<bash-input>` / `<bash-stdout>` user messages with `shouldQuery: false` (they land in the
+  transcript and start no turn).
+- Headless sessions are not written to Claude Code's `history.jsonl`: the up arrow walks the
+  conversation's own prompts first.
+- Once, a pane's read loop went silent with no error (no tail running, nothing rejected),
+  after other panes of the mod were closed. Not reproduced. The loop now carries a
+  generation and a watchdog: silent for 24 s, or 4 s after a send, and a new loop takes over.
+- A stale daemon (older bridge.py) is replaced when the session rests; "starting" counts as
+  resting, and `initialize`'s `session_state` now sets the daemon's state.

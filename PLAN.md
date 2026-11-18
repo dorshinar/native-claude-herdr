@@ -38,39 +38,45 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | File | What |
 |---|---|
 | `mod/main.js` | the pane: wiring, layout, commands |
-| `mod/bridge.py` | remote daemon + CLI (ensure, tail, send, sessions, files, stop) |
-| `mod/transport.js` | exec long-poll client, bridge install, reconnect |
-| `mod/store.js` | pure reducer: protocol events → view state (tested in node) |
-| `mod/view/*.js` | transcript rows: markdown, thinking, tools, diffs, status |
-| `mod/composer.js` | text box, slash and @ menus, attachments, history |
-| `mod/dialogs.js` | permission, question, plan approval cards |
-| `mod/mermaid/*.js` | parser + layout (pure, tested) and native paint |
-| `test/*.mjs` | node tests for the pure parts, driven by fixtures |
-| `tools/*` | sandbox launch, sync, screenshot helpers |
+| `mod/bridge.py` | daemon on Claude's machine + its commands (ensure, send, sessions, files, prompts) |
+| `mod/tail.py` | the log reader the pane runs many times a second (kept tiny) |
+| `mod/transport.js` | bridge install, daemon start through `hc run`, the pool of waiting tails, uploads |
+| `mod/store.js` | pure reducer: protocol events → view state |
+| `mod/transcript.js` | transcript rows: markdown, code, thinking, tools, diffs, notices |
+| `mod/tools.js` | what each tool call says on its row (pure) |
+| `mod/markdown.js`, `mod/highlight.js` | text segmenting and syntax colours (pure) |
+| `mod/mermaid-layout.js`, `mod/mermaid.js` | diagram parsing and layout (pure), native painting |
+| `mod/composer.js`, `mod/input.js` | text box, `/` and `@` lists, attachments, history, controls |
+| `mod/asks.js` | permission, question, plan approval cards |
+| `mod/ui.js`, `mod/verbs.js`, `mod/icons/` | small shared parts |
+| `test/*.mjs` | node tests for the pure parts, driven by `fixtures/` |
+| `tools/sandbox.sh`, `tools/x` | sandbox Herdr on the cloudtop, fake keyboard and mouse |
+| `tools/mac.sh`, `tools/install.sh` | sandbox Herdr on the Mac, install next to my-composer |
+| `tools/scenario.py`, `tools/b`, `tools/schema.py` | fixture recording, bridge by hand, protocol lookup |
 
 ## Phases
 
 Status marks: [ ] todo, [~] in progress, [x] done, [!] blocked (see LOG.md).
 
-- [ ] **P0 Probes.** Record protocol fixtures (permission ask, AskUserQuestion, tools, subagent,
+- [x] **P0 Probes.** Record protocol fixtures (permission ask, AskUserQuestion, tools, subagent,
       interrupt, slash command, image, resume, plan mode). Bring up sandbox Herdr. Probe the UI
       kit: mod pane props, list vs scroll area, markdown quality, textarea tokens, paint_path.
-- [ ] **P1 Bridge.** Daemon, event log with coalesced deltas, socket commands, long-poll tail,
+- [x] **P1 Bridge.** Daemon, event log with coalesced deltas, socket commands, long-poll tail,
       history import on resume, session list, file search, attachments. Tested on the cloudtop.
-- [ ] **P2 Store.** Reducer + node tests on fixtures.
-- [ ] **P3 Transcript.** User and assistant messages, streaming markdown, thinking, tool rows,
+- [x] **P2 Store.** Reducer + node tests on fixtures.
+- [x] **P3 Transcript.** User and assistant messages, streaming markdown, thinking, tool rows,
       working line with the thinking phrases, auto-scroll, turn footer.
-- [ ] **P4 Composer.** Multiline, send, queue while busy, stop, slash menu, @ files, images and
+- [x] **P4 Composer.** Multiline, send, queue while busy, stop, slash menu, @ files, images and
       files, prompt history, bash mode, mode / model / effort controls.
-- [ ] **P5 Blocking flows.** Permission card (once / always / deny with feedback), questions,
+- [x] **P5 Blocking flows.** Permission card (once / always / deny with feedback), questions,
       plan approval, MCP elicitation.
-- [ ] **P6 Rich renderers.** Bash, Read, Edit/Write diffs, search tools, web tools, subagents,
+- [~] **P6 Rich renderers.** Bash, Read, Edit/Write diffs, search tools, web tools, subagents,
       todo and task lists, skills, MCP tools, code blocks, tables, images, mermaid.
-- [ ] **P7 Sessions.** New, clear, resume picker, fork, rename, compact, context and cost,
+- [~] **P7 Sessions.** New, clear, resume picker, fork, rename, compact, context and cost,
       MCP status, model list, rewind.
-- [ ] **P8 Herdr integration.** Open commands, hand-off terminal ↔ native, notifications and
+- [~] **P8 Herdr integration.** Open commands, hand-off terminal ↔ native, notifications and
       sounds, keys, install next to my-composer.
-- [ ] **P9 Polish.** Performance on long sessions, empty and error states, MORNING.md.
+- [~] **P9 Polish.** Performance on long sessions, empty and error states, MORNING.md.
 
 ## Rules for myself
 

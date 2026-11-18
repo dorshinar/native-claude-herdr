@@ -9,8 +9,9 @@
 export const LABEL = 'my-claude.agent'; // on the stand-in's terminal: its native pane's id
 export const APP = 'claude-code'; // what the daemon's own terminal reports too
 
-// Ids as a machine's own document has them: the app puts "<machine>/" before the ids and
-// terminal addresses of another machine.
+// The app puts "<machine>/" before every id and terminal address of another machine
+// ("far/tb0fab…", "far/pe5fa…", "far/t3"); that machine's own document, labels and `hc`
+// there have them bare ("tb0fab…", "t3"). This machine's are bare everywhere.
 export const bare = id =>
   String(id ?? '').slice(String(id ?? '').lastIndexOf('/') + 1);
 export const machineOf = id => {
@@ -18,6 +19,8 @@ export const machineOf = id => {
   const cut = text.lastIndexOf('/');
   return cut < 0 ? null : text.slice(0, cut);
 };
+export const named = (machine, id) =>
+  `${machine ? `${machine}/` : ''}${bare(id)}`;
 
 // The stand-in's program (POSIX sh). $1 is its name (the native pane's id); the arguments
 // after it are its first lines. It then reads lines from a fifo for as long as it lives:
@@ -63,13 +66,14 @@ const plainLine = (text, max) =>
 
 // What a stand-in is told about its pane. `status` is the pane's own word (Herdr's four);
 // "done" is said as "idle": Herdr itself knows whether the person saw a turn end.
+// A conversation without a title is titled as its program: a mod that lists terminals by
+// title then reads "Claude Code", not the bare address Herdr gives an untitled terminal.
 export function linesFor({ status, kind, title, cwd }) {
   const state = status === 'working' || status === 'blocked' ? status : 'idle';
   const lines = [
     `s state=${state}:app=${APP}${state === 'blocked' && kind ? `:kind=${kind}` : ''}`,
+    `t ${plainLine(title, 80) || 'Claude Code'}`,
   ];
-  const name = plainLine(title, 80);
-  if (name) lines.push(`t ${name}`);
   const folder = plainLine(cwd, 1000);
   if (folder.startsWith('/')) lines.push(`d ${folder}`);
   return lines;
@@ -121,39 +125,113 @@ export function terminalsOf(doc, tab) {
   return found;
 }
 
-// The document with a block for the stand-in's terminal put last in the tab, or null when
-// the tab is not there or is not made the way this knows. `size: { px: 0 }`: the block is
-// part of the tab and takes no room in it. (Not `hidden`: Herdr counts a terminal as
-// looked at when its block is drawn with its tab, and a hidden block never is, so every
-// turn's end would ring and toast even in front of the person.)
-export function withStandIn(doc, tab, terminal, id) {
-  const next = JSON.parse(JSON.stringify(doc));
-  for (const at of tabsOf(next)) {
-    if (at.tab.id !== bare(tab)) continue;
-    const root = at.tab.root;
-    if (
-      !root ||
-      !Array.isArray(root.children) ||
-      !['row', 'column'].includes(root.type)
-    )
-      return null;
-    root.children.push({
-      type: 'block',
-      id,
-      content: { terminal },
-      size: { px: 0 },
-    });
-    return next;
+// A tab's tree as Herdr 0.1.2x writes it, and nothing else: rows and columns of blocks,
+// each block showing one terminal or one mod, sizes in px or weight. The app reads a
+// machine's whole document or none of it: one node it cannot read (seen: a wrong `type`,
+// a block without `content`, a size that is neither) and that machine's spaces can no
+// longer be changed, until the document is put right. So a tree with anything this does
+// not know is never written to.
+const sized = size =>
+  size === undefined ||
+  (Boolean(size) &&
+    typeof size === 'object' &&
+    (typeof size.px === 'number' || typeof size.weight === 'number'));
+
+function knownNode(node, depth = 0) {
+  if (!node || typeof node !== 'object' || Array.isArray(node)) return false;
+  if (typeof node.id !== 'string' || !sized(node.size) || depth > 32)
+    return false;
+  if (node.type === 'block') {
+    const content = node.content;
+    if (!content || typeof content !== 'object') return false;
+    return (
+      (typeof content.terminal === 'string') !==
+      (typeof content.mod === 'string')
+    );
   }
+  if (node.type !== 'row' && node.type !== 'column') return false;
+  return (
+    Array.isArray(node.children) &&
+    node.children.every(c => knownNode(c, depth + 1))
+  );
+}
+
+const knownTab = tab =>
+  typeof tab.id === 'string' &&
+  tab.root?.type === 'row' &&
+  tab.root.id === tab.id &&
+  Array.isArray(tab.root.children) &&
+  tab.root.children.length > 0 &&
+  knownNode(tab.root);
+
+const knownDoc = doc =>
+  Boolean(doc) &&
+  typeof doc === 'object' &&
+  Array.isArray(doc.spaces) &&
+  doc.spaces.every(s => s && typeof s === 'object' && Array.isArray(s.tabs));
+
+// The stand-in's block. `size: { px: 0 }`: part of the tab, drawn with it, no room in it.
+// (Not `hidden`: Herdr counts a terminal as looked at when its block is drawn with its
+// tab, and a hidden block never is, so every turn's end would ring and toast even in
+// front of the person.)
+const standInBlock = (id, terminal) => ({
+  type: 'block',
+  id,
+  content: { terminal },
+  size: { px: 0 },
+});
+const isStandInBlock = node =>
+  node?.type === 'block' &&
+  typeof node.content?.terminal === 'string' &&
+  node.size?.px === 0;
+
+// The document with a block for the stand-in's terminal put last in the tab. Null, and
+// so nothing written, unless everything is as expected: a document and a tab of the known
+// make (see knownNode), one tab of that id, a terminal no block shows yet, and a result
+// that differs from the document given by that one block and nothing else.
+export function withStandIn(doc, tab, terminal, id) {
+  if (!knownDoc(doc)) return null;
+  if (
+    !/^t[0-9a-z]+$/.test(String(terminal)) ||
+    !/^p[0-9a-f]{32}$/.test(String(id))
+  )
+    return null;
+  if (placeOf(doc, terminal)) return null;
+  const before = JSON.stringify(doc);
+  const next = JSON.parse(before);
+  const tabs = [...tabsOf(next)].filter(at => at.tab?.id === bare(tab));
+  if (tabs.length !== 1 || !knownTab(tabs[0].tab)) return null;
+  const kids = tabs[0].tab.root.children;
+  kids.push(standInBlock(id, terminal));
+  // Taken out again, the result is the document as it was given, byte for byte.
+  const added = kids.pop();
+  if (JSON.stringify(next) !== before) return null;
+  kids.push(added);
+  return next;
+}
+
+// The document without the stand-in's block of that id (when the app could not read the
+// document with it, see agent.js), or null when it is not there. Only a block of the
+// stand-in's make is ever taken out.
+export function withoutBlock(doc, id) {
+  if (!knownDoc(doc)) return null;
+  const next = JSON.parse(JSON.stringify(doc));
+  const drop = node => {
+    if (!node || !Array.isArray(node.children)) return false;
+    const at = node.children.findIndex(c => c?.id === id && isStandInBlock(c));
+    if (at >= 0) {
+      node.children.splice(at, 1);
+      return true;
+    }
+    return node.children.some(drop);
+  };
+  for (const at of tabsOf(next)) if (drop(at.tab.root)) return next;
   return null;
 }
 
-// Stand-ins whose native pane is no longer in the document: [{ address, pane }] in,
-// their addresses out.
-export function orphans(doc, mod, standIns) {
-  const panes = new Set();
-  for (const at of tabsOf(doc))
-    for (const block of blocksOf(at.tab.root))
-      if (block.content?.mod === mod) panes.add(block.id);
-  return standIns.filter(s => !panes.has(bare(s.pane))).map(s => s.address);
+// Stand-ins whose native pane is gone. `panes`: the ids of the mod's panes on a machine;
+// `standIns`: [{ address, pane }] of that machine. Their addresses come back.
+export function orphans(panes, standIns) {
+  const there = new Set([...panes].map(bare));
+  return standIns.filter(s => !there.has(bare(s.pane))).map(s => s.address);
 }

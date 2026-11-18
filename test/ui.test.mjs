@@ -75,6 +75,27 @@ test('every module of the mod loads', async () => {
     if (name.endsWith('.js')) await mod(name.slice(0, -3));
 });
 
+test("what the mod takes from the app exists there, and in the tests' stand-in", async () => {
+  const typed = fs.readFileSync(new URL('../ref/herdr.d.ts', import.meta.url), 'utf8');
+  const standIn = await import('herdr');
+  const folder = new URL('../mod/', import.meta.url);
+  for (const name of fs.readdirSync(folder)) {
+    if (!name.endsWith('.js')) continue;
+    const source = fs.readFileSync(new URL(name, folder), 'utf8');
+    for (const [, list] of source.matchAll(/import\s*\{([^}]*)\}\s*from\s*'herdr'/g))
+      for (const part of list.split(',')) {
+        const taken = part.trim().split(/\s+as\s+/)[0];
+        if (!taken) continue;
+        assert.match(
+          typed,
+          new RegExp(`export (?:declare )?(?:function|const|class) ${taken}\\b`),
+          `${name} takes ${taken}, which the app does not offer`
+        );
+        assert.ok(taken in standIn, `${name} takes ${taken}: add it to test/stubs/herdr.mjs`);
+      }
+  }
+});
+
 test('every recorded conversation draws, folded and unfolded', async () => {
   const { createState, applyLines } = await mod('store');
   const { recentRows } = await mod('transcript');

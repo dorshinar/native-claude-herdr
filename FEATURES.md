@@ -154,7 +154,7 @@ built-ins `/clear /compact /config /context /effort /fast /model /mcp /rename /u
 | H1 | Mod pane: split, zoom, close, focus like any pane; state saved with the tab | P0 | done |
 | H2 | Commands for keys: open in new tab / split, focus box, stop, mode, model, new, resume | P1 | done |
 | H3 | Needs-you and finished: notification + sound when not looked at | P1 | done |
-| H4 | Agent status visible to the sidebar (space / tab status) | P2 | part |
+| H4 | Agent status visible to the sidebar: the pane publishes it, `my-spaces` reads it (space row and folded group) | P2 | done |
 | H5 | Theme-following colours, the user's fonts, zoom | P0 | done |
 | H6 | Works local (Claude on the Mac) and remote (any hc machine) | P0 | done |
 | H7 | Does not touch my-composer or the live layout | P0 | done |

@@ -346,10 +346,16 @@ export class Agent {
   }
 
   // The pane closes. Its stand-in goes with it, unless the pane itself stays: the app
-  // closes every pane when it quits and when the mod's files are saved.
-  async close() {
+  // closes its panes when it quits too. Which of the two it is shows a moment into the
+  // call (a pane that is closed is still listed when the call begins), and the app gives
+  // a closing pane a quarter of a second.
+  async close(cx) {
     this.closed = true;
-    if (!this.address || panes().some(p => p.pane === this.paneId)) return;
-    await hc(['kill', '--json', this.address]).catch(() => null);
+    const address = this.address;
+    const pane = this.paneId;
+    if (!address) return;
+    await new Promise(resolve => cx.timer.after(120, () => resolve()));
+    if (panes().some(p => p.pane === pane)) return;
+    await hc(['kill', '--json', address]).catch(() => null);
   }
 }

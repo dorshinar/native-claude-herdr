@@ -291,7 +291,7 @@ export default class MyClaude extends View {
     return { ...known, ...p, slot: known.slot, tab };
   }
 
-  async close() {
+  async close(cx) {
     if (!this.session) return;
     this.composer?.saveDraft();
     this.session.close();
@@ -299,7 +299,7 @@ export default class MyClaude extends View {
     // A closed pane says nothing: its word must not stay behind as "working".
     this.published = undefined;
     this.publish(null);
-    const gone = this.agent.close();
+    const gone = this.agent.close(cx);
     try {
       // Never wake a daemon just to tell it nobody is looking.
       await this.session.send({ op: 'detach' }, 2000, { revive: false });

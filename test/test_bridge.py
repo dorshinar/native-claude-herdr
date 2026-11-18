@@ -100,6 +100,32 @@ class History(unittest.TestCase):
         entries, _ = bridge.read_history(path, leaf="d")
         self.assertEqual([e["uuid"] for e in entries], ["a", "b", "c", "d"])
 
+    def test_a_long_conversation_keeps_its_end_and_says_what_was_left(self):
+        chain = [self.entry("u%d" % i, "u%d" % (i - 1) if i else None, text="n%d" % i) for i in range(10)]
+        entries, _ = bridge.read_history(self.write(chain), limit=4)
+        self.assertEqual(entries[0], {"type": "system", "subtype": "history_cut", "count": 6, "uuid": "history-cut"})
+        self.assertEqual([e["uuid"] for e in entries[1:]], ["u6", "u7", "u8", "u9"])
+        self.assertEqual(entries[-1]["message"]["content"][0]["text"], "n9")
+
+    def test_lines_that_are_not_the_conversation(self):
+        side = dict(self.entry("s", "a", "assistant"), isSidechain=True)
+        queued = {"type": "attachment", "uuid": "q", "parentUuid": "a", "timestamp": "T",
+                  "attachment": {"type": "queued_command", "prompt": "typed meanwhile"}}
+        other = {"type": "attachment", "uuid": "o", "parentUuid": "q", "attachment": {"type": "hook"}}
+        path = self.write([self.entry("a", None), side, queued, other, {"type": "custom-title", "customTitle": "T1"},
+                           self.entry("b", "o", "assistant")])
+        with open(path, "ab") as f:
+            f.write(b'{"type":"progress","uuid":"p","parentUuid":"b"}\n')  # bookkeeping: never part of the chain
+            f.write(b"not json\n")
+            f.write(b'[1, 2]\n')
+            f.write(b'{"type":"user","uuid":"z","parentUuid":"b","message":{"role":"user","content":"caf\xff"}}\n')
+        entries, extras = bridge.read_history(path)
+        self.assertEqual([e["uuid"] for e in entries], ["a", "q", "b", "z"])
+        self.assertEqual(entries[1]["message"], {"role": "user", "content": "typed meanwhile"})
+        self.assertEqual(entries[3]["message"]["content"], "caf\ufffd")
+        self.assertEqual(extras["custom-title"]["customTitle"], "T1")
+        self.assertEqual(bridge.read_history(os.path.join(os.path.dirname(path), "none.jsonl")), ([], {}))
+
     def test_the_entry_before_a_message(self):
         path = self.write([self.entry("a", None), self.entry("b", "a", "assistant"), self.entry("c", "b")])
         self.assertEqual(bridge.parent_of(path, "c"), "b")

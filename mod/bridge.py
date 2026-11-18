@@ -407,21 +407,29 @@ KEEP_HISTORY_KEYS = (
 
 def read_history(path, limit=600, leaf=None):
     """The active chain of a transcript, oldest first: user, assistant and system lines.
-    `leaf` names the chain's last entry when it is not the file's last line (a rewind)."""
-    entries = {}
+    `leaf` names the chain's last entry when it is not the file's last line (a rewind).
+    A long conversation's file runs to hundreds of megabytes: the first pass keeps only
+    who follows whom and where each line begins, the second reads the lines that are shown."""
+    places = {}  # uuid -> where the line of a shown entry begins
     links = {}  # uuid -> parent, for every line of the chain, shown or not
-    order = []
+    last = None
     extras = {}
+    skip = tuple(('"type":"%s"' % t).encode() for t in SKIP_HISTORY)
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            for line in f:
+        f = open(path, "rb")
+    except OSError:
+        return [], extras
+    with f:
+        try:
+            start = 0
+            for raw in f:
+                at, start = start, start + len(raw)
                 # The bulky bookkeeping lines are dropped before they are parsed.
-                head = line[:60]
-                if any(('"type":"%s"' % t) in head for t in SKIP_HISTORY):
+                head = raw[:60]
+                if any(t in head for t in skip):
                     continue
-                try:
-                    e = json.loads(line)
-                except Exception:
+                e = history_line(raw)
+                if e is None:
                     continue
                 t = e.get("type")
                 if t in ("custom-title", "ai-title", "summary", "cost-state", "agent-color"):
@@ -431,37 +439,60 @@ def read_history(path, limit=600, leaf=None):
                 if not uuid or e.get("isSidechain"):
                     continue
                 links[uuid] = e.get("parentUuid") or e.get("logicalParentUuid")
-                order.append(uuid)
-                if t in ("user", "assistant", "system"):
-                    entries[uuid] = e
-                elif t == "attachment":
-                    # A message typed while Claude worked is kept as a queued command.
-                    att = e.get("attachment") or {}
-                    prompt = att.get("prompt")
-                    if att.get("type") == "queued_command" and prompt and not att.get("isMeta"):
-                        entries[uuid] = {"type": "user", "uuid": uuid, "timestamp": e.get("timestamp"),
-                                         "message": {"role": "user", "content": prompt}}
-    except OSError:
-        return [], extras
-    if not order:
-        return [], extras
-    # Walk back from the last line: abandoned branches (rewinds) fall out.
-    chain = []
-    seen = set()
-    at = leaf if leaf in links else order[-1]
-    while at and at in links and at not in seen:
-        seen.add(at)
-        if at in entries:
-            chain.append(entries[at])
-        at = links[at]
-    chain.reverse()
-    cut = max(0, len(chain) - limit)
-    out = []
-    if cut:
-        out.append({"type": "system", "subtype": "history_cut", "count": cut, "uuid": "history-cut"})
-    for e in chain[cut:]:
-        out.append({k: e[k] for k in KEEP_HISTORY_KEYS if k in e})
+                last = uuid
+                if shown_entry(e) is not None:
+                    places[uuid] = at
+        except OSError:
+            return [], extras
+        if last is None:
+            return [], extras
+        # Walk back from the last line: abandoned branches (rewinds) fall out.
+        chain = []
+        seen = set()
+        at = leaf if leaf in links else last
+        while at and at in links and at not in seen:
+            seen.add(at)
+            if at in places:
+                chain.append(at)
+            at = links[at]
+        chain.reverse()
+        cut = max(0, len(chain) - limit)
+        out = []
+        if cut:
+            out.append({"type": "system", "subtype": "history_cut", "count": cut, "uuid": "history-cut"})
+        for uuid in chain[cut:]:
+            try:
+                f.seek(places[uuid])
+                e = shown_entry(history_line(f.readline()) or {})
+            except OSError:
+                e = None
+            if e is not None:
+                out.append({k: e[k] for k in KEEP_HISTORY_KEYS if k in e})
     return out, extras
+
+
+def history_line(raw):
+    """One line of a transcript file as an object, or None."""
+    try:
+        e = json.loads(raw.decode("utf-8", "replace"))
+    except Exception:
+        return None
+    return e if isinstance(e, dict) else None
+
+
+def shown_entry(e):
+    """A transcript line as the entry the pane shows, or None for a line it does not show."""
+    t = e.get("type")
+    if t in ("user", "assistant", "system"):
+        return e
+    if t == "attachment":
+        # A message typed while Claude worked is kept as a queued command.
+        att = e.get("attachment") or {}
+        prompt = att.get("prompt")
+        if att.get("type") == "queued_command" and prompt and not att.get("isMeta"):
+            return {"type": "user", "uuid": e.get("uuid"), "timestamp": e.get("timestamp"),
+                    "message": {"role": "user", "content": prompt}}
+    return None
 
 
 def parent_of(path, uuid):

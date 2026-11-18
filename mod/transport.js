@@ -567,6 +567,7 @@ export class Session {
       if (header.o > header.from)
         ready.set(header.from, { to: header.o, body: done.body, more: Boolean(header.more) });
       else if (!header.more && !ready.size) this.behind = false;
+      const ended = this.state.run.daemonEnded; // before the lines of this read
       let took = 0;
       while (ready.has(this.offset)) {
         const chunk = ready.get(this.offset);
@@ -593,7 +594,7 @@ export class Session {
         this.onChange?.(cx);
         cx.notify();
       }
-      if ((this.deadLog && header.o === header.from && !ready.size) || (took && this.left(fresh))) {
+      if ((this.deadLog && header.o === header.from && !ready.size) || (!ended && this.left(fresh))) {
         await this.sleepUntilWoken(cx);
         return;
       }

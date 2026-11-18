@@ -50,6 +50,16 @@ test('a mode Claude Code never confirmed is not shown: the one before comes back
   assert.equal(v.error, null);
 });
 
+test('Claude Code ending under a question is said as that, not as slowness', async () => {
+  const { ENDED } = await import('./stubs/far.mjs');
+  farSide({ control: { set_permission_mode: ENDED } });
+  const { v, cx } = await realPane();
+  v.session.state.session.mode = 'default';
+  await v.setMode('plan', cx);
+  assert.equal(v.session.state.session.mode, 'default');
+  assert.equal(v.error, 'Mode not changed: Claude Code ended before it answered');
+});
+
 test('a model Claude Code never confirmed is not shown', async () => {
   farSide({ control: { set_model: TIMEOUT } });
   const { v, cx } = await realPane();

@@ -1059,3 +1059,22 @@ test('a daemon just started from here is waited for, whatever the log before it 
   assert.equal(open[0].wait, 12);
   s.close();
 });
+
+test('a pane that slept on a daemon that lives after all reads on once it is woken', async () => {
+  // "Nobody alive" was a wrong word (the slot's lock could not be looked at for a moment).
+  const { far, open, s } = reading({ snapshots: [piece(0, [INIT, WORKING, said('one')])] });
+  await until('reads wait', () => open.length === 5);
+  open[0].answer(piece(open[0].offset, [], { alive: false }));
+  await until('it sleeps', () => s.link === 'stopped');
+  // A message goes through to the daemon that was there all along: the reading is woken,
+  // and what the same log brings next is read like any news.
+  await s.user({ text: 'still there?' });
+  await until('it reads again', () => open.length > 5);
+  const next = open[open.length - 1];
+  open[open.length - 1].answer(piece(next.offset, [said('two')]));
+  await until('the news is in', () => notes(s).includes('two'));
+  await settled();
+  assert.equal(s.link, 'live');
+  assert.equal(far.hc.length, 0);
+  s.close();
+});

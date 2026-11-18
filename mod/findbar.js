@@ -126,7 +126,7 @@ export function closeFind(v, cx) {
   if (!v.find) return;
   fold(v, v.find); // what the last stop unfolded goes back as it was
   v.find = null;
-  v.pos.release();
+  v.pos.release(v.viewH || 0);
   if (v.fieldFocus === v.findInput) v.fieldFocus = null;
   v.composer.focus();
   cx.notify();

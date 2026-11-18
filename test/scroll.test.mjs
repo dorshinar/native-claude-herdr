@@ -194,6 +194,26 @@ test('wired: closing the find bar leaves nothing of it behind', async () => {
   d.run(2000);
   assert.deepEqual(d.sent(), []);
   assert.equal(d.seen.latest, true);
+  // Row 195 was at the top: the wheel has 20 px to go to the end (5 rows and the end's
+  // 20 px, in a view of 500), not the room that went as well.
+  d.wheel(-10);
+  assert.equal(d.seen.latest, true);
+  d.wheel(-10);
+  assert.equal(d.seen.latest, false);
+});
+
+test('wired: closing the find bar on the last row is back at the end', async () => {
+  const d = drive(conversation(200, { words: { 199: 'the needle comes last' } }));
+  d.run(2000);
+  await d.command('find:needle');
+  d.run(500);
+  assert.equal(d.seen.latest, true);
+  assert.equal(d.seen.end, d.tall);
+  d.sent();
+  await d.command('find:close');
+  assert.equal(d.seen.end, 20);
+  assert.equal(d.seen.latest, false);
+  assert.deepEqual(d.sent(), [d.seen.last]);
 });
 
 test('wired: a find outside the rows drawn starts the window at its row', async () => {
@@ -316,7 +336,7 @@ function layout(s, rows, tall = null) {
   s.children(rows + 2);
   s.sized(0, 16);
   for (let i = 1; i <= rows; i += 1) s.sized(i, i === tall ? VIEW : 100);
-  s.sized(rows + 1, s.endRoom ? VIEW : 20);
+  s.sized(rows + 1, s.endHeight(VIEW));
 }
 
 const roomOf = s =>
@@ -512,7 +532,7 @@ test('scroll: a find that paged back, then the wheel to the bottom, hides no new
   assert.equal(s.skip, 174);
   holds(s, 'at the bottom of a find');
   // The bar closed: the same.
-  s.release();
+  s.release(VIEW);
   s.wheel(-1e6, VIEW);
   assert.equal(s.latest, true);
   assert.equal(s.skip, 174);
@@ -568,9 +588,49 @@ test('scroll: closing the find bar leaves no stale hold', () => {
   s.goTo(190);
   s.holdHere();
   assert.equal(s.endRoom, true);
-  s.release();
+  assert.equal(s.endHeight(VIEW), VIEW);
+  s.release(VIEW);
   assert.equal(s.room, false);
   assert.equal(s.endRoom, false);
+  assert.equal(s.endHeight(VIEW), 20);
+  // The bottom came nearer by the room that went. Child 36 at the top: 5 rows and 20 px
+  // are under it, in a view of 500.
+  const near = laid();
+  near.goTo(195);
+  near.holdHere();
+  near.atTop(36);
+  layout(near, 40);
+  near.release(VIEW);
+  assert.equal(near.following, false);
+  assert.equal(near.away, 20);
+  // The same after the wheel moved: counted to the room's bottom before, to the end now.
+  near.goTo(195);
+  near.holdHere();
+  near.atTop(36);
+  layout(near, 40);
+  near.wheel(-100, VIEW);
+  assert.equal(near.away, 400);
+  near.release(VIEW);
+  assert.equal(near.following, true);
+  // The last row: at the end once the room is gone, so following again.
+  const last = laid();
+  last.goTo(199);
+  last.holdHere();
+  last.atTop(40);
+  layout(last, 40);
+  last.release(VIEW);
+  assert.equal(last.following, true);
+  assert.equal(last.wantEnd, true);
+  holds(last, 'closed at the end');
+  // Not while newer rows are left out, and a walk by keys keeps its room.
+  const walk = laid();
+  walk.goTo(199);
+  walk.holdHere();
+  walk.keyRow([1, 11]);
+  walk.key('prev');
+  walk.release(VIEW);
+  assert.equal(walk.endRoom, true);
+  assert.equal(walk.following, false);
   // Its row started the window: the window stays (the view would move otherwise), as a
   // window any of the usual ways lets go of.
   for (const leave of [
@@ -580,7 +640,7 @@ test('scroll: closing the find bar leaves no stale hold', () => {
   ]) {
     s.goTo(170);
     s.holdAt(170, 100); // every row under it is drawn: its bottom is the end
-    s.release();
+    s.release(VIEW);
     assert.equal(s.window(200).floor, 170);
     assert.equal(s.window(200).skip, 0);
     leave();
@@ -595,7 +655,7 @@ test('scroll: closing the find bar leaves no stale hold', () => {
   const t = laid();
   assert.equal(t.anchor(200), 200);
   t.goTo(150);
-  t.release();
+  t.release(VIEW);
   assert.equal(t.anchor(200), 150);
   t.follow();
   assert.equal(t.anchor(200), 200);
@@ -652,7 +712,7 @@ test('scroll: whatever is done in whatever order, the same things hold', () => {
     () => s.goTo(rnd(count)),
     () => s.holdHere(),
     () => s.holdAt(rnd(count), rnd(20)),
-    () => s.release(),
+    () => s.release(VIEW),
     () => s.news(),
     () => s.atTop(rnd(rows + 2)),
     () => s.tighten(),

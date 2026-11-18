@@ -21,6 +21,7 @@ export const WINDOW = 40; // rows drawn from the end; "Show earlier" adds as man
 export const MAX_ROWS = 80; // more than this in one frame is too slow: older rows are paged
 const FEWEST = 16; // a slow frame never leaves fewer rows than this
 const AT_END = 4; // px: nearer to the end than this is at the end
+const END = 20; // px of room under the last row
 const SETTLE_MS = 1000; // how long after the rows last changed the end is asked for again
 
 const sum = (heights, from = 0) => {
@@ -40,8 +41,11 @@ export class Scroll {
     this.floor = 0;
     // The end has a view's height of room under it, for a find's row to reach the top.
     this.room = false;
+    this.extra = 0; // px the room under the end is taller by, as last drawn
     this.following = true;
-    this.away = 0; // px from the end, by the wheel; not known while `from` is set
+    // px from the bottom of what is drawn (the room under the end included), by the wheel;
+    // not known while `from` is set.
+    this.away = 0;
     this.from = null; // the child a jump put at the top edge
     this.keyAt = null; // which of the person's messages drawn the keys are on
     this.probe = false; // the next frame brings that message to the top edge
@@ -199,11 +203,21 @@ export class Scroll {
     this.room = false;
   }
 
-  // The find bar closed: the room it kept under the end goes. The window stays where the
-  // find put it (rows drawn again above what the person looks at would move it): it is
-  // let go by "Show earlier", "Latest" or the wheel reaching the end.
-  release() {
+  // The find bar closed: the room it kept under the end goes, and the kit keeps the view
+  // within what is left, so the bottom is that much nearer: at the end, the view follows
+  // again. The window stays where the find put it (rows drawn again above what the person
+  // looks at would move it): "Show earlier", "Latest" or the wheel reaching the end let
+  // go of it.
+  release(viewH) {
+    if (!this.room) return;
     this.room = false;
+    if (this.endRoom) return; // a walk by keys keeps the room
+    if (this.from !== null) {
+      this.away = sum(this.heights, this.from) - viewH;
+      this.from = null;
+    }
+    this.away = Math.max(0, this.away - this.extra);
+    if (this.away < AT_END && !this.skip) this.follow();
   }
 
   // The row a new search starts from: the end while following, else where a find last went.
@@ -240,6 +254,12 @@ export class Scroll {
   // the same for the row a find went to.
   get endRoom() {
     return this.keyAt !== null || this.room;
+  }
+
+  // How tall this frame draws the room under the last row, in a view `viewH` tall.
+  endHeight(viewH) {
+    this.extra = this.endRoom ? Math.max(0, viewH - END) : 0;
+    return END + this.extra;
   }
 
   // The scroll area has `n` children this frame; each says its height after the layout.

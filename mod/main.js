@@ -2450,7 +2450,7 @@ export default class MyClaude extends View {
       div()
         .id(`${this.key}-end`)
         .w_full()
-        .h(pos.endRoom ? tall : 20)
+        .h(pos.endHeight(tall))
         .flex_none()
     );
     const shownKids = empty

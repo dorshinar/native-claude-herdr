@@ -1419,7 +1419,9 @@ export class Composer {
       .replace(/^claude-/, '')
       .replace(/[@-]\d{8}$/, '')
       .replace(/\[1m\]$/, '');
-    const hasText = Boolean(this.text().trim()) || this.files.length > 0;
+    // While earlier prompts are looked through, Enter picks one: nothing to send.
+    const hasText =
+      !this.search && (Boolean(this.text().trim()) || this.files.length > 0);
     const placeholder = asking
       ? 'Answer, or tell Claude what to do instead…'
       : busy

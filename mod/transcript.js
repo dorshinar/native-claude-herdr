@@ -1574,47 +1574,11 @@ export function rowsOf(v, rows, depth = 0) {
       div()
         .w_full()
         .when(gap > 0, w => w.pt(gap))
-        .child(marked(v, row, el))
+        .child(el)
     );
     prev = row;
   }
   return out;
-}
-
-// A row that holds what the find bar looks for has a line at its left edge; the one the
-// search stands on has a tint as well. Both hang outside the row's own box, so no text
-// moves when a mark comes or goes.
-function marked(v, row, el) {
-  const mark = v.find && row.id ? v.find.mark(row.id) : null;
-  if (!mark) return el;
-  const now = mark === 'now';
-  const color = v.t.accent;
-  return div()
-    .relative()
-    .w_full()
-    .when(now, w =>
-      w.child(
-        div()
-          .absolute()
-          .top(-3)
-          .bottom(-3)
-          .left(-12)
-          .right(-8)
-          .rounded(6)
-          .bg(alpha(color, 0.09))
-      )
-    )
-    .child(
-      div()
-        .absolute()
-        .top(-3)
-        .bottom(-3)
-        .left(-12)
-        .w(now ? 3 : 2)
-        .rounded(2)
-        .bg(now ? color : alpha(color, 0.45))
-    )
-    .child(el);
 }
 
 
@@ -1743,7 +1707,7 @@ export function recentRows(v, rows, { limit, budget, floor = 0 }) {
     return div()
       .w_full()
       .when(gap > 0, w => w.pt(gap))
-      .child(marked(v, row, el));
+      .child(el);
   });
   // `ids`: the row each element draws (none for a folded run's line).
   return { elements, from, cut, users, ids: built.map(b => b.row.id ?? null) };

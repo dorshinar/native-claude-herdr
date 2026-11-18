@@ -2,11 +2,23 @@ import { h_flex, Input, InputState } from 'gpui-base';
 // The find bar (Ctrl+F; Cmd+F on macOS): looks through the whole conversation, not only
 // the rows drawn now. find.js says where the text is; this goes there and marks the row.
 //
-// Going to a row takes three things, because the kit can only bring a direct child of the
-// scroll area into sight and the transcript draws a window of rows: what hides the text is
-// unfolded (a run of quiet steps, a tool call, a thought, "show more"); the window is moved
-// over the row when the row is outside it; and the frame that draws the row gives it the
-// view's height for that one frame, as the scroll keys do, which puts it at the top edge.
+// Going to a row: what hides the text is unfolded (a run of quiet steps, a tool call, a
+// thought, "show more"), then the row is brought to the top of the view. The kit can only
+// bring a direct child of the scroll area into sight, and the transcript draws a window
+// of rows, so there are two ways:
+//
+// - The row is among the rows drawn: it is given the view's height for one frame, as the
+//   scroll keys do, which puts it at the top edge where it is.
+// - It is not, or the frames run out of time above it: the window is made to start at the
+//   row (`view.floor`) and the view is sent to the window's top. Nothing is above the row
+//   then but "Show earlier", so nothing can push it away later.
+//
+// What has to stay true for the view to stay where it was put: a change in the shape of
+// what the scroll area holds (a row unfolded, an element more around a row), or in the
+// area's size, makes every long markdown text in it take no height for one layout pass,
+// and the kit clamps the scroll position to that shorter content for good. So the bar
+// floats over the transcript and takes no room from it, the marks are styles of the rows'
+// own boxes, and a row that had to be unfolded is brought to the edge a second time.
 //
 // Nothing here runs while the bar is closed: `view.find` is null then.
 import { div } from 'gpui-kit';
@@ -20,7 +32,7 @@ import {
   stops,
 } from './find.js';
 import { foldRuns } from './transcript.js';
-import { COLUMN, SIZE, icon, iconButton } from './ui.js';
+import { SIZE, alpha, icon, iconButton } from './ui.js';
 
 const BAR = 'MyClaudeFind';
 const ACTIONS = {
@@ -30,12 +42,11 @@ const ACTIONS = {
   again: 'my_claude_find_again',
 };
 const SLICE_MS = 8; // of reading rows at a time, so a long conversation does not hold up the pane
-const NEAR = 5; // rows below the row gone to at first: with it, the six recentRows always draws
-const AFTER = 15; // and once it is in sight
-const CUTS = 5; // frames that may run out of time above it before the window starts at it
-const TRIES = 30; // frames spent on one row at most
-const SETTLE_MS = 900; // how long the rows above it may still be taking their height
-const AGAIN_MS = 150;
+const NEAR = 5; // rows below the row a window starts at: with it, the six recentRows always draws
+const AFTER = 15; // and when a frame has the time for them
+const HEAVY_MS = 12; // a frame that took longer has no time to spare for more rows
+const LOOKS = 12; // frames spent on bringing one row into sight at most
+const UNDER = 46; // what the bar covers at the top of the view
 const FAR = 1e6; // further from the end than the wheel will scroll back by itself
 let keysBound = false;
 
@@ -79,38 +90,29 @@ export function openFind(v, cx, text) {
   v.sheet = null;
   // The field is kept when the bar closes: it opens again with what was looked for last.
   const input = (v.findInput ??= makeInput(v));
-  if (!v.find) {
-    const f = {
-      input,
-      finder: createFinder({ key: v.key, cwd: v.cwd ?? null }),
-      query: null,
-      scan: null, // a search under way
-      how: 'go',
-      busy: false, // it took more than one piece: the count is not known yet
-      rev: -1, // the conversation's state when it was searched
-      stops: [], // one per row that holds the text, top to bottom
-      at: -1, // which of them the search stands on, or would first
-      now: null, // the stop it stands on
-      marks: new Set(), // the ids of the rows that hold the text
-      opened: [], // what was unfolded for `now`: [id, how it was]
-      want: null, // the row to bring to the top edge: see findProbe
-      pending: 0, // steps asked for while a search was under way
-      mark: id =>
-        f.now && (f.now.row === id || f.now.inner.includes(id))
-          ? 'now'
-          : f.marks.has(id)
-            ? 'hit'
-            : null,
-    };
-    v.find = f;
-    // The bar takes a line from the view: the end is asked for again.
-    if (v.stick) v.wantEnd = true;
-  }
+  v.find ??= {
+    input,
+    finder: createFinder({ key: v.key, cwd: v.cwd ?? null }),
+    query: null,
+    scan: null, // a search under way
+    how: 'go',
+    busy: false, // it took more than one piece: the count is not known yet
+    rev: -1, // the conversation's state when it was searched
+    stops: [], // one per row that holds the text, top to bottom
+    at: -1, // which of them the search stands on, or would first
+    now: null, // the stop it stands on
+    marks: new Set(), // the rows that hold the text, by id
+    opened: [], // what was unfolded for `now`: [id, how it was]
+    want: null, // the row to bring into sight: see findProbe
+    under: null, // the row put at the top edge, where the bar is: it gets room above it
+    pending: 0, // steps asked for while a search was under way
+  };
   if (text !== undefined) input.set_value(text);
   const typed = input.value();
   // What was looked for last is counted and marked again; the view moves at the first
   // step, not for opening the bar.
-  if (typed !== v.find.query) runFind(v, cx, text === undefined ? 'quiet' : 'go');
+  if (typed !== v.find.query)
+    runFind(v, cx, text === undefined ? 'quiet' : 'go');
   input.set_selected_range({ start: 0, end: typed.length });
   input.focus();
   cx.timer.after(40, () => {
@@ -188,11 +190,7 @@ function pump(v, cx, scan) {
   f.scan = null;
   f.busy = false;
   f.stops = stops(scan.matches);
-  f.marks = new Set();
-  for (const stop of f.stops) {
-    f.marks.add(stop.row);
-    for (const id of stop.inner) f.marks.add(id);
-  }
+  f.marks = new Set(f.stops.map(stop => stop.row));
   f.at = standAt(f.stops, f.anchor);
   const stand = f.at >= 0 ? f.stops[f.at] : null;
   const steps = f.pending;
@@ -250,66 +248,63 @@ function leave(v, f) {
   fold(v, f);
   f.now = null;
   f.want = null;
+  f.under = null;
 }
 
-// What the last stop unfolded goes back to how it was, unless the person changed it since.
+// What the last stop unfolded goes back to how it was, unless the person changed it
+// since. True when something was folded.
 function fold(v, f) {
+  let changed = false;
   for (const [id, had] of f.opened) {
     if (v.open.get(id) !== true) continue;
     if (had === undefined) v.open.delete(id);
     else v.open.set(id, had);
+    changed = true;
   }
   f.opened = [];
+  return changed;
 }
 
 function goTo(v, cx, stop) {
   const f = v.find;
   const rows = v.session.state.items;
-  fold(v, f);
+  let reshaped = fold(v, f);
   const ids = [...stop.open];
   const run = foldRuns(rows).find(
     r => r.start <= stop.index && stop.index <= r.end
   );
   if (run) ids.push(run.id);
   for (const id of ids) {
-    f.opened.push([id, v.open.has(id) ? v.open.get(id) : undefined]);
+    const had = v.open.has(id) ? v.open.get(id) : undefined;
+    f.opened.push([id, had]);
+    if (had !== true) reshaped = true;
     v.open.set(id, true);
   }
   f.now = stop;
+  f.under = null;
   v.findAt = stop.index;
   // As when scrolling by keys, the view stops following the end; and the wheel's own
   // count of how far it is from there must not bring it back after a few notches.
   v.userScrolled();
   v.away = Math.max(v.away, FAR);
   v.keyAt = null;
-  v.room = true;
-  v.floor = 0;
   f.want = {
     row: stop.row,
     index: stop.index,
     away: v.away,
-    tries: 0,
-    cuts: 0,
-    grown: false,
-    since: null, // when it was first drawn
+    // Rows were unfolded: where the row is put in that same frame is where it would be
+    // without the long texts above it. It is put there once more, a moment later.
+    twice: reshaped,
+    step: null, // "near", "more": the window starts at the row
+    looks: 0,
     next: 0, // not looked at again before this
   };
   cx.notify();
 }
 
-// Called while the pane draws: which of this frame's rows to bring to the top edge, or -1.
-// `view` is what recentRows drew of the rows before `until`.
-//
-// A row that was not drawn is outside the window: the window is moved to end just below
-// it, near enough to be drawn whatever the rows cost, and another frame asked for. Once
-// drawn, the row is brought to the top edge in every frame that changes what is above it:
-// the window gets more rows below it, rows drawn for the first time take the frame's time
-// (so fewer of them are drawn above it, then more), and long text takes its height a
-// moment after its frame. All of that happens out of sight, above the edge.
-//
-// Where rows are heavy the frame's time keeps ending among the rows above, at another row
-// each frame, and the row would not stay where it is put once this stops. The window then
-// starts at the row (`view.floor`) and is short enough to be drawn whatever it costs.
+// Called while the pane draws: which of this frame's rows to give the view's height, so
+// that it comes to the top edge, or -1. `view` is what recentRows drew of the rows
+// before `until`.
 export function findProbe(v, view, until, cx) {
   const f = v.find;
   const want = f?.want;
@@ -320,41 +315,73 @@ export function findProbe(v, view, until, cx) {
     return -1;
   }
   const now = Date.now();
-  const at = view.ids.indexOf(want.row);
-  // Between two looks the row is held where it is: every frame puts it at the edge.
-  if (now < want.next) return at;
+  if (now < want.next) return -1;
   const again = ms => {
     want.next = now + ms;
     cx.timer.after(ms + 5, cx => cx.notify());
   };
+  want.looks += 1;
+  if (want.looks > LOOKS) {
+    f.want = null;
+    return -1;
+  }
   const last = v.session.state.items.length - 1;
   const near = Math.max(0, last - want.index - NEAR);
-  const pinned = v.floor === want.index;
-  want.tries += 1;
-  if (at < 0 || want.tries > TRIES) {
-    if (want.tries > TRIES) f.want = null;
-    else {
-      v.skip = near;
-      again(0);
+  const at = view.ids.indexOf(want.row);
+  if (want.step === null) {
+    if (at >= 0 && !v.floor && !view.cut) {
+      // Among the rows drawn, and what is above it was drawn before: to the top edge,
+      // where the bar is, so with room above it.
+      f.under = want.row;
+      v.room = true;
+      if (want.twice) {
+        want.twice = false;
+        again(80);
+      } else f.want = null;
+      return at;
     }
-    return at;
+    // The window starts at the row and ends just below it, to be drawn for sure.
+    v.floor = want.index;
+    v.skip = near;
+    v.room = false;
+    want.step = 'near';
+    again(0);
+    return -1;
   }
-  want.since ??= now;
-  if (view.cut && !pinned) {
-    want.cuts += 1;
-    if (want.cuts > CUTS) {
-      v.floor = want.index;
-      v.skip = near;
-      again(0);
-    } else again(40);
-  } else if (!pinned && !want.grown) {
-    // More rows below it now that it is in sight: they do not move it.
-    want.grown = true;
+  // The window that starts at the row is what this frame draws: to its top.
+  v.scroll.scroll_to_item(0);
+  if (want.step === 'near') {
+    // More rows below the row do not move it.
+    want.step = 'more';
     v.skip = Math.min(v.skip, Math.max(0, last - want.index - AFTER));
     again(40);
-  } else if (pinned || now - want.since > SETTLE_MS) f.want = null;
-  else again(AGAIN_MS);
-  return at;
+  } else {
+    // Not if they take the frame's time: the row is the first one it would leave out.
+    if (at < 0 || v.perf.render > HEAVY_MS) v.skip = near;
+    if (at < 0) again(0);
+    else f.want = null;
+  }
+  return -1;
+}
+
+// The box of a row that holds the text, marked: a line at its left edge, and a tint for
+// the one the search stands on. Styles only (see the top of this file). `stretched`: this
+// frame gives the box the view's height.
+export function findMark(v, box, id, stretched) {
+  const f = v.find;
+  const now = f.now?.row === id;
+  if (!id || (!now && !f.marks.has(id))) return box;
+  const color = v.t.accent;
+  if (!now) return box.pl(18).border_l(2).border_color(alpha(color, 0.45));
+  const marked = box
+    .pl(17)
+    .border_l(3)
+    .border_color(color)
+    .bg(alpha(color, 0.08));
+  if (f.under !== id) return marked;
+  // The bar floats over the top edge. In the frame that puts the row there the room is
+  // inside the box, which is what is brought into sight; after it, above the box.
+  return stretched ? marked.pt(UNDER) : marked.mt(UNDER);
 }
 
 export function findBar(v, t) {
@@ -376,72 +403,68 @@ export function findBar(v, t) {
     }).tooltip(tip);
   return h_flex()
     .id(`${v.key}-find`)
-    .w_full()
-    .flex_none()
-    .justify_center()
-    .border_b(1)
+    .absolute()
+    .top(8)
+    .right(24)
+    .w(Math.max(260, Math.min(380, (v.size.width || 800) - 48)))
+    .h(34)
+    .pl(10)
+    .pr(6)
+    .gap(6)
+    .items_center()
+    .rounded(10)
+    .bg(t.popover ?? t.surface)
+    .border_1()
     .border_color(t.line)
+    .shadow_md()
+    .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
+    .child(icon('search', 13, t.dim))
     .child(
-      h_flex()
-        .w_full()
-        .max_w(COLUMN)
-        .h(36)
-        .px(20)
-        .gap(6)
-        .items_center()
-        .child(icon('search', 13, t.dim))
-        .child(
-          div()
-            .id(`${v.key}-find-field`)
-            .flex_1()
-            .min_w(0)
-            .cursor_text()
-            .key_context(BAR)
-            .on_action(ACTIONS.next, (_e, cx) => stepFind(v, 1, cx))
-            .on_action(ACTIONS.prev, (_e, cx) => stepFind(v, -1, cx))
-            .on_action(ACTIONS.close, (_e, cx) => closeFind(v, cx))
-            .on_action(ACTIONS.again, () =>
-              f.input.set_selected_range({
-                start: 0,
-                end: f.input.value().length,
-              })
-            )
-            // The click is the field's own: the pane around it would take the keyboard.
-            .on_mouse_down('left', (_e, cx) => {
-              cx.stop_propagation();
-              f.input.focus();
-              cx.timer.after(40, () => {
-                if (v.find === f) f.input.focus();
-              });
-            })
-            .child(
-              Input.new(f.input)
-                .h(24)
-                .w_full()
-                .text_size(SIZE.small)
-                .text_color(t.foreground)
-            )
+      div()
+        .id(`${v.key}-find-field`)
+        .flex_1()
+        .min_w(0)
+        .cursor_text()
+        .key_context(BAR)
+        .on_action(ACTIONS.next, (_e, cx) => stepFind(v, 1, cx))
+        .on_action(ACTIONS.prev, (_e, cx) => stepFind(v, -1, cx))
+        .on_action(ACTIONS.close, (_e, cx) => closeFind(v, cx))
+        .on_action(ACTIONS.again, () =>
+          f.input.set_selected_range({ start: 0, end: f.input.value().length })
         )
+        // The click is the field's own: the pane around it would take the keyboard.
+        .on_mouse_down('left', (_e, cx) => {
+          cx.stop_propagation();
+          f.input.focus();
+          cx.timer.after(40, () => {
+            if (v.find === f) f.input.focus();
+          });
+        })
         .child(
-          div()
-            .flex_none()
-            .px(4)
-            .text_size(SIZE.tiny)
-            .text_color(f.query && !f.busy && !n ? t.bad : t.dim)
-            .child(label)
+          Input.new(f.input)
+            .h(24)
+            .w_full()
+            .text_size(SIZE.small)
+            .text_color(t.foreground)
         )
-        .child(
-          button('prev', 'arrow-up', 'Previous (Shift+Enter)', (_e, cx) =>
-            stepFind(v, -1, cx)
-          )
-        )
-        .child(
-          button('next', 'arrow-down', 'Next (Enter)', (_e, cx) =>
-            stepFind(v, 1, cx)
-          )
-        )
-        .child(
-          button('close', 'x', 'Close (Esc)', (_e, cx) => closeFind(v, cx))
-        )
-    );
+    )
+    .child(
+      div()
+        .flex_none()
+        .px(4)
+        .text_size(SIZE.tiny)
+        .text_color(f.query && !f.busy && !n ? t.bad : t.dim)
+        .child(label)
+    )
+    .child(
+      button('prev', 'arrow-up', 'Previous (Shift+Enter)', (_e, cx) =>
+        stepFind(v, -1, cx)
+      )
+    )
+    .child(
+      button('next', 'arrow-down', 'Next (Enter)', (_e, cx) =>
+        stepFind(v, 1, cx)
+      )
+    )
+    .child(button('close', 'x', 'Close (Esc)', (_e, cx) => closeFind(v, cx)));
 }

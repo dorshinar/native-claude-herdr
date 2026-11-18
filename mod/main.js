@@ -47,6 +47,7 @@ import {
   findBar,
   findCommand,
   findKeystroke,
+  findMark,
   findProbe,
   openFind,
 } from './findbar.js';
@@ -705,7 +706,6 @@ export default class MyClaude extends View {
         row: this.find.now?.row ?? null,
         index: this.find.now?.index ?? null,
         busy: this.find.busy,
-        want: this.find.want,
       },
       floor: this.floor,
     };
@@ -2282,30 +2282,24 @@ export default class MyClaude extends View {
     // gives the box its own height back.
     this.userCount = view.users.length;
     if (this.keyAt !== null && this.keyAt >= view.users.length) this.keyAt = null;
-    // The find bar brings a row to the top edge the same way. The box holds the row and
-    // the rows after it and is exactly as tall as the view: the row may be taller than
-    // the view, and the frame that asks then looks as the next one will.
+    // The find bar brings a row to the top edge the same way. The box is exactly as tall
+    // as the view, not at least: its row may be taller than the view. It also marks the
+    // rows that hold its text, by the box's own style: an element more around a row would
+    // change the shape of what the scroll area holds (see findbar.js).
     const stretch =
       this.wantProbe && this.keyAt !== null
         ? (view.users[this.keyAt] ?? -1)
         : findProbe(this, view, until, cx);
     const tall = Math.max(120, Math.round(this.viewH || (this.size.height || 700) - 150));
-    for (const row of stretch < 0 ? rows : rows.slice(0, stretch)) kids.push(wrap(row));
-    if (stretch >= 0) {
+    rows.forEach((row, index) => {
+      const box = this.find
+        ? findMark(this, wrap(row), view.ids[index], index === stretch)
+        : wrap(row);
+      if (index !== stretch) return void kids.push(box);
       this.scroll.scroll_to_item(kids.length);
-      kids.push(
-        v_flex()
-          .w_full()
-          .h(tall)
-          .flex_none()
-          .items_center()
-          .overflow_hidden()
-          .children(rows.slice(stretch).map(row => wrap(row)))
-      );
-      // The next frame gives the rows their own places back. The find bar holds its row
-      // for a moment longer and asks for its own frames meanwhile.
-      if (!this.find?.want) cx.timer.after(30, cx => cx.notify());
-    }
+      kids.push(box.h(tall).flex_none().overflow_hidden());
+      cx.timer.after(30, cx => cx.notify());
+    });
     this.wantProbe = false;
     for (const m of pending)
       kids.push(
@@ -2409,7 +2403,6 @@ export default class MyClaude extends View {
       })
       .on_drop((e, cx) => this.composer.dropped(e.paths, cx))
       .child(this.header(t))
-      .when(Boolean(this.find), el => el.child(findBar(this, t)))
       .child(
         div()
           .relative()
@@ -2472,6 +2465,7 @@ export default class MyClaude extends View {
                 )
             )
           )
+          .when(Boolean(this.find), el => el.child(findBar(this, t)))
           .when(Boolean(this.sheet), el =>
             el.child(
               v_flex()

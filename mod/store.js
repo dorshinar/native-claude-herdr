@@ -708,13 +708,19 @@ function user(state, d, at, historical) {
   const told = tag(text, 'task-notification');
   if (told !== null) {
     const id = tag(told, 'task-id');
-    const record = id ? (state.tasks.get(id) ?? { id }) : null;
-    if (record) {
-      state.tasks.set(id, record);
-      record.told = (record.told ?? 0) + 1;
-      const report = tag(told, 'result');
-      if (report && !record.report) record.report = report;
+    if (id) {
+      // In a conversation read back from its file this message is all there is of the
+      // task: it ends the row of the call that started it.
+      const before = state.tasks.get(id) ?? {};
+      task(state, id, {
+        id,
+        toolId: before.toolId ?? tag(told, 'tool-use-id'),
+        status: before.endedAt ? before.status : (tag(told, 'status') ?? 'completed'),
+        report: before.report ?? tag(told, 'result'),
+        told: (before.told ?? 0) + 1,
+      });
     }
+    const record = id ? state.tasks.get(id) : null;
     return void taskNote(
       state,
       at,

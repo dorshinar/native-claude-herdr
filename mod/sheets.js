@@ -976,6 +976,8 @@ function helpSheet(v) {
     '| ! | (first character) a shell command |',
     '| Cmd+V, drop | attach pictures and files |',
     '| 1 2 3 | answer a prompt |',
+    '| PgUp PgDn | your message before, after (Shift: the top, the end) |',
+    '| Ctrl+O | unfold every tool call and thought, or fold them back |',
     '',
     "**This pane's own commands**",
     '',

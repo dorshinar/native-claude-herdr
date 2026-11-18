@@ -41,8 +41,13 @@ function cached(v, row, name, compute) {
   return value;
 }
 
+// Whether a part of a row is unfolded: what the person chose, else its default.
 const isOpen = (v, id, fallback) =>
   v.open.has(id) ? v.open.get(id) : fallback;
+
+// The same for a whole tool call or thought: "everything open" (Ctrl+O) is their default
+// while it is on.
+const rowOpen = (v, id, fallback) => isOpen(v, id, v.allOpen ? true : fallback);
 
 function toggle(v, id, fallback) {
   return (_e, cx) => {
@@ -499,7 +504,7 @@ function thumb(v, img, id) {
 function thinkingRow(v, row) {
   const t = v.t;
   const id = `${v.key}-think-${row.id}`;
-  const open = isOpen(v, id, false);
+  const open = rowOpen(v, id, false);
   const live = row.streaming;
   const last = live
     ? oneLine(row.text.slice(-240).split('\n').filter(Boolean).pop() ?? '', 110)
@@ -520,7 +525,7 @@ function thinkingRow(v, row) {
     .text_size(SIZE.small)
     .text_color(t.muted)
     .hover(s => s.text_color(t.foreground))
-    .on_click(toggle(v, id, false))
+    .on_click(toggle(v, id, v.allOpen ? true : false))
     .child(icon('bulb', 13, live ? t.spark : t.dim))
     .child(
       live
@@ -589,7 +594,7 @@ export function toolRow(v, row, depth = 0) {
   // A call that waits for the person is shown by its card over the box, not twice.
   const autoOpen =
     row.state !== 'asking' && (d.open || (d.body === 'agent' && busy));
-  const open = isOpen(v, id, autoOpen);
+  const open = rowOpen(v, id, autoOpen);
   const failed = row.state === 'error';
   const began = row.startedAt ?? row.at;
   const elapsed = row.elapsed
@@ -618,7 +623,7 @@ export function toolRow(v, row, depth = 0) {
     .cursor_pointer()
     .text_size(SIZE.small)
     .hover(s => s.bg(t.hover))
-    .on_click(toggle(v, id, autoOpen))
+    .on_click(toggle(v, id, v.allOpen ? true : autoOpen))
     .child(statusGlyph(v, row, d))
     .child(
       div()
@@ -1581,13 +1586,15 @@ export function recentRows(v, rows, { limit, budget }) {
   }
   built.reverse();
   let prev = null;
-  const elements = built.map(({ row, el }) => {
+  const users = []; // where the person's messages are among the elements
+  const elements = built.map(({ row, el }, index) => {
     const gap = gapBefore(prev, row);
     prev = row;
+    if (row.kind === 'user') users.push(index);
     return div()
       .w_full()
       .when(gap > 0, w => w.pt(gap))
       .child(el);
   });
-  return { elements, from, cut };
+  return { elements, from, cut, users };
 }

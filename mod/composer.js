@@ -45,6 +45,11 @@ const ACTIONS = {
   escape: 'my_claude_escape',
   mode: 'my_claude_mode',
   paste: 'my_claude_paste',
+  prev: 'my_claude_scroll_prev',
+  next: 'my_claude_scroll_next',
+  top: 'my_claude_scroll_top',
+  bottom: 'my_claude_scroll_bottom',
+  details: 'my_claude_details',
 };
 let keysBound = false;
 let pictures = 0;
@@ -57,6 +62,11 @@ function bindKeys(cx) {
     { keystroke: 'tab', action: ACTIONS.tab, context: `${LIST} > Input` },
     { keystroke: 'escape', action: ACTIONS.escape, context: `${BOX} > Input` },
     { keystroke: 'shift-tab', action: ACTIONS.mode, context: `${BOX} > Input` },
+    { keystroke: 'pageup', action: ACTIONS.prev, context: `${BOX} > Input` },
+    { keystroke: 'pagedown', action: ACTIONS.next, context: `${BOX} > Input` },
+    { keystroke: 'shift-pageup', action: ACTIONS.top, context: `${BOX} > Input` },
+    { keystroke: 'shift-pagedown', action: ACTIONS.bottom, context: `${BOX} > Input` },
+    { keystroke: 'ctrl-o', action: ACTIONS.details, context: `${BOX} > Input` },
   ];
   if (appWindow()?.platform === 'macos')
     keys.push({
@@ -1160,6 +1170,11 @@ export class Composer {
       .key_context(BOX)
       .on_action(ACTIONS.escape, (_e, cx) => this.escape(cx))
       .on_action(ACTIONS.mode, (_e, cx) => this.cycleMode(cx))
+      .on_action(ACTIONS.prev, (_e, cx) => v.scrollKey('prev', cx))
+      .on_action(ACTIONS.next, (_e, cx) => v.scrollKey('next', cx))
+      .on_action(ACTIONS.top, (_e, cx) => v.scrollKey('top', cx))
+      .on_action(ACTIONS.bottom, (_e, cx) => v.scrollKey('bottom', cx))
+      .on_action(ACTIONS.details, (_e, cx) => v.toggleDetails(cx))
       .on_action(ACTIONS.paste, (_e, cx) => {
         const text = cx.read_from_clipboard?.();
         cx.spawn(async cx => this.paste(cx, text));

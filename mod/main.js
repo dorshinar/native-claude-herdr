@@ -105,6 +105,7 @@ export default class MyClaude extends View {
     this.usageInfo = null;
     this.contextInfo = null;
     this.file = null; // the file the file sheet shows: { path, line, state, error }
+    this.keyAt = null; // which of the shown messages the scroll keys are on
     this.rewind = null; // the message the rewind sheet is about: { uuid, text, files, error }
     this.rewindBusy = null;
     this.sheetPick = 0;
@@ -286,7 +287,10 @@ export default class MyClaude extends View {
   // Called when the log brought something new.
   changed() {
     const s = this.session.state;
-    if (this.stick) this.scroll.scroll_to_item(1);
+    if (this.stick) {
+      this.wantEnd = true;
+      this.keyAt = null;
+    }
     const lastRow = s.items[s.items.length - 1];
     if (lastRow?.kind === 'user' && lastRow.images?.length && lastRow.id !== this.pictured) {
       this.pictured = lastRow.id;
@@ -403,7 +407,48 @@ export default class MyClaude extends View {
   sticky() {
     this.stick = true;
     this.away = 0;
-    this.scroll.scroll_to_item(1);
+    this.keyAt = null;
+    this.wantEnd = true; // asked for at the next frame, when the last child is known
+  }
+
+  // Scrolling from the keyboard. The kit can only bring a child of the scroll area into
+  // view, so the keys go by the person's messages: the one before, the one after, the
+  // top, the end.
+  scrollKey(what, cx) {
+    if (what === 'bottom') {
+      this.sticky();
+      return cx.notify();
+    }
+    this.userScrolled();
+    const users = this.userCount ?? 0;
+    if (what === 'top' || !users) {
+      this.keyAt = null;
+      this.scroll.scroll_to_item(0);
+      return cx.notify();
+    }
+    let at = this.keyAt ?? users;
+    at = what === 'prev' ? at - 1 : at + 1;
+    if (at >= users) {
+      this.sticky();
+      return cx.notify();
+    }
+    if (at < 0) {
+      this.keyAt = null;
+      this.scroll.scroll_to_item(0);
+      return cx.notify();
+    }
+    // The message comes to the top edge: the next frame puts a probe as tall as the view
+    // at its place and brings that into sight.
+    this.keyAt = at;
+    this.wantProbe = true;
+    cx.notify();
+  }
+
+  // Ctrl+O in the terminal: every tool call and thought unfolded, or back to their own.
+  toggleDetails(cx) {
+    this.allOpen = !this.allOpen;
+    this.userScrolled();
+    cx.notify();
   }
 
   userScrolled() {
@@ -977,6 +1022,15 @@ export default class MyClaude extends View {
   rootKey(e, cx) {
     if (!this.ready || this.sheet) return;
     if (e.key === 'escape') return this.escape(cx);
+    const scroll = { pageup: 'prev', pagedown: 'next', home: 'top', end: 'bottom' }[e.key];
+    if (scroll) {
+      cx.stop_propagation();
+      return this.scrollKey(e.modifiers?.shift ? (scroll === 'prev' ? 'top' : scroll === 'next' ? 'bottom' : scroll) : scroll, cx);
+    }
+    if (e.key === 'o' && e.modifiers?.control) {
+      cx.stop_propagation();
+      return this.toggleDetails(cx);
+    }
     if (!e.key_char || e.modifiers?.platform || e.modifiers?.control || e.key === 'enter' || e.key === 'tab') return;
     if (this.session.state.asks.length && /^[1-9]$/.test(e.key)) return this.askKey(e, cx);
     cx.stop_propagation();
@@ -1676,15 +1730,13 @@ export default class MyClaude extends View {
     }
     const working = this.working(t);
     const stopped = this.stoppedNote(t);
-    const column = v_flex()
-      .id(`${this.key}-column`)
-      .w_full()
-      .max_w(COLUMN)
-      .px(20)
-      .pt(16)
-      .pb(20)
-      .when(from > 0, el =>
-        el.child(
+    // The scroll area's own children, one per row: the kit scrolls to a direct child, so
+    // the keys can bring a message into view.
+    const wrap = el => div().w_full().max_w(COLUMN).px(20).child(el);
+    const kids = [div().id(`${this.key}-top`).w_full().h(16).flex_none()];
+    if (from > 0)
+      kids.push(
+        wrap(
           h_flex()
             .id(`${this.key}-earlier`)
             .w_full()
@@ -1703,47 +1755,57 @@ export default class MyClaude extends View {
               this.stick = false;
               cx.notify();
             })
-            .child(
-              div().child(`Show earlier (${from} more)`)
-            )
+            .child(div().child(`Show earlier (${from} more)`))
         )
-      )
-      .when(s.history.loading, el =>
-        el.child(
+      );
+    if (s.history.loading)
+      kids.push(
+        wrap(
           div()
             .pb(8)
             .text_size(SIZE.tiny)
             .text_color(t.dim)
             .child('Reading the conversation…')
         )
-      )
-      .children(rows)
-      .children(
-        pending.map(m =>
+      );
+    // The kit brings a child into sight with the smallest scroll, so a message already in
+    // view would not move. For the frame that asks, the message's box is made as tall as
+    // the view: bringing that into sight puts the message at the top edge. The next frame
+    // gives the box its own height back.
+    this.userCount = view.users.length;
+    if (this.keyAt !== null && this.keyAt >= view.users.length) this.keyAt = null;
+    const stretch = this.wantProbe && this.keyAt !== null ? view.users[this.keyAt] : -1;
+    const tall = Math.max(120, Math.round(this.viewH || (this.size.height || 700) - 150));
+    rows.forEach((row, index) => {
+      if (index !== stretch) return void kids.push(wrap(row));
+      this.scroll.scroll_to_item(kids.length);
+      kids.push(wrap(row).min_h(tall));
+      cx.timer.after(30, cx => cx.notify());
+    });
+    this.wantProbe = false;
+    for (const m of pending)
+      kids.push(
+        wrap(
+          div()
+            .w_full()
+            .pt(22)
+            .child(userBubble(this, { ...m, id: `out-${m.uuid}` }, { pending: true }))
+        )
+      );
+    for (const m of failed)
+      kids.push(
+        wrap(
           div()
             .w_full()
             .pt(22)
             .child(
-              userBubble(this, { ...m, id: `out-${m.uuid}` }, { pending: true })
+              userBubble(this, { ...m, id: `out-${m.uuid}`, delivery: 'cancelled' }, {})
             )
         )
-      )
-      .children(
-        failed.map(m =>
-          div()
-            .w_full()
-            .pt(22)
-            .child(
-              userBubble(
-                this,
-                { ...m, id: `out-${m.uuid}`, delivery: 'cancelled' },
-                {}
-              )
-            )
-        )
-      )
-      .when(this.skip > 0, el =>
-        el.child(
+      );
+    if (this.skip > 0)
+      kids.push(
+        wrap(
           h_flex()
             .id(`${this.key}-later`)
             .w_full()
@@ -1763,10 +1825,33 @@ export default class MyClaude extends View {
             })
             .child(div().child(`Show later (${this.skip} newer)`))
         )
-      )
-      .when(Boolean(working) && !this.skip, el => el.child(working))
-      .when(Boolean(stopped), el => el.child(stopped));
+      );
+    if (working && !this.skip) kids.push(wrap(working));
+    if (stopped) kids.push(wrap(stopped));
+    // While the keys walk the messages, the end has room for the last one to reach the top.
+    kids.push(
+      div()
+        .id(`${this.key}-end`)
+        .w_full()
+        .h(this.keyAt !== null ? tall : 20)
+        .flex_none()
+    );
     const empty = !all.length && !pending.length && !failed.length;
+    const shownKids = empty
+      ? [
+          v_flex()
+            .w_full()
+            .items_center()
+            .child(this.emptyState(t))
+            .when(Boolean(stopped), el => el.child(wrap(stopped))),
+          div().id(`${this.key}-end`).w_full().h(1).flex_none(),
+        ]
+      : kids;
+    this.endIndex = shownKids.length - 1;
+    if (this.wantEnd) {
+      this.wantEnd = false;
+      this.scroll.scroll_to_item(this.endIndex);
+    }
     const queue = this.queue(t);
     const todos = this.todos(t);
     this.perf.render = Date.now() - began;
@@ -1793,6 +1878,9 @@ export default class MyClaude extends View {
           .flex_1()
           .min_h(0)
           .w_full()
+          .on_size_change(size => {
+            this.viewH = size.height;
+          })
           .child(
             v_flex()
               .id(`${this.key}-scroll`)
@@ -1811,20 +1899,7 @@ export default class MyClaude extends View {
                   cx.notify();
                 }
               })
-              .child(
-                empty
-                  ? v_flex()
-                      .w_full()
-                      .items_center()
-                      .child(this.emptyState(t))
-                      .when(Boolean(stopped), el =>
-                        el.child(
-                          div().w_full().max_w(COLUMN).px(20).child(stopped)
-                        )
-                      )
-                  : column
-              )
-              .child(div().id(`${this.key}-end`).w_full().h(1).flex_none())
+              .children(shownKids)
           )
           .when(!this.stick && !empty, el =>
             el.child(

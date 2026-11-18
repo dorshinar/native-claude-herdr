@@ -1300,6 +1300,10 @@ class Log:
             self.size += len(raw)
 
 
+LOCK_WAIT_S = 1.0  # a daemon tries this long for its slot's lock: readers hold it for a moment to ask
+TURN_END_S = 5.0  # a turn told to stop is given this long to end and be written
+LEAVE_S = 6.0  # Claude Code, its input closed, is given this long to leave by itself
+
 # What is answered to a command that would start Claude Code while its daemon is ending.
 GOING = "this conversation is being put to sleep: send that again"
 
@@ -1330,7 +1334,7 @@ class Daemon:
         self.lock = open(os.path.join(self.dir, "lock"), "a")
         # Tried for a second: a reader that asks whether the slot is held (every tail
         # does, see slot_locked) holds the lock itself for the moment it takes to ask.
-        deadline = time.time() + 1.0
+        deadline = time.time() + LOCK_WAIT_S
         while True:
             try:
                 fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1385,6 +1389,8 @@ class Daemon:
         self.wants_trust = None  # what to start once the folder is trusted (a session id, or True)
         self.trust_held = None  # a folder the person said yes to that is not kept beyond this daemon (home)
         self.handed_off = None  # where the conversation went on when this daemon was stopped for it ("terminal")
+        self.ending = threading.Event()  # set with `stopping` by a command: the main loop need not wait out its second
+        self.rested = threading.Event()  # set whenever a turn ends: an interrupted one is waited for here
         self.serving = set()  # the threads that are answering a command right now
         self.reported = None
 
@@ -1906,6 +1912,8 @@ class Daemon:
                     changed = True
             elif sub == "session_state_changed":
                 self.state = msg.get("state") or self.state
+                if self.state == "idle":
+                    self.rested.set()
                 changed = True
             elif sub == "session_title_changed":
                 self.title = msg.get("title") or self.title
@@ -1940,6 +1948,7 @@ class Daemon:
         elif t == "result":
             if self.state != "requires_action":
                 self.state = "idle"
+            self.rested.set()
             # A turn after a rewind: the session's file now ends on the new branch.
             if msg.get("num_turns"):
                 self.opts.pop("at", None)
@@ -2000,16 +2009,34 @@ class Daemon:
             reader.join(3)
 
     def end_process(self, proc):
+        """Ends Claude Code the way it ends by itself. With its input closed it runs the
+        person's SessionEnd hooks and leaves: in a tenth of a second, or a few seconds
+        with a hook or a prompt suggestion under way (measured). In the middle of a turn
+        it would first finish the turn, however long: so a running turn is stopped
+        before, as Stop does, and Claude Code writes its end into the session's file.
+        Each step is over as soon as what it waits for happened; only a process that
+        does not leave is signalled."""
+        if self.state in ("running", "requires_action"):
+            self.rested.clear()
+            try:
+                self.control({"subtype": "interrupt"}, shown=False)
+                deadline = time.time() + TURN_END_S
+                while not self.rested.wait(0.05) and proc.poll() is None and time.time() < deadline:
+                    pass
+            except Exception:
+                pass
         try:
             proc.stdin.close()
         except Exception:
             pass
-        for sig, grace in ((signal.SIGTERM, 4), (signal.SIGKILL, 2)):
+        for sig, patience in ((signal.SIGTERM, LEAVE_S), (signal.SIGKILL, 2), (None, 2)):
             try:
-                proc.wait(grace if sig == signal.SIGTERM else 0.1)
+                proc.wait(patience)
                 return
             except Exception:
                 pass
+            if sig is None:
+                return
             try:
                 os.killpg(proc.pid, sig)
             except Exception:
@@ -2017,10 +2044,6 @@ class Daemon:
                     proc.send_signal(sig)
                 except Exception:
                     pass
-        try:
-            proc.wait(2)
-        except Exception:
-            pass
 
     # -- commands from the pane ---------------------------------------------------------------
 
@@ -2376,6 +2399,7 @@ class Daemon:
             # Claude Code's own end, for any pane that reads the log before the next start.
             handoff = str(cmd["handoff"])[:40] if cmd.get("handoff") else None
             self.stopping = True
+            self.ending.set()
             if not cmd.get("wait") and not handoff:
                 return {"ok": True}
             with self.starting:
@@ -2419,6 +2443,9 @@ class Daemon:
             pid = 0
         if not pid:
             return False  # nothing is known about the caller: as before
+        proc = self.proc
+        if proc and proc.poll() is None and pid == proc.pid:
+            return True
         if pid == os.getpid():
             return False
         watch = peer_handle(conn)
@@ -2430,7 +2457,6 @@ class Daemon:
         finally:
             if watch is not None:
                 os.close(watch)
-        proc = self.proc
         mine = [os.getpid()] + ([proc.pid] if proc and proc.poll() is None else [])
         if any(p in parents for p in mine):
             return True
@@ -2514,7 +2540,9 @@ class Daemon:
             threading.Thread(target=self.watch_file, daemon=True).start()
             self.spawn(self.session_id)
         while not self.stopping:
-            time.sleep(1.0)
+            self.ending.wait(1.0)
+            if self.stopping:
+                break
             try:
                 seen = os.path.getmtime(os.path.join(self.dir, "seen"))
                 if seen > self.last_read:

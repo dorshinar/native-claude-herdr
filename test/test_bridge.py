@@ -14,6 +14,15 @@ import tempfile
 import threading
 import time
 import unittest
+
+import atexit  # noqa: E402
+import shutil  # noqa: E402
+
+# Every temp folder of a run lives under one folder that goes when the run ends: a run
+# makes some two thousand of them, and /tmp is not emptied between runs.
+_RUN = tempfile.mkdtemp(prefix="mc-t-")
+tempfile.tempdir = _RUN
+atexit.register(shutil.rmtree, _RUN, ignore_errors=True)
 from contextlib import redirect_stdout
 
 HERE = os.path.dirname(os.path.abspath(__file__))

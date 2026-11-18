@@ -297,7 +297,7 @@ Daemon side done for: 2P5, 2P7, 2D2 + 2R5, 2D3, 2T7 (one sender), 2R11 (lock dec
 - tail.py: `alive` means the lock is held; pass `--max 4000000` after a header with `more` (capped at 4194304).
 [ ] 2L1 pane side of the above: /terminal (stop wait + handoff, open on gone), store keeps handed_off until spawn/bridge; untrusted `root` named in the card; restart {ok:false} shown; "being put to sleep" answer retried once; control timeout at once; tail --max after `more`
 [ ] 2L2 pane side of 2P5 (header count without ambient / off_host) and 2D3 (no files --warm while run.untrusted)
-[ ] 2L3 left by the daemon fixer (sent back to it): tools/scenario.py ensure without --spawn; git ls-files quotes non-ASCII names; cmd_plugins runs `claude plugin list` in an untrusted folder; stop waits a fixed 4 s; daemon vouches for the parent of a plain subfolder where Claude Code records nothing; DaemonOps tests of the tests fixer fail against the refactor (python suite red until ported); macOS `ps` path of the peer check untested on a Mac
+[x] 2L3 (all done but the macOS `ps` path, which is FOR-DOR-2; stop with wait now 0.1 s idle, 0.3 s mid-turn; python suite 16 s → 4 s) left by the daemon fixer (sent back to it): tools/scenario.py ensure without --spawn; git ls-files quotes non-ASCII names; cmd_plugins runs `claude plugin list` in an untrusted folder; stop waits a fixed 4 s; daemon vouches for the parent of a plain subfolder where Claude Code records nothing; DaemonOps tests of the tests fixer fail against the refactor (python suite red until ported); macOS `ps` path of the peer check untested on a Mac
 Incident: an early test run of the daemon fixer wrote 13 stand-in conversation folders (`-tmp-mc-test-cwd-*`) into the real ~/.claude/projects; it removed exactly those (checked: none left, 102 folders there); its tests now use a temporary CLAUDE_CONFIG_DIR. Its real runs made Claude Code record /tmp/mc-daemon/repo in ~/.claude.json.
 
 ## For Dor (needs his word or his Mac)
@@ -312,3 +312,6 @@ Incident: an early test run of the daemon fixer wrote 13 stand-in conversation f
 [ ] 2C4 scripted `find`, `history` and `focus` act in every pane of the tab
 [ ] 2C5 the mode list offers auto when only another model takes it
 Facts: about 12,000 kit calls is the limit of a frame; /tmp is trusted in ~/.claude.json here, so the trust sheet only shows with opts.env.CLAUDE_CONFIG_DIR set elsewhere; window().active is false under Xvfb until `tools/x focus`.
+
+## Housekeeping found while merging
+[x] test runs left a `git fsmonitor--daemon` per temp repository (his git config turns fsmonitor on everywhere) and some two thousand temp folders per run in /tmp: the daemon's tests end theirs; every temp folder of a python run now lives under one folder removed at exit; 36 leftover daemons of test and agent folders ended (his own repositories' daemons untouched), 20,000 old `mc-test-*` folders removed

@@ -11,12 +11,14 @@ import {
   SCRIPT,
   bare,
   findPane,
+  isPaneId,
   linesFor,
   machineOf,
   named,
   orphans,
   placeOf,
   terminalsOf,
+  traded,
   withStandIn,
   withoutBlock,
 } from '../mod/standin.js';
@@ -218,6 +220,7 @@ test('a stand-in is one block more in one tab, and nothing else in the document 
             id: NEW,
             content: { terminal: 't9' },
             size: { px: 0 },
+            max: 0,
           });
         });
       });
@@ -262,6 +265,8 @@ test('nothing is written to a document or a tab of an unknown make', () => {
   refused(() => {}, TB[1], 't9; rm');
   refused(() => {}, TB[1], 't9', 'p9');
   refused(() => {}, TB[1], 't9', `far/${NEW}`);
+  refused(() => {}, TB[1], 't9', P[0]); // an id a block has already, in any tab
+  refused(() => {}, TB[1], 't9', P[2]);
   assert.equal(withStandIn(null, TB[1], 't9', NEW), null);
   assert.equal(withStandIn([], TB[1], 't9', NEW), null);
   // What it does not read may be anything.
@@ -284,11 +289,70 @@ test('the block is taken out again, and only a block of that make', () => {
     placed.spaces[0].tabs[1].root.children.at(-1)
   );
   assert.deepEqual(withoutBlock(moved, NEW), doc());
+  // One written before the block had `max`; and one whose place a drag gave a size (the
+  // app writes numbers as 0.0): both are the stand-in's make.
+  for (const make of [{ size: { px: 0 } }, { size: { px: 364.5 }, max: 0.0 }]) {
+    const old = doc();
+    tabOf(old, TB[1]).root.children.push({
+      type: 'block',
+      id: NEW,
+      content: { terminal: 't9' },
+      ...make,
+    });
+    assert.deepEqual(withoutBlock(old, NEW), doc());
+  }
   // Not there; or a pane of the person's with that id: nothing is taken out.
   assert.equal(withoutBlock(doc(), NEW), null);
   assert.equal(withoutBlock(doc(), P[0]), null);
   assert.equal(withoutBlock(doc(), P[1]), null);
   assert.equal(withoutBlock({ spaces: 'no' }, NEW), null);
+});
+
+test('a pane that traded places with a stand-in is found, and only then', () => {
+  // As seen in a sandbox (0.1.16): after pane.swap the size stays with the place, `max`
+  // goes with the block; the app writes its numbers as 0.0.
+  const swapped = () => {
+    const d = withStandIn(doc(), TB[1], 't9', NEW);
+    const kids = tabOf(d, TB[1]).root.children;
+    const [native, , standIn] = kids;
+    kids[0] = { ...standIn, size: native.size };
+    kids[2] = { ...native, size: { px: 0.0 } };
+    delete kids[2].max;
+    return d;
+  };
+  assert.deepEqual(traded(swapped(), TB[1], 't9'), { standIn: NEW, other: P[1] });
+  assert.deepEqual(traded(swapped(), `far/${TB[1]}`, 't9'), { standIn: NEW, other: P[1] });
+  // In its place of no room: nothing to trade, wherever other panes are.
+  const placed = withStandIn(doc(), TB[1], 't9', NEW);
+  assert.equal(traded(placed, TB[1], 't9'), null);
+  const kids = tabOf(placed, TB[1]).root.children;
+  kids.push(kids.shift());
+  assert.equal(traded(placed, TB[1], 't9'), null);
+  // Its place has a size (a drag) and nobody sits in a place of none: nothing to trade.
+  const dragged = withStandIn(doc(), TB[1], 't9', NEW);
+  tabOf(dragged, TB[1]).root.children.at(-1).size = { px: 364 };
+  assert.equal(traded(dragged, TB[1], 't9'), null);
+  // Two panes with no room: not clear which traded. Another stand-in in its own place
+  // (one made before blocks had `max`) is not a pane that lost its room.
+  const two = swapped();
+  tabOf(two, TB[1]).root.children.push({
+    type: 'block',
+    id: P[5],
+    content: { terminal: 't7' },
+    size: { px: 0 },
+  });
+  assert.equal(traded(two, TB[1], 't9'), null);
+  assert.deepEqual(traded(two, TB[1], 't9', ['t7']), { standIn: NEW, other: P[1] });
+  // Not in that tab, no such tab, no such terminal.
+  assert.equal(traded(swapped(), TB[0], 't9'), null);
+  assert.equal(traded(swapped(), `tb${hex(7)}`, 't9'), null);
+  assert.equal(traded(swapped(), TB[1], 't8'), null);
+});
+
+test('a pane id is the app\'s make of one, and nothing else', () => {
+  for (const id of [NEW, P[0], 'p' + '0123456789abcdef'.repeat(2)]) assert.ok(isPaneId(id));
+  for (const id of [`far/${NEW}`, 'p1', `${NEW}0`, `P${NEW.slice(1)}`, '../../x', `${NEW}/..`, '', null, undefined, 7])
+    assert.equal(isPaneId(id), false);
 });
 
 test('the terminals of a tab', () => {

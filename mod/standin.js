@@ -21,6 +21,9 @@ export const machineOf = id => {
 };
 export const named = (machine, id) =>
   `${machine ? `${machine}/` : ''}${bare(id)}`;
+// A pane's id as the app makes them. The stand-in's fifo is named after its pane, so
+// nothing else is ever taken for one.
+export const isPaneId = id => /^p[0-9a-f]{32}$/.test(String(id ?? ''));
 
 // The stand-in's program (POSIX sh). $1 is its name (the native pane's id); the arguments
 // after it are its first lines. It then reads lines from a fifo for as long as it lives:
@@ -68,8 +71,11 @@ const plainLine = (text, max) =>
 // "done" is said as "idle": Herdr itself knows whether the person saw a turn end.
 // A conversation without a title is titled as its program: a mod that lists terminals by
 // title then reads "Claude Code", not the bare address Herdr gives an untitled terminal.
+export const stateOf = status =>
+  status === 'working' || status === 'blocked' ? status : 'idle';
+
 export function linesFor({ status, kind, title, cwd }) {
-  const state = status === 'working' || status === 'blocked' ? status : 'idle';
+  const state = stateOf(status);
   const lines = [
     `s state=${state}:app=${APP}${state === 'blocked' && kind ? `:kind=${kind}` : ''}`,
     `t ${plainLine(title, 80) || 'Claude Code'}`,
@@ -174,39 +180,39 @@ const knownDoc = doc =>
 // (Not `hidden`: Herdr counts a terminal as looked at when its block is drawn with its
 // tab, and a hidden block never is, so every turn's end would ring and toast even in
 // front of the person.)
+// `max: 0` goes with the block wherever it is put, and keeps it at no room whatever size
+// its place has: the gap beside it can be dragged like any divider, and gives it a
+// size, but nothing to see. (Seen on 0.1.16: without it a drag there shows the terminal.)
 const standInBlock = (id, terminal) => ({
   type: 'block',
   id,
   content: { terminal },
   size: { px: 0 },
+  max: 0,
 });
 const isStandInBlock = node =>
   node?.type === 'block' &&
   typeof node.content?.terminal === 'string' &&
-  node.size?.px === 0;
+  (node.max === 0 || node.size?.px === 0);
 
 // The document with a block for the stand-in's terminal put last in the tab. Null, and
 // so nothing written, unless everything is as expected: a document and a tab of the known
 // make (see knownNode), one tab of that id, a terminal no block shows yet, and a result
-// that differs from the document given by that one block and nothing else.
+// from which withoutBlock gives back the document as it was, byte for byte: what is
+// written can be taken out again, and is that one block and nothing else.
 export function withStandIn(doc, tab, terminal, id) {
   if (!knownDoc(doc)) return null;
-  if (
-    !/^t[0-9a-z]+$/.test(String(terminal)) ||
-    !/^p[0-9a-f]{32}$/.test(String(id))
-  )
-    return null;
+  if (!/^t[0-9a-z]+$/.test(String(terminal)) || !isPaneId(id)) return null;
   if (placeOf(doc, terminal)) return null;
   const before = JSON.stringify(doc);
   const next = JSON.parse(before);
+  // No block has this id yet: withoutBlock would take that one out instead.
+  for (const at of tabsOf(next))
+    for (const block of blocksOf(at.tab?.root)) if (block.id === id) return null;
   const tabs = [...tabsOf(next)].filter(at => at.tab?.id === bare(tab));
   if (tabs.length !== 1 || !knownTab(tabs[0].tab)) return null;
-  const kids = tabs[0].tab.root.children;
-  kids.push(standInBlock(id, terminal));
-  // Taken out again, the result is the document as it was given, byte for byte.
-  const added = kids.pop();
-  if (JSON.stringify(next) !== before) return null;
-  kids.push(added);
+  tabs[0].tab.root.children.push(standInBlock(id, terminal));
+  if (JSON.stringify(withoutBlock(next, id)) !== before) return null;
   return next;
 }
 
@@ -227,6 +233,29 @@ export function withoutBlock(doc, id) {
   };
   for (const at of tabsOf(next)) if (drop(at.tab.root)) return next;
   return null;
+}
+
+// pane.swap trades two blocks' places, and the size stays with the place: a pane that
+// traded with a stand-in sits in the place of no room and is not to be seen, and the
+// stand-in has its place. Answers the two to trade back, { standIn, other } (block ids),
+// or null: the stand-in has its place of no room, or it is not clear who has it instead.
+// `standIns`: the terminals of that machine that are stand-ins, as it names them.
+export function traded(doc, tab, terminal, standIns = []) {
+  const at = [...tabsOf(doc)].find(a => a.tab?.id === bare(tab));
+  if (!at) return null;
+  const blocks = [...blocksOf(at.tab.root)];
+  const own = blocks.find(b => b.content?.terminal === terminal);
+  if (!own || own.size?.px === 0) return null;
+  const others = blocks.filter(
+    b =>
+      b !== own &&
+      b.size?.px === 0 &&
+      b.max !== 0 &&
+      !standIns.includes(b.content?.terminal)
+  );
+  return others.length === 1 && typeof others[0].id === 'string'
+    ? { standIn: own.id, other: others[0].id }
+    : null;
 }
 
 // Stand-ins whose native pane is gone. `panes`: the ids of the mod's panes on a machine;

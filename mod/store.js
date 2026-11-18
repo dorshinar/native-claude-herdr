@@ -57,6 +57,7 @@ export function createState() {
       exit: null,
       streaming: false,
       handedOff: null, // where the conversation went on ("terminal"), until it is started here again
+      daemonEnded: false, // the daemon wrote its last line: nothing follows in this log
     },
     usage: {
       cost: 0,
@@ -2014,6 +2015,7 @@ function fromBridge(state, d, at) {
         touch(row);
       }
       run.state = 'stopped';
+      run.daemonEnded = true;
       return;
     default:
   }

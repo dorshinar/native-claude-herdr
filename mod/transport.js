@@ -494,7 +494,7 @@ export class Session {
           this.settleOutbox();
           this.onChange?.(cx);
           cx.notify();
-          if (this.deadLog && !this.behind) {
+          if ((this.deadLog || this.left(fresh)) && !this.behind) {
             await this.sleepUntilWoken(cx);
             continue;
           }
@@ -593,11 +593,18 @@ export class Session {
         this.onChange?.(cx);
         cx.notify();
       }
-      if (this.deadLog && header.o === header.from && !ready.size) {
+      if ((this.deadLog && header.o === header.from && !ready.size) || (took && this.left(fresh))) {
         await this.sleepUntilWoken(cx);
         return;
       }
     }
+  }
+
+  // The daemon wrote its last line: nothing follows it in this log, though its process
+  // may hold the slot a moment longer. No read is left waiting for it. (Not of a daemon
+  // just started from here: what is read then may be the end of the one before.)
+  left(fresh) {
+    return !fresh && this.state.run.daemonEnded && !this.behind;
   }
 
   // True when the loop should have heard from the far side by now and has not. Every tail

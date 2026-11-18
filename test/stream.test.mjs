@@ -1032,3 +1032,30 @@ test('a message that is slow to show replaces the loop, and is never taken for a
   assert.equal(v.session.link, 'live');
   v.session.close();
 });
+
+test("the daemon's last line puts the pane to sleep at once: no read is left waiting for nobody", async () => {
+  const { open, s } = reading({ snapshots: [piece(0, [INIT, WORKING, said('one')])] });
+  await until('reads wait', () => open.length === 5);
+  // Its end arrives while it still holds its lock: "alive", and about to be gone.
+  open[0].answer(
+    piece(open[0].offset, [line('b', { type: 'exit', code: 0 }), line('b', { type: 'bridge_exit' })])
+  );
+  await until('it sleeps', () => s.link === 'stopped');
+  await settled();
+  assert.equal(open.length, 5, 'no further read was sent');
+  assert.equal(s.state.run.state, 'stopped');
+  s.close();
+});
+
+test('a daemon just started from here is waited for, whatever the log before it ends with', async () => {
+  const start = { start: { argv: ['python3', '-c', 'daemon'] }, name: 'mc-t', cwd: '/w', meta: {} };
+  const { open, s } = reading({
+    bridge: { ensure: start, status: AWAKE },
+    // The new daemon has not begun its log: what is there is the end of the one before.
+    snapshots: [piece(0, [INIT, said('before'), line('b', { type: 'bridge_exit' })], { alive: false })],
+  });
+  await until('it reads on', () => open.length === 1);
+  assert.equal(s.link, 'live');
+  assert.equal(open[0].wait, 12);
+  s.close();
+});

@@ -6,6 +6,7 @@ import { div } from 'gpui-kit';
 
 import { LOCAL } from './composer.js';
 import { MODES } from './input.js';
+import { screenSheet } from './screens.js';
 import { stripAnsi } from './tools.js';
 import {
   SIZE,
@@ -82,15 +83,32 @@ function frame(v, t, title, body, { bare = false, wide = false, actions = [] } =
           })
         )
     )
+    .child(bare ? body : scrolled(v, body));
+}
+
+// A sheet's body in a scroll area no taller than the room there is. The kit's scroll
+// area scrolls only when its height is given: one that is merely capped cuts what is
+// below and the wheel does nothing. So the body's own height is measured, and one taller
+// than the room gets the room as its height.
+function scrolled(v, body) {
+  const room = roomFor(v);
+  const key = `${v.sheet}:${v.info?.what ?? ''}:${v.screen?.what ?? ''}`;
+  const tall = v.sheetBody?.key === key && v.sheetBody.height > room;
+  return div()
+    .id(`${v.key}-sheet-body`)
+    .w_full()
+    .when(tall, el => el.h(room))
+    .when(!tall, el => el.max_h(room))
+    .overflow_y_scrollbar()
     .child(
-      bare
-        ? body
-        : div()
-            .id(`${v.key}-sheet-body`)
-            .w_full()
-            .max_h(roomFor(v))
-            .overflow_y_scrollbar()
-            .child(body)
+      div()
+        .w_full()
+        .on_size_change((size, cx) => {
+          if (v.sheetBody?.key === key && v.sheetBody.height === size.height) return;
+          v.sheetBody = { key, height: size.height };
+          cx.notify();
+        })
+        .child(body)
     );
 }
 
@@ -1372,7 +1390,7 @@ function infoSheet(v, t) {
 
 // -- one of a few ----------------------------------------------------------------------------------
 
-// v.choice = { title, rows: [{ key, label, about, current }], onPick(row, cx) }.
+// v.choice = { title, rows: [{ key, label, about, current, tone }], onPick(row, cx) }.
 function choiceSheet(v, t) {
   const rows = v.choice?.rows ?? [];
   return v_flex()
@@ -1400,6 +1418,9 @@ function choiceSheet(v, t) {
               .text_size(SIZE.tiny)
               .text_color(t.dim)
               .child(i < 9 ? String(i + 1) : '')
+          )
+          .when(Boolean(row.tone), el =>
+            el.child(div().size(8).flex_none().rounded(4).bg(row.tone))
           )
           .child(div().flex_1().min_w(0).text_color(t.foreground).child(row.label))
           .when(Boolean(row.about), el =>
@@ -1532,6 +1553,10 @@ function fileSheet(v, t) {
 export function sheetView(v, t) {
   if (v.sheet === 'file') return fileSheet(v, t);
   if (v.sheet === 'choice') return frame(v, t, v.choice?.title ?? '', choiceSheet(v, t));
+  if (v.sheet === 'screen') {
+    const screen = screenSheet(v, t);
+    return frame(v, t, screen.title, screen.body, { actions: screen.actions });
+  }
   if (v.sheet === 'info')
     return frame(v, t, INFO[v.info?.what]?.title ?? '', infoSheet(v, t), {
       wide: v.info?.what === 'diff',

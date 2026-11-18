@@ -937,6 +937,18 @@ class Stopping(unittest.TestCase):
             kept = bridge.read_json(os.path.join(again.dir, "meta.json"))
             self.assertEqual((kept["handed_off"], kept["started_at"]), (None, again.started_at))
 
+    def test_the_hand_over_is_said_before_the_daemons_end_whoever_ends_claude_code_first(self):
+        # The command that stops the daemon and the daemon's own last steps both end
+        # Claude Code, each as soon as it can: the note must not wait for the command's turn.
+        d, _ = running("st5")
+        d.session_id = "sess-st5"
+        d.goes_to, d.stopping = "terminal", True  # as the command leaves them before it waits its turn
+        d.put_down()  # the daemon's own last steps got there first
+        self.assertEqual((kinds(d)[-2:], alive(d)), (["exit", "handed_off"], []))
+        d.put_down()  # then the command: nothing is said twice
+        self.assertEqual(notes(d, "handed_off"), [{"type": "handed_off", "to": "terminal", "session_id": "sess-st5"}])
+        self.assertEqual(d.meta()["handed_off"], "terminal")
+
     def test_nothing_is_started_beside_a_conversation_that_was_handed_over(self):
         with Served("st4") as d:
             bridge.talk("st4", {"op": "stop", "wait": True, "handoff": "terminal"}, timeout=20)
@@ -1138,6 +1150,50 @@ class TrustedFolders(unittest.TestCase):
         self.assertEqual(d.started[-1].asked("initialize")[0]["request"]["workspaceTrust"], {"accepted": True, "directory": repo})
         self.assertTrue(bridge.folder_trusted(folder(repo, "other"), claude_trusts()))
 
+
+class PluginsSheet(unittest.TestCase):
+    """The sheet asks Claude Code's own command for the plugins; that command reads the
+    settings of the folder it runs in."""
+
+    def asked(self, env, **args):
+        ran = []
+
+        def run(argv, **how):
+            ran.append((argv[1:], how.get("cwd"), sorted(os.listdir(how.get("cwd")))))
+            return subprocess.CompletedProcess(argv, 0, stdout="[]", stderr="")
+
+        with mock.patch.object(bridge, "login_env", lambda: (dict(env, PATH="/nowhere"), "test")), \
+                mock.patch.object(bridge.subprocess, "run", run):
+            return ran, said(bridge.cmd_plugins, args)
+
+    def test_claude_code_is_not_run_in_a_folder_nobody_trusted(self):
+        top = folder(tempfile.mkdtemp(prefix="mc-test-plugins-"))
+        cwd = folder(top, "clone")
+        folder(cwd, ".claude")
+        for args in ({}, {"details": "a-plugin@a-market"}):
+            ran, out = self.asked(claude_trusts(), cwd=cwd, **args)
+            self.assertEqual(len(ran), 1)
+            what, where, holds = ran[0]
+            # Somewhere of the daemon's own with nothing in it: only the person's settings count there.
+            self.assertTrue(where.startswith(os.path.realpath(bridge.STATE) + os.sep), where)
+            self.assertEqual(holds, [])
+            self.assertEqual(os.stat(where).st_mode & 0o777, 0o700)
+            if not args:
+                self.assertEqual((what, out["cwd"], out["trusted"], out["installed"]), (["plugin", "list", "--json"], cwd, False, []))
+        # Whatever was put there since is gone before the next run.
+        open(os.path.join(where, "settings.json"), "w").close()
+        folder(where, ".claude")
+        ran, out = self.asked(claude_trusts(), cwd=cwd)
+        self.assertEqual(ran[0][1:], (where, []))
+
+    def test_in_a_trusted_folder_claude_code_runs_there(self):
+        top = folder(tempfile.mkdtemp(prefix="mc-test-plugins-"))
+        known, mine = folder(top, "known"), folder(top, "mine")
+        ran, out = self.asked(claude_trusts(known), cwd=known)
+        self.assertEqual((ran[0][1], out["cwd"], out["trusted"]), (known, known, True))
+        bridge.trust_folder(mine)
+        ran, out = self.asked(claude_trusts(), cwd=mine, details="a-plugin@a-market")
+        self.assertEqual(ran[0][:2], (["plugin", "details", "a-plugin@a-market"], mine))
 
 
 # What the processes of the peer tests run. Each connects to the socket named last and

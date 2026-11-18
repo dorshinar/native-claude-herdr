@@ -1148,10 +1148,24 @@ def plugin_about(path):
     return about
 
 
+def nowhere():
+    """An empty folder of the daemon's own, to run one of Claude Code's commands where no
+    project's settings apply. Emptied when anything got into it."""
+    path = os.path.join(private_folder(STATE), "nowhere")
+    try:
+        if os.path.islink(path) or not os.path.isdir(path):
+            os.unlink(path)
+        elif os.listdir(path):
+            shutil.rmtree(path)
+    except OSError:
+        pass
+    return private_folder(path)
+
+
 def cmd_plugins(args):
     """The plugins installed on this machine as Claude Code itself lists them (`claude
-    plugin list --json`, run in the session's folder), what each one's folder holds, and
-    where its marketplace comes from. `--details ID` is the CLI's own account of one."""
+    plugin list --json`), what each one's folder holds, and where its marketplace comes
+    from. `--details ID` is the CLI's own account of one."""
     cwd = os.path.abspath(os.path.expanduser(args.get("cwd") or os.getcwd()))
     if not os.path.isdir(cwd):
         cwd = os.path.expanduser("~")
@@ -1160,13 +1174,20 @@ def cmd_plugins(args):
     env, _ = login_env()
     claude = find_claude_in(env)
     cwd = os.path.realpath(cwd)
+    # The command reads the settings of the folder it runs in (the plugins and marketplaces
+    # a project names, the environment it sets): in the session's folder only once the
+    # person trusts it, by the rule Claude Code itself is started by. Before that in an
+    # empty folder, where the person's own settings alone count: the sheet still lists
+    # what is installed, without the project's say on what is turned on.
+    trusted = folder_trusted(cwd, env)
+    run_in = cwd if trusted else nowhere()
     if isinstance(args.get("details"), str):
         name = args["details"]
         if not re.fullmatch(r"[\w@][\w.@:+-]{0,199}", name):
             print(json.dumps({"error": "not a plugin name"}))
             return
         try:
-            res = subprocess.run([claude, "plugin", "details", name], cwd=cwd, capture_output=True, text=True, timeout=40,
+            res = subprocess.run([claude, "plugin", "details", name], cwd=run_in, capture_output=True, text=True, timeout=40,
                                  stdin=subprocess.DEVNULL, env=env)
             text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", res.stdout or "").strip()
             print(json.dumps({"text": text[:20000]} if res.returncode == 0 and text
@@ -1174,9 +1195,9 @@ def cmd_plugins(args):
         except Exception as e:
             print(json.dumps({"error": str(e)[:300]}))
         return
-    out = {"cwd": cwd, "installed": None, "about": {}, "markets": {}}
+    out = {"cwd": cwd, "trusted": trusted, "installed": None, "about": {}, "markets": {}}
     try:
-        res = subprocess.run([claude, "plugin", "list", "--json"], cwd=cwd, capture_output=True, text=True, timeout=40,
+        res = subprocess.run([claude, "plugin", "list", "--json"], cwd=run_in, capture_output=True, text=True, timeout=40,
                              stdin=subprocess.DEVNULL, env=env)
         if res.returncode != 0:
             raise RuntimeError((res.stderr or res.stdout or "exit %d" % res.returncode).strip().split("\n")[-1])
@@ -1443,7 +1464,8 @@ class Daemon:
         self.scheduled = False  # the session has a schedule or a loop: it wakes by itself
         self.wants_trust = None  # what to start once the folder is trusted (a session id, or True)
         self.trust_held = None  # a folder the person said yes to that is not kept beyond this daemon (home)
-        self.handed_off = None  # where the conversation went on when this daemon was stopped for it ("terminal")
+        self.goes_to = None  # where the conversation is to go on, said by the command that stops this daemon ("terminal")
+        self.handed_off = None  # the same, once Claude Code is gone and the log says so
         self.ending = threading.Event()  # set with `stopping` by a command: the main loop need not wait out its second
         self.rested = threading.Event()  # set whenever a turn ends: an interrupted one is waited for here
         self.serving = set()  # the threads that are answering a command right now
@@ -2063,6 +2085,18 @@ class Daemon:
         if reader and reader is not threading.current_thread():
             reader.join(3)
 
+    def put_down(self):
+        """Ends Claude Code for good and, when the conversation goes on elsewhere, says so
+        right after Claude Code's own end. The command that stops the daemon does this and
+        so do the daemon's last steps, each as soon as it can: whichever comes first, the
+        note is in the log before the daemon's own end."""
+        with self.starting:
+            self.kill_claude()
+            if self.goes_to and not self.handed_off:
+                self.handed_off = self.goes_to
+                self.note("handed_off", to=self.handed_off, session_id=self.session_id)
+                self.save()
+
     def end_process(self, proc):
         """Ends Claude Code the way it ends by itself. With its input closed it runs the
         person's SessionEnd hooks and leaves: in a tenth of a second, or a few seconds
@@ -2453,16 +2487,13 @@ class Daemon:
             # `handoff` says where it goes on ("terminal"): noted in the log, after
             # Claude Code's own end, for any pane that reads the log before the next start.
             handoff = str(cmd["handoff"])[:40] if cmd.get("handoff") else None
+            if handoff and not self.goes_to:
+                self.goes_to = handoff
             self.stopping = True
             self.ending.set()
             if not cmd.get("wait") and not handoff:
                 return {"ok": True}
-            with self.starting:
-                self.kill_claude()
-                if handoff and not self.handed_off:
-                    self.handed_off = handoff
-                    self.note("handed_off", to=handoff, session_id=self.session_id)
-                    self.save()
+            self.put_down()
             reply = {"ok": True, "gone": not self.running(), "session_id": self.session_id}
             if handoff:
                 reply["handed_off"] = handoff
@@ -2610,8 +2641,7 @@ class Daemon:
                 self.say("nobody has looked for %d s: stopping" % int(quiet))
                 break
         self.stopping = True
-        with self.starting:
-            self.kill_claude()
+        self.put_down()
         self.state = "stopped"
         self.note("bridge_exit")
         self.save()

@@ -330,6 +330,7 @@ function stream(state, d, at) {
   const parent = d.parent_tool_use_id || null;
   const live = liveOf(state, parent);
   if (ev.type === 'message_start') {
+    settle(state, parent, at);
     live.messageId = ev.message?.id ?? d.api_message_id ?? `m${state.seq}`;
     live.blocks = new Map();
     if (!parent) {
@@ -367,11 +368,12 @@ function stream(state, d, at) {
       // Read again once it grew by a twentieth (always while it is short): parsing a
       // 150 KB file at every piece of it cost seconds. The whole of it is read at its end.
       const size = row.inputText.length;
-      if (size < 4000 || size - (row.parsedAt ?? 0) > size / 20) {
-        row.parsedAt = size;
-        const partial = partialJson(row.inputText);
-        if (partial && typeof partial === 'object') row.input = partial;
-      }
+      // Until then nothing of the row changed: what was derived from it is kept.
+      if (size >= 4000 && size - (row.parsedAt ?? 0) <= size / 20) return;
+      row.parsedAt = size;
+      const partial = partialJson(row.inputText);
+      if (!partial || typeof partial !== 'object') return;
+      row.input = partial;
     } else return;
     touch(row);
     if (parent) touch(state.tools.get(parent) ?? row);
@@ -407,6 +409,24 @@ function stream(state, d, at) {
   }
 }
 
+// The rows of a message still being written are closed where they stand: its stream broke
+// off without saying so (a Stop, another try, the end of an agent or of the process).
+// `parent`: whose message, an agent's call or none for Claude's own.
+function settle(state, parent, at) {
+  const live = state.live.get(parent || '');
+  if (!live) return;
+  for (const row of live.blocks.values()) {
+    if (!row.streaming) continue;
+    row.streaming = false;
+    if (row.kind === 'thinking' && !row.ms) row.ms = Math.max(0, at - (row.at ?? at));
+    // A call whose input never came whole was never made.
+    if (row.kind === 'tool' && row.state === 'streaming') row.state = 'interrupted';
+    touch(row);
+    if (parent) touch(state.tools.get(parent) ?? row);
+  }
+  live.blocks = new Map();
+}
+
 // A turn begins: the clock for the working line.
 function begin(state, at) {
   const run = state.run;
@@ -415,6 +435,8 @@ function begin(state, at) {
     run.tokens = 0;
     run.tokensBefore = 0;
     run.verb = (state.seq * 7 + 3) % 1000;
+    // A Stop that landed as the turn before ended is not asked of this one.
+    run.stopping = false;
   }
   if (run.state !== 'requires_action') run.state = 'running';
 }
@@ -427,6 +449,7 @@ function end(state) {
   run.retry = null;
   run.hook = null;
   run.thinkingTokens = 0;
+  run.stopping = false;
 }
 
 function blockRow(state, id, block, parent, at, streaming) {
@@ -527,6 +550,10 @@ function assistant(state, message, parent, at, wrapper) {
       parent
     );
   }
+  // What Claude Code writes in Claude's name where a turn had no answer (after a `!`
+  // command, say), so that the API sees one: nothing anybody said.
+  if (message.model === '<synthetic>' && textOf(message.content).trim() === 'No response requested.')
+    return;
   const mid = message.id ?? `m${state.seq}`;
   // How full the context is, from the whole message too: a pane that opens later is not
   // given the stream it was first counted from.
@@ -689,6 +716,15 @@ function tag(text, name) {
   return m ? m[1] : null;
 }
 
+// What Claude Code writes in the person's name inside a tag of its own (what a command
+// printed, a `!` command, news of a background task) begins with that tag. A message that
+// only mentions one, typed or pasted, is the person's: live and read back alike.
+function wrapped(text, name) {
+  return text.startsWith(`<${name}>`) ? tag(text, name) : null;
+}
+// A slash command: its name, after its message in some versions.
+const COMMAND = /^<command-(?:name|message)>/;
+
 // A user message: typed text, tool results, or something the loop wrote in the user's name.
 function user(state, d, at, historical) {
   const message = d.message ?? {};
@@ -751,20 +787,20 @@ function user(state, d, at, historical) {
       at,
     });
   }
-  const stdout = tag(text, 'local-command-stdout');
+  const stdout = wrapped(trimmed, 'local-command-stdout');
   if (stdout !== null) {
     const said = stdout.trim();
     if (/^Compacted\b/.test(said)) return;
     if (said) note(state, at, 'info', said, 'command_output');
     return;
   }
-  const stderr = tag(text, 'local-command-stderr');
+  const stderr = wrapped(trimmed, 'local-command-stderr');
   if (stderr !== null) {
     if (stderr.trim())
       note(state, at, 'error', stderr.trim(), 'command_output');
     return;
   }
-  const command = tag(text, 'command-name');
+  const command = COMMAND.test(trimmed) ? tag(text, 'command-name') : null;
   if (command !== null) {
     const args = tag(text, 'command-args') ?? '';
     return void placeUser(state, {
@@ -775,7 +811,7 @@ function user(state, d, at, historical) {
       slash: true,
     });
   }
-  const bashIn = tag(text, 'bash-input');
+  const bashIn = wrapped(trimmed, 'bash-input');
   if (bashIn !== null)
     return void placeUser(state, {
       uuid,
@@ -784,7 +820,7 @@ function user(state, d, at, historical) {
       at,
       bash: true,
     });
-  const bashOut = tag(text, 'bash-stdout');
+  const bashOut = wrapped(trimmed, 'bash-stdout');
   if (bashOut !== null) {
     const err = tag(text, 'bash-stderr') ?? '';
     return void add(state, {
@@ -813,7 +849,11 @@ function user(state, d, at, historical) {
     }
     return;
   }
-  const told = tag(text, 'task-notification');
+  // (Claude Code also says where such a message comes from, live and in its file.)
+  const told =
+    d.origin?.kind === 'task-notification'
+      ? tag(text, 'task-notification')
+      : wrapped(trimmed, 'task-notification');
   if (told !== null) {
     const id = tag(told, 'task-id');
     // A watch that saw something: the task goes on, Claude is woken with what it saw.
@@ -891,6 +931,8 @@ function placeUser(state, m) {
   const had = state.byId.get(id);
   if (had) {
     had.delivery = 'delivered';
+    // The pane sent "/name …": what comes back says it was a command, as its file will.
+    if (m.slash) had.slash = true;
     if (m.images?.length && !had.images?.length) had.images = m.images;
     touch(had);
     return had;
@@ -1017,9 +1059,9 @@ function system(state, d, at) {
       });
     case 'local_command_output':
     case 'local_command': {
-      const out = tag(d.content ?? '', 'local-command-stdout') ?? d.content;
-      const text = String(out ?? '').trim();
-      if (text && !/^<command-name>/.test(text))
+      const content = String(d.content ?? '').trim();
+      const text = (wrapped(content, 'local-command-stdout') ?? content).trim();
+      if (text && !COMMAND.test(text))
         note(state, at, 'info', text, 'command_output');
       return;
     }
@@ -1036,7 +1078,7 @@ function system(state, d, at) {
         'informational'
       );
     case 'notification':
-      state.toasts.push({
+      toast(state, {
         key: d.key ?? `n${state.seq}`,
         text: d.text,
         at,
@@ -1147,6 +1189,8 @@ function system(state, d, at) {
         output: d.output_file ?? null,
         noted: (before.noted ?? 0) + 1,
       });
+      // An agent that ended (stopped, say) is not writing any more.
+      if (d.tool_use_id) settle(state, d.tool_use_id, at);
       const now = state.tasks.get(d.task_id);
       // Work Claude waited for shows its end on its own row; background work gets a line.
       if (now?.background && !now.hidden) {
@@ -1272,7 +1316,7 @@ function system(state, d, at) {
       // A notification with the same sender and key replaces the one before it.
       const from = d.source ?? d.plugin ?? null;
       if (d.key) for (const t of state.toasts) if (t.from === from && t.key === d.key) t.cancelled = true;
-      state.toasts.push({
+      toast(state, {
         key: d.key ?? `p${state.seq}`,
         from,
         text: d.title ? `${d.title}: ${d.text ?? ''}` : d.text,
@@ -1283,11 +1327,6 @@ function system(state, d, at) {
         untilBack: Boolean(d.until_back),
         timeout: d.timeout_ms ?? 6000,
       });
-      // The oldest go once there are many: a reader counts from `toastsCut`.
-      if (state.toasts.length > 200) {
-        state.toasts.splice(0, 100);
-        state.toastsCut += 100;
-      }
       return;
     }
     case 'ui_notify_cancel':
@@ -1373,6 +1412,16 @@ function giveBack(state, q, reason) {
   if (state.returned.length > 20) state.returned.shift();
 }
 
+// A notification for Herdr's toasts, Claude Code's own or a plugin's. The oldest go once
+// there are many: a reader counts from `toastsCut`.
+function toast(state, entry) {
+  state.toasts.push(entry);
+  if (state.toasts.length > 200) {
+    state.toasts.splice(0, 100);
+    state.toastsCut += 100;
+  }
+}
+
 function retract(state, uuid) {
   if (!uuid) return;
   const gone = state.items.filter(row => row.wire === uuid);
@@ -1382,6 +1431,14 @@ function retract(state, uuid) {
     state.byId.delete(row.id);
     if (row.toolId) state.tools.delete(row.toolId);
   }
+}
+
+// Work that ran in Claude Code's process (a command or an agent in the background, a watch,
+// a workflow) and never said it ended: it ended with the process.
+function stopTasks(state, at) {
+  for (const t of [...state.tasks.values()])
+    if (!t.status || t.status === 'running' || t.status === 'pending')
+      task(state, t.id, { status: 'stopped', endedAt: at });
 }
 
 function task(state, id, patch) {
@@ -1447,6 +1504,7 @@ function result(state, d, at) {
     denials: d.permission_denials?.length ?? 0,
   });
   state.suggestion = null;
+  settle(state, null, at);
   end(state);
   if (state.run.state !== 'requires_action') state.run.state = 'idle';
 }
@@ -1651,6 +1709,39 @@ function fromPane(state, d, at) {
 
 // -- notes of the bridge ------------------------------------------------------------------------
 
+// Claude Code's process is over, and so is whatever it had under way: nothing of it is shown
+// as going on. What it wrote and ran so far stays.
+function gone(state, at) {
+  end(state);
+  // What it never took goes back to the box: the queue, and a message still being sent.
+  for (const q of state.queue) giveBack(state, q, 'discarded');
+  state.queue = [];
+  for (const row of state.items) {
+    if (row.kind !== 'user' || row.delivery !== 'sending') continue;
+    giveBack(state, row, 'discarded');
+    row.delivery = 'discarded';
+    touch(row);
+  }
+  state.asks = [];
+  for (const tool of state.tools.values()) {
+    if (
+      !tool.result &&
+      (tool.state === 'pending' ||
+        tool.state === 'running' ||
+        tool.state === 'asking' ||
+        tool.state === 'streaming')
+    ) {
+      tool.state = 'interrupted';
+      touch(tool);
+    }
+  }
+  for (const parent of [...state.live.keys()]) settle(state, parent, at);
+  // Its background work, and a login command it ran.
+  state.background = [];
+  stopTasks(state, at);
+  if (state.auth?.authenticating) state.auth = { ...state.auth, authenticating: false };
+}
+
 function fromBridge(state, d, at) {
   const run = state.run;
   switch (d.type) {
@@ -1698,6 +1789,7 @@ function fromBridge(state, d, at) {
           touch(tool);
         }
       }
+      stopTasks(state, at);
       return;
     case 'history':
       if (d.found === false)
@@ -1710,28 +1802,13 @@ function fromBridge(state, d, at) {
         );
       return;
     case 'exit':
-      end(state);
-      for (const q of state.queue) giveBack(state, q, 'discarded');
-      state.queue = [];
+      gone(state, at);
       run.state = 'exited';
       run.exit = {
         code: d.code ?? null,
         error: d.error ?? null,
         stderr: state.stderr.slice(-12),
       };
-      state.asks = [];
-      for (const tool of state.tools.values()) {
-        if (
-          !tool.result &&
-          (tool.state === 'pending' ||
-            tool.state === 'running' ||
-            tool.state === 'asking' ||
-            tool.state === 'streaming')
-        ) {
-          tool.state = 'interrupted';
-          touch(tool);
-        }
-      }
       return;
     case 'stderr':
       state.stderr.push(d.text);
@@ -1811,7 +1888,15 @@ function fromBridge(state, d, at) {
       run.state = 'stopped';
       return;
     case 'bridge_exit':
-      end(state);
+      // The daemon is over, Claude Code with it (said or not: a machine that restarted
+      // says nothing), and so is a `!` command, which the daemon runs itself.
+      gone(state, at);
+      for (const row of state.items) {
+        if (row.kind !== 'bash' || !row.running) continue;
+        row.running = false;
+        row.stderr = 'The daemon stopped before this command ended: what it printed is not known.';
+        touch(row);
+      }
       run.state = 'stopped';
       return;
     default:

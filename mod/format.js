@@ -25,8 +25,9 @@ export function span(ms) {
     : `${Math.floor(h / 24)}d`;
 }
 
-// "just now", "5m ago", "3h ago", "12d ago", then the date.
+// "just now", "5m ago", "3h ago", "12d ago", then the date; nothing for no time.
 export function ago(ms, now = Date.now()) {
+  if (!Number.isFinite(ms)) return '';
   const s = Math.max(0, (now - ms) / 1000);
   if (s < 60) return 'just now';
   if (s < 3600) return `${Math.floor(s / 60)}m ago`;
@@ -95,7 +96,7 @@ export function stripAnsi(text) {
   return String(text ?? '')
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
-    .replace(/\x1b[@-Z\\-_]/g, '');
+    .replace(/\x1b[ -/]*[0-Z\\-~]/g, '');
 }
 
 // A path's last part ("/a/b/" is "b").

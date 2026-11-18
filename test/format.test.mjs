@@ -53,6 +53,11 @@ test('how long ago, from a given now', () => {
     ),
     ['just now', '5m ago', '3h ago', '12d ago', '2026-10-09']
   );
+  // No time known is nothing said, not a throw while a sheet draws.
+  assert.deepEqual(
+    [undefined, null, NaN, 'yesterday'].map(when => ago(when, now)),
+    ['', '', '', '']
+  );
 });
 
 test('tokens, cost, money, bytes', () => {
@@ -95,6 +100,15 @@ test('terminal codes go: colours, links, cursor moves', () => {
   assert.equal(stripAnsi('\x1b]8;;http://x\x07link\x1b]8;;\x07'), 'link');
   assert.equal(stripAnsi('\x1b[?25lgone\x1b[2K'), 'gone');
   assert.equal(stripAnsi(null), '');
+});
+
+test('terminal codes go: a character set switch, a saved cursor, a keypad mode', () => {
+  // `tput sgr0` ends its colours with ESC ( B.
+  assert.equal(stripAnsi('\x1b[1mbold\x1b(B\x1b[m plain'), 'bold plain');
+  assert.equal(stripAnsi('\x1b)0lines\x1b(B'), 'lines');
+  assert.equal(stripAnsi('\x1b7saved\x1b8 \x1b=keys\x1b>'), 'saved keys');
+  // Text in brackets is text.
+  assert.equal(stripAnsi('(B) and [m]'), '(B) and [m]');
 });
 
 test("a path's last part", () => {

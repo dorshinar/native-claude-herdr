@@ -11,16 +11,46 @@ import time
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "my-claude")
 
 
-def _pid_alive(d):
+def _alive(d):
+    """Whether a daemon holds the slot: it keeps a lock on it for its whole life. (A pid
+    file may be left by a crash or a reboot, and its number may by then be anything's.)
+    Asked with a shared lock: readers that ask at once do not take each other for a
+    daemon, and a daemon that starts in that moment tries again."""
     try:
-        with open(os.path.join(d, "pid")) as f:
-            os.kill(int(f.read().strip()), 0)
-        return True
-    except Exception:
+        fd = os.open(os.path.join(d, "lock"), os.O_RDONLY)
+    except OSError:
         return False
+    try:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except OSError:
+        return True
+    finally:
+        os.close(fd)
 
 
 MAX_SNAPSHOT = 4 * 1024 * 1024  # bytes of one answer: the caller's exec returns at most 8 MiB
+BUSY_NAP = 0.015  # between two looks at a log that is being written
+IDLE_NAP = 0.1  # the same for a quiet one: an idle pane's poll costs next to nothing
+FRESH_S = 2.0  # written this long ago or less, a log counts as being written
+
+
+def nap(written, now):
+    """How long to sleep before the log is looked at again. Output streams in pieces a few
+    hundredths of a second apart, and each should leave at once; between turns nothing is
+    written for minutes, and the first piece after that may be a tenth of a second late
+    (the person's own message is shown by the pane before the log echoes it)."""
+    return BUSY_NAP if now - written < FRESH_S else IDLE_NAP
+
+
+def look(path):
+    """The log's size and when it was last written; (0, 0) when there is none."""
+    try:
+        st = os.stat(path)
+        return st.st_size, st.st_mtime
+    except OSError:
+        return 0, 0.0
 
 
 def snapshot_lines(path):
@@ -96,7 +126,9 @@ def fast_tail(argv):
     d = os.path.join(STATE, "slots", slot)
     path = os.path.join(d, "events.jsonl")
     wait = float(opts.get("wait") or 0)
-    limit = int(opts.get("max") or 900000)
+    # A reader that catches up on a long log may ask for more in one answer, up to what
+    # one answer may hold.
+    limit = min(int(opts.get("max") or 900000), MAX_SNAPSHOT)
     client = opts.get("client")
     deadline = time.time() + wait
     try:
@@ -137,12 +169,15 @@ def fast_tail(argv):
                 got = True
                 break
             except OSError:
-                if time.time() >= deadline:
+                now = time.time()
+                if now >= deadline:
                     break
-                time.sleep(0.01)
+                # Others are ahead in the line: tried again soon while the log is being
+                # written, seldom while it is quiet.
+                time.sleep(0.01 if now - look(path)[1] < FRESH_S else IDLE_NAP)
         if lock is not None and not got:
             # Others are ahead in the line and the wait is over: nothing for this one.
-            sys.stdout.write('{"from":null,"o":null,"c":"%s","alive":%s}\n' % (safe, "true" if _pid_alive(d) else "false"))
+            sys.stdout.write('{"from":null,"o":null,"c":"%s","alive":%s}\n' % (safe, "true" if _alive(d) else "false"))
             return
         if lock is not None:
             lock.seek(0)
@@ -152,10 +187,7 @@ def fast_tail(argv):
             start = end = offset
         flags.append('"c":"%s"' % safe)
     while True:
-        try:
-            size = os.path.getsize(path)
-        except OSError:
-            size = 0
+        size, written = look(path)
         if size < offset:
             flags.append('"rewound":true')
             offset = start = 0
@@ -185,9 +217,10 @@ def fast_tail(argv):
                 except OSError:
                     pass
             break
-        if time.time() >= deadline:
+        now = time.time()
+        if now >= deadline:
             break
-        time.sleep(0.015)
+        time.sleep(nap(written, now))
     if lock is not None:
         try:
             lock.seek(0)
@@ -197,7 +230,7 @@ def fast_tail(argv):
         except OSError:
             pass
         lock.close()
-    header = '{"from":%d,"o":%d,"alive":%s%s}\n' % (start, end, "true" if _pid_alive(d) else "false", "".join("," + f for f in flags))
+    header = '{"from":%d,"o":%d,"alive":%s%s}\n' % (start, end, "true" if _alive(d) else "false", "".join("," + f for f in flags))
     out = sys.stdout.buffer
     out.write(header.encode("utf-8"))
     out.write(body)

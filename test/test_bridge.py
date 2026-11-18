@@ -1088,6 +1088,123 @@ class WhoIsCalling(unittest.TestCase):
         self.assertIsNone(bridge.parents_of(99999999))
 
 
+
+import fcntl  # noqa: E402
+
+
+def a_slot(name, lines=(b'{"s":1,"t":1,"k":"c","d":{"type":"x"}}\n',)):
+    d = os.path.join(STATE_HOME, "my-claude", "slots", name)
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "events.jsonl"), "wb") as f:
+        f.write(b"".join(lines))
+    return d
+
+
+def tail_of(*argv):
+    """What tail.py answers, run as the pane runs it: its header, its body, how long it took."""
+    started = time.time()
+    out = subprocess.run([sys.executable, "-I", "-S", os.path.join(MOD, "tail.py"), *argv], capture_output=True,
+                         env=dict(os.environ, XDG_STATE_HOME=STATE_HOME), timeout=30).stdout
+    head, _, body = out.partition(b"\n")
+    return json.loads(head), body, time.time() - started
+
+
+def held(d, how):
+    """The slot's lock taken the way a daemon holds it (LOCK_EX) or a reader tests it (LOCK_SH)."""
+    f = open(os.path.join(d, "lock"), "a")
+    fcntl.flock(f, how | fcntl.LOCK_NB)
+    return f
+
+
+class WhoHoldsTheSlot(unittest.TestCase):
+    """A slot is alive while a daemon holds its lock, whatever a pid file says."""
+
+    def test_a_pid_file_left_behind_does_not_make_a_slot_alive(self):
+        d = a_slot("al1")
+        with open(os.path.join(d, "pid"), "w") as f:
+            f.write(str(os.getpid()))  # a number that names a living process, as after a reboot
+        head, _, _ = tail_of("al1", "0")
+        self.assertIs(head["alive"], False)
+        head, _, _ = tail_of("al1", "5", "--client", "c1")
+        self.assertIs(head["alive"], False)
+
+    def test_a_slot_whose_lock_is_held_is_alive_before_any_pid_file(self):
+        d = a_slot("al2")
+        lock = held(d, fcntl.LOCK_EX)
+        try:
+            head, _, _ = tail_of("al2", "0")
+            self.assertIs(head["alive"], True)
+            self.assertTrue(bridge.slot_locked("al2"))
+        finally:
+            lock.close()
+        head, _, _ = tail_of("al2", "0")
+        self.assertIs(head["alive"], False)
+        self.assertFalse(bridge.slot_locked("al2"))
+
+    def test_readers_that_ask_at_once_do_not_take_each_other_for_a_daemon(self):
+        d = a_slot("al3")
+        asking = held(d, fcntl.LOCK_SH)
+        try:
+            self.assertFalse(bridge.slot_locked("al3"))
+            head, _, _ = tail_of("al3", "0")
+            self.assertIs(head["alive"], False)
+        finally:
+            asking.close()
+
+    def test_a_daemon_starts_although_a_reader_is_asking_that_moment(self):
+        d = a_slot("al4")
+        asking = held(d, fcntl.LOCK_SH)
+        threading.Timer(0.2, asking.close).start()
+        daemon = bridge.Daemon("al4", {"cwd": tempfile.mkdtemp()})
+        self.assertTrue(bridge.slot_locked("al4"))
+        started = time.time()
+        with self.assertRaises(SystemExit):
+            bridge.Daemon("al4", {"cwd": tempfile.mkdtemp()})  # a second one still leaves
+        self.assertLess(time.time() - started, 3)
+        daemon.lock.close()
+
+
+class LongPolls(unittest.TestCase):
+    def test_a_quiet_log_is_looked_at_seldom_and_a_fresh_one_often(self):
+        now = 1000.0
+        self.assertEqual(tail.nap(now - 0.5, now), tail.BUSY_NAP)
+        self.assertEqual(tail.nap(now - 60, now), tail.IDLE_NAP)
+        self.assertLessEqual(tail.BUSY_NAP, 0.02)
+        self.assertGreaterEqual(tail.IDLE_NAP, 0.1)
+
+    def test_what_is_written_into_a_quiet_log_still_leaves_with_the_poll_that_waits(self):
+        d = a_slot("lp1")
+        log = os.path.join(d, "events.jsonl")
+        old = time.time() - 600
+        os.utime(log, (old, old))
+        size = os.path.getsize(log)
+        line = b'{"s":2,"t":1,"k":"u","d":{"type":"user"}}\n'
+
+        def write():
+            with open(log, "ab") as f:
+                f.write(line)
+
+        threading.Timer(0.4, write).start()
+        head, body, took = tail_of("lp1", str(size), "--wait", "5")
+        self.assertEqual(body, line)
+        self.assertLess(took, 0.4 + 0.45)  # the nap of a quiet log, python's own start, and room
+
+    def test_a_reader_that_asks_for_more_gets_up_to_four_megabytes(self):
+        row = b'{"s":1,"t":1,"k":"c","d":{"type":"x","text":"' + b"z" * 9000 + b'"}}\n'
+        a_slot("lp2", [row] * 700)  # 6.3 MB
+        head, body, _ = tail_of("lp2", str(len(row)), "--raw")
+        self.assertLess(len(body), 1000000)  # as before, when nothing is asked
+        head, body, _ = tail_of("lp2", str(len(row)), "--raw", "--max", "3000000")
+        self.assertGreater(len(body), 2900000)
+        self.assertLessEqual(len(body), 3000000)
+        head, body, _ = tail_of("lp2", str(len(row)), "--raw", "--max", "50000000")
+        self.assertGreater(len(body), 4 * 1024 * 1024 - len(row))
+        self.assertLessEqual(len(body), 4 * 1024 * 1024)
+        self.assertTrue(head["more"])
+        self.assertEqual(head["o"], len(row) + len(body))
+        self.assertTrue(body.endswith(b"\n"))
+
+
 class History(unittest.TestCase):
     def write(self, entries):
         path = os.path.join(tempfile.mkdtemp(prefix="mc-test-hist-"), "s.jsonl")

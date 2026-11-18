@@ -1224,10 +1224,17 @@ class Daemon:
         # One daemon per slot: a second one (two panes starting it at once) leaves before
         # it touches the log or the socket of the first.
         self.lock = open(os.path.join(self.dir, "lock"), "a")
-        try:
-            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            raise SystemExit("slot %s already has a daemon" % slot)
+        # Tried for a second: a reader that asks whether the slot is held (every tail
+        # does, see slot_locked) holds the lock itself for the moment it takes to ask.
+        deadline = time.time() + 1.0
+        while True:
+            try:
+                fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.time() >= deadline:
+                    raise SystemExit("slot %s already has a daemon" % slot)
+                time.sleep(0.02)
         self.log = Log(os.path.join(self.dir, "events.jsonl"), os.path.join(self.dir, "blobs"))
         self.proc = None
         self.reader = None  # the thread that reads what the running Claude Code says
@@ -2527,11 +2534,13 @@ def is_daemon(pid, slot):
 
 
 def slot_locked(slot):
-    """Whether a daemon holds the slot: it keeps a lock on it for its whole life."""
+    """Whether a daemon holds the slot: it keeps a lock on it for its whole life. Asked
+    with a shared lock (as tail.py asks), so that two who ask at once do not take each
+    other for a daemon."""
     try:
         with open(os.path.join(slot_dir(slot), "lock"), "a") as f:
             try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
                 fcntl.flock(f, fcntl.LOCK_UN)
                 return False
             except OSError:

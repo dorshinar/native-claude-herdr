@@ -11,11 +11,22 @@ import { SIZE, alpha, icon, oneLine, shortPath } from './ui.js';
 
 const strip = text => String(text ?? '').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
 
+// The suggestions "always allow" can say in words: only these are sent with it. One the
+// card cannot describe (a deny rule, a rule removed) is not something to agree to unseen.
+export function saidSuggestions(suggestions) {
+  return (suggestions ?? []).filter(
+    s =>
+      (s.type === 'addRules' && s.behavior === 'allow') ||
+      s.type === 'setMode' ||
+      s.type === 'addDirectories'
+  );
+}
+
 // What "don't ask again" would do, in words.
 function suggestionLabel(suggestions) {
   const parts = [];
   let where = null;
-  for (const s of suggestions ?? []) {
+  for (const s of saidSuggestions(suggestions)) {
     if (s.type === 'addRules' && s.behavior === 'allow') {
       for (const rule of s.rules ?? [])
         parts.push(
@@ -43,16 +54,26 @@ function suggestionLabel(suggestions) {
 }
 
 // The choices of an ask, in order: [{ key, label, detail, tone }].
+// Whether the request asks not to be approved by a stray key: no digit shortcuts, and the
+// cursor starts on "no".
+export const guarded = ask => Boolean(ask?.request?.default_to_no);
+
 export function choicesOf(ask) {
   const req = ask.request ?? {};
   if (ask.kind === 'permission') {
     const out = [{ key: 'allow', label: 'Allow once', tone: 'ok' }];
-    const always = suggestionLabel(req.permission_suggestions);
+    // Claude Code can ask that a call gets no standing rule (one auto mode's check held
+    // back, say): then there is no "always".
+    const always = req.suppress_always_allow_rule
+      ? null
+      : suggestionLabel(req.permission_suggestions);
     if (always)
       out.push({
         key: 'always',
         label: 'Always allow',
-        detail: `${always.what} · ${always.scope}`,
+        // Where the rule goes first: it is what gets cut when the line is long.
+        detail: `${always.scope}: ${always.what}`,
+        wrap: true,
         tone: 'ok',
       });
     out.push({ key: 'deny', label: 'Deny', detail: 'esc', tone: 'bad' });
@@ -61,15 +82,15 @@ export function choicesOf(ask) {
   if (ask.kind === 'plan') {
     return [
       {
-        key: 'accept-edits',
+        key: 'approve',
         label: 'Approve',
-        detail: 'and accept edits without asking',
+        detail: 'and go on in the mode from before the plan',
         tone: 'ok',
       },
       {
-        key: 'approve',
-        label: 'Approve',
-        detail: 'and ask before each edit',
+        key: 'accept-edits',
+        label: 'Approve, accept edits',
+        detail: 'without asking for each one',
         tone: 'ok',
       },
       { key: 'deny', label: 'Keep planning', detail: 'esc', tone: 'bad' },
@@ -101,16 +122,15 @@ export function responseFor(ask, key, text) {
       };
     }
     const out = { behavior: 'allow', updatedInput: req.input ?? {} };
-    if (key === 'always' && req.permission_suggestions?.length)
-      out.updatedPermissions = req.permission_suggestions;
+    const said = saidSuggestions(req.permission_suggestions);
+    if (key === 'always' && said.length && !req.suppress_always_allow_rule)
+      out.updatedPermissions = said;
     if (key === 'accept-edits')
       out.updatedPermissions = [
         { type: 'setMode', mode: 'acceptEdits', destination: 'session' },
       ];
-    if (key === 'approve')
-      out.updatedPermissions = [
-        { type: 'setMode', mode: 'default', destination: 'session' },
-      ];
+    // A plain approval of a plan sets no mode: Claude Code then goes back to the mode the
+    // session was in before planning (auto, say), where a set mode would replace it.
     return out;
   }
   if (ask.kind === 'elicitation')
@@ -384,9 +404,37 @@ function formCard(v, ask) {
 
 // -- drawing ------------------------------------------------------------------------------------
 
-function codeBox(v, text, lang) {
+// A card shows the beginning of what it asks about and says how much more there is: a
+// line nobody saw must not be approved. `id` names the box for "show all".
+const CARD_LINES = 24;
+const CARD_ALL = 600;
+
+function moreLine(v, id, hidden, open) {
   const t = v.t;
-  const lines = highlight(String(text ?? ''), lang).slice(0, 24);
+  return h_flex()
+    .id(`${id}:more`)
+    .w_full()
+    .h(22)
+    .px(8)
+    .items_center()
+    .cursor_pointer()
+    .font_family(v.prose ?? v.font)
+    .text_size(SIZE.tiny)
+    .text_color(open ? t.dim : t.warn)
+    .hover(s => s.text_color(t.foreground))
+    .on_click((_e, cx) => {
+      v.open.set(id, !open);
+      cx.notify();
+    })
+    .child(open ? 'Show less' : `${hidden} more ${hidden === 1 ? 'line' : 'lines'} not shown: show all`);
+}
+
+function codeBox(v, text, lang, id) {
+  const t = v.t;
+  const all = highlight(String(text ?? ''), lang);
+  const open = Boolean(id) && v.open.get(id) === true;
+  const lines = all.slice(0, open ? CARD_ALL : CARD_LINES);
+  const hidden = all.length - CARD_LINES;
   return v_flex()
     .w_full()
     .px(10)
@@ -398,6 +446,13 @@ function codeBox(v, text, lang) {
     .font_family(v.font)
     .text_size(SIZE.code)
     .line_height('19px')
+    .when(open && lines.length > CARD_LINES, el =>
+      el
+        .id(`${id}:box`)
+        .h(Math.min(lines.length, 22) * 19 + 16)
+        .overflow_y_scrollbar()
+    )
+    .when(hidden > 0 && Boolean(id), el => el.child(moreLine(v, id, hidden, open)))
     .children(
       lines.map(runs =>
         h_flex()
@@ -416,14 +471,17 @@ function codeBox(v, text, lang) {
     );
 }
 
-function diffBox(v, req) {
+function diffBox(v, req, id) {
   const t = v.t;
-  const lines = diffLines({
+  const all = diffLines({
     name: req.tool_name,
     input: req.input ?? {},
     result: null,
-  }).slice(0, 18);
-  if (!lines.length) return null;
+  });
+  if (!all.length) return null;
+  const open = Boolean(id) && v.open.get(id) === true;
+  const lines = all.slice(0, open ? CARD_ALL : 18);
+  const hidden = all.length - 18;
   return v_flex()
     .w_full()
     .py(4)
@@ -434,6 +492,13 @@ function diffBox(v, req) {
     .font_family(v.font)
     .text_size(SIZE.code)
     .line_height('19px')
+    .when(open && lines.length > 18, el =>
+      el
+        .id(`${id}:box`)
+        .h(Math.min(lines.length, 22) * 19 + 8)
+        .overflow_y_scrollbar()
+    )
+    .when(hidden > 0 && Boolean(id), el => el.child(moreLine(v, id, hidden, open)))
     .children(
       lines.map(line =>
         h_flex()
@@ -474,11 +539,12 @@ function permissionBody(v, ask) {
   const input = req.input ?? {};
   const name = req.tool_name ?? 'tool';
   const mcp = mcpName(name);
+  const boxId = `${v.key}-ask-${ask.id}:all`;
   let title = `Allow ${req.display_name ?? name}?`;
   let body = null;
   if (name === 'Bash') {
     title = 'Run this command?';
-    body = codeBox(v, input.command ?? '', 'sh');
+    body = codeBox(v, input.command ?? '', 'sh', boxId);
   } else if (
     name === 'Edit' ||
     name === 'MultiEdit' ||
@@ -488,24 +554,24 @@ function permissionBody(v, ask) {
     const path = input.file_path ?? input.notebook_path ?? '';
     title = `${name === 'Write' ? 'Write' : 'Edit'} ${shortPath(path, v.cwd)}?`;
     body =
-      diffBox(v, req) ??
-      codeBox(v, input.content ?? input.new_source ?? '', languageOf(path));
+      diffBox(v, req, boxId) ??
+      codeBox(v, input.content ?? input.new_source ?? '', languageOf(path), boxId);
   } else if (name === 'WebFetch') {
     title = 'Fetch this page?';
-    body = codeBox(v, input.url ?? '', '');
+    body = codeBox(v, input.url ?? '', '', boxId);
   } else if (name === 'WebSearch') {
     title = 'Search the web?';
-    body = codeBox(v, input.query ?? '', '');
+    body = codeBox(v, input.query ?? '', '', boxId);
   } else if (name === 'Read') {
     title = `Read ${shortPath(input.file_path ?? '', v.cwd)}?`;
   } else if (mcp) {
     title = `Use ${mcp.tool.replace(/[_-]+/g, ' ')} (${mcp.server})?`;
-    body = codeBox(v, JSON.stringify(input, null, 2), 'json');
+    body = codeBox(v, JSON.stringify(input, null, 2), 'json', boxId);
   } else {
     const d = describe({ name, input, result: null, state: 'asking' }, v.cwd);
     title = `Allow ${d.title}?`;
     body = Object.keys(input).length
-      ? codeBox(v, JSON.stringify(input, null, 2), 'json')
+      ? codeBox(v, JSON.stringify(input, null, 2), 'json', boxId)
       : null;
   }
   const why = strip(req.decision_reason);
@@ -573,13 +639,16 @@ function choiceButton(v, ask, choice, index, picked) {
     )
     .when(Boolean(choice.detail), el =>
       el.child(
-        div()
-          .flex_none()
-          .max_w(360)
-          .truncate()
-          .text_color(t.dim)
-          .text_size(SIZE.tiny)
-          .child(choice.detail)
+        choice.wrap
+          ? // What a standing rule would allow is read whole, however long.
+            div().flex_1().min_w(0).text_color(t.dim).text_size(SIZE.tiny).child(choice.detail)
+          : div()
+              .flex_none()
+              .max_w(360)
+              .truncate()
+              .text_color(t.dim)
+              .text_size(SIZE.tiny)
+              .child(choice.detail)
       )
     );
 }

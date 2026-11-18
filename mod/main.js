@@ -35,6 +35,7 @@ import {
 import {
   askCard,
   choicesOf,
+  guarded,
   elicitAnswer,
   elicitFields,
   isForm,
@@ -663,8 +664,12 @@ export default class MyClaude extends View {
     else if (command === 'new') await this.runLocal('clear', '', cx);
     else if (command === 'resume') await this.runLocal('resume', '', cx);
     else if (command === 'mode') c.cycleMode(cx);
-    else if (command.startsWith('mode:'))
-      await this.setMode(command.slice(5), cx);
+    else if (
+      (command.startsWith('mode:') || command.startsWith('answer') || command === 'send') &&
+      !this.aloneOrFocused()
+    )
+      return; // a command sent to a tab reaches each native pane in it: only one acts
+    else if (command.startsWith('mode:')) await this.setMode(command.slice(5), cx);
     else if (command === 'bottom') this.sticky();
     else if (command.startsWith('attach:')) c.attach(command.slice(7), cx);
     else if (command.startsWith('answer:')) {
@@ -963,6 +968,14 @@ export default class MyClaude extends View {
       });
     }
     cx.notify();
+  }
+
+  // Whether a scripted command that changes or answers something is this pane's to carry
+  // out: yes when it is the tab's only native pane, else only with the keyboard in it.
+  aloneOrFocused() {
+    const tab = this.p?.tab;
+    const copies = panes().filter(x => x.mod === MOD_NAME && (!tab || x.tab === tab)).length;
+    return copies <= 1 || this.composer.hasFocus || this.askFocus.is_focused();
   }
 
   // A short list to pick one of, over the transcript.
@@ -1390,7 +1403,9 @@ export default class MyClaude extends View {
     let st = this.asked.get(ask.id);
     if (!st) {
       st = {
-        cursor: 0,
+        // On "no" where Claude Code asks for it (a call auto mode's check held back).
+        cursor: guarded(ask) ? Math.max(0, choicesOf(ask).findIndex(c => c.key === 'deny')) : 0,
+        shownAt: Date.now(),
         picked: new Map(),
         other: new Map(),
         inputs: new Map(), // a form's text fields: key → InputState
@@ -1584,6 +1599,9 @@ export default class MyClaude extends View {
     const st = this.askState(ask);
     const choices = choicesOf(ask);
     const stopIt = () => cx.stop_propagation();
+    // A card that just appeared takes no answer for a moment: the Enter or digit on its
+    // way was meant for what was there before. Esc ("no") is always taken.
+    if (key !== 'escape' && Date.now() - st.shownAt < 600) return stopIt();
     // A form's fields take the typing themselves; only Esc is the card's.
     if (isForm(ask)) {
       if (key === 'escape') {
@@ -1603,6 +1621,8 @@ export default class MyClaude extends View {
     ) {
       stopIt();
       if (ask.kind === 'question') return this.pickNumber(ask, Number(key), cx);
+      // Claude Code asked that this one is not approved by a single key.
+      if (guarded(ask)) return;
       const choice = choices[Number(key) - 1];
       if (choice) cx.spawn(async cx => this.answerAsk(ask, choice.key, cx));
       return;
@@ -2290,13 +2310,20 @@ export default class MyClaude extends View {
     const pending = this.session.outbox.filter(m => !m.failed && !busy);
     const failed = this.session.outbox.filter(m => m.failed);
     const ask = s.asks[0] ?? null;
+    // Decided once, when the card arrives. It takes the keyboard only from this pane's
+    // own empty box: someone typing in a terminal or another pane, in the find bar or the
+    // prompt search, keeps it (their next key would have answered the card), and a click
+    // into the box later stays in the box.
+    const arrived = ask && this.focusedAsk !== ask.id && !checking();
+    if (arrived) this.focusedAsk = ask.id;
     if (
-      ask &&
-      this.focusedAsk !== ask.id &&
+      arrived &&
       this.composer.empty() &&
-      !checking()
+      this.composer.hasFocus &&
+      !this.composer.search &&
+      !this.find &&
+      !this.fieldFocus
     ) {
-      this.focusedAsk = ask.id;
       cx.timer.after(0, () => {
         const first = isForm(ask) ? [...this.askState(ask).inputs.values()][0] : null;
         if (first) first.focus();

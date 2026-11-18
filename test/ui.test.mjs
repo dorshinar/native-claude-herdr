@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
-import { chain } from './stubs/chain.mjs';
+import { anything, chain } from './stubs/chain.mjs';
 
 const mod = name => import(`../mod/${name}.js`);
 const fixtures = fs
@@ -66,8 +66,8 @@ function pane(state, over = {}) {
     },
     ...over,
   };
-  const anything = chain();
-  return new Proxy(real, { get: (o, k) => (k in o ? o[k] : anything) });
+  const rest = anything();
+  return new Proxy(real, { get: (o, k) => (k in o ? o[k] : rest) });
 }
 
 test('every module of the mod loads', async () => {
@@ -104,14 +104,24 @@ test('every recorded conversation draws, folded and unfolded', async () => {
     applyLines(state, linesOf(name).join('\n'));
     for (const allOpen of [false, true]) {
       const v = pane(state, { allOpen });
+      const kit = (globalThis.__kit = { calls: [] });
       const view = recentRows(v, state.items, {
         limit: 100000,
         budget: 1e9,
         floor: 0,
       });
-      // A row that throws is drawn as a line saying so: count how many rows came out.
-      assert.ok(view.elements.length >= 0, name);
-      assert.ok(view.from <= state.items.length, name);
+      delete globalThis.__kit;
+      // With no limit and no budget every row is reached, and something came out.
+      assert.equal(view.from, 0, name);
+      assert.ok(view.elements.length > 0 || !state.items.length, name);
+      // A row that throws is drawn as a line saying so: none of those.
+      const broken = kit.calls
+        .filter(
+          ([call, args]) =>
+            call === 'child' && typeof args[0] === 'string' && /could not be drawn/.test(args[0])
+        )
+        .map(([, args]) => args[0]);
+      assert.deepEqual(broken, [], name);
     }
   }
 });
@@ -119,7 +129,6 @@ test('every recorded conversation draws, folded and unfolded', async () => {
 test('a row that cannot be drawn is not hidden by the catch: none in the fixtures', async () => {
   const { createState, applyLines } = await mod('store');
   const { rowElement } = await mod('transcript');
-  if (!rowElement) return; // not exported: the test above stands alone
   for (const name of fixtures) {
     const state = createState();
     applyLines(state, linesOf(name).join('\n'));

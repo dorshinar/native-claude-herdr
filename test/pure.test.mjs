@@ -1,4 +1,7 @@
 // node --test test/
+// The kit's stand-ins first: asks.js and transcript.js draw, and load only with them.
+import './stubs/register.mjs';
+
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -288,8 +291,7 @@ test('large pastes fold into a token and come back on send', async () => {
 });
 
 test('elicitation: fields of a requested schema and the answer they make', async () => {
-  const asks = await import('../mod/asks.js').catch(() => null);
-  if (!asks) return; // the module needs the app's UI kit; its pure parts are tried when it loads
+  const asks = await import('../mod/asks.js');
   const req = {
     requested_schema: {
       properties: {
@@ -438,9 +440,7 @@ test('Shift+Tab walks the modes in Claude Code order', async () => {
 });
 
 test('the line number column fits the longest number shown', async () => {
-  await import('./stubs/register.mjs');
   const transcript = await import('../mod/transcript.js');
-  if (!transcript.gutterWidth) return;
   assert.ok(transcript.gutterWidth(['258', '259'], 1) > transcript.gutterWidth(['8', '9'], 1));
   assert.equal(transcript.gutterWidth([null, '12'], 1), transcript.gutterWidth(['12'], 1));
 });

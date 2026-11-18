@@ -47,6 +47,19 @@ test('settings: a value as one short line; secrets stay hidden', () => {
     settingValue({ apiKey: 'abc', theme: 'dark' }),
     'apiKey: •••••• (hidden), theme: dark'
   );
+  // By what it holds, whatever it is called: an address with a password in it, a link
+  // with a key in it.
+  assert.match(settingValue('http://dor:hunter2@proxy.test:8080', 'HTTPS_PROXY'), /hidden/);
+  assert.match(settingValue('https://x.test/hook?page=2&token=abcdef', 'url'), /hidden/);
+  assert.equal(
+    settingValue({ proxy: 'http://dor:hunter2@proxy.test', theme: 'dark' }),
+    'proxy: •••••• (hidden), theme: dark'
+  );
+  // An address without one is shown.
+  assert.equal(
+    settingValue('http://proxy.test:8080/a?page=2', 'HTTPS_PROXY'),
+    'http://proxy.test:8080/a?page=2'
+  );
 });
 
 const SETTINGS = {

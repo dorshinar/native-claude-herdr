@@ -53,15 +53,19 @@ function searchable({ name, text, md, open, more }) {
 // What can be found in one row: { parts, nested }. `nested`: the rows inside it (an
 // agent's steps) and what must be open for them to show. `depth`: how deep inside agents
 // the row is.
-export function partsOf(row, { key = '', cwd = null } = {}, depth = 0) {
-  const { texts, nested } = rowTexts(row, { key, cwd, depth });
+export function partsOf(
+  row,
+  { key = '', cwd = null, footer = null } = {},
+  depth = 0
+) {
+  const { texts, nested } = rowTexts(row, { key, cwd, depth, footer });
   return { parts: texts.map(searchable).filter(Boolean), nested };
 }
 
 // Keeps what each row can be found by until the row changes (`row.rev`), so a new query, or
 // the same one after more rows came, reads only the rows that are new or different.
-export function createFinder({ key = '', cwd = null } = {}) {
-  return { key, cwd, index: new WeakMap() };
+export function createFinder({ key = '', cwd = null, footer = null } = {}) {
+  return { key, cwd, footer, index: new WeakMap() };
 }
 
 function entryOf(finder, row, depth) {

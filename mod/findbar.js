@@ -33,7 +33,7 @@ import {
   stops,
 } from './find.js';
 import { isBusy } from './store.js';
-import { foldRuns } from './transcript.js';
+import { changes, foldRuns, turnFooter } from './transcript.js';
 import { SIZE, alpha, icon, iconButton } from './ui.js';
 
 const BAR = 'MyClaudeFind';
@@ -93,7 +93,7 @@ export function openFind(v, cx, text) {
   const input = (v.findInput ??= makeInput(v));
   v.find ??= {
     input,
-    finder: createFinder({ key: v.key, cwd: v.cwd ?? null }),
+    finder: createFinder({ key: v.key, cwd: v.cwd ?? null, footer: turnFooter }),
     query: null,
     scan: null, // a search under way
     how: 'go',
@@ -126,7 +126,7 @@ export function closeFind(v, cx) {
   if (!v.find) return;
   fold(v, v.find); // what the last stop unfolded goes back as it was
   v.find = null;
-  v.pos.release(v.viewH || 0);
+  v.pos.release();
   if (v.fieldFocus === v.findInput) v.fieldFocus = null;
   v.composer.focus();
   cx.notify();
@@ -268,7 +268,7 @@ function goTo(v, cx, stop) {
   const rows = v.session.state.items;
   let reshaped = fold(v, f);
   const ids = [...stop.open];
-  const run = foldRuns(rows).find(
+  const run = foldRuns(rows, changes(v)).find(
     r => r.start <= stop.index && stop.index <= r.end
   );
   if (run) ids.push(run.id);
@@ -341,6 +341,7 @@ export function findProbe(v, view, cx) {
   }
   // The window that starts at the row is what this frame draws: to its top.
   v.scroll.scroll_to_item(0);
+  v.pos.atTop(0);
   if (want.step === 'near') {
     // More rows below the row do not move it.
     want.step = 'more';

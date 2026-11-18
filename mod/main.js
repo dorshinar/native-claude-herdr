@@ -67,7 +67,7 @@ import {
   lastOf,
 } from './store.js';
 import { colorTone } from './screens-text.js';
-import { Scroll } from './scroll.js';
+import { Scroll, TOP } from './scroll.js';
 import { closeSheet, openSheet, sheetTick, sheetVeil } from './sheet.js';
 import { recentRows, userBubble } from './transcript.js';
 import { Session, fetchBlob, newUuid, whyNot } from './transport.js';
@@ -85,6 +85,7 @@ import { VERBS, verbFor } from './verbs.js';
 
 const MOD_NAME = 'my-claude';
 const BUDGET_MS = 22; // of a frame's time for the transcript's rows
+const SCROLLBAR = 16; // px at the right edge of the scroll area that are its scrollbar
 const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
 
 // Pictures pasted, dropped or fetched for drawing are copies under the app's home: the ones
@@ -607,6 +608,58 @@ export default class MyClaude extends View {
     cx.timer.after(90, tick);
   }
 
+  // The layout has said its sizes, or would have by now had anything changed: scroll.js
+  // looks where that leaves the view (`laid` there).
+  laidSoon(cx) {
+    cx.timer.after(0, cx => {
+      const { redraw, check } = this.pos.laid(Date.now());
+      if (redraw) cx.notify();
+      if (check) this.restSoon(cx);
+    });
+  }
+
+  // A fold or a jump leaves the view where the layout puts it, and a layout may take a
+  // few passes: scroll.js looks when the sizes have stopped coming (`rest` there).
+  restSoon(cx) {
+    const tick = cx => {
+      const { redraw, again } = this.pos.rest(Date.now());
+      if (redraw) cx.notify();
+      if (again) cx.timer.after(60, tick);
+    };
+    cx.timer.after(130, tick);
+  }
+
+  // A pointer event reached the box around the scroll area. Over the rows the area heard
+  // it first and noted the box of what it scrolls: with this box, that says how far down
+  // the view is (scroll.js `look`). Null for an event over what floats above the rows.
+  place(e) {
+    const content = this.content;
+    this.content = null;
+    const box = e?.bounds;
+    if (!content || !box) return null;
+    this.viewBox = box;
+    return { top: box.y - content.y, total: content.height, viewH: box.height };
+  }
+
+  // A press anywhere outside the room under the end says where that room is, and with
+  // it how far down the view is: as `place`, without the scroll area's part.
+  endAt(e) {
+    const box = this.viewBox;
+    const end = e?.bounds;
+    if (!box || !end) return null;
+    const total = this.pos.total;
+    return { top: box.y + total - (end.y + end.height), total, viewH: box.height };
+  }
+
+  // A press outside the scroll area's children that is on its scrollbar.
+  onScrollbar(e) {
+    const box = this.viewBox;
+    const p = e?.position;
+    if (!box || !p) return false;
+    const right = box.x + box.width;
+    return p.x > right - SCROLLBAR && p.x <= right && p.y >= box.y && p.y <= box.y + box.height;
+  }
+
   // To the conversation's end, to stay (scroll.js says what that lets go of).
   sticky() {
     this.pos.follow();
@@ -626,9 +679,10 @@ export default class MyClaude extends View {
     cx.notify();
   }
 
-  // The view left the end by something other than the wheel (a fold opened or closed).
-  userScrolled(child = null) {
-    this.pos.detach(child);
+  // What is drawn changed shape under the person's hand (a fold opened or closed): the
+  // view stays where it is.
+  userScrolled() {
+    this.pos.reshaped();
   }
 
   // -- commands --------------------------------------------------------------------------------
@@ -683,6 +737,8 @@ export default class MyClaude extends View {
       shown: this.pos.limit,
       skip: this.pos.skip,
       following: this.pos.following,
+      top: Math.round(this.pos.top),
+      away: Math.round(this.pos.away),
       find: this.find && {
         query: this.find.query,
         stops: this.find.stops.length,
@@ -1902,21 +1958,33 @@ export default class MyClaude extends View {
     // view would not move. For the frame that asks, the message's box is made as tall as
     // the view: bringing that into sight puts the message at the top edge. The next frame
     // gives the box its own height back.
-    const keyed = pos.keyRow(view.users);
+    const keyed = pos.keyRow(view);
+    if (keyed === TOP) this.scroll.scroll_to_item(0);
     // The find bar brings a row to the top edge the same way. The box is exactly as tall
     // as the view, not at least: its row may be taller than the view. It also marks the
     // rows that hold its text, by the box's own style: an element more around a row would
     // change the shape of what the scroll area holds (see findbar.js).
     const stretch = keyed >= 0 ? keyed : findProbe(this, view, cx);
     const tall = Math.max(120, Math.round(this.viewH || (this.size.height || 700) - 150));
+    const names = []; // the row each child draws
     rows.forEach((row, index) => {
       const box = this.find
         ? findMark(this, wrap(row), view.ids[index], index === stretch)
         : wrap(row);
+      names[kids.length] = view.ids[index];
       if (index !== stretch) return void kids.push(box);
+      // With `into` px of the row above the edge (the view goes back to where it was
+      // read): the child before it is as much taller for this frame, so the box starts
+      // that much lower, and the view stays there when both have their own height back.
+      const into = index === keyed ? pos.into : 0;
+      if (into > 0) {
+        const before = kids.length - 1;
+        kids[before] = before
+          ? kids[before].pb(into)
+          : div().id(`${this.key}-top`).w_full().h(16 + into).flex_none();
+      }
       this.scroll.scroll_to_item(kids.length);
-      // This child is at the top edge now: the distance to the end is what lies below it.
-      pos.atTop(kids.length);
+      pos.atTop(kids.length, true);
       kids.push(box.h(tall).flex_none().overflow_hidden());
       cx.timer.after(30, cx => cx.notify());
     });
@@ -1971,6 +2039,13 @@ export default class MyClaude extends View {
         .w_full()
         .h(pos.endHeight(tall))
         .flex_none()
+        // A drag of the scrollbar says nothing while it lasts; its press is one outside
+        // every child of the scroll area. Any other press is a look at where the view is
+        // (the button of a drag may have been let go where the pane does not hear it).
+        .on_mouse_down_out((e, cx) => {
+          const at = this.endAt(e);
+          if (this.onScrollbar(e) ? pos.grab(at) : pos.saw(at)) cx.notify();
+        })
     );
     const shownKids = empty
       ? [
@@ -1983,7 +2058,21 @@ export default class MyClaude extends View {
         ]
       : kids;
     const endIndex = shownKids.length - 1;
-    pos.children(shownKids.length);
+    // What each child is, in the order they were added above. The kit tells an element
+    // by its id when it says its size (one without is told by its place, and a child
+    // that took another's place with the same height says nothing): each child has one.
+    const keys = ['top'];
+    if (from > 0) keys.push('earlier');
+    if (s.history.loading) keys.push('loading');
+    for (const name of view.names) keys.push(`row-${name}`);
+    for (const m of pending) keys.push(`out-${m.uuid}`);
+    for (const m of failed) keys.push(`out-${m.uuid}`);
+    if (pos.skip > 0) keys.push('later');
+    if (working && !pos.skip) keys.push('working');
+    if (stopped && !empty) keys.push('stopped');
+    keys.push('end');
+    if (empty) keys.splice(0, keys.length, 'empty', 'end');
+    pos.children(shownKids.length, empty ? [] : names, keys);
     // What this frame holds, in a word: while the view follows the conversation, a frame
     // that differs from the last one asks for the end again.
     const last = all[all.length - 1];
@@ -1991,6 +2080,7 @@ export default class MyClaude extends View {
     const end = pos.drew(drawn);
     if (end.ask) this.scroll.scroll_to_item(endIndex);
     if (end.settle) this.settleSoon(cx);
+    if (end.check) this.restSoon(cx);
     // Frames are noted once the `stats` command asked for them (how the end was followed).
     if (this.trace) {
       this.trace.push([Date.now() % 100000, drawn, end.ask ? 1 : 0, endIndex, Date.now() - began]);
@@ -2018,12 +2108,28 @@ export default class MyClaude extends View {
       .child(this.header(t))
       .child(
         div()
+          .id(`${this.key}-view`)
           .relative()
           .flex_1()
           .min_h(0)
           .w_full()
-          .on_size_change(size => {
+          .on_size_change((size, cx) => {
             this.viewH = size.height;
+            if (pos.view(size.height)) this.laidSoon(cx);
+          })
+          // Where the view is (`place`). The "Latest" button comes and goes with it.
+          .on_scroll_wheel((e, cx) => {
+            const at = this.place(e);
+            if (at && pos.wheel(e?.delta?.y ?? 0, at)) cx.notify();
+          })
+          .on_mouse_move((e, cx) => {
+            if (pos.saw(this.place(e))) cx.notify();
+          })
+          .on_mouse_down('left', (e, cx) => {
+            if (pos.saw(this.place(e))) cx.notify();
+          })
+          .on_mouse_up('left', (e, cx) => {
+            if (pos.dropped(this.place(e))) cx.notify();
           })
           .child(
             v_flex()
@@ -2032,11 +2138,17 @@ export default class MyClaude extends View {
               .items_center()
               .overflow_y_scrollbar()
               .track_scroll(this.scroll)
-              .on_scroll_wheel((e, cx) => {
-                // The "Latest" button comes and goes with following the end.
-                if (pos.wheel(e?.delta?.y ?? 0, this.viewH || 0)) cx.notify();
+              .on_scroll_wheel(e => {
+                this.content = e?.bounds ?? null;
               })
-              .on_mouse_down('left', (_e, cx) => {
+              .on_mouse_move(e => {
+                this.content = e?.bounds ?? null;
+              })
+              .on_mouse_up('left', e => {
+                this.content = e?.bounds ?? null;
+              })
+              .on_mouse_down('left', (e, cx) => {
+                this.content = e?.bounds ?? null;
                 if (this.composer.picker) {
                   this.composer.picker = null;
                   cx.notify();
@@ -2044,9 +2156,12 @@ export default class MyClaude extends View {
               })
               .children(
                 shownKids.map((kid, i) =>
-                  kid.on_size_change(size => {
-                    pos.sized(i, size.height);
-                  })
+                  // The first and the last have their ids already.
+                  (i && i < endIndex ? kid.id(`${this.key}-kid-${keys[i]}`) : kid).on_size_change(
+                    (size, cx) => {
+                      if (pos.sized(i, size.height)) this.laidSoon(cx);
+                    }
+                  )
                 )
               )
           )

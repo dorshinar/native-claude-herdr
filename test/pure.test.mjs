@@ -322,3 +322,21 @@ test('elicitation: fields of a requested schema and the answer they make', async
     { a: 'Dor', b: 3, c: 'y', d: false }
   );
 });
+
+test('terminal colours become runs', async () => {
+  const tools = await import('../mod/tools.js');
+  const runs = tools.ansiRuns(
+    '\x1b[38;5;141mA\x1b[1m\x1b[38;5;75mB\x1b[0m \x1b]8;;https://x.y\x07\x1b[32mlink\x1b[0m\x1b]8;;\x07\x1b[2Kend'
+  );
+  assert.deepEqual(
+    runs.map(r => [r.text, r.fg, r.bold, r.link]),
+    [
+      ['A', '#af87ff', false, null],
+      ['B', '#5fafff', true, null],
+      [' ', null, false, null],
+      ['link', 'ansi2', false, 'https://x.y'],
+      ['end', null, false, null],
+    ]
+  );
+  assert.equal(tools.ansiRuns('plain').length, 1);
+});

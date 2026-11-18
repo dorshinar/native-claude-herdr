@@ -39,6 +39,7 @@ export function createState() {
     },
     commands: [],
     models: [],
+    statusLine: '', // the person's status line command's last words (with their colours)
     outputStyles: [],
     run: {
       state: 'starting', // starting | idle | running | requires_action | exited | stopped
@@ -1492,6 +1493,9 @@ function fromBridge(state, d, at) {
         statusLine: Boolean(d.statusLine),
       };
       if (d.effort && !state.session.effort) state.session.effort = d.effort;
+      return;
+    case 'statusline':
+      state.statusLine = d.text ?? '';
       return;
     case 'context':
       // Asked once when a conversation is picked up again; a turn's own count is newer.

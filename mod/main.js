@@ -302,6 +302,9 @@ export default class MyClaude extends View {
     }
     const busy = isBusy(s);
     if (busy) this.handedOff = false;
+    // The person's status line is asked for again when a turn ends, and once at the start.
+    if (s.settings?.statusLine && !busy && (this.was.busy || !this.statusAsked))
+      this.refreshStatusLine();
     const ask = s.asks[0]?.id ?? null;
     // What a pane reads when it opens (a snapshot, a resumed history) is not news.
     const settled = Date.now() - (this.session.snapshotAt ?? 0) > 3000;
@@ -344,6 +347,56 @@ export default class MyClaude extends View {
         }
         this.asked.delete(id);
       }
+  }
+
+  // Runs the person's statusLine command on Claude's machine with what Claude Code would
+  // tell it; its answer comes back through the log (state.statusLine).
+  refreshStatusLine() {
+    if (this.p.fixture || checking()) return;
+    if (Date.now() - (this.statusAsked ?? 0) < 2500) return;
+    this.statusAsked = Date.now();
+    const s = this.session.state;
+    const u = s.usage;
+    const id = s.session.modelUsed ?? s.session.model ?? '';
+    const known = (s.models ?? []).find(
+      m => m.resolvedModel && id.replace(/@/, '-').startsWith(m.resolvedModel)
+    );
+    const display =
+      known?.displayName && known.displayName !== 'Default'
+        ? known.displayName
+        : id.replace(/^claude-/, '').replace(/[@-]\d{8}$/, '');
+    const used = u.window ? Math.round((u.context / u.window) * 100) : 0;
+    const folder = s.session.cwd ?? this.p.cwd ?? null;
+    const input = {
+      session_id: s.session.id ?? undefined,
+      cwd: folder ?? undefined,
+      workspace: folder ? { current_dir: folder, project_dir: folder } : undefined,
+      model: { id, display_name: display },
+      version: s.session.version ?? undefined,
+      output_style: { name: s.session.outputStyle ?? 'default' },
+      cost: {
+        total_cost_usd: u.cost ?? 0,
+        total_api_duration_ms: u.apiMs ?? 0,
+      },
+      context_window: {
+        context_window_size: u.window || null,
+        used_percentage: used,
+        remaining_percentage: 100 - used,
+        total_input_tokens: (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0),
+        total_output_tokens: u.output ?? 0,
+        current_usage: u.context
+          ? {
+              input_tokens: u.context,
+              output_tokens: u.output ?? 0,
+              cache_creation_input_tokens: 0,
+              cache_read_input_tokens: 0,
+            }
+          : null,
+      },
+      effort: s.session.effort ? { level: s.session.effort } : undefined,
+      permission_mode: s.session.mode ?? undefined,
+    };
+    this.session.send({ op: 'statusline', input }, 15000).catch(() => {});
   }
 
   // Herdr knows the status of agents in terminals, not of a mod pane. So that a sidebar

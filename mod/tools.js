@@ -32,6 +32,67 @@ export function stripAnsi(text) {
     .replace(/\x1b[@-Z\\-_]/g, '');
 }
 
+// Text with terminal colours as runs: [{ text, fg, bold, dim, italic, link }]. `fg` is
+// "ansi0".."ansi15" (the theme's), "#rrggbb", or null for the default. Other escapes go.
+const LEVELS = [0, 95, 135, 175, 215, 255];
+const hex2 = n => n.toString(16).padStart(2, '0');
+function colour256(n) {
+  if (n < 16) return `ansi${n}`;
+  if (n >= 232) {
+    const g = 8 + (n - 232) * 10;
+    return `#${hex2(g)}${hex2(g)}${hex2(g)}`;
+  }
+  const c = n - 16;
+  return `#${hex2(LEVELS[Math.floor(c / 36)])}${hex2(LEVELS[Math.floor(c / 6) % 6])}${hex2(LEVELS[c % 6])}`;
+}
+
+export function ansiRuns(text) {
+  const runs = [];
+  let style = { fg: null, bold: false, dim: false, italic: false, link: null };
+  const re = /\x1b\[([0-9;]*)m|\x1b\]8;[^;]*;([^\x07\x1b]*)(?:\x07|\x1b\\)|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/g;
+  const src = String(text ?? '');
+  let at = 0;
+  const push = chunk => {
+    if (chunk) runs.push({ text: chunk, ...style });
+  };
+  let m;
+  while ((m = re.exec(src))) {
+    push(src.slice(at, m.index));
+    at = m.index + m[0].length;
+    if (m[2] !== undefined) {
+      style = { ...style, link: m[2] || null };
+      continue;
+    }
+    if (m[1] === undefined) continue;
+    const codes = m[1] === '' ? [0] : m[1].split(';').map(Number);
+    for (let i = 0; i < codes.length; i += 1) {
+      const c = codes[i];
+      if (c === 0) style = { fg: null, bold: false, dim: false, italic: false, link: style.link };
+      else if (c === 1) style = { ...style, bold: true };
+      else if (c === 2) style = { ...style, dim: true };
+      else if (c === 3) style = { ...style, italic: true };
+      else if (c === 22) style = { ...style, bold: false, dim: false };
+      else if (c === 23) style = { ...style, italic: false };
+      else if (c >= 30 && c <= 37) style = { ...style, fg: `ansi${c - 30}` };
+      else if (c >= 90 && c <= 97) style = { ...style, fg: `ansi${c - 90 + 8}` };
+      else if (c === 39) style = { ...style, fg: null };
+      else if (c === 38 && codes[i + 1] === 5) {
+        style = { ...style, fg: colour256(codes[i + 2] ?? 7) };
+        i += 2;
+      } else if (c === 38 && codes[i + 1] === 2) {
+        style = {
+          ...style,
+          fg: `#${hex2(codes[i + 2] ?? 0)}${hex2(codes[i + 3] ?? 0)}${hex2(codes[i + 4] ?? 0)}`,
+        };
+        i += 4;
+      } else if (c === 48 && codes[i + 1] === 5) i += 2;
+      else if (c === 48 && codes[i + 1] === 2) i += 4;
+    }
+  }
+  push(src.slice(at));
+  return runs;
+}
+
 export function resultText(result) {
   if (!result) return '';
   const c = result.content;

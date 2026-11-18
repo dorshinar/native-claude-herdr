@@ -48,7 +48,7 @@ the TUI's own behaviour, and my-composer.
 | B15 | Prompt suggestions (`prompt_suggestion`): ghost text, Tab accepts | P2 | done |
 | B16 | Argument hint for the command being typed | P1 | done |
 | B17 | `@agent` mentions, MCP resource mentions | P3 | later |
-| B18 | Large paste folding (`[Pasted text +N lines]`) | P2 | later |
+| B18 | Large paste folding (`[Pasted text +N lines]`) | P2 | done |
 | B19 | Side question (`/btw`) without touching the conversation | P3 | later |
 | B20 | Vim mode, custom keybindings | P3 | later |
 | B21 | Voice dictation | P3 | n/a |
@@ -112,7 +112,7 @@ the TUI's own behaviour, and my-composer.
 | E1 | Permission request: what, why (`decision_reason`), allow once, always allow (suggestions), deny, deny with feedback; edited input | P0 | done |
 | E2 | AskUserQuestion: single / multi select, "other" free text, several questions, previews | P0 | done |
 | E3 | Plan approval (ExitPlanMode): plan as markdown; approve (auto-accept / manual), keep planning with feedback | P0 | done |
-| E4 | MCP elicitation (form and URL mode) | P2 | part |
+| E4 | MCP elicitation: a form (text, number, choice, yes/no, checks) and URL mode | P2 | done |
 | E5 | `request_user_dialog` (generic host dialogs) | P3 | part |
 | E6 | Withdrawn prompts (`control_cancel_request`) disappear | P0 | done |
 | E7 | Auto-denied tools shown (`permission_denied`) | P1 | done |
@@ -130,7 +130,7 @@ the TUI's own behaviour, and my-composer.
 | F6 | Background tasks (`/tasks`, header chip): list, live output, stop; move a running call to the background | P1 | done |
 | F7 | Connection state: connecting, live, reconnecting, offline (with last error) | P0 | done |
 | F8 | Session info: id, version, tools, plugins, skills, agents, memory paths | P2 | done |
-| F9 | Status line (the user's `statusLine` command) | P3 | later |
+| F9 | Status line (the user's `statusLine` command, run on Claude's machine, in its colours) | P3 | done |
 | F10 | VCS state changes (branch in header refreshes) | P2 | later |
 
 ## G. Slash commands

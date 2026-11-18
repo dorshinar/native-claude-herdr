@@ -679,6 +679,11 @@ class Daemon:
         self.exit = None
         self.spawns = 0
         self.fork_next = False  # the next start of Claude forks the session it resumes
+        self.status_line = None  # the person's statusLine setting, once the settings were read
+        self.status_text = None
+        self.status_lock = threading.Lock()
+        self.status_waiting = None  # asked for before the settings were known
+        self.settings_known = False
         self.up = threading.Event()  # set once claude was started, or could not be
         self.busy_since = None
         self.background = 0
@@ -951,6 +956,11 @@ class Daemon:
             if what == "settings":
                 eff = ((resp.get("response") or {}).get("effective") or {}) if resp.get("subtype") == "success" else {}
                 applied = (resp.get("response") or {}).get("applied") or {}
+                self.status_line = eff.get("statusLine") if isinstance(eff.get("statusLine"), dict) else None
+                self.settings_known = True
+                if self.status_waiting is not None:
+                    waiting, self.status_waiting = self.status_waiting, None
+                    threading.Thread(target=self.run_status_line, args=(waiting,), daemon=True).start()
                 self.note("settings", spinnerVerbs=eff.get("spinnerVerbs"), spinnerTipsEnabled=eff.get("spinnerTipsEnabled"),
                           effort=applied.get("effort") or eff.get("effortLevel"), outputStyle=eff.get("outputStyle"),
                           defaultMode=(eff.get("permissions") or {}).get("defaultMode"), statusLine=bool(eff.get("statusLine")))
@@ -1079,6 +1089,38 @@ class Daemon:
             self.state = "running"
         return {"ok": True}
 
+    def run_status_line(self, data):
+        """The person's status line: their command, fed what Claude Code feeds it, its first
+        lines noted for the pane whenever they change."""
+        if not self.settings_known:
+            self.status_waiting = data
+            return
+        setting = self.status_line or {}
+        command = setting.get("command") if setting.get("type", "command") == "command" else None
+        if not command or not self.status_lock.acquire(False):
+            return
+        try:
+            data.setdefault("hook_event_name", "Status")
+            data.setdefault("session_id", self.session_id)
+            data.setdefault("cwd", self.cwd)
+            data.setdefault("workspace", {"current_dir": self.cwd, "project_dir": self.cwd})
+            if self.session_id and "transcript_path" not in data:
+                data["transcript_path"] = find_transcript(self.session_id, self.cwd) or ""
+            if self.env is None:
+                self.env, self.env_from = login_env()
+            done = subprocess.run(command, shell=True, input=json.dumps(data).encode("utf-8"), stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, cwd=self.cwd, env=self.env, timeout=10)
+            text = "\n".join(done.stdout.decode("utf-8", "replace").split("\n")[:4]).rstrip()[:4000]
+            if text != self.status_text:
+                self.status_text = text
+                self.note("statusline", text=text)
+        except Exception as e:
+            if self.status_text != "":
+                self.status_text = ""
+                self.note("statusline", text="", error=str(e)[:200])
+        finally:
+            self.status_lock.release()
+
     def run_shell(self, cmd):
         """A "!" command of the person: run here, shown in the pane, and told to Claude as
         the terminal does (bash-input / bash-stdout messages that start no turn)."""
@@ -1176,6 +1218,9 @@ class Daemon:
             self.note("reset", resume=resume or None, reason=cmd.get("reason"))
             self.spawn(resume or None)
             return {"ok": True, "meta": self.meta()}
+        if op == "statusline":
+            threading.Thread(target=self.run_status_line, args=(cmd.get("input") or {},), daemon=True).start()
+            return {"ok": True}
         if op == "rewind":
             # Back to before a message of the person: the files Claude changed since, the
             # conversation, or both. `dry` only says which files would change.

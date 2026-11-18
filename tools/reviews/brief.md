@@ -14,18 +14,29 @@ reached over ssh (or on the Mac itself).
   UI with a chained builder API (`div()`, `h_flex()`, `.child()`, `.when(cond, el => …)`,
   `.on_click((e, cx) => …)`, `cx.notify()` redraws, `cx.spawn(async cx => …)`,
   `cx.timer.after/every`). No DOM, no browser, no npm dependencies.
-  - `main.js` the pane (wiring, scripted commands, render), `composer.js` + `input.js` the
-    text box, `transcript.js` rows, `tools.js` what a tool call's row says (pure),
-    `store.js` a pure reducer from logged events to view state, `sheets.js` / `screens.js`
-    / `screens-text.js` what covers the transcript, `asks.js` permission and question
-    cards, `find.js` / `findbar.js`, `markdown.js`, `highlight.js`, `mermaid*.js`,
-    `states.js`, `notes.js`, `ui.js`, `transport.js` (talking to the daemon).
+  - `main.js` the pane (wiring, render), `commands.js` the one table of slash commands
+    and of scripted commands, `composer.js` + `input.js` the text box, `scroll.js` the
+    scroll state (pure; the kit has no scroll position), `transcript.js` rows,
+    `rowparts.js` what each row shows part by part (pure; the drawing and find both read
+    it), `tools.js` what a tool call's row says (pure), `store.js` a pure reducer from
+    logged events to view state, `sheet.js` the registry of what covers the transcript
+    with `sheets.js` / `screens.js` / `screens-text.js` adding to it, `asks.js` permission
+    and question cards, `find.js` / `findbar.js`, `format.js` every formatter,
+    `markdown.js`, `highlight.js`, `mermaid*.js`, `states.js`, `notes.js`, `ui.js`,
+    `transport.js` (talking to the daemon: `Session.ask` / `Session.far`).
+  - `agent.js` + `standin.js`: the pane as one of Herdr's agents. Herdr lists a terminal
+    as an agent, and a mod pane is none, so each pane keeps a small stand-in terminal (a
+    shell script fed through a fifo) with a zero-size block written into the machine's
+    layout document through `hc connect` (`doc.get` / `doc.set`).
   - `bridge.py` (python3, stdlib only): a daemon per pane on Claude's machine. It spawns
     `claude -p` in stream-json mode, appends every event to an append-only log
     (`~/.local/state/my-claude/slots/<slot>/events.jsonl`), takes commands on a unix socket
     (`handle(cmd)` by `op`), and has one-shot CLI commands the pane runs by remote exec.
     `tail.py` is the tiny long-poll log reader.
-- `test/*.mjs`: `node --test test/` (pure parts, driven by `fixtures/*.jsonl`).
+- `test/*.mjs`: `node --test test/` (pure parts and the real view driven in node against
+  stand-ins in `test/stubs/`, with `fixtures/*.jsonl`); `test/test_bridge.py`:
+  `python3 -m unittest discover -s test -p 'test_*.py'`; `tools/lint.sh` (names that do
+  not exist, unused imports).
 - `PLAN.md`: architecture and file table. `LOG.md`: every finding about the UI kit's
   limits and Claude Code's host protocol (read the parts that touch your lens before
   calling something a defect: several odd-looking mechanisms are there because the kit
@@ -40,8 +51,9 @@ reached over ssh (or on the Mac itself).
 - Read-only. Do not edit, commit, or create files in the repo. Do not start the app, a
   sandbox, a daemon or `claude`; do not send anything to a running daemon or socket; do
   not touch `~/.claude`, `~/.config`, or anything on another machine; no network.
-  You may run `node --test test/`, `python3 -m py_compile mod/bridge.py mod/tail.py`,
-  and read-only shell (`grep`, `wc`, `git log/diff/show`).
+  You may run the tests and the lint above, `python3 -m py_compile mod/*.py`, small
+  node or python one-liners that import the pure modules (no files written outside
+  `/tmp`), and read-only shell (`grep`, `wc`, `git log/diff/show`).
 - Report only what you can point at: file:line, and why it is a problem here, for this
   program, used this way. Mark what you could not confirm as "unverified".
 - Do not repeat what the code's own comments or LOG.md already explain as a known limit,

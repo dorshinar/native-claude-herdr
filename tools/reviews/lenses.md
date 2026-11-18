@@ -16,25 +16,34 @@ again, until a pass comes back clean. Reviews run in subagents; so may fixes.
    `~/.claude` (one agent's probe once wrote to the real settings file).
 3. Collect the findings in `tools/reviews/findings.md` (one line each, `[ ]`), fix them
    (tests first for anything a refactor could break), mark `[x]`, or `[-]` with the reason.
-4. `node --test test/`, `python3 -m unittest discover -s test -p 'test_*.py'`, the sandbox
+4. `tools/lint.sh`, `node --test test/`, `python3 -m unittest discover -s test -p 'test_*.py'`, the sandbox
    (`tools/sandbox.sh sync`, look at the thing), then `tools/install.sh`.
 5. Next pass. Clean means: no reviewer reports a real defect.
 
 ## Lenses
 
 - **bugs-daemon**: correctness of `mod/bridge.py`, `mod/tail.py`, `mod/send.py`,
-  `mod/transport.js`, `mod/screens.js`, `mod/screens-text.js`: anything written or sent the
+  `mod/transport.js`, `mod/commands.js`, `mod/sheet.js`, `mod/screens.js`,
+  `mod/screens-text.js`: anything written or sent the
   person did not ask for, command execution, paths from ids, secrets shown or logged,
   threads and state, what wakes a sleeping conversation or starts a second process.
-- **bugs-rows**: `mod/store.js`, `mod/tools.js`, `mod/transcript.js`, `mod/states.js`,
-  `mod/notes.js`: the same conversation arriving live, as a snapshot and as history must
+- **bugs-rows**: `mod/store.js`, `mod/tools.js`, `mod/transcript.js`, `mod/rowparts.js`,
+  `mod/format.js`, `mod/states.js`, `mod/notes.js`: the same conversation arriving live, as a snapshot and as history must
   give the same rows; rows drawn while a tool's input still streams (every `input.*` may be
   missing); notices shown twice or never; maps that only grow; cache keys.
-- **bugs-pane**: `mod/main.js`, `mod/composer.js`, `mod/input.js`, `mod/find.js`,
-  `mod/findbar.js`, `mod/asks.js`, `mod/sheets.js`: redraw loops, the scroll state as a
+- **bugs-pane**: `mod/main.js`, `mod/scroll.js`, `mod/composer.js`, `mod/input.js`,
+  `mod/find.js`, `mod/findbar.js`, `mod/asks.js`, `mod/sheets.js`: redraw loops, the scroll state as a
   whole (stuck away from the end, yanked while reading), find and prompt search, cards and
   keys (can anything but the person's own key approve), drafts lost or sent by mistake,
   acting on the wrong pane.
+- **agent**: `mod/agent.js`, `mod/standin.js` and their lines in `main.js`: the pane as
+  one of Herdr's agents through a stand-in terminal and a block written into the layout
+  document. Can a write damage the person's window or layout (the whole document is
+  written; another writer in between; a shape not seen before); stand-ins left behind or
+  made twice (two windows, a reload, a restart, a closed tab); the shell script and its
+  fifo (quoting, what a title or folder can inject, modes, macOS `/bin/sh`); focus loops
+  between the stand-in and the pane; keys taken from the app; what other mods see
+  (`terminals()`, `panes()`, `agents()`); cost per tick; remote machines (id prefixes).
 - **thermo**: load the skill `frontend-skills:thermo-nuclear-code-quality-review` and apply
   its bar to `mod/` (drop what only fits React or the Wiz monorepo): giant files, god
   objects, chains grown by accretion, scattered state machines, duplication, leftovers. For

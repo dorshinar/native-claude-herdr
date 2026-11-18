@@ -13,13 +13,13 @@
 
 ## Thermo
 [x] T1 find.js is a hand copy of toolBody: shared rowparts (caps, ids), none/findings/links cases → mod/rowparts.js: the drawing and find read the same parts
-[ ] T2 control callers treat "no answer" differently: Session.ask()/far() used everywhere; prompts pending forever
+[x] T2 control callers treat "no answer" differently: Session.ask()/far() used everywhere; prompts pending forever → Session.ask / Session.far, whyNot; control() gone
 [x] T3 scroll state: one owner (scroll.js) with follow/detach/wheel/page/holdAt/window + tests → mod/scroll.js (pure Scroll class, v.pos) + test/scroll.test.mjs, test/drive.mjs
 [x] T4 bridge: one start_over(); rewind-to-first keeps opts.resume; fix tools/scenario.py (ensure without --spawn)
-[ ] T5 three generations of sheet → one registry
-[ ] T6 slash command in three files → commands.js table; rename SCREENS
-[ ] T7 pure formatters copied (short/flat/count/cut/span/baseName/strip) → format.js; header shortens with Mac home
-[ ] T8 leftovers: trace, pill, stampOf, ensure(extra), op raw, --restart, orphan comments, VERBS name
+[x] T5 three generations of sheet → one registry → mod/sheet.js registry (26 sheets), one openSheet
+[x] T6 slash command in three files → commands.js table; rename SCREENS → mod/commands.js (42 commands, scripted table); TERMINAL_ONLY
+[x] T7 pure formatters copied (short/flat/count/cut/span/baseName/strip) → format.js; header shortens with Mac home → mod/format.js; shortPath with the daemon's home
+[x] T8 leftovers: trace, pill, stampOf, ensure(extra), op raw, --restart, orphan comments, VERBS name
 
 ## UX and docs
 [x] U1 Shift+Tab order: plan → bypass → auto → default as Claude Code; test nextMode
@@ -128,7 +128,7 @@
 [x] F8 one argv string over 131,072 bytes is refused: a message over ~98 KB cannot be sent → large payloads as a file
 [x] F9 v.cache never shrinks → drop the oldest past 2,000
 [x] F10a foldRuns scans all rows every frame → cached under the last row
-[ ] F10b composer builds three closed picker lists every frame
+[x] F10b composer builds three closed picker lists every frame → built only while open
 [x] F10c read_history: offsets in the first pass, only the shown lines read whole (186 MB file: 2.7 s → 1.2 s, no whole file in memory)
 [-] S10 prompts visible in ps: declined (second round trip per message on a single-user machine); large payloads go by file with F8
 
@@ -141,3 +141,12 @@
 [ ] SC6 foldRuns cache sees a change to an earlier row only when the next row arrives
 [ ] SC7 find reads a diagram's source; turn footers and error help text are not searched
 [ ] SC8 scrollbar drags are invisible to the pane (kit: no scroll position)
+
+## Found by the tables refactor and the agents work (pass 2 picks these up)
+[ ] TB1 tool rows shorten paths by the path's shape, not by session.home
+[ ] TB2 a sheet showing "asleep" does not refresh when the conversation comes back
+[ ] AG1 pane.go stops on the stand-in, then bounces to the native pane
+[ ] AG2 8 px gap at the tab's edge beside the zero-size block
+[ ] AG3 a mod that names a space from its first terminal's folder reads the stand-in's (wrong when Claude and the space are on different machines)
+[ ] AG4 after an app restart a pane's status is stale until its tab is first shown
+[ ] AG5 unverified: the real Mac to cloudtop hop; macOS /bin/sh running the stand-in's script

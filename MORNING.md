@@ -83,7 +83,7 @@ The pane's own commands (`/help` lists them): `/clear /resume /model /mode /effo
 - **`/exit`** puts the conversation to sleep (its process ends); the next message wakes it.
 - **Rows checked against real calls**: a notebook cell edit is a diff, cron jobs
   (schedule, list, cancel), an MCP tool's JSON, MCP resources, a workflow with its phases
-  and agents (live; a conversation opened again later shows only that it finished), hooks
+  and agents (also in a conversation opened again later: read from the run's folder), hooks
   that block a tool or a prompt. A turn a schedule started says so.
 - **Watches.** A `Monitor`'s events wake Claude with nothing in the stream to say why; the
   pane reads them from the session's file and shows each ("Watch for …: tick 2") before
@@ -153,8 +153,11 @@ Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 piece
 ## Known gaps
 
 - Herdr's sidebar does not know a native pane's status. Herdr counts only terminals with
-  panes; the pane publishes `shared("my-claude.status")[slot]` so `my-spaces` could read it
-  (a change in your mod, not done).
+  panes; the pane publishes `shared("my-claude.status")[slot] = { status, space, tab, … }`
+  with Herdr's own words (working, blocked, done until looked at, idle) and removes it when
+  it closes. `my-spaces` would need about ten lines: a `statusOf(w)` that takes the
+  strongest of `w.status` and the entries whose `space` is `w.id`, used in the three places
+  that read `w.status` now. Your mod: say the word and I do it.
 - Not built: vim mode. No list of MCP resources in `@` (the protocol gives a host none;
   `@server:uri` typed by hand works, Claude reads it with its tool). WebSearch rows could not
   be tried (no web search on Vertex here), plan rate limits neither (they show in `/usage`

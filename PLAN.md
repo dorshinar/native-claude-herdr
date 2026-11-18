@@ -107,8 +107,6 @@ Third round (2026-11-18): `/skills`, `/agents`, `/cd`, `/add-dir`, `/worktree`, 
    UI lines (a plugin that sends them), WebSearch and plan limits (not on Vertex), an auth
    failure, `request_user_dialog`, Cmd+V on the Mac itself.
 4. Vim mode (the only feature not built).
-5. A workflow's agents in a conversation opened again: the progress is not in the session
-   file; the run's folder (`transcriptDir` in the tool result) has it.
 
 Frame cost was measured again (2026-11-18): 3 to 5 ms a frame while a 150-line answer
 streams, 10 to 14 ms for a frame that draws every row anew. Nothing to do there.

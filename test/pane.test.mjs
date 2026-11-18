@@ -208,3 +208,24 @@ test('a pick from a list closes it and is carried out', async () => {
   assert.equal(c.picker, null);
   assert.deepEqual(far.sent(), ['control set_permission_mode wait=15']);
 });
+
+test('a refused mode does not come back with the log: what was asked is not what is', async () => {
+  const { apply } = await import('../mod/store.js');
+  farSide({ control: { set_permission_mode: REFUSED('auto mode unavailable for this model'), set_model: REFUSED('no such model') } });
+  const { v, cx } = await realPane();
+  const s = v.session.state;
+  s.session.mode = 'bypassPermissions';
+  s.session.model = 'claude-old';
+  await v.setMode('auto', cx);
+  await v.setModel('opus', cx);
+  // The daemon's log says the same a moment later: the requests, then the refusals.
+  let seq = 0;
+  const log = (k, d) => apply(s, { s: (seq += 1), t: seq, k, d });
+  log('u', { type: 'control_request', request_id: 'a', request: { subtype: 'set_permission_mode', mode: 'auto' } });
+  log('c', { type: 'control_response', response: { subtype: 'error', request_id: 'a', error: 'no' } });
+  log('u', { type: 'control_request', request_id: 'b', request: { subtype: 'set_model', model: 'opus' } });
+  log('c', { type: 'control_response', response: { subtype: 'error', request_id: 'b', error: 'no' } });
+  assert.equal(s.session.mode, 'bypassPermissions');
+  assert.equal(s.session.model, 'claude-old');
+  assert.equal(s.session.pendingModel, null);
+});

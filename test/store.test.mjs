@@ -190,3 +190,31 @@ test("a start says the home folder of Claude's machine, and a later start withou
   assert.equal(state.session.home, '/data/dor');
   assert.equal(createState().session.home, null);
 });
+
+test('a mode or a model asked for is the session\'s only once Claude Code said so', () => {
+  const state = createState();
+  feed(state, { type: 'system', subtype: 'init', permissionMode: 'default', model: 'claude-old' });
+  const ask = (id, request) => feed(state, { type: 'control_request', request_id: id, request }, 'u');
+  const answer = (id, response) =>
+    feed(state, { type: 'control_response', response: { subtype: 'success', request_id: id, response } });
+  const refuse = id =>
+    feed(state, { type: 'control_response', response: { subtype: 'error', request_id: id, error: 'no' } });
+  // Asked: not yet the mode. Refused: never was.
+  ask('1', { subtype: 'set_permission_mode', mode: 'auto' });
+  assert.equal(state.session.mode, 'default');
+  refuse('1');
+  assert.equal(state.session.mode, 'default');
+  ask('2', { subtype: 'set_permission_mode', mode: 'plan' });
+  answer('2', { mode: 'plan' });
+  assert.equal(state.session.mode, 'plan');
+  // A model: shown as asked for until the answer; a refusal leaves the one before.
+  ask('3', { subtype: 'set_model', model: 'opus' });
+  assert.equal(state.session.pendingModel, 'opus');
+  refuse('3');
+  assert.equal(state.session.pendingModel, null);
+  assert.equal(state.session.model, 'claude-old');
+  ask('4', { subtype: 'set_model', model: 'haiku' });
+  answer('4', { model: 'claude-haiku-9' });
+  assert.equal(state.session.pendingModel, null);
+  assert.equal(state.session.model, 'claude-haiku-9');
+});

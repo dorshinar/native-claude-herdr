@@ -1498,12 +1498,27 @@ export function dropAsk(state, id, why, at) {
 
 function controlResponse(state, resp) {
   const r = resp.response;
-  if (resp.subtype !== 'success' || !r || typeof r !== 'object') return;
+  const answered = resp.subtype === 'success' && r && typeof r === 'object';
   // Answers share field names across requests (`mode`, `agents`, `models`): only the
   // answers to these requests say something about the session itself. An answer whose
   // request was not seen (an older log) is taken for `initialize` when it looks like one.
-  const asked = state.requests.get(resp.request_id) ?? (Array.isArray(r.commands) && r.models ? 'initialize' : null);
+  const asked =
+    state.requests.get(resp.request_id) ??
+    (answered && Array.isArray(r.commands) && r.models ? 'initialize' : null);
   state.requests.delete(resp.request_id);
+  // A model asked for is shown as such until its answer: then it is the session's, or it
+  // was refused and the one before stands.
+  if (asked === 'set_model') {
+    state.session.pendingModel = null;
+    if (answered && typeof r.model === 'string') {
+      state.session.model = r.model;
+      state.session.modelUsed = null;
+    }
+    return;
+  }
+  if (!answered) return;
+  // A mode is the session's once Claude Code said so: one that was only asked for (and
+  // refused, or never answered) is not shown as the mode.
   if (asked === 'set_permission_mode') {
     if (PERMISSION_MODES.has(r.mode)) state.session.mode = r.mode;
     return;
@@ -1627,8 +1642,6 @@ function fromPane(state, d, at) {
       state.requests.set(d.request_id, req.subtype);
       if (state.requests.size > 200) state.requests.delete(state.requests.keys().next().value);
     }
-    if (req.subtype === 'set_permission_mode' && req.mode)
-      state.session.mode = req.mode;
     if (req.subtype === 'set_model')
       state.session.pendingModel = req.model ?? null;
     if (req.subtype === 'interrupt') state.run.stopping = true;

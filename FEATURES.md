@@ -16,7 +16,7 @@ the TUI's own behaviour, and my-composer.
 | A3 | Resume a session by id; history shown from the transcript file | P0 | done |
 | A4 | Resume picker: sessions of this folder with title, first prompt, age, size | P1 | done |
 | A5 | `/clear`: new session, old one stays resumable | P1 | done |
-| A6 | Continue most recent session of the folder | P1 | part |
+| A6 | Continue the most recent session of the folder (`/continue`) | P1 | done |
 | A7 | Fork session (`/fork`, or from a message in `/rewind`) | P2 | done |
 | A8 | Rename session; title shown in the header (`session_title_changed`) | P1 | done |
 | A9 | Hand-off: open this session in a terminal (`claude --resume`), and the reverse | P1 | done |
@@ -47,7 +47,7 @@ the TUI's own behaviour, and my-composer.
 | B14 | Effort / thinking level picker (`/effort`, `set_max_thinking_tokens`) | P1 | done |
 | B15 | Prompt suggestions (`prompt_suggestion`): ghost text, Tab accepts | P2 | done |
 | B16 | Argument hint for the command being typed | P1 | done |
-| B17 | `@agent` mentions, MCP resource mentions | P3 | later |
+| B17 | `@agent-<name>` mentions in the `@` list; MCP resource mentions not built | P3 | part |
 | B18 | Large paste folding (`[Pasted text +N lines]`) | P2 | done |
 | B19 | Side question (`/btw`) without touching the conversation | P3 | later |
 | B20 | Vim mode, custom keybindings | P3 | later |
@@ -131,7 +131,7 @@ the TUI's own behaviour, and my-composer.
 | F7 | Connection state: connecting, live, reconnecting, offline (with last error) | P0 | done |
 | F8 | Session info: id, version, tools, plugins, skills, agents, memory paths | P2 | done |
 | F9 | Status line (the user's `statusLine` command, run on Claude's machine, in its colours) | P3 | done |
-| F10 | VCS state changes (branch in header refreshes) | P2 | later |
+| F10 | Git branch in the header, refreshed after each turn | P2 | done |
 
 ## G. Slash commands
 

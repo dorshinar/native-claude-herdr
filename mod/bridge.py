@@ -320,8 +320,9 @@ KEEP_HISTORY_KEYS = (
 )
 
 
-def read_history(path, limit=600):
-    """The active chain of a transcript, oldest first: user, assistant and system lines."""
+def read_history(path, limit=600, leaf=None):
+    """The active chain of a transcript, oldest first: user, assistant and system lines.
+    `leaf` names the chain's last entry when it is not the file's last line (a rewind)."""
     entries = {}
     links = {}  # uuid -> parent, for every line of the chain, shown or not
     order = []
@@ -362,7 +363,7 @@ def read_history(path, limit=600):
     # Walk back from the last line: abandoned branches (rewinds) fall out.
     chain = []
     seen = set()
-    at = order[-1]
+    at = leaf if leaf in links else order[-1]
     while at and at in links and at not in seen:
         seen.add(at)
         if at in entries:
@@ -376,6 +377,28 @@ def read_history(path, limit=600):
     for e in chain[cut:]:
         out.append({k: e[k] for k in KEEP_HISTORY_KEYS if k in e})
     return out, extras
+
+
+def parent_of(path, uuid):
+    """The chain entry before the one with this uuid: None when it is the first, False when
+    the file does not have it."""
+    if not path or not uuid:
+        return False
+    needle = '"uuid":"%s"' % uuid
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if needle not in line:
+                    continue
+                try:
+                    e = json.loads(line)
+                except Exception:
+                    continue
+                if e.get("uuid") == uuid:
+                    return e.get("parentUuid") or e.get("logicalParentUuid") or None
+    except OSError:
+        pass
+    return False
 
 
 def first_text(message):
@@ -655,6 +678,7 @@ class Daemon:
         self.stopping = False
         self.exit = None
         self.spawns = 0
+        self.fork_next = False  # the next start of Claude forks the session it resumes
         self.up = threading.Event()  # set once claude was started, or could not be
         self.busy_since = None
         self.background = 0
@@ -720,8 +744,12 @@ class Daemon:
             argv += ["--prompt-suggestions", "true"]
         if resume:
             argv += ["--resume", resume]
-            if o.get("fork"):
+            # A rewound conversation ends at `at` until something new is said after it.
+            if o.get("at"):
+                argv += ["--resume-session-at", o["at"]]
+            if self.fork_next:
                 argv.append("--fork-session")
+            self.fork_next = False
         elif o.get("continue"):
             argv.append("--continue")
         for flag, key in (("--model", "model"), ("--permission-mode", "mode"), ("--effort", "effort"), ("--name", "name")):
@@ -739,12 +767,17 @@ class Daemon:
         self.up.clear()
         self.exit = None
         if resume:
-            self.replay_history(resume)
+            self.replay_history(resume, self.opts.get("at"))
+        else:
+            self.opts.pop("at", None)
         if self.env is None:
             self.env, self.env_from = login_env()
             self.say("environment from %s, PATH has %d entries" % (self.env_from, len(self.env.get("PATH", "").split(":"))))
         argv = self.argv(resume)
         env = dict(self.env)
+        # File checkpoints, so that code can be rewound to before a message (off by default
+        # for a headless session).
+        env.setdefault("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "1")
         for key, value in (self.opts.get("env") or {}).items():
             env[str(key)] = str(value)
         self.note("spawn", argv=argv[1:], cwd=self.cwd, resume=resume, claude=argv[0], env_from=self.env_from)
@@ -774,12 +807,12 @@ class Daemon:
         if resume:
             self.control({"subtype": "get_context_usage"}, quiet="context")
 
-    def replay_history(self, session_id):
+    def replay_history(self, session_id, leaf=None):
         path = find_transcript(session_id, self.cwd)
         if not path:
             self.note("history", session_id=session_id, found=False, count=0)
             return
-        entries, extras = read_history(path)
+        entries, extras = read_history(path, leaf=leaf)
         self.note("history_begin", session_id=session_id, count=len(entries), path=path)
         for e in entries:
             self.log.append("h", e, limit=16000)
@@ -941,6 +974,9 @@ class Daemon:
         elif t == "result":
             if self.state != "requires_action":
                 self.state = "idle"
+            # A turn after a rewind: the session's file now ends on the new branch.
+            if msg.get("num_turns"):
+                self.opts.pop("at", None)
             changed = True
         self.log.append("c", msg)
         if t == "control_request":
@@ -1125,18 +1161,54 @@ class Daemon:
             return {"ok": True}
         if op == "restart":
             self.kill_claude()
-            for key in ("model", "mode", "effort", "name", "fork", "continue", "args", "add_dirs"):
+            for key in ("model", "mode", "effort", "name", "continue", "args", "add_dirs"):
                 if key in cmd:
                     self.opts[key] = cmd[key]
             resume = cmd.get("resume", True)
             if resume is True:
                 resume = self.session_id
+            else:
+                self.opts.pop("at", None)
             if not resume:
                 self.session_id = None
                 self.title = None
+            self.fork_next = bool(cmd.get("fork")) and bool(resume)
             self.note("reset", resume=resume or None, reason=cmd.get("reason"))
             self.spawn(resume or None)
             return {"ok": True, "meta": self.meta()}
+        if op == "rewind":
+            # Back to before a message of the person: the files Claude changed since, the
+            # conversation, or both. `dry` only says which files would change.
+            uuid = cmd.get("uuid")
+            out = {"ok": True}
+            if cmd.get("dry") or cmd.get("code"):
+                answer = self.control({"subtype": "rewind_files", "user_message_id": uuid, "dry_run": bool(cmd.get("dry"))}, wait=30)
+                resp = answer.get("response") or {}
+                if answer.get("timeout"):
+                    return {"ok": False, "error": "no answer from Claude Code"}
+                out["files"] = resp.get("response") if resp.get("subtype") == "success" else None
+                if resp.get("subtype") != "success":
+                    out["files_error"] = resp.get("error") or "the files could not be rewound"
+                    if cmd.get("code") and not cmd.get("dry"):
+                        return {"ok": False, "error": out["files_error"]}
+                if cmd.get("dry"):
+                    return out
+            if cmd.get("conversation"):
+                parent = parent_of(find_transcript(self.session_id, self.cwd), uuid)
+                if parent is False:
+                    return {"ok": False, "error": "that message is not in the session's file yet"}
+                self.kill_claude()
+                self.fork_next = bool(cmd.get("fork")) and bool(parent)
+                if parent:
+                    self.opts["at"] = parent
+                else:
+                    self.opts.pop("at", None)
+                self.note("reset", resume=self.session_id if parent else None, reason="rewind", at=parent)
+                if not parent:
+                    self.session_id = None
+                    self.title = None
+                self.spawn(self.session_id if parent else None)
+            return out
         if op == "detach":
             self.detached_at = time.time()
             return {"ok": True}

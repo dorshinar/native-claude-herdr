@@ -14,7 +14,6 @@ const POLL_S = 12; // how long one tail waits there for news
 const BUSY_POLLS = 5; // tails kept waiting while Claude works: enough to cover a round trip
 let tailSource = null; // tail.py, read once: its source is what runs on the far machine
 const installed = new Map(); // machine → { path } once bridge.py is known to be there
-const installing = new Map();
 
 // Writes its second argument to the state folder as bridge-<hash>.py, or only says where it is.
 const BOOT = [
@@ -43,8 +42,9 @@ export function b64(text) {
 export function bridgePath(machine) {
   const had = installed.get(key(machine));
   if (had) return Promise.resolve(had.path);
-  if (installing.has(key(machine))) return installing.get(key(machine));
-  const work = (async () => {
+  // Every caller asks for itself: a pane that closes takes its pending calls with it, and
+  // nobody else may be left waiting on one of them. Installing twice does no harm.
+  return (async () => {
     const source = await readTextFile(`${appHome()}/mods/${MOD}/bridge.py`);
     if (!source) throw new Error("bridge.py is missing from the mod's folder");
     const hash = createHash('sha256').update(source).digest('hex').slice(0, 16);
@@ -68,12 +68,6 @@ export function bridgePath(machine) {
     installed.set(key(machine), { path });
     return path;
   })();
-  installing.set(key(machine), work);
-  work.then(
-    () => installing.delete(key(machine)),
-    () => installing.delete(key(machine))
-  );
-  return work;
 }
 
 // One bridge command; its stdout.
@@ -208,6 +202,35 @@ export class Session {
     this.arrivals = []; // when pieces of the log arrived: how smooth the stream is
     this.onChange = null;
     this.starting = null;
+    this.calls = new Set(); // calls to the far side that are still out, each with a deadline
+  }
+
+  // A call to the far side can be lost for good (the app cancels a mod's pending calls
+  // when one of its panes closes, or the mod is saved): nothing resolves, nothing rejects.
+  // `guard` gives every call a deadline of its own, kept by `tick` (the pane's clock).
+  guard(promise, ms, what) {
+    return new Promise((resolve, reject) => {
+      const call = { due: Date.now() + ms, reject, what };
+      this.calls.add(call);
+      promise.then(
+        value => {
+          this.calls.delete(call);
+          resolve(value);
+        },
+        error => {
+          this.calls.delete(call);
+          reject(error);
+        }
+      );
+    });
+  }
+
+  tick(now = Date.now()) {
+    for (const call of [...this.calls]) {
+      if (now < call.due) continue;
+      this.calls.delete(call);
+      call.reject(new Error(`no answer (${call.what})`));
+    }
   }
 
   // Starts the daemon when it is not running. Safe to call again.
@@ -223,7 +246,11 @@ export class Session {
     if (extra?.fresh) args.push('--fresh');
     if (extra?.restart) args.push('--restart');
     this.starting = (async () => {
-      const reply = await bridgeJson(this.machine, args, 60000);
+      const reply = await this.guard(
+        bridgeJson(this.machine, args, 60000),
+        66000,
+        'starting the session'
+      );
       if (reply.error) throw new Error(reply.error);
       if (reply.start) {
         await this.launch(reply);
@@ -252,7 +279,11 @@ export class Session {
     if (this.peeked || this.resume) return false;
     this.peeked = true;
     try {
-      const status = await bridgeJson(this.machine, ['status', this.slot], 20000);
+      const status = await this.guard(
+        bridgeJson(this.machine, ['status', this.slot], 8000),
+        10000,
+        'status'
+      );
       return (
         status.alive === false &&
         status.meta?.state === 'stopped' &&
@@ -271,13 +302,13 @@ export class Session {
     if (this.machine) base.push('--on', this.machine);
     if (reply.cwd) base.push('--cwd', reply.cwd);
     const args = [...base, '--', ...reply.start.argv];
-    let result = await hc(args);
+    let result = await this.guard(hc(args), 40000, 'hc run');
     if (result.code !== 0 && /name|taken|exists|unique/i.test(result.stderr + result.stdout)) {
       // A terminal of that name is still there with a dead daemon inside: it goes first.
       const address = this.machine ? `${this.machine}/${reply.name}` : reply.name;
-      await hc(['kill', '--json', address]).catch(() => null);
-      await hc(['rm', '--json', address]).catch(() => null);
-      result = await hc(args);
+      await this.guard(hc(['kill', '--json', address]), 20000, 'hc kill').catch(() => null);
+      await this.guard(hc(['rm', '--json', address]), 20000, 'hc rm').catch(() => null);
+      result = await this.guard(hc(args), 40000, 'hc run');
     }
     if (result.code !== 0) {
       const said = (result.stderr || result.stdout).trim();
@@ -298,6 +329,7 @@ export class Session {
     // ends the next time it wakes.
     const mine = (this.generation = (this.generation ?? 0) + 1);
     this.lastPollAt = Date.now();
+    this.starting = null; // a start the loop before this one never heard back from
     let failures = 0;
     for (;;) {
       if (this.closed || mine !== this.generation) return;
@@ -313,7 +345,11 @@ export class Session {
           // A daemon that was just started may not have written its first line yet.
           const fresh = Date.now() - (this.launchedAt ?? 0) < 25000;
           this.phase = 'snapshot';
-          const first = await tail(this.machine, this.slot, 0, { wait: fresh ? 3 : 0 });
+          const first = await this.guard(
+            tail(this.machine, this.slot, 0, { wait: fresh ? 3 : 0 }),
+            38000,
+            'reading the log'
+          );
           if (this.closed || mine !== this.generation) return;
           this.lastPollAt = Date.now();
           this.snapshotAt = Date.now();
@@ -358,7 +394,11 @@ export class Session {
       const id = (serial += 1);
       inflight.set(
         id,
-        tail(this.machine, this.slot, this.offset, { wait: POLL_S, client }).then(
+        this.guard(
+          tail(this.machine, this.slot, this.offset, { wait: POLL_S, client }),
+          (POLL_S + 34) * 1000,
+          'reading the log'
+        ).then(
           result => ({ id, ...result }),
           error => ({ id, error })
         )
@@ -453,15 +493,19 @@ export class Session {
   // One command for the daemon; restarts a daemon that is gone, once.
   async send(cmd, timeout = 30000, { revive = true } = {}) {
     const args = ['send', this.slot, b64(JSON.stringify(cmd))];
-    let reply = await bridgeJson(this.machine, args, timeout);
+    let reply = await this.guard(
+      bridgeJson(this.machine, args, timeout),
+      timeout + 6000,
+      'sending'
+    );
     if (reply.dead && !revive) return reply;
     if (reply.dead) {
       await this.ensure();
       this.wake?.();
-      reply = await bridgeJson(
-        this.machine,
-        [...args, '--wait-sock', '20'],
-        timeout + 20000
+      reply = await this.guard(
+        bridgeJson(this.machine, [...args, '--wait-sock', '20'], timeout + 20000),
+        timeout + 26000,
+        'sending'
       );
     }
     if (reply.ok === false)

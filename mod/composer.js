@@ -73,9 +73,9 @@ function bindKeys(cx) {
 const SCREENS = new Set([
   'add-dir', 'agents', 'bug', 'chrome', 'diff', 'doctor', 'feedback', 'hooks', 'ide',
   'install-github-app', 'login', 'logout', 'memory', 'mobile', 'plugin', 'plugins', 'powerup',
-  'privacy-settings', 'release-notes', 'remote-env', 'rewind', 'checkpoint', 'sandbox', 'skills',
-  'stats', 'statusline', 'teleport', 'terminal-setup', 'theme', 'todos', 'undo', 'vim',
-  'workflows', 'permissions', 'allowed-tools', 'branch', 'btw',
+  'privacy-settings', 'release-notes', 'remote-env', 'sandbox', 'skills',
+  'stats', 'statusline', 'teleport', 'terminal-setup', 'theme', 'todos', 'vim',
+  'workflows', 'permissions', 'allowed-tools', 'btw',
 ]);
 
 export const LOCAL = [
@@ -115,6 +115,20 @@ export const LOCAL = [
   {
     name: 'terminal',
     description: 'Continue this conversation in a terminal beside the pane',
+    hint: '',
+    local: true,
+  },
+  {
+    name: 'rewind',
+    aliases: ['checkpoint', 'undo'],
+    description: 'Go back to before one of your messages: code, conversation or both',
+    hint: '',
+    local: true,
+  },
+  {
+    name: 'fork',
+    aliases: ['branch'],
+    description: 'Continue in a copy of this conversation; this one stays in /resume',
     hint: '',
     local: true,
   },

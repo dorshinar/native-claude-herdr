@@ -417,7 +417,52 @@ export function userBubble(v, row, { pending, queued } = {}) {
               .child(note)
           )
         )
+        // Quiet until pointed at: copy the message, or go back to before it.
+        .when(!note && Boolean(row.uuid) && Boolean(row.text) && !row.bash, el =>
+          el.child(
+            h_flex()
+              .pr(2)
+              .gap(2)
+              .child(
+                bubbleAction(
+                  v,
+                  `${v.key}-ucopy-${row.id}`,
+                  v.copied === `u:${row.id}` ? 'check' : 'copy',
+                  'Copy',
+                  (_e, cx) => v.copy(`u:${row.id}`, row.text, cx)
+                )
+              )
+              .when(!row.slash, a =>
+                a.child(
+                  bubbleAction(
+                    v,
+                    `${v.key}-urewind-${row.id}`,
+                    'undo',
+                    'Go back to before this message',
+                    (_e, cx) => v.openRewind(cx, row)
+                  )
+                )
+              )
+          )
+        )
     );
+}
+
+function bubbleAction(v, id, name, tip, onClick) {
+  const t = v.t;
+  return div()
+    .id(id)
+    .size(18)
+    .flex()
+    .items_center()
+    .justify_center()
+    .rounded(4)
+    .cursor_pointer()
+    .text_color(alpha(t.dim, 0.55))
+    .hover(s => s.bg(t.hover).text_color(t.foreground))
+    .tooltip(tip)
+    .on_click(onClick)
+    .child(icon(name, 11));
 }
 
 function thumb(v, img, id) {

@@ -614,6 +614,190 @@ function usageSheet(v, t) {
     );
 }
 
+// -- rewind --------------------------------------------------------------------------------------
+
+// The person's own messages a conversation can go back to, newest first.
+export function rewindTargets(state) {
+  return state.items
+    .filter(r => r.kind === 'user' && r.uuid && !r.slash && !r.bash)
+    .slice(-40)
+    .reverse();
+}
+
+export const REWINDS = [
+  ['both', 'Restore code and conversation', 'Files and conversation as they were before this message'],
+  ['conversation', 'Restore conversation', 'Forget this message and what followed; files stay as they are'],
+  ['code', 'Restore code', 'Undo the file changes since this message; the conversation stays'],
+  ['fork', 'Fork from here', 'Continue from before this message in a copy; this conversation stays in /resume'],
+];
+
+// Which of the choices make sense for what the dry run found.
+export function rewindChoices(r) {
+  const changed = (r?.files?.filesChanged ?? []).length > 0;
+  const can = Boolean(r?.files?.canRewind) && changed;
+  return REWINDS.map(([key, label, hint]) => ({
+    key,
+    label,
+    hint,
+    off: (key === 'both' || key === 'code') && !can,
+  }));
+}
+
+function rewindSheet(v, t) {
+  const r = v.rewind;
+  if (!r) {
+    const list = rewindTargets(v.session.state);
+    if (!list.length) return quiet(t, 'Nothing to go back to yet.');
+    return v_flex()
+      .w_full()
+      .child(
+        div()
+          .px(12)
+          .pt(10)
+          .pb(6)
+          .text_size(SIZE.tiny)
+          .text_color(t.dim)
+          .child('Go back to before which message?')
+      )
+      .children(
+        list.map((row, index) =>
+          h_flex()
+            .id(`${v.key}-rw-${index}`)
+            .w_full()
+            .min_h(34)
+            .px(12)
+            .py(5)
+            .gap(10)
+            .items_center()
+            .cursor_pointer()
+            .border_b(1)
+            .border_color(alpha(t.line, 0.5))
+            .when(index === v.sheetPick, el => el.bg(t.selected))
+            .hover(st => st.bg(t.hover))
+            .on_click((_e, cx) => v.openRewind(cx, row))
+            .child(icon('undo', 12, t.dim))
+            .child(
+              div()
+                .flex_1()
+                .min_w(0)
+                .truncate()
+                .text_size(SIZE.small)
+                .text_color(t.foreground)
+                .child(oneLine(row.text || '(pictures)', 150))
+            )
+            .child(
+              div()
+                .flex_none()
+                .text_size(SIZE.tiny)
+                .text_color(t.muted)
+                .child(row.at ? ago(row.at) : '')
+            )
+        )
+      );
+  }
+  const files = r.files;
+  const changed = files?.filesChanged ?? [];
+  const cwd = v.cwd ? `${v.cwd}/` : '';
+  const names = changed
+    .slice(0, 6)
+    .map(f => (cwd && f.startsWith(cwd) ? f.slice(cwd.length) : f))
+    .join(', ');
+  const found =
+    files === null
+      ? 'Looking at what changed since…'
+      : r.error
+        ? `Code cannot be restored: ${r.error}`
+        : !files.canRewind
+          ? 'There is no file checkpoint for this message.'
+          : !changed.length
+            ? 'No files changed since this message.'
+            : `${changed.length} ${changed.length === 1 ? 'file' : 'files'} changed since: ${names}${changed.length > 6 ? '…' : ''}  (+${files.insertions ?? 0} −${files.deletions ?? 0})`;
+  return v_flex()
+    .w_full()
+    .p(12)
+    .gap(8)
+    .child(
+      v_flex()
+        .w_full()
+        .px(10)
+        .py(6)
+        .rounded(8)
+        .bg(t.codeBg)
+        .border_1()
+        .border_color(t.line)
+        .child(
+          div()
+            .text_size(SIZE.tiny)
+            .text_color(t.dim)
+            .child('Back to before this message')
+        )
+        .child(
+          div()
+            .text_size(SIZE.small)
+            .text_color(t.foreground)
+            .child(oneLine(r.text || '(pictures)', 260))
+        )
+    )
+    .child(
+      div()
+        .text_size(SIZE.tiny)
+        .text_color(r.error ? t.warn : t.muted)
+        .child(found)
+    )
+    .children(
+      rewindChoices(r).map((c, index) =>
+        h_flex()
+          .id(`${v.key}-rw-do-${c.key}`)
+          .w_full()
+          .min_h(40)
+          .px(10)
+          .py(5)
+          .gap(10)
+          .items_center()
+          .rounded(8)
+          .border_1()
+          .border_color(t.line)
+          .when(c.off, el => el.opacity(0.45))
+          .when(!c.off, el =>
+            el
+              .cursor_pointer()
+              .hover(st => st.bg(t.hover))
+              .on_click((_e, cx) => cx.spawn(async cx => v.doRewind(c.key, cx)))
+          )
+          .child(
+            div()
+              .size(18)
+              .flex()
+              .flex_none()
+              .items_center()
+              .justify_center()
+              .rounded(4)
+              .bg(t.selected)
+              .text_size(SIZE.tiny)
+              .text_color(t.muted)
+              .child(String(index + 1))
+          )
+          .child(
+            v_flex()
+              .flex_1()
+              .min_w(0)
+              .child(
+                div()
+                  .text_size(SIZE.small)
+                  .text_color(t.foreground)
+                  .child(c.label)
+              )
+              .child(
+                div().text_size(SIZE.tiny).text_color(t.dim).child(c.hint)
+              )
+          )
+          .when(v.rewindBusy === c.key, el =>
+            el.child(icon('spinner', 13, t.accent).spin(900))
+          )
+      )
+    );
+}
+
 // -- what fills the context ----------------------------------------------------------------------
 
 function contextSheet(v, t) {
@@ -808,7 +992,9 @@ export function sheetView(v, t) {
             ? usageSheet(v, t)
             : v.sheet === 'context'
               ? contextSheet(v, t)
-              : helpSheet(v);
+              : v.sheet === 'rewind'
+                ? rewindSheet(v, t)
+                : helpSheet(v);
   return frame(v, t, SHEETS[v.sheet] ?? '', body);
 }
 
@@ -816,6 +1002,25 @@ export function sheetKey(v, e, cx) {
   if (e.key === 'escape') {
     cx.stop_propagation();
     return close(v, cx);
+  }
+  if (v.sheet === 'rewind') {
+    cx.stop_propagation();
+    if (v.rewind) {
+      const choice = rewindChoices(v.rewind)[Number(e.key) - 1];
+      if (choice && !choice.off)
+        cx.spawn(async cx => v.doRewind(choice.key, cx));
+      else if (e.key === 'backspace' || e.key === 'left') v.openRewind(cx, null);
+      return;
+    }
+    const list = rewindTargets(v.session.state);
+    if (!list.length) return;
+    if (e.key === 'down' || e.key === 'up') {
+      v.sheetPick =
+        (v.sheetPick + (e.key === 'down' ? 1 : -1) + list.length) % list.length;
+      cx.notify();
+    } else if (e.key === 'enter' && list[v.sheetPick])
+      v.openRewind(cx, list[v.sheetPick]);
+    return;
   }
   if (v.sheet !== 'resume' || !v.sessions?.length) return;
   if (e.key === 'down' || e.key === 'up') {

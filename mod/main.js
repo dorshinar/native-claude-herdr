@@ -98,6 +98,8 @@ export default class MyClaude extends View {
     this.taskOut = new Map(); // task id → { text, total, truncated, error, at }
     this.usageInfo = null;
     this.contextInfo = null;
+    this.rewind = null; // the message the rewind sheet is about: { uuid, text, files, error }
+    this.rewindBusy = null;
     this.sheetPick = 0;
     this.lastRender = 0;
     this.alert = null;
@@ -171,8 +173,14 @@ export default class MyClaude extends View {
     // The working line's clock, and alerts for a pane nobody is looking at.
     cx.timer.every(1000, cx => {
       if (this.alert && Date.now() - this.alert.at > 900) this.fireAlert();
-      // A read loop that went silent is replaced by a new one, from where it stopped.
-      if (!this.p.fixture && this.session.stalled()) {
+      this.session.tick();
+      // A read loop that went silent is replaced by a new one, from where it stopped. So
+      // is one whose calls the app just cancelled: it does that to every copy of a mod
+      // when one of them closes.
+      const copies = panes().filter(x => x.mod === MOD_NAME).length;
+      const fewer = copies < (this.copies ?? copies);
+      this.copies = copies;
+      if (!this.p.fixture && (fewer || this.session.stalled())) {
         this.session.lastPollAt = Date.now();
         cx.spawn(async cx => this.session.run(cx));
       }
@@ -534,6 +542,17 @@ export default class MyClaude extends View {
       this.sheet = this.sheet === name ? null : name;
       if (this.sheet) this.sheetFocus.focus();
     } else if (name === 'tasks') this.openTasks(cx, null);
+    else if (name === 'rewind') this.openRewind(cx, null);
+    else if (name === 'fork') {
+      if (!s.session.id) this.error = 'The session has not started yet';
+      else {
+        // A copy of the conversation under a new id; the one so far stays in /resume.
+        this.open.clear();
+        this.cache.clear();
+        await this.session.restart({ resume: true, fork: true, reason: 'fork' });
+        this.sticky();
+      }
+    }
     else if (name === 'background') await this.toBackground(null, cx);
     else if (name === 'usage') {
       this.sheet = 'usage';
@@ -665,6 +684,72 @@ export default class MyClaude extends View {
     } catch (e) {
       this.error = `Could not move it to the background: ${e?.message ?? e}`;
     }
+    cx.notify();
+  }
+
+  // -- rewind ------------------------------------------------------------------------------------
+
+  // Back to before a message of the person. With a row, its choices are shown (and which
+  // files would change); without, the messages to pick from.
+  openRewind(cx, row) {
+    this.sheet = 'rewind';
+    this.sheetPick = 0;
+    this.sheetFocus.focus();
+    this.rewind = row
+      ? { uuid: row.uuid, text: row.text ?? '', files: null, error: null }
+      : null;
+    cx.notify();
+    if (!row) return;
+    const mine = this.rewind;
+    cx.spawn(async cx => {
+      try {
+        const reply = await this.session.send(
+          { op: 'rewind', uuid: row.uuid, dry: true },
+          45000
+        );
+        mine.files = reply.files ?? { canRewind: false };
+        mine.error = reply.files_error ?? reply.files?.error ?? null;
+      } catch (e) {
+        mine.files = { canRewind: false };
+        mine.error = String(e?.message ?? e);
+      }
+      cx.notify();
+    });
+  }
+
+  // what: "both" | "conversation" | "code" | "fork"
+  async doRewind(what, cx) {
+    const r = this.rewind;
+    if (!r || this.rewindBusy) return;
+    this.rewindBusy = what;
+    cx.notify();
+    try {
+      await this.session.send(
+        {
+          op: 'rewind',
+          uuid: r.uuid,
+          code: what === 'both' || what === 'code',
+          conversation: what !== 'code',
+          fork: what === 'fork',
+        },
+        90000
+      );
+      if (what !== 'code') {
+        // The conversation ends before that message again: its words go back to the box.
+        this.open.clear();
+        this.cache.clear();
+        this.shown = WINDOW;
+        this.skip = 0;
+        if (!this.composer.text().trim()) this.composer.setText(r.text, cx);
+        this.sticky();
+      }
+      this.sheet = null;
+      this.rewind = null;
+      this.composer.focus();
+    } catch (e) {
+      this.error = `Could not rewind: ${e?.message ?? e}`;
+    }
+    this.rewindBusy = null;
     cx.notify();
   }
 

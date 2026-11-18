@@ -91,7 +91,7 @@
 [x] X3 store: reset leaves nothing; live/snapshot/history same rows; synthetic branches
 [x] X4 asks: responseFor / choicesOf
 [x] X5 python tests: tail.py, cmd_ensure opts, read_history/parent_of, Log
-[ ] X6 input.js: nextMode, messageOnEnter, matches, windowTop; weak tests (rows doesNotThrow, find timings)
+[x] X6 input.js: test/input.test.mjs (Enter, mentions, commands, rank, lists, history walk, files); windowTop without a pick no longer answers -1
 [ ] X7 scroll decisions pure + tests (with T3)
 
 ## R2 bugs: rows and states

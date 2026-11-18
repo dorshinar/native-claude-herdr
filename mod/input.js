@@ -151,6 +151,7 @@ export function highlighted(items) {
 // The first shown row so that `pick` is shown, moving the window as little as it can.
 export function windowTop(top, pick, count, rows) {
   let first = Math.max(0, Math.min(top, Math.max(0, count - rows)));
+  if (pick < 0) return first; // nothing picked: nothing to bring into view
   if (pick < first) first = pick;
   else if (pick >= first + rows) first = pick - rows + 1;
   return first;

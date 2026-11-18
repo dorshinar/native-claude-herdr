@@ -369,6 +369,147 @@ test('rows: a call refused without asking says who refused it (recorded)', () =>
   );
 });
 
+// A call as it is inside an agent: answered with the text Claude reads and nothing else.
+const inAgent = (name, input, content, over = {}) => ({
+  id: `tool:${name}`,
+  kind: 'tool',
+  name,
+  input,
+  state: 'done',
+  parent: 'agent',
+  result: { content, isError: false, structured: null },
+  ...over,
+});
+
+test('rows: a search inside an agent says what its text says', () => {
+  const grep = (content, input = {}, over) =>
+    describe(inAgent('Grep', { pattern: 'TODO', ...input }, content, over), '/w');
+  // The files that match: counted and listed from "Found N files" and the paths under it.
+  const found = grep('Found 2 files\n/w/src/a.js\n/w/src/b.js');
+  assert.equal(line(found), 'Grep | TODO | 2 files');
+  assert.deepEqual([found.body, found.list], ['list', ['src/a.js', 'src/b.js']]);
+  assert.equal(line(grep('Found 1 file limit: 1\nsrc/a.js')), 'Grep | TODO | 1 file');
+  const none = grep('No files found');
+  assert.equal(line(none), 'Grep | TODO | 0 files');
+  assert.deepEqual([none.body, none.list], ['list', []]);
+  // The lines that match are the text itself; none is no line.
+  const lines = grep('src/a.js:3:// TODO one\nsrc/b.js:9:// TODO two', {
+    output_mode: 'content',
+  });
+  assert.equal(line(lines), 'Grep | TODO | 2 lines');
+  assert.deepEqual([lines.body, lines.output.split('\n').length], ['output', 2]);
+  assert.equal(
+    line(grep('No matches found', { output_mode: 'content' })),
+    'Grep | TODO | 0 lines'
+  );
+  // Counts: the total Claude Code states, and the counts by file to unfold.
+  const counts = grep(
+    'src/a.js:3\nsrc/b.js:1\n\nFound 4 total occurrences across 2 files.',
+    { output_mode: 'count' }
+  );
+  assert.equal(line(counts), 'Grep | TODO | 4 matches');
+  assert.equal(counts.body, 'output');
+  assert.match(counts.output, /^src\/a\.js:3/);
+  // Words of a shape not known are shown as they are, with no count made up.
+  const odd = grep('The search stopped early.\n\nFound 2 files\na\nb');
+  assert.equal(line(odd), 'Grep | TODO');
+  assert.deepEqual([odd.body, odd.output.split('\n')[0]], ['output', 'The search stopped early.']);
+  // A refusal or an error is not a list of files.
+  for (const state of ['error', 'denied', 'interrupted']) {
+    const d = grep('Path does not exist: /nowhere\nTry another.', {}, {
+      state,
+      result: { content: 'Path does not exist: /nowhere\nTry another.', isError: true, structured: null },
+    });
+    assert.deepEqual([d.meta, d.list], ['', []], state);
+  }
+  // At the top, with the structured answer, as before; counts unfold to the counts by file.
+  const top = (structured, input = {}) =>
+    describe(
+      { name: 'Grep', input: { pattern: 'TODO', ...input }, state: 'done', result: { content: 'x', isError: false, structured } },
+      '/w'
+    );
+  const listed = top({ mode: 'files_with_matches', numFiles: 2, filenames: ['/w/a.js', '/w/b.js'] });
+  assert.deepEqual([line(listed), listed.body, listed.list], ['Grep | TODO | 2 files', 'list', ['a.js', 'b.js']]);
+  const counted = top({ mode: 'count', numFiles: 2, numMatches: 4, filenames: [], content: 'a.js:3\nb.js:1' });
+  assert.deepEqual([line(counted), counted.body, counted.output], ['Grep | TODO | 4 matches', 'output', 'a.js:3\nb.js:1']);
+  // Still being typed: nothing to count.
+  const typing = describe({ name: 'Grep', input: { pattern: 'TODO' }, state: 'streaming', result: null }, '/w');
+  assert.deepEqual([line(typing), typing.body], ['Grep | TODO', 'list']);
+
+  const glob = (content, over) => describe(inAgent('Glob', { pattern: '**/*.js' }, content, over), '/w');
+  const two = glob('/w/src/a.js\n/w/src/b.js');
+  assert.equal(line(two), 'Glob | **/*.js | 2 files');
+  assert.deepEqual(two.list, ['src/a.js', 'src/b.js']);
+  const empty = glob('No files found');
+  assert.equal(line(empty), 'Glob | **/*.js | 0 files');
+  assert.deepEqual(empty.list, []);
+  // The note that not all are listed is read, and is not a file.
+  const cut = glob('a.js\nb.js\n(Results are truncated. Consider using a more specific path or pattern.)');
+  assert.equal(cut.meta, '2 files');
+  assert.equal(cut.list.length, 3);
+  assert.equal(glob('a.js\n(Showing 1 of 9 matching files; 8 more are not listed. Narrow the pattern or path to see the rest.)').meta, '1 file');
+  const failed = glob('Directory does not exist: /nowhere', {
+    state: 'error',
+    result: { content: 'Directory does not exist: /nowhere', isError: true, structured: null },
+  });
+  assert.deepEqual([failed.meta, failed.list], ['', []]);
+});
+
+test('rows: other calls inside an agent do not count what they cannot see', () => {
+  // Scheduled jobs are in the text: the line does not say there are none.
+  const jobs = describe(inAgent('CronList', {}, 'abc123 — every 5 minutes: check the build'));
+  assert.equal(line(jobs), 'Scheduled jobs');
+  assert.equal(jobs.body, 'text');
+  // A stopped task answers in JSON, as text here: read, not shown raw.
+  const stop = describe(
+    inAgent(
+      'TaskStop',
+      { task_id: 'b1' },
+      '{"message":"Successfully stopped task: b1 (sleep 300)","task_id":"b1","task_type":"local_bash","command":"sleep 300"}'
+    )
+  );
+  assert.equal(line(stop), 'Stop task | sleep 300 | command');
+  assert.equal(stop.text, 'Successfully stopped task: b1 (sleep 300)');
+  assert.equal(line(describe(inAgent('TaskStop', { task_id: 'b1' }, 'stopped'))), 'Stop task | b1');
+});
+
+test('rows: a file read in part says the lines that were read', () => {
+  const read = (input, result, state = result ? 'done' : 'streaming') =>
+    describe({ name: 'Read', input: { file_path: '/w/a.py', ...input }, state, result }, '/w');
+  const answer = (file, content = 'x') => ({ content, isError: false, structured: { type: 'text', file } });
+  const meta = (...args) => read(...args).meta;
+  // The whole file, however much was asked for.
+  assert.equal(meta({}, answer({ numLines: 8, startLine: 1, totalLines: 8 })), '8 lines');
+  assert.equal(meta({ limit: 2000 }, answer({ numLines: 2, startLine: 1, totalLines: 2 })), '2 lines');
+  assert.equal(meta({}, answer({ numLines: 8, startLine: 1 })), '8 lines');
+  // A part: what came back, not what was asked for.
+  assert.equal(meta({ offset: 10, limit: 5 }, answer({ numLines: 5, startLine: 10, totalLines: 90 })), 'lines 10–14');
+  assert.equal(meta({ offset: 10, limit: 50 }, answer({ numLines: 21, startLine: 10, totalLines: 30 })), 'lines 10–30');
+  assert.equal(meta({ limit: 5 }, answer({ numLines: 5, startLine: 1, totalLines: 90 })), 'lines 1–5');
+  // Before an answer, and when it failed: what was asked for, as far as that says.
+  assert.equal(meta({ offset: 1250 }, null), 'from line 1250');
+  assert.equal(meta({ offset: 1250, limit: 100 }, null), 'lines 1250–1349');
+  assert.equal(meta({ limit: 2000 }, null), 'lines 1–2000');
+  assert.equal(meta({}, null), '');
+  assert.equal(
+    meta({ offset: 1250 }, { content: 'File does not exist.', isError: true, structured: 'Error: File does not exist.' }, 'error'),
+    'from line 1250'
+  );
+  // Inside an agent the answer is the numbered lines themselves: counted from them.
+  const numbered = (from, count) =>
+    Array.from({ length: count }, (_, i) => `${String(from + i).padStart(6)}\tline`).join('\n');
+  const text = content => ({ content, isError: false, structured: null });
+  assert.equal(meta({}, text(numbered(1, 3))), '3 lines');
+  assert.equal(meta({ offset: 1250 }, text(numbered(1250, 51))), 'lines 1250–1300');
+  assert.equal(meta({ offset: 1250, limit: 100 }, text(numbered(1250, 51))), 'lines 1250–1300');
+  assert.equal(meta({ limit: 2000 }, text(`${numbered(1, 2)}\n\n<system-reminder>\nnote\n</system-reminder>`)), 'lines 1–2');
+  const part = read({ offset: 1250 }, text(numbered(1250, 2)));
+  assert.deepEqual([part.startLine, part.code], [1250, 'line\nline']);
+  // Numbers of the wrong kind say nothing rather than nonsense.
+  assert.equal(meta({ offset: 'x', limit: {} }, null), '');
+  assert.equal(meta({ offset: 3 }, answer({ numLines: 'many' })), 'from line 3');
+});
+
 test('rows: tools of older versions keep a readable line', () => {
   const out = describe({
     name: 'TaskOutput',

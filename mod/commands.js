@@ -307,7 +307,7 @@ export const COMMANDS = [
   },
   {
     name: 'todos',
-    description: "Claude's task list for this conversation",
+    description: "Claude's to-do list for this conversation",
     hint: '',
     run: sheet('todos'),
   },

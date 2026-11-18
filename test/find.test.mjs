@@ -430,3 +430,45 @@ test('find: a to-do by what its line says, a refusal by who refused', () => {
   assert.equal(refused[0].part, 'title');
   assert.deepEqual(refused[0].open, []);
 });
+
+test('find: a window that starts inside a folded run draws its steps from there on', async () => {
+  // The drawing code, against the kit's stand-ins (the find itself needs none).
+  await import('./stubs/register.mjs');
+  const { chain } = await import('./stubs/chain.mjs');
+  const { foldRuns, recentRows } = await import('../mod/transcript.js');
+  const s = load('twoturns');
+  const [run] = foldRuns(s.items);
+  assert.deepEqual([run.start, run.end], [1, 10]);
+  const draw = (floor, open = new Map()) => {
+    const real = { key: 'mc-t', cwd: '/tmp/mc-fx', cache: new Map(), open };
+    const anything = chain();
+    const v = new Proxy(real, { get: (o, k) => (k in o ? o[k] : anything) });
+    return recentRows(v, s.items, { limit: 1e6, budget: 1e9, floor });
+  };
+  // No floor: the run is one line, drawn in the place of its ten rows.
+  const all = draw(0);
+  assert.equal(all.from, 0);
+  assert.deepEqual(all.ids.slice(0, 3), [s.items[0].id, null, s.items[11].id]);
+  // A find went to a thought in the middle of the run (row 3) and its bar closed, which
+  // folds the run back: the window still starts at that row. Rows 3 to 10 themselves,
+  // nothing from before the floor, no line that would stand for all ten.
+  const thought = find(s, 'user wants me to do these steps in order')[0];
+  assert.equal(thought.index, 3);
+  const part = draw(thought.index);
+  assert.equal(part.from, 3);
+  assert.deepEqual(
+    part.ids.slice(0, 9),
+    s.items.slice(3, 12).map(row => row.id)
+  );
+  assert.equal(part.ids.includes(null), false);
+  // A window that starts at the run's first row holds all of it: folded; or, once open,
+  // its rows under its line.
+  const whole = draw(1);
+  assert.equal(whole.from, 1);
+  assert.equal(whole.ids[0], null);
+  const opened = draw(1, new Map([[run.id, true]]));
+  assert.equal(opened.from, 1);
+  assert.deepEqual(opened.ids.slice(0, 2), [null, s.items[1].id]);
+  // Past it, the floor is where the rows begin.
+  assert.equal(draw(11).from, 11);
+});

@@ -529,45 +529,6 @@ test('draw: every kind of body, with rows no recording has', () => {
 
 // -- the rows drawn --------------------------------------------------------------------------
 
-test('rows: a folded run that begins before the floor is drawn step by step from the floor', () => {
-  const state = load('twoturns.jsonl');
-  const [run] = foldRuns(state.items);
-  assert.deepEqual([run.start, run.end], [1, 10]);
-  const draw = (floor, open = new Map()) =>
-    recentRows(pane(state, open), state.items, {
-      limit: 1e6,
-      budget: 1e9,
-      floor,
-    });
-  // No floor: the run is one line, drawn in the place of its ten rows.
-  const all = draw(0);
-  assert.equal(all.from, 0);
-  assert.deepEqual(all.ids.slice(0, 3), [
-    state.items[0].id,
-    null,
-    state.items[11].id,
-  ]);
-  // The window starts in the middle of it (a find went to row 5 and its bar closed): rows
-  // 5 to 10 themselves, nothing from before the floor, no line that would stand for them.
-  const part = draw(5);
-  assert.equal(part.from, 5);
-  assert.deepEqual(
-    part.ids.slice(0, 7),
-    state.items.slice(5, 12).map(row => row.id)
-  );
-  assert.equal(part.ids.includes(null), false);
-  // At the run's first row it is whole, so folded; open, its rows and its line.
-  const whole = draw(1);
-  assert.equal(whole.from, 1);
-  assert.equal(whole.ids[0], null);
-  const opened = draw(1, new Map([[run.id, true]]));
-  assert.equal(opened.from, 1);
-  assert.equal(opened.ids[0], null);
-  assert.equal(opened.ids[1], state.items[1].id);
-  // Past it, the floor is where the rows begin.
-  assert.equal(draw(11).from, 11);
-});
-
 test('rows: the folded runs are worked out again only when the rows changed', () => {
   const state = load('rows.jsonl');
   const rows = state.items;

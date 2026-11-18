@@ -250,7 +250,7 @@
 
 ## P2 performance (lines as of cc2200d; times are node, the app is ~3.5× slower)
 [ ] 2F1 = 2R2 transport.js:456: a sleeping conversation is shown only up to the first 4 MB of its log (22.7 MB log: 705 of 4,000 rows, "asleep") → `&& !first.header.more`; catch-up reads 0.9 MB a round trip (tail.py:99): ask for 4 MB
-[ ] 2F2 transcript.js:803, tools.js:295, 330, find.js:46: `/\n+$/` is quadratic in a run of blank lines not at the end (20,000 lines: 0.86 s per call; one Bash result with 3,000 blank lines: every frame 24 ms node) → trim with a charCodeAt loop; in pre() use lineCount / firstLines (transcript.js:213) instead of splitting the whole output every frame
+[ ] 2F2 (the pattern is fixed, see 2F2b; left: pre() splits the whole output every frame → lineCount / firstLines) transcript.js:803, tools.js:295, 330, find.js:46: `/\n+$/` is quadratic in a run of blank lines not at the end (20,000 lines: 0.86 s per call; one Bash result with 3,000 blank lines: every frame 24 ms node) → trim with a charCodeAt loop; in pre() use lineCount / firstLines (transcript.js:213) instead of splitting the whole output every frame
 [ ] 2F3 transcript.js:1088: a Read result is coloured whole to show 40 lines (60 KB: 10–12 ms node; interrupted inside the colouring nothing is cached) → highlight(firstLines(part.code, cap)), cached per cap, as codeBlock does
 [ ] 2F4 rowparts.js:30: "Show more" draws 400 lines at once; pass 1's F4 "page by 100" is not in the code → page by 100 (a count in v.open) (with 2Q3)
 [ ] 2F5 main.js:1837: a frame cut by the budget arms four more, and the last, cut again, arms four more: 96 redraws a minute in an idle pane for good (one "Show earlier" does it) → arm again only when view.from moved since the last cut frame
@@ -280,4 +280,4 @@
 [ ] 2Q12 transcript.js:647 "600s" where everything else says "10m 0s" → duration(row.elapsed * 1000)
 [ ] 2Q13 tag() is lazy: output that contains a closing wrapper tag (`</bash-stdout>`) is cut there → take the last closing tag
 [ ] 2Q14 Glob and Grep `truncated` / `timedOut` are not shown
-[ ] 2F2b the trailing-newline helper (format.js) and its callers: tools.js (two), transcript.js (pre), find.js: not done by the rows fixer (the message reached it inside a tool result and it rightly did not act on it)
+[x] 2F2b (done in main: format.js endTrimmed, used in tools.js, transcript.js pre, find.js; input.js uses trimEnd) the trailing-newline helper (format.js) and its callers: tools.js (two), transcript.js (pre), find.js: not done by the rows fixer (the message reached it inside a tool result and it rightly did not act on it)

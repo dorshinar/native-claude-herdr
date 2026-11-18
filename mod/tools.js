@@ -1,6 +1,6 @@
 // What each tool call says on its row: an icon, a title, a detail, and what its body shows.
 // Pure: the view turns these descriptions into elements.
-import { oneLine, plural, shortPath, span, stripAnsi } from './format.js';
+import { endTrimmed, oneLine, plural, shortPath, span, stripAnsi } from './format.js';
 
 // The objects of what should be a list of them (a tool's input is drawn half typed).
 const objects = value => (Array.isArray(value) ? value.filter(x => x && typeof x === 'object') : []);
@@ -303,7 +303,7 @@ function describeCall(row, cwd) {
       const out = s
         ? stripAnsi([s.stdout, s.stderr].filter(Boolean).join('\n'))
         : text;
-      const lines = out ? out.replace(/\n+$/, '').split('\n').length : 0;
+      const lines = out ? endTrimmed(out).split('\n').length : 0;
       const task = row.task;
       const background = Boolean(
         input.run_in_background || s?.backgroundTaskId || task?.background
@@ -338,7 +338,7 @@ function describeCall(row, cwd) {
         task?.output ?? ([s?.stdout, s?.stderr].filter(Boolean).join('\n') || text)
       );
       const status = task?.status ?? s?.status ?? '';
-      const lines = out ? out.replace(/\n+$/, '').split('\n').length : 0;
+      const lines = out ? endTrimmed(out).split('\n').length : 0;
       return {
         ...base,
         title: 'Output',

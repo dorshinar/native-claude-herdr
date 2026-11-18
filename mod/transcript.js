@@ -3,7 +3,7 @@ import { h_flex, v_flex } from 'gpui-base';
 // elements; what is open, what is cached and what a click does belong to the view (`v`).
 import { div, image } from 'gpui-kit';
 
-import { cost, duration, oneLine, plural, tokens } from './format.js';
+import { cost, duration, endTrimmed, oneLine, plural, tokens } from './format.js';
 import { highlight, languageOf, tokenColor } from './highlight.js';
 import { figureRuns } from './markdown.js';
 import { mermaidBlock } from './mermaid.js';
@@ -799,9 +799,7 @@ export function toolRow(v, row, depth = 0) {
 
 function pre(v, id, text, { tone, limit = CAPS.output } = {}) {
   const t = v.t;
-  const all = String(text ?? '')
-    .replace(/\n+$/, '')
-    .split('\n');
+  const all = endTrimmed(text).split('\n');
   const expanded = isOpen(v, ids.all(id), false);
   const cap = expanded ? CAPS.max : limit;
   const shown = all.length > cap ? all.slice(0, cap) : all;

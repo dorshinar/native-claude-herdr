@@ -86,6 +86,15 @@ export function oneLine(text, max = 160) {
   );
 }
 
+// A text without the line breaks at its end. (A pattern for this, /\n+$/, tries every run
+// of blank lines in the text and gives each up at its end: seconds on a long output.)
+export function endTrimmed(text) {
+  const s = String(text ?? '');
+  let end = s.length;
+  while (end > 0 && (s.charCodeAt(end - 1) === 10 || s.charCodeAt(end - 1) === 13)) end -= 1;
+  return end === s.length ? s : s.slice(0, end);
+}
+
 // A text's lines as one, nothing left out.
 export function joined(text) {
   return String(text ?? '').replace(/\s*\n\s*/g, ' ');

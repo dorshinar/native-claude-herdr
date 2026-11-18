@@ -166,3 +166,20 @@ test('no other module keeps a formatter of its own', () => {
     assert.equal(found, null, `${name} defines ${found?.[1]}`);
   }
 });
+
+test('a text loses the line breaks at its end, and takes no time over blank lines in its middle', async () => {
+  const { endTrimmed } = await import('../mod/format.js');
+  assert.equal(endTrimmed(''), '');
+  assert.equal(endTrimmed(null), '');
+  assert.equal(endTrimmed('a'), 'a');
+  assert.equal(endTrimmed('a\n'), 'a');
+  assert.equal(endTrimmed('a\r\n\r\n'), 'a');
+  assert.equal(endTrimmed('\n\n\n'), '');
+  assert.equal(endTrimmed('a  \n'), 'a  '); // spaces are the text's own
+  assert.equal(endTrimmed('a\n\n\nb\n'), 'a\n\n\nb');
+  // The pattern this replaced took most of a second on such a text.
+  const long = `${'\n'.repeat(200000)}x`;
+  const began = performance.now();
+  assert.equal(endTrimmed(long), long);
+  assert.ok(performance.now() - began < 20, 'linear in the text');
+});

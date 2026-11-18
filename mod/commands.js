@@ -459,6 +459,9 @@ export const SCRIPTED = {
     v.composer.setText(text, cx);
     v.composer.focus();
   },
+  // typed:<text>: what was typed while the keyboard was on its way here (see agent.js).
+  typed: (v, text, cx) =>
+    text === null ? undefined : void v.agent.typed(text, cx),
   send: (v, _arg, cx) => v.composer.submit(cx),
   stop: (v, _arg, cx) => v.stop(cx),
   new: (v, _arg, cx) => v.runLocal('clear', '', cx),

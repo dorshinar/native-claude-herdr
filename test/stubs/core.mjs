@@ -244,6 +244,13 @@ class World {
       status: 'idle',
       title: null,
       took: 0,
+      box: '', // what its text box holds
+      boxLength: () => view.box.length,
+      typeAt(at, text) {
+        const here = Math.min(at, view.box.length);
+        view.box = view.box.slice(0, here) + text + view.box.slice(here);
+      },
+      aloneOrFocused: () => view.alone ?? true,
       session: { snapshotAt: 1, guard: promise => promise },
       report: () => ({
         status: view.status,

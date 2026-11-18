@@ -520,6 +520,32 @@ test("before the pane has found its stand-in, the keyboard is handed over by the
   assert.equal(world.ran.length, ran);
 });
 
+test('what was typed on the way to the pane goes in front of what was typed since', async () => {
+  const p = pane(null, 1);
+  const other = pane(null, 2);
+  await world.advance(3000);
+  const at = world.panes().find(x => x.terminal === standIn(p).address);
+  p.view.box = 'draft ';
+  world.focus = { pane: at.pane, terminal: at.terminal };
+  p.agent.frame(p.cx);
+  await world.advance(200, 10);
+  // The box has the keyboard and got "cd"; "a" and "b" were typed before that, into
+  // whatever had the keyboard then, and are passed on one by one. A command reaches
+  // every native pane of the tab: the one that was not jumped to takes none of it.
+  other.view.alone = false;
+  p.view.box += 'cd';
+  for (const agent of [p.agent, other.agent]) agent.typed('a', p.cx);
+  p.view.box += 'e';
+  for (const agent of [p.agent, other.agent]) agent.typed('b', p.cx);
+  assert.equal(p.view.box, 'draft abcde');
+  assert.equal(other.agent.typed('x', other.cx), false);
+  assert.equal(other.view.box, '');
+  // Long after a jump it is simply more text, where a pane is the only one or has the keyboard.
+  await world.advance(5000);
+  p.agent.typed('!', p.cx);
+  assert.equal(p.view.box, 'draft abcde!');
+});
+
 // 2A5 (2R10)
 test('a stand-in that lives without its fifo is ended and replaced, not kept', async () => {
   const p = pane('far', 1);

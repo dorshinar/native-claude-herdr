@@ -531,6 +531,17 @@ export default class MyClaude extends View {
 
   // The keyboard comes from outside the pane (an agent key, a row of an agent list): to
   // the card that waits when the box is empty, as when a card arrives, else to the box.
+  boxLength() {
+    return this.composer.text().length;
+  }
+
+  // Puts a text into the box at a place (see Agent.typed); the cursor stays at the end.
+  typeAt(at, text, cx) {
+    const now = this.composer.text();
+    const here = Math.min(at, now.length);
+    this.composer.setText(now.slice(0, here) + text + now.slice(here), cx);
+  }
+
   takeKeyboard() {
     const ask = this.session.state.asks[0];
     if (!ask || !this.composer.empty()) return this.composer.focus();

@@ -177,6 +177,7 @@ export class Agent {
     this.sweepAt = 0;
     this.order = null; // the tab's panes in order, when their order was last looked into
     this.handed = []; // when the keyboard was last handed to the pane
+    this.came = null; // the last time it was: { at, mark: how much the box held then }
     this.again = false; // a redraw is on its way (see frame)
     this.retired = false; // not wanted, and what stood for it was ended
     this.closed = false;
@@ -732,6 +733,7 @@ export class Agent {
       return;
     }
     this.handed.push(now);
+    this.came = { at: now, mark: this.view.boxLength() };
     run('pane.focus', { pane });
     // The app focuses the pane as a whole a moment after the command: the keyboard goes
     // to its place inside the pane after that. Only while the person is still here:
@@ -743,6 +745,20 @@ export class Agent {
           return;
         this.view.takeKeyboard();
       });
+  }
+
+  // What was typed while the keyboard was on its way to the pane, passed on by whoever
+  // had it then (`my-claude.typed:<text>`; a pane frame that puts a text box under every
+  // Claude terminal has one under the stand-in too, and the first keys after a jump land
+  // there). It was typed before all the box got since the keyboard came: it goes in
+  // front of that. Answers false when this pane is not the one meant.
+  typed(text, cx) {
+    const fresh = this.came && Date.now() - this.came.at < 3000;
+    if (!fresh && !this.view.aloneOrFocused()) return false;
+    const at = fresh ? this.came.mark : Infinity;
+    if (fresh) this.came.mark += text.length;
+    this.view.typeAt(at, text, cx);
+    return true;
   }
 
   // The pane closes. Its stand-in goes with it, unless the pane itself stays: the app

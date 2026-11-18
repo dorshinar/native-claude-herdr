@@ -1,0 +1,61 @@
+For the person's own my-composer mod; not applied (his mods are changed only on his word).
+Made against the copy in ref/mods/my-composer/main.js; apply with `patch -p1` from the folder
+that holds herdr-app/, like tools/my-spaces-status.patch.
+
+Why: my-composer puts a text box under every Claude terminal and gives it the keyboard when
+the person arrives. A native pane's stand-in is such a terminal (of no width), and Herdr
+focuses it first on a jump to that agent; my-claude moves the keyboard on to its pane a
+moment later (some 100 ms after the jump, seen in a sandbox). Keys pressed in that moment
+went into the box under the stand-in, which nobody sees, and stayed there.
+
+What: a box under a stand-in keeps nothing and sends nothing; what is typed into it goes to
+the pane it stands for (`my-claude.typed:<text>`), which puts it in front of what its own
+box got since. In the sandbox, with typing started at the jump: every character arrived, in
+order, in 8 of 8 jumps (before: the first two or three were lost in each).
+
+--- a/herdr-app/mods/my-composer/main.js
++++ b/herdr-app/mods/my-composer/main.js
+@@ -39,7 +39,7 @@
+ import { View, div, svg, image } from "gpui-kit";
+ import { v_flex, h_flex, Popup, TextareaState, Textarea } from "gpui-base";
+ import {
+-  appHome, checking, exec, focused, hc, home, nextCommand, panes, props, readTextFile, run, settings, spaces, theme,
++  appHome, checking, exec, focused, hc, home, nextCommand, panes, props, readTextFile, run, settings, spaces, terminals, theme,
+   window as appWindow,
+ } from "herdr";
+ import * as fs from "fs/promises";
+@@ -115,6 +115,10 @@
+ const shownTab = () => spaces().find((s) => s.active)?.tabs.find((tab) => tab.active)?.id ?? null;
+ const machineOf = (terminal) => (terminal.includes("/") ? terminal.slice(0, terminal.indexOf("/")) : null);
+ const isClaude = (pane) => pane?.app === "claude-code" || pane?.program?.key === "claude";
++// A terminal that stands for a native Claude pane (the my-claude mod): it has no room on screen
++// and nothing reads what is sent to it. Herdr gives it the keyboard when the person goes to that
++// agent, and my-claude moves the keyboard on to its pane a moment later.
++const standsForPane = (terminal) => Boolean(terminal && terminals().find((t) => t.address === terminal)?.labels?.["my-claude.agent"]);
+ const listKey = (pane) => `${machineOf(pane.terminal) ?? ""}|${pane.cwd}`;
+ const docsFile = () => `${appHome()}/${DATA}/builtins.json`;
+ 
+@@ -455,6 +459,15 @@
+ 
+   changed(cx) {
+     const text = this.input.value();
++    // What lands in a stand-in's box was typed in that moment: it is passed on to the pane it
++    // stands for (which puts it in front of what it got since), and never kept or sent here.
++    if (standsForPane(this.terminal)) {
++      if (text) {
++        this.input.set_value("");
++        run(`my-claude.typed:${text}`);
++      }
++      return;
++    }
+     if (text !== this.typed[1]) this.typed = [this.typed[1], text];
+     if (this.terminal) drafts.set(this.terminal, text);
+     this.reflect(text, cx);
+@@ -702,6 +715,7 @@
+ 
+   async submit(cx) {
+     const terminal = this.terminal;
++    if (standsForPane(terminal)) return;
+     // Enter on an open "@" list completes the path, as in Claude Code, and sends nothing. While
+     // the list for what was typed is still on its way, Enter waits for it: sending "@pa" as
+     // typed, because the answer was a moment late, would be a surprise.

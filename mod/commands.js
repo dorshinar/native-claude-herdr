@@ -473,10 +473,10 @@ export function terminalOnly(name, account) {
   const claudeAi = Boolean(account?.subscriptionType) || account?.tokenSource === 'claude.ai';
   if (needs === 'claude.ai' && !claudeAi)
     return account
-      ? `/${name} needs a claude.ai login; this conversation has none (an API key, Bedrock or Vertex).`
-      : `/${name} needs a claude.ai login. With one, /terminal continues this conversation where it opens.`;
+      ? `/${name} needs a claude.ai login; this conversation has none.`
+      : `/${name} needs a claude.ai login. With one, it opens in /terminal.`;
   if (needs === 'anthropic' && account?.apiProvider && account.apiProvider !== 'firstParty')
-    return `/${name} needs a login at Anthropic (claude.ai or an API key); this conversation has none.`;
+    return `/${name} needs a login at Anthropic; this conversation has none.`;
   return `/${name} opens a screen in the terminal. /terminal continues this conversation there.`;
 }
 

@@ -451,7 +451,7 @@ test('a terminal screen that exists only with a claude.ai login says so, where t
   for (const account of [{ apiProvider: 'vertex' }, { apiProvider: 'bedrock' }, { apiProvider: 'firstParty', tokenSource: 'none' }])
     assert.equal(
       terminalOnly('teleport', account),
-      '/teleport needs a claude.ai login; this conversation has none (an API key, Bedrock or Vertex).'
+      '/teleport needs a claude.ai login; this conversation has none.'
     );
   // With one, it is there: in the terminal.
   const claudeAi = { apiProvider: 'firstParty', tokenSource: 'claude.ai', subscriptionType: 'max', email: 'd@x.test' };
@@ -459,7 +459,7 @@ test('a terminal screen that exists only with a claude.ai login says so, where t
   // Nothing known of the login yet (the conversation never started): both are said.
   assert.equal(
     terminalOnly('teleport', null),
-    '/teleport needs a claude.ai login. With one, /terminal continues this conversation where it opens.'
+    '/teleport needs a claude.ai login. With one, it opens in /terminal.'
   );
   // Each of them, and none of the others.
   const needs = ['desktop', 'passes', 'privacy-settings', 'rc', 'remote-control', 'remote-env', 'teleport', 'tp', 'ultraplan', 'upgrade', 'voice', 'web-setup'];
@@ -473,7 +473,7 @@ test('a terminal screen that exists only with a claude.ai login says so, where t
   // An Anthropic login of either kind (claude.ai or an API key of the Console): not Bedrock or Vertex.
   assert.equal(
     terminalOnly('install-github-app', { apiProvider: 'vertex' }),
-    '/install-github-app needs a login at Anthropic (claude.ai or an API key); this conversation has none.'
+    '/install-github-app needs a login at Anthropic; this conversation has none.'
   );
   assert.equal(terminalOnly('install-github-app', null), terminal('install-github-app'));
   assert.equal(terminalOnly('install-github-app', { apiProvider: 'firstParty', tokenSource: 'none' }), terminal('install-github-app'));

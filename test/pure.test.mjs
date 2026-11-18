@@ -402,3 +402,19 @@ test('a notebook cell added or deleted has no phantom line', async () => {
   });
   assert.deepEqual(gone.map(l => l.type), ['del', 'del']);
 });
+
+test('a pane without a folder starts where the terminal beside it is', async () => {
+  const { startFolder } = await import('../mod/input.js');
+  const space = { folder: '/repo', tabs: [{ id: 'a' }, { id: 'b' }, { id: 'new' }] };
+  const all = [
+    { tab: 'a', terminal: 't1', cwd: '/repo/first', focused: true },
+    { tab: 'b', terminal: 't2', cwd: '/repo/web', focused: false },
+    { tab: 'b', terminal: 't3', cwd: '/repo/api', focused: true },
+    { tab: 'new', mod: 'my-claude', terminal: null, cwd: null, focused: true },
+  ];
+  assert.equal(startFolder(space, 'new', all), '/repo/api');
+  // No terminal beside it: the space's folder; a space without one: its first terminal's.
+  assert.equal(startFolder(space, 'a', all), '/repo');
+  assert.equal(startFolder({ folder: '', tabs: space.tabs }, 'a', all), '/repo/first');
+  assert.equal(startFolder(null, 'x', []), null);
+});

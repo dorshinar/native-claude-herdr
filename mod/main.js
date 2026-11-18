@@ -42,7 +42,7 @@ import {
   responseFor,
 } from './asks.js';
 import { Composer, LOCAL } from './composer.js';
-import { MODES } from './input.js';
+import { MODES, startFolder } from './input.js';
 import { fileTarget } from './markdown.js';
 import { authCard } from './notes.js';
 import { exitHelp, rebaseUsage } from './states.js';
@@ -267,7 +267,7 @@ export default class MyClaude extends View {
     if (!known?.slot) {
       known = {
         slot: `p${newUuid().replace(/-/g, '').slice(0, 12)}`,
-        cwd: p.cwd ?? space?.folder ?? null,
+        cwd: p.cwd ?? startFolder(space, tab, panes()),
         machine: p.machine ?? space?.machine ?? null,
       };
       localStorage.setItem(key, JSON.stringify(known));

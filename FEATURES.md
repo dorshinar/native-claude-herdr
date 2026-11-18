@@ -21,7 +21,7 @@ the TUI's own behaviour, and my-composer.
 | A8 | Rename session; title shown in the header (`session_title_changed`) | P1 | done |
 | A9 | Hand-off: open this session in a terminal (`claude --resume`), and the reverse | P1 | done |
 | A10 | Claude process died / bridge died: clear message, one-click restart | P0 | done |
-| A11 | Auth problems (`auth_status`), not logged in | P1 | part |
+| A11 | Auth: `auth_status` (a login command running, its failure), nobody logged in (one card that points at `/terminal`) | P1 | done |
 | A12 | Rewind to before a message: code (file checkpoints), conversation, or both; message picker | P2 | done |
 | A13 | Export the conversation (`/export`: clipboard and a file), copy last response, copy any message | P2 | done |
 | A14 | Extra working directories (`/add-dir`), move session (`/cd`, with the trust question for a folder never used) | P3 | done |
@@ -78,7 +78,7 @@ the TUI's own behaviour, and my-composer.
 | C19 | Memory: recalled / saved banners | P2 | done |
 | C20 | Long sessions stay fast (windowed rendering, "show earlier") | P1 | done |
 | C21 | Interrupted marker (`[Request interrupted by user]`) | P1 | done |
-| C22 | Plugin UI lines (`ui_status`, `ui_toast`, `ui_log`, `ui_notify`) | P3 | part |
+| C22 | Plugin UI lines (`ui_status`, `ui_toast`, `ui_log`, `ui_notify`) | P3 | done |
 | C23 | Output styles (`/output-style` lists them; shown in `/status`) | P2 | done |
 
 ## D. Tools (each: compact row while running, result, expandable detail)
@@ -91,7 +91,7 @@ the TUI's own behaviour, and my-composer.
 | D4 | Edit / MultiEdit: unified diff with line numbers | P0 | done |
 | D5 | Write: new file preview / diff | P0 | done |
 | D6 | Glob / Grep: pattern, counts, matches | P1 | done |
-| D7 | WebFetch / WebSearch: url or query, sources | P1 | part |
+| D7 | WebFetch / WebSearch: url or query, sources as links, the search's own summary (real calls) | P1 | done |
 | D8 | Task / Agent (subagents): nested transcript, live progress, usage, background agents with their report | P1 | done |
 | D9 | TodoWrite / TaskCreate / TaskUpdate / TaskList: checklist, pinned current list | P1 | done |
 | D10 | Skill: which skill ran | P1 | done |
@@ -99,7 +99,7 @@ the TUI's own behaviour, and my-composer.
 | D12 | ExitPlanMode / EnterPlanMode: see E3 | P0 | done |
 | D13 | MCP tools (`mcp__server__tool`): server, tool, input, text/image results | P1 | done |
 | D14 | NotebookEdit | P2 | done |
-| D15 | ToolSearch, Monitor (its events shown as they wake Claude), TaskStop checked with real calls; ListAgents, SendMessage, TaskGet drawn from their schema | P2 | part |
+| D15 | ToolSearch, Monitor, TaskStop, ListAgents, SendMessage, TaskCreate / Update / List / Get, worktree tools, wake-ups, findings: all with real calls | P2 | done |
 | D16 | Workflow: phases and agents (`workflow_phase`, `workflow_agent`) | P2 | done |
 | D17 | Cron / ScheduleWakeup / scheduled task fire | P3 | done |
 | D18 | Tool progress (`tool_progress`: elapsed time on long calls), tool use summaries | P1 | done |
@@ -125,7 +125,7 @@ the TUI's own behaviour, and my-composer.
 | F1 | Header: title, folder, branch, machine, model, permission mode, output style | P0 | done |
 | F2 | Context window meter (`get_context_usage`), `/context` sheet with what fills it | P1 | done |
 | F3 | Cost and token usage of the session (`get_session_cost`, `result`) | P1 | done |
-| F4 | Session usage per model (`/usage`); plan rate limits drawn when the account has them (not seen here: Vertex) | P2 | part |
+| F4 | Session usage per model (`/usage`); plan rate limits (drawn from a recorded reply: none on Vertex) | P2 | done |
 | F5 | MCP servers (`/mcp`): state, tools, reconnect, turn off and on | P2 | done |
 | F6 | Background tasks (`/tasks`, header chip): list, live output, stop; move a running call to the background | P1 | done |
 | F7 | Connection state: connecting, live, reconnecting, offline (with last error) | P0 | done |

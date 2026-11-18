@@ -50,7 +50,7 @@ import {
   isBusy,
   lastOf,
 } from './store.js';
-import { sheetKey, sheetView } from './sheets.js';
+import { INFO, sheetKey, sheetView } from './sheets.js';
 import { recentRows, userBubble } from './transcript.js';
 import { Session, bridgeJson, fetchBlob, newUuid } from './transport.js';
 import {
@@ -108,6 +108,7 @@ export default class MyClaude extends View {
     this.usageInfo = null;
     this.contextInfo = null;
     this.file = null; // the file the file sheet shows: { path, line, state, error }
+    this.info = null; // what the info sheet shows: { what, loading | data | error }
     this.keyAt = null; // which of the shown messages the scroll keys are on
     this.rewind = null; // the message the rewind sheet is about: { uuid, text, files, error }
     this.rewindBusy = null;
@@ -657,7 +658,8 @@ export default class MyClaude extends View {
     } else if (name === 'status' || name === 'help') {
       this.sheet = this.sheet === name ? null : name;
       if (this.sheet) this.sheetFocus.focus();
-    } else if (name === 'tasks') this.openTasks(cx, null);
+    } else if (INFO[name]) cx.spawn(async cx => this.openInfo(name, cx));
+    else if (name === 'tasks') this.openTasks(cx, null);
     else if (name === 'rewind') this.openRewind(cx, null);
     else if (name === 'fork') {
       if (!s.session.id) this.error = 'The session has not started yet';
@@ -800,6 +802,38 @@ export default class MyClaude extends View {
     } catch (e) {
       this.error = `Could not move it to the background: ${e?.message ?? e}`;
     }
+    cx.notify();
+  }
+
+  // -- what Claude Code knows --------------------------------------------------------------------
+
+  // what: a key of INFO (sheets.js): servers, rules, hooks, memory files, the folder's diff.
+  async openInfo(what, cx) {
+    const mine = (this.info = { what, loading: true });
+    this.sheet = 'info';
+    this.sheetFocus.focus();
+    cx.notify();
+    try {
+      const reply = await this.session.control({ subtype: INFO[what].ask }, 30);
+      const r = reply.response;
+      if (reply.timeout) throw new Error('no answer');
+      if (r?.subtype === 'error') throw new Error(r.error);
+      if (this.info === mine) this.info = { what, data: r?.response ?? {} };
+    } catch (e) {
+      if (this.info === mine) this.info = { what, error: String(e?.message ?? e) };
+    }
+    cx.notify();
+  }
+
+  // A button of such a sheet: the request, then the sheet again with what changed.
+  async infoAction(request, cx) {
+    try {
+      const reply = await this.session.control(request, 30);
+      if (reply.response?.subtype === 'error') throw new Error(reply.response.error);
+    } catch (e) {
+      this.error = `That did not work: ${e?.message ?? e}`;
+    }
+    if (this.sheet === 'info' && this.info) await this.openInfo(this.info.what, cx);
     cx.notify();
   }
 
@@ -2097,7 +2131,11 @@ export default class MyClaude extends View {
                 .child(
                   div()
                     .w_full()
-                    .max_w(this.sheet === 'file' ? 1040 : 720)
+                    .max_w(
+                      this.sheet === 'file' || (this.sheet === 'info' && this.info?.what === 'diff')
+                        ? 1040
+                        : 720
+                    )
                     .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
                     .child(this.sheetView(t))
                 )

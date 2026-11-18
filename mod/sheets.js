@@ -990,7 +990,333 @@ function helpSheet(v) {
   return div()
     .p(12)
     .text_size(SIZE.small)
+    .when(Boolean(v.prose), el => el.font_family(v.prose))
     .child(TextView.markdown(`${v.key}-help`, help));
+}
+
+// -- what Claude Code knows: servers, rules, hooks, memory, the diff -----------------------------
+
+export const INFO = {
+  mcp: { title: 'MCP servers', ask: 'mcp_status' },
+  permissions: { title: 'Permission rules', ask: 'list_permission_rules' },
+  hooks: { title: 'Hooks', ask: 'get_hooks_listing' },
+  memory: { title: 'Memory', ask: 'get_memory_dialog' },
+  diff: { title: 'Changes in the folder', ask: 'get_workspace_diff' },
+};
+
+const fence = text => `\`\`\`\n${String(text).replace(/\`\`\`/g, "'''")}\n\`\`\``;
+
+function mcpRows(v, t, data) {
+  const servers = data.mcpServers ?? [];
+  if (!servers.length) return quiet(t, 'No MCP servers in this session.');
+  return v_flex()
+    .w_full()
+    .children(
+      servers.map((server, index) => {
+        const status = server.status ?? 'unknown';
+        const tone =
+          status === 'connected'
+            ? t.ok
+            : status === 'failed'
+              ? t.bad
+              : status === 'disabled'
+                ? t.dim
+                : t.warn;
+        const off = status === 'disabled';
+        return h_flex()
+          .id(`${v.key}-mcp-${index}`)
+          .w_full()
+          .min_h(44)
+          .px(12)
+          .py(6)
+          .gap(10)
+          .items_center()
+          .border_b(1)
+          .border_color(alpha(t.line, 0.5))
+          .child(div().size(8).flex_none().rounded(4).bg(tone))
+          .child(
+            v_flex()
+              .flex_1()
+              .min_w(0)
+              .gap(1)
+              .child(
+                div()
+                  .truncate()
+                  .text_size(SIZE.small)
+                  .text_color(off ? t.dim : t.foreground)
+                  .child(server.serverInfo?.title ?? server.name)
+              )
+              .child(
+                div()
+                  .truncate()
+                  .text_size(SIZE.tiny)
+                  .text_color(t.dim)
+                  .child(
+                    [
+                      server.name,
+                      server.transport ?? server.config?.type,
+                      server.tools ? `${server.tools.length} tools` : null,
+                      server.source ?? server.scope,
+                      server.error ? oneLine(server.error, 80) : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  )
+              )
+          )
+          .child(div().flex_none().text_size(SIZE.tiny).text_color(tone).child(status))
+          .when(status !== 'connected' && !off, el =>
+            el.child(
+              textButton(`${v.key}-mcp-re-${index}`, 'Reconnect', t, (_e, cx) =>
+                cx.spawn(async cx =>
+                  v.infoAction({ subtype: 'mcp_reconnect', serverName: server.name }, cx)
+                )
+              )
+            )
+          )
+          .child(
+            textButton(`${v.key}-mcp-tg-${index}`, off ? 'Enable' : 'Disable', t, (_e, cx) =>
+              cx.spawn(async cx =>
+                v.infoAction(
+                  { subtype: 'mcp_toggle', serverName: server.name, enabled: off },
+                  cx
+                )
+              )
+            )
+          );
+      })
+    );
+}
+
+function rulesText(data) {
+  const rules = data.state?.rules ?? data.rules ?? [];
+  if (!rules.length) return 'No permission rules.';
+  const out = [];
+  for (const [behavior, title] of [
+    ['deny', 'Deny'],
+    ['ask', 'Ask'],
+    ['allow', 'Allow'],
+  ]) {
+    const mine = rules.filter(r => r.behavior === behavior);
+    if (!mine.length) continue;
+    const bySource = new Map();
+    for (const r of mine) {
+      const list = bySource.get(r.source) ?? [];
+      list.push(r.rule);
+      bySource.set(r.source, list);
+    }
+    out.push(`**${title}** (${mine.length})`);
+    for (const [source, list] of bySource)
+      out.push(`*${String(source).replace(/Settings$/, ' settings')}*`, fence(list.join('\n')));
+  }
+  const dirs = data.state?.workspaceDirectories ?? [];
+  if (dirs.length) out.push('**More folders**', fence(dirs.join('\n')));
+  return out.join('\n\n');
+}
+
+function hooksText(data) {
+  const hooks = data.hooks ?? [];
+  if (!hooks.length) return 'No hooks.';
+  const out = [];
+  const events = [...new Set(hooks.map(h => h.event))];
+  for (const event of events) {
+    const summary = (data.events ?? []).find(e => e.name === event)?.summary;
+    out.push(`**${event}**${summary ? `: ${summary}` : ''}`);
+    for (const h of hooks.filter(x => x.event === event))
+      out.push(
+        `- ${h.matcher ? `\`${h.matcher}\` ` : ''}${h.sourceLabel ?? h.source ?? ''}${h.timeout ? `, ${h.timeout}s` : ''}`,
+        fence(oneLine(h.displayText ?? h.commandText ?? h.type ?? '', 400))
+      );
+  }
+  return out.join('\n\n');
+}
+
+function memoryRows(v, t, data) {
+  const files = [...(data.files ?? []), ...(data.memories ?? [])];
+  const auto = data.auto_memory;
+  return v_flex()
+    .w_full()
+    .children(
+      files.map((f, index) =>
+        h_flex()
+          .id(`${v.key}-mem-${index}`)
+          .w_full()
+          .min_h(40)
+          .px(12)
+          .py(5)
+          .gap(10)
+          .items_center()
+          .border_b(1)
+          .border_color(alpha(t.line, 0.5))
+          .when(f.exists !== false, el =>
+            el
+              .cursor_pointer()
+              .hover(st => st.bg(t.hover))
+              .on_click((_e, cx) => cx.spawn(async cx => v.openFile(cx, f.path, null)))
+          )
+          .child(icon('book', 13, f.exists === false ? t.dim : t.muted))
+          .child(
+            v_flex()
+              .flex_1()
+              .min_w(0)
+              .child(
+                div()
+                  .text_size(SIZE.small)
+                  .text_color(f.exists === false ? t.dim : t.foreground)
+                  .child(f.label ?? f.name ?? f.path)
+              )
+              .child(
+                div()
+                  .truncate()
+                  .font_family(v.font)
+                  .text_size(SIZE.tiny)
+                  .text_color(t.dim)
+                  .child(f.path ?? '')
+              )
+          )
+          .child(
+            div()
+              .flex_none()
+              .text_size(SIZE.tiny)
+              .text_color(t.dim)
+              .child(f.exists === false ? 'not there yet' : 'open')
+          )
+      )
+    )
+    .when(Boolean(auto), el =>
+      el.child(
+        div()
+          .px(12)
+          .py(8)
+          .text_size(SIZE.tiny)
+          .text_color(t.dim)
+          .child(
+            `Auto memory is ${auto.status ?? (auto.enabled ? 'on' : 'off')}${(data.folders ?? [])[0]?.path ? `: ${data.folders[0].path}` : ''}`
+          )
+      )
+    );
+}
+
+function diffRows(v, t, data) {
+  const diff = data.diff;
+  if (!diff)
+    return quiet(
+      t,
+      data.noDiffReason === 'no-repository'
+        ? 'This folder is not a git repository.'
+        : `Nothing to show${data.noDiffReason ? ` (${data.noDiffReason})` : ''}.`
+    );
+  const files = diff.perFileStats ?? [];
+  if (!files.length) return quiet(t, 'No changes.');
+  const hunksOf = new Map((diff.hunks ?? []).map(h => [h.path, h.hunks ?? []]));
+  let budget = 260; // lines drawn in all
+  const blocks = files.map((f, index) => {
+    const lines = [];
+    for (const hunk of hunksOf.get(f.path) ?? []) {
+      if (budget <= 0) break;
+      lines.push({ text: `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`, kind: 'hunk' });
+      for (const line of hunk.lines ?? []) {
+        if (budget <= 0) break;
+        budget -= 1;
+        lines.push({
+          text: line,
+          kind: line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : 'same',
+        });
+      }
+    }
+    return v_flex()
+      .id(`${v.key}-diff-${index}`)
+      .w_full()
+      .border_b(1)
+      .border_color(alpha(t.line, 0.5))
+      .child(
+        h_flex()
+          .id(`${v.key}-diff-head-${index}`)
+          .w_full()
+          .h(30)
+          .px(12)
+          .gap(8)
+          .items_center()
+          .cursor_pointer()
+          .hover(st => st.bg(t.hover))
+          .on_click((_e, cx) => cx.spawn(async cx => v.openFile(cx, f.path, null)))
+          .child(icon(f.status === 'added' ? 'file-plus' : 'file', 12, t.muted))
+          .child(
+            div()
+              .flex_1()
+              .min_w(0)
+              .truncate()
+              .font_family(v.font)
+              .text_size(SIZE.code - 0.5)
+              .text_color(t.foreground)
+              .child(f.path)
+          )
+          .child(
+            div()
+              .flex_none()
+              .text_size(SIZE.tiny)
+              .text_color(t.dim)
+              .child(f.isUntracked ? 'new' : (f.status ?? ''))
+          )
+          .child(div().flex_none().font_family(v.font).text_size(SIZE.tiny).text_color(t.ok).child(`+${f.added ?? 0}`))
+          .child(div().flex_none().font_family(v.font).text_size(SIZE.tiny).text_color(t.bad).child(`−${f.removed ?? 0}`))
+      )
+      .when(lines.length > 0, el =>
+        el.child(
+          v_flex()
+            .w_full()
+            .pb(6)
+            .font_family(v.font)
+            .text_size(SIZE.code - 0.5)
+            .line_height('18px')
+            .children(
+              lines.map(line =>
+                div()
+                  .w_full()
+                  .px(12)
+                  .min_h(18)
+                  .whitespace_nowrap()
+                  .overflow_hidden()
+                  .when(line.kind === 'add', d => d.bg(alpha(t.ok, 0.13)))
+                  .when(line.kind === 'del', d => d.bg(alpha(t.bad, 0.13)))
+                  .text_color(line.kind === 'hunk' ? t.dim : line.kind === 'same' ? t.muted : t.foreground)
+                  .child(line.text.replace(/\t/g, '  ') || ' ')
+              )
+            )
+        )
+      );
+  });
+  const stats = diff.stats ?? {};
+  return v_flex()
+    .w_full()
+    .child(
+      div()
+        .px(12)
+        .py(8)
+        .text_size(SIZE.tiny)
+        .text_color(t.dim)
+        .child(
+          `${stats.filesCount ?? files.length} ${(stats.filesCount ?? files.length) === 1 ? 'file' : 'files'}, +${stats.linesAdded ?? 0} −${stats.linesRemoved ?? 0}${diff.source?.kind === 'working-tree' ? ', against the last commit' : diff.source?.baseRef ? `, against ${diff.source.baseRef}` : ''}${budget <= 0 ? ' · the first lines are shown' : ''}`
+        )
+    )
+    .children(blocks);
+}
+
+function infoSheet(v, t) {
+  const info = v.info;
+  if (!info) return quiet(t, '');
+  if (info.loading) return quiet(t, 'Asking Claude Code…');
+  if (info.error) return quiet(t, `Not available: ${info.error}`);
+  const data = info.data ?? {};
+  if (info.what === 'mcp') return mcpRows(v, t, data);
+  if (info.what === 'memory') return memoryRows(v, t, data);
+  if (info.what === 'diff') return diffRows(v, t, data);
+  const text = info.what === 'permissions' ? rulesText(data) : hooksText(data);
+  return div()
+    .p(12)
+    .text_size(SIZE.small)
+    .when(Boolean(v.prose), el => el.font_family(v.prose))
+    .child(TextView.markdown(`${v.key}-info-${info.what}`, text).selectable());
 }
 
 // -- a file --------------------------------------------------------------------------------------
@@ -1024,6 +1350,10 @@ function fileSheet(v, t) {
 
 export function sheetView(v, t) {
   if (v.sheet === 'file') return fileSheet(v, t);
+  if (v.sheet === 'info')
+    return frame(v, t, INFO[v.info?.what]?.title ?? '', infoSheet(v, t), {
+      wide: v.info?.what === 'diff',
+    });
   const body =
     v.sheet === 'resume'
       ? resumeSheet(v, t)

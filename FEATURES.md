@@ -116,7 +116,7 @@ the TUI's own behaviour, and my-composer.
 | E5 | `request_user_dialog` (generic host dialogs) | P3 | part |
 | E6 | Withdrawn prompts (`control_cancel_request`) disappear | P0 | done |
 | E7 | Auto-denied tools shown (`permission_denied`) | P1 | done |
-| E8 | Permission rules viewer (`list_permission_rules`) | P3 | later |
+| E8 | Permission rules viewer (`/permissions`: the rules in force, by behaviour and source) | P3 | done |
 
 ## F. Status and meta
 
@@ -126,7 +126,7 @@ the TUI's own behaviour, and my-composer.
 | F2 | Context window meter (`get_context_usage`), `/context` sheet with what fills it | P1 | done |
 | F3 | Cost and token usage of the session (`get_session_cost`, `result`) | P1 | done |
 | F4 | Session usage per model (`/usage`); plan rate limits drawn when the account has them (not seen here: Vertex) | P2 | part |
-| F5 | MCP servers and their state (`mcp_status`), reconnect / toggle | P2 | part |
+| F5 | MCP servers (`/mcp`): state, tools, reconnect, turn off and on | P2 | done |
 | F6 | Background tasks (`/tasks`, header chip): list, live output, stop; move a running call to the background | P1 | done |
 | F7 | Connection state: connecting, live, reconnecting, offline (with last error) | P0 | done |
 | F8 | Session info: id, version, tools, plugins, skills, agents, memory paths | P2 | done |
@@ -143,7 +143,7 @@ built-ins `/clear /compact /config /context /effort /fast /model /mcp /rename /u
 | # | Feature | P | Status |
 |---|---|---|---|
 | G1 | Pass-through commands work and show their output (`local_command_output`) | P0 | done |
-| G2 | Native: `/clear`, `/resume`, `/model`, `/effort`, `/rename`, `/context`, `/usage`, `/copy`, `/export`, `/help`, `/status`, `/mcp` | P1 | part |
+| G2 | Native: `/clear /resume /model /mode /effort /context /usage /copy /export /rewind /fork /tasks /background /diff /mcp /permissions /hooks /memory /terminal /status /help` | P1 | done |
 | G3 | Unsupported TUI-only command: say so and offer "open in terminal" | P1 | done |
 | G4 | Command list updates live (`commands_changed`) | P1 | done |
 

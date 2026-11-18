@@ -86,11 +86,11 @@ function bindKeys(cx) {
 // Commands the pane answers itself; the rest go to Claude Code as typed.
 // Claude Code commands that are screens of its terminal UI and not offered to a host.
 const SCREENS = new Set([
-  'add-dir', 'agents', 'bug', 'chrome', 'diff', 'doctor', 'feedback', 'hooks', 'ide',
-  'install-github-app', 'login', 'logout', 'memory', 'mobile', 'plugin', 'plugins', 'powerup',
+  'add-dir', 'agents', 'bug', 'chrome', 'doctor', 'feedback', 'ide',
+  'install-github-app', 'login', 'logout', 'mobile', 'plugin', 'plugins', 'powerup',
   'privacy-settings', 'release-notes', 'remote-env', 'sandbox', 'skills',
   'stats', 'statusline', 'teleport', 'terminal-setup', 'theme', 'todos', 'vim',
-  'workflows', 'permissions', 'allowed-tools', 'btw',
+  'workflows', 'btw',
 ]);
 
 export const LOCAL = [
@@ -116,7 +116,6 @@ export const LOCAL = [
   },
   {
     name: 'mode',
-    aliases: ['permissions'],
     description: 'Choose how much Claude asks before acting',
     hint: '[mode]',
     local: true,
@@ -164,6 +163,37 @@ export const LOCAL = [
     name: 'background',
     aliases: ['bg'],
     description: 'Let what Claude waits for go on in the background',
+    hint: '',
+    local: true,
+  },
+  {
+    name: 'diff',
+    description: 'What changed in the folder (git)',
+    hint: '',
+    local: true,
+  },
+  {
+    name: 'mcp',
+    description: 'MCP servers: state, reconnect, turn off',
+    hint: '',
+    local: true,
+  },
+  {
+    name: 'permissions',
+    aliases: ['allowed-tools'],
+    description: 'The permission rules in force',
+    hint: '',
+    local: true,
+  },
+  {
+    name: 'hooks',
+    description: 'The hooks in force',
+    hint: '',
+    local: true,
+  },
+  {
+    name: 'memory',
+    description: 'Memory files: open one to read it',
     hint: '',
     local: true,
   },

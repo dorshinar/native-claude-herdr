@@ -320,7 +320,7 @@ Facts: about 12,000 kit calls is the limit of a frame; /tmp is trusted in ~/.cla
 [ ] 2G1 mod/asks.js still shortens paths without the home folder
 [ ] 2G2 paging past the window shifts what is on screen → a spacer of the folded height
 [ ] 2G3 /context output shows as a note when read back, not live
-[ ] 2G4 a pane opened without props starts the default model: fine for the person; agents testing must pass opts.model haiku (fixer.md)
+[x] 2G4 (said in fixer.md) a pane opened without props starts the default model: fine for the person; agents testing must pass opts.model haiku (fixer.md)
 [ ] 2G5 two pagers: the card's (asks.js: "these are 101–200 of 1,000", earlier / later) and the transcript's (paged / pager / pagerTop in transcript.js) → one
 [x] 2S8b tools half done in main (mac.sh under the home folder, scenario.py checks its folder); screens-text half done by the drawing fixer → 2S8 closed
 Facts: background_tasks answers success with backgrounded: false for a call not in the foreground (the field only when tool_use_id is named); Claude Code blocks a bare `sleep 60`; session file 2.1.327: Claude Code's wrappers are string content, a client's message keeps its list of parts, neither carries isMeta or origin; kit: bulk set_props loses calls, cx.new throws during render but works from a timer, props pass by reference; coloured code costs about 0.1 ms a line per frame in the app, plain about 0.007.

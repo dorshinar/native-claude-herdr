@@ -504,3 +504,50 @@ Supersedes the "Status:" entry above: reporting on the daemon's terminal is not 
   finished messages: a row was then made only when its whole block arrived, below a note
   that came in mid-thought, and thoughts lost their duration. It keeps those two kinds
   now (`test/snapshot.test.mjs` compares every fixture live and through a snapshot).
+
+### The second review pass: what the fixers learned (2026-11-18, evening)
+
+Daemon and protocol
+- Claude Code starts each Bash command in a session and process group of its own: the
+  socket's peer check walks the caller's parents (`/proc`; `ps` on macOS, untested there).
+- `stop` can wait (`wait: true`) and hand over (`handoff: "terminal"`): it interrupts,
+  closes stdin and answers once the process is gone (0.1 s idle, 0.3 s mid-turn). The log
+  then carries `handed_off`, which the pane keeps until the next `spawn`.
+- One lock around every kill-and-spawn (`start_over`): /clear or /resume on a sleeping
+  pane used to start two Claude Codes, the first start still being under way.
+- A mode or model is kept in `opts` only once Claude Code confirmed it; a refused
+  `/model <typo>` used to be passed to every later start.
+- `workspaceTrust {accepted, directory}` in `initialize` tells Claude Code of a trust given
+  on the pane's card (the answer says `workspace_trust_recorded`). Trust is not inherited
+  past the repository root, and the home folder is never written as trusted.
+- `control_cancel_request` withdraws a `side_question` or `mcp_call` the host stopped
+  waiting for (the binary aborts them); other requests are not withdrawn.
+- `background_tasks` answers success with `backgrounded: false` for a call that is not in
+  the foreground (the field is there only when `tool_use_id` was named). Entries of
+  `background_tasks_changed` with `ambient` or `off_host` are not work to wait for.
+- `git ls-files` runs the folder's `core.fsmonitor` command: every git call in the
+  person's folder is made with fsmonitor, hooks and pager off, and names come with `-z`.
+  (His git config turns fsmonitor on everywhere: each temp repository of a test run left
+  a `git fsmonitor--daemon` behind until the tests ended theirs.)
+- The session file (2.1.327): Claude Code's own wrappers are string content at offset 0,
+  a client's message keeps its list of parts, and neither carries `isMeta` or `origin`.
+  `/loop` begins with a `command-message` tag. Claude Code blocks a bare `sleep 60`.
+- `set_permission_mode` and `set_model` may answer success without naming the value: that
+  confirms what was asked.
+
+The kit
+- About 12,000 builder calls is what a frame can take. Coloured code costs about 0.1 ms a
+  line per frame in the app, plain text about 0.007: long blocks open 100 lines at a time,
+  at most 200 coloured or 1,000 plain lines drawn at once.
+- `cx.new(ViewClass, props)` makes a retained view rebuilt only on `set_props` (probe: a
+  transcript of 40 diffs went from 10–12 ms a frame to 3). `cx.new` throws during render
+  but works from a timer; props pass by reference; bulk `set_props` loses calls.
+- `window().active` is false under Xvfb until the window is focused (`tools/x focus`).
+- `/tmp` is a trusted folder in `~/.claude.json` on the cloudtop: the trust sheet shows
+  there only with `opts.env.CLAUDE_CONFIG_DIR` pointing elsewhere.
+
+The tests
+- The tests' stand-ins for the kit throw on a method name the kit does not have
+  (`test/stubs/kit-names.txt`, compared with `ref/gpui-kit.d.ts` when that file is there).
+- Every test added in this pass was seen to fail with its guarded line broken.
+- A python run keeps all its temp folders under one folder removed at exit.

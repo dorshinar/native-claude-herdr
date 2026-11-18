@@ -2289,7 +2289,7 @@ export default class MyClaude extends View {
     const stretch =
       this.wantProbe && this.keyAt !== null
         ? (view.users[this.keyAt] ?? -1)
-        : findProbe(this, view, until, cx);
+        : findProbe(this, view, cx);
     const tall = Math.max(120, Math.round(this.viewH || (this.size.height || 700) - 150));
     rows.forEach((row, index) => {
       const box = this.find

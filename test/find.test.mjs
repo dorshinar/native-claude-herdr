@@ -119,7 +119,8 @@ test('find: inside an agent, the rows that hold it and what to open', () => {
   assert.equal(all.filter(x => x.row === agent.id).length > 2, true);
   assert.equal(st.filter(x => x.row === agent.id).length, 1);
   const stop = st.find(x => x.row === agent.id);
-  assert.equal(stop.inner.includes(kid.id), true);
+  assert.equal(stop.parts.length, all.filter(x => x.row === agent.id).length);
+  assert.equal(stop.open.includes(`mc-t-tool-${agent.id}`), true);
   assert.equal(new Set(stop.open).size, stop.open.length);
 });
 

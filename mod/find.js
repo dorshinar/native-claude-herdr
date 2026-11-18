@@ -374,19 +374,18 @@ export function searchSome(scan, ms = Infinity) {
 }
 
 // The places a search stops at: one per top-level row, since a row is what can be brought
-// into sight and marked. [{ row, index, parts, open, inner }]: `inner` are the rows inside
-// it that hold the text.
+// into sight and marked. [{ row, index, parts, open }]: `open` is everything that has to
+// be unfolded for all of the row's matches to show.
 export function stops(matches) {
   const out = [];
   for (const m of matches) {
     let stop = out[out.length - 1];
     if (!stop || stop.index !== m.index) {
-      stop = { row: m.row, index: m.index, parts: [], open: [], inner: [] };
+      stop = { row: m.row, index: m.index, parts: [], open: [] };
       out.push(stop);
     }
     stop.parts.push(m.part);
     for (const id of m.open) if (!stop.open.includes(id)) stop.open.push(id);
-    if (m.in !== m.row && !stop.inner.includes(m.in)) stop.inner.push(m.in);
   }
   return out;
 }

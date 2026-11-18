@@ -295,7 +295,7 @@ function goTo(v, cx, stop) {
     // Rows were unfolded: where the row is put in that same frame is where it would be
     // without the long texts above it. It is put there once more, a moment later.
     twice: reshaped,
-    step: null, // "near", "more": the window starts at the row
+    step: null, // then "near", "more", "again", "timed": the window starts at the row
     looks: 0,
     next: 0, // not looked at again before this
   };
@@ -303,9 +303,8 @@ function goTo(v, cx, stop) {
 }
 
 // Called while the pane draws: which of this frame's rows to give the view's height, so
-// that it comes to the top edge, or -1. `view` is what recentRows drew of the rows
-// before `until`.
-export function findProbe(v, view, until, cx) {
+// that it comes to the top edge, or -1. `view` is what recentRows drew.
+export function findProbe(v, view, cx) {
   const f = v.find;
   const want = f?.want;
   if (!want) return -1;
@@ -355,11 +354,20 @@ export function findProbe(v, view, until, cx) {
     want.step = 'more';
     v.skip = Math.min(v.skip, Math.max(0, last - want.index - AFTER));
     again(40);
-  } else {
+  } else if (want.step === 'more' || want.step === 'again') {
     // Not if they take the frame's time: the row is the first one it would leave out.
-    if (at < 0 || v.perf.render > HEAVY_MS) v.skip = near;
-    if (at < 0) again(0);
-    else f.want = null;
+    // This frame draws them for the first time; how long the one after it took is what
+    // counts.
+    if (at < 0) {
+      v.skip = near;
+      f.want = null;
+    } else {
+      want.step = want.step === 'more' ? 'again' : 'timed';
+      again(40);
+    }
+  } else {
+    if (v.perf.render > HEAVY_MS) v.skip = near;
+    f.want = null;
   }
   return -1;
 }

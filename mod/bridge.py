@@ -348,6 +348,13 @@ def read_history(path, limit=600):
                 order.append(uuid)
                 if t in ("user", "assistant", "system"):
                     entries[uuid] = e
+                elif t == "attachment":
+                    # A message typed while Claude worked is kept as a queued command.
+                    att = e.get("attachment") or {}
+                    prompt = att.get("prompt")
+                    if att.get("type") == "queued_command" and prompt and not att.get("isMeta"):
+                        entries[uuid] = {"type": "user", "uuid": uuid, "timestamp": e.get("timestamp"),
+                                         "message": {"role": "user", "content": prompt}}
     except OSError:
         return [], extras
     if not order:
@@ -861,6 +868,11 @@ class Daemon:
                 return
             if what:
                 return
+            # `initialize` says how the session stands: a resumed one is idle from the start.
+            inner = resp.get("response") if resp.get("subtype") == "success" else None
+            if isinstance(inner, dict) and inner.get("session_state") and self.state == "starting":
+                self.state = inner["session_state"]
+                changed = True
             waiter = self.waiters.get(resp.get("request_id"))
             if waiter:
                 waiter[1] = resp
@@ -959,12 +971,51 @@ class Daemon:
             self.state = "running"
         return {"ok": True}
 
+    def run_shell(self, cmd):
+        """A "!" command of the person: run here, shown in the pane, and told to Claude as
+        the terminal does (bash-input / bash-stdout messages that start no turn)."""
+        command = cmd.get("command") or ""
+        uid = cmd.get("uuid") or hashlib.sha1(("%s%s" % (command, time.time())).encode()).hexdigest()[:32]
+        out_id = hashlib.sha1((uid + ":out").encode()).hexdigest()
+        out_uuid = "%s-%s-4%s-8%s-%s" % (out_id[:8], out_id[8:12], out_id[13:16], out_id[17:20], out_id[20:32])
+        self.log.append("u", {"type": "bash", "uuid": uid, "out": out_uuid, "command": command})
+        started = time.time()
+        if self.env is None:
+            self.env, self.env_from = login_env()
+        try:
+            res = subprocess.run([self.env.get("SHELL") or user_shell(), "-c", command], cwd=self.cwd, env=self.env, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=float(cmd.get("timeout") or 120))
+            stdout = res.stdout.decode("utf-8", "replace")
+            stderr = res.stderr.decode("utf-8", "replace")
+            code = res.returncode
+        except subprocess.TimeoutExpired as e:
+            stdout = (e.stdout or b"").decode("utf-8", "replace")
+            stderr = (e.stderr or b"").decode("utf-8", "replace") + "\n(stopped after %ss)" % int(cmd.get("timeout") or 120)
+            code = 124
+        except Exception as e:
+            stdout, stderr, code = "", str(e), 127
+        stdout = shrink(stdout, None, 30000)
+        stderr = shrink(stderr, None, 30000)
+        self.note("bash_done", uuid=uid, out=out_uuid, stdout=stdout, stderr=stderr, code=code, ms=int((time.time() - started) * 1000))
+        try:
+            for mid, text in ((uid, "<bash-input>%s</bash-input>" % command),
+                              (out_uuid, "<bash-stdout>%s</bash-stdout><bash-stderr>%s</bash-stderr>" % (stdout, stderr))):
+                msg = {"type": "user", "message": {"role": "user", "content": text}, "parent_tool_use_id": None, "uuid": mid, "shouldQuery": False}
+                if self.session_id:
+                    msg["session_id"] = self.session_id
+                self.write(msg)
+        except Exception as e:
+            self.note("error", text="the command ran, but Claude was not told: %s" % e)
+
     def handle(self, cmd):
         op = cmd.get("op")
         self.last_read = time.time()
         self.detached_at = None
         if op == "user":
             return self.user_message(cmd)
+        if op == "bash":
+            threading.Thread(target=self.run_shell, args=(cmd,), daemon=True).start()
+            return {"ok": True}
         if op == "control":
             req = cmd.get("request") or {}
             # A mode or model the person chose stays chosen when Claude Code is started again.
@@ -1174,7 +1225,7 @@ def cmd_ensure(slot, args):
             reply = talk(slot, {"op": "status"}, timeout=10)
             meta = reply.get("meta") or {}
             stale = meta.get("file") != os.path.abspath(__file__)
-            resting = meta.get("state") in ("idle", "exited", "stopped") and not meta.get("pending")
+            resting = meta.get("state") in ("idle", "exited", "stopped", "starting") and not meta.get("pending")
             if not (stale and resting) and not args.get("restart"):
                 print(json.dumps({"started": False, "meta": meta, "stale": stale}))
                 return

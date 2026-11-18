@@ -43,7 +43,7 @@ import {
   lastOf,
 } from './store.js';
 import { rowsOf, userBubble } from './transcript.js';
-import { Session, bridgeJson, newUuid } from './transport.js';
+import { Session, bridgeJson, fetchBlob, newUuid } from './transport.js';
 import {
   COLUMN,
   SIZE,
@@ -209,9 +209,11 @@ cx.timer.every(250, cx => {
     }
     const busy = isBusy(s);
     const ask = s.asks[0]?.id ?? null;
-    if (ask && ask !== this.was.ask)
+    // What a pane reads when it opens (a snapshot, a resumed history) is not news.
+    const settled = Date.now() - (this.session.snapshotAt ?? 0) > 3000;
+    if (settled && ask && ask !== this.was.ask)
       this.alert = { kind: 'blocked', at: Date.now() };
-    else if (this.was.busy && !busy && !ask)
+    else if (settled && this.was.busy && !busy && !ask)
       this.alert = { kind: 'done', at: Date.now() };
     this.was = { busy, ask };
     for (const id of [...this.asked.keys()])
@@ -227,8 +229,9 @@ cx.timer.every(250, cx => {
       Date.now() - this.lastRender < 1500 && appWindow()?.active !== false;
     if (seen) return;
     const s = this.session.state;
+    const folder = String(this.cwd ?? '');
     const title =
-      s.session.title || shortPath(this.cwd ?? '', null) || 'Claude';
+      s.session.title || folder.slice(folder.lastIndexOf('/') + 1) || 'Claude';
     try {
       if (alert.kind === 'blocked') {
         playSound('blocked');
@@ -652,7 +655,21 @@ cx.timer.every(250, cx => {
 
   // Where a message's picture can be drawn from: its copy in the app's home.
   imagePath(img) {
-    return img?.local ?? null;
+    if (!img) return null;
+    if (img.local) return img.local;
+    if (!img.path || img.failed || this.p.fixture) return null;
+    if (!img.fetching) {
+      img.fetching = fetchBlob(this.session.machine, img.path).then(
+        local => {
+          img.local = local;
+          this.refreshSoon();
+        },
+        () => {
+          img.failed = true;
+        }
+      );
+    }
+    return null;
   }
 
   verbs() {

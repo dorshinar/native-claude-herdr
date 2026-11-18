@@ -1221,8 +1221,28 @@ function compactRow(v, row) {
 }
 
 function bashRow(v, row) {
+  const t = v.t;
+  if (row.running) {
+    return h_flex()
+      .id(`${v.key}-${row.id}`)
+      .gap(8)
+      .items_center()
+      .text_size(SIZE.small)
+      .text_color(t.muted)
+      .child(icon('spinner', 13, t.working ?? t.accent).spin(900))
+      .child(div().child('Running…'));
+  }
   const out = [row.stdout, row.stderr].filter(x => x && x.trim()).join('\n');
-  return out ? pre(v, `${v.key}-${row.id}`, out) : null;
+  const failed = Boolean(row.code);
+  const body = out
+    ? pre(v, `${v.key}-${row.id}`, out, { tone: failed ? t.bad : t.muted })
+    : div().text_size(SIZE.tiny).text_color(t.dim).child('(no output)');
+  if (!failed) return body;
+  return v_flex()
+    .w_full()
+    .gap(3)
+    .child(body)
+    .child(div().text_size(SIZE.tiny).text_color(t.bad).child(`exit ${row.code}`));
 }
 
 function errorRow(v, row) {

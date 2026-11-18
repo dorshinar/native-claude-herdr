@@ -721,6 +721,8 @@ function user(state, d, at, historical) {
     )
   )
     return;
+  // The path Claude Code notes for a pasted picture: its reading, not the person's words.
+  if (/^\[Image: source: [^\]]*\]$/.test(trimmed) && !images.length) return;
   placeUser(state, { uuid, text, images, at, historical });
 }
 
@@ -1293,6 +1295,29 @@ function fromPane(state, d, at) {
     }
     return;
   }
+  if (d.type === 'bash') {
+    // A "!" command of the person: its line, then its output when it is done.
+    add(state, {
+      id: `user:${d.uuid}`,
+      kind: 'user',
+      uuid: d.uuid,
+      text: `!${d.command ?? ''}`,
+      images: [],
+      files: [],
+      at,
+      delivery: 'delivered',
+      bash: true,
+    });
+    add(state, {
+      id: `bash:${d.out}`,
+      kind: 'bash',
+      stdout: '',
+      stderr: '',
+      running: true,
+      at,
+    });
+    return;
+  }
   if (d.type === 'control_response') {
     const resp = d.response ?? {};
     const behavior = resp.response?.behavior;
@@ -1404,6 +1429,18 @@ function fromBridge(state, d, at) {
       };
       if (d.effort && !state.session.effort) state.session.effort = d.effort;
       return;
+    case 'bash_done': {
+      const row = state.byId.get(`bash:${d.out}`);
+      if (row) {
+        row.stdout = d.stdout ?? '';
+        row.stderr = d.stderr ?? '';
+        row.code = d.code ?? 0;
+        row.ms = d.ms ?? 0;
+        row.running = false;
+        touch(row);
+      }
+      return;
+    }
     case 'reaped':
     case 'bridge_exit':
       end(state);

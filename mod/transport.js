@@ -3,6 +3,7 @@
 // polls: `tail` blocks on that machine until the log has new bytes.
 import { Buffer } from 'buffer';
 import { createHash } from 'crypto';
+import * as fs from 'fs/promises';
 import { appHome, exec, hc, readTextFile } from 'herdr';
 import { deflateSync } from 'zlib';
 
@@ -149,6 +150,38 @@ export async function upload(machine, localPath, name) {
   }
 }
 
+// A picture kept on Claude's machine (a tool result, an old message), copied under the
+// app's home so `image()` can draw it. Answers its path there, relative to that home.
+const blobs = new Map();
+const READ_B64 =
+  "import base64,sys;sys.stdout.write(base64.b64encode(open(sys.argv[1],'rb').read()).decode())";
+export function fetchBlob(machine, remotePath) {
+  const key = `${machine ?? ''}|${remotePath}`;
+  if (blobs.has(key)) return blobs.get(key);
+  const work = (async () => {
+    const name = `blob-${createHash('sha256').update(key).digest('hex').slice(0, 20)}${remotePath.slice(remotePath.lastIndexOf('.'))}`;
+    const relative = `data/${MOD}/${name}`;
+    const target = `${appHome()}/${relative}`;
+    if (await fs.exists(target)) return relative;
+    await fs.mkdir(`${appHome()}/data/${MOD}`, { recursive: true });
+    if (!machine) {
+      const copied = await exec('cp', [remotePath, target], { timeout: 20000 });
+      if (copied.code !== 0) throw new Error(copied.stderr.trim() || 'cp failed');
+      return relative;
+    }
+    const read = await exec('python3', ['-I', '-S', '-c', READ_B64, remotePath], {
+      on: machine,
+      timeout: 60000,
+    });
+    if (read.code !== 0) throw new Error(read.stderr.trim() || 'cannot read the picture');
+    await fs.writeFile(target, Buffer.from(read.stdout, 'base64'));
+    return relative;
+  })();
+  blobs.set(key, work);
+  work.catch(() => blobs.delete(key));
+  return work;
+}
+
 export function newUuid() {
   const hex = createHash('sha256')
     .update(`${Date.now()}-${Math.random()}-${Math.random()}`)
@@ -258,6 +291,7 @@ export class Session {
           const fresh = Date.now() - (this.launchedAt ?? 0) < 25000;
           const first = await tail(this.machine, this.slot, 0, { wait: fresh ? 3 : 0 });
           if (this.closed) return;
+          this.snapshotAt = Date.now();
           reset(this.state);
           if (first.body) applyLines(this.state, first.body);
           this.offset = first.header.o ?? 0;

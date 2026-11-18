@@ -557,7 +557,17 @@ export class Composer {
 
   // -- sending --------------------------------------------------------------------------------
 
+  // Enter. Whatever goes wrong here is said in the box's own line, never lost.
   async submit(cx) {
+    try {
+      await this.submitText(cx);
+    } catch (e) {
+      this.error = `Not sent: ${e?.message ?? e}`;
+      cx.notify();
+    }
+  }
+
+  async submitText(cx) {
     // Enter on an open "@" list completes the path and sends nothing.
     const now = this.text();
     const before = now === this.typed[1] ? this.typed[0] : this.typed[1];
@@ -602,6 +612,20 @@ export class Composer {
       this.clear(cx);
       return this.v.answerWithText(text, cx);
     }
+    // "!" first: a shell command, run in the session's folder and told to Claude.
+    if (text.startsWith('!') && !files.length && text.trim().length > 1) {
+      this.clear(cx);
+      this.v.sticky();
+      try {
+        await this.session.send({ op: 'bash', command: text.slice(1).trim() });
+        this.sent = [text, ...this.sent.filter(p => p !== text)].slice(0, 50);
+      } catch (e) {
+        this.setText(text, cx);
+        this.error = `Not run: ${e?.message ?? e}`;
+      }
+      cx.notify();
+      return;
+    }
     const command = commandOf(text);
     if (command && !files.length) {
       const local = LOCAL.find(
@@ -640,9 +664,9 @@ export class Composer {
       if (text.trim())
         this.sent = [text, ...this.sent.filter(p => p !== text)].slice(0, 50);
     } catch (e) {
-      this.error = `Not sent: ${e?.message ?? e}`;
       this.files = [...files, ...this.files];
       this.setText(this.text() ? `${text}\n${this.text()}` : text, cx);
+      this.error = `Not sent: ${e?.message ?? e}`;
     }
     this.sending -= 1;
     cx.notify();

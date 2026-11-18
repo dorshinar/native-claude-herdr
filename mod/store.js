@@ -366,11 +366,12 @@ function stream(state, d, at) {
       // Read again once it grew by a twentieth (always while it is short): parsing a
       // 150 KB file at every piece of it cost seconds. The whole of it is read at its end.
       const size = row.inputText.length;
-      if (size < 4000 || size - (row.parsedAt ?? 0) > size / 20) {
-        row.parsedAt = size;
-        const partial = partialJson(row.inputText);
-        if (partial && typeof partial === 'object') row.input = partial;
-      }
+      // Until then nothing of the row changed: what was derived from it is kept.
+      if (size >= 4000 && size - (row.parsedAt ?? 0) <= size / 20) return;
+      row.parsedAt = size;
+      const partial = partialJson(row.inputText);
+      if (!partial || typeof partial !== 'object') return;
+      row.input = partial;
     } else return;
     touch(row);
     if (parent) touch(state.tools.get(parent) ?? row);
@@ -1035,7 +1036,7 @@ function system(state, d, at) {
         'informational'
       );
     case 'notification':
-      state.toasts.push({
+      toast(state, {
         key: d.key ?? `n${state.seq}`,
         text: d.text,
         at,
@@ -1271,7 +1272,7 @@ function system(state, d, at) {
       // A notification with the same sender and key replaces the one before it.
       const from = d.source ?? d.plugin ?? null;
       if (d.key) for (const t of state.toasts) if (t.from === from && t.key === d.key) t.cancelled = true;
-      state.toasts.push({
+      toast(state, {
         key: d.key ?? `p${state.seq}`,
         from,
         text: d.title ? `${d.title}: ${d.text ?? ''}` : d.text,
@@ -1282,11 +1283,6 @@ function system(state, d, at) {
         untilBack: Boolean(d.until_back),
         timeout: d.timeout_ms ?? 6000,
       });
-      // The oldest go once there are many: a reader counts from `toastsCut`.
-      if (state.toasts.length > 200) {
-        state.toasts.splice(0, 100);
-        state.toastsCut += 100;
-      }
       return;
     }
     case 'ui_notify_cancel':
@@ -1370,6 +1366,16 @@ function giveBack(state, q, reason) {
     seq: state.seq + state.returned.length / 1000,
   });
   if (state.returned.length > 20) state.returned.shift();
+}
+
+// A notification for Herdr's toasts, Claude Code's own or a plugin's. The oldest go once
+// there are many: a reader counts from `toastsCut`.
+function toast(state, entry) {
+  state.toasts.push(entry);
+  if (state.toasts.length > 200) {
+    state.toasts.splice(0, 100);
+    state.toastsCut += 100;
+  }
 }
 
 function retract(state, uuid) {

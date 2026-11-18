@@ -175,6 +175,45 @@ test('toasts dealt with do not pile up, and a reader can still count', () => {
   assert.equal(state.toastsCut + state.toasts.length, 450);
 });
 
+test("Claude Code's own notifications are cut like a plugin's", () => {
+  const state = createState();
+  for (let i = 0; i < 450; i += 1) feed(state, { type: 'system', subtype: 'notification', key: `k${i}`, text: `t${i}` });
+  assert.ok(state.toasts.length <= 200);
+  assert.equal(state.toastsCut + state.toasts.length, 450);
+  assert.equal(state.toasts.at(-1).text, 't449');
+});
+
+test('a call being typed is a changed row only when its input was read again', () => {
+  const state = createState();
+  const stream = (event, parent = null) => feed(state, { type: 'stream_event', parent_tool_use_id: parent, event });
+  const type = (json, parent) => stream({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: json } }, parent);
+  feed(state, { type: 'assistant', message: { id: 'a', role: 'assistant', content: [{ type: 'tool_use', id: 'agent', name: 'Agent', input: {} }] } });
+  for (const parent of [null, 'agent']) {
+    const id = parent ? 'inner' : 'outer';
+    stream({ type: 'message_start', message: { id: `m-${id}` } }, parent);
+    stream({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id, name: 'Write', input: {} } }, parent);
+    const row = state.tools.get(id);
+    const around = state.tools.get('agent');
+    // Short, it is read at every piece.
+    let before = row.rev;
+    type('{"file_path":"/w/a.txt","content":"', parent);
+    assert.equal(row.rev > before, true);
+    assert.equal(row.input.file_path, '/w/a.txt');
+    // A long one is read again once it grew by a twentieth: until then nothing of the row
+    // changed, and neither did the agent it runs in.
+    type('x'.repeat(6000), parent);
+    assert.equal(row.input.content.length, 6000);
+    before = [row.rev, around.rev];
+    for (let i = 0; i < 5; i += 1) type('yyyyyyyyyy', parent);
+    assert.deepEqual([row.rev, around.rev], before);
+    assert.equal(row.input.content.length, 6000);
+    type('z'.repeat(400), parent);
+    assert.equal(row.rev > before[0], true);
+    assert.equal(row.input.content.length, 6450);
+    if (parent) assert.equal(around.rev > before[1], true);
+  }
+});
+
 test('a broken line in a log does not stop the ones after it', () => {
   const state = createState();
   const good = JSON.stringify({ s: 1, t: 1, k: 'c', d: { type: 'system', subtype: 'init', model: 'm' } });

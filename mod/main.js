@@ -159,6 +159,11 @@ export default class MyClaude extends View {
     // The working line's clock, and alerts for a pane nobody is looking at.
     cx.timer.every(1000, cx => {
       if (this.alert && Date.now() - this.alert.at > 900) this.fireAlert();
+      // A read loop that went silent is replaced by a new one, from where it stopped.
+      if (!this.p.fixture && this.session.stalled()) {
+        this.session.lastPollAt = Date.now();
+        cx.spawn(async cx => this.session.run(cx));
+      }
       if (isBusy(this.session.state)) cx.notify();
     });
   }
@@ -248,7 +253,7 @@ export default class MyClaude extends View {
     const settled = Date.now() - (this.session.snapshotAt ?? 0) > 3000;
     if (settled && ask && ask !== this.was.ask)
       this.alert = { kind: 'blocked', at: Date.now() };
-    else if (settled && this.was.busy && !busy && !ask)
+    else if (settled && this.was.busy && !busy && !ask && !lastOf(s, 'turn')?.interrupted)
       this.alert = { kind: 'done', at: Date.now() };
     this.was = { busy, ask };
     this.publish(ask ? 'blocked' : busy ? 'working' : 'idle');
@@ -421,6 +426,7 @@ export default class MyClaude extends View {
       })),
       sheet: this.sheet,
       perf: this.perf,
+      phase: this.session.phase,
       shown: this.shown,
     };
     await fs.mkdir(`${appHome()}/data/my-claude`, { recursive: true });
@@ -1403,7 +1409,7 @@ export default class MyClaude extends View {
         ['Daemon', `mc-${this.slot} (hc read mc-${this.slot})`],
         [
           'Link',
-          `${this.session.link}${this.session.error ? `: ${this.session.error}` : ''}`,
+          `${this.session.link}${this.session.error ? `: ${this.session.error}` : ''}${this.session.phase ? ` (${this.session.phase})` : ''}`,
         ],
       ].filter(([, value]) => value);
       return frame(

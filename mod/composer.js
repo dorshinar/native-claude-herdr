@@ -420,8 +420,14 @@ export class Composer {
       }
       return;
     }
+    // Newest first: what this pane sent, this conversation's own prompts (a headless
+    // session is not in Claude Code's history file), then the folder's history.
+    const own = this.session.state.items
+      .filter(row => row.kind === 'user' && row.text)
+      .map(row => row.text)
+      .reverse();
     const seen = new Set();
-    const list = [...this.sent, ...this.prompts].filter(p =>
+    const list = [...this.sent, ...own, ...this.prompts].filter(p =>
       seen.has(p) ? false : seen.add(p)
     );
     const at = stepHistory(this.past?.at ?? null, list.length, by);

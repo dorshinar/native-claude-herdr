@@ -10,7 +10,7 @@ import { deflateSync } from 'zlib';
 import { apply, applyLines, createState, isBusy, reset } from './store.js';
 
 const MOD = 'my-claude';
-const POLL_S = 25; // how long one tail waits there for news
+const POLL_S = 12; // how long one tail waits there for news
 const BUSY_POLLS = 5; // tails kept waiting while Claude works: enough to cover a round trip
 let tailSource = null; // tail.py, read once: its source is what runs on the far machine
 const installed = new Map(); // machine → { path } once bridge.py is known to be there
@@ -276,11 +276,16 @@ export class Session {
   // The loop: lives in one cx.spawn task for as long as the pane does. It brings the daemon
   // up, takes a snapshot of the log, then streams what is added.
   async run(cx) {
+    // Only the newest loop of a session goes on: one that was replaced (see `stalled`)
+    // ends the next time it wakes.
+    const mine = (this.generation = (this.generation ?? 0) + 1);
+    this.lastPollAt = Date.now();
     let failures = 0;
     for (;;) {
-      if (this.closed) return;
+      if (this.closed || mine !== this.generation) return;
       try {
         if (this.link !== 'live') {
+          this.phase = 'ensure';
           await this.ensure();
           this.link = 'live';
           this.error = null;
@@ -289,8 +294,10 @@ export class Session {
         if (this.offset === 0) {
           // A daemon that was just started may not have written its first line yet.
           const fresh = Date.now() - (this.launchedAt ?? 0) < 25000;
+          this.phase = 'snapshot';
           const first = await tail(this.machine, this.slot, 0, { wait: fresh ? 3 : 0 });
-          if (this.closed) return;
+          if (this.closed || mine !== this.generation) return;
+          this.lastPollAt = Date.now();
           this.snapshotAt = Date.now();
           reset(this.state);
           if (first.body) applyLines(this.state, first.body);
@@ -305,10 +312,13 @@ export class Session {
           if (this.offset === 0) continue;
         }
         failures = 0;
-        await this.stream(cx);
+        this.phase = 'stream';
+        await this.stream(cx, mine);
+        this.phase = 'stream ended';
       } catch (e) {
-        if (this.closed) return;
+        if (this.closed || mine !== this.generation) return;
         failures += 1;
+        this.phase = `failed: ${e?.message ?? e}`;
         this.link = 'offline';
         this.error = String(e?.message ?? e);
         cx.notify();
@@ -321,7 +331,7 @@ export class Session {
   // take turns there (see tail.py): each new piece of output leaves with a request that is
   // already waiting, so it arrives one network trip later instead of two plus a start-up.
   // Returns when the daemon is gone or the log started over; throws when a call fails.
-  async stream(cx) {
+  async stream(cx, mine) {
     const client = newUuid().replace(/-/g, '').slice(0, 16);
     const inflight = new Map();
     const ready = new Map();
@@ -337,12 +347,15 @@ export class Session {
       );
     };
     for (;;) {
-      if (this.closed) return;
+      if (this.closed || mine !== this.generation) return;
       const want = isBusy(this.state) ? BUSY_POLLS : 1;
       while (inflight.size < want) launch();
+      this.phase = `stream: ${inflight.size} waiting`;
       const done = await Promise.race(inflight.values());
+      this.phase = 'stream: applying';
       inflight.delete(done.id);
-      if (this.closed) return;
+      if (this.closed || mine !== this.generation) return;
+      this.lastPollAt = Date.now();
       if (done.error) throw done.error;
       const header = done.header;
       this.polls += 1;
@@ -373,6 +386,18 @@ export class Session {
         return;
       }
     }
+  }
+
+  // True when the loop should have heard from the far side by now and has not. Every tail
+  // answers within POLL_S seconds, with news or without; and a message sent from here is
+  // echoed in the log at once. (A call can get lost: the app drops a mod's pending calls
+  // when one of its panes closes.)
+  stalled() {
+    if (this.link !== 'live' || this.closed) return false;
+    const quiet = Date.now() - (this.lastPollAt ?? Date.now());
+    if (quiet > (POLL_S + 12) * 1000) return true;
+    const waiting = this.outbox.find(m => !m.failed);
+    return Boolean(waiting) && Date.now() - waiting.at > 4000 && quiet > 4000;
   }
 
   // The daemon is gone (it stops itself when nobody looks and Claude is idle, or the

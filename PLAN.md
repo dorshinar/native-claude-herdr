@@ -39,7 +39,7 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 |---|---|
 | `mod/main.js` | the pane: wiring, layout, commands |
 | `mod/bridge.py` | daemon on Claude's machine + its commands (ensure, send, sessions, files, prompts) |
-| `mod/tail.py` | the log reader the pane runs many times a second (kept tiny) |
+| `mod/tail.py`, `mod/send.py` | the log reader and the sender the pane runs all the time (kept tiny: python's start-up is their cost) |
 | `mod/transport.js` | bridge install, daemon start through `hc run`, the pool of waiting tails, uploads |
 | `mod/store.js` | pure reducer: protocol events → view state |
 | `mod/transcript.js` | transcript rows: markdown, code, thinking, tools, diffs, notices |
@@ -49,9 +49,15 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `mod/composer.js`, `mod/input.js` | text box, `/` and `@` lists, attachments, history, controls |
 | `mod/asks.js` | permission, question, plan approval cards |
 | `mod/sheets.js` | what covers the transcript: resume, session, tasks, usage, context, rewind, file, help |
+| `mod/screens.js`, `mod/screens-text.js` | sheets for Claude Code's terminal screens (plugins, settings, release notes, activity, …): drawing, and the pure text behind it |
+| `mod/find.js`, `mod/findbar.js` | find in the conversation: matching (pure), the bar and going to a row |
+| `mod/states.js`, `mod/notes.js` | limits, logins and what a stopped session says (pure), the login card |
+| `mod/clipboard.jxa`, `mod/mod.json` | reading a picture from the Mac's clipboard; the mod's manifest |
 | `mod/mermaid-scenes.js` | gantt, quadrant, journey, kanban, git graph, timeline (pure); class and ER as graphs |
 | `mod/ui.js`, `mod/verbs.js`, `mod/icons/` | small shared parts |
-| `test/*.mjs` | node tests for the pure parts, driven by `fixtures/` |
+| `test/*.mjs`, `test/stubs/` | node tests: the pure parts driven by `fixtures/`, and the UI modules loaded against stand-ins for the app's kit |
+| `test/test_bridge.py` | python tests for the daemon's pure parts and the log reader |
+| `tools/reviews/` | the review loop: the reviewers' brief, the lenses, the ledger of findings |
 | `tools/sandbox.sh`, `tools/x` | sandbox Herdr on the cloudtop, fake keyboard and mouse |
 | `tools/mac.sh`, `tools/install.sh` | sandbox Herdr on the Mac, install next to my-composer |
 | `tools/scenario.py`, `tools/b`, `tools/schema.py` | fixture recording, bridge by hand, protocol lookup |

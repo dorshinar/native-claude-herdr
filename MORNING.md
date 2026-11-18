@@ -1,13 +1,13 @@
 # Where it stands
 
 Last written 2026-11-18, after the fourth round of work. PLAN.md has the phases and what is
-next, FEATURES.md the full list with status (106 done, 3 partly, 3 n/a),
+next, FEATURES.md the full list with status (104 done, 5 partly, 3 n/a),
 LOG.md every finding.
 
 ## The Mac has the current build
 
-Installed 2026-11-18 after the third round (`tools/install.sh`: check passed, the live app
-reports no errors). Open native panes reload by themselves; a daemon of the first build is
+Installed 2026-11-18 after the first review pass's fixes (`tools/install.sh`: check passed,
+the live app reports no errors). Open native panes reload by themselves; a daemon of the first build is
 replaced the next time its pane connects while Claude is idle.
 
 ## How to try it
@@ -22,7 +22,7 @@ Open a native Claude tab in the selected space (its folder, its machine), from a
 herdr-app do tab.new --name claude --mod my-claude
 ```
 
-A key for it, if you want one (keys.json, `global`):
+The key for it is bound (keys.json, `global`): Cmd+Shift+J.
 
 ```json
 "cmd-shift-j": { "command": "tab.new", "args": { "mod": "my-claude", "name": "claude" } }
@@ -62,7 +62,7 @@ herdr-app do tab.new --name claude --mod my-claude \
 | PgUp PgDn | your message before, after; with Shift: the top, the end |
 | Ctrl+O | unfold every tool call and thought, or fold them back |
 
-The pane's own commands (`/help` lists them): `/clear /resume /model /mode /effort /context
+The pane's own commands (`/help` lists them): `/clear /resume /model /mode /context
 /usage /copy /export /rewind /fork /continue /tasks /background /diff /mcp /permissions /hooks
 /memory /skills /agents /output-style /cd /add-dir /worktree /btw /terminal /status /stop
 /exit /restart /plugin /config /stats /release-notes /todos /sandbox /chrome /color /rename`.
@@ -186,7 +186,7 @@ Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 piece
 
 ## Where things are
 
-- Source and tests: `~/Code/herdr-my-claude` on the cloudtop (`node --test test/`, 38 pass).
+- Source and tests: `~/Code/herdr-my-claude` on the cloudtop (`node --test test/`, 109 pass; `python3 -m unittest discover -s test -p 'test_*.py'`, 17 pass).
   `tools/install.sh` copies `mod/` to the Mac and touches the link so open panes reload.
 - Sandbox Herdr on the cloudtop: `tools/sandbox.sh up|shot|sync|down`, keys with `tools/x`.
   It is still running (display :97, core session `mc-sandbox`) with a live test session in

@@ -23,7 +23,7 @@ the TUI's own behaviour, and my-composer.
 | A10 | Claude process died / bridge died: clear message, one-click restart | P0 | done |
 | A11 | Auth: `auth_status` (a login command running, its failure), nobody logged in (one card that points at `/terminal`) | P1 | done |
 | A12 | Rewind to before a message: code (file checkpoints), conversation, or both; message picker | P2 | done |
-| A13 | Export the conversation (`/export`: clipboard and a file), copy last response, copy any message | P2 | done |
+| A13 | Export the conversation (`/export`: clipboard and a file), copy the last answer (`/copy`), copy your own messages and any code block | P2 | done |
 | A14 | Extra working directories (`/add-dir`), move session (`/cd`, with the trust question for a folder never used) | P3 | done |
 | A15 | Worktree sessions (`EnterWorktree`/`ExitWorktree` shown; `/worktree [name]` or `opts.worktree` starts one) | P3 | done |
 
@@ -34,7 +34,7 @@ the TUI's own behaviour, and my-composer.
 | B1 | Local typing, multiline (Shift+Enter), auto-grow, wraps | P0 | done |
 | B2 | Enter sends; draft kept per pane across reloads | P0 | done |
 | B3 | Send while Claude works: message is queued, shown as queued, cancellable | P0 | done |
-| B4 | Stop (Esc / button): interrupt, with queued messages cancelled or kept | P0 | done |
+| B4 | Stop (Esc / button): interrupt; queued messages are cancelled and come back to the box; background work goes on | P0 | done |
 | B5 | `/` menu: commands and skills from the live session (name, hint, description, source) | P0 | done |
 | B6 | `@` file mention with fuzzy search on Claude's machine (`file_suggestions`) | P0 | done |
 | B7 | Paste or drop images; thumbnails; sent as image blocks | P0 | done |
@@ -43,7 +43,7 @@ the TUI's own behaviour, and my-composer.
 | B10 | `!` bash mode: run a shell command, output into the conversation | P1 | done |
 | B11 | `/memory` (sheet). The `#` shortcut is gone from Claude Code itself (2.1 has none) | P3 | done |
 | B12 | Permission mode switch (Shift+Tab cycle and a picker): default, accept edits, plan, auto, bypass | P0 | done |
-| B13 | Model picker (`list_models`, `set_model`), fast mode | P1 | done |
+| B13 | Model picker (`list_models`, `set_model`). Fast mode: `/fast` goes to Claude Code, its state is not shown | P1 | part |
 | B14 | Effort / thinking level picker (`/effort`, `set_max_thinking_tokens`) | P1 | done |
 | B15 | Prompt suggestions (`prompt_suggestion`): ghost text, Tab accepts | P2 | done |
 | B16 | Argument hint for the command being typed | P1 | done |
@@ -109,8 +109,8 @@ the TUI's own behaviour, and my-composer.
 
 | # | Feature | P | Status |
 |---|---|---|---|
-| E1 | Permission request: what, why (`decision_reason`), allow once, always allow (suggestions), deny, deny with feedback; edited input | P0 | done |
-| E2 | AskUserQuestion: single / multi select, "other" free text, several questions, previews | P0 | done |
+| E1 | Permission request: what, why (`decision_reason`), allow once, always allow (suggestions, said in words), deny, deny with feedback; requests that ask for care start on No | P0 | done |
+| E2 | AskUserQuestion: single / multi select, "other" free text, several questions (option previews are not drawn) | P0 | part |
 | E3 | Plan approval (ExitPlanMode): plan as markdown; approve (auto-accept / manual), keep planning with feedback | P0 | done |
 | E4 | MCP elicitation: a form (text, number, choice, yes/no, checks) and URL mode | P2 | done |
 | E5 | `request_user_dialog`: sent only to a host that declares dialog kinds; none are documented, the pane declares none | P3 | n/a |
@@ -122,13 +122,13 @@ the TUI's own behaviour, and my-composer.
 
 | # | Feature | P | Status |
 |---|---|---|---|
-| F1 | Header: title, folder, branch, machine, model, permission mode, output style | P0 | done |
+| F1 | Header: title, folder, branch, state, cost, the conversation's color; model, mode and effort in the box; output style in `/status` | P0 | done |
 | F2 | Context window meter (`get_context_usage`), `/context` sheet with what fills it | P1 | done |
 | F3 | Cost and token usage of the session (`get_session_cost`, `result`) | P1 | done |
 | F4 | Session usage per model (`/usage`); plan rate limits (drawn from a recorded reply: none on Vertex) | P2 | done |
 | F5 | MCP servers (`/mcp`): state, tools, reconnect, turn off and on | P2 | done |
 | F6 | Background tasks (`/tasks`, header chip): list, live output, stop; move a running call to the background | P1 | done |
-| F7 | Connection state: connecting, live, reconnecting, offline (with last error) | P0 | done |
+| F7 | Connection state: connecting, live, offline (with the last error, and a note in the transcript), asleep | P0 | done |
 | F8 | Session info: id, version, tools, plugins, skills, agents, memory paths | P2 | done |
 | F9 | Status line (the user's `statusLine` command, run on Claude's machine, in its colours) | P3 | done |
 | F10 | Git branch in the header, refreshed after each turn | P2 | done |
@@ -143,7 +143,7 @@ built-ins `/clear /compact /config /context /effort /fast /model /mcp /rename /u
 | # | Feature | P | Status |
 |---|---|---|---|
 | G1 | Pass-through commands work and show their output (`local_command_output`) | P0 | done |
-| G2 | Native: `/clear /resume /model /mode /effort /context /usage /copy /export /rewind /fork /tasks /background /diff /mcp /permissions /hooks /memory /terminal /status /help` | P1 | done |
+| G2 | Native: every command `/help` lists (about forty: `/clear /resume /model /mode /context /usage /copy /export /rewind /fork /tasks /background /diff /mcp /permissions /hooks /memory /skills /agents /plugin /config /stats /release-notes /todos /cd /add-dir /worktree /btw /output-style /color /rename /terminal /status /exit …`); `/effort` is Claude Code's own, with a menu in the box | P1 | done |
 | G3 | Unsupported TUI-only command: say so and offer "open in terminal" | P1 | done |
 | G4 | Command list updates live (`commands_changed`) | P1 | done |
 
@@ -152,7 +152,7 @@ built-ins `/clear /compact /config /context /effort /fast /model /mcp /rename /u
 | # | Feature | P | Status |
 |---|---|---|---|
 | H1 | Mod pane: split, zoom, close, focus like any pane; state saved with the tab | P0 | done |
-| H2 | Commands for keys: open in new tab / split, focus box, stop, mode, model, new, resume | P1 | done |
+| H2 | Commands for keys: open in a new tab, focus the box, send, stop, mode (`mode:<name>`), new, resume, scroll, find | P1 | done |
 | H3 | Needs-you and finished: notification + sound when not looked at | P1 | done |
 | H4 | Agent status visible to the sidebar: the pane publishes it, `my-spaces` reads it (space row and folded group) | P2 | done |
 | H5 | Theme-following colours, the user's fonts, zoom | P0 | done |

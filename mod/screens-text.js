@@ -1,7 +1,7 @@
 // What the pane says where Claude Code would draw a screen of its terminal UI: plugins,
 // the task list, settings, the sandbox, Chrome, release notes, activity, the session's
 // colour. Pure (no host calls), so it runs under node for the tests; screens.js draws it.
-import { cut, plural, span } from './format.js';
+import { cut, grouped, plural, span } from './format.js';
 
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -666,9 +666,6 @@ export function notesStanding(newest, running) {
 }
 
 // -- activity ------------------------------------------------------------------------------------
-
-const grouped = n =>
-  String(Math.round(n ?? 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
 // Claude Code's stats cache as { through, facts, days: [{ date, messages, sessions,
 // tools }], models: [{ name, input, output, cacheRead, cacheWrite }] }.

@@ -87,8 +87,11 @@ export function gutterWidth(numbers, start = 1) {
   return digits * 8 + 12;
 }
 
-// Lines of code as coloured runs, in the code font.
-function codeLines(v, lines, { numbers, start = 1, marks, tones } = {}) {
+// Lines of code as coloured runs, in the code font. (A permission card draws what it asks
+// about with this and `diffView`: what is approved looks as it will in the transcript.)
+// `wrap`: a piece longer than the line breaks inside itself (a card must show every
+// character of what it asks about; a row may cut a long line at its edge).
+export function codeLines(v, lines, { numbers, start = 1, marks, tones, wrap = false } = {}) {
   const t = v.t;
   const width = numbers ? gutterWidth(numbers, start) : 0;
   return v_flex()
@@ -129,9 +132,9 @@ function codeLines(v, lines, { numbers, start = 1, marks, tones } = {}) {
         return row.child(
           body.children(
             runs.map(([text, kind]) => {
-              const el = div()
-                .whitespace_nowrap()
-                .child(text.replace(/\t/g, '  '));
+              const el = (wrap ? div().min_w(0) : div().whitespace_nowrap()).child(
+                text.replace(/\t/g, '  ')
+              );
               return kind ? el.text_color(tokenColor(kind, t)) : el;
             })
           )
@@ -920,20 +923,17 @@ function workflowBody(v, groups, id) {
     );
 }
 
-function diffBody(v, row, d, id) {
-  const t = v.t;
-  const lines = cached(v, row, 'diff', () => diffLines(row));
-  if (!lines.length) return null;
-  const expanded = isOpen(v, ids.all(id), false);
-  const cap = expanded ? CAPS.max : CAPS.diff;
-  const shown = lines.length > cap ? lines.slice(0, cap) : lines;
-  const lang = languageOf(d.langPath ?? d.path);
-  const runs = cached(v, row, `diff-runs-${cap}`, () => {
-    const colored = highlight(shown.map(l => l.text).join('\n'), lang);
-    return shown.map((l, i) =>
-      l.type === 'gap' ? [['⋯', 'comment']] : (colored[i] ?? [])
-    );
-  });
+// The lines of a diff as coloured runs: the code's own colours, a gap as "⋯".
+export function diffRuns(shown, lang) {
+  const colored = highlight(shown.map(l => l.text).join('\n'), lang);
+  return shown.map((l, i) =>
+    l.type === 'gap' ? [['⋯', 'comment']] : (colored[i] ?? [])
+  );
+}
+
+// Lines of a diff (`shown`, of `diffLines`, with their `runs`): the numbers the diff has,
+// a mark and a tint on what is added and removed.
+export function diffView(v, shown, runs, { wrap = false } = {}) {
   const numbers = shown.map(l =>
     l.type === 'gap' ? '' : String(l.new ?? l.old ?? '')
   );
@@ -944,6 +944,23 @@ function diffBody(v, row, d, id) {
     l.type === 'add' ? 'add' : l.type === 'del' ? 'del' : null
   );
   const hasNumbers = shown.some(l => l.new !== null || l.old !== null);
+  return codeLines(v, runs, {
+    numbers: hasNumbers ? numbers : null,
+    marks,
+    tones,
+    wrap,
+  });
+}
+
+function diffBody(v, row, d, id) {
+  const t = v.t;
+  const lines = cached(v, row, 'diff', () => diffLines(row));
+  if (!lines.length) return null;
+  const expanded = isOpen(v, ids.all(id), false);
+  const cap = expanded ? CAPS.max : CAPS.diff;
+  const shown = lines.length > cap ? lines.slice(0, cap) : lines;
+  const lang = languageOf(d.langPath ?? d.path);
+  const runs = cached(v, row, `diff-runs-${cap}`, () => diffRuns(shown, lang));
   return v_flex()
     .w_full()
     .rounded(6)
@@ -951,18 +968,7 @@ function diffBody(v, row, d, id) {
     .border_1()
     .border_color(t.line)
     .overflow_hidden()
-    .child(
-      div()
-        .w_full()
-        .py(4)
-        .child(
-          codeLines(v, runs, {
-            numbers: hasNumbers ? numbers : null,
-            marks,
-            tones,
-          })
-        )
-    )
+    .child(div().w_full().py(4).child(diffView(v, shown, runs)))
     .when(lines.length > cap, el =>
       el.child(
         more(v, ids.all(id), `Show ${plural(lines.length - cap, 'more line')}`, false)

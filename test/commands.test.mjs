@@ -7,7 +7,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { realPane } from './stubs/pane.mjs';
+import { holdClock, realPane } from './stubs/pane.mjs';
+
+// A clock the tests move by hand: a card takes no answer in its first moment.
+holdClock();
 
 const { COMMANDS } = await import('../mod/commands.js');
 
@@ -287,10 +290,11 @@ test('a screen of the terminal that Claude Code does not offer here is said, not
 
 // -- scripted commands ---------------------------------------------------------------------------
 
-async function scripted(command, prepare) {
+async function scripted(command, prepare, prepareCx) {
   const far = farSide({ bridge: { sessions: { sessions: [] } } });
   const { v, cx } = await realPane();
   prepare?.(v);
+  prepareCx?.(cx);
   await v.command(command, cx);
   await cx.settle();
   return { far, v, cx };
@@ -315,13 +319,112 @@ test('scripted: new, resume, stop, a sheet by name', async () => {
     assert.equal(shown((await scripted(`sheet:${name}`)).v), name, name);
 });
 
-test('scripted: the mode, set or stepped', async () => {
-  const set = await scripted('mode:plan');
+// The keyboard in this pane's box: where a key the person bound finds it.
+const inBox = v => (v.composer.hasFocus = true);
+const modeAsked = far =>
+  far.asked.filter(a => a.request?.subtype === 'set_permission_mode').map(a => a.request.mode);
+
+test('scripted: the mode, set or stepped, with the keyboard in the pane', async () => {
+  const set = await scripted('mode:plan', inBox);
   assert.deepEqual(set.far.sent(), ['control set_permission_mode wait=15']);
   assert.equal(set.v.session.state.session.mode, 'plan');
-  const next = await scripted('mode');
-  assert.deepEqual(next.far.sent(), ['control set_permission_mode wait=15']);
+  const next = await scripted('mode', inBox);
+  assert.deepEqual(modeAsked(next.far), ['acceptEdits']);
   assert.equal(next.v.session.state.session.mode, 'acceptEdits');
+});
+
+test('scripted: no mode is changed from outside the pane, and none becomes bypass', async () => {
+  // Alone in its tab, but the keyboard is elsewhere (a terminal, another app): a command
+  // that came is not the person's key.
+  for (const command of ['mode', 'mode:plan', 'mode:acceptEdits'])
+    assert.deepEqual((await scripted(command)).far.sent(), [], command);
+  const away = await scripted('mode:plan', v => {
+    inBox(v);
+    globalThis.__window = { active: false };
+  });
+  delete globalThis.__window;
+  assert.deepEqual(away.far.sent(), [], 'the app is not the window in front');
+  // Bypass is chosen in the pane (Shift+Tab, the list, /mode): never by a command.
+  const bypass = await scripted('mode:bypassPermissions', inBox);
+  assert.deepEqual(bypass.far.sent(), []);
+  assert.match(bypass.v.error, /bypass/i);
+  // Stepping passes over it: after plan comes the first again.
+  const stepped = await scripted('mode', v => {
+    inBox(v);
+    v.session.state.session.mode = 'plan';
+  });
+  assert.deepEqual(modeAsked(stepped.far), ['default']);
+  // The pane's own key (Shift+Tab in the box) still reaches it.
+  farSide();
+  const { v, cx } = await realPane();
+  v.session.state.session.mode = 'plan';
+  await v.composer.cycleMode(cx);
+  assert.equal(v.session.state.session.mode, 'bypassPermissions');
+});
+
+// A pane at the card of the recorded permission request (as cards.test.mjs has it), the
+// card drawn `shown` ms ago.
+async function atCard(command, { shown = 1000, request = {}, prepare = inBox } = {}) {
+  const far = farSide();
+  const { v, cx } = await realPane({ fixture: 'permission.jsonl', until: 86 });
+  Object.assign(v.session.state.asks[0].request, request);
+  v.render(cx);
+  cx.elapse(shown);
+  prepare?.(v);
+  await v.command(command, cx);
+  await cx.settle();
+  return far.asked.filter(a => a.op === 'respond').map(a => a.response.behavior);
+}
+
+test('scripted: answer:<n> is the digit key, under the card\'s own guards', async () => {
+  assert.deepEqual(await atCard('answer:1'), ['allow']);
+  assert.deepEqual(await atCard('answer:2'), ['deny']);
+  assert.deepEqual(await atCard('answer:7'), []);
+  // Not without the keyboard in the pane, though the pane is alone in its tab.
+  assert.deepEqual(await atCard('answer:1', { prepare: null }), []);
+  // Not in the card's first 600 ms: the command was on its way before the card was read.
+  assert.deepEqual(await atCard('answer:1', { shown: 599 }), []);
+  assert.deepEqual(await atCard('answer:1', { shown: 600 }), ['allow']);
+  // Not on a card Claude Code asked not to approve by a single key: no digit, as on the card.
+  const guarded = { default_to_no: true, suppress_always_allow_rule: true };
+  assert.deepEqual(await atCard('answer:1', { request: guarded }), []);
+  assert.deepEqual(await atCard('answer:2', { request: guarded }), []);
+});
+
+test('scripted: a question card takes its option by number, and its picks when sent', async () => {
+  const far = farSide();
+  const { v, cx } = await realPane({ fixture: 'question.jsonl' });
+  const state = v.session.state;
+  // The recording goes on past its question: stand at it again.
+  const { createState, apply } = await import('../mod/store.js');
+  const fresh = createState();
+  const fs = await import('node:fs');
+  for (const line of fs
+    .readFileSync(new URL('../fixtures/question.jsonl', import.meta.url), 'utf8')
+    .split('\n')
+    .filter(Boolean)) {
+    apply(fresh, JSON.parse(line));
+    if (fresh.asks[0]?.kind === 'question') break;
+  }
+  Object.assign(state, fresh);
+  const ask = state.asks[0];
+  assert.equal(ask.kind, 'question');
+  v.render(cx);
+  cx.elapse(1000);
+  inBox(v);
+  for (let n = 1; n <= ask.request.input.questions.length; n += 1) {
+    // The first option of each question, counted across them.
+    const before = ask.request.input.questions.slice(0, n - 1).reduce((sum, q) => sum + q.options.length, 0);
+    await v.command(`answer:${before + 1}`, cx);
+  }
+  await v.command('answer', cx);
+  await cx.settle();
+  const answers = far.asked.filter(a => a.op === 'respond').map(a => a.response.updatedInput.answers);
+  assert.equal(answers.length, 1);
+  assert.deepEqual(
+    Object.values(answers[0]),
+    ask.request.input.questions.map(q => q.options[0].label)
+  );
 });
 
 test('scripted: a row opened, the details, a file, the recorded usage', async () => {
@@ -336,19 +439,46 @@ test('scripted: a row opened, the details, a file, the recorded usage', async ()
 });
 
 test('scripted: a command for one pane of a tab is not carried out by the others', async () => {
-  // Two native panes in the tab, the keyboard in neither: nobody changes the mode.
+  // Two native panes in the tab: what changes, sends or ends something is carried out by
+  // the one with the keyboard, and by neither when it is in neither. (A key the person
+  // bound comes to both the same way.)
   globalThis.__panes = [
     { mod: 'my-claude', tab: 'T' },
     { mod: 'my-claude', tab: 'T' },
   ];
+  const inTab = v => {
+    v.p.tab = 'T';
+    v.composer.input.text = 'hi';
+  };
+  const withKeys = v => {
+    inTab(v);
+    v.composer.hasFocus = true;
+  };
+  // [command, what the pane with the keyboard does, read from the pane]
+  const did = {
+    new: ({ far }) => far.sent().join(),
+    send: ({ far }) => far.sent().join(),
+    stop: ({ far }) => far.sent().join(),
+    mode: ({ far }) => far.sent().join(),
+    'mode:plan': ({ far }) => far.sent().join(),
+    resume: ({ v }) => shown(v) ?? '',
+    'sheet:help': ({ v }) => shown(v) ?? '',
+    'fill:there': ({ v }) => (v.composer.text() === 'there' ? 'filled' : ''),
+    'attach:/w/a.txt': ({ v }) => v.composer.files.map(f => f.name).join(),
+    paste: ({ cx }) => String(cx.pasted ?? ''),
+  };
   try {
-    const other = await scripted('mode:plan', v => (v.p.tab = 'T'));
-    assert.deepEqual(other.far.sent(), []);
-    const mine = await scripted('mode:plan', v => {
-      v.p.tab = 'T';
-      v.composer.hasFocus = true;
-    });
-    assert.deepEqual(mine.far.sent(), ['control set_permission_mode wait=15']);
+    for (const [command, read] of Object.entries(did)) {
+      const reads = cx => {
+        cx.read_from_clipboard = () => ((cx.pasted = 'asked'), '');
+      };
+      const other = await scripted(command, inTab, reads);
+      assert.equal(read(other), '', `${command}: without the keyboard`);
+      const mine = await scripted(command, withKeys, reads);
+      assert.notEqual(read(mine), '', `${command}: with the keyboard`);
+    }
+    // What only shows something is for every pane, as before.
+    assert.equal((await scripted('details', inTab)).v.allOpen, true);
   } finally {
     globalThis.__panes = [];
   }

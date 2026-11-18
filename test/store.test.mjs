@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
-import { apply, applyLines, createState, isBusy, reset } from '../mod/store.js';
+import { apply, applyLines, createState, isBusy, reset, shownMode } from '../mod/store.js';
 import { describe } from '../mod/tools.js';
 
 const fixtures = fs.readdirSync(new URL('../fixtures/', import.meta.url)).filter(n => n.endsWith('.jsonl'));
@@ -681,6 +681,62 @@ test('a mode or a model asked for is the session\'s only once Claude Code said s
   answer('4', { model: 'claude-haiku-9' });
   assert.equal(state.session.pendingModel, null);
   assert.equal(state.session.model, 'claude-haiku-9');
+});
+
+test('asked, then confirmed: a mode and a model are pending until the answer, which keeps or takes back', () => {
+  const state = createState();
+  feed(state, { type: 'system', subtype: 'init', permissionMode: 'default', model: 'claude-old' });
+  const ask = (id, request) => feed(state, { type: 'control_request', request_id: id, request }, 'u');
+  const answer = (id, response) =>
+    feed(state, { type: 'control_response', response: { subtype: 'success', request_id: id, response } });
+  const refuse = id =>
+    feed(state, { type: 'control_response', response: { subtype: 'error', request_id: id, error: 'no' } });
+  const { session } = state;
+  // A request shows the new value as pending: the control reads it, the session's own
+  // mode is still the one Claude Code confirmed.
+  ask('1', { subtype: 'set_permission_mode', mode: 'acceptEdits' });
+  assert.equal(session.pendingMode, 'acceptEdits');
+  assert.equal(shownMode(state), 'acceptEdits');
+  assert.equal(session.mode, 'default');
+  // An error answer takes it back.
+  refuse('1');
+  assert.equal(session.pendingMode, null);
+  assert.equal(shownMode(state), 'default');
+  // A success keeps the confirmed one: what Claude Code said, not what was asked.
+  ask('2', { subtype: 'set_permission_mode', mode: 'auto' });
+  answer('2', { mode: 'plan' });
+  assert.equal(session.pendingMode, null);
+  assert.equal(session.mode, 'plan');
+  // An answer that names none confirms what was asked.
+  ask('3', { subtype: 'set_permission_mode', mode: 'acceptEdits' });
+  answer('3', {});
+  assert.equal(session.mode, 'acceptEdits');
+  assert.equal(session.pendingMode, null);
+
+  // The same for a model. The default is asked for as no model at all.
+  ask('4', { subtype: 'set_model', model: null });
+  assert.equal(session.pendingModel, 'default');
+  refuse('4');
+  assert.equal(session.pendingModel, null);
+  assert.equal(session.model, 'claude-old');
+  session.modelUsed = 'claude-old';
+  ask('5', { subtype: 'set_model', model: 'opus' });
+  assert.equal(session.pendingModel, 'opus');
+  answer('5', { model: 'claude-opus-9' });
+  assert.equal(session.model, 'claude-opus-9');
+  assert.equal(session.modelUsed, null);
+  ask('6', { subtype: 'set_model', model: 'haiku' });
+  answer('6', {});
+  assert.equal(session.model, 'haiku');
+  assert.equal(session.pendingModel, null);
+
+  // Claude Code ended before it answered: nothing is pending for a process that is gone.
+  ask('7', { subtype: 'set_permission_mode', mode: 'plan' });
+  ask('8', { subtype: 'set_model', model: 'opus' });
+  feed(state, { type: 'exit', code: 0 }, 'b');
+  assert.equal(session.pendingMode, null);
+  assert.equal(session.pendingModel, null);
+  assert.equal(session.mode, 'acceptEdits');
 });
 
 test('Claude Code says how the session stands: running, waiting for the person, idle', () => {

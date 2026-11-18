@@ -66,6 +66,11 @@ export function bytes(n) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
+// A whole number with its thousands apart: "12,345".
+export function grouped(n) {
+  return String(Math.round(n ?? 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
 // "1 file", "3 files", "2 matches" (`many` where an s does not do).
 export function plural(n, word, many) {
   return `${n} ${n === 1 ? word : (many ?? `${word}s`)}`;

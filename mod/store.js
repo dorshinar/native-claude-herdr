@@ -20,6 +20,9 @@ export function createState() {
     queue: [], // messages sent while Claude works, not started yet
     asks: [], // prompts Claude is blocked on: permission, question, plan
     askTools: new Map(), // ask id → the tool call it is about
+    // The asks Claude Code still waits on, as the log says: an answer given in the pane
+    // takes the card away at once, its echo in the log takes the id out of here.
+    waiting: new Set(),
     session: {
       id: null,
       cwd: null,
@@ -254,7 +257,7 @@ function fromClaude(state, d, at) {
     case 'control_request':
       return ask(state, d, at);
     case 'control_cancel_request':
-      return dropAsk(state, d.request_id, 'withdrawn', at);
+      return closeAsk(state, d.request_id, 'withdrawn', at);
     case 'control_response':
       return controlResponse(state, d.response ?? {});
     case 'command_lifecycle':
@@ -1525,6 +1528,7 @@ function ask(state, d, at) {
   if (req.subtype === 'hook_callback' || req.subtype === 'mcp_message') return; // not ours to answer
   if (state.asks.some(a => a.id === d.request_id)) return;
   if (req.tool_use_id) state.askTools.set(d.request_id, req.tool_use_id);
+  state.waiting.add(d.request_id);
   state.asks.push({
     id: d.request_id,
     kind,
@@ -1555,6 +1559,27 @@ export function dropAsk(state, id, why, at) {
     state.run.state = 'running';
 }
 
+// The log itself closed an ask: its answer was echoed, or Claude Code took it back.
+function closeAsk(state, id, why, at) {
+  state.waiting.delete(id);
+  dropAsk(state, id, why, at);
+}
+
+// The pane's answer did not get through: the ask is open again, and true. Not when the log
+// closed it meanwhile (the answer arrived all the same, Claude Code took the question back
+// or ended): a card put back then would stay for good.
+export function reopenAsk(state, ask) {
+  if (!state.waiting.has(ask.id)) return false;
+  if (!state.asks.some(a => a.id === ask.id)) state.asks.unshift(ask);
+  const tool = ask.toolId ? state.tools.get(ask.toolId) : null;
+  if (tool && !tool.result) {
+    tool.state = 'asking';
+    touch(tool);
+  }
+  state.run.state = 'requires_action';
+  return true;
+}
+
 function controlResponse(state, resp) {
   const r = resp.response;
   const answered = resp.subtype === 'success' && r && typeof r === 'object';
@@ -1565,23 +1590,31 @@ function controlResponse(state, resp) {
     state.requests.get(resp.request_id) ??
     (answered && Array.isArray(r.commands) && r.models ? 'initialize' : null);
   state.requests.delete(resp.request_id);
-  // A model asked for is shown as such until its answer: then it is the session's, or it
-  // was refused and the one before stands.
+  // "Asked, then confirmed", here and nowhere else: a mode or a model asked for is pending
+  // (and shown as such) until its answer. Then it is the session's, as Claude Code named
+  // it (or as it was asked for, when the answer names none); a refusal takes it back and
+  // the one before stands. The pane says its own request and what came of it through
+  // `apply`, in the log's words, so this holds before the log's copy arrives too.
   if (asked === 'set_model') {
+    const wanted = state.session.pendingModel;
     state.session.pendingModel = null;
-    if (answered && typeof r.model === 'string') {
-      state.session.model = r.model;
+    if (resp.subtype !== 'success') return;
+    const model = typeof r?.model === 'string' ? r.model : wanted;
+    if (model) {
+      state.session.model = model;
       state.session.modelUsed = null;
     }
     return;
   }
-  if (!answered) return;
-  // A mode is the session's once Claude Code said so: one that was only asked for (and
-  // refused, or never answered) is not shown as the mode.
   if (asked === 'set_permission_mode') {
-    if (PERMISSION_MODES.has(r.mode)) state.session.mode = r.mode;
+    const wanted = state.session.pendingMode;
+    state.session.pendingMode = null;
+    if (resp.subtype !== 'success') return;
+    const mode = PERMISSION_MODES.has(r?.mode) ? r.mode : wanted;
+    if (PERMISSION_MODES.has(mode)) state.session.mode = mode;
     return;
   }
+  if (!answered) return;
   if (asked !== 'initialize' && asked !== 'reload_plugins') return;
   if (Array.isArray(r.models)) state.models = r.models;
   if (Array.isArray(r.commands) && !state.commands.length)
@@ -1682,7 +1715,7 @@ function fromPane(state, d, at) {
   if (d.type === 'control_response') {
     const resp = d.response ?? {};
     const behavior = resp.response?.behavior;
-    dropAsk(
+    closeAsk(
       state,
       resp.request_id,
       resp.subtype === 'error'
@@ -1701,8 +1734,9 @@ function fromPane(state, d, at) {
       state.requests.set(d.request_id, req.subtype);
       if (state.requests.size > 200) state.requests.delete(state.requests.keys().next().value);
     }
-    if (req.subtype === 'set_model')
-      state.session.pendingModel = req.model ?? null;
+    // (The default model is asked for as no model at all.)
+    if (req.subtype === 'set_model') state.session.pendingModel = req.model ?? 'default';
+    if (req.subtype === 'set_permission_mode') state.session.pendingMode = req.mode ?? null;
     if (req.subtype === 'interrupt') state.run.stopping = true;
   }
 }
@@ -1723,6 +1757,10 @@ function gone(state, at) {
     touch(row);
   }
   state.asks = [];
+  state.waiting.clear();
+  // Nothing is pending for a process that is gone.
+  state.session.pendingMode = null;
+  state.session.pendingModel = null;
   for (const tool of state.tools.values()) {
     if (
       !tool.result &&
@@ -1763,6 +1801,7 @@ function fromBridge(state, d, at) {
       run.untrusted = null;
       run.exit = null;
       state.asks = [];
+      state.waiting.clear();
       state.stderr = [];
       state.session.cwd = d.cwd ?? state.session.cwd;
       // The home folder on Claude's machine: paths there are shortened with it.
@@ -1977,6 +2016,12 @@ export function lastOf(state, kind) {
   for (let i = state.items.length - 1; i >= 0; i -= 1)
     if (state.items[i].kind === kind) return state.items[i];
   return null;
+}
+
+// The permission mode the controls show: the one asked for while its answer is out, else
+// the one Claude Code confirmed.
+export function shownMode(state) {
+  return state.session.pendingMode ?? state.session.mode ?? 'default';
 }
 
 export function isBusy(state) {

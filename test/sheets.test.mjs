@@ -293,26 +293,8 @@ test('one of a few: a number or Enter picks, and the sheet closes', async () => 
   assert.deepEqual(again.far.sent(), [`user /output-style ${styles[(current + 1) % styles.length]}`]);
 });
 
-test('trust: Enter says yes, and the move is asked for again with the answer', async () => {
-  const { v, cx, far } = await OTHERS.trust();
-  assert.equal(shown(v), 'trust');
-  key(v, cx, 'enter');
-  await cx.settle();
-  const moves = far.asked.filter(a => a.op === 'cd');
-  assert.deepEqual(
-    moves.map(m => m.trusted),
-    [null, '/x']
-  );
-});
-
-test('a folder nobody trusted yet is asked about when the daemon says so', async () => {
-  farSide();
-  const { v, cx } = await realPane();
-  v.session.state.run.untrusted = '/w';
-  v.changed(cx);
-  assert.equal(shown(v), 'trust');
-  assert.ok(said(v).includes('Trust and start  ⏎'));
-});
+// (The folder question's keys, and when it opens by itself: trust.test.mjs, which has a
+// clock to move.)
 
 test('a side question keeps the keyboard in the box, and a second one follows up', async () => {
   const { v, cx, far } = await OTHERS.btw();

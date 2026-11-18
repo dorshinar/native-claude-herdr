@@ -37,6 +37,10 @@ export const CAPS = {
   userLong: 16, // a message of the person with more lines than this is folded
   userHead: 12, // to this many
   notice: 40, // lines of a plugin's note
+  card: 24, // lines of what a permission card asks about, before "show more"
+  cardDiff: 18, // and of a diff on one
+  cardPage: 100, // lines an opened card draws at a time: the others by "earlier" and "later"
+  cardPieces: 1500, // coloured pieces a card draws in a frame: a page with more is plain
 };
 
 // The names of what a click opens (`v.open` in the pane) and of the rows' elements.

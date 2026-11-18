@@ -743,6 +743,34 @@ export default class MyClaude extends View {
     }
     else if (name === 'background') await this.toBackground(null, cx);
     else if (name === 'cd') await this.changeFolder(args.trim(), cx);
+    else if (name === 'output-style') {
+      // Claude Code's own command takes a name; the list of names is the pane's part.
+      const styles = s.outputStyles ?? [];
+      const set = async name => {
+        try {
+          await this.session.user({ text: `/output-style ${name}` });
+        } catch (e) {
+          this.error = `Style not changed: ${e?.message ?? e}`;
+        }
+      };
+      if (args.trim()) await set(args.trim());
+      else if (!styles.length) this.error = 'The styles are known once Claude Code has started';
+      else
+        this.openChoice(
+          'Output style',
+          styles.map(key => ({
+            key,
+            label: key,
+            current: key === (s.session.outputStyle ?? 'default'),
+          })),
+          (row, cx) =>
+            cx.spawn(async cx => {
+              await set(row.key);
+              cx.notify();
+            }),
+          cx
+        );
+    }
     else if (name === 'add-dir') await this.addFolder(args.trim(), cx);
     else if (name === 'btw') this.sideQuestion(args.trim(), cx);
     else if (name === 'usage') {
@@ -793,6 +821,25 @@ export default class MyClaude extends View {
         cx.notify();
       });
     }
+    cx.notify();
+  }
+
+  // A short list to pick one of, over the transcript.
+  openChoice(title, rows, onPick, cx) {
+    this.choice = { title, rows, onPick };
+    this.sheet = 'choice';
+    this.sheetPick = Math.max(0, rows.findIndex(r => r.current));
+    this.sheetFocus.focus();
+    cx.notify();
+  }
+
+  pickChoice(index, cx) {
+    const choice = this.choice;
+    const row = choice?.rows[index];
+    if (!row) return;
+    this.sheet = null;
+    this.composer.focus();
+    choice.onPick(row, cx);
     cx.notify();
   }
 

@@ -1370,6 +1370,46 @@ function infoSheet(v, t) {
     .child(TextView.markdown(`${v.key}-info-${info.what}`, text).selectable());
 }
 
+// -- one of a few ----------------------------------------------------------------------------------
+
+// v.choice = { title, rows: [{ key, label, about, current }], onPick(row, cx) }.
+function choiceSheet(v, t) {
+  const rows = v.choice?.rows ?? [];
+  return v_flex()
+    .w_full()
+    .p(4)
+    .children(
+      rows.map((row, i) =>
+        h_flex()
+          .id(`${v.key}-choice-${i}`)
+          .w_full()
+          .min_h(32)
+          .px(10)
+          .gap(10)
+          .items_center()
+          .rounded(6)
+          .cursor_pointer()
+          .text_size(SIZE.small)
+          .when(i === v.sheetPick, el => el.bg(t.selected))
+          .hover(st => st.bg(t.hover))
+          .on_click((_e, cx) => v.pickChoice(i, cx))
+          .child(
+            div()
+              .w(12)
+              .flex_none()
+              .text_size(SIZE.tiny)
+              .text_color(t.dim)
+              .child(i < 9 ? String(i + 1) : '')
+          )
+          .child(div().flex_1().min_w(0).text_color(t.foreground).child(row.label))
+          .when(Boolean(row.about), el =>
+            el.child(div().text_size(SIZE.tiny).text_color(t.dim).child(row.about))
+          )
+          .when(Boolean(row.current), el => el.child(icon('check', 12, t.accent)))
+      )
+    );
+}
+
 // -- a side question, a folder to trust -----------------------------------------------------------
 
 // Answered beside the conversation: nothing of it is added to what Claude remembers.
@@ -1491,6 +1531,7 @@ function fileSheet(v, t) {
 
 export function sheetView(v, t) {
   if (v.sheet === 'file') return fileSheet(v, t);
+  if (v.sheet === 'choice') return frame(v, t, v.choice?.title ?? '', choiceSheet(v, t));
   if (v.sheet === 'info')
     return frame(v, t, INFO[v.info?.what]?.title ?? '', infoSheet(v, t), {
       wide: v.info?.what === 'diff',
@@ -1538,6 +1579,16 @@ export function sheetKey(v, e, cx) {
       cx.notify();
     } else if (e.key === 'enter' && list[v.sheetPick])
       v.openRewind(cx, list[v.sheetPick]);
+    return;
+  }
+  if (v.sheet === 'choice' && v.choice) {
+    const n = v.choice.rows.length;
+    cx.stop_propagation();
+    if (e.key === 'down' || e.key === 'up') {
+      v.sheetPick = (v.sheetPick + (e.key === 'down' ? 1 : -1) + n) % n;
+      cx.notify();
+    } else if (e.key === 'enter') v.pickChoice(v.sheetPick, cx);
+    else if (/^[1-9]$/.test(e.key) && Number(e.key) <= n) v.pickChoice(Number(e.key) - 1, cx);
     return;
   }
   if (v.sheet === 'trust' && v.trust && e.key === 'enter') {

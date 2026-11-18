@@ -144,6 +144,12 @@ export const LOCAL = [
     local: true,
   },
   {
+    name: 'output-style',
+    description: 'Choose how Claude writes',
+    hint: '[style]',
+    local: true,
+  },
+  {
     name: 'copy',
     description: "Copy Claude's last answer",
     hint: '',

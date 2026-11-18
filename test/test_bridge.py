@@ -88,6 +88,11 @@ import threading  # noqa: E402
 import time  # noqa: E402
 from unittest import mock  # noqa: E402
 
+# Claude Code's own folder (its session files, its record of trusted folders) is a temporary
+# one as well: nothing below reads or writes the person's.
+CLAUDE_HOME = tempfile.mkdtemp(prefix="mc-test-claude-")
+os.environ["CLAUDE_CONFIG_DIR"] = CLAUDE_HOME
+
 
 class StandIn:
     """What a test's daemon starts in place of Claude Code. It keeps what the daemon writes
@@ -153,7 +158,7 @@ def a_daemon(slot, **opts):
     d = bridge.Daemon(slot, dict({"cwd": cwd}, **opts))
     if trusted:
         bridge.trust_folder(cwd)
-    d.env, d.env_from = {"PATH": os.environ.get("PATH", "")}, "test"
+    d.env, d.env_from = {"PATH": os.environ.get("PATH", ""), "CLAUDE_CONFIG_DIR": CLAUDE_HOME}, "test"
     d.say = lambda text: None
     d.report = lambda *a, **k: None
     d.started = []
@@ -511,6 +516,236 @@ class Withdrawn(unittest.TestCase):
         asker.join(5)
         self.assertEqual(got["response"]["response"], {"response": "because"})
         self.assertEqual(self.cancels(claude), [])
+
+
+
+def together(*jobs):
+    """Runs the jobs at the same time, each on a thread of its own; what each returned."""
+    out = [None] * len(jobs)
+
+    def run(i, job):
+        try:
+            out[i] = job()
+        except Exception as e:  # what a caller on the socket would be told
+            out[i] = e
+
+    threads = [threading.Thread(target=run, args=(i, job)) for i, job in enumerate(jobs)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(20)
+    return out
+
+
+def alive(d):
+    return [c for c in d.started if c.poll() is None]
+
+
+def slow_shell(seconds):
+    """The person's shell takes its time to say its environment, as a real one does."""
+    def login_env(timeout=15):
+        time.sleep(seconds)
+        return {"PATH": os.environ.get("PATH", ""), "CLAUDE_CONFIG_DIR": CLAUDE_HOME}, "slow test"
+    return mock.patch.object(bridge, "login_env", login_env)
+
+
+class StartingOver(unittest.TestCase):
+    """Claude Code is ended and started in one place, one start at a time."""
+
+    def test_commands_during_a_slow_first_start_leave_one_claude_code(self):
+        d = a_daemon("so1")
+        d.env = None  # asked from the shell, slowly: the first start is under way for a while
+        with slow_shell(0.3):
+            first = threading.Thread(target=lambda: d.spawn(d.session_id))
+            first.start()
+            time.sleep(0.05)
+            replies = together(lambda: d.handle({"op": "restart", "resume": False, "reason": "clear"}),
+                               lambda: d.handle({"op": "restart", "resume": False, "reason": "clear"}))
+            first.join(20)
+        self.assertEqual([r["ok"] for r in replies], [True, True])
+        self.assertEqual(len(alive(d)), 1)
+        self.assertIs(d.proc, alive(d)[0])
+        self.assertEqual(len(d.started), 3)  # each one before the last was ended first
+
+    def test_a_daemon_serving_its_socket_starts_one_claude_code_for_a_restart_that_comes_at_once(self):
+        d = a_daemon("so2")
+        d.env = None
+        with slow_shell(0.4):
+            serving = threading.Thread(target=d.run)
+            serving.start()
+            try:
+                self.assertTrue(until(lambda: os.path.exists(os.path.join(d.dir, "sock"))))
+                # As a pane that woke the daemon with /clear: sent the moment the socket is there.
+                reply = bridge.talk("so2", {"op": "restart", "resume": False, "reason": "clear"}, timeout=20)
+                self.assertTrue(reply["ok"])
+                self.assertEqual(len(alive(d)), 1)
+                self.assertEqual([n["reason"] for n in notes(d, "reset")], ["clear"])
+            finally:
+                bridge.talk("so2", {"op": "stop"}, timeout=10)
+                serving.join(20)
+        self.assertEqual(alive(d), [])
+        self.assertFalse(serving.is_alive())
+
+    def new_conversation_left_by(self, slot, how):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        transcript("sess-" + slot, cwd, [said_by("user", "u1", None), said_by("assistant", "a1", "u1")])
+        d = a_daemon(slot, cwd=cwd, resume="sess-" + slot)
+        d.title = "The old one"
+        d.opts["at"] = "a1"
+        how(d)
+        meta = d.meta()
+        return ({"session_id": meta["session_id"], "title": meta["title"], "resume": meta["opts"].get("resume"), "at": meta["opts"].get("at")},
+                d.started[-1].argv)
+
+    def test_every_way_to_a_new_conversation_forgets_the_old_one_alike(self):
+        def cleared(d):
+            d.spawn(d.session_id)
+            d.handle({"op": "restart", "resume": False, "reason": "clear"})
+
+        def rewound_to_the_first_message(d):
+            d.spawn(d.session_id)
+            self.assertEqual(d.handle({"op": "rewind", "uuid": "u1", "conversation": True}), {"ok": True})
+
+        def file_gone(d):
+            os.unlink(bridge.find_transcript(d.session_id, d.cwd))
+            d.spawn(d.session_id)
+
+        nothing = {"session_id": None, "title": None, "resume": None, "at": None}
+        for i, how in enumerate((cleared, rewound_to_the_first_message, file_gone)):
+            left, argv = self.new_conversation_left_by("so3%d" % i, how)
+            self.assertEqual(left, nothing, how.__name__)
+            self.assertNotIn("--resume", argv, how.__name__)
+            self.assertNotIn("--resume-session-at", argv, how.__name__)
+
+    def test_a_rewind_into_the_conversation_resumes_it_cut_there(self):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        transcript("sess-so4", cwd, [said_by("user", "u1", None), said_by("assistant", "a1", "u1"), said_by("user", "u2", "a1")])
+        d = a_daemon("so4", cwd=cwd, resume="sess-so4")
+        d.spawn(d.session_id)
+        first = d.started[-1]
+        self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True, "fork": True}), {"ok": True})
+        self.assertIsNotNone(first.poll())
+        argv = d.started[-1].argv
+        self.assertEqual(argv[argv.index("--resume") + 1], "sess-so4")
+        self.assertEqual(argv[argv.index("--resume-session-at") + 1], "a1")
+        self.assertIn("--fork-session", argv)
+        self.assertEqual(notes(d, "reset")[-1], {"type": "reset", "resume": "sess-so4", "reason": "rewind", "at": "a1"})
+        self.assertEqual((d.session_id, d.opts["at"]), ("sess-so4", "a1"))
+
+    def test_a_restart_keeps_the_conversation_and_where_it_was_cut(self):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        transcript("sess-so5", cwd, [said_by("user", "u1", None), said_by("assistant", "a1", "u1")])
+        d = a_daemon("so5", cwd=cwd, resume="sess-so5")
+        d.opts["at"] = "a1"
+        d.spawn(d.session_id)
+        d.handle({"op": "restart", "resume": True, "reason": "restart", "model": "haiku"})
+        argv = d.started[-1].argv
+        self.assertEqual(argv[argv.index("--resume") + 1], "sess-so5")
+        self.assertEqual(argv[argv.index("--resume-session-at") + 1], "a1")
+        self.assertEqual(argv[argv.index("--model") + 1], "haiku")
+        self.assertEqual(len(alive(d)), 1)
+
+    def test_a_conversation_that_is_not_there_is_not_resumed_and_nothing_ends(self):
+        d, claude = running("so6")
+        d.session_id = "sess-so6"
+        reply = d.handle({"op": "restart", "resume": "no-such-conversation", "reason": "resume"})
+        self.assertFalse(reply["ok"])
+        self.assertIn("no-such-conversation", reply["error"])
+        self.assertIsNone(claude.poll())
+        self.assertEqual((len(d.started), notes(d, "reset"), d.session_id), (1, [], "sess-so6"))
+
+    def test_another_conversation_is_the_slots_from_the_moment_it_is_resumed(self):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        transcript("sess-other", cwd, [said_by("user", "u1", None)])
+        d = a_daemon("so7", cwd=cwd)
+        d.spawn(None)
+        d.session_id = "sess-mine"
+        d.opts["at"] = "x"
+        reply = d.handle({"op": "restart", "resume": "sess-other", "reason": "resume"})
+        self.assertEqual(reply["meta"]["session_id"], "sess-other")
+        self.assertNotIn("at", d.opts)
+        self.assertEqual(notes(d, "history_begin")[-1]["session_id"], "sess-other")
+
+    def test_whoever_else_holds_a_conversation_is_stopped_at_any_start_that_resumes_it(self):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        transcript("sess-so8", cwd, [said_by("user", "u1", None)])
+        stopped = []
+        with mock.patch.object(bridge, "stop_other_holders", lambda session, keep: stopped.append((session, keep))):
+            d = a_daemon("so8", cwd=cwd, resume="sess-so8")
+            d.spawn(d.session_id)  # a daemon's first start
+            self.assertEqual(stopped, [("sess-so8", "so8")])
+            d.started[-1].end(0)
+            self.assertTrue(until(lambda: d.state == "exited"))
+            d.handle({"op": "user", "text": "wake up", "uuid": "w1"})  # a message wakes it
+            self.assertEqual(stopped, [("sess-so8", "so8")] * 2)
+            # A copy writes a file of its own: the one who holds the original goes on.
+            d.handle({"op": "restart", "resume": "sess-so8", "fork": True})
+            self.assertIn("--fork-session", d.started[-1].argv)
+            d.handle({"op": "restart", "resume": False})
+            self.assertEqual(len(stopped), 2)
+
+    def test_a_message_wakes_a_claude_code_that_ended_once(self):
+        d, claude = running("so9")
+        claude.end(0)
+        self.assertTrue(until(lambda: d.state == "exited"))
+        replies = together(lambda: d.handle({"op": "user", "text": "one", "uuid": "m1"}),
+                           lambda: d.handle({"op": "user", "text": "two", "uuid": "m2"}))
+        self.assertEqual(replies, [{"ok": True}, {"ok": True}])
+        self.assertEqual(len(d.started), 2)
+        self.assertEqual(sorted(m["uuid"] for m in d.started[-1].got if m.get("type") == "user"), ["m1", "m2"])
+        self.assertEqual([n["reason"] for n in notes(d, "reset")], ["wake"])
+
+    def test_the_same_message_sent_again_during_a_slow_start_is_written_once(self):
+        d = a_daemon("so10")
+        d.env = None
+        with slow_shell(0.3):
+            first = threading.Thread(target=lambda: d.spawn(d.session_id))
+            first.start()
+            time.sleep(0.05)
+            message = {"op": "user", "text": "hello", "uuid": "same-uuid"}
+            replies = together(lambda: d.handle(dict(message)), lambda: d.handle(dict(message)))
+            first.join(20)
+        self.assertEqual(sorted(r.get("again", False) for r in replies), [False, True])
+        self.assertEqual([m["uuid"] for m in d.started[-1].got if m.get("type") == "user"], ["same-uuid"])
+        self.assertEqual(len([e for e in log_of(d) if e["k"] == "u" and e["d"].get("uuid") == "same-uuid"]), 1)
+
+    def test_a_message_that_could_not_be_written_can_be_sent_again(self):
+        d, claude = running("so11")
+        real = d.write
+
+        def broken(obj):
+            raise RuntimeError("claude is not running")
+
+        d.write = broken
+        with self.assertRaises(RuntimeError):
+            d.handle({"op": "user", "text": "hello", "uuid": "u-1"})
+        d.write = real
+        self.assertEqual(d.handle({"op": "user", "text": "hello", "uuid": "u-1"}), {"ok": True})
+        self.assertEqual([m["uuid"] for m in claude.got if m.get("type") == "user"], ["u-1"])
+
+    def test_the_trust_answer_given_twice_starts_claude_code_once(self):
+        d = a_daemon("so12", trusted=False)
+        d.spawn(None)
+        self.assertEqual((d.started, len(notes(d, "untrusted"))), ([], 1))
+        self.assertEqual(d.handle({"op": "trust", "cwd": d.cwd}), {"ok": True})
+        self.assertEqual(d.handle({"op": "trust", "cwd": d.cwd}), {"ok": True})
+        self.assertEqual((len(d.started), len(alive(d))), (1, 1))
+        self.assertFalse(d.handle({"op": "trust", "cwd": "/somewhere/else"})["ok"])
+
+    def test_a_daemon_that_is_stopping_starts_nothing(self):
+        d, claude = running("so13")
+        d.stopping = True
+        d.handle({"op": "restart", "resume": False})
+        self.assertEqual(len(d.started), 1)
+        self.assertFalse(d.handle({"op": "user", "text": "x", "uuid": "late"}).get("ok"))
+
+    def test_what_was_asked_of_a_claude_code_that_ended_is_not_waited_for(self):
+        d, claude = running("so14")
+        started = time.time()
+        replies = together(lambda: d.handle({"op": "control", "request": {"subtype": "get_usage"}, "wait": 15}),
+                           lambda: (until(lambda: claude.asked("get_usage")), claude.end(0)))
+        self.assertTrue(replies[0]["timeout"])
+        self.assertLess(time.time() - started, 5)
 
 
 class History(unittest.TestCase):

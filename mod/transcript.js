@@ -807,6 +807,94 @@ function pre(v, id, text, { tone, limit = OUTPUT_LINES } = {}) {
     );
 }
 
+// A workflow's phases, each with its agents: how each stands, what it cost, what it said.
+function workflowBody(v, d, id) {
+  const t = v.t;
+  const tone = { done: t.ok, running: t.accent, failed: t.bad, error: t.bad };
+  const titles = new Map((d.phases ?? []).map(p => [p.index, p.title]));
+  const groups = new Map();
+  for (const a of d.agents ?? []) {
+    const key = a.phaseIndex ?? 0;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(a);
+  }
+  // Phases not started yet are listed too, so the whole plan shows from the start.
+  for (const p of d.phases ?? []) if (!groups.has(p.index)) groups.set(p.index, []);
+  const order = [...groups.keys()].sort((a, b) => a - b);
+  return v_flex()
+    .w_full()
+    .gap(6)
+    .p(8)
+    .rounded(6)
+    .border_1()
+    .border_color(t.line)
+    .children(
+      order.map(key =>
+        v_flex()
+          .w_full()
+          .gap(2)
+          .child(
+            div()
+              .text_size(SIZE.tiny)
+              .text_color(t.muted)
+              .font_medium()
+              .child(titles.get(key) ?? groups.get(key)[0]?.phaseTitle ?? 'Agents')
+          )
+          .children(
+            groups.get(key).map(a =>
+              h_flex()
+                .id(`${id}-wf-${a.index}`)
+                .w_full()
+                .min_h(22)
+                .gap(8)
+                .items_center()
+                .text_size(SIZE.small)
+                .child(
+                  div()
+                    .w(6)
+                    .h(6)
+                    .flex_none()
+                    .rounded(3)
+                    .bg(tone[a.state] ?? t.dim)
+                )
+                .child(
+                  div()
+                    .flex_1()
+                    .min_w(0)
+                    .truncate()
+                    .text_color(t.foreground)
+                    .child(oneLine(a.label ?? a.promptPreview ?? `agent ${a.index}`, 120))
+                )
+                .when(Boolean(a.resultPreview), el =>
+                  el.child(
+                    div()
+                      .max_w(280)
+                      .truncate()
+                      .text_color(t.muted)
+                      .child(`→ ${oneLine(a.resultPreview, 80)}`)
+                  )
+                )
+                .child(
+                  div()
+                    .flex_none()
+                    .text_size(SIZE.tiny)
+                    .text_color(t.dim)
+                    .child(
+                      [
+                        a.state === 'done' ? null : (a.state ?? 'queued'),
+                        a.tokens ? tokens(a.tokens) : null,
+                        a.durationMs ? duration(a.durationMs) : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    )
+                )
+            )
+          )
+      )
+    );
+}
+
 function diffBody(v, row, d, id) {
   const t = v.t;
   const lines = cached(v, row, 'diff', () => diffLines(row));
@@ -984,6 +1072,8 @@ function toolBody(v, row, d, id, depth) {
           el.child(more(v, `${id}:all`, 'Show less', true))
         );
     }
+    case 'workflow':
+      return workflowBody(v, d, id);
     case 'list':
       if (err) return pre(v, `${id}-err`, err, { tone: t.bad });
       return d.list?.length

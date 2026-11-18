@@ -1019,6 +1019,7 @@ function system(state, d, at) {
         startedAt: at,
         parent: d.parent_task_id ?? null,
         prompt: d.prompt ?? null,
+        workflowName: d.workflow_name ?? null,
       });
       return;
     case 'task_progress':
@@ -1027,6 +1028,8 @@ function system(state, d, at) {
         last: d.last_tool_name ?? null,
         usage: d.usage ?? null,
         summary: d.summary ?? null,
+        // A workflow says where each of its phases and agents stands, whole, every time.
+        workflow: d.workflow_progress ?? null,
       });
       return;
     case 'task_updated': {

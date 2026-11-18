@@ -702,13 +702,30 @@ export function describe(row, cwd) {
         body: 'text',
         text: input.message ?? input.content ?? '',
       };
-    case 'Workflow':
+    case 'Workflow': {
+      const task = row.task;
+      const steps = task?.workflow ?? [];
+      const agents = steps.filter(x => x.type === 'workflow_agent');
+      const done = agents.filter(a => a.state === 'done').length;
+      const ended = taskEnded(task);
+      const name = s?.workflowName ?? task?.workflowName ?? input.name ?? '';
+      const about = s?.summary ?? task?.description ?? '';
       return {
         ...base,
         title: 'Workflow',
-        detail: input.name ?? s?.name ?? '',
-        body: 'json',
+        detail: flat([name, about].filter(Boolean).join(' · '), 160),
+        meta: agents.length
+          ? `${done}/${count(agents.length, 'agent')}${ended ? ` · ${ended}` : ''}`
+          : (ended ?? (task ? 'running' : '')),
+        body: agents.length ? 'workflow' : 'json',
+        open: Boolean(agents.length) && !ended,
+        phases: steps.filter(x => x.type === 'workflow_phase'),
+        agents,
+        taskId: task?.id ?? s?.taskId ?? null,
+        running: Boolean(task) && !ended,
+        text,
       };
+    }
     default: {
       const mcp = mcpName(row.name);
       if (mcp) {

@@ -74,7 +74,7 @@ the TUI's own behaviour, and my-composer.
 | C15 | Compaction: boundary marker, summary, progress while compacting | P1 | done |
 | C16 | System notices: informational, notification, local command output, api retry, model fallback, refusals, rate limits | P1 | done |
 | C17 | Errors: API error, tool error, `result` error subtypes (max turns, budget, execution error) | P0 | done |
-| C18 | Hook activity: started / progress / response, stop-hook summary, blocked prompt reason | P2 | part |
+| C18 | Hook activity: started / progress / response, stop-hook summary, blocked prompt reason | P2 | done |
 | C19 | Memory: recalled / saved banners | P2 | done |
 | C20 | Long sessions stay fast (windowed rendering, "show earlier") | P1 | done |
 | C21 | Interrupted marker (`[Request interrupted by user]`) | P1 | done |
@@ -97,11 +97,11 @@ the TUI's own behaviour, and my-composer.
 | D10 | Skill: which skill ran | P1 | done |
 | D11 | AskUserQuestion: see E2 | P0 | done |
 | D12 | ExitPlanMode / EnterPlanMode: see E3 | P0 | done |
-| D13 | MCP tools (`mcp__server__tool`): server, tool, input, text/image results | P1 | part |
-| D14 | NotebookEdit | P2 | part |
+| D13 | MCP tools (`mcp__server__tool`): server, tool, input, text/image results | P1 | done |
+| D14 | NotebookEdit | P2 | done |
 | D15 | ToolSearch, ListAgents, SendMessage, Monitor, TaskStop, TaskGet | P2 | part |
-| D16 | Workflow: phases and agents (`workflow_phase`, `workflow_agent`) | P2 | part |
-| D17 | Cron / ScheduleWakeup / scheduled task fire | P3 | part |
+| D16 | Workflow: phases and agents (`workflow_phase`, `workflow_agent`) | P2 | done |
+| D17 | Cron / ScheduleWakeup / scheduled task fire | P3 | done |
 | D18 | Tool progress (`tool_progress`: elapsed time on long calls), tool use summaries | P1 | done |
 | D19 | Parallel tool calls grouped; collapsed "N tool calls" work log per turn | P1 | done |
 

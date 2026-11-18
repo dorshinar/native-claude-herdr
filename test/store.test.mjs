@@ -614,6 +614,23 @@ test('when Claude Code ends, a message it never took is given back and says so',
   assert.deepEqual(taken.returned, []);
 });
 
+test('a message given back when the daemon ended without a word of Claude Code may have run; one given back at an `exit` has not', () => {
+  const queued = () => {
+    const state = createState();
+    feed(state, { type: 'spawn', cwd: '/w' }, 'b');
+    feed(state, { type: 'system', subtype: 'session_state_changed', state: 'running' });
+    feed(state, { type: 'user', uuid: 'u1', text: 'and then this', images: [], files: [] }, 'u');
+    return state;
+  };
+  const silent = queued();
+  feed(silent, { type: 'bridge_exit' }, 'b');
+  assert.deepEqual(silent.returned.map(r => [r.text, r.maybeRan]), [['and then this', true]]);
+  const seen = queued();
+  feed(seen, { type: 'exit', code: 143 }, 'b');
+  feed(seen, { type: 'bridge_exit' }, 'b');
+  assert.deepEqual(seen.returned.map(r => [r.text, r.maybeRan]), [['and then this', false]]);
+});
+
 test('a `!` command outlives Claude Code, not the daemon that runs it', () => {
   const state = createState();
   feed(state, { type: 'bash', uuid: 'b1', out: 'o1', command: 'sleep 60' }, 'u');

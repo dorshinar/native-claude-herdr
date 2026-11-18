@@ -909,6 +909,11 @@ export class Composer {
     if (!back.length) return;
     const texts = back.map(r => r.text).filter(Boolean);
     if (!texts.length) return;
+    // Given back because the daemon died without a word: Claude Code may have carried
+    // the message out before it ended. Waking the conversation shows what it did.
+    if (back.some(r => r.maybeRan))
+      this.v.error =
+        'Back in the box, but it may have run already: Claude Code was cut off. Wake the conversation to see.';
     const had = this.text();
     cx.timer.after(0, cx => {
       this.setText([...texts, ...(had ? [had] : [])].join('\n'), cx);

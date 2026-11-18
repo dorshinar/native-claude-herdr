@@ -145,6 +145,40 @@ test('messages a Stop gave back come to the box once, in the order typed, above 
   assert.equal(c.text(), 'a third');
 });
 
+test('a message given back by a daemon that died without a word may have been carried out: the pane says so; not when Claude Code ended in the open', async () => {
+  const MAYBE = /may have run already/;
+  const waiting = async () => {
+    farSide();
+    const { v, cx } = await realPane({ fixture: 'interrupt.jsonl', until: 174 });
+    assert.equal(v.session.state.queue.length, 1);
+    return { v, cx, c: v.composer };
+  };
+  // Killed, its machine restarted: no `exit` line. Claude Code, left alone, goes on with
+  // what it was handed before it ends: the queued message among it.
+  const killed = await waiting();
+  logged(killed.v, 'b', { type: 'bridge_exit' });
+  frame(killed.v, killed.cx);
+  assert.equal(killed.c.text(), 'queued while busy: say hi after you finish');
+  assert.match(killed.v.error, MAYBE);
+  // The daemon saw Claude Code end: what the log does not show was not carried out.
+  const ended = await waiting();
+  logged(ended.v, 'b', { type: 'exit', code: 0 });
+  logged(ended.v, 'b', { type: 'bridge_exit' });
+  frame(ended.v, ended.cx);
+  assert.equal(ended.c.text(), 'queued while busy: say hi after you finish');
+  assert.equal(ended.v.error, null);
+  // Nor is it said of a message the person cancelled, or Claude Code dropped.
+  const dropped = await waiting();
+  logged(dropped.v, 'c', {
+    type: 'command_lifecycle',
+    command_uuid: dropped.v.session.state.queue[0].uuid,
+    state: 'cancelled',
+  });
+  frame(dropped.v, dropped.cx);
+  assert.equal(dropped.c.text(), 'queued while busy: say hi after you finish');
+  assert.equal(dropped.v.error, null);
+});
+
 test('a message said to be not sent that arrived all the same: its copy leaves the box', async () => {
   const failed = () =>
     typed('did this arrive?', { ops: { user: REFUSED }, files: ['/w/a.txt'] });

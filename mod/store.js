@@ -1465,12 +1465,14 @@ function system(state, d, at) {
 // Takes the rows of one message out of the transcript (top level only: a subagent's
 // refusal stays with its own rows).
 // A queued message that will not be delivered goes back to the box it was typed in.
-function giveBack(state, q, reason) {
+// `maybeRan`: nobody saw whether Claude Code took it after all (see `gone`).
+function giveBack(state, q, reason, maybeRan = false) {
   state.returned.push({
     text: q.text,
     images: q.images ?? [],
     files: q.files ?? [],
     reason,
+    maybeRan,
   });
   if (state.returned.length > 20) state.returned.shift();
 }
@@ -1888,14 +1890,17 @@ function fromPane(state, d, at) {
 
 // Claude Code's process is over, and so is whatever it had under way: nothing of it is shown
 // as going on. What it wrote and ran so far stays.
-function gone(state, at) {
+// `unseen`: the daemon ended without a word of Claude Code's end (it was killed, its
+// machine restarted). Claude Code, its input closed, goes on with what it was handed
+// before it leaves, a queued message among it: what is given back then may have run.
+function gone(state, at, unseen = false) {
   end(state);
   // What it never took goes back to the box: the queue, and a message still being sent.
-  for (const q of state.queue) giveBack(state, q, 'discarded');
+  for (const q of state.queue) giveBack(state, q, 'discarded', unseen);
   state.queue = [];
   for (const row of state.items) {
     if (row.kind !== 'user' || row.delivery !== 'sending') continue;
-    giveBack(state, row, 'discarded');
+    giveBack(state, row, 'discarded', unseen);
     row.delivery = 'discarded';
     touch(row);
   }
@@ -2082,7 +2087,7 @@ function fromBridge(state, d, at) {
     case 'bridge_exit':
       // The daemon is over, Claude Code with it (said or not: a machine that restarted
       // says nothing), and so is a `!` command, which the daemon runs itself.
-      gone(state, at);
+      gone(state, at, run.state !== 'exited');
       for (const row of state.items) {
         if (row.kind !== 'bash' || !row.running) continue;
         row.running = false;

@@ -62,6 +62,8 @@ const ACTIONS = {
   escape: 'my_claude_escape',
   mode: 'my_claude_mode',
   paste: 'my_claude_paste',
+  newline: 'my_claude_newline',
+  background: 'my_claude_background',
   prev: 'my_claude_scroll_prev',
   next: 'my_claude_scroll_next',
   top: 'my_claude_scroll_top',
@@ -87,14 +89,15 @@ function bindKeys(cx) {
     { keystroke: 'shift-pagedown', action: ACTIONS.bottom, context: `${BOX} > Input` },
     { keystroke: 'ctrl-o', action: ACTIONS.details, context: `${BOX} > Input` },
     { keystroke: 'ctrl-r', action: ACTIONS.history, context: `${BOX} > Input` },
+    // As in the terminal: a new line, and "send what runs to the background".
+    { keystroke: 'ctrl-j', action: ACTIONS.newline, context: `${BOX} > Input` },
+    { keystroke: 'ctrl-b', action: ACTIONS.background, context: `${BOX} > Input` },
     { keystroke: findKeystroke(), action: ACTIONS.find, context: `${BOX} > Input` },
   ];
   if (appWindow()?.platform === 'macos')
-    keys.push({
-      keystroke: 'cmd-v',
-      action: ACTIONS.paste,
-      context: `${BOX} > Input`,
-    });
+    // Cmd+V, and Ctrl+V as Claude Code has it on a Mac for pictures.
+    for (const keystroke of ['cmd-v', 'ctrl-v'])
+      keys.push({ keystroke, action: ACTIONS.paste, context: `${BOX} > Input` });
   cx.bind_keys(keys);
   keysBound = true;
 }
@@ -784,7 +787,8 @@ export class Composer {
 
   searchMenu() {
     const items = promptsWith(this.earlier(), this.search.input.value());
-    const pick = Math.min(this.search.pick, items.length - 1);
+    // Never below the first: a key pressed while the prompts were still coming left -1.
+    const pick = Math.max(0, Math.min(this.search.pick, items.length - 1));
     return {
       kind: 'history',
       items,
@@ -800,6 +804,10 @@ export class Composer {
     const picked = text ?? m.items[m.pick];
     if (picked === undefined) return;
     this.closeSearch(cx);
+    // The draft it replaces takes its folded pastes with it: an earlier prompt may hold
+    // a "[Pasted text #1 …]" of its own, which must not be filled with this pane's.
+    this.pastes = new Map();
+    this.savePastes();
     this.setText(picked, cx);
   }
 
@@ -844,10 +852,12 @@ export class Composer {
       }
       file.local = local;
       if (!this.session.machine) return local;
-      return upload(
-        this.session.machine,
-        local,
-        `${Date.now()}-${file.id}-${baseName(local)}`
+      // Under the session's deadline: a call the app dropped would otherwise leave the
+      // file "sending" for ever, and the message waiting on it.
+      return this.session.guard(
+        upload(this.session.machine, local, `${Date.now()}-${file.id}-${baseName(local)}`),
+        200000,
+        'copying the file'
       );
     })().catch(e => {
       file.error = String(e?.message ?? e);
@@ -913,7 +923,8 @@ export class Composer {
     }
     if (items.length) for (const item of items) this.attach(item.path, cx);
     else if (text) {
-      this.input.replace(text);
+      // Into the field that has the keyboard: the search's while it is open.
+      (this.search?.input ?? this.input).replace(text);
       this.changed(cx);
     }
   }
@@ -927,6 +938,9 @@ export class Composer {
 
   // Enter. Whatever goes wrong here is said in the box's own line, never lost.
   async submit(cx) {
+    // While earlier prompts are searched, "send" picks one: the draft underneath is not
+    // what the person is looking at.
+    if (this.search) return this.acceptPrompt(cx);
     try {
       await this.submitText(cx);
     } catch (e) {
@@ -962,7 +976,11 @@ export class Composer {
     if (s && s.pick >= 0) {
       const picked = s.items[s.pick];
       // A command that takes arguments is completed for them; one that takes none runs.
-      if (picked.hint && !picked.local && text.trim() !== `/${picked.name}`)
+      if (
+        picked.hint &&
+        (!picked.local || picked.hint.startsWith('<')) &&
+        text.trim() !== `/${picked.name}`
+      )
         return this.complete(picked, cx);
       text = `/${picked.name}`;
     }
@@ -1543,6 +1561,11 @@ export class Composer {
       .on_action(ACTIONS.details, (_e, cx) => v.toggleDetails(cx))
       .on_action(ACTIONS.find, (_e, cx) => openFind(v, cx))
       .on_action(ACTIONS.history, (_e, cx) => this.openSearch(cx))
+      .on_action(ACTIONS.newline, (_e, cx) => {
+        (this.search?.input ?? this.input).replace('\n');
+        this.changed(cx);
+      })
+      .on_action(ACTIONS.background, (_e, cx) => cx.spawn(async cx => v.toBackground(null, cx)))
       .on_action(ACTIONS.paste, (_e, cx) => {
         const text = cx.read_from_clipboard?.();
         cx.spawn(async cx => this.paste(cx, text));

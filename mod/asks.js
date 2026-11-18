@@ -7,7 +7,14 @@ import { div } from 'gpui-kit';
 
 import { highlight, languageOf, tokenColor } from './highlight.js';
 import { describe, diffLines, mcpName } from './tools.js';
-import { SIZE, alpha, icon, oneLine, shortPath } from './ui.js';
+import {
+  SIZE,
+  alpha,
+  icon,
+  oneLine,
+  shortPath,
+  prose,
+} from './ui.js';
 
 const strip = text => String(text ?? '').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
 
@@ -122,9 +129,9 @@ export function responseFor(ask, key, text) {
       };
     }
     const out = { behavior: 'allow', updatedInput: req.input ?? {} };
-    const said = saidSuggestions(req.permission_suggestions);
-    if (key === 'always' && said.length && !req.suppress_always_allow_rule)
-      out.updatedPermissions = said;
+    const rules = saidSuggestions(req.permission_suggestions);
+    if (key === 'always' && rules.length && !req.suppress_always_allow_rule)
+      out.updatedPermissions = rules;
     if (key === 'accept-edits')
       out.updatedPermissions = [
         { type: 'setMode', mode: 'acceptEdits', destination: 'session' },
@@ -370,7 +377,7 @@ function formCard(v, ask) {
         ? div()
             .text_size(SIZE.small)
             .text_color(t.muted)
-            .child(TextView.markdown(`${v.key}-el-msg-${ask.id}`, String(req.message)))
+            .child(prose(v, `${v.key}-el-msg-${ask.id}`, String(req.message)))
         : null,
       v_flex().w_full().gap(10).children(rows),
       st.error
@@ -911,7 +918,7 @@ function planCard(v, ask) {
             .text_size(SIZE.text)
             .when(Boolean(v.prose), el => el.font_family(v.prose))
             .child(
-              TextView.markdown(`${v.key}-plan-md-${ask.id}`, plan).selectable()
+              prose(v, `${v.key}-plan-md-${ask.id}`, plan)
             )
         ),
       h_flex()

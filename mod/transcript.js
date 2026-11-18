@@ -25,6 +25,7 @@ import {
   SIZE,
   textButton,
   tokens,
+  prose,
 } from './ui.js';
 import { pastFor } from './verbs.js';
 
@@ -68,20 +69,24 @@ function markdown(v, id, text, color) {
     .text_color(color ?? v.t.foreground)
     .when(Boolean(v.prose), el => el.font_family(v.prose))
     .child(
-      TextView.markdown(id, text)
-        .selectable()
-        .on_link_click((url, cx) => v.openLink(url, cx))
+      prose(v, id, text)
     );
+}
+
+// The width of the line number column: as wide as the longest number shown (a diff deep
+// in a file has few lines and long numbers).
+export function gutterWidth(numbers, start = 1) {
+  const digits = numbers.reduce(
+    (most, n) => Math.max(most, String(n ?? '').length),
+    String(start).length
+  );
+  return digits * 8 + 12;
 }
 
 // Lines of code as coloured runs, in the code font.
 function codeLines(v, lines, { numbers, start = 1, marks, tones } = {}) {
   const t = v.t;
-  // As wide as the longest number shown: a diff deep in a file has few lines and long numbers.
-  const digits = numbers
-    ? numbers.reduce((most, n) => Math.max(most, String(n ?? '').length), String(start).length)
-    : 0;
-  const width = numbers ? digits * 8 + 12 : 0;
+  const width = numbers ? gutterWidth(numbers, start) : 0;
   return v_flex()
     .w_full()
     .font_family(v.font)

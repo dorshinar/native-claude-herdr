@@ -23,7 +23,16 @@ import {
   todoRows,
 } from './screens-text.js';
 import { b64, bridgeJson } from './transport.js';
-import { SIZE, ago, alpha, icon, oneLine, textButton, tokens } from './ui.js';
+import {
+  SIZE,
+  ago,
+  alpha,
+  icon,
+  oneLine,
+  textButton,
+  tokens,
+  prose,
+} from './ui.js';
 
 const TITLES = {
   plugin: 'Plugins',
@@ -1006,10 +1015,8 @@ function notesBody(v, t, screen) {
               .text_size(SIZE.small)
               .when(Boolean(v.prose), el => el.font_family(v.prose))
               .child(
-                TextView.markdown(
-                  `${v.key}-scr-note-${note.version}`,
-                  note.body
-                ).selectable()
+                prose(v, `${v.key}-scr-note-${note.version}`,
+                  note.body)
               )
           )
           .when(index < notes.length - 1, el => el.pb(4))
@@ -1108,7 +1115,7 @@ function statsBody(v, t, screen) {
               .px(12)
               .pb(4)
               .text_size(SIZE.small)
-              .child(TextView.markdown(`${v.key}-scr-models`, table))
+              .child(prose(v, `${v.key}-scr-models`, table))
           )
         )
     )

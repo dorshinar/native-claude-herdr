@@ -21,6 +21,7 @@ import {
   oneLine,
   textButton,
   tokens,
+  prose,
 } from './ui.js';
 
 export const SHEETS = {
@@ -458,10 +459,8 @@ function tasksSheet(v, t) {
                         : div()
                             .text_size(SIZE.small)
                             .child(
-                              TextView.markdown(
-                                `${v.key}-task-md-${index}`,
-                                body
-                              ).selectable()
+                              prose(v, `${v.key}-task-md-${index}`,
+                                body)
                             )
                     )
                 )
@@ -630,7 +629,7 @@ function usageSheet(v, t) {
           .px(12)
           .pb(8)
           .text_size(SIZE.small)
-          .child(TextView.markdown(`${v.key}-usage-models`, table))
+          .child(prose(v, `${v.key}-usage-models`, table))
       )
     )
     .child(
@@ -1032,7 +1031,7 @@ function helpSheet(v) {
     .p(12)
     .text_size(SIZE.small)
     .when(Boolean(v.prose), el => el.font_family(v.prose))
-    .child(TextView.markdown(`${v.key}-help`, help));
+    .child(prose(v, `${v.key}-help`, help));
 }
 
 // -- what Claude Code knows: servers, rules, hooks, memory, the diff -----------------------------
@@ -1392,7 +1391,7 @@ function infoSheet(v, t) {
     .p(12)
     .text_size(SIZE.small)
     .when(Boolean(v.prose), el => el.font_family(v.prose))
-    .child(TextView.markdown(`${v.key}-info-${info.what}`, text).selectable());
+    .child(prose(v, `${v.key}-info-${info.what}`, text));
 }
 
 // -- one of a few ----------------------------------------------------------------------------------
@@ -1469,7 +1468,7 @@ function btwSheet(v, t) {
                     .text_size(SIZE.small)
                     .when(Boolean(v.prose), el => el.font_family(v.prose))
                     .child(
-                      TextView.markdown(`${v.key}-btw-${i}`, item.response).selectable()
+                      prose(v, `${v.key}-btw-${i}`, item.response)
                     )
           )
       )

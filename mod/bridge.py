@@ -441,11 +441,11 @@ def parent_of(path, uuid):
     the file does not have it."""
     if not path or not uuid:
         return False
-    needle = '"uuid":"%s"' % uuid
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             for line in f:
-                if needle not in line:
+                # A cheap look before parsing: by the id alone, however the file spaces its JSON.
+                if uuid not in line:
                     continue
                 try:
                     e = json.loads(line)

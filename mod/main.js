@@ -1594,8 +1594,12 @@ export default class MyClaude extends View {
     if (!e.key_char || e.modifiers?.platform || e.modifiers?.control || e.key === 'enter' || e.key === 'tab') return;
     if (this.session.state.asks.length && /^[1-9]$/.test(e.key)) return this.askKey(e, cx);
     cx.stop_propagation();
-    this.composer.focus();
-    this.composer.input.replace(e.key_char);
+    // A key typed on the pane goes to the field in use: the prompt search's while it is
+    // open (the draft under it is not what the person sees).
+    const search = this.composer.search;
+    if (search) search.input.focus();
+    else this.composer.focus();
+    (search?.input ?? this.composer.input).replace(e.key_char);
     this.composer.changed(cx);
   }
 

@@ -224,8 +224,8 @@ export function stepHistory(at, count, by) {
 // The permission modes Shift+Tab walks through, in Claude Code's order.
 export function nextMode(current, { bypass = true, auto = false } = {}) {
   const order = ['default', 'acceptEdits', 'plan'];
-  if (auto) order.push('auto');
   if (bypass) order.push('bypassPermissions');
+  if (auto) order.push('auto');
   const at = order.indexOf(current);
   return order[(at + 1) % order.length];
 }

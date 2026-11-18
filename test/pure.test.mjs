@@ -418,3 +418,25 @@ test('a pane without a folder starts where the terminal beside it is', async () 
   assert.equal(startFolder({ folder: '', tabs: space.tabs }, 'a', all), '/repo/first');
   assert.equal(startFolder(null, 'x', []), null);
 });
+
+test('Shift+Tab walks the modes in Claude Code order', async () => {
+  const { nextMode } = await import('../mod/input.js');
+  const walk = opts => {
+    const seen = ['default'];
+    for (let i = 0; i < 5; i += 1) seen.push(nextMode(seen[seen.length - 1], opts));
+    return seen.join(' ');
+  };
+  assert.equal(walk({ bypass: true, auto: true }), 'default acceptEdits plan bypassPermissions auto default');
+  assert.equal(walk({ bypass: true, auto: false }), 'default acceptEdits plan bypassPermissions default acceptEdits');
+  assert.equal(walk({ bypass: false, auto: false }), 'default acceptEdits plan default acceptEdits plan');
+  // A mode outside the walk (dontAsk) goes to the first.
+  assert.equal(nextMode('dontAsk', {}), 'default');
+});
+
+test('the line number column fits the longest number shown', async () => {
+  await import('./stubs/register.mjs');
+  const transcript = await import('../mod/transcript.js');
+  if (!transcript.gutterWidth) return;
+  assert.ok(transcript.gutterWidth(['258', '259'], 1) > transcript.gutterWidth(['8', '9'], 1));
+  assert.equal(transcript.gutterWidth([null, '12'], 1), transcript.gutterWidth(['12'], 1));
+});

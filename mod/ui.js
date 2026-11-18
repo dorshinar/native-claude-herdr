@@ -1,4 +1,4 @@
-import { h_flex } from 'gpui-base';
+import { h_flex, TextView } from 'gpui-base';
 // Small things every part of the pane draws with: sizes, colours derived from the theme,
 // number and time formats, icons.
 import { div, svg } from 'gpui-kit';
@@ -7,6 +7,15 @@ import { fonts, home, settings } from 'herdr';
 export const MOD = 'my-claude';
 export const SIZE = { text: 13.5, small: 12, tiny: 11, code: 12.5, head: 12.5 };
 export const COLUMN = 880; // the transcript's widest line of text
+
+// Markdown that Claude, a server or the network wrote, wherever it is drawn. Its links go
+// through the pane's own opener (web addresses and the read-only file view): left to the
+// kit, a link could open any scheme the system knows.
+export function prose(v, id, text) {
+  return TextView.markdown(id, String(text ?? ''))
+    .selectable()
+    .on_link_click((url, cx) => v.openLink(url, cx));
+}
 
 // "#rrggbb" with an alpha, as "#rrggbbaa".
 export function alpha(color, a) {

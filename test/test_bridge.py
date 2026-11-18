@@ -113,7 +113,11 @@ class StandIn:
         self.got = []
         self.code = None
         self.stays = False  # with its input closed it ends only when the test ends it
-        self.deaf = False  # a turn told to stop does not end
+        self.deaf = False  # told to stop it answers nothing, and a turn does not end
+        self.hears = None  # an event: told to stop it answers only once the test sets it
+        self.turn_ends = None  # an event: a turn told to stop ends only once the test sets it
+        self.working = False  # a turn is under way
+        self.at_close = None  # how much it had been told when its input closed
         self.closed = threading.Event()  # its input was closed
         self.done = threading.Event()
         out, self.mouth = os.pipe()
@@ -125,15 +129,31 @@ class StandIn:
     def write(self, raw):
         for message in [json.loads(line) for line in raw.split(b"\n") if line]:
             self.got.append(message)
-            # A turn that is told to stop ends, and says so.
+            if message.get("type") == "user":
+                self.working = True
             if message.get("type") == "control_request" and message["request"].get("subtype") == "interrupt" and not self.deaf:
-                self.says({"type": "control_response", "response": {"subtype": "success", "request_id": message["request_id"], "response": {}}})
-                self.says({"type": "result", "subtype": "error_during_execution", "is_error": True})
+                if self.hears is None:
+                    self.stops(message)
+                else:
+                    threading.Thread(target=lambda: self.hears.wait(5) and self.stops(message), daemon=True).start()
+
+    def stops(self, message):
+        """Told to stop it says that it heard; a turn under way ends, and says so."""
+        self.says({"type": "control_response", "response": {"subtype": "success", "request_id": message["request_id"], "response": {}}})
+        if self.working:
+            self.working = False
+            over = {"type": "result", "subtype": "error_during_execution", "is_error": True}
+            if self.turn_ends is None:
+                self.says(over)
+            else:
+                threading.Thread(target=lambda: self.turn_ends.wait(5) and self.says(over), daemon=True).start()
 
     def flush(self):
         pass
 
     def close(self):
+        if self.at_close is None:
+            self.at_close = len(self.got)
         self.closed.set()
         if not self.stays:
             self.end(0)
@@ -840,16 +860,43 @@ class StartingOver(unittest.TestCase):
         d, claude = running("so16")
         d.handle({"op": "user", "text": "work", "uuid": "t1"})
         self.assertEqual(d.state, "running")
-        d.handle({"op": "restart", "resume": False})
+        claude.turn_ends = threading.Event()
+        again = threading.Thread(target=d.handle, args=({"op": "restart", "resume": False},))
+        again.start()
+        self.assertTrue(until(lambda: claude.asked("interrupt")))
+        self.assertFalse(claude.closed.wait(0.05))  # it heard, but the turn is not over yet
+        claude.turn_ends.set()
+        again.join(5)
         told = [m["request"]["subtype"] for m in claude.got if m.get("type") == "control_request"]
         self.assertEqual(told[-1], "interrupt")
         self.assertTrue(claude.closed.is_set())
         # The turn's end was in the log before the process's own.
         said = [(e["k"], e["d"].get("type")) for e in log_of(d)]
         self.assertLess(said.index(("c", "result")), said.index(("b", "exit")))
-        # One that rests is not told anything: its input closes, and it leaves.
+        # One that has not begun to listen is told nothing: its input closes, and it leaves.
+        self.assertEqual(d.state, "starting")
         d.handle({"op": "restart", "resume": False})
-        self.assertEqual([m["request"]["subtype"] for m in d.started[1].got if m.get("type") == "control_request" and m["request"]["subtype"] == "interrupt"], [])
+        self.assertEqual(d.started[1].asked("interrupt"), [])
+
+    def test_claude_code_at_rest_is_told_to_stop_too_and_its_input_closes_once_it_heard(self):
+        # After a turn it writes a suggestion for the next prompt, and with its input
+        # closed it finishes that before it leaves (three seconds and more, measured).
+        # Told to stop it drops the suggestion and leaves at once.
+        d, claude = running("so18")
+        answer_to(d, claude, "initialize", {"session_state": "idle"})
+        self.assertEqual(d.state, "idle")
+        claude.hears = threading.Event()
+        ending = threading.Thread(target=d.kill_claude)
+        ending.start()
+        self.assertTrue(until(lambda: claude.asked("interrupt")))
+        self.assertFalse(claude.closed.wait(0.05))  # not before it has heard
+        claude.hears.set()
+        ending.join(5)
+        self.assertTrue(claude.closed.is_set())
+        self.assertEqual(claude.got[claude.at_close - 1]["request"]["subtype"], "interrupt")
+        # What the daemon asked for itself is not the pane's to read.
+        self.assertEqual([e for e in log_of(d) if (e["d"].get("request") or {}).get("subtype") == "interrupt"], [])
+        self.assertEqual(alive(d), [])
 
     def test_a_turn_that_does_not_end_is_not_waited_for_longer_than_its_time(self):
         d, claude = running("so17")
@@ -859,6 +906,11 @@ class StartingOver(unittest.TestCase):
             d.handle({"op": "restart", "resume": False})
         self.assertIsNotNone(claude.poll())
         self.assertEqual(len(alive(d)), 1)
+        # Nor is one at rest that does not answer.
+        d.state, d.started[-1].deaf = "idle", True
+        with mock.patch.object(bridge, "HEARD_S", 0.05):
+            d.handle({"op": "restart", "resume": False})
+        self.assertEqual((len(d.started[1].asked("interrupt")), d.started[1].poll()), (1, 0))
 
 
 

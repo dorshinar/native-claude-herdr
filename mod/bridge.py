@@ -1378,6 +1378,7 @@ class Log:
 
 LOCK_WAIT_S = 1.0  # a daemon tries this long for its slot's lock: readers hold it for a moment to ask
 TURN_END_S = 5.0  # a turn told to stop is given this long to end and be written
+HEARD_S = 0.5  # Claude Code at rest is given this long to say that it heard (it takes a hundredth of a second)
 LEAVE_S = 6.0  # Claude Code, its input closed, is given this long to leave by itself
 
 # What is answered to a command that would start Claude Code while its daemon is ending.
@@ -2098,20 +2099,24 @@ class Daemon:
                 self.save()
 
     def end_process(self, proc):
-        """Ends Claude Code the way it ends by itself. With its input closed it runs the
-        person's SessionEnd hooks and leaves: in a tenth of a second, or a few seconds
-        with a hook or a prompt suggestion under way (measured). In the middle of a turn
-        it would first finish the turn, however long: so a running turn is stopped
-        before, as Stop does, and Claude Code writes its end into the session's file.
-        Each step is over as soon as what it waits for happened; only a process that
-        does not leave is signalled."""
-        if self.state in ("running", "requires_action"):
+        """Ends Claude Code the way it ends by itself: with its input closed it runs the
+        person's SessionEnd hooks and leaves, in a tenth of a second (measured). But it
+        first finishes what it is at: a turn, however long, and after a turn the
+        suggestion for the next prompt (three seconds, and more than six were seen). So
+        it is told to stop before, as Stop does: a turn ends and is written into the
+        session's file, a suggestion is dropped. Each step is over as soon as what it
+        waits for happened; only a process that does not leave is signalled."""
+        busy = self.state in ("running", "requires_action")
+        # (Not from the thread that reads Claude Code: no answer could arrive.)
+        if (busy or self.state == "idle") and threading.current_thread() is not self.reader:
+            heard = threading.Event()
             self.rested.clear()
             try:
-                self.control({"subtype": "interrupt"}, shown=False)
-                deadline = time.time() + TURN_END_S
-                while not self.rested.wait(0.05) and proc.poll() is None and time.time() < deadline:
-                    pass
+                self.control({"subtype": "interrupt"}, then=lambda _answer: heard.set(), shown=False)
+                deadline = time.time() + (TURN_END_S if busy else HEARD_S)
+                while proc.poll() is None and time.time() < deadline:
+                    if heard.wait(0.02) and (not busy or self.rested.wait(0.02)):
+                        break
             except Exception:
                 pass
         try:

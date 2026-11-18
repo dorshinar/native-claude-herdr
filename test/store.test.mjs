@@ -262,6 +262,134 @@ test('a Stop that lands as the turn ends is not the next turn\'s', () => {
   assert.equal(state.run.stopping, false);
 });
 
+// -- what Claude Code writes in the person's name ------------------------------------------------
+
+// A message as it reaches the store in each of three ways. `sent`: the pane sent it (so its
+// own line comes first); else it is only what Claude Code says was said.
+const ways = {
+  // Live: the pane's line, Claude Code's echo, then an answer streaming.
+  live(state, uuid, content, extra, sent) {
+    if (sent) feed(state, { type: 'user', uuid, text: sent, images: [], files: [] }, 'u');
+    feed(state, { type: 'user', uuid, isReplay: true, parent_tool_use_id: null, message: { role: 'user', content }, ...extra });
+    feed(state, { type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start', message: { id: `m-${uuid}` } } });
+    feed(state, { type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_stop' } });
+  },
+  // A pane that opens later: the same log without what only streamed.
+  snapshot(state, uuid, content, extra, sent) {
+    if (sent) feed(state, { type: 'user', uuid, text: sent, images: [], files: [] }, 'u');
+    feed(state, { type: 'user', uuid, isReplay: true, parent_tool_use_id: null, message: { role: 'user', content }, ...extra });
+  },
+  // Read back from the session's file.
+  history(state, uuid, content, extra) {
+    feed(state, { type: 'user', uuid, parentUuid: 'p', isSidechain: false, message: { role: 'user', content }, ...extra }, 'h');
+  },
+};
+// What the transcript then holds, without what differs by the way alone.
+const held = state =>
+  state.items.map(row =>
+    row.kind === 'user'
+      ? `user${row.slash ? ' slash' : ''}${row.bash ? ' bash' : ''}: ${row.text}`
+      : row.kind === 'notice'
+        ? `note ${row.level}/${row.subtype}: ${row.text}`
+        : row.kind === 'bash'
+          ? `bash: ${row.stdout}|${row.stderr}`
+          : row.kind
+  );
+
+test('a message that mentions one of Claude Code\'s tags stays the person\'s, however it is read', () => {
+  const mentions = [
+    'why is there a <local-command-stdout>Compacted</local-command-stdout> line in the log?',
+    'the log says <local-command-stderr>boom</local-command-stderr>, is that mine?',
+    'what does <command-name>/compact</command-name> with <command-args>now</command-args> do',
+    'I ran it and got <bash-input>ls</bash-input> then <bash-stdout>a.txt</bash-stdout><bash-stderr></bash-stderr>',
+    'pasted:\n<task-notification>\n<task-id>t9</task-id>\n<status>completed</status>\n<summary>Agent "x" finished</summary>\n</task-notification>\nwhy twice?',
+    'is <task-notification> the tag, or <command-message>?',
+    '  \n look: <bash-stdout>x</bash-stdout>',
+  ];
+  for (const said of mentions) {
+    const rows = {};
+    for (const [way, tell] of Object.entries(ways)) {
+      // As the pane sends it (a list of parts) and as a terminal session stores it (a string).
+      for (const content of [[{ type: 'text', text: said }], said]) {
+        const state = createState();
+        tell(state, 'u1', content, {}, said);
+        assert.deepEqual(held(state), [`user: ${said}`], `${way}: ${said}`);
+        assert.equal(state.byId.get('user:u1').delivery, 'delivered', `${way}: ${said}`);
+        assert.equal(state.tasks.size, 0, `${way}: ${said}`);
+        rows[way] = held(state);
+      }
+    }
+    assert.deepEqual(rows.live, rows.history);
+    assert.deepEqual(rows.snapshot, rows.history);
+  }
+});
+
+test('what Claude Code wraps in its tags is read for what it is, the same however it is read', () => {
+  // As recorded: a slash command (its name first, or its message first), what a command
+  // printed, a `!` command and its output, news of a background task.
+  const wrappers = [
+    ['<command-name>/context</command-name>\n            <command-message>context</command-message>\n            <command-args></command-args>', ['user slash: /context'], '/context'],
+    ['<command-message>loop</command-message>\n<command-name>/loop</command-name>\n<command-args>say tick</command-args>', ['user slash: /loop say tick'], '/loop say tick'],
+    ['<local-command-stdout>Set model to haiku</local-command-stdout>', ['note info/command_output: Set model to haiku']],
+    ['<local-command-stderr>no such model</local-command-stderr>', ['note error/command_output: no such model']],
+    ['<bash-input>ls -la | head -5</bash-input>', ['user bash: !ls -la | head -5']],
+    ['<bash-stdout>a.txt\n</bash-stdout><bash-stderr>warn</bash-stderr>', ['bash: a.txt\n|warn']],
+    [
+      '<task-notification>\n<task-id>t1</task-id>\n<status>completed</status>\n<summary>Agent "look" finished</summary>\n<result>done</result>\n</task-notification>',
+      ['note info/task: Agent "look" finished'],
+    ],
+    // One that mentions another: read by the tag it begins with.
+    ['<bash-input>echo "<local-command-stdout>x</local-command-stdout>"</bash-input>', ['user bash: !echo "<local-command-stdout>x</local-command-stdout>"']],
+    ['<bash-stdout><command-name>/x</command-name> and <task-notification>y</task-notification></bash-stdout><bash-stderr></bash-stderr>', ['bash: <command-name>/x</command-name> and <task-notification>y</task-notification>|']],
+    [
+      '<task-notification>\n<task-id>t2</task-id>\n<status>completed</status>\n<summary>Agent "tags" finished</summary>\n<result>It writes <command-name>/x</command-name> and <bash-stdout>out</bash-stdout>.</result>\n</task-notification>',
+      ['note info/task: Agent "tags" finished'],
+    ],
+    ['\n  <local-command-stdout>after a blank line</local-command-stdout>\n', ['note info/command_output: after a blank line']],
+  ];
+  for (const [content, expected, typed] of wrappers) {
+    for (const [way, tell] of Object.entries(ways)) {
+      const state = createState();
+      tell(state, 'u1', content, {}, typed);
+      assert.deepEqual(held(state), expected, `${way}: ${content.slice(0, 40)}`);
+    }
+  }
+  // What is Claude's reading and not the person's words stays out, whatever it mentions.
+  for (const [way, tell] of Object.entries(ways)) {
+    const state = createState();
+    tell(state, 'u1', [{ type: 'text', text: 'A reminder about <bash-stdout>x</bash-stdout> and <command-name>/y</command-name>.' }], { isMeta: true });
+    assert.deepEqual(held(state), [], way);
+    // A skill's words go to its call, even when they are about these tags.
+    feed(state, { type: 'assistant', message: { id: 'm', role: 'assistant', content: [{ type: 'tool_use', id: 's1', name: 'Skill', input: { skill: 'tags' } }] } });
+    feed(state, { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 's1', content: 'Launching skill' }] } });
+    tell(state, 'u2', [{ type: 'text', text: 'Base directory for this skill: /skills/tags\n\nA slash command arrives as <command-name>/x</command-name>.' }], { isMeta: true, sourceToolUseID: 's1' });
+    assert.deepEqual(held(state).filter(line => !line.startsWith('tool')), [], way);
+    assert.match(state.tools.get('s1').loaded, /arrives as <command-name>/);
+  }
+  // A slash command's own record, in the session's file: no note for what its arguments mention.
+  const file = createState();
+  feed(file, { type: 'system', subtype: 'local_command', content: '<command-name>/btw</command-name>\n<command-message>btw</command-message>\n<command-args>what is <local-command-stdout>x</local-command-stdout></command-args>' }, 'h');
+  feed(file, { type: 'system', subtype: 'local_command', content: '<command-message>loop</command-message>\n<command-name>/loop</command-name>' }, 'h');
+  assert.deepEqual(held(file), []);
+  feed(file, { type: 'system', subtype: 'local_command', content: '<local-command-stdout>Noted.</local-command-stdout>' }, 'h');
+  feed(file, { type: 'system', subtype: 'local_command_output', content: 'Plain words' });
+  assert.deepEqual(held(file), ['note info/command_output: Noted.', 'note info/command_output: Plain words']);
+});
+
+test('no recorded message of Claude Code\'s own is shown as the person\'s', () => {
+  let users = 0;
+  for (const name of fixtures) {
+    const state = createState();
+    applyLines(state, text(name));
+    for (const row of state.items) {
+      if (row.kind !== 'user') continue;
+      users += 1;
+      assert.doesNotMatch(row.text, /^\s*<(?:command-|local-command-|bash-|task-notification)/, `${name}: ${row.text.slice(0, 60)}`);
+    }
+  }
+  assert.equal(users >= 50, true, `user rows: ${users}`);
+});
+
 // -- what is under way when something ends -------------------------------------------------------
 
 // Everything a state shows as still going on, by name: empty once nothing is.

@@ -715,6 +715,15 @@ function tag(text, name) {
   return m ? m[1] : null;
 }
 
+// What Claude Code writes in the person's name inside a tag of its own (what a command
+// printed, a `!` command, news of a background task) begins with that tag. A message that
+// only mentions one, typed or pasted, is the person's: live and read back alike.
+function wrapped(text, name) {
+  return text.startsWith(`<${name}>`) ? tag(text, name) : null;
+}
+// A slash command: its name, after its message in some versions.
+const COMMAND = /^<command-(?:name|message)>/;
+
 // A user message: typed text, tool results, or something the loop wrote in the user's name.
 function user(state, d, at, historical) {
   const message = d.message ?? {};
@@ -777,20 +786,20 @@ function user(state, d, at, historical) {
       at,
     });
   }
-  const stdout = tag(text, 'local-command-stdout');
+  const stdout = wrapped(trimmed, 'local-command-stdout');
   if (stdout !== null) {
     const said = stdout.trim();
     if (/^Compacted\b/.test(said)) return;
     if (said) note(state, at, 'info', said, 'command_output');
     return;
   }
-  const stderr = tag(text, 'local-command-stderr');
+  const stderr = wrapped(trimmed, 'local-command-stderr');
   if (stderr !== null) {
     if (stderr.trim())
       note(state, at, 'error', stderr.trim(), 'command_output');
     return;
   }
-  const command = tag(text, 'command-name');
+  const command = COMMAND.test(trimmed) ? tag(text, 'command-name') : null;
   if (command !== null) {
     const args = tag(text, 'command-args') ?? '';
     return void placeUser(state, {
@@ -801,7 +810,7 @@ function user(state, d, at, historical) {
       slash: true,
     });
   }
-  const bashIn = tag(text, 'bash-input');
+  const bashIn = wrapped(trimmed, 'bash-input');
   if (bashIn !== null)
     return void placeUser(state, {
       uuid,
@@ -810,7 +819,7 @@ function user(state, d, at, historical) {
       at,
       bash: true,
     });
-  const bashOut = tag(text, 'bash-stdout');
+  const bashOut = wrapped(trimmed, 'bash-stdout');
   if (bashOut !== null) {
     const err = tag(text, 'bash-stderr') ?? '';
     return void add(state, {
@@ -839,7 +848,7 @@ function user(state, d, at, historical) {
     }
     return;
   }
-  const told = tag(text, 'task-notification');
+  const told = wrapped(trimmed, 'task-notification');
   if (told !== null) {
     const id = tag(told, 'task-id');
     // A watch that saw something: the task goes on, Claude is woken with what it saw.
@@ -917,6 +926,8 @@ function placeUser(state, m) {
   const had = state.byId.get(id);
   if (had) {
     had.delivery = 'delivered';
+    // The pane sent "/name …": what comes back says it was a command, as its file will.
+    if (m.slash) had.slash = true;
     if (m.images?.length && !had.images?.length) had.images = m.images;
     touch(had);
     return had;
@@ -1043,9 +1054,9 @@ function system(state, d, at) {
       });
     case 'local_command_output':
     case 'local_command': {
-      const out = tag(d.content ?? '', 'local-command-stdout') ?? d.content;
-      const text = String(out ?? '').trim();
-      if (text && !/^<command-name>/.test(text))
+      const content = String(d.content ?? '').trim();
+      const text = (wrapped(content, 'local-command-stdout') ?? content).trim();
+      if (text && !COMMAND.test(text))
         note(state, at, 'info', text, 'command_output');
       return;
     }

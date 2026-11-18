@@ -1349,21 +1349,105 @@ export function rowsOf(v, rows, depth = 0) {
   return out;
 }
 
-const ALWAYS = 6; // rows drawn whatever they cost
 
 // The app gives a view about 50 ms to describe itself and interrupts one that takes longer,
 // so the transcript is drawn from its newest row backwards until `budget` ms are spent or
 // `limit` rows are in. Returns { elements (oldest first), from: the index of the first row
 // drawn, cut: the budget ended it }.
+// Steps that read and look things up, as against the ones that change or run something.
+const QUIET = new Set([
+  'Read', 'Glob', 'Grep', 'LS', 'ToolSearch', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet',
+  'TodoWrite', 'Skill', 'WebFetch', 'WebSearch', 'ListAgents', 'BashOutput', 'TaskOutput',
+]);
+const FOLD_FROM = 3; // a run of this many quiet steps in a finished turn is folded
+
+function quiet(row) {
+  if (row.kind === 'thinking') return !row.streaming;
+  return (
+    row.kind === 'tool' && QUIET.has(row.name) && row.state === 'done' && !row.children?.length
+  );
+}
+
+// Runs of quiet steps in the turns before the last message of the person: [{ start, end, id }].
+export function foldRuns(rows) {
+  let last = -1;
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    if (rows[i].kind === 'user') {
+      last = i;
+      break;
+    }
+  }
+  const runs = [];
+  let start = -1;
+  for (let i = 0; i <= last; i += 1) {
+    if (i < last && quiet(rows[i])) {
+      if (start < 0) start = i;
+    } else {
+      if (start >= 0 && i - start >= FOLD_FROM) {
+        runs.push({ start, end: i - 1, id: `fold:${rows[start].id}` });
+      }
+      start = -1;
+    }
+  }
+  return runs;
+}
+
+function foldLine(v, rows, run, open) {
+  const t = v.t;
+  const counts = new Map();
+  for (let i = run.start; i <= run.end; i += 1) {
+    const name = rows[i].kind === 'thinking' ? 'thought' : rows[i].name;
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const what = [...counts].map(([name, n]) => (n > 1 ? `${name} ×${n}` : name)).join(', ');
+  return h_flex()
+    .id(`${v.key}-${run.id}`)
+    .w_full()
+    .h(24)
+    .px(6)
+    .gap(8)
+    .items_center()
+    .rounded(6)
+    .cursor_pointer()
+    .text_size(SIZE.small)
+    .text_color(t.dim)
+    .hover(st => st.bg(t.hover).text_color(t.muted))
+    .on_click((_e, cx) => {
+      v.open.set(run.id, !open);
+      v.userScrolled?.();
+      cx.notify();
+    })
+    .child(icon(open ? 'chevron-down' : 'chevron-right', 11))
+    .child(div().flex_none().child(`${run.end - run.start + 1} steps`))
+    .child(div().flex_1().min_w(0).truncate().child(what));
+}
+
+const ALWAYS = 6; // rows drawn whatever they cost
+
+// The app gives a view about 50 ms to describe itself and interrupts one that takes longer,
+// so the transcript is drawn from its newest row backwards until `budget` ms are spent or
+// `limit` rows are in. Runs of quiet steps in finished turns are folded into one line.
+// Returns { elements (oldest first), from: the index of the first row drawn, cut: the
+// budget ended it }.
 export function recentRows(v, rows, { limit, budget }) {
   const began = Date.now();
   const built = [];
+  const runs = foldRuns(rows);
+  const endsAt = new Map(runs.map(run => [run.end, run]));
+  const startsAt = new Map(runs.map(run => [run.start, run]));
   let from = rows.length;
   let cut = false;
   for (let i = rows.length - 1; i >= 0 && built.length < limit; i -= 1) {
     if (built.length >= ALWAYS && Date.now() - began > budget) {
       cut = true;
       break;
+    }
+    const folded = endsAt.get(i);
+    if (folded && !v.open.get(folded.id)) {
+      built.push({ row: { kind: 'tool' }, el: foldLine(v, rows, folded, false) });
+      i = folded.start;
+      from = i;
+      continue;
     }
     let el;
     try {
@@ -1376,6 +1460,10 @@ export function recentRows(v, rows, { limit, budget }) {
     }
     from = i;
     if (el) built.push({ row: rows[i], el });
+    const opened = startsAt.get(i);
+    if (opened && v.open.get(opened.id)) {
+      built.push({ row: { kind: 'tool' }, el: foldLine(v, rows, opened, true) });
+    }
   }
   built.reverse();
   let prev = null;

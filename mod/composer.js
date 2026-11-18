@@ -602,11 +602,13 @@ export class Composer {
     this.setText(picked, cx);
   }
 
-  cycleMode(cx) {
+  // Shift+Tab: the next mode. `bypass: false` passes over the mode that asks nothing (a
+  // scripted step never lands there).
+  cycleMode(cx, { bypass = true } = {}) {
     const s = this.session.state.session;
-    this.v.setMode(
+    return this.v.setMode(
       nextMode(s.mode ?? 'default', {
-        bypass: true,
+        bypass,
         auto: (this.session.state.models ?? []).some(m => m.supportsAutoMode),
       }),
       cx

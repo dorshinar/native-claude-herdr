@@ -992,6 +992,10 @@ export function askCard(v, ask) {
 
 // -- the cards' controller -----------------------------------------------------------------------
 
+// A card that just appeared takes no answer for this long: the Enter or digit on its way
+// was meant for what was there before.
+export const FRESH_MS = 600;
+
 // What the open cards hold, whether one has the keyboard, and what a click or a key on one
 // does. The pane keeps one, beside its Composer and its Agent: `view` is the pane.
 export class Asks {
@@ -1173,6 +1177,16 @@ export class Asks {
       cx.spawn(async cx => this.submitQuestions(ask, cx));
   }
 
+  // The digit of a choice: the key on the card, or a scripted `answer:<n>`. Not in the
+  // card's first moment, not on a form (its fields are its answer), and no approval where
+  // Claude Code asked that a single key does not give one.
+  digit(ask, n, cx) {
+    if (Date.now() - this.state(ask).shownAt < FRESH_MS || isForm(ask)) return undefined;
+    if (ask.kind === 'question') return this.pickNumber(ask, n, cx);
+    const choice = guarded(ask) ? null : choicesOf(ask)[n - 1];
+    return choice ? this.answer(ask, choice.key, cx) : undefined;
+  }
+
   // The nth option of a question card, counting across its questions.
   pickNumber(ask, n, cx) {
     let seen = 0;
@@ -1226,9 +1240,8 @@ export class Asks {
     const st = this.state(ask);
     const choices = choicesOf(ask);
     const stopIt = () => cx.stop_propagation();
-    // A card that just appeared takes no answer for a moment: the Enter or digit on its
-    // way was meant for what was there before. Esc ("no") is always taken.
-    if (key !== 'escape' && Date.now() - st.shownAt < 600) return stopIt();
+    // A card that just appeared takes no answer for a moment. Esc ("no") is always taken.
+    if (key !== 'escape' && Date.now() - st.shownAt < FRESH_MS) return stopIt();
     if (key === 'escape') {
       stopIt();
       return this.deny(ask, cx);
@@ -1241,12 +1254,7 @@ export class Asks {
       !e.modifiers?.control
     ) {
       stopIt();
-      if (ask.kind === 'question') return this.pickNumber(ask, Number(key), cx);
-      // Claude Code asked that this one is not approved by a single key.
-      if (guarded(ask)) return;
-      const choice = choices[Number(key) - 1];
-      if (choice) cx.spawn(async cx => this.answer(ask, choice.key, cx));
-      return;
+      return void cx.spawn(async cx => this.digit(ask, Number(key), cx));
     }
     if (key === 'enter') {
       stopIt();

@@ -10,7 +10,6 @@
 // (keys.json: "<key>": "my-claude.<name>", or "my-claude.<name>:<argument>").
 import { readTextFile, run as runApp } from 'herdr';
 
-import { choicesOf } from './asks.js';
 import { findCommand } from './findbar.js';
 import { MODES } from './input.js';
 import { openRename, pickColor, say } from './screens.js';
@@ -449,46 +448,61 @@ export const TERMINAL_ONLY = new Set([
 // -- scripted ------------------------------------------------------------------------------------
 
 // run(v, arg, cx): `arg` is what follows the colon, null without one. A command reaches
-// every native pane of the tab being shown: where only one may act (it changes or answers
-// something), the others stand back (`aloneOrFocused`).
+// every native pane of the tab being shown, and a key the person bound in keys.json comes
+// the same way as one sent with `herdr-app do`: the pane cannot tell them apart. So:
+//   one(…)    what changes, sends or ends something is carried out by one pane: the one
+//             alone in its tab, or the one with the keyboard (`aloneOrFocused`);
+//   keyed(…)  what only the person's own key may do (an answer to a card, another mode) is
+//             carried out only with the keyboard in this pane (`hasKeyboard`), as a key
+//             pressed there would be, and under the same guards as that key.
+const one = run => (v, arg, cx) =>
+  v.aloneOrFocused() ? run(v, arg, cx) : undefined;
+const keyed = run => (v, arg, cx) =>
+  v.hasKeyboard() ? run(v, arg, cx) : undefined;
+
 export const SCRIPTED = {
   focus: v => v.composer.focus(),
   // fill:<text>
-  fill(v, text, cx) {
+  fill: one((v, text, cx) => {
     if (text === null) return;
     v.composer.setText(text, cx);
     v.composer.focus();
-  },
-  send: (v, _arg, cx) => v.composer.submit(cx),
-  stop: (v, _arg, cx) => v.stop(cx),
-  new: (v, _arg, cx) => v.runLocal('clear', '', cx),
-  resume: (v, _arg, cx) => v.runLocal('resume', '', cx),
-  // mode: the next one; mode:<mode>: that one.
-  mode(v, mode, cx) {
-    if (mode === null) return v.composer.cycleMode(cx);
-    return v.aloneOrFocused() ? v.setMode(mode, cx) : undefined;
-  },
+  }),
+  send: one((v, _arg, cx) => v.composer.submit(cx)),
+  stop: one((v, _arg, cx) => v.stop(cx)),
+  new: one((v, _arg, cx) => v.runLocal('clear', '', cx)),
+  resume: one((v, _arg, cx) => v.runLocal('resume', '', cx)),
+  // mode: the next one; mode:<mode>: that one. Never the mode that asks nothing: that is
+  // chosen in the pane itself (Shift+Tab in the box, the list under it, /mode).
+  mode: keyed((v, mode, cx) => {
+    if (mode === null) return v.composer.cycleMode(cx, { bypass: false });
+    if (mode === 'bypassPermissions') {
+      v.error = 'Bypass is not set by a command: choose it in the pane (Shift+Tab, or /mode)';
+      return undefined;
+    }
+    return v.setMode(mode, cx);
+  }),
   bottom: v => v.sticky(),
   // attach:<path>
-  attach: (v, path, cx) =>
-    path === null ? undefined : v.composer.attach(path, cx),
-  // answer:<n>: the nth choice of the card (a question's nth option); answer: send a
-  // question card's picks.
-  answer(v, n, cx) {
+  attach: one((v, path, cx) =>
+    path === null ? undefined : v.composer.attach(path, cx)
+  ),
+  // answer:<n>: the nth choice of the card (a question's nth option), as its digit key;
+  // answer: send a question card's picks.
+  answer: keyed((v, n, cx) => {
     const ask = v.session.state.asks[0];
-    if (!ask || !v.aloneOrFocused()) return undefined;
+    if (!ask) return undefined;
     if (n === null)
       return ask.kind === 'question' ? v.asks.submitQuestions(ask, cx) : undefined;
-    if (ask.kind === 'question') return v.asks.pickNumber(ask, Number(n), cx);
-    const choice = choicesOf(ask)[Number(n) - 1];
-    return choice ? v.asks.answer(ask, choice.key, cx) : undefined;
-  },
+    return v.asks.digit(ask, Number(n), cx);
+  }),
   // open:<id>: a row unfolded.
   open: (v, id) => (id === null ? undefined : void v.open.set(id, true)),
   // sheet:<name>: one of the pane's commands, by name.
-  sheet: (v, name, cx) =>
-    name === null ? undefined : v.runLocal(name, '', cx),
-  paste: (v, _arg, cx) => v.composer.paste(cx, cx.read_from_clipboard?.()),
+  sheet: one((v, name, cx) =>
+    name === null ? undefined : v.runLocal(name, '', cx)
+  ),
+  paste: one((v, _arg, cx) => v.composer.paste(cx, cx.read_from_clipboard?.())),
   // scroll:prev|next|top|bottom
   scroll: (v, what, cx) => (what === null ? undefined : v.scrollKey(what, cx)),
   details: (v, _arg, cx) => v.toggleDetails(cx),

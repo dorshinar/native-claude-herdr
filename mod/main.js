@@ -695,12 +695,27 @@ export default class MyClaude extends View {
     this.sticky();
   }
 
-  // Whether a scripted command that changes or answers something is this pane's to carry
-  // out: yes when it is the tab's only native pane, else only with the keyboard in it.
+  // Whether a scripted command that changes, sends or ends something is this pane's to
+  // carry out: yes when it is the tab's only native pane, else only with the keyboard in it.
   aloneOrFocused() {
     const tab = this.p?.tab;
     const copies = panes().filter(x => x.mod === MOD_NAME && (!tab || x.tab === tab)).length;
-    return copies <= 1 || this.composer.hasFocus || this.asks.hasFocus;
+    return copies <= 1 || this.hasKeyboard();
+  }
+
+  // Whether the keyboard is in this pane: the app is the window in front, and the box, a
+  // card, a sheet, a field of the pane or the pane itself has it. What only the person's
+  // own key may do (an answer to a card, another mode) is done for a command only then: a
+  // key the person bound finds the keyboard here, a command sent from elsewhere need not.
+  hasKeyboard() {
+    return (
+      appWindow()?.active !== false &&
+      (this.composer.hasFocus ||
+        this.asks.hasFocus ||
+        Boolean(this.fieldFocus) ||
+        this.sheetFocus.is_focused() ||
+        this.rootFocus.is_focused())
+    );
   }
 
   // -- folders ----------------------------------------------------------------------------------

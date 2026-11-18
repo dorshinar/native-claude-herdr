@@ -832,3 +832,135 @@ test('background work is what ends with the process: not an ambient task, not on
   assert.equal(state.background.length, 3);
   assert.deepEqual(ownBackground(createState()), []);
 });
+
+// -- messages of Claude Code that used to be dropped -------------------------------------------------
+
+const started = () => {
+  const state = createState();
+  feed(state, { type: 'bridge' }, 'b');
+  feed(state, { type: 'spawn', cwd: '/w' }, 'b');
+  feed(state, { type: 'system', subtype: 'init', cwd: '/w', model: 'claude-x', session_id: 'S1' });
+  return state;
+};
+const streamed = (state, event) => feed(state, { type: 'stream_event', event });
+const texts = state => state.items.map(row => row.text ?? row.name);
+
+test('a message Claude Code takes back leaves the transcript: what was streamed of it, and its finished blocks', () => {
+  const state = started();
+  streamed(state, { type: 'message_start', message: { id: 'msg_1' } });
+  streamed(state, { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+  streamed(state, { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Half an ans' } });
+  streamed(state, { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_1', name: 'Bash' } });
+  assert.deepEqual(texts(state), ['Half an ans', 'Bash']);
+  // The stream broke off and the answer is asked for again, whole: the partial one is withdrawn.
+  feed(state, {
+    type: 'tombstone',
+    message: { type: 'assistant', uuid: 'U1', message: { id: 'msg_1', role: 'assistant', content: [] } },
+  });
+  assert.deepEqual(state.items, []);
+  assert.equal(state.byId.size, 0);
+  assert.equal(state.tools.size, 0);
+  // What comes in its place is shown, from its first block on.
+  feed(state, { type: 'assistant', uuid: 'U2', message: { id: 'msg_1', content: [{ type: 'text', text: 'The whole answer' }] } });
+  feed(state, { type: 'assistant', uuid: 'U3', message: { id: 'msg_2', content: [{ type: 'text', text: 'And more' }] } });
+  assert.deepEqual(texts(state), ['The whole answer', 'And more']);
+  // A finished message is known by the uuid its blocks came with.
+  feed(state, { type: 'tombstone', message: { type: 'assistant', uuid: 'U2' } });
+  assert.deepEqual(texts(state), ['And more']);
+  // One that names nothing shown changes nothing.
+  feed(state, { type: 'tombstone', message: { type: 'assistant', uuid: 'nobody' } });
+  feed(state, { type: 'tombstone' });
+  assert.deepEqual(texts(state), ['And more']);
+  assert.deepEqual([...state.unknown], []);
+});
+
+test('a notification a tool asks the system for is one of the pane\'s', () => {
+  const state = started();
+  feed(state, { type: 'os_notification', message: 'The build is green', notification_type: 'push' });
+  assert.equal(state.toasts.length, 1);
+  assert.equal(state.toasts[0].text, 'The build is green');
+  assert.deepEqual([...state.unknown], []);
+});
+
+test('/goal: the goal is kept, each check that fails is said, and so is its end', () => {
+  const state = started();
+  const goal = value => feed(state, { type: 'active_goal', value });
+  goal({ condition: 'all tests pass', iterations: 0, set_at: 1, tokens_at_start: 10 });
+  assert.equal(state.goal.condition, 'all tests pass');
+  assert.deepEqual(state.items, [], 'setting it is the person\'s own doing: no line');
+  goal({ condition: 'all tests pass', iterations: 1, set_at: 1, tokens_at_start: 10, last_reason: 'two tests fail' });
+  assert.equal(state.goal.checks, 1);
+  assert.deepEqual(texts(state), ['Goal not met yet (check 1): two tests fail']);
+  // The same word again is not said again.
+  goal({ condition: 'all tests pass', iterations: 1, set_at: 1, tokens_at_start: 10, last_reason: 'two tests fail' });
+  assert.equal(state.items.length, 1);
+  goal(null);
+  assert.equal(state.goal, null);
+  assert.deepEqual(texts(state).slice(1), ['Goal met: all tests pass']);
+  goal(null);
+  assert.equal(state.items.length, 2);
+  assert.deepEqual([...state.unknown], []);
+});
+
+test('a question on the side that is tried again says so until it is under way again', () => {
+  const state = started();
+  const progress = more =>
+    feed(state, { type: 'system', subtype: 'control_request_progress', request_id: 'mc-1-7', ...more });
+  progress({ status: 'started' });
+  assert.equal(state.aside, null);
+  progress({ status: 'api_retry', attempt: 2, max_retries: 10, retry_delay_ms: 4000, error_status: 529 });
+  assert.deepEqual(
+    { attempt: state.aside.attempt, max: state.aside.max, error: state.aside.error },
+    { attempt: 2, max: 10, error: 'HTTP 529' }
+  );
+  // The next question starts without the last one's trouble.
+  progress({ status: 'started' });
+  assert.equal(state.aside, null);
+  assert.deepEqual([...state.unknown], []);
+});
+
+test('Claude Code starts the conversation over by itself: a fresh transcript under the new id, the process and its turn go on', () => {
+  const state = started();
+  feed(state, { type: 'system', subtype: 'session_title_changed', title: 'Planning the move' });
+  feed(state, { type: 'user', uuid: 'u1', text: 'plan it' }, 'u');
+  streamed(state, { type: 'message_start', message: { id: 'msg_1' } });
+  feed(state, { type: 'assistant', uuid: 'U1', message: { id: 'msg_1', content: [{ type: 'text', text: 'The plan' }] } });
+  feed(state, { type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 't' }] });
+  assert.equal(state.items.length, 2);
+  feed(state, { type: 'conversation_reset', new_conversation_id: 'S2', trigger: 'plan_mode_exit' });
+  // Only a line that says what happened.
+  assert.deepEqual(
+    state.items.map(row => [row.kind, row.text]),
+    [['notice', 'The plan was approved with a clear context: the conversation starts over here']]
+  );
+  assert.equal(state.byId.size, 1);
+  assert.equal(state.session.id, 'S2');
+  assert.equal(state.session.title, null);
+  // What belongs to the process stays: its facts, its turn, its background work.
+  assert.equal(state.session.cwd, '/w');
+  assert.equal(state.session.model, 'claude-x');
+  assert.equal(isBusy(state), true);
+  assert.equal(state.background.length, 1);
+  // What follows is the new conversation.
+  feed(state, { type: 'assistant', uuid: 'U2', message: { id: 'msg_2', content: [{ type: 'text', text: 'Step one' }] } });
+  assert.deepEqual(texts(state).slice(1), ['Step one']);
+  // Any other reason, or none given, reads the same.
+  feed(state, { type: 'conversation_reset', new_conversation_id: 'S3' });
+  assert.deepEqual(texts(state), ['Claude Code started the conversation over']);
+  assert.equal(state.session.id, 'S3');
+  assert.deepEqual([...state.unknown], []);
+});
+
+test('the recorded signals: every one is read, none is left as unknown', () => {
+  const state = createState();
+  applyLines(state, text('signals.jsonl'));
+  assert.deepEqual([...state.unknown], []);
+  assert.equal(state.session.id, '00000000-0000-4000-8000-0000000000bb');
+  assert.equal(state.goal, null);
+  assert.ok(state.toasts.some(t => t.text === 'The migration finished: 12 tables moved.'));
+  const said = state.items.map(row => row.text).filter(Boolean);
+  // The half-written answer is gone; the whole one that came for it is there, once.
+  assert.ok(!said.includes('Moving the fir'), said.join(' | '));
+  assert.equal(said.filter(line => line.startsWith('Moving the fir')).length, 1);
+  assert.ok(said.includes('Goal met: the migration runs clean'));
+});

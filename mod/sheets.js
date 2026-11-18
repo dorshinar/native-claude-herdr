@@ -152,6 +152,13 @@ async function loadStatus(v, _cx, sheet) {
   if (got.ok) sheet.kept.info = got.data;
 }
 
+// The kinds of message the pane did not know what to do with, and how often each came.
+function unread(unknown) {
+  const kinds = [...(unknown ?? [])];
+  if (!kinds.length) return '';
+  return `${plural(kinds.length, 'kind')} of message: ${kinds.map(([kind, count]) => `${kind} ×${count}`).join(', ')}`;
+}
+
 function statusSheet(v, t) {
   const s = v.session.state;
   const u = s.usage;
@@ -198,6 +205,9 @@ function statusSheet(v, t) {
       'Link',
       `${v.session.link}${v.session.error ? `: ${v.session.error}` : ''}${v.session.phase ? ` (${v.session.phase})` : ''}`,
     ],
+    ['Goal', s.goal ? `${s.goal.condition} (${plural(s.goal.checks, 'check')})` : ''],
+    // Messages of Claude Code the pane has no reading for: here, so that a new kind is seen.
+    ['Not understood', unread(s.unknown)],
     // What Claude Code's own /status says, where the pane has not said it already.
     ...(v.sheet.kept.info?.sections ?? []).flatMap(section =>
       (section.rows ?? [])
@@ -1490,6 +1500,13 @@ export function askAside(v, question, cx) {
   });
 }
 
+// What an unanswered side question waits for: the API is asked again when it fails.
+function asideWaits(state) {
+  const again = state.aside;
+  if (!again) return 'Thinking…';
+  return `Retrying${again.attempt ? ` (${again.attempt}/${again.max ?? '?'})` : ''}${again.error ? `: ${again.error}` : ''}…`;
+}
+
 function btwSheet(v, t) {
   const items = v.sheet.items ?? [];
   if (!items.length) return quiet(t, 'Type /btw and a question.');
@@ -1513,7 +1530,7 @@ function btwSheet(v, t) {
             item.error
               ? div().text_size(SIZE.small).text_color(t.bad).child(item.error)
               : item.response === null
-                ? div().text_size(SIZE.small).text_color(t.dim).child('Thinking…')
+                ? div().text_size(SIZE.small).text_color(t.dim).child(asideWaits(v.session.state))
                 : div()
                     .text_size(SIZE.small)
                     .when(Boolean(v.prose), el => el.font_family(v.prose))

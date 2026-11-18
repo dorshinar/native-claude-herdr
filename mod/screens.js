@@ -22,6 +22,7 @@ import {
 } from './screens-text.js';
 import { closeSheet, defineSheets, factRows, openSheet, quiet } from './sheet.js';
 import { openChoice } from './sheets.js';
+import { isBusy } from './store.js';
 import { b64 } from './transport.js';
 import { SIZE, alpha, icon, textButton, prose } from './ui.js';
 
@@ -92,6 +93,15 @@ async function loadPlugins(v, screen, cx) {
 // `force`: reload although it changes Claude's tools (the prompt cache is then read anew).
 async function reloadPlugins(v, screen, cx, force) {
   if (screen.busy) return; // one at a time: a second click while it reloads does nothing
+  // A reload changes commands, agents and hooks under a running turn: `refuse_if_busy`
+  // has Claude Code refuse it then. One that does not say in its `init` that it reads the
+  // field may ignore it: of that one nothing is asked while Claude works.
+  const s = v.session.state;
+  const refuses = (s.session.capabilities ?? []).includes('reload_plugins_refuse_if_busy_v1');
+  if (!refuses && isBusy(s)) {
+    screen.said = { bad: true, text: 'Claude is working: reload when the turn has ended.' };
+    return cx.notify();
+  }
   screen.busy = 'plugins';
   screen.said = null;
   cx.notify();

@@ -65,6 +65,7 @@ import {
   dropAsk,
   isBusy,
   lastOf,
+  ownBackground,
 } from './store.js';
 import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
@@ -384,9 +385,11 @@ export default class MyClaude extends View {
     if (busy) this.unseenDone = false;
     this.publish(this.standing());
     this.agent.tick();
-    // The folder's file list is read once ahead of the first "@".
+    // The folder's file list is read once ahead of the first "@". Only where Claude Code
+    // was started: listing a folder runs git there, and before the person trusted the
+    // folder nothing of it may run.
     const folder = s.session.cwd ?? this.p.cwd ?? null;
-    if (folder && !this.warmed && !this.p.fixture) {
+    if (folder && !this.warmed && !this.p.fixture && s.run.spawnedAt && !s.run.untrusted) {
       this.warmed = true;
       this.session.far(['files', '--warm', '--cwd', folder], 60000);
     }
@@ -1369,6 +1372,7 @@ export default class MyClaude extends View {
       (folder ? folder.slice(folder.lastIndexOf('/') + 1) || folder : 'Claude');
     const link = this.session.link;
     const busy = isBusy(s);
+    const background = ownBackground(s).length;
     const dot =
       link === 'live'
         ? s.asks.length
@@ -1442,7 +1446,7 @@ export default class MyClaude extends View {
             el.loop('opacity', { from: 0.35, to: 1, period: 1300 })
           )
       )
-      .when((s.background ?? []).length > 0, el =>
+      .when(background > 0, el =>
         el.child(
           h_flex()
             .id(`${this.key}-bg`)
@@ -1459,7 +1463,7 @@ export default class MyClaude extends View {
             .tooltip('Background work of this conversation')
             .on_click((_e, cx) => this.openTasks(cx, null))
             .child(icon('layers', 11))
-            .child(div().child(`${s.background.length} in background`))
+            .child(div().child(`${background} in background`))
         )
       )
       .when(s.usage.cost > 0, el =>
@@ -1557,6 +1561,9 @@ export default class MyClaude extends View {
       { wait: 10 }
     );
     if (!got.ok) this.error = `Could not cancel: ${whyNot(got)}`;
+    // (Answered, and not cancelled: it was taken out of the queue for the turn already.)
+    else if (got.data.cancelled === false)
+      this.error = 'Not cancelled: Claude has that message already';
     cx.notify();
   }
 

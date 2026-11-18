@@ -114,6 +114,57 @@ test('a queued message that could not be cancelled says so', async () => {
   const { v, cx } = await realPane();
   await v.cancelQueued('m1', cx);
   assert.equal(v.error, 'Could not cancel: already running');
+  // An answer that says "not cancelled" is not a yes: Claude has the message by then.
+  farSide({ control: { cancel_async_message: { cancelled: false } } });
+  const late = await realPane();
+  await late.v.cancelQueued('m1', late.cx);
+  assert.equal(late.v.error, 'Not cancelled: Claude has that message already');
+  farSide({ control: { cancel_async_message: { cancelled: true } } });
+  const done = await realPane();
+  await done.v.cancelQueued('m1', done.cx);
+  assert.equal(done.v.error, null);
+});
+
+test('the header counts the background work that is this conversation\'s own', async () => {
+  farSide();
+  const { v } = await realPane();
+  const header = () => texts(v.header(theme));
+  v.session.state.background = [
+    { task_id: 'a', task_type: 'local_bash' },
+    { task_id: 'b', task_type: 'local_agent', ambient: true },
+    { task_id: 'c', task_type: 'remote_agent', off_host: true },
+  ];
+  assert.ok(header().includes('1 in background'), header().join(' | '));
+  // What is part of the session's furniture or works elsewhere is no background work here.
+  v.session.state.background = v.session.state.background.slice(1);
+  assert.ok(!header().some(text => /in background/.test(text)), header().join(' | '));
+});
+
+test("the folder's file list is read ahead only where Claude Code was started: not in a folder nobody trusted yet", async () => {
+  const far = farSide();
+  const { v, cx } = await realPane();
+  const s = v.session.state;
+  const { apply } = await import('../mod/store.js');
+  const logged = d => {
+    apply(s, { s: s.seq + 1, t: 1, k: 'b', d });
+    v.changed(cx);
+  };
+  const warmed = () => far.ran().filter(c => c.startsWith('files --warm'));
+  // Before the log said anything of a start: the folder may hold what runs on a look.
+  v.changed(cx);
+  logged({ type: 'bridge' });
+  await flush();
+  assert.deepEqual(warmed(), []);
+  logged({ type: 'untrusted', cwd: '/w', root: '/w' });
+  await flush();
+  assert.deepEqual(warmed(), []);
+  // The person said yes, Claude Code was started.
+  logged({ type: 'spawn', cwd: '/w' });
+  await flush();
+  assert.deepEqual(warmed(), ['files --warm --cwd /w']);
+  logged({ type: 'spawn', cwd: '/w' });
+  await flush();
+  assert.equal(warmed().length, 1, 'once');
 });
 
 test('earlier conversations: a call the app dropped ends, and the sheet says there are none', async () => {

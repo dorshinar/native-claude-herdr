@@ -586,3 +586,53 @@ test('rewind on a conversation that sleeps: nothing is started to look, and the 
   assert.equal(far.started(), true);
   assert.equal(shown(v), null);
 });
+
+test('/status says which messages of Claude Code the pane could not read, and the goal', async () => {
+  const { v } = await opened('status');
+  const after = name => {
+    const lines = said(v);
+    return lines.includes(name) ? lines[lines.indexOf(name) + 1] : null;
+  };
+  assert.equal(after('Not understood'), null);
+  assert.equal(after('Goal'), null);
+  v.session.state.unknown.set('new_kind', 3);
+  v.session.state.unknown.set('system/new_note', 1);
+  v.session.state.goal = { condition: 'all tests pass', checks: 2, reason: null };
+  assert.equal(after('Not understood'), '2 kinds of message: new_kind ×3, system/new_note ×1');
+  assert.equal(after('Goal'), 'all tests pass (2 checks)');
+});
+
+test('/btw: a question whose request is tried again says so while it waits', async () => {
+  const { v } = await opened('btw', { args: 'what is this?' });
+  v.sheet.items.push({ question: 'and this?', response: null, error: null });
+  assert.ok(said(v).includes('Thinking…'));
+  v.session.state.aside = { attempt: 2, max: 10, error: 'HTTP 529' };
+  assert.ok(said(v).includes('Retrying (2/10): HTTP 529…'), said(v).join(' | '));
+  assert.ok(!said(v).includes('Thinking…'));
+});
+
+test('plugins are not reloaded under a running turn: Claude Code is asked to refuse, and one that cannot is not asked', async () => {
+  const reload = async (capabilities, busy) => {
+    const pane = await opened('plugin');
+    pane.v.session.state.session.capabilities = capabilities;
+    pane.v.session.state.run.state = busy ? 'running' : 'idle';
+    await click(sheetView(pane.v, theme), 'mc-t-scr-pl-reload', pane.cx);
+    await pane.cx.settle();
+    return {
+      asked: pane.far.asked.filter(a => a.request?.subtype === 'reload_plugins'),
+      said: said(pane.v),
+    };
+  };
+  const BUSY = 'Claude is working: reload when the turn has ended.';
+  // A Claude Code that says it refuses while busy is asked to: its answer is the answer.
+  let got = await reload(['reload_plugins_refuse_if_busy_v1'], true);
+  assert.equal(got.asked.length, 1);
+  assert.equal(got.asked[0].request.refuse_if_busy, true);
+  // One that does not say so may reload under the turn: nothing is asked of it meanwhile.
+  got = await reload([], true);
+  assert.deepEqual(got.asked, []);
+  assert.ok(got.said.includes(BUSY), got.said.join(' | '));
+  // Between turns it is asked like the other.
+  got = await reload([], false);
+  assert.equal(got.asked.length, 1);
+});

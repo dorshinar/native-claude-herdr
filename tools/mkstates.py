@@ -4,7 +4,7 @@ claude.ai plan, no login to lose): built from the protocol's schemas (ref/protoc
 binary's own words, not recorded. The same bytes every run.
 
   tools/mkstates.py            writes fixtures/plugin-ui.jsonl, auth.jsonl, logged-out.jsonl,
-                               limits.jsonl and usage-limits.json
+                               limits.jsonl, signals.jsonl and usage-limits.json
 
 Each is shown by a pane opened with {"fixture": "<path>"} ("until": N stops at event N);
 usage-limits.json by `my-claude.usage:<path>`.
@@ -269,6 +269,58 @@ def limits():
     log.write("limits.jsonl")
 
 
+def signals():
+    """What Claude Code says of the session beside its answers: a conversation it starts
+    over itself (type.conversation_reset), a partial answer it takes back (type.tombstone),
+    a notification for the system (type.os_notification), /goal's checks (type.active_goal)
+    and a side question that is tried again (system.control_request_progress).
+    The message inside a tombstone has no schema of its own yet: the one here is shaped as
+    Claude Code's own record of an assistant message (uuid, and the API's message in it)."""
+    new = "00000000-0000-4000-8000-0000000000bb"
+    log = Log()
+    log.init(mode="plan")
+    log.ask("Plan the move of the tables to the new schema")
+    log.say("The plan: copy each table, check the counts, then drop the old ones.")
+    # The plan was approved with "clear context": the turn goes on in a new conversation.
+    log.c({"type": "conversation_reset", "new_conversation_id": new, "trigger": "plan_mode_exit",
+           "timestamp": "2026-11-18T00:00:09.000Z", "session_id": new})
+    here = {"session_id": new}
+
+    def stream(event):
+        log.c({"type": "stream_event", "parent_tool_use_id": None, "event": event, "session_id": new}, 60)
+
+    # An answer whose stream broke off is asked for again whole: what was shown of it goes.
+    partial = "msg_fx_partial"
+    stream({"type": "message_start", "message": {"id": partial, "type": "message", "role": "assistant",
+                                                 "model": log.model, "content": []}})
+    stream({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
+    stream({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Moving the fir"}})
+    log.c({"type": "tombstone", "session_id": new,
+           "message": {"type": "assistant", "uuid": log._id("d0000000"),
+                       "message": {"id": partial, "type": "message", "role": "assistant", "model": log.model,
+                                   "content": [{"type": "text", "text": "Moving the fir"}]}}})
+    log.say("Moving the first table.", **here)
+    log.c({"type": "os_notification", "message": "The migration finished: 12 tables moved.",
+           "notification_type": "push", "session_id": new}, 4000)
+    log.say("All 12 tables are moved; one warning is left.", **here)
+    log.result(**here)
+    # /goal: a hook looks each time Claude would stop, and sends it on until the goal is met.
+    goal = {"condition": "the migration runs clean", "iterations": 0, "set_at": BASE, "tokens_at_start": 25260}
+    log.ask("/goal the migration runs clean")
+    log.c({"type": "active_goal", "value": goal, "session_id": new})
+    log.say("Running it again.", **here)
+    log.c({"type": "active_goal", "session_id": new,
+           "value": dict(goal, iterations=1, last_reason="the run still prints a warning")})
+    log.say("The warning came from a stale index; it is rebuilt.", **here)
+    log.c({"type": "active_goal", "value": None, "session_id": new})
+    log.result(**here)
+    # A question on the side while the API is busy.
+    log.system("control_request_progress", request_id="mc-1-9", status="started", **here)
+    log.system("control_request_progress", request_id="mc-1-9", status="api_retry", attempt=1, max_retries=10,
+               retry_delay_ms=2000, error_status=529, **here)
+    log.write("signals.jsonl")
+
+
 def usage():
     """An answer to get_usage as a claude.ai plan gets it: the session part is this machine's
     real answer, rate_limits is built from the schema (control.get_usage, v4 in the binary).
@@ -320,4 +372,5 @@ plugin_ui()
 auth()
 logged_out()
 limits()
+signals()
 usage()

@@ -83,6 +83,8 @@ export function createState() {
     limitsSaid: {}, // rate limit window → the status last announced for it
     toastsCut: 0, // toasts dropped from the front of `toasts` (a reader counts from here)
     skillCall: null, // the Skill call whose result came last: its words follow
+    goal: null, // /goal while one is set: { condition, checks, reason }
+    aside: null, // a question on the side (/btw) whose request is being tried again
     history: { loading: false, count: 0 },
     stderr: [],
     live: new Map(), // parent tool id ("" for the main thread) → { messageId, blocks: Map(index → row) }
@@ -311,6 +313,21 @@ function fromClaude(state, d, at) {
     }
     case 'keep_alive':
       return;
+    case 'tombstone': {
+      // Claude Code takes a message back (what was streamed of an answer that is then
+      // asked for again, whole): its rows leave the transcript.
+      const taken = d.message ?? {};
+      return withdraw(state, taken.uuid ?? null, taken.message?.id ?? null);
+    }
+    case 'os_notification':
+      // What a terminal hands to the system's notifications (a tool that tells the person
+      // something): one of Herdr's here, like Claude Code's own.
+      toast(state, { key: `os${state.seq}`, text: d.message, at, timeout: 8000 });
+      return;
+    case 'active_goal':
+      return goal(state, d.value ?? null, at);
+    case 'conversation_reset':
+      return startedOver(state, d, at);
     default:
       state.unknown.set(d.type, (state.unknown.get(d.type) ?? 0) + 1);
   }
@@ -1045,6 +1062,20 @@ function system(state, d, at) {
       return;
     case 'thinking':
       return;
+    case 'control_request_progress':
+      // A request that takes long, which today is a question on the side (/btw): the API
+      // is being asked again. `started` is a question under way, without that trouble.
+      state.aside =
+        d.status === 'api_retry'
+          ? {
+              attempt: d.attempt ?? null,
+              max: d.max_retries ?? null,
+              delayMs: d.retry_delay_ms ?? null,
+              error: retryCause(null, d.error_status),
+              at,
+            }
+          : null;
+      return;
     case 'compact_boundary':
       return void add(state, {
         id: `compact:${d.uuid ?? state.seq}`,
@@ -1431,6 +1462,81 @@ function retract(state, uuid) {
     state.byId.delete(row.id);
     if (row.toolId) state.tools.delete(row.toolId);
   }
+}
+
+// Takes a message's rows out of the transcript, wherever they are: the blocks that came
+// whole are known by the message's uuid, what was only streamed so far by the API's id.
+function withdraw(state, uuid, mid) {
+  const gone = new Set();
+  for (const row of state.byId.values())
+    if ((uuid && row.wire === uuid) || (mid && row.id.startsWith(`${mid}:`))) gone.add(row);
+  for (const live of state.live.values()) {
+    if (!mid || live.messageId !== mid) continue;
+    for (const row of live.blocks.values()) gone.add(row);
+    live.messageId = null;
+    live.blocks = new Map();
+  }
+  // What comes in its place under the same id starts at its first block again.
+  if (mid) state.blockCount.delete(mid);
+  if (!gone.size) return;
+  state.items = state.items.filter(row => !gone.has(row));
+  for (const row of gone) {
+    state.byId.delete(row.id);
+    if (row.toolId) state.tools.delete(row.toolId);
+    const parent = row.parent ? state.tools.get(row.parent) : null;
+    if (!parent?.children) continue;
+    parent.children = parent.children.filter(child => !gone.has(child));
+    touch(parent);
+  }
+}
+
+// /goal: what Claude works towards, checked by a hook each time it would stop. Said when
+// a check found it not met yet, and when it was met (the goal is then gone).
+function goal(state, value, at) {
+  const before = state.goal;
+  if (!value) {
+    state.goal = null;
+    if (before) note(state, at, 'info', `Goal met: ${before.condition}`, 'goal');
+    return;
+  }
+  state.goal = {
+    condition: value.condition ?? '',
+    checks: value.iterations ?? 0,
+    reason: value.last_reason ?? null,
+  };
+  if (value.last_reason && state.goal.checks !== before?.checks)
+    note(state, at, 'info', `Goal not met yet (check ${state.goal.checks}): ${value.last_reason}`, 'goal');
+}
+
+// What a conversation Claude Code itself starts over begins without. The process goes on:
+// its facts, its turn, what it has in the background and what waits in its queue stay.
+const OF_THE_CONVERSATION = [
+  'items',
+  'byId',
+  'tools',
+  'live',
+  'blockCount',
+  'todos',
+  'suggestion',
+  'skillCall',
+  'history',
+  'cuts',
+];
+const STARTED_OVER = {
+  clear: 'The conversation was cleared',
+  plan_mode_exit: 'The plan was approved with a clear context: the conversation starts over here',
+  fresh_session: 'A new conversation was started to carry out the plan',
+};
+
+// Claude Code started the conversation over by itself (a plan approved with a clear
+// context, say): a fresh transcript under the new id, as its protocol asks of a surface.
+function startedOver(state, d, at) {
+  const fresh = createState();
+  for (const key of OF_THE_CONVERSATION) state[key] = fresh[key];
+  state.usage.context = 0;
+  state.session.id = d.new_conversation_id ?? state.session.id;
+  state.session.title = null;
+  note(state, at, 'info', STARTED_OVER[d.trigger] ?? 'Claude Code started the conversation over', 'reset');
 }
 
 // Work that ran in Claude Code's process (a command or an agent in the background, a watch,

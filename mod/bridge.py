@@ -2091,6 +2091,10 @@ def cmd_ensure(slot, args):
     d = slot_dir(slot)
     os.makedirs(d, exist_ok=True)
     pid = daemon_pid(slot)
+    if not pid and slot_locked(slot):
+        # A daemon is starting right now (it holds the slot, its pid is not written yet).
+        print(json.dumps({"started": False, "starting": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
+        return
     if pid:
         try:
             reply = talk(slot, {"op": "status"}, timeout=10)
@@ -2207,7 +2211,8 @@ def main():
         except Exception as e:
             print(json.dumps({"ok": False, "error": "bridge is not running: %s" % e, "dead": True}))
     elif cmd == "status":
-        pid = daemon_pid(rest[0])
+        # Alive from the moment a daemon holds the slot, before it has written its pid.
+        pid = daemon_pid(rest[0]) or slot_locked(rest[0])
         meta = read_json(os.path.join(slot_dir(rest[0]), "meta.json"))
         print(json.dumps({"alive": bool(pid), "meta": meta, "log": os.path.exists(os.path.join(slot_dir(rest[0]), "events.jsonl"))}))
     elif cmd == "stop":

@@ -386,9 +386,11 @@ export default class MyClaude extends View {
     // What Claude Code or a plugin would flash under its prompt goes to Herdr's toasts.
     const toasts = s.toasts ?? [];
     // How many of them were dealt with; fewer than that means the conversation started over.
-    if (!(this.toasted <= toasts.length)) this.toasted = 0;
-    while (this.toasted < toasts.length) {
-      const toast = toasts[this.toasted];
+    // Counted from the store's own count of the ones it dropped from the front.
+    const cut = s.toastsCut ?? 0;
+    if (!(this.toasted >= cut && this.toasted <= cut + toasts.length)) this.toasted = cut;
+    while (this.toasted < cut + toasts.length) {
+      const toast = toasts[this.toasted - cut];
       this.toasted += 1;
       // One asked for later is kept until then (the pane's clock raises it). What a pane
       // reads as it opens is not news, unless it is still to come.

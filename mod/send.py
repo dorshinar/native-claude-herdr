@@ -1,0 +1,82 @@
+"""send <slot> <base64 json | @file> [--wait-sock S]
+
+One command to a slot's daemon over its socket; prints the daemon's answer (one JSON line).
+Kept tiny on purpose, like tail.py: the pane runs it for every message and every request,
+and starting the whole bridge for that costs five times as long (so it imports next to
+nothing, and passes the JSON through without reading it). `@file` names a file that holds
+the JSON, for a command too long for one argument; it is removed once read.
+"""
+import os
+import socket
+import sys
+import time
+
+
+def say(error, dead=False):
+    text = str(error).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
+    print('{"ok": false, "error": "%s"%s}' % (text, ', "dead": true' if dead else ""))
+
+
+def main(argv):
+    slot = argv[0] if argv else ""
+    ok = 0 < len(slot) <= 28 and all(c.islower() or c.isdigit() or c in "_-" for c in slot) and slot.isascii()
+    if not ok or len(argv) < 2:
+        say("send <slot> <payload>")
+        return 2
+    state = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "my-claude")
+    sock = os.path.join(state, "slots", slot, "sock")
+    given = argv[1]
+    wait = 0.0
+    if "--wait-sock" in argv:
+        try:
+            wait = float(argv[argv.index("--wait-sock") + 1])
+        except (IndexError, ValueError):
+            wait = 0.0
+    try:
+        if given.startswith("@"):
+            path = os.path.expanduser(given[1:])
+            with open(path, "rb") as f:
+                raw = f.read()
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        else:
+            import binascii
+            raw = binascii.a2b_base64(given)
+    except Exception as e:
+        say("the command could not be read: %s" % e)
+        return 2
+    deadline = time.time() + wait
+    while True:
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(130)
+            s.connect(sock)
+            break
+        except OSError as e:
+            # A daemon that was just started has not made its socket yet.
+            if time.time() >= deadline:
+                say("bridge is not running: %s" % e, dead=True)
+                return 0
+            time.sleep(0.05)
+    try:
+        s.sendall(raw.strip().replace(b"\n", b" ") + b"\n")
+        buf = b""
+        while not buf.endswith(b"\n"):
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            buf += chunk
+        s.close()
+        if buf:
+            sys.stdout.write(buf.decode("utf-8", "replace").strip() + "\n")
+        else:
+            say("no answer")
+    except Exception as e:
+        say("the bridge did not answer: %s" % e)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

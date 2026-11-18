@@ -13,25 +13,32 @@ const MOD = 'my-claude';
 const POLL_S = 12; // how long one tail waits there for news
 const BUSY_POLLS = 5; // tails kept waiting while Claude works: enough to cover a round trip
 let tailSource = null; // tail.py, read once: its source is what runs on the far machine
+let sendSource = null; // send.py, the same: one command to a daemon's socket
+const BIG_ARG = 60000; // a command longer than this goes as a file (one argument holds 128 KiB)
 const installed = new Map(); // machine → { path } once bridge.py is known to be there
 
-// Writes its second argument to the state folder as bridge-<hash>.py, or only says where it is.
+// Writes its second argument to the state folder as bridge_<hash>.py, or only says where it is.
+// (A module's name: the bridge is run by importing it, so its compiled form is kept and a
+// command does not pay for compiling 100 KB of python every time.)
 // Older copies go once they are a day old: a second app with another version of the mod
 // (a sandbox beside the real one) still runs its own until then.
 const BOOT = [
   'import sys,os,base64,zlib,time',
   "d=os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),'my-claude')",
-  "p=os.path.join(d,'bridge-%s.py'%sys.argv[1])",
+  "p=os.path.join(d,'bridge_%s.py'%sys.argv[1])",
   'if len(sys.argv)>2:',
-  '    os.makedirs(d,exist_ok=True)',
+  '    os.makedirs(d,mode=0o700,exist_ok=True)',
+  '    os.chmod(d,0o700)',
   "    t=p+'.tmp%d'%os.getpid()",
   "    open(t,'wb').write(zlib.decompress(base64.b64decode(sys.argv[2])))",
   '    os.replace(t,p)',
-  '    for n in os.listdir(d):',
-  "        if n.startswith('bridge-') and n.endswith('.py') and n!=os.path.basename(p):",
-  '            try:',
-  '                if time.time()-os.path.getmtime(os.path.join(d,n))>86400: os.unlink(os.path.join(d,n))',
-  '            except OSError: pass',
+  "    c=os.path.join(d,'__pycache__')",
+  '    for f in [d,c]:',
+  '        for n in (os.listdir(f) if os.path.isdir(f) else []):',
+  "            if n.startswith(('bridge-','bridge_')) and n.split('.')[0]!=os.path.basename(p)[:-3]:",
+  '                try:',
+  '                    if time.time()-os.path.getmtime(os.path.join(f,n))>86400: os.unlink(os.path.join(f,n))',
+  '                except OSError: pass',
   'if os.path.exists(p):',
   '    try: os.utime(p,None)',
   '    except OSError: pass',
@@ -76,19 +83,27 @@ export function bridgePath(machine) {
   })();
 }
 
+// Runs bridge_<hash>.py as an imported module (python keeps its compiled form beside it).
+const RUN = [
+  'import sys,os',
+  'p=sys.argv[1];d,n=os.path.split(p)',
+  'sys.path.insert(0,d);sys.argv=[p]+sys.argv[2:]',
+  'sys.exit(__import__(n[:-3]).main())',
+].join('\n');
+
 // One bridge command; its stdout.
 export async function bridge(machine, args, timeout = 30000) {
   let path = await bridgePath(machine);
-  let result = await exec('python3', ['-I', path, ...args], {
+  let result = await exec('python3', ['-I', '-c', RUN, path, ...args], {
     on: machine,
     timeout,
   });
   // The file was there and is gone (the state folder was tidied, another app put its own
   // version in its place): it is copied again, once.
-  if (result.code !== 0 && /can't open file/.test(result.stderr)) {
+  if (result.code !== 0 && /can't open file|No module named/.test(result.stderr)) {
     installed.delete(key(machine));
     path = await bridgePath(machine);
-    result = await exec('python3', ['-I', path, ...args], { on: machine, timeout });
+    result = await exec('python3', ['-I', '-c', RUN, path, ...args], { on: machine, timeout });
   }
   if (result.code !== 0)
     throw new Error(
@@ -103,6 +118,36 @@ export async function bridgeJson(machine, args, timeout) {
     return JSON.parse(out);
   } catch {
     throw new Error(`the bridge answered something else: ${out.slice(0, 200)}`);
+  }
+}
+
+// One command to a slot's daemon (send.py there: a fifth of the whole bridge's start-up).
+// A command too long for one argument is written to a file on that machine first.
+export async function sendTo(machine, slot, cmd, { timeout = 30000, waitSock = 0 } = {}) {
+  sendSource ??= await readTextFile(`${appHome()}/mods/${MOD}/send.py`);
+  if (!sendSource) throw new Error("send.py is missing from the mod's folder");
+  const json = JSON.stringify(cmd);
+  let payload = b64(json);
+  if (payload.length > BIG_ARG) {
+    const name = `command-${newUuid().slice(0, 13)}.json`;
+    const local = `${appHome()}/data/${MOD}/${name}`;
+    await fs.mkdir(`${appHome()}/data/${MOD}`, { recursive: true });
+    await fs.writeFile(local, json);
+    try {
+      payload = `@${machine ? await upload(machine, local, name) : local}`;
+    } finally {
+      if (machine) await fs.unlink(local).catch(() => {});
+    }
+  }
+  const args = ['-I', '-S', '-c', sendSource, slot, payload];
+  if (waitSock) args.push('--wait-sock', String(waitSock));
+  const result = await exec('python3', args, { on: machine, timeout });
+  if (result.code !== 0)
+    throw new Error(result.stderr.trim().split('\n').pop() || `send exited ${result.code}`);
+  try {
+    return JSON.parse(result.stdout);
+  } catch {
+    throw new Error(`the daemon answered something else: ${result.stdout.slice(0, 200)}`);
   }
 }
 
@@ -167,7 +212,9 @@ export function fetchBlob(machine, remotePath) {
   const key = `${machine ?? ''}|${remotePath}`;
   if (blobs.has(key)) return blobs.get(key);
   const work = (async () => {
-    const name = `blob-${createHash('sha256').update(key).digest('hex').slice(0, 20)}${remotePath.slice(remotePath.lastIndexOf('.'))}`;
+    // The ending is taken only when it is one: the path is text from a tool's result.
+    const ending = /\.[A-Za-z0-9]{1,5}$/.exec(remotePath)?.[0] ?? '';
+    const name = `blob-${createHash('sha256').update(key).digest('hex').slice(0, 20)}${ending}`;
     const relative = `data/${MOD}/${name}`;
     const target = `${appHome()}/${relative}`;
     if (await fs.exists(target)) return relative;
@@ -290,23 +337,18 @@ export class Session {
   // terminal) stays asleep when its pane opens: the log is shown as it was left, and the
   // first message wakes it. Asked once per pane; anything else is started.
   async asleep() {
-    if (this.peeked || this.resume) return false;
-    this.peeked = true;
-    try {
-      const status = await this.guard(
-        bridgeJson(this.machine, ['status', this.slot], 8000),
-        10000,
-        'status'
-      );
-      return (
-        status.alive === false &&
-        status.log !== false &&
-        status.meta?.state === 'stopped' &&
-        Boolean(status.meta?.session_id)
-      );
-    } catch {
-      return false;
-    }
+    if (this.resume) return false;
+    // Asked at every connect (after a lost link too, each morning): a pane never starts
+    // Claude Code by itself for a conversation that has no process, however its daemon
+    // ended. An answer that does not come is not a "no": the caller tries again.
+    const status = await this.guard(
+      bridgeJson(this.machine, ['status', this.slot], 8000),
+      10000,
+      'status'
+    );
+    return (
+      status.alive === false && status.log !== false && Boolean(status.meta?.session_id)
+    );
   }
 
   // Starts the daemon as an hc terminal on its machine: herdr-core keeps a terminal alive
@@ -319,7 +361,15 @@ export class Session {
     const args = [...base, '--', ...reply.start.argv];
     let result = await this.guard(hc(args), 40000, 'hc run');
     if (result.code !== 0 && /name|taken|exists|unique/i.test(result.stderr + result.stdout)) {
-      // A terminal of that name is still there with a dead daemon inside: it goes first.
+      // The name is taken. By a daemon that lives (another call started it a moment
+      // ago): it is left alone, and that is a start.
+      const status = await this.guard(
+        bridgeJson(this.machine, ['status', this.slot], 8000),
+        10000,
+        'status'
+      ).catch(() => null);
+      if (status?.alive) return;
+      // Or by a terminal with a dead daemon inside: it goes first.
       const address = this.machine ? `${this.machine}/${reply.name}` : reply.name;
       await this.guard(hc(['kill', '--json', address]), 20000, 'hc kill').catch(() => null);
       await this.guard(hc(['rm', '--json', address]), 20000, 'hc rm').catch(() => null);
@@ -351,7 +401,11 @@ export class Session {
       try {
         if (this.link !== 'live') {
           this.phase = 'ensure';
-          if (!(await this.asleep())) await this.ensure();
+          // A daemon started from here a moment ago (by a message, the Wake button) may
+          // not have written its pid yet: asked now, the far side would start a second
+          // one, and the first, with the message in it, would be killed for its name.
+          const justStarted = Date.now() - (this.launchedAt ?? 0) < 25000;
+          if (!justStarted && !(await this.asleep())) await this.ensure();
           this.link = 'live';
           this.error = null;
           cx.notify();
@@ -370,6 +424,8 @@ export class Session {
           this.snapshotAt = Date.now();
           reset(this.state);
           if (first.body) applyLines(this.state, first.body);
+          // Messages a Stop gave back in the past were given back then: not again now.
+          this.state.returned = [];
           this.offset = first.header.o ?? 0;
           this.gen = first.header.g ?? null;
           this.settleOutbox();
@@ -470,7 +526,9 @@ export class Session {
     if (this.link !== 'live' || this.closed) return false;
     const quiet = Date.now() - (this.lastPollAt ?? Date.now());
     if (quiet > (POLL_S + 12) * 1000) return true;
-    const waiting = this.outbox.find(m => !m.failed);
+    // A message not echoed within seconds: the loop may be deaf. Not for ever: one that
+    // never shows (it was refused) must not restart the loop every few seconds.
+    const waiting = this.outbox.find(m => !m.failed && Date.now() - m.at < 60000);
     return Boolean(waiting) && Date.now() - waiting.at > 4000 && quiet > 4000;
   }
 
@@ -514,9 +572,8 @@ export class Session {
   async send(cmd, timeout = 30000, { revive = true, takeBack = false } = {}) {
     // A pane that shows a recorded log has nobody to send to.
     if (this.recorded) return { ok: true, recorded: true };
-    const args = ['send', this.slot, b64(JSON.stringify(cmd))];
     let reply = await this.guard(
-      bridgeJson(this.machine, args, timeout),
+      sendTo(this.machine, this.slot, cmd, { timeout }),
       timeout + 6000,
       'sending'
     );
@@ -530,7 +587,7 @@ export class Session {
       await this.ensure();
       this.wake?.();
       reply = await this.guard(
-        bridgeJson(this.machine, [...args, '--wait-sock', '20'], timeout + 20000),
+        sendTo(this.machine, this.slot, cmd, { timeout: timeout + 20000, waitSock: 20 }),
         timeout + 26000,
         'sending'
       );
@@ -542,7 +599,13 @@ export class Session {
 
   // A message from the box. Shown at once; the log confirms it.
   async user({ text, images, files, local, priority, takeBack = false }) {
-    const uuid = newUuid();
+    // A send that "failed" has often arrived (the answer was lost on the way, the call was
+    // dropped). The same text sent again is the same message: the daemon knows its uuid
+    // and does not hand it to Claude twice.
+    const same = (a, b) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
+    const u = this.unsent;
+    const uuid =
+      u && u.text === text && same(u.images, images) && same(u.files, files) ? u.uuid : newUuid();
     const entry = {
       uuid,
       text,
@@ -569,8 +632,10 @@ export class Session {
       );
     } catch (e) {
       entry.failed = String(e?.message ?? e);
+      this.unsent = { uuid, text, images: entry.images, files: entry.files };
       throw e;
     }
+    this.unsent = null;
     return uuid;
   }
 

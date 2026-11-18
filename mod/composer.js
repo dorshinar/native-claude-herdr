@@ -1063,13 +1063,33 @@ export class Composer {
 
   // A queued message that was cancelled comes back to the box.
   takeReturned(cx) {
-    const r = this.session.state.returned;
-    if (!r || r.seq === this.returnedSeq) return;
-    this.returnedSeq = r.seq;
-    if (!r.text) return;
+    this.settleUnsent(cx);
+    // Every message a Stop gave back, in the order they were typed, above what is there.
+    const back = (this.session.state.returned ?? []).filter(r => r.seq > this.returnedSeq);
+    if (!back.length) return;
+    this.returnedSeq = back[back.length - 1].seq;
+    const texts = back.map(r => r.text).filter(Boolean);
+    if (!texts.length) return;
     const had = this.text();
     cx.timer.after(0, cx => {
-      this.setText(had ? `${r.text}\n${had}` : r.text, cx);
+      this.setText([...texts, ...(had ? [had] : [])].join('\n'), cx);
+      cx.notify();
+    });
+  }
+
+  // A message that came back with "Not sent" and arrived all the same (the log shows it):
+  // the copy in the box goes, as long as nobody changed it.
+  settleUnsent(cx) {
+    const u = this.session.unsent;
+    if (!u) return;
+    const s = this.session.state;
+    if (!s.byId.has(`user:${u.uuid}`) && !s.queue.some(q => q.uuid === u.uuid)) return;
+    this.session.unsent = null;
+    if (this.text() !== u.text) return;
+    cx.timer.after(0, cx => {
+      this.error = null;
+      this.files = [];
+      this.setText('', cx);
       cx.notify();
     });
   }

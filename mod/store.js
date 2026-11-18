@@ -74,7 +74,12 @@ export function createState() {
     auth: null,
     pluginStatus: new Map(), // plugin → pinned status line
     toasts: [],
-    returned: null, // text of a queued message that was cancelled: goes back to the box
+    returned: [], // queued messages that were cancelled, in order: they go back to the box
+    background: [], // the process's background work (whole set each time it changes)
+    requests: new Map(), // request id → subtype of what was asked (answers are read by it)
+    limitsSaid: {}, // rate limit window → the status last announced for it
+    toastsCut: 0, // toasts dropped from the front of `toasts` (a reader counts from here)
+    skillCall: null, // the Skill call whose result came last: its words follow
     history: { loading: false, count: 0 },
     stderr: [],
     live: new Map(), // parent tool id ("" for the main thread) → { messageId, blocks: Map(index → row) }
@@ -269,7 +274,12 @@ function fromClaude(state, d, at) {
       return;
     case 'rate_limit_event': {
       const info = d.rate_limit_info ?? d;
-      const news = limitNote(info, state.rateLimit, at);
+      // Compared with what was last said of the same window: two windows taking turns
+      // (five hours, the week) are not news each time.
+      const window = info.rateLimitType ?? 'any';
+      const before = { status: state.limitsSaid[window], rateLimitType: info.rateLimitType };
+      const news = limitNote(info, before, at);
+      state.limitsSaid[window] = info.status;
       state.rateLimit = info;
       if (news) note(state, at, news.level, news.text, 'limit');
       return;
@@ -491,6 +501,9 @@ const COLOR_SAID = /^Session color (?:set to: (\w+)|reset to default)/;
 // One finished block of an assistant message (live), or a whole message (history).
 function assistant(state, message, parent, at, wrapper) {
   if (!message) return;
+  // After a refusal fallback, or a tool call that could not be read: this message stands
+  // in for the ones it names.
+  for (const uuid of wrapper?.supersedes ?? []) retract(state, uuid);
   if (wrapper?.error || wrapper?.isApiErrorMessage) {
     const text =
       textOf(message.content) || String(wrapper.error ?? 'API error');
@@ -568,6 +581,12 @@ function afterToolUse(state, row) {
   }
 }
 
+// What Claude is told when a call was refused, by the person or by a rule. The wire also
+// says so in fields of its own, but those are not in the session's file: read back, a
+// refusal is known by these words alone.
+const REFUSED =
+  /^(The user doesn't want to proceed|The user doesn't want to take this action|The user wants to keep planning|Permission to use|Permission for this action)|denied by your permission settings/;
+
 function toolResult(state, toolId, content, isError, structured, at, meta) {
   const row = state.tools.get(toolId);
   if (!row) return;
@@ -577,6 +596,7 @@ function toolResult(state, toolId, content, isError, structured, at, meta) {
     structured: structured ?? null,
   };
   row.state = isError ? 'error' : 'done';
+  if (row.name === 'Skill' && !isError) state.skillCall = toolId;
   if (meta?.non_execution_kind) {
     row.denied = meta.non_execution_kind;
     row.state =
@@ -590,19 +610,14 @@ function toolResult(state, toolId, content, isError, structured, at, meta) {
     // `permission_denied` named a moment ago.
     row.state = 'denied';
   } else if (isError && typeof content === 'string') {
-    if (
-      /^(The user doesn't want to proceed|The user doesn't want to take this action|Permission to use)/.test(
-        content
-      )
-    )
-      row.state = 'denied';
+    if (REFUSED.test(content)) row.state = 'denied';
     else if (/\[Request interrupted by user/.test(content))
       row.state = 'interrupted';
   }
   // The words the person gave with a "no" come back in the refusal Claude is told: read
   // from there, they are still shown when the pane opens again.
   if (row.state === 'denied' && !row.feedback && typeof content === 'string') {
-    const said = /\. The user said:\n([\s\S]+)$/.exec(content);
+    const said = /[.,] [Tt]he user said:\n([\s\S]+)$/.exec(content);
     if (said) row.feedback = said[1].trim();
   }
   // Who refused it: "user_reject", or what stood in the way ("rule", "mode", "classifier").
@@ -780,10 +795,10 @@ function user(state, d, at, historical) {
   }
   // What a skill tells Claude follows its call: kept with that call's row.
   if (trimmed.startsWith('Base directory for this skill: ')) {
-    const calls = [...state.tools.values()];
-    const call =
-      state.tools.get(d.sourceToolUseID) ??
-      calls.reverse().find(r => r.name === 'Skill' && !r.loaded);
+    // The call it follows: named in the session's file; live, the Skill call whose result
+    // came last (two calls in one message would otherwise swap their words).
+    const call = state.tools.get(d.sourceToolUseID) ?? state.tools.get(state.skillCall);
+    state.skillCall = null;
     if (call) {
       call.loaded = text;
       touch(call);
@@ -914,13 +929,7 @@ function lifecycle(state, d, at) {
   ) {
     if (q) {
       state.queue = state.queue.filter(x => x.uuid !== uuid);
-      state.returned = {
-        text: q.text,
-        images: q.images ?? [],
-        files: q.files ?? [],
-        reason: d.state,
-        seq: state.seq,
-      };
+      giveBack(state, q, d.state);
     } else if (row && row.delivery !== 'delivered') {
       row.delivery = d.state;
       touch(row);
@@ -1069,14 +1078,11 @@ function system(state, d, at) {
       return;
     }
     case 'stop_hook_summary':
-      if (d.preventedContinuation || d.prevented_continuation)
-        note(
-          state,
-          at,
-          'warning',
-          `A Stop hook kept Claude going${d.stopReason ? `: ${d.stopReason}` : ''}`,
-          'hook'
-        );
+      // prevented_continuation is a hook's `continue: false`: it ended the turn there.
+      if (d.preventedContinuation || d.prevented_continuation) {
+        const why = d.stop_reason ?? d.stopReason;
+        note(state, at, 'warning', `A Stop hook stopped Claude${why ? `: ${why}` : ''}`, 'hook');
+      }
       for (const err of d.hookErrors ?? d.hook_errors ?? [])
         note(
           state,
@@ -1162,6 +1168,8 @@ function system(state, d, at) {
         tool.denied = d.decision_reason_type ?? 'denied';
         tool.deniedBy = d.decision_reason_type ?? null;
         tool.deniedWhy = d.decision_reason ?? d.message ?? null;
+        // The refusal's result may have come first: it was an error until this said why.
+        if (tool.state === 'error') tool.state = 'denied';
         touch(tool);
       }
       return;
@@ -1223,6 +1231,17 @@ function system(state, d, at) {
       return;
     case 'post_turn_summary':
       return;
+    case 'peer_message_hold':
+      // Another session wrote to this one and the message is parked, not yet Claude's.
+      if (d.state === 'held')
+        note(
+          state,
+          at,
+          'info',
+          `A message from ${d.from_name || d.from || 'another session'} is waiting: Claude has not seen it yet`,
+          'peer'
+        );
+      return;
     case 'files_persisted':
     case 'file_snapshot':
     case 'ui_invalidate':
@@ -1256,6 +1275,11 @@ function system(state, d, at) {
         untilBack: Boolean(d.until_back),
         timeout: d.timeout_ms ?? 6000,
       });
+      // The oldest go once there are many: a reader counts from `toastsCut`.
+      if (state.toasts.length > 200) {
+        state.toasts.splice(0, 100);
+        state.toastsCut += 100;
+      }
       return;
     }
     case 'ui_notify_cancel':
@@ -1329,6 +1353,18 @@ function system(state, d, at) {
 
 // Takes the rows of one message out of the transcript (top level only: a subagent's
 // refusal stays with its own rows).
+// A queued message that will not be delivered goes back to the box it was typed in.
+function giveBack(state, q, reason) {
+  state.returned.push({
+    text: q.text,
+    images: q.images ?? [],
+    files: q.files ?? [],
+    reason,
+    seq: state.seq + state.returned.length / 1000,
+  });
+  if (state.returned.length > 20) state.returned.shift();
+}
+
 function retract(state, uuid) {
   if (!uuid) return;
   const gone = state.items.filter(row => row.wire === uuid);
@@ -1365,8 +1401,13 @@ function result(state, d, at) {
   u.output = usage.output_tokens ?? u.output;
   u.cacheRead = usage.cache_read_input_tokens ?? u.cacheRead;
   u.cacheWrite = usage.cache_creation_input_tokens ?? u.cacheWrite;
-  for (const m of Object.values(d.modelUsage ?? {}))
-    if (m?.contextWindow) u.window = m.contextWindow;
+  // modelUsage covers every model the turn called (subagents, internal calls): the context
+  // window is the session's own model's.
+  const plain = id => String(id ?? '').replace(/\[1m\]$/, '').replace(/@/g, '-');
+  const mine = plain(state.session.model);
+  for (const [id, m] of Object.entries(d.modelUsage ?? {}))
+    if (m?.contextWindow && mine && (plain(id) === mine || plain(id).startsWith(mine) || mine.startsWith(plain(id))))
+      u.window = m.contextWindow;
   const last = state.items[state.items.length - 1];
   const interrupted =
     d.subtype === 'error_during_execution' &&
@@ -1451,6 +1492,16 @@ export function dropAsk(state, id, why, at) {
 function controlResponse(state, resp) {
   const r = resp.response;
   if (resp.subtype !== 'success' || !r || typeof r !== 'object') return;
+  // Answers share field names across requests (`mode`, `agents`, `models`): only the
+  // answers to these requests say something about the session itself. An answer whose
+  // request was not seen (an older log) is taken for `initialize` when it looks like one.
+  const asked = state.requests.get(resp.request_id) ?? (Array.isArray(r.commands) && r.models ? 'initialize' : null);
+  state.requests.delete(resp.request_id);
+  if (asked === 'set_permission_mode') {
+    if (PERMISSION_MODES.has(r.mode)) state.session.mode = r.mode;
+    return;
+  }
+  if (asked !== 'initialize' && asked !== 'reload_plugins') return;
   if (Array.isArray(r.models)) state.models = r.models;
   if (Array.isArray(r.commands) && !state.commands.length)
     state.commands = r.commands;
@@ -1471,9 +1522,6 @@ function controlResponse(state, resp) {
   if (r.claude_code_version) state.session.version = r.claude_code_version;
   if (r.session_state && state.run.state === 'starting')
     state.run.state = r.session_state === 'idle' ? 'idle' : state.run.state;
-  // The answer to set_permission_mode. Other answers have a `mode` of their own (a
-  // sandbox's is "regular"): only a permission mode is taken.
-  if (PERMISSION_MODES.has(r.mode)) state.session.mode = r.mode;
 }
 
 const PERMISSION_MODES = new Set([
@@ -1567,6 +1615,11 @@ function fromPane(state, d, at) {
   }
   if (d.type === 'control_request') {
     const req = d.request ?? {};
+    // What was asked, so the answer is read for what it is.
+    if (d.request_id && req.subtype) {
+      state.requests.set(d.request_id, req.subtype);
+      if (state.requests.size > 200) state.requests.delete(state.requests.keys().next().value);
+    }
     if (req.subtype === 'set_permission_mode' && req.mode)
       state.session.mode = req.mode;
     if (req.subtype === 'set_model')
@@ -1626,6 +1679,8 @@ function fromBridge(state, d, at) {
       return;
     case 'exit':
       end(state);
+      for (const q of state.queue) giveBack(state, q, 'discarded');
+      state.queue = [];
       run.state = 'exited';
       run.exit = {
         code: d.code ?? null,
@@ -1709,6 +1764,20 @@ function fromBridge(state, d, at) {
       return;
     }
     case 'reaped':
+      // Background commands, watches and schedules live in the process: they ended with it.
+      if (d.background || d.scheduled)
+        note(
+          state,
+          at,
+          'warning',
+          `Claude Code was stopped: nobody had looked for ${Math.round((d.quiet_s ?? 0) / 60)} minutes. ${
+            d.background ? `${d.background} background ${d.background === 1 ? 'task' : 'tasks'}` : 'Its schedule'
+          } ended with it.`,
+          'asleep'
+        );
+      end(state);
+      run.state = 'stopped';
+      return;
     case 'bridge_exit':
       end(state);
       run.state = 'stopped';

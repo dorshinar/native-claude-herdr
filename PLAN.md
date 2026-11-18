@@ -48,6 +48,8 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `mod/mermaid-layout.js`, `mod/mermaid.js` | diagram parsing and layout (pure), native painting |
 | `mod/composer.js`, `mod/input.js` | text box, `/` and `@` lists, attachments, history, controls |
 | `mod/asks.js` | permission, question, plan approval cards |
+| `mod/sheets.js` | what covers the transcript: resume, session, tasks, usage, context, rewind, file, help |
+| `mod/mermaid-scenes.js` | gantt, quadrant, journey, kanban, git graph, timeline (pure); class and ER as graphs |
 | `mod/ui.js`, `mod/verbs.js`, `mod/icons/` | small shared parts |
 | `test/*.mjs` | node tests for the pure parts, driven by `fixtures/` |
 | `tools/sandbox.sh`, `tools/x` | sandbox Herdr on the cloudtop, fake keyboard and mouse |
@@ -90,17 +92,20 @@ Status marks: [ ] todo, [~] in progress, [x] done, [!] blocked (see LOG.md).
 
 Read MORNING.md first for the state, LOG.md for the findings that cost time to learn.
 
+Done since the first list (2026-11-18): background work sheet, usage, context, export,
+rewind and fork, file view, the other mermaid kinds, scroll keys, hand-off both ways,
+a sleeping conversation stays asleep on open, deadlines for every far call.
+
 1. Whatever Dor reports from his real window (keys on macOS, Cmd+V, long sessions).
-2. Exercise what is built but untried: `/terminal`, `/copy`, a real background task behind the
-   header chip, a subagent running live, WebFetch / WebSearch rows.
-3. More mermaid kinds: gantt first, then journey, quadrant, kanban, gitGraph; class and ER
-   through the graph layout.
-4. Rewind / checkpoints (`rewind_files`), fork (`opts.fork` exists in the bridge), export.
-5. MCP elicitation as a real form; usage and rate limits (`get_usage`, `rate_limit_event`).
-6. File paths in text and tool rows open in Herdr's file viewer.
-7. Sidebar status: `my-spaces` could read `shared("my-claude.status")`. His mod: ask first.
-8. Frame cost: 40 rows cost about 13 to 25 ms here; look for what can be cheaper per frame.
+2. Install on the Mac when its link is back (`tools/install.sh`): the copy there is from
+   the morning of 11-18 and lacks everything above.
+3. Large pastes folded in the box; MCP elicitation as a real form; the user's status line.
+4. Smaller: `#` memory, `/btw`, `@agent` mentions, permission rules viewer, `/add-dir`,
+   branch in the header, WebSearch rows (not answerable on Vertex here).
+5. Sidebar status: `my-spaces` could read `shared("my-claude.status")`. His mod: ask first.
+6. Frame cost: 40 rows cost about 13 to 25 ms here; look for what can be cheaper per frame.
 
 Working loop: edit `mod/`, `node --test test/`, `tools/sandbox.sh sync`, look with
 `tools/sandbox.sh shot <name>` (keys and mouse: `tools/x`), then `tools/install.sh` to update
-the Mac. Commit after each working step.
+the Mac. Commit after each working step. A new fixture from a markdown answer:
+`tools/mkfixture.py answer.md fixtures/name.jsonl`.

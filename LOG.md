@@ -138,3 +138,44 @@ Newest at the bottom. Findings, decisions, gotchas. Dates are 2026-11-17/18 (nig
   generation and a watchdog: silent for 24 s, or 4 s after a send, and a new loop takes over.
 - A stale daemon (older bridge.py) is replaced when the session rests; "starting" counts as
   resting, and `initialize`'s `session_state` now sets the daemon's state.
+
+## 2026-11-18, second half
+
+- **Lost calls.** AGENTS.md: "Closing a mod copy cancels its pending calls". In practice a
+  pane's first calls after a save of the mod, or its long polls when another copy closes,
+  can vanish: nothing resolves, nothing rejects. So: every far call goes through
+  `Session.guard` (a deadline kept by the pane's 1 s clock), no pending promise is shared
+  between copies (`bridgePath` used to share one), the read loop restarts when the number
+  of my-claude panes drops, and `stalled()` stays as the last net.
+- **Asleep on open.** A pane used to start its daemon (and so a Claude process) whenever it
+  opened. Now `Session.asleep()` asks `status` first: a cleanly stopped slot with a session
+  is shown from its log and woken by the first message. `write()` in the daemon waits for
+  Claude's start (the login-shell probe takes seconds), else that first message was refused.
+- **Options.** `ensure` let the pane's props override what was chosen in the pane (mode,
+  model) on every restart. Kept choices now win once a slot has a session.
+- **Rewind.** `rewind_files` needs `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1` in a
+  headless session; `dry_run` answers `{canRewind, filesChanged, insertions, deletions}`.
+  The conversation is cut with the hidden flag `--resume-session-at <uuid>` (the entry
+  before the message: its `parentUuid` in the session file). The cut is only in the file
+  once a turn follows, so the daemon keeps `opts.at` until the next `result`.
+  `--fork-session` gives the new id at the first turn's `init`.
+- **Background work.** `background_tasks_changed` is the level signal (replace the set);
+  `task_notification` comes as a system event and, when Claude is told, again as a user
+  message `<task-notification>` (in a resumed file only the latter exists). A background
+  agent's tool result is a launch note for Claude (`tool_use_result.isAsync`), its report is
+  the notification's `summary` (`summary_is_report`). `get_task_output` answers
+  `{output, total_bytes, truncated}`; `stop_task`, `background_tasks {tool_use_id?}` work.
+  `start_shell_task` is cloud-only.
+- **Other requests that answer here:** `get_usage` (session and per-model numbers;
+  `rate_limits_available: false` on Vertex), `get_context_usage` (categories with tokens),
+  `export_conversation` (`{text, default_filename}`: the terminal's rendering).
+- **Scrolling from keys.** The kit only has `scroll_to_item(direct child)`, "smallest
+  scroll". Rows are now direct children of the scroll area; a message is brought to the
+  top edge by giving its box the view's height for the one frame that asks. A negative
+  margin (a probe that takes no room) sent the view to the top instead.
+- **Code view.** `EditorState` + `Editor` from gpui-base (as the shipped files mod) shows a
+  file read with `readTextFile(path, { on })`; the cursor set on a line brings it into view.
+- **/terminal** opens `claude --resume` beside the pane (`terminal.open`). The warning
+  "Transcript saving is off" seen there is the sandbox's own: its core was started from a
+  Claude session and hands `CLAUDE_CODE_CHILD_SESSION` on. The daemon strips those.
+

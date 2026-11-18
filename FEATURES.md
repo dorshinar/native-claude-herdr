@@ -17,13 +17,13 @@ the TUI's own behaviour, and my-composer.
 | A4 | Resume picker: sessions of this folder with title, first prompt, age, size | P1 | done |
 | A5 | `/clear`: new session, old one stays resumable | P1 | done |
 | A6 | Continue most recent session of the folder | P1 | part |
-| A7 | Fork session (`--fork-session`) | P2 | later |
+| A7 | Fork session (`/fork`, or from a message in `/rewind`) | P2 | done |
 | A8 | Rename session; title shown in the header (`session_title_changed`) | P1 | done |
-| A9 | Hand-off: open this session in a terminal (`claude --resume`), and the reverse | P1 | part |
+| A9 | Hand-off: open this session in a terminal (`claude --resume`), and the reverse | P1 | done |
 | A10 | Claude process died / bridge died: clear message, one-click restart | P0 | done |
 | A11 | Auth problems (`auth_status`), not logged in | P1 | part |
-| A12 | Rewind / checkpoints (`rewind_files`, message selector) | P2 | later |
-| A13 | Export conversation / copy last response | P2 | part |
+| A12 | Rewind to before a message: code (file checkpoints), conversation, or both; message picker | P2 | done |
+| A13 | Export the conversation (`/export`: clipboard and a file), copy last response, copy any message | P2 | done |
 | A14 | Extra working directories (`/add-dir`), move session (`/cd`) | P3 | later |
 | A15 | Worktree sessions (`EnterWorktree`/`ExitWorktree` shown; `--worktree` start) | P3 | later |
 
@@ -63,13 +63,13 @@ the TUI's own behaviour, and my-composer.
 | C4 | Code blocks: monospace, syntax colours, language label, copy | P0 | done |
 | C5 | Tables | P1 | done |
 | C6 | GitHub alerts (`> [!NOTE]`, `[!WARNING]`...) | P2 | done |
-| C7 | Mermaid, drawn natively: flowchart, sequence, pie, bar/line chart, gantt, state, others fall back to source | P1 | part |
+| C7 | Mermaid, drawn natively: flowchart, state, mindmap, sequence, pie, xy chart, gantt, quadrant, journey, kanban, git graph, timeline, class, ER; other kinds fall back to source | P1 | done |
 | C8 | Thinking: streamed, collapsible, "Thought for Ns", token estimate, redacted thinking | P0 | done |
 | C9 | Working line: spinner, the thinking phrases (verbs), elapsed time, tokens, "esc to interrupt" | P0 | done |
 | C10 | Turn footer: duration, cost, tokens (`result`, `turn_duration`) | P1 | done |
 | C11 | Auto-scroll that sticks to the bottom unless the person scrolled up; "jump to latest" | P0 | done |
 | C12 | Select and copy text | P1 | part |
-| C13 | Links open in the browser; file paths open in Herdr's file viewer | P2 | part |
+| C13 | Links open in the browser; file paths (tool rows, `path:line` in prose, file links) open in a file view over the transcript | P2 | done |
 | C14 | Images in the conversation (sent ones, tool results) | P1 | done |
 | C15 | Compaction: boundary marker, summary, progress while compacting | P1 | done |
 | C16 | System notices: informational, notification, local command output, api retry, model fallback, refusals, rate limits | P1 | done |
@@ -92,7 +92,7 @@ the TUI's own behaviour, and my-composer.
 | D5 | Write: new file preview / diff | P0 | done |
 | D6 | Glob / Grep: pattern, counts, matches | P1 | done |
 | D7 | WebFetch / WebSearch: url or query, sources | P1 | part |
-| D8 | Task / Agent (subagents): nested transcript, live progress, usage, background | P1 | done |
+| D8 | Task / Agent (subagents): nested transcript, live progress, usage, background agents with their report | P1 | done |
 | D9 | TodoWrite / TaskCreate / TaskUpdate / TaskList: checklist, pinned current list | P1 | done |
 | D10 | Skill: which skill ran | P1 | done |
 | D11 | AskUserQuestion: see E2 | P0 | done |
@@ -123,11 +123,11 @@ the TUI's own behaviour, and my-composer.
 | # | Feature | P | Status |
 |---|---|---|---|
 | F1 | Header: title, folder, branch, machine, model, permission mode, output style | P0 | done |
-| F2 | Context window meter (`get_context_usage`), auto-compact warning | P1 | done |
+| F2 | Context window meter (`get_context_usage`), `/context` sheet with what fills it | P1 | done |
 | F3 | Cost and token usage of the session (`get_session_cost`, `result`) | P1 | done |
-| F4 | Plan usage / rate limits (`get_usage`, `rate_limit_event`) | P2 | later |
+| F4 | Session usage per model (`/usage`); plan rate limits drawn when the account has them (not seen here: Vertex) | P2 | part |
 | F5 | MCP servers and their state (`mcp_status`), reconnect / toggle | P2 | part |
-| F6 | Background tasks list (`background_tasks_changed`), stop, read output | P1 | part |
+| F6 | Background tasks (`/tasks`, header chip): list, live output, stop; move a running call to the background | P1 | done |
 | F7 | Connection state: connecting, live, reconnecting, offline (with last error) | P0 | done |
 | F8 | Session info: id, version, tools, plugins, skills, agents, memory paths | P2 | done |
 | F9 | Status line (the user's `statusLine` command) | P3 | later |
@@ -167,4 +167,4 @@ built-ins `/clear /compact /config /context /effort /fast /model /mcp /rename /u
 | I2 | Shift+Tab cycle permission mode | P0 | done |
 | I3 | Cmd+V image paste, drop files | P0 | part |
 | I4 | Answer prompts from the keyboard (1/2/3, Enter, Esc) | P1 | done |
-| I5 | Scroll keys (PgUp/PgDn/Home/End), expand/collapse all (Ctrl+O), toggle thinking | P2 | later |
+| I5 | Scroll keys: PgUp/PgDn walk your messages, Shift+PgUp/PgDn top and end; Ctrl+O unfolds every tool call and thought | P2 | done |

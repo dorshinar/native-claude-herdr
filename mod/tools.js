@@ -702,15 +702,21 @@ function describeCall(row, cwd) {
         .replace(/^Base directory for this skill: [^\n]*\n+/, '')
         .replace(/\n+ARGUMENTS: [\s\S]*$/, '')
         .trim();
-      const lines = loaded ? loaded.split('\n').length : 0;
+      const all = loaded ? loaded.split('\n') : [];
+      // A skill can run to hundreds of lines: its beginning says what it is.
+      const SHOWN = 60;
+      const head =
+        all.length > SHOWN
+          ? `${all.slice(0, SHOWN).join('\n')}\n\n… and ${all.length - SHOWN} more lines`
+          : loaded;
       return {
         ...base,
         title: 'Skill',
         detail: `/${input.skill ?? s?.commandName ?? ''}${input.args ? ` ${flat(input.args, 80)}` : ''}`,
         mono: true,
-        meta: lines > 1 ? count(lines, 'line') : '',
+        meta: all.length > 1 ? count(all.length, 'line') : '',
         body: 'text',
-        text: loaded || text,
+        text: head || text,
       };
     }
     case 'AskUserQuestion': {

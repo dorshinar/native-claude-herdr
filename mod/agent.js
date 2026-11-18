@@ -58,8 +58,8 @@ const BIG_REQUEST = 30000; // longer than this goes to `hc connect` as a file (a
 const SWITCH = 'my-claude.agent';
 const SLOT = 'my-claude.slot'; // on the stand-in's terminal too: its pane's conversation
 // After a block was written (see watch):
-const WATCH = 30000; // how long the app's reading of that layout is watched
-const SURE = 5000; // unreadable: the machine answered twice, this far apart, and the app read nothing between
+const WATCH = 40000; // how long the app's reading of that layout is watched
+const SURE = 10000; // unreadable: the machine answered all this time, and the app read nothing of it
 const CURE = 20000; // the block is out: the layout reads again within this, or it was not the block
 const STAYED = 60000; // a stand-in the app has shown this long has come to stay
 
@@ -497,11 +497,13 @@ export class Agent {
   // reads a document whole or not at all: should it not take a block of this make, the
   // machine's spaces could not be changed any more. But "unavailable" is also what a
   // machine that is away reads as, so that word alone proves nothing. Unreadable is: the
-  // machine answers (its document is read here, twice, SURE apart) and the app has not
-  // read its layout in all that time; a link that came back is read within a second.
-  // Then the block comes out. Only if the layout reads ready after that was the block
-  // the cause: only then the switch goes off. The watch ends by the clock, whatever else
-  // happens: a machine away for longer than WATCH is never looked at this way again.
+  // machine answers (its document is read here, again and again for SURE, and not once
+  // in vain) and the app has not read its layout in all that time. A machine that is
+  // away answers nothing; one that came back is read by the app within a second or
+  // two of its first answer (seen: under one second). Then the block comes out. Only if
+  // the layout reads ready after that was the block the cause: only then the switch
+  // goes off. The watch ends by the clock, whatever else happens: a machine away for
+  // longer than WATCH is never looked at this way again.
   // True while nothing else is to be done.
   watch(now) {
     const w = this.written;
@@ -527,16 +529,22 @@ export class Agent {
       if (layout === 'ready' && this.seen) this.written = null;
       return false;
     }
-    if (now >= this.retryAt && now >= (w.probeAt ?? 0)) {
-      w.probeAt = now + SURE / 2;
+    if (now >= (w.probeAt ?? 0)) {
+      w.probeAt = now + SURE / 4;
       this.work(() => this.probe(w));
     }
     return true;
   }
 
   async probe(w) {
-    // Throws while the machine is away: tried again later, until the watch ends.
-    const doc = await this.core('doc.get', { name: DOC, on: w.machine });
+    let doc;
+    try {
+      doc = await this.core('doc.get', { name: DOC, on: w.machine });
+    } catch (error) {
+      // No answer: the machine is away, and what it answered before counts for nothing.
+      w.reached = 0;
+      throw error;
+    }
     if (this.written !== w || layoutOf(w.machine) !== 'unavailable') return;
     const next = withoutBlock(doc.value, w.block);
     // The block is not in it: whatever keeps the app from reading, it is not this.

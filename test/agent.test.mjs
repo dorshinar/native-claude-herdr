@@ -176,12 +176,31 @@ test('a machine that goes offline right after a write is not an unreadable layou
   assert.equal(p.agent.speaks, true);
 });
 
+test('a link that comes and goes: what the machine answered before a drop does not count after it', async () => {
+  const p = pane('far', 1);
+  await world.advance(1000);
+  world.appLag = 4000;
+  world.away('far', true);
+  await world.advance(6000);
+  // Back for two seconds: the machine answers, the app has not read yet. Gone again.
+  world.away('far', false);
+  await world.advance(2000);
+  world.away('far', true);
+  await world.advance(9000);
+  world.away('far', false);
+  await world.advance(120000);
+  assert.equal(world.count('doc.set'), 1);
+  assert.equal(shared(SWITCH), null);
+  assert.ok(blockOf(p, standIn(p)));
+});
+
 test('a machine offline for an hour after a write: nothing is taken out when it comes back', async () => {
   const p = pane('far', 1);
   await world.advance(1000);
   world.away('far', true);
   await world.advance(3600000, 5000);
-  world.appLag = 8000;
+  // However long the app takes to read it then: the watch was over long ago.
+  world.appLag = 25000;
   world.away('far', false);
   await world.advance(600000);
   assert.equal(world.count('doc.set'), 1);
@@ -544,9 +563,12 @@ test('the sweep ends stand-ins whose pane is gone, and only those', async () => 
       .sort(),
     [standIn(p).address, standIn(far).address, 't41'].sort()
   );
-  // A machine whose layout the app does not have says nothing about its panes.
+  // A list of panes that lacks this pane itself (a layout half in) says nothing about
+  // which panes are gone.
   add('far/t43', 'far', { [LABEL]: ids.pane(79) });
-  world.machine('far').model = { spaces: [] };
+  const model = world.machine('far').model;
+  const kids = model.spaces[0].tabs[0].root.children;
+  kids.splice(kids.findIndex(b => b.content.mod), 1);
   await world.advance(25000);
   assert.ok(world.terms.get('far/t43').state === 'live');
 });

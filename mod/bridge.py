@@ -1225,14 +1225,17 @@ class Daemon:
         path = None
         sid = None
         offset = 0
+        nap = 1.0
         while not self.stopping:
-            time.sleep(1.0)
+            time.sleep(nap)
+            nap = 1.0
             try:
                 if not self.session_id or not (self.proc and self.proc.poll() is None):
                     continue
                 if sid != self.session_id or not path or not os.path.exists(path):
                     found = find_transcript(self.session_id, self.cwd)
                     if not found:
+                        nap = 5.0  # a conversation has no file before its first turn
                         continue
                     # What the file holds by now is the past: shown as history, or seen live.
                     path, sid, offset = found, self.session_id, os.path.getsize(found)

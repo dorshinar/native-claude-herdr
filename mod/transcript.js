@@ -89,7 +89,9 @@ export function gutterWidth(numbers, start = 1) {
 
 // Lines of code as coloured runs, in the code font. (A permission card draws what it asks
 // about with this and `diffView`: what is approved looks as it will in the transcript.)
-export function codeLines(v, lines, { numbers, start = 1, marks, tones } = {}) {
+// `wrap`: a piece longer than the line breaks inside itself (a card must show every
+// character of what it asks about; a row may cut a long line at its edge).
+export function codeLines(v, lines, { numbers, start = 1, marks, tones, wrap = false } = {}) {
   const t = v.t;
   const width = numbers ? gutterWidth(numbers, start) : 0;
   return v_flex()
@@ -130,9 +132,9 @@ export function codeLines(v, lines, { numbers, start = 1, marks, tones } = {}) {
         return row.child(
           body.children(
             runs.map(([text, kind]) => {
-              const el = div()
-                .whitespace_nowrap()
-                .child(text.replace(/\t/g, '  '));
+              const el = (wrap ? div().min_w(0) : div().whitespace_nowrap()).child(
+                text.replace(/\t/g, '  ')
+              );
               return kind ? el.text_color(tokenColor(kind, t)) : el;
             })
           )
@@ -931,7 +933,7 @@ export function diffRuns(shown, lang) {
 
 // Lines of a diff (`shown`, of `diffLines`, with their `runs`): the numbers the diff has,
 // a mark and a tint on what is added and removed.
-export function diffView(v, shown, runs) {
+export function diffView(v, shown, runs, { wrap = false } = {}) {
   const numbers = shown.map(l =>
     l.type === 'gap' ? '' : String(l.new ?? l.old ?? '')
   );
@@ -946,6 +948,7 @@ export function diffView(v, shown, runs) {
     numbers: hasNumbers ? numbers : null,
     marks,
     tones,
+    wrap,
   });
 }
 

@@ -547,7 +547,8 @@ function codeBox(v, text, lang, id) {
             const shown = all.slice(from, from + count);
             // Coloured as far as it is shown, not the whole of a long file.
             return cardRuns(shown, highlight(shown.join('\n'), lang));
-          })
+          }),
+          { wrap: true }
         )
       )
   );
@@ -568,7 +569,8 @@ function diffBox(v, req, id, lang) {
           shown.map(l => l.text),
           diffRuns(shown, lang)
         )
-      )
+      ),
+      { wrap: true }
     );
   });
 }
@@ -652,7 +654,9 @@ function choiceButton(v, ask, choice, index, picked) {
   const color = choice.tone === 'bad' ? t.bad : t.ok;
   return h_flex()
     .id(`${v.key}-ask-${ask.id}-${choice.key}`)
-    .h(30)
+    // A button whose words must be read whole grows with them, no wider than the card.
+    .when(!choice.wrap, el => el.h(30))
+    .when(Boolean(choice.wrap), el => el.min_h(30).py(5).max_w_full())
     .px(10)
     .gap(8)
     .items_center()

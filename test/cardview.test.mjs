@@ -216,3 +216,40 @@ test('a long file: the diff on a card has its own cap, and says what is left out
   assert.equal(has(pane, String(CAPS.cardPage + 1)), true);
   assert.equal(has(pane, `step${CAPS.cardPage + 1}`), true);
 });
+
+test('a long line is shown to its end: it breaks on the card, it is not cut at the edge', async () => {
+  // The transcript's rows keep a piece of code on one line (what does not fit is cut at
+  // the row's edge); a card must show every character of what it asks about.
+  const kept = (pane, text) =>
+    elements(pane.draw())
+      .filter(el =>
+        el.calls.some(([name, args]) => name === 'child' && typeof args[0] === 'string' && args[0].includes(text))
+      )
+      .map(el => el.calls.some(([name]) => name === 'whitespace_nowrap'));
+  const long = 'x'.repeat(300);
+  const command = await card({ tool_name: 'Bash', input: { command: `run --flag=${long}` } });
+  assert.equal(kept(command, long).length > 0, true, 'the long piece is drawn');
+  assert.deepEqual(kept(command, long).filter(Boolean), []);
+  const file = await card({ tool_name: 'Write', input: { file_path: '/w/a.txt', content: `one\n${long}` } });
+  assert.equal(kept(file, long).length > 0, true);
+  assert.deepEqual(kept(file, long).filter(Boolean), []);
+});
+
+test('what "Always allow" would allow is read whole: its button grows with the words', async () => {
+  const rule = `pnpm exec vitest run ${'src/deep/'.repeat(20)}thing.spec.ts`;
+  const pane = await card({
+    tool_name: 'Bash',
+    input: { command: rule },
+    permission_suggestions: [
+      { type: 'addRules', behavior: 'allow', destination: 'localSettings', rules: [{ toolName: 'Bash', ruleContent: rule }] },
+    ],
+  });
+  const button = name => {
+    const id = pane.box.replace(/:all$/, `-${name}`);
+    const el = elements(pane.draw()).find(e => e.calls.some(([n, args]) => n === 'id' && args[0] === id));
+    return Object.fromEntries(el.calls.filter(([n]) => ['h', 'min_h', 'max_w_full'].includes(n)).map(([n, a]) => [n, a[0] ?? true]));
+  };
+  assert.deepEqual(button('always'), { min_h: 30, max_w_full: true });
+  assert.deepEqual(button('allow'), { h: 30 });
+  assert.equal(has(pane, `in this project (local): Bash(${rule})`), true);
+});

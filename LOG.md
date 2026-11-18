@@ -259,3 +259,12 @@ Newest at the bottom. Findings, decisions, gotchas. Dates are 2026-11-17/18 (nig
 - **A header without its branch after `/restart`**: the daemon noted the branch only when
   it changed, and the pane had started over. Noted again at every start.
 - Frame cost while streaming, 40 rows: 3 to 5 ms, worst 10.
+- **A Monitor's events are not in the stream.** A turn they start has no
+  `command_lifecycle started` and no user message: only `init`. The session's file has them
+  as user messages with `origin.kind: 'task-notification'` and
+  `<task-notification><task-id/><summary>Monitor event: "…"</summary><event>…</event>`
+  (no `<status>`: read as an end, it closed the watch's row at its first event). The daemon
+  tails the file (`watch_file`, from its size when found) and logs those messages; the
+  store shows them as notes and counts them on the task.
+- `request_user_dialog` is sent only to a host that names dialog kinds in `initialize`;
+  the pane names none, so it never comes.

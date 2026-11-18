@@ -85,6 +85,9 @@ The pane's own commands (`/help` lists them): `/clear /resume /model /mode /effo
   (schedule, list, cancel), an MCP tool's JSON, MCP resources, a workflow with its phases
   and agents (live; a conversation opened again later shows only that it finished), hooks
   that block a tool or a prompt. A turn a schedule started says so.
+- **Watches.** A `Monitor`'s events wake Claude with nothing in the stream to say why; the
+  pane reads them from the session's file and shows each ("Watch for …: tick 2") before
+  the turn it starts. The Watch row counts them.
 - **The view stays at the end.** Long text takes its height a moment after the frame that
   describes it; a long conversation could open (or a `/cd` could leave it) somewhere in the
   middle. The end is now asked for again for a second after the rows last changed.

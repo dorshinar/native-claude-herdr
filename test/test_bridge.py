@@ -993,6 +993,101 @@ class Trust(unittest.TestCase):
         self.assertTrue(bridge.folder_trusted(folder(repo, "other"), claude_trusts()))
 
 
+
+# What the processes of the peer tests run. Each connects to the socket named last and
+# keeps the connection, as a sender does that waits for its answer.
+CONNECT = "import socket,sys,time\ns=socket.socket(socket.AF_UNIX)\ns.connect(sys.argv[-1])\ns.sendall(b'x')\ntime.sleep(float(sys.argv[-2]))\n"
+# A stand-in for Claude Code that runs a command the way Claude Code runs its Bash tool: in
+# a session and a process group of the command's own.
+RUNS_A_COMMAND = ("import subprocess,sys,time\n"
+                  "subprocess.Popen([sys.executable,'-c',%r,sys.argv[-2],sys.argv[-1]],start_new_session=True)\n"
+                  "time.sleep(30)\n" % CONNECT)
+# A process that belongs to nobody here: its parent ends at once.
+ORPHAN = "import os,sys\nif os.fork():\n    os._exit(0)\nos.setsid()\n" + CONNECT
+
+
+class WhoIsCalling(unittest.TestCase):
+    """The socket is the person's: what this session's Claude Code started may not use it."""
+
+    def setUp(self):
+        self.d = a_daemon("peer%d" % (StandIn.count + int(time.time() * 1000) % 100000))
+        self.path = os.path.join(tempfile.mkdtemp(prefix="mc-test-peer-"), "sock")
+        self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.server.bind(self.path)
+        self.server.listen(4)
+        self.server.settimeout(10)
+        self.started = []
+
+    def tearDown(self):
+        for proc in self.started:
+            try:
+                os.killpg(proc.pid, 9)
+            except OSError:
+                pass
+            proc.wait()
+        self.server.close()
+
+    def start(self, script, stay="20", **how):
+        proc = subprocess.Popen([sys.executable, "-c", script, stay, self.path], start_new_session=True, **how)
+        self.started.append(proc)
+        return proc
+
+    def caller(self):
+        conn, _ = self.server.accept()
+        conn.settimeout(10)
+        self.assertEqual(conn.recv(1), b"x")
+        self.addCleanup(conn.close)
+        return conn
+
+    def test_a_command_that_claude_code_ran_is_refused_though_it_has_a_session_of_its_own(self):
+        self.d.proc = self.start(RUNS_A_COMMAND)
+        conn = self.caller()
+        pid = bridge.peer_pid(conn)
+        self.assertNotEqual(os.getsid(pid), os.getsid(self.d.proc.pid))  # which is all the old check looked at
+        self.assertIn(self.d.proc.pid, bridge.parents_of(pid))
+        self.assertTrue(self.d.from_claude(conn))
+
+    def test_a_caller_from_outside_passes(self):
+        self.d.proc = self.start(RUNS_A_COMMAND)
+        self.caller()
+        self.start(ORPHAN).wait()
+        conn = self.caller()
+        self.assertNotIn(os.getpid(), bridge.parents_of(bridge.peer_pid(conn)))
+        self.assertFalse(self.d.from_claude(conn))
+
+    def test_a_caller_from_outside_passes_when_no_claude_code_runs(self):
+        self.start(ORPHAN).wait()
+        self.assertFalse(self.d.from_claude(self.caller()))
+
+    def test_what_the_daemon_itself_started_is_refused(self):
+        # A "!" command of the person, the status line: children of the daemon, as Claude Code is.
+        self.start(CONNECT)
+        self.assertTrue(self.d.from_claude(self.caller()))
+
+    def test_a_caller_that_did_not_wait_for_its_answer_is_refused(self):
+        self.start(ORPHAN, stay="0").wait()
+        conn = self.caller()
+        self.assertTrue(until(lambda: bridge.parents_of(bridge.peer_pid(conn)) is None))
+        self.assertTrue(self.d.from_claude(conn))
+
+    def test_the_daemons_own_process_may_call(self):
+        # As the tests above do with bridge.talk, and as nothing else does.
+        here = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        here.connect(self.path)
+        here.sendall(b"x")
+        self.addCleanup(here.close)
+        self.assertFalse(self.d.from_claude(self.caller()))
+
+    def test_parents_are_read_the_same_from_ps(self):
+        table = bridge.ps_parents()
+        if not table:
+            self.skipTest("no ps here")
+        self.assertEqual(table[os.getpid()], os.getppid())
+        self.assertEqual(bridge.parents_of(os.getpid())[0], os.getppid())
+        self.assertEqual(bridge.parents_of(os.getpid(), read=table.get)[0], os.getppid())
+        self.assertIsNone(bridge.parents_of(99999999))
+
+
 class History(unittest.TestCase):
     def write(self, entries):
         path = os.path.join(tempfile.mkdtemp(prefix="mc-test-hist-"), "s.jsonl")

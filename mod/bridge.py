@@ -2287,21 +2287,39 @@ class Daemon:
 
     def from_claude(self, conn):
         """Whether the process on the other end was started by this session's Claude Code
-        (a command it ran, a script of a tool). Such a caller could answer the session's own
-        permission questions or switch its mode: the socket is the person's, not Claude's.
-        A process that left Claude's process group on purpose is not caught: this stops the
+        (a command it ran, a script of a tool), or by this daemon in any other way. Such a
+        caller could answer the session's own permission questions or switch its mode: the
+        socket is the person's, not Claude's. Told by its parents: Claude Code runs each
+        command in a session and a process group of the command's own, so those say
+        nothing. The pane's own senders come through herdr-core or ssh, never from here.
+        A caller that is gone already is refused too: a sender waits for its answer, and
+        of one that left nothing can be read any more. A process that cut itself loose on
+        purpose (its parent ended, so it belongs to init) is not caught: this stops the
         accident and the easy path, not a determined program of the same user."""
+        try:
+            pid = peer_pid(conn)
+        except Exception:
+            pid = 0
+        if not pid:
+            return False  # nothing is known about the caller: as before
+        if pid == os.getpid():
+            return False
+        watch = peer_handle(conn)
+        try:
+            parents = parents_of(pid)
+            # Still the process that connected, not another that got its number since.
+            if parents is None or (watch is not None and ended(watch)):
+                return True
+        finally:
+            if watch is not None:
+                os.close(watch)
         proc = self.proc
+        mine = [os.getpid()] + ([proc.pid] if proc and proc.poll() is None else [])
+        if any(p in parents for p in mine):
+            return True
         if not proc or proc.poll() is not None:
             return False
         try:
-            if hasattr(socket, "SO_PEERCRED"):
-                import struct
-                pid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))[0]
-            else:
-                pid = struct_pid(conn)
-            if not pid:
-                return False
             return os.getsid(pid) == os.getsid(proc.pid) or os.getpgid(pid) == os.getpgid(proc.pid)
         except Exception:
             return False
@@ -2417,13 +2435,80 @@ class Daemon:
 # The short commands
 
 
-def struct_pid(conn):
-    """The peer's pid on macOS (LOCAL_PEERPID), 0 when it cannot be read."""
+def peer_pid(conn):
+    """The pid of the process on the other end of a unix socket, as it was when it
+    connected; 0 when it cannot be told."""
+    import struct
+    if hasattr(socket, "SO_PEERCRED"):
+        return struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))[0]
     try:
-        import struct
+        # macOS: LOCAL_PEERPID.
         return struct.unpack("i", conn.getsockopt(0, 0x002, struct.calcsize("i")))[0]
     except Exception:
         return 0
+
+
+def peer_handle(conn):
+    """A handle on the process that connected (Linux 6.5 and later: SO_PEERPIDFD), which
+    tells whether that very process still lives; None where there is none."""
+    # The option's number where python has no name for it: 77 on the common machines
+    # (another number means something else on a few rare ones, so only on these).
+    option = getattr(socket, "SO_PEERPIDFD", 77 if os.uname().machine in ("x86_64", "aarch64", "arm64") else None)
+    if not sys.platform.startswith("linux") or option is None:
+        return None
+    try:
+        import struct
+        return struct.unpack("i", conn.getsockopt(socket.SOL_SOCKET, option, struct.calcsize("i")))[0]
+    except Exception:
+        return None
+
+
+def ended(handle):
+    import select
+    try:
+        return bool(select.select([handle], [], [], 0)[0])
+    except Exception:
+        return False
+
+
+def parent_pid(pid):
+    """A process's parent as /proc has it; None when the process is gone."""
+    try:
+        with open("/proc/%d/stat" % pid, "rb") as f:
+            # The name, in brackets, may hold anything: the fields are counted after it.
+            return int(f.read().rsplit(b")", 1)[1].split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def ps_parents():
+    """Every process's parent, asked of `ps` once: where there is no /proc (macOS)."""
+    try:
+        out = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, timeout=5).stdout
+        return {int(a): int(b) for a, b in (line.split()[:2] for line in out.splitlines() if len(line.split()) >= 2)}
+    except Exception:
+        return {}
+
+
+def parents_of(pid, read=None, most=64):
+    """The parents of a process, nearest first, up to pid 1 (at most `most`: nothing is
+    that deep); None when the process itself is gone. Nothing is kept between calls."""
+    if read is None:
+        read = parent_pid if os.path.exists("/proc/self/stat") else ps_parents().get
+    chain = []
+    for _ in range(2):  # a parent that ended while it was read: once more, from the start
+        chain, at = [], pid
+        while at and at > 1 and len(chain) < most:
+            up = read(at)
+            if up is None:
+                if at == pid:
+                    return None
+                break
+            chain.append(up)
+            at = up
+        else:
+            return chain
+    return chain
 
 
 def is_daemon(pid, slot):

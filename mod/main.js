@@ -99,6 +99,23 @@ const MAX_ROWS = 80; // more than this in one frame is too slow: older rows are 
 const BUDGET_MS = 22; // of a frame's time for the transcript's rows
 const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
 
+// Pictures pasted, dropped or fetched for drawing are copies under the app's home: the ones
+// no conversation has shown for two weeks go. Once per run of the app.
+let swept = false;
+function sweepPictures() {
+  if (swept || checking()) return;
+  swept = true;
+  const folder = `${appHome()}/data/${MOD_NAME}`;
+  (async () => {
+    const old = Date.now() - 14 * 24 * 3600 * 1000;
+    for (const name of await fs.readdir(folder)) {
+      if (!/^(blob-|paste-|drop-|command-)/.test(name) && !/\.(png|jpe?g|gif|webp)$/i.test(name)) continue;
+      const stat = await fs.stat(`${folder}/${name}`).catch(() => null);
+      if (stat && stat.mtimeMs < old) await fs.unlink(`${folder}/${name}`).catch(() => {});
+    }
+  })().catch(() => {});
+}
+
 export default class MyClaude extends View {
   init(_props, cx) {
     const given = props() ?? {};
@@ -156,6 +173,7 @@ export default class MyClaude extends View {
 
   start(p, cx) {
     this.p = p;
+    sweepPictures();
     if (p.shown) this.shown = p.shown;
     this.slot = String(p.slot)
       .toLowerCase()
@@ -357,6 +375,13 @@ export default class MyClaude extends View {
     }
     const busy = isBusy(s);
     if (busy) this.session.handedOff = false;
+    // Claude Code waits for a word on a folder nobody trusted yet: asked once per folder.
+    if (s.run.untrusted && this.trustAsked !== s.run.untrusted && !this.p.fixture) {
+      this.trustAsked = s.run.untrusted;
+      this.trust = { path: s.run.untrusted, directory: s.run.untrusted, root: null, start: true };
+      this.sheet = 'trust';
+      this.sheetFocus.focus();
+    }
     // The person's status line is asked for again when a turn ends, and once at the start.
     if (
       s.settings?.statusLine &&
@@ -1038,6 +1063,22 @@ export default class MyClaude extends View {
       }
     } catch (e) {
       this.error = `Not moved: ${e?.message ?? e}`;
+    }
+    cx.notify();
+  }
+
+  // "Trust" on the folder question: for a move (/cd) Claude Code records the answer itself;
+  // for the folder a pane starts in, the daemon does, and starts Claude Code.
+  async acceptTrust(cx) {
+    const ask = this.trust;
+    if (!ask) return;
+    if (!ask.start) return this.changeFolder(ask.path, cx, ask.directory);
+    this.sheet = null;
+    this.composer.focus();
+    try {
+      await this.session.send({ op: 'trust', cwd: ask.directory }, 60000);
+    } catch (e) {
+      this.error = `Not started: ${e?.message ?? e}`;
     }
     cx.notify();
   }

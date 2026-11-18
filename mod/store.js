@@ -362,8 +362,14 @@ function stream(state, d, at) {
       row.text += delta.thinking ?? '';
     else if (delta.type === 'input_json_delta' && row.kind === 'tool') {
       row.inputText = (row.inputText ?? '') + (delta.partial_json ?? '');
-      const partial = partialJson(row.inputText);
-      if (partial && typeof partial === 'object') row.input = partial;
+      // Read again once it grew by a twentieth (always while it is short): parsing a
+      // 150 KB file at every piece of it cost seconds. The whole of it is read at its end.
+      const size = row.inputText.length;
+      if (size < 4000 || size - (row.parsedAt ?? 0) > size / 20) {
+        row.parsedAt = size;
+        const partial = partialJson(row.inputText);
+        if (partial && typeof partial === 'object') row.input = partial;
+      }
     } else return;
     touch(row);
     if (parent) touch(state.tools.get(parent) ?? row);
@@ -1638,8 +1644,16 @@ function fromBridge(state, d, at) {
       // first, when it resumes one), so what was here before must not be shown twice.
       reset(state);
       return;
+    case 'untrusted':
+      // Claude Code was not started: the person has not said yet that this folder may be
+      // worked in (the pane asks).
+      end(state);
+      run.state = 'stopped';
+      run.untrusted = d.cwd ?? null;
+      return;
     case 'spawn':
       run.state = 'starting';
+      run.untrusted = null;
       run.exit = null;
       state.asks = [];
       state.stderr = [];

@@ -31,6 +31,7 @@ import { pastFor } from './verbs.js';
 
 const OUTPUT_LINES = 10; // a tool's output before "show more"
 const DIFF_LINES = 28;
+const AGENT_STEPS = 15; // steps of an agent shown before "N earlier steps"
 const CODE_LINES = 40;
 const MAX_LINES = 400; // and after it
 
@@ -167,10 +168,14 @@ function copyButton(v, id, text) {
 // A fenced code block: language, copy, coloured lines.
 export function codeBlock(v, id, code, lang, { open } = {}) {
   const t = v.t;
-  const all = cachedText(v, id, code, () => highlight(code, lang));
   const expanded = isOpen(v, `${id}:all`, false);
   const limit = expanded ? MAX_LINES : CODE_LINES;
-  const lines = all.length > limit ? all.slice(0, limit) : all;
+  // Coloured as far as it is shown: a long block that is still being written changes at
+  // every piece, and colouring 2,000 lines for the 40 on screen cost the frame.
+  const count = lineCount(code);
+  const shown = count > limit ? firstLines(code, limit) : code;
+  const lines = cachedText(v, `${id}|${limit}`, shown, () => highlight(shown, lang));
+  const all = { length: count };
   return v_flex()
     .w_full()
     .my(4)
@@ -211,6 +216,21 @@ export function codeBlock(v, id, code, lang, { open } = {}) {
 }
 
 // Derived values keyed by the text itself, for blocks that are not rows.
+function lineCount(text) {
+  let n = 1;
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) n += 1;
+  return n;
+}
+
+function firstLines(text, n) {
+  let at = -1;
+  for (let i = 0; i < n; i += 1) {
+    at = text.indexOf('\n', at + 1);
+    if (at < 0) return text;
+  }
+  return text.slice(0, at);
+}
+
 function cachedText(v, id, text, compute) {
   const had = v.cache.get(id);
   if (had && had.text === text) return had.value;
@@ -1302,14 +1322,28 @@ function toolBody(v, row, d, id, depth) {
             .child(markdown(v, `${id}-plan`, d.plan))
         : null;
     case 'agent': {
-      const kids = row.children ?? [];
-      const nested = kids.length
+      // The last steps, with the earlier ones behind one line: an agent with a hundred steps
+      // is open while it works and drawn again at every piece of its output.
+      const every = row.children ?? [];
+      const showAll = isOpen(v, `${id}:steps`, false);
+      const kids = showAll || every.length <= AGENT_STEPS ? every : every.slice(-AGENT_STEPS);
+      const nested = every.length
         ? v_flex()
             .w_full()
             .pl(10)
             .border_l(2)
             .border_color(t.line)
             .gap(2)
+            .when(every.length > AGENT_STEPS, el =>
+              el.child(
+                more(
+                  v,
+                  `${id}:steps`,
+                  showAll ? 'Show only the last steps' : `${every.length - AGENT_STEPS} earlier steps`,
+                  showAll
+                )
+              )
+            )
             .children(rowsOf(v, kids, depth + 1))
         : null;
       const openPrompt = isOpen(v, `${id}:prompt`, false);

@@ -131,14 +131,42 @@ def is_private(request):
                                               "list_directory")
 
 
+def config_file(env=None):
+    home = (env or os.environ).get("CLAUDE_CONFIG_DIR")
+    return os.path.join(home, ".claude.json") if home else os.path.expanduser("~/.claude.json")
+
+
+def folder_trusted(cwd, env=None):
+    """Whether the person has said this folder, or one above it, may be worked in. A
+    terminal asks once per folder before Claude Code reads the project's settings, hooks
+    and status line and may run them; a headless session reads them unasked. So the daemon
+    asks: Claude Code's own record of the answers counts, and the pane's own list."""
+    projects = (read_json(config_file(env), {}) or {}).get("projects") or {}
+    mine = read_json(os.path.join(STATE, "trusted.json"), []) or []
+    at = os.path.realpath(cwd)
+    while True:
+        if (projects.get(at) or {}).get("hasTrustDialogAccepted") or at in mine:
+            return True
+        up = os.path.dirname(at)
+        if up == at:
+            return False
+        at = up
+
+
+def trust_folder(cwd):
+    path = os.path.join(STATE, "trusted.json")
+    mine = read_json(path, []) or []
+    at = os.path.realpath(cwd)
+    if at not in mine:
+        write_json(path, mine + [at])
+
+
 def auto_is_default(env=None):
     """Whether a terminal session of this person starts in auto mode when nothing says
     otherwise. Claude Code does that for accounts it offers auto mode to, tells them once,
     and notes that it told them; a headless session starts in "ask" all the same. `env` is
     the environment Claude Code runs in: it may name another config folder."""
-    home = (env or os.environ).get("CLAUDE_CONFIG_DIR")
-    path = os.path.join(home, ".claude.json") if home else os.path.expanduser("~/.claude.json")
-    return bool((read_json(path, {}) or {}).get("hasSeenAutoDefaultNotice"))
+    return bool((read_json(config_file(env), {}) or {}).get("hasSeenAutoDefaultNotice"))
 
 
 def find_claude():
@@ -458,6 +486,30 @@ def parent_of(path, uuid):
     return False
 
 
+def stop_other_holders(session_id, keep):
+    """A conversation picked up here may still have a process in another pane's slot (a tab
+    closed while Claude worked): that one stops first, or two would write one session file."""
+    root = os.path.join(STATE, "slots")
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return
+    for name in names:
+        if name == keep:
+            continue
+        meta = read_json(os.path.join(root, name, "meta.json"), {}) or {}
+        if meta.get("session_id") != session_id or not daemon_pid(name):
+            continue
+        try:
+            talk(name, {"op": "stop"}, timeout=10)
+            for _ in range(60):
+                if not daemon_pid(name):
+                    break
+                time.sleep(0.1)
+        except Exception:
+            pass
+
+
 def tidy_state(keep):
     """Old leftovers go: the logs of slots nobody used for days (their meta stays, so the
     pane still finds its session), and uploaded files of past conversations."""
@@ -713,7 +765,9 @@ def cmd_files(args):
     cwd = os.path.abspath(os.path.expanduser(args.get("cwd") or os.getcwd()))
     query = (args.get("query") or "").lower()
     limit = int(args.get("limit") or 40)
-    names = list_files(cwd)
+    # From the list as it is, up to a day old: the daemon renews it after every turn, so an
+    # "@" never waits for a large repository to be listed again.
+    names = list_files(cwd, max_age=86400 if not args.get("warm") else 120)
     if args.get("warm"):
         print(json.dumps({"count": len(names)}))
         return
@@ -1055,6 +1109,7 @@ class Daemon:
         self.written = []  # uuids of the person's messages handed to Claude Code (the last 200)
         self.asked = {}  # request id -> the whole input of a permission request
         self.scheduled = False  # the session has a schedule or a loop: it wakes by itself
+        self.wants_trust = None  # what to start once the folder is trusted (a session id, or True)
         self.reported = None
 
     def report(self, state, kind=None):
@@ -1151,6 +1206,20 @@ class Daemon:
         self.scheduled = False
         self.asked = {}
         self.fresh = not resume  # its file, once there, holds nothing the pane has seen
+        if self.env is None:
+            self.env, self.env_from = login_env()
+            self.say("environment from %s, PATH has %d entries" % (self.env_from, len(self.env.get("PATH", "").split(":"))))
+        # A folder nobody has trusted yet: Claude Code is not started in it (it would read
+        # and may run the project's hooks and status line) until the person says so.
+        ran_in = dict(self.env or {}, **{str(k): str(v) for k, v in (self.opts.get("env") or {}).items()})
+        if not folder_trusted(self.cwd, ran_in):
+            self.state = "stopped"
+            self.wants_trust = resume or True
+            self.note("untrusted", cwd=os.path.realpath(self.cwd))
+            self.say("waiting for the folder to be trusted: %s" % self.cwd)
+            self.save()
+            self.up.set()
+            return
         if resume and not find_transcript(resume, self.cwd):
             # Its file is gone: Claude Code would refuse to resume it, at every try.
             self.note("history", session_id=resume, found=False, count=0)
@@ -1161,9 +1230,6 @@ class Daemon:
             self.replay_history(resume, self.opts.get("at"))
         else:
             self.opts.pop("at", None)
-        if self.env is None:
-            self.env, self.env_from = login_env()
-            self.say("environment from %s, PATH has %d entries" % (self.env_from, len(self.env.get("PATH", "").split(":"))))
         argv = self.argv(resume)
         env = dict(self.env)
         # File checkpoints, so that code can be rewound to before a message (off by default
@@ -1466,6 +1532,8 @@ class Daemon:
             if msg.get("num_turns"):
                 self.opts.pop("at", None)
             threading.Thread(target=self.note_branch, daemon=True).start()
+            # A turn may have made or removed files: the "@" list is renewed, off to the side.
+            threading.Thread(target=list_files, args=(self.cwd, 30), daemon=True).start()
             changed = True
         self.log.append("c", msg)
         if t == "control_request":
@@ -1547,6 +1615,8 @@ class Daemon:
         if not self.stopping and (not self.proc or self.proc.poll() is not None) and self.state != "starting":
             self.note("reset", resume=self.session_id or None, reason="wake")
             self.spawn(self.session_id)
+        if getattr(self, "wants_trust", None):
+            return {"ok": False, "error": "this folder is not trusted yet: answer the question in the pane first"}
         content = []
         for path in cmd.get("images") or []:
             try:
@@ -1772,6 +1842,8 @@ class Daemon:
                 resume = self.session_id
             else:
                 self.opts.pop("at", None)
+                if resume:
+                    stop_other_holders(resume, self.slot)
             if not resume:
                 self.session_id = None
                 self.title = None
@@ -1823,6 +1895,15 @@ class Daemon:
                     self.opts.pop("resume", None)  # as /clear: not picked up again later
                 self.spawn(self.session_id if parent else None)
             return out
+        if op == "trust":
+            # The person's answer to "work in this folder?": remembered, and Claude starts.
+            if os.path.realpath(cmd.get("cwd") or "") != os.path.realpath(self.cwd):
+                return {"ok": False, "error": "that is not this conversation's folder"}
+            trust_folder(self.cwd)
+            waiting = self.wants_trust
+            self.wants_trust = None
+            self.spawn(waiting if isinstance(waiting, str) else self.session_id)
+            return {"ok": True}
         if op == "cd":
             # /cd: Claude Code moves the session and its transcript file; the daemon follows,
             # so a later start is in the new folder. `trusted` answers a needs_trust reply.

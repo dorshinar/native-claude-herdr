@@ -1515,9 +1515,9 @@ function trustSheet(v, t) {
         .child(
           textButton(
             `${v.key}-trust-yes`,
-            'Trust and move  ⏎',
+            ask.start ? 'Trust and start  ⏎' : 'Trust and move  ⏎',
             t,
-            (_e, cx) => cx.spawn(async cx => v.changeFolder(ask.path, cx, ask.directory)),
+            (_e, cx) => cx.spawn(async cx => v.acceptTrust(cx)),
             { active: true }
           )
         )
@@ -1625,7 +1625,7 @@ export function sheetKey(v, e, cx) {
   if (v.sheet === 'trust' && v.trust && e.key === 'enter') {
     const ask = v.trust;
     cx.stop_propagation();
-    return void cx.spawn(async cx => v.changeFolder(ask.path, cx, ask.directory));
+    return void cx.spawn(async cx => v.acceptTrust(cx));
   }
   if (v.sheet !== 'resume' || !v.sessions?.length) return;
   if (e.key === 'down' || e.key === 'up') {

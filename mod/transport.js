@@ -217,7 +217,16 @@ export async function upload(machine, localPath, name) {
 const blobs = new Map();
 const READ_B64 =
   "import base64,sys;sys.stdout.write(base64.b64encode(open(sys.argv[1],'rb').read()).decode())";
+// Only from where the daemon keeps pictures (a slot's blobs, the uploads): the path is text
+// from the stream, and "show the picture at /any/file" must not read any file.
+const PICTURES = /\/my-claude\/(slots\/[a-z0-9_-]+\/blobs|uploads)\/[^/]+$/;
+
 export function fetchBlob(machine, remotePath) {
+  const path = String(remotePath);
+  // (On this computer the pane's own copies of pasted pictures count too.)
+  const own = !machine && path.startsWith(`${appHome()}/data/${MOD}/`);
+  if ((!PICTURES.test(path) && !own) || path.includes('/../'))
+    return Promise.reject(new Error('not a picture of this conversation'));
   const key = `${machine ?? ''}|${remotePath}`;
   if (blobs.has(key)) return blobs.get(key);
   const work = (async () => {

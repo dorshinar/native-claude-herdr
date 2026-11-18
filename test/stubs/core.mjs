@@ -266,6 +266,8 @@ class World {
     Object.defineProperty(view, 'lastRender', {
       get: () => view.drawnAt ?? this.now,
     });
+    // The pane's own word on whether the person sees it (main.js `looking`).
+    view.looking = () => this.now - view.lastRender < 1500;
     return view;
   }
 

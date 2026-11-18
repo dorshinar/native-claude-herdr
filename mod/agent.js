@@ -27,7 +27,6 @@ import {
   shared,
   terminals,
   updates,
-  window as appWindow,
 } from 'herdr';
 
 import {
@@ -262,10 +261,8 @@ export class Agent {
     // hides the stand-in's: the end of a turn would ring and toast in front of the
     // person. So what starts while the pane is zoomed and in view is not told at all;
     // it is told as soon as the person looks away.
-    const inView =
-      Date.now() - v.lastRender < 1500 && appWindow()?.active !== false;
     const quiet =
-      inView &&
+      v.looking() &&
       this.toldStatus === 'idle' &&
       panes().some(p => p.pane === this.paneId && p.zoomed);
     const status = quiet ? 'idle' : stateOf(report.status);

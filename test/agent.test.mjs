@@ -709,6 +709,18 @@ test('what starts in a zoomed pane in view is told once the person looks away', 
   assert.equal(terminal.heard.at(-3), 's state=idle:app=claude-code');
 });
 
+test('whether the person sees the pane is the pane\'s word, not a second rule of the stand-in', async () => {
+  const p = pane(null, 1);
+  await world.advance(3000);
+  const terminal = standIn(p);
+  world.zoomed = p.pane;
+  // Drawn a moment ago, and the pane says nobody looks all the same (whatever it goes by).
+  p.view.looking = () => false;
+  p.view.status = 'working';
+  await world.advance(1000);
+  assert.equal(terminal.heard.at(-3), 's state=working:app=claude-code');
+});
+
 // 2T7
 test('error holds the last failure and nothing once it works', async () => {
   const p = pane('far', 1);

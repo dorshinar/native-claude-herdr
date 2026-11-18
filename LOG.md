@@ -288,3 +288,68 @@ Newest at the bottom. Findings, decisions, gotchas. Dates are 2026-11-17/18 (nig
   never came back to zero; and the button was not redrawn when the count did reach zero
   with nothing else happening. Now bounded by the content's height (each child reports
   its own through `on_size_change`) and redrawn when it flips.
+
+
+## 2026-11-18, fourth round: three agents, each in a worktree and a sandbox of its own
+
+Tooling: `tools/sandbox.sh` and `tools/x` read `.sandbox-env` in their checkout (own app
+home, X display, herdr-core session), so several checkouts can each drive an app. The
+slots' state (`~/.local/state/my-claude`) is one for the machine: slot names need a prefix.
+
+### Screens (native sheets for `/plugin /todos /config /sandbox /chrome /release-notes /stats /color /rename`)
+
+- `set_color` is unsupported over stdio in 2.1.326; `/color <name>` as text works, and the
+  session file's `agent-color` line carries the colour (read back at `history_end`).
+- **`/config key=value` writes `~/.claude/settings.json`** (the person's real file), headless
+  as in the terminal. A probe of the agent's added `"verbose": true` there and took it out.
+- `max_h` with `overflow_y_scrollbar` clips without scrolling: a scrolling body needs a
+  definite height. `frame()` measures the body now. After a click inside a sheet Esc did
+  nothing: `rootKey` closes it.
+- `claude plugin list --json` and `claude plugin details <id>` are fast and say everything
+  the plugin screen says. `/stats` is an alias of `/usage` in 2.1.326; `stats-cache.json` is
+  only written by the terminal's screen. The changelog cache is not refreshed when
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set (it ends at 2.1.292 here): "Fetch the
+  latest" gets it from GitHub, only on a click.
+- Two apps with different versions of the mod deleted each other's `bridge-<hash>.py`:
+  copies under a day old are kept, a missing one is copied again.
+- The Edit tool on an existing JS file lets the format hook rewrite the whole file: patch
+  shared files by script.
+
+### Rows and states (every row seen with a real call or a recorded example)
+
+- WebSearch works on Vertex with haiku. `BashOutput` / `TaskOutput` no longer exist in
+  2.1.326; `KillShell` is `TaskStop`. `TodoWrite` needs `CLAUDE_CODE_ENABLE_TASKS=0`.
+- A message from another agent (`SendMessage` answered) starts a turn the way a watch
+  does: shown as a note ("Message from pinger: pong").
+- `auth_status` is the person's `gcpAuthRefresh` / `awsAuthRefresh` command: `output` is its
+  stdout, `error` the last stderr chunk, a failure only once it has ended. A headless session
+  with nobody logged in does not exit: it answers with a synthetic `authentication_failed`
+  message. Plan mode on haiku ran on Sonnet 5.5.
+- Found on the way: an empty conversation with a stopped process crashed the view (one
+  element added twice); plugin notifications were never raised in a recorded pane.
+- `tools/trimfixture.py` (a live log → a small fixture) and `tools/mkstates.py` (states
+  built from the schemas); `my-claude.usage:<path>` shows `/usage` from a recorded answer.
+
+### Find (Ctrl+F) and earlier prompts (Ctrl+R)
+
+- **Long markdown collapses for one layout pass**: about 50 lines and up, it drops to about
+  10 px whenever the scroll area's children change shape (a row unfolded, rows wrapped or
+  moved into a box) or the area is resized. The view then lands in the wrong place and
+  stays there (the offset is clamped to the shorter content). This is the cause behind
+  "the view was not at the end" above. So the find bar floats (it does not push rows), marks
+  are styles on a row's own box, and a row outside the window is reached by starting the
+  window at it (`floor`). Ctrl+O (unfold everything) triggers the same collapse.
+- `on_size_change` wants a stable id on its element; two reports in one frame mean two
+  layout passes. The app's JS runs 3 to 4 times slower than node: the first search of a
+  388-row conversation is done in 8 ms slices.
+
+### After the agents
+
+- **A pane without props starts where the terminal beside it is** (Herdr's own rule for a
+  new terminal), then the space's folder, then its first terminal's. Dor's `wiz` space has
+  no folder of its own: the pane had opened in the machine's home.
+- The key in `keys.json` had only been suggested, never added: `cmd-shift-j` is there now
+  (both copies), in the object form (`{"command": "tab.new", "args": {…}}`), tried with a real
+  key in the sandbox.
+- `my-spaces` reads the published status (applied on the Mac on Dor's word; his file had
+  uncommitted changes of his own: `git apply -R`, never `git checkout`).

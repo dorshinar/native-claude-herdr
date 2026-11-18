@@ -1,7 +1,7 @@
 # Where it stands
 
-Last written 2026-11-18, after the third round of work. PLAN.md has the phases and what is
-next, FEATURES.md the full list with status (100 done, 9 partly, 1 not built: vim mode, 2 n/a),
+Last written 2026-11-18, after the fourth round of work. PLAN.md has the phases and what is
+next, FEATURES.md the full list with status (106 done, 3 partly, 3 n/a),
 LOG.md every finding.
 
 ## The Mac has the current build
@@ -65,7 +65,8 @@ herdr-app do tab.new --name claude --mod my-claude \
 The pane's own commands (`/help` lists them): `/clear /resume /model /mode /effort /context
 /usage /copy /export /rewind /fork /continue /tasks /background /diff /mcp /permissions /hooks
 /memory /skills /agents /output-style /cd /add-dir /worktree /btw /terminal /status /stop
-/exit /restart`. Everything else that starts with `/` goes to Claude Code.
+/exit /restart /plugin /config /stats /release-notes /todos /sandbox /chrome /color /rename`.
+Everything else that starts with `/` goes to Claude Code.
 
 ## New in the third round
 
@@ -118,6 +119,21 @@ The pane's own commands (`/help` lists them): `/clear /resume /model /mode /effo
   closed during a long stream, the stream went on.
 - **Housekeeping.** A slot's log starts over when its daemon starts with a large one; old
   cursors, pictures and the logs of slots unused for ten days are removed.
+
+## New in the fourth round
+
+- **Find**: Ctrl+F (Cmd+F on a Mac) searches the whole conversation; Enter / Shift+Enter
+  walk the matches, the row is brought into view and marked, folded rows open. **Ctrl+R**
+  searches earlier prompts and puts one in the box.
+- **Sheets for the terminal's screens**: `/plugin`, `/config`, `/stats`, `/release-notes`,
+  `/todos`, `/sandbox`, `/chrome`, `/color`, `/rename` (asks for the name).
+- **Every row seen**: agents list, messages between agents, task tools, worktree tools,
+  skills, wake-ups, findings, web search with its sources, refusals; logins and limits
+  from recorded examples. Nobody logged in: one card that points at `/terminal`.
+- **Defaults**: a pane starts in auto mode where your terminal would, shows the model your
+  settings name before the first turn, and opens in the folder of the terminal you were in.
+- **Sidebar**: `my-spaces` shows a native pane's status on its space.
+- `cmd-shift-j` opens a native tab.
 
 ## What was checked, and where
 

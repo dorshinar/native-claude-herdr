@@ -76,3 +76,31 @@ Newest at the bottom. Findings, decisions, gotchas. Dates are 2026-11-17/18 (nig
   (`model: "<synthetic>"`) and a `result` with `num_turns: 0`.
 - An interrupt ends the turn with a `[Request interrupted by user]` user line and a `result`
   of subtype `error_during_execution`: shown as interrupted, not as a failure.
+
+## The real ssh hop (Mac sandbox → cloudtop), 2026-11-18 morning
+
+- Dor woke the Mac. `tools/mac.sh` runs a second Herdr there (own home `/tmp/herdr-my-claude-test`
+  with his layouts, mods and keys copied in, own core session `mc-sandbox`), and that core has
+  the cloudtop as machine `cloudtop` through `--via 'ssh dorshinar' --session mc-sandbox` (rides
+  the existing ssh master, no key touch; lands in the cloudtop's sandbox core, not the live one).
+- **A process started from a remote `exec` dies when the call returns** (the double-forked
+  daemon was killed). The daemon is now an hc terminal: `hc run --bg --no-parent --rm --name
+  mc-<slot> [--on machine] -- python3 -I bridge.py serve <slot> --opts …`. No Herdr labels, so no
+  screen shows it; `hc read mc-<slot>` prints its own short log. `ensure` only prepares and
+  returns that command line; `ensure --spawn` keeps the fork for scripts and tests.
+- **herdr-core's environment is small** (no `~/.local/bin`, no node; `SHELL=/bin/bash`). Claude
+  gets the environment of a real interactive shell: bridge.py starts the passwd shell on a pty
+  and types one line that dumps `env -0` to a file. That follows Dor's `.bashrc` hand-over to
+  zsh, which `shell -c` does not. Falls back to `shell -l -i -c`, then to a wider PATH.
+- Round trip Mac → cloudtop through the cores is about 160 ms; python's start on the cloudtop
+  was another 150 ms per poll (the 1300-line bridge.py compiled each time). Now:
+  - `tail.py` is small and runs as `python3 -I -S -c <source>`: 38 ms.
+  - Five tails wait at once while Claude works and take turns on a per-client cursor file
+    (flock), so each piece of output leaves with a request that is already there.
+  - Measured on the Mac over the real hop: 106 pieces, median gap 64 ms, p90 87 ms.
+- `hc exec` does not stream (output comes when the command ends), so a "follow" helper is not
+  possible that way. The core API has `terminal.attach` (a raw stream on a framed connection):
+  a possible later upgrade, not needed at this cadence.
+- Dor's settings.json has custom `spinnerVerbs` (replace mode): the working line must use them.
+- In Dor's layout the pane frame is `my-composer`: for a mod pane it draws only its head line
+  ("my-claude") in a 60 px band under the pane.

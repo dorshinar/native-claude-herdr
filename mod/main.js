@@ -128,6 +128,31 @@ export default class MyClaude extends View {
       this.scroll.scroll_to_item(1);
     } else if (command.startsWith('open:'))
       this.open.set(command.slice(5), true);
+    else if (command === 'stats') await this.writeStats();
+  }
+
+  // How the stream arrived, for looking at smoothness: data/my-claude/stats-<slot>.json.
+  async writeStats() {
+    const at = this.session.arrivals;
+    const gaps = [];
+    for (let i = 1; i < at.length; i += 1) gaps.push(at[i] - at[i - 1]);
+    const sorted = [...gaps].sort((a, b) => a - b);
+    const pick = q =>
+      sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))] ?? null;
+    const stats = {
+      polls: this.session.polls,
+      pieces: at.length,
+      median_ms: pick(0.5),
+      p90_ms: pick(0.9),
+      max_ms: sorted[sorted.length - 1] ?? null,
+      link: this.session.link,
+      offset: this.session.offset,
+    };
+    await fs.mkdir(`${appHome()}/data/my-claude`, { recursive: true });
+    await fs.writeFile(
+      `${appHome()}/data/my-claude/stats-${this.slot}.json`,
+      JSON.stringify(stats)
+    );
   }
 
   async submit(cx) {

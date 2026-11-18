@@ -16,22 +16,23 @@ The mod never holds a connection: it calls this file's short commands through `e
 
 Python 3.8+, standard library only.
 """
+import os
+import sys
+import time
+
+VERSION = 2
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "my-claude")
+
 import base64
 import hashlib
 import json
 import mimetypes
-import os
 import re
 import shutil
 import signal
 import socket
 import subprocess
-import sys
 import threading
-import time
-
-VERSION = 1
-STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "my-claude")
 BIG = 60000  # longer strings in the log are cut (tool output, file contents)
 DELTA_MS = 35  # stream deltas are merged for this long before they are written
 IDLE_REAP_S = 30 * 60  # nobody read the log for this long and Claude is idle: stop
@@ -43,7 +44,7 @@ def now_ms():
 
 
 def slot_dir(slot):
-    if not re.match(r"^[A-Za-z0-9_.-]{1,80}$", slot):
+    if not re.match(r"^[a-z0-9_-]{1,28}$", slot):
         raise SystemExit("bad slot name")
     return os.path.join(STATE, "slots", slot)
 
@@ -109,6 +110,159 @@ def find_claude():
         if os.path.exists(path):
             return path
     return "claude"
+
+
+# ---------------------------------------------------------------------------------------------
+# The environment Claude runs in
+
+# herdr-core starts things with its own small environment (no ~/.local/bin, no node). Claude
+# and the tools it runs need what the person's interactive shell has: PATH, exported settings.
+ENV_MARK = "__MY_CLAUDE_ENV__"
+DROP_ENV = (
+    "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_AGENT_ID", "CLAUDE_CODE_PARENT_SESSION_ID",
+)
+EXTRA_PATH = ("~/.local/bin", "~/.claude/local", "~/bin", "/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "~/.bun/bin",
+              "~/.local/share/pnpm", "~/.cargo/bin", "~/.deno/bin", "~/go/bin")
+
+
+def user_shell():
+    try:
+        import pwd
+        shell = pwd.getpwuid(os.getuid()).pw_shell
+        if shell and os.path.exists(shell):
+            return shell
+    except Exception:
+        pass
+    return os.environ.get("SHELL") or "/bin/sh"
+
+
+def parse_env0(raw):
+    env = {}
+    for item in raw.split(b"\0"):
+        if b"=" in item:
+            k, v = item.split(b"=", 1)
+            try:
+                env[k.decode()] = v.decode()
+            except UnicodeDecodeError:
+                pass
+    return env
+
+
+def typed_env(shell, base, timeout=15):
+    """Starts the person's shell on a terminal of its own, as a new terminal would, and types
+    one line into it that writes the environment to a file. This follows whatever the shell's
+    start-up does (a bash that hands over to zsh, fish), which `shell -c` does not."""
+    import pty
+    import tempfile
+    out = os.path.join(tempfile.gettempdir(), "my-claude-env-%d-%d" % (os.getpid(), int(time.time() * 1000)))
+    pid, fd = pty.fork()
+    if pid == 0:
+        try:
+            os.chdir(os.path.expanduser("~"))
+            os.execve(shell, [shell, "-l", "-i"], dict(base, MY_CLAUDE_ENV_PROBE="1", TERM=base.get("TERM") or "xterm-256color"))
+        finally:
+            os._exit(127)
+    env = None
+    try:
+        import select
+        line = (" command env -0 > '%s.part' && command mv '%s.part' '%s'; exit\n" % (out, out, out)).encode()
+        deadline = time.time() + timeout
+        typed_at = 0.0
+        started = time.time()
+        while time.time() < deadline:
+            ready, _, _ = select.select([fd], [], [], 0.1)
+            if ready:
+                try:
+                    if not os.read(fd, 65536):
+                        break
+                except OSError:
+                    break
+            now = time.time()
+            # Typed once the shell had a moment to start, and again if nothing came of it.
+            if (not typed_at and now - started > 0.4) or (typed_at and now - typed_at > 5):
+                try:
+                    os.write(fd, line)
+                except OSError:
+                    break
+                typed_at = now
+            if os.path.exists(out):
+                with open(out, "rb") as f:
+                    env = parse_env0(f.read())
+                break
+        if env is None and os.path.exists(out):
+            with open(out, "rb") as f:
+                env = parse_env0(f.read())
+    except Exception:
+        env = None
+    finally:
+        for path in (out, out + ".part"):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        try:
+            os.kill(pid, signal.SIGHUP)
+        except Exception:
+            pass
+        try:
+            os.close(fd)
+        except Exception:
+            pass
+        try:
+            os.waitpid(pid, os.WNOHANG)
+        except Exception:
+            pass
+    return env if env and env.get("PATH") else None
+
+
+def login_env(timeout=15):
+    """The environment of the person's interactive shell, or this process's own with a wider PATH."""
+    base = dict(os.environ)
+    shell = user_shell()
+    name = os.path.basename(shell)
+    how = "fallback"
+    env = None
+    if name in ("zsh", "bash", "fish"):
+        env = typed_env(shell, base, timeout)
+        if env:
+            how = "%s terminal" % os.path.basename(env.get("SHELL") or shell)
+    if env is None and name in ("zsh", "bash", "fish", "ksh", "dash", "sh"):
+        flags = ["-l", "-i", "-c"] if name in ("zsh", "bash", "fish") else ["-l", "-c"]
+        try:
+            res = subprocess.run([shell] + flags + ["printf '%s\\0' " + ENV_MARK + "; env -0"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, timeout=timeout, env=dict(base, MY_CLAUDE_ENV_PROBE="1"), start_new_session=True)
+            mark = res.stdout.rfind(ENV_MARK.encode() + b"\0")
+            if mark >= 0:
+                found = parse_env0(res.stdout[mark + len(ENV_MARK) + 1:])
+                if found.get("PATH"):
+                    env = found
+                    how = "%s -c" % name
+        except Exception:
+            pass
+    if env is None:
+        env = base
+        parts = [p for p in env.get("PATH", "").split(":") if p]
+        for extra in EXTRA_PATH:
+            extra = os.path.expanduser(extra)
+            if extra not in parts and os.path.isdir(extra):
+                parts.insert(0, extra)
+        env["PATH"] = ":".join(parts)
+    for key in list(env):
+        if key in DROP_ENV or key == "MY_CLAUDE_ENV_PROBE" or key.startswith("HC_TERMINAL") or key == "HC_SCOPE":
+            env.pop(key, None)
+    return env, how
+
+
+def find_claude_in(env):
+    override = env.get("MY_CLAUDE_BIN") or os.environ.get("MY_CLAUDE_BIN")
+    if override:
+        return override
+    found = shutil.which("claude", path=env.get("PATH"))
+    if found:
+        return found
+    return find_claude()
 
 
 # ---------------------------------------------------------------------------------------------
@@ -454,6 +608,16 @@ class Daemon:
         self.spawns = 0
         self.busy_since = None
         self.background = 0
+        self.env = None
+        self.env_from = None
+
+    def say(self, text):
+        """A line for whoever reads this daemon's terminal (`hc read mc-<slot>`)."""
+        try:
+            sys.stdout.write("%s  %s\n" % (time.strftime("%H:%M:%S"), text))
+            sys.stdout.flush()
+        except Exception:
+            pass
 
     # -- state file ---------------------------------------------------------------------------
 
@@ -482,7 +646,7 @@ class Daemon:
     def argv(self, resume):
         o = self.opts
         argv = [
-            find_claude(), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+            find_claude_in(self.env or os.environ), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--include-partial-messages", "--replay-user-messages", "--include-hook-events",
             "--forward-subagent-text", "--permission-prompt-tool", "stdio",
         ]
@@ -511,10 +675,15 @@ class Daemon:
         self.exit = None
         if resume:
             self.replay_history(resume)
+        if self.env is None:
+            self.env, self.env_from = login_env()
+            self.say("environment from %s, PATH has %d entries" % (self.env_from, len(self.env.get("PATH", "").split(":"))))
         argv = self.argv(resume)
-        env = dict(os.environ)
-        env.setdefault("CLAUDE_CODE_ENTRYPOINT", "sdk-cli")
-        self.note("spawn", argv=argv[1:], cwd=self.cwd, resume=resume)
+        env = dict(self.env)
+        for key, value in (self.opts.get("env") or {}).items():
+            env[str(key)] = str(value)
+        self.note("spawn", argv=argv[1:], cwd=self.cwd, resume=resume, claude=argv[0], env_from=self.env_from)
+        self.say("starting claude%s in %s" % (" (resume %s)" % resume if resume else "", self.cwd))
         try:
             self.proc = subprocess.Popen(argv, cwd=self.cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                          stderr=subprocess.PIPE, bufsize=0, start_new_session=True)
@@ -523,6 +692,7 @@ class Daemon:
             self.state = "exited"
             self.exit = {"error": str(e)}
             self.note("exit", error="cannot start claude: %s" % e)
+            self.say("cannot start claude: %s" % e)
             self.save()
             return
         proc = self.proc
@@ -603,6 +773,7 @@ class Daemon:
             self.exit = {"code": code}
             self.pending.clear()
             self.note("exit", code=code, session_id=self.session_id)
+            self.say("claude exited with %s" % code)
             self.save()
 
     def on_message(self, msg):
@@ -634,6 +805,8 @@ class Daemon:
         if t == "system":
             sub = msg.get("subtype")
             if sub == "init":
+                if msg.get("session_id") and msg.get("session_id") != self.session_id:
+                    self.say("session %s" % msg.get("session_id"))
                 self.session_id = msg.get("session_id") or self.session_id
                 self.model = msg.get("model") or self.model
                 self.mode = msg.get("permissionMode") or self.mode
@@ -857,7 +1030,15 @@ class Daemon:
         server.settimeout(1.0)
         with open(os.path.join(self.dir, "pid"), "w") as f:
             f.write(str(os.getpid()))
+        for name in os.listdir(self.dir):
+            if name.startswith("cursor-"):
+                try:
+                    if time.time() - os.path.getmtime(os.path.join(self.dir, name)) > 3600:
+                        os.unlink(os.path.join(self.dir, name))
+                except OSError:
+                    pass
         self.note("bridge", version=VERSION, pid=os.getpid(), cwd=self.cwd)
+        self.say("my-claude bridge, slot %s, pid %d. The pane reads %s" % (self.slot, os.getpid(), self.log.path))
         threading.Thread(target=self.flusher, daemon=True).start()
         threading.Thread(target=self.serve_socket, args=(server,), daemon=True).start()
         self.spawn(self.session_id)
@@ -880,6 +1061,7 @@ class Daemon:
             limit = DETACHED_REAP_S if self.detached_at else IDLE_REAP_S
             if idle and quiet > limit:
                 self.note("reaped", quiet_s=int(quiet))
+                self.say("nobody has looked for %d s and Claude is idle: stopping" % int(quiet))
                 break
         self.stopping = True
         self.kill_claude()
@@ -987,6 +1169,13 @@ def cmd_ensure(slot, args):
         opts.pop("resume", None)
     elif old.get("session_id"):
         opts["resume"] = old["session_id"]
+    if not args.get("spawn"):
+        # The caller starts it as an hc terminal: a process started from a remote exec is
+        # ended with it, and a terminal is what herdr-core keeps alive.
+        packed = base64.b64encode(json.dumps(opts).encode("utf-8")).decode("ascii")
+        print(json.dumps({"start": {"argv": [sys.executable or "python3", "-I", os.path.abspath(__file__), "serve", slot, "--opts", packed]},
+                          "cwd": cwd, "name": "mc-" + slot}))
+        return
     pid = os.fork()
     if pid == 0:
         os.setsid()
@@ -1016,92 +1205,6 @@ def cmd_ensure(slot, args):
     print(json.dumps({"started": True, "meta": meta}))
 
 
-def snapshot_lines(path, limit):
-    """The whole log without what is only needed live: output for a pane that opens."""
-    with open(path, "rb") as f:
-        raw = f.read()
-    end = raw.rfind(b"\n") + 1
-    lines = raw[:end].split(b"\n")
-    if lines and not lines[-1]:
-        lines.pop()
-    start = 0
-    for i in range(len(lines) - 1, -1, -1):
-        line = lines[i]
-        if b'"k":"b"' in line[:60] and (b'"type":"reset"' in line or b'"type":"bridge"' in line):
-            # A reset starts the conversation over; the daemon's own start does too unless the
-            # session was resumed (its history follows the marker anyway).
-            start = i
-            break
-    lines = lines[start:]
-    last_stop = {}
-    for i, line in enumerate(lines):
-        if b'"type":"stream_event"' in line and b'"message_stop"' in line:
-            m = re.search(rb'"parent_tool_use_id":("(?:[^"\\]|\\.)*"|null)', line)
-            last_stop[m.group(1) if m else b"null"] = i
-    out = []
-    size = 0
-    for i, line in enumerate(lines):
-        if b'"type":"stream_event"' in line:
-            m = re.search(rb'"parent_tool_use_id":("(?:[^"\\]|\\.)*"|null)', line)
-            if i <= last_stop.get(m.group(1) if m else b"null", -1):
-                continue
-        elif b'"subtype":"thinking_tokens"' in line and last_stop and i <= max(last_stop.values()):
-            continue
-        out.append(line)
-        size += len(line) + 1
-    return out, end
-
-
-def cmd_tail(slot, offset, args):
-    d = slot_dir(slot)
-    path = os.path.join(d, "events.jsonl")
-    wait = float(args.get("wait") or 0)
-    limit = int(args.get("max") or 900000)
-    try:
-        with open(os.path.join(d, "seen"), "w") as f:
-            f.write("")
-    except OSError:
-        pass
-    deadline = time.time() + wait
-    header = {"o": offset}
-    body = b""
-    while True:
-        try:
-            size = os.path.getsize(path)
-        except OSError:
-            size = 0
-        if size < offset:
-            header["rewound"] = True
-            offset = 0
-        if size > offset:
-            if offset == 0 and not args.get("raw"):
-                lines, end = snapshot_lines(path, limit)
-                header["snapshot"] = True
-                header["o"] = end
-                body = b"\n".join(lines) + (b"\n" if lines else b"")
-            else:
-                if wait:
-                    time.sleep(0.03)  # a burst arrives together
-                with open(path, "rb") as f:
-                    f.seek(offset)
-                    chunk = f.read(limit)
-                end = chunk.rfind(b"\n") + 1
-                body = chunk[:end]
-                header["o"] = offset + end
-                header["more"] = offset + end < os.path.getsize(path)
-            break
-        if time.time() >= deadline:
-            break
-        time.sleep(0.02)
-    header["alive"] = bool(daemon_pid(slot))
-    meta = read_json(os.path.join(d, "meta.json"))
-    if meta:
-        header["state"] = meta.get("state")
-        header["session_id"] = meta.get("session_id")
-    sys.stdout.buffer.write((json.dumps(header) + "\n").encode("utf-8"))
-    sys.stdout.buffer.write(body)
-
-
 def main():
     argv = sys.argv[1:]
     if not argv:
@@ -1114,9 +1217,15 @@ def main():
     elif cmd == "ensure":
         cmd_ensure(rest[0], args)
     elif cmd == "tail":
-        cmd_tail(rest[0], int(rest[1]) if len(rest) > 1 else 0, args)
+        # The pane runs tail.py's source directly (python -c): this file is too long to
+        # compile on every poll. This branch is for a person at a shell.
+        beside = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tail.py")
+        os.execv(sys.executable, [sys.executable, "-I", "-S", beside] + argv[1:])
     elif cmd == "send":
         payload = json.loads(base64.b64decode(rest[1]).decode("utf-8"))
+        deadline = time.time() + float(args.get("wait_sock") or 0)
+        while time.time() < deadline and not (daemon_pid(rest[0]) and os.path.exists(os.path.join(slot_dir(rest[0]), "sock"))):
+            time.sleep(0.05)
         try:
             print(json.dumps(talk(rest[0], payload)))
         except Exception as e:

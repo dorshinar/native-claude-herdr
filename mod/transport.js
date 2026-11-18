@@ -3,13 +3,15 @@
 // polls: `tail` blocks on that machine until the log has new bytes.
 import { Buffer } from 'buffer';
 import { createHash } from 'crypto';
-import { appHome, exec, readTextFile } from 'herdr';
+import { appHome, exec, hc, readTextFile } from 'herdr';
 import { deflateSync } from 'zlib';
 
-import { apply, applyLines, createState, reset } from './store.js';
+import { apply, applyLines, createState, isBusy, reset } from './store.js';
 
 const MOD = 'my-claude';
 const POLL_S = 25; // how long one tail waits there for news
+const BUSY_POLLS = 5; // tails kept waiting while Claude works: enough to cover a round trip
+let tailSource = null; // tail.py, read once: its source is what runs on the far machine
 const installed = new Map(); // machine → { path } once bridge.py is known to be there
 const installing = new Map();
 
@@ -96,6 +98,27 @@ export async function bridgeJson(machine, args, timeout) {
   }
 }
 
+// One read of a slot's log: { header, body }. See tail.py for the header's fields.
+export async function tail(machine, slot, offset, { wait = 0, client } = {}) {
+  tailSource ??= await readTextFile(`${appHome()}/mods/${MOD}/tail.py`);
+  if (!tailSource) throw new Error("tail.py is missing from the mod's folder");
+  const args = ['-I', '-S', '-c', tailSource, slot, String(offset), '--wait', String(wait)];
+  if (client) args.push('--client', client);
+  const result = await exec('python3', args, { on: machine, timeout: (wait + 30) * 1000 });
+  if (result.code !== 0)
+    throw new Error(result.stderr.trim().split('\n').pop() || `tail exited ${result.code}`);
+  const out = result.stdout;
+  const cut = out.indexOf('\n');
+  let header;
+  try {
+    header = JSON.parse(cut < 0 ? out : out.slice(0, cut));
+  } catch {
+    throw new Error(`the log reader answered something else: ${out.slice(0, 160)}`);
+  }
+  if (header.error) throw new Error(header.error);
+  return { header, body: cut < 0 ? '' : out.slice(cut + 1) };
+}
+
 const sleep = (cx, ms) =>
   new Promise(resolve => cx.timer.after(ms, () => resolve()));
 
@@ -122,6 +145,7 @@ export class Session {
     this.meta = null;
     this.closed = false;
     this.polls = 0;
+    this.arrivals = []; // when pieces of the log arrived: how smooth the stream is
     this.onChange = null;
     this.starting = null;
   }
@@ -138,12 +162,19 @@ export class Session {
     if (resume) args.push('--resume', resume);
     if (extra?.fresh) args.push('--fresh');
     if (extra?.restart) args.push('--restart');
-    this.starting = bridgeJson(this.machine, args, 60000).then(
+    this.starting = (async () => {
+      const reply = await bridgeJson(this.machine, args, 60000);
+      if (reply.error) throw new Error(reply.error);
+      if (reply.start) {
+        await this.launch(reply);
+        this.launchedAt = Date.now();
+      }
+      this.meta = reply.meta ?? this.meta;
+      this.resume = null;
+      return reply;
+    })().then(
       reply => {
         this.starting = null;
-        if (reply.error) throw new Error(reply.error);
-        this.meta = reply.meta ?? this.meta;
-        this.resume = null;
         return reply;
       },
       e => {
@@ -154,7 +185,36 @@ export class Session {
     return this.starting;
   }
 
-  // The loop: lives in one cx.spawn task for as long as the pane does.
+  // Starts the daemon as an hc terminal on its machine: herdr-core keeps a terminal alive
+  // across ssh drops and app restarts, and ends what a plain remote exec leaves behind.
+  // The terminal has no Herdr labels, so no screen shows it; `hc read mc-<slot>` does.
+  async launch(reply) {
+    const base = ['run', '--bg', '--json', '--no-parent', '--rm', '--name', reply.name];
+    if (this.machine) base.push('--on', this.machine);
+    if (reply.cwd) base.push('--cwd', reply.cwd);
+    const args = [...base, '--', ...reply.start.argv];
+    let result = await hc(args);
+    if (result.code !== 0 && /name|taken|exists|unique/i.test(result.stderr + result.stdout)) {
+      // A terminal of that name is still there with a dead daemon inside: it goes first.
+      const address = this.machine ? `${this.machine}/${reply.name}` : reply.name;
+      await hc(['kill', '--json', address]).catch(() => null);
+      await hc(['rm', '--json', address]).catch(() => null);
+      result = await hc(args);
+    }
+    if (result.code !== 0) {
+      const said = (result.stderr || result.stdout).trim();
+      let message = said.split('\n').pop();
+      try {
+        message = JSON.parse(said).error?.message ?? message;
+      } catch {
+        // Plain text.
+      }
+      throw new Error(`could not start the session's terminal: ${message}`);
+    }
+  }
+
+  // The loop: lives in one cx.spawn task for as long as the pane does. It brings the daemon
+  // up, takes a snapshot of the log, then streams what is added.
   async run(cx) {
     let failures = 0;
     for (;;) {
@@ -166,41 +226,25 @@ export class Session {
           this.error = null;
           cx.notify();
         }
-        const wait = this.offset === 0 ? 0 : POLL_S;
-        const out = await bridge(
-          this.machine,
-          ['tail', this.slot, String(this.offset), '--wait', String(wait)],
-          (wait + 30) * 1000
-        );
-        if (this.closed) return;
-        const cut = out.indexOf('\n');
-        const header = JSON.parse(cut < 0 ? out : out.slice(0, cut));
-        const body = cut < 0 ? '' : out.slice(cut + 1);
-        if (header.snapshot || header.rewound) reset(this.state);
-        const took = body ? applyLines(this.state, body) : 0;
-        this.offset = header.o ?? this.offset;
-        this.polls += 1;
-        failures = 0;
-        this.settleOutbox();
-        const dead = header.alive === false;
-        if (dead && this.link === 'live' && !header.more) {
-          // The daemon is gone (reaped while idle, or the machine restarted): the next
-          // message starts it again and the session resumes.
-          this.link = 'stopped';
-          if (this.state.run.state !== 'exited')
-            apply(this.state, {
-              k: 'b',
-              t: Date.now(),
-              d: { type: 'bridge_exit' },
-            });
-          cx.notify();
-          await this.untilWoken(cx);
-          continue;
-        }
-        if (took || header.snapshot) {
+        if (this.offset === 0) {
+          // A daemon that was just started may not have written its first line yet.
+          const fresh = Date.now() - (this.launchedAt ?? 0) < 25000;
+          const first = await tail(this.machine, this.slot, 0, { wait: fresh ? 3 : 0 });
+          if (this.closed) return;
+          reset(this.state);
+          if (first.body) applyLines(this.state, first.body);
+          this.offset = first.header.o ?? 0;
+          this.settleOutbox();
           this.onChange?.(cx);
           cx.notify();
+          if (first.header.alive === false && !fresh) {
+            await this.sleepUntilWoken(cx);
+            continue;
+          }
+          if (this.offset === 0) continue;
         }
+        failures = 0;
+        await this.stream(cx);
       } catch (e) {
         if (this.closed) return;
         failures += 1;
@@ -210,6 +254,74 @@ export class Session {
         await sleep(cx, Math.min(15000, 500 * 2 ** Math.min(failures, 5)));
       }
     }
+  }
+
+  // Streams the log from this.offset. Several tails wait on the far machine at once and
+  // take turns there (see tail.py): each new piece of output leaves with a request that is
+  // already waiting, so it arrives one network trip later instead of two plus a start-up.
+  // Returns when the daemon is gone or the log started over; throws when a call fails.
+  async stream(cx) {
+    const client = newUuid().replace(/-/g, '').slice(0, 16);
+    const inflight = new Map();
+    const ready = new Map();
+    let serial = 0;
+    const launch = () => {
+      const id = (serial += 1);
+      inflight.set(
+        id,
+        tail(this.machine, this.slot, this.offset, { wait: POLL_S, client }).then(
+          result => ({ id, ...result }),
+          error => ({ id, error })
+        )
+      );
+    };
+    for (;;) {
+      if (this.closed) return;
+      const want = isBusy(this.state) ? BUSY_POLLS : 1;
+      while (inflight.size < want) launch();
+      const done = await Promise.race(inflight.values());
+      inflight.delete(done.id);
+      if (this.closed) return;
+      if (done.error) throw done.error;
+      const header = done.header;
+      this.polls += 1;
+      if (header.rewound) {
+        this.offset = 0;
+        return;
+      }
+      if (header.from === null || header.from === undefined) continue; // its turn never came
+      if (header.o > header.from) ready.set(header.from, { to: header.o, body: done.body });
+      let took = 0;
+      while (ready.has(this.offset)) {
+        const chunk = ready.get(this.offset);
+        ready.delete(this.offset);
+        took += applyLines(this.state, chunk.body);
+        this.offset = chunk.to;
+      }
+      for (const from of [...ready.keys()]) if (from < this.offset) ready.delete(from);
+      if (took) {
+        this.arrivals.push(Date.now());
+        if (this.arrivals.length > 400) this.arrivals.splice(0, 200);
+        this.settleOutbox();
+        this.onChange?.(cx);
+        cx.notify();
+      }
+      const fresh = Date.now() - (this.launchedAt ?? 0) < 25000;
+      if (header.alive === false && !fresh && header.o === header.from && !ready.size) {
+        await this.sleepUntilWoken(cx);
+        return;
+      }
+    }
+  }
+
+  // The daemon is gone (it stops itself when nobody looks and Claude is idle, or the
+  // machine restarted): the next message starts it again and the session resumes.
+  async sleepUntilWoken(cx) {
+    this.link = 'stopped';
+    if (this.state.run.state !== 'exited' && this.state.run.state !== 'stopped')
+      apply(this.state, { k: 'b', t: Date.now(), d: { type: 'bridge_exit' } });
+    cx.notify();
+    await this.untilWoken(cx);
   }
 
   // A stopped session sleeps until something is sent.
@@ -239,9 +351,13 @@ export class Session {
     const args = ['send', this.slot, b64(JSON.stringify(cmd))];
     let reply = await bridgeJson(this.machine, args, timeout);
     if (reply.dead) {
-      await this.ensure({ restart: false });
+      await this.ensure();
       this.wake?.();
-      reply = await bridgeJson(this.machine, args, timeout);
+      reply = await bridgeJson(
+        this.machine,
+        [...args, '--wait-sock', '20'],
+        timeout + 20000
+      );
     }
     if (reply.ok === false)
       throw new Error(reply.error ?? 'the bridge refused');

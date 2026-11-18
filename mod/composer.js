@@ -16,10 +16,10 @@ import { appHome, checking, exec, window as appWindow } from 'herdr';
 
 import { promptsWith } from './find.js';
 import { findKeystroke, openFind } from './findbar.js';
+import { baseName, oneLine, tokens } from './format.js';
 import {
   MODES,
   applyMention,
-  baseName,
   commandOf,
   enterAt,
   extension,
@@ -47,7 +47,7 @@ import { SCREEN_COMMANDS } from './screens-text.js';
 import { isBusy } from './store.js';
 import { ansiRuns } from './tools.js';
 import { bridgeJson, upload } from './transport.js';
-import { MOD, SIZE, alpha, icon, oneLine, tokens } from './ui.js';
+import { MOD, SIZE, alpha, icon } from './ui.js';
 
 const ROWS = 8; // rows of a list before it scrolls
 const MAX_ROWS = 14; // rows the box grows to

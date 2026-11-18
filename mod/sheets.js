@@ -5,24 +5,21 @@ import { h_flex, v_flex, Editor, TextView } from 'gpui-base';
 import { div } from 'gpui-kit';
 
 import { LOCAL } from './composer.js';
-import { MODES } from './input.js';
-import { screenSheet } from './screens.js';
-import { limitNote, money, span } from './states.js';
-import { stripAnsi } from './tools.js';
 import {
-  SIZE,
   ago,
-  alpha,
   bytes,
   cost,
   duration,
-  icon,
-  iconButton,
+  money,
   oneLine,
-  textButton,
+  span,
+  stripAnsi,
   tokens,
-  prose,
-} from './ui.js';
+} from './format.js';
+import { MODES } from './input.js';
+import { screenSheet } from './screens.js';
+import { limitNote } from './states.js';
+import { SIZE, alpha, icon, iconButton, textButton, prose } from './ui.js';
 
 export const SHEETS = {
   resume: 'Earlier conversations',

@@ -2,8 +2,9 @@
 import { h_flex, v_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
 
+import { oneLine } from './format.js';
 import { linksIn } from './states.js';
-import { SIZE, alpha, icon, oneLine } from './ui.js';
+import { SIZE, alpha, icon } from './ui.js';
 
 // The person's command for refreshing cloud credentials (awsAuthRefresh, gcpAuthRefresh in
 // Claude Code's settings) is running: what it printed last, and the addresses in that as

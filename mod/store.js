@@ -22,6 +22,7 @@ export function createState() {
     session: {
       id: null,
       cwd: null,
+      home: null, // the home folder on Claude's machine, as its daemon said it
       model: null,
       mode: null,
       title: null,
@@ -1658,6 +1659,8 @@ function fromBridge(state, d, at) {
       state.asks = [];
       state.stderr = [];
       state.session.cwd = d.cwd ?? state.session.cwd;
+      // The home folder on Claude's machine: paths there are shortened with it.
+      state.session.home = d.home ?? state.session.home ?? null;
       state.session.asked = d.model ?? null; // the model this start was told to use
       return;
     case 'reset':

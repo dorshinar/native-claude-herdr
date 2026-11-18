@@ -6,15 +6,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
+import { money, span } from '../mod/format.js';
 import {
   errorHelp,
   exitHelp,
   limitNote,
   linksIn,
-  money,
   rebaseUsage,
   retryCause,
-  span,
 } from '../mod/states.js';
 import { apply, createState } from '../mod/store.js';
 import { deniedReason, describe } from '../mod/tools.js';

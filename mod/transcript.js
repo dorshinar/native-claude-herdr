@@ -3,6 +3,7 @@ import { h_flex, v_flex, TextView } from 'gpui-base';
 // elements; what is open, what is cached and what a click does belong to the view (`v`).
 import { div, image } from 'gpui-kit';
 
+import { cost, duration, oneLine, plural, tokens } from './format.js';
 import { highlight, languageOf, tokenColor } from './highlight.js';
 import { figureRuns, segments } from './markdown.js';
 import { mermaidBlock } from './mermaid.js';
@@ -15,18 +16,7 @@ import {
   resultImages,
   resultText,
 } from './tools.js';
-import {
-  alpha,
-  cost,
-  duration,
-  icon,
-  oneLine,
-  plural,
-  SIZE,
-  textButton,
-  tokens,
-  prose,
-} from './ui.js';
+import { alpha, icon, SIZE, textButton, prose } from './ui.js';
 import { pastFor } from './verbs.js';
 
 const OUTPUT_LINES = 10; // a tool's output before "show more"

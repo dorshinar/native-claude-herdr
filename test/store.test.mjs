@@ -181,3 +181,12 @@ test('a broken line in a log does not stop the ones after it', () => {
   applyLines(state, `${good}\n{"s":2,"t":1,"k":"c","d":{"type":\n${good.replace('"s":1', '"s":3')}\n`);
   assert.equal(state.session.model, 'm');
 });
+
+test("a start says the home folder of Claude's machine, and a later start without one keeps it", () => {
+  const state = createState();
+  apply(state, { s: 1, t: 1, k: 'b', d: { type: 'spawn', cwd: '/data/dor/x', home: '/data/dor' } });
+  assert.equal(state.session.home, '/data/dor');
+  apply(state, { s: 2, t: 2, k: 'b', d: { type: 'spawn', cwd: '/data/dor/y' } });
+  assert.equal(state.session.home, '/data/dor');
+  assert.equal(createState().session.home, null);
+});

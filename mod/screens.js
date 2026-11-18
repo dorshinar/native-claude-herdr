@@ -9,6 +9,7 @@
 import { h_flex, v_flex, Input, InputState, TextView } from 'gpui-base';
 import { div } from 'gpui-kit';
 
+import { ago, oneLine, tokens } from './format.js';
 import {
   COLORS,
   chromeFacts,
@@ -23,16 +24,7 @@ import {
   todoRows,
 } from './screens-text.js';
 import { b64, bridgeJson } from './transport.js';
-import {
-  SIZE,
-  ago,
-  alpha,
-  icon,
-  oneLine,
-  textButton,
-  tokens,
-  prose,
-} from './ui.js';
+import { SIZE, alpha, icon, textButton, prose } from './ui.js';
 
 const TITLES = {
   plugin: 'Plugins',

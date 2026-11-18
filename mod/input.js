@@ -1,5 +1,6 @@
 // What the text box decides, with no Herdr calls (tested under node). Much of it is
 // my-composer's own logic, copied so the two mods stay independent.
+import { baseName } from './format.js';
 
 // Enter puts a new line into the box, before or after the box reports the submit. `before` is
 // the text just before the key: when `now` is `before` with one span turned into "\n", the
@@ -166,8 +167,6 @@ export function step(pick, count, by) {
 const PICTURES = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp']);
 const CONVERTIBLE = new Set(['bmp', 'tif', 'tiff', 'heic', 'avif']);
 
-export const baseName = path => String(path).split('/').pop();
-
 export function extension(path) {
   const name = baseName(path);
   const dot = name.lastIndexOf('.');
@@ -204,12 +203,6 @@ export function parseClipboard(stdout) {
       items.push({ kind, path });
   }
   return items;
-}
-
-// The time in a name this mod wrote ("paste-1794900000000-3.png"), or null.
-export function stampOf(name) {
-  const found = /^paste-(\d+)-\d+\./.exec(name);
-  return found ? Number(found[1]) : null;
 }
 
 // Walking the prompts typed before: the index after a step, null meaning the box's own text.

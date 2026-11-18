@@ -1241,7 +1241,7 @@ class Daemon:
         for key, value in (self.opts.get("env") or {}).items():
             env[str(key)] = str(value)
         self.note("spawn", argv=argv[1:], cwd=self.cwd, resume=resume, claude=argv[0], env_from=self.env_from,
-                  model=self.opts.get("model"))
+                  model=self.opts.get("model"), home=os.path.expanduser("~"))
         self.say("starting claude%s in %s" % (" (resume %s)" % resume if resume else "", self.cwd))
         try:
             self.proc = subprocess.Popen(argv, cwd=self.cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

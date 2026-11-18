@@ -599,7 +599,7 @@ test("activity: Claude Code's own counts, said plainly", () => {
     ['Messages', '35,200'],
     ['Days with work', '2'],
     ['Since', '2026-10-07'],
-    ['Longest session', '7d 0h, 2,229 messages'],
+    ['Longest session', '7d, 2,229 messages'],
     ['Busiest day', '2026-10-08, 3,900 messages'],
     ['Busiest hour', '10:00 to 11:00'],
   ]);

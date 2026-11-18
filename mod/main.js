@@ -53,6 +53,7 @@ import {
   findProbe,
   openFind,
 } from './findbar.js';
+import { cost, duration, homeOf, oneLine, shortPath, tokens } from './format.js';
 import { MODES, startFolder } from './input.js';
 import { fileTarget } from './markdown.js';
 import { authCard } from './notes.js';
@@ -72,19 +73,12 @@ import { Session, bridgeJson, fetchBlob, newUuid } from './transport.js';
 import {
   COLUMN,
   SIZE,
-  ago,
   alpha,
-  bytes,
   codeFont,
   proseFont,
   colors,
-  cost,
-  duration,
   icon,
   iconButton,
-  oneLine,
-  shortPath,
-  tokens,
 } from './ui.js';
 import { VERBS, verbFor } from './verbs.js';
 
@@ -1336,7 +1330,7 @@ export default class MyClaude extends View {
       cx.write_to_clipboard(text);
       notify({
         title: 'Conversation exported',
-        body: `Copied to the clipboard. Saved in ${folder.replace(/^\/(Users|home)\/[^/]+/, '~')}`,
+        body: `Copied to the clipboard. Saved in ${shortPath(folder)}`,
         level: 'success',
         timeout: 8000,
       });
@@ -1731,7 +1725,7 @@ export default class MyClaude extends View {
     let abs = String(path);
     const folder = this.cwd ?? this.session.state.session.cwd ?? this.p.cwd ?? '';
     if (abs.startsWith('~/')) {
-      const home = /^(\/(?:Users|home)\/[^/]+|\/usr\/local\/google\/home\/[^/]+|\/root)/.exec(folder)?.[1];
+      const home = this.session.state.session.home ?? homeOf(folder);
       if (home) abs = `${home}${abs.slice(1)}`;
     } else if (!abs.startsWith('/')) abs = `${folder}/${abs.replace(/^\.\//, '')}`;
     this.file?.state?.release();
@@ -1814,7 +1808,7 @@ export default class MyClaude extends View {
 
   header(t) {
     const s = this.session.state;
-    const folder = shortPath(s.session.cwd ?? this.p.cwd ?? '', null);
+    const folder = shortPath(s.session.cwd ?? this.p.cwd ?? '', null, s.session.home);
     const title =
       s.session.title ||
       (folder ? folder.slice(folder.lastIndexOf('/') + 1) || folder : 'Claude');
@@ -2184,7 +2178,7 @@ export default class MyClaude extends View {
         : s.history.loading
           ? 'Reading the conversation…'
           : this.cwd
-            ? shortPath(this.cwd, null)
+            ? shortPath(this.cwd, null, s.session.home)
             : '';
     return v_flex()
       .w_full()

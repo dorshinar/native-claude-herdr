@@ -848,7 +848,11 @@ function user(state, d, at, historical) {
     }
     return;
   }
-  const told = wrapped(trimmed, 'task-notification');
+  // (Claude Code also says where such a message comes from, live and in its file.)
+  const told =
+    d.origin?.kind === 'task-notification'
+      ? tag(text, 'task-notification')
+      : wrapped(trimmed, 'task-notification');
   if (told !== null) {
     const id = tag(told, 'task-id');
     // A watch that saw something: the task goes on, Claude is woken with what it saw.

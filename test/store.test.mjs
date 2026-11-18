@@ -354,6 +354,17 @@ test('what Claude Code wraps in its tags is read for what it is, the same howeve
       assert.deepEqual(held(state), expected, `${way}: ${content.slice(0, 40)}`);
     }
   }
+  // News of a task is told by where it comes from too: whatever stands before the tag.
+  for (const [way, tell] of Object.entries(ways)) {
+    const state = createState();
+    tell(
+      state,
+      'u1',
+      'While you worked:\n<task-notification>\n<task-id>t3</task-id>\n<status>failed</status>\n<summary>Background command "make" failed</summary>\n</task-notification>',
+      { origin: { kind: 'task-notification' } }
+    );
+    assert.deepEqual(held(state), ['note error/task: Background command "make" failed'], way);
+  }
   // What is Claude's reading and not the person's words stays out, whatever it mentions.
   for (const [way, tell] of Object.entries(ways)) {
     const state = createState();

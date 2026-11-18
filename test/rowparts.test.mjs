@@ -13,7 +13,7 @@ const { CAPS, bodyParts, ids, rowTexts, shownSteps, turnShows, userLines } =
   await import('../mod/rowparts.js');
 const { createFinder, partsOf } = await import('../mod/find.js');
 const { applyLines, createState } = await import('../mod/store.js');
-const { foldRuns, recentRows, rowElement, toolRow } =
+const { foldRuns, recentRows, rowElement, toolRow, turnFooter } =
   await import('../mod/transcript.js');
 
 const fixtures = fs
@@ -448,16 +448,29 @@ test('agree: a row a find can stop at is a row that is drawn', () => {
 
 test('agree: what a find reads in a row is drawn once the row is unfolded', () => {
   // Every line a part says can be read reaches the kit when the part is drawn: as a
-  // child, as markdown, or word by word where code is coloured. Spaces aside. (Not an
-  // answer's own text: its markdown is given links and line breaks on the way, and its
-  // diagrams are pictures.)
+  // child, as markdown, or word by word where code is coloured. Spaces aside. That goes
+  // for a turn's footer and the help under an error too, and for the words on a diagram
+  // (drawn as the picture it is, here: nothing asks for its source). Not for an answer's
+  // prose: its markdown is given links and line breaks on the way.
   const kit = (globalThis.__kit = { calls: [] });
   const bare = text => text.replace(/\s+/g, '');
   let read = 0;
+  const kinds = new Map();
   try {
     eachRow((row, depth, _top, state, name) => {
-      if (row.kind === 'text') return;
-      const v = pane(state, everythingOpen().open);
+      // Everything unfolded, but no diagram turned to its source.
+      const open = everythingOpen().open;
+      const v = pane(
+        state,
+        new Proxy(open, {
+          get: (o, k) =>
+            k === 'get'
+              ? id => (String(id).endsWith(':source') ? undefined : o.get(id))
+              : typeof o[k] === 'function'
+                ? o[k].bind(o)
+                : o[k],
+        })
+      );
       kit.calls.length = 0;
       rowElement(v, row, depth);
       let drawn = '';
@@ -467,8 +480,12 @@ test('agree: what a find reads in a row is drawn once the row is unfolded', () =
         key: 'k',
         cwd: state.session.cwd,
         depth,
+        footer: turnFooter,
       });
       for (const text of texts) {
+        if (row.kind === 'text' && text.name !== 'diagram') continue;
+        if (text.text.trim())
+          kinds.set(`${row.kind}/${text.name}`, (kinds.get(`${row.kind}/${text.name}`) ?? 0) + 1);
         const all = text.text.split('\n').filter(line => line.trim());
         // What "show more" stops at is not drawn, and is not read by the find either.
         const shown = text.more ? all.slice(0, text.more.limit) : all;
@@ -486,6 +503,27 @@ test('agree: what a find reads in a row is drawn once the row is unfolded', () =
     delete globalThis.__kit;
   }
   assert.equal(read > 400, true, `lines looked for: ${read}`);
+  // The recordings hold each of these.
+  for (const kind of ['text/diagram', 'turn/text', 'error/text'])
+    assert.equal(kinds.get(kind) > 0, true, `no ${kind} among the recordings`);
+});
+
+test('agree: the help under an error is read as it is drawn', () => {
+  const kit = (globalThis.__kit = { calls: [] });
+  try {
+    for (const code of ['rate_limit', 'authentication_failed', 'model_not_found', 'other']) {
+      const row = { id: `e-${code}`, kind: 'error', rev: 1, code, text: 'API Error' };
+      kit.calls.length = 0;
+      rowElement(pane(null), row, 0);
+      const drawn = kit.calls.flatMap(([, args]) => args.filter(a => typeof a === 'string'));
+      const { texts } = rowTexts(row, { key: 'k' });
+      const help = texts.find(t => t.name === 'help').text;
+      assert.equal(code === 'other' ? help === '' : help.length > 20, true, code);
+      if (help) assert.equal(drawn.includes(help), true, code);
+    }
+  } finally {
+    delete globalThis.__kit;
+  }
 });
 
 test('draw: every kind of body, with rows no recording has', () => {

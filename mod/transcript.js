@@ -1397,10 +1397,6 @@ function turnRow(v, row) {
           )
       );
   }
-  const parts = [`${pastFor(row.at ?? 0)} for ${duration(row.ms)}`];
-  if (row.tokens) parts.push(`${tokens(row.tokens)} tokens`);
-  if (row.cost) parts.push(cost(row.cost));
-  if (row.denials) parts.push(plural(row.denials, 'denial'));
   return h_flex()
     .id(`${v.key}-${row.id}`)
     .w_full()
@@ -1409,7 +1405,16 @@ function turnRow(v, row) {
     .text_size(SIZE.tiny)
     .text_color(t.dim)
     .child(icon('spark', 11, t.dim))
-    .child(div().child(parts.join(' · ')));
+    .child(div().child(turnFooter(row)));
+}
+
+// What is written under a turn that ended well; the find reads the same words.
+export function turnFooter(row) {
+  const parts = [`${pastFor(row.at ?? 0)} for ${duration(row.ms)}`];
+  if (row.tokens) parts.push(`${tokens(row.tokens)} tokens`);
+  if (row.cost) parts.push(cost(row.cost));
+  if (row.denials) parts.push(plural(row.denials, 'denial'));
+  return parts.join(' · ');
 }
 
 function noticeRow(v, row) {

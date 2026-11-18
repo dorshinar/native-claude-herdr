@@ -33,7 +33,7 @@ import {
   stops,
 } from './find.js';
 import { isBusy } from './store.js';
-import { changes, foldRuns } from './transcript.js';
+import { changes, foldRuns, turnFooter } from './transcript.js';
 import { SIZE, alpha, icon, iconButton } from './ui.js';
 
 const BAR = 'MyClaudeFind';
@@ -93,7 +93,7 @@ export function openFind(v, cx, text) {
   const input = (v.findInput ??= makeInput(v));
   v.find ??= {
     input,
-    finder: createFinder({ key: v.key, cwd: v.cwd ?? null }),
+    finder: createFinder({ key: v.key, cwd: v.cwd ?? null, footer: turnFooter }),
     query: null,
     scan: null, // a search under way
     how: 'go',

@@ -472,3 +472,39 @@ test('find: a window that starts inside a folded run draws its steps from there 
   // Past it, the floor is where the rows begin.
   assert.equal(draw(11).from, 11);
 });
+
+test('find reads what is drawn: the help under an error, a turn\'s footer, a diagram\'s words', () => {
+  const f = createFinder({
+    key: 'k',
+    cwd: '/w',
+    // What the pane writes under a turn that ended well (mod/transcript.js turnFooter).
+    footer: row => `Cooked for 5s · ${row.tokens} tokens`,
+  });
+  const error = {
+    id: 'e1',
+    kind: 'error',
+    rev: 1,
+    code: 'rate_limit',
+    text: 'API Error: 429',
+  };
+  assert.equal(search(f, [error], '429').length, 1);
+  assert.equal(search(f, [error], 'send the message again').length, 1);
+  // A turn that ended well: its footer. Not for a finder that was told none.
+  const turn = { id: 't1', kind: 'turn', rev: 1, at: 1, ms: 5000, tokens: 124 };
+  assert.equal(search(f, [turn], '124 tokens').length, 1);
+  assert.equal(search(f, [turn], 'cooked for').length, 1);
+  assert.equal(search(finder(), [turn], '124 tokens').length, 0);
+  // A diagram is a picture: its words are read, its source is not.
+  const text = {
+    id: 'a1',
+    kind: 'text',
+    rev: 1,
+    text: 'Here:\n\n```mermaid\ngraph TD\n  A[Start here] --> B[Finish line]\n```\n',
+  };
+  assert.equal(search(f, [text], 'finish line').length, 1);
+  assert.equal(search(f, [text], 'graph td').length, 0);
+  assert.equal(search(f, [text], '-->').length, 0);
+  // One that cannot be laid out is shown as its source, and read as such.
+  const odd = { ...text, id: 'a2', text: '```mermaid\nnot a diagram at all\n```\n' };
+  assert.equal(search(f, [odd], 'not a diagram').length, 1);
+});

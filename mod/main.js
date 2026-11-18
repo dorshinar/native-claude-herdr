@@ -51,6 +51,8 @@ import {
   isBusy,
   lastOf,
 } from './store.js';
+import { colorTone } from './screens-text.js';
+import { isScreen, openScreen } from './screens.js';
 import { INFO, sheetKey, sheetView } from './sheets.js';
 import { recentRows, userBubble } from './transcript.js';
 import { Session, bridgeJson, fetchBlob, newUuid } from './transport.js';
@@ -110,6 +112,7 @@ export default class MyClaude extends View {
     this.contextInfo = null;
     this.file = null; // the file the file sheet shows: { path, line, state, error }
     this.info = null; // what the info sheet shows: { what, loading | data | error }
+    this.screen = null; // what a sheet of screens.js shows: { what, … }
     this.keyAt = null; // which of the shown messages the scroll keys are on
     this.rewind = null; // the message the rewind sheet is about: { uuid, text, files, error }
     this.rewindBusy = null;
@@ -778,6 +781,7 @@ export default class MyClaude extends View {
       // The session's process ends; the conversation stays, asleep, in this pane.
       await this.session.send({ op: 'stop' }, 30000, { revive: false }).catch(() => {});
     } else if (INFO[name]) cx.spawn(async cx => this.openInfo(name, cx));
+    else if (isScreen(name)) await openScreen(this, name, args, cx);
     else if (name === 'tasks') this.openTasks(cx, null);
     else if (name === 'rewind') this.openRewind(cx, null);
     else if (name === 'fork') {
@@ -1469,7 +1473,14 @@ export default class MyClaude extends View {
   // A key that reaches the pane itself (it was clicked somewhere that takes no typing):
   // text goes to the box, Esc does what it does there.
   rootKey(e, cx) {
-    if (!this.ready || this.sheet) return;
+    if (!this.ready) return;
+    if (this.sheet) {
+      // A sheet whose button was clicked has lost the keyboard to the pane: Esc still
+      // closes it.
+      if (e.key !== 'escape') return;
+      this.escape(cx);
+      return this.composer.focus();
+    }
     if (this.fieldFocus && e.key !== 'escape') return;
     if (e.key === 'escape') return this.escape(cx);
     const scroll = { pageup: 'prev', pagedown: 'next', home: 'top', end: 'bottom' }[e.key];
@@ -1695,7 +1706,8 @@ export default class MyClaude extends View {
       .border_b(1)
       .border_color(t.line)
       .text_size(SIZE.small)
-      .child(icon('spark', 14, t.spark))
+      // The colour /color gave the conversation, as the terminal tints its prompt.
+      .child(icon('spark', 14, colorTone(s.session.color, t) ?? t.spark))
       .child(
         div()
           .flex_none()

@@ -16,8 +16,10 @@ let tailSource = null; // tail.py, read once: its source is what runs on the far
 const installed = new Map(); // machine → { path } once bridge.py is known to be there
 
 // Writes its second argument to the state folder as bridge-<hash>.py, or only says where it is.
+// Older copies go once they are a day old: a second app with another version of the mod
+// (a sandbox beside the real one) still runs its own until then.
 const BOOT = [
-  'import sys,os,base64,zlib',
+  'import sys,os,base64,zlib,time',
   "d=os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),'my-claude')",
   "p=os.path.join(d,'bridge-%s.py'%sys.argv[1])",
   'if len(sys.argv)>2:',
@@ -27,7 +29,8 @@ const BOOT = [
   '    os.replace(t,p)',
   '    for n in os.listdir(d):',
   "        if n.startswith('bridge-') and n.endswith('.py') and n!=os.path.basename(p):",
-  '            try: os.unlink(os.path.join(d,n))',
+  '            try:',
+  '                if time.time()-os.path.getmtime(os.path.join(d,n))>86400: os.unlink(os.path.join(d,n))',
   '            except OSError: pass',
   "print(p if os.path.exists(p) else '')",
 ].join('\n');
@@ -72,11 +75,18 @@ export function bridgePath(machine) {
 
 // One bridge command; its stdout.
 export async function bridge(machine, args, timeout = 30000) {
-  const path = await bridgePath(machine);
-  const result = await exec('python3', ['-I', path, ...args], {
+  let path = await bridgePath(machine);
+  let result = await exec('python3', ['-I', path, ...args], {
     on: machine,
     timeout,
   });
+  // The file was there and is gone (the state folder was tidied, another app put its own
+  // version in its place): it is copied again, once.
+  if (result.code !== 0 && /can't open file/.test(result.stderr)) {
+    installed.delete(key(machine));
+    path = await bridgePath(machine);
+    result = await exec('python3', ['-I', path, ...args], { on: machine, timeout });
+  }
   if (result.code !== 0)
     throw new Error(
       result.stderr.trim().split('\n').pop() || `bridge exited ${result.code}`

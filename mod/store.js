@@ -466,6 +466,8 @@ function blockRow(state, id, block, parent, at, streaming) {
   );
 }
 
+const COLOR_SAID = /^Session color (?:set to: (\w+)|reset to default)/;
+
 // One finished block of an assistant message (live), or a whole message (history).
 function assistant(state, message, parent, at, wrapper) {
   if (!message) return;
@@ -504,7 +506,12 @@ function assistant(state, message, parent, at, wrapper) {
       row = blockRow(state, id, block, parent, at, false);
       if (row) row.final = true;
       // Claude Code's own answer to a slash command, not the model's words.
-      if (row && message.model === '<synthetic>') row.synthetic = true;
+      if (row && message.model === '<synthetic>') {
+        row.synthetic = true;
+        // /color answers in words: the pane's header takes the colour from them.
+        const said = COLOR_SAID.exec(block.text ?? '');
+        if (said) state.session.color = said[1] && said[1] !== 'default' ? said[1] : null;
+      }
       if (row?.kind === 'tool') afterToolUse(state, row);
       if (row?.kind === 'thinking' && wrapper?.thinkingDurationMs)
         row.ms = wrapper.thinkingDurationMs;
@@ -1494,6 +1501,8 @@ function fromBridge(state, d, at) {
     case 'history_end':
       state.history = { loading: false, count: state.history.count };
       if (d.title) state.session.title = d.title;
+      // The colour the session's file last named (/color).
+      if (d.color) state.session.color = d.color === 'default' ? null : d.color;
       if (typeof d.cost === 'number') state.usage.cost = d.cost;
       // Tools the old process never finished stay unanswered forever.
       for (const tool of state.tools.values()) {

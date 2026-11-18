@@ -33,6 +33,7 @@ import {
   stepHistory,
   windowTop,
 } from './input.js';
+import { SCREEN_COMMANDS } from './screens-text.js';
 import { isBusy } from './store.js';
 import { ansiRuns } from './tools.js';
 import { bridgeJson, upload } from './transport.js';
@@ -87,10 +88,10 @@ function bindKeys(cx) {
 // Commands the pane answers itself; the rest go to Claude Code as typed.
 // Claude Code commands that are screens of its terminal UI and not offered to a host.
 const SCREENS = new Set([
-  'bug', 'chrome', 'doctor', 'feedback', 'ide',
-  'install-github-app', 'login', 'logout', 'mobile', 'plugin', 'plugins', 'powerup',
-  'privacy-settings', 'release-notes', 'remote-env', 'sandbox',
-  'stats', 'statusline', 'teleport', 'terminal-setup', 'theme', 'todos', 'vim',
+  'bug', 'doctor', 'feedback', 'ide',
+  'install-github-app', 'login', 'logout', 'mobile', 'powerup',
+  'privacy-settings', 'remote-env',
+  'statusline', 'teleport', 'terminal-setup', 'theme', 'vim',
   'workflows',
 ]);
 
@@ -264,6 +265,8 @@ export const LOCAL = [
     hint: '',
     local: true,
   },
+  // What Claude Code draws as screens of its terminal: the pane's own sheets (screens.js).
+  ...SCREEN_COMMANDS,
   {
     name: 'help',
     description: 'Keys and commands of this pane',

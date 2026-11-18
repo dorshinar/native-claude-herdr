@@ -434,15 +434,15 @@ test('find: a to-do by what its line says, a refusal by who refused', () => {
 test('find: a window that starts inside a folded run draws its steps from there on', async () => {
   // The drawing code, against the kit's stand-ins (the find itself needs none).
   await import('./stubs/register.mjs');
-  const { chain } = await import('./stubs/chain.mjs');
+  const { anything } = await import('./stubs/chain.mjs');
   const { foldRuns, recentRows } = await import('../mod/transcript.js');
   const s = load('twoturns');
   const [run] = foldRuns(s.items);
   assert.deepEqual([run.start, run.end], [1, 10]);
   const draw = (floor, open = new Map()) => {
     const real = { key: 'mc-t', cwd: '/tmp/mc-fx', cache: new Map(), open };
-    const anything = chain();
-    const v = new Proxy(real, { get: (o, k) => (k in o ? o[k] : anything) });
+    const rest = anything();
+    const v = new Proxy(real, { get: (o, k) => (k in o ? o[k] : rest) });
     return recentRows(v, s.items, { limit: 1e6, budget: 1e9, floor });
   };
   // No floor: the run is one line, drawn in the place of its ten rows.

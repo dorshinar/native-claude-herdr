@@ -28,8 +28,18 @@ export function field(text = '') {
   return f;
 }
 
+// A clock the test moves by hand, for a test file that asks for one (each file is a process
+// of its own): `Date.now()` stands still until `cx.elapse(ms)`.
+let held = null;
+export function holdClock(at = 1_700_000_000_000) {
+  held = { now: at };
+  Date.now = () => held.now;
+  return held;
+}
+
 export function context() {
   const tasks = [];
+  const timers = []; // what the pane asked its clock for: { due, f, every }
   const cx = {
     started: false, // tasks asked for while the pane is being made are not run
     notified: 0,
@@ -50,7 +60,31 @@ export function context() {
       };
       return handle;
     },
-    timer: { after() {}, every() {} },
+    // Kept, and run only when the test lets time pass (`elapse`).
+    timer: {
+      after(ms, f) {
+        timers.push({ due: Date.now() + ms, f });
+      },
+      every(ms, f) {
+        timers.push({ due: Date.now() + ms, f, every: ms });
+      },
+    },
+    // The held clock moves on by `ms`: every timer that comes due runs, at its own time
+    // and in order, one that repeats as often as it fits.
+    elapse(ms) {
+      if (!held) throw new Error('holdClock() first: this test file has no clock to move');
+      const until = held.now + ms;
+      for (;;) {
+        timers.sort((a, b) => a.due - b.due);
+        const next = timers[0];
+        if (!next || next.due > until) break;
+        held.now = Math.max(held.now, next.due);
+        if (next.every) next.due += next.every;
+        else timers.shift();
+        next.f(cx);
+      }
+      held.now = until;
+    },
     spawn(fn) {
       if (cx.started) tasks.push(fn(cx));
     },
@@ -69,8 +103,9 @@ export function context() {
 }
 
 // { v, cx }: a pane as the app would have it after its first frame. `fixture`: a recorded
-// log's name, read into the session's state (the session itself stays a live one).
-export async function realPane({ fixture, cwd = '/w', machine = null } = {}) {
+// log's name, read into the session's state (the session itself stays a live one);
+// `until`: only its lines up to that number, to stand at a moment of the conversation.
+export async function realPane({ fixture, until = Infinity, cwd = '/w', machine = null } = {}) {
   const { default: MyClaude } = await import('../../mod/main.js');
   const { applyLines } = await import('../../mod/store.js');
   const cx = context();
@@ -83,10 +118,11 @@ export async function realPane({ fixture, cwd = '/w', machine = null } = {}) {
   if (fixture)
     applyLines(
       v.session.state,
-      fs.readFileSync(
-        new URL(`../../fixtures/${fixture}`, import.meta.url),
-        'utf8'
-      )
+      fs
+        .readFileSync(new URL(`../../fixtures/${fixture}`, import.meta.url), 'utf8')
+        .split('\n')
+        .filter(line => line && Number(/^\{"s":(\d+)/.exec(line)?.[1] ?? 0) <= until)
+        .join('\n')
     );
   // What a frame sets.
   v.t = theme;

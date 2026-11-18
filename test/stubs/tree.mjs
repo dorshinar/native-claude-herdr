@@ -1,6 +1,9 @@
 // A stand-in for the app's kit that remembers what was built, for tests that read a
 // drawing back: every call on an element is kept, `when(true, fn)` runs fn as the kit
-// does, and `texts`, `ids`, `click` look into the result.
+// does, and `texts`, `ids`, `click` look into the result. A call by a name the kit does
+// not have throws, as in the app (kit-names.mjs).
+import { mustExist } from './kit-names.mjs';
+
 const ELEMENT = Symbol('element');
 
 export function element(kind, args = []) {
@@ -11,6 +14,7 @@ export function element(kind, args = []) {
       if (k === Symbol.toPrimitive) return () => '';
       if (typeof k === 'symbol' || k === 'then') return undefined;
       return (...a) => {
+        mustExist(k);
         if (k === 'when') {
           if (a[0]) a[1](el);
           return el;
@@ -31,7 +35,10 @@ export const maker = kind =>
     get: (_t, k) =>
       typeof k === 'symbol' || k === 'then'
         ? undefined
-        : (...args) => element(`${kind}.${String(k)}`, args),
+        : (...args) => {
+            mustExist(k);
+            return element(`${kind}.${String(k)}`, args);
+          },
   });
 
 const inner = value =>

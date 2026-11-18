@@ -112,8 +112,24 @@ test('a message whose send failed keeps its uuid when sent again unchanged', asy
   assert.equal(await s.user({ text: 'hello' }), first);
   assert.deepEqual(seen, [first]);
   assert.equal(s.unsent, null);
-  // Changed text is a new message.
-  assert.notEqual(await s.user({ text: 'hello again' }), first);
+});
+
+test('another message after a failed send is a new one: the daemon would drop it under the old uuid', async () => {
+  // What is sent next while the failed one still stands, and whether it took its uuid.
+  const next = async (failed, then) => {
+    farSide({ status: {}, send: { ok: false, error: 'refused' } });
+    const s = session();
+    await assert.rejects(() => s.user(failed));
+    const first = s.unsent.uuid;
+    farSide({ status: {}, send: { ok: true } });
+    return (await s.user(then)) === first;
+  };
+  assert.equal(await next({ text: 'hello' }, { text: 'hello' }), true);
+  assert.equal(await next({ text: 'hello' }, { text: 'hello again' }), false);
+  // The same words with another picture or file are another message too.
+  assert.equal(await next({ text: 'see', images: ['/a.png'] }, { text: 'see', images: ['/a.png'] }), true);
+  assert.equal(await next({ text: 'see', images: ['/a.png'] }, { text: 'see', images: ['/b.png'] }), false);
+  assert.equal(await next({ text: 'see', files: ['/a.txt'] }, { text: 'see' }), false);
 });
 
 // -- a question for Claude Code: one shape for whatever comes of it ----------------------------

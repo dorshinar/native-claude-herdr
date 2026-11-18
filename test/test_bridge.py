@@ -1205,6 +1205,31 @@ class LongPolls(unittest.TestCase):
         self.assertTrue(body.endswith(b"\n"))
 
 
+
+class OneSender(unittest.TestCase):
+    """`bridge.py send`, for a person at a shell, is send.py: there is one sender."""
+
+    def send(self, *argv):
+        done = subprocess.run([sys.executable, os.path.join(MOD, "bridge.py"), "send", *argv], capture_output=True, text=True,
+                              env=dict(os.environ, XDG_STATE_HOME=STATE_HOME), timeout=30)
+        return json.loads(done.stdout)
+
+    def test_a_command_in_a_file_is_read_and_the_file_removed(self):
+        a_slot("os1")
+        path = os.path.join(tempfile.mkdtemp(prefix="mc-test-send-"), "command.json")
+        with open(path, "w") as f:
+            json.dump({"op": "status"}, f)
+        reply = self.send("os1", "@" + path)
+        self.assertEqual((reply["ok"], reply["dead"]), (False, True))
+        self.assertFalse(os.path.exists(path))
+
+    def test_a_command_reaches_a_daemon_and_its_answer_comes_back(self):
+        with Served("os2") as d:
+            reply = self.send("os2", base64.b64encode(json.dumps({"op": "status"}).encode()).decode(), "--wait-sock", "5")
+            self.assertEqual((reply["ok"], reply["meta"]["slot"]), (True, "os2"))
+            self.assertEqual(reply["meta"]["pid"], os.getpid())
+
+
 class History(unittest.TestCase):
     def write(self, entries):
         path = os.path.join(tempfile.mkdtemp(prefix="mc-test-hist-"), "s.jsonl")

@@ -8,7 +8,7 @@ The mod never holds a connection: it calls this file's short commands through `e
 
   ensure <slot> --cwd DIR [...]     start the daemon if it is not running; print its state
   tail <slot> <offset> [--wait S]   new log bytes from <offset>; blocks until there are some
-  send <slot> <base64 json>         one command for the daemon (user message, control, ...)
+  send <slot> <base64 json|@file>   one command for the daemon (user message, control, ...)
   status <slot> | stop <slot> | list
   sessions --cwd DIR                resumable sessions of a folder
   prompts --cwd DIR                 prompts typed before in a folder (for the up arrow)
@@ -2705,20 +2705,12 @@ def main():
         print(json.dumps({"version": VERSION, "python": sys.version.split()[0], "claude": find_claude()}))
     elif cmd == "ensure":
         cmd_ensure(rest[0], args)
-    elif cmd == "tail":
-        # The pane runs tail.py's source directly (python -c): this file is too long to
-        # compile on every poll. This branch is for a person at a shell.
-        beside = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tail.py")
+    elif cmd in ("tail", "send"):
+        # The pane runs tail.py's and send.py's source directly (python -c): this file is
+        # too long to compile on every poll and every message. This branch is for a person
+        # at a shell, and runs the same two files: there is one reader and one sender.
+        beside = os.path.join(os.path.dirname(os.path.abspath(__file__)), cmd + ".py")
         os.execv(sys.executable, [sys.executable, "-I", "-S", beside] + argv[1:])
-    elif cmd == "send":
-        payload = json.loads(base64.b64decode(rest[1]).decode("utf-8"))
-        deadline = time.time() + float(args.get("wait_sock") or 0)
-        while time.time() < deadline and not (daemon_pid(rest[0]) and os.path.exists(os.path.join(slot_dir(rest[0]), "sock"))):
-            time.sleep(0.05)
-        try:
-            print(json.dumps(talk(rest[0], payload)))
-        except Exception as e:
-            print(json.dumps({"ok": False, "error": "bridge is not running: %s" % e, "dead": True}))
     elif cmd == "status":
         # Alive from the moment a daemon holds the slot, before it has written its pid.
         pid = daemon_pid(rest[0]) or slot_locked(rest[0])

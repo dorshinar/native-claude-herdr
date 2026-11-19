@@ -263,8 +263,16 @@ test("two stand-ins listed for the pane, and the oldest, which stays, is another
   const p = pane(null, 1);
   await world.advance(70000);
   const own = standIn(p);
-  // Another screen made one for this pane before, for another conversation, and this
-  // app lists it only now.
+  // Another screen made one for this pane before, for another conversation, with its
+  // block in the tab, and this app lists it only now.
+  world.children(p.tab).push({
+    type: 'block',
+    id: `p${'9'.repeat(32)}`,
+    content: { terminal: 't90' },
+    size: { px: 0 },
+    max: 0,
+  });
+  world.changed(world.machine(null), true);
   world.terms.set('t90', {
     address: 't90',
     machine: null,

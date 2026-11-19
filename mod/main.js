@@ -76,9 +76,6 @@ import { VERBS, verbFor } from './verbs.js';
 
 const MOD_NAME = 'my-claude';
 const BUDGET_MS = 22; // of a frame's time for the transcript's rows
-// Each row is drawn by a view of its own, which the kit asks again only when the row
-// changed (rowviews.js). Off: the pane describes every row at every frame, as it did.
-const ROW_VIEWS = true;
 const SCROLLBAR = 16; // px at the right edge of the scroll area that are its scrollbar
 // How often a sleeping pane in view asks whether its conversation was woken elsewhere:
 // each time is one process started on Claude's machine (two a minute at most).
@@ -186,6 +183,18 @@ export default class MyClaude extends View {
     if (p.fixture) cx.spawn(async cx => this.loadFixture(p.fixture, cx));
     else cx.spawn(async cx => this.session.run(cx));
     cx.timer.every(250, cx => {
+      // A frame that began and did not come to its end: the kit cut it short (a view has
+      // about 50 ms, and the first frame under load can take longer). Nothing of it was
+      // drawn and nothing in it asked for another: the pane stayed as it was until
+      // something else drew it. It is drawn again, with fewer rows, three times at most.
+      if (this.framing) {
+        this.framing = false;
+        this.cutFrames = (this.cutFrames ?? 0) + 1;
+        if (this.cutFrames <= 3) {
+          this.pos.tighten();
+          cx.notify();
+        }
+      }
       if (this.refreshes?.length) {
         this.refreshAt = (this.refreshAt ?? 0) + 250;
         if (this.refreshAt >= this.refreshes[0]) {
@@ -1856,6 +1865,7 @@ export default class MyClaude extends View {
   }
 
   render(cx) {
+    this.framing = this.ready; // until this frame's last line (see the pane's clock)
     const t = colors(theme());
     this.t = t;
     this.font = codeFont();
@@ -1886,15 +1896,17 @@ export default class MyClaude extends View {
     const all = s.items;
     const pos = this.pos;
     const { limit, floor, until } = pos.window(all.length);
-    const views = ROW_VIEWS ? this.rows : null;
-    views?.begin(JSON.stringify(theme()));
+    // Each row is drawn by a view of its own, which the kit asks again only when the row
+    // changed (rowviews.js).
+    const views = this.rows;
+    views.begin(JSON.stringify(theme()));
     const view = recentRows(this, until < all.length ? all.slice(0, until) : all, {
       limit,
       budget: BUDGET_MS,
       floor,
       views,
     });
-    views?.end(cx);
+    views.end(cx);
     const rows = view.elements;
     const from = view.from;
     // A frame its time cut short is given a few more: what the rows derive is kept, so the
@@ -2098,6 +2110,8 @@ export default class MyClaude extends View {
     if (this.perf.render > 36) pos.tighten();
     this.perf.worst = Math.max(this.perf.worst, this.perf.render);
     this.perf.frames += 1;
+    this.framing = false;
+    this.cutFrames = 0;
     return v_flex()
       .id(`${this.key}-root`)
       .size_full()

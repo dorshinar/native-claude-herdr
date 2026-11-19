@@ -104,6 +104,7 @@ test("a picture in a tool's result is read once, shows when its copy is there, a
       assert.deepEqual(drawn(cx.frame(v)), []);
       await settle();
     }
+    await until('the read was asked for', () => asked.length > 0);
     assert.deepEqual(asked, [PATH]);
     land(PNG);
     await until('the copy was made', () => v.pictures.get(PATH)?.local);
@@ -142,6 +143,7 @@ test('a picture that cannot be read is tried three times, each a while after the
       await settle();
     }
     // Forty frames at once: one read, and no second one in the same moment.
+    await until('the first read failed', () => v.pictures.get(PATH)?.tries === 1);
     assert.equal(asked.length, 1);
     for (let second = 0; second < 120; second += 1) {
       cx.elapse(1000);
@@ -171,6 +173,8 @@ test("a message's own picture is still read once and drawn", async () => {
       text: 'look',
       images: [{ path: PATH, media: 'image/png' }],
     });
+    cx.frame(v);
+    await until('the copy was made', () => v.pictures.get(PATH)?.local);
     for (let frame = 0; frame < 5; frame += 1) {
       cx.frame(v);
       await settle();

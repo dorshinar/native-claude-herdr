@@ -1765,7 +1765,11 @@ function trustSheet(v, t) {
             `${v.key}-trust-yes`,
             `${ask.start ? 'Trust and start' : 'Trust and move'}${enter}`,
             t,
-            (_e, cx) => cx.spawn(async cx => v.acceptTrust(cx)),
+            // (Not in the question's first moment, as its Enter: a click on its way was
+            // aimed at what was there before.)
+            (_e, cx) => {
+              if (Date.now() - ask.shownAt >= FRESH_MS) cx.spawn(async cx => v.acceptTrust(cx));
+            },
             { active: true }
           )
         )

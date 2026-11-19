@@ -643,8 +643,10 @@ const scrolls = what => (v, cx) => {
   const by = what === 'next' ? 1 : what === 'prev' ? -1 : 0;
   if (!by || !v.asks.page(by, cx)) v.scrollKey(what, cx);
 };
-// The pane reads the clipboard itself: copied files and pictures are attached.
+// The pane reads the clipboard itself: copied files and pictures are attached. Pressed
+// off the box (on the pane itself, on a card), the keyboard goes to the box with it.
 const pastes = (v, cx) => {
+  v.composer.focus();
   const text = cx.read_from_clipboard?.();
   cx.spawn(async cx => v.composer.paste(cx, text));
 };
@@ -700,7 +702,12 @@ export const KEYS = [
   },
   {
     keys: [
-      { key: 'shift-tab', on: ['box'], name: 'mode', run: (v, cx) => v.composer.cycleMode(cx) },
+      {
+        key: 'shift-tab',
+        on: ['box', 'pane', 'card'],
+        name: 'mode',
+        run: (v, cx) => v.composer.cycleMode(cx),
+      },
     ],
     help: 'next permission mode',
   },
@@ -725,12 +732,14 @@ export const KEYS = [
     help: 'commands and skills; files of the folder; (first character) a shell command',
   },
   {
-    // Bound on a Mac only (Ctrl+V as Claude Code has it there for pictures): elsewhere
-    // the text field pastes by itself.
+    // Bound in the box on a Mac only (Ctrl+V as Claude Code has it there for pictures):
+    // elsewhere the text field pastes by itself. On the pane itself and on a card
+    // nothing pastes by itself: there the pane reads the key on every platform.
     label: 'Cmd+V or Ctrl+V, drop',
     keys: [
-      { key: { mac: 'cmd-v' }, on: ['box'], name: 'paste', run: pastes },
-      { key: { mac: 'ctrl-v' }, on: ['box'], name: 'paste', run: pastes },
+      { key: { mac: 'cmd-v' }, on: ['box', 'pane', 'card'], name: 'paste', run: pastes },
+      { key: { mac: 'ctrl-v' }, on: ['box', 'pane', 'card'], name: 'paste', run: pastes },
+      { key: { other: 'ctrl-v' }, on: ['pane', 'card'], run: pastes },
     ],
     help: 'attach pictures and files; a long pasted text folds',
   },
@@ -774,7 +783,7 @@ export const KEYS = [
     keys: [
       {
         key: 'ctrl-b',
-        on: ['box'],
+        on: ['box', 'pane', 'card'],
         name: 'background',
         run: (v, cx) => cx.spawn(async cx => v.toBackground(null, cx)),
       },
@@ -804,7 +813,12 @@ export const KEYS = [
   },
   {
     keys: [
-      { key: 'ctrl-r', on: ['box'], name: 'history', run: (v, cx) => v.composer.openSearch(cx) },
+      {
+        key: 'ctrl-r',
+        on: ['box', 'pane', 'card'],
+        name: 'history',
+        run: (v, cx) => v.composer.openSearch(cx),
+      },
     ],
     help: 'search earlier prompts: Enter or Tab puts one in the box; Ctrl+R again, the next older',
   },

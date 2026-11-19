@@ -6,6 +6,7 @@ import { h_flex, v_flex, Input, InputState, ScrollHandle } from 'gpui-base';
 import { div } from 'gpui-kit';
 import { checking, window as appWindow } from 'herdr';
 
+import { keySpelled } from './commands.js';
 import {
   duration,
   grouped,
@@ -34,35 +35,42 @@ export function saidSuggestions(suggestions) {
   );
 }
 
-// What "don't ask again" would do, in words.
+// Where a part of "don't ask again" goes, in words, the widest place first.
+const SCOPES = {
+  userSettings: 'everywhere',
+  projectSettings: 'in this project',
+  localSettings: 'in this project (local)',
+  session: 'this conversation',
+};
+
+// What "don't ask again" would do, in words: [{ scope, what }], one for each place its
+// parts go to, the widest first. (The first part's place was said for all: a rule for
+// this conversation and one for everywhere read "this conversation: …", and both were
+// sent.) A line break inside a rule is written out: the card starts a line for each
+// place, and only for a place.
 function suggestionLabel(suggestions) {
-  const parts = [];
-  let where = null;
+  const said = new Map(); // scope → its parts
   for (const s of saidSuggestions(suggestions)) {
-    if (s.type === 'addRules' && s.behavior === 'allow') {
+    const parts = [];
+    if (s.type === 'addRules')
       for (const rule of s.rules ?? [])
         parts.push(
           rule.ruleContent
             ? `${rule.toolName}(${rule.ruleContent})`
             : rule.toolName
         );
-    } else if (s.type === 'setMode')
+    else if (s.type === 'setMode')
       parts.push(s.mode === 'acceptEdits' ? 'all edits' : `mode ${s.mode}`);
-    else if (s.type === 'addDirectories')
-      for (const dir of s.directories ?? []) parts.push(`files in ${dir}`);
-    else continue;
-    where ??= s.destination;
+    else for (const dir of s.directories ?? []) parts.push(`files in ${dir}`);
+    const scope = SCOPES[s.destination] ?? SCOPES.localSettings;
+    said.set(scope, [...(said.get(scope) ?? []), ...parts]);
   }
-  if (!parts.length) return null;
-  const scope =
-    where === 'session'
-      ? 'this conversation'
-      : where === 'userSettings'
-        ? 'everywhere'
-        : where === 'projectSettings'
-          ? 'in this project'
-          : 'in this project (local)';
-  return { what: parts.join(', '), scope };
+  return Object.values(SCOPES)
+    .filter(scope => said.get(scope)?.length)
+    .map(scope => ({
+      scope,
+      what: unhidden(said.get(scope).join(', ')).replace(/\r?\n/g, '\\n'),
+    }));
 }
 
 const RULE = 400; // characters of the rule "Always allow" would write, on its button
@@ -79,20 +87,23 @@ export function choicesOf(ask) {
     // Claude Code can ask that a call gets no standing rule (one auto mode's check held
     // back, say): then there is no "always".
     const always = req.suppress_always_allow_rule
-      ? null
+      ? []
       : suggestionLabel(req.permission_suggestions);
-    if (always) {
+    if (always.length) {
       // A rule can be as long as the command it allows, and the card must fit the pane:
       // past RULE characters, its two ends and how much is between them (`warn`: the
-      // card says so in the warning colour). What is sent is the rule itself.
-      const what = unhidden(always.what);
+      // card says so in the warning colour). What is sent is the rule itself. Rules for
+      // several places share that room, each place on a line of its own (`lines`).
+      const room = Math.floor(RULE / always.length);
+      // Where the rule goes first: it is what gets cut when the line is long.
+      const lines = always.map(({ scope, what }) => `${scope}: ${headed(what, room)}`);
       out.push({
         key: 'always',
         label: 'Always allow',
-        // Where the rule goes first: it is what gets cut when the line is long.
-        detail: `${always.scope}: ${headed(what, RULE)}`,
+        detail: lines.join('; '),
+        lines: lines.length > 1 ? lines : undefined,
         wrap: true,
-        warn: what.length > RULE,
+        warn: always.some(({ what }) => what.length > room),
         tone: 'ok',
       });
     }
@@ -287,6 +298,13 @@ function chip(v, id, label, picked, onClick) {
     .child(label);
 }
 
+// A click that says yes to what a card asks, or picks an answer of it: `then`, but not
+// in the card's first moment (`Asks.fresh`), as no key is taken then. A card arrives
+// where the last rows of the conversation were, and the next card where the one before
+// stood: the click was aimed at a fold there, or is the second click of two. (A card's
+// "no" is always taken: its handler is not wrapped in this.)
+const yes = (v, ask, then) => (e, cx) => (v.asks.fresh(ask) ? undefined : then(e, cx));
+
 function formCard(v, ask) {
   const t = v.t;
   const req = ask.request ?? {};
@@ -416,8 +434,11 @@ function formCard(v, ask) {
         .gap(8)
         .items_center()
         .child(
-          button('send', 'Send', t.ok, (_e, cx) =>
-            cx.spawn(async cx => v.asks.submitForm(ask, cx))
+          button(
+            'send',
+            'Send',
+            t.ok,
+            yes(v, ask, (_e, cx) => cx.spawn(async cx => v.asks.submitForm(ask, cx)))
           )
         )
         .child(
@@ -496,7 +517,7 @@ function scrollLine(v, id, { warn = false, ruled = false } = {}) {
     // (A Mac's keyboard has no PgDn key.)
     .child(
       div().child(
-        `Not all of it shows: scroll the box (${appWindow()?.platform === 'macos' ? 'fn+↓' : 'PgDn'}).`
+        `Not all of it shows: scroll the card (${appWindow()?.platform === 'macos' ? 'fn+↓' : 'PgDn'}).`
       )
     );
 }
@@ -888,9 +909,14 @@ function permissionBody(v, ask) {
   };
 }
 
-function choiceButton(v, ask, choice, index, picked) {
+// `cursor`: the arrows stand on this choice. It is marked while the card has the keyboard
+// (Enter takes it then), and the keycap of its digit is drawn while a digit would answer
+// (`Asks.digits`): a card shows no key that would do nothing now.
+function choiceButton(v, ask, choice, index, cursor) {
   const t = v.t;
   const color = choice.tone === 'bad' ? t.bad : t.ok;
+  const taken = (_e, cx) => v.asks.answer(ask, choice.key, cx);
+  const picked = cursor && v.asks.has(ask);
   return h_flex()
     .id(`${v.key}-ask-${ask.id}-${choice.key}`)
     // A button whose words must be read whole grows with them, no wider than the card.
@@ -906,21 +932,23 @@ function choiceButton(v, ask, choice, index, picked) {
     .border_color(picked ? alpha(color, 0.7) : t.line)
     .bg(picked ? alpha(color, 0.12) : t.background)
     .hover(s => s.bg(alpha(color, 0.14)).border_color(alpha(color, 0.6)))
-    .on_click((_e, cx) => v.asks.answer(ask, choice.key, cx))
-    .child(
-      div()
-        .w(16)
-        .h(16)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .rounded(4)
-        .bg(t.selected)
-        .text_size(SIZE.tiny)
-        .text_color(t.muted)
-        .font_family(v.font)
-        .child(String(index + 1))
+    .on_click(choice.key === 'deny' ? taken : yes(v, ask, taken))
+    .when(v.asks.digits(ask), el =>
+      el.child(
+        div()
+          .w(16)
+          .h(16)
+          .flex()
+          .flex_none()
+          .items_center()
+          .justify_center()
+          .rounded(4)
+          .bg(t.selected)
+          .text_size(SIZE.tiny)
+          .text_color(t.muted)
+          .font_family(v.font)
+          .child(String(index + 1))
+      )
     )
     .child(
       div()
@@ -932,13 +960,17 @@ function choiceButton(v, ask, choice, index, picked) {
     .when(Boolean(choice.detail), el =>
       el.child(
         choice.wrap
-          ? // What a standing rule would allow is read over as many lines as it takes.
+          ? // What a standing rule would allow is read over as many lines as it takes:
+            // rules for several places, each place from a line of its own.
             div()
               .flex_1()
               .min_w(0)
               .text_color(choice.warn ? t.warn : t.dim)
               .text_size(SIZE.tiny)
-              .child(choice.detail)
+              .when(!choice.lines, el => el.child(choice.detail))
+              .when(Boolean(choice.lines), el =>
+                el.children(choice.lines.map(line => div().child(line)))
+              )
           : div()
               .flex_none()
               .max_w(360)
@@ -1001,6 +1033,17 @@ function frame(v, ask, { title, glyph, color, wrap = false }, children) {
               .child(`1 of ${v.session.state.asks.length}`)
           )
         )
+        // While its keys would not reach it, the card names the key that brings the
+        // keyboard (commands.js KEYS).
+        .when(v.asks.away(ask), el =>
+          el.child(
+            div()
+              .flex_none()
+              .text_size(SIZE.tiny)
+              .text_color(t.dim)
+              .child(`${keySpelled('card')} brings the keyboard here`)
+          )
+        )
     )
     .when(Boolean(hidden), el => el.child(hiddenLine(v, hidden)))
     .children(children);
@@ -1011,6 +1054,7 @@ function questionCard(v, ask) {
   const questions = ask.request?.input?.questions ?? [];
   const st = v.asks.state(ask);
   const done = questionsAnswered(ask, st.picked, st.other);
+  const keyed = v.asks.digits(ask);
   let number = 0;
   const blocks = questions.map((q, qi) => {
     const chosen = st.picked.get(qi) ?? [];
@@ -1076,21 +1120,23 @@ function questionCard(v, ask) {
             .border_color(on ? alpha(t.accent, 0.7) : t.line)
             .bg(on ? alpha(t.accent, 0.1) : t.background)
             .hover(s => s.bg(alpha(t.accent, 0.08)))
-            .on_click((_e, cx) => v.asks.pickOption(ask, qi, oi, cx))
-            .child(
-              div()
-                .w(16)
-                .h(16)
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .rounded(4)
-                .bg(t.selected)
-                .text_size(SIZE.tiny)
-                .text_color(t.muted)
-                .font_family(v.font)
-                .child(n <= 9 ? String(n) : '')
+            .on_click(yes(v, ask, (_e, cx) => v.asks.pickOption(ask, qi, oi, cx)))
+            .when(keyed, el =>
+              el.child(
+                div()
+                  .w(16)
+                  .h(16)
+                  .flex()
+                  .flex_none()
+                  .items_center()
+                  .justify_center()
+                  .rounded(4)
+                  .bg(t.selected)
+                  .text_size(SIZE.tiny)
+                  .text_color(t.muted)
+                  .font_family(v.font)
+                  .child(n <= 9 ? String(n) : '')
+              )
             )
             .child(
               icon(
@@ -1146,9 +1192,10 @@ function questionCard(v, ask) {
     .font_medium()
     .bg(done ? t.accent : t.selected)
     .text_color(done ? (t.accent_foreground ?? t.background) : t.dim)
-    .on_click((_e, cx) => v.asks.submitQuestions(ask, cx))
+    .on_click(yes(v, ask, (_e, cx) => v.asks.submitQuestions(ask, cx)))
     .child(div().child('Answer'))
-    .child(div().text_size(SIZE.tiny).opacity(0.7).child('↵'));
+    // (Enter sends the answers while the card has the keyboard.)
+    .when(v.asks.has(ask), el => el.child(div().text_size(SIZE.tiny).opacity(0.7).child('↵')));
   const skip = h_flex()
     .id(`${v.key}-ask-${ask.id}-skip`)
     .h(30)
@@ -1440,6 +1487,9 @@ export class Asks {
       // Another card: what the kit said of the one before is not its size.
       Object.assign(this, { on: ask.id, body: null, card: null, snug: false, whole: null });
       Object.assign(this, { shown: null, port: null, sent: null });
+      // Its first moment starts now, when it comes on show: not when it arrived behind
+      // another card (a form's fields, and what the card holds, are made on arrival).
+      this.state(ask).shownAt = Date.now();
     }
     const spare = this.spare();
     if (this.card?.id !== ask.id || spare === null) return this.snug;
@@ -1598,6 +1648,30 @@ export class Asks {
   // later, from when the keyboard was brought to it.
   fresh(ask) {
     return Date.now() - this.state(ask).shownAt < FRESH_MS;
+  }
+
+  // Whether the card has the keyboard: the card itself, or a field of its form. By what
+  // the pane draws by (keyboard.js `place`).
+  has(ask) {
+    const keyboard = this.v.keyboard;
+    if (keyboard.place() === 'card') return true;
+    return [...(this.held.get(ask.id)?.inputs.values() ?? [])].some(input => keyboard.holds(input));
+  }
+
+  // Whether a digit would answer the card now: it has the keyboard, or the pane itself
+  // has it and the box holds no draft (main.js `rootKey`). Never on a form, nor where
+  // Claude Code asked that no single key approves (`digit`).
+  digits(ask) {
+    if (isForm(ask) || (ask.kind !== 'question' && guarded(ask))) return false;
+    const at = this.v.keyboard.place();
+    return at === 'card' || (at === 'pane' && !this.v.sheet && this.v.composer.empty());
+  }
+
+  // Whether the keyboard is where the key that brings it to the card is taken (the box,
+  // the pane itself) and the card's digits would not answer from there.
+  away(ask) {
+    const at = this.v.keyboard.place();
+    return (at === 'box' || at === 'pane') && !this.digits(ask);
   }
 
   // The keyboard to a card: a form's first field, else the card itself. Its first moment
@@ -1800,13 +1874,27 @@ export class Asks {
     const st = this.state(ask);
     const choices = choicesOf(ask);
     const stopIt = () => cx.stop_propagation();
+    // The digit of a choice. With Option it is a character (¡ on a Mac), as with Cmd or
+    // Ctrl it is another key.
+    const digit =
+      /^[1-9]$/.test(key) &&
+      !e.modifiers?.platform &&
+      !e.modifiers?.control &&
+      !e.modifiers?.alt;
     // A key held down is no answer: its repeats go on past a card's first moment (the
     // key that answered the card before, still down when this one took the keyboard).
     // Asked of every such key going down, whatever comes of it: see `repeat`.
     const held =
       (key === 'enter' || /^[1-9]$/.test(key)) && (this.repeat(key) || Boolean(e.is_held));
     // A card that just appeared takes no answer for a moment. Esc ("no") is always taken.
-    if (key !== 'escape' && this.fresh(ask)) return stopIt();
+    // A letter typed in that moment goes to the box, as it does later: a card takes the
+    // keyboard only from an empty box, so these are the first letters of the next
+    // message. Not a digit (it may be an answer on its way to the card before), and not
+    // on a form, whose fields take the typing themselves.
+    if (key !== 'escape' && this.fresh(ask)) {
+      if (isForm(ask) || digit || !this.v.composer.type(e, cx)) stopIt();
+      return;
+    }
     if (key === 'escape') {
       stopIt();
       return this.deny(ask, cx);
@@ -1814,11 +1902,7 @@ export class Asks {
     // A form's fields take the typing themselves; only Esc is the card's.
     if (isForm(ask)) return;
     if (held) return stopIt();
-    if (
-      /^[1-9]$/.test(key) &&
-      !e.modifiers?.platform &&
-      !e.modifiers?.control
-    ) {
+    if (digit) {
       stopIt();
       this.pressed(key);
       return void cx.spawn(async cx => this.digit(ask, Number(key), cx));

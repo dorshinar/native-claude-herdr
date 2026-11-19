@@ -7,8 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
-import { farSide } from './stubs/far.mjs';
-import { field, holdClock, realPane } from './stubs/pane.mjs';
+import { askingPane, field, holdClock } from './stubs/pane.mjs';
 import { click, elements, given, ids, texts, theme } from './stubs/tree.mjs';
 
 const { applyLines } = await import('../mod/store.js');
@@ -34,23 +33,13 @@ async function asking({
   request = {},
   focus = true,
 } = {}) {
-  const side = farSide();
-  const { v, cx } = await realPane({ fixture, until });
+  const pane = await askingPane({ fixture, until, request });
+  const { v, cx } = pane;
   v.composer.hasFocus = focus;
   v.changed(cx);
-  const ask = v.session.state.asks[0];
-  Object.assign(ask.request, request);
-  const pane = {
-    v,
-    cx,
-    ask,
-    side,
-    id: `${v.key}-ask-${ask.id}`,
-    draw: () => v.render(cx),
+  Object.assign(pane, {
     // The words on the card (not the conversation's over it).
     said: () => texts(given(v.render(cx), `${v.key}-asks`, 'child')[0]),
-    answers: () =>
-      side.asked.filter(a => a.op === 'respond').map(a => a.response),
     async click(name) {
       await click(pane.draw(), `${pane.id}${name}`, cx);
       await cx.settle();
@@ -76,7 +65,7 @@ async function asking({
     up(key) {
       given(pane.draw(), `${v.key}-root`, 'on_key_up')[0]({ key, modifiers: {} }, cx);
     },
-  };
+  });
   pane.draw();
   cx.elapse(1000);
   return pane;

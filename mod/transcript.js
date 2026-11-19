@@ -409,7 +409,7 @@ function cachedText(v, id, text, compute) {
 const pagesTo = (v, name, to, folds = null, apart = false) => (_e, cx) => {
   if (folds) keepRoom(v, name, folds, pagesOpen(to));
   v.open.set(name, to);
-  if (!apart) v.userScrolled?.();
+  if (!apart) v.userScrolled();
   cx.notify();
 };
 

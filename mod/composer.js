@@ -1501,6 +1501,12 @@ export class Composer {
       : [];
     return v_flex()
       .w_full()
+      // A card over the box takes the room the box leaves: it is drawn again when the
+      // box grows or shrinks by itself (a line more typed is no frame of the pane).
+      .on_size_change((size, cx) => {
+        if (size.height !== this.tall && asking) cx.notify();
+        this.tall = size.height;
+      })
       .when(Boolean(suggestion), el =>
         el.child(
           h_flex()

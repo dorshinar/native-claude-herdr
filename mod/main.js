@@ -829,6 +829,7 @@ export default class MyClaude extends View {
       })),
       sheet: this.sheet?.what ?? null,
       keyboard: this.hasKeyboard(),
+      size: { ...this.size, view: this.viewH ?? null },
       perf: this.perf,
       prose: this.prose,
       phase: this.session.phase,

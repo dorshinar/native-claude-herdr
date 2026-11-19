@@ -495,12 +495,14 @@ function moreLine(v, id, { total, from, count, open }) {
 // The box around what a card asks about: `total` lines, of which `view(from, count)`
 // draws some. Closed, the first `limit`; opened, a page of them that scrolls under the line
 // saying what is left out, and every other line by "earlier" and "later". (Never all of a
-// long one at once: the pane has some 50 ms to describe a frame, see LOG.md.)
+// long one at once: the pane has some 50 ms to describe a frame, see LOG.md.) Either way
+// it is no taller than the pane has room for (`Asks.room`), and scrolls inside that.
 function cardBox(v, id, total, limit, view) {
   const t = v.t;
   const open = v.open.get(id) === true;
   const from = open ? Math.min(v.open.get(`${id}:from`) ?? 0, Math.max(0, total - 1)) : 0;
   const count = Math.min(total - from, open ? CAPS.cardPage : limit);
+  const room = v.asks.room(id);
   return v_flex()
     .w_full()
     .rounded(8)
@@ -511,15 +513,14 @@ function cardBox(v, id, total, limit, view) {
     .when(total > limit, el => el.child(moreLine(v, id, { total, from, count, open })))
     .child(
       div()
+        // A new page starts at its top: the scroll area is another one.
+        .id(`${id}:box:${from}`)
         .w_full()
         .py(6)
-        .when(open && count > limit, el =>
-          el
-            // A new page starts at its top: the scroll area is another one.
-            .id(`${id}:box:${from}`)
-            .h(Math.min(count, 22) * 19 + 12)
-            .overflow_y_scrollbar()
-        )
+        .when(open && count > limit, el => el.h(Math.min(Math.min(count, 22) * 19 + 12, room)))
+        .max_h(room)
+        .overflow_y_scrollbar()
+        .on_size_change((size, cx) => v.asks.sized(id, size.height, cx))
         .child(view(from, count))
     );
 }
@@ -951,8 +952,15 @@ function planCard(v, ask) {
       div()
         .id(`${v.key}-plan-${ask.id}`)
         .w_full()
-        .max_h(Math.max(160, Math.round((v.size.height || 700) * 0.4)))
+        // Two fifths of the pane, where the pane has that to give.
+        .max_h(
+          Math.min(
+            Math.max(160, Math.round((v.size.height || 700) * 0.4)),
+            v.asks.room(`plan-${ask.id}`)
+          )
+        )
         .overflow_y_scrollbar()
+        .on_size_change((size, cx) => v.asks.sized(`plan-${ask.id}`, size.height, cx))
         .px(10)
         .py(6)
         .rounded(8)
@@ -1048,6 +1056,10 @@ export function askCard(v, ask) {
 // was meant for what was there before.
 export const FRESH_MS = 600;
 
+const KEEP = 40; // px of the conversation that stay in view over a card
+const LEAST = 69; // a card's body is never lower than this: three lines
+const AROUND = 190; // what a card is tall beside its body, until the kit said its sizes
+
 // What the open cards hold, whether one has the keyboard, and what a click or a key on one
 // does. The pane keeps one, beside its Composer and its Agent: `view` is the pane.
 export class Asks {
@@ -1056,6 +1068,7 @@ export class Asks {
     this.held = new Map(); // ask id → what its card holds (see `state`)
     this.handle = cx.focus_handle(); // focused while a card has the keyboard
     this.met = null; // the ask whose arrival was decided on
+    this.body = null; // the body of the card on show, as last drawn: { id, height }
   }
 
   get session() {
@@ -1097,6 +1110,27 @@ export class Asks {
         }
         this.held.delete(id);
       }
+  }
+
+  // How tall the body of a card may be drawn (the command, the diff, the plan), so that a
+  // card with much to show leaves the text box under it on screen: as tall as it was last
+  // drawn, plus what the conversation over the card has to spare beyond KEEP px (the kit
+  // says both sizes after each layout). A card that stands over the pane's top edge has
+  // left the conversation nothing, and how far over it stands nobody says: its body
+  // steps down until the conversation has its KEEP px again. Before the first layout of a
+  // card, by what the conversation had and a guess at the card's other parts.
+  room(id) {
+    const v = this.v;
+    const view = v.viewH ?? Math.max(0, (v.size.height || 700) - 150);
+    if (this.body?.id !== id) return Math.max(LEAST, Math.round(view - AROUND - KEEP));
+    return Math.max(LEAST, Math.round(this.body.height + (view >= 1 ? view : -KEEP) - KEEP));
+  }
+
+  // The kit says how tall a card's body was drawn.
+  sized(id, height, cx) {
+    if (this.body?.id === id && this.body.height === height) return;
+    this.body = { id, height };
+    cx.notify();
   }
 
   // Decided once, when the card arrives: it takes the keyboard only where the pane lets

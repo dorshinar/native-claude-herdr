@@ -357,6 +357,8 @@ function taskHead(v, t, task, index, open) {
     task.agent ?? kind,
     task.usage?.tool_uses ? plural(task.usage.tool_uses, 'tool use') : null,
     task.usage?.total_tokens ? `${tokens(task.usage.total_tokens)} tokens` : null,
+    // (Its work goes on somewhere else, a server's long task: nothing here waits for it.)
+    task.elsewhere ? 'works outside Claude Code' : null,
     going && task.last ? `now: ${task.last}` : null,
   ]
     .filter(Boolean)

@@ -144,9 +144,10 @@ test('the header counts the background work that is this conversation\'s own', a
     { task_id: 'b', task_type: 'local_agent', ambient: true },
     { task_id: 'c', task_type: 'remote_agent', off_host: true },
   ];
-  assert.ok(header().includes('1 running'), header().join(' | '));
-  // What is part of the session's furniture or works elsewhere is no background work here.
-  v.session.state.background = v.session.state.background.slice(1);
+  // (With what works outside Claude Code: it is shown as running, pane6-tasks.test.mjs.)
+  assert.ok(header().includes('2 running'), header().join(' | '));
+  // What is part of the session's furniture is no background work here.
+  v.session.state.background = v.session.state.background.slice(1, 2);
   assert.ok(!header().some(text => /running|in background/.test(text)), header().join(' | '));
 });
 

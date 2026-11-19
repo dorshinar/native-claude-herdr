@@ -556,9 +556,14 @@ def blob_of(data, media_type, blobs):
         name = hashlib.sha1((head.encode() if isinstance(head, str) else head) + str(len(data)).encode()).hexdigest()[:20] + ext
         path = os.path.join(blobs, name)
         if not os.path.exists(path):
+            # Decoded before the file is made: text that is no base64 left an empty
+            # file, which the next line with the same text was told as the picture's.
+            raw = base64.b64decode(data)
+            if not raw:
+                return None
             os.makedirs(blobs, exist_ok=True)
             with open(path, "wb") as f:
-                f.write(base64.b64decode(data))
+                f.write(raw)
         return path
     except Exception:
         return None
@@ -639,6 +644,17 @@ def said_whole(e):
     return dict(e, message=dict(message, content=said))
 
 
+def given_once(result):
+    """What a tool gave, without the bytes of a picture or a document it read: Claude Code
+    says those twice in the answer's line (2.1.328), as the image Claude is given, which
+    is kept in a file beside the log, and here (`file.base64`), where nothing reads
+    them. Cut as a long string is, each picture left 60,000 letters of it in its line."""
+    file = result.get("file") if isinstance(result, dict) else None
+    if isinstance(file, dict) and isinstance(file.get("base64"), str):
+        return dict(result, file=dict(file, base64=""))
+    return result
+
+
 def shrink(value, blobs=None, limit=BIG):
     """Cuts very long strings, and moves base64 pictures out of the log into files."""
     if isinstance(value, str):
@@ -665,7 +681,8 @@ def shrink(value, blobs=None, limit=BIG):
         if value.get("type") in ("thinking", "redacted_thinking"):
             # Signatures and redacted payloads are for the API, never for the eye.
             return {k: ("" if k in ("signature", "data") else shrink(v, blobs, limit)) for k, v in value.items()}
-        return {k: shrink(v, blobs, limit) for k, v in value.items()}
+        # (What a tool gave, by its name on the wire and in the session's file.)
+        return {k: shrink(given_once(v) if k in ("tool_use_result", "toolUseResult") else v, blobs, limit) for k, v in value.items()}
     return value
 
 

@@ -2,6 +2,8 @@
 the Claude Code that had set it, said once; what else is small stands with its class.
 Run: python3 -m unittest test.test_daemon10   (or: discover -s test -p 'test_daemon10.py')
 """
+import json
+import os
 import tempfile
 import unittest
 
@@ -340,6 +342,77 @@ class TheWordsOfAMessageAreWholeInTheLog(unittest.TestCase):
         # each, is under what one read of the log brings (tail.py: 4 MiB and one line, of 8 MiB).
         line = bridge.Log.line(t4.Talk("d10b6d").d.log, "u", {"type": "user", "uuid": "u1", "text": bridge.Said("\u4e2d" * (bridge.WORDS + 4000))})
         self.assertLess(len(line), 2 * 1024 * 1024)
+
+
+class APictureAToolReadIsInTheLogOnce(unittest.TestCase):
+    """Claude Code says a picture that a tool read twice in the answer's line (2.1.328):
+    as the image Claude is given, and as what the tool gave (`file.base64`). The first
+    is moved out into a file beside the log, which the pane shows. Nothing reads the
+    second, and it stayed in the conversation's own lines: cut as any long string,
+    60,000 letters of it in the line as it is said and 16,000 read back, for each
+    picture (5V2). It is emptied, as it is where an agent's file is read (pictures_out)."""
+
+    DATA = "QUJD" * 50000  # 200,000 letters of base64
+
+    def answer(self, key):
+        return {"type": "user", "uuid": "r1", "parent_tool_use_id": None,
+                key: {"type": "image", "file": {"base64": self.DATA, "type": "image/png", "originalSize": 150000, "dimensions": {"originalWidth": 1280}}},
+                "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": [
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": self.DATA}}]}]}}
+
+    def test_as_it_is_said_and_as_it_is_read_back(self):
+        d, _ = tb.running("d10v2a")
+        d.on_message(self.answer("tool_use_result"))
+        said = [e["d"] for e in tb.log_of(d) if e["d"].get("uuid") == "r1"][0]
+        self.assertEqual(said["tool_use_result"], {"type": "image", "file": {"base64": "", "type": "image/png", "originalSize": 150000, "dimensions": {"originalWidth": 1280}}})
+        # (The image itself as before: in a file beside the log, the line says where.)
+        source = said["message"]["content"][0]["content"][0]["source"]
+        self.assertEqual((source["data"], source["bytes"], os.path.getsize(source["path"])), ("", 150000, 150000))
+        self.assertLess(len(json.dumps(said)), 1000)
+        # Read back from the session's file.
+        entries = [tb.said_by("user", "u1", None), dict(self.answer("toolUseResult"), parentUuid="u1", sessionId="s")]
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        tb.transcript("sess-d10v2b", cwd, entries)
+        back = tb.a_daemon("d10v2b", cwd=cwd, resume="sess-d10v2b")
+        back.spawn(back.session_id)
+        read = [e["d"] for e in tb.log_of(back) if e["k"] == "h" and e["d"].get("uuid") == "r1"][0]
+        self.assertEqual((read["toolUseResult"]["file"]["base64"], read["toolUseResult"]["file"]["originalSize"], len(json.dumps(read)) < 1000), ("", 150000, True))
+
+    def test_only_what_a_tool_gave_and_only_such_bytes(self):
+        shrink = bridge.shrink
+        # What a tool gave that has no such copy is cut as any string is.
+        for given in ({"stdout": self.DATA}, {"file": {"content": self.DATA}}, {"file": {"base64": ["no", "text"]}}, {"file": "a.png"}, "said in words", None):
+            self.assertEqual(shrink({"tool_use_result": given}), {"tool_use_result": shrink(given)}, given)
+        self.assertEqual(shrink({"tool_use_result": {"file": {"base64": self.DATA, "type": "application/pdf"}}}),
+                         {"tool_use_result": {"file": {"base64": "", "type": "application/pdf"}}})
+        # The same shape in what a call was given is the call's own: an answer to its card
+        # is made whole again from the cut copy (uncut), and nothing could bring back bytes that were emptied.
+        asked = {"input": {"file": {"base64": self.DATA}, "toolUseResult": "a word"}}
+        self.assertEqual(bridge.uncut(shrink(asked), asked), asked)
+        self.assertIn("characters cut", shrink(asked)["input"]["file"]["base64"])
+
+
+class APictureThatCannotBeRead(unittest.TestCase):
+    """A picture's bytes are kept in a file beside the log, named by how its text begins.
+    The file was opened before the text was decoded: text that is no base64 left an
+    empty file there, and the next line with the same text was told that file as the
+    picture's (5V2). Nothing is written for bytes that cannot be decoded, or decode to
+    none: the line then says the size alone."""
+
+    def test_it_leaves_no_file_and_is_never_said_to_have_one(self):
+        blobs = os.path.join(tempfile.mkdtemp(prefix="mc-test-blobs-"), "blobs")
+        for data in ("A" * 4001, "QUJD" * 1000 + "Q", b"QUJD" * 1000 + b"Q", "====", "@@@@" * 500, ""):
+            for _again in (1, 2):
+                self.assertIsNone(bridge.blob_of(data, "image/png", blobs), data[:8])
+            self.assertEqual(os.listdir(blobs) if os.path.isdir(blobs) else [], [], data[:8])
+        # In a line of the log: its size, and no file.
+        shown = bridge.shrink({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "A" * 4001}}, blobs)
+        self.assertEqual(shown["source"], {"type": "base64", "media_type": "image/png", "data": "", "bytes": 3000})
+        # One that can be read is kept as before, once.
+        path = bridge.blob_of("QUJD" * 1000, "image/png", blobs)
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), b"ABC" * 1000)
+        self.assertEqual((bridge.blob_of("QUJD" * 1000, "image/png", blobs), os.listdir(blobs)), (path, [os.path.basename(path)]))
 
 
 if __name__ == "__main__":

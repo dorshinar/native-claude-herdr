@@ -9,7 +9,7 @@ import { beforeEach, test } from 'node:test';
 import { ids, setShared, shared, world } from './stubs/core.mjs';
 
 const { Agent, forgetAll } = await import('../mod/agent.js');
-const { LABEL, placeOf } = await import('../mod/standin.js');
+const { LABEL, MADE, MAKE, placeOf } = await import('../mod/standin.js');
 
 const SWITCH = 'my-claude.agent';
 const bare = id => String(id).slice(String(id).lastIndexOf('/') + 1);
@@ -225,7 +225,11 @@ test('two stand-ins for one pane (two screens made one each): the oldest stays',
       address,
       machine: null,
       state: 'live',
-      labels: { [LABEL]: bare(p.pane), 'my-claude.slot': 'slot-1' },
+      labels: {
+        [LABEL]: bare(p.pane),
+        'my-claude.slot': 'slot-1',
+        [MADE]: String(MAKE),
+      },
       created_ms,
       heard: [],
       fifo: true,
@@ -688,7 +692,7 @@ test("a block for the stand-in's address in another tab does not count as its pl
   const add = (address, labels) =>
     world.terms.set(address, { address, machine: null, state: 'live', labels, heard: [], fifo: true });
   add('t7', {});
-  add('t1', { [LABEL]: ids.pane(1), 'my-claude.slot': 'slot-1' });
+  add('t1', { [LABEL]: ids.pane(1), 'my-claude.slot': 'slot-1', [MADE]: String(MAKE) });
   world.machine(null).count = 2;
   const p = pane(null, 1);
   await world.advance(120000);

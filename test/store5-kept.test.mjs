@@ -248,7 +248,8 @@ test("a pane's draft, and what was pasted into it, are still there after another
     b2.v.composer.pastes.clear();
     b2.v.composer.savePastes();
     await app.settled();
-    assert.deepEqual(app.names(), [`draft-${a2.v.slot}`]);
+    // (The files of a conversation that was opened stay, empty: 5R3.)
+    assert.deepEqual(app.names().filter(name => app.file(name)), [`draft-${a2.v.slot}`]);
     app.again();
     const b3 = await app.pane(app.copy(), 'B');
     assert.equal(b3.v.composer.text(), '');
@@ -386,9 +387,11 @@ test("after a save of the mod's files every copy hands on its own view of the ol
       'its own conversation, none made up'
     );
     assert.equal(app.storeWrites, 0);
-    // Drawn before the app ends, a pane takes its draft from its own view too.
+    // Drawn before the app ends, a pane takes its draft from its own view too. (Another
+    // course of the same events: what the start above wrote is not there.)
     app.again();
     globalThis.__shared = {};
+    for (const name of app.names()) app.disk.files.delete(`${app.root}/data/my-claude/kept/${name}`);
     const drawn = await app.pane(newer, 'B');
     assert.equal(drawn.v.slot, 'slot-of-b');
     assert.equal(drawn.v.composer.text(), "the newer pane's draft");
@@ -534,7 +537,7 @@ test("a call the app dropped (its pane closed) holds nothing back: the next pane
     app.disk.lost.clear();
     keep.setItem('draft:s', 'of the next pane');
     await turns();
-    assert.equal(app.file('draft-s'), undefined, 'one write of a file at a time: not yet');
+    assert.equal(app.file('draft-s'), '', 'one write of a file at a time: not yet (empty since it was opened)');
     clock.now += 16000;
     keep.setItem('draft:s', 'of the next pane, a moment later');
     await turns();

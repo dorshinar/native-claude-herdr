@@ -5,16 +5,18 @@
 // and never finds its pane is one of them too, after a while (ownCopy). A pane
 // that runs does that for them (agent.js is the pane's own half; `agent` here is the
 // Agent of the pane that runs, for the calls it can make):
-// - a stand-in that says "working" is told how its conversation stands now (speakForAbsent);
+// - a stand-in that says "working", or another state than its conversation's daemon
+//   reports, is told how the conversation stands now (speakForAbsent);
 // - a pane that has no stand-in gets one (standForAbsent): after `/agent on`, which ended
 //   them all before, or after its machine started anew.
-import { panes } from 'herdr';
+import { panes, terminals } from 'herdr';
 
 import {
   DOC,
   MOD,
   backoff,
   byAge,
+  daemonsSay,
   layoutOf,
   standIns,
 } from './agentlists.js';
@@ -28,11 +30,13 @@ import {
   named,
   paneAt,
   placeOf,
+  stateOf,
   takesBlock,
 } from './standin.js';
 import { bridge, slotName } from './transport.js';
 
 const SPEAK_EVERY = 60000; // how often stand-ins of panes that do not run are spoken for
+const HEAR_EVERY = 5000; // how often the app's lists are read for a daemon that says another state than its stand-in
 const MAKE_EVERY = 5000; // how often a pane without a stand-in is looked for, while one was found
 const OWN_SOON = 60000; // how long a copy that has not found its pane yet is left to do so
 
@@ -40,7 +44,12 @@ const OWN_SOON = 60000; // how long a copy that has not found its pane yet is le
 // and what all of them need done once.
 export const copies = new Set();
 let speakAt = 0; // when stand-ins of panes that do not run are next spoken for
+let hearAt = 0; // when the app's lists are next read for them
 let speaking = null; // the Agent whose round of speaking for them is out
+// What is known of such a stand-in's daemon, by its pane's name → { claude: the machine
+// its Claude runs on, once a layout said it; pair: the two states that differed when its
+// daemon was last asked for that; at: when }.
+const heard = new Map();
 let making = null; // the Agent that is making a stand-in for a pane that does not run: one at a time
 let makingFor = null; // and the pane it is for, as the app names it
 // Such a pane, by its name → { n: how often one was tried for it, at: not again before,
@@ -50,6 +59,8 @@ const tried = new Map();
 // Everything from the start: at once after the switch came on again; and for tests, a new app.
 export function absentAnew() {
   speakAt = 0;
+  hearAt = 0;
+  heard.clear();
   speaking = null;
   making = null;
   makingFor = null;
@@ -66,6 +77,8 @@ export function absentLetGo(agent) {
   if (speaking === agent) {
     speaking = null;
     speakAt = 0;
+    hearAt = 0;
+    for (const known of heard.values()) known.at = 0;
   }
   if (making === agent) {
     making = null;
@@ -130,25 +143,69 @@ async function daemonSays(agent, claude, slot, machine) {
   return { status, lines, cwd };
 }
 
+// The two states that differ, in one word, where a stand-in says another state than its
+// conversation's daemon reports in its own terminal (`daemons`: daemonsSay); else null.
+// By the app's lists alone. Until a layout said where the stand-in's Claude runs, a
+// daemon of that name on any machine counts.
+function differing(s, name, daemons) {
+  const mine = stateOf(s.status);
+  const claude = heard.get(name)?.claude;
+  const other = (daemons.get(s.slot) ?? []).find(
+    d => (claude === undefined || d.machine === claude) && d.state !== mine
+  );
+  return other ? `${mine} ${other.state}` : null;
+}
+
 // Stand-ins of panes that do not run hear nothing: one that said "working" when the app
 // ended says so for good, and the end of its turn, or its question, never reaches the
-// person. A pane that runs speaks for them, by what each conversation's daemon says of
-// itself: once when the app has started, then every minute for as long as one still
-// says working. One call to the daemon's machine per such stand-in and round, and one
-// read of the layout per machine. ("Does not run": has no copy of its own, see ownCopy.)
+// person; one that said "idle" says so through a turn its daemon began by itself (a
+// wake-up, the end of work in the background) and through that turn's question. A pane
+// that runs speaks for them, by what each conversation's daemon says of itself:
+// - once when the app has started, then every minute for as long as one still says
+//   working;
+// - every few seconds the app's lists alone are read: a stand-in that says another
+//   state than its daemon's own terminal is asked about at once, and after that once a
+//   minute for as long as the same two states differ (a stand-in that cannot be told).
+// So at rest, where every stand-in says what its daemon says, nothing is called.
+// One call to the daemon's machine per such stand-in and round, and one read of the
+// layout per machine. ("Does not run": has no copy of its own, see ownCopy.)
 export function speakForAbsent(agent, now) {
-  if (now < speakAt || speaking) return;
-  speakAt = now + SPEAK_EVERY;
+  if (now < hearAt || speaking) return;
+  hearAt = now + HEAR_EVERY;
+  const round = now >= speakAt;
+  if (round) speakAt = now + SPEAK_EVERY;
+  const listed = terminals();
+  const daemons = daemonsSay(listed);
   const tabs = new Map(panes().map(p => [p.pane, p.tab]));
-  const absent = standIns().filter(s => {
-    if (s.status !== 'working' || !isPaneId(s.pane) || !s.slot) return false;
-    const name = named(s.machine, s.pane);
-    return !ownCopy(name, tabs.get(name) ?? null, s.slot);
-  });
+  const theirs = standIns({}, listed)
+    .filter(s => isPaneId(s.pane) && s.slot)
+    .map(s => ({ ...s, name: named(s.machine, s.pane) }));
+  // (What is known of a stand-in goes with it.)
+  const names = new Set(theirs.map(s => s.name));
+  for (const name of heard.keys()) if (!names.has(name)) heard.delete(name);
+  const absent = theirs
+    .map(s => ({ ...s, pair: differing(s, s.name, daemons) }))
+    .filter(s => {
+      const known = heard.get(s.name);
+      const due =
+        s.pair !== null &&
+        (known?.pair !== s.pair || now - known.at >= SPEAK_EVERY);
+      if (!due && !(round && s.status === 'working')) return false;
+      return !ownCopy(s.name, tabs.get(s.name) ?? null, s.slot);
+    });
   if (!absent.length) return;
   speaking = agent;
   const docs = new Map();
-  const one = async ({ machine, pane, slot }) => {
+  const one = async ({ machine, pane, slot, status, name, pair }) => {
+    // Its pane has started since the round's list was made (its tab was shown): the
+    // pane tells its stand-in itself from then on, and what the daemon said a moment
+    // ago must not be told over the pane's newer word (the pane would not say it again).
+    const started = () =>
+      agent.closed || ownCopy(name, tabs.get(name) ?? null, slot);
+    // Asked about now, however this goes: not again for the same two states within the
+    // minute (a layout that is not read, a daemon that does not answer).
+    const known = { ...heard.get(name), pair, at: Date.now() };
+    heard.set(name, known);
     if (!docs.has(machine))
       docs.set(machine, agent.core('doc.get', { name: DOC, on: machine }));
     const doc = (await docs.get(machine)).value;
@@ -158,8 +215,12 @@ export function speakForAbsent(agent, now) {
     const opened = paneAt(doc, MOD, pane)?.props;
     if (!opened) return;
     const claude = opened.machine ?? (opened.slot ? null : machine);
+    known.claude = claude;
+    if (started()) return;
     const says = await daemonSays(agent, claude, slot, machine);
-    if (says.status !== 'working') await agent.feed(machine, pane, says.lines);
+    if (started()) return;
+    if (says.status !== stateOf(status))
+      await agent.feed(machine, pane, says.lines);
   };
   // One after the other, and what fails waits for the next round.
   (async () => {

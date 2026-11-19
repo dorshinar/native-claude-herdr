@@ -47,7 +47,7 @@ const fileOf = key => `${folder()}/${key.replace(/[^A-Za-z0-9_-]/g, '-')}`;
 // copies; after a save of the mod's files they begin anew, from the files).
 const values = new Map(); // key → its text as it stands now
 const disk = new Map(); // key → what its file held when this run last read or wrote it (null: no file)
-const taken = new Set(); // keys the old storage has a text for (see `want`)
+const taken = new Set(); // keys of the conversations that were opened (see `want`)
 const read = new Set(); // slots whose files were read
 const reading = new Set(); // the reads on their way
 const writing = new Map(); // key → the write on its way: { work, since }
@@ -168,10 +168,12 @@ async function onDisk(path) {
   }
 }
 
-// What a key's file is to hold: its text; no file where there is none. But a key the old
-// storage has a text for keeps an empty file: a file is what says the old storage was
-// taken over, and without one the text of before would be back at the app's next start
-// (a draft sent long ago).
+// What a key's file is to hold: its text; no file where there is none. But a key of a
+// conversation that was opened keeps an empty file: a file is what says the old storage
+// was taken over, and without one the text of before would be back at the app's next
+// start (a draft sent long ago). Whether this copy's view of the old storage has a text
+// for the key says nothing of that: the file of the old storage is the whole view of
+// whichever copy wrote it last, as old as that copy.
 const want = key => values.get(key) || (taken.has(key) ? '' : null);
 
 async function put(key, text) {
@@ -223,7 +225,7 @@ function save(key) {
 
 // Reads what is kept for a conversation. A key that has no file yet has what the old
 // storage holds for it, as this copy sees it (the pane's own view has its own writes),
-// and a file from then on. Every caller reads for itself: a read on its way belongs to
+// and a file from then on, text or none. Every caller reads for itself: a read on its way belongs to
 // the pane that asked, and goes with it.
 function open(slot) {
   const keys = KINDS.map(kind => `${kind}:${slot}`);
@@ -232,13 +234,11 @@ function open(slot) {
     keys.map(async key => {
       const text = await onDisk(fileOf(key));
       if (!disk.has(key)) disk.set(key, text);
-      if (was.get(key)) taken.add(key);
-      if (values.has(key)) return; // written meanwhile: newer than both
-      if (text !== null) values.set(key, text);
-      else if (was.get(key)) {
-        values.set(key, was.get(key));
-        save(key);
-      }
+      taken.add(key);
+      if (values.has(key)) return void save(key); // written meanwhile: newer than both
+      if (text !== null) return void values.set(key, text);
+      if (was.get(key)) values.set(key, was.get(key));
+      save(key); // (an empty file where the pane's own view has nothing)
     })
   )
     .then(() => void read.add(slot))
@@ -249,13 +249,36 @@ function open(slot) {
 
 // A pane starts (`then`) when what is kept for its conversation was read: the box is
 // made with it. At once where this run has read it already.
+// A read that has not answered after READ_MS is asked again by the pane's clock, and
+// once more after as long: the app drops a pane's first calls now and then (LOG.md,
+// "Lost calls": nothing resolves, nothing rejects), and the pane stayed on its spinner.
+// After the last try has had its time the pane starts with nothing kept rather than
+// not at all. `then` runs once, whichever read answers; one that answers later still
+// leaves what was written meanwhile as it is (`open`).
+const READ_MS = 2000;
+const READS = 3;
 export function opened(slot, cx, then) {
   if (!on() || read.has(slot)) return then(cx);
-  const work = open(slot);
-  cx.spawn(async cx => {
-    await work;
+  let asked = 0;
+  let begun = false;
+  const begin = cx => {
+    if (begun) return;
+    begun = true;
+    again.cancel();
     then(cx);
-  });
+  };
+  const ask = cx => {
+    asked += 1;
+    const work = open(slot);
+    cx.spawn(async cx => {
+      await work;
+      begin(cx);
+    });
+  };
+  const again = cx.timer.every(READ_MS, cx =>
+    asked >= READS ? begin(cx) : ask(cx)
+  );
+  ask(cx);
 }
 
 // Read and written by key, as the app's own storage was: a conversation's keys in its

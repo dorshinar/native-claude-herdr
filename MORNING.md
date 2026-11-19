@@ -1,14 +1,26 @@
 # Where it stands
 
-Last written 2026-11-19, afternoon, during the fourth review pass. PLAN.md has the phases
+Last written 2026-11-19, evening, during the fifth review pass. PLAN.md has the phases
 and what is next, FEATURES.md the full list with status (110 done, 6 partly, 3 n/a),
 LOG.md every finding, `tools/reviews/findings.md` every review finding and what was done.
 
 ## The Mac has today's build
 
-Installed 2026-11-19 three times (13:00 commit 42eb1a8, 13:37 commit 0fa256c, 17:22 commit
-78e18a5; `tools/install.sh`), each at a moment all your conversations rested; each time
-`herdr-app check` passed and the live app's `errors` stayed empty.
+Installed 2026-11-19 five times (15:00 commit 42eb1a8, 15:37 commit 0fa256c, 17:22 commit
+78e18a5, 19:22 commit 8337669, 19:29 commit a9aa03a, by the Mac's clock;
+`tools/install.sh`), each at a moment
+all your conversations rested; each time `herdr-app check` passed and the live app's
+`errors` stayed empty. The fifth review pass found things in these builds (the ledger's
+`# Pass 5`); the last two builds have the first of its fixes: Enter answers a card only when
+pressed alone (Ctrl+Enter approved a card); a digit typed after selecting text is the
+first letter of your reply, not an answer to a waiting card; Enter held down no longer
+sends what it only picked; a restart no longer brings old drafts or
+"Back in the box" for a sent message (for a pane shown once since the install; your old
+file holds only empty drafts anyway), a sleeping conversation is not woken by the pane's
+own clock, a pane does not make up a new conversation when the app's lists are late.
+Still in it, being fixed: a message or an answer over 16,000 characters loses its middle
+after a restart of the pane's helper (Copy and "Go back" then give the cut text); a
+command run by a Claude Code in a terminal can still reach a pane's helper.
 Before it: everything of the second and third review passes, the pane as one of Herdr's
 agents, and what you asked for that day, each tried in the sandbox and in a second Herdr
 on the Mac. What you will notice:
@@ -20,8 +32,9 @@ on the Mac. What you will notice:
   storage for a mod loses records: on your window two of four tabs (wz-6174, wz-143138)
   were no longer in the file, and at the app's next start their panes would have opened
   empty, with the conversations still running behind. The records now live in the app's
-  shared state (`shared.json`, `my-claude.tabs`); all four are there. Drafts, pasted
-  pictures and a message on its way are kept one file each under
+  shared state (`shared.json`, `my-claude.tabs`); all four are there. Drafts, long
+  pasted texts (what "[Pasted text +N lines]" stands for) and a message on its way are
+  kept one file each under
   `data/my-claude/kept/`. Not yet seen live: a start of the app with this build (tested
   in the second Herdr with a pane that has props); after your next restart the four
   tabs should show their conversations.
@@ -37,7 +50,8 @@ on the Mac. What you will notice:
   `/quote auto off` stops the copying, `/quote auto` tries again.
 - **Send now** (Ctrl+Enter), **the agents' steps** in "Background work", **ghost text**,
   **Ctrl+G** (the keyboard to a waiting card and back): see below.
-- A digit answers a card only while the keyboard is not in the box and the box is empty.
+- A digit answers a card only while the keyboard is on the card (Ctrl+G brings it there
+  past a draft), or on the pane with the box empty.
 
 The layout document got one zero-size block per native tab (two writes, nothing else
 changed; compared block by block). Backups from before: on the Mac
@@ -88,7 +102,7 @@ herdr-app do tab.new --name claude --mod my-claude \
 - It is an ordinary Claude Code session: `claude --resume <id>` in a terminal continues it,
   `/resume` in the pane lists the folder's sessions (terminal ones too), `/terminal` moves
   the conversation to a terminal beside the pane.
-- The daemon behind a pane is an hc terminal on Claude's machine named `mc-<slot>`:
+- The daemon behind a pane (on screen "the pane's helper", in /status "Helper") is an hc terminal on Claude's machine named `mc-<slot>`:
   `hc read mc-<slot>` shows its short log, `hc ls` its status (working / blocked / idle),
   `hc wait mc-<slot>` waits for the turn. It stops itself when Claude is idle and nobody
   looked for 30 minutes (5 after its pane closed); after a day without a look, whatever
@@ -229,8 +243,9 @@ fixed with a test that fails without the fix (node tests 264 → 520, python 19 
   command answers a card; a `mode` sent from outside (`herdr-app do my-claude.mode`) needs
   the keyboard in the pane; bypass cannot be bound to a key. Claude's own Bash command can no longer
   talk to the pane's daemon.
-- **The card shows what you approve.** A long command or diff opens 100 lines at a time
-  with line numbers and colours, and always says how much it does not show.
+- **The card shows what you approve.** A long command or diff opens 50 lines at a time
+  on a card, 100 in a row, with line numbers and colours; the page before folds away
+  ("Show 100 lines before" brings it back), and it always says how much it does not show.
 - **One Claude Code per conversation.** /clear or /resume in a sleeping pane used to start
   two; /terminal hands over only once the first is gone, and the pane remembers the
   hand-over across a reload.
@@ -259,7 +274,8 @@ fixed with a test that fails without the fix (node tests 264 → 520, python 19 
   last; it follows the newest step while the agent runs. "Show in conversation" closes
   the sheet and brings the agent's call to the top of the conversation, folded as it
   was; "Latest" (or Shift+PgDn) goes back to the end. The wheel over the sheet scrolls
-  the sheet only. A conversation opened again later has the agents' steps too.
+  the sheet only. A conversation opened again later has the last 60 steps of each of
+  its last 40 agents, long texts cut at 2,000 characters.
 - **Ghost text.** Type `/cd`: the dim `<folder>` after it is a hint, not text (Enter sends
   only what you typed, Tab does not insert it). While the "/" list is open the rest of the
   picked name shows the same way: that is what Tab completes.
@@ -281,16 +297,16 @@ fixed with a test that fails without the fix (node tests 264 → 520, python 19 
 Eleven reviewers again, on the merged second-pass fixes; about 170 findings with what the
 fixers met on the way, fixed as before (a test that fails without the fix). One of them
 broke 531 single lines of the code in a copy to see which the tests would not notice: 167
-then, 126 of those caught since (node tests 520 → 1038, python 129 → 314). The fourth pass
-is under way: its findings are 4S, 4P, 4R, 4A, 4H, 4W, 4B, 4T in the ledger.
+then, 126 of those caught since (node tests 520 → 1440, python 129 → 503). The fourth pass
+is done (88 findings, fixed the same way); the fifth is under way: its findings are 5H,
+5R, 5S, 5A, 5D, 5W, 5P, 5Q, 5B, 5N in the ledger.
 
 - **Each row is a view of its own.** A frame of the pane on a conversation of 40 diffs
   takes 2 ms instead of 24, an idle one 1 instead of 13: a row is drawn again only when it
   changed. (A day's worth of this had a bug only a newly opened pane showed: rows stayed
   as first drawn. Found in the sandbox, fixed, tested; the Mac never had that build.)
 - **Long rows stay fast.** A row draws only so much unasked: an agent with fifteen open
-  edits, or an answer of twenty code blocks, shows the newest whole and "Show N more
-  lines" on the rest. A picture in a tool's result (a screenshot Claude read) shows.
+  edits shows the newest whole and "Show N more lines" on the rest. A picture in a tool's result (a screenshot Claude read) shows.
 - **One pager.** A long command on a card and a long block in a row page the same way, in
   the same words; a card stays inside the pane, its buttons on screen.
 - **The card shows what you approve, part two.** One endless line is drawn as marked rows
@@ -352,7 +368,15 @@ Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 piece
 
 - **Typing and keys on the Mac in your real window.** Everything keyboard-driven was
   exercised on Linux only. PgUp / PgDn are fn+↑ / fn+↓ on a Mac keyboard.
-- **Cmd+V of a screenshot**, and dropping a file on the pane.
+- **Cmd+V of a screenshot**, and dropping a file on the pane; Cmd+V with the keyboard on
+  the pane or on a card, not in the box.
+- **The first drag-select in Claude's text**: macOS asks once to allow Herdr to press the
+  copy key (Privacy & Security → Accessibility, and Automation for System Events). Only
+  you can see what it asks and whether it names Herdr.
+- **Ctrl+Enter** (Send now): since macOS 15 the system may take that key itself ("Show
+  Contextual Menu"); if nothing happens, say so.
+- **Herdr's next start**: the four native tabs should show their conversations, and no new
+  conversation should appear (best after the next install: see the top).
 - **A long real session** (`/resume` one of yours): the app interrupts a view that takes over
   about 50 ms to draw, so the transcript draws 40 rows and pages older ones. If you ever
   see "This view could not be re-rendered", tell me.
@@ -377,7 +401,7 @@ Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 piece
 - The agent: its stand-in is a real terminal (`hc ls` shows it); `pane.go` stops on it for a
   moment; 8 px gap at the tab's edge; after an app restart the status is stale until the tab
   is shown (a working one asks once a minute). Tried on the Mac in a second Herdr
-  (2026-11-19), not yet in your window. Herdr drops what is typed in the first 50 ms or so
+  (2026-11-19), and in your window since the first install. Herdr drops what is typed in the first 50 ms or so
   after an agent jump (one to three characters at a script's speed).
 - In your layout the pane frame is my-composer, which draws its head line ("my-claude") in a
   60 px band under the pane.

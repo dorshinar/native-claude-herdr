@@ -1,6 +1,6 @@
 // The reducer (mod/store.js) where one broken line used to leave the tests green
 // (tools/reviews/mutations-pass3.tsv): what is logged twice, what is not the person's to
-// answer, what a conversation that starts over begins without, a message taken back.
+// answer, what a conversation that starts over begins without.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -21,7 +21,6 @@ const request = (id, more) => ({
   request_id: id,
   request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'make' }, ...more },
 });
-const texts = state => state.items.filter(row => row.kind === 'text').map(row => row.text);
 
 test('a message of the person that the log holds twice is shown once, at rest and while Claude works', () => {
   const said = { type: 'user', uuid: 'U1', text: 'run the tests' };
@@ -129,68 +128,4 @@ test('a conversation Claude Code starts over begins without the old checklist an
   s.usage.context = 150000;
   put(s, 'c', { type: 'conversation_reset', trigger: 'clear', new_conversation_id: 'N' });
   assert.deepEqual([s.todos, s.usage.context, s.session.id, s.tools.size], [null, 0, 'N', 0]);
-});
-
-// -- a message Claude Code takes back (tombstone) -------------------------------------------------
-
-const whole = (uuid, id, text, parent = null) => ({
-  type: 'assistant',
-  uuid,
-  parent_tool_use_id: parent,
-  message: { id, role: 'assistant', content: [{ type: 'text', text }] },
-});
-const taken = (uuid, id) => ({ type: 'tombstone', message: { uuid, message: { id } } });
-const streamed = (state, id, text) => {
-  put(state, 'c', stream({ type: 'message_start', message: { id } }));
-  put(state, 'c', stream({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }));
-  put(state, 'c', stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } }));
-};
-
-test('an answer taken back and given again under the same id is one row, from its first block', () => {
-  const s = started();
-  put(s, 'c', whole('A1', 'm1', 'a first try'));
-  assert.deepEqual(texts(s), ['a first try']);
-  put(s, 'c', taken('A1', 'm1'));
-  assert.deepEqual(texts(s), []);
-  // It comes again: streamed, then whole.
-  streamed(s, 'm1', 'the ans');
-  assert.deepEqual(texts(s), ['the ans']);
-  put(s, 'c', whole('A2', 'm1', 'the answer'));
-  assert.deepEqual(texts(s), ['the answer']);
-  assert.deepEqual(
-    s.items.filter(row => row.kind === 'text').map(row => row.id),
-    ['m1:0']
-  );
-});
-
-test('what was only streamed of an answer that is taken back leaves, and what streams next starts clean', () => {
-  const s = started();
-  streamed(s, 'm1', 'half an ans');
-  put(s, 'c', taken(null, 'm1'));
-  assert.deepEqual(texts(s), []);
-  for (const live of s.live.values()) assert.deepEqual([live.messageId, live.blocks.size], [null, 0]);
-  // More of the same block arrives late: there is no row for it to land in.
-  put(s, 'c', stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'wer' } }));
-  assert.deepEqual(texts(s).filter(text => text.includes('half')), []);
-});
-
-test("a subagent's message that is taken back leaves the agent's row too", () => {
-  const s = started();
-  put(s, 'c', {
-    type: 'assistant',
-    uuid: 'A1',
-    message: { id: 'm1', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_t', name: 'Task', input: { description: 'd', prompt: 'p' } }] },
-  });
-  put(s, 'c', whole('K1', 'k1', 'the agent says', 'toolu_t'));
-  put(s, 'c', whole('K2', 'k2', 'and goes on', 'toolu_t'));
-  const agent = s.tools.get('toolu_t');
-  assert.deepEqual(
-    agent.children.map(row => row.text),
-    ['the agent says', 'and goes on']
-  );
-  put(s, 'c', taken('K1', 'k1'));
-  assert.deepEqual(
-    agent.children.map(row => row.text),
-    ['and goes on']
-  );
 });

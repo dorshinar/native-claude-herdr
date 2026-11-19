@@ -698,19 +698,45 @@ def when_ms(stamp):
 
 def schedule_word(e, content, calls):
     """What one entry of a session's file says of the session's schedules, or None: the
-    answer to a call that makes a schedule or ends one, as (the tool, what it gave), or
-    ("woke", None) where a loop's wake-up came. `calls`: such calls as the file has had
-    so far and no answer to, by their ids. (See Daemon.scheduled.)"""
+    answer to a call that makes a schedule or ends one, as (the tool, what it gave, the
+    command the call named: a loop's, see loop_command), or ("woke", None, None) where a
+    loop's wake-up came. `calls`: such calls as the file has had so far and no answer
+    to, by their ids. (See Daemon.scheduled.)"""
     if e.get("wakeupSource") == "loop_wakeup":
-        return "woke", None
+        return "woke", None, None
     for block in content if isinstance(content, list) else ():
         if not isinstance(block, dict):
             continue
         if block.get("type") == "tool_use" and block.get("name") in SCHEDULE_CALLS:
-            calls[block.get("id")] = block["name"]
+            calls[block.get("id")] = block["name"], loop_command(block)
         elif block.get("type") == "tool_result" and block.get("tool_use_id") in calls:
-            return calls.pop(block["tool_use_id"]), e.get("toolUseResult")
+            tool, command = calls.pop(block["tool_use_id"])
+            return tool, e.get("toolUseResult"), command
     return None
+
+
+def loop_command(block):
+    """The command a loop comes again with, as its ScheduleWakeup call names it (`prompt`:
+    the person's "/loop …" line, by the loop's own instructions), or None."""
+    prompt = (block.get("input") or {}).get("prompt") if isinstance(block.get("input"), dict) else None
+    return prompt if isinstance(prompt, str) and prompt else None
+
+
+def loop_left(pending, tool, result, prompt):
+    """A loop's next wake-up as one more word on the schedules leaves it (see
+    schedule_word): (the time it is set for, the loop's command), or None. `pending`:
+    how it stood before. The rules are Daemon.schedule_said's and Daemon.woke's, for a
+    file read in order: a wake-up that came is over, and so is the loop unless its turn
+    set another; an answer that is no such thing (the call failed) changes nothing."""
+    if tool == "woke":
+        return None
+    if not isinstance(result, dict):
+        return pending
+    if tool == "ScheduleWakeup":
+        return None if result.get("stopped") or not result.get("scheduledFor") else (result["scheduledFor"], prompt)
+    if tool == "CronDelete" and result.get("endedLoopWakeup"):
+        return None
+    return pending
 
 
 def read_history(path, limit=600, leaf=None):
@@ -2326,6 +2352,9 @@ KEPT = {kind: how for how, kinds in (
         "c result", "c system model_fallback", "c system model_refusal_fallback", "c system model_refusal_no_fallback",
         "c system model_consent_fallback", "b bash_done", "b for_message",
         "c system informational", "c system agents_killed", "c system permission_retry",
+        # That a loop stopped because the Claude Code that had its next wake-up ended (see
+        # Daemon.loop_ended): no file says so, and the person waits for the wake-up.
+        "b loop_lost",
     )),
     # By the same rule: what Claude Code wrote to memory and what it gave Claude from it
     # (the file keeps the second as an attachment that is no row), its summary of what
@@ -2770,6 +2799,7 @@ class Daemon:
         # wake-up of a loop, or a schedule's id; each with the time (ms) it is waited for until.
         self.wakes = {}
         self.wake_calls = {}  # the calls that make a schedule or end one and are not answered yet: id -> tool
+        self.loop_prompt = None  # the command the loop comes again with, as its last ScheduleWakeup call named it
         self.compacted = False  # the conversation was compacted since the context's size was last asked
         # What the session had cost when the daemon last heard: as its file says when it is
         # picked up (Claude Code goes on from that), then at each turn's end (see `result`).
@@ -2875,6 +2905,17 @@ class Daemon:
         # came: no newer build replaced the daemon meanwhile.)
         for name in [name for name, until in self.wakes.items() if name != "loop" and until <= now + 60000]:
             del self.wakes[name]
+
+    def loop_ended(self):
+        """The Claude Code that had a loop's next wake-up is gone, and the loop with it:
+        no Claude Code started on the conversation has that wake-up (see `scheduled`),
+        and nothing said so: the pane showed "Wake up … in 20m" and the person waited.
+        Said once, as a row that stays behind the message it came after (`loop_lost`:
+        the time the wake-up was set for, and the command the loop comes again with,
+        for the pane to name). The wake-up holds the daemon no longer."""
+        due = self.wakes.pop("loop", None)
+        if due:
+            self.note("loop_lost", due=due, prompt=self.loop_prompt)
 
     def report(self, state, kind=None):
         """Tells herdr-core how the session stands (OSC 7501), as agents in terminals do:
@@ -3520,10 +3561,12 @@ class Daemon:
         if note == self.note:
             # What Claude Code picks up with the conversation (see `scheduled`), as its
             # file says it in order: made, cancelled, listed, a loop's wake-up come.
-            for tool, result, stamp in extras.get("schedules") or ():
+            pending = None  # a loop's next wake-up, where the file's last word on it leaves it set
+            for tool, result, prompt, stamp in extras.get("schedules") or ():
                 # (Not a loop's next wake-up: no Claude Code started here has it. See `scheduled`.)
                 if tool not in ("woke", "ScheduleWakeup"):
                     self.schedule_said(tool, result, when_ms(stamp))
+                pending = loop_left(pending, tool, result, prompt)
             self.cost = cost or 0.0
         elif self.cost > (cost or 0):
             cost = self.cost
@@ -3531,6 +3574,16 @@ class Daemon:
         note("history_end", session_id=session_id, title=title, cost=cost,
              color=(extras.get("agent-color") or {}).get("agentColor"))
         if note == self.note:
+            # The loop that wake-up was to go on with is over (see loop_ended), and a
+            # daemon that was killed said nothing as it went; nor did the terminal or
+            # the other pane a conversation comes from. Said here, behind the last
+            # message. Not where the log has it there already (it was read back just
+            # now), and not where the conversation went on past the wake-up's time:
+            # that loop was lost at an earlier end, which said so or is long ago.
+            last = when_ms(entries[-1].get("timestamp")) if entries else None
+            if (pending and (last is None or last < pending[0] + WAKE_LATE_S * 1000)
+                    and not any(line.get("type") == "loop_lost" and line.get("due") == pending[0] and uuid in has for uuid, line, _ in self.turns)):
+                self.note("loop_lost", due=pending[0], prompt=pending[1])
             # What was read back into the log as it stands is what a log that starts
             # over would hold again: not what it grew by. What the log held before it
             # is. (The log began at nothing: a long conversation read back at a
@@ -3795,6 +3848,7 @@ class Daemon:
             self.pending.clear()
             self.unanswered()
             self.note("exit", code=code, session_id=self.session_id)
+            self.loop_ended()
             self.report("idle" if code == 0 else "error")
             self.say("claude exited with %s" % code)
             self.save()
@@ -3850,6 +3904,8 @@ class Daemon:
                     continue
                 if block.get("type") == "tool_use" and block.get("name") in SCHEDULE_CALLS:
                     self.wake_calls[block.get("id")] = block["name"]
+                    if block["name"] == "ScheduleWakeup":
+                        self.loop_prompt = loop_command(block)
                     for old in list(self.wake_calls)[:-50]:
                         del self.wake_calls[old]
                 elif block.get("type") == "tool_result" and block.get("tool_use_id") in self.wake_calls:

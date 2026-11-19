@@ -1,0 +1,268 @@
+"""The daemon after what the fifth pass's fixers left: a loop whose next wake-up went with
+the Claude Code that had set it, said once; what else is small stands with its class.
+Run: python3 -m unittest test.test_daemon10   (or: discover -s test -p 'test_daemon10.py')
+"""
+import tempfile
+import unittest
+
+# The run's temporary state folder and Claude config, and the helpers, are test_bridge's.
+import test_bridge as tb
+import test_daemon4 as t4
+import test_daemon7 as t7
+import test_daemon8 as t8
+
+bridge = tb.bridge
+
+MIN = 60000
+
+
+def lost(d_or_lines):
+    """What a log says of loops that stopped: each `loop_lost` line without its type."""
+    lines = d_or_lines if isinstance(d_or_lines, list) else tb.log_of(d_or_lines)
+    return [{k: v for k, v in e["d"].items() if k != "type"} for e in lines if e["k"] == "b" and e["d"].get("type") == "loop_lost"]
+
+
+def read_back(d):
+    """A log's lines from the last time it began the conversation anew (a daemon's start,
+    a Claude Code started again) to that start, in few words: what a pane shows."""
+    said = [t4.what(e) for e in tb.log_of(d)]
+    said = said[max([i for i, word in enumerate(said) if word == "b reset"] or [0]):]
+    return said[:said.index("b spawn") + 1]
+
+
+class ALoopsWakeUpThatWentWithItsClaudeCode(unittest.TestCase):
+    """A loop that paces itself (`/loop` with no interval) lives on by its next wake-up,
+    which the Claude Code that set it holds: no Claude Code started on the conversation
+    afterwards has it (seen with 2.1.328, see ALoopsWakeUpAfterAStart in test_daemon9b).
+    So the loop is over at every restart of Claude Code and whenever it ends, and nothing
+    said so: the pane showed the loop's last "Wake up … in 20m" and the person waited for
+    it (5V1). The daemon knows the wake-up that is waited for; when the Claude Code that
+    has it ends, it says `loop_lost` in the log, with the time the wake-up was set for
+    and the command the loop comes again with (the call's `prompt`). The line is kept as a
+    row is (EACH): read back behind the message it came after, once."""
+
+    def looping(self, slot, prompt="/loop check the deploy"):
+        """A conversation whose last turn set a loop's next wake-up, on the wire and in its file."""
+        talk = t4.Talk(slot)
+        talk.turn()
+        talk.begins()
+        due = bridge.now_ms() + 20 * MIN
+        made = t7.call("ScheduleWakeup", "toolu_w1", delaySeconds=1200, reason="again later", prompt=prompt)
+        answer = t7.answered("toolu_w1", {"scheduledFor": due, "clampedDelaySeconds": 1200, "wasClamped": False})
+        last = {"type": "assistant", "uuid": "a-last", "parent_tool_use_id": None,
+                "message": {"id": "msg-last", "role": "assistant", "model": "claude-x", "content": [{"type": "text", "text": "tick"}]}}
+        for said in (made, answer, last):
+            talk.says(said)
+            talk.written(dict(said, parentUuid=talk.file[-1]["uuid"], toolUseResult=said.get("tool_use_result"), timestamp=t8.stamp(bridge.now_ms())))
+        talk.ends()
+        return talk, due
+
+    def restart(self, d, **how):
+        d.started[-1].working = False
+        self.assertEqual(d.handle(dict({"op": "restart", "resume": True, "reason": "restart"}, **how))["ok"], True)
+
+    def test_a_restart_says_that_the_loop_stopped_and_the_conversation_read_back_has_it_once(self):
+        talk, due = self.looping("d10v1a")
+        d = talk.d
+        self.assertEqual((d.wakes, lost(d)), ({"loop": due}, []))
+        self.restart(d)
+        said = [t4.what(e) for e in talk.lines()]
+        # As Claude Code ended, …
+        self.assertEqual(said[said.index("b exit"):][:3], ["b exit", "b loop_lost", "b reset"])
+        self.assertEqual(lost(d)[0], {"due": due, "prompt": "/loop check the deploy"})
+        # … and in the conversation read back: behind the message it came after.
+        back = read_back(d)
+        self.assertEqual(back[back.index("h assistant a-last"):], ["h assistant a-last", "c result success", "b loop_lost", "b history_end", "b spawn"])
+        self.assertEqual((d.wakes, d.scheduled), ({}, False))
+        # Started once more, with nothing said since: the same line, not a second one.
+        self.restart(d)
+        self.assertEqual([word for word in read_back(d) if word == "b loop_lost"], ["b loop_lost"])
+        self.assertEqual(len(lost(d)), 3)  # (as it was said, and read back twice)
+
+    def test_so_does_a_claude_code_that_ends_by_itself_and_the_daemon_holds_nothing_for_the_loop_any_more(self):
+        talk, due = self.looping("d10v1b")
+        d = talk.d
+        self.assertEqual((d.scheduled, d.rests()), (True, False))
+        d.started[-1].end(1)
+        self.assertTrue(tb.until(lambda: d.state == "exited"))
+        self.assertEqual((lost(d), d.wakes, d.scheduled, d.meta()["scheduled"], d.rests()),
+                         ([{"due": due, "prompt": "/loop check the deploy"}], {}, False, False, True))
+        said = [t4.what(e) for e in talk.lines()]
+        self.assertEqual(said[-2:], ["b exit", "b loop_lost"])
+        # The next message wakes Claude Code: the line is read back, and not said anew.
+        self.assertTrue(d.wake())
+        back = read_back(d)
+        self.assertEqual((back.count("b loop_lost"), back.index("b loop_lost") < back.index("b history_end")), (1, True))
+
+    def test_the_daemon_that_comes_next_reads_it_from_the_log_and_does_not_say_it_anew(self):
+        talk, due = self.looping("d10v1c")
+        self.restart(talk.d)
+        talk.d.lock.close()
+        d = tb.a_daemon(talk.d.slot, cwd=talk.d.cwd, resume=talk.session)
+        d.spawn(d.session_id)
+        back = read_back(d)
+        self.assertEqual(back[back.index("h assistant a-last"):], ["h assistant a-last", "c result success", "b loop_lost", "b history_end", "b spawn"])
+        self.assertEqual(lost(d), [{"due": due, "prompt": "/loop check the deploy"}])
+
+    def test_a_loop_begun_again_and_lost_again_is_said_again(self):
+        # (The line of the first one stands in the conversation: it is no word on the second.)
+        talk, due = self.looping("d10v1i")
+        d = talk.d
+        self.restart(d)
+        later = due + 10 * MIN
+        made = t7.call("ScheduleWakeup", "toolu_w2", delaySeconds=1800, prompt="/loop check the deploy")
+        answer = t7.answered("toolu_w2", {"scheduledFor": later, "clampedDelaySeconds": 1800, "wasClamped": False})
+        for said in (made, answer):
+            talk.says(said)
+            talk.written(dict(said, parentUuid=talk.file[-1]["uuid"], toolUseResult=said.get("tool_use_result"), timestamp=t8.stamp(bridge.now_ms())))
+        # The daemon is killed: it says nothing, and the next one reads the file.
+        d.lock.close()
+        d = tb.a_daemon(d.slot, cwd=d.cwd, resume=talk.session)
+        d.spawn(d.session_id)
+        back = read_back(d)
+        self.assertEqual(back[back.index("h assistant a-last"):],
+                         ["h assistant a-last", "c result success", "b loop_lost", "h assistant c-toolu_w2", "h user r-toolu_w2", "b history_end", "b loop_lost", "b spawn"])
+        self.assertEqual([one["due"] for one in lost(d)], [due, later])
+
+    def test_a_loop_that_was_ended_or_whose_wake_up_came_leaves_nothing_to_say(self):
+        for name, more in (
+                ("ended", [t7.call("ScheduleWakeup", "toolu_w2", stop=True),
+                           t7.answered("toolu_w2", {"scheduledFor": 0, "clampedDelaySeconds": 0, "wasClamped": False, "stopped": True})]),
+                ("its wake-up came, and the turn set no other", None),
+                ("its wake-up was cancelled", [t7.call("CronDelete", "toolu_d1", id="1c1c1c1c"), t7.answered("toolu_d1", {"id": "1c1c1c1c", "endedLoopWakeup": True})])):
+            talk, due = self.looping("d10v1d%d" % len(tb.MADE))
+            d = talk.d
+            talk.says(*(more or [t7.woke("loop_wakeup", scheduled_for=due)]))
+            d.started[-1].end(0)
+            self.assertTrue(tb.until(lambda: d.state == "exited"), name)
+            self.assertEqual(lost(d), [], name)
+        # Nor does a Claude Code that never had a loop, or has a schedule alone.
+        d, claude = tb.running("d10v1e")
+        d.on_message(t7.call("CronCreate", "toolu_c1", cron="*/5 * * * *", prompt="check"))
+        d.on_message(t7.answered("toolu_c1", {"id": "ab12cd34", "humanSchedule": "every 5 minutes", "recurring": True}))
+        claude.end(0)
+        self.assertTrue(tb.until(lambda: d.state == "exited"))
+        self.assertEqual((lost(d), sorted(d.wakes)), ([], ["ab12cd34"]))
+
+    def test_the_command_is_the_last_calls_and_a_new_claude_code_knows_none(self):
+        talk, due = self.looping("d10v1f")
+        d = talk.d
+        self.assertEqual(d.loop_prompt, "/loop check the deploy")
+        self.restart(d)
+        self.assertIsNone(d.loop_prompt)
+        # A call that names no command (or something that is no text): none is said.
+        later = bridge.now_ms() + 5 * MIN
+        d.on_message(t7.call("ScheduleWakeup", "toolu_w5", delaySeconds=300, prompt=["no", "text"]))
+        d.on_message(t7.answered("toolu_w5", {"scheduledFor": later, "clampedDelaySeconds": 300}))
+        d.started[-1].end(0)
+        self.assertTrue(tb.until(lambda: d.state == "exited"))
+        self.assertEqual(lost(d)[-1], {"due": later, "prompt": None})
+
+    def test_a_log_that_starts_over_under_the_claude_code_that_runs_says_nothing(self):
+        talk, due = self.looping("d10v1g")
+        d = talk.d
+        with t4.quiet():
+            self.assertTrue(d.log_over())
+        self.assertEqual((lost(d), d.wakes), ([], {"loop": due}))
+
+    def test_a_conversation_gone_back_to_before_the_note_has_it_behind_its_last_message(self):
+        # (The line stands behind the message it came after, and that one is no longer
+        # of the conversation: the wake-up is, so the start says it where it now ends.)
+        talk, due = self.looping("d10v1h")
+        d = talk.d
+        self.restart(d)
+        d.started[-1].working = False
+        self.assertTrue(d.start_over(d.session_id, "rewind", at="r-toolu_w1"))
+        back = read_back(d)
+        self.assertEqual(back[back.index("b history_begin") + 1:], ["h user u1", "h assistant a1", "c result success", "h user u2",
+                                                                     "h assistant c-toolu_w1", "h user r-toolu_w1", "b history_end", "b loop_lost", "b spawn"])
+        # Gone back to before the loop began: no loop of this conversation stopped.
+        d.started[-1].working = False
+        self.assertTrue(d.start_over(d.session_id, "rewind", at="a1"))
+        self.assertNotIn("b loop_lost", read_back(d))
+
+    def test_the_table_keeps_it_as_a_row_behind_its_message(self):
+        self.assertEqual(bridge.kept("b", {"type": "loop_lost", "due": 1}), (bridge.EACH, "b loop_lost"))
+
+
+class ALoopsWakeUpTheFileLeavesSet(unittest.TestCase):
+    """A daemon that was killed (the machine restarted, its memory guard) says nothing as
+    it goes, and a conversation may come from a terminal or another pane. So a start on
+    a conversation reads from its file whether a loop's wake-up was still set where the
+    file ends (the answers of the schedule calls, in order: see loop_left), and says
+    `loop_lost` behind the last message: unless the log the daemon before left has said it
+    there already, or the conversation went on past the wake-up's time (it was lost at an
+    earlier end, which said it or is long ago) (5V1)."""
+
+    def picked_up(self, slot, kept, **opts):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        tb.transcript("sess-" + slot, cwd, kept.entries)
+        d = tb.a_daemon(slot, cwd=cwd, resume="sess-" + slot, **opts)
+        d.spawn(d.session_id)
+        return d
+
+    def after(self, kept, role, uuid, at):
+        """One more message in the file, written at that time."""
+        return kept.add(dict(tb.said_by(role, uuid, None), timestamp=t8.stamp(at)))
+
+    def test_a_start_says_that_the_loop_stopped_behind_the_conversations_last_message(self):
+        now = bridge.now_ms()
+        kept = t8.Kept().call("toolu_w1", "ScheduleWakeup", {"scheduledFor": now + 20 * MIN, "clampedDelaySeconds": 1200}, now - MIN, prompt="/loop check")
+        d = self.picked_up("d10v1m", self.after(kept, "assistant", "a9", now - MIN))
+        self.assertEqual(read_back(d)[-4:], ["h assistant a9", "b history_end", "b loop_lost", "b spawn"])
+        self.assertEqual(lost(d), [{"due": now + 20 * MIN, "prompt": "/loop check"}])
+        self.assertEqual([(uuid, line["type"]) for uuid, line, _ in d.turns], [("a9", "loop_lost")])
+        # (And as before: the wake-up holds nothing in the daemon.)
+        self.assertEqual((d.wakes, d.scheduled), ({}, False))
+        # The daemon after it reads the line from this log: behind its message, not anew.
+        d.lock.close()
+        d = tb.a_daemon("d10v1m", cwd=d.cwd, resume="sess-d10v1m")
+        d.spawn(d.session_id)
+        self.assertEqual(read_back(d)[-4:], ["h assistant a9", "b loop_lost", "b history_end", "b spawn"])
+
+    def test_what_the_file_says_last_of_the_loop_decides(self):
+        now = bridge.now_ms()
+        set_ = {"scheduledFor": now + 20 * MIN, "clampedDelaySeconds": 1200}
+        loop = lambda: t8.Kept().call("toolu_w1", "ScheduleWakeup", set_, now - 2 * MIN, prompt="/loop check")  # noqa: E731
+        for name, kept, said in (
+                ("ended", loop().call("toolu_w2", "ScheduleWakeup", {"scheduledFor": 0, "stopped": True}, now - MIN, stop=True), []),
+                ("no time was set", loop().call("toolu_w2", "ScheduleWakeup", {"scheduledFor": 0}, now - MIN), []),
+                ("the wake-up came", loop().woke("loop_wakeup", now - MIN), []),
+                ("the wake-up was cancelled", loop().call("toolu_d1", "CronDelete", {"id": "1c1c1c1c", "endedLoopWakeup": True}, now - MIN), []),
+                ("another schedule was cancelled", loop().call("toolu_d1", "CronDelete", {"id": "ffffffff"}, now - MIN), [now + 20 * MIN]),
+                ("a schedule was made beside it", loop().call("toolu_c1", "CronCreate", t8.every("aa"), now - MIN), [now + 20 * MIN]),
+                ("a call that failed", loop().call("toolu_w2", "ScheduleWakeup", "Error: refused", now - MIN), [now + 20 * MIN]),
+                ("set again by the turn a wake-up began", loop().woke("loop_wakeup", now - MIN)
+                 .call("toolu_w2", "ScheduleWakeup", {"scheduledFor": now + 30 * MIN}, now - MIN, prompt="/loop check"), [now + 30 * MIN]),
+                ("no loop at all", t8.Kept().call("toolu_c1", "CronCreate", t8.every("aa"), now - MIN), [])):
+            d = self.picked_up("d10v1n%d" % len(tb.MADE), kept)
+            self.assertEqual([one["due"] for one in lost(d)], said, name)
+
+    def test_a_conversation_that_went_on_past_the_wake_ups_time_is_told_nothing(self):
+        now = bridge.now_ms()
+        late = bridge.WAKE_LATE_S * 1000
+        for name, written, said in (("a little after it: it may yet have come", now - 60 * MIN + late - 1000, 1),
+                                    ("long after it", now - 60 * MIN + late + 1000, 0)):
+            kept = t8.Kept().call("toolu_w1", "ScheduleWakeup", {"scheduledFor": now - 60 * MIN}, now - 80 * MIN, prompt="/loop check")
+            d = self.picked_up("d10v1o%d" % len(tb.MADE), self.after(kept, "assistant", "a9", written))
+            self.assertEqual(len(lost(d)), said, name)
+
+    def test_a_new_conversation_and_a_copy_of_the_moment(self):
+        # A start on no conversation reads no file.
+        d, _ = tb.running("d10v1p")
+        self.assertEqual(lost(d), [])
+
+    def test_what_one_more_word_of_the_file_leaves_of_the_wake_up(self):
+        left = bridge.loop_left
+        had = (5, "/loop a")
+        self.assertEqual([left(had, "ScheduleWakeup", {"scheduledFor": 7}, "/loop b"), left(None, "ScheduleWakeup", {"scheduledFor": 7}, None),
+                          left(had, "ScheduleWakeup", {"scheduledFor": 7, "stopped": True}, "/loop b"), left(had, "ScheduleWakeup", {}, "/loop b"),
+                          left(had, "ScheduleWakeup", "Error", "/loop b"), left(had, "woke", None, None),
+                          left(had, "CronDelete", {"id": "x", "endedLoopWakeup": True}, None), left(had, "CronDelete", {"id": "x"}, None),
+                          left(had, "CronDelete", "Error", None), left(had, "CronCreate", {"id": "x", "scheduledFor": 9, "endedLoopWakeup": True}, "p"),
+                          left(had, "CronList", {"jobs": []}, None)],
+                         [(7, "/loop b"), (7, None), None, None, had, None, None, had, had, had, had])
+
+
+if __name__ == "__main__":
+    unittest.main()

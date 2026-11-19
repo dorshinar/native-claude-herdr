@@ -2570,6 +2570,12 @@ function fromBridge(state, d, at) {
       run.state = 'stopped';
       return;
     }
+    case 'loop_lost':
+      // A loop that paces itself goes on by its next wake-up, and the Claude Code that had
+      // it is gone: no other takes it over. The daemon says so once, as that one ends (or
+      // from the session's file, when it was not there to see it); the row stays behind
+      // its message. (The loop's last row still reads "Wake up … in 20m".)
+      return void note(state, at, 'warning', loopLost(d.prompt), 'loop');
     case 'bridge_exit': {
       // The daemon is over, Claude Code with it (said or not: a machine that restarted
       // says nothing), and so is a `!` command, which the daemon runs itself.
@@ -2591,6 +2597,22 @@ function fromBridge(state, d, at) {
     }
     default:
   }
+}
+
+// What the person lost with a loop that stopped, and the way back: its command sent
+// again. Named when it is the loop's own line (Claude names it in each wake-up it sets:
+// anything else sent again would run once and start no loop) and short enough for a row.
+function loopLost(prompt) {
+  const command =
+    typeof prompt === 'string' &&
+    /^\/loop(\s|$)/.test(prompt) &&
+    prompt.length <= 200 &&
+    !prompt.includes('\n')
+      ? prompt
+      : null;
+  return `The loop stopped: its next wake-up was lost when Claude Code stopped or was restarted. To start it again, send${
+    command ? `: ${unhidden(command)}` : ' its /loop command again.'
+  }`;
 }
 
 // -- transcript history -------------------------------------------------------------------------

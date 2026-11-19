@@ -271,11 +271,10 @@ def limits():
 
 def signals():
     """What Claude Code says of the session beside its answers: a conversation it starts
-    over itself (type.conversation_reset), a partial answer it takes back (type.tombstone),
-    a notification for the system (type.os_notification), /goal's checks (type.active_goal)
-    and a side question that is tried again (system.control_request_progress).
-    The message inside a tombstone has no schema of its own yet: the one here is shaped as
-    Claude Code's own record of an assistant message (uuid, and the API's message in it)."""
+    over itself (type.conversation_reset), a response it stopped reading (the
+    `abandoned_blocks` of type.stream_event, on the `message_stop` Claude Code writes for
+    it), /goal's checks (type.active_goal: written by remote sessions only, today) and a
+    side question that is tried again (system.control_request_progress)."""
     new = "00000000-0000-4000-8000-0000000000bb"
     log = Log()
     log.init(mode="plan")
@@ -295,13 +294,12 @@ def signals():
                                                  "model": log.model, "content": []}})
     stream({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
     stream({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Moving the fir"}})
-    log.c({"type": "tombstone", "session_id": new,
-           "message": {"type": "assistant", "uuid": log._id("d0000000"),
-                       "message": {"id": partial, "type": "message", "role": "assistant", "model": log.model,
-                                   "content": [{"type": "text", "text": "Moving the fir"}]}}})
+    # The stream stalled: Claude Code closes the response itself, and says that its blocks
+    # from the first on will get no message. The same request follows, whole.
+    log.c({"type": "stream_event", "parent_tool_use_id": None, "event": {"type": "message_stop"},
+           "api_message_id": partial, "abandoned_blocks": {"api_message_id": partial, "from_block_index": 0},
+           "session_id": new}, 60)
     log.say("Moving the first table.", **here)
-    log.c({"type": "os_notification", "message": "The migration finished: 12 tables moved.",
-           "notification_type": "push", "session_id": new}, 4000)
     log.say("All 12 tables are moved; one warning is left.", **here)
     log.result(**here)
     # /goal: a hook looks each time Claude would stop, and sends it on until the goal is met.

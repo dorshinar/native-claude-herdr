@@ -319,17 +319,8 @@ function fromClaude(state, d, at) {
     }
     case 'keep_alive':
       return;
-    case 'tombstone': {
-      // Claude Code takes a message back (what was streamed of an answer that is then
-      // asked for again, whole): its rows leave the transcript.
-      const taken = d.message ?? {};
-      return withdraw(state, taken.uuid ?? null, taken.message?.id ?? null);
-    }
-    case 'os_notification':
-      // What a terminal hands to the system's notifications (a tool that tells the person
-      // something): one of Herdr's here, like Claude Code's own.
-      toast(state, { key: `os${state.seq}`, text: d.message, at, timeout: 8000 });
-      return;
+    // (Its schema is a message like any other, with this shape. Claude Code writes it
+    // only in a remote session today: a local one says nothing of /goal's checks.)
     case 'active_goal':
       return goal(state, d.value ?? null, at);
     case 'conversation_reset':
@@ -423,6 +414,20 @@ function stream(state, d, at) {
     return;
   }
   if (ev.type === 'message_stop') {
+    // Claude Code closed a response it stopped reading (its stream failed, stalled or
+    // ended early) and says which blocks will get no message: what was drawn of them
+    // leaves the transcript, or it would stand above the next try, which says it again.
+    // Not after the person's own Stop: there no other try follows, and what was written
+    // until then is what they were reading.
+    const cut = d.abandoned_blocks;
+    if (cut && !state.run.stopping) {
+      const gone = new Set();
+      for (const [index, row] of live.blocks)
+        if (index >= (cut.from_block_index ?? 0) && !row.final) gone.add(row);
+      takeOut(state, gone);
+    }
+    // (What stays of a response cut short is closed where it stands: no message follows.)
+    if (cut) settle(state, parent, at);
     if (!parent) {
       state.run.streaming = false;
       state.run.tokensBefore = state.run.tokens;
@@ -439,16 +444,22 @@ function stream(state, d, at) {
 function settle(state, parent, at) {
   const live = state.live.get(parent || '');
   if (!live) return;
+  const empty = new Set();
   for (const row of live.blocks.values()) {
     if (!row.streaming) continue;
     row.streaming = false;
     if (row.kind === 'thinking' && !row.ms) row.ms = Math.max(0, at - (row.at ?? at));
     // A call whose input never came whole was never made.
     if (row.kind === 'tool' && row.state === 'streaming') row.state = 'interrupted';
+    // An answer that began and of which no word came (the stream broke off at once; or
+    // a pane that opened later was given only where the block began): nothing to show.
+    // (A thought is something without its words: they may be withheld.)
+    if (row.kind === 'text' && !row.final && !row.text) empty.add(row);
     touch(row);
     if (parent) touch(state.tools.get(parent) ?? row);
   }
   live.blocks = new Map();
+  takeOut(state, empty);
 }
 
 // A turn begins: the clock for the working line.
@@ -1527,20 +1538,9 @@ function retract(state, uuid) {
   }
 }
 
-// Takes a message's rows out of the transcript, wherever they are: the blocks that came
-// whole are known by the message's uuid, what was only streamed so far by the API's id.
-function withdraw(state, uuid, mid) {
-  const gone = new Set();
-  for (const row of state.byId.values())
-    if ((uuid && row.wire === uuid) || (mid && row.id.startsWith(`${mid}:`))) gone.add(row);
-  for (const live of state.live.values()) {
-    if (!mid || live.messageId !== mid) continue;
-    for (const row of live.blocks.values()) gone.add(row);
-    live.messageId = null;
-    live.blocks = new Map();
-  }
-  // What comes in its place under the same id starts at its first block again.
-  if (mid) state.blockCount.delete(mid);
+// Takes rows out of the transcript, wherever they are (Claude's own, or inside an agent's
+// call).
+function takeOut(state, gone) {
   if (!gone.size) return;
   state.items = state.items.filter(row => !gone.has(row));
   for (const row of gone) {

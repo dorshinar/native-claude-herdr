@@ -1098,41 +1098,96 @@ const started = () => {
 const streamed = (state, event) => feed(state, { type: 'stream_event', event });
 const texts = state => state.items.map(row => row.text ?? row.name);
 
-test('a message Claude Code takes back leaves the transcript: what was streamed of it, and its finished blocks', () => {
+// The response's stream is closed by Claude Code itself: `cut` is what it says of the
+// blocks that will get no message (the schema's `abandoned_blocks`).
+const stopped = (state, cut, more = {}) =>
+  feed(state, { type: 'stream_event', event: { type: 'message_stop' }, ...(cut ? { abandoned_blocks: cut } : {}), ...more });
+const halfAnAnswer = (state, id = 'msg_1') => {
+  streamed(state, { type: 'message_start', message: { id } });
+  streamed(state, { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } });
+  streamed(state, { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Let me see' } });
+  streamed(state, { type: 'content_block_stop', index: 0 });
+  streamed(state, { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } });
+  streamed(state, { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Half an ans' } });
+  streamed(state, { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'toolu_1', name: 'Bash' } });
+};
+const kinds = state => state.items.filter(row => row.kind !== 'turn').map(row => row.text ?? row.name ?? row.kind);
+
+test('a response Claude Code stopped reading (its stream failed or stalled): the blocks that will get no message leave the transcript, and the next try stands alone', () => {
+  // All of it: nothing of the response had come whole.
   const state = started();
-  streamed(state, { type: 'message_start', message: { id: 'msg_1' } });
-  streamed(state, { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
-  streamed(state, { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Half an ans' } });
-  streamed(state, { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_1', name: 'Bash' } });
-  assert.deepEqual(texts(state), ['Half an ans', 'Bash']);
-  // The stream broke off and the answer is asked for again, whole: the partial one is withdrawn.
-  feed(state, {
-    type: 'tombstone',
-    message: { type: 'assistant', uuid: 'U1', message: { id: 'msg_1', role: 'assistant', content: [] } },
-  });
-  assert.deepEqual(state.items, []);
+  halfAnAnswer(state);
+  assert.deepEqual(kinds(state), ['Let me see', 'Half an ans', 'Bash']);
+  stopped(state, { api_message_id: 'msg_1', from_block_index: 0 });
+  assert.deepEqual(kinds(state), []);
   assert.equal(state.byId.size, 0);
   assert.equal(state.tools.size, 0);
-  // What comes in its place is shown, from its first block on.
-  feed(state, { type: 'assistant', uuid: 'U2', message: { id: 'msg_1', content: [{ type: 'text', text: 'The whole answer' }] } });
-  feed(state, { type: 'assistant', uuid: 'U3', message: { id: 'msg_2', content: [{ type: 'text', text: 'And more' }] } });
-  assert.deepEqual(texts(state), ['The whole answer', 'And more']);
-  // A finished message is known by the uuid its blocks came with.
-  feed(state, { type: 'tombstone', message: { type: 'assistant', uuid: 'U2' } });
-  assert.deepEqual(texts(state), ['And more']);
-  // One that names nothing shown changes nothing.
-  feed(state, { type: 'tombstone', message: { type: 'assistant', uuid: 'nobody' } });
-  feed(state, { type: 'tombstone' });
-  assert.deepEqual(texts(state), ['And more']);
-  assert.deepEqual([...state.unknown], []);
+  // The same request again, streamed or not: shown once, from its first block.
+  feed(state, { type: 'assistant', uuid: 'U2', message: { id: 'msg_2', content: [{ type: 'text', text: 'The whole answer' }] } });
+  assert.deepEqual(kinds(state), ['The whole answer']);
+
+  // From a block on: what came whole before it stays (it has its message), and so does a
+  // block below the index that has none yet (nothing is said of those).
+  const part = started();
+  halfAnAnswer(part);
+  feed(part, { type: 'assistant', uuid: 'U1', message: { id: 'msg_1', content: [{ type: 'thinking', thinking: 'Let me see' }] } });
+  stopped(part, { api_message_id: 'msg_1', from_block_index: 2 });
+  assert.deepEqual(kinds(part), ['Let me see', 'Half an ans']);
+  assert.equal(part.tools.size, 0);
+  // An index above every block seen: nothing to remove.
+  const none = started();
+  halfAnAnswer(none);
+  stopped(none, { api_message_id: 'msg_1', from_block_index: 7 });
+  assert.deepEqual(kinds(none), ['Let me see', 'Half an ans', 'Bash']);
+  // A block at or above the index that did get its message (a plugin's) is not touched.
+  const whole = started();
+  halfAnAnswer(whole);
+  feed(whole, {
+    type: 'assistant',
+    uuid: 'U1',
+    message: { id: 'msg_1', content: [{ type: 'thinking', thinking: 'Let me see' }, { type: 'text', text: 'Half an answer, whole' }] },
+  });
+  stopped(whole, { api_message_id: 'msg_1', from_block_index: 1 });
+  assert.deepEqual(kinds(whole), ['Let me see', 'Half an answer, whole']);
+  // A stop that says nothing of the kind removes nothing: a block may still get its message.
+  const plain = started();
+  halfAnAnswer(plain);
+  stopped(plain, null);
+  assert.deepEqual(kinds(plain), ['Let me see', 'Half an ans', 'Bash']);
+  for (const each of [state, part, none, whole, plain]) assert.deepEqual([...each.unknown], []);
 });
 
-test('a notification a tool asks the system for is one of the pane\'s', () => {
+test("a response cut short by the person's own Stop keeps what was written so far: they were reading it", () => {
   const state = started();
+  halfAnAnswer(state);
+  feed(state, { type: 'control_request', request_id: 'mc-1-4', request: { subtype: 'interrupt' } }, 'u');
+  stopped(state, { api_message_id: 'msg_1', from_block_index: 0 });
+  assert.deepEqual(kinds(state), ['Let me see', 'Half an ans', 'Bash']);
+  assert.equal(state.byId.get('msg_1:1').streaming, false);
+});
+
+test("an agent's response that was stopped being read leaves the agent's row without its cut-off blocks", () => {
+  const state = started();
+  feed(state, { type: 'assistant', uuid: 'A1', message: { id: 'msg_a', content: [{ type: 'tool_use', id: 'agent_1', name: 'Agent', input: { prompt: 'look' } }] } });
+  const inside = (event, more = {}) => feed(state, { type: 'stream_event', parent_tool_use_id: 'agent_1', event, ...more });
+  inside({ type: 'message_start', message: { id: 'msg_in' } });
+  inside({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+  inside({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Looking at' } });
+  const agent = state.tools.get('agent_1');
+  assert.equal(agent.children.length, 1);
+  inside({ type: 'message_stop' }, { abandoned_blocks: { api_message_id: 'msg_in', from_block_index: 0 } });
+  assert.deepEqual(agent.children, []);
+  assert.equal(state.byId.has('msg_in:0'), false);
+  // Claude's own blocks are another response: untouched.
+  assert.equal(state.tools.has('agent_1'), true);
+});
+
+test('messages only a remote session is sent are not read as if they were known: they count as not understood', () => {
+  const state = started();
+  feed(state, { type: 'tombstone', message: { type: 'assistant', uuid: 'U1' } });
   feed(state, { type: 'os_notification', message: 'The build is green', notification_type: 'push' });
-  assert.equal(state.toasts.length, 1);
-  assert.equal(state.toasts[0].text, 'The build is green');
-  assert.deepEqual([...state.unknown], []);
+  assert.deepEqual([...state.unknown], [['tombstone', 1], ['os_notification', 1]]);
+  assert.equal(state.toasts.length, 0);
 });
 
 test('/goal: the goal is kept, each check that fails is said, and so is its end', () => {
@@ -1210,7 +1265,6 @@ test('the recorded signals: every one is read, none is left as unknown', () => {
   assert.deepEqual([...state.unknown], []);
   assert.equal(state.session.id, '00000000-0000-4000-8000-0000000000bb');
   assert.equal(state.goal, null);
-  assert.ok(state.toasts.some(t => t.text === 'The migration finished: 12 tables moved.'));
   const said = state.items.map(row => row.text).filter(Boolean);
   // The half-written answer is gone; the whole one that came for it is there, once.
   assert.ok(!said.includes('Moving the fir'), said.join(' | '));

@@ -99,6 +99,7 @@ export function createState() {
     limitsSaid: {}, // rate limit window → the status last announced for it
     toastsCut: 0, // toasts dropped from the front of `toasts` (a reader counts from here)
     skillCall: null, // the Skill call whose result came last: its words follow
+    wokenBy: null, // the prompt a wake-up began with (its uuid): Claude Code says it again
     goal: null, // /goal while one is set: { condition, checks, reason }
     aside: null, // a question on the side (/btw) whose request is being tried again
     history: { loading: false, count: 0 },
@@ -539,6 +540,20 @@ function settle(state, parent, at) {
   takeOut(state, empty);
 }
 
+// The calls an agent had made that have no answer, its own agents' too: the agent was
+// stopped or failed, and none will come. (An agent's calls arrive whole and stay as they
+// are until their answer: such a step kept its spinner.)
+function cutShort(call) {
+  for (const row of call?.children ?? []) {
+    if (row.kind !== 'tool') continue;
+    cutShort(row);
+    if (row.result || row.state === 'interrupted') continue;
+    row.state = 'interrupted';
+    touch(row);
+    touch(call);
+  }
+}
+
 // A turn begins: the clock for the working line.
 function begin(state, at) {
   const run = state.run;
@@ -650,6 +665,10 @@ const COLOR_SAID = /^Session color (?:set to: (\w+)|reset to default)/;
 // (it stood among the conversation's own, under the last answer, as if Claude wrote it).
 const orphan = (state, parent) => Boolean(parent) && !state.tools.has(parent);
 
+// What is said where a turn was cut so that a new message is answered at once: by Claude
+// Code itself (a quick follow-up) or by the person's Send now (the row of the cut).
+export const STOPPED_FOR_MESSAGE = 'Stopped to answer your new message';
+
 // One finished block of an assistant message (live), or a whole message (history).
 function assistant(state, message, parent, at, wrapper) {
   if (!message || orphan(state, parent)) return;
@@ -752,8 +771,9 @@ function afterToolUse(state, row) {
 }
 
 // What Claude is told when a call was refused, by the person or by a rule. The wire also
-// says so in fields of its own, but those are not in the session's file: read back, a
-// refusal is known by these words alone.
+// says so in fields of its own, of which the session's file keeps who decided (2.1.328,
+// `permissionDecision`: see `decidedBy`): read back from an older file, a refusal is
+// known by these words alone.
 const REFUSED =
   /^(The user doesn't want to proceed|The user doesn't want to take this action|The user wants to keep planning|Permission to use|Permission for this action)|denied by your permission settings/;
 
@@ -796,10 +816,34 @@ function toolResult(state, toolId, content, isError, structured, at, meta) {
     row.deniedBy ??= decision.reason_type ?? decision.source ?? null;
   row.streaming = false;
   row.endedAt = at;
+  if (state.history.loading) timeReadBack(state, row, at, decision);
   touch(row);
   inLine(state, row, at);
   if (row.parent) touch(state.tools.get(row.parent) ?? row);
   taskListFrom(state, row);
+}
+
+// How a call's permission check ended, as the session's file keeps it with the answer,
+// in the shape the wire says it in. (`reasonType`: what decided when nobody was asked.)
+const decidedBy = kept =>
+  kept ? { permission_decision: { ...kept, reason_type: kept.reasonType } } : null;
+
+// A call read back from the session's file has the moment it was written and the moment
+// it was answered. Where the person was asked, the card stood between the two for as long
+// as they looked at it, and the file does not say when they answered: such a call is not
+// said to have taken that long, only as long as its answer says itself, if it does (a
+// search, a fetch, an agent). The calls behind it in its message waited for it, as their
+// rows say live: they count from its answer.
+function timeReadBack(state, row, at, decision) {
+  if (decision?.decision !== 'accept' || decision.reason_type || !/^user_/.test(decision.source ?? ''))
+    return;
+  const said = row.result.structured;
+  const took = said?.durationMs ?? said?.totalDurationMs ?? said?.durationSeconds * 1000;
+  row.startedAt = at - (Number.isFinite(took) ? took : 0);
+  const rows = row.parent ? state.tools.get(row.parent)?.children : state.items;
+  const made = r => r.kind === 'tool' || r.kind === 'text' || r.kind === 'thinking';
+  for (let i = (rows?.lastIndexOf(row) ?? -1) + 1; i > 0 && i < rows.length && made(rows[i]); i += 1)
+    if (rows[i].kind === 'tool' && !rows[i].result) rows[i].startedAt = at;
 }
 
 // TaskCreate / TaskUpdate / TaskList results carry the list as structured output.
@@ -916,9 +960,10 @@ function user(state, d, at, historical) {
     for (const block of content) {
       if (block?.type !== 'tool_result') continue;
       results += 1;
+      // (The session's file says who decided on the answer's own entry.)
       const meta = Array.isArray(d.tool_result_meta)
         ? d.tool_result_meta.find(m => m.id === block.tool_use_id)
-        : null;
+        : decidedBy(d.permissionDecision);
       toolResult(
         state,
         block.tool_use_id,
@@ -938,6 +983,15 @@ function user(state, d, at, historical) {
     // The prompt a subagent was started with: its Task row shows it already.
     return;
   }
+  // The prompt a wake-up began with: its line ("The loop woke up") shows already.
+  if (uuid && uuid === state.wokenBy) {
+    state.wokenBy = null;
+    return;
+  }
+  // (Read back, the session's file marks that prompt itself: the same line for it. The
+  // skill's text given with it has the mark too: nothing for that.)
+  if (d.wakeupSource)
+    return d.isMeta ? undefined : void note(state, at, 'info', wokeUp(d.wakeupSource), 'scheduled');
   const trimmed = text.trim();
   if (ownPaste(state, d, content, trimmed, historical))
     return void placeUser(state, { uuid, text, images, at, historical });
@@ -1035,6 +1089,16 @@ function user(state, d, at, historical) {
       ? tag(text, 'task-notification', true)
       : wrapped(trimmed, 'task-notification');
   if (told !== null) {
+    // The late answer of a call that stepped aside for a message sent now (tools.js
+    // `steppedAside`): Claude is told it as news of a task that names the call. It is
+    // that call's answer, and no news. (2.1.328 writes it to the session's file and
+    // sends nothing of it live: the row gets its answer when the file is read.)
+    if (tag(told, 'task-type') === 'tool_call') {
+      const answer = tag(told, 'result', true);
+      if (answer !== null)
+        toolResult(state, tag(told, 'tool-use-id'), answer.trim(), tag(told, 'status') === 'failed', null, at);
+      return;
+    }
     const id = tag(told, 'task-id');
     // A watch that saw something: the task goes on, Claude is woken with what it saw.
     const event = tag(told, 'status') === null ? tag(told, 'event', true) : null;
@@ -1131,6 +1195,10 @@ function placeUser(state, m) {
   });
 }
 
+// What is said of a turn nobody typed, by what woke it.
+const wokeUp = source =>
+  source === 'loop_wakeup' ? 'The loop woke up' : 'A scheduled prompt started this turn';
+
 function lifecycle(state, d, at) {
   const uuid = d.command_uuid;
   const q = state.queue.find(x => x.uuid === uuid);
@@ -1141,17 +1209,10 @@ function lifecycle(state, d, at) {
     state.run.next = false;
     if (q) placeUser(state, { uuid, text: q.text, images: q.images, at });
     // A turn nobody typed: a scheduled prompt (CronCreate, a missed-tasks notice) or the
-    // wakeup of a /loop. The prompt itself is not in the stream.
-    if (d.wakeup_source)
-      note(
-        state,
-        at,
-        'info',
-        d.wakeup_source === 'loop_wakeup'
-          ? 'The loop woke up'
-          : 'A scheduled prompt started this turn',
-        'scheduled'
-      );
+    // wakeup of a /loop. Claude Code then says the prompt again under the same uuid, as
+    // if the person had typed it (a loop's "/loop …"): the line here stands for it.
+    if (d.wakeup_source) state.wokenBy = uuid ?? null;
+    if (d.wakeup_source) note(state, at, 'info', wokeUp(d.wakeup_source), 'scheduled');
     begin(state, at);
   } else if (
     d.state === 'cancelled' ||
@@ -1422,6 +1483,8 @@ function system(state, d, at) {
       });
       // An agent that ended (stopped, say) is not writing any more.
       if (d.tool_use_id) settle(state, d.tool_use_id, at);
+      if (d.tool_use_id && (d.status ?? 'completed') !== 'completed')
+        cutShort(state.tools.get(d.tool_use_id));
       const now = state.tasks.get(d.task_id);
       // Work Claude waited for shows its end on its own row; background work gets a line.
       if (now?.background && !now.hidden) {
@@ -1515,6 +1578,19 @@ function system(state, d, at) {
       return;
     case 'post_turn_summary':
       return;
+    case 'task_summary':
+      // A phrase for the work under way, as a desktop app shows it: the pane has its own.
+      return;
+    case 'feedback_draft_queued':
+      // Claude wrote feedback down with its SendFeedback tool: a draft on Claude's
+      // machine, which only the person sends, from Claude Code's own form.
+      return void note(
+        state,
+        at,
+        'info',
+        `Claude drafted feedback for Anthropic${d.title ? `: ${d.title}` : ''}. It is a draft (~/.claude/feedback/drafts on Claude's machine): nothing was sent.`,
+        'feedback'
+      );
     case 'peer_message_hold':
       // Another session wrote to this one and the message is parked, not yet Claude's.
       if (d.state === 'held')
@@ -1595,7 +1671,7 @@ function system(state, d, at) {
         state,
         at,
         'info',
-        'Stopped to answer your new message',
+        STOPPED_FOR_MESSAGE,
         'preempted'
       );
     case 'instruction_size_warning':
@@ -2469,6 +2545,106 @@ export function lastOf(state, kind) {
 export function ownBackground(state) {
   return (state.background ?? []).filter(task => !task?.ambient && !task?.off_host);
 }
+
+const AGENT_CALLS = new Set(['Agent', 'Task']);
+const ENDED = 20; // of what ended, so many are listed: the newest
+
+const runs = status => !status || status === 'running' || status === 'pending';
+
+// Whether an agent's call has begun. One still being written, one that waits (for its
+// turn, or for the person's word on its card) and one that was refused did nothing yet:
+// no work to list.
+const begun = row =>
+  row.state !== 'denied' &&
+  (Boolean(row.result) ||
+    Boolean(row.task) ||
+    !(row.state === 'streaming' || row.state === 'asking' || waiting(row)));
+
+// An agent of the conversation as "Background work" lists it, from its call (`row`) and
+// what Claude Code said of its task. Read back from the session's file there is no task:
+// the call's own state and answer say how it ended.
+function agentEntry(row, id) {
+  const task = row.task ?? null;
+  const answer = row.result?.structured ?? null;
+  // One started in the background has its answer at once (a note for Claude): its task
+  // says whether it still runs. One that Claude waits for runs until it answers.
+  const detached = Boolean(answer?.isAsync);
+  const running = detached
+    ? Boolean(task) && runs(task.status)
+    : !row.result && (row.state === 'running' || row.state === 'pending');
+  const ended =
+    row.state === 'error' ? 'failed' : row.state === 'done' ? 'completed' : 'stopped';
+  return {
+    ...(task ?? {}),
+    id,
+    description: task?.description ?? row.input?.description ?? null,
+    kind: 'local_agent',
+    agent: row.input?.subagent_type ?? task?.type ?? null,
+    live: false,
+    running,
+    status: running ? 'running' : task && !runs(task.status) ? task.status : detached && !task ? null : ended,
+    startedAt: task?.startedAt ?? row.startedAt ?? row.at ?? null,
+    endedAt: task?.endedAt ?? row.endedAt ?? null,
+    // (Read back, one started in the background says nothing of what it used: its
+    // calls are counted.)
+    usage: task?.usage ?? {
+      tool_uses:
+        answer?.totalToolUseCount ?? (row.children ?? []).filter(x => x.kind === 'tool').length,
+      total_tokens: answer?.totalTokens ?? 0,
+    },
+    row,
+  };
+}
+
+// What is background work, for everything that shows it: the list of "Background work",
+// the count in the pane's header, the line of the Conversation sheet. Running first: what
+// runs in the background (the conversation's own: `ownBackground`), then the agents
+// Claude waits for; then what ended, newest first (background work of this session, and
+// the conversation's agents). An agent's entry has the call that started it (`row`): the
+// sheet shows the agent's steps from it. { list, unlisted, running }: `running`, the
+// entries of the list that run; `unlisted`, how many older ones that ended are left out.
+export function tasksShown(state) {
+  const live = ownBackground(state).map(b => {
+    const known = state.tasks.get(b.task_id) ?? {};
+    return {
+      ...known,
+      id: b.task_id,
+      description: b.description ?? known.description,
+      kind: b.task_type ?? known.kind ?? null,
+      agent: b.subagent_type ?? null,
+      live: true,
+      row: (known.toolId && state.tools.get(known.toolId)) || null,
+    };
+  });
+  // (What is in the background and not the conversation's own is not listed as an
+  // agent's call or as ended either.)
+  const seen = new Set((state.background ?? []).map(b => b.task_id));
+  const agents = [];
+  for (const row of state.tools.values()) {
+    if (!AGENT_CALLS.has(row.name) || !begun(row)) continue;
+    const id = row.task?.id ?? row.result?.structured?.agentId ?? row.toolId;
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    agents.push(agentEntry(row, id));
+  }
+  const waited = agents
+    .filter(x => x.running)
+    .sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
+  const ended = [
+    ...[...state.tasks.values()]
+      .filter(x => x.id && x.background && !seen.has(x.id) && !runs(x.status))
+      .map(x => ({ ...x, live: false })),
+    ...agents.filter(x => !x.running),
+  ].sort((a, b) => (b.endedAt ?? b.startedAt ?? 0) - (a.endedAt ?? a.startedAt ?? 0));
+  const running = [...live, ...waited];
+  return {
+    list: [...running, ...ended.slice(0, ENDED)],
+    unlisted: Math.max(0, ended.length - ENDED),
+    running,
+  };
+}
+
+export const taskList = state => tasksShown(state).list;
 
 // True when Claude Code refused auto mode for the session as it is now: the refusal stands
 // while the model it was said under is the one in use.

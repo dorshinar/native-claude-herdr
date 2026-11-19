@@ -1379,12 +1379,17 @@ def pane_daemon(args):
 def runs_claude(args):
     """Whether a command line's program is Claude Code: `claude` by its base name, the
     program itself or the script an interpreter was given (node …/claude; cli.js of the
-    npm package). Not whatever has "claude" among its arguments: the pane's own short
+    npm package). Or the file that name is a link to as Claude Code's own installer
+    lays it out, named by its version (…/claude/versions/2.1.328): Claude Code starts
+    itself by that file, and one that had a conversation open so was nobody's (see
+    holder_of). Not whatever has "claude" among its arguments: the pane's own short
     commands lie in my-claude and name a conversation the same way (`ensure … --resume
     ID`), and so does the command that opens a terminal for one."""
     script = next((a for a in args[1:] if not a.startswith("-")), "")
     for arg in (args[0], script) if args else ():
         if os.path.basename(arg) == "claude" or (os.path.basename(arg) == "cli.js" and "claude-code" in arg):
+            return True
+        if arg.split("/")[-3:-1] == ["claude", "versions"]:
             return True
     return False
 

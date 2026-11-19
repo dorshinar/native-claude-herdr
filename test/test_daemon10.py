@@ -415,5 +415,47 @@ class APictureThatCannotBeRead(unittest.TestCase):
         self.assertEqual((bridge.blob_of("QUJD" * 1000, "image/png", blobs), os.listdir(blobs)), (path, [os.path.basename(path)]))
 
 
+class ClaudeCodeStartedByItsVersionsFile(unittest.TestCase):
+    """Claude Code is known by its program's name, `claude`. As its own installer lays it
+    out that name is a link to a file named by the version (…/claude/versions/2.1.328),
+    and a Claude Code started by that file itself (it starts itself so: its background
+    host, a new version taking over) is named "2.1.328". The check of who may drive a
+    pane caught such a one through its parents; the look for who holds a conversation
+    did not, and a second Claude Code was started on the same session file (5Z2)."""
+
+    def test_the_file_of_a_version_is_claude_code(self):
+        for line, known in ((["/home/someone/.local/share/claude/versions/2.1.328", "--resume", "S"], True),
+                            (["/opt/claude/versions/2.2.0-beta.1"], True),
+                            (["node", "/home/someone/.local/share/claude/versions/2.1.328", "--resume", "S"], True),
+                            # Not a folder of that name anywhere else in the path, nor a file beside it.
+                            (["/home/someone/claude/versions/2.1.328/bin/vim", "--resume", "S"], False),
+                            (["/home/someone/versions/2.1.328", "--resume", "S"], False),
+                            (["/home/someone/claude/2.1.328"], False),
+                            (["/home/someone/claude/bin/2.1.328"], False),
+                            (["/home/someone/.local/share/claude/versions"], False),
+                            (["/home/someone/myclaude/versions/2.1.328"], False),
+                            (["versions/2.1.328"], False),
+                            (["hc", "run", "--", "/home/someone/.local/share/claude/versions/2.1.328", "--resume", "S"], False)):
+            self.assertEqual(bridge.runs_claude(line), known, line)
+
+    def test_one_that_has_the_conversation_open_holds_it(self):
+        session = "sess-d10z2-%d" % os.getpid()
+        self.assertIsNone(bridge.holder_of(session))
+        script = os.path.join(tempfile.mkdtemp(prefix="mc-test-bin-"), "claude", "versions", "2.1.328")
+        os.makedirs(os.path.dirname(script))
+        with open(script, "w") as f:
+            f.write("import time\ntime.sleep(60)\n")
+        run = tb.a_process("--resume", session, script=script)
+        self.addCleanup(run.wait)
+        self.addCleanup(run.kill)
+        self.assertEqual((bridge.holder_of(session) or (None,))[0], run.pid)
+        # Nothing is started beside it: said as a conversation that is open in a terminal.
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        tb.transcript(session, cwd, [tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1")])
+        d = tb.a_daemon("d10z2a", cwd=cwd, resume=session)
+        self.assertFalse(d.spawn(d.session_id))
+        self.assertEqual((d.started, d.held_by, [note["pid"] for note in tb.notes(d, "handed_off")]), ([], "terminal", [run.pid]))
+
+
 if __name__ == "__main__":
     unittest.main()

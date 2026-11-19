@@ -669,9 +669,10 @@ def parent_of(path, uuid):
     return False
 
 
-def arguments_of(pid):
+def arguments_of(pid, unknown=()):
     """The arguments a process was started with; none when it is gone (or only its
-    number is left, waiting to be collected)."""
+    number is left, waiting to be collected). `unknown`: what to answer where nobody
+    can be asked (no /proc, and `ps` did not run)."""
     if os.path.isdir("/proc/self"):
         try:
             with open("/proc/%d/cmdline" % pid, "rb") as f:
@@ -684,7 +685,7 @@ def arguments_of(pid):
         text = res.stdout.strip()
         return [] if not text or text.startswith("(") or "<defunct>" in text else text.split()
     except Exception:
-        return []
+        return list(unknown)
 
 
 def processes():
@@ -1558,6 +1559,8 @@ LEAVE_S = 6.0  # Claude Code, its input closed, is given this long to leave by i
 
 # What is answered to a command that would start Claude Code while its daemon is ending.
 GOING = "this conversation is being put to sleep: send that again"
+# What is answered when Claude Code was asked for a command and said nothing in time.
+NO_ANSWER = "no answer from Claude Code"
 
 
 class Shut(RuntimeError):
@@ -2284,6 +2287,33 @@ class Daemon:
             self.withdraw(rid)
         return {"request_id": rid, "response": sent.answer, "timeout": sent.answer is None}
 
+    def ask(self, request, wait, refused, silent=NO_ANSWER):
+        """One request for Claude Code whose answer a command waits for, `wait` seconds:
+        what it answered and None, or None and why there is no answer: Claude Code's
+        own reason, `refused` where it gave none, `silent` when nothing came in time."""
+        answer = self.control(request, wait=wait)
+        if answer.get("timeout"):
+            return None, silent
+        resp = answer.get("response") or {}
+        if resp.get("subtype") != "success":
+            return None, resp.get("error") or refused
+        return resp.get("response"), None
+
+    def starts(self, work):
+        """Runs `work`, which ends or starts Claude Code and says whether it did, under
+        the one lock every start takes. None when it did; else what to answer the
+        command that asked for it. A daemon that is being stopped starts nothing: said
+        at once (the lock may be held for seconds by whoever ends Claude Code), and
+        again once the lock is had, before anything is done (a stop may have come while
+        a slow start was waited out). It is told to send that again (GOING), which the
+        pane does once this daemon is gone. A start that came to nothing otherwise
+        found the conversation open elsewhere, and says where."""
+        if not self.stopping:
+            with self.starting:
+                if not self.stopping and work():
+                    return None
+        return {"ok": False, "error": GOING if self.stopping else self.elsewhere or GOING}
+
     def withdraw(self, rid):
         try:
             self.write({"type": "control_cancel_request", "request_id": rid})
@@ -2559,15 +2589,11 @@ class Daemon:
             uuid = cmd.get("uuid")
             if uuid and uuid in self.written:
                 return {"ok": True, "again": True}
-            if self.stopping:
-                return {"ok": False, "error": GOING}
-            self.wake()
-            # That waited for a start under way: a stop may have come meanwhile, and a
-            # message handed over now would go to a Claude Code that is ended next.
-            if self.stopping:
-                return {"ok": False, "error": GOING}
-            if self.elsewhere and not self.running():
-                return {"ok": False, "error": self.elsewhere}
+            # (That may wait for a start under way, and a stop may come meanwhile: a
+            # message handed over then would go to a Claude Code that is ended next.)
+            refused = self.starts(self.wake)
+            if refused:
+                return refused
             if self.wants_trust:
                 return {"ok": False, "error": "this folder is not trusted yet: answer the question in the pane first"}
             # Noted before the write, taken back when the write fails: the message can
@@ -2592,9 +2618,7 @@ class Daemon:
         starts it again, as the pane says it will. Looked at under the lock: while a
         start is under way there is nothing to wake."""
         with self.starting:
-            if not self.stopping and not self.running():
-                return self.start_over(self.session_id, reason="wake", at=self.opts.get("at"))
-        return not self.stopping
+            return self.running() or self.start_over(self.session_id, reason="wake", at=self.opts.get("at"))
 
     def user_frame(self, cmd):
         """A message of the person as Claude Code takes it: words, pictures, files named."""
@@ -2810,7 +2834,8 @@ class Daemon:
             # the running turn and leave an empty conversation behind.
             if isinstance(resume, str) and not find_transcript(resume, self.cwd):
                 return {"ok": False, "error": "there is no conversation %s on Claude's machine: nothing was changed" % resume}
-            with self.starting:
+
+            def restart():
                 self.worktree_next = cmd.get("worktree") or None
                 for key in ("model", "mode", "effort", "name", "continue", "args", "add_dirs"):
                     if key in cmd:
@@ -2818,12 +2843,10 @@ class Daemon:
                 if resume is True:
                     # The same conversation, cut where a rewind left it (and still the
                     # copy, when it is one that has not begun).
-                    started = self.start_over(self.session_id, cmd.get("reason"), at=self.opts.get("at"), fork=cmd.get("fork") or None)
-                else:
-                    started = self.start_over(resume or None, cmd.get("reason"), fork=bool(cmd.get("fork")))
-            if not started:
-                return {"ok": False, "error": self.elsewhere or GOING}
-            return {"ok": True, "meta": self.meta()}
+                    return self.start_over(self.session_id, cmd.get("reason"), at=self.opts.get("at"), fork=cmd.get("fork") or None)
+                return self.start_over(resume or None, cmd.get("reason"), fork=bool(cmd.get("fork")))
+
+            return self.starts(restart) or {"ok": True, "meta": self.meta()}
         if op == "statusline":
             threading.Thread(target=self.run_status_line, args=(cmd.get("input") or {},), daemon=True).start()
             return {"ok": True}
@@ -2840,21 +2863,22 @@ class Daemon:
                 if parent is False:
                     return {"ok": False, "error": "that message is not in the conversation's file yet"}
             if cmd.get("dry") or cmd.get("code"):
-                answer = self.control({"subtype": "rewind_files", "user_message_id": uuid, "dry_run": bool(cmd.get("dry"))}, wait=30)
-                resp = answer.get("response") or {}
-                if answer.get("timeout"):
-                    return {"ok": False, "error": "no answer from Claude Code"}
-                out["files"] = resp.get("response") if resp.get("subtype") == "success" else None
-                if resp.get("subtype") != "success":
-                    out["files_error"] = resp.get("error") or "the files could not be rewound"
-                    if cmd.get("code") and not cmd.get("dry"):
-                        return {"ok": False, "error": out["files_error"]}
+                out["files"], error = self.ask({"subtype": "rewind_files", "user_message_id": uuid, "dry_run": bool(cmd.get("dry"))},
+                                               30, "the files could not be rewound")
+                # No answer is a failure whatever was asked; a no is one when the files
+                # themselves were to change, and an answer to show when only asked which.
+                if error is NO_ANSWER or (error and cmd.get("code") and not cmd.get("dry")):
+                    return {"ok": False, "error": error}
+                if error:
+                    out["files_error"] = error
                 if cmd.get("dry"):
                     return out
             if cmd.get("conversation"):
                 # Before the first message there is no conversation: a new one, as /clear.
-                if not self.start_over(self.session_id if parent else None, "rewind", at=parent, fork=cmd.get("fork") or None):
-                    return {"ok": False, "error": self.elsewhere or GOING}
+                refused = self.starts(lambda: self.start_over(self.session_id if parent else None, "rewind", at=parent,
+                                                              fork=cmd.get("fork") or None))
+                if refused:
+                    return refused
             return out
         if op == "trust":
             # The person's answer to "work in this folder?": remembered, and Claude starts.
@@ -2865,14 +2889,13 @@ class Daemon:
                 return {"ok": False, "error": "that is not this conversation's folder"}
             if not trust_folder(named):
                 self.trust_held = named
-            with self.starting:
-                if self.stopping:
-                    return {"ok": False, "error": GOING}
+
+            def trusted():
                 # Taken by one answer: the same answer come twice starts nothing more.
                 waiting, self.wants_trust = self.wants_trust, None
-                if waiting and not self.spawn(waiting if isinstance(waiting, str) else self.session_id):
-                    return {"ok": False, "error": self.elsewhere or GOING}
-            return {"ok": True}
+                return not waiting or self.spawn(waiting if isinstance(waiting, str) else self.session_id)
+
+            return self.starts(trusted) or {"ok": True}
         if op == "cd":
             # /cd: Claude Code moves the session and its transcript file; the daemon follows,
             # so a later start is in the new folder. `trusted` answers a needs_trust reply.
@@ -2880,13 +2903,10 @@ class Daemon:
             if cmd.get("trusted"):
                 req["trust_accepted"] = True
                 req["trusted_directory"] = cmd["trusted"]
-            answer = self.control(req, wait=30)
-            if answer.get("timeout"):
-                return {"ok": False, "error": "no answer from Claude Code"}
-            resp = answer.get("response") or {}
-            if resp.get("subtype") != "success":
-                return {"ok": False, "error": resp.get("error") or "the folder could not be changed"}
-            inner = resp.get("response") or {}
+            inner, error = self.ask(req, 30, "the folder could not be changed")
+            if error:
+                return {"ok": False, "error": error}
+            inner = inner or {}
             if inner.get("status") == "ok" and inner.get("cwd"):
                 self.moved_to(inner["cwd"], noted=bool(inner.get("changed")))
             return {"ok": True, "result": inner}
@@ -2898,11 +2918,11 @@ class Daemon:
                 return {"ok": False, "error": "no such folder: %s" % path}
             dirs = [d for d in (self.opts.get("add_dirs") or []) if d != path] + [path]
             if self.proc and self.proc.poll() is None:
-                answer = self.control({"subtype": "apply_flag_settings",
-                                       "settings": {"permissions": {"additionalDirectories": dirs}}}, wait=15)
-                resp = answer.get("response") or {}
-                if answer.get("timeout") or resp.get("subtype") != "success":
-                    return {"ok": False, "error": resp.get("error") or "Claude Code did not take the folder"}
+                not_taken = "Claude Code did not take the folder"
+                _, error = self.ask({"subtype": "apply_flag_settings", "settings": {"permissions": {"additionalDirectories": dirs}}},
+                                    15, not_taken, silent=not_taken)
+                if error:
+                    return {"ok": False, "error": error}
             self.opts["add_dirs"] = dirs
             self.save()
             self.note("dirs", dirs=dirs, added=path)
@@ -3152,13 +3172,21 @@ def children_of_this_process():
     return out
 
 
-def has_ended(pid):
-    """Whether a process is over and only waits to be collected."""
+def stat_of(pid):
+    """How a process stands as /proc has it: its state (one letter) and its parent. None
+    when the process is gone, and where there is no /proc."""
     try:
         with open("/proc/%d/stat" % pid, "rb") as f:
-            return f.read().rsplit(b")", 1)[1].split()[0] == b"Z"
-    except (OSError, IndexError):
-        return False
+            # The name, in brackets, may hold anything: the fields are counted after it.
+            fields = f.read().rsplit(b")", 1)[1].split()
+        return fields[0], int(fields[1])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def has_ended(pid):
+    """Whether a process is over and only waits to be collected."""
+    return (stat_of(pid) or (None,))[0] == b"Z"
 
 
 def peer_pid(conn):
@@ -3203,12 +3231,7 @@ def ended(handle):
 
 def parent_pid(pid):
     """A process's parent as /proc has it; None when the process is gone."""
-    try:
-        with open("/proc/%d/stat" % pid, "rb") as f:
-            # The name, in brackets, may hold anything: the fields are counted after it.
-            return int(f.read().rsplit(b")", 1)[1].split()[1])
-    except (OSError, ValueError, IndexError):
-        return None
+    return (stat_of(pid) or (None, None))[1]
 
 
 def ps_parents():
@@ -3244,13 +3267,9 @@ def parents_of(pid, read=None, most=64):
 def is_stopped(pid):
     """Whether that process was stopped (kill -STOP, a debugger): it lives, and runs
     nothing until it is continued."""
-    try:
-        with open("/proc/%d/stat" % pid, "rb") as f:
-            # The name, in brackets, may hold anything: the state is the field after it.
-            return f.read().rsplit(b")", 1)[1].split()[0] in (b"T", b"t")
-    except (OSError, IndexError):
-        if os.path.exists("/proc/self/stat"):
-            return False
+    stat = stat_of(pid)
+    if stat or os.path.exists("/proc/self/stat"):
+        return bool(stat) and stat[0] in (b"T", b"t")
     try:
         return subprocess.run(["ps", "-o", "state=", "-p", str(pid)], capture_output=True, timeout=5).stdout.strip()[:1] == b"T"
     except Exception:
@@ -3259,17 +3278,10 @@ def is_stopped(pid):
 
 def is_daemon(pid, slot):
     """Whether that process is this slot's daemon. After a reboot a pid file's number can
-    belong to anything: nothing is told to stop on the word of a stale file."""
-    try:
-        with open("/proc/%d/cmdline" % pid, "rb") as f:
-            words = f.read().split(b"\0")
-    except OSError:
-        try:
-            out = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, timeout=5).stdout
-            words = out.split()
-        except Exception:
-            return True  # cannot tell: as before
-    return b"serve" in words and slot.encode() in words
+    belong to anything: nothing is told to stop on the word of a stale file. (Where
+    nobody can be asked the file is believed, as before.)"""
+    words = arguments_of(pid, unknown=("serve", slot))
+    return "serve" in words and slot in words
 
 
 def slot_locked(slot):

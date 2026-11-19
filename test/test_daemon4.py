@@ -373,10 +373,12 @@ class TheLogStartsOver(unittest.TestCase):
         d = talk.d
         talk.turn()
         d.note("statusline", text="kept")
+        talk.claude.working = False  # (the stand-in was not told that its turn ended)
         self.assertEqual(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"], True)
         claude = d.started[-1]
         self.assertEqual(list(d.log.stands), ["statusline", "spawn", "initialize"])
-        self.assertEqual((d.turns, d.at_rest), ([], False))
+        # (How the turns ended is the conversation's, whichever Claude Code ended them: test_daemon5.py.)
+        self.assertEqual(([uuid for uuid, _, _ in d.turns], d.said, d.at_rest), (["a1"], [], False))
         # It has not had a turn: nothing starts over before one ended.
         with quiet():
             self.assertFalse(d.log_over())
@@ -389,7 +391,7 @@ class TheLogStartsOver(unittest.TestCase):
         self.assertEqual(said[said.index("b history_end") + 1:], [
             "b statusline", "b spawn", "u control_request initialize", "c control_response", "c system init",
             "c system status", "c system session_state_changed"])
-        self.assertEqual(said.count("c result success"), 1)  # the turn this Claude Code ended
+        self.assertEqual(said.count("c result success"), 2)  # the turn the Claude Code before ended, and this one's
 
     def test_only_when_claude_code_rests_and_the_file_has_all_the_log_has(self):
         def not_now(talk, why):

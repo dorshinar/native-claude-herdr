@@ -560,5 +560,268 @@ class WhereClaudeCodeKeepsItsFiles(unittest.TestCase):
             self.assertEqual((ran_with[0][0], out["markets"]), (shell, {"the-shells": {"kind": "directory", "where": "/x"}}))
 
 
+# ---------------------------------------------------------------------------------------------
+# What a log that starts over keeps.
+
+LIMIT = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "rateLimitType": "five_hour", "utilization": 0.87,
+                                                         "resetsAt": 4102444800}}
+WEEK = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "rateLimitType": "seven_day", "utilization": 0.4, "resetsAt": 4102444800}}
+GOAL = {"type": "active_goal", "value": {"condition": "the tests pass", "checks": 2, "last_reason": "two tests still fail"}}
+STOPPED = "[Request interrupted by user]"
+
+
+class Course(t4.Talk):
+    """A conversation held the live way in which not every turn ends well: the session's
+    file is kept as Claude Code keeps it, each entry behind the one before."""
+
+    tip = None
+
+    def written(self, entry):
+        self.tip = entry["uuid"]
+        super().written(entry)
+
+    def begins(self, text=None):
+        self.n += 1
+        n, d, text = self.n, self.d, text or "question %d" % self.n
+        assert d.handle({"op": "user", "text": text, "uuid": "u%d" % n}) == {"ok": True}
+        self.says({"type": "system", "subtype": "session_state_changed", "state": "running"},
+                  {"type": "system", "subtype": "init", "session_id": self.session, "model": "claude-x", "permissionMode": "default",
+                   "tools": ["Bash", "Read"], "cwd": d.cwd, "slash_commands": ["compact"]},
+                  {"type": "user", "uuid": "u%d" % n, "parent_tool_use_id": None, "isReplay": True,
+                   "message": {"role": "user", "content": [{"type": "text", "text": text}]}})
+        self.written(t4.entry("user", "u%d" % n, self.tip, text))
+        return n
+
+    def rests(self):
+        self.says({"type": "system", "subtype": "session_state_changed", "state": "idle"})
+
+    def stopped(self):
+        """A turn the person stopped: what Claude had said, Claude Code's word that it was
+        interrupted (in the stream and in the file), and the turn's end."""
+        n = self.begins()
+        self.answers()
+        self.says({"type": "user", "uuid": "i%d" % n, "parent_tool_use_id": None, "message": {"role": "user", "content": [{"type": "text", "text": STOPPED}]}})
+        self.written(t4.entry("user", "i%d" % n, "a%d" % n, STOPPED))
+        self.says({"type": "result", "subtype": "error_during_execution", "is_error": True, "uuid": "r%d" % n, "duration_ms": 700 + n,
+                   "duration_api_ms": 600, "total_cost_usd": 0.5 * n, "terminal_reason": "aborted_streaming", "usage": {"output_tokens": 3}},
+                  {"type": "command_lifecycle", "command_uuid": "u%d" % n, "state": "cancelled"})
+        self.rests()
+
+    def fails(self, why="You've hit your session limit"):
+        """A turn the API refused: its error in Claude's name, and the turn's end."""
+        n = self.begins()
+        self.says({"type": "assistant", "uuid": "e%d" % n, "parent_tool_use_id": None, "error": "rate_limit",
+                   "message": {"id": "err_%d" % n, "role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": why}]}})
+        self.written(dict(t4.entry("assistant", "e%d" % n, "u%d" % n, why, id="err_%d" % n, model="<synthetic>"), isApiErrorMessage=True, error="rate_limit"))
+        self.says({"type": "result", "subtype": "success", "is_error": True, "uuid": "r%d" % n, "duration_ms": 300 + n, "duration_api_ms": 0,
+                   "num_turns": 1, "result": why, "total_cost_usd": 0.5 * (n - 1), "terminal_reason": "api_error", "usage": {"output_tokens": 0}})
+        self.rests()
+
+    def answered_by(self, model):
+        """A turn another model answered (the session's own was overloaded)."""
+        n = self.begins()
+        self.says({"type": "system", "subtype": "model_fallback", "trigger": "overloaded", "original_model": "claude-x", "fallback_model": model,
+                   "content": "claude-x is overloaded. This turn uses %s." % model})
+        text = "answer %d by another" % n
+        self.says({"type": "assistant", "uuid": "a%d" % n, "parent_tool_use_id": None,
+                   "message": {"id": "msg_%d" % n, "role": "assistant", "model": model, "content": [{"type": "text", "text": text}]}})
+        self.written(t4.entry("assistant", "a%d" % n, "u%d" % n, text, id="msg_%d" % n, model=model))
+        self.ends()
+
+    def again(self, **opts):
+        """The daemon that comes next on the slot (this one is gone), started on the conversation."""
+        self.d.lock.close()
+        d = tb.a_daemon(self.d.slot, cwd=self.d.cwd, resume=self.session, **opts)
+        d.note_branch = lambda: None
+        d.spawn(d.session_id)
+        self.d, self.claude = d, d.started[-1]
+        return d
+
+
+def course(slot, **opts):
+    """Four turns: one that ended well, one the person stopped, one the API refused, one
+    that ended well; with a word on the usage limits, the goal and a plugin's status line
+    on the way."""
+    talk = Course(slot, **opts)
+    talk.turn()
+    talk.says(LIMIT)
+    talk.says({"type": "system", "subtype": "ui_status", "plugin": "word-count", "text": "counting…"})
+    talk.stopped()
+    talk.says({"type": "auth_status", "isAuthenticating": False, "output": [], "error": "could not refresh"})
+    talk.fails()
+    talk.says(WEEK, GOAL)
+    talk.says({"type": "system", "subtype": "ui_status", "plugin": "word-count", "text": "412 words"},
+              {"type": "system", "subtype": "ui_status", "plugin": "deploy-guard", "text": "prod v2"})
+    talk.turn()
+    return talk
+
+
+def history(lines):
+    """A log's lines from where the conversation is read back to where that ends, in few words."""
+    said = [t4.what(e) for e in lines]
+    return said[said.index("b history_begin") + 1:said.index("b history_end")]
+
+
+COURSE = ["h user u1", "h assistant a1", "c result success", "h user u2", "h assistant a2", "h user i2", "c result error_during_execution",
+          "h user u3", "h assistant e3", "c result success", "h user u4", "h assistant a4", "c result success"]
+
+
+class WhatALogThatStartsOverKeeps(unittest.TestCase):
+    """The log starts over at a daemon's start, when Claude Code is started again, and
+    under a Claude Code that runs on once it has grown long. The conversation is then
+    read back from its file, which has no word of some of what the pane showed.
+
+    Of the conversation's history, and kept at each of the three: how every turn ended
+    (how long it took, what it cost, that it failed and why, that it was stopped).
+    How the session stands, said once by a Claude Code that will not say it again, and
+    kept while that Claude Code runs: where each usage limit stands, the active goal,
+    plugins' status lines. Of the moment, and gone: a sign-in that failed, and what was
+    said of a limit before the last word on it."""
+
+    def results(self, lines):
+        return [(e["d"].get("uuid"), e["d"].get("subtype"), bool(e["d"].get("is_error")), e["d"].get("duration_ms")) for e in lines
+                if e["d"].get("type") == "result"]
+
+    def test_under_a_claude_code_that_runs_on_every_turns_end_stands_behind_its_message(self):
+        talk = course("d5z4a")
+        before = talk.lines()
+        with t4.quiet():
+            self.assertTrue(talk.d.log_over())
+        after = talk.lines()
+        said = history(after)
+        # The turns that failed too, each where it ended: the stopped one behind Claude
+        # Code's own word that it was interrupted, the refused one behind the API's error.
+        self.assertEqual([x for x in said if not x.startswith(("c rate_limit_event", "c active_goal"))], COURSE)
+        self.assertEqual(self.results(after), self.results(before))
+        self.assertEqual(self.results(after), [("r1", "success", False, 1201), ("r2", "error_during_execution", True, 702),
+                                               ("r3", "success", True, 303), ("r4", "success", False, 1204)])
+        # With their times: a row says when its turn ended.
+        when = {e["d"]["uuid"]: e["t"] for e in before if e["d"].get("type") == "result"}
+        self.assertEqual({e["d"]["uuid"]: e["t"] for e in after if e["d"].get("type") == "result"}, when)
+
+    def test_under_a_claude_code_that_runs_on_how_the_session_stands_is_kept(self):
+        talk = course("d5z4b")
+        with t4.quiet():
+            self.assertTrue(talk.d.log_over())
+        after = talk.lines()
+        said = [t4.what(e) for e in after]
+        # The last word on each usage limit and on the goal, where it was said (each makes
+        # a row there, or none): the five hours' behind the first turn, the week's and the
+        # goal behind the refused one.
+        self.assertEqual(history(after)[2:4] + history(after)[10:13], ["c result success", "c rate_limit_event", "c result success", "c rate_limit_event", "c active_goal"])
+        kept = [e["d"] for e in after if e["d"].get("type") in ("rate_limit_event", "active_goal")]
+        self.assertEqual(kept, [LIMIT, WEEK, GOAL])
+        # Each plugin's line as it last was, among what stands.
+        lines = [(e["d"]["plugin"], e["d"]["text"]) for e in after if e["d"].get("subtype") == "ui_status"]
+        self.assertEqual(lines, [("word-count", "412 words"), ("deploy-guard", "prod v2")])
+        self.assertGreater(said.index("c system ui_status"), said.index("b history_end"))
+        # A sign-in that failed is over: it is not said again.
+        self.assertEqual([e for e in after if e["d"].get("type") == "auth_status"], [])
+        # A later word on a limit takes the place of the one before, where it is said.
+        talk.turn()
+        talk.says(dict(LIMIT, rate_limit_info=dict(LIMIT["rate_limit_info"], status="rejected")))
+        talk.says({"type": "system", "subtype": "ui_status", "plugin": "word-count", "text": None})
+        talk.turn()
+        with t4.quiet():
+            self.assertTrue(talk.d.log_over())
+        again = talk.lines()
+        self.assertEqual([(e["d"]["rate_limit_info"]["rateLimitType"], e["d"]["rate_limit_info"]["status"]) for e in again
+                          if e["d"].get("type") == "rate_limit_event"], [("seven_day", "allowed"), ("five_hour", "rejected")])
+        self.assertEqual(history(again)[-4:], ["c rate_limit_event", "h user u6", "h assistant a6", "c result success"])
+        self.assertEqual([(e["d"]["plugin"], e["d"]["text"]) for e in again if e["d"].get("subtype") == "ui_status"],
+                         [("deploy-guard", "prod v2"), ("word-count", None)])
+
+    def test_what_stands_is_said_behind_the_history_when_its_message_is_not_read_back(self):
+        # (The file's last six hundred entries are read back; here, a message the file never got.)
+        talk = Course("d5z4f")
+        d = talk.d
+        talk.turn()
+        talk.begins()
+        talk.answers(written=False)
+        talk.says(LIMIT)
+        talk.ends()
+        with t4.quiet():
+            self.assertFalse(d.log_over())
+            d.log.written -= bridge.LOG_LEVEL_S
+            self.assertTrue(d.log_over())
+        said = [t4.what(e) for e in talk.lines()]
+        self.assertEqual(said[said.index("b history_begin") + 1:said.index("b spawn")],
+                         ["h user u1", "h assistant a1", "c result success", "h user u2", "b history_end", "c rate_limit_event"])
+
+    def test_a_daemon_that_starts_reads_the_turns_ends_from_the_log_the_one_before_left(self):
+        talk = course("d5z4c")
+        before = talk.lines()
+        d = talk.again()
+        after = tb.log_of(d)
+        self.assertEqual(history(after), COURSE)
+        self.assertEqual(self.results(after), self.results(before))
+        when = {e["d"]["uuid"]: e["t"] for e in before if e["d"].get("type") == "result"}
+        self.assertEqual({e["d"]["uuid"]: e["t"] for e in after if e["d"].get("type") == "result"}, when)
+        # What the Claude Code before said of how it stood is not this one's: it says its own.
+        self.assertEqual([e for e in after if e["d"].get("type") in ("rate_limit_event", "active_goal", "auth_status")
+                          or e["d"].get("subtype") == "ui_status"], [])
+        # The conversation goes on, and the daemon after this one has all five.
+        talk.n = 4
+        talk.tip = "a4"
+        talk.file = [e for e in talk.file]
+        tb.answer_to(d, talk.claude, "initialize", {"commands": [], "models": [], "session_state": "idle"})
+        talk.turn()
+        d = talk.again()
+        self.assertEqual(history(tb.log_of(d)), COURSE + ["h user u5", "h assistant a5", "c result success"])
+        # And the one after that: nothing is there twice, though the log it read had each
+        # of them once as it was said and once as it was read back.
+        d = talk.again()
+        self.assertEqual(history(tb.log_of(d)), COURSE + ["h user u5", "h assistant a5", "c result success"])
+
+    def test_a_claude_code_started_again_by_the_same_daemon_has_them_too(self):
+        talk = course("d5z4d")
+        d = talk.d
+        talk.claude.working = False  # (the stand-in was not told that its turns ended)
+        self.assertEqual(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"], True)
+        lines = talk.lines()
+        marks = [i for i, e in enumerate(lines) if e["k"] == "b" and e["d"].get("type") == "reset"]
+        self.assertEqual(history(lines[marks[-1]:]), COURSE)
+        # How the Claude Code before stood is over with it.
+        self.assertEqual([e for e in lines[marks[-1]:] if e["d"].get("type") in ("rate_limit_event", "active_goal")], [])
+        self.assertEqual(d.log.stands.get("ui_status word-count"), None)
+
+    def test_a_log_that_is_gone_or_broken_leaves_the_history_as_the_file_has_it(self):
+        talk = course("d5z4e")
+        with open(talk.d.log.path, "ab") as f:
+            f.write(b'{"s":999,"t":1,"k":"c","d":{"type":"result","uuid":"half')  # (a line a crash left half written)
+        d = talk.again()
+        self.assertEqual(history(tb.log_of(d)), COURSE)
+        os.unlink(d.log.path)
+        d = talk.again()
+        self.assertEqual(history(tb.log_of(d)), [x for x in COURSE if x.startswith("h ")])
+        self.assertEqual(bridge.turns_in(os.path.join(d.dir, "no-such-log")), [])
+
+    def test_the_box_names_the_model_that_wrote_the_last_answer(self):
+        # A model the person chose, and since then an answer by another model (the
+        # session's was overloaded for a turn): behind the history the choice read as
+        # the newer word, and the box named the session's model.
+        talk = Course("d5z4m", model="sonnet")
+        d, claude = talk.d, talk.claude
+        talk.turn()
+        d.handle({"op": "control", "request": {"subtype": "set_model", "model": "haiku"}})
+        tb.answer_to(d, claude, "set_model", {"model": "claude-haiku-9"})
+        talk.answered_by("claude-other")
+        with t4.quiet():
+            self.assertTrue(d.log_over())
+        after = talk.lines()
+        said = [t4.what(e) for e in after]
+        self.assertNotIn("u control_request set_model", said)
+        # The name the model was chosen by is the one a start now would be told.
+        start = [e for e in after if e["d"].get("type") == "spawn"]
+        self.assertEqual([(e["d"]["model"], d.opts["model"]) for e in start], [("haiku", "haiku")])
+        # A choice with no answer since is the newest word, and stands behind the history.
+        d.handle({"op": "control", "request": {"subtype": "set_model", "model": "opus"}})
+        tb.answer_to(d, claude, "set_model", {"model": "claude-opus-9"})
+        with t4.quiet():
+            self.assertTrue(d.log_over())
+        said = [t4.what(e) for e in talk.lines()]
+        self.assertEqual(said[said.index("b history_end") + 1:][-5:-2], ["c system init", "u control_request set_model", "c control_response"])
+
+
 if __name__ == "__main__":
     unittest.main()

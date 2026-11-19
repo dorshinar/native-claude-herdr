@@ -1596,8 +1596,9 @@ def standing(kind, d, asked):
     at a turn's start, the settings, the branch). The last line of each name is written
     again when the log starts over under a Claude Code that runs on (Daemon.log_over).
     `asked`: the daemon's requests whose answers are such lines, by their ids. Only
-    lines that set something and add no row: a limit that was announced, a sign-in that
-    failed would be said a second time."""
+    lines that set something and add no row: what stands and makes a row where it is
+    said (a usage limit, the goal) is kept behind the message it came after (see
+    Daemon.said); a sign-in that failed is over, and is not said again."""
     t = d.get("type")
     if kind == "b":
         return t if t in ("spawn", "settings", "branch", "statusline") else None
@@ -1613,7 +1614,40 @@ def standing(kind, d, asked):
             return t
         if t == "system" and d.get("subtype") in ("init", "commands_changed", "session_title_changed", "background_tasks_changed"):
             return d["subtype"]
+        if t == "system" and d.get("subtype") == "ui_status":
+            return "ui_status %s" % d.get("plugin")  # a plugin's status line, as it last was
     return None
+
+
+def turns_in(path, most=600):
+    """The turns' ends a log has, each with the conversation's message it came after:
+    [(uuid, result, when)], oldest first. How a turn ended (how long it took, what it
+    cost, that it failed and why, that it was stopped) is in no file of a headless
+    Claude Code: the log alone has it, and the log starts over with each daemon. So a
+    daemon reads them from the log the one before left, before it starts that over, and
+    writes each again behind its message (Daemon.replay_history). One that the log has
+    twice (as it was said, and as it was read back) is taken once."""
+    found = {}
+    last = None
+    try:
+        with open(path, "rb") as f:
+            for raw in f:
+                # (Most lines are pieces of answers: passed over before they are parsed.)
+                if not (b'"k":"c"' in raw[:48] or b'"k":"h"' in raw[:48]) or b'"type":"stream_event"' in raw[:120]:
+                    continue
+                try:
+                    e = json.loads(raw)
+                    d = e["d"]
+                    kind = d.get("type")
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue  # a line a crash left half written
+                if kind == "result":
+                    found.setdefault(d.get("uuid") or e.get("t"), (last, d, e.get("t")))
+                elif e.get("k") == "h" or (kind in ("assistant", "user") and not d.get("parent_tool_use_id")):
+                    last = d.get("uuid") or last
+    except OSError:
+        pass
+    return list(found.values())[-most:]
 
 
 class Log:
@@ -1662,9 +1696,10 @@ class Log:
         except UnicodeEncodeError:
             return sound(line).encode("utf-8")
 
-    def append(self, kind, data, limit=BIG):
-        """Writes a line, and says when (the time that stands in it)."""
-        at = now_ms()
+    def append(self, kind, data, limit=BIG, t=None):
+        """Writes a line, and says when (the time that stands in it: `t` for a line that
+        is written again, as when it was first said)."""
+        at = t or now_ms()
         line = self.line(kind, data, limit, at)
         with self.lock:
             self.seq += 1
@@ -1802,6 +1837,9 @@ class Daemon:
                 if time.time() >= deadline:
                     raise SystemExit("slot %s already has a daemon" % slot)
                 time.sleep(0.02)
+        # How the turns ended that the daemon before this one saw: read from its log
+        # before that starts over (see turns_in).
+        self.turns = turns_in(os.path.join(self.dir, "events.jsonl"))
         self.log = Log(os.path.join(self.dir, "events.jsonl"), os.path.join(self.dir, "blobs"))
         # What the daemon before this one says it left: looked at once, at the first start.
         self.left = read_json(os.path.join(self.dir, "meta.json"), {}) or {}
@@ -1865,7 +1903,12 @@ class Daemon:
         self.at_rest = False  # Claude Code said that it is idle, and nothing began since
         self.tells_state = False  # this Claude Code says itself when it works and when it rests
         self.last_said = None  # the uuid of the conversation's last message that the log has
-        self.turns = []  # the turns this Claude Code ended well: (the message each ended after, its `result`, when)
+        # (self.turns, above: how each turn ended, (the message it ended after, its `result`, when).)
+        # What this Claude Code said of how it stands that makes a row where it is said:
+        # the last word on each usage limit and on the goal, as (the message it came
+        # after, the line, when). A new Claude Code says its own.
+        self.said = []
+        self.said_since_model = False  # an answer was written since the person last chose a model
 
     def report(self, state, kind=None):
         """Tells herdr-core how the session stands (OSC 7501), as agents in terminals do:
@@ -1995,7 +2038,8 @@ class Daemon:
         self.fresh = not resume  # its file, once there, holds nothing the pane has seen
         self.at_rest = False
         self.tells_state = False
-        self.turns = []  # (the history that is replayed now has no word of them)
+        self.said = []
+        self.said_since_model = False
         if self.env is None:
             self.env, self.env_from = login_env()
             self.say("environment from %s, PATH has %d entries" % (self.env_from, len(self.env.get("PATH", "").split(":"))))
@@ -2024,7 +2068,7 @@ class Daemon:
             copy = bool(self.opts.get("fork"))
             if not copy:
                 stop_other_holders(resume, self.slot)
-            self.replay_history(resume, self.opts.get("at"))
+            self.replay_history(resume, self.opts.get("at"), after=self.behind())
             held = None if copy else holder_of(resume)
             if held:
                 # Nothing is started beside it. A terminal's (/terminal, or the person's
@@ -2341,6 +2385,7 @@ class Daemon:
     def model_chosen(self, model, resp):
         """A model the person chose stays chosen when Claude Code is started again, once
         Claude Code took it: one it refused would be handed to every later start."""
+        self.said_since_model = False
         if resp.get("subtype") != "success":
             # "set_model failed" can follow a switch that applied all the same, so the
             # error names the model now in force. Kept when the session moved to it (to
@@ -2367,10 +2412,21 @@ class Daemon:
             self.opts["mode"] = inner["mode"]
             self.save()
 
+    def behind(self):
+        """What the log alone knows of the conversation's course, by the message each
+        thing came after, as it is written behind that message when the conversation is
+        read back: how each turn ended (see turns_in), and what the running Claude Code
+        last said of its limits and its goal."""
+        after = {}
+        for uuid, data, t in sorted(self.turns + self.said, key=lambda one: one[2] or 0):
+            after.setdefault(uuid, []).append(("c", data, t))
+        return after
+
     def replay_history(self, session_id, leaf=None, put=None, after=None):
         """The conversation so far, from its file, for the pane to show. `put` takes the
         lines where they are not for the log as it stands (a log that starts over:
-        see log_over); `after`: what is put behind an entry, by the entry's uuid."""
+        see log_over); `after`: what is put behind an entry, by the entry's uuid (see
+        behind; what was put is taken out of it)."""
         if put is None:
             put = self.log.append
             note = self.note
@@ -2384,7 +2440,7 @@ class Daemon:
         note("history_begin", session_id=session_id, count=len(entries), path=path)
         for e in entries:
             put("h", e, limit=16000)
-            for kind, data, t in (after or {}).get(e.get("uuid"), ()):
+            for kind, data, t in (after or {}).pop(e.get("uuid"), ()):
                 put(kind, data, t=t)
         self.replay_workflows(path, entries, put)
         title = None
@@ -2433,7 +2489,8 @@ class Daemon:
         write: the conversation so far from its file (the last six hundred entries),
         then how the session stands (see standing), which no new Claude Code is there to
         say again; with each turn's end behind the message it ended after, for the rows
-        that said how long a turn took and what it cost. Readers find another
+        that said how long a turn took and what it cost or why it failed, and the last
+        word on each usage limit and on the goal where it was said. Readers find another
         generation and begin again.
 
         Only when Claude Code rests and all that the log has is in that file or in
@@ -2457,11 +2514,26 @@ class Daemon:
             lines.append(self.log.line(kind, data, limit, t))
 
         put("b", {"type": "bridge", "version": VERSION, "pid": os.getpid(), "cwd": self.cwd, "again": self.log.size})
-        after = {}
-        for uuid, result, t in self.turns:
-            after.setdefault(uuid, []).append(("c", result, t))
+        after = self.behind()
         self.replay_history(self.session_id, self.opts.get("at"), put, after)
-        lines += list(self.log.stands.values())
+        # What stands and whose message was not among those read back (the file has the
+        # last six hundred) is said behind them: it still holds. (A turn's end without
+        # its message has no row to stand behind.)
+        for uuid, data, t in self.said:
+            if uuid in after:
+                put("c", data, t=t)
+        stands = dict(self.log.stands)
+        if self.said_since_model and stands.pop("set_model, answered", None) and "spawn" in stands:
+            # A model the person chose, and an answer written since. Behind the history
+            # the choice would read as the newer word of the two, and the box named the
+            # session's model though another had written the last answer (a fallback for
+            # one turn). The choice is left out: the answer says who wrote last, the
+            # turn's `init` which model the session runs, and the start's line the name
+            # it was chosen by, as a daemon started now would be told it.
+            stands.pop("set_model", None)
+            start = json.loads(stands["spawn"])
+            stands["spawn"] = self.log.line("b", dict(start["d"], model=self.opts.get("model")), t=start["t"])
+        lines += list(stands.values())
         # The mode and the rest as they are now: lines of their own, since the last of
         # each kind in the log says more than that (a status of a turn under way).
         if self.mode:
@@ -2621,6 +2693,8 @@ class Daemon:
             self.at_rest = False  # something is under way
             if t in ("assistant", "user") and msg.get("uuid") and not msg.get("parent_tool_use_id"):
                 self.last_said = msg["uuid"]
+                if t == "assistant" and (msg.get("message") or {}).get("model") not in (None, "<synthetic>"):
+                    self.said_since_model = True
         if t == "stream_event":
             ev = msg.get("event") or {}
             if ev.get("type") == "content_block_delta":
@@ -2731,9 +2805,16 @@ class Daemon:
             threading.Thread(target=files_raw, args=(self.cwd, 30, True), daemon=True).start()
             changed = True
         at = self.log.append("c", msg)
-        if t == "result" and msg.get("subtype") == "success" and not msg.get("is_error"):
+        if t == "result":
+            # However it ended: a turn that failed or was stopped has a row too.
             self.turns.append((self.last_said, msg, at))
             del self.turns[:-600]
+        elif t in ("rate_limit_event", "active_goal"):
+            # The last word on that limit, or on the goal: the one before is taken out.
+            about = (msg.get("rate_limit_info") or msg).get("rateLimitType") if t == "rate_limit_event" else None
+            self.said = [one for one in self.said if not (one[1].get("type") == t and
+                                                          (t != "rate_limit_event" or (one[1].get("rate_limit_info") or one[1]).get("rateLimitType") == about))]
+            self.said.append((self.last_said, msg, at))
         if t == "control_request":
             name = (msg.get("request") or {}).get("tool_name")
             self.report("blocked", "question" if name == "AskUserQuestion" else "permission")

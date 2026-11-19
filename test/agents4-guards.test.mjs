@@ -23,7 +23,7 @@ import { ids, setShared, shared, world } from './stubs/core.mjs';
 
 const { forgetAll } = await import('../mod/agent.js');
 const { agentSwitch } = await import('../mod/agentswitch.js');
-const { LABEL } = await import('../mod/standin.js');
+const { LABEL, MADE, MAKE } = await import('../mod/standin.js');
 
 beforeEach(() => {
   forgetAll();
@@ -293,18 +293,21 @@ test('a pane that closed tells its stand-in nothing more', async () => {
   );
 });
 
-// A stand-in that carries its pane's id and no conversation's name (one made before
-// stand-ins had that label): attach finds it by the pane, close() does not by the name.
-const older = (p, address) =>
+// A stand-in that carries its pane's id, found by a pane that has no conversation's name
+// to go by: attach finds it by the pane, close() does not by the name. (One that carries
+// no conversation's name while its pane has one is made anew, see agents6-make.)
+const older = (p, address) => {
+  p.view.slot = '';
   world.terms.set(address, {
     address,
     machine: null,
     state: 'live',
-    labels: { [LABEL]: bare(p.pane) },
+    labels: { [LABEL]: bare(p.pane), [MADE]: String(MAKE) },
     created_ms: 1,
     heard: [],
     fifo: true,
   });
+};
 // The person closes a pane: it leaves the app's list at once, the document a moment later.
 const unlist = p => {
   const tab = world

@@ -513,7 +513,7 @@ Sound: the pane's frame is 848 kit calls and 0.5 ms at 80 or 5,000 rows (2F10 ho
 
 ## Left by the tests fixer, pass 3 (tests2, merged: 3X2-3X5, 3X7, 3X9-3X13 done; 126 of the 174 green mutation rows now caught; node 755, python 225)
 [x] 3Y1 mod/tail.py:147: the slot-name check lacks isascii(): the reader accepts "café", which send.py and slot_dir refuse (test marked expectedFailure: test_a_slot_name_is_plain_ascii_for_the_reader_as_for_the_sender)
-[ ] 3Y2 still green in the mutation table and others' to catch: 28 rows in agent.js / standin.js; A19, A30, Z02, M29, R02 (cards); X06, X07, X50, X51, X56, X61, X13 (link); S15 (lint only: needs real wire shapes); no observable difference: B05, B06, B59, B62, L02, S09
+[x] 3Y2 (tests4) still green in the mutation table and others' to catch: 28 rows in agent.js / standin.js; A19, A30, Z02, M29, R02 (cards); X06, X07, X50, X51, X56, X61, X13 (link); S15 (lint only: needs real wire shapes); no observable difference: B05, B06, B59, B62, L02, S09
 [x] 3Y3 brief.md gives `node --test test/` without the time limit -> tools/test.sh
 Facts: the old endTrimmed pattern takes 93 s on 200,000 blank lines; far.mjs reads a send's payload as base64, so a file-borne command needs its own exec stand-in; two python runs at once found each other's stand-in processes (now per run); a python run that hangs ends itself (MC_TEST_LIMIT_S, 300 s); the strict kit stand-ins fail a test that draws a null child, a non-string id, or a `when` branch that returns nothing.
 
@@ -1066,4 +1066,11 @@ About 55 single-line breaks tried by the fixer, each caught by name. 5B1: (1) go
 [ ] 5B8 (low) a prompt command has a file checkpoint but is not offered in "Go back"
 [ ] 5B9 (tests) the tests' far side cannot take a command sent by file
 Given out (18:0x UTC): kept8 ae138cf08560a9782 (display 146): 5X2, 5X3, 5X1 with 5P8, 5R7, 5S7, 5H6. Out now: daemon9b, tests4, quote7, rows7, sheet7, kept8, and the tests lens. Parked until those land: 5H1 with 4U4, 5H2, 5H5's JS half, 5H8, 5H9, 4U1, 4U5, 4U7, 4Y2, 4Z7, 5K2-5K4, 5Y1, 5Y2, 5Z1-5Z3, 5B6-5B9.
+
+## Left by the tests fixer (tests4, merged: 3Y2 and breaks of its own; node 1606, python 544; its table of 226 rows: tools/reviews/mutations-tests4.tsv)
+No real defect found. 3Y2's 47 rows: 17 no longer apply (the line gone or written anew; 13 of them tried in today's shape: 12 caught, 3 green and caught now, 3 still green), 26 already caught, 2 green and caught now (S09 does have an effect: a call left "streaming" by a `message_stop` that names no blocks kept its spinner after the process ended; S15 only with a made-up shape), 2 still green (N02: a check of what the lines above establish; B05: dead). Breaks of its own, 161 (kept.js 31, quote.js 50, keyboard.js 24, identity / standsFor / tabNow 18, bridge.py 38): 91 caught already, 56 green and caught now, 11 still green with a reason each in the table. 42 node tests in six tests4-*.test.mjs and 9 in test_tests4.py.
+The one change in mod/: scroll.js `chasing`: `&& !this.grabbed` deleted (never false there).
+[ ] 5T1 (dead lines, the daemon's) bridge.py `start_over`: `if resume and at:` is `if at:` and `if fork and resume:` is `if fork:` (`forget()` just below clears both); kept.js `put`: `if (disk.get(key) !== null)` is never false; quote.js `say`: `this.wait = null` is never needed
+[ ] 5T2 (tests under load, load 30-50) agents5-standin "a stand-in of an earlier build wrote no number…" (20 s on real shells) failed once; python `test_send_now_is_asked…` failed once
+Facts about the test drivers: a test that imports stubs/keeps.mjs statically beside register-core.mjs gets kept.js bound to herdr.mjs's shared state (use `await import()`); quote.js remembers a copy key that failed for the whole run (a test that makes it fail runs `/quote auto` afterwards); breaks ran in a git clone under /tmp, where one test skips because ref/gpui-kit.d.ts is not checked in; `__checking` added to test/stubs/herdr.mjs.
 

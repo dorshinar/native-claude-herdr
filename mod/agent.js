@@ -1,5 +1,7 @@
 // A native pane as an agent in Herdr: the half that talks to Herdr (standin.js says why
-// there is a stand-in terminal at all, and holds the script and the document's shapes).
+// there is a stand-in terminal at all, and holds the script and the document's shapes;
+// agentswitch.js is the switch that turns all of this off; agentkeys.js the keyboard's
+// way from the stand-in to the pane).
 //
 // Herdr lists a terminal as an agent when it reports a state and has a block in a tab's
 // tree, which each machine keeps in its core's `herdr-app` document. No app command puts
@@ -16,19 +18,24 @@ import {
   appHome,
   checking,
   exec,
-  focused,
   hc,
-  keys,
   machines,
   panes,
   props,
   run,
-  setShared,
-  shared,
   terminals,
-  updates,
 } from 'herdr';
 
+import { Handover } from './agentkeys.js';
+import {
+  agentSwitch,
+  ending,
+  forgetSwitch,
+  layoutUnread,
+  machineOff,
+  offWords,
+  turn,
+} from './agentswitch.js';
 import {
   FEED,
   LABEL,
@@ -56,22 +63,12 @@ import { bridge, newUuid, slotName } from './transport.js';
 const MOD = 'my-claude';
 const DOC = 'herdr-app';
 const BIG_REQUEST = 30000; // longer than this goes to `hc connect` as a file (an argument holds 128 KiB)
-// The switch, for every pane of this app: { off, app, why, at, machines }. Set when the
-// app could not read a layout with a stand-in's block in it (`app`: its version; under
-// another version panes try again), by `/agent off`, and where a machine's own switch
-// says so (`app: '*'`: until `/agent on`). No pane has a stand-in while it is off.
-const SWITCH = 'my-claude.agent';
-// A machine's own switch, in its core: the document { agent: { off, why, at } }. Written
-// by tools/standin-clean.py before it takes blocks out, so that no pane puts them back;
-// `/agent on` takes it away.
-const OWN = 'my-claude';
 const SLOT = 'my-claude.slot'; // on the stand-in's terminal too: its pane's conversation
 // After a block was written (see watch):
 const WATCH = 40000; // how long the app's reading of that layout is watched
 const SURE = 10000; // unreadable: the machine answered all this time, and the app read nothing of it
 const CURE = 20000; // the block is out: the layout reads again within this, or it was not the block
 const STAYED = 60000; // a stand-in the app has shown this long has come to stay
-const MOMENT = 300; // after the pane ran a command from its stand-in: the command's own time to act
 const ABSENT_EVERY = 60000; // how often stand-ins of panes that do not run are looked after
 const MOVE_EVERY = 60000; // how often a stand-in's block may be moved to the tab's other end
 
@@ -110,38 +107,20 @@ function standIns({ machine, pane, slot } = {}) {
     );
 }
 
-// The switch as it is stored, or null when it is not off for this version of the app.
-export function agentSwitch() {
-  const off = shared(SWITCH);
-  return off?.off && (off.app === '*' || off.app === appVersion()) ? off : null;
-}
-
 // The Agents that run in this app (a tab not shown since the app started has none yet),
 // and what all of them need done once.
 const copies = new Set();
-let endedFor = null; // the switch for which every stand-in was ended: { at, done: their addresses }
 let absentAt = 0; // when stand-ins of panes that do not run are next looked after
 let absentBusy = false;
 
 // For tests: a new app.
 export function forgetAll() {
   copies.clear();
-  endedFor = null;
   absentAt = 0;
   absentBusy = false;
+  forgetSwitch();
 }
 
-// The app's version, asked once: it does not change while the app runs.
-let version;
-const appVersion = () => {
-  if (version !== undefined) return version;
-  try {
-    version = updates()?.app?.version ?? null;
-  } catch {
-    version = null;
-  }
-  return version;
-};
 const layoutOf = machine =>
   machines().find(m => (m.name ?? null) === machine)?.layout ?? null;
 
@@ -189,46 +168,10 @@ async function core(guard, method, params) {
   return reply.result;
 }
 
-// Commands that go by the agent in front. Herdr takes that agent from the focused pane,
-// and a native pane is no terminal: from one, agent.next and agent.prev count from the
-// first agent of the list, and a mod that skips the agent in front (attention: the jump
-// to whoever needs the person most) does not skip this one. So a native pane takes the
-// keys bound to these commands itself: its stand-in gets the focus first, the command
-// runs after, and Herdr goes on from the stand-in. (A binding in a pane's own key context
-// comes before the app's.) Keys are read once in a run of the app: after these commands
-// move to other keys, the app is started again.
-const FROM_AGENT = [
-  { action: 'agent.next', run: ['agent.next'] },
-  { action: 'agent.prev', run: ['agent.prev'] },
-  { action: 'mod.open:attention', run: ['mod.open', { name: 'attention' }] },
-];
-const KEYS = 'MyClaudeAgent';
-let keysBound = false;
-
-function bindKeys(cx) {
-  if (keysBound || checking()) return;
-  keysBound = true;
-  for (const key of keys()) {
-    const index = FROM_AGENT.findIndex(c => c.action === key.action);
-    if (index < 0 || key.section !== 'global') continue;
-    try {
-      cx.bind_keys([
-        {
-          keystroke: key.keys,
-          action: `my_claude_agent_${index}`,
-          context: KEYS,
-        },
-      ]);
-    } catch {
-      // A key the kit spells another way stays the app's alone.
-    }
-  }
-}
-
 export class Agent {
   constructor(view, cx) {
-    bindKeys(cx);
     this.view = view;
+    this.keys = new Handover(this, cx); // the keyboard, from the stand-in to the pane
     this.at = null; // where the pane is: { machine, space, tab, pane }, ids as that machine has them
     this.address = null; // the stand-in's terminal, as the app names it
     this.seen = false; // the app shows the stand-in's block among its panes
@@ -248,11 +191,6 @@ export class Agent {
     this.movedAt = 0; // when its block was last moved to the tab's other end (see settle)
     this.settles = 0; // looks into the order it has now (see settle)
     this.settleAt = 0; // when that order is looked into once more
-    this.fromAt = 0; // when the pane last ran a command from its stand-in (see from)
-    this.handed = []; // when the keyboard was last handed to the pane
-    this.came = null; // the last time it was: { at, mark: how much the box held then }
-    this.took = new Map(); // texts passed on to it (see typed): how much of each is in the box
-    this.again = false; // a redraw is on its way (see frame)
     this.retired = false; // not wanted, and what stood for it was ended
     this.closed = false;
     this.gone = null; // once closing: resolves true when it is the pane that closes, not the app
@@ -270,11 +208,19 @@ export class Agent {
   // Why the pane is not among Herdr's agents, for /status.
   get offWords() {
     const off = agentSwitch();
-    if (!off) return 'off (agent: false in the props of this pane)';
-    const since = Number.isFinite(off.at)
-      ? ` since ${new Date(off.at).toLocaleString()}`
-      : '';
-    return `off${since}: ${off.why ?? 'no reason given'}. /agent on turns it on again`;
+    return off ? offWords(off) : 'off (agent: false in the props of this pane)';
+  }
+
+  // `/agent on` and `/agent off` (agentswitch.js): what there is to say about it, or null.
+  turn(word) {
+    const tab = this.view.p.tab && this.view.p.tab !== 'none' ? this.view.p.tab : null;
+    const here = this.at ? this.at.machine : tab ? machineOf(tab) : null;
+    return turn(word, (method, params) => this.core(method, params), here);
+  }
+
+  // A machine's own switch: true when it is off there (and then the app's is too).
+  switchedOff(machine) {
+    return machineOff((method, params) => this.core(method, params), machine);
   }
 
   // True while Herdr hears the pane's state through the stand-in: Herdr then rings and
@@ -400,14 +346,12 @@ export class Agent {
     // started, which have no copy running to end theirs. Every stand-in the app lists
     // ends, once for all the copies that run.
     const off = agentSwitch();
-    if (off && endedFor?.at !== off.at) {
-      endedFor = { at: off.at, done: new Set() };
-      left.push(...standIns().map(s => s.address));
-    }
+    const ended = off ? ending(off) : null;
+    if (ended?.first) left.push(...standIns().map(s => s.address));
     for (const address of new Set([this.address, ...left])) {
       // Not twice for the same switch: another copy may have ended this one already.
-      if (!address || (off && endedFor.done.has(address))) continue;
-      if (off) endedFor.done.add(address);
+      if (!address || ended?.done.has(address)) continue;
+      ended?.done.add(address);
       void this.end(address);
     }
     this.address = null;
@@ -597,66 +541,6 @@ export class Agent {
     this.looks += 1;
   }
 
-  // A machine's own switch (see OWN): true when it is off there, and then the app's
-  // switch is off too, with the machine's reason.
-  async switchedOff(machine) {
-    const own = await this.core('doc.get', { name: OWN, on: machine });
-    const off = own.value?.agent;
-    if (!off?.off) return false;
-    const had = agentSwitch();
-    setShared(SWITCH, {
-      off: true,
-      app: '*',
-      why: off.why ?? `switched off on ${machine ?? 'this computer'}`,
-      at: off.at ?? Date.now(),
-      machines: [...new Set([...(had?.machines ?? []), machine])],
-    });
-    return true;
-  }
-
-  // `/agent on` and `/agent off`: the switch, for every pane of this app. On: also the
-  // own switch of every machine known to be off, and of this pane's. Answers what there is
-  // to say about it, or null.
-  async turn(word) {
-    if (word === 'off') {
-      setShared(SWITCH, {
-        off: true,
-        app: '*',
-        why: 'turned off with /agent off',
-        at: Date.now(),
-      });
-      return null;
-    }
-    if (word !== 'on') return 'Usage: /agent on|off';
-    const off = shared(SWITCH);
-    const known = off?.machines ?? [];
-    const tab = this.view.p.tab && this.view.p.tab !== 'none' ? this.view.p.tab : null;
-    const here = this.at ? this.at.machine : tab ? machineOf(tab) : null;
-    const still = [];
-    for (const machine of new Set([...known, here])) {
-      try {
-        const own = await this.core('doc.get', { name: OWN, on: machine });
-        if (!own.value?.agent) continue;
-        const { agent: _gone, ...rest } = own.value;
-        await this.core('doc.set', {
-          name: OWN,
-          on: machine,
-          value: Object.keys(rest).length ? rest : null,
-          version: own.version,
-        });
-      } catch (error) {
-        // Not reached: where it was known to be off it stays off, and that is said.
-        if (known.includes(machine))
-          still.push(`${machine ?? 'this computer'} (${error?.message ?? error})`);
-      }
-    }
-    setShared(SWITCH, null);
-    endedFor = null;
-    return still.length
-      ? `On again here. Still switched off on ${still.join(', ')}: panes there turn it off again until /agent on reaches it`
-      : null;
-  }
-
   // After a block was written, the app must go on reading that machine's layout. It
   // reads a document whole or not at all: should it not take a block of this make, the
   // machine's spaces could not be changed any more. But "unavailable" is also what a
@@ -675,12 +559,7 @@ export class Agent {
     if (w.removed) {
       if (layout === 'ready') {
         this.written = null;
-        setShared(SWITCH, {
-          off: true,
-          app: appVersion(),
-          why: 'the app could not read a layout with a stand-in block in it',
-          at: now,
-        });
+        layoutUnread(now);
       } else if (now - w.removed > CURE) this.written = null;
       return Boolean(this.written);
     }
@@ -966,113 +845,23 @@ export class Agent {
     this.heard(said);
   }
 
-  // The pane's root element with the keys of FROM_AGENT on it.
+  // The keyboard between the stand-in and the pane, and the keys that go by the agent in
+  // front: agentkeys.js. The pane's root element with those keys on it; a command run
+  // from the stand-in; every frame of the pane; text typed on the keyboard's way here.
   keyed(root) {
-    return FROM_AGENT.reduce(
-      (el, command, index) =>
-        el.on_action(`my_claude_agent_${index}`, () => this.from(command.run)),
-      root.key_context(KEYS)
-    );
+    return this.keys.keyed(root);
   }
 
-  // Runs a command that goes by the agent in front, with the stand-in in front.
-  from([name, args]) {
-    const standIn = this.address
-      ? panes().find(p => p.terminal === this.address)
-      : null;
-    if (standIn) {
-      run('pane.focus', { pane: standIn.pane });
-      this.fromAt = Date.now();
-    }
-    run(name, args ?? {});
+  from(command) {
+    return this.keys.from(command);
   }
 
-  // The pane a focused terminal stands for, when that is this one: by its address, and
-  // before the pane has found its stand-in (it looks only once its log is read: a tab
-  // first shown since the app started, by a jump to its agent) by the labels on it.
-  standsFor(terminal) {
-    if (!terminal) return null;
-    if (this.address) return terminal === this.address ? this.paneId : null;
-    if (!this.wanted) return null;
-    return this.leftovers().find(s => s.address === terminal)?.pane ?? null;
-  }
-
-  // Every frame of the pane. Herdr gives the keyboard to the stand-in when the person
-  // goes to the agent (agent.focus, agent.next, a row of an agent list, the toast), and
-  // when a command run from it (see `from`) went nowhere: it is meant for the pane.
   frame(cx) {
-    if (this.closed) return;
-    const terminal = focused()?.terminal;
-    const pane = this.standsFor(terminal);
-    if (!pane) return;
-    const now = Date.now();
-    // The pane itself has just put the stand-in in front (see from), and the command it
-    // ran may act a moment later (a mod acts when it starts): not taken back before
-    // that. Should the command have gone nowhere, the pane is drawn again then.
-    if (now - this.fromAt < MOMENT) {
-      if (this.again) return;
-      this.again = true;
-      cx.timer.after(MOMENT - (now - this.fromAt), cx => {
-        this.again = false;
-        cx.notify();
-      });
-      return;
-    }
-    this.handed = this.handed.filter(at => now - at < 1000);
-    if (this.handed.length >= 5) {
-      // Not without end, should the pane ever fail to take the focus. A pane at rest is
-      // not drawn again by itself: it is, when the second is over, and tries once more.
-      if (this.again) return;
-      this.again = true;
-      cx.timer.after(1000, cx => {
-        this.again = false;
-        cx.notify();
-      });
-      return;
-    }
-    this.handed.push(now);
-    this.came = { at: now, mark: this.view.boxLength(), pane, terminal };
-    run('pane.focus', { pane });
-    // The app focuses the pane as a whole a moment after the command: the keyboard goes
-    // to its place inside the pane after that. Only while the person is still here:
-    // after another quick jump the keyboard is somewhere else by then, and stays there.
-    for (const ms of [40, 160])
-      cx.timer.after(ms, () => {
-        const at = focused();
-        if (this.closed || (at?.terminal !== terminal && at?.pane !== pane))
-          return;
-        this.view.takeKeyboard();
-      });
+    return this.keys.frame(cx);
   }
 
-  // What was typed while the keyboard was on its way to the pane, passed on by whoever
-  // had it then (`my-claude.typed:<the stand-in's address> <a number> <text>`; a pane
-  // frame that puts a text box under every Claude terminal has one under the stand-in
-  // too, and the first keys after a jump land there). Only the pane that terminal stands
-  // for takes it. Whoever passes it on cannot know that it arrived (a pane just made is
-  // not listening yet): it offers all it got so far under one number, again and again,
-  // and only what is new of that is taken. It was typed before all the box got since the
-  // keyboard came, and goes in front of that while the person is still here; later it
-  // is simply more text. Answers false when this pane is not the one meant.
   typed(said, cx) {
-    const [, terminal, n, whole] = /^(\S+) (\S+) ([^]+)$/.exec(said) ?? [];
-    if (!whole || !this.standsFor(terminal)) return false;
-    const key = `${terminal} ${n}`;
-    const text = whole.slice(this.took.get(key) ?? 0);
-    if (!text) return true;
-    // The last few numbers are remembered: an offer of an earlier text may come after a
-    // later one began.
-    this.took.delete(key);
-    this.took.set(key, whole.length);
-    if (this.took.size > 8) this.took.delete(this.took.keys().next().value);
-    const at = focused();
-    const fresh =
-      this.came?.terminal === terminal &&
-      Date.now() - this.came.at < 3000 &&
-      (at?.terminal === terminal || at?.pane === this.came.pane);
-    this.view.typeAt(fresh ? this.came.mark : Infinity, text, cx);
-    if (fresh) this.came.mark += text.length;
-    return true;
+    return this.keys.typed(said, cx);
   }
 
   // The pane closes. Its stand-in goes with it, unless the pane itself stays: the app

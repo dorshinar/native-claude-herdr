@@ -8,7 +8,8 @@ import { beforeEach, test } from 'node:test';
 
 import { ids, setShared, shared, world } from './stubs/core.mjs';
 
-const { Agent, agentSwitch, forgetAll } = await import('../mod/agent.js');
+const { Agent, forgetAll } = await import('../mod/agent.js');
+const { agentSwitch } = await import('../mod/agentswitch.js');
 const { LABEL } = await import('../mod/standin.js');
 
 const SWITCH = 'my-claude.agent';

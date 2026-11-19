@@ -21,7 +21,8 @@ import {
 } from './stubs/agents.mjs';
 import { ids, setShared, shared, world } from './stubs/core.mjs';
 
-const { agentSwitch, forgetAll } = await import('../mod/agent.js');
+const { forgetAll } = await import('../mod/agent.js');
+const { agentSwitch } = await import('../mod/agentswitch.js');
 const { LABEL } = await import('../mod/standin.js');
 
 beforeEach(() => {

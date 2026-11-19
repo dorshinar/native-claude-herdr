@@ -1,7 +1,7 @@
 # Where it stands
 
 Last written 2026-11-19, during the third review pass. PLAN.md has the phases and what is
-next, FEATURES.md the full list with status (106 done, 6 partly, 3 n/a),
+next, FEATURES.md the full list with status (108 done, 6 partly, 3 n/a),
 LOG.md every finding.
 
 ## The Mac has yesterday's build
@@ -208,6 +208,18 @@ fixed with a test that fails without the fix (node tests 264 → 520, python 19 
   and "Claude's machine" throughout.
 - **If the layout ever goes wrong** because of the agent stand-in: `tools/standin-clean.py`
   takes every stand-in block out (`--dry-run` first).
+
+## Asked for on 2026-11-19, built the same day
+
+- **See what an agent does.** `/tasks` (the header's chip, "Background work") lists the
+  conversation's agents, running first. "Steps" on one opens its prompt, its thoughts
+  (click a "Thought", or Ctrl+O for all), every call with its output, its text, the report
+  last; it follows the newest step while the agent runs. "Show in conversation" goes to
+  the agent's row. A conversation opened again later has the agents' steps too.
+- **Ghost text.** Type `/cd`: the dim `<folder>` after it is a hint, not text (Enter sends
+  only what you typed, Tab does not insert it). While the "/" list is open the rest of the
+  picked name shows the same way: that is what Tab completes.
+- **Send now** for a waiting message: being built.
 
 ## New in the seventh round (the third review pass, under way)
 

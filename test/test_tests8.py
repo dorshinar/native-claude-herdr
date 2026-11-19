@@ -5,6 +5,7 @@ Run: python3 -m unittest discover -s test -p 'test_tests8.py'
 import os
 import subprocess
 import sys
+import threading
 import unittest
 
 # The run's temporary state folder and Claude config, and the helpers, are test_bridge's.
@@ -90,6 +91,43 @@ class ACallerInClaudeCodesOwnSession(unittest.TestCase):
         self.d.proc.kill()
         self.d.proc.wait()
         self.assertFalse(self.d.from_claude(conn))
+
+
+class ANoteThatLookedBeforeTheLastWord(unittest.TestCase):
+    """The daemon's last line is "bridge_exit". `note()` looked whether that was said
+    and wrote in a second step: a thread that looked a moment before the end (the branch
+    asked of git) wrote its line behind the last one. Seen as test_daemon3.py's last
+    assertion failing once on a busy machine (5M8)."""
+
+    def test_its_line_is_written_before_the_last_word_not_behind_it(self):
+        served = tb.Served("t8m8a")
+        d = served.d
+        real = d.log.append
+        looked, go = threading.Event(), threading.Event()
+
+        def append(kind, data, *more, **how):
+            if data.get("name") == "late":
+                looked.set()  # the note has looked: the last word is not said yet
+                go.wait(10)
+            return real(kind, data, *more, **how)
+
+        with served:
+            d.log.append = append
+            late = threading.Thread(target=lambda: d.note("branch", name="late"))
+            late.start()
+            self.assertTrue(looked.wait(10))
+            # The daemon ends meanwhile. (It said its last word within a moment, with
+            # the note still to write; now its end waits for the note.)
+            bridge.talk("t8m8a", {"op": "stop"}, timeout=10)
+            tb.until(lambda: "bridge_exit" in tb.kinds(d), 0.3)
+            go.set()
+            late.join(10)
+        said = tb.kinds(d)
+        self.assertEqual((said[-1], said.count("bridge_exit")), ("bridge_exit", 1))
+        self.assertEqual([note["name"] for note in tb.notes(d, "branch")][-1], "late")
+        # And what comes after it is not written at all (test_lastword.py).
+        d.note("status_line", text="late")
+        self.assertEqual(tb.kinds(d)[-1], "bridge_exit")
 
 
 def end(pid):

@@ -535,7 +535,8 @@ export const SCRIPTED = {
   // focus: the keyboard into the box. Taken by whichever pane it reaches, alone in its
   // tab or not: the app sends it to the one pane it moved onto (pane.go), which is not
   // alone there and has not the keyboard yet. One sent to every pane of a tab ends in
-  // the pane the app has in front.
+  // the last pane it reaches: each takes the keyboard from the one before, and the app's
+  // own word may stay on another (keyboard.js `named`).
   focus: v => v.composer.focus(),
   // fill:<text>
   fill: one((v, text, cx) => {

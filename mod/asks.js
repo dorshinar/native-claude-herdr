@@ -21,7 +21,7 @@ import { CAPS, ids } from './rowparts.js';
 import { dropAsk, reopenAsk } from './store.js';
 import { describe, diffLines, mcpName } from './tools.js';
 import { GOES_ON, codeLines, diffRuns, diffView, pagedBlock, sliceOf } from './transcript.js';
-import { SIZE, alpha, icon, prose } from './ui.js';
+import { SIZE, alpha, icon, paneHeight, prose, viewGuess } from './ui.js';
 
 // The suggestions "always allow" can say in words: only these are sent with it. One the
 // card cannot describe (a deny rule, a rule removed) is not something to agree to unseen.
@@ -884,7 +884,7 @@ function permissionBody(v, ask) {
             .text_color(t.dim)
             .child(`${where}: ${seen(req.blocked_path)}`)
         : null,
-    ].filter(Boolean),
+    ],
   };
 }
 
@@ -1201,7 +1201,7 @@ function planCard(v, ask) {
   const st = v.asks.state(ask);
   // Two fifths of the pane, where the pane has that to give.
   const most = Math.min(
-    Math.max(160, Math.round((v.size.height || 700) * 0.4)),
+    Math.max(160, Math.round(paneHeight(v) * 0.4)),
     v.asks.room(`plan-${ask.id}`)
   );
   return frame(
@@ -1422,7 +1422,8 @@ export class Asks {
   // has not.
   spare() {
     const v = this.v;
-    const view = v.viewH ?? Math.max(0, (v.size.height || 700) - 150);
+    // (Not `viewHeight`: a view that got no room at all is 0 here, not a guess.)
+    const view = v.viewH ?? viewGuess(v);
     if (view >= 1) return view;
     return v.underH > 0 && v.size.height > 0
       ? Math.min(0, v.size.height - HEAD - v.underH)

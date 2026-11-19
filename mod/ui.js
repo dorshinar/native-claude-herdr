@@ -20,9 +20,15 @@ export function prose(v, id, text) {
     .on_link_click((url, cx) => tell(cx, cx => v.openLink(url, cx)));
 }
 
+// How tall the pane is: what the layout said, and a guess before it has.
+export const paneHeight = v => v.size.height || 700;
+
+// What the transcript's view is tall by a guess: the pane's height less its head and the box.
+export const viewGuess = v => Math.max(0, paneHeight(v) - 150);
+
 // How tall the transcript's view is: what the layout said, else (before it has said, and
-// where the view got no room at all) the pane's height less its head and the box.
-export const viewHeight = v => v.viewH || Math.max(0, (v.size.height || 700) - 150);
+// where the view got no room at all) the guess.
+export const viewHeight = v => v.viewH || viewGuess(v);
 
 // A click in a row that asks something of the pane (a sheet, the clipboard, a task):
 // `job(cx)` wants a context that is the pane's. A row the pane draws hears its clicks with

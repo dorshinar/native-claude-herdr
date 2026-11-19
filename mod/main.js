@@ -67,7 +67,7 @@ import { closeSheet, openSheet, sheetTick, sheetVeil } from './sheet.js';
 import { recentRows, userBubble } from './transcript.js';
 import {
   BACK_BY_MESSAGE,
-  MOD as MOD_NAME,
+  MOD,
   Session,
   fetchBlob,
   newUuid,
@@ -100,7 +100,7 @@ let swept = false;
 function sweepPictures() {
   if (swept || checking()) return;
   swept = true;
-  const folder = `${appHome()}/data/${MOD_NAME}`;
+  const folder = `${appHome()}/data/${MOD}`;
   (async () => {
     const old = Date.now() - 14 * 24 * 3600 * 1000;
     for (const name of await fs.readdir(folder)) {
@@ -182,7 +182,7 @@ export default class MyClaude extends View {
     this.agent = new Agent(this, cx); // the pane's place among Herdr's agents
     this.ready = true;
     // A pane that was just opened has the keyboard: it belongs in the box.
-    if (!checking() && !p.fixture && panes().some(x => x.mod === MOD_NAME && x.focused)) {
+    if (!checking() && !p.fixture && panes().some(x => x.mod === MOD && x.focused)) {
       cx.timer.after(80, () => this.composer.focus());
     }
 
@@ -244,7 +244,7 @@ export default class MyClaude extends View {
       // screen: the tab being shown is the one it is drawn in.
       if (this.p && !this.p.tab && !this.p.fixture && Date.now() - this.lastRender < 1500) {
         const shown = spaces().find(x => x.active)?.tabs.find(t => t.active)?.id ?? null;
-        if (shown && panes().some(x => x.mod === MOD_NAME && x.tab === shown)) {
+        if (shown && panes().some(x => x.mod === MOD && x.tab === shown)) {
           this.p.tab = shown;
           this.published = undefined;
           this.publish(this.standing());
@@ -259,7 +259,7 @@ export default class MyClaude extends View {
       // A read loop that went silent is replaced by a new one, from where it stopped. So
       // is one whose calls the app just cancelled: it does that to every copy of a mod
       // when one of them closes.
-      const copies = panes().filter(x => x.mod === MOD_NAME).length;
+      const copies = panes().filter(x => x.mod === MOD).length;
       const fewer = copies < (this.copies ?? copies);
       this.copies = copies;
       const why = fewer ? 'a copy closed' : this.session.stall();
@@ -292,13 +292,16 @@ export default class MyClaude extends View {
   // Who this pane is. Props say it best ({ slot, cwd, machine }). A pane opened with none
   // (a plain key binding: tab.new { mod: "my-claude" }) is known by the tab it was opened
   // in: its session is made up once, with the space's folder and machine, and remembered
-  // under that tab's id. The mod's storage is one for all its panes, so nothing else here
-  // tells two such panes apart: a second native pane in the same tab needs a slot of its own.
+  // under that tab's id. The app keeps one store for the mod per set of props: the panes
+  // opened without props share one, so nothing else here tells two such panes apart (a
+  // second native pane in the same tab needs a slot of its own). A pane opened with props
+  // has another store: it sees none of these records, and cannot stand for the panes
+  // opened without (`recordOf`).
   // The tab a pane without props would take for its own at this moment. The pane that
   // was just made has the keyboard; one that the app brings back at its start is in the
   // tab being shown.
   tabNow() {
-    const mine = panes().find(x => x.mod === MOD_NAME && x.focused) ?? null;
+    const mine = panes().find(x => x.mod === MOD && x.focused) ?? null;
     return mine?.tab ?? spaces().find(s => s.active)?.tabs.find(t => t.active)?.id ?? 'none';
   }
 
@@ -974,9 +977,9 @@ export default class MyClaude extends View {
       },
       floor: this.pos.floor,
     };
-    await fs.mkdir(`${appHome()}/data/${MOD_NAME}`, { recursive: true });
+    await fs.mkdir(`${appHome()}/data/${MOD}`, { recursive: true });
     await fs.writeFile(
-      `${appHome()}/data/${MOD_NAME}/stats-${this.slot}.json`,
+      `${appHome()}/data/${MOD}/stats-${this.slot}.json`,
       JSON.stringify(stats)
     );
   }
@@ -1000,7 +1003,7 @@ export default class MyClaude extends View {
   // carry out: yes when it is the tab's only native pane, else only with the keyboard in it.
   aloneOrFocused() {
     const tab = this.p?.tab;
-    const copies = panes().filter(x => x.mod === MOD_NAME && (!tab || x.tab === tab)).length;
+    const copies = panes().filter(x => x.mod === MOD && (!tab || x.tab === tab)).length;
     return copies <= 1 || this.hasKeyboard();
   }
 
@@ -1190,7 +1193,7 @@ export default class MyClaude extends View {
       const name = String(
         got.data.default_filename ?? `conversation-${Date.now()}.txt`
       ).replace(/[^\w.-]/g, '-');
-      const folder = `${appHome()}/data/${MOD_NAME}/exports`;
+      const folder = `${appHome()}/data/${MOD}/exports`;
       await fs.mkdir(folder, { recursive: true });
       await fs.writeFile(`${folder}/${name}`, text);
       cx.write_to_clipboard(text);

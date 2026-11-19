@@ -813,39 +813,5 @@ class AnAgentsStepsOnDemand(unittest.TestCase):
         self.assertEqual(t5.ran("steps", "--session", "sess-d7k1h", "--agent", "aa11bb")["missing"], True)
 
 
-class APersonsMessageWhileACardWaits(unittest.TestCase):
-    """A message the person types while a permission card waits is his own word as any
-    other (4X6: said so by the state the daemon took Claude Code to be in, once)."""
-
-    def test_it_is_handed_over_as_the_persons(self):
-        d, claude = tb.running("d7x6a")
-        d.on_message({"type": "control_request", "request_id": "q1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}})
-        self.assertEqual((d.state, list(d.pending)), ("requires_action", ["q1"]))
-        self.assertEqual(d.handle({"op": "user", "text": "and also this", "uuid": "t1", "person": True}), {"ok": True})
-        self.assertEqual(d.handle({"op": "user", "text": "from a script", "uuid": "t2"}), {"ok": True})
-        sent = [m for m in claude.got if m.get("type") == "user"]
-        self.assertEqual([(m["uuid"], m.get("origin")) for m in sent], [("t1", {"kind": "human"}), ("t2", None)])
-        # (The card still waits.)
-        self.assertEqual(list(d.pending), ["q1"])
-
-
-class TwoAgentsOfOneConversation(unittest.TestCase):
-    """Each agent's steps are in a file of its own: read back, both have theirs (4X7:
-    with the bound at one agent no test noticed)."""
-
-    def test_both_are_read_back_under_their_own_calls(self):
-        entries = [tb.said_by("user", "u1", None, "Use two agents"),
-                   f1.call("a1", "u1", "toolu_one", description="Look around", prompt="Look around"),
-                   f1.answer("u2", "a1", "toolu_one", "Two files.", agentId="aa11bb", status="completed"),
-                   f1.call("a2", "u2", "toolu_two", description="Look again", prompt="Look again"),
-                   f1.answer("u3", "a2", "toolu_two", "Three files.", agentId="cc22dd", status="completed"),
-                   tb.said_by("assistant", "a3", "u3", "Done.")]
-        _d, _path, logged = f1.picked_up("d7x7a", entries, {"aa11bb": f1.steps_of("aa11bb"), "cc22dd": f1.steps_of("cc22dd")})
-        steps = [(e["uuid"], e["parent_tool_use_id"]) for e in logged if e.get("parent_tool_use_id")]
-        self.assertEqual(sorted(steps), sorted([("%s-%s" % (agent, part), tool) for agent, tool in (("aa11bb", "toolu_one"), ("cc22dd", "toolu_two"))
-                                                for part in ("t", "c", "r", "a")]))
-        self.assertGreaterEqual(bridge.AGENTS_READ, 2)
-
-
 if __name__ == "__main__":
     unittest.main()

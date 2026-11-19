@@ -814,6 +814,15 @@ export class Composer {
   attach(path, cx) {
     if (!path || this.files.some(f => f.path === path)) return;
     const picture = isPicture(path) || needsConversion(path);
+    // A name that holds a double quote cannot be written into the message as one
+    // mention (the daemon writes a name with a blank as @"…": the quote ends it, and what
+    // follows can name any other file, which Claude Code then reads with no card). So
+    // such a file is not taken where its own name would go: a picture goes as a copy the
+    // pane names, and a file for another machine under the name its upload gives it.
+    if (!picture && !this.session.machine && path.includes('"')) {
+      this.error = 'Not attached: that file has a " in its name. Rename it first.';
+      return void cx.notify?.();
+    }
     const file = {
       id: (pictures += 1),
       path,

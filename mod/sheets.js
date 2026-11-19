@@ -100,7 +100,7 @@ function resumeSheet(v, t) {
                       item.branch && item.branch !== 'HEAD'
                         ? item.branch
                         : null,
-                      `${item.turns ?? 0} ${item.turns === 1 ? 'prompt' : 'prompts'}`,
+                      plural(item.turns ?? 0, 'prompt'),
                       bytes(item.size),
                     ]
                       .filter(Boolean)
@@ -168,7 +168,7 @@ function statusSheet(v, t) {
     .join(', ');
   const facts = [
     ['Conversation ID', s.session.id ?? 'not started'],
-    ['Folder', s.session.cwd ?? v.p.cwd ?? ''],
+    ['Folder', v.cwd ?? ''],
     ['Added folders', (s.session.dirs ?? []).join(', ')],
     ['Machine', v.p.machine ?? 'this computer'],
     ['Model', s.session.model ?? ''],
@@ -792,7 +792,7 @@ function rewindSheet(v, t) {
           ? 'There is no file checkpoint for this message.'
           : !changed.length
             ? 'No files changed since this message.'
-            : `${changed.length} ${changed.length === 1 ? 'file' : 'files'} changed since: ${names}${changed.length > 6 ? '…' : ''}  (+${files.insertions ?? 0} −${files.deletions ?? 0})`;
+            : `${plural(changed.length, 'file')} changed since: ${names}${changed.length > 6 ? '…' : ''}  (+${files.insertions ?? 0} −${files.deletions ?? 0})`;
   return v_flex()
     .w_full()
     .p(12)
@@ -1381,7 +1381,7 @@ function diffRows(v, t, data) {
         .text_size(SIZE.tiny)
         .text_color(t.dim)
         .child(
-          `${stats.filesCount ?? files.length} ${(stats.filesCount ?? files.length) === 1 ? 'file' : 'files'}, +${stats.linesAdded ?? 0} −${stats.linesRemoved ?? 0}${diff.source?.kind === 'working-tree' ? ', against the last commit' : diff.source?.baseRef ? `, against ${diff.source.baseRef}` : ''}${budget <= 0 ? ' · the first lines are shown' : ''}`
+          `${plural(stats.filesCount ?? files.length, 'file')}, +${stats.linesAdded ?? 0} −${stats.linesRemoved ?? 0}${diff.source?.kind === 'working-tree' ? ', against the last commit' : diff.source?.baseRef ? `, against ${diff.source.baseRef}` : ''}${budget <= 0 ? ' · the first lines are shown' : ''}`
         )
     )
     .children(blocks);

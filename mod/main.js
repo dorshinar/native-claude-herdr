@@ -42,7 +42,7 @@ import {
   findMark,
   findProbe,
 } from './findbar.js';
-import { cost, duration, homeOf, oneLine, shortPath, tokens } from './format.js';
+import { baseName, cost, duration, homeOf, modelName, oneLine, shortPath, tokens } from './format.js';
 import { startFolder } from './input.js';
 import { fileTarget } from './markdown.js';
 import { authCard } from './notes.js';
@@ -59,7 +59,7 @@ import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
 import { closeSheet, openSheet, sheetTick, sheetVeil } from './sheet.js';
 import { recentRows, userBubble } from './transcript.js';
-import { Session, fetchBlob, newUuid, whyNot } from './transport.js';
+import { Session, fetchBlob, newUuid, slotName, whyNot } from './transport.js';
 import {
   COLUMN,
   SIZE,
@@ -140,10 +140,7 @@ export default class MyClaude extends View {
     this.p = p;
     sweepPictures();
     if (p.shown) this.pos.rows(p.shown);
-    this.slot = String(p.slot)
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]/g, '-')
-      .slice(0, 28);
+    this.slot = slotName(p.slot);
     this.key = `mc-${this.slot}`;
     this.session = new Session({
       slot: this.slot,
@@ -166,12 +163,7 @@ export default class MyClaude extends View {
     cx.spawn(async cx => {
       for (;;) {
         const command = await nextCommand();
-        try {
-          await this.command(command, cx);
-        } catch (e) {
-          this.error = String(e?.message ?? e);
-        }
-        cx.notify();
+        await this.attempt(null, () => this.command(command, cx), cx);
       }
     });
     if (checking()) return;
@@ -300,7 +292,7 @@ export default class MyClaude extends View {
   }
 
   async loadFixture(path, cx) {
-    try {
+    await this.attempt('fixture', async () => {
       // readTextFile reaches any folder but stops at 1 MiB; fs reads more, under home only.
       let text = null;
       try {
@@ -328,10 +320,7 @@ export default class MyClaude extends View {
       this.session.state = state;
       this.session.link = 'live';
       this.changed();
-    } catch (e) {
-      this.error = `fixture: ${e?.message ?? e}`;
-    }
-    cx.notify();
+    }, cx);
   }
 
   // -- what follows the session ----------------------------------------------------------------
@@ -346,6 +335,41 @@ export default class MyClaude extends View {
   set error(text) {
     const run = this.session?.state.run;
     this.failed = text ? { text, spawnedAt: run?.spawnedAt, since: run?.since } : null;
+  }
+
+  // Something that may fail: what went wrong is said in the line above the box, after
+  // `label` ("Not moved"). True when it worked. The pane is drawn again either way.
+  async attempt(label, work, cx) {
+    let done = true;
+    try {
+      await work();
+    } catch (e) {
+      const why = String(e?.message ?? e);
+      this.error = label ? `${label}: ${why}` : why;
+      done = false;
+    }
+    cx.notify();
+    return done;
+  }
+
+  // A command that is Claude Code's own to do, sent as typed. `failed`: how the line
+  // begins when it did not get there.
+  say(text, cx, failed = 'Not sent') {
+    return this.attempt(failed, () => this.session.user({ text }), cx);
+  }
+
+  // The folder Claude works in: where the session says it is now, else where the pane
+  // was opened.
+  get cwd() {
+    return this.session?.state.session.cwd ?? this.p?.cwd ?? null;
+  }
+
+  // Another conversation in the pane (a new one, one resumed, one rewound): nothing is
+  // kept of how the last one was drawn, the size of the window of rows included.
+  forgetDrawn() {
+    this.open.clear();
+    this.cache.clear();
+    this.pos.rows();
   }
 
   // Called when the log brought something new.
@@ -405,7 +429,7 @@ export default class MyClaude extends View {
     // The folder's file list is read once ahead of the first "@". Only where Claude Code
     // was started: listing a folder runs git there, and before the person trusted the
     // folder nothing of it may run.
-    const folder = s.session.cwd ?? this.p.cwd ?? null;
+    const folder = this.cwd;
     if (folder && !this.warmed && !this.p.fixture && s.run.spawnedAt && !s.run.untrusted) {
       this.warmed = true;
       this.session.far(['files', '--warm', '--cwd', folder], 60000);
@@ -471,9 +495,9 @@ export default class MyClaude extends View {
     const display =
       known?.displayName && known.displayName !== 'Default'
         ? known.displayName
-        : id.replace(/^claude-/, '').replace(/[@-]\d{8}$/, '');
+        : modelName(id);
     const used = u.window ? Math.round((u.context / u.window) * 100) : 0;
-    const folder = s.session.cwd ?? this.p.cwd ?? null;
+    const folder = this.cwd;
     const input = {
       session_id: s.session.id ?? undefined,
       cwd: folder ?? undefined,
@@ -530,7 +554,7 @@ export default class MyClaude extends View {
         space: tab ? (spaces().find(x => x.tabs.some(t => t.id === tab))?.id ?? null) : null,
         tab,
         title: s.session.title ?? null,
-        cwd: this.cwd ?? this.p.cwd ?? null,
+        cwd: this.cwd,
         machine: this.p.machine ?? null,
         at: Date.now(),
       };
@@ -579,7 +603,7 @@ export default class MyClaude extends View {
       status: this.standing(),
       kind: ask ? (ask.kind === 'question' ? 'question' : 'permission') : null,
       title: s.session.title ?? null,
-      cwd: this.cwd ?? this.p.cwd ?? null,
+      cwd: this.cwd,
     };
   }
 
@@ -629,9 +653,7 @@ export default class MyClaude extends View {
       this.publish(this.standing());
     }
     const s = this.session.state;
-    const folder = String(this.cwd ?? '');
-    const title =
-      s.session.title || folder.slice(folder.lastIndexOf('/') + 1) || 'Claude';
+    const title = s.session.title || baseName(this.cwd) || 'Claude';
     try {
       if (alert.kind === 'blocked') {
         playSound('blocked');
@@ -842,8 +864,7 @@ export default class MyClaude extends View {
   // conversation, a copy of this one, one in a worktree.
   async startOver(options) {
     await this.session.restart(options);
-    this.open.clear();
-    this.cache.clear();
+    this.forgetDrawn();
     this.sticky();
   }
 
@@ -884,7 +905,7 @@ export default class MyClaude extends View {
       return cx.notify();
     }
     if (this.sheet?.what === 'trust') this.sheet = null;
-    try {
+    await this.attempt('Not moved', async () => {
       const reply = await this.session.send(
         { op: 'cd', path, trusted: trusted ?? null },
         45000
@@ -900,10 +921,7 @@ export default class MyClaude extends View {
         this.sticky();
         this.composer.focus();
       }
-    } catch (e) {
-      this.error = `Not moved: ${e?.message ?? e}`;
-    }
-    cx.notify();
+    }, cx);
   }
 
   // The question about the folder Claude Code waits to be trusted in, on screen: opened,
@@ -946,15 +964,14 @@ export default class MyClaude extends View {
     if (ask?.what !== 'trust') return;
     if (!ask.start) return this.changeFolder(ask.path, cx, ask.directory);
     closeSheet(this, cx);
-    try {
-      await this.session.send({ op: 'trust', cwd: ask.root ?? ask.directory }, 60000);
-    } catch (e) {
-      // Not answered after all: the question is back, under the line that says why.
-      this.error = `Not started: ${e?.message ?? e}`;
-      if (this.session.state.run.untrusted === ask.directory)
-        this.trustQuestion(ask.directory, cx, true);
-    }
-    cx.notify();
+    const sent = await this.attempt(
+      'Not started',
+      () => this.session.send({ op: 'trust', cwd: ask.root ?? ask.directory }, 60000),
+      cx
+    );
+    // Not answered after all: the question is back, under the line that says why.
+    if (!sent && this.session.state.run.untrusted === ask.directory)
+      this.trustQuestion(ask.directory, cx, true);
   }
 
   async addFolder(path, cx) {
@@ -962,12 +979,8 @@ export default class MyClaude extends View {
       this.error = 'Usage: /add-dir <folder>';
       return cx.notify();
     }
-    try {
-      await this.session.send({ op: 'adddir', path }, 30000);
-      this.sticky();
-    } catch (e) {
-      this.error = `Not added: ${e?.message ?? e}`;
-    }
+    const sent = () => this.session.send({ op: 'adddir', path }, 30000);
+    if (await this.attempt('Not added', sent, cx)) this.sticky();
     cx.notify();
   }
 
@@ -1006,7 +1019,7 @@ export default class MyClaude extends View {
     if (r?.what !== 'rewind' || !r.uuid || r.busy) return;
     r.busy = what;
     cx.notify();
-    try {
+    await this.attempt('Could not rewind', async () => {
       await this.session.send(
         {
           op: 'rewind',
@@ -1019,16 +1032,12 @@ export default class MyClaude extends View {
       );
       if (what !== 'code') {
         // The conversation ends before that message again: its words go back to the box.
-        this.open.clear();
-        this.cache.clear();
-        this.pos.rows();
+        this.forgetDrawn();
         if (!this.composer.text().trim()) this.composer.setText(r.text, cx);
         this.sticky();
       }
       closeSheet(this, cx);
-    } catch (e) {
-      this.error = `Could not rewind: ${e?.message ?? e}`;
-    }
+    }, cx);
     r.busy = null;
     cx.notify();
   }
@@ -1036,7 +1045,7 @@ export default class MyClaude extends View {
   // The conversation as text, the way /export writes it: to the clipboard and to a file
   // in the app's folder on this computer.
   async exportConversation(cx) {
-    try {
+    await this.attempt('Could not export', async () => {
       // The person asked for the text: a sleeping conversation is woken to give it.
       const got = await this.session.ask(
         { subtype: 'export_conversation' },
@@ -1058,24 +1067,15 @@ export default class MyClaude extends View {
         level: 'success',
         timeout: 8000,
       });
-    } catch (e) {
-      this.error = `Could not export: ${e?.message ?? e}`;
-    }
-    cx.notify();
+    }, cx);
   }
 
   async resumeSession(id, cx) {
     this.sheet = null;
-    try {
-      // (A conversation the daemon does not find is refused, and this one goes on as it
-      // was: nothing of how it is drawn is forgotten before the answer.)
-      await this.session.restart({ resume: id, reason: 'resume' });
-      this.open.clear();
-      this.cache.clear();
-      this.pos.rows();
-    } catch (e) {
-      this.error = `Could not resume: ${e?.message ?? e}`;
-    }
+    // (A conversation the daemon does not find is refused, and this one goes on as it
+    // was: nothing of how it is drawn is forgotten before the answer.)
+    const restart = () => this.session.restart({ resume: id, reason: 'resume' });
+    if (await this.attempt('Could not resume', restart, cx)) this.forgetDrawn();
     this.sticky();
     this.composer.focus();
     cx.notify();
@@ -1084,14 +1084,11 @@ export default class MyClaude extends View {
   async stop(cx) {
     this.session.state.run.stopping = true;
     cx.notify();
-    try {
+    await this.attempt('Could not stop', async () => {
       const reply = await this.session.interrupt(true);
       // (A conversation that sleeps: nothing ran, nothing is being stopped.)
       if (reply.dead) this.session.state.run.stopping = false;
-    } catch (e) {
-      this.error = `Could not stop: ${e?.message ?? e}`;
-    }
-    cx.notify();
+    }, cx);
   }
 
   // Esc from the box with nothing open: a pending prompt gets its "no", else Claude is stopped.
@@ -1144,12 +1141,7 @@ export default class MyClaude extends View {
   async setEffort(level, cx) {
     this.session.state.session.effort = level;
     cx.notify();
-    try {
-      await this.session.user({ text: `/effort ${level}` });
-    } catch (e) {
-      this.error = `Effort not changed: ${e?.message ?? e}`;
-    }
-    cx.notify();
+    await this.say(`/effort ${level}`, cx, 'Effort not changed');
   }
 
   async setModel(model, cx) {
@@ -1219,7 +1211,7 @@ export default class MyClaude extends View {
   // A file of Claude's machine, to look at: read there and shown over the transcript.
   openFile(cx, path, line) {
     let abs = String(path);
-    const folder = this.cwd ?? this.session.state.session.cwd ?? this.p.cwd ?? '';
+    const folder = this.cwd ?? '';
     if (abs.startsWith('~/')) {
       const home = this.session.state.session.home ?? homeOf(folder);
       if (home) abs = `${home}${abs.slice(1)}`;
@@ -1259,10 +1251,8 @@ export default class MyClaude extends View {
 
   header(t) {
     const s = this.session.state;
-    const folder = shortPath(s.session.cwd ?? this.p.cwd ?? '', null, s.session.home);
-    const title =
-      s.session.title ||
-      (folder ? folder.slice(folder.lastIndexOf('/') + 1) || folder : 'Claude');
+    const folder = shortPath(this.cwd ?? '', null, s.session.home);
+    const title = s.session.title || baseName(folder) || folder || 'Claude';
     const link = this.session.link;
     const busy = isBusy(s);
     const background = ownBackground(s).length;
@@ -1731,8 +1721,8 @@ export default class MyClaude extends View {
               .text_color(t.foreground)
               .hover(st => st.bg(t.hover))
               .on_click((_e, cx) =>
-                cx.spawn(async cx => {
-                  try {
+                cx.spawn(async cx =>
+                  this.attempt('Could not start', async () => {
                     if (exited && this.session.link === 'live')
                       await this.session.restart({
                         resume: true,
@@ -1743,11 +1733,8 @@ export default class MyClaude extends View {
                       await this.session.ensure();
                       this.session.wake?.();
                     }
-                  } catch (e) {
-                    this.error = `Could not start: ${e?.message ?? e}`;
-                  }
-                  cx.notify();
-                })
+                  }, cx)
+                )
               )
               .child(
                 div().child(
@@ -1788,13 +1775,13 @@ export default class MyClaude extends View {
     }
     const began = Date.now();
     const s = this.session.state;
-    const folderNow = s.session.cwd ?? this.p.cwd ?? null;
+    const folderNow = this.cwd;
     const homeNow = s.session.home ?? null;
     // Rows show paths relative to the folder, and "~/…" under the home on Claude's
     // machine: a new folder or home, a new description of each.
-    if ((folderNow !== this.cwd && this.cwd !== undefined) || homeNow !== (this.home ?? null))
+    if ((folderNow !== this.drawnCwd && this.drawnCwd !== undefined) || homeNow !== (this.home ?? null))
       this.cache.clear();
-    this.cwd = folderNow;
+    this.drawnCwd = folderNow;
     this.home = homeNow;
     this.agent.frame(cx);
     this.composer.takeReturned(cx);

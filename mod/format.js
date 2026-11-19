@@ -113,6 +113,15 @@ export function stripAnsi(text) {
     .replace(/\x1b[ -/]*[0-Z\\-~]/g, '');
 }
 
+// A model's id as the person reads it: "claude-haiku-4-5-20251001" is "haiku-4-5". (An id
+// is written "…-20251001" or "…@20251001"; one with the long context window ends "[1m]".)
+export function modelName(id) {
+  return String(id ?? '')
+    .replace(/^claude-/, '')
+    .replace(/\[1m\]$/, '')
+    .replace(/[@-]\d{8}$/, '');
+}
+
 // A path's last part ("/a/b/" is "b").
 export function baseName(path) {
   if (!path) return '';

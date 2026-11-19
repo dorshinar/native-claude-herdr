@@ -15,7 +15,7 @@ import { readTextFile, run as runApp } from 'herdr';
 
 import { findCommand, openFind } from './findbar.js';
 import { MODES, commandOf } from './input.js';
-import { openRename, pickColor, say } from './screens.js';
+import { openRename, pickColor } from './screens.js';
 import { openSheet, toggleSheet } from './sheet.js';
 import { askAside, openChoice } from './sheets.js';
 import { rebaseUsage } from './states.js';
@@ -139,14 +139,8 @@ export const COMMANDS = [
     run(v, args, cx) {
       const s = v.session.state;
       const styles = s.outputStyles ?? [];
-      const set = async name => {
-        try {
-          await v.session.user({ text: `/output-style ${name}` });
-        } catch (e) {
-          v.error = `Style not changed: ${e?.message ?? e}`;
-        }
-      };
-      if (args.trim()) return set(args.trim());
+      const set = (name, cx) => v.say(`/output-style ${name}`, cx, 'Style not changed');
+      if (args.trim()) return set(args.trim(), cx);
       if (!styles.length) {
         v.error = 'The styles are known once Claude Code has started';
         return undefined;
@@ -159,11 +153,7 @@ export const COMMANDS = [
           label: key,
           current: key === (s.session.outputStyle ?? 'default'),
         })),
-        (row, cx) =>
-          cx.spawn(async cx => {
-            await set(row.key);
-            cx.notify();
-          }),
+        (row, cx) => cx.spawn(async cx => set(row.key, cx)),
         cx
       );
     },
@@ -268,7 +258,7 @@ export const COMMANDS = [
     // "/mcp reconnect <server>" and the like are Claude Code's own to do.
     run: (v, args, cx) =>
       args.trim()
-        ? v.session.user({ text: `/mcp ${args.trim()}` })
+        ? v.say(`/mcp ${args.trim()}`, cx)
         : void openSheet(v, 'mcp', {}, cx),
   },
   {
@@ -344,7 +334,7 @@ export const COMMANDS = [
     hint: '[key=value]',
     run: (v, args, cx) =>
       args.trim()
-        ? say(v, `/config ${args.trim()}`, cx)
+        ? v.say(`/config ${args.trim()}`, cx)
         : void openSheet(v, 'config', {}, cx),
   },
   {
@@ -377,7 +367,7 @@ export const COMMANDS = [
     description: "This conversation's color (the mark in the header)",
     hint: '[color]',
     run: (v, args, cx) =>
-      args.trim() ? say(v, `/color ${args.trim()}`, cx) : pickColor(v, cx),
+      args.trim() ? v.say(`/color ${args.trim()}`, cx) : pickColor(v, cx),
   },
   {
     name: 'rename',
@@ -385,7 +375,7 @@ export const COMMANDS = [
     description: 'Name this conversation',
     hint: '[name]',
     run: (v, args, cx) =>
-      args.trim() ? say(v, `/rename ${args.trim()}`, cx) : openRename(v, cx),
+      args.trim() ? v.say(`/rename ${args.trim()}`, cx) : openRename(v, cx),
   },
   {
     name: 'help',

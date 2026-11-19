@@ -29,18 +29,6 @@ import { SIZE, alpha, icon, textButton, prose } from './ui.js';
 const NOTES_PAGE = 'https://code.claude.com/docs/en/changelog';
 const NOTES_STEP = 3; // versions shown, and added by "older"
 
-const folderOf = v => v.cwd ?? v.session.state.session.cwd ?? v.p.cwd ?? null;
-
-// A command that is Claude Code's own to do, sent as typed.
-export async function say(v, text, cx) {
-  try {
-    await v.session.user({ text });
-  } catch (e) {
-    v.error = `Not sent: ${e?.message ?? e}`;
-  }
-  cx.notify();
-}
-
 // /color: the colours to pick from; the pick goes to Claude Code as its own command.
 export function pickColor(v, cx) {
   const now = v.session.state.session.color ?? null;
@@ -62,7 +50,7 @@ export function pickColor(v, cx) {
         current: c === now,
       })),
     ],
-    (row, cx) => cx.spawn(async cx => say(v, `/color ${row.key}`, cx)),
+    (row, cx) => cx.spawn(async cx => v.say(`/color ${row.key}`, cx)),
     cx
   );
 }
@@ -77,7 +65,7 @@ async function loadPlugins(v, cx, screen) {
   if (v.session.recorded) return;
   screen.reading = true;
   const cmd = ['plugins'];
-  const folder = folderOf(v);
+  const folder = v.cwd;
   if (folder) cmd.push('--cwd', folder);
   const paths = (screen.loaded ?? [])
     .map(p => p.path)
@@ -157,7 +145,7 @@ async function reloadPlugins(v, cx, screen, force) {
     );
     screen.said = {
       bad: data.error_count > 0,
-      text: `Reloaded: ${real.length} ${real.length === 1 ? 'plugin' : 'plugins'}${data.error_count ? `, ${data.error_count} ${data.error_count === 1 ? 'error' : 'errors'}` : ''}.`,
+      text: `Reloaded: ${plural(real.length, 'plugin')}${data.error_count ? `, ${plural(data.error_count, 'error')}` : ''}.`,
     };
     // What was read about each may have changed with it.
     screen.open = null;
@@ -194,7 +182,7 @@ async function togglePlugin(v, cx, screen, row) {
   if (!screen.open || screen.details.has(row.id) || v.session.recorded) return;
   screen.details.set(row.id, { loading: true });
   const cmd = ['plugins', '--details', row.id];
-  const folder = folderOf(v);
+  const folder = v.cwd;
   if (folder) cmd.push('--cwd', folder);
   const got = await v.session.far(cmd, 50000);
   screen.details.set(row.id, got.ok ? got.data : { error: got.error });
@@ -265,7 +253,7 @@ async function submitRename(v, cx) {
   if (v.sheet?.what !== 'rename') return;
   const name = oneLine(v.sheet.kept.input.value(), 200);
   closeSheet(v, cx);
-  await say(v, name ? `/rename ${name}` : '/rename', cx);
+  await v.say(name ? `/rename ${name}` : '/rename', cx);
 }
 
 // -- drawing -------------------------------------------------------------------------------------
@@ -1072,7 +1060,7 @@ defineSheets({
           (_e, cx) => {
             if (sheet.asked) return;
             sheet.asked = true;
-            cx.spawn(async cx => say(v, '/config', cx));
+            cx.spawn(async cx => v.say('/config', cx));
           }
         ),
       ];

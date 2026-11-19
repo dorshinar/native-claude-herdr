@@ -1318,7 +1318,7 @@ function system(state, d, at) {
         state,
         at,
         'info',
-        `${d.verb ?? 'Saved'} ${d.written_paths?.length ?? 1} ${(d.written_paths?.length ?? 1) === 1 ? 'memory' : 'memories'}`,
+        `${d.verb ?? 'Saved'} ${plural(d.written_paths?.length ?? 1, 'memory', 'memories')}`,
         'memory',
         { paths: d.written_paths ?? [] }
       );
@@ -1327,7 +1327,7 @@ function system(state, d, at) {
         state,
         at,
         'info',
-        `Recalled ${d.memories?.length ?? 0} ${(d.memories?.length ?? 0) === 1 ? 'memory' : 'memories'}`,
+        `Recalled ${plural(d.memories?.length ?? 0, 'memory', 'memories')}`,
         'memory',
         { memories: d.memories ?? [] }
       );
@@ -2077,7 +2077,7 @@ function fromBridge(state, d, at) {
           at,
           'warning',
           `Claude Code was stopped: nobody had looked for ${Math.round((d.quiet_s ?? 0) / 60)} minutes. ${
-            d.background ? `${d.background} background ${d.background === 1 ? 'task' : 'tasks'}` : 'Its schedule'
+            d.background ? plural(d.background, 'background task') : 'Its schedule'
           } ended with it.`,
           'asleep'
         );

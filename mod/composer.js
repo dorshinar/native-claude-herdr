@@ -23,7 +23,7 @@ import {
   terminalOnly,
 } from './commands.js';
 import { promptsWith } from './find.js';
-import { baseName, joined, oneLine, tokens } from './format.js';
+import { baseName, joined, modelName, oneLine, plural, tokens } from './format.js';
 import {
   MODES,
   applyMention,
@@ -1046,7 +1046,7 @@ export class Composer {
                 .flex_none()
                 .text_size(SIZE.tiny)
                 .text_color(t.dim)
-                .child(`+${more} ${more === 1 ? 'line' : 'lines'}`)
+                .child(`+${plural(more, 'line')}`)
             )
           );
       }
@@ -1276,17 +1276,14 @@ export class Composer {
     // Before the first turn says which model answers: the one asked for, as the list of
     // models resolves it, else the default's.
     const asked = s.session.asked ?? v.p.opts?.model ?? 'default';
-    const model = (
+    const model = modelName(
       s.session.pendingModel ??
-      s.session.modelUsed ??
-      s.session.model ??
-      s.settings?.model ??
-      (s.models ?? []).find(x => x.value === asked)?.resolvedModel ??
-      (asked === 'default' ? 'model' : asked)
-    )
-      .replace(/^claude-/, '')
-      .replace(/[@-]\d{8}$/, '')
-      .replace(/\[1m\]$/, '');
+        s.session.modelUsed ??
+        s.session.model ??
+        s.settings?.model ??
+        (s.models ?? []).find(x => x.value === asked)?.resolvedModel ??
+        (asked === 'default' ? 'model' : asked)
+    );
     // While earlier prompts are looked through, Enter picks one: nothing to send.
     const hasText =
       !this.search && (Boolean(this.text().trim()) || this.files.length > 0);

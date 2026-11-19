@@ -316,7 +316,7 @@ test('one of a few: a number or Enter picks, and the sheet closes', async () => 
 test('a side question keeps the keyboard in the box, and a second one follows up', async () => {
   const { v, cx, far } = await OTHERS.btw();
   assert.equal(shown(v), 'btw');
-  assert.equal(v.sheetFocus.focused, false);
+  assert.equal(v.keyboard.sheet.focused, false);
   await v.runLocal('btw', 'and then?', cx);
   await cx.settle();
   const asked = far.asked.filter(a => a.request?.subtype === 'side_question');

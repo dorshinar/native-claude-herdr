@@ -24,6 +24,7 @@ import {
   terminalOnly,
 } from './commands.js';
 import { promptsWith } from './find.js';
+import { types } from './keyboard.js';
 import { baseName, joined, modelName, oneLine, plural, tokens } from './format.js';
 import {
   MODES,
@@ -104,7 +105,6 @@ export class Composer {
     this.v = view;
     this.files = []; // attached: { id, path, name, picture, show, there: Promise, error }
     this.typed = ['', ''];
-    this.hasFocus = false;
     // The list over the box (commands, files or earlier prompts): its pick, its window
     // of rows, and which one Esc closed. One for all three: `menu` says which is on.
     this.picks = new Picks(ROWS);
@@ -160,13 +160,13 @@ export class Composer {
       this.v.asks.pressed('enter', false);
       if (!e?.shift) cx.spawn(async cx => this.submit(cx));
     });
-    this.input.on('focus', (_e, cx) => {
-      this.hasFocus = true;
-      cx.notify();
-    });
-    this.input.on('blur', (_e, cx) => {
-      this.hasFocus = false;
-      cx.notify();
+    // The box says when the keyboard is in it, and its edge shows it. While the prompt
+    // search stands in for it, it is not on screen.
+    this.v.keyboard.field(this.input, {
+      place: 'box',
+      drawn: () => !this.search,
+      took: cx => cx.notify(),
+      lost: cx => cx.notify(),
     });
     this.input.on('paste_other', (_e, cx) =>
       cx.spawn(async cx => this.paste(cx, undefined))
@@ -236,6 +236,20 @@ export class Composer {
 
   focus() {
     (this.search?.input ?? this.input).focus();
+  }
+
+  // A key that types (keyboard.js `types`), pressed where the pane takes no typing (the
+  // pane itself, a card, the folder question): it is meant for the field in use, and
+  // the keyboard goes there with it. That is the box, or the prompt search's field while
+  // it stands in for the box: the draft under it is not what the person sees. False for
+  // a key that types nothing.
+  type(e, cx) {
+    if (!types(e)) return false;
+    cx.stop_propagation();
+    this.focus();
+    (this.search?.input ?? this.input).replace(e.key_char);
+    this.changed(cx);
+    return true;
   }
 
   text() {
@@ -584,16 +598,14 @@ export class Composer {
       });
       input.on('submit', (_e, cx) => this.acceptPrompt(cx));
       // While the field has the keyboard, the pane must not take its keys for the box.
-      input.on('focus', () => {
-        this.v.fieldFocus = input;
-      });
       // It lives while it has the keyboard. A click on one of the list's rows takes the
       // keyboard for a moment too: that is given time to land.
-      input.on('blur', (_e, cx) => {
-        if (this.v.fieldFocus === input) this.v.fieldFocus = null;
-        cx.timer.after(250, cx => {
-          if (this.search && this.v.fieldFocus !== input) this.closeSearch(cx, false);
-        });
+      this.v.keyboard.field(input, {
+        drawn: () => Boolean(this.search),
+        lost: cx =>
+          cx.timer.after(250, cx => {
+            if (this.search && !this.v.keyboard.holds(input)) this.closeSearch(cx, false);
+          }),
       });
       this.searchInput = input;
     }
@@ -611,7 +623,6 @@ export class Composer {
   closeSearch(cx, focus = true) {
     if (!this.search) return;
     this.search = null;
-    if (this.v.fieldFocus === this.searchInput) this.v.fieldFocus = null;
     if (focus) {
       this.focus();
       // The box is drawn again in the frame that follows.
@@ -1361,7 +1372,7 @@ export class Composer {
       ? t.bad
       : bash
         ? t.magenta
-        : this.hasFocus || this.search
+        : v.keyboard.place() === 'box' || this.search
           ? alpha(t.accent, 0.7)
           : t.line;
     // (Before anything names a model, and with no list to say what "default" is: "model".)

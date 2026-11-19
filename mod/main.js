@@ -35,8 +35,9 @@ import {
 
 import { Agent } from './agent.js';
 import { Asks, askCard } from './asks.js';
-import { commandNamed, keySpelled, paneKey, runScripted } from './commands.js';
+import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
 import { Composer } from './composer.js';
+import { Keyboard, openPanes, types } from './keyboard.js';
 import {
   bringRow,
   closeFind,
@@ -92,19 +93,6 @@ const SCROLLBAR = 16; // px at the right edge of the scroll area that are its sc
 // each time is one process started on Claude's machine (two a minute at most).
 const LOOK_AGAIN_MS = 30000;
 const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
-// The panes of this mod that are open, and the one the mouse was last pressed in: what a
-// pane cannot know alone about where the keyboard is (see `focusedHere`).
-const PANES = new Set();
-let pressedIn = null;
-// Whether a pane holds the keyboard; one whose handles are gone is no pane any more.
-function holds(pane) {
-  try {
-    return pane.holdsKeyboard();
-  } catch {
-    PANES.delete(pane);
-    return false;
-  }
-}
 
 // Pictures pasted, dropped or fetched for drawing are copies under the app's home: the ones
 // no conversation has shown for two weeks go. Once per run of the app.
@@ -147,9 +135,8 @@ export default class MyClaude extends View {
     this.lastRender = 0;
     this.alert = null;
     this.was = { busy: false, ask: null };
-    this.asks = new Asks(this, cx); // the cards of what Claude waits on (asks.js)
-    this.sheetFocus = cx.focus_handle();
-    this.rootFocus = cx.focus_handle();
+    this.keyboard = new Keyboard(this, cx); // where the keyboard is (keyboard.js)
+    this.asks = new Asks(this); // the cards of what Claude waits on (asks.js)
     // A pane opened without props finds out which tab it is in a moment after it is made
     // (the app's own facts still name the tab before it until then).
     if (given.slot || given.fixture || checking()) this.start(this.identity(given), cx);
@@ -192,7 +179,6 @@ export default class MyClaude extends View {
     this.session.recorded = Boolean(p.fixture);
     this.composer = new Composer(this);
     this.composer.init(cx);
-    PANES.add(this);
     this.agent = new Agent(this, cx); // the pane's place among Herdr's agents
     this.ready = true;
     // A pane that was just opened has the keyboard: it belongs in the box.
@@ -351,7 +337,7 @@ export default class MyClaude extends View {
 
   async close(cx) {
     this.rows.drop();
-    PANES.delete(this);
+    this.keyboard.close();
     if (!this.session) return;
     this.composer?.saveDraft();
     this.session.close();
@@ -494,7 +480,7 @@ export default class MyClaude extends View {
       this.trustAsked = null;
       // Answered elsewhere (another pane of this conversation): nothing left to ask.
       if (this.sheet?.what === 'trust' && this.sheet.start) {
-        const had = this.sheetFocus.is_focused();
+        const had = this.keyboard.where() === 'sheet';
         this.sheet = null;
         if (had) this.composer.focus();
       }
@@ -710,19 +696,13 @@ export default class MyClaude extends View {
   // Whether what appears by itself (a card, the folder question) may take the keyboard:
   // only from this pane's own empty box. Someone typing there, in a terminal or another
   // pane, in the find bar or the prompt search, keeps it: their next key would have been
-  // its answer.
+  // its answer. (With the find bar open the box is not free either: the bar is what the
+  // person is at.)
   keyboardFree() {
-    return (
-      this.composer.empty() &&
-      this.composer.hasFocus &&
-      !this.composer.search &&
-      !this.find &&
-      !this.fieldFocus
-    );
+    return this.keyboard.where() === 'box' && this.composer.empty() && !this.find;
   }
 
-  // The keyboard comes from outside the pane (an agent key, a row of an agent list): to
-  // the card that waits when the box is empty, as when a card arrives, else to the box.
+  // How long the text in the box is (see Agent.typed).
   boxLength() {
     return this.composer.text().length;
   }
@@ -734,6 +714,9 @@ export default class MyClaude extends View {
     this.composer.setText(now.slice(0, here) + text + now.slice(here), cx);
   }
 
+  // The keyboard comes from outside the pane (an agent key, a row of an agent list), or
+  // what had it went (a card that was answered): to the card that waits when the box is
+  // empty, as when a card arrives, else to the box.
   takeKeyboard() {
     const ask = this.session.state.asks[0];
     if (!ask || !this.composer.empty()) return this.composer.focus();
@@ -930,17 +913,20 @@ export default class MyClaude extends View {
       })),
       sheet: this.sheet?.what ?? null,
       keyboard: this.hasKeyboard(),
-      // Which of the pane's own places has it: the box, a card, a sheet, the pane itself.
+      // Where it is (keyboard.js `where`), and which of the pane's own places has it: the
+      // box, a card, a sheet, the pane itself, another field.
       focus: {
-        box: this.composer.hasFocus,
-        card: this.asks.hasFocus,
-        sheet: this.sheetFocus.is_focused(),
-        pane: this.rootFocus.is_focused(),
-        field: Boolean(this.fieldFocus),
+        where: this.keyboard.where(),
+        ...Object.fromEntries(
+          ['box', 'card', 'sheet', 'pane', 'field'].map(place => [
+            place,
+            this.keyboard.place() === place,
+          ])
+        ),
         // The app's word: its focused pane, and which pane this one takes itself for.
         app: focused()?.pane ?? null,
-        mine: this.paneId ?? null,
-        open: PANES.size,
+        mine: this.keyboard.paneId ?? null,
+        open: openPanes(),
       },
       size: { ...this.size, view: this.viewH ?? null, under: this.underH ?? null },
       card: {
@@ -1009,55 +995,12 @@ export default class MyClaude extends View {
   }
 
   // Whether the keyboard is in this pane: the app is the window in front, and the box, a
-  // card, a sheet, a field of the pane or the pane itself has it. What only the person's
-  // own key may do (an answer to a card, another mode) is done for a command only then: a
-  // key the person bound finds the keyboard here, a command sent from elsewhere need not.
+  // card, a sheet, a field of the pane or the pane itself has it (keyboard.js `where`).
+  // What only the person's own key may do (an answer to a card, another mode) is done for
+  // a command only then: a key the person bound finds the keyboard here, a command sent
+  // from elsewhere need not.
   hasKeyboard() {
-    return appWindow()?.active !== false && (this.holdsKeyboard() || this.focusedHere());
-  }
-
-  // One of the pane's own places has the keyboard: the box, a card, a field, a sheet, the
-  // pane itself.
-  holdsKeyboard() {
-    return (
-      this.composer.hasFocus ||
-      this.asks.hasFocus ||
-      Boolean(this.fieldFocus) ||
-      this.sheetFocus.is_focused() ||
-      this.rootFocus.is_focused()
-    );
-  }
-
-  // The app's own word that the keyboard is in this pane: it is the focused pane (with a
-  // terminal focused the app names no pane). After a click on a text of the transcript
-  // none of the pane's places has the keyboard (the kit's text takes it, for its
-  // selection), and it is nowhere else either: a key the person bound to one of the
-  // pane's commands is still pressed here.
-  // Which pane the app means: the one this pane knows itself to be (`pressed`); until
-  // then, the only native pane of its tab. Not while a place of another pane of the mod
-  // holds the keyboard: a `focus` sent to every pane of a tab ends in the last one, with
-  // the app's word still on the pane before.
-  focusedHere() {
-    const at = focused();
-    if (!at?.pane) return false;
-    if (this.paneId) return at.pane === this.paneId && ![...PANES].some(p => p !== this && holds(p));
-    const tab = this.p?.tab;
-    if (!tab || at.tab !== tab) return false;
-    const native = panes().filter(x => x.mod === MOD_NAME && x.tab === tab);
-    return native.length === 1 && native[0].pane === at.pane;
-  }
-
-  // The mouse was pressed in the pane: the app has this pane in front from then on, so
-  // the pane it names as focused a moment later is this one. (A pane is told its own name
-  // no other way, and two native panes in one tab are told apart by nothing else.) Not
-  // when another pane of the mod was pressed meanwhile.
-  pressed(cx) {
-    pressedIn = this;
-    cx.timer.after(120, () => {
-      const at = focused();
-      if (pressedIn !== this || !at?.pane) return;
-      if (panes().some(x => x.pane === at.pane && x.mod === MOD_NAME)) this.paneId = at.pane;
-    });
+    return appWindow()?.active !== false && this.keyboard.where() !== null;
   }
 
   // -- folders ----------------------------------------------------------------------------------
@@ -1112,7 +1055,7 @@ export default class MyClaude extends View {
       );
     if (keyboard) {
       open.shownAt = Date.now();
-      this.sheetFocus.focus();
+      this.keyboard.sheet.focus();
     }
     cx.notify();
   }
@@ -1124,7 +1067,7 @@ export default class MyClaude extends View {
   askTrust(cx) {
     const folder = this.session.state.run.untrusted;
     if (!folder || this.p.fixture) return false;
-    const typed = this.composer.hasFocus;
+    const typed = this.keyboard.where() === 'box';
     this.trustQuestion(folder, cx, typed);
     // That Enter may still be down: its repeats are not the answer (asks.js `repeat`).
     if (typed) this.asks.pressed('enter', false);
@@ -1352,30 +1295,23 @@ export default class MyClaude extends View {
   // the box.
   rootKey(e, cx) {
     if (!this.ready) return;
+    const at = this.keyboard.where();
     // A sheet whose button was clicked has lost the keyboard to the pane: Esc still
     // closes it (and the keyboard goes back to the box). Beside a field in use, too,
     // only Esc is the pane's.
-    if ((this.sheet || this.fieldFocus) && e.key !== 'escape') return;
-    const key = paneKey(e, appWindow()?.platform);
+    if ((this.sheet || at === 'field') && e.key !== 'escape') return;
+    const key = keyAt('pane', e, appWindow()?.platform);
     if (key) {
       // (Esc is left for the app to hear as well.)
       if (e.key !== 'escape') cx.stop_propagation();
       return key.run(this, cx);
     }
-    if (this.sheet) return;
-    if (!e.key_char || e.modifiers?.platform || e.modifiers?.control || e.key === 'enter' || e.key === 'tab') return;
+    if (this.sheet || !types(e)) return;
     // A digit answers what Claude asks only while the keyboard is not in the box: the app
     // hands the pane the keys typed there too, and "use v1" is not a yes.
-    if (this.session.state.asks.length && /^[1-9]$/.test(e.key) && !this.composer.hasFocus)
+    if (this.session.state.asks.length && /^[1-9]$/.test(e.key) && at !== 'box')
       return this.asks.key(e, cx);
-    cx.stop_propagation();
-    // A key typed on the pane goes to the field in use: the prompt search's while it is
-    // open (the draft under it is not what the person sees).
-    const search = this.composer.search;
-    if (search) search.input.focus();
-    else this.composer.focus();
-    (search?.input ?? this.composer.input).replace(e.key_char);
-    this.composer.changed(cx);
+    this.composer.type(e, cx);
   }
 
   // -- small services for the rows --------------------------------------------------------------
@@ -2347,7 +2283,7 @@ export default class MyClaude extends View {
       .size_full()
       .bg(t.background)
       .text_color(t.foreground)
-      .track_focus(this.rootFocus)
+      .track_focus(this.keyboard.pane)
       .when(true, el => this.agent.keyed(el))
       .on_key_down((e, cx) => this.rootKey(e, cx))
       // A key let go is heard here wherever in the pane the keyboard is (a key going
@@ -2355,7 +2291,7 @@ export default class MyClaude extends View {
       .on_key_up(e => {
         (this.letGo ??= {})[e.key] = Date.now();
       })
-      .on_mouse_down('left', (_e, cx) => this.pressed(cx))
+      .on_mouse_down('left', (_e, cx) => this.keyboard.pressed(cx))
       .on_size_change((size, cx) => {
         this.size = size;
         cx.notify();
@@ -2517,7 +2453,7 @@ export default class MyClaude extends View {
                     .id(`${this.key}-asks`)
                     .w_full()
                     .pb(6)
-                    .track_focus(this.asks.handle)
+                    .track_focus(this.keyboard.card)
                     .on_key_down((e, cx) => this.asks.key(e, cx))
                     .child(askCard(this, ask))
                 )

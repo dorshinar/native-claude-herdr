@@ -377,7 +377,7 @@ test('Enter held down is no "Trust and start": the repeat of the Enter that ende
   // question the keyboard, and stays down. Its repeats go on past the first moment.
   const pane = await untrusted({ box: 'fix the tests' });
   await pane.send({ down: true });
-  assert.equal(pane.v.sheetFocus.focused, true);
+  assert.equal(pane.v.keyboard.sheet.focused, true);
   pane.cx.elapse(600);
   await pane.key('enter', true);
   pane.cx.elapse(30);
@@ -392,7 +392,7 @@ test('Enter held down is no "Trust and start": the repeat of the Enter that ende
   // A question that took the keyboard by itself, from the empty box, while Enter was
   // down there: what the kit calls held is no answer.
   const alone = await untrusted();
-  assert.equal(alone.v.sheetFocus.focused, true);
+  assert.equal(alone.v.keyboard.sheet.focused, true);
   alone.cx.elapse(700);
   await alone.key('enter', true);
   assert.deepEqual(alone.trusted(), []);
@@ -452,10 +452,10 @@ test('the question was open a while without the keyboard: the Enter in the box i
   // It opened by itself while the person typed, a second ago. Enter in the box hands it
   // the keyboard: its first moment starts then, not when it opened.
   const pane = await untrusted({ box: 'fix the te' });
-  assert.equal(pane.v.sheetFocus.focused, false);
+  assert.equal(pane.v.keyboard.sheet.focused, false);
   pane.cx.elapse(1000);
   await pane.send();
-  assert.equal(pane.v.sheetFocus.focused, true);
+  assert.equal(pane.v.keyboard.sheet.focused, true);
   await pane.key('enter');
   assert.deepEqual(pane.trusted(), []);
   pane.cx.elapse(599);

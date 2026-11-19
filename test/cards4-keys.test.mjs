@@ -199,7 +199,7 @@ test('an Enter held in the empty box when a first card takes the keyboard answer
     pane.cx.elapse(650);
     await pane.repeats(5, () => pane.enter({ shift }));
     pane.arrives();
-    assert.equal(pane.v.asks.hasFocus, true, 'the card has the keyboard');
+    assert.equal(pane.v.keyboard.where(), 'card', 'the card has the keyboard');
     // The repeats are the card's keys now, and go on past its first moment.
     await pane.repeats(70, () => pane.key('enter', 'asks', { modifiers: { shift } }));
     assert.deepEqual(pane.answers(), [], `held for three seconds${shift ? ' with Shift' : ''}`);

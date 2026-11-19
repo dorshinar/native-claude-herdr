@@ -60,7 +60,7 @@ export function openSheet(v, what, state, cx) {
   const load = 'data' in sheet ? null : loaderOf(entry);
   sheet.loading = Boolean(load && waitingOf(entry));
   v.sheet = sheet;
-  if (entry.keyboard !== false && sheet.keyboard !== false) v.sheetFocus.focus();
+  if (entry.keyboard !== false && sheet.keyboard !== false) v.keyboard.sheet.focus();
   cx.notify();
   if (load)
     cx.spawn(async cx => {
@@ -277,7 +277,7 @@ export function sheetView(v, t) {
     .bg(t.popover ?? t.surface)
     .shadow_lg()
     .overflow_hidden()
-    .track_focus(v.sheetFocus)
+    .track_focus(v.keyboard.sheet)
     .on_key_down((e, cx) => sheetKey(v, e, cx))
     .child(
       h_flex()

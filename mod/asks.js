@@ -1332,13 +1332,13 @@ const HELD_MS = 2500; // longer than any system lets a held key wait before it r
 const APART_MS = 100; // between letting a key go and pressing it again, for a person
 const LINE = 19; // a line of a card's box: what stays in sight when a key turns its page
 
-// What the open cards hold, whether one has the keyboard, and what a click or a key on one
-// does. The pane keeps one, beside its Composer and its Agent: `view` is the pane.
+// What the open cards hold, and what a click or a key on one does. The pane keeps one,
+// beside its Composer and its Agent: `view` is the pane. (Whether a card has the keyboard
+// is the pane's Keyboard's to say: keyboard.js.)
 export class Asks {
-  constructor(view, cx) {
+  constructor(view) {
     this.v = view;
     this.held = new Map(); // ask id → what its card holds (see `state`)
-    this.handle = cx.focus_handle(); // focused while a card has the keyboard
     this.met = null; // the ask whose arrival was decided on
     this.body = null; // the body of the card on show, as last drawn: { id, height, inner }
     this.card = null; // the card on show, as last drawn: { id, height }
@@ -1358,10 +1358,6 @@ export class Asks {
 
   get session() {
     return this.v.session;
-  }
-
-  get hasFocus() {
-    return this.handle.is_focused();
   }
 
   state(ask) {
@@ -1390,16 +1386,11 @@ export class Asks {
     const asks = this.session.state.asks;
     // The card on show went by itself (answered in another pane of the conversation,
     // taken back by Claude Code) while it had the keyboard, or a field of its form had.
-    let had = this.on !== null && !asks.some(a => a.id === this.on) && this.hasFocus;
+    const keyboard = this.v.keyboard;
+    let had = this.on !== null && !asks.some(a => a.id === this.on) && keyboard.where() === 'card';
     for (const [id, st] of [...this.held])
       if (!asks.some(a => a.id === id)) {
-        for (const input of st.inputs?.values() ?? []) {
-          if (this.v.fieldFocus === input) {
-            this.v.fieldFocus = null;
-            had = true;
-          }
-          input.release();
-        }
+        for (const input of st.inputs?.values() ?? []) if (keyboard.release(input)) had = true;
         this.held.delete(id);
       }
     // What had the keyboard is drawn no more: no key would reach the pane until a click.
@@ -1615,7 +1606,7 @@ export class Asks {
     const st = this.state(ask);
     st.shownAt = Date.now();
     const first = isForm(ask) ? [...st.inputs.values()][0] : null;
-    return (first ?? this.handle).focus();
+    return (first ?? this.v.keyboard.card).focus();
   }
 
   // The text fields of the forms servers ask for. The kit lets state be made anywhere but
@@ -1640,13 +1631,9 @@ export class Asks {
       input.on('submit', (_e, cx) => {
         if (!this.fresh(ask)) cx.spawn(async cx => this.submitForm(ask, cx));
       });
-      // While a field has the keyboard, the pane must not take its keys for the box.
-      input.on('focus', () => {
-        this.v.fieldFocus = input;
-      });
-      input.on('blur', () => {
-        if (this.v.fieldFocus === input) this.v.fieldFocus = null;
-      });
+      // While a field has the keyboard, the pane must not take its keys for the box. It
+      // is drawn while its card is the one on show.
+      this.v.keyboard.field(input, { drawn: () => this.session.state.asks[0]?.id === ask.id });
       input.on('change', (_e, cx) => {
         if (st.error) {
           st.error = null;
@@ -1725,7 +1712,8 @@ export class Asks {
     // Not where that card has the keyboard already: it was drawn while this answer was
     // on its way, over the same element, and its first moment began then.
     const next = this.session.state.asks[0];
-    const stays = next && !isForm(next) && this.hasFocus && this.v.composer.empty();
+    const stays =
+      next && !isForm(next) && this.v.keyboard.where() === 'card' && this.v.composer.empty();
     if (!stays) this.v.takeKeyboard();
     cx.notify();
   }
@@ -1849,17 +1837,9 @@ export class Asks {
         st.cursor = (st.cursor + by + choices.length) % choices.length;
       return cx.notify();
     }
-    if (
-      key === 'tab' ||
-      (e.key_char && !e.modifiers?.platform && !e.modifiers?.control)
-    ) {
-      // Typing goes to the box: the text becomes the answer's words.
-      this.v.composer.focus();
-      if (e.key_char && key !== 'tab') {
-        stopIt();
-        this.v.composer.input.replace(e.key_char);
-        this.v.composer.changed(cx);
-      }
-    }
+    // Typing goes to the box: the text becomes the answer's words. Tab only takes the
+    // keyboard there.
+    if (key === 'tab') return this.v.composer.focus();
+    this.v.composer.type(e, cx);
   }
 }

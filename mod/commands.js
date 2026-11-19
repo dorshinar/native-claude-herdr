@@ -868,16 +868,20 @@ export function keyedOn(el, place, platform, v) {
   return el;
 }
 
-// The key of the table that a key event on the pane itself is, or undefined: the same
-// chord as a binding would take, no modifier more and none less.
-export function paneKey(e, platform) {
+// The key of the table that a key event is in a place where the pane reads the keys
+// itself ("pane", "card"), or undefined: the same chord as a binding would take, no
+// modifier more and none less.
+export function keyAt(place, e, platform) {
   const m = e.modifiers ?? {};
   const down = [m.control && 'ctrl', m.alt && 'alt', m.platform && 'cmd', m.shift && 'shift']
     .filter(Boolean)
     .sort()
     .join('-');
-  return keysOn('pane', platform).find(k => {
+  return keysOn(place, platform).find(k => {
     const parts = k.keystroke.split('-');
     return parts.pop() === e.key && parts.sort().join('-') === down;
   });
 }
+
+// On the pane itself.
+export const paneKey = (e, platform) => keyAt('pane', e, platform);

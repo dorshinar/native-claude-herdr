@@ -38,7 +38,7 @@ async function waiting({ box = '', focus = true, prepare, ...far } = {}) {
     cx,
     far: side,
     shown: () => v.sheet?.what === 'trust',
-    hasKeyboard: () => v.sheetFocus.focused,
+    hasKeyboard: () => v.keyboard.where() === 'sheet',
     said: () => texts(v.render(cx)),
     // A key on the question itself.
     async key(key) {
@@ -227,7 +227,7 @@ test('the question of a move (/cd) is the person\'s own: it has the keyboard, an
   // (The Enter of the command is let go.)
   given(v.render(cx), `${v.key}-root`, 'on_key_up')[0]({ key: 'enter', modifiers: {} }, cx);
   assert.equal(v.sheet?.what, 'trust');
-  assert.equal(v.sheetFocus.focused, true);
+  assert.equal(v.keyboard.where(), 'sheet');
   const enter = async () => {
     given(v.render(cx), `${v.key}-sheet`, 'on_key_down')[0]({ key: 'enter', modifiers: {} }, cx);
     await cx.settle();

@@ -664,4 +664,9 @@ The tests
 - A stream-json message's `uuid` is its session-file entry's uuid. `system init` comes at
   every turn's start; after `result` come `command_lifecycle` and
   `session_state_changed idle`.
+- An agent's messages (also one started with `run_in_background`) arrive whole with
+  `parent_tool_use_id`. The session file does not hold them: Claude Code 2.1.328 writes
+  `<session>/subagents/agent-<agentId>.jsonl`, read by the daemon when it replays history.
+- The kit's text field has no styled runs and no caret position: ghost text is an overlay
+  with an unseen copy of the typed text before the dim hint.
 

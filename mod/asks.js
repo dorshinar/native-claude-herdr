@@ -678,11 +678,12 @@ function asItIs(key, value) {
 // [{ text, warn }]. Nothing that changes what runs is approved unseen (a command outside
 // the sandbox, an edit of every occurrence).
 export function unseen(name, input) {
-  const drawn = DRAWN[name];
+  // (A tool or a key may be called what every object has: "constructor".)
+  const drawn = Object.hasOwn(DRAWN, name) ? DRAWN[name] : null;
   if (!drawn) return [];
   const out = [];
   const say = (key, value, lead = '') => {
-    const said = SAID[key]?.(value);
+    const said = Object.hasOwn(SAID, key) ? SAID[key](value) : undefined;
     if (said === null) return;
     const line = said === undefined ? asItIs(key, value) : (said.text ?? said);
     out.push({ text: `${lead}${line}`, warn: Boolean(said?.warn) });
@@ -1334,7 +1335,9 @@ export class Asks {
     const body = this.body?.height ?? null;
     const around = this.card.height - (body ?? 0);
     if (!this.snug) this.whole = around;
-    const needs = (this.whole ?? around) + (body === null ? 0 : LEAST);
+    // What the body needs at its lowest: three lines, or less where it holds less.
+    const least = body === null ? 0 : Math.min(LEAST, this.body.inner ?? LEAST);
+    const needs = (this.whole ?? around) + least;
     this.snug = this.card.height + spare < needs + (this.snug ? STAYS : 0);
     return this.snug;
   }

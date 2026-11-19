@@ -360,6 +360,12 @@ test('unseen: what a call holds beside what its card draws, each in a line', () 
     lines('Write', { file_path: '/w/a', content: 'x', mode: 'x'.repeat(1000) }),
     [`mode: ${'x'.repeat(200)}… (800 more characters)`]
   );
+  // A key, or a tool, named as something every object has.
+  assert.deepEqual(lines('Bash', { command: 'ls', constructor: 'x', toString: 1 }), [
+    'constructor: x',
+    'toString: 1',
+  ]);
+  assert.deepEqual(unseen('constructor', { a: 1 }), []);
   // A tool whose whole input is drawn has nothing unseen.
   assert.deepEqual(unseen('mcp__files__put', { path: 'a', force: true }), []);
   assert.deepEqual(unseen('Glob', { pattern: '*', force: true }), []);

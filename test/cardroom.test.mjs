@@ -286,3 +286,18 @@ test('a plan that does not show whole says that it scrolls', async () => {
   given(v.render(cx), `${id}-text`, 'on_size_change')[0]({ height: 140 }, cx);
   assert.equal(texts(v.render(cx)).includes(SCROLLS), false);
 });
+
+test('a card whose command is one line is whole as long as it fits: its body needs no three lines', async () => {
+  const pane = await shortPane({ height: 350 });
+  pane.v.viewH = 150;
+  pane.draw();
+  // The card is 200 px with its one line of 31; with the box that is 312, and the pane
+  // has 316 under its header.
+  pane.laid({ body: 31, inner: 31, card: 200, under: 312, view: 4 });
+  assert.equal(pane.said().includes(HINT), true);
+  assert.deepEqual(pane.air(), [10, 8]);
+  // A line more in the box: over the edge by 15 px, and snug.
+  pane.laid({ body: 31, inner: 31, card: 200, under: 331, view: 0 });
+  assert.equal(pane.said().includes(HINT), false);
+  assert.deepEqual(pane.air(), [6, 6]);
+});

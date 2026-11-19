@@ -1109,3 +1109,20 @@ test('line: a search that was cut short, or stopped at its time limit, says so',
   );
   assert.equal(inAgent.meta, 'first 2 files');
 });
+
+test('what a `!` command printed is shown without the terminal\'s colour codes, and found as the words it is', async () => {
+  const { bashOutput, rowTexts } = await import('../mod/rowparts.js');
+  const row = {
+    id: 'bash:1',
+    kind: 'bash',
+    stdout: '\u001b[31mFAIL\u001b[0m src/a.test.js\n\u001b[1;32m 2 passed\u001b[39m',
+    stderr: '\u001b[33mwarning\u001b[0m: deprecated',
+  };
+  assert.equal(bashOutput(row), 'FAIL src/a.test.js\n 2 passed\nwarning: deprecated');
+  // (Find reads the same words.)
+  const { texts } = rowTexts(row, { key: 'k', cwd: '/w', depth: 0 });
+  assert.ok(texts.some(part => part.text.includes('FAIL src/a.test.js')), JSON.stringify(texts));
+  assert.ok(!texts.some(part => part.text.includes('\u001b')));
+  // Output that is only escapes is no output.
+  assert.equal(bashOutput({ stdout: '\u001b[0m', stderr: '' }), '');
+});

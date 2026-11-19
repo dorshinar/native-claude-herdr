@@ -145,11 +145,15 @@ test('a "/" command typed while a card waits is still the command, and answers n
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-sending-'));
 test.after(() => fs.rmSync(home, { recursive: true, force: true }));
 
-// Every exec, as asked; `uploaded` is what the file held when it was handed to herdr-core.
+// Every exec of a send, as asked; `uploaded` is what the file held when it was handed to
+// herdr-core. (The helper's install is none of them: a machine is asked once where the
+// helper was put, and the daemon's state folder there is the folder it is in.)
 function execs() {
   const calls = [];
   globalThis.__appHome = home;
   globalThis.__exec = async (cmd, args, options) => {
+    if (cmd === 'python3' && !args.includes('-S'))
+      return { code: 0, stdout: '/far/state/bridge_x.py', stderr: '' };
     const call = { cmd, args, options };
     calls.push(call);
     if (cmd === 'sh') {
@@ -196,7 +200,7 @@ test('a message too long for one argument goes as a file that holds it', async (
 test("on Claude's machine the file is copied there first, and this computer keeps none", async () => {
   const calls = execs();
   const cmd = { op: 'user', uuid: 'u2', text: 'y'.repeat(100_000) };
-  assert.deepEqual(await sendTo('cloudtop', 't', cmd, { waitSock: 20 }), {
+  assert.deepEqual(await sendTo('far-box', 't', cmd, { waitSock: 20 }), {
     ok: true,
   });
   assert.deepEqual(
@@ -204,18 +208,16 @@ test("on Claude's machine the file is copied there first, and this computer keep
     ['sh', 'python3']
   );
   const [copy, send] = calls;
-  // herdr-core writes it (hc file write --on): the machine, where to, and the file here.
-  assert.equal(copy.args[3], 'cloudtop');
-  assert.match(
-    copy.args[4],
-    /^\.local\/state\/my-claude\/uploads\/command-[0-9a-f-]+\.json$/
-  );
+  // herdr-core writes it (hc file write --on): the machine, where to (the daemon's state
+  // folder there), and the file here.
+  assert.equal(copy.args[3], 'far-box');
+  assert.match(copy.args[4], /^\/far\/state\/uploads\/command-[0-9a-f-]+\.json$/);
   assert.deepEqual(JSON.parse(copy.uploaded), cmd);
   assert.equal(fs.existsSync(copy.args[5]), false);
   // The sender is told the path there.
   assert.equal(send.args[5], `@/far/uploads/${path.basename(copy.args[4])}`);
   assert.deepEqual(send.args.slice(6), ['--wait-sock', '20']);
-  assert.equal(send.options.on, 'cloudtop');
+  assert.equal(send.options.on, 'far-box');
 });
 
 // -- the box around a send ----------------------------------------------------------------------

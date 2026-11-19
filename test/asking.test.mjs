@@ -7,6 +7,7 @@ import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
 import { holdClock, realPane } from './stubs/pane.mjs';
+import { given } from './stubs/tree.mjs';
 
 const { apply } = await import('../mod/store.js');
 const { cutChars } = await import('../mod/asks.js');
@@ -29,6 +30,13 @@ async function atPermission() {
 const key = async ({ v, cx }, name, modifiers = {}) => {
   v.asks.key({ key: name, modifiers }, cx);
   await cx.settle();
+};
+
+// The key is let go, and a person's moment passes before the next: a key that is still
+// down when it comes again is a repeat, and answers nothing (asks.js `repeat`).
+const letGo = ({ v, cx }, name) => {
+  given(v.render(cx), `${v.key}-root`, 'on_key_up')[0]({ key: name, modifiers: {} }, cx);
+  cx.elapse(200);
 };
 
 test('a "no" leaves the call waiting for what Claude does next; a "yes" has it running at once', async () => {
@@ -115,7 +123,8 @@ test('a card of two questions sends nothing until both are answered and Enter is
   assert.deepEqual(answers(far), []);
   assert.equal(v.error, 'Pick an answer for every question first');
   assert.equal(v.session.state.asks.length, 1);
-  // The other one picked: still the person's Enter that sends.
+  // The other one picked: still the person's Enter that sends, pressed anew.
+  letGo(pane, 'enter');
   v.error = null;
   v.asks.pickOption(ask, 1, 0, cx);
   await cx.settle();

@@ -93,6 +93,22 @@ test('written once more when the pane stands at the end, or when the person went
   const left = b.stood();
   assert.ok(left.away && !left.stood);
   assert.equal(b.stood(), null);
+  // A third, whose view is still being put in place a third of a minute on.
+  farSide({});
+  const c = (await realPane()).v;
+  line(c, { type: 'spawn', argv: [] });
+  c.session.snapshotAt = globalThis.__held.now;
+  c.opening();
+  c.pos.pinned = true;
+  globalThis.__held.now += 19000;
+  c.lastRender = globalThis.__held.now;
+  assert.equal(c.stood(), null, 'not yet given up');
+  globalThis.__held.now += 1000;
+  const gave = c.stood();
+  assert.ok(gave.gave && !gave.stood);
+  assert.equal(gave.how.pinned, true);
+  assert.equal(gave.how.settled, false);
+  assert.equal(c.stood(), null);
 });
 
 test('the loop names each phase once in a row, and no more than forty', async () => {

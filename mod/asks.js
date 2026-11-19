@@ -18,6 +18,7 @@ import {
   unhidden,
 } from './format.js';
 import { highlight, languageOf } from './highlight.js';
+import { enterAlone } from './keyboard.js';
 import { CAPS, ids } from './rowparts.js';
 import { dropAsk, reopenAsk } from './store.js';
 import { describe, diffLines, mcpName } from './tools.js';
@@ -1921,6 +1922,7 @@ export class Asks {
     }
     if (key === 'enter') {
       stopIt();
+      if (!enterAlone(e)) return;
       this.pressed(key);
       if (ask.kind === 'question')
         return void cx.spawn(async cx => this.submitQuestions(ask, cx));

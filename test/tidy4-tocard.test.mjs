@@ -115,7 +115,7 @@ test('to a card past a draft: the key is in the table: /help has its row, and a 
   // (Beside it, what the box's keys do that are no typing: cards5-keys.test.mjs.)
   assert.deepEqual(
     keysOn('card', 'linux').map(k => k.keystroke),
-    ['shift-tab', 'ctrl-v', 'ctrl-g', 'ctrl-b', 'ctrl-r']
+    ['ctrl-enter', 'shift-tab', 'ctrl-v', 'ctrl-g', 'ctrl-b', 'ctrl-r']
   );
   // The same chord, no modifier more and none less.
   const e = (key, modifiers) => ({ key, modifiers });

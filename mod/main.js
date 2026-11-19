@@ -489,9 +489,12 @@ export default class MyClaude extends View {
   }
 
   // A command that is Claude Code's own to do, sent as typed. `failed`: how the line
-  // begins when it did not get there.
-  say(text, cx, failed = 'Not sent') {
-    return this.attempt(failed, () => this.session.user({ text }), cx);
+  // begins when it did not get there. `person`: he ran it himself (Enter in the box on
+  // the command, a pick in the pane's own list or control): it goes as his own, as his
+  // messages do (transport.js `post`). One that waited behind a turn unmarked made the
+  // Send now of any other message a Stop. What a command ran is nobody's.
+  say(text, cx, { failed = 'Not sent', person = false } = {}) {
+    return this.attempt(failed, () => this.session.user({ text, person }), cx);
   }
 
   // The folder Claude works in: where the session says it is now, else where the pane
@@ -1060,9 +1063,10 @@ export default class MyClaude extends View {
   }
 
   // One of the pane's own slash commands (commands.js), by its name or an alias.
-  async runLocal(name, args, cx) {
+  // `who`: { person: true } when the person ran it himself, from the box (see `say`).
+  async runLocal(name, args, cx, who = {}) {
     this.error = null;
-    await commandNamed(name)?.run(this, args ?? '', cx);
+    await commandNamed(name)?.run(this, args ?? '', cx, who);
     cx.notify();
   }
 
@@ -1383,8 +1387,8 @@ export default class MyClaude extends View {
   // Effort is set as Claude Code's own command, so the conversation shows the change.
   // The level under the box follows the log (store.js reads the command once it ran):
   // one that was not sent leaves it as it was.
-  async setEffort(level, cx) {
-    await this.say(`/effort ${level}`, cx, 'Effort not changed');
+  async setEffort(level, cx, who = {}) {
+    await this.say(`/effort ${level}`, cx, { failed: 'Effort not changed', ...who });
   }
 
   async setModel(model, cx) {

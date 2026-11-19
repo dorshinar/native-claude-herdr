@@ -50,7 +50,8 @@ export function pickColor(v, cx) {
         current: c === now,
       })),
     ],
-    (row, cx) => cx.spawn(async cx => v.say(`/color ${row.key}`, cx)),
+    // (Picked by his own key or click on the list: his, as the command typed with a name.)
+    (row, cx) => cx.spawn(async cx => v.say(`/color ${row.key}`, cx, { person: true })),
     cx
   );
 }
@@ -265,7 +266,7 @@ async function submitRename(v, cx) {
   if (v.sheet?.what !== 'rename') return;
   const name = oneLine(v.sheet.kept.input.value(), 200);
   closeSheet(v, cx);
-  await v.say(name ? `/rename ${name}` : '/rename', cx);
+  await v.say(name ? `/rename ${name}` : '/rename', cx, { person: true });
 }
 
 // -- drawing -------------------------------------------------------------------------------------
@@ -1072,7 +1073,7 @@ defineSheets({
           (_e, cx) => {
             if (sheet.asked) return;
             sheet.asked = true;
-            cx.spawn(async cx => v.say('/config', cx));
+            cx.spawn(async cx => v.say('/config', cx, { person: true }));
           }
         ),
       ];

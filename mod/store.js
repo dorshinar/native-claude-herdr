@@ -45,6 +45,7 @@ export function createState() {
       account: null,
     },
     commands: [],
+    commandsOld: false, // the list is of a Claude Code before the one that runs (`spawn`)
     models: [],
     statusLine: '', // the person's status line command's last words (with their colours)
     agentsInfo: [], // the session's agents with what each is for
@@ -1302,6 +1303,7 @@ function system(state, d, at) {
       return;
     case 'commands_changed':
       state.commands = d.commands ?? state.commands;
+      if (d.commands) state.commandsOld = false;
       return;
     case 'thinking_tokens':
       run.thinkingTokens = d.estimated_tokens ?? run.thinkingTokens;
@@ -2081,8 +2083,13 @@ function controlResponse(state, resp) {
   const reloaded = asked === 'reload_plugins';
   if (reloaded && Array.isArray(r.plugins)) state.session.plugins = r.plugins;
   if (Array.isArray(r.models)) state.models = r.models;
-  if (Array.isArray(r.commands) && (reloaded || !state.commands.length))
+  // A hello's list is taken where none is known, or the one known is another Claude
+  // Code's (`commandsOld`): not over what this one said later (`commands_changed`; a log
+  // that starts over has both lines, each once).
+  if (Array.isArray(r.commands) && (reloaded || !state.commands.length || state.commandsOld)) {
     state.commands = r.commands;
+    state.commandsOld = false;
+  }
   if (Array.isArray(r.available_output_styles))
     state.outputStyles = r.available_output_styles;
   if (r.account) state.session.account = r.account;
@@ -2277,6 +2284,9 @@ function fromBridge(state, d, at) {
       run.state = 'starting';
       run.said = null; // (another Claude Code: it has said nothing of its state yet)
       run.spawnedAt = at; // a sheet that waited for a running Claude Code asks again
+      // The "/" list is the Claude Code's before this one until this one names its own
+      // (/restart: skills and plugins are read anew).
+      state.commandsOld = true;
       state.settled = {}; // (its daemon may count its requests from the start again)
       run.untrusted = null;
       run.untrustedRoot = null;

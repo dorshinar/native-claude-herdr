@@ -979,7 +979,7 @@ export class Composer {
     if (command && !files.length) {
       if (commandNamed(command.name)) {
         this.clear(cx);
-        return this.v.runLocal(command.name, command.args, cx);
+        return this.v.runLocal(command.name, command.args, cx, { person });
       }
       // A command that only draws a screen in the terminal has nothing to answer with
       // here: say so, and how to get to it.
@@ -1641,7 +1641,7 @@ export class Composer {
           .when(levels.length > 0, el =>
             el.child(
               this.control(t, 'effort', effort ?? 'effort', 'zap', t.muted, effortRows, (row, cx) =>
-                v.setEffort(row.key, cx)
+                v.setEffort(row.key, cx, { person: true })
               )
             )
           )

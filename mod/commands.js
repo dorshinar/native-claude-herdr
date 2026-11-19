@@ -833,6 +833,16 @@ export function keysOn(place, platform) {
   return TAKEN.get(id);
 }
 
+// An element with what the table's keys of a place do there (each action once: two keys
+// may run one). The place binds the keys (composer.js, findbar.js); this is what each
+// then does.
+export function keyedOn(el, place, platform, v) {
+  const runs = new Map(keysOn(place, platform).map(k => [k.action, k.run]));
+  for (const [action, run] of runs)
+    if (action) el = el.on_action(action, (_e, cx) => run(v, cx));
+  return el;
+}
+
 // The key of the table that a key event on the pane itself is, or undefined: the same
 // chord as a binding would take, no modifier more and none less.
 export function paneKey(e, platform) {

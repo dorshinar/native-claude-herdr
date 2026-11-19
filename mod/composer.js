@@ -18,6 +18,7 @@ import {
   COMMANDS,
   TERMINAL_ONLY,
   commandNamed,
+  keyedOn,
   keysOn,
   runsHere,
   terminalOnly,
@@ -78,14 +79,6 @@ function bindKeys(cx) {
   if (keysBound) return;
   cx.bind_keys(boxBindings(appWindow()?.platform));
   keysBound = true;
-}
-
-// An element of the box with what the table's keys of that place do (each action once: two
-// keys may run one).
-function keyed(el, place, v) {
-  const runs = new Map(keysOn(place, appWindow()?.platform).map(k => [k.action, k.run]));
-  for (const [action, run] of runs) el = el.on_action(action, (_e, cx) => run(v, cx));
-  return el;
 }
 
 // A status line's text as lines of coloured runs, worked out once per text.
@@ -1413,14 +1406,21 @@ export class Composer {
       ? Math.min(1, s.usage.context / s.usage.window)
       : 0;
 
-    const field = keyed(div().id(`${v.key}-field`).w_full().key_context(CONTEXTS.box), 'box', v)
+    const platform = appWindow()?.platform;
+    const field = keyedOn(
+      div().id(`${v.key}-field`).w_full().key_context(CONTEXTS.box),
+      'box',
+      platform,
+      v
+    )
       .child(
-        keyed(
+        keyedOn(
           div()
             .id(`${v.key}-field-list`)
             .w_full()
             .when(listContext, el => el.key_context(CONTEXTS.list)),
           'list',
+          platform,
           v
         )
           .child(

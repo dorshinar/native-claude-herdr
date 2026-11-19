@@ -13,7 +13,7 @@ import { h_flex, v_flex, ScrollHandle } from 'gpui-base';
 // Commands (keys.json: "<key>": "my-claude.<command>"; they reach the shown panes) are the
 // SCRIPTED table of commands.js: focus, send, stop, new, resume, mode, bottom, paste,
 // fill:<text>, attach:<path>, open:<id>, sheet:<name>, scroll:…, details,
-// file:<path>, stats, usage:<path>, find, find:<text>, history, history:<text>.
+// file:<path>, stats, usage:<path>, find, find:<text>, history, history:<text>, quote.
 // The slash commands the pane answers itself are the COMMANDS table there.
 import { View, div } from 'gpui-kit';
 import {
@@ -60,6 +60,7 @@ import {
   modelInUse,
   ownBackground,
 } from './store.js';
+import { Quote, quoteChip } from './quote.js';
 import { Opens, Rows } from './rowviews.js';
 import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
@@ -124,6 +125,7 @@ export default class MyClaude extends View {
     this.tall = new Map(); // how tall the layout made a page of a long block (transcript.js `inPages`)
     this.pictures = new Map(); // what is known of each picture on Claude's machine, by its path (`imagePath`)
     this.copied = null;
+    this.quote = new Quote(this); // what was copied from a message, and the button for it (quote.js)
     this.pos = new Scroll(); // which rows are drawn and whether the view follows the end
     this.scroll = ScrollHandle.new();
     this.taskScroll = ScrollHandle.new(); // of the list in "Background work" (sheets.js)
@@ -239,6 +241,7 @@ export default class MyClaude extends View {
         });
       }
       this.agent.tick(true);
+      this.session.renew();
       this.composer.saveDraft();
       // A pane opened with a slot of its own learns its tab the first time it is on
       // screen: the tab being shown is the one it is drawn in.
@@ -925,6 +928,7 @@ export default class MyClaude extends View {
         show: f.show,
       })),
       sheet: this.sheet?.what ?? null,
+      quote: this.quote.report(),
       keyboard: this.hasKeyboard(),
       // Where it is (keyboard.js `where`), and which of the pane's own places has it: the
       // box, a card, a sheet, the pane itself, another field.
@@ -1229,6 +1233,7 @@ export default class MyClaude extends View {
 
   // Esc from the box with nothing open: a pending prompt gets its "no", else Claude is stopped.
   escape(cx) {
+    this.quote.away(cx); // (the button by a selection goes with any Esc)
     if (this.sheet) return closeSheet(this, cx);
     if (this.find) return closeFind(this, cx);
     const s = this.session.state;
@@ -1320,9 +1325,16 @@ export default class MyClaude extends View {
       return key.run(this, cx);
     }
     if (this.sheet || !types(e)) return;
-    // A digit answers what Claude asks only while the keyboard is not in the box: the app
-    // hands the pane the keys typed there too, and "use v1" is not a yes.
-    if (this.session.state.asks.length && /^[1-9]$/.test(e.key) && at !== 'box')
+    // A digit answers what Claude asks only while the keyboard is not in the box and the
+    // box holds no draft: the app hands the pane the keys typed there too, letters typed
+    // on the pane go on into the box, and "use v1" is not a yes. (Nor is Option+1.)
+    if (
+      this.session.state.asks.length &&
+      /^[1-9]$/.test(e.key) &&
+      !e.modifiers?.alt &&
+      at !== 'box' &&
+      this.composer.empty()
+    )
       return this.asks.key(e, cx);
     this.composer.type(e, cx);
   }
@@ -1340,6 +1352,7 @@ export default class MyClaude extends View {
 
   copy(id, text, cx) {
     cx.write_to_clipboard(text);
+    this.quote.copied(text);
     this.copied = id;
     cx.notify();
     cx.timer.after(1400, cx => {
@@ -1655,7 +1668,9 @@ export default class MyClaude extends View {
     // (A recorded conversation has nobody to ask, and nothing is said of it, as of a send.)
     if (!this.sendsNow()) {
       if (!this.session.recorded)
-        this.error = 'This Claude Code has no Send now: the message waits for the turn to end';
+        this.error = this.session.stale
+          ? 'Send now comes when this turn ends: the conversation was started before the pane was updated'
+          : 'This Claude Code has no Send now: the message waits for the turn to end';
       return void cx.notify();
     }
     for (const id of asked) this.nowAsked.add(id);
@@ -1691,9 +1706,10 @@ export default class MyClaude extends View {
       await this.sendNow(uuid, cx);
   }
 
-  // Whether Send now is offered: Claude Code says it knows it, and there is one to ask.
+  // Whether Send now is offered: Claude Code says it knows it, and there is one to ask
+  // who knows it too (the daemon of an earlier build would stop the turn).
   sendsNow() {
-    return canSendNow(this.session.state) && !this.session.recorded;
+    return canSendNow(this.session.state) && !this.session.recorded && !this.session.stale;
   }
 
   // The messages waiting behind the running turn.
@@ -2167,10 +2183,17 @@ export default class MyClaude extends View {
     // change the shape of what the scroll area holds (see findbar.js).
     const stretch = keyed >= 0 ? keyed : findProbe(this, view, cx);
     const tall = Math.max(120, Math.round(viewHeight(this)));
+    // Which row a press or a release is over: its box says so before the pane hears
+    // the event itself (quote.js).
+    const over = (box, id) =>
+      box
+        .on_mouse_down('left', () => this.quote.over(id))
+        .on_mouse_up('left', () => this.quote.over(id));
     rows.forEach((row, index) => {
-      const box = this.find
-        ? findMark(this, wrap(row), view.ids[index], index === stretch)
-        : wrap(row);
+      const box = over(
+        this.find ? findMark(this, wrap(row), view.ids[index], index === stretch) : wrap(row),
+        view.ids[index]
+      );
       // (A folded run's line draws no row; it is a child by the run's own name.)
       const key = `row-${view.names[index]}`;
       if (index !== stretch) return void add(key, box, view.ids[index]);
@@ -2314,6 +2337,8 @@ export default class MyClaude extends View {
         (this.letGo ??= {})[e.key] = Date.now();
       })
       .on_mouse_down('left', (_e, cx) => this.keyboard.pressed(cx))
+      // (A drag that selects text may end anywhere in the pane: quote.js.)
+      .on_mouse_up('left', (e, cx) => this.quote.released(e, cx))
       .on_size_change((size, cx) => {
         this.size = size;
         cx.notify();
@@ -2333,6 +2358,7 @@ export default class MyClaude extends View {
           })
           // Where the view is (`place`). The "Latest" button comes and goes with it.
           .on_scroll_wheel((e, cx) => {
+            this.quote.away(cx);
             const at = this.place(e);
             if (at && pos.wheel(e?.delta?.y ?? 0, at)) cx.notify();
           })
@@ -2340,6 +2366,7 @@ export default class MyClaude extends View {
             if (pos.saw(this.place(e))) cx.notify();
           })
           .on_mouse_down('left', (e, cx) => {
+            this.quote.pressed(e, cx);
             if (pos.saw(this.place(e))) cx.notify();
           })
           .on_mouse_up('left', (e, cx) => {
@@ -2416,6 +2443,7 @@ export default class MyClaude extends View {
                 )
             )
           )
+          .when(Boolean(this.quote.chip), el => el.child(quoteChip(this, t)))
           .when(Boolean(this.find), el => el.child(findBar(this, t)))
           .when(Boolean(this.sheet), el => el.child(sheetVeil(this, t)))
       )

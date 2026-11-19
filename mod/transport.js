@@ -17,6 +17,7 @@ const CATCH_UP_LEAST = 250000; // …halved each time such a read did not arrive
 const FIRST_READ_MS = 30000; // what the first read of a log is given: megabytes, in one answer
 const FIRST_READ_MOST_MS = 240000; // …doubled each time it did not arrive in time, up to this
 // What a daemon that is ending answers to a command that would start Claude Code.
+const RENEW_MS = 60000; // a daemon of an earlier build: how soon the far side is asked again
 const GOING = /being put to sleep/;
 let tailSource = null; // tail.py, read once: copied to the far machine, and run from here where the copy is not
 let sendSource = null; // send.py, the same: one command to a daemon's socket
@@ -512,6 +513,11 @@ export class Session {
       // log can be read, and it takes nothing until it is continued. The pane says so
       // until something comes from it again (`thawed`, a new line of the log).
       this.frozen = reply.frozen ? { pid: reply.meta?.pid ?? null } : null;
+      // A daemon of an earlier build of the pane that the far side left running (it was
+      // at work, or holds something that would end with it) knows only what that build
+      // knew: Send now, asked of it, would stop the turn. `renew` asks again at rest.
+      this.stale = Boolean(reply.stale) && !reply.start;
+      if (this.stale) this.renewAt ??= Date.now() + RENEW_MS;
       this.resume = null;
       return reply;
     })().then(
@@ -525,6 +531,24 @@ export class Session {
       }
     );
     return this.starting;
+  }
+
+  // The daemon of an earlier build stays while it holds something. Once the conversation
+  // rests the far side is asked again: it replaces the daemon then, and the conversation
+  // is read back (the log goes on). Each time the daemon stays the next asking is a
+  // minute later, up to a quarter of an hour: one that keeps a schedule never goes.
+  async renew() {
+    if (!this.stale || this.closed || this.recorded || this.starting) return;
+    if (isBusy(this.state) || this.state.asks.length) return;
+    const now = Date.now();
+    if (now < (this.renewAt ?? 0)) return;
+    this.renewEvery = Math.min((this.renewEvery ?? 0) + RENEW_MS, 15 * RENEW_MS);
+    this.renewAt = now + this.renewEvery;
+    const reply = await this.ensure().catch(() => null);
+    if (!reply?.start) return;
+    this.renewEvery = 0;
+    this.renewAt = null;
+    this.wake?.();
   }
 
   // Whether the daemon that was found stopped answers again, or is gone: asked of the

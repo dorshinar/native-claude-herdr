@@ -2755,7 +2755,7 @@ class WhoElseIsOnTheConversation(unittest.TestCase):
         # by the daemon it belongs to, which lives.
         daemon = subprocess.Popen([sys.executable, "-c", "import subprocess,sys,time\n"
                                    "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)',*sys.argv[4:]],start_new_session=True)\n"
-                                   "print(p.pid,flush=True)\ntime.sleep(60)\n", "bridge.py", "serve", "another-slot", *CLAUDES],
+                                   "print(p.pid,flush=True)\ntime.sleep(60)\n", "bridge_0123456789abcdef.py", "serve", "another-slot", *CLAUDES],
                                   stdout=subprocess.PIPE, text=True)
         self.started.append(daemon)
         its = int(daemon.stdout.readline())

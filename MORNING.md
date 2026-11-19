@@ -1,24 +1,43 @@
 # Where it stands
 
-Last written 2026-11-19, during the third review pass. PLAN.md has the phases and what is
-next, FEATURES.md the full list with status (109 done, 6 partly, 3 n/a),
-LOG.md every finding.
+Last written 2026-11-19, afternoon, during the fourth review pass. PLAN.md has the phases
+and what is next, FEATURES.md the full list with status (109 done, 6 partly, 3 n/a),
+LOG.md every finding, `tools/reviews/findings.md` every review finding and what was done.
 
-## The Mac has yesterday's build
+## The Mac has today's build
 
-Installed 2026-11-18 after the first review pass's fixes. Everything since (the pane as one
-of Herdr's agents, the second and third passes' fixes, rows as views of their own) is in
-`main` on the cloudtop, tested there and, up to the second pass, in a second Herdr on the
-Mac. It goes in with `tools/install.sh` the next time the Mac is reachable.
+Installed 2026-11-19 at 13:00 (`tools/install.sh`, commit 42eb1a8), at a moment all your
+conversations rested; `herdr-app check` passed and the live app's `errors` stayed empty.
+Before it: everything of the second and third review passes, the pane as one of Herdr's
+agents, and what you asked for that day, each tried in the sandbox and in a second Herdr
+on the Mac. What you will notice:
 
-One line was changed in the Mac's build on 2026-11-19 (09:56 there), without waiting for
-you, because it was a hole: **a digit typed in the box while a permission card waited
-answered the card** ("no, use v1" approved the call at its "1"; found by a reviewer, seen
-with real keys in the sandbox, in the installed build too). Digits now answer a card only
-while the keyboard is not in the box. `tools/hotfix_digit.py` did it; the file as it was
-is `~/.cache/my-claude-backups/main.js.before-digit-hotfix` on the Mac; `herdr-app check`
-and the live app's `errors` were clean after it. Open native panes reload by themselves; a daemon is replaced the next time its
-pane connects while Claude is idle.
+- **The pane is in Herdr's Agents list** (working, needs you, done, idle, with the
+  conversation's title). That is what was missing: your build was from the day before the
+  stand-in existed. A native pane whose tab was not shown since the install gets listed
+  when you first show its tab (being fixed: it should not need that).
+- **"of 600k"** on the context meter is your own `autoCompactWindow` setting, not the
+  model's window: `/context` now says so. (Being fixed: after a turn the meter can show
+  the model's 1M again until the pane reconnects; it will show one number, the one Claude
+  Code compacts at.)
+- **Quote**: select text in Claude's message, Cmd+C, then the Quote button by the pointer
+  (or Ctrl+Q, `/quote`): it goes into the box as `> …`. The quote icon under a message
+  takes all of it. The app does not tell a mod what is selected, hence the Cmd+C.
+- **Send now** (Ctrl+Enter), **the agents' steps** in "Background work", **ghost text**,
+  **Ctrl+G** (the keyboard to a waiting card and back): see below.
+- A digit answers a card only while the keyboard is not in the box and the box is empty.
+
+The layout document got one zero-size block per native tab (two writes, nothing else
+changed; compared block by block). Backups from before: on the Mac
+`~/.cache/my-claude-backups/before-install-1119.HfX3po/` (the mod folder, layouts, keys),
+on the cloudtop `~/.cache/my-claude-backups/doc-{cloudtop,mac}-20261119-121235.json`.
+`/agent off` in any native pane takes the stand-ins out; `tools/standin-clean.py` cleans
+by hand.
+
+Earlier that day one line was changed in the Mac's build without waiting for you, because
+it was a hole: **a digit typed in the box while a permission card waited answered the
+card** ("no, use v1" approved the call at its "1"). `tools/hotfix_digit.py` did it; the
+file as it was is `~/.cache/my-claude-backups/main.js.before-digit-hotfix` on the Mac.
 
 ## How to try it
 
@@ -57,8 +76,9 @@ herdr-app do tab.new --name claude --mod my-claude \
   the conversation to a terminal beside the pane.
 - The daemon behind a pane is an hc terminal on Claude's machine named `mc-<slot>`:
   `hc read mc-<slot>` shows its short log, `hc ls` its status (working / blocked / idle),
-  `hc wait mc-<slot>` waits for the turn. It stops itself 30 minutes after the last look
-  when Claude is idle. A pane that opens on a sleeping conversation shows it as it was and
+  `hc wait mc-<slot>` waits for the turn. It stops itself when Claude is idle and nobody
+  looked for 30 minutes (5 after its pane closed); after a day without a look, whatever
+  it is doing. A pane that opens on a sleeping conversation shows it as it was and
   starts nothing; the next message wakes it.
 
 ## In the pane
@@ -81,6 +101,7 @@ herdr-app do tab.new --name claude --mod my-claude \
 | Ctrl+B | what Claude waits for goes on in the background |
 | Cmd+F (Ctrl+F on Linux) | find in the conversation: Enter or ↓ next, Shift+Enter or ↑ the one before |
 | Ctrl+R | search earlier prompts: Enter or Tab puts one in the box; Ctrl+R again, the next older |
+| Ctrl+Q | quote into the box what you copied from the conversation: select text in a message, copy it (Cmd+C, on Linux Ctrl+C), then this key, /quote, or the Quote button by the selection |
 | Herdr's agent keys (next, the one before, whoever needs you) | as keys.json binds them, count from this pane |
 
 The pane's own commands (`/help` lists them): `/clear /resume /model /mode /plan /context
@@ -90,7 +111,9 @@ The pane's own commands (`/help` lists them): `/clear /resume /model /mode /plan
 /agent`. Everything else that starts with `/` goes to Claude Code.
 
 Keys of your own (keys.json: `"<key>": "my-claude.<name>"`; they act on the native pane that
-has the keyboard): `focus`, `send` (words for Claude; a `/` command or a `!` line needs
+has the keyboard; `focus`, `scroll`, `details` and `file` on every native pane of the tab
+shown). After moving one of Herdr's agent keys in keys.json, restart the app: the pane
+reads them once. `focus`, `send` (words for Claude; a `/` command or a `!` line needs
 Enter in the pane), `stop`, `new`, `resume`, `mode`, `mode:<name>` (never bypass),
 `scroll:prev|next|top|bottom`, `details`, `find`, `history`, `sheet:<command>`, `paste`,
 `attach:<path>`, `file:<path>`, `fill:<text>`, `sendnow`. No command answers a card: only its own keys
@@ -220,18 +243,24 @@ fixed with a test that fails without the fix (node tests 264 → 520, python 19 
 - **Ghost text.** Type `/cd`: the dim `<folder>` after it is a hint, not text (Enter sends
   only what you typed, Tab does not insert it). While the "/" list is open the rest of the
   picked name shows the same way: that is what Tab completes.
+- **Quote.** Select text in Claude's message (drag, or double-click a word), copy it
+  (Cmd+C), and a Quote button comes by the pointer; it, Ctrl+Q or `/quote` put the text
+  into the box as `> …` at the cursor, and send nothing. A code block: its Copy button,
+  then Ctrl+Q. A whole message: the quote icon under yours, or at the end of the line
+  under Claude's answer.
 - **Send now.** A message waiting while Claude works has "Send now" beside its ×, and
   Ctrl+Enter (Ctrl on a Mac too) sends what waits, or the words in the box, at once. What
   Claude waits for (a long command) goes on in the background, as in the terminal; an
   answer it is writing is cut where it stands. Other waiting messages and background work
   are left alone.
 
-## New in the seventh round (the third review pass, under way)
+## New in the seventh round (the third review pass)
 
-Eleven reviewers again, on the merged second-pass fixes; about 110 findings so far, fixed
-as before (a test that fails without the fix). One of them broke 531 single lines of the
-code in a copy to see which the tests would not notice: 167 then, 126 of those caught
-now (node tests 520 → 755, python 129 → 225).
+Eleven reviewers again, on the merged second-pass fixes; about 170 findings with what the
+fixers met on the way, fixed as before (a test that fails without the fix). One of them
+broke 531 single lines of the code in a copy to see which the tests would not notice: 167
+then, 126 of those caught since (node tests 520 → 1038, python 129 → 314). The fourth pass
+is under way: its findings are 4S, 4P, 4R, 4A, 4H, 4W, 4B, 4T in the ledger.
 
 - **Each row is a view of its own.** A frame of the pane on a conversation of 40 diffs
   takes 2 ms instead of 24, an idle one 1 instead of 13: a row is drawn again only when it

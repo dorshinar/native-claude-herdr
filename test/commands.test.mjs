@@ -99,6 +99,14 @@ const DOES = [
   ],
   ['/output-style x', ['user /output-style x'], [], null, null, null],
   ['/copy', [], [], null, 'Nothing to copy yet', null],
+  [
+    '/quote',
+    [],
+    [],
+    null,
+    'Nothing was copied from the conversation. Select text in a message and copy it first.',
+    null,
+  ],
   ['/terminal', [], [], null, null, null],
   ['/rewind', [], [], 'rewind', null, null],
   ['/fork', [], [], null, 'The conversation has not started yet', null],
@@ -738,6 +746,10 @@ test('what the pane takes from Claude Code is meant: every name and alias it sha
     reset: 'clear',
     model: 'model',
     'output-style': 'output-style',
+    // The person's own mod for the terminal (its plugin "quote-selection"), which reads
+    // the terminal's selection: a session without a terminal has none. Here the pane's
+    // own command stands in front of it (mod/quote.js).
+    quote: 'quote',
     mcp: 'mcp',
     agents: 'agents',
     context: 'context',

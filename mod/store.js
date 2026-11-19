@@ -2628,6 +2628,11 @@ function fromBridge(state, d, at) {
       // were ended from outside (the machine took their terminal for its memory, or
       // restarted). The person did not stop anything, and is told so.
       const cut = run.state === 'running' || run.state === 'requires_action';
+      // With no word of Claude Code's end either, a loop's next wake-up that was still
+      // set went with it, and a daemon that was killed says nothing: said here, when the
+      // pane learns of it, and not only by the daemon that starts next (which says it
+      // from the session's file, in a conversation shown anew: this line is in no log).
+      const loop = run.state === 'exited' ? null : loopLeft(state);
       gone(state, at, run.state !== 'exited');
       for (const row of state.items) {
         if (row.kind !== 'bash' || !row.running) continue;
@@ -2638,6 +2643,7 @@ function fromBridge(state, d, at) {
       run.state = 'stopped';
       run.daemonEnded = true;
       run.cut = cut;
+      if (loop) note(state, at, 'warning', loopLost(loop.prompt), 'loop');
       return;
     }
     default:
@@ -2658,6 +2664,34 @@ function loopLost(prompt) {
   return `The loop stopped: its next wake-up was lost when Claude Code stopped or was restarted. To start it again, send${
     command ? `: ${unhidden(command)}` : ' its /loop command again.'
   }`;
+}
+
+// A loop's next wake-up as the conversation's rows leave it, { due, prompt }, or null:
+// the daemon's own rules for a session's file read in order (bridge.py `loop_left`). The
+// answer to a ScheduleWakeup call sets it or ends the loop; one that came, was cancelled
+// or was said lost is over. And as the daemon's start has it: a wake-up the conversation
+// went on past by ten minutes (WAKE_LATE_S) was lost at an earlier end, long ago.
+const WAKE_LATE = 10 * 60000;
+function loopLeft(state) {
+  let left = null;
+  let last = 0;
+  for (const row of state.items) {
+    if (row.kind === 'notice') {
+      if (row.subtype === 'loop' || (row.subtype === 'scheduled' && row.text === wokeUp('loop_wakeup')))
+        left = null;
+      continue;
+    }
+    last = Math.max(last, row.at || 0);
+    const said = row.kind === 'tool' ? row.result?.structured : null;
+    if (!said || typeof said !== 'object') continue;
+    if (row.name === 'ScheduleWakeup')
+      left =
+        said.stopped || !said.scheduledFor
+          ? null
+          : { due: said.scheduledFor, prompt: row.input?.prompt };
+    else if (row.name === 'CronDelete' && said.endedLoopWakeup) left = null;
+  }
+  return left && last < left.due + WAKE_LATE ? left : null;
 }
 
 // -- transcript history -------------------------------------------------------------------------

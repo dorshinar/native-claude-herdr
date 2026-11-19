@@ -6,12 +6,12 @@ import { h_flex, v_flex, Input, InputState } from 'gpui-base';
 import { div } from 'gpui-kit';
 import { checking } from 'herdr';
 
-import { grouped, oneLine, plural, shortPath, stripAnsi } from './format.js';
+import { grouped, oneLine, shortPath, stripAnsi } from './format.js';
 import { highlight, languageOf } from './highlight.js';
-import { CAPS } from './rowparts.js';
+import { CAPS, ids } from './rowparts.js';
 import { dropAsk, reopenAsk } from './store.js';
 import { describe, diffLines, mcpName } from './tools.js';
-import { codeLines, diffRuns, diffView } from './transcript.js';
+import { codeLines, diffRuns, diffView, paged, pager, pagerTop } from './transcript.js';
 import { SIZE, alpha, icon, prose } from './ui.js';
 
 // The suggestions "always allow" can say in words: only these are sent with it. One the
@@ -443,65 +443,20 @@ function kept(v, key, compute) {
   return value;
 }
 
-// The line over a box that holds more than it shows: how many lines are left out, in the
-// warning colour, and the clicks that show more, another part, or less.
-function moreLine(v, id, { total, from, count, open }) {
-  const t = v.t;
-  const line = h_flex()
-    .w_full()
-    .h(22)
-    .px(8)
-    .gap(10)
-    .items_center()
-    .font_family(v.prose ?? v.font)
-    .text_size(SIZE.tiny);
-  const click = (el, name, then) =>
-    el
-      .id(`${id}:${name}`)
-      .cursor_pointer()
-      .hover(s => s.text_color(t.foreground))
-      .on_click((_e, cx) => {
-        then();
-        cx.notify();
-      });
-  const hidden = total - count;
-  if (!open)
-    return click(line, 'more', () => v.open.set(id, true))
-      .text_color(t.warn)
-      .child(`${plural(hidden, 'more line')} not shown: show more`);
-  const page = (name, to) =>
-    click(div().flex_none().text_color(t.muted), name, () => v.open.set(`${id}:from`, to)).child(name);
-  return line
-    .when(hidden > 0, el =>
-      el.child(
-        div()
-          .flex_none()
-          .text_color(t.warn)
-          .child(
-            `${plural(hidden, 'line')} not shown: these are ${from + 1}–${from + count} of ${grouped(total)}`
-          )
-      )
-    )
-    .when(from > 0, el => el.child(page('earlier', Math.max(0, from - CAPS.cardPage))))
-    .when(from + count < total, el => el.child(page('later', from + count)))
-    .child(
-      click(div().flex_none().text_color(t.dim), 'more', () => {
-        v.open.set(id, false);
-        v.open.delete(`${id}:from`);
-      }).child('Show less')
-    );
-}
-
 // The box around what a card asks about: `total` lines, of which `view(from, count)`
-// draws some. Closed, the first `limit`; opened, a page of them that scrolls under the line
-// saying what is left out, and every other line by "earlier" and "later". (Never all of a
-// long one at once: the pane has some 50 ms to describe a frame, see LOG.md.) Either way
-// it is no taller than the pane has room for (`Asks.room`), and scrolls inside that.
+// draws some. Closed, the first `limit`; then a page at a time, which scrolls in the box,
+// by the transcript's own paging lines (transcript.js `paged`): the same clicks, the same
+// words, here in the warning colour while lines are not shown. (Never all of a long one
+// at once: the pane has some 50 ms to describe a frame, see LOG.md.) Either way it is no
+// taller than the pane has room for (`Asks.room`), and scrolls inside that.
 function cardBox(v, id, total, limit, view) {
   const t = v.t;
-  const open = v.open.get(id) === true;
-  const from = open ? Math.min(v.open.get(`${id}:from`) ?? 0, Math.max(0, total - 1)) : 0;
-  const count = Math.min(total - from, open ? CAPS.cardPage : limit);
+  const page = paged(v, id, total, limit, {
+    page: CAPS.cardPage,
+    window: CAPS.cardPage,
+    room: false,
+  });
+  const count = page.shown - page.start;
   const room = v.asks.room(id);
   return v_flex()
     .w_full()
@@ -510,19 +465,22 @@ function cardBox(v, id, total, limit, view) {
     .border_1()
     .border_color(t.line)
     .overflow_hidden()
-    .when(total > limit, el => el.child(moreLine(v, id, { total, from, count, open })))
+    .when(true, el => pagerTop(el, v, id, page, { warn: true }))
     .child(
       div()
         // A new page starts at its top: the scroll area is another one.
-        .id(`${id}:box:${from}`)
+        .id(`${ids.all(id)}:box:${page.start}`)
         .w_full()
         .py(6)
-        .when(open && count > limit, el => el.h(Math.min(Math.min(count, 22) * 19 + 12, room)))
+        .when(page.pages > 0 && count > limit, el =>
+          el.h(Math.min(Math.min(count, 22) * 19 + 12, room))
+        )
         .max_h(room)
         .overflow_y_scrollbar()
         .on_size_change((size, cx) => v.asks.sized(id, size.height, cx))
-        .child(view(from, count))
-    );
+        .child(view(page.start, count))
+    )
+    .when(true, el => pager(el, v, id, page, 'line', { warn: true }));
 }
 
 // Lines as coloured runs for a card, while that stays cheap to draw: every coloured piece
@@ -548,8 +506,7 @@ function codeBox(v, text, lang, id) {
             const shown = all.slice(from, from + count);
             // Coloured as far as it is shown, not the whole of a long file.
             return cardRuns(shown, highlight(shown.join('\n'), lang));
-          }),
-          { wrap: true }
+          })
         )
       )
   );
@@ -570,8 +527,7 @@ function diffBox(v, req, id, lang) {
           shown.map(l => l.text),
           diffRuns(shown, lang)
         )
-      ),
-      { wrap: true }
+      )
     );
   });
 }
@@ -584,7 +540,7 @@ function permissionBody(v, ask) {
   // Paths as the rows have them: "~/…" under the home the daemon reports.
   const home = v.session.state.session.home ?? null;
   const mcp = mcpName(name);
-  const boxId = `${v.key}-ask-${ask.id}:all`;
+  const boxId = `${v.key}-ask-${ask.id}`;
   let title = `Allow ${req.display_name ?? name}?`;
   let body = null;
   if (name === 'Bash') {

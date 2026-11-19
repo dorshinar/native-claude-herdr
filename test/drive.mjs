@@ -3,10 +3,16 @@
 // sizes after each frame, a scroll area that is where the kit's would be, timers on a
 // clock the test moves. What a test reads is what a person would see: which buttons are
 // there, which row is first on screen, whether the end is in view.
+//
+// Nested views are the kit's as stubs/views.mjs has them: a view the pane's frame holds
+// describes itself after the pane, when it was told to, and alone when only it was told.
+// What a frame's calls are (`seen.calls`): the pane's, then those of each view it holds,
+// each of these with the view as a third field.
 import './stubs/register.mjs';
 
 import { chain } from './stubs/chain.mjs';
 import { field } from './stubs/pane.mjs';
+import { heldIn, nest, stateOf } from './stubs/views.mjs';
 
 const kit = (globalThis.__kit ??= { calls: [] });
 const { default: MyClaude } = await import('../mod/main.js');
@@ -129,6 +135,9 @@ export function drive(rows, { viewH = 500, rowH = 100, scale, collapse = false }
     bind_keys() {},
     spawn() {},
     stop_propagation() {},
+    write_to_clipboard(text) {
+      cx.clipboard = text;
+    },
     notify() {
       dirty = true;
     },
@@ -138,6 +147,11 @@ export function drive(rows, { viewH = 500, rowH = 100, scale, collapse = false }
         timers.push({ due: clock + ms, f });
       },
     },
+  };
+  let repaint = false; // a nested view was told to draw again
+  const nested = nest(cx);
+  nested.woke = () => {
+    repaint = true;
   };
   const v = new MyClaude();
   v.init({}, cx);
@@ -158,6 +172,8 @@ export function drive(rows, { viewH = 500, rowH = 100, scale, collapse = false }
   let drawnRows = ''; // which rows the last frame drew
   let shortUntil = 0; // long rows are laid out short until then
   let say = null; // the last frame's size reports
+  let own = 0; // how many of the last frame's calls are the pane's own
+  let held = []; // the nested views the pane's last frame holds
   const sizeWas = new Map(); // the height each child last said, by its id
 
   const noteSent = calls => {
@@ -174,10 +190,13 @@ export function drive(rows, { viewH = 500, rowH = 100, scale, collapse = false }
     dirty = false;
     noteSent(kit.calls);
     kit.calls.length = 0;
-    v.render(cx);
+    nested.frame(() => v.render(cx));
     const calls = kit.calls.slice();
     kit.calls.length = 0;
     noteSent(calls);
+    own = calls.length;
+    held = heldIn(calls);
+    paint(calls);
     const idAt = id => calls.findIndex(([n, a]) => n === 'id' && a[0] === id);
     const after = (id, name) => {
       const from = idAt(id);
@@ -230,6 +249,7 @@ export function drive(rows, { viewH = 500, rowH = 100, scale, collapse = false }
     seen = {
       after,
       calls,
+      own, // how many of them are the pane's own
       names,
       kids: sizes.length,
       last: sizes.length - 1, // the child that is the conversation's end
@@ -260,6 +280,17 @@ export function drive(rows, { viewH = 500, rowH = 100, scale, collapse = false }
     lay(clock < shortUntil);
   }
 
+  // The views the pane's frame holds describe themselves, the ones that were told to;
+  // what they drew stands after the pane's own calls.
+  function paint(calls) {
+    repaint = false;
+    nested.paint(held);
+    calls.length = own;
+    for (const entity of nested.mounted)
+      for (const [name, args] of stateOf(entity).calls)
+        calls.push([name, args, entity]);
+  }
+
   // A layout pass of what the last frame drew, long rows `short` or whole: the view goes
   // where it was sent, and every child says how tall it is when anything changed.
   function lay(short) {
@@ -288,9 +319,15 @@ export function drive(rows, { viewH = 500, rowH = 100, scale, collapse = false }
     }
   }
 
+  // A frame of the pane when it asked for one; else only the nested views that were told
+  // to draw again describe themselves.
   function frames() {
-    for (let n = 0; dirty && n < 50; n += 1) frame();
-    if (dirty) throw new Error('the pane never stops asking for frames');
+    for (let n = 0; (dirty || repaint) && n < 50; n += 1) {
+      if (dirty) frame();
+      else paint(seen.calls);
+    }
+    if (dirty || repaint)
+      throw new Error('the pane never stops asking for frames');
   }
 
   // Frames until nothing asks for another; what was put off "until the layout is done"
@@ -417,11 +454,22 @@ export function drive(rows, { viewH = 500, rowH = 100, scale, collapse = false }
       return d.drop(top);
     },
     click(name) {
-      const handler = seen.after(`${key}-${name}`, 'on_click');
-      if (!handler) throw new Error(`nothing to click: ${name}`);
-      handler[0]({}, cx);
+      return d.clickOn(`${key}-${name}`);
+    },
+    // A click on the element with that id, whoever drew it: in a nested view, the click
+    // is that view's own call.
+    clickOn(id) {
+      const calls = seen.calls;
+      let at = calls.findIndex(([n, a]) => n === 'id' && a[0] === id);
+      if (at >= 0) for (at += 1; at < calls.length && calls[at][0] !== 'on_click'; ) at += 1;
+      if (at < 0 || at >= calls.length) throw new Error(`nothing to click: ${id}`);
+      const [, args, owner] = calls[at];
+      nested.run(owner, () => args[0]({}, cx));
       return settle();
     },
+    // The nested views that are made and not released, and the ones the last frame holds.
+    views: () => [...nested.made],
+    mounted: () => nested.mounted,
     // A fold of row `id` is clicked, and the row is `height` px tall from then on.
     fold(id, height) {
       heights.set(id, height);

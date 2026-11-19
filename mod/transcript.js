@@ -3,7 +3,7 @@ import { h_flex, v_flex } from 'gpui-base';
 // elements; what is open, what is cached and what a click does belong to the view (`v`).
 import { div, image } from 'gpui-kit';
 
-import { cost, duration, endTrimmed, oneLine, plural, tokens } from './format.js';
+import { cost, duration, endTrimmed, grouped, oneLine, plural, tokens } from './format.js';
 import { highlight, languageOf, tokenColor } from './highlight.js';
 import { figureRuns } from './markdown.js';
 import { mermaidBlock } from './mermaid.js';
@@ -15,7 +15,9 @@ import {
   failureWords,
   headNotes,
   ids,
+  inColumns,
   noticeLines,
+  pagesFor,
   pagesOpen,
   shownRange,
   shownSteps,
@@ -29,7 +31,7 @@ import {
 import { errorHelp } from './states.js';
 import { isBusy } from './store.js';
 import { describe, diffLines, errorText } from './tools.js';
-import { alpha, icon, SIZE, textButton, prose } from './ui.js';
+import { alpha, icon, noted, SIZE, textButton, prose, toPane } from './ui.js';
 import { pastFor } from './verbs.js';
 
 // What a row derives from its data is kept until the row changes.
@@ -59,11 +61,89 @@ const isOpen = (v, id, fallback) =>
 // "show more" (the count is kept where the folds are; rowparts.js `pagesOpen` reads it),
 // from line `start` up to but not `shown`: at most `window` at once (rowparts.js
 // `shownRange`), so that no block, however far it is paged, costs a frame more than that.
-function paged(v, id, total, cap, { page = CAPS.page, window = CAPS.window } = {}) {
-  const pages = pagesOpen(isOpen(v, ids.all(id), false));
-  const { start, end } = shownRange({ after: cap, page, window }, pages);
+// `back`: how many lines the page before brings back.
+// `folds`: paged far enough, the block's first lines fold away: its lines are drawn a
+// page to a box (`inPages`), and `room` px are kept over the first one drawn (`keepRoom`).
+// Not where the lines scroll in a box of their own (`room: false`: a permission card).
+// The paging lines are `pagerTop` and `pager`: the transcript's rows and the cards page
+// with these, in the same words.
+export function paged(
+  v,
+  id,
+  total,
+  cap,
+  { page = CAPS.page, window = CAPS.window, room: keeps = true } = {}
+) {
+  const name = ids.all(id);
+  const more = { after: cap, page, window };
+  const pages = pagesOpen(isOpen(v, name, false));
+  const { start, end } = shownRange(more, pages);
   const shown = Math.min(total, end);
-  return { pages, total, cap, page, shown, start: Math.min(start, shown) };
+  const from = Math.min(start, shown);
+  const back = from - Math.min(from, shownRange(more, pages - 1).start);
+  const folds =
+    keeps && total > 0 && shownRange(more, pagesFor(more, total - 1)).start > 0 ? more : null;
+  const room = folds && from ? roomOver(v, name, pages) : 0;
+  return { pages, total, cap, page, shown, start: from, back, folds, room };
+}
+
+// The box a line of a block is drawn in: the lines that show folded are the first, each
+// page after them the next.
+const boxOf = (more, line) =>
+  line < more.after ? 0 : 1 + Math.floor((line - more.after) / more.page);
+
+// The lines drawn of a paged block (`els`, one for each), a page to a box. Each box says
+// how tall the layout made it: that is kept (`v.tall`, for good: the kit says a size
+// once, and again only when it changed) for when the box folds away.
+function inPages(v, id, { folds, start }, els) {
+  if (!folds) return els;
+  const name = ids.all(id);
+  const out = [];
+  for (let from = 0; from < els.length; ) {
+    const index = boxOf(folds, start + from);
+    const upTo = folds.after + index * folds.page - start;
+    const key = `${name}:page:${index}`;
+    out.push(
+      v_flex()
+        .id(key)
+        .w_full()
+        .on_size_change(size => v.tall?.set(key, size.height))
+        .children(els.slice(from, upTo))
+    );
+    from = upTo;
+  }
+  return out;
+}
+
+// The room kept over a block's first line drawn, with that many pages open: [pages, px],
+// where the folds are kept. A block opened that far by anything but its paging lines (a
+// find) has none: nothing of it was on screen.
+const roomOver = (v, name, pages) => {
+  const kept = isOpen(v, `${name}:room`, null);
+  return Array.isArray(kept) && kept[0] === pages ? kept[1] : 0;
+};
+
+// A block is paged to `to` pages by one of its paging lines. The lines that were drawn
+// and fold away above by that leave their height as room: what is on screen stays where
+// it is (it used to move up by as much as folded: a hundred lines). A page that comes
+// back takes its own height out again.
+function keepRoom(v, name, more, to) {
+  const key = `${name}:room`;
+  const pages = pagesOpen(isOpen(v, name, false));
+  const from = shownRange(more, pages).start;
+  const next = shownRange(more, to).start;
+  if (!next) {
+    v.open.delete(key);
+    return;
+  }
+  const tall = index => {
+    const px = v.tall?.get(`${name}:page:${index}`);
+    return typeof px === 'number' ? px : 0;
+  };
+  let px = from ? roomOver(v, name, pages) : 0;
+  for (let i = boxOf(more, from); i < boxOf(more, next); i += 1) px += tall(i);
+  for (let i = boxOf(more, next); i < boxOf(more, from); i += 1) px -= tall(i);
+  v.open.set(key, [to, Math.max(0, px)]);
 }
 
 // The same for a whole tool call or thought: "everything open" (Ctrl+O) is their default
@@ -103,18 +183,27 @@ export function gutterWidth(numbers, start = 1) {
 
 // Lines of code as coloured runs, in the code font. (A permission card draws what it asks
 // about with this and `diffView`: what is approved looks as it will in the transcript.)
-// `wrap`: a piece longer than the line breaks inside itself (a card must show every
-// character of what it asks about; a row may cut a long line at its edge).
-export function codeLines(v, lines, { numbers, start = 1, marks, tones, wrap = false } = {}) {
+// A piece longer than the line breaks inside itself: every character of what a card asks
+// about shows, and a row shows it the same way. (A row used to cut it at its edge.)
+// `keep`: the lines stand in columns (rowparts.js `inColumns`) and are kept whole: the
+// box around them scrolls sideways (`sideways`).
+// `group`: what the lines are put in, given one element for each (`inPages`).
+export function codeLines(
+  v,
+  lines,
+  { numbers, start = 1, marks, tones, keep = false, group = null } = {}
+) {
   const t = v.t;
   const width = numbers ? gutterWidth(numbers, start) : 0;
+  const inGroups = group ?? (els => els);
   return v_flex()
-    .w_full()
+    .when(!keep, el => el.w_full())
+    .when(keep, el => el.flex_none().min_w_full())
     .font_family(v.font)
     .text_size(SIZE.code)
     .line_height("19px")
     .children(
-      lines.map((runs, index) => {
+      inGroups(lines.map((runs, index) => {
         const tone = tones?.[index] ?? null;
         let row = h_flex().w_full().min_h(19).items_start();
         if (tone === 'add') row = row.bg(alpha(t.ok, 0.13));
@@ -141,25 +230,26 @@ export function codeLines(v, lines, { numbers, start = 1, marks, tones, wrap = f
               .child(marks[index] ?? ' ')
           );
         }
-        const body = h_flex().flex_1().min_w(0).flex_wrap();
+        const body = keep ? h_flex().flex_none() : h_flex().flex_1().min_w(0).flex_wrap();
         if (!runs.length) return row.child(body.child(div().child(' ')));
         return row.child(
           body.children(
             runs.map(([text, kind]) => {
-              const el = (wrap ? div().min_w(0) : div().whitespace_nowrap()).child(
+              const el = (keep ? div().whitespace_nowrap() : div().min_w(0)).child(
                 text.replace(/\t/g, '  ')
               );
               return kind ? el.text_color(tokenColor(kind, t)) : el;
             })
           )
         );
-      })
+      }))
     );
 }
 
 function copyButton(v, id, text) {
   const t = v.t;
-  const done = v.copied === id;
+  const tell = toPane(v);
+  const done = noted(v, 'copied', id, v.copied === id);
   return h_flex()
     .id(id)
     .h(20)
@@ -171,12 +261,16 @@ function copyButton(v, id, text) {
     .text_size(SIZE.tiny)
     .text_color(done ? t.ok : t.dim)
     .hover(s => s.bg(t.hover).text_color(t.foreground))
-    .on_click((_e, cx) => v.copy(id, text, cx))
+    .on_click((_e, cx) => tell(cx, cx => v.copy(id, text, cx)))
     .child(icon(done ? 'check' : 'copy', 11))
     .child(div().child(done ? 'Copied' : 'Copy'));
 }
 
 // A fenced code block: language, copy, coloured lines.
+// What scrolls sideways around lines that are kept whole (a table): `lines` is as wide
+// as its longest line, and at least as the box, with room under it for the scrollbar.
+const sideways = (id, lines) => h_flex().id(id).w_full().overflow_x_scrollbar().child(lines);
+
 export function codeBlock(v, id, code, lang, { open } = {}) {
   const t = v.t;
   // Coloured as far as it is shown: a long block that is still being written changes at
@@ -186,6 +280,9 @@ export function codeBlock(v, id, code, lang, { open } = {}) {
   const shown =
     count > page.shown || page.start ? lineRange(code, page.start, page.shown) : code;
   const lines = cachedText(v, `${id}|lines`, shown, () => highlight(shown, lang));
+  // Without a language it may be a table: its columns are kept.
+  const keep = !lang && cachedText(v, `${id}|columns`, code, () => inColumns(code));
+  const drawn = codeLines(v, lines, { keep, group: els => inPages(v, id, page, els) });
   return v_flex()
     .w_full()
     .my(4)
@@ -217,7 +314,11 @@ export function codeBlock(v, id, code, lang, { open } = {}) {
         )
     )
     .when(true, el => pagerTop(el, v, id, page))
-    .child(div().w_full().px(10).py(8).child(codeLines(v, lines)))
+    .child(
+      keep
+        ? sideways(`${id}:wide`, div().flex_none().min_w_full().px(10).pt(8).pb(16).child(drawn))
+        : div().w_full().px(10).py(8).child(drawn)
+    )
     .when(true, el => pager(el, v, id, page));
 }
 
@@ -253,41 +354,75 @@ function cachedText(v, id, text, compute) {
 }
 
 // What a click on one of a block's paging lines does: so many pages open from then on.
-const pagesTo = (v, name, to) => (_e, cx) => {
+// `folds`: of `paged`.
+const pagesTo = (v, name, to, folds = null) => (_e, cx) => {
+  if (folds) keepRoom(v, name, folds, pagesOpen(to));
   v.open.set(name, to);
   v.userScrolled?.();
   cx.notify();
 };
 
 // Over a block whose first lines have folded away (it was paged past what is drawn at
-// once): a line that brings the page before back.
-function pagerTop(el, v, id, { pages, page, start }) {
+// once): a line that brings the page before back. `warn`: what says that lines are not
+// shown is in the warning colour (a card asks about those lines too).
+export function pagerTop(el, v, id, { pages, start, back, folds, room }, { warn = false } = {}) {
   if (!start) return el;
   const name = ids.all(id);
-  return el.child(
-    more(
-      v,
-      name,
-      `Show ${plural(Math.min(page, start), 'line')} before (lines 1–${start} are folded away)`,
-      true,
-      { name: `${name}:before`, onClick: pagesTo(v, name, pages - 1), under: true }
+  // The room kept for what folded away (`keepRoom`), less this line's own height.
+  const gap = room - 24;
+  return el
+    .when(gap > 0, el =>
+      el.child(
+        div()
+          .id(`${name}:room`)
+          .w_full()
+          .h(gap)
+          .flex_none()
+          .px(10)
+          .pt(5)
+          .text_size(SIZE.tiny)
+          .text_color(v.t.dim)
+          .child(`Lines 1–${grouped(start)} are not shown.`)
+      )
     )
-  );
+    .child(
+      more(
+        v,
+        name,
+        `Show ${plural(back, 'line')} before (lines 1–${grouped(start)} not shown)`,
+        true,
+        {
+          name: `${name}:before`,
+          onClick: pagesTo(v, name, pages - 1, folds),
+          under: true,
+          tone: warn ? v.t.warn : null,
+        }
+      )
+    );
 }
 
 // Under a block longer than what shows of it: a line that shows a page more, a line that
 // folds it back. Each has a name of its own: as one element with one name, the click on
 // "more" under an open block folded it, and the lines past the first page were never seen.
-function pager(el, v, id, { pages, total, cap, page, shown }, word = 'line') {
+export function pager(
+  el,
+  v,
+  id,
+  { pages, total, cap, page, shown, folds },
+  word = 'line',
+  { warn = false } = {}
+) {
   const name = ids.all(id);
-  const set = to => pagesTo(v, name, to);
+  const set = to => pagesTo(v, name, to, folds);
   let out = el;
   if (total > shown) {
-    const next = Math.min(page, total - shown);
-    const left = total - shown - next;
+    const hidden = total - shown;
+    const next = Math.min(page, hidden);
+    const says = hidden > next ? ` (${grouped(hidden)} not shown)` : '';
     out = out.child(
-      more(v, name, `Show ${plural(next, `more ${word}`)}${left > 0 ? ` (${left} left)` : ''}`, false, {
+      more(v, name, `Show ${plural(next, `more ${word}`)}${says}`, false, {
         onClick: set(pages + 1),
+        tone: warn ? v.t.warn : null,
       })
     );
   }
@@ -297,7 +432,13 @@ function pager(el, v, id, { pages, total, cap, page, shown }, word = 'line') {
 }
 
 // `under`: the line stands over what it belongs to, and is ruled off below.
-function more(v, id, label, opened, { name = `${id}:more`, onClick = null, under = false } = {}) {
+function more(
+  v,
+  id,
+  label,
+  opened,
+  { name = `${id}:more`, onClick = null, under = false, tone = null } = {}
+) {
   const t = v.t;
   return h_flex()
     .id(name)
@@ -308,7 +449,7 @@ function more(v, id, label, opened, { name = `${id}:more`, onClick = null, under
     .gap(5)
     .cursor_pointer()
     .text_size(SIZE.tiny)
-    .text_color(t.muted)
+    .text_color(tone ?? t.muted)
     .when(under, el => el.border_b(1))
     .when(!under, el => el.border_t(1))
     .border_color(t.line)
@@ -437,6 +578,7 @@ function textRow(v, row) {
 
 export function userBubble(v, row, { pending, queued } = {}) {
   const t = v.t;
+  const tell = toPane(v);
   // A long message (a pasted log, say) shows its head; the rest is one click away.
   const allId = ids.userAll(v.key, row);
   const whole = isOpen(v, allId, false);
@@ -552,9 +694,9 @@ export function userBubble(v, row, { pending, queued } = {}) {
                 bubbleAction(
                   v,
                   `${v.key}-ucopy-${row.id}`,
-                  v.copied === `u:${row.id}` ? 'check' : 'copy',
+                  noted(v, 'copied', `u:${row.id}`, v.copied === `u:${row.id}`) ? 'check' : 'copy',
                   'Copy',
-                  (_e, cx) => v.copy(`u:${row.id}`, row.text, cx)
+                  (_e, cx) => tell(cx, cx => v.copy(`u:${row.id}`, row.text, cx))
                 )
               )
               .when(!row.slash, a =>
@@ -564,7 +706,7 @@ export function userBubble(v, row, { pending, queued } = {}) {
                     `${v.key}-urewind-${row.id}`,
                     'undo',
                     'Go back to before this message',
-                    (_e, cx) => v.openRewind(cx, row)
+                    (_e, cx) => tell(cx, cx => v.openRewind(cx, row))
                   )
                 )
               )
@@ -697,6 +839,7 @@ function statusGlyph(v, row, d) {
 
 export function toolRow(v, row, depth = 0) {
   const t = v.t;
+  const tell = toPane(v);
   const d = cached(v, row, 'describe', () => describe(row, v.cwd, v.home));
   const id = ids.tool(v.key, row);
   const busy =
@@ -801,7 +944,9 @@ export function toolRow(v, row, depth = 0) {
           .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => {
             cx.stop_propagation();
-            cx.spawn(async cx => v.openFile(cx, d.path, d.startLine ?? d.line ?? null));
+            tell(cx, cx =>
+              cx.spawn(async cx => v.openFile(cx, d.path, d.startLine ?? d.line ?? null))
+            );
           })
           .child(icon('external', 11))
       )
@@ -813,14 +958,15 @@ export function toolRow(v, row, depth = 0) {
       depth === 0 &&
         (row.state === 'running' || row.state === 'pending') &&
         Boolean(v.session?.state) &&
-        isBusy(v.session.state) &&
         !d.background &&
         (row.name === 'Bash' || d.body === 'agent') &&
-        Date.now() - (began ?? Date.now()) > 4000,
+        noted(v, 'busy', '', isBusy(v.session.state)) &&
+        Boolean(began) &&
+        noted(v, 'past', began + 4000, Date.now() > began + 4000),
       el =>
         el.child(
           textButton(`${id}-to-bg`, 'background', t, (_e, cx) =>
-            cx.spawn(async cx => v.toBackground(row.toolId, cx))
+            tell(cx, cx => cx.spawn(async cx => v.toBackground(row.toolId, cx)))
           )
         )
     )
@@ -869,11 +1015,19 @@ export function toolRow(v, row, depth = 0) {
 // Plain lines in the code font. An output can run to thousands of lines and is drawn at
 // every frame: its lines are counted once for the row, and only the ones that show are cut
 // out of it (splitting the whole text each frame cost more than drawing it).
-function pre(v, row, id, text, { tone, limit = CAPS.output } = {}) {
+// `columns`: it is what a command printed, and may be a table: then its lines are kept
+// whole and scroll sideways. Anything else wraps at the edge.
+function pre(v, row, id, text, { tone, limit = CAPS.output, columns = false } = {}) {
   const t = v.t;
   const whole = () => {
     const trimmed = endTrimmed(text);
-    return { text: trimmed, count: lineCount(trimmed), n: -1, lines: [] };
+    return {
+      text: trimmed,
+      count: lineCount(trimmed),
+      n: -1,
+      lines: [],
+      keep: columns && inColumns(trimmed),
+    };
   };
   const kept = row ? cached(v, row, `pre:${id}`, whole) : whole();
   const page = paged(v, id, kept.count, limit, { window: CAPS.windowPlain });
@@ -883,6 +1037,25 @@ function pre(v, row, id, text, { tone, limit = CAPS.output } = {}) {
     kept.n = range;
   }
   const shown = kept.lines;
+  const lines = v_flex()
+    .px(10)
+    .py(6)
+    .font_family(v.font)
+    .text_size(SIZE.code - 0.5)
+    .line_height("18px")
+    .text_color(tone ?? t.muted)
+    .children(
+      inPages(
+        v,
+        id,
+        page,
+        shown.map(line =>
+          div()
+            .min_h(18)
+            .child(line.replace(/\t/g, '  ') || ' ')
+        )
+      )
+    );
   return v_flex()
     .w_full()
     .rounded(6)
@@ -892,21 +1065,9 @@ function pre(v, row, id, text, { tone, limit = CAPS.output } = {}) {
     .overflow_hidden()
     .when(true, el => pagerTop(el, v, id, page))
     .child(
-      v_flex()
-        .w_full()
-        .px(10)
-        .py(6)
-        .font_family(v.font)
-        .text_size(SIZE.code - 0.5)
-        .line_height("18px")
-        .text_color(tone ?? t.muted)
-        .children(
-          shown.map(line =>
-            div()
-              .min_h(18)
-              .child(line.replace(/\t/g, '  ') || ' ')
-          )
-        )
+      kept.keep
+        ? sideways(`${id}:wide`, lines.flex_none().min_w_full().whitespace_nowrap().pb(14))
+        : lines.w_full()
     )
     .when(true, el => pager(el, v, id, page));
 }
@@ -999,7 +1160,7 @@ export function diffRuns(shown, lang) {
 
 // Lines of a diff (`shown`, of `diffLines`, with their `runs`): the numbers the diff has,
 // a mark and a tint on what is added and removed.
-export function diffView(v, shown, runs, { wrap = false } = {}) {
+export function diffView(v, shown, runs, { group = null } = {}) {
   const numbers = shown.map(l =>
     l.type === 'gap' ? '' : String(l.new ?? l.old ?? '')
   );
@@ -1014,7 +1175,7 @@ export function diffView(v, shown, runs, { wrap = false } = {}) {
     numbers: hasNumbers ? numbers : null,
     marks,
     tones,
-    wrap,
+    group,
   });
 }
 
@@ -1041,7 +1202,12 @@ function diffBody(v, row, d, id) {
     .border_color(t.line)
     .overflow_hidden()
     .when(true, el => pagerTop(el, v, id, page))
-    .child(div().w_full().py(4).child(diffView(v, shown, kept.runs)))
+    .child(
+      div()
+        .w_full()
+        .py(4)
+        .child(diffView(v, shown, kept.runs, { group: els => inPages(v, id, page, els) }))
+    )
     .when(true, el => pager(el, v, id, page));
 }
 
@@ -1086,6 +1252,7 @@ function todoList(v, todos, id) {
 // A review's findings: where, what, and what goes wrong.
 function findingList(v, findings, id) {
   const t = v.t;
+  const tell = toPane(v);
   const tone = { fixed: t.ok, skipped: t.dim, no_change_needed: t.dim, CONFIRMED: t.warn };
   return v_flex()
     .w_full()
@@ -1115,7 +1282,9 @@ function findingList(v, findings, id) {
                   .on_click((_e, cx) => {
                     cx.stop_propagation();
                     if (f.file)
-                      cx.spawn(async cx => v.openFile(cx, f.file, Number(f.line) || null));
+                      tell(cx, cx =>
+                        cx.spawn(async cx => v.openFile(cx, f.file, Number(f.line) || null))
+                      );
                   })
                   .child(f.where || 'somewhere')
               )
@@ -1183,6 +1352,7 @@ function codeBody(v, row, part) {
         .child(
           codeLines(v, shown, {
             numbers: shown.map((_, i) => String(part.startLine + page.start + i)),
+            group: els => inPages(v, id, page, els),
           })
         )
     )
@@ -1192,6 +1362,7 @@ function codeBody(v, row, part) {
 // What a search found, and under it what the search itself answered.
 function linksBody(v, part) {
   const t = v.t;
+  const tell = toPane(v);
   const id = part.id;
   const page = paged(v, id, part.count, CAPS.links, { page: CAPS.linksPage, window: Infinity });
   const shown = part.links.slice(0, page.shown);
@@ -1208,7 +1379,7 @@ function linksBody(v, part) {
           .cursor_pointer()
           .text_size(SIZE.small)
           .hover(s => s.text_color(t.accent))
-          .on_click((_e, cx) => v.openLink(link.url, cx))
+          .on_click((_e, cx) => tell(cx, cx => v.openLink(link.url, cx)))
           .child(icon('external', 11, t.dim))
           .child(
             div()
@@ -1335,7 +1506,11 @@ function stepsBody(v, part, depth) {
 // How each kind of part is drawn; rowparts.js says which parts a call's body has.
 const DRAW = {
   pre: (v, row, _d, part) =>
-    pre(v, row, part.id, part.text, { tone: v.t[part.tone], limit: part.cap }),
+    pre(v, row, part.id, part.text, {
+      tone: v.t[part.tone],
+      limit: part.cap,
+      columns: part.name === 'output',
+    }),
   note: (v, _row, _d, part) =>
     div().text_size(SIZE.tiny).text_color(v.t.dim).child(part.text),
   background: (v, _row, _d, part) =>
@@ -1353,7 +1528,7 @@ const DRAW = {
       )
       .child(
         textButton(part.id, 'Output', v.t, (_e, cx) =>
-          v.openTasks(cx, part.taskId)
+          toPane(v)(cx, cx => v.openTasks(cx, part.taskId))
         )
       ),
   diff: (v, row, d, part) => diffBody(v, row, d, part.id),
@@ -1617,7 +1792,7 @@ function bashRow(v, row) {
   const out = bashOutput(row);
   const failed = Boolean(row.code);
   const body = out
-    ? pre(v, row, ids.row(v.key, row), out, { tone: failed ? t.bad : t.muted })
+    ? pre(v, row, ids.row(v.key, row), out, { tone: failed ? t.bad : t.muted, columns: true })
     : div().text_size(SIZE.tiny).text_color(t.dim).child('(no output)');
   if (!failed) return body;
   return v_flex()
@@ -1668,6 +1843,29 @@ function gapBefore(prev, row) {
   if (tight(prev.kind) && tight(row.kind)) return 1;
   if (row.kind === 'compact' || row.kind === 'cut') return 16;
   return 10;
+}
+
+// Whether a row shows pictures, its own or a step's of an agent. (The pane draws such a
+// row itself and gives it no view of its own: rowviews.js `plain`.)
+export function pictured(row) {
+  if (row.images?.length) return true;
+  if (row.kind !== 'tool') return false;
+  const answer = row.result?.content;
+  if (Array.isArray(answer) && answer.some(block => block?.type === 'image')) return true;
+  return Boolean(row.children?.some(pictured));
+}
+
+// A row as the pane or the row's own view draws it: one that cannot be drawn says so in
+// its place.
+export function rowOrError(v, row) {
+  try {
+    return rowElement(v, row, 0);
+  } catch (e) {
+    return div()
+      .text_size(SIZE.tiny)
+      .text_color(v.t.bad)
+      .child(`This row could not be drawn: ${e?.message ?? e}`);
+  }
 }
 
 export function rowElement(v, row, depth = 0) {
@@ -1830,7 +2028,9 @@ const ALWAYS = 6; // rows drawn whatever they cost
 // No row before `floor` is drawn: a run that begins before it is not folded, its steps
 // from `floor` on are drawn one by one. Returns { elements (oldest first), from: the index
 // of the first row drawn, cut: the budget ended it }.
-export function recentRows(v, rows, { limit, budget, floor = 0 }) {
+// `views`: the rows' own views (rowviews.js). A row that has one is that view in this
+// frame, and costs it nothing; one the pane draws itself here has its view from the next.
+export function recentRows(v, rows, { limit, budget, floor = 0, views = null }) {
   const began = Date.now();
   const built = [];
   const runs = foldRuns(rows, changes(v));
@@ -1850,14 +2050,10 @@ export function recentRows(v, rows, { limit, budget, floor = 0 }) {
       from = i;
       continue;
     }
-    let el;
-    try {
-      el = rowElement(v, rows[i], 0);
-    } catch (e) {
-      el = div()
-        .text_size(SIZE.tiny)
-        .text_color(v.t.bad)
-        .child(`This row could not be drawn: ${e?.message ?? e}`);
+    let el = views?.mount(rows[i]) ?? null;
+    if (!el) {
+      el = rowOrError(v, rows[i]);
+      if (el) views?.want(rows[i]);
     }
     from = i;
     if (el) built.push({ row: rows[i], el });

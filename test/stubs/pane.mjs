@@ -3,7 +3,8 @@
 // remembered: `settle()` waits for all of it. Import a register module first.
 import fs from 'node:fs';
 
-import { theme } from './tree.mjs';
+import { entities, theme } from './tree.mjs';
+import { heldIn, nest } from './views.mjs';
 
 // A text field that holds its text: enough for the box.
 export function field(text = '') {
@@ -112,6 +113,17 @@ export function context() {
     async settle() {
       while (tasks.length) await tasks.shift();
     },
+  };
+  // Nested views as the kit has them (views.mjs). `cx.frame(v)` is a frame of the app:
+  // the pane describes itself, then the views it holds that were told to draw.
+  cx.kit = nest(cx);
+  cx.frame = v => {
+    const notes = globalThis.__kit?.calls;
+    const from = notes?.length ?? 0;
+    const root = cx.kit.frame(() => v.render(cx));
+    if (notes) cx.kit.paint(heldIn(notes.slice(from)));
+    else cx.kit.paint(entities(root), entities);
+    return root;
   };
   return cx;
 }

@@ -1637,3 +1637,38 @@ test('scroll: whatever is done in whatever order, the same things hold', () => {
     holds(w, `step ${n}: ${done.slice(-8).join(', ')}`);
   }
 });
+
+// "Latest" floats over the rows. A click goes to everything under the pointer, front
+// first, until one of them stops it: here a "Show later" line is under the button.
+test('wired: a click on "Latest" is not heard by the line under it', async () => {
+  const d = drive(conversation(123, { words: { 10: 'needle one', 72: 'needle two' } }));
+  await d.command('find:needle');
+  d.run(1500);
+  await d.command('find:next');
+  d.run(1500);
+  await d.command('find:close');
+  d.run(500);
+  assert.equal(d.seen.latest, true);
+  assert.ok(d.seen.later > 0, 'newer rows are left out');
+  const key = d.v.key;
+  let stopped = false;
+  const cx = Object.create(d.cx);
+  cx.stop_propagation = () => {
+    stopped = true;
+  };
+  // The click goes to the button first, and on to the line under it unless the button
+  // stopped it.
+  const later = d.seen.after(`${key}-later`, 'on_click')[0];
+  d.seen.after(`${key}-latest`, 'on_click')[0]({}, cx);
+  if (!stopped) later({}, cx);
+  d.draw();
+  d.run(1500);
+  assert.equal(d.atEnd(), true, 'the line under the button turned the page');
+  assert.equal(d.seen.latest, false);
+  // The press is the button's alone too (a row under it would start a selection).
+  d.wheel(200);
+  stopped = false;
+  const [button, press] = d.seen.after(`${key}-latest`, 'on_mouse_down') ?? [];
+  press?.({}, cx);
+  assert.deepEqual([button, stopped], ['left', true]);
+});

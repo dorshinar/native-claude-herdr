@@ -13,6 +13,7 @@ const {
   CAPS,
   bodyParts,
   ids,
+  inColumns,
   linesShown,
   pagesFor,
   pagesOpen,
@@ -26,6 +27,7 @@ const {
 const { createFinder, partsOf, search, stops } = await import('../mod/find.js');
 const { applyLines, createState } = await import('../mod/store.js');
 const { describe } = await import('../mod/tools.js');
+const { grouped } = await import('../mod/format.js');
 const { foldRuns, recentRows, rowElement, toolRow, turnFooter } =
   await import('../mod/transcript.js');
 
@@ -700,6 +702,7 @@ function drawing(v, row) {
     rowElement(v, row, 0);
     const calls = kit.calls.slice();
     return {
+      calls,
       said: calls.flatMap(([, args]) => args.filter(a => typeof a === 'string')),
       click(id) {
         const from = calls.findIndex(([n, a]) => n === 'id' && a[0] === id);
@@ -760,7 +763,7 @@ test('pages: "show more" adds 100 lines at each click, down to the last line', (
     const count = d => d.said.filter(s => s.startsWith(`${word} `) && s.endsWith(' here')).length;
     let d = drawing(v, row);
     assert.equal(count(d), cap, name);
-    assert.equal(d.said.includes(`Show 100 more lines (${2000 - cap - 100} left)`), true, name);
+    assert.equal(d.said.includes(`Show 100 more lines (${grouped(2000 - cap)} not shown)`), true, name);
     assert.equal(d.click(less), null, `${name}: nothing to fold yet`);
     d.click(more)({}, cx);
     d = drawing(v, row);
@@ -789,7 +792,7 @@ test('pages: "show more" adds 100 lines at each click, down to the last line', (
     assert.equal(d.said.includes(`${word} 0 here`), false, name);
     // What folded away is a click back, a page at a time.
     const folded = 2000 - count(d);
-    assert.equal(d.said.includes(`Show 100 lines before (lines 1–${folded} are folded away)`), true, name);
+    assert.equal(d.said.includes(`Show 100 lines before (lines 1–${grouped(folded)} not shown)`), true, name);
     d.click(before)({}, cx);
     d = drawing(v, row);
     assert.equal(d.said.includes(`${word} ${folded - 100} here`), true, name);
@@ -829,6 +832,101 @@ test('pages: no frame draws more than a page more than the one before', () => {
   }
 });
 
+// The calls made on the element named `id`, up to the next named one; null: not drawn.
+function callsOn(d, id) {
+  const from = d.calls.findIndex(([n, a]) => n === 'id' && a[0] === id);
+  if (from < 0) return null;
+  const end = d.calls.findIndex(([n], i) => i > from && n === 'id');
+  return d.calls.slice(from + 1, end < 0 ? undefined : end);
+}
+
+test('pages: lines that fold away above leave their height behind, and what is on screen stays where it is', () => {
+  const cx = { notify() {} };
+  for (const [name, row, block] of longBlocks()) {
+    const all = ids.all(block);
+    const open = new Map([[ids.tool('k', row), true]]);
+    const v = pane(null, open);
+    v.tall = new Map();
+    // The lines are drawn a page to a box, and the layout says how tall each box came
+    // out: no two alike here (lines that wrap are taller than the others).
+    const tall = index => 1900 + index * 7;
+    const boxes = d =>
+      d.calls
+        .filter(([n, a]) => n === 'id' && String(a[0]).startsWith(`${all}:page:`))
+        .map(([, a]) => Number(String(a[0]).split(':').pop()));
+    const laid = d => {
+      for (const index of boxes(d))
+        callsOn(d, `${all}:page:${index}`).find(([n]) => n === 'on_size_change')[1][0](
+          { width: 600, height: tall(index) },
+          cx
+        );
+      return d;
+    };
+    const room = d => callsOn(d, `${all}:room`)?.find(([n]) => n === 'h')?.[1][0] ?? 0;
+    // How far under the block's top edge the box `index` starts: the room kept, the line
+    // that pages back (24 px), the boxes drawn over it.
+    const top = (d, index) =>
+      room(d) +
+      (callsOn(d, `${all}:before`) ? 24 : 0) +
+      boxes(d).reduce((px, i) => px + (i < index ? tall(i) : 0), 0);
+    let d = laid(drawing(v, row));
+    assert.deepEqual(boxes(d), [0], name);
+    // Paged on, past where the first lines fold away: the last box drawn stays where it
+    // was at every click ("Show more" was under the eye, right below it).
+    let folded = 0;
+    for (let n = 1; n <= 14; n += 1) {
+      const last = boxes(d).at(-1);
+      const at = top(d, last);
+      d.click(`${all}:more`)({}, cx);
+      d = laid(drawing(v, row));
+      assert.equal(boxes(d).at(-1), n, name);
+      assert.equal(top(d, last), at, `${name}: page ${last} moved when page ${n} came`);
+      if (boxes(d)[0] > 0) folded += 1;
+    }
+    assert.ok(folded > 2, `${name}: ${folded} clicks folded lines away`);
+    assert.ok(room(d) > 1900, `${name}: ${room(d)} px of room`);
+    // And back: a page that returns takes its own place, the first one drawn stays.
+    while (d.click(`${all}:before`)) {
+      const first = boxes(d)[0];
+      const at = top(d, first);
+      d.click(`${all}:before`)({}, cx);
+      d = laid(drawing(v, row));
+      assert.equal(top(d, first), at, `${name}: page ${first} moved when the one before came back`);
+    }
+    assert.deepEqual([boxes(d)[0], room(d)], [0, 0], name);
+    // A find opens a block as far down as its text is: nothing of the block was on screen
+    // there, and no room is kept (the lines would be that far from the row's first line).
+    open.set(all, 16);
+    d = laid(drawing(v, row));
+    assert.ok(boxes(d)[0] > 0, name);
+    assert.equal(room(d), 0, name);
+    // Paged on from there, the page that folds leaves its own height, no more.
+    const first = boxes(d)[0];
+    d.click(`${all}:more`)({}, cx);
+    d = laid(drawing(v, row));
+    assert.equal(room(d), tall(first) - 24, name);
+    d.click(`${all}:less`)({}, cx);
+    d = laid(drawing(v, row));
+    assert.deepEqual([boxes(d), room(d)], [[0], 0], `${name}: folded again`);
+    assert.equal(open.has(`${all}:room`), false, name);
+  }
+});
+
+test('pages: a block that never folds its first lines away is drawn as it was, without boxes', () => {
+  // 40 lines, then two pages of 100: all of them fit what is drawn at once.
+  const row = tool('Read', {
+    input: { file_path: '/w/some.txt' },
+    result: {
+      content: 'x',
+      structured: { file: { content: numbered(240, 'read').join('\n'), startLine: 1, numLines: 240 } },
+    },
+  });
+  const block = ids.tool('k', row);
+  const d = drawing(pane(null, new Map([[block, true], [ids.all(block), 2]])), row);
+  assert.equal(d.said.includes('read 239 here'), true);
+  assert.equal(d.calls.some(([n, a]) => n === 'id' && String(a[0]).includes(':page:')), false);
+});
+
 test('pages: a plain "open" of a block (a scripted command) is its first page', () => {
   const [, row, block, cap] = longBlocks()[0];
   const v = pane(null, new Map([[ids.all(block), true]]));
@@ -853,7 +951,7 @@ test('pages: search results past the first ones come 50 at a time, all of them',
   const count = d => d.said.filter(s => /^Result number \d+\.$/.test(s)).length;
   let d = drawing(v, row);
   assert.equal(count(d), 10);
-  assert.equal(d.said.includes('Show 50 more results (70 left)'), true);
+  assert.equal(d.said.includes('Show 50 more results (120 not shown)'), true);
   d.click(`${ids.all(block)}:more`)({}, cx);
   d = drawing(v, row);
   assert.equal(count(d), 60);
@@ -1108,4 +1206,95 @@ test('line: a search that was cut short, or stopped at its time limit, says so',
     '/w'
   );
   assert.equal(inAgent.meta, 'first 2 files');
+});
+
+// -- long lines ---------------------------------------------------------------------------------
+
+const dockerPs = [
+  'CONTAINER ID   IMAGE                 COMMAND                  CREATED        STATUS        PORTS                    NAMES',
+  '4c01db0b339c   postgres:16           "docker-entrypoint.s…"   2 hours ago    Up 2 hours    0.0.0.0:5432->5432/tcp   db',
+  'd7886598dbe2   redis:7               "docker-entrypoint.s…"   2 hours ago    Up 2 hours    0.0.0.0:6379->6379/tcp   cache',
+  '9f2a1c0e77aa   my/app:latest         "node server.js"         3 minutes ago  Up 3 minutes  0.0.0.0:3000->3000/tcp   app',
+].join('\n');
+
+test('columns: lines that begin their fields at the same places are a table; other text is not', () => {
+  assert.equal(inColumns(dockerPs), true);
+  assert.equal(
+    inColumns(['| name | lines | words |', '|------|-------|-------|', '| a.js |   120 |   900 |', '| b.js |    14 |    80 |'].join('\n')),
+    true
+  );
+  assert.equal(inColumns('NAME\tREADY\tAGE\nweb-1\t1/1\t2d\nweb-2\t0/1\t5m'), false, 'tabs alone say nothing of where a field begins');
+  // Two lines are not yet a table; prose, code and JSON are not one.
+  assert.equal(inColumns(dockerPs.split('\n').slice(0, 2).join('\n')), false);
+  assert.equal(
+    inColumns('The build failed.  It could not find the module.\nTry again after installing it.  Or ask.\nNothing else was wrong.'),
+    false
+  );
+  assert.equal(
+    inColumns(['function add(a, b) {', '  const sum = a + b;  // the sum', '  return sum;', '}', 'export default add;'].join('\n')),
+    false
+  );
+  assert.equal(inColumns(JSON.stringify({ a: [1, 2, 3], b: { c: 'text  with  gaps' } }, null, 2)), false);
+  assert.equal(inColumns(''), false);
+  // One row that reads otherwise (a title, a total) does not undo the table.
+  assert.equal(inColumns(`Containers:\n${dockerPs}\n4 in all`), true);
+});
+
+// How the piece of a row's drawing that holds `text` is laid out: [the call made on it
+// before the text was put in, whether a box around it scrolls sideways].
+function laidOut(d, text) {
+  const at = d.calls.findIndex(([n, a]) => n === 'child' && typeof a[0] === 'string' && a[0].includes(text));
+  assert.ok(at > 0, `"${text.slice(0, 20)}…" is not drawn`);
+  return [d.calls[at - 1][0], d.calls.some(([n]) => n === 'overflow_x_scrollbar')];
+}
+
+test('long lines: a row breaks a long piece of code inside itself, as the card that asked about it did', () => {
+  // (A row used to keep each piece on one line and cut it at its edge: what Claude wrote
+  // there could not be read, while the card had shown all of it.)
+  const long = `'${'x'.repeat(300)}'`;
+  const edit = tool('Edit', {
+    input: { file_path: '/w/a.js', old_string: 'const a = 1;', new_string: `const a = ${long};` },
+    result: { content: 'ok' },
+  });
+  const read = tool('Read', {
+    input: { file_path: '/w/a.js' },
+    result: { content: 'x', structured: { file: { content: `const a = ${long};`, startLine: 1, numLines: 1 } } },
+  });
+  const answer = { id: 'msg:code', kind: 'text', rev: 1, text: `Here:\n\n\`\`\`js\nconst a = ${long};\n\`\`\`` };
+  for (const [name, row] of [['a diff', edit], ['a file read', read], ['a fenced block', answer]]) {
+    const d = drawing(pane(null, new Map([[ids.tool('k', row), true]])), row);
+    const [before, sideways] = laidOut(d, 'x'.repeat(300));
+    assert.notEqual(before, 'whitespace_nowrap', `${name}: the long piece is cut at the edge`);
+    assert.equal(sideways, false, name);
+  }
+});
+
+test('long lines: a table a command printed keeps its columns and scrolls sideways; other output wraps', () => {
+  const draw = row => drawing(pane(null, new Map([[ids.tool('k', row), true]])), row);
+  const table = tool('Bash', { input: { command: 'docker ps' }, result: { content: dockerPs } });
+  let d = draw(table);
+  assert.equal(d.calls.some(([n]) => n === 'whitespace_nowrap'), true, 'the lines of a table are kept whole');
+  assert.equal(laidOut(d, '4c01db0b339c')[1], true, 'and their box scrolls sideways');
+  // Anything else a command printed wraps, as it did: nothing is cut, nothing is to scroll.
+  const words = tool('Bash', {
+    input: { command: 'make' },
+    result: { content: `error: ${'a long line of words '.repeat(30)}\nand one more\nand the last` },
+  });
+  d = draw(words);
+  assert.equal(laidOut(d, 'a long line of words')[1], false);
+  assert.equal(d.calls.some(([n]) => n === 'whitespace_nowrap'), false);
+  // A long command is not output: it wraps as on the card, columns or not.
+  const command = tool('Bash', {
+    input: { command: dockerPs.replace(/^/gm, 'echo ') },
+    result: { content: 'done' },
+  });
+  d = draw(command);
+  assert.equal(laidOut(d, 'echo 4c01db0b339c')[1], false);
+  // A table in a fenced block without a language is kept whole too; with a language it is code.
+  const fenced = lang => ({ id: `msg:${lang}`, kind: 'text', rev: 1, text: `Here:\n\n\`\`\`${lang}\n${dockerPs}\n\`\`\`` });
+  d = draw(fenced(''));
+  assert.equal(laidOut(d, '4c01db0b339c')[1], true);
+  assert.equal(laidOut(d, '4c01db0b339c')[0], 'whitespace_nowrap');
+  d = draw(fenced('js'));
+  assert.equal(d.calls.some(([n]) => n === 'overflow_x_scrollbar'), false);
 });

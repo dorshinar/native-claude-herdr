@@ -944,9 +944,11 @@ export default class MyClaude extends View {
         45000
       );
       const r = reply.result ?? {};
-      if (r.status === 'needs_trust')
+      if (r.status === 'needs_trust') {
         openSheet(this, 'trust', { path, directory: r.directory, root: r.trust_root ?? null }, cx);
-      else if (r.status !== 'ok' && !reply.recorded)
+        // (Asked for with an Enter in the box, which may still be down: as in `askTrust`.)
+        this.enterAt = Date.now();
+      } else if (r.status !== 'ok' && !reply.recorded)
         this.error = r.message ?? `Not moved: ${r.reason ?? r.status ?? 'no answer'}`;
       else {
         // Paths on tool rows are shown relative to the folder.
@@ -986,7 +988,10 @@ export default class MyClaude extends View {
   askTrust(cx) {
     const folder = this.session.state.run.untrusted;
     if (!folder || this.p.fixture) return false;
-    this.trustQuestion(folder, cx, this.composer.hasFocus);
+    const typed = this.composer.hasFocus;
+    this.trustQuestion(folder, cx, typed);
+    // That Enter may still be down: its repeats are not the answer (sheets.js `repeated`).
+    if (typed) this.enterAt = Date.now();
     return true;
   }
 
@@ -2044,6 +2049,11 @@ export default class MyClaude extends View {
       .track_focus(this.rootFocus)
       .when(true, el => this.agent.keyed(el))
       .on_key_down((e, cx) => this.rootKey(e, cx))
+      // A key let go is heard here wherever in the pane the keyboard is (a key going
+      // down is not: the box keeps its Enter). See sheets.js `repeated`.
+      .on_key_up(e => {
+        if (e.key === 'enter') this.enterUp = Date.now();
+      })
       .on_size_change((size, cx) => {
         this.size = size;
         cx.notify();

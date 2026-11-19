@@ -1545,6 +1545,29 @@ function btwSheet(v, t) {
 }
 
 // v.sheet: { path, directory, root, start } (start: the folder a pane starts in).
+// Whether an Enter on the folder question is a repeat of the Enter that brought it the
+// keyboard (the one that sent a message or a /cd from the box, still down). Not every kit
+// says of a key going down that it is held (on X11 `is_held` is never true: measured),
+// but every one says when a key is let go. The pane notes when that Enter went down
+// (`v.enterAt`) and when an Enter was last let go (`v.enterUp`, main.js): until it was
+// let go, an Enter here is one of its repeats. Let go only just now, too: on X11 a held
+// key is now and then said to be let go, with its next repeat 2 ms behind (measured);
+// a person takes longer to press again. No Enter at all for HELD_MS: it was not down (the
+// message was sent with the button, and nothing was let go).
+const HELD_MS = 2500; // longer than any system lets a held key wait before it repeats
+const APART_MS = 100; // between letting a key go and pressing it again, for a person
+function repeated(v) {
+  const now = Date.now();
+  const down = v.enterAt && now - v.enterAt < HELD_MS;
+  const letGo = v.enterUp && v.enterUp >= v.enterAt && now - v.enterUp >= APART_MS;
+  if (!down || letGo) {
+    v.enterAt = null;
+    return false;
+  }
+  v.enterAt = now;
+  return true;
+}
+
 function trustSheet(v, t) {
   const ask = v.sheet;
   // Enter is its "yes" only while it has the keyboard: the button says so only then.
@@ -1720,7 +1743,7 @@ defineSheets({
     key(v, e, cx) {
       if (e.key === 'enter') {
         cx.stop_propagation();
-        if (!e.is_held && Date.now() - v.sheet.shownAt >= FRESH_MS)
+        if (!e.is_held && !repeated(v) && Date.now() - v.sheet.shownAt >= FRESH_MS)
           cx.spawn(async cx => v.acceptTrust(cx));
         return;
       }

@@ -291,7 +291,7 @@ async function untrusted({ box = '' } = {}) {
     d: { type: 'untrusted', cwd: FOLDER },
   });
   v.changed(cx);
-  return {
+  const pane = {
     v,
     cx,
     far: side,
@@ -300,19 +300,26 @@ async function untrusted({ box = '' } = {}) {
       given(v.render(cx), `${v.key}-sheet`, 'on_key_down')[0](e, cx);
       await cx.settle();
     },
-    async send() {
+    // Enter in the box, pressed and let go; `down`: still down afterwards.
+    async send({ down = false } = {}) {
       await v.composer.submit(cx);
       await cx.settle();
+      if (!down) pane.up('enter');
+    },
+    // A key is let go: the pane hears it wherever the keyboard is.
+    up(key) {
+      given(v.render(cx), `${v.key}-root`, 'on_key_up')[0]({ key, modifiers: {} }, cx);
     },
     trusted: () => side.asked.filter(a => a.op === 'trust').map(a => a.cwd),
   };
+  return pane;
 }
 
 test('Enter held down is no "Trust and start": the repeat of the Enter that ended a message', async () => {
   // Typing in a folder nobody trusted: the Enter that ends the message brings the
   // question the keyboard, and stays down. Its repeats go on past the first moment.
   const pane = await untrusted({ box: 'fix the tests' });
-  await pane.send();
+  await pane.send({ down: true });
   assert.equal(pane.v.sheetFocus.focused, true);
   pane.cx.elapse(600);
   await pane.key('enter', true);
@@ -321,8 +328,67 @@ test('Enter held down is no "Trust and start": the repeat of the Enter that ende
   assert.deepEqual(pane.trusted(), []);
   assert.equal(pane.v.sheet?.what, 'trust');
   // Let go and pressed again: the person's answer.
+  pane.up('enter');
+  pane.cx.elapse(200);
   await pane.key('enter');
   assert.deepEqual(pane.trusted(), [FOLDER]);
+  // A question that took the keyboard by itself, from the empty box, while Enter was
+  // down there: what the kit calls held is no answer.
+  const alone = await untrusted();
+  assert.equal(alone.v.sheetFocus.focused, true);
+  alone.cx.elapse(700);
+  await alone.key('enter', true);
+  assert.deepEqual(alone.trusted(), []);
+  await alone.key('enter');
+  assert.deepEqual(alone.trusted(), [FOLDER]);
+});
+
+test('nor where the kit does not say that a key is held: Enter counts once it was let go', async () => {
+  // On X11 every repeat of a held key is a key-down like any other (is_held false,
+  // measured: the first 650 ms after the press, then one every 47 ms), and the one
+  // key-up comes when the key is let go.
+  const pane = await untrusted({ box: 'fix the tests' });
+  await pane.send({ down: true });
+  pane.cx.elapse(650);
+  for (let i = 0; i < 70; i += 1) {
+    await pane.key('enter');
+    pane.cx.elapse(47);
+  }
+  assert.deepEqual(pane.trusted(), [], 'held for four seconds');
+  assert.equal(pane.v.sheet?.what, 'trust');
+  // Now and then the kit says of a key that is still down that it was let go, and brings
+  // its next repeat 2 ms later (measured on X11): no person presses again that soon.
+  pane.up('enter');
+  pane.cx.elapse(2);
+  for (let i = 0; i < 10; i += 1) {
+    await pane.key('enter');
+    pane.cx.elapse(47);
+  }
+  assert.deepEqual(pane.trusted(), [], 'a key-up in the middle of the repeats');
+  // Let go for good, and pressed again: the answer.
+  pane.up('enter');
+  pane.cx.elapse(200);
+  await pane.key('enter');
+  assert.deepEqual(pane.trusted(), [FOLDER]);
+
+  // Sent with the button under the box: no key is down, and none is let go. An Enter
+  // soon after is taken for a repeat once; the next one is the answer.
+  const clicked = await untrusted({ box: 'fix the tests' });
+  await clicked.send({ down: true });
+  clicked.cx.elapse(1000);
+  await clicked.key('enter');
+  assert.deepEqual(clicked.trusted(), []);
+  clicked.cx.elapse(80);
+  clicked.up('enter');
+  clicked.cx.elapse(300);
+  await clicked.key('enter');
+  assert.deepEqual(clicked.trusted(), [FOLDER]);
+  // And one that comes later than any held key takes to repeat is the answer at once.
+  const later = await untrusted({ box: 'fix the tests' });
+  await later.send({ down: true });
+  later.cx.elapse(2500);
+  await later.key('enter');
+  assert.deepEqual(later.trusted(), [FOLDER]);
 });
 
 test('the question was open a while without the keyboard: the Enter in the box is not followed by a yes at once', async () => {
@@ -341,4 +407,35 @@ test('the question was open a while without the keyboard: the Enter in the box i
   pane.cx.elapse(1);
   await pane.key('enter');
   assert.deepEqual(pane.trusted(), [FOLDER]);
+});
+
+test('the question of a move: the Enter of the /cd, still down, is no yes either', async () => {
+  const far = farSide({
+    ops: {
+      cd: cmd =>
+        cmd.trusted
+          ? { ok: true, result: { status: 'ok' } }
+          : { ok: true, result: { status: 'needs_trust', directory: '/x', trust_root: '/x' } },
+    },
+  });
+  const { v, cx } = await realPane();
+  v.composer.input.text = '/cd /x';
+  await v.composer.submit(cx);
+  await cx.settle();
+  assert.equal(v.sheet?.what, 'trust');
+  const enter = async () => {
+    given(v.render(cx), `${v.key}-sheet`, 'on_key_down')[0]({ key: 'enter', modifiers: {} }, cx);
+    await cx.settle();
+  };
+  const moves = () => far.asked.filter(a => a.op === 'cd').map(a => a.trusted);
+  cx.elapse(650);
+  for (let i = 0; i < 10; i += 1) {
+    await enter();
+    cx.elapse(47);
+  }
+  assert.deepEqual(moves(), [null]);
+  given(v.render(cx), `${v.key}-root`, 'on_key_up')[0]({ key: 'enter', modifiers: {} }, cx);
+  cx.elapse(200);
+  await enter();
+  assert.deepEqual(moves(), [null, '/x']);
 });

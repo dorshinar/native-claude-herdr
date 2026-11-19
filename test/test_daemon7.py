@@ -373,6 +373,23 @@ class ASessionThatWakesByItself(unittest.TestCase):
             d.on_message(answered("toolu_d%d" % n, {"id": cron}))
             self.assertEqual(d.scheduled, still, cron)
 
+    def test_a_loop_ended_by_cancelling_its_wake_up_holds_nothing_more(self):
+        # (5M4. The answer to a CronDelete that ended the loop's next wake-up says so,
+        # `endedLoopWakeup`. Not heard, the daemon stayed "scheduled" until that time and
+        # ten minutes: not put to sleep, not replaced by a newer build.)
+        d, _ = tb.running("t8m4a")
+        at = bridge.now_ms() + 71000
+        d.on_message(call("ScheduleWakeup", "toolu_w1", delaySeconds=60))
+        d.on_message(answered("toolu_w1", {"scheduledFor": at, "clampedDelaySeconds": 60, "wasClamped": False}))
+        self.assertEqual((d.scheduled, self.at_rest(d, "t8m4a")), (True, (False, False)))
+        # Cancelling a schedule that is not the loop's leaves the loop's wake-up.
+        d.on_message(call("CronDelete", "toolu_d0", id="ffffffff"))
+        d.on_message(answered("toolu_d0", {"id": "ffffffff"}))
+        self.assertEqual((d.scheduled, sorted(d.wakes)), (True, ["loop"]))
+        d.on_message(call("CronDelete", "toolu_d1", id="1c1c1c1c"))
+        d.on_message(answered("toolu_d1", {"id": "1c1c1c1c", "endedLoopWakeup": True}))
+        self.assertEqual((d.scheduled, d.wakes, d.meta()["scheduled"], self.at_rest(d, "t8m4a")), (False, {}, False, (True, True)))
+
     def test_a_schedule_for_one_time_is_over_once_it_came(self):
         d, _ = tb.running("d7g3g")
         at = bridge.now_ms() + 30000

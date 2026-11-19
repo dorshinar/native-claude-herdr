@@ -225,21 +225,34 @@ test('find: where a search stands first', () => {
 
 test('find: thousands of rows', () => {
   const s = load('twoturns');
+  // How often a row is read for what it shows: its `kind` is looked at each time, and
+  // not at all while what the row can be found by is still kept. (Counted, not timed: a
+  // busy machine makes any search slow.)
+  let reads = 0;
+  const counted = row =>
+    new Proxy(row, {
+      get(target, name) {
+        if (name === 'kind') reads += 1;
+        return target[name];
+      },
+    });
   const rows = [];
   for (let n = 0; rows.length < 6000; n += 1)
-    for (const row of s.items) rows.push({ ...row, id: `${row.id}#${n}` });
+    for (const row of s.items) rows.push(counted({ ...row, id: `${row.id}#${n}` }));
   const f = finder();
-  let began = performance.now();
   const first = stops(search(f, rows, 'greet'));
-  const cold = performance.now() - began;
-  began = performance.now();
+  const cold = reads;
   const again = stops(search(f, rows, 'greeting'));
-  const warm = performance.now() - began;
   assert.equal(first.length > 1000, true);
   assert.equal(again.length > 100, true);
-  // Loose bounds: the second query reads nothing anew.
-  assert.equal(warm < cold, true);
-  assert.equal(warm < 250, true);
+  assert.equal(cold >= rows.length, true);
+  // The second query reads nothing anew.
+  assert.equal(reads, cold);
+  // A row that changed is read again, and no other.
+  const once = cold / rows.length;
+  rows[7].rev = (rows[7].rev ?? 0) + 1;
+  search(f, rows, 'greet');
+  assert.equal(reads > cold && reads - cold <= 2 * once, true, `${reads - cold} reads`);
 });
 
 test('earlier prompts: the ones that hold the words, in their order', () => {

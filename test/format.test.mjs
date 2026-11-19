@@ -177,9 +177,12 @@ test('a text loses the line breaks at its end, and takes no time over blank line
   assert.equal(endTrimmed('\n\n\n'), '');
   assert.equal(endTrimmed('a  \n'), 'a  '); // spaces are the text's own
   assert.equal(endTrimmed('a\n\n\nb\n'), 'a\n\n\nb');
-  // The pattern this replaced took most of a second on such a text.
-  const long = `${'\n'.repeat(200000)}x`;
-  const began = performance.now();
+  // The pattern this replaced looked at every blank line once for each one before it:
+  // seconds of work on such a text. Measured as the work this process did, not by the
+  // clock: on a busy machine a call waits its turn, and is no slower for it.
+  const long = `${'\n'.repeat(40000)}x`;
+  const began = process.cpuUsage();
   assert.equal(endTrimmed(long), long);
-  assert.ok(performance.now() - began < 20, 'linear in the text');
+  const spent = process.cpuUsage(began);
+  assert.ok((spent.user + spent.system) / 1000 < 500, 'linear in the text');
 });

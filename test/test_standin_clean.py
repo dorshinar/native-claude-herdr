@@ -3,6 +3,7 @@ terminals in a file. Run: python3 -m unittest discover -s test -p 'test_*.py'
 """
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -91,6 +92,7 @@ def terminals(prefix=""):
 class Clean(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="mc-clean-")
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)  # run alone, nothing else removes it
         self.hc = os.path.join(self.dir, "hc")
         with open(self.hc, "w") as f:
             f.write(FAKE_HC)

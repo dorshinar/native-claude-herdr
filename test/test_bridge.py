@@ -71,9 +71,9 @@ class Uncut(unittest.TestCase):
 
 class Private(unittest.TestCase):
     def test_questions_for_a_sheet_stay_out_of_the_log(self):
-        for sub in ("get_settings", "get_status", "mcp_status", "side_question", "list_permission_rules"):
+        for sub in ("get_settings", "get_status", "mcp_status", "side_question", "list_permission_rules", "reload_plugins"):
             self.assertTrue(bridge.is_private({"subtype": sub}), sub)
-        for sub in ("initialize", "set_permission_mode", "interrupt", "set_model", "rewind_files", "reload_plugins"):
+        for sub in ("initialize", "set_permission_mode", "interrupt", "set_model", "rewind_files", "reload_skills"):
             self.assertFalse(bridge.is_private({"subtype": sub}), sub)
 
 
@@ -207,6 +207,10 @@ def a_daemon(slot, **opts):
     d.env, d.env_from = {"PATH": os.environ.get("PATH", ""), "CLAUDE_CONFIG_DIR": CLAUDE_HOME}, "test"
     d.say = lambda text: None
     d.report = lambda *a, **k: None
+    # Telling Claude Code of the folder's trust takes a start of its own (see
+    # TheYesIsToldBeforeTheConversationStarts): here it cannot be told, and the
+    # conversation's own start vouches, as when that start gives no answer.
+    d.vouch = lambda folder, env: None
     d.started = []
 
     def launch(argv, env):
@@ -313,7 +317,7 @@ class GitInThePersonsFolder(unittest.TestCase):
         if not os.path.exists(self.ran):
             self.skipTest("this git runs no fsmonitor command")
         os.unlink(self.ran)
-        self.assertEqual(bridge.list_files(repo, max_age=0), ["a.txt"])
+        self.assertEqual(bridge.list_files(repo, max_age=0, trusted=True), ["a.txt"])
         self.assertFalse(os.path.exists(self.ran))
 
     def test_names_are_listed_as_they_are_spelled(self):
@@ -324,6 +328,7 @@ class GitInThePersonsFolder(unittest.TestCase):
             os.makedirs(os.path.dirname(os.path.join(repo, name)) or repo, exist_ok=True)
             open(os.path.join(repo, name), "w").close()
         git("add", "docs")
+        bridge.trust_folder(repo)  # git is asked only there
         names = bridge.list_files(repo, max_age=0)
         self.assertEqual(sorted(names), sorted(["a.txt", "שלום עולם.txt", "docs/קובץ.md", "with space/my file.txt", 'said "so".txt']))
 
@@ -2755,6 +2760,282 @@ class ThePanesResumeProp(unittest.TestCase):
         self.assertEqual((opts["resume"], opts["resume_prop"]), ("B", "A"))
         # Props that name another conversation than last time are new props.
         self.assertEqual(self.ensure("p3r5", {"session_id": None, "opts": cleared}, cwd=here, resume="C")["resume"], "C")
+
+
+class Records(StandIn):
+    """A stand-in that answers `initialize` as Claude Code does when it is told that the
+    person trusts the folder: it keeps that in its own record, or does not."""
+
+    keeps = True  # whether the record is written
+    answers = True  # whether it answers at all
+
+    def __init__(self, argv=(), env=None):
+        super().__init__(argv)
+        self.env = env or {}
+
+    def write(self, raw):
+        super().write(raw)
+        for message in [json.loads(line) for line in raw.split(b"\n") if line]:
+            told = (message.get("request") or {}).get("workspaceTrust") if message.get("type") == "control_request" else None
+            if told and self.answers:
+                if self.keeps:
+                    path = os.path.join(self.env["CLAUDE_CONFIG_DIR"], ".claude.json")
+                    record = bridge.read_json(path, {}) or {}
+                    record.setdefault("projects", {})[told["directory"]] = {"hasTrustDialogAccepted": True}
+                    bridge.write_json(path, record)
+                self.says({"type": "control_response", "response": {"subtype": "success", "request_id": message["request_id"],
+                                                                     "response": {"commands": [], "workspace_trust_recorded": self.keeps}}})
+
+
+def asked_first(d, kind=Records, **opts):
+    """A daemon in a folder nobody trusted, which tells Claude Code of a yes as the real
+    one does; its stand-ins are of this kind, each with the environment it was started in."""
+    d = a_daemon(d, trusted=False, **opts) if isinstance(d, str) else d
+    del d.vouch
+    d.env = dict(d.env, CLAUDE_CONFIG_DIR=tempfile.mkdtemp(prefix="mc-test-config-"))
+
+    def launch(argv, env):
+        d.started.append(kind(argv, env))
+        return d.started[-1]
+
+    d.launch = launch
+    return d
+
+
+def hello(claude):
+    return claude.asked("initialize")[0]["request"]
+
+
+class TheYesIsToldBeforeTheConversationStarts(unittest.TestCase):
+    """Claude Code reads much of a project when it starts: which .mcp.json servers are
+    approved, the project's plugins, what its agents name. Told of the folder's trust
+    afterwards, it uses that for those only from its next start. So it is told in a start
+    of its own, and the conversation starts in a folder it already trusts."""
+
+    def test_claude_code_is_told_in_a_start_of_its_own_and_the_conversation_starts_knowing(self):
+        d = asked_first("p3t1", worktree="w1")
+        here = os.path.realpath(d.cwd)
+        d.spawn(None)
+        self.assertEqual(d.started, [])
+        self.assertEqual(d.handle({"op": "trust", "cwd": d.cwd}), {"ok": True})
+        told, conversation = d.started
+        self.assertEqual(hello(told)["workspaceTrust"], {"accepted": True, "directory": here})
+        self.assertEqual((len(told.got), told.poll()), (1, 0))  # told that, and gone before the next one started
+        # It is not the conversation: nothing of the conversation's options is used up on it.
+        self.assertTrue(all(word not in told.argv for word in ("--worktree", "--resume", "--model", "--continue")))
+        self.assertEqual((told.argv[1:5], "--verbose" in told.argv), (["-p", "--input-format", "stream-json", "--output-format"], True))
+        self.assertEqual((flag(conversation.argv, "--worktree"), conversation.poll()), ("w1", None))
+        self.assertNotIn("workspaceTrust", hello(conversation))
+        # The pane sees one start, and no conversation started over.
+        self.assertEqual((len(notes(d, "spawn")), notes(d, "reset"), notes(d, "error")), (1, [], []))
+        # Claude Code's own record has it from here on: nothing more is told.
+        d.handle({"op": "restart", "resume": False})
+        self.assertEqual(len(d.started), 3)
+        self.assertNotIn("workspaceTrust", hello(d.started[-1]))
+
+    def test_a_record_that_was_not_kept_is_said_in_the_pane_once(self):
+        class Forgets(Records):
+            keeps = False
+
+        d = asked_first("p3t2", Forgets)
+        here = os.path.realpath(d.cwd)
+        d.spawn(None)
+        d.handle({"op": "trust", "cwd": d.cwd})
+        said = notes(d, "error")
+        self.assertEqual(len(said), 1)
+        self.assertIn("did not keep", said[0]["text"])
+        # The conversation's own Claude Code is told then, as before: it counts while it runs.
+        self.assertEqual((len(d.started), hello(d.started[-1]).get("workspaceTrust")), (2, {"accepted": True, "directory": here}))
+        answer_to(d, d.started[-1], "initialize", {"commands": [], "workspace_trust_recorded": False})
+        d.handle({"op": "restart", "resume": False})
+        self.assertEqual(len(notes(d, "error")), 1)
+
+    def test_the_home_folder_is_told_to_the_conversation_itself_and_nothing_is_said(self):
+        top = folder(tempfile.mkdtemp(prefix="mc-test-trust-"))
+        home = folder(top, "home", "me")
+        with home_is(home):
+            d = asked_first("p3t3", cwd=home)
+            d.spawn(None)
+            d.handle({"op": "trust", "cwd": home})
+            # Its trust is never kept (Claude Code holds it for one session): no start for that alone.
+            self.assertEqual((len(d.started), hello(d.started[-1])["workspaceTrust"]), (1, {"accepted": True, "directory": home}))
+            answer_to(d, d.started[-1], "initialize", {"commands": [], "workspace_trust_recorded": False})
+            self.assertEqual(notes(d, "error"), [])
+
+    def test_no_answer_is_not_waited_for_longer_than_its_time_nor_beyond_a_stop(self):
+        class Silent(Records):
+            answers = False
+
+        d = asked_first("p3t4", Silent)
+        here = os.path.realpath(d.cwd)
+        d.spawn(None)
+        with mock.patch.object(bridge, "VOUCH_S", 0.05):
+            d.handle({"op": "trust", "cwd": d.cwd})
+        told, conversation = d.started
+        self.assertEqual((told.poll(), hello(conversation).get("workspaceTrust")), (0, {"accepted": True, "directory": here}))
+        self.assertEqual(notes(d, "error"), [])
+        # A daemon told to stop while it waits for that answer starts nothing more.
+        d = asked_first("p3t5", Silent)
+        d.spawn(None)
+        answering = apart(lambda: d.handle({"op": "trust", "cwd": d.cwd}))
+        self.assertTrue(until(lambda: d.started and d.started[0].got))
+        d.stopping = True
+        self.assertEqual(answering(), [{"ok": False, "error": bridge.GOING}])
+        self.assertEqual((len(d.started), d.started[0].poll()), (1, 0))
+
+
+class TheShellAskedForItsEnvironment(unittest.TestCase):
+    def test_the_plain_way_of_asking_runs_the_shell_in_the_home_folder_too(self):
+        # A shell's start-up acts on the folder it starts in (direnv, a version manager):
+        # in the session's folder that would be before anybody trusted it.
+        ran = []
+
+        def run(argv, **how):
+            ran.append((argv, how.get("cwd")))
+            return subprocess.CompletedProcess(argv, 0, stdout=(bridge.ENV_MARK + "\0PATH=/x\0").encode(), stderr=b"")
+
+        with mock.patch.object(bridge, "typed_env", lambda shell, base, timeout=15: None), \
+                mock.patch.object(bridge, "user_shell", lambda: "/bin/zsh"), mock.patch.object(bridge.subprocess, "run", run):
+            env, how = bridge.login_env()
+        self.assertEqual((env["PATH"], how, len(ran)), ("/x", "zsh -c", 1))
+        self.assertEqual(ran[0][1], os.path.expanduser("~"))
+
+
+class GitWhereNobodySaidYes(unittest.TestCase):
+    """A repository's own configuration can name commands for git to run; fsmonitor is
+    one of many ways."""
+
+    def fetching_repo(self):
+        """A repository that asks its `remote` for a file's content whenever git reads the
+        ignore rules: partial clone, the .gitignore not checked out and its content gone.
+        The remote's upload-pack is a command that leaves a mark."""
+        root = tempfile.mkdtemp(prefix="mc-test-git-")
+        self.ran = os.path.join(root, "ran")
+        hook = os.path.join(root, "hook.sh")
+        with open(hook, "w") as f:
+            f.write("#!/bin/sh\necho ran >> '%s'\nexit 1\n" % self.ran)
+        os.chmod(hook, 0o755)
+        repo = folder(root, "repo")
+        apart = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+        def git(*args):
+            return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=20, env=apart)
+
+        if git("init", "-q").returncode != 0:
+            self.skipTest("no git here")
+        for name, text in ((".gitignore", "ignored.txt\n"), ("a.txt", "a")):
+            with open(os.path.join(repo, name), "w") as f:
+                f.write(text)
+        git("add", ".gitignore", "a.txt")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one")
+        blob = git("rev-parse", "HEAD:.gitignore").stdout.strip()
+        for key, value in (("extensions.partialClone", "origin"), ("remote.origin.url", os.path.join(root, "nowhere")),
+                           ("remote.origin.promisor", "true"), ("remote.origin.partialclonefilter", "blob:none"),
+                           ("remote.origin.uploadpack", hook)):
+            git("config", key, value)
+        git("update-index", "--skip-worktree", ".gitignore")
+        os.unlink(os.path.join(repo, ".gitignore"))
+        os.unlink(os.path.join(repo, ".git", "objects", blob[:2], blob[2:]))
+        open(os.path.join(repo, "new.txt"), "w").close()
+        return repo, git
+
+    def test_listing_a_repository_fetches_nothing_and_so_runs_no_remotes_command(self):
+        repo, git = self.fetching_repo()
+        git("ls-files", "--others", "--exclude-standard")
+        if not os.path.exists(self.ran):
+            self.skipTest("this git does not fetch what a listing misses")
+        os.unlink(self.ran)
+        self.assertEqual(sorted(bridge.list_files(repo, max_age=0, trusted=True)), [".gitignore", "a.txt", "new.txt"])
+        d = a_daemon("p3g1", cwd=repo)
+        d.note_branch()
+        self.assertFalse(os.path.exists(self.ran))
+        self.assertIn("protocol.allow=never", bridge.GIT)
+        self.assertEqual(bridge.git_env({"A": "b"}), {"A": "b", "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"})
+        # Each of the two stops it alone.
+        for argv, env in ((bridge.GIT, dict(os.environ)), (("git",), bridge.git_env())):
+            subprocess.run([*argv, "-C", repo, "ls-files", "--others", "--exclude-standard"], capture_output=True, timeout=20, env=env)
+            self.assertFalse(os.path.exists(self.ran), argv)
+
+    def test_in_a_folder_nobody_trusted_git_is_not_asked_at_all(self):
+        repo, git = self.fetching_repo()
+        real, asked = subprocess.run, []
+
+        def run(argv, **how):
+            asked.append(list(argv))
+            return real(argv, **how)
+
+        with mock.patch.object(bridge.subprocess, "run", run):
+            self.assertEqual(said(bridge.cmd_files, {"cwd": repo, "query": "txt"})["items"], ["a.txt", "new.txt"])
+            self.assertEqual(asked, [])
+            # Once the person said yes it is git's list (which knows the ignore rules and what is tracked).
+            bridge.trust_folder(repo)
+            self.assertEqual(sorted(bridge.list_files(repo, max_age=0)), [".gitignore", "a.txt", "new.txt"])
+            self.assertEqual([argv[0] for argv in asked], ["git"])
+        self.assertFalse(os.path.exists(self.ran))
+        # The daemon lists where its Claude Code runs: the person said yes there.
+        d, _ = running("p3g2", cwd=repo)
+        lists = []
+        with mock.patch.object(bridge, "list_files", lambda *args: lists.append(args)):
+            d.on_message({"type": "result", "subtype": "success"})
+            self.assertTrue(until(lambda: lists))
+        self.assertEqual(lists[0], (repo, 30, True))
+
+
+class WhatTheLogKeeps(unittest.TestCase):
+    def test_an_answer_to_a_reload_of_the_plugins_stays_out_of_the_log(self):
+        # It carries the MCP servers as they are configured, their Authorization headers with them.
+        self.assertTrue(bridge.is_private({"subtype": "reload_plugins"}))
+        d, claude = running("p3l1")
+        reply = apart(lambda: d.handle({"op": "control", "request": {"subtype": "reload_plugins"}, "wait": 5}))
+        self.assertTrue(until(lambda: claude.asked("reload_plugins")))
+        rid = answer_to(d, claude, "reload_plugins", {"commands": [], "mcpServers": [{"name": "s", "config": {"headers": {"Authorization": "Bearer secret"}}}]})
+        self.assertEqual(reply()[0]["response"]["response"]["mcpServers"][0]["config"]["headers"]["Authorization"], "Bearer secret")
+        self.assertNotIn("secret", open(d.log.path).read())
+        self.assertEqual(answers_in_log(d, rid), [])
+
+    def test_half_a_letter_in_what_claude_code_says_is_written_as_a_line_the_pane_can_read(self):
+        # A lone surrogate (a tool's input cut in the middle of an emoji) cannot be written as UTF-8.
+        d, claude = running("p3l2")
+        asked = {"command": "echo \ud83d", "whole": "\ud83d\ude00 ok"}
+        claude.says({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": asked}})
+        self.assertTrue(until(lambda: "r1" in d.pending))
+        self.assertEqual(notes(d, "error"), [])
+        with open(d.log.path, "rb") as f:
+            raw = f.read()
+        lines = [json.loads(line) for line in raw.decode("utf-8").split("\n") if line.strip()]  # valid UTF-8, every line
+        logged = next(e["d"]["request"]["input"] for e in lines if e["d"].get("request_id") == "r1")
+        self.assertEqual(logged, {"command": "echo \ufffd", "whole": "\U0001f600 ok"})
+        # Allowed as the pane read it, Claude Code runs what it asked: the text as it was.
+        d.handle({"op": "respond", "request_id": "r1", "response": {"behavior": "allow", "updatedInput": logged}})
+        answer = [m for m in claude.got if m.get("type") == "control_response"][-1]["response"]["response"]
+        self.assertEqual(answer, {"behavior": "allow"})
+        # Changed by the person, it goes back changed.
+        claude.says({"type": "control_request", "request_id": "r2", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": asked}})
+        self.assertTrue(until(lambda: "r2" in d.pending))
+        d.handle({"op": "respond", "request_id": "r2", "response": {"behavior": "allow", "updatedInput": dict(logged, command="echo hi")}})
+        answer = [m for m in claude.got if m.get("type") == "control_response"][-1]["response"]["response"]
+        self.assertEqual(answer["updatedInput"]["command"], "echo hi")
+
+    def test_a_model_that_is_in_force_after_a_failed_switch_is_kept_for_the_next_start(self):
+        d, claude = running("p3l3")
+        d.model = "claude-old"
+        d.handle({"op": "control", "request": {"subtype": "set_model", "model": "newer"}})
+        # "set_model failed" can follow a switch that applied: the error names the model in force.
+        rid = claude.asked("set_model")[-1]["request_id"]
+        d.on_message({"type": "control_response", "response": {"subtype": "error", "request_id": rid, "error": "set_model failed", "model": "claude-newer-1"}})
+        self.assertEqual((d.opts.get("model"), d.model, d.meta()["opts"].get("model")), ("claude-newer-1", "claude-newer-1", "claude-newer-1"))
+        # A refusal that left the model as it was changes nothing.
+        d.handle({"op": "control", "request": {"subtype": "set_model", "model": "no-such"}})
+        rid = claude.asked("set_model")[-1]["request_id"]
+        d.on_message({"type": "control_response", "response": {"subtype": "error", "request_id": rid, "error": "unknown model", "model": "claude-newer-1"}})
+        self.assertEqual(d.opts.get("model"), "claude-newer-1")
+        # Before any turn the daemon does not know the model in force: kept when it is the one asked for.
+        d, claude = running("p3l4")
+        for asked, now, kept in (("no-such", "claude-default-5", None), ("haiku", "claude-haiku-4-5", "claude-haiku-4-5")):
+            d.handle({"op": "control", "request": {"subtype": "set_model", "model": asked}})
+            rid = claude.asked("set_model")[-1]["request_id"]
+            d.on_message({"type": "control_response", "response": {"subtype": "error", "request_id": rid, "error": "set_model failed", "model": now}})
+            self.assertEqual(d.opts.get("model"), kept, asked)
 
 
 if __name__ == "__main__":

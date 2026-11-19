@@ -118,6 +118,8 @@ export class Composer {
     this.files = []; // attached: { id, path, name, picture, show, there: Promise, error }
     this.pastes = new Map(); // texts folded out of the box when they were pasted, by the number in their token
     this.pasteSeq = 0; // the last such number
+    this.pasting = null; // a paste whose clipboard is still being read (`paste`): a promise, over when the last one landed
+    this.landing = []; // where each such paste goes in: { start, end } in the box's text
     this.draftDirty = false; // the text changed since the draft was kept (the pane's clock keeps it)
     // -- sending
     this.sending = 0; // messages on their way to the daemon
@@ -175,10 +177,6 @@ export class Composer {
       this.pastes = new Map();
     }
     this.pasteSeq = Math.max(0, ...this.pastes.keys());
-    // A paste whose clipboard is still being read (`paste`): a promise, over when the
-    // last one landed; and where each of them goes in ({ start, end } in the box's text).
-    this.pasting = null;
-    this.landing = [];
     this.input.on('change', (_e, cx) => this.changed(cx));
     this.input.on('submit', (e, cx) => {
       // Not the repeat of an Enter that is still down: one that went down elsewhere and
@@ -913,6 +911,7 @@ export class Composer {
         if (this.pasting === done) this.pasting = null;
       });
     this.pasting = done;
+    return done;
   }
 
   // What the Mac's clipboard holds besides text (clipboard.jxa): copied files, or a

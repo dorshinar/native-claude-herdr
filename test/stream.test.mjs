@@ -1059,6 +1059,17 @@ test('a far side that stops answering without failing: the loop is replaced once
 test('a loop replaced for silence that then hears from the far side is not taken for a lost link', async () => {
   const { open, v, cx } = await watching({ snapshots: [piece(0, [INIT, said('one')])] });
   await until('it reads on', () => open.length === 1);
+  // Every word the link is given from here on: a loop that starts would set a link said
+  // to be lost back to "live" at once, and how it stands at the end would not tell.
+  const words = [];
+  let link = v.session.link;
+  Object.defineProperty(v.session, 'link', {
+    get: () => link,
+    set: next => {
+      words.push(next);
+      link = next;
+    },
+  });
   await pass(cx, 25000);
   assert.equal(v.kicks.length, 1);
   // The new loop's read comes back with nothing new: the far side is there.
@@ -1071,6 +1082,7 @@ test('a loop replaced for silence that then hears from the far side is not taken
     ['silent', 'silent']
   );
   assert.equal(v.session.link, 'live');
+  assert.deepEqual(words, [], 'never said to be away');
   v.session.close();
 });
 

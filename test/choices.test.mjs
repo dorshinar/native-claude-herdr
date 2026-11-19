@@ -144,6 +144,10 @@ test('Shift+Tab pressed again before the answer steps on from the mode asked for
   const p = await pane();
   const first = p.v.composer.cycleMode(p.cx);
   const second = p.v.composer.cycleMode(p.cx);
+  // Both are on their way out a step after the keys (the sender's source is read first,
+  // once per process: run alone, this test is the one that reads it). No answer has
+  // come: those are held until `let`.
+  await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(
     p.far.asked.filter(a => a.op === 'control').map(a => a.request.mode),
     ['acceptEdits', 'plan']

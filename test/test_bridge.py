@@ -49,6 +49,9 @@ def load(name):
 bridge = load("bridge")
 tail = load("tail")
 send = load("send")
+# The state folder is there from the start, as a daemon makes it before anything else: a
+# test run alone does not count on an earlier one having started a daemon.
+os.makedirs(bridge.STATE, exist_ok=True)
 
 
 def said(fn, *args):

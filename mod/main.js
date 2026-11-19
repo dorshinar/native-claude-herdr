@@ -1898,6 +1898,15 @@ export default class MyClaude extends View {
           : 'This Claude Code has no Send now: the message waits for the turn to end';
       return void cx.notify();
     }
+    // A command waits too: asked now, Claude Code would stop the turn (`commandWaits`).
+    const command = this.commandWaits();
+    if (command) {
+      this.errorWhile(
+        `No Send now while a command waits (${command}): Claude Code would stop the turn for it. What waits goes when the turn ends.`,
+        () => Boolean(this.commandWaits())
+      );
+      return void cx.notify();
+    }
     for (const id of asked) this.nowAsked.add(id);
     cx.notify();
     const got = await this.session.sendNow(uuid);
@@ -1951,11 +1960,22 @@ export default class MyClaude extends View {
     return canSendNow(this.session.state) && !this.session.recorded && !this.session.stale;
   }
 
+  // The command that waits behind the turn, by its name ("/rename"), or null: one of the
+  // pane's own that Claude Code carries out (/rename, /effort from a control), or one
+  // typed in the box. Claude Code takes only the person's plain messages into a running
+  // turn: with a command among those that wait it answers Send now by stopping the turn,
+  // and the call the turn waited for with it (seen live). So Send now is not offered
+  // while one waits (`queue`), and its key says why (`askNow`).
+  commandWaits() {
+    const held = this.session.waiting().find(m => /^\s*\/\S/.test(m.text ?? ''));
+    return held ? held.text.trim().split(/\s/)[0] : null;
+  }
+
   // The messages waiting behind the running turn.
   queue(t) {
     const waiting = this.session.waiting();
     if (!waiting.length) return null;
-    const offered = this.sendsNow();
+    const offered = this.sendsNow() && !this.commandWaits();
     return v_flex()
       .id(`${this.key}-queue`)
       .w_full()

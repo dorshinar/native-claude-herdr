@@ -162,7 +162,9 @@ test("an agent whose last fifteen steps are edits draws about its budget, the st
 });
 
 test("an answer with twenty-three fenced blocks draws about its budget, the blocks' frames counted in", () => {
-  const row = answerWith(23);
+  // (Written to its end: one that is being written pays its newest blocks first,
+  // test/rows7-newest.test.mjs.)
+  const row = answerWith(23, 30, true);
   const d = drawn(row);
   const calls = callsOf(d, row);
   // (It was 8,055.)

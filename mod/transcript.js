@@ -147,6 +147,7 @@ function paged(
 //   sure        of a block the person paged, the lines that show folded are paid whatever
 //               is left: with the page from `asked`, one block alone is never held back
 //   held        what a paged block says of the lines the budget holds back
+//   whole       and what a thing that shows whole or not at all says then (`paysFor`)
 //   steps       how an agent's steps are drawn
 class Budget {
   constructor(policy, all = Infinity) {
@@ -209,6 +210,20 @@ function afforded(v, name, want, cost, { bare = false, asked = false, folded = f
 }
 const spend = (v, cost) => v.budget?.pay(cost);
 const spent = v => Boolean(v.budget?.spent);
+
+// Whether what is being drawn pays for one thing of `cost` calls that shows whole or not
+// at all (a diagram), and it is paid then: from what shows by itself, or, `asked`, from
+// what the person asked for. There the first thing paid is paid whatever it costs, under
+// a policy that is `sure`: one thing asked for alone is never held back. (Yes where
+// nothing is drawn to a budget.) `heldWhole`: what such a thing says when it was asked
+// for and is not paid.
+export function paysFor(v, cost, asked = false) {
+  const budget = v.budget;
+  if (!budget) return true;
+  const free = asked && budget.policy.sure && budget.asked === budget.policy.asked;
+  return budget.lines(1, cost, { asked, free }) === 1;
+}
+export const heldWhole = v => v.budget?.policy.whole ?? '';
 
 // The box a line of a block is drawn in: the lines that show folded are the first, each
 // page after them the next.
@@ -675,7 +690,10 @@ function more(
     .child(div().child(label));
 }
 
-function figure(v, id, text) {
+// A text figure: its lines page as a fenced block's do, and are paid from the row's
+// budget. (It was drawn whole, outside every count: a line of a few coloured runs is over
+// twenty calls, a figure of 1,000 lines was 21,000.)
+function figure(v, id, text, { bare = false } = {}) {
   const t = v.t;
   const tone = {
     accent: t.accent,
@@ -685,38 +703,48 @@ function figure(v, id, text) {
     dim: t.dim,
     strong: t.foreground,
   };
-  const lines = text.split('\n');
-  return div()
-    .w_full()
-    .my(4)
-    .px(12)
-    .py(10)
-    .rounded(8)
-    .border_1()
-    .border_color(t.line)
-    .bg(t.codeBg)
-    .child(
-      v_flex()
-        .font_family(v.font)
-        .text_size(SIZE.code)
-        .line_height("18px")
-        .children(
-          lines.map(line => {
-            const runs = figureRuns(line);
-            if (!runs.length) return div().min_h(18).child(' ');
-            return h_flex()
-              .min_h(18)
-              .children(
-                runs.map(([run, name]) => {
-                  let el = div().whitespace_nowrap().child(run);
-                  if (name) el = el.text_color(tone[name] ?? t.foreground);
-                  if (name === 'strong') el = el.font_bold();
-                  return el;
+  const lines = cachedText(v, `${id}|figure`, text, () => text.split('\n'));
+  return pagedBlock(
+    v,
+    id,
+    lines.length,
+    CAPS.code,
+    {
+      bare,
+      cost: CAPS.figureLine,
+      box: () =>
+        v_flex().w_full().my(4).rounded(8).border_1().border_color(t.line).bg(t.codeBg),
+    },
+    (page, group) =>
+      div()
+        .w_full()
+        .px(12)
+        .py(10)
+        .child(
+          v_flex()
+            .font_family(v.font)
+            .text_size(SIZE.code)
+            .line_height("18px")
+            .children(
+              group(
+                lines.slice(page.start, page.shown).map(line => {
+                  const runs = figureRuns(line);
+                  if (!runs.length) return div().min_h(18).child(' ');
+                  return h_flex()
+                    .min_h(18)
+                    .children(
+                      runs.map(([run, name]) => {
+                        let el = div().whitespace_nowrap().child(run);
+                        if (name) el = el.text_color(tone[name] ?? t.foreground);
+                        if (name === 'strong') el = el.font_bold();
+                        return el;
+                      })
+                    );
                 })
-              );
-          })
+              )
+            )
         )
-    );
+  );
 }
 
 const ALERTS = {
@@ -766,13 +794,23 @@ function textRow(v, row) {
   const all = cached(v, row, 'segments', () => textParts(row, v.key));
   const t = v.t;
   let col = v_flex().id(`${v.key}-text-${row.id}`).w_full().gap(2);
+  // While an answer is being written, what the row draws unasked goes to its newest parts
+  // first, as an agent's goes to its newest steps (`rowsOf`): paid in the order they
+  // stand, the first blocks of a long answer took all of it and the block being written
+  // was the line that shows it. It stays so when the answer ends (the mark is kept where
+  // the folds are): the blocks on screen then would fold for the first ones to open.
+  const mark = `${ids.parts(v.key, row)}:newest`;
+  if (row.streaming && !v.open.has(mark)) v.open.set(mark, true);
+  const newest = isOpen(v, mark, false);
+  const boxed = part => part.type === 'code' || part.type === 'mermaid' || part.type === 'figure';
   const drawn = parts => {
-    // The frames of its fenced blocks come out of the row's budget before any line of
-    // them, up to half of it: an answer with more blocks than that pays for draws the later
-    // ones as the line that shows them. (150 blocks were 20,000 calls: no frame takes that.)
+    // The frames of its boxed blocks (fenced code, diagrams, figures) come out of the
+    // row's budget before any line of them, up to half of it: an answer with more blocks
+    // than that pays for draws the others as the line that shows them. (150 blocks were
+    // 20,000 calls: no frame takes that.)
     let framed = Math.floor(CAPS.row / 2 / CAPS.frame);
-    spend(v, Math.min(framed, parts.filter(part => part.type === 'code').length) * CAPS.frame);
-    return parts.map(part => {
+    spend(v, Math.min(framed, parts.filter(boxed).length) * CAPS.frame);
+    const one = part => {
       const id = part.id;
       if (part.type === 'md') return markdown(v, id, part.text);
       if (part.type === 'code')
@@ -780,10 +818,15 @@ function textRow(v, row) {
           open: part.open && row.streaming,
           bare: (framed -= 1) < 0,
         });
-      if (part.type === 'mermaid') return mermaidBlock(v, id, part.text, part.open && row.streaming);
-      if (part.type === 'figure') return figure(v, id, part.text);
+      if (part.type === 'mermaid')
+        return mermaidBlock(v, id, part.text, part.open && row.streaming, { bare: (framed -= 1) < 0 });
+      if (part.type === 'figure') return figure(v, id, part.text, { bare: (framed -= 1) < 0 });
       return alert(v, id, part.level, part.text);
-    });
+    };
+    if (!newest) return parts.map(one);
+    const els = new Array(parts.length);
+    for (let i = parts.length - 1; i >= 0; i -= 1) els[i] = one(parts[i]);
+    return els;
   };
   // An answer of more parts than show at once pages them as a block pages its lines
   // (`pagedBlock`): each part has a line of its own whatever the budget, and 165 blocks
@@ -814,10 +857,9 @@ function textRow(v, row) {
 export function userBubble(v, row, { pending, queued } = {}) {
   const t = v.t;
   const tell = toPane(v);
-  // A long message (a pasted log, say) shows its head; the rest is one click away.
+  // A long message (a pasted log, say) shows its head; the rest pages (`userPaged`).
   const allId = ids.userAll(v.key, row);
-  const whole = isOpen(v, allId, false);
-  const { every, long, lines } = userLines(row, whole);
+  const { every, long } = userLines(row, true);
   const mono = row.slash || row.bash || /^[/!]/.test(row.text ?? '');
   const images = row.images ?? [];
   const note = pending
@@ -884,30 +926,7 @@ export function userBubble(v, row, { pending, queued } = {}) {
               .text_color(t.foreground)
               .when(Boolean(pending || queued), b => b.opacity(0.6))
               .when(mono, b => b.font_family(v.font).text_size(SIZE.code))
-              .children(
-                lines.map(line =>
-                  div()
-                    .min_h(19)
-                    .child(line || ' ')
-                )
-              )
-              .when(long, b =>
-                b.child(
-                  div()
-                    .id(allId)
-                    .pt(4)
-                    .cursor_pointer()
-                    .text_size(SIZE.tiny)
-                    .text_color(t.dim)
-                    .hover(st => st.text_color(t.foreground))
-                    .on_click(toggle(v, allId, false))
-                    .child(
-                      whole
-                        ? 'Show less'
-                        : `Show ${plural(every.length - lines.length, 'more line')}`
-                    )
-                )
-              )
+              .children(long ? [userPaged(v, allId, every)] : every.map(userLine))
           )
         )
         .when(Boolean(note), el =>
@@ -951,6 +970,25 @@ export function userBubble(v, row, { pending, queued } = {}) {
           )
         )
     );
+}
+
+// A line of the person's message.
+const userLine = line => div().min_h(19).child(line || ' ');
+
+// A long message of the person: its head, and the rest a page at a time, as what a command
+// printed pages (`pre`), held to the row's budget as any block. (Opened, it was drawn
+// whole, outside every count: 5,000 short lines were 15,000 calls, the kit cut the row's
+// view short, and the line that folds the message back was gone with the rest.)
+function userPaged(v, id, every) {
+  return pagedBlock(
+    v,
+    id,
+    every.length,
+    CAPS.userHead,
+    { window: CAPS.windowPlain, cost: CAPS.plainLine, box: () => v_flex().w_full() },
+    (page, group) =>
+      v_flex().w_full().children(group(every.slice(page.start, page.shown).map(userLine)))
+  );
 }
 
 function bubbleAction(v, id, name, tip, onClick) {
@@ -1889,6 +1927,7 @@ const ROW = {
   finds: true,
   sure: true,
   held: ': fold another block first',
+  whole: 'Not drawn: fold another block first',
   steps: stepsLast,
 };
 const SHEET = {
@@ -1897,6 +1936,7 @@ const SHEET = {
   finds: false,
   sure: false,
   held: ' in the conversation',
+  whole: 'Not drawn here: see it in the conversation',
   steps: stepsPaged,
 };
 

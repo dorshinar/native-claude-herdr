@@ -14,7 +14,7 @@
 // most `window` of them at once: paging further folds the first ones away (`shownRange`).
 import { baseName, joined, stripAnsi } from './format.js';
 import { segments } from './markdown.js';
-import { diagram } from './mermaid-layout.js';
+import { diagram, diagramCost } from './mermaid-layout.js';
 import { scene } from './mermaid-scenes.js';
 import { errorHelp } from './states.js';
 import {
@@ -56,6 +56,10 @@ export const CAPS = {
   codeLine: 45,
   numberedLine: 55,
   diffLine: 60,
+  figureLine: 28, // one of a text figure: a few coloured runs
+  // A diagram that takes more calls than this to draw (mermaid-layout.js `diagramCost`:
+  // some fifty nodes of a flowchart) shows as its source until it is asked for.
+  diagram: 3000,
   link: 12,
   frame: 60,
   head: 65,
@@ -631,7 +635,8 @@ export const bashOutput = row =>
 const figureText = text => text.replace(/\{[a-z]+:([^{}]*)\}/g, '$1');
 
 // The words on a diagram that is drawn as a picture, one a line (mod/mermaid.js draws
-// them from the same fields); null for one that cannot be laid out and shows as its source.
+// them from the same fields); null for one that shows as its source: it cannot be laid
+// out, or is large.
 const WORDS = new Set([
   'title',
   'lines',
@@ -645,7 +650,8 @@ const WORDS = new Set([
 ]);
 export function diagramWords(source) {
   const d = diagram(source) ?? scene(source);
-  if (!d) return null;
+  // (A large one shows as its source too, until it is asked for: mermaid.js.)
+  if (!d || diagramCost(d) > CAPS.diagram) return null;
   const words = [];
   const walk = (value, key) => {
     if (typeof value === 'string') {
@@ -674,18 +680,11 @@ export function rowTexts(
     case 'user': {
       const { long } = userLines(row, true);
       return only([
-        // A long message shows whole once it is opened: one page, of any length.
+        // A long message pages as what a command printed does (transcript.js `userPaged`).
         lines(
           'text',
           row.text,
-          long
-            ? {
-                id: ids.userAll(key, row),
-                after: CAPS.userHead,
-                page: Infinity,
-                window: Infinity,
-              }
-            : null
+          long ? fold(ids.userAll(key, row), CAPS.userHead, CAPS.windowPlain) : null
         ),
         lines(
           'file',
@@ -703,7 +702,7 @@ export function rowTexts(
         if (part.type === 'md') return prose('text', part.raw);
         if (part.type === 'alert') return prose('text', part.text);
         if (part.type === 'figure')
-          return lines('text', figureText(part.text));
+          return lines('text', figureText(part.text), fold(part.id, CAPS.code));
         // A diagram is a picture: the words on it. (Its source, one click away, says
         // the same words.) While it is being written, and when it cannot be laid out,
         // it shows as the fenced block it is.

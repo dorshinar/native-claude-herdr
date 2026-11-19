@@ -64,6 +64,24 @@ export function kindOf(source) {
 }
 
 // The picture of a mermaid source, or null when its kind is not drawn here (or it does not parse).
+// About what a laid-out diagram (of here or of mermaid-scenes.js) takes to draw, in calls
+// of the kit: so many for each thing its layout lists (a node, an edge, a message, a
+// slice, a bar), by its kind, and its frame. Counted with the tests' stand-in kit
+// (test/rows7-diagrams.test.mjs holds it to what drawing takes).
+const CALLS = { graph: 27, sequence: 28, pie: 32, xychart: 18, scene: 13 };
+export function diagramCost(d) {
+  let things = 0;
+  const walk = (value, listed) => {
+    if (Array.isArray(value)) for (const item of value) walk(item, true);
+    else if (value && typeof value === 'object') {
+      if (listed) things += 1;
+      for (const item of Object.values(value)) walk(item, false);
+    }
+  };
+  walk(d, false);
+  return 40 + things * (CALLS[d.kind] ?? 28);
+}
+
 export function diagram(source) {
   try {
     switch (kindOf(source)) {

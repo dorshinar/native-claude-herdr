@@ -47,7 +47,7 @@ import {
   findMark,
   findProbe,
 } from './findbar.js';
-import { baseName, cost, duration, homeOf, modelName, oneLine, shortPath, tokens } from './format.js';
+import { baseName, cost, duration, homeOf, modelName, oneLine, shortPath, tokens, unhidden } from './format.js';
 import { startFolder } from './input.js';
 import { fileTarget } from './markdown.js';
 import { authCard } from './notes.js';
@@ -1535,7 +1535,10 @@ export default class MyClaude extends View {
 
   header(t) {
     const s = this.session.state;
-    const folder = shortPath(this.cwd ?? '', null, s.session.home);
+    // (A folder's name and a branch's are the repository's words, not the person's: a
+    // character that does not show, or turns the ones after it around, is written out,
+    // as the folder question does.)
+    const folder = unhidden(shortPath(this.cwd ?? '', null, s.session.home));
     const title = s.session.title || baseName(folder) || folder || 'Claude';
     const link = this.session.link;
     const busy = isBusy(s);
@@ -1593,7 +1596,7 @@ export default class MyClaude extends View {
           .truncate()
           .text_color(t.dim)
           .child(
-            [this.p.machine, folder, s.session.branch ? `⎇ ${s.session.branch}` : null]
+            [this.p.machine, folder, s.session.branch ? `⎇ ${unhidden(s.session.branch)}` : null]
               .filter(Boolean)
               .join(' · ')
           )
@@ -2013,7 +2016,7 @@ export default class MyClaude extends View {
         : s.history.loading
           ? 'Reading the conversation…'
           : this.cwd
-            ? shortPath(this.cwd, null, s.session.home)
+            ? unhidden(shortPath(this.cwd, null, s.session.home))
             : '';
     return v_flex()
       .w_full()

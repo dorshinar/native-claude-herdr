@@ -1758,8 +1758,9 @@ class Daemon:
 
     def start(self, resume):
         """True once the start is where it can get: Claude Code runs, or could not be
-        started (the log says why), or the folder's question is asked. False when the
-        daemon is being stopped and nothing was started."""
+        started (the log says why), or the folder's question is asked. False when
+        nothing was started and whoever asked must be told: the daemon is being stopped,
+        or the conversation is open somewhere else (`elsewhere` then says where)."""
         self.spawns += 1
         self.pending.clear()
         self.unanswered()

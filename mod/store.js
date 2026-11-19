@@ -259,11 +259,15 @@ function taskNote(state, at, id, nth, text, status) {
 
 // The log's copy of a long string is cut in its middle (bridge.py `shrink`: 60,000
 // characters live, 16,000 read back from the session's file), with a line that says how
-// much went. How many characters such a copy lacks; 0 for a text that is whole.
+// much went. How many characters such a copy lacks; 0 for a text that is whole. No cut
+// copy is as short as the smallest limit: a shorter text that holds the line only quotes
+// it (a helper's log pasted into a question, Claude's answer about it).
 const CUT = /\n… \[(\d+) characters cut\] …\n/;
 const CUTS = new RegExp(CUT, 'g');
+const CUT_FROM = 16000;
 export function cutOut(text) {
-  if (typeof text !== 'string' || !text.includes(' characters cut] …\n')) return 0;
+  if (typeof text !== 'string' || text.length <= CUT_FROM) return 0;
+  if (!text.includes(' characters cut] …\n')) return 0;
   let n = 0;
   for (const found of text.matchAll(CUTS)) n += Number(found[1]);
   return n;

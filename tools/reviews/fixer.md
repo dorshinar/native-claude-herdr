@@ -45,6 +45,9 @@ proves it or you saw it drawn in a screenshot you looked at.
   describe itself; `scroll_to_item` only brings a direct child into view (see LOG.md).
 - A daemon is replaced when `bridge.py` changes and Claude is idle; history is then
   replayed from the session file (live-only data must survive that).
+- A pane the app loaded again after `sync` is not a new pane: the kit refused calls in a
+  pane opened fresh that it took in a reloaded one (rows' views were never drawn again,
+  and nobody saw it). A live check counts in a tab you made with `tab.new` after the sync.
 - A hook reformats a JS file written with the Write or Edit tool. Patch existing files
   with a small python script that replaces exact text (`assert old in source`), so only
   your lines change and the branches merge. New files: Write is fine.

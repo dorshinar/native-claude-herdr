@@ -601,3 +601,11 @@ The tests
   most once a minute. A stand-in whose pane is not shown asks the daemon's status once a
   minute while working, so its row turns Done without the tab being opened.
 - Herdr drops keys typed during a tab's first frame after an agent jump (about 50 ms).
+- `cx.notify(entity)` is not taken in every call. In a pane opened fresh the task that
+  reads the log (spawned in `init`) gets "TypeError: cx.notify(entity) expects a live Entity
+  from the current application", with its own context and with one a timer left behind
+  alike; inside a timer's callback of the pane the same call is taken. A pane the app
+  loaded again after a save of the mod took it in the reader's task too, so a check after
+  `tools/sandbox.sh sync` proves nothing about a new pane: look in a tab made with
+  `tab.new`. (`rowviews.js`: a refused view is left for `tend`.)
+

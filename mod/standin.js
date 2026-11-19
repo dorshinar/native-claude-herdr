@@ -7,6 +7,7 @@
 // the lines it understands, and how such a block sits in a machine's layout document.
 
 export const LABEL = 'my-claude.agent'; // on the stand-in's terminal: its native pane's id
+export const MADE = 'my-claude.make'; // on it too: the make of the script it runs (MAKE)
 export const APP = 'claude-code'; // what the daemon's own terminal reports too
 
 // The app puts "<machine>/" before every id and terminal address of another machine
@@ -60,6 +61,16 @@ export const SCRIPT = [
   '  while IFS= read -r line; do say "$line"; done < "$f" || exit 1',
   'done',
 ].join('\n');
+
+// The script's make: a number on the stand-in's terminal (MADE), raised by one, by hand,
+// whenever the script above changes (a test holds the script's text against the number,
+// so that it cannot be forgotten). A stand-in lives as long as its terminal, across
+// installs and starts of the app, and runs the script it was started with: one of an
+// older make is ended and made anew by its pane (agent.js, `outdated`). A number, and not
+// a mark of the text: only what is older is replaced, so two builds that look after one
+// pane (two apps on one machine's panes, the copies around an install) never replace
+// each other's in turn. A stand-in with no such label is of before there were makes: 0.
+export const MAKE = 1;
 
 // Tells a stand-in its lines ($1 its name, the rest the lines). Says nothing to a fifo
 // that is not there: a plain file in its place would be read by nobody.

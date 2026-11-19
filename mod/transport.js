@@ -467,8 +467,19 @@ export class Session extends Deadlines {
 
   // What the slot says of itself (`bridge.py status`: { alive, log, meta }). The one way
   // it is asked: a process on Claude's machine each time, under a deadline of its own.
-  status() {
-    return this.guard(bridgeJson(this.machine, ['status', this.slot], 8000), 10000, 'status');
+  async status() {
+    const status = await this.guard(bridgeJson(this.machine, ['status', this.slot], 8000), 10000, 'status');
+    if (status?.alive === false) this.daemonGone();
+    return status;
+  }
+
+  // No daemon is there any more (it ended by itself, its machine restarted, the
+  // conversation went to a terminal): none of an earlier build is left to replace.
+  // Said where the pane learns it: the slot's own word (`status`), the log read to its
+  // end (`sleepUntilWoken`).
+  daemonGone() {
+    this.stale = false;
+    this.renewAt = null;
   }
 
   // Waits until the slot's daemon has ended: a few seconds at most. What `status` said
@@ -584,8 +595,13 @@ export class Session extends Deadlines {
   // rests the far side is asked again: it replaces the daemon then, and the conversation
   // is read back (the log goes on). Each time the daemon stays the next asking is a
   // minute later, up to a quarter of an hour: one that keeps a schedule never goes.
+  // Only of a daemon that lives and is read here: asked about one that ended by itself
+  // meanwhile, the far side finds none and answers a start, and a conversation that
+  // sleeps would be started unasked (one that went to a terminal, beside the terminal's
+  // own Claude Code). Nor over a link that is lost.
   async renew() {
     if (!this.stale || this.closed || this.recorded || this.starting) return;
+    if (this.link !== 'live' || this.handedOff) return;
     if (isBusy(this.state) || this.state.asks.length) return;
     const now = Date.now();
     if (now < (this.renewAt ?? 0)) return;
@@ -900,6 +916,7 @@ export class Session extends Deadlines {
   // `slot`: what the slot said of itself when this reading began (`run`).
   async sleepUntilWoken(cx, slot = null) {
     this.link = 'stopped';
+    this.daemonGone();
     // A daemon found dead may have said nothing of its end (it was killed, its machine
     // restarted): what Claude Code had under way is over all the same, and the store ends
     // it as for a daemon that said so.

@@ -1,0 +1,345 @@
+// tools/test.sh node test/keys7-enter.test.mjs
+// The box's Enter is not the repeat of an Enter that went down elsewhere and is still
+// held. Enter picked an earlier prompt in the search (Ctrl+R) and its repeat sent it;
+// Enter answered a card with a draft in the box and its repeat sent the draft, or was the
+// next card's "no"; Enter completed "@file" or "/name " and its repeat sent the message
+// or ran the command bare; a form's field took the repeat for its own Enter. (The mirror
+// of what cards do with a held key: asks.js `repeat`.)
+import './stubs/register-tree.mjs';
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { farSide } from './stubs/far.mjs';
+import { askingPane, holdClock, keyboardAt, realPane } from './stubs/pane.mjs';
+import { given } from './stubs/tree.mjs';
+
+const { apply } = await import('../mod/store.js');
+
+holdClock();
+
+const FIRST = 400; // a held key's first repeat comes about this long after it went down
+const NEXT = 33; // and the ones after it this far apart
+
+// The kit's own Enter in the box: it writes its line break at the cursor, says the text
+// changed, then says "submit".
+async function enter({ v, cx }, e = {}) {
+  const box = v.composer.input;
+  box.replace('\n');
+  box.say('change', {});
+  box.say('submit', e);
+  await cx.settle();
+}
+// Enter is let go: the pane's root hears it wherever in the pane the keyboard is.
+const up = ({ v, cx }) =>
+  given(v.render(cx), `${v.key}-root`, 'on_key_up')[0](
+    { key: 'enter', modifiers: {} },
+    cx
+  );
+// The key is still down: its repeats, into what has the keyboard now (the box).
+async function repeats(pane, times = 3) {
+  pane.cx.elapse(FIRST);
+  for (let i = 0; i < times; i += 1) {
+    await enter(pane);
+    pane.cx.elapse(NEXT);
+  }
+}
+// What went to Claude: messages and shell lines.
+const sent = far =>
+  far.asked
+    .filter(a => a.op === 'user' || a.op === 'bash')
+    .map(a => a.text ?? a.command);
+
+async function boxed() {
+  const far = farSide();
+  const pane = await realPane();
+  pane.far = far;
+  pane.v.composer.prompts = [];
+  pane.v.composer.input.focus();
+  return pane;
+}
+
+// -- (a) the search for earlier prompts ---------------------------------------------------------------
+
+async function searching(earlier, words) {
+  const pane = await boxed();
+  const { v, cx } = pane;
+  const c = v.composer;
+  c.sent = earlier;
+  c.openSearch(cx);
+  cx.elapse(50);
+  c.search.input.set_value(words);
+  c.search.input.say('change', {});
+  v.render(cx);
+  assert.equal(
+    keyboardAt(),
+    c.search.input,
+    'the keyboard is in the search field'
+  );
+  // Enter goes down in the search field: its pick is put in the box, not sent.
+  c.search.input.say('submit', {});
+  await cx.settle();
+  cx.elapse(40);
+  assert.equal(keyboardAt(), c.input, 'the keyboard is back in the box');
+  return pane;
+}
+
+test('Enter that picked an earlier prompt, still down: its repeats send nothing, and the prompt stays in the box as picked', async () => {
+  for (const [earlier, words, picked] of [
+    [['!rm -rf build', 'deploy to staging'], 'rm', '!rm -rf build'],
+    [['deploy to staging'], 'dep', 'deploy to staging'],
+  ]) {
+    const pane = await searching(earlier, words);
+    const c = pane.v.composer;
+    assert.equal(c.text(), picked);
+    await repeats(pane);
+    assert.deepEqual(
+      sent(pane.far),
+      [],
+      `"${picked}" was put in the box, not sent`
+    );
+    assert.equal(c.text(), picked, 'without the line breaks of the repeats');
+    // Let go, and pressed anew: the person's own Enter sends it.
+    up(pane);
+    pane.cx.elapse(150);
+    await enter(pane);
+    assert.deepEqual(sent(pane.far), [picked.replace(/^!/, '')]);
+    assert.equal(c.text(), '');
+  }
+});
+
+// -- (b) a card answered by Enter, a draft in the box -------------------------------------------------
+
+const DRAFT = 'half a thought, not meant to go yet';
+
+async function answeredByEnter({ more = false } = {}) {
+  const pane = await askingPane();
+  const { v, cx } = pane;
+  v.composer.input.focus();
+  v.composer.setText(DRAFT, cx);
+  pane.draw();
+  cx.elapse(1000);
+  v.toCard(cx); // Ctrl+G
+  pane.draw();
+  cx.elapse(700);
+  // A second call asks while the first card is still open: its card waits behind it.
+  if (more) {
+    const s = v.session.state;
+    apply(s, {
+      s: s.seq + 1,
+      t: Date.now(),
+      k: 'c',
+      d: {
+        type: 'control_request',
+        request_id: 'keys7-second',
+        request: {
+          subtype: 'can_use_tool',
+          tool_name: 'Bash',
+          display_name: 'Bash',
+          input: { command: 'rm -rf build', description: 'Remove the build' },
+          description: 'Remove the build',
+          tool_use_id: 'toolu_keys7',
+        },
+      },
+    });
+    v.changed(cx);
+    assert.equal(s.asks.length, 2);
+  }
+  // Enter goes down on the card.
+  given(v.render(cx), `${v.key}-asks`, 'on_key_down')[0](
+    { key: 'enter', modifiers: {} },
+    cx
+  );
+  await cx.settle();
+  pane.far = pane.side;
+  return pane;
+}
+
+test('Enter that answered a card, still down: its repeats do not send the draft the keyboard went back to', async () => {
+  const pane = await answeredByEnter();
+  const { v } = pane;
+  assert.equal(pane.answers().length, 1);
+  assert.equal(
+    keyboardAt(),
+    v.composer.input,
+    'the keyboard is in the box, with the draft'
+  );
+  await repeats(pane);
+  assert.deepEqual(sent(pane.far), []);
+  assert.equal(
+    v.composer.text(),
+    DRAFT,
+    'the draft as it was: no line break of a repeat in it'
+  );
+  assert.equal(
+    v.composer.input.selected_range().start,
+    DRAFT.length,
+    'the cursor where it was'
+  );
+  up(pane);
+  pane.cx.elapse(150);
+  await enter(pane);
+  assert.deepEqual(sent(pane.far), [DRAFT]);
+});
+
+test('with another card waiting, the repeats of the Enter that answered the first are not that card\'s "no"', async () => {
+  const pane = await answeredByEnter({ more: true });
+  const { v } = pane;
+  assert.equal(pane.answers().length, 1, 'the first card was answered');
+  assert.equal(v.session.state.asks.length, 1, 'the next one waits');
+  await repeats(pane);
+  assert.equal(pane.answers().length, 1, 'no "no" with the draft as its words');
+  assert.equal(v.session.state.asks.length, 1);
+  assert.equal(v.composer.text(), DRAFT);
+});
+
+// -- (c) a list's row completed by Enter ---------------------------------------------------------------
+
+test('Enter that completed "@file", still down: its repeats do not send the message', async () => {
+  const pane = await boxed();
+  const { v, cx } = pane;
+  const c = v.composer;
+  c.fileLists.set(`${v.cwd ?? ''}|ma`, ['mod/main.js', 'mod/markdown.js']);
+  c.setText('look at @ma', cx);
+  await enter(pane);
+  const completed = c.text();
+  assert.match(
+    completed,
+    /^look at @mod\/main\.js ?$/,
+    'Enter completed the path'
+  );
+  assert.deepEqual(sent(pane.far), []);
+  await repeats(pane);
+  assert.deepEqual(sent(pane.far), [], 'and its repeats sent nothing');
+  assert.equal(c.text(), completed);
+  up(pane);
+  cx.elapse(150);
+  await enter(pane);
+  assert.deepEqual(sent(pane.far), [completed.trimEnd()]);
+});
+
+test('Enter that completed "/name ", still down: its repeats do not run the command bare', async () => {
+  const pane = await boxed();
+  const { v, cx } = pane;
+  const c = v.composer;
+  const ran = [];
+  v.runLocal = async (name, args) => void ran.push([name, args]);
+  c.setText('/add-d', cx);
+  await enter(pane);
+  assert.equal(
+    c.text(),
+    '/add-dir ',
+    'Enter completed the name: it takes a folder'
+  );
+  await repeats(pane);
+  assert.deepEqual(ran, [], 'not run without its folder');
+  assert.equal(c.text(), '/add-dir ');
+  up(pane);
+  cx.elapse(150);
+  c.setText('/add-dir /tmp/x', cx);
+  await enter(pane);
+  assert.deepEqual(ran, [['add-dir', '/tmp/x']]);
+});
+
+// -- a form's field ---------------------------------------------------------------------------------------
+
+async function form() {
+  const side = farSide();
+  const { v, cx } = await realPane({ fixture: 'elicitation.jsonl' });
+  v.changed(cx);
+  const ask = v.session.state.asks[0];
+  v.render(cx);
+  const field = [...v.asks.state(ask).inputs.values()][0];
+  for (const input of v.asks.state(ask).inputs.values()) input.set_value('x');
+  field.focus();
+  let forms = 0;
+  v.asks.submitForm = async () => void (forms += 1);
+  return { v, cx, ask, side, field, forms: () => forms };
+}
+
+test("a form's field does not take the repeat of an Enter that went down before the form came", async () => {
+  const pane = await form();
+  const { v, cx, field } = pane;
+  // The Enter that answered the card before is still down.
+  v.asks.pressed('enter');
+  cx.elapse(700); // past the form's first moment: a held key repeats on
+  for (let i = 0; i < 3; i += 1) {
+    field.say('submit', {});
+    await cx.settle();
+    cx.elapse(NEXT);
+  }
+  assert.equal(pane.forms(), 0, 'the form was not sent with what it came with');
+  up(pane);
+  cx.elapse(150);
+  field.say('submit', {});
+  await cx.settle();
+  assert.equal(pane.forms(), 1, 'pressed anew, Enter sends it');
+});
+
+test("an Enter pressed in a form's first moment and held does not send the form when the moment is over", async () => {
+  const pane = await form();
+  const { cx, field } = pane;
+  cx.elapse(100);
+  field.say('submit', {});
+  await cx.settle();
+  assert.equal(pane.forms(), 0, 'not in its first moment');
+  cx.elapse(600);
+  field.say('submit', {});
+  await cx.settle();
+  assert.equal(pane.forms(), 0, 'nor by the same key, still down');
+  up(pane);
+  cx.elapse(150);
+  field.say('submit', {});
+  await cx.settle();
+  assert.equal(pane.forms(), 1);
+});
+
+// -- what must stay ----------------------------------------------------------------------------------------
+
+test('a plain Enter pressed anew sends at once: the first one, and the one after another Enter was let go', async () => {
+  const pane = await boxed();
+  const { v, cx } = pane;
+  const c = v.composer;
+  c.setText('first', cx);
+  await enter(pane);
+  assert.deepEqual(sent(pane.far), ['first']);
+  up(pane);
+  cx.elapse(150);
+  c.setText('second', cx);
+  await enter(pane);
+  assert.deepEqual(sent(pane.far), ['first', 'second']);
+  // The pane never heard that one let go (the keyboard was elsewhere by then): a key
+  // that has not repeated for this long was not down.
+  cx.elapse(2500);
+  c.setText('third', cx);
+  await enter(pane);
+  assert.deepEqual(sent(pane.far), ['first', 'second', 'third']);
+});
+
+test('Enter held in the box sends its message once, and a message that came back is not sent again by the repeats', async () => {
+  const pane = await boxed();
+  const { v, cx } = pane;
+  const c = v.composer;
+  c.setText('only once', cx);
+  await enter(pane);
+  // (The words are in the box again while the key is still down: a send that failed puts
+  // them back.)
+  c.setText('only once', cx);
+  await repeats(pane);
+  assert.deepEqual(sent(pane.far), ['only once']);
+  assert.equal(c.text(), 'only once');
+});
+
+test('Shift+Enter held goes on breaking lines: only a plain repeat is taken out', async () => {
+  const pane = await boxed();
+  const { v, cx } = pane;
+  const c = v.composer;
+  c.setText('a', cx);
+  await enter(pane, { shift: true });
+  cx.elapse(FIRST);
+  await enter(pane, { shift: true });
+  cx.elapse(NEXT);
+  await enter(pane, { shift: true });
+  assert.equal(c.text(), 'a\n\n\n');
+  assert.deepEqual(sent(pane.far), []);
+});

@@ -246,6 +246,8 @@ class World {
   view({ tab, slot, machine = null, cwd = '/work/repo', agent } = {}) {
     const view = {
       p: { tab, machine, cwd, agent },
+      // Whether it was opened with a slot of its own: as the app said when it was made.
+      ownSlot: Boolean(this.paneProps?.slot),
       slot,
       cwd,
       status: 'idle',
@@ -574,8 +576,10 @@ export const appHome = () => '/tmp/mc-test-app',
         }
       : null,
   terminals = () =>
-    world.live().map(t => ({
+    // (`listed: false`: a terminal the core has and the app's list does not, yet.)
+    world.live().filter(t => t.listed !== false).map(t => ({
       address: t.address,
+      name: t.name ?? null,
       state: t.state,
       labels: { ...t.labels },
       created_ms: t.created_ms,

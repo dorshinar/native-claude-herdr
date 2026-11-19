@@ -125,6 +125,7 @@ test('a key held down answers nothing: not Enter, not a digit, on the card or on
   // A digit held with the keyboard on the pane itself: no answer, and not typed either.
   // (In the box it is a letter of the message: boxdigit.test.mjs.)
   const root = await asking({ focus: false });
+  root.v.keyboard.pane.focus();
   await root.key('1', { held: true, on: 'root' });
   assert.deepEqual(root.answers(), []);
   assert.equal(root.v.composer.text(), '');
@@ -247,6 +248,11 @@ async function form(values = {}) {
       enter({});
       await cx.settle();
     },
+    // Enter is let go (the same key still down is its repeat, and sends no form:
+    // keys7-enter.test.mjs).
+    up() {
+      given(v.render(cx), `${v.key}-root`, 'on_key_up')[0]({ key: 'enter', modifiers: {} }, cx);
+    },
     async key(key) {
       given(v.render(cx), `${v.key}-asks`, 'on_key_down')[0](
         { key, modifiers: {} },
@@ -266,7 +272,9 @@ test('a form takes no Enter in its first moment, nor in the moment the keyboard 
   pane.cx.elapse(599);
   await pane.enter();
   assert.deepEqual(pane.answers(), []);
-  pane.cx.elapse(1);
+  // Let go and pressed anew, the moment over.
+  pane.up();
+  pane.cx.elapse(100);
   await pane.enter();
   assert.deepEqual(pane.answers(), [
     {
@@ -278,12 +286,18 @@ test('a form takes no Enter in its first moment, nor in the moment the keyboard 
       },
     },
   ]);
+  // (The moment is 600 ms to the millisecond.)
+  const exact = await form({ summary: 'the build is red' });
+  exact.cx.elapse(600);
+  await exact.enter();
+  assert.equal(exact.answers().length, 1);
   // The keyboard brought to it later.
   const later = await form({ summary: 'the build is red' });
   later.cx.elapse(5000);
   later.v.takeKeyboard();
   await later.enter();
   assert.deepEqual(later.answers(), []);
+  later.up();
   later.cx.elapse(600);
   await later.enter();
   assert.equal(later.answers().length, 1);

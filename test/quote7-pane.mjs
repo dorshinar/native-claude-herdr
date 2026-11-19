@@ -1,8 +1,7 @@
-// What the tests of quoting in a pane share (test/quote7-*.test.mjs): a pane after one
-// turn, a pointer as the kit hands it over, keys typed in the box and on the pane. The
-// same stand-ins as test/feat3-pane.test.mjs has for itself (other fixers work in that
-// file: one copy can go once their work is merged). A test file that imports this has a
-// clock of its own already (`holdClock`) and a register module imported.
+// What the tests of quoting in a pane share (test/quote7-*.test.mjs and
+// test/feat3-pane.test.mjs: the one copy): a pane after one turn, a pointer as the kit
+// hands it over, keys typed in the box and on the pane. A test file that imports this
+// has a clock of its own already (`holdClock`) and a register module imported.
 import assert from 'node:assert/strict';
 
 import { farSide } from './stubs/far.mjs';

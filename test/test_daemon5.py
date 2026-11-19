@@ -778,6 +778,7 @@ class WhatALogThatStartsOverKeeps(unittest.TestCase):
     def test_a_claude_code_started_again_by_the_same_daemon_has_them_too(self):
         talk = course("d5z4d")
         d = talk.d
+        self.assertIn("c system ui_status word-count", d.log.stands)
         talk.claude.working = False  # (the stand-in was not told that its turns ended)
         self.assertEqual(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"], True)
         lines = talk.lines()
@@ -785,7 +786,7 @@ class WhatALogThatStartsOverKeeps(unittest.TestCase):
         self.assertEqual(history(lines[marks[-1]:]), COURSE)
         # How the Claude Code before stood is over with it.
         self.assertEqual([e for e in lines[marks[-1]:] if e["d"].get("type") in ("rate_limit_event", "active_goal")], [])
-        self.assertEqual(d.log.stands.get("ui_status word-count"), None)
+        self.assertEqual(d.log.stands.get("c system ui_status word-count"), None)
 
     def test_a_log_that_is_gone_or_broken_leaves_the_history_as_the_file_has_it(self):
         talk = course("d5z4e")

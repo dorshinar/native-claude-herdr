@@ -1868,119 +1868,197 @@ def should_reap(quiet, state, pending=None, background=0, scheduled=False, detac
     return bool((idle and quiet > limit) or quiet > FORGOTTEN_S)
 
 
-def standing(kind, d, asked):
-    """The name under which a log line says how the session stands, or None: what a pane
-    cannot read back from the conversation's file, and what Claude Code says once in its
-    life (the commands and models it answers `initialize` with, its tools and its model
-    at a turn's start, the settings, the branch). The last line of each name is written
-    again when the log starts over under a Claude Code that runs on (Daemon.log_over).
-    `asked`: the daemon's requests whose answers are such lines, by their ids. Only
-    lines that set something and add no row: what stands and makes a row where it is
-    said (a usage limit, the goal) is kept behind the message it came after (see
-    Daemon.said); a sign-in that failed is over, and is not said again."""
+# What becomes of each kind of log line when the log starts over: at a daemon's start, when
+# Claude Code is started again, and when the log has grown long (Daemon.log_over). The
+# conversation is then read back from the session's file, and what the file does not have
+# is written again from what the log said. Every kind of line is named in KEPT, as kind_of
+# names it, with what becomes of it. One table: there were three lists and some lines
+# written by hand, and a kind that nobody had put in any was lost without a word (the
+# usage limits and the goal; then "Model changed" and the hooks' warnings). A kind that is
+# not here is of the moment; test_daemon6.py holds every message of the protocol and
+# every note of the daemon's own against the table, so that a new one fails there until
+# somebody has said what becomes of it.
+LAST = "the last of its name"  # how the session stands: written again behind the conversation, in the order said
+ANSWER = "as its request"  # Claude Code's answer to a request of the pane's: kept when the request is
+EACH = "each one, behind its message"  # a row the file has no word of: behind the message it came after, or the one it names
+TOPIC = "the last on its subject, behind its message"  # what stands and makes a row where it is said
+NOW = "said anew"  # the daemon knows how it is now and writes that itself (see Daemon.log_over)
+FILE = "in a file"  # the session's file has it, or one beside it: read back from there
+OVER = "of the moment"  # nothing is kept of it
+
+
+def hook_that_failed(d):
+    """A hook's end is a row only when it failed: one that ran well says nothing."""
+    return EACH if d.get("outcome") not in (None, "success") or d.get("exit_code") else OVER
+
+
+def stop_hook_that_spoke(d):
+    """A Stop hook's summary is a row when it stopped Claude or had an error to say."""
+    spoke = d.get("prevented_continuation") or d.get("preventedContinuation") or d.get("hook_errors") or d.get("hookErrors")
+    return EACH if spoke else OVER
+
+
+KEPT = {kind: how for how, kinds in (
+    # What a pane cannot read back from the conversation's file, and what Claude Code
+    # says once in its life: the commands and models it answers `initialize` with, its
+    # tools and its model at a turn's start, the settings, the branch, a plugin's
+    # status line as it last was. Only lines that set something and add no row.
+    (LAST, (
+        "b spawn", "b settings", "b branch", "b statusline",
+        "u control_request initialize", "u control_request set_model",
+        "c prompt_suggestion", "c system init", "c system commands_changed", "c system session_title_changed",
+        "c system background_tasks_changed", "c system ui_status",
+    )),
+    (ANSWER, ("c control_response",)),
+    # Rows that a headless session's file has no word of. How a turn ended: how long it
+    # took, what it cost, that it failed and why, that it was stopped. That another
+    # model answered it ("Model changed: …"). And the daemon's own notes about one
+    # message: how a "!" command of the person ended (the file has what it printed),
+    # that a turn was cut for a message sent now and by no Stop (the file has
+    # "interrupted"). (A hook's end and a Stop hook's summary, below: when they say something.)
+    (EACH, (
+        "c result", "c system model_fallback", "c system model_refusal_fallback", "c system model_refusal_no_fallback",
+        "c system model_consent_fallback", "b bash_done", "b for_message",
+    )),
+    # The last word on each usage limit (the five hours', the week's) and on the goal.
+    # A new Claude Code says its own: what the one before said is over with it.
+    (TOPIC, ("c rate_limit_event", "c active_goal")),
+    # A log's first line, the mode and the state as they are, how full the context is
+    # (asked again: the answer is noted).
+    (NOW, ("b bridge", "b context", "c system status", "c system session_state_changed")),
+    # The conversation's messages, whole and in pieces, and what the person sent. A
+    # workflow's phases come from its run's file (replay_workflows); any other task's
+    # end is in the session's file as the message Claude was given.
+    (FILE, (
+        "b history", "b history_begin", "b history_end", "u user", "u bash",
+        "c user", "c assistant", "c attachment", "c stream_event",
+        "c system compact_boundary", "c system local_command_output",
+        "c system task_started", "c system task_progress", "c system task_updated", "c system task_notification",
+    )),
+    # The daemon's own: what a start or an end said (a log starts over under a Claude
+    # Code that runs), an error's row, a folder changed or added (the next turn's
+    # `init` names both).
+    (OVER, (
+        "b untrusted", "b exit", "b error", "b handed_off", "b reset", "b moved", "b dirs", "b stderr", "b stdout",
+        "b reaped", "b bridge_exit",
+    )),
+    # The pane's: any other request (its answer was read when it came), an answer to a
+    # question of Claude Code's (no question waits when a log starts over).
+    (OVER, ("u control_request", "u control_response")),
+    # Claude Code's: a question and its withdrawal, what is queued, a sign-in (one that
+    # failed is over, and is not said again), a turn under way, and what the pane shows
+    # for a moment or not at all.
+    (OVER, (
+        "c control_request", "c control_cancel_request", "c command_lifecycle", "c conversation_reset", "c keep_alive",
+        "c auth_status", "c tool_progress", "c tool_use_summary", "c transcript_mirror", "c tombstone",
+        "c api_metrics", "c apply_flag_settings", "c autocompact_state", "c bash_command", "c compact_progress",
+        "c hint_clears", "c open_message_selector", "c os_notification", "c queued_notification",
+        "c refusal_continuation", "c response_length", "c session_notice", "c set_expanded_view",
+        "c set_in_progress_tool_use_ids", "c stream_mode",
+        "c system agents_killed", "c system api_error", "c system api_retry", "c system away_summary",
+        "c system cloud_session_delta", "c system code_change_published", "c system control_request_progress",
+        "c system dev_intent", "c system elicitation_complete", "c system feedback_draft_queued",
+        "c system file_attachments_missing", "c system file_snapshot", "c system files_persisted",
+        "c system hook_progress", "c system hook_started", "c system informational", "c system inherited_asks_settled",
+        "c system instruction_size_warning", "c system late_allow_not_run", "c system memory_recall",
+        "c system memory_saved", "c system mirror_error", "c system notification", "c system peer_message_hold",
+        "c system permission_check_status", "c system permission_denied", "c system permission_retry",
+        "c system per_turn_effort_changed", "c system plugin_install", "c system post_turn_summary",
+        "c system scheduled_task_fire", "c system session_metadata", "c system session_writes_lost",
+        "c system task_summary", "c system thinking", "c system thinking_tokens", "c system turn_duration",
+        "c system turn_handoff_available", "c system turn_preempted", "c system ui_focus", "c system ui_invalidate",
+        "c system ui_log", "c system ui_notify", "c system ui_notify_cancel", "c system ui_placed", "c system ui_scroll",
+        "c system ui_toast", "c system upgrade_relay_marker", "c system vcs_state_changed", "c system worker_shutting_down",
+    )),
+) for kind in kinds}
+KEPT.update({"c system hook_response": hook_that_failed, "c system stop_hook_summary": stop_hook_that_spoke})
+
+# Lines of one kind that are about different things: each has a last word of its own.
+SUBJECT = {
+    "c system ui_status": lambda d: d.get("plugin"),
+    "c rate_limit_event": lambda d: (d.get("rate_limit_info") or d).get("rateLimitType"),
+}
+# A note of the daemon's about one message names the message under this key: it stands
+# behind that one, wherever it was said. What the file has itself is left out of it.
+NAMES_ITS_MESSAGE = {"b bash_done": "out", "b for_message": "uuid"}
+IN_THE_FILE = ("stdout", "stderr")
+
+
+def kind_of(kind, d):
+    """The name of a log line's kind, as KEPT has it: whose line it is (the daemon's own
+    "b", the pane's "u", Claude Code's "c"), its type, and what tells apart lines of one
+    type that go different ways (a system message's subtype, what the pane asked for)."""
     t = d.get("type")
-    if kind == "b":
-        return t if t in ("spawn", "settings", "branch", "statusline") else None
+    if kind == "c" and t == "system":
+        return "c system %s" % d.get("subtype")
     if kind == "u" and t == "control_request":
-        sub = (d.get("request") or {}).get("subtype")
-        if sub in ("initialize", "set_model"):
-            asked[d.get("request_id")] = sub + ", answered"
-            return sub
-    if kind == "c":
-        if t == "control_response":
-            return asked.pop((d.get("response") or {}).get("request_id"), None)
-        if t == "prompt_suggestion":
-            return t
-        if t == "system" and d.get("subtype") in ("init", "commands_changed", "session_title_changed", "background_tasks_changed"):
-            return d["subtype"]
-        if t == "system" and d.get("subtype") == "ui_status":
-            return "ui_status %s" % d.get("plugin")  # a plugin's status line, as it last was
-    return None
+        name = "u control_request %s" % (d.get("request") or {}).get("subtype")
+        return name if name in KEPT else "u control_request"
+    return "%s %s" % (kind, t)
 
 
-def about(line):
-    """What a line that says how the session stands is about: one usage limit (the five
-    hours', the week's), or the goal. The last line on each is kept (Daemon.said)."""
-    if line.get("type") == "rate_limit_event":
-        return "limit", (line.get("rate_limit_info") or line).get("rateLimitType")
-    return line.get("type"), None
+def kept(kind, d):
+    """What becomes of a log line when the log starts over, and the name it goes by:
+    (one of the ways above, name). Where only the last line is kept, the name says
+    which earlier one it takes the place of: its kind, with its subject (see SUBJECT)."""
+    name = kind_of(kind, d)
+    how = KEPT.get(name, OVER)
+    if callable(how):
+        how = how(d)
+    return how, ("%s %s" % (name, SUBJECT[name](d)) if name in SUBJECT else name)
 
 
-FALLBACKS = ("model_fallback", "model_refusal_fallback", "model_refusal_no_fallback", "model_consent_fallback")
+def stands_behind(kind, d, last):
+    """Of a line that is kept each one (EACH): (the message it stands behind, the line as
+    it is kept), or None for a note about a message that names none. `last`: the
+    conversation's message it came after."""
+    key = NAMES_ITS_MESSAGE.get(kind_of(kind, d))
+    if not key:
+        return last, d
+    return (d[key], {k: v for k, v in d.items() if k not in IN_THE_FILE}) if d.get(key) else None
 
 
-def noted(d):
-    """Whether a line of Claude Code is a note that makes a row where it is said and
-    that a headless session's file has no word of: another model answered the turn
-    ("Model changed: …"), a hook failed, a Stop hook stopped Claude or had an error to
-    say. The pane's row for it was gone when the log started over; such lines are kept
-    as the turns' ends are (see turns_in). Only those the pane makes a row of: a hook
-    that ran well says nothing."""
-    if d.get("type") != "system":
-        return False
-    sub = d.get("subtype")
-    if sub == "hook_response":
-        return d.get("outcome") not in (None, "success") or bool(d.get("exit_code"))
-    if sub == "stop_hook_summary":
-        return bool(d.get("prevented_continuation") or d.get("preventedContinuation") or d.get("hook_errors") or d.get("hookErrors"))
-    return sub in FALLBACKS
-
-
-# The daemon's own notes about one message of the conversation, which the message's row
-# shows and the session's file has no word of: how a "!" command of the person ended (the
-# file has what it printed), that a turn was cut for a message sent now and by no Stop
-# (the file has "interrupted"). Each names its message under the key given here, and is
-# said again behind that message when the conversation is read back: see turns_in.
-ABOUT_A_MESSAGE = {"bash_done": "out", "for_message": "uuid"}
-
-
-def about_a_message(d):
-    """Such a note as it is kept: (its message, the note without what the file has), or None."""
-    uuid = d.get(ABOUT_A_MESSAGE.get(d.get("type")) or "")
-    return (uuid, {k: v for k, v in d.items() if k not in ("stdout", "stderr")}) if uuid else None
+def written_as(d):
+    """Whose line a kept one is when it is written again: the daemon's own note, or Claude Code's."""
+    return "b" if kind_of("b", d) in KEPT else "c"
 
 
 def turns_in(path, most=600):
-    """The turns' ends a log has, and its notes that no file has (see noted), each with
-    the conversation's message it came after: [(uuid, line, when)], oldest first. How a
-    turn ended (how long it took, what it cost, that it failed and why, that it was
-    stopped) is in no file of a headless Claude Code: the log alone has it, and the log
-    starts over with each daemon. So a daemon reads them from the log the one before
-    left, before it starts that over, and writes each again behind its message
-    (Daemon.replay_history). One that the log has twice (as it was said, and as it was
-    read back) is taken once. A note said before a conversation's first message has no
-    message (None): it stands before them all (see Daemon.replay_history). With them,
-    the daemon's own notes about a message (see ABOUT_A_MESSAGE), each with the
-    message it names."""
+    """What a log has of the lines that are kept each one (EACH in KEPT: the turns' ends,
+    the notes that no file has), each with the conversation's message it stands behind:
+    [(uuid, line, when)], oldest first. How a turn ended is in no file of a headless
+    Claude Code: the log alone has it, and the log starts over with each daemon. So a
+    daemon reads them from the log the one before left, before it starts that over, and
+    writes each again behind its message (Daemon.replay_history). One that the log has
+    twice (as it was said, and as it was read back) is taken once. A note said before
+    a conversation's first message has no message (None): it stands before them all
+    (see Daemon.replay_history)."""
     found = {}
     last = None
-    marks = tuple(('"type":"%s"' % kind).encode() for kind in ABOUT_A_MESSAGE)
+    own = tuple(('"type":"%s"' % name[2:]).encode() for name, how in KEPT.items() if name.startswith("b ") and how == EACH)
     try:
         with open(path, "rb") as f:
             for raw in f:
                 if b'"k":"b"' in raw[:48]:
                     if b'"type":"reset"' in raw and b'"resume":null' in raw:
                         last = None  # a new conversation: nothing so far is a message of it
-                    elif any(mark in raw for mark in marks):
-                        try:
-                            e = json.loads(raw)
-                            about = about_a_message(e["d"])
-                        except (ValueError, KeyError, TypeError, AttributeError):
-                            continue
-                        if about:
-                            found.setdefault((about[1]["type"], about[0]), (about[0], about[1], e.get("t")))
-                    continue
+                        continue
+                    if not any(mark in raw for mark in own):
+                        continue
                 # (Most lines are pieces of answers: passed over before they are parsed.)
-                if not (b'"k":"c"' in raw[:48] or b'"k":"h"' in raw[:48]) or b'"type":"stream_event"' in raw[:120]:
+                elif not (b'"k":"c"' in raw[:48] or b'"k":"h"' in raw[:48]) or b'"type":"stream_event"' in raw[:120]:
                     continue
                 try:
                     e = json.loads(raw)
                     d = e["d"]
                     kind = d.get("type")
+                    each = e.get("k") != "h" and kept(e.get("k"), d)[0] == EACH
                 except (ValueError, KeyError, TypeError, AttributeError):
                     continue  # a line a crash left half written
-                if kind == "result" or (e.get("k") == "c" and noted(d)):
-                    found.setdefault(d.get("uuid") or e.get("t"), (last, d, e.get("t")))
+                if each:
+                    behind = stands_behind(e["k"], d, last)
+                    if behind:
+                        found.setdefault((kind, d.get("uuid") or e.get("t")), behind + (e.get("t"),))
                 elif (e.get("k") == "h" or kind in ("assistant", "user")) and not d.get("parent_tool_use_id"):
                     last = d.get("uuid") or last  # (an agent's steps are not the conversation's messages)
     except OSError:
@@ -1994,8 +2072,8 @@ class Log:
         self.blobs = blobs
         self.lock = threading.Lock()
         self.seq = 0
-        self.stands = {}  # how the session stands: the last line of each name (see standing), in the order written
-        self.asked = {}
+        self.stands = {}  # how the session stands: the last line of each name (LAST in KEPT), in the order written
+        self.asked = {}  # the pane's requests that are such lines, by their ids: the name each one's answer stands under
         # A daemon's start is where a pane's reading begins (the conversation so far is read
         # back from the session's file), so the log starts over here: nothing an earlier
         # process wrote lingers (answers that held settings, megabytes of old output), and
@@ -2048,15 +2126,20 @@ class Log:
             self.f.write(raw)
             self.size += len(raw)
             self.written = time.time()
-            name = standing(kind, data, self.asked)
-            if name == "spawn":
+            how, name = kept(kind, data)
+            if how == ANSWER:
+                name = self.asked.pop((data.get("response") or {}).get("request_id"), None)
+                how = LAST if name else OVER
+            elif how == LAST and kind == "u":
+                self.asked[data.get("request_id")] = name + ", answered"
+            if name == "b spawn":
                 # Another Claude Code: what the one before said of itself is over. (The
                 # status line is the daemon's own, and is noted only when it changes.)
-                self.stands = {k: v for k, v in self.stands.items() if k == "statusline"}
+                self.stands = {k: v for k, v in self.stands.items() if k == "b statusline"}
                 self.asked.clear()
-            elif kind == "c" and data.get("type") == "result":
-                self.stands.pop("prompt_suggestion", None)  # it was for the turn before
-            if name:
+            elif name == "c result":
+                self.stands.pop("c prompt_suggestion", None)  # it was for the turn before
+            if how == LAST:
                 self.stands.pop(name, None)
                 self.stands[name] = line
         return at
@@ -2329,17 +2412,22 @@ class Daemon:
         if self.said_last:
             return None
         data["type"] = kind
-        return self.log.append("b", data)
+        at = self.log.append("b", data)
+        self.keep("b", data, at)
+        return at
 
-    def note_behind(self, kind, **data):
-        """A note about one message of the conversation (see ABOUT_A_MESSAGE): written,
-        and kept with how the turns ended, to be said again behind its message when
-        the conversation is read back from its file."""
-        at = self.note(kind, **data)
-        about = about_a_message(dict(data, type=kind))
-        if at and about:
-            self.turns.append((about[0], about[1], at))
+    def keep(self, kind, line, at):
+        """What a line written to the log leaves with the daemon for when the log starts
+        over (see KEPT): one that is kept each time goes with how the turns ended, to be
+        said again behind its message; of one that stands and makes a row where it is
+        said, the last on its subject."""
+        how, name = kept(kind, line)
+        behind = stands_behind(kind, line, self.last_said) if how == EACH else None
+        if behind:
+            self.turns.append(behind + (at,))
             del self.turns[:-600]
+        elif how == TOPIC:
+            self.said = [one for one in self.said if kept(kind, one[1])[1] != name] + [(self.last_said, line, at)]
 
     # -- Claude -------------------------------------------------------------------------------
 
@@ -2811,7 +2899,7 @@ class Daemon:
         what the running Claude Code last said of its limits and its goal."""
         after = {}
         for uuid, data, t in sorted(self.turns + self.said, key=lambda one: one[2] or 0):
-            after.setdefault(uuid, []).append(("b" if data.get("type") in ABOUT_A_MESSAGE else "c", data, t))
+            after.setdefault(uuid, []).append((written_as(data), data, t))
         return after
 
     def replay_history(self, session_id, leaf=None, put=None, after=None):
@@ -2837,7 +2925,7 @@ class Daemon:
             # as it started), when that message is among those read back: before them
             # all. (The log may have had other conversations: a note names its own.)
             for kind, data, t in after.get(None, ()):
-                if noted(data) and data.get("session_id") == session_id:
+                if data.get("type") == "system" and data.get("session_id") == session_id:
                     put(kind, data, t=t)
         for e in entries:
             put("h", e, limit=16000)
@@ -2904,7 +2992,7 @@ class Daemon:
         pane that opens reads the whole log (at 100 MB: seconds, and hundreds of
         megabytes on both machines). The new log is what a daemon started now would
         write: the conversation so far from its file (the last six hundred entries),
-        then how the session stands (see standing), which no new Claude Code is there to
+        then how the session stands (LAST in KEPT), which no new Claude Code is there to
         say again; with each turn's end behind the message it ended after, for the rows
         that said how long a turn took and what it cost or why it failed, and the last
         word on each usage limit and on the goal where it was said. Readers find another
@@ -2940,16 +3028,16 @@ class Daemon:
             if uuid in after:
                 put("c", data, t=t)
         stands = dict(self.log.stands)
-        if self.said_since_model and "spawn" in stands and stands.pop("set_model, answered", None):
+        if self.said_since_model and "b spawn" in stands and stands.pop("u control_request set_model, answered", None):
             # A model the person chose, and an answer written since. Behind the history
             # the choice would read as the newer word of the two, and the box named the
             # session's model though another had written the last answer (a fallback for
             # one turn). The choice is left out: the answer says who wrote last, the
             # turn's `init` which model the session runs, and the start's line the name
             # it was chosen by, as a daemon started now would be told it.
-            stands.pop("set_model", None)
-            start = json.loads(stands["spawn"])
-            stands["spawn"] = self.log.line("b", dict(start["d"], model=self.opts.get("model")), t=start["t"])
+            stands.pop("u control_request set_model", None)
+            start = json.loads(stands["b spawn"])
+            stands["b spawn"] = self.log.line("b", dict(start["d"], model=self.opts.get("model")), t=start["t"])
         lines += list(stands.values())
         # The mode and the rest as they are now: lines of their own, since the last of
         # each kind in the log says more than that (a status of a turn under way).
@@ -3272,15 +3360,9 @@ class Daemon:
         if t == "user" and self.cut_for and msg.get("uuid") and first_text(msg.get("message")).startswith("[Request interrupted by user"):
             # No Stop of the person's: said behind the line, for when the file is read back.
             self.cut_for = False
-            self.note_behind("for_message", uuid=msg["uuid"])
-        if t == "result" or noted(msg):
-            # However it ended: a turn that failed or was stopped has a row too. And a
-            # note that no file has (another model answered, a hook failed).
-            self.turns.append((self.last_said, msg, at))
-            del self.turns[:-600]
-        elif t in ("rate_limit_event", "active_goal"):
-            # The last word on that limit, or on the goal: the one before is taken out.
-            self.said = [one for one in self.said if about(one[1]) != about(msg)] + [(self.last_said, msg, at)]
+            self.note("for_message", uuid=msg["uuid"])
+        # (How a turn ended, however it did: one that failed or was stopped has a row too.)
+        self.keep("c", msg, at)
         if t == "control_request":
             name = (msg.get("request") or {}).get("tool_name")
             self.report("blocked", "question" if name == "AskUserQuestion" else "permission")
@@ -3623,7 +3705,7 @@ class Daemon:
             stdout, stderr, code = "", str(e), 127
         stdout = shrink(stdout, None, 30000)
         stderr = shrink(stderr, None, 30000)
-        self.note_behind("bash_done", uuid=uid, out=out_uuid, stdout=stdout, stderr=stderr, code=code, ms=int((time.time() - started) * 1000))
+        self.note("bash_done", uuid=uid, out=out_uuid, stdout=stdout, stderr=stderr, code=code, ms=int((time.time() - started) * 1000))
         try:
             for mid, text in ((uid, "<bash-input>%s</bash-input>" % command),
                               (out_uuid, "<bash-stdout>%s</bash-stdout><bash-stderr>%s</bash-stderr>" % (stdout, stderr))):

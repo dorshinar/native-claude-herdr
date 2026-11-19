@@ -68,6 +68,29 @@ test('while the link is down the opening is not over', async () => {
   assert.ok(v.opening());
 });
 
+test('written once more when the pane stands at the end, or when the person went elsewhere first', async () => {
+  farSide({});
+  const a = (await realPane()).v;
+  assert.equal(a.stood(), null, 'the log is not read yet');
+  line(a, { type: 'spawn', argv: [] });
+  a.session.snapshotAt = globalThis.__held.now;
+  a.opening();
+  globalThis.__held.now += 2000;
+  const said = a.stood();
+  assert.equal(said.stood - said.end, 2000);
+  assert.equal(a.stood(), null, 'once');
+  // Another pane, whose person scrolled away while it was still being put in place.
+  farSide({});
+  const b = (await realPane()).v;
+  line(b, { type: 'spawn', argv: [] });
+  b.session.snapshotAt = globalThis.__held.now;
+  b.opening();
+  b.pos.leave();
+  const left = b.stood();
+  assert.ok(left.away && !left.stood);
+  assert.equal(b.stood(), null);
+});
+
 test('the loop names each phase once in a row, and no more than forty', async () => {
   farSide({});
   const { v } = await realPane();

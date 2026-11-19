@@ -507,7 +507,7 @@ test('tasks: "Show in conversation" closes the sheet and unfolds the agent\'s ro
   const none = { notify() {}, stop_propagation() {} };
   click(sheetView(v, theme), names.thinking(v.key, thought), none);
   assert.equal(v.open.get(names.tool(v.key, row)), undefined);
-  click(sheetView(v, theme), `${v.key}-task-show-0`, cx);
+  click(sheetView(v, theme), `${v.key}-task-show`, cx);
   assert.equal(v.sheet, null);
   assert.equal(v.open.get(names.tool(v.key, row)), true);
   // The row is on its way to the top of the view (findbar.js `bringRow`).

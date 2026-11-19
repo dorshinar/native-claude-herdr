@@ -490,27 +490,30 @@ function taskHead(v, t, task, index, open) {
 // What an agent's entry opens to: its steps as its row in the conversation has them
 // (prompt, thoughts, calls with their output, what it wrote), and its report at the end.
 function agentSteps(v, t, task, index) {
-  return v_flex()
+  return div()
     .id(`${v.key}-task-steps-${index}`)
     .w_full()
     .flex_none()
     .px(12)
     .pb(10)
-    .gap(4)
-    .child(
-      h_flex()
-        .w_full()
-        .justify_end()
-        .child(
-          textButton(`${v.key}-task-show-${index}`, 'Show in conversation', t, (_e, cx) =>
-            showInConversation(v, task.row, cx)
-          )
-        )
-    )
     .child(
       agentBody(v, task.row) ??
         div().text_size(SIZE.tiny).text_color(t.dim).child('(nothing yet)')
     );
+}
+
+// In the sheet's head, where it stays while the list goes after an agent's newest step:
+// the way to the open agent's row. (The sheet's body is drawn before its head: it says
+// which agent is open, `kept.shows`.)
+function tasksActions(v, t) {
+  const sheet = v.sheet;
+  const row = sheet.error || sheet.asleep || sheet.loading ? null : sheet.kept?.shows;
+  if (!row) return [];
+  return [
+    textButton(`${v.key}-task-show`, 'Show in conversation', t, (_e, cx) =>
+      showInConversation(v, row, cx)
+    ),
+  ];
 }
 
 // What any other entry opens to: the end of a command's output, or a report alone (an
@@ -570,6 +573,7 @@ function taskText(v, t, task, index, out) {
 function tasksSheet(v, t) {
   const kept = tasksKept(v);
   const { list, unlisted } = tasksShown(v.session.state);
+  kept.shows = null;
   if (!list.length)
     return quiet(
       t,
@@ -582,6 +586,7 @@ function tasksSheet(v, t) {
     kids.push([`head:${task.id}`, taskHead(v, t, task, index, open)]);
     if (!open) return;
     if (task.kind === 'local_agent' && task.row) {
+      kept.shows = task.row;
       kids.push([`steps:${task.id}`, agentSteps(v, t, task, index)]);
       if (task.live || task.running) {
         end = kids.length;
@@ -1841,8 +1846,8 @@ defineSheets({
     load: loadTasks,
     tick: tasksTick,
     key: tasksKey,
-    // (Empty, it is a line of words in the sheet's own frame.)
-    bare: v => tasksShown(v.session.state).list.length > 0,
+    actions: tasksActions,
+    bare: () => true,
     body: tasksSheet,
   },
   usage: {

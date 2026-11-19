@@ -363,7 +363,7 @@ test("show: the agent's row comes to the top of the view from far up the convers
   // A conversation of 160 rows: the agent is row 7, long out of the rows drawn.
   const { d, agent } = watching(steps().slice(0, 6), { rows: 160, at: 7 });
   assert.ok(!d.seen.names.includes('tool:ag'), 'not among the rows drawn');
-  d.clickOn(`${d.v.key}-task-show-0`);
+  d.clickOn(`${d.v.key}-task-show`);
   d.run(2000);
   assert.equal(d.v.sheet, null);
   assert.equal(d.first(), 'tool:ag');
@@ -382,7 +382,7 @@ test("show: the agent's row comes to the top of the view from far up the convers
 test('show: a row already among the rows drawn comes to the top where it is', () => {
   const { d, agent } = watching(steps().slice(0, 6), { rows: 30, at: 20 });
   assert.ok(d.seen.names.includes('tool:ag'));
-  d.clickOn(`${d.v.key}-task-show-0`);
+  d.clickOn(`${d.v.key}-task-show`);
   d.run(2000);
   assert.equal(d.first(), 'tool:ag');
   assert.equal(d.v.open.get(ids.tool(d.v.key, agent)), true);

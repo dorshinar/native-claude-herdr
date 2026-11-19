@@ -59,6 +59,7 @@ import {
   applyLines,
   canSendNow,
   createState,
+  cutOut,
   isBusy,
   lastOf,
   modelInUse,
@@ -1401,7 +1402,7 @@ export default class MyClaude extends View {
     r.busy = what;
     cx.notify();
     await this.attempt('Could not rewind', async () => {
-      await this.session.send(
+      const reply = await this.session.send(
         {
           op: 'rewind',
           uuid: r.uuid,
@@ -1411,13 +1412,51 @@ export default class MyClaude extends View {
         },
         90000
       );
+      // What did not go back as asked: [the words, while they are worth saying].
+      const notes = [];
+      // The files: Claude Code leaves one as it is where a link, or anything else that is
+      // no plain file, stands in its place or on its way, and answers how many
+      // (`skippedLinks`, a count; a list of them is named). Said until the next turn
+      // begins: the start that follows a rewound conversation takes any other line away.
+      const left = reply?.files?.skippedLinks;
+      const paths = Array.isArray(left) ? left.map(String) : [];
+      const count = Array.isArray(left) ? left.length : Number(left) || 0;
+      if (count > 0) {
+        const cwd = this.cwd ? `${this.cwd}/` : '';
+        const names = paths.slice(0, 3).map(f => (cwd && f.startsWith(cwd) ? f.slice(cwd.length) : f));
+        const since = this.session.state.run.since;
+        notes.push([
+          `${count} ${count === 1 ? 'file was' : 'files were'} not restored: ${
+            names.length
+              ? `${names.join(', ')}${paths.length > names.length ? '…' : ''}`
+              : 'Claude Code leaves a file as it is where a link stands in its place or on its way.'
+          }`,
+          () => !this.session.state.run.since || this.session.state.run.since === since,
+        ]);
+      }
       if (what !== 'code') {
         // The conversation ends before that message again: its words go back to the box.
+        // Whole, as the daemon read them from the session's file (`text`). The row has the
+        // log's copy, which past a length is cut in its middle: where that is all there
+        // is, the line says so while it is in the box (16,000 characters and the line
+        // "characters cut" stood there as the message, ready to be sent).
         this.forgetDrawn();
-        if (!this.composer.text().trim()) this.composer.setText(r.text, cx);
+        const whole = typeof reply?.text === 'string';
+        const back = whole ? reply.text : r.text;
+        if (!this.composer.text().trim()) {
+          this.composer.setText(back, cx);
+          const lacks = whole ? 0 : cutOut(back);
+          if (lacks)
+            notes.push([
+              `This message was too long to bring back whole: about ${tokens(lacks)} characters are missing from its middle.`,
+              () => cutOut(this.composer.text()) > 0,
+            ]);
+        }
         this.sticky();
       }
       closeSheet(this, cx);
+      if (notes.length)
+        this.errorWhile(notes.map(([text]) => text).join(' '), () => notes.some(([, stays]) => stays()));
     }, cx);
     r.busy = null;
     cx.notify();

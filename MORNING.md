@@ -6,9 +6,9 @@ LOG.md every finding, `tools/reviews/findings.md` every review finding and what 
 
 ## The Mac has today's build
 
-Installed 2026-11-19 seven times (15:00 commit 42eb1a8, 15:37 commit 0fa256c, 17:22 commit
+Installed 2026-11-19 eight times (15:00 commit 42eb1a8, 15:37 commit 0fa256c, 17:22 commit
 78e18a5, 19:22 commit 8337669, 19:29 commit a9aa03a, 20:37 commit 5a55b76, 20:57 commit
-c744e49, by the Mac's clock; `tools/install.sh`), each at a moment all your conversations
+c744e49, 21:15 commit 4af6434, by the Mac's clock; `tools/install.sh`), each at a moment all your conversations
 rested; each time `herdr-app check` passed and the live app's `errors` stayed empty. The
 fifth review pass found things in these builds (the ledger's `# Pass 5`); what the last
 build has of its fixes: Enter answers a card only when pressed alone (Ctrl+Enter approved
@@ -35,6 +35,18 @@ t55, t5s, t5v, t5w), and three zero-size stand-ins (remade by themselves). That 
 conversation sleeps with its log whole: a message wakes it, the cut check has to run
 again. Since then at most two agents work at a time and a test run uses six processes,
 not twenty-three. The ledger has the journal lines ("What ended Dor's wz-141213 turn").
+What the pane did with it was wrong in two ways, both fixed in the 21:15 build after I
+did the same to a sandbox conversation: the note under the conversation said "asleep" as
+if it had come to rest (it now says that Claude was cut off in the middle of its work,
+from outside, and that nothing is lost); and the header's cost would have stood still
+after the wake until the new Claude Code's own count had passed the old $82.64 (a killed
+Claude Code leaves no cost in the session's file, the next one counts from nothing): the
+header now goes on from what the conversation had reached.
+
+Known and not yet fixed: after the mod loads anew (an install, a start of the app) the
+pane of a long conversation stands on the bare mark for about half a minute and is at
+the conversation's end after about a minute (wz-6174: 3.9 MB of log over ssh; wz-141213
+has 8 MB). It reads the whole log from its start.
 Before it: everything of the second and third review passes, the pane as one of Herdr's
 agents, and what you asked for that day, each tried in the sandbox and in a second Herdr
 on the Mac. What you will notice:

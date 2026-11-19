@@ -684,7 +684,11 @@ function cardRuns(rows, colored) {
 const toColour = row => (row.long ? { ...row, text: '' } : row);
 
 function codeBox(v, text, lang, id) {
-  const all = kept(v, `${id}|lines`, () => cardRows(seen(text).split('\n')));
+  // (`text` may be what gives the text: asked once, when the lines are made. A call's
+  // input written out as JSON at every frame cost 7 ms a frame at 300 KB.)
+  const all = kept(v, `${id}|lines`, () =>
+    cardRows(seen(typeof text === 'function' ? text() : text).split('\n'))
+  );
   // Rows that go on with the line before are marked, in a column the others leave empty.
   const marked = kept(v, `${id}|marked`, () => all.some(row => row.more));
   const memo = kept(v, `${id}|code`, () => ({}));
@@ -848,12 +852,12 @@ function permissionBody(v, ask) {
     title = `Read ${shortPath(input.file_path ?? '', v.cwd, home)}?`;
   } else if (mcp) {
     title = `Use ${mcp.tool.replace(/[_-]+/g, ' ')} (${mcp.server})?`;
-    body = codeBox(v, JSON.stringify(input, null, 2), 'json', boxId);
+    body = codeBox(v, () => JSON.stringify(input, null, 2), 'json', boxId);
   } else {
     const d = describe({ name, input, result: null, state: 'asking' }, v.cwd, home);
     title = `Allow ${d.title}?`;
     body = Object.keys(input).length
-      ? codeBox(v, JSON.stringify(input, null, 2), 'json', boxId)
+      ? codeBox(v, () => JSON.stringify(input, null, 2), 'json', boxId)
       : null;
   }
   const why = seen(stripAnsi(req.decision_reason));

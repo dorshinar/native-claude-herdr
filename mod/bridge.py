@@ -741,8 +741,9 @@ def holder_of(session_id):
     spoil it."""
     for pid, args in processes():
         at = names_session(args, session_id)
-        # (Claude Code by its name, somewhere before the flag: the program, or a script it runs.)
-        if at > 0 and pid != os.getpid() and any("claude" in a.lower() for a in args[:at]):
+        # (Claude Code by its name, somewhere before the flag: the program, or a script it
+        # runs. One that copies the conversation writes a file of its own.)
+        if at > 0 and pid != os.getpid() and "--fork-session" not in args and any("claude" in a.lower() for a in args[:at]):
             return pid, args
     return None
 
@@ -1508,12 +1509,12 @@ class Log:
     def append(self, kind, data, limit=BIG):
         line = json.dumps({"s": 0, "t": now_ms(), "k": kind, "d": shrink(data, self.blobs, limit)}, separators=(",", ":"), ensure_ascii=False)
         try:
-            line.encode("utf-8")
+            raw = line.encode("utf-8")
         except UnicodeEncodeError:
-            line = sound(line)
+            raw = sound(line).encode("utf-8")
         with self.lock:
             self.seq += 1
-            raw = (line.replace('{"s":0,', '{"s":%d,' % self.seq, 1) + "\n").encode("utf-8")
+            raw = raw.replace(b'{"s":0,', b'{"s":%d,' % self.seq, 1) + b"\n"
             self.f.write(raw)
             self.size += len(raw)
 
@@ -1954,6 +1955,11 @@ class Daemon:
         args = arguments_of(pid)
         resumed = args[args.index("--resume") + 1:][:1] if "--resume" in args else []
         if not headless(args) or (resumed and resumed[0] not in (left.get("session_id"), (left.get("opts") or {}).get("resume"))):
+            return
+        # One whose daemon lives is another slot's (the number was used again): what a
+        # killed daemon left belongs to nobody.
+        up = parents_of(pid) or []
+        if up and any(a.endswith("bridge.py") for a in arguments_of(up[0])):
             return
         self.say("ending the Claude Code the daemon before left running (pid %d)" % pid)
         for sig, patience in ((signal.SIGTERM, 3.0), (signal.SIGKILL, 2.0)):

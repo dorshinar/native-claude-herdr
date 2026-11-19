@@ -2716,6 +2716,22 @@ class WhoElseIsOnTheConversation(unittest.TestCase):
             d.spawn(d.session_id)
             self.assertEqual(len(alive(d)), 1)
         self.assertEqual((other.poll(), elsewhere.poll()), (None, None))
+        # Another slot's Claude Code on a new conversation names none either: it is known
+        # by the daemon it belongs to, which lives.
+        daemon = subprocess.Popen([sys.executable, "-c", "import subprocess,sys,time\n"
+                                   "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)',*sys.argv[4:]],start_new_session=True)\n"
+                                   "print(p.pid,flush=True)\ntime.sleep(60)\n", "bridge.py", "serve", "another-slot", *CLAUDES],
+                                  stdout=subprocess.PIPE, text=True)
+        self.started.append(daemon)
+        its = int(daemon.stdout.readline())
+        try:
+            self.assertTrue(until(lambda: bridge.headless(bridge.arguments_of(its))))
+            d = self.slot_left_by("p3w7", "sess-p3w7", its)
+            d.spawn(d.session_id)
+            self.assertEqual((len(alive(d)), bool(bridge.arguments_of(its))), (1, True))
+        finally:
+            os.kill(its, 9)
+            daemon.stdout.close()
 
     def test_nothing_is_started_beside_a_terminal_that_has_the_conversation(self):
         terminal = self.process("claude", "--resume", "sess-p3w5")
@@ -2732,7 +2748,9 @@ class WhoElseIsOnTheConversation(unittest.TestCase):
         # A copy of it writes a file of its own: /fork starts here all the same.
         self.assertTrue(d.handle({"op": "restart", "resume": True, "fork": True, "reason": "fork"})["ok"])
         self.assertEqual((len(alive(d)), "--fork-session" in d.started[-1].argv, d.meta()["handed_off"]), (1, True, None))
-        # Once the terminal is closed the person's message starts it here.
+        # Once the terminal is closed the person's message starts it here. (A copy made of
+        # it elsewhere writes a file of its own, and holds nothing.)
+        self.process(*CLAUDES, "--resume", "sess-p3w5b", "--fork-session")
         terminal.terminate()
         terminal.wait()
         d = self.slot_left_by("p3w6", "sess-p3w5b", None)

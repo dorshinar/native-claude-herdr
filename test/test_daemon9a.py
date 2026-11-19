@@ -465,9 +465,9 @@ class StopIfYouRest(unittest.TestCase):
         d.on_message({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"id": "t1", "type": "local_bash"}]})
         self.stays(d, "work in the background")
         d.on_message({"type": "system", "subtype": "background_tasks_changed", "tasks": []})
-        d.wakes["loop"] = bridge.now_ms() + 600000
+        d.wakes.until["loop"] = bridge.now_ms() + 600000
         self.stays(d, "a schedule")
-        d.wakes.clear()
+        d.wakes.until.clear()
         self.assertEqual(d.handle(dict(self.RESTING)), {"ok": True})
         # A plain stop is what the person asked for: it ends whatever runs, as before.
         other, _ = tb.running("d9r5c")
@@ -567,7 +567,7 @@ class ALookAtHowThingsStand(unittest.TestCase):
         d.handle({"op": "status"})
         d.looked_at = time.time()  # (the daemon ran all the while)
         quiet = d.unread_for(time.time())
-        self.assertTrue(bridge.should_reap(quiet, d.state, d.pending, d.background, d.scheduled, d.detached_at))
+        self.assertTrue(bridge.should_reap(quiet, d.state, d.pending, d.background, d.wakes.scheduled, d.detached_at))
 
     def test_a_pane_that_reads_again_is_no_longer_closed(self):
         # A tab closed and opened again: its pane asks how the slot stands, and reads.

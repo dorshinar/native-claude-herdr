@@ -275,21 +275,23 @@ test("a command's wrapper is Claude Code's account of it, whatever mark it carri
     files: [],
   });
   echo(live, 'u1', PROMPT_COMMAND, HUMAN);
-  assert.deepEqual(shown(live), ['slash: /hi']);
+  // (Not marked `slash` since 5B8: a command that carries the person's mark began a turn,
+  // and "Go back" offers it as a message. See daemon10-pane.test.mjs.)
+  assert.deepEqual(shown(live), ['own: /hi']);
   // Read back from the session's file: no line of the pane's, the mark is there.
   const back = createState();
   filed(back, 'u1', PROMPT_COMMAND, HUMAN);
-  assert.deepEqual(shown(back), ['slash: /hi']);
+  assert.deepEqual(shown(back), ['own: /hi']);
   // With arguments, and in the other order Claude Code writes (its own commands).
   for (const [said, row] of [
     [
       `${PROMPT_COMMAND}\n<command-args>there, </command-args> twice</command-args>`,
-      'slash: /hi there, </command-args> twice',
+      'own: /hi there, </command-args> twice',
     ],
-    [LOCAL_COMMAND, 'slash: /color blue'],
+    [LOCAL_COMMAND, 'own: /color blue'],
     [
       '<command-message>look</command-message>\n<command-name>look</command-name>\n<skill-format>true</skill-format>',
-      'slash: /look',
+      'own: /look',
     ],
   ]) {
     const s = createState();

@@ -6,9 +6,10 @@ LOG.md every finding, `tools/reviews/findings.md` every review finding and what 
 
 ## The Mac has today's build
 
-Installed 2026-11-19 eight times (15:00 commit 42eb1a8, 15:37 commit 0fa256c, 17:22 commit
+Installed 2026-11-19 ten times (15:00 commit 42eb1a8, 15:37 commit 0fa256c, 17:22 commit
 78e18a5, 19:22 commit 8337669, 19:29 commit a9aa03a, 20:37 commit 5a55b76, 20:57 commit
-c744e49, 21:15 commit 4af6434, by the Mac's clock; `tools/install.sh`), each at a moment all your conversations
+c744e49, 21:15 commit 4af6434, 21:36 commit 75deac2, 22:38 commit 0632252, by the Mac's
+clock; `tools/install.sh`), each at a moment all your conversations
 rested; each time `herdr-app check` passed and the live app's `errors` stayed empty. The
 fifth review pass found things in these builds (the ledger's `# Pass 5`); what the last
 build has of its fixes: Enter answers a card only when pressed alone (Ctrl+Enter approved
@@ -43,10 +44,16 @@ after the wake until the new Claude Code's own count had passed the old $82.64 (
 Claude Code leaves no cost in the session's file, the next one counts from nothing): the
 header now goes on from what the conversation had reached.
 
-Known and not yet fixed: after the mod loads anew (an install, a start of the app) the
-pane of a long conversation stands on the bare mark for about half a minute and is at
-the conversation's end after about a minute (wz-6174: 3.9 MB of log over ssh; wz-141213
-has 8 MB). It reads the whole log from its start.
+Known and not yet fixed: after the mod loads anew (an install, a start of the app) your
+pane of a long conversation stood on the bare mark for a quarter of a minute and more,
+and was at the conversation's end only after about a minute. It is not the log's size
+and not the link: a copy of the wz-6174 log (3.9 MB) in a pane with props is at its end
+in 0.6 s on the cloudtop and in 1.4 s on the Mac through ssh. What is slow is particular
+to a pane without props on your window, which I may not start in a sandbox; so each pane
+now writes how its own opening went (`~/.config/herdr-app/data/my-claude/opening-<slot>.json`:
+when it was made, drawn, began, started, when the log arrived and was read, when it stood
+at the end). The next time one of your claude tabs is shown after an install or a start
+of the app, that file says where the time went.
 Before it: everything of the second and third review passes, the pane as one of Herdr's
 agents, and what you asked for that day, each tried in the sandbox and in a second Herdr
 on the Mac. What you will notice:

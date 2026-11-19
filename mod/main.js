@@ -136,6 +136,10 @@ function sweepPictures() {
 const COPIES = /^(blob-|paste-|pic-|drop-|command-)|\.(png|jpe?g|gif|webp)$/i;
 const KEPT_MS = 14 * 24 * 3600 * 1000;
 const SEEN = 'copies.json';
+// How the last copies of each pane opened, the newest last (`opening`): after a save of
+// the mod's files the app may make a pane's copy more than once, and the one that wrote
+// last is not always the one that is drawn.
+const OPENINGS = new Map();
 
 // The app's fs says nothing of a file's age (it has no `stat`). A copy the pane named
 // itself carries the time it was made in its name (`pic-<ms>-…`, `paste-<ms>-…`). The
@@ -631,6 +635,7 @@ export default class MyClaude extends View {
   }
 
   async close(cx) {
+    this.marks.closed = Date.now();
     this.rows.drop();
     this.keyboard.close();
     this.care?.close();
@@ -801,22 +806,44 @@ export default class MyClaude extends View {
 
   // …and once more when the pane first stands at the conversation's end with nothing
   // still being put in place (`stood`), or when the person went elsewhere before that
-  // (`away`). Looked at by the pane's clock: to the second.
+  // (`away`), or when neither came (`gave`); `how` is what the view said of itself then.
+  // Looked at by the pane's clock: to the second.
   stood() {
     const marks = this.marks;
-    if (!marks.end || marks.stood || marks.away) return null;
-    if (!this.pos.following) marks.away = Date.now();
-    else if (this.pos.atEnd && this.pos.settled) marks.stood = Date.now();
+    if (!marks.end || marks.stood || marks.away || marks.gave) return null;
+    // (Not of a pane no frame has drawn since: one that is not shown stands nowhere.)
+    if (this.lastRender < marks.end) return null;
+    const pos = this.pos;
+    if (!pos.following) marks.away = Date.now();
+    else if (pos.atEnd && pos.settled) marks.stood = Date.now();
+    // (Still being put in place a third of a minute on: said as it is, and no more looks.)
+    else if (Date.now() - marks.end >= 20000) marks.gave = Date.now();
     else return null;
+    marks.how = {
+      atEnd: pos.atEnd,
+      settled: pos.settled,
+      pinned: pos.pinned,
+      resting: pos.resting,
+      skip: pos.skip,
+      px: Math.round(pos.away),
+    };
     return this.sayOpening();
   }
 
   sayOpening() {
     const session = this.session;
-    const said = { ...this.marks, phases: session.phases, bytes: session.offset, lines: session.state.seq };
+    const said = Object.assign(this.marks, {
+      phases: session.phases,
+      bytes: session.offset,
+      lines: session.state.seq,
+    });
+    const copies = OPENINGS.get(this.slot) ?? [];
+    if (!copies.includes(said)) copies.push(said);
+    while (copies.length > 6) copies.shift();
+    OPENINGS.set(this.slot, copies);
     const folder = `${appHome()}/data/${MOD}`;
     fs.mkdir(folder, { recursive: true })
-      .then(() => fs.writeFile(`${folder}/opening-${this.slot}.json`, JSON.stringify(said)))
+      .then(() => fs.writeFile(`${folder}/opening-${this.slot}.json`, JSON.stringify(copies)))
       .catch(() => {});
     return said;
   }
@@ -2595,7 +2622,8 @@ export default class MyClaude extends View {
     this.prose = proseFont(this.p?.font);
     this.lastRender = Date.now();
     // (How many frames the opening took, for its record.)
-    if (!this.marks.stood && !this.marks.away) this.marks.frames = (this.marks.frames ?? 0) + 1;
+    if (!this.marks.stood && !this.marks.away && !this.marks.gave)
+      this.marks.frames = (this.marks.frames ?? 0) + 1;
     if (!this.ready) {
       this.seen = Date.now();
       this.marks.frame ??= this.seen;

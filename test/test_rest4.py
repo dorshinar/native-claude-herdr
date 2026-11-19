@@ -345,7 +345,7 @@ class TheNotesThatOnlyTheLogHas(unittest.TestCase):
 
     def test_as_they_are_said_only_those_with_something_to_say_are_kept(self):
         talk = noted_course("r4q10s")
-        said = [(uuid, d["uuid"]) for uuid, d, _ in talk.d.turns if d.get("type") == "system"]
+        said = [(uuid, d["uuid"]) for uuid, d, _ in talk.d.each if d.get("type") == "system"]
         self.assertEqual(said, NOTED)
         # (Kept each one, as a turn's end is: the last but one here.)
         each = [bridge.kept("c", d)[0] == bridge.EACH for d in (
@@ -388,7 +388,7 @@ class TheNotesThatOnlyTheLogHas(unittest.TestCase):
         # A note of the Claude Code that runs now, before anything was said to it,
         # stands behind the conversation that was read back.
         talk.says(hook("n-start-2", "SessionStart:resume"))
-        self.assertEqual([(uuid, x["uuid"]) for uuid, x, _ in d.turns if x.get("type") == "system"][-1], ("a3", "n-start-2"))
+        self.assertEqual([(uuid, x["uuid"]) for uuid, x, _ in d.each if x.get("type") == "system"][-1], ("a3", "n-start-2"))
         d = talk.again()
         self.assertEqual(notes_of(tb.log_of(d)), NOTED + [("a3", "n-start-2")])
 
@@ -443,7 +443,7 @@ class TheNotesThatOnlyTheLogHas(unittest.TestCase):
         talk.says(dict(hook("n-new", "SessionStart:clear"), session_id=talk.session))
         talk.turn()
         talk.says(hook("n-newer", "PostToolUse:Edit"))
-        self.assertEqual([(uuid, x["uuid"]) for uuid, x, _ in bridge.turns_in(d.log.path) if x.get("type") == "system"],
+        self.assertEqual([(uuid, x["uuid"]) for uuid, x, _ in bridge.each_in(d.log.path) if x.get("type") == "system"],
                          NOTED + [(None, "n-new"), ("a4", "n-newer")])
         # Each conversation has its own. Back in the first (/resume), by the same daemon:
         talk.claude.working = False

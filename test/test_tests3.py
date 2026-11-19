@@ -110,7 +110,7 @@ class WhatATurnsEndStandsBehind(unittest.TestCase):
         claude.says({"type": "result", "subtype": "success", "uuid": "r1", "num_turns": 1})
         self.assertTrue(tb.until(lambda: any(e["k"] == "c" and e["d"].get("type") == "result" for e in tb.log_of(d))))
         self.assertEqual(d.last_said, "a1")
-        self.assertEqual([(behind, line.get("type")) for behind, line, _at in d.turns], [("a1", "result")])
+        self.assertEqual([(behind, line.get("type")) for behind, line, _at in d.each], [("a1", "result")])
 
 
 # -- the start that tells Claude Code of a folder's trust ---------------------------------------------

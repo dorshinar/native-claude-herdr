@@ -7,7 +7,7 @@
 // Envelope kinds: "c" a message from Claude Code (stream-json), "u" what the pane sent,
 // "b" a note of the bridge itself, "h" a line of the session's transcript file (history).
 
-import { plural, unhidden } from './format.js';
+import { plural, tokens, unhidden } from './format.js';
 import { limitNote, retryCause } from './states.js';
 
 export function createState() {
@@ -267,6 +267,33 @@ export function cutOut(text) {
   let n = 0;
   for (const found of text.matchAll(CUTS)) n += Number(found[1]);
   return n;
+}
+
+// The words of a message are whole in the log (bridge.py `Said`), up to half a million
+// characters. Where a row's words still come cut (a longer message; a log an older helper
+// wrote, until a newer one reads the conversation back), a line under the row says so,
+// once: how much went, and where all of it is. The row's text is what Copy, a quote and
+// find take, and the line "characters cut" stands deep in a row that shows folded. (Not
+// for an agent's own words under its call: those are cut short on purpose.)
+function shownCut(state, row, at) {
+  const lacks = row && !row.parent ? cutOut(row.text) : 0;
+  if (!lacks) return;
+  add(state, {
+    id: `cut:${row.id}`,
+    kind: 'notice',
+    level: 'warning',
+    text: `This ${
+      row.kind === 'user'
+        ? 'message is shown cut'
+        : 'answer is shown cut'
+    }: about ${tokens(lacks)} characters are missing from its middle. ${
+      row.kind === 'user'
+        ? 'Claude has all of it, and "Go back" brings it back whole.'
+        : "The conversation's file on Claude's machine has all of it."
+    }`,
+    subtype: 'cut',
+    at,
+  });
 }
 
 // What a block's text is once the block ended: its own, unless that is the log's cut
@@ -760,6 +787,7 @@ function assistant(state, message, parent, at, wrapper) {
       row = blockRow(state, id, block, parent, at, false);
       if (row) row.wire = wrapper?.uuid ?? null;
       if (row) row.final = true;
+      if (row?.kind === 'text') shownCut(state, row, at);
       // Claude Code's own answer to a slash command, not the model's words.
       if (row && message.model === '<synthetic>') {
         row.synthetic = true;
@@ -776,8 +804,10 @@ function assistant(state, message, parent, at, wrapper) {
     row.final = true;
     row.streaming = false;
     row.wire = wrapper?.uuid ?? row.wire ?? null;
-    if (row.kind === 'text') row.text = wholeText(row.text, block.text);
-    else if (row.kind === 'thinking') {
+    if (row.kind === 'text') {
+      row.text = wholeText(row.text, block.text);
+      shownCut(state, row, at);
+    } else if (row.kind === 'thinking') {
       row.text = wholeText(row.text, block.thinking);
       if (!row.ms) row.ms = Math.max(0, at - (row.at ?? at));
     } else if (row.kind === 'tool') {
@@ -1106,7 +1136,13 @@ function user(state, d, at, historical) {
       text: `${command.startsWith('/') ? command : `/${command}`}${args ? ` ${args}` : ''}`,
       images: [],
       at,
-      slash: true,
+      // A command Claude Code carried out itself (/compact, /color) is none to go back to.
+      // One that sent Claude a prompt (a skill, a project command) began a turn as a
+      // message does, with a checkpoint of the files: Claude Code's account of it carries
+      // the mark its message went out with (2.1.328, live and in the session's file), and
+      // "Go back" offers it as it offers a message (seen with 2.1.328: the files went
+      // back, the conversation ended before it, "/name …" stood in the box again).
+      slash: d.origin?.kind !== 'human',
     });
   }
   const bashIn = wrapped(trimmed, 'bash-input');
@@ -1245,7 +1281,7 @@ function placeUser(state, m) {
     touch(had);
     return had;
   }
-  return add(state, {
+  const row = add(state, {
     id,
     kind: 'user',
     uuid: m.uuid ?? null,
@@ -1257,6 +1293,14 @@ function placeUser(state, m) {
     slash: Boolean(m.slash),
     bash: Boolean(m.bash),
   });
+  shownCut(state, row, m.at);
+  // Claude Code's file keeps "/compact" behind the compaction it asked for, with the time
+  // it was typed: read back, the command stood under "Conversation compacted", and live
+  // above it (the pane has the command's row from the moment it is sent).
+  const above = state.items[state.items.length - 2];
+  if (m.slash && above?.kind === 'compact' && m.at < above.at)
+    state.items.splice(-2, 2, row, above);
+  return row;
 }
 
 // What is said of a turn nobody typed, by what woke it.
@@ -2247,7 +2291,7 @@ function fromPane(state, d, at) {
       state.run.state === 'requires_action';
     if (busy) state.queue.push(entry);
     else {
-      add(state, {
+      const row = add(state, {
         id: `user:${d.uuid}`,
         kind: 'user',
         uuid: d.uuid,
@@ -2257,6 +2301,7 @@ function fromPane(state, d, at) {
         at,
         delivery: 'sending',
       });
+      shownCut(state, row, at);
       begin(state, at);
     }
     return;
@@ -2570,6 +2615,12 @@ function fromBridge(state, d, at) {
       run.state = 'stopped';
       return;
     }
+    case 'loop_lost':
+      // A loop that paces itself goes on by its next wake-up, and the Claude Code that had
+      // it is gone: no other takes it over. The daemon says so once, as that one ends (or
+      // from the session's file, when it was not there to see it); the row stays behind
+      // its message. (The loop's last row still reads "Wake up … in 20m".)
+      return void note(state, at, 'warning', loopLost(d.prompt), 'loop');
     case 'bridge_exit': {
       // The daemon is over, Claude Code with it (said or not: a machine that restarted
       // says nothing), and so is a `!` command, which the daemon runs itself.
@@ -2591,6 +2642,22 @@ function fromBridge(state, d, at) {
     }
     default:
   }
+}
+
+// What the person lost with a loop that stopped, and the way back: its command sent
+// again. Named when it is the loop's own line (Claude names it in each wake-up it sets:
+// anything else sent again would run once and start no loop) and short enough for a row.
+function loopLost(prompt) {
+  const command =
+    typeof prompt === 'string' &&
+    /^\/loop(\s|$)/.test(prompt) &&
+    prompt.length <= 200 &&
+    !prompt.includes('\n')
+      ? prompt
+      : null;
+  return `The loop stopped: its next wake-up was lost when Claude Code stopped or was restarted. To start it again, send${
+    command ? `: ${unhidden(command)}` : ' its /loop command again.'
+  }`;
 }
 
 // -- transcript history -------------------------------------------------------------------------

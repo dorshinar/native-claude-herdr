@@ -49,7 +49,7 @@ import {
   slashQuery,
   stepHistory,
 } from './input.js';
-import { isBusy, shownMode } from './store.js';
+import { autoOff, isBusy, shownMode } from './store.js';
 import { ansiRuns } from './tools.js';
 import { upload } from './transport.js';
 import { MOD, SIZE, alpha, icon } from './ui.js';
@@ -574,17 +574,24 @@ export class Composer {
     );
   }
 
-  // Shift+Tab: the next mode. `bypass: false` passes over the mode that asks nothing (a
-  // scripted step never lands there). Auto is a step only where the model in use takes
-  // it: asked of another, it is refused, the mode stays and the walk never gets past it.
-  cycleMode(cx, { bypass = true } = {}) {
-    const models = this.session.state.models ?? [];
+  // Whether auto mode is offered, in the walk and in the list alike: where the model in
+  // use takes it (before one is known: where any does), and Claude Code has not refused
+  // it for this model. Asked of another it is refused: the mode stays, and the walk
+  // would never get past it.
+  offersAuto() {
+    const s = this.session.state;
     const current = this.currentModel();
+    const taken = current
+      ? Boolean(current.supportsAutoMode)
+      : (s.models ?? []).some(m => m.supportsAutoMode);
+    return taken && !autoOff(s);
+  }
+
+  // Shift+Tab: the next mode. `bypass: false` passes over the mode that asks nothing (a
+  // scripted step never lands there).
+  cycleMode(cx, { bypass = true } = {}) {
     return this.v.setMode(
-      nextMode(shownMode(this.session.state), {
-        bypass,
-        auto: current ? Boolean(current.supportsAutoMode) : models.some(m => m.supportsAutoMode),
-      }),
+      nextMode(shownMode(this.session.state), { bypass, auto: this.offersAuto() }),
       cx
     );
   }
@@ -1244,12 +1251,11 @@ export class Composer {
     const hasText =
       !this.search && (Boolean(this.text().trim()) || this.files.length > 0);
 
+    // (The mode in force is always among them, whatever the list of models says of it.)
     const modeRows = () =>
       Object.entries(MODES)
         .filter(
-          ([key]) =>
-            key !== 'dontAsk' &&
-            (key !== 'auto' || (s.models ?? []).some(x => x.supportsAutoMode))
+          ([key]) => key !== 'dontAsk' && (key !== 'auto' || key === modeKey || this.offersAuto())
         )
         .map(([key, def]) => ({
           key,

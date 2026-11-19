@@ -1127,8 +1127,10 @@ export default class MyClaude extends View {
       got.ok || got.recorded
         ? { subtype: 'success', request_id: id, response: got.data ?? {} }
         : { subtype: 'error', request_id: id, error: whyNot(got) };
-    // (A model change that failed can name the model in force: the store keeps it.)
+    // (A model change that failed can name the model in force, and a refusal says why
+    // in a word: the store keeps both.)
     if (got.model) response.model = got.model;
+    if (got.code) response.error_code = got.code;
     apply(state, { k: 'c', d: { type: 'control_response', response } });
     return got;
   }

@@ -157,3 +157,85 @@ test('a plan card takes two fifths of the pane, or the room there is', async () 
   v.viewH = 110;
   assert.equal(max(), 140);
 });
+
+// -- the mode list offers what the model in use takes ------------------------------------------------
+
+const { REFUSED } = await import('./stubs/far.mjs');
+const { apply } = await import('../mod/store.js');
+
+// A pane whose list of models has one that takes auto mode (opus) and one that does not.
+async function withModels(model, control = {}) {
+  const far = farSide({ control });
+  const { v, cx } = await realPane();
+  const s = v.session.state;
+  apply(s, { s: 1, t: 1, k: 'c', d: { type: 'system', subtype: 'init', permissionMode: 'default', model } });
+  s.models = [
+    { value: 'default', displayName: 'Default', resolvedModel: 'claude-old-1' },
+    { value: 'opus', displayName: 'Opus', resolvedModel: 'claude-opus-9', supportsAutoMode: true },
+  ];
+  // The modes the list under the box offers, read from what it draws when opened.
+  const offered = () => {
+    const c = v.composer;
+    let rows = null;
+    const options = c.options.bind(c);
+    c.options = (t, list, onPick) => {
+      rows = list.map(row => row.key);
+      return options(t, list, onPick);
+    };
+    c.picker = 'mode';
+    c.render(v.t);
+    c.picker = null;
+    c.options = options;
+    return rows;
+  };
+  return { v, cx, s, far, offered };
+}
+
+test('the mode list offers auto only where the model in use takes it, as Shift+Tab does', async () => {
+  const old = await withModels('claude-old-1');
+  assert.deepEqual(old.offered(), ['default', 'acceptEdits', 'plan', 'bypassPermissions']);
+  const opus = await withModels('claude-opus-9');
+  assert.ok(opus.offered().includes('auto'));
+  // The mode in force is in the list whatever the list of models says of it.
+  old.s.session.mode = 'auto';
+  assert.ok(old.offered().includes('auto'));
+});
+
+test('auto mode that Claude Code refused is not offered again, until the model is another', async () => {
+  const refusal = REFUSED('Auto mode is not available for this model', 'auto_mode_model');
+  const p = await withModels('claude-opus-9', { set_permission_mode: refusal });
+  assert.ok(p.offered().includes('auto'));
+  await p.v.setMode('auto', p.cx);
+  assert.equal(p.v.error, 'Mode not changed: Auto mode is not available for this model');
+  assert.equal(p.offered().includes('auto'), false, 'the list');
+  // Nor is it a step of the walk: after plan comes the first mode again.
+  p.s.session.mode = 'plan';
+  p.far.asked.length = 0;
+  await p.v.composer.cycleMode(p.cx, { bypass: false });
+  assert.deepEqual(
+    p.far.asked.map(a => a.request?.mode),
+    ['default']
+  );
+  // Another model: what was said of the last one does not hold for it.
+  p.s.session.model = 'claude-opus-10';
+  p.s.models[1].resolvedModel = 'claude-opus-10';
+  assert.ok(p.offered().includes('auto'));
+  // A refusal for another reason (a mode that does not exist) hides nothing.
+  const other = await withModels('claude-opus-9', { set_permission_mode: REFUSED('no', 'invalid_mode') });
+  await other.v.setMode('auto', other.cx);
+  assert.ok(other.offered().includes('auto'));
+});
+
+test("the log's own copy of the refusal says the same: another pane of the conversation stops offering auto too", async () => {
+  const p = await withModels('claude-opus-9');
+  const log = (k, d) => apply(p.s, { s: p.s.seq + 1, t: Date.now(), k, d });
+  log('u', { type: 'control_request', request_id: 'm1', request: { subtype: 'set_permission_mode', mode: 'auto' } });
+  log('c', {
+    type: 'control_response',
+    response: { subtype: 'error', request_id: 'm1', error: 'not for this account', error_code: 'auto_mode_unavailable' },
+  });
+  assert.equal(p.offered().includes('auto'), false);
+  // Claude Code started again: the next one may take it.
+  log('b', { type: 'exit', code: 0 });
+  assert.ok(p.offered().includes('auto'));
+});

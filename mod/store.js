@@ -1754,9 +1754,16 @@ function controlResponse(state, resp) {
   if (asked === 'set_permission_mode') {
     const wanted = state.session.pendingMode;
     state.session.pendingMode = null;
-    if (resp.subtype !== 'success') return;
+    if (resp.subtype !== 'success') {
+      // Auto mode refused for what the session is (its model, its account, its settings):
+      // kept with the model it was refused under, so that it is not offered again (`autoOff`).
+      if (/^auto_mode/.test(resp.error_code ?? ''))
+        state.session.autoRefused = { code: resp.error_code, model: state.session.model ?? null };
+      return;
+    }
     const mode = PERMISSION_MODES.has(r?.mode) ? r.mode : wanted;
     if (PERMISSION_MODES.has(mode)) state.session.mode = mode;
+    if (mode === 'auto') state.session.autoRefused = null;
     return;
   }
   if (!answered) return;
@@ -1906,9 +1913,10 @@ function gone(state, at, unseen = false) {
   }
   state.asks = [];
   state.waiting.clear();
-  // Nothing is pending for a process that is gone.
+  // Nothing is pending for a process that is gone, and what it refused the next may take.
   state.session.pendingMode = null;
   state.session.pendingModel = null;
+  state.session.autoRefused = null;
   for (const tool of state.tools.values()) {
     if (
       !tool.result &&
@@ -2182,6 +2190,13 @@ export function lastOf(state, kind) {
 // (the daemon, which stays up for background work, counts the same way).
 export function ownBackground(state) {
   return (state.background ?? []).filter(task => !task?.ambient && !task?.off_host);
+}
+
+// True when Claude Code refused auto mode for the session as it is now: the refusal stands
+// while the model it was said under is the one in use.
+export function autoOff(state) {
+  const refused = state.session.autoRefused;
+  return Boolean(refused) && refused.model === (state.session.model ?? null);
 }
 
 // The permission mode the controls show: the one asked for while its answer is out, else

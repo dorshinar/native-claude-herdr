@@ -240,13 +240,13 @@ class ACommandThatWakesClaudeCode(unittest.TestCase):
         tb.apart(lambda: d.run_shell({"command": "echo one", "uuid": "sh1"}), lambda: d.run_shell({"command": "echo two", "uuid": "sh2"}))()
         self.assertEqual((len(d.started), len(tb.notes(d, "bash_done")), tb.notes(d, "error")), (2, 2, []))
 
-    def test_a_folder_nobody_trusted_and_a_conversation_held_elsewhere_start_nothing(self):
-        # (The command is the person's own and runs; Claude Code is not there to be told.)
+    def test_a_folder_nobody_trusted_starts_nothing(self):
+        # (Nor does the command run there: a message would not be taken. See test_daemon8, 4V4.)
         d = self.a_conversation("d7e3c", trusted=False)
         d.spawn(d.session_id)
         self.assertEqual((d.state, d.wants_trust), ("stopped", "sess-d7e3c"))
         d.run_shell({"command": "echo now", "uuid": "sh1"})
-        self.assertEqual((d.started, self.order(d), len(tb.notes(d, "untrusted"))), ([], ["bash", "bash_done", "error"], 1))
+        self.assertEqual((d.started, [kind for kind in self.order(d) if kind.startswith("bash")], d.wants_trust), ([], [], "sess-d7e3c"))
 
     def test_a_claude_code_that_runs_is_not_started_again(self):
         d = self.a_conversation("d7e3d")

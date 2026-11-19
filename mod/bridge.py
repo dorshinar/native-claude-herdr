@@ -3927,11 +3927,9 @@ class Daemon:
                 return {"ok": True, "again": True}
             # (That may wait for a start under way, and a stop may come meanwhile: a
             # message handed over then would go to a Claude Code that is ended next.)
-            refused = self.starts(self.wake)
+            refused = self.woken()
             if refused:
                 return refused
-            if self.wants_trust:
-                return {"ok": False, "error": "this folder is not trusted yet: answer the question in the pane first"}
             # Noted before the write, taken back when the write fails: the message can
             # then be sent again.
             if uuid:
@@ -3956,6 +3954,20 @@ class Daemon:
                 self.turn = True
                 self.save()
             return {"ok": True}
+
+    def woken(self):
+        """Claude Code is there to take what the person sends, a message or a "!"
+        command, started again when it had gone (see wake): None. Or what is answered
+        instead, with the reason: the daemon is ending, the conversation is held
+        somewhere else (a terminal has it, or another Claude Code), or the folder's
+        question waits. One answer for both: a "!" command ran in those states all the
+        same, with no Claude Code to tell and its row in a log the pane does not show
+        there (the question covers it, and the start that follows reads the
+        conversation back over it)."""
+        refused = self.starts(self.wake)
+        if not refused and self.wants_trust:
+            refused = {"ok": False, "error": "this folder is not trusted yet: answer the question in the pane first"}
+        return refused
 
     def wake(self):
         """Claude Code is gone but its daemon lives (it exited, or was stopped): a message
@@ -4103,18 +4115,18 @@ class Daemon:
         command = cmd.get("command") or ""
         # One that comes while Claude Code is being started (sent to a pane that slept,
         # it wakes the daemon and is the first thing to reach it) waits for the start, as
-        # a message does (see write): its row stood before the conversation, which is
-        # read back first.
-        if self.state == "starting" and not self.up.is_set():
-            self.up.wait(45)
-        # One for a Claude Code that has ended (it left by itself: the pane says that the
-        # next message starts it again) wakes it, as a message does: the command ran, its
-        # row stood above the conversation that the next message's start read back, and
-        # Claude Code was never told of it. (Not where the folder's question waits, or
-        # the conversation is open elsewhere: there the command runs, and says that
-        # Claude Code was not told.)
-        if self.state == "exited" and not self.running():
-            self.starts(self.wake)
+        # a message does: its row stood before the conversation, which is read back
+        # first. One for a Claude Code that has ended (it left by itself: the pane says
+        # that the next message starts it again) wakes it, as a message does: the
+        # command ran, its row stood above the conversation that the next message's
+        # start read back, and Claude Code was never told of it. And where a message is
+        # not taken it does not run (see woken). The command was answered that before
+        # it came here (see handle): this is for what changed since, and the answer was
+        # yes, so the log says it.
+        refused = self.woken()
+        if refused:
+            self.note("error", text="`!%s` was not run: %s" % (command, refused["error"]))
+            return
         uid = cmd.get("uuid") or hashlib.sha1(("%s%s" % (command, time.time())).encode()).hexdigest()[:32]
         out_id = hashlib.sha1((uid + ":out").encode()).hexdigest()
         out_uuid = "%s-%s-4%s-8%s-%s" % (out_id[:8], out_id[8:12], out_id[13:16], out_id[17:20], out_id[20:32])
@@ -4171,6 +4183,12 @@ class Daemon:
         if self.stopping and op in ("bash", "restart", "rewind", "trust"):
             return {"ok": False, "error": GOING}
         if op == "bash":
+            # Answered before it runs, as a message is: where that would not be taken
+            # the command does not run, and the pane says why beside the line, which
+            # it puts back into the box.
+            refused = self.woken()
+            if refused:
+                return refused
             threading.Thread(target=self.run_shell, args=(cmd,), daemon=True).start()
             return {"ok": True}
         if op == "control":

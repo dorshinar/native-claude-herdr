@@ -273,6 +273,51 @@ test('a stand-in that cannot make its fifo ends with 1, and no process of it sta
   }
 });
 
+test("the feed looks for the fifo and then writes: a stand-in that ends in between leaves no plain file of its name with the lines in it, and the feed answers 3", async () => {
+  const s = scene();
+  try {
+    mkdirSync(s.folder, { recursive: true });
+    const fifo = join(s.folder, 'p1');
+    execFileSync('mkfifo', [fifo]);
+    writeFileSync(`${fifo}.pid`, `${process.pid}\n`);
+    // The feed reads the number with `cat`: one of the test's own, first on its PATH,
+    // takes the fifo away at that moment, as a stand-in that ends just then does.
+    const bin = join(s.home, 'bin');
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, 'cat'),
+      '#!/bin/sh\nmv "${1%.pid}" "${1%.pid}.was"\nexec /bin/cat "$@"\n',
+      { mode: 0o755 }
+    );
+    const told = spawnSync('sh', ['-c', FEED, 'sh', 'p1', 't nobody hears'], {
+      env: { ...s.env, PATH: `${bin}:${process.env.PATH}` },
+      timeout: 15000,
+    });
+    assert.equal(existsSync(`${fifo}.was`), true, 'the fifo was not taken away');
+    assert.equal(existsSync(fifo), false, 'a plain file of its name stayed');
+    assert.equal(told.status, 3);
+  } finally {
+    s.over();
+  }
+});
+
+test('a feed whose write fails while the fifo is there (it may not write to it) answers what the shell said of it: neither "told" nor "no fifo"', async () => {
+  const s = scene();
+  try {
+    mkdirSync(s.folder, { recursive: true });
+    const fifo = join(s.folder, 'p1');
+    execFileSync('mkfifo', ['-m', '400', fifo]);
+    writeFileSync(`${fifo}.pid`, `${process.pid}\n`);
+    const told = s.feed('p1', 't not written');
+    assert.equal(told.error, undefined);
+    assert.notEqual(told.status, 0);
+    assert.notEqual(told.status, 3);
+    assert.equal(existsSync(fifo), true);
+  } finally {
+    s.over();
+  }
+});
+
 test("the script itself is its terminal's first process throughout: it is the one that changes folder, and the one its number names", async t => {
   if (!existsSync('/proc/self/cwd')) return t.skip('no /proc here');
   const s = scene();

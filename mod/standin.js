@@ -97,6 +97,9 @@ export const MAKE = 2;
 // it, the stand-in lives after all (the number is not the last word: a machine may hide
 // its processes from this shell), else it is gone, which is answered like a fifo that
 // is not there (3). A stand-in of an earlier build wrote no number: fed as before.
+// A stand-in that ends between the look for its fifo and the write takes the fifo away:
+// the shell then makes a plain file of that name for the lines, which nobody reads. That
+// file is taken away again, and the answer is 3.
 export const FEED = [
   'f="${XDG_STATE_HOME:-$HOME/.local/state}/my-claude/agents/$1"; shift',
   '[ -p "$f" ] || exit 3',
@@ -107,9 +110,12 @@ export const FEED = [
   '  wait "$w"; r=$?',
   '  kill "$k" 2>/dev/null',
   '  [ "$r" -eq 0 ] || exit 3',
-  '  exit 0',
+  'else',
+  '  printf \'%s\\n\' "$@" > "$f" || exit',
   'fi',
-  'printf \'%s\\n\' "$@" > "$f"',
+  '[ -p "$f" ] && exit 0',
+  '[ -f "$f" ] && rm -f "$f"',
+  'exit 3',
 ].join('\n');
 
 const plainLine = (text, max) =>

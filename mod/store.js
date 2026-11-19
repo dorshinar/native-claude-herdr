@@ -65,6 +65,7 @@ export function createState() {
       stoppingBy: null, // the request that last asked for a Stop (its refusal takes `stopping` back)
       handedOff: null, // where the conversation went on ("terminal"), until it is started here again
       daemonEnded: false, // the daemon wrote its last line: nothing follows in this log
+      cut: false, // the daemon ended without a word while a turn was under way
     },
     usage: {
       cost: 0,
@@ -2556,9 +2557,13 @@ function fromBridge(state, d, at) {
       run.state = 'stopped';
       return;
     }
-    case 'bridge_exit':
+    case 'bridge_exit': {
       // The daemon is over, Claude Code with it (said or not: a machine that restarted
       // says nothing), and so is a `!` command, which the daemon runs itself.
+      // Over in the middle of a turn, with no word of Claude Code's end before it: both
+      // were ended from outside (the machine took their terminal for its memory, or
+      // restarted). The person did not stop anything, and is told so.
+      const cut = run.state === 'running' || run.state === 'requires_action';
       gone(state, at, run.state !== 'exited');
       for (const row of state.items) {
         if (row.kind !== 'bash' || !row.running) continue;
@@ -2568,7 +2573,9 @@ function fromBridge(state, d, at) {
       }
       run.state = 'stopped';
       run.daemonEnded = true;
+      run.cut = cut;
       return;
+    }
     default:
   }
 }

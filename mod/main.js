@@ -101,6 +101,10 @@ const BUDGET_MS = 22; // of a frame's time for the transcript's rows
 // each time is one process started on Claude's machine (two a minute at most).
 const LOOK_AGAIN_MS = 30000;
 const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
+// Under a conversation whose helper and Claude Code were ended from outside in the middle
+// of a turn. "Asleep" would read as if it had come to rest by itself.
+const CUT_OFF =
+  "Claude was cut off in the middle of its work: the pane's helper was ended from outside (the machine was short of memory, or restarted). Nothing of the conversation is lost. Send a message to go on.";
 // How far into its life a pane opened without props still waits for the app's list of
 // terminals before it makes up a conversation for a tab nothing is kept of (`early`).
 const LISTS_MS = 5000;
@@ -2409,7 +2413,9 @@ export default class MyClaude extends View {
         ? `Claude Code did not start: ${s.run.exit.error}`
         : handedOff
           ? `This conversation went to a terminal. ${BACK_BY_MESSAGE}`
-          : 'This conversation is asleep. Send a message to wake it.';
+          : s.run.cut
+            ? CUT_OFF
+            : 'This conversation is asleep. Send a message to wake it.';
     return v_flex()
       .id(`${this.key}-stopped`)
       .w_full()

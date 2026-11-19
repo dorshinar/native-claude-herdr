@@ -251,7 +251,7 @@ class Clean(unittest.TestCase):
         self.assertEqual(changes[:2], [("doc.set", "my-claude"), ("doc.set", "herdr-app")])
         self.assertEqual({m for m, _ in changes[2:]}, {"terminal.kill"})
         switch = state["docs"]["my-claude"]["doc"]["agent"]
-        self.assertEqual((switch["off"], switch["why"]), (True, "stand-in blocks taken out with tools/standin-clean.py"))
+        self.assertEqual((switch["off"], switch["why"]), (True, "the terminals that stand for Claude panes were taken out with tools/standin-clean.py"))
         self.assertGreater(switch["at"], 1.7e12)  # milliseconds, as the panes show it
         last = out.strip().splitlines()[-1]
         self.assertIn("/agent on", last)

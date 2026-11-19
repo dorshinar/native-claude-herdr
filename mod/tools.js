@@ -105,7 +105,9 @@ export function resultImages(result) {
 
 // An "mcp__server__tool" name in its two parts, or null.
 export function mcpName(name) {
-  const m = /^mcp__(.+?)__(.+)$/.exec(name ?? '');
+  // (A name has no line break. Asked first: the pattern stops at one, and would try
+  // every "__" of a long name before it.)
+  const m = /[\n\r\u2028\u2029]/.test(name ?? '') ? null : /^mcp__(.+?)__(.+)$/.exec(name ?? '');
   return m
     ? { server: m[1].replace(/^plugin_/, '').replace(/_/g, ' '), tool: m[2] }
     : null;
@@ -268,6 +270,7 @@ export function describe(row, cwd, home) {
       text: resultText(row.result),
     };
   }
+  if (steppedAside(row)) d.meta = 'the result comes in a later turn';
   for (const key of ['title', 'detail', 'meta'])
     d[key] = typeof d[key] === 'string' ? d[key] : oneLine(d[key] ?? '', 200);
   // What unfolding it reads as text is text: a call refused for a value of the wrong kind
@@ -280,6 +283,14 @@ export function describe(row, cwd, home) {
   return d;
 }
 
+// A call that stepped aside for a message the person sent now (today a search or a
+// fetch): it is answered at once with a note for Claude, `detachedToolCall` in the place
+// of what the tool found, and goes on; its result reaches Claude in a later turn. The
+// row says so and shows the note: there is nothing else to read an answer from. (It does
+// not say "still running": live, nothing tells the pane when the result came. Read back
+// from the session's file, the result is there and becomes the row's answer: store.js.)
+const steppedAside = row => row.result?.structured?.detachedToolCall === true;
+
 // How many a search found, as its line says it. Not all of them listed (`cut`): "100 of
 // 342 files" when the whole count is known (`over`: it is at least that), else "first 100
 // files". `timedOut`: the search stopped at its time limit, there may be more.
@@ -287,10 +298,22 @@ export function describe(row, cwd, home) {
 // sentence on a line of its own before them when it ran out of time, a note in brackets
 // after them when only a page is listed. Neither is a result: { text, timedOut, paged }.
 const OUT_OF_TIME = /^The search stopped before it finished[^\n]*(?:\n+|$)/;
-const PAGE_NOTE = /\s*\[Showing results with pagination = [^\]\n]*\]\s*$/;
+const PAGE_NOTE = '[Showing results with pagination = ';
+// Where that note begins at a text's end, with the blanks before it; -1 without one.
+// (Looked for from the end, by hand: a pattern that begins with "any blanks" tries every
+// blank of the text, and gives each run of them up at its end.)
+function pageNoteAt(text) {
+  const end = text.trimEnd();
+  if (!end.endsWith(']')) return -1;
+  // The note has no "]" and no line break inside: it begins after the last of those.
+  const before = Math.max(end.lastIndexOf(']', end.length - 2), end.lastIndexOf('\n'));
+  const at = end.indexOf(PAGE_NOTE, before + 1);
+  return at < 0 ? -1 : end.slice(0, at).trimEnd().length;
+}
 function searchSaid(text) {
   const rest = text.replace(OUT_OF_TIME, '');
-  return { text: rest.replace(PAGE_NOTE, ''), timedOut: rest !== text, paged: PAGE_NOTE.test(rest) };
+  const note = pageNoteAt(rest);
+  return { text: note < 0 ? rest : rest.slice(0, note), timedOut: rest !== text, paged: note >= 0 };
 }
 
 function foundCount(count, word, many, { cut, total, over, timedOut } = {}) {
@@ -306,8 +329,9 @@ function foundCount(count, word, many, { cut, total, over, timedOut } = {}) {
 function describeCall(row, cwd, home) {
   const short = path => shortPath(path, cwd, home);
   const input = row.input && typeof row.input === 'object' ? row.input : {};
+  const aside = steppedAside(row);
   const s =
-    row.result?.structured && typeof row.result.structured === 'object'
+    row.result?.structured && typeof row.result.structured === 'object' && !aside
       ? row.result.structured
       : null;
   const text = resultText(row.result);
@@ -323,7 +347,7 @@ function describeCall(row, cwd, home) {
   const failed = row.state === 'error';
   // Answered with what was asked for (not an error, not a refusal): only then is the text
   // of an answer that has no structured form (an agent's own calls) read for what it says.
-  const ran = row.state === 'done' && Boolean(row.result) && !row.result.isError;
+  const ran = row.state === 'done' && Boolean(row.result) && !row.result.isError && !aside;
   switch (row.name) {
     case 'Bash': {
       const out = s
@@ -792,10 +816,11 @@ function describeCall(row, cwd, home) {
     case 'Skill': {
       // What the skill told Claude follows the call as a message of its own (`row.loaded`):
       // its first line names the skill's folder, its last repeats the arguments.
-      const loaded = String(row.loaded ?? '')
-        .replace(/^Base directory for this skill: [^\n]*\n+/, '')
-        .replace(/\n+ARGUMENTS: [\s\S]*$/, '')
-        .trim();
+      // (Cut at the arguments by hand: a pattern that begins with "any line breaks"
+      // tries each run of a text's blank lines.)
+      const told = String(row.loaded ?? '').replace(/^Base directory for this skill: [^\n]*\n+/, '');
+      const args = told.indexOf('\nARGUMENTS: ');
+      const loaded = (args < 0 ? told : told.slice(0, args)).trim();
       const all = loaded ? loaded.split('\n') : [];
       // A skill can run to hundreds of lines: its beginning says what it is.
       const SHOWN = 60;
@@ -1137,11 +1162,17 @@ export function deniedReason(row) {
   if (by.startsWith('user')) return '';
   const said = String(row.deniedWhy ?? '') || errorText(row);
   if (/^The user /.test(said)) return '';
-  // Claude Code's sentence to the model, without the advice that follows it.
-  const first = said
-    .split(/\s+IMPORTANT:/)[0]
-    .replace(/^Permission to use \S+(?: with command [\s\S]*?)? has been denied(?: because)?\s*/, '')
-    .replace(/[.\s]+$/, '');
+  // Claude Code's sentence to the model, without the advice that follows it, nor the
+  // dots and blanks at its end. (Cut by hand at both: a pattern that begins or ends with
+  // "any blanks" tries every run of them in the text.)
+  const advice = said.search(/\sIMPORTANT:/);
+  const sentence = (advice < 0 ? said : said.slice(0, advice)).replace(
+    /^Permission to use \S+(?: with command [\s\S]*?)? has been denied(?: because)?\s*/,
+    ''
+  );
+  let end = sentence.length;
+  while (end > 0 && /[.\s]/.test(sentence[end - 1])) end -= 1;
+  const first = sentence.slice(0, end);
   if (first)
     return `Refused: ${oneLine(first.replace(/^Claude Code is running in /, 'Claude Code is in '), 220)}`;
   return REFUSERS[by] ?? '';

@@ -1,8 +1,22 @@
 // Cuts an assistant's text into the parts the pane draws differently: prose (the native
 // markdown view), fenced code, mermaid diagrams, text figures and GitHub alerts. Pure.
 
-const FENCE = /^( {0,3})(`{3,}|~{3,})\s*([^\s`]*)[^`]*$/;
-const ALERT = /^ {0,3}>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i;
+// The line that opens a fenced block: up to three spaces, three or more "`" or "~", the
+// language's name, and no "`" after that. [line, indent, marks, name], or null. (Read by
+// hand: a pattern for it shares a long line out between its parts in every way there
+// is before it gives up, and so did `(.*)$` at an alert's end, which stops at a lone
+// carriage return.)
+function fenceOf(line) {
+  let from = 0;
+  while (from < 3 && line[from] === ' ') from += 1;
+  const mark = line[from];
+  if (mark !== '`' && mark !== '~') return null;
+  let to = from;
+  while (line[to] === mark) to += 1;
+  if (to - from < 3 || line.includes('`', to)) return null;
+  return [line, line.slice(0, from), line.slice(from, to), /^\s*(\S*)/.exec(line.slice(to))[1]];
+}
+const ALERT = /^ {0,3}>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*([^\n]*)$/i;
 const DIAGRAMS = new Set(['mermaid', 'mmd']);
 
 // Returns [{ type: "md" | "code" | "mermaid" | "figure" | "alert", text, raw?, lang?, open?, level? }].
@@ -21,7 +35,7 @@ export function segments(text) {
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
-    const fence = FENCE.exec(line);
+    const fence = fenceOf(line);
     if (fence) {
       const [, indent, marks, info] = fence;
       const lang = info.toLowerCase();
@@ -118,6 +132,20 @@ export function hardBreaks(text) {
 // leave nothing on screen. It becomes a link with the picture's words, which the pane's
 // own opener takes. Not inside code (a span, an indented block), where it is text about
 // markdown, and only what is a picture: "![a][b]" needs its "[b]:" line to be one.
+//
+// A picture's words have no "[" in them, its address no blank and brackets only in pairs
+// ("…/Tree_(graph).png"), a tag no "<": each ends before the next one begins, so a line
+// is read once however many it has. (Words up to any "]" and an address up to any ")"
+// were read from every "![" to the line's end: 9 s for 30,000 of them in one line.)
+const ADDRESS = String.raw`(?:[^()\s]|\([^()\s]*\))+`;
+const TITLE = String.raw`(?:\s+"[^"\n]*")?`;
+const LINKED_PICTURE = new RegExp(
+  String.raw`\[!\[([^[\]\n]*)\]\(${ADDRESS}${TITLE}\)\]\((${ADDRESS})\)`,
+  'g'
+);
+const PICTURE = new RegExp(String.raw`!\[([^[\]\n]*)\]\((${ADDRESS})${TITLE}\)`, 'g');
+const NAMED_PICTURE = /!(\[([^[\]\n]+)\]\[([^\]\n]*)\])/g;
+const IMG = /<img\b[^<>]*>/gi;
 export function pictureLinks(text) {
   const source = String(text ?? '');
   if (!source.includes('![') && !/<img\b/i.test(source)) return source;
@@ -128,19 +156,13 @@ export function pictureLinks(text) {
   const rewrite = part =>
     part
       // A picture that is itself a link ("[![badge](a.svg)](target)"): one link, to the target.
-      .replace(
-        /\[!\[([^\]\n]*)\]\([^)\s]+(?:\s+"[^"\n]*")?\)\]\(([^)\s]+)\)/g,
-        (all, alt, target) => `[${words(alt)}](${target})`
-      )
-      .replace(
-        /!\[([^\]\n]*)\]\(([^)\s]+)(?:\s+"[^"\n]*")?\)/g,
-        (all, alt, address) => `[${words(alt)}](${address})`
-      )
+      .replace(LINKED_PICTURE, (all, alt, target) => `[${words(alt)}](${target})`)
+      .replace(PICTURE, (all, alt, address) => `[${words(alt)}](${address})`)
       // "![alt][name]", its address on a line of its own further down.
-      .replace(/!(\[([^\]\n]+)\]\[([^\]\n]*)\])/g, (all, link, alt, name) =>
+      .replace(NAMED_PICTURE, (all, link, alt, name) =>
         named.has((name || alt).trim().toLowerCase()) ? link : all
       )
-      .replace(/<img\b[^>]*>/gi, tag => {
+      .replace(IMG, tag => {
         const address = /\bsrc\s*=\s*["']([^"'\s]+)["']/i.exec(tag)?.[1];
         const alt = /\balt\s*=\s*["']([^"']*)["']/i.exec(tag)?.[1]?.trim();
         return address ? `[${alt || 'picture'}](${address})` : tag;
@@ -205,7 +227,7 @@ export function fileTarget(url) {
     line = Number(colon[1]);
     s = s.slice(0, colon.index);
   }
-  s = s.replace(/#.*$/, '');
+  s = s.replace(/#[\s\S]*$/, '');
   return s ? { path: s, line } : null;
 }
 
@@ -214,11 +236,11 @@ export function plain(text) {
   return String(text ?? '')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`([^`]*)`/g, '$1')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/!\[[^[\]]*\]\([^()]*\)/g, '')
+    .replace(/\[([^[\]]*)\]\([^()]*\)/g, '$1')
     .replace(/^#{1,6}\s+/gm, '')
     .replace(/[*_~]{1,3}([^*_~]+)[*_~]{1,3}/g, '$1')
-    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/^[ \t]*[-*+]\s+/gm, '')
     .replace(/\s+/g, ' ')
     .trim();
 }

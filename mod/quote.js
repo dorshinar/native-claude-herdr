@@ -50,6 +50,7 @@ import { div } from 'gpui-kit';
 import { exec, window as appWindow } from 'herdr';
 
 import { modeOf } from './input.js';
+import { keep } from './kept.js';
 import { rowTexts } from './rowparts.js';
 import { SIZE, alpha, icon } from './ui.js';
 
@@ -234,7 +235,7 @@ export async function sendCopyKey() {
     );
 }
 
-const selectCopies = () => localStorage.getItem(AUTO) !== 'off';
+const selectCopies = () => keep.getItem(AUTO) !== 'off';
 
 // What to allow, and where, after the key could not be sent.
 function allowLine() {
@@ -258,11 +259,11 @@ const nothingLine = () =>
 // nothing is selected): macOS asks then what it asks, and the pane says what came of it.
 export async function quoteAuto(v, on, cx) {
   if (!on) {
-    localStorage.setItem(AUTO, 'off');
+    keep.setItem(AUTO, 'off');
     v.error = `Selecting text no longer copies it. To quote: ${copyKey()}, then type or press Quote.`;
     return cx.notify();
   }
-  localStorage.removeItem(AUTO);
+  keep.removeItem(AUTO);
   cannot = null;
   if (appWindow()?.active === true && !sending) {
     sending = true;

@@ -71,7 +71,7 @@ const appOff = (app, why, at) =>
 export const layoutUnread = now =>
   appOff(
     appVersion(),
-    'the app could not read a layout with a stand-in block in it',
+    'the app could not read a layout with a terminal that stands for a Claude pane in it',
     now
   );
 

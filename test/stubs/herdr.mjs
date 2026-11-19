@@ -1,13 +1,14 @@
 // The app's own API with nothing behind it. A test that needs an answer from `exec`, `hc`
 // or the app's lists sets it on globalThis (__exec, __hc, __panes, __spaces, __machines,
-// __terminals, __focused, __props, __readTextFile, __window, __appHome); what the mod runs as a
+// __terminals, __focused, __props, __readTextFile, __window, __appHome, __nextCommand); what the mod runs as a
 // command of the app is noted in __ran when a test made that list, and what it rings or
 // toasts in __notified (['sound', name] | ['notify', toast]). Shared state is kept by its
 // key, as the app keeps it (__shared holds all of it).
 export const appHome = () => globalThis.__appHome ?? '/app',
   checking = () => false,
   window = () => ({ active: true, platform: 'linux', ...globalThis.__window }),
-  nextCommand = () => new Promise(() => {}),
+  // (None ever comes, unless a test hands them over: __nextCommand.)
+  nextCommand = () => globalThis.__nextCommand?.() ?? new Promise(() => {}),
   notify = (...call) => {
     globalThis.__notified?.push(['notify', ...call]);
   },
@@ -40,8 +41,15 @@ export const appHome = () => globalThis.__appHome ?? '/app',
   layout = () => ({}),
   openOverlay = () => {},
   closeOverlay = () => {};
+// (While a test has an app that keeps files, what is under the app's own folder is read
+// and written there: keeps.mjs.)
+const kept = path => (globalThis.__disk?.covers(path) ? globalThis.__disk : null);
 export const readTextFile = async (...a) =>
-  globalThis.__readTextFile ? globalThis.__readTextFile(...a) : 'source';
-export const writeTextFile = async () => true;
+  kept(a[0])
+    ? kept(a[0]).readText(...a)
+    : globalThis.__readTextFile
+      ? globalThis.__readTextFile(...a)
+      : 'source';
+export const writeTextFile = async (...a) => (kept(a[0]) ? kept(a[0]).writeText(...a) : true);
 export const exec = async (...a) => globalThis.__exec(...a);
 export const hc = async (...a) => globalThis.__hc(...a);

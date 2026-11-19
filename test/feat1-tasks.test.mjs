@@ -16,8 +16,7 @@ holdClock();
 
 await import('../mod/main.js');
 const { sheetKey, sheetView } = await import('../mod/sheet.js');
-const { taskList, tasksShown } = await import('../mod/sheets.js');
-const { apply, applyLines, createState } = await import('../mod/store.js');
+const { apply, applyLines, createState, taskList, tasksShown } = await import('../mod/store.js');
 const names = (await import('../mod/rowparts.js')).ids;
 
 // A recording's lines up to line `until`, and from line `from` on.

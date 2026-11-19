@@ -33,6 +33,7 @@ work in `/tmp/mc-NAME` (a small git repo, yours). Scripted commands of the pane 
 `SCRIPTED` table in `mod/commands.js`; `herdr-app do my-claude.<command>` reaches the panes
 of the tab being shown. Live sessions: model `haiku` only, named in the pane's props
 (`opts.model`): a pane opened without props starts the person's default model.
+A pane opened WITHOUT props must never be started in a sandbox: it runs the person's own Claude config (his hooks, his MCP servers), whatever the sandbox app's environment says (the daemon does not get it; it happened on 2026-11-19). To exercise a propless pane, give its tab's record a slot that already ran with props and a config of its own, or a machine that does not exist.
 Live sessions also run with a Claude config of their own, never the person's: add
 `"env": {"CLAUDE_CONFIG_DIR": "/tmp/mc-NAME-claude"}` to `opts` (his own config starts his
 MCP servers, which open authorization pages in his browser, and runs his hooks and

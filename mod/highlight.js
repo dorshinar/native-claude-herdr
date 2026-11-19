@@ -344,7 +344,9 @@ function scan(code, f) {
       else if (f.keys && /^\s*:/.test(code.slice(end, end + 2)))
         kind = 'property';
       else if (code[end] === '(') kind = 'function';
-      else if (/^[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*$/.test(word)) kind = 'type';
+      // (Asked in two parts: one pattern for "a capital, then letters with a small one
+      // among them" tries every small letter of a long word that ends otherwise.)
+      else if (/^[A-Z][A-Za-z0-9]*$/.test(word) && /[a-z]/.test(word)) kind = 'type';
       else if (/^[A-Z][A-Z0-9_]{2,}$/.test(word)) kind = 'constant';
       if (kind) {
         flushPlain(i);
@@ -383,17 +385,28 @@ function diffTokens(code) {
 
 function markupTokens(code) {
   const out = [];
+  // What the pattern does not ask, because it would ask it of every place in a long
+  // line (a line of 50,000 letters took 3.8 s): whether a name stands before "=", which
+  // makes it a property, and where a comment ends.
   const re =
-    /(<!--[\s\S]*?-->)|(<\/?[A-Za-z][^\s>/]*)|("[^"\n]*"|'[^'\n]*')|(\/?>)|([A-Za-z_:][-A-Za-z0-9_:.]*)(?==)/g;
+    /(<!--)|(<\/?[A-Za-z][^\s>/]*)|("[^"\n]*"|'[^'\n]*')|(\/?>)|([A-Za-z_:][-A-Za-z0-9_:.]*)/g;
   let at = 0;
+  let closes = true; // a comment's end may still follow
   let m;
   while ((m = re.exec(code))) {
+    let end = m.index + m[0].length;
+    if (m[1]) {
+      const close = closes ? code.indexOf('-->', end) : -1;
+      closes = close >= 0;
+      if (!closes) continue;
+      end = re.lastIndex = close + 3;
+    } else if (m[5] && code[end] !== '=') continue;
     if (m.index > at) out.push([code.slice(at, m.index), null]);
     out.push([
-      m[0],
+      code.slice(m.index, end),
       m[1] ? 'comment' : m[2] || m[4] ? 'tag' : m[3] ? 'string' : 'property',
     ]);
-    at = m.index + m[0].length;
+    at = end;
   }
   if (at < code.length) out.push([code.slice(at), null]);
   return out;

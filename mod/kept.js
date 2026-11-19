@@ -1,0 +1,290 @@
+// What the mod keeps from one start of the app to the next, and the one place that reads
+// and writes it, for every pane: whatever its props, whenever it was made.
+//
+// The app's own storage for a mod (`localStorage`) cannot be that place (seen with a probe
+// mod on 0.1.16). The app keeps one file of it per text of the props, gives each copy of
+// the mod its own view of that file, as the file was when the copy was made, and writes
+// the whole file from that view at every write. So a pane's write took out of the file
+// what the panes made after it had written since: a newer tab's conversation, another
+// pane's draft. (And a pane with props that the app brings back at its start is given
+// another file than the one it wrote when it was made: the props' keys come back
+// sorted.) Nothing here writes that storage any more. What it held is read where the
+// places below have nothing, and taken over (`old`).
+//
+// Two places, by what is kept:
+// - What every copy must read as it stands now, small and seldom written: the app's
+//   shared state, one for all copies, saved by the app. `my-claude.tabs`: what a pane
+//   opened without props goes by in its tab; `my-claude.kept`: the person's choices.
+//   (Setting it draws every mod again, and a key never leaves it: so two keys, and
+//   nothing the clock writes.)
+// - What belongs to one conversation, and only its pane writes: the draft, what was
+//   pasted into it, a message on its way (`draft:<slot>`, `pastes:<slot>`,
+//   `sending:<slot>`). A file per key under data/my-claude/kept/, put in place whole
+//   (`writeTextFile` replaces a file only while it holds what this run last saw there).
+//   A file is not read at once: a pane starts when its conversation's were (`opened`).
+import * as fs from 'fs/promises';
+import {
+  appHome,
+  checking,
+  readTextFile,
+  setShared,
+  shared,
+  spaces,
+  writeTextFile,
+} from 'herdr';
+
+import { MOD } from './transport.js';
+
+const TABS = 'my-claude.tabs';
+const CHOICES = 'my-claude.kept';
+const CHOSEN = ['quote:auto']; // the choices there are (quote.js)
+const KINDS = ['draft', 'pastes', 'sending'];
+const ofSlot = key => KINDS.includes(key.slice(0, key.indexOf(':')));
+const folder = () => `${appHome()}/data/${MOD}/kept`;
+const fileOf = key => `${folder()}/${key.replace(/[^A-Za-z0-9_-]/g, '-')}`;
+
+// This run of the app, for every copy (a module's code and what it holds are one for all
+// copies; after a save of the mod's files they begin anew, from the files).
+const values = new Map(); // key → its text as it stands now
+const disk = new Map(); // key → what its file held when this run last read or wrote it (null: no file)
+const taken = new Set(); // keys the old storage has a text for (see `want`)
+const read = new Set(); // slots whose files were read
+const reading = new Set(); // the reads on their way
+const writing = new Map(); // key → the write on its way: { work, since }
+let keeps = true;
+// A call that has not come back by then never will: the app drops the calls of a pane
+// that closes, and what another pane's call was holding must not stay held.
+const LOST_MS = 15000;
+
+const on = () => keeps && !checking();
+
+// For tests: a new app, which has read nothing yet. `on`: whether anything is kept under
+// a key at all (the stand-in app of a test keeps nothing until the test asks for it:
+// test/stubs/pane.mjs `storage`, test/stubs/keeps.mjs).
+export function keptAnew(on = true) {
+  keeps = on;
+  for (const all of [values, disk, taken, reading, read, writing]) all.clear();
+}
+
+// Every read and write that is on its way has come to its end.
+export async function settled() {
+  while (reading.size || writing.size)
+    await Promise.all([...reading, ...[...writing.values()].map(w => w.work)]);
+}
+
+// What the app's own storage holds under a key, as this copy has it. Asked in a copy's
+// own turn only (when it is made, by its clock), never after a wait: the storage a task
+// finds after one is not surely this copy's, or this mod's (LOG.md). (The app's storage
+// reads a key that is not there as undefined.)
+function old(key) {
+  try {
+    return localStorage.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+const parsed = text => {
+  try {
+    return JSON.parse(text ?? 'null');
+  } catch {
+    return null;
+  }
+};
+
+// -- what every copy reads as it stands now ----------------------------------------------------
+
+// What a pane opened without props goes by in its tab ({ slot, cwd, machine }, see
+// identity in main.js), by the tab as the app names it; the newest few hundred are kept.
+// A tab nobody has told of yet is looked up in the old storage, and told from there.
+export function tabRecord(tab) {
+  const told = shared(TABS)?.[tab];
+  if (told?.slot) return told;
+  const was = parsed(old(`tab:${tab}`));
+  if (!was?.slot) return null;
+  keepTabRecord(tab, was);
+  return shared(TABS)[tab];
+}
+
+export function keepTabRecord(tab, { slot, cwd = null, machine = null }) {
+  const all = shared(TABS) ?? {};
+  const had = all[tab];
+  if (had && had.slot === slot && had.cwd === cwd && had.machine === machine)
+    return;
+  const next = Object.entries({
+    ...all,
+    [tab]: { slot, cwd, machine, at: Date.now() },
+  })
+    .sort((a, b) => (b[1]?.at ?? 0) - (a[1]?.at ?? 0))
+    .slice(0, 300);
+  setShared(TABS, Object.fromEntries(next));
+}
+
+const chosen = key => {
+  const all = shared(CHOICES);
+  return all && Object.hasOwn(all, key) ? all[key] : undefined;
+};
+
+// A copy that was just made hands on what its view of the old storage has and the places
+// above lack: what the panes of the tabs that exist go by, and the choices. (After a save
+// of the mod's files every copy is made again and keeps the view it had. A pane whose
+// tab is not shown tells what it goes by only when it is drawn, and the app may end
+// before that: its view, the one place that surely has its conversation, would go with
+// it.) One telling for all of it: each draws every mod again.
+export function takeOver() {
+  if (!on()) return;
+  const tabs = shared(TABS) ?? {};
+  const more = {};
+  for (const space of spaces())
+    for (const { id } of space.tabs ?? []) {
+      if (tabs[id]?.slot) continue;
+      const was = parsed(old(`tab:${id}`));
+      if (was?.slot)
+        more[id] = {
+          slot: was.slot,
+          cwd: was.cwd ?? null,
+          machine: was.machine ?? null,
+          at: Date.now(),
+        };
+    }
+  if (Object.keys(more).length) setShared(TABS, { ...tabs, ...more });
+  const choices = {};
+  for (const key of CHOSEN) {
+    const was = chosen(key) === undefined ? old(key) : null;
+    if (was !== null) choices[key] = was;
+  }
+  if (Object.keys(choices).length)
+    setShared(CHOICES, { ...shared(CHOICES), ...choices });
+}
+
+// -- what belongs to one conversation ----------------------------------------------------------
+
+// What a file holds (null: there is none). readTextFile takes a megabyte and no more.
+async function onDisk(path) {
+  try {
+    return await readTextFile(path);
+  } catch {
+    return fs.readFile(path, 'utf8').catch(() => null);
+  }
+}
+
+// What a key's file is to hold: its text; no file where there is none. But a key the old
+// storage has a text for keeps an empty file: a file is what says the old storage was
+// taken over, and without one the text of before would be back at the app's next start
+// (a draft sent long ago).
+const want = key => values.get(key) || (taken.has(key) ? '' : null);
+
+async function put(key, text) {
+  const path = fileOf(key);
+  if (text === null) {
+    if (disk.get(key) !== null) await fs.unlink(path).catch(() => {});
+    disk.set(key, null);
+    return;
+  }
+  if (disk.get(key) === undefined) disk.set(key, await onDisk(path));
+  try {
+    await writeTextFile(path, text, disk.get(key));
+  } catch {
+    // It no longer holds what this run last saw there (a second window of the app, the
+    // mod's code of before a save still writing), or the text is more than writeTextFile
+    // takes. Read again and written over: this is the conversation's own pane, its text
+    // the newest. In place, where it cannot be otherwise.
+    try {
+      await writeTextFile(path, text, await onDisk(path));
+    } catch {
+      await fs.mkdir(folder(), { recursive: true });
+      await fs.writeFile(path, text);
+    }
+  }
+  disk.set(key, text);
+}
+
+// One write of a file at a time (the app's writeFile writes in place: two at once leave
+// a mix of both), and the text as it stands when a write begins. One that fails is left
+// for the key's next change (a draft that changed is saved again a second later).
+function save(key) {
+  const now = writing.get(key);
+  if (now && Date.now() - now.since < LOST_MS) return;
+  const mine = { since: Date.now(), work: null };
+  writing.set(key, mine);
+  mine.work = (async () => {
+    try {
+      while (writing.get(key) === mine && want(key) !== disk.get(key)) {
+        mine.since = Date.now();
+        await put(key, want(key));
+      }
+    } catch {
+      // Left.
+    } finally {
+      if (writing.get(key) === mine) writing.delete(key);
+    }
+  })();
+}
+
+// Reads what is kept for a conversation. A key that has no file yet has what the old
+// storage holds for it, as this copy sees it (the pane's own view has its own writes),
+// and a file from then on. Every caller reads for itself: a read on its way belongs to
+// the pane that asked, and goes with it.
+function open(slot) {
+  const keys = KINDS.map(kind => `${kind}:${slot}`);
+  const was = new Map(keys.map(key => [key, old(key)]));
+  const work = Promise.all(
+    keys.map(async key => {
+      const text = await onDisk(fileOf(key));
+      if (!disk.has(key)) disk.set(key, text);
+      if (was.get(key)) taken.add(key);
+      if (values.has(key)) return; // written meanwhile: newer than both
+      if (text !== null) values.set(key, text);
+      else if (was.get(key)) {
+        values.set(key, was.get(key));
+        save(key);
+      }
+    })
+  )
+    .then(() => void read.add(slot))
+    .finally(() => reading.delete(work));
+  reading.add(work);
+  return work;
+}
+
+// A pane starts (`then`) when what is kept for its conversation was read: the box is
+// made with it. At once where this run has read it already.
+export function opened(slot, cx, then) {
+  if (!on() || read.has(slot)) return then(cx);
+  const work = open(slot);
+  cx.spawn(async cx => {
+    await work;
+    then(cx);
+  });
+}
+
+// Read and written by key, as the app's own storage was: a conversation's keys in its
+// files, any other (a choice) in the shared state. A choice that is taken back stays
+// there as null: it is not asked of the old storage again.
+export const keep = {
+  getItem(key) {
+    if (!on()) return null;
+    if (ofSlot(key)) return values.get(key) ?? null;
+    return chosen(key) ?? null;
+  },
+  setItem(key, value) {
+    if (!on()) return;
+    if (!ofSlot(key))
+      return void setShared(CHOICES, {
+        ...shared(CHOICES),
+        [key]: String(value),
+      });
+    values.set(key, String(value));
+    save(key);
+  },
+  removeItem(key) {
+    if (!on()) return;
+    if (!ofSlot(key)) {
+      if (chosen(key) !== null)
+        setShared(CHOICES, { ...shared(CHOICES), [key]: null });
+      return;
+    }
+    values.delete(key);
+    save(key);
+  },
+};

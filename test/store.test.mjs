@@ -720,7 +720,7 @@ test('a `!` command outlives Claude Code, not the daemon that runs it', () => {
   assert.equal(row.running, true);
   feed(state, { type: 'bridge_exit' }, 'b');
   assert.equal(row.running, false);
-  assert.match(row.stderr, /^The daemon stopped before this command ended/);
+  assert.match(row.stderr, /^The pane's helper stopped before this command ended/);
   assert.deepEqual(underWay(state, { own: true }), []);
   // One that ended in time keeps what it printed.
   const done = createState();
@@ -959,10 +959,11 @@ test('a session that waits for the person is at work until the answer, whatever 
   assert.equal(state.run.state, 'requires_action');
   assert.equal(state.run.since, 0);
   assert.equal(isBusy(state), true);
-  // The answer does: Claude goes on.
+  // The answer ends the waiting. The turn is over by then: the question was one of an
+  // agent in the background, which goes on, and the conversation rests (daemon6-store.test.mjs).
   feed(state, { type: 'control_response', response: { subtype: 'success', request_id: 'a', response: { behavior: 'allow' } } }, 'u');
   assert.deepEqual(state.asks, []);
-  assert.equal(state.run.state, 'running');
+  assert.equal(state.run.state, 'idle');
 });
 
 test('a folder nobody trusted yet: Claude Code was not started, and the state says which folder', () => {

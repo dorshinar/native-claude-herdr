@@ -24,6 +24,7 @@ import {
   terminalOnly,
 } from './commands.js';
 import { promptsWith } from './find.js';
+import { keep } from './kept.js';
 import { types } from './keyboard.js';
 import { baseName, joined, modelName, oneLine, plural, tokens } from './format.js';
 import {
@@ -41,6 +42,8 @@ import {
   foldable,
   insertedChunk,
   folderArgAt,
+  folderParts,
+  foldersNamed,
   ghostFor,
   mentionAt,
   messageOnEnter,
@@ -60,6 +63,8 @@ import { MOD, SIZE, alpha, icon } from './ui.js';
 const ROWS = 8; // rows of a list before it scrolls
 const MAX_ROWS = 14; // rows the box grows to
 const SEARCH_MS = 90; // typing pauses this long before a file search goes out
+const FOLDERS = 1000; // the folders one listing of a folder brings; with that many it may hold more
+const FOLDERS_MS = 60000; // how long such a listing is believed
 const DATA = `data/${MOD}`; // in the app's home: pictures pasted or dropped
 // The key contexts of the box, by where the table of keys says a key is taken (commands.js).
 const CONTEXTS = { box: 'MyClaudeBox', list: 'MyClaudeList' };
@@ -112,6 +117,7 @@ export class Composer {
     this.fileKey = null;
     this.fileItems = [];
     this.fileLists = new Map();
+    this.folderLists = new Map(); // a folder's folders, by the folder (`folderListing`)
     this.fileSeq = 0;
     this.past = null; // walking the prompts typed before: { at, text }
     this.prompts = null;
@@ -126,27 +132,30 @@ export class Composer {
 
   init(cx) {
     let draft =
-      (!checking() && localStorage.getItem(`draft:${this.v.slot}`)) || '';
+      (!checking() && keep.getItem(`draft:${this.v.slot}`)) || '';
     // Messages that were on their way when the pane before this one closed (`keepUnsent`):
     // their words are the draft again, above what was typed since.
     const left = this.leftUnsent();
     if (left.length) {
       draft = [...left.map(m => m.text), draft].filter(Boolean).join('\n');
-      localStorage.setItem(`draft:${this.v.slot}`, draft);
-      localStorage.removeItem(`sending:${this.v.slot}`);
+      keep.setItem(`draft:${this.v.slot}`, draft);
+      keep.removeItem(`sending:${this.v.slot}`);
     }
     this.input = TextareaState.new({
       placeholder: 'Ask Claude…',
       value: draft,
     });
     this.input.set_auto_grow(1, MAX_ROWS);
+    // (A field made with a text has its cursor at the text's start: a key typed on the
+    // pane, or a quote, would go in before the draft.)
+    if (draft) this.input.set_selected_range({ start: draft.length, end: draft.length });
     this.typed = [draft, draft];
     // Texts folded out of the box when they were pasted, by the number in their token.
     this.pastes = new Map();
     try {
       if (!checking())
         this.pastes = new Map(
-          JSON.parse(localStorage.getItem(`pastes:${this.v.slot}`) ?? '[]')
+          JSON.parse(keep.getItem(`pastes:${this.v.slot}`) ?? '[]')
         );
     } catch {
       this.pastes = new Map();
@@ -158,7 +167,7 @@ export class Composer {
       // when something takes the keyboard from the box (a card, a question, a list): its
       // repeats are no answer there (asks.js `repeat`). With Shift too.
       this.v.asks.pressed('enter', false);
-      if (!e?.shift) cx.spawn(async cx => this.submit(cx));
+      if (!e?.shift) cx.spawn(async cx => this.submit(cx, { person: true }));
     });
     // The box says when the keyboard is in it, and its edge shows it. While the prompt
     // search stands in for it, it is not on screen.
@@ -186,15 +195,15 @@ export class Composer {
     if (kept) this.unsentKept.set(id, kept);
     else this.unsentKept.delete(id);
     const key = `sending:${this.v.slot}`;
-    if (this.unsentKept.size) localStorage.setItem(key, JSON.stringify([...this.unsentKept.values()]));
-    else localStorage.removeItem(key);
+    if (this.unsentKept.size) keep.setItem(key, JSON.stringify([...this.unsentKept.values()]));
+    else keep.removeItem(key);
   }
 
   // What a pane before this one left there: [{ text, uuid?, files: [{ path, there?, show? }] }].
   leftUnsent() {
     if (checking()) return [];
     try {
-      const left = JSON.parse(localStorage.getItem(`sending:${this.v.slot}`) ?? '[]');
+      const left = JSON.parse(keep.getItem(`sending:${this.v.slot}`) ?? '[]');
       return Array.isArray(left) ? left.filter(m => m && typeof m.text === 'string') : [];
     } catch {
       return [];
@@ -249,6 +258,9 @@ export class Composer {
     this.focus();
     (this.search?.input ?? this.input).replace(e.key_char);
     this.changed(cx);
+    // (The search's field need not say that a call put a text there: its list is drawn
+    // again for it from here.)
+    if (this.search) cx.notify();
     return true;
   }
 
@@ -330,14 +342,14 @@ export class Composer {
   saveDraft() {
     if (!this.draftDirty || checking()) return;
     this.draftDirty = false;
-    localStorage.setItem(`draft:${this.v.slot}`, this.input.value());
+    keep.setItem(`draft:${this.v.slot}`, this.input.value());
   }
 
   savePastes() {
     if (checking()) return;
     if (this.pastes.size)
-      localStorage.setItem(`pastes:${this.v.slot}`, JSON.stringify([...this.pastes]));
-    else localStorage.removeItem(`pastes:${this.v.slot}`);
+      keep.setItem(`pastes:${this.v.slot}`, JSON.stringify([...this.pastes]));
+    else keep.removeItem(`pastes:${this.v.slot}`);
   }
 
   setText(text, cx, cursor) {
@@ -419,11 +431,56 @@ export class Composer {
     return this.mode === 'slash' ? this.slash(this.text()) : null;
   }
 
+  // The listing of the folder a typed path is in (after /cd or /add-dir): asked for once,
+  // by one process on Claude's machine, and every key typed after the path's last "/"
+  // looks in the answer here (`foldersNamed`). Asked per key, a path typed at an ordinary
+  // pace started a process for nearly every key.
+  //   { at, items, there }: when it was asked, the folders (null until they come, and
+  //   when they did not), a promise that is over once it is known which.
+  folderListing(typed) {
+    const { ask } = folderParts(typed);
+    const id = `${this.v.cwd ?? ''}|${ask}`;
+    const had = this.folderLists.get(id);
+    if (had && Date.now() - had.at < FOLDERS_MS) return had;
+    const args = ['dirs', '--prefix', ask, '--limit', String(FOLDERS)];
+    if (this.v.cwd) args.push('--cwd', this.v.cwd);
+    const listing = { at: Date.now(), items: null };
+    listing.there = this.session.far(args, 15000).then(got => {
+      listing.items = got.data?.items ?? null;
+      // (No answer: asked again at the next key.)
+      if (!listing.items && this.folderLists.get(id) === listing) this.folderLists.delete(id);
+    });
+    if (this.folderLists.size > 50) this.folderLists.clear();
+    this.folderLists.set(id, listing);
+    return listing;
+  }
+
+  // The folders a typed path names, where a listing that is here says so: null without
+  // one, and for a folder with more folders than a listing brings.
+  foldersKnown(typed) {
+    const { ask } = folderParts(typed);
+    const had = this.folderLists.get(`${this.v.cwd ?? ''}|${ask}`);
+    const whole = had?.items && had.items.length < FOLDERS && Date.now() - had.at < FOLDERS_MS;
+    return whole ? foldersNamed(had.items, typed) : null;
+  }
+
+  // The same once the listing came; a folder too large for one is asked for the typed
+  // text itself, as every folder once was. Null when nothing answered.
+  async folders(typed) {
+    const listing = this.folderListing(typed);
+    await listing.there;
+    if (!listing.items || listing.items.length < FOLDERS)
+      return listing.items && foldersNamed(listing.items, typed);
+    const args = ['dirs', '--prefix', typed, '--limit', '40'];
+    if (this.v.cwd) args.push('--cwd', this.v.cwd);
+    return (await this.session.far(args, 15000)).data?.items ?? null;
+  }
+
   searchFiles(cx) {
     const key = this.fileKey;
     const query = this.mention.query;
     const dir = Boolean(this.mention.dir);
-    const had = this.fileLists.get(key);
+    const had = dir ? this.foldersKnown(query) : this.fileLists.get(key);
     if (had) {
       this.fileItems = had;
       this.listIsDirs = dir;
@@ -438,12 +495,15 @@ export class Composer {
     cx.timer.after(SEARCH_MS, cx => {
       if (seq !== this.fileSeq) return;
       cx.spawn(async cx => {
-        const args = dir
-          ? ['dirs', '--prefix', query, '--limit', '40']
-          : ['files', '--query', query, '--limit', '40'];
+        const args = ['files', '--query', query, '--limit', '40'];
         if (this.v.cwd) args.push('--cwd', this.v.cwd);
-        let items = (await this.session.far(args, 15000)).data?.items ?? null;
+        let items = dir
+          ? await this.folders(query)
+          : ((await this.session.far(args, 15000)).data?.items ?? null);
         if (!items) return;
+        // A name that holds a double quote cannot be written as one mention (`applyMention`
+        // quotes a name with a blank): it is not offered. (A folder after /cd is no mention.)
+        if (!dir) items = items.filter(name => !name.includes('"'));
         // The session's agents can be named the same way: @agent-<name>.
         const q = query.toLowerCase();
         const agents = dir
@@ -454,7 +514,8 @@ export class Composer {
         if (agents.length)
           items = q.startsWith('ag') ? [...agents, ...items] : [...items.slice(0, 30), ...agents];
         if (this.fileLists.size > 300) this.fileLists.clear();
-        this.fileLists.set(key, items);
+        // (A folder's list is kept by its folder: `folderListing`.)
+        if (!dir) this.fileLists.set(key, items);
         if (this.fileKey !== key) return;
         this.fileItems = items;
         cx.notify();
@@ -539,9 +600,18 @@ export class Composer {
     return /^\s*\/|(^|[\s(\["'])@\S/.test(text) ? null : text;
   }
 
+  // The suggested prompt where the box offers it: in an empty box, with Claude at rest
+  // and no card. The drawing and Tab ask this one question: a prompt that is hidden
+  // while Claude works or asks would be taken unseen, and at a card be the words of its
+  // "no" or the answer to its question.
+  offered() {
+    const s = this.session.state;
+    return !this.text() && !isBusy(s) && !s.asks.length ? this.suggestion : null;
+  }
+
   acceptSuggestion(cx) {
-    const s = this.suggestion;
-    if (s && !this.text()) this.setText(s, cx);
+    const s = this.offered();
+    if (s) this.setText(s, cx);
   }
 
   // The folder's prompts from Claude Code's history file, read once; `then` when the
@@ -801,6 +871,7 @@ export class Composer {
       if (this.search) this.search.input.replace(joined(text));
       else this.input.replace(text);
       this.changed(cx);
+      if (this.search) cx.notify(); // (as in `type`)
     }
   }
 
@@ -820,19 +891,29 @@ export class Composer {
   }
 
   // Enter. Whatever goes wrong here is said in the box's own line, never lost.
-  async submit(cx) {
+  // `person`: the person pressed for it himself (the box's own Enter, the send button,
+  // Ctrl+Enter): a command that sends the box's words does not say so, and what it sends
+  // is not told to Claude Code as his own (transport.js `post`).
+  // Answers the uuid of the message that went to Claude, null when none did: a command
+  // of the pane, an answer to a card, a list's pick, a send that failed.
+  async submit(cx, { person = false } = {}) {
     // While earlier prompts are searched, "send" picks one: the draft underneath is not
     // what the person is looking at.
-    if (this.search) return this.acceptPrompt(cx);
+    if (this.search) {
+      this.acceptPrompt(cx);
+      return null;
+    }
     try {
-      await this.submitText(cx);
+      const sent = await this.submitText(cx, person);
+      return typeof sent === 'string' ? sent : null;
     } catch (e) {
       this.error = `Not sent: ${e?.message ?? e}`;
       cx.notify();
+      return null;
     }
   }
 
-  async submitText(cx) {
+  async submitText(cx, person) {
     // Enter on an open "@" list completes the path and sends nothing.
     const now = this.text();
     const before = now === this.typed[1] ? this.typed[0] : this.typed[1];
@@ -877,7 +958,8 @@ export class Composer {
       !text.startsWith('/')
     ) {
       this.setText(typed, cx);
-      return this.v.asks.answerWithText(text, cx);
+      await this.v.asks.answerWithText(text, cx);
+      return null;
     }
     // "!" first: a shell command, run in the session's folder and told to Claude.
     if (text.startsWith('!') && !files.length && text.trim().length > 1) {
@@ -919,6 +1001,7 @@ export class Composer {
     // Kept beside the draft until the daemon has it or the words are back in the box.
     const kept = (this.keptSeq = (this.keptSeq ?? 0) + 1);
     this.keepUnsent(kept, { text, files: files.map(f => ({ path: f.path })) });
+    let sent = null;
     try {
       const images = [];
       const others = [];
@@ -936,17 +1019,18 @@ export class Composer {
           shown.push(file.show);
         } else others.push(there);
       }
-      const sending = this.session.user({
+      const entry = this.session.post({
         text,
         images,
         files: others,
         local: { images: shown },
         takeBack: true, // the person's own message brings a handed-off conversation back
+        person,
       });
       // (Its name from here on, and where its files are: what makes a second send of it
       // the same message.)
-      this.keepUnsent(kept, { text, uuid: this.session.outbox.at(-1)?.uuid, files: theres });
-      await sending;
+      this.keepUnsent(kept, { text, uuid: entry.uuid, files: theres });
+      sent = await entry.sent;
       if (text.trim())
         this.sent = [text, ...this.sent.filter(p => p !== text)].slice(0, 50);
     } catch (e) {
@@ -960,6 +1044,7 @@ export class Composer {
     this.keepUnsent(kept, null);
     this.sending -= 1;
     cx.notify();
+    return sent;
   }
 
   clear(cx) {
@@ -1346,27 +1431,26 @@ export class Composer {
       .when(list.length > 0, el => el.content(this.options(t, list, onPick)));
   }
 
-  // The words after a command, in the box: laid over the text field, in its font and
-  // size, after a copy of the typed text that does not show. (The field has a placeholder
-  // only for an empty box and says nothing of where its text ends: the copy takes the
-  // text's room, so the words begin where it ends.) It takes no click: it has nothing to
-  // hear one with, and the field under it gets them all.
+  // The words after a command, in the box: one dim line under the text field, in its
+  // font and size, of the typed text and then the words. (The field has a placeholder
+  // only for an empty box and says nothing of where its text ends.) The field has no
+  // background, and its own text covers the line's copy of it: one run of text, so the
+  // words begin exactly where the typed text ends (after a copy in a box of its own
+  // they began up to a pixel later), and a hint longer than the box ends in "…" at the
+  // box's edge. Under the field it takes no click either.
   ghostLine(t, ghost) {
     const v = this.v;
-    return h_flex()
+    return div()
       .id(`${v.key}-ghost`)
       .absolute()
       .top(0)
       .left(0)
       .w_full()
-      .overflow_hidden()
-      .whitespace_nowrap()
+      .truncate()
       .text_size(SIZE.text)
+      .text_color(t.dim)
       .when(this.mode === 'slash', el => el.font_family(v.font))
-      .child(
-        div().id(`${v.key}-ghost-typed`).flex_none().text_color('#00000000').child(this.text())
-      )
-      .child(div().id(`${v.key}-ghost-words`).flex_none().text_color(t.dim).child(ghost));
+      .child(`${this.text()}${ghost}`);
   }
 
   render(t) {
@@ -1418,12 +1502,14 @@ export class Composer {
         glyph: 'cpu',
         current: x === using.entry,
       }));
-    // Thinking effort, where the session's model takes one.
+    // Thinking effort, where the session's model takes one: the levels its row of the
+    // model list names (none: no control). Before the model in use has a row there,
+    // those of the first model that takes any.
     const current = using.entry;
     const levels =
-      current?.supportedEffortLevels ??
-      (s.models ?? []).find(x => x.supportsEffort)?.supportedEffortLevels ??
-      [];
+      (current
+        ? current.supportedEffortLevels
+        : (s.models ?? []).find(x => x.supportsEffort)?.supportedEffortLevels) ?? [];
     const effort = s.session.effort ?? s.settings?.effort ?? null;
     const effortRows = () =>
       levels.map(level => ({
@@ -1445,7 +1531,7 @@ export class Composer {
       .bg(hasText ? t.accent : t.selected)
       .text_color(hasText ? (t.accent_foreground ?? t.background) : t.dim)
       .when(hasText, el => el.hover(st => st.opacity(0.85)))
-      .on_click((_e, cx) => cx.spawn(async cx => this.submit(cx)))
+      .on_click((_e, cx) => cx.spawn(async cx => this.submit(cx, { person: true })))
       .child(icon('arrow-up', 15));
     const stop = div()
       .id(`${v.key}-stop`)
@@ -1532,9 +1618,8 @@ export class Composer {
             div()
               .flex_1()
               .min_w(0)
-              .when(Boolean(ghost), el => el.relative())
+              .when(Boolean(ghost), el => el.relative().child(this.ghostLine(t, ghost)))
               .child(field)
-              .when(Boolean(ghost), el => el.child(this.ghostLine(t, ghost)))
           )
       )
       .child(
@@ -1572,12 +1657,15 @@ export class Composer {
           .child(div().flex_1())
           .when(Boolean(this.error), el =>
             el.child(
+              // (One line, in the row of the controls: all of it shows over the pointer.)
               div()
+                .id(`${v.key}-box-error`)
                 .flex_none()
                 .max_w(420)
                 .truncate()
                 .text_size(SIZE.tiny)
                 .text_color(t.bad)
+                .tooltip(this.error)
                 .child(this.error)
             )
           )
@@ -1626,7 +1714,7 @@ export class Composer {
           .child(send)
       );
 
-    const suggestion = !this.text() && !busy && !asking ? this.suggestion : null;
+    const suggestion = this.offered();
     const notes = [...(s.pluginStatus?.entries?.() ?? [])];
     // The person's own status line: their command's words, in their colours.
     const status = s.statusLine

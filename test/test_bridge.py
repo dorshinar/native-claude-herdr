@@ -204,13 +204,56 @@ class StandIn:
         return [m for m in self.got if m.get("type") == "control_request" and m["request"].get("subtype") == subtype]
 
 
+# The daemons the test that runs now has made. What each holds open (its slot's lock, its
+# log, the pipes of its stand-ins) is closed when the test is over: the whole suite runs
+# in one process, a daemon left with its stand-in running kept five files open for good
+# (its reader waits on the stand-in), and by its last files the suite held more than a
+# thousand. `select` takes no file numbered 1024 or more: the daemon's own in vouch, and
+# test_standin_pty's, failed then.
+MADE = []
+
+
+def put_away():
+    while MADE:
+        d = MADE.pop()
+        d.stopping = True  # whatever of it still runs starts nothing more
+        started = list(getattr(d, "started", ()))
+        for claude in started:
+            if claude.poll() is None:
+                claude.end(0)  # its reader in the daemon comes to the end
+        d.ending.set()
+        for thread in threading.enumerate():
+            runs = getattr(thread, "_target", None)
+            # (Not the three that only look at a clock: they see `stopping` within a
+            # second, and write nothing after it.)
+            if getattr(runs, "__self__", None) is d and runs.__name__ not in ("watch_file", "flusher", "serve_socket") \
+                    and thread is not threading.current_thread():
+                thread.join(2)
+        for held in [d.lock, d.log.f] + [f for claude in started for f in (claude.stdout, claude.stderr)]:
+            try:
+                held.close()
+            except Exception:
+                pass
+
+
+def _cleanups_and_daemons(case, cleanups=unittest.TestCase.doCleanups):
+    try:
+        return cleanups(case)
+    finally:
+        put_away()
+
+
+unittest.TestCase.doCleanups = _cleanups_and_daemons
+
+
 def a_daemon(slot, **opts):
     """A real Daemon in the temporary state folder, in a folder of its own that the person
     trusted, with the shell's environment already known. `d.started` lists every stand-in
-    it started."""
+    it started. It is put away when the test is over (see MADE)."""
     cwd = opts.pop("cwd", None) or tempfile.mkdtemp(prefix="mc-test-cwd-")
     trusted = opts.pop("trusted", True)
     d = bridge.Daemon(slot, dict({"cwd": cwd}, **opts))
+    MADE.append(d)
     if trusted:
         bridge.trust_folder(cwd)
     d.env, d.env_from = {"PATH": os.environ.get("PATH", ""), "CLAUDE_CONFIG_DIR": CLAUDE_HOME}, "test"
@@ -2260,6 +2303,8 @@ class DaemonOps(unittest.TestCase):
         d.proc = FakeClaude()
         d.wrote = []
         d.write = d.wrote.append
+        d.env, d.env_from = dict(os.environ), "test"  # (not asked of the person's shell: nothing is started here)
+        MADE.append(d)
         d.note_branch = lambda: None  # a look at git, off to the side
         d.state = "idle"
         d.up.set()
@@ -2686,14 +2731,29 @@ class ACopyThatHasNotBegun(unittest.TestCase):
             self.assertTrue(d.stopping)
 
 
-def a_process(*argv):
+def named_claude():
+    """This python under the name `claude`."""
+    path = os.path.join(_RUN, "bin", "claude")
+    if not os.path.lexists(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        os.symlink(sys.executable, path)
+    return path
+
+
+def a_process(*argv, script=None):
     """A real process whose arguments are these, that does nothing for a minute. It is
     handed over once its arguments can be read. For a moment after a start they read as
     none (the kernel has closed the files of the program before, which is when Popen comes
     back, and has not laid out the new one's arguments yet: 19 of 400 starts here, for up
     to 5 ms), and the daemon takes a process without arguments for one that is gone: it
-    left such a "Claude Code" running, and the test that waits for its end timed out."""
-    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", *argv], start_new_session=True)
+    left such a "Claude Code" running, and the test that waits for its end timed out.
+    One whose first argument is "claude" is a program of that name, as the real one is
+    (the daemon knows a Claude Code that has a conversation open by its program);
+    `script`: a file it runs, in place of the line of python."""
+    program = [sys.executable]
+    if argv[:1] == ("claude",):
+        program, argv = [named_claude()], argv[1:]
+    proc = subprocess.Popen([*program, *([script] if script else ["-c", "import time; time.sleep(60)"]), *argv], start_new_session=True)
     if not until(lambda: bridge.arguments_of(proc.pid), 60):
         proc.kill()
         raise AssertionError("the arguments of a process that was just started never showed")

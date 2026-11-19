@@ -41,6 +41,7 @@ import {
   backoff,
   byAge,
   layoutOf,
+  leftLooks,
   makeOf,
   orderOf,
   standIns,
@@ -972,7 +973,11 @@ export class Agent {
   // The pane closes. Its stand-in goes with it, unless the pane itself stays: the app
   // closes its panes when it quits too. Which of the two it is shows a moment into the
   // call: a pane that is closed is still listed when the call begins, and was seen to
-  // leave the list some 100 ms in. The app gives a closing pane a quarter of a second.
+  // leave the list 5 ms in (some 100 ms in, on an earlier build). The app gives a
+  // closing pane a quarter of a second, and its timers come late: so it looks several
+  // times (`leftLooks`, as for the pane's kept files), and what stands for the pane ends
+  // at the first look that finds its pane gone. One look 200 ms in came at 230, and
+  // what it asked for did not land: the stand-in outlived its pane.
   // An attach that is out at this time ends what it made once it comes back (see leave).
   close(cx) {
     this.closed = true;
@@ -988,19 +993,17 @@ export class Agent {
       this.gone = Promise.resolve(false);
       return this.gone;
     }
-    const looked = new Promise(resolve =>
-      cx.timer.after(200, () => resolve(new Set(panes().map(p => p.pane))))
-    );
-    this.gone = looked.then(listed => {
-      const pane = this.paneId ?? mine[0]?.pane ?? null;
+    const pane = this.paneId ?? mine[0]?.pane ?? null;
+    const ended = new Set(); // the stand-ins whose end was asked for
+    this.gone = leftLooks(cx, () => {
+      const listed = new Set(panes().map(p => p.pane));
+      for (const s of mine) {
+        if (listed.has(s.pane) || ended.has(s.address)) continue;
+        ended.add(s.address);
+        void this.end(s.address);
+      }
       return Boolean(pane) && !listed.has(pane);
     });
-    return looked.then(listed =>
-      Promise.all(
-        mine
-          .filter(s => !listed.has(s.pane))
-          .map(s => this.end(s.address))
-      )
-    );
+    return this.gone;
   }
 }

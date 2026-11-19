@@ -48,7 +48,7 @@ beforeEach(() => {
 test('the make is a number raised by hand: the script as it stands is the one the number was last raised for', () => {
   // The script changed? Raise MAKE in mod/standin.js by one and put its mark here: the
   // stand-ins that run the script of before are then made anew.
-  const marks = { 1: 'b94e79a785f9' };
+  const marks = { 1: 'b94e79a785f9', 2: 'ee0dd6219305' };
   assert.equal(
     createHash('sha256').update(SCRIPT).digest('hex').slice(0, 12),
     marks[MAKE]

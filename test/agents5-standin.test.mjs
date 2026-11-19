@@ -105,7 +105,12 @@ function scene() {
 test('a stand-in that was ended outright leaves its fifo behind: the feed says so at once, and writes to nobody', async () => {
   const { home, env, folder, until, feed } = scene();
   const fifo = join(folder, 'p1');
-  const child = spawn('sh', ['-c', SCRIPT, 'sh', 'p1'], { env, cwd: home });
+  // (In a group of its own: what ends it here ends every process of it.)
+  const child = spawn('sh', ['-c', SCRIPT, 'sh', 'p1'], {
+    env,
+    cwd: home,
+    detached: true,
+  });
   let out = '';
   child.stdout.on('data', chunk => (out += chunk));
   try {
@@ -114,8 +119,9 @@ test('a stand-in that was ended outright leaves its fifo behind: the feed says s
     assert.equal(Number(readFileSync(`${fifo}.pid`, 'utf8')), child.pid);
     assert.equal(feed('p1', 't told while it lives').status, 0);
     await until(() => out.includes('told while it lives'), 'not fed');
-    // No signal it could answer: its machine went down under it.
-    child.kill('SIGKILL');
+    // No signal it could answer: its machine went down under it, and under the
+    // process that tidies up after it (which a KILL of the script alone leaves).
+    process.kill(-child.pid, 'SIGKILL');
     await new Promise(r => child.on('exit', r));
     assert.ok(existsSync(fifo), 'nothing tidied up');
     const began = Date.now();
@@ -145,7 +151,8 @@ test('a stand-in of an earlier build wrote no number: it is fed as before; and o
     await until(() => out.includes('no number beside it'), 'not fed');
     child.kill('SIGTERM');
     await until(() => ended, 'it did not end');
-    assert.ok(!existsSync(fifo));
+    // (A moment after it ended: the tidying up is a second process's.)
+    await until(() => !existsSync(fifo), 'its fifo stayed');
     // A number that names no process, and no fifo: nothing is left to take for one.
     const second = spawn('sh', ['-c', SCRIPT, 'sh', 'p2'], { env, cwd: home });
     let gone = false;
@@ -154,8 +161,11 @@ test('a stand-in of an earlier build wrote no number: it is fed as before; and o
       await until(() => existsSync(join(folder, 'p2')), 'no second fifo');
       second.kill('SIGHUP');
       await until(() => gone, 'the second did not end');
-      assert.ok(!existsSync(join(folder, 'p2')));
-      assert.ok(!existsSync(join(folder, 'p2.pid')), 'its number goes with it');
+      await until(() => !existsSync(join(folder, 'p2')), 'its fifo stayed');
+      await until(
+        () => !existsSync(join(folder, 'p2.pid')),
+        'its number goes with it'
+      );
     } finally {
       second.kill('SIGKILL');
     }

@@ -36,7 +36,7 @@ import {
 } from 'herdr';
 
 import { Agent, Caretaker } from './agent.js';
-import { byAge, daemonsSay, layoutOf, standIns } from './agentlists.js';
+import { byAge, daemonsSay, layoutOf, leftLooks, standIns } from './agentlists.js';
 import { Asks, askCard } from './asks.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
 import { Composer } from './composer.js';
@@ -117,11 +117,6 @@ const LOOK_MS = 120;
 // How far into a pane's life the files nobody uses any more are looked for (kept.js
 // `sweep`, once per run of the app): the app's lists of tabs and terminals are in by then.
 const SWEEP_AFTER_MS = 60000;
-// When a closing pane looks whether it is still in the app's list (`leaves`), ms into
-// the call. Several times: the app ends the copy a quarter of a second in, and its
-// timers come late meanwhile (seen: those of 20 to 100 ms at 117, those of 130 to 200
-// at 230; a pane closed by hand was out of the list after 5 ms).
-const LEFT_LOOKS = [0, 60, 120, 200];
 const UNNAMED_QUICK_MS = 1000;
 const UNNAMED_SLOW_MS = 31000;
 // A waiting text's first word that can be a command's name, as Claude Code spells one
@@ -650,24 +645,24 @@ export default class MyClaude extends View {
   // `close`). The pane finds itself in the list by its own name where it knows it, else
   // by its tab: no pane of the mod is left there. One that knows neither keeps its
   // files, as does one whose tab still has a pane of the mod. The files go at the
-  // first look that finds the pane gone: what is asked of the app late in a close does
-  // not land. (Nor does anything a pane asks while the app quits: seen.)
+  // first look that finds the pane gone (`leftLooks`, agentlists.js: several looks):
+  // what is asked of the app late in a close does not land. (Nor does anything a pane
+  // asks while the app quits: seen.)
   leaves(cx) {
     const forget = leaving(this.slot);
     const pane = this.agent.paneId ?? this.keyboard.paneId;
     const tab = this.p.tab && this.p.tab !== 'none' ? this.p.tab : null;
     if (!forget || (!pane && !tab)) return null;
-    return new Promise(resolve => {
-      // (Found gone at one look, it is gone at the next: removing again removes nothing.)
-      const look = last => () => {
-        const all = panes();
-        const gone = pane
-          ? !all.some(x => x.pane === pane)
-          : !all.some(x => x.mod === MOD && x.tab === tab);
-        if (gone || last) resolve(gone ? forget() : null);
-      };
-      LEFT_LOOKS.forEach((ms, i) => cx.timer.after(ms, look(i === LEFT_LOOKS.length - 1)));
-    });
+    // (Found gone at one look, it is gone at the next: removing again removes nothing.)
+    let removed = null;
+    return leftLooks(cx, () => {
+      const all = panes();
+      const gone = pane
+        ? !all.some(x => x.pane === pane)
+        : !all.some(x => x.mod === MOD && x.tab === tab);
+      if (gone) removed = forget();
+      return gone;
+    }).then(() => removed);
   }
 
   async loadFixture(path, cx) {

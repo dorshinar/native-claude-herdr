@@ -644,13 +644,8 @@ test('closing: the stand-in ends with a closed pane, and stays when it is the ap
   // This one the person closed: it has left the list when the pane looks.
   world.closePane(closed.pane);
   const closing = closed.agent.close(closed.cx);
-  await world.advance(150, 50);
-  assert.equal(
-    world.count('hc kill'),
-    0,
-    'not before the app can have taken it off its list'
-  );
-  await world.advance(100, 50);
+  // (When it looks, and how often: test/agents7-close.test.mjs.)
+  await world.advance(250, 50);
   await Promise.all([quitting, closing]);
   assert.deepEqual(
     world.live().map(t => t.address),

@@ -207,7 +207,7 @@ test('a far side that stopped answering without failing: the pane is drawn at th
   hangs = true;
   await pass(cx, 25000);
   assert.deepEqual(
-    v.kicks.map(k => k.why),
+    v.session.kicks.map(k => k.why),
     ['silent']
   );
   // The loop that took its place hears nothing either: at that second the clock says
@@ -237,19 +237,19 @@ test('of the loops that were replaced the last twenty are kept', async () => {
   try {
     copies(30);
     await pass(cx, 1000);
-    assert.deepEqual(v.kicks, []);
+    assert.deepEqual(v.session.kicks, []);
     const began = Date.now();
     for (let n = 29; n >= 5; n -= 1) {
       copies(n);
       await pass(cx, 1000);
     }
-    assert.equal(v.kicks.length, 20, 'twenty-five were replaced');
+    assert.equal(v.session.kicks.length, 20, 'twenty-five were replaced');
     assert.deepEqual(
-      [...new Set(v.kicks.map(k => k.why))],
+      [...new Set(v.session.kicks.map(k => k.why))],
       ['a copy closed']
     );
     assert.deepEqual(
-      [v.kicks[0].at - began, v.kicks.at(-1).at - began],
+      [v.session.kicks[0].at - began, v.session.kicks.at(-1).at - began],
       [6000, 25000],
       'the newest'
     );

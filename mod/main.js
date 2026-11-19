@@ -254,7 +254,6 @@ export default class MyClaude extends View {
     this.warmed = false; // the folder's file list was read ahead of the first "@"
     // -- what its clock keeps
     this.thawAsked = 0; // when a daemon found stopped was last asked whether it goes on
-    this.kicks = []; // the read loops that were replaced: { at, why, polls }
     this.lookedAt = 0; // when a conversation that sleeps was last asked about, or was last awake
     this.askedToDraw = 0; // when a sleeping pane last asked for a frame, to learn whether it is in view
     this.keyboard = new Keyboard(this, cx); // where the keyboard is (keyboard.js)
@@ -511,32 +510,14 @@ export default class MyClaude extends View {
     if (this.unseenDone && looking) this.unseenDone = false;
   }
 
-  // A read loop that went silent is replaced by a new one, from where it stopped. So
-  // is one whose calls the app just cancelled: it does that to every copy of a mod
-  // when one of them closes.
+  // The read loop is replaced by a new one when the session says so (`kick`: it went
+  // silent, or the app just cancelled its calls, which it does to every copy of a mod
+  // when one of them closes). The pane counts the copies and starts the loop.
   watchLoop(cx) {
     const copies = panes().filter(x => x.mod === MOD).length;
     const fewer = copies < (this.copies ?? copies);
     this.copies = copies;
-    const why = fewer ? 'a copy closed' : this.session.stall();
-    // (A sleeping conversation has no loop to lose: it waits for a message.)
-    if (!this.p.fixture && why && this.session.link !== 'stopped') {
-      const polls = this.session.polls;
-      const before = this.kicks?.[this.kicks.length - 1];
-      // Replaced for silence, and again with not one read answered in between: no call
-      // was lost, the far side stopped answering without failing (an ssh that hangs).
-      // The hung call fails at its own deadline, later than this and in a loop nobody
-      // listens to any more: it is said here. The new loop finds out when the link is back.
-      if (why === 'silent' && before?.why === 'silent' && before.polls === polls) {
-        this.session.link = 'offline';
-        this.session.error = `no answer from ${this.p.machine ?? "Claude's machine"}`;
-        cx.notify();
-      }
-      (this.kicks ??= []).push({ at: Date.now(), why, polls });
-      if (this.kicks.length > 20) this.kicks.shift();
-      this.session.lastPollAt = Date.now();
-      cx.spawn(async cx => this.session.run(cx));
-    }
+    if (this.session.kick(fewer, cx)) cx.spawn(async cx => this.session.run(cx));
   }
 
   // The working line counts the seconds. While a card waits it is not drawn (a card
@@ -1329,7 +1310,7 @@ export default class MyClaude extends View {
       max_ms: sorted[sorted.length - 1] ?? null,
       recent: gaps.slice(-90),
       last_arrivals: at.slice(-60),
-      kicks: this.kicks ?? [],
+      kicks: this.session.kicks,
       // The last frames: noted from the first time this is asked for, not before.
       trace: (this.trace ??= []),
       copies: this.copies ?? null,

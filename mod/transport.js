@@ -463,6 +463,7 @@ export class Session extends Deadlines {
     this.phase = null; // where the loop is, in words: for the stats and "/status", not for the code (`at`)
     this.firstRead = false; // the log's start is on its way: megabytes, which `stall` gives their time
     this.phases = []; // [phase, when] as the loop came to each (`at`)
+    this.kicks = []; // the loops that were replaced, the last twenty: { at, why, polls } (`kick`)
     this.patience = null; // how long the read of the log's start may take (null: FIRST_READ_MS)
     this.catchUp = null; // how large a piece of the past is asked for (null: nothing ran out of time yet)
     this.behind = false; // the log holds more of the past than was read so far
@@ -710,7 +711,9 @@ export class Session extends Deadlines {
   // Where the loop is: in words (`phase`, for the stats and "/status"), and beside them
   // the one thing of it the code goes by, whether the log's start is being read
   // (`firstRead`: `stall` gives that read its time). Said together wherever the loop
-  // moves on, so that the two never differ.
+  // moves on, so that the two never differ. Said by the newest loop only: one that was
+  // replaced looks at its number after every wait, before it says or writes anything
+  // (a word of it here would end the time a newer loop's read of the log's start has).
   at(phase, firstRead = false) {
     // (When the loop came to each phase, for the pane's record of how it opened: the
     // first forty.)
@@ -722,7 +725,7 @@ export class Session extends Deadlines {
   // The loop: lives in one cx.spawn task for as long as the pane does. It brings the daemon
   // up, takes a snapshot of the log, then streams what is added.
   async run(cx) {
-    // Only the newest loop of a session goes on: one that was replaced (see `stalled`)
+    // Only the newest loop of a session goes on: one that was replaced (see `kick`)
     // ends the next time it wakes.
     const mine = (this.generation = (this.generation ?? 0) + 1);
     this.lastPollAt = Date.now();
@@ -742,6 +745,7 @@ export class Session extends Deadlines {
           // one, and the first, with the message in it, would be killed for its name.
           slot = this.justLaunched ? null : await this.status();
           if (slot && !this.sleeps(slot)) await this.ensure();
+          if (mine !== this.generation) return;
           this.link = 'live';
           this.error = null;
           cx.notify();
@@ -765,7 +769,7 @@ export class Session extends Deadlines {
             patience + 8000,
             'reading the log'
           ).catch(e => {
-            if (Date.now() - began >= patience) {
+            if (mine === this.generation && Date.now() - began >= patience) {
               this.patience = Math.min(FIRST_READ_MOST_MS, patience * 2);
               this.catchUp = Math.max(CATCH_UP_LEAST, (this.catchUp ?? CATCH_UP) / 2);
             }
@@ -802,6 +806,7 @@ export class Session extends Deadlines {
         // (It slept and was woken, or the log started over: a daemon is there, and what
         // the slot said before is the past.)
         slot = null;
+        if (mine !== this.generation) return;
         this.at('stream ended');
       } catch (e) {
         if (this.closed || mine !== this.generation) return;
@@ -847,7 +852,7 @@ export class Session extends Deadlines {
           error => {
             // It ran out of time, which a link that dropped does not: too much for this
             // link in one answer. The next asks for half.
-            if (past && Date.now() - began >= (POLL_S + 30) * 1000)
+            if (mine === this.generation && past && Date.now() - began >= (POLL_S + 30) * 1000)
               this.catchUp = Math.max(CATCH_UP_LEAST, (this.catchUp ?? CATCH_UP) / 2);
             return { id, error };
           }
@@ -868,9 +873,10 @@ export class Session extends Deadlines {
       while (inflight.size < want) launch();
       this.at(`stream: ${inflight.size} waiting`);
       const done = await Promise.race(inflight.values());
+      if (mine !== this.generation) return;
       this.at('stream: applying');
       inflight.delete(done.id);
-      if (this.closed || mine !== this.generation) return;
+      if (this.closed) return;
       this.lastPollAt = Date.now();
       if (done.error) throw done.error;
       const header = done.header;
@@ -944,6 +950,31 @@ export class Session extends Deadlines {
     // never shows (it was refused) must not restart the loop every few seconds.
     const waiting = this.outbox.find(m => !m.failed && Date.now() - m.at < 60000);
     return waiting && Date.now() - waiting.at > 4000 && quiet > 4000 ? 'no echo' : null;
+  }
+
+  // A read loop that went silent is replaced by a new one, from where it stopped. So
+  // is one whose calls the app just cancelled (`fewer`): it does that to every copy of
+  // a mod when one of them closes. Asked by the pane's clock each second: true when a
+  // new loop is to be started, which is the pane's to do (`run`, in a task of the app's).
+  kick(fewer, cx) {
+    const why = fewer ? 'a copy closed' : this.stall();
+    // (A sleeping conversation has no loop to lose: it waits for a message.)
+    if (this.recorded || !why || this.link === 'stopped') return false;
+    const polls = this.polls;
+    const before = this.kicks[this.kicks.length - 1];
+    // Replaced for silence, and again with not one read answered in between: no call
+    // was lost, the far side stopped answering without failing (an ssh that hangs).
+    // The hung call fails at its own deadline, later than this and in a loop nobody
+    // listens to any more: it is said here. The new loop finds out when the link is back.
+    if (why === 'silent' && before?.why === 'silent' && before.polls === polls) {
+      this.link = 'offline';
+      this.error = `no answer from ${this.machine ?? "Claude's machine"}`;
+      cx.notify();
+    }
+    this.kicks.push({ at: Date.now(), why, polls });
+    if (this.kicks.length > 20) this.kicks.shift();
+    this.lastPollAt = Date.now();
+    return true;
   }
 
   // The daemon is gone (it stops itself when nobody looks and Claude is idle, or the

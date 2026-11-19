@@ -612,13 +612,13 @@ test("the pane's clock replaces a loop that went silent, once", async () => {
   await until('it reads on', () => open.length === 1);
   cx.elapse(24000);
   await settled();
-  assert.deepEqual(v.kicks, []);
+  assert.deepEqual(v.session.kicks, []);
   assert.equal(open.length, 1);
   // The read never comes back (the app dropped the call): at the next second a new loop.
   cx.elapse(1000);
   await until('a new loop reads', () => open.length === 2);
   assert.deepEqual(
-    v.kicks.map(k => k.why),
+    v.session.kicks.map(k => k.why),
     ['silent']
   );
   assert.equal(open[1].offset, open[0].offset);
@@ -630,7 +630,7 @@ test("the pane's clock replaces a loop that went silent, once", async () => {
   // The new one is given its own time.
   cx.elapse(20000);
   await settled();
-  assert.equal(v.kicks.length, 1);
+  assert.equal(v.session.kicks.length, 1);
   v.session.close();
 });
 
@@ -641,7 +641,7 @@ test('the app may start the new loop a moment later: the clock does not ask for 
   cx.spawn = task => later.push(task);
   cx.elapse(27000);
   assert.equal(later.length, 1);
-  assert.equal(v.kicks.length, 1);
+  assert.equal(v.session.kicks.length, 1);
   v.session.close();
 });
 
@@ -668,19 +668,19 @@ test('a copy of the mod that closes takes the pending calls with it: the loop st
     await until('it reads on', () => open.length === 1);
     cx.elapse(3000);
     await settled();
-    assert.deepEqual(v.kicks, []);
+    assert.deepEqual(v.session.kicks, []);
     copies(1);
     cx.elapse(1000);
     await until('a new loop reads', () => open.length === 2);
     assert.deepEqual(
-      v.kicks.map(k => k.why),
+      v.session.kicks.map(k => k.why),
       ['a copy closed']
     );
     // One more opening is no reason.
     copies(3);
     cx.elapse(2000);
     await settled();
-    assert.equal(v.kicks.length, 1);
+    assert.equal(v.session.kicks.length, 1);
     v.session.close();
   } finally {
     globalThis.__panes = [];
@@ -705,7 +705,7 @@ test('a copy closing, or silence, starts no sleeping conversation', async () => 
     cx.elapse(120000);
     await settled();
     assert.deepEqual(asked(), before);
-    assert.deepEqual(v.kicks, []);
+    assert.deepEqual(v.session.kicks, []);
     assert.equal(v.session.link, 'stopped');
     assert.deepEqual(open, []);
     v.session.close();
@@ -1190,7 +1190,7 @@ test('a far side that stops answering without failing: the loop is replaced once
   hangs = true; // ssh hangs: no call fails, none answers
   await pass(cx, 25000);
   assert.deepEqual(
-    v.kicks.map(k => k.why),
+    v.session.kicks.map(k => k.why),
     ['silent']
   );
   assert.equal(open.length, 2, 'a new loop reads');
@@ -1198,7 +1198,7 @@ test('a far side that stops answering without failing: the loop is replaced once
   // The new loop hears nothing either: this is no lost call.
   await pass(cx, 25000);
   assert.deepEqual(
-    v.kicks.map(k => k.why),
+    v.session.kicks.map(k => k.why),
     ['silent', 'silent']
   );
   assert.equal(v.session.link, 'offline');
@@ -1210,7 +1210,7 @@ test('a far side that stops answering without failing: the loop is replaced once
   // While it is known to be away the loop itself tries again: the clock replaces nothing.
   const asked = far.ran().length;
   await pass(cx, 60000);
-  assert.equal(v.kicks.length, 2);
+  assert.equal(v.session.kicks.length, 2);
   assert.equal(v.session.link, 'offline');
   assert.ok(far.ran().length > asked);
   // It answers again: the link is back, and reads on from where it was.
@@ -1237,14 +1237,14 @@ test('a loop replaced for silence that then hears from the far side is not taken
     },
   });
   await pass(cx, 25000);
-  assert.equal(v.kicks.length, 1);
+  assert.equal(v.session.kicks.length, 1);
   // The new loop's read comes back with nothing new: the far side is there.
   open[1].answer(piece(open[1].offset));
   await until('the next read', () => open.length === 3);
   // …and then a call is lost again, much later.
   await pass(cx, 25000);
   assert.deepEqual(
-    v.kicks.map(k => k.why),
+    v.session.kicks.map(k => k.why),
     ['silent', 'silent']
   );
   assert.equal(v.session.link, 'live');
@@ -1257,8 +1257,8 @@ test('a message that is slow to show replaces the loop, and is never taken for a
   await until('it reads on', () => open.length === 1);
   await v.session.user({ text: 'anyone there?' });
   await pass(cx, 12000);
-  assert.ok(v.kicks.length >= 2, `${v.kicks.length} kicks`);
-  assert.deepEqual([...new Set(v.kicks.map(k => k.why))], ['no echo']);
+  assert.ok(v.session.kicks.length >= 2, `${v.session.kicks.length} kicks`);
+  assert.deepEqual([...new Set(v.session.kicks.map(k => k.why))], ['no echo']);
   assert.equal(v.session.link, 'live');
   v.session.close();
 });
@@ -1408,7 +1408,7 @@ test('a read of the past is not taken for silence: it has until its own deadline
   v.session.run(cx);
   await until('the first read is asked', () => far.tails.length === 1);
   await pass(cx, 30000);
-  assert.deepEqual(v.kicks, [], 'no loop was replaced');
+  assert.deepEqual(v.session.kicks, [], 'no loop was replaced');
   assert.equal(far.tails.length, 1);
   assert.equal(v.session.link, 'live');
   first(piece(0, [INIT, WORKING, said('one')], { more: true }));
@@ -1417,7 +1417,7 @@ test('a read of the past is not taken for silence: it has until its own deadline
   // typed meanwhile shows only when the reading is level, and is no sign of deafness.
   v.session.outbox.push({ uuid: 'typed-meanwhile', text: 'hello', at: Date.now() });
   await pass(cx, 40000);
-  assert.deepEqual(v.kicks, [], 'no loop was replaced');
+  assert.deepEqual(v.session.kicks, [], 'no loop was replaced');
   assert.equal(later.length, 1);
   assert.equal(v.session.link, 'live');
   later[0].answer(piece(later[0].offset, [said('two')]));
@@ -1426,7 +1426,7 @@ test('a read of the past is not taken for silence: it has until its own deadline
   // Level with the log, silence is silence again.
   v.session.outbox = [];
   await pass(cx, 25000);
-  assert.equal(v.kicks?.length, 1);
+  assert.equal(v.session.kicks.length, 1);
   v.session.close();
 });
 

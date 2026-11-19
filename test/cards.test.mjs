@@ -220,6 +220,8 @@ test('Esc on the pane itself is a "no"; a digit typed there answers the card', a
   await esc.key('escape', 'root');
   assert.equal(esc.answers()[0].behavior, 'deny');
   const digit = await asking();
+  // (The pane's own handle has the keyboard: a click on the conversation's background.)
+  digit.v.keyboard.pane.focus();
   await digit.key('1', 'root');
   assert.deepEqual(digit.answers(), [ALLOW]);
   assert.equal(

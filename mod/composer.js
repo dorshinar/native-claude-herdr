@@ -177,9 +177,16 @@ export class Composer {
     this.pasteSeq = Math.max(0, ...this.pastes.keys());
     this.input.on('change', (_e, cx) => this.changed(cx));
     this.input.on('submit', (e, cx) => {
+      // Not the repeat of an Enter that is still down: one that went down elsewhere and
+      // brought the keyboard here (it picked an earlier prompt, answered a card with a
+      // draft in the box), or the box's own, which completed a list's row or sent a
+      // message that came back. Its repeat sent what was only put in the box, or was the
+      // next card's "no" (asks.js `repeat`). The line break it wrote is taken out; with
+      // Shift it is a line break, held or not.
+      if (this.v.asks.repeat('enter')) return e?.shift ? undefined : this.unbroken(cx);
       // The pane hears no other word of the box's Enter going down. It may still be down
       // when something takes the keyboard from the box (a card, a question, a list): its
-      // repeats are no answer there (asks.js `repeat`). With Shift too.
+      // repeats are no answer there. With Shift too.
       this.v.asks.pressed('enter', false);
       if (!e?.shift) cx.spawn(async cx => this.submit(cx, { person: true }));
     });
@@ -372,6 +379,15 @@ export class Composer {
     const at = cursor ?? text.length;
     this.input.set_selected_range({ start: at, end: at });
     this.changed(cx);
+  }
+
+  // The box as it was before the Enter that just wrote its line break (a held key's
+  // repeat, which is nobody's Enter): the text and the cursor.
+  unbroken(cx) {
+    const now = this.text();
+    const before = now === this.typed[1] ? this.typed[0] : this.typed[1];
+    const at = enterAt(now, before);
+    if (at >= 0) this.setText(before, cx, at);
   }
 
   // A text the pane itself puts in place of `range`, as one step of the box's own undo
@@ -694,7 +710,15 @@ export class Composer {
       input.on('change', (_e, cx) => {
         if (this.search) cx.notify();
       });
-      input.on('submit', (_e, cx) => this.acceptPrompt(cx));
+      // (Its Enter may still be down when the pick is in the box and the keyboard with
+      // it: the box takes no repeat of it for its own Enter, see there. Said as the box
+      // says its own: the field is gone before the key is let go, and the pane may not
+      // hear that.)
+      input.on('submit', (_e, cx) => {
+        if (this.v.asks.repeat('enter')) return;
+        this.v.asks.pressed('enter', false);
+        this.acceptPrompt(cx);
+      });
       // While the field has the keyboard, the pane must not take its keys for the box.
       // It lives while it has the keyboard. A click on one of the list's rows takes the
       // keyboard for a moment too: that is given time to land.

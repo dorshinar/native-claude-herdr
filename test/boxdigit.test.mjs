@@ -6,7 +6,7 @@ import './stubs/register-tree.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { askingPane, elsewhere, holdClock } from './stubs/pane.mjs';
+import { askingPane, holdClock } from './stubs/pane.mjs';
 import { given } from './stubs/tree.mjs';
 
 holdClock();
@@ -35,9 +35,12 @@ test('a digit typed in the box while a card waits answers nothing: it is a lette
   }
 });
 
+// The pane itself: its own handle has the keyboard, as after a click on the
+// conversation's background (seen in the app). After a press on a message's text none of
+// the pane's places has it, and a digit is a letter there: keys7-digit.test.mjs.
 test('the same digit on the pane itself, the keyboard not in the box, answers the card', async () => {
   const pane = await asking();
-  elsewhere();
+  pane.v.keyboard.pane.focus();
   await pane.key('1');
   assert.equal(pane.answers().length, 1);
   assert.equal(pane.answers()[0].behavior, 'allow');
@@ -49,7 +52,7 @@ test('with a draft in the box a digit typed on the pane goes on with the draft',
   for (const digit of ['1', '2', '3']) {
     const pane = await asking();
     pane.v.composer.input.text = 'use v';
-    elsewhere();
+    pane.v.keyboard.pane.focus();
     await pane.key(digit);
     assert.deepEqual(pane.answers(), [], `"${digit}" after "use v" is no answer`);
     assert.equal(pane.v.session.state.asks.length, 1, 'the card still waits');
@@ -59,7 +62,7 @@ test('with a draft in the box a digit typed on the pane goes on with the draft',
 
 test('Option held with a digit is a character (¡ on a Mac), not an answer', async () => {
   const pane = await asking();
-  elsewhere();
+  pane.v.keyboard.pane.focus();
   const e = { key: '1', key_char: '¡', modifiers: { alt: true } };
   given(pane.v.render(pane.cx), `${pane.v.key}-root`, 'on_key_down')[0](e, pane.cx);
   await pane.cx.settle();

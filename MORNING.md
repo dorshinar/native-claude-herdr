@@ -6,15 +6,21 @@ LOG.md every finding, `tools/reviews/findings.md` every review finding and what 
 
 ## The Mac has today's build
 
-Installed 2026-11-19 three times (15:00 commit 42eb1a8, 15:37 commit 0fa256c, 17:22 commit
-78e18a5, by the Mac's clock; `tools/install.sh`), each at a moment all your conversations
-rested; each time `herdr-app check` passed and the live app's `errors` stayed empty.
-Merged since and not on the Mac yet: the fixers rows5b, daemon7, pane6, daemon8 and the
-first fixes of the fifth pass. The fifth pass found things in the build that is on the
-Mac (the ledger's `# Pass 5`): until the next install, a restart of Herdr can bring an old
-draft back into an empty box, or say "Back in the box: the pane closed while this was
-being sent" of a message that was sent (do not send it again); and with the keyboard on a
-card, Ctrl+Enter approves the card instead of asking Send now.
+Installed 2026-11-19 five times (15:00 commit 42eb1a8, 15:37 commit 0fa256c, 17:22 commit
+78e18a5, 19:22 commit 8337669, 19:29 commit a9aa03a, by the Mac's clock;
+`tools/install.sh`), each at a moment
+all your conversations rested; each time `herdr-app check` passed and the live app's
+`errors` stayed empty. The fifth review pass found things in these builds (the ledger's
+`# Pass 5`); the last two builds have the first of its fixes: Enter answers a card only when
+pressed alone (Ctrl+Enter approved a card); a digit typed after selecting text is the
+first letter of your reply, not an answer to a waiting card; Enter held down no longer
+sends what it only picked; a restart no longer brings old drafts or
+"Back in the box" for a sent message (for a pane shown once since the install; your old
+file holds only empty drafts anyway), a sleeping conversation is not woken by the pane's
+own clock, a pane does not make up a new conversation when the app's lists are late.
+Still in it, being fixed: a message or an answer over 16,000 characters loses its middle
+after a restart of the pane's helper (Copy and "Go back" then give the cut text); a
+command run by a Claude Code in a terminal can still reach a pane's helper.
 Before it: everything of the second and third review passes, the pane as one of Herdr's
 agents, and what you asked for that day, each tried in the sandbox and in a second Herdr
 on the Mac. What you will notice:

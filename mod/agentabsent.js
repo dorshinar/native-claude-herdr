@@ -1,0 +1,208 @@
+// Panes that do not run. The app starts a mod's pane when its tab is first shown: until
+// then the pane is in the layout, and no copy of the mod looks after its stand-in. A pane
+// that runs does that for them (agent.js is the pane's own half; `agent` here is the
+// Agent of the pane that runs, for the calls it can make):
+// - a stand-in that says "working" is told how its conversation stands now (speakForAbsent);
+// - a pane that has no stand-in gets one (standForAbsent): after `/agent on`, which ended
+//   them all before, or after its machine started anew.
+import { panes } from 'herdr';
+
+import { DOC, MOD, backoff, byAge, layoutOf, standIns } from './agentlists.js';
+import { agentSwitch } from './agentswitch.js';
+import {
+  bare,
+  belongsFirst,
+  isPaneId,
+  linesFor,
+  machineOf,
+  named,
+  paneAt,
+  placeOf,
+  takesBlock,
+  withStandIn,
+} from './standin.js';
+import { bridge, newUuid, slotName } from './transport.js';
+
+const SPEAK_EVERY = 60000; // how often stand-ins of panes that do not run are spoken for
+const MAKE_EVERY = 5000; // how often a pane without a stand-in is looked for, while one was found
+
+// The Agents that run in this app (a tab not shown since the app started has none yet),
+// and what all of them need done once.
+export const copies = new Set();
+let speakAt = 0; // when stand-ins of panes that do not run are next spoken for
+let speaking = false;
+let makeAt = 0; // when a pane without a stand-in is next looked for
+const tried = new Map(); // such a pane's name → { n: how often one was tried for it, at: not again before }
+
+// Everything from the start: at once after the switch came on again; and for tests, a new app.
+export function absentAnew() {
+  speakAt = 0;
+  speaking = false;
+  makeAt = 0;
+  tried.clear();
+}
+
+// The conversations of the panes that run.
+const running = () =>
+  new Set([...copies].filter(c => !c.closed).map(c => c.view.slot));
+
+// How a conversation stands by its daemon's own word, as a stand-in on `machine` is told
+// it: { status, lines, cwd }. `claude`: the machine its Claude runs on.
+async function daemonSays(agent, claude, slot, machine) {
+  const got = JSON.parse(
+    await agent.guard(
+      bridge(claude, ['status', slot], 20000),
+      24000,
+      'asking the daemon'
+    )
+  );
+  const meta = got.meta ?? {};
+  const status = !got.alive
+    ? 'idle'
+    : meta.pending?.length || meta.state === 'requires_action'
+      ? 'blocked'
+      : meta.state === 'running' || meta.state === 'starting'
+        ? 'working'
+        : 'idle';
+  const cwd = meta.cwd ?? null;
+  const lines = linesFor({
+    status,
+    title: meta.title ?? null,
+    // Its folder means something only where Claude's folders are.
+    cwd: claude === machine ? cwd : null,
+  });
+  return { status, lines, cwd };
+}
+
+// Stand-ins of panes that do not run hear nothing: one that said "working" when the app
+// ended says so for good, and the end of its turn, or its question, never reaches the
+// person. A pane that runs speaks for them, by what each conversation's daemon says of
+// itself: once when the app has started, then every minute for as long as one still
+// says working. One call to the daemon's machine per such stand-in and round, and one
+// read of the layout per machine.
+export function speakForAbsent(agent, now) {
+  if (now < speakAt || speaking) return;
+  speakAt = now + SPEAK_EVERY;
+  const runs = running();
+  const absent = standIns().filter(
+    s =>
+      s.status === 'working' && isPaneId(s.pane) && s.slot && !runs.has(s.slot)
+  );
+  if (!absent.length) return;
+  speaking = true;
+  const docs = new Map();
+  const one = async ({ machine, pane, slot }) => {
+    if (!docs.has(machine))
+      docs.set(machine, agent.core('doc.get', { name: DOC, on: machine }));
+    const doc = (await docs.get(machine)).value;
+    // Where its Claude runs is in the pane's props, as the pane was opened.
+    const opened = paneAt(doc, MOD, pane)?.props;
+    if (!opened) return;
+    const says = await daemonSays(agent, opened.machine ?? null, slot, machine);
+    if (says.status !== 'working') await agent.feed(machine, pane, says.lines);
+  };
+  // One after the other, and what fails waits for the next round.
+  (async () => {
+    for (const s of absent.slice(0, 12)) await one(s).catch(() => {});
+  })().finally(() => {
+    speaking = false;
+  });
+}
+
+// A pane that does not run and has no stand-in is on no agent list until its tab is
+// shown. One at a time, a pane that runs makes it: only a pane whose own block the app
+// shows (blocks of this make are read by this app), only while no write of its own is
+// watched (the block written here is watched by it like its own), and with its own turn
+// held (`aside`), so that nothing of its own is written beside it. A pane that cannot be
+// stood for (a tab of another make, a daemon that does not answer) is tried again ever
+// more rarely.
+export function standForAbsent(agent, now) {
+  if (now < makeAt || agent.written || agent.busy) return;
+  // What the app shows a stand-in's block for has one; one that is not shown yet is
+  // looked into in the document (standFor).
+  const shown = new Set(
+    panes()
+      .map(p => p.terminal)
+      .filter(Boolean)
+  );
+  const have = new Set(
+    standIns()
+      .filter(s => shown.has(s.address))
+      .map(s => named(s.machine, s.pane))
+  );
+  const own = new Set([...copies].map(c => c.paneId));
+  const when = p => tried.get(p.pane)?.at ?? 0;
+  const lacking = panes().filter(
+    p =>
+      p.mod === MOD &&
+      isPaneId(bare(p.pane)) &&
+      !have.has(p.pane) &&
+      !own.has(p.pane) &&
+      !agentSwitch(machineOf(p.pane)) &&
+      layoutOf(machineOf(p.pane)) === 'ready' &&
+      when(p) !== Infinity
+  );
+  // While one is still to be made the look is short (it reads the app's lists alone).
+  makeAt = now + (lacking.length ? MAKE_EVERY : SPEAK_EVERY);
+  const without = lacking.find(p => when(p) <= now);
+  if (!without) return;
+  // What a pane opened without props goes by is in the mod's storage: read now, before
+  // anything is awaited (after that the storage read is not surely this mod's).
+  const record = agent.view.recordOf(without.tab);
+  const runs = running();
+  agent.aside(() => standFor(agent, without.pane, record, runs));
+}
+
+// `name`: the pane as the app names it; `record`: what a pane without props goes by in
+// its tab ({ slot, cwd, machine }, or null); `runs`: the conversations of panes that run.
+async function standFor(agent, name, record, runs) {
+  const machine = machineOf(name);
+  const pane = bare(name);
+  const n = tried.get(name)?.n ?? 0;
+  tried.set(name, { n: n + 1, at: backoff(15000, n) });
+  // Not this one, as long as the app runs: it is to have none (a recording, `agent:
+  // false`), has no conversation yet (a pane known by its tab that was never shown), or
+  // runs and makes its own.
+  const never = () => void tried.set(name, { n, at: Infinity });
+  const doc = await agent.core('doc.get', { name: DOC, on: machine });
+  const at = paneAt(doc.value, MOD, pane);
+  if (!at || at.props.fixture || at.props.agent === false) return never();
+  const slot = slotName(at.props.slot ?? record?.slot ?? '');
+  if (!slot || runs.has(slot)) return never();
+  // One that lives without a block is taken (an earlier try met a newer document); one
+  // with a block, here or elsewhere, is for its own pane to look into.
+  let address = standIns({ machine, pane }).sort(byAge)[0]?.address ?? null;
+  if (address && placeOf(doc.value, bare(address))) return;
+  // Before anything is started: a tab that takes a block, in a layout the app reads, on
+  // a machine that is not switched off.
+  if (!takesBlock(doc.value, at.tab) || layoutOf(machine) !== 'ready') return;
+  if (await agent.switchedOff(machine)) return;
+  const claude = at.props.machine ?? record?.machine ?? null;
+  const says = await daemonSays(agent, claude, slot, machine);
+  if (agent.closed) return;
+  if (!address) {
+    // Where Claude works when that is on this machine, else the space's own folder.
+    const folder =
+      claude === machine
+        ? (says.cwd ?? at.props.cwd ?? record?.cwd ?? null)
+        : (doc.value.spaces?.find(s => s.id === at.space)?.folder ?? null);
+    address = await agent.start(says.lines, folder, { machine, pane, slot });
+  }
+  const id = `p${newUuid().replace(/-/g, '')}`;
+  const first = belongsFirst(doc.value, at.tab, pane);
+  const next = withStandIn(doc.value, at.tab, bare(address), id, first);
+  if (!next || agent.closed) return;
+  // Another writer in between makes the version stale: the next try reads again.
+  await agent.core('doc.set', {
+    name: DOC,
+    on: machine,
+    value: next,
+    version: doc.version,
+  });
+  // Watched by this pane; should it have closed meanwhile, by another that runs.
+  const watcher = agent.closed
+    ? [...copies].find(c => !c.closed && !c.written && !c.busy)
+    : agent;
+  watcher?.wrote(machine, at.tab, id);
+  tried.delete(name);
+}

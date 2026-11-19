@@ -36,12 +36,12 @@ const machinesOf = stored =>
 
 // The switch as it stands for the panes of a machine (null: this computer): what turns
 // them off, { off, why, at, machine }, or null. The app's own comes first, and has no
-// `machine`; a pane that does not know its machine yet (none given) goes by that alone.
+// `machine`; a pane that does not know its machine yet (none given: no machine has that
+// name) goes by that alone.
 export function agentSwitch(machine) {
   const stored = shared(SWITCH);
   if (stored?.off && (stored.app === '*' || stored.app === appVersion()))
     return stored;
-  if (machine === undefined) return null;
   const own = machinesOf(stored).find(m => m.name === machine);
   return own ? { off: true, machine, why: own.why, at: own.at } : null;
 }

@@ -111,13 +111,17 @@ export function findPane(doc, mod, { tab = null, match = () => true } = {}) {
   return null;
 }
 
-// The props a pane of the mod was opened with, by the pane's id; null when no such pane
-// is in the document.
-export function propsOf(doc, mod, pane) {
+// A pane of the mod by its id: { space, tab, props } (ids, and the props it was opened
+// with); null when no such pane is in the document.
+export function paneAt(doc, mod, pane) {
   for (const at of tabsOf(doc))
     for (const block of blocksOf(at.tab.root))
       if (block.id === bare(pane) && block.content?.mod === mod)
-        return block.content.props ?? {};
+        return {
+          space: at.space.id,
+          tab: at.tab.id,
+          props: block.content.props ?? {},
+        };
   return null;
 }
 
@@ -186,6 +190,17 @@ const knownDoc = doc =>
   Array.isArray(doc.spaces) &&
   doc.spaces.every(s => s && typeof s === 'object' && Array.isArray(s.tabs));
 
+// The tab of that id, where a block may be written into it: a document and a tab of the
+// known make, and one tab of that id. Else null.
+function writableTab(doc, tab) {
+  if (!knownDoc(doc)) return null;
+  const tabs = [...tabsOf(doc)].filter(at => at.tab?.id === bare(tab));
+  return tabs.length === 1 && knownTab(tabs[0].tab) ? tabs[0].tab : null;
+}
+// True where withStandIn would not refuse the tab: asked before a stand-in is started
+// for a pane that does not run (agentabsent.js).
+export const takesBlock = (doc, tab) => Boolean(writableTab(doc, tab));
+
 // The stand-in's block. `size: { px: 0 }`: part of the tab, drawn with it, no room in it.
 // (Not `hidden`: Herdr counts a terminal as looked at when its block is drawn with its
 // tab, and a hidden block never is, so every turn's end would ring and toast even in
@@ -245,9 +260,9 @@ export function withStandIn(doc, tab, terminal, id, first = false) {
   // No block has this id yet: withoutBlock would take that one out instead.
   for (const at of tabsOf(next))
     for (const block of blocksOf(at.tab?.root)) if (block.id === id) return null;
-  const tabs = [...tabsOf(next)].filter(at => at.tab?.id === bare(tab));
-  if (tabs.length !== 1 || !knownTab(tabs[0].tab)) return null;
-  const kids = tabs[0].tab.root.children;
+  const into = writableTab(next, tab);
+  if (!into) return null;
+  const kids = into.root.children;
   if (first) kids.unshift(standInBlock(id, terminal));
   else kids.push(standInBlock(id, terminal));
   if (JSON.stringify(withoutBlock(next, id)) !== before) return null;

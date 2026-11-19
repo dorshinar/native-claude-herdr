@@ -1,7 +1,8 @@
 // A native pane as an agent in Herdr: the half that talks to Herdr (standin.js says why
 // there is a stand-in terminal at all, and holds the script and the document's shapes;
 // agentswitch.js is the switch that turns all of this off; agentkeys.js the keyboard's
-// way from the stand-in to the pane).
+// way from the stand-in to the pane; agentabsent.js what a pane that runs does for the
+// stand-ins of panes that do not; agentlists.js what they all read from the app's lists).
 //
 // Herdr lists a terminal as an agent when it reports a state and has a block in a tab's
 // tree, which each machine keeps in its core's `herdr-app` document. No app command puts
@@ -23,10 +24,25 @@ import {
   panes,
   props,
   run,
-  terminals,
 } from 'herdr';
 
+import {
+  absentAnew,
+  copies,
+  speakForAbsent,
+  standForAbsent,
+} from './agentabsent.js';
 import { Handover } from './agentkeys.js';
+import {
+  DOC,
+  MOD,
+  SLOT,
+  backoff,
+  byAge,
+  layoutOf,
+  orderOf,
+  standIns,
+} from './agentlists.js';
 import {
   agentSwitch,
   ending,
@@ -51,78 +67,28 @@ import {
   named,
   orphans,
   placeOf,
-  propsOf,
   stateOf,
   terminalsOf,
   traded,
   withStandIn,
   withoutBlock,
 } from './standin.js';
-import { bridge, newUuid, slotName } from './transport.js';
+import { newUuid, slotName } from './transport.js';
 
-const MOD = 'my-claude';
-const DOC = 'herdr-app';
 const BIG_REQUEST = 30000; // longer than this goes to `hc connect` as a file (an argument holds 128 KiB)
-const SLOT = 'my-claude.slot'; // on the stand-in's terminal too: its pane's conversation
 // After a block was written (see watch):
 const WATCH = 40000; // how long the app's reading of that layout is watched
 const SURE = 10000; // unreadable: the machine answered all this time, and the app read nothing of it
 const CURE = 20000; // the block is out: the layout reads again within this, or it was not the block
 const STAYED = 60000; // a stand-in the app has shown this long has come to stay
-const ABSENT_EVERY = 60000; // how often stand-ins of panes that do not run are looked after
 const MOVE_EVERY = 60000; // how often a stand-in's block may be moved to the tab's other end
-
-// Oldest first, and the same for everyone who looks: where two were started in the same
-// instant their addresses decide.
-const byAge = (a, b) =>
-  a.created - b.created || (a.address < b.address ? -1 : 1);
-
-// When something that did not work is tried again: `first` ms after the first time,
-// `factor` times as long after each one more, five minutes at most.
-const backoff = (first, tries, factor = 2) =>
-  Date.now() + Math.min(300000, first * factor ** tries);
-
-// The live stand-ins in the app's list of terminals: [{ address, machine, pane, slot,
-// created, status }]; those of one machine, of one pane (its id as that machine has
-// it), of one conversation, where asked. `pane` is the label as it stands. A terminal
-// that carries the label is a stand-in whatever the label says: counted as one, and
-// ended when nothing is there for it. A name is made of the label (of a fifo, of a pane)
-// only where isPaneId takes it for a pane's id: that is the caller's to ask.
-function standIns({ machine, pane, slot } = {}) {
-  return terminals()
-    .filter(t => t.state === 'live' && t.labels?.[LABEL])
-    .map(t => ({
-      address: t.address,
-      machine: machineOf(t.address),
-      pane: t.labels[LABEL],
-      slot: t.labels[SLOT] ?? null,
-      created: t.created_ms ?? 0,
-      status: t.status ?? null,
-    }))
-    .filter(
-      s =>
-        (machine === undefined || s.machine === machine) &&
-        (pane === undefined || s.pane === pane) &&
-        (slot === undefined || s.slot === slot)
-    );
-}
-
-// The Agents that run in this app (a tab not shown since the app started has none yet),
-// and what all of them need done once.
-const copies = new Set();
-let absentAt = 0; // when stand-ins of panes that do not run are next looked after
-let absentBusy = false;
 
 // For tests: a new app.
 export function forgetAll() {
   copies.clear();
-  absentAt = 0;
-  absentBusy = false;
+  absentAnew();
   forgetSwitch();
 }
-
-const layoutOf = machine =>
-  machines().find(m => (m.name ?? null) === machine)?.layout ?? null;
 
 // One call to herdr-core's API on this machine: `hc connect` speaks it over stdin and
 // stdout. `guard` gives the call a deadline (see Session.guard).
@@ -221,9 +187,12 @@ export class Agent {
   }
 
   // `/agent on` and `/agent off` (agentswitch.js): what there is to say about it, or null.
-  turn(word) {
+  async turn(word) {
     const core = (method, params) => this.core(method, params);
-    return turn(word, core, this.machine ?? null);
+    const said = await turn(word, core, this.machine ?? null);
+    // On again: the panes that do not run are looked after at once, not in a minute.
+    if (word === 'on') absentAnew();
+    return said;
   }
 
   // A machine's own switch: true when it is off there (and then for its panes here).
@@ -256,8 +225,9 @@ export class Agent {
     return core((p, ms, what) => this.guard(p, ms, what), method, params);
   }
 
-  // The pane's clock and every change of its state come here.
-  tick() {
+  // The pane's clock and every change of its state come here. `clock`: it is the clock,
+  // a timer of the pane's own, and not a task that has waited for something.
+  tick(clock = false) {
     const v = this.view;
     if (this.busy || this.closed) return;
     const now = Date.now();
@@ -265,7 +235,7 @@ export class Agent {
     if (this.written && this.watch(now)) return;
     if (!this.wanted) return this.retire();
     this.retired = false;
-    if (now >= absentAt && !absentBusy) this.speakForAbsent(now);
+    speakForAbsent(this, now);
     // Until its log was read once, a pane does not know how its conversation stands.
     if (!v.session.snapshotAt) return;
     if (now < this.retryAt) return;
@@ -293,7 +263,11 @@ export class Agent {
     // After a failure it is told again even with nothing new to say: the telling that
     // works is what shows the way to it is open again (see speaks).
     if (said.lines.join('\n') !== this.told || this.failures)
-      this.work(() => this.tell(said));
+      return this.work(() => this.tell(said));
+    // Nothing of its own to do: a pane that does not run and has no stand-in gets one.
+    // (By the clock only: it reads the mod's storage, which a task that has waited
+    // cannot be sure to read as this mod's.)
+    if (seen && clock) standForAbsent(this, now);
   }
 
   // What the stand-in is to be told now: { status, lines }.
@@ -338,6 +312,18 @@ export class Agent {
         this.retryAt = backoff(4000, this.failures);
       }
     );
+  }
+
+  // A job for another pane's sake (agentabsent.js). It holds this pane's turn, so that
+  // nothing of its own runs beside it; how it ends counts neither for nor against this
+  // pane's own stand-in.
+  aside(job) {
+    this.busy = true;
+    job()
+      .catch(() => {})
+      .then(() => {
+        this.busy = false;
+      });
   }
 
   // Not wanted (any more): the switch went off, or `agent: false` came into the pane's
@@ -529,7 +515,7 @@ export class Agent {
           value: next,
           version: doc.version,
         });
-        this.written = { machine, block: id, at: Date.now() };
+        this.wrote(machine, tab, id);
         this.front = first;
         break;
       } catch (error) {
@@ -563,6 +549,20 @@ export class Agent {
   // the layout reads ready after that was the block the cause: only then the switch
   // goes off. The watch ends by the clock, whatever else happens: a machine away for
   // longer than WATCH is never looked at this way again.
+  // The watch ends well when the app has read the layout as it was written: it lists
+  // the block, in a tab that is no longer as it listed it before the write (a block that
+  // was only moved was listed before, too).
+  wrote(machine, tab, block) {
+    const name = named(machine, tab);
+    this.written = {
+      machine,
+      block: named(machine, block),
+      tab: name,
+      before: orderOf(name),
+      at: Date.now(),
+    };
+  }
+
   // True while nothing else is to be done.
   watch(now) {
     const w = this.written;
@@ -582,7 +582,13 @@ export class Agent {
     }
     if (layout !== 'unavailable') {
       w.reached = 0;
-      if (layout === 'ready' && this.seen) this.written = null;
+      const order = orderOf(w.tab);
+      if (
+        layout === 'ready' &&
+        order !== w.before &&
+        order.split(' ').includes(w.block)
+      )
+        this.written = null;
       return false;
     }
     if (now >= (w.probeAt ?? 0)) {
@@ -604,7 +610,7 @@ export class Agent {
       return;
     }
     if (this.written !== w || layoutOf(w.machine) !== 'unavailable') return;
-    const next = withoutBlock(doc.value, w.block);
+    const next = withoutBlock(doc.value, bare(w.block));
     // The block is not in it: whatever keeps the app from reading, it is not this.
     if (!next) {
       this.written = null;
@@ -717,7 +723,7 @@ export class Agent {
         this.order = null;
         throw error;
       }
-      this.written = { machine, block: moved.block, at: Date.now() };
+      this.wrote(machine, tab, moved.block);
       this.front = moved.first;
       return;
     }
@@ -736,72 +742,12 @@ export class Agent {
     this.settleAt = backoff(2000, this.settles - 1, 4);
   }
 
-  // Stand-ins of panes that do not run (their tab was not shown since the app started)
-  // hear nothing: one that said "working" when the app ended says so for good, and the
-  // end of its turn, or its question, never reaches the person. A pane that runs speaks
-  // for them, by what each conversation's daemon says of itself: once when the app has
-  // started, then every minute for as long as one still says working. One call to the
-  // daemon's machine per such stand-in and round, and one read of the layout per machine.
-  speakForAbsent(now) {
-    absentAt = now + ABSENT_EVERY;
-    const running = new Set(
-      [...copies].filter(c => !c.closed).map(c => c.view.slot)
-    );
-    const absent = standIns().filter(
-      s =>
-        s.status === 'working' &&
-        isPaneId(s.pane) &&
-        s.slot &&
-        !running.has(s.slot)
-    );
-    if (!absent.length) return;
-    absentBusy = true;
-    const docs = new Map();
-    const one = async ({ machine, pane, slot }) => {
-      if (!docs.has(machine))
-        docs.set(machine, this.core('doc.get', { name: DOC, on: machine }));
-      const doc = (await docs.get(machine)).value;
-      // Where its Claude runs is in the pane's props, as the pane was opened.
-      const opened = propsOf(doc, MOD, pane);
-      if (!opened) return;
-      const claude = opened.machine ?? null;
-      const got = JSON.parse(
-        await this.guard(
-          bridge(claude, ['status', slot], 20000),
-          24000,
-          'asking the daemon'
-        )
-      );
-      const meta = got.meta ?? {};
-      const status = !got.alive
-        ? 'idle'
-        : meta.pending?.length || meta.state === 'requires_action'
-          ? 'blocked'
-          : meta.state === 'running' || meta.state === 'starting'
-            ? 'working'
-            : 'idle';
-      if (status === 'working') return;
-      const lines = linesFor({
-        status,
-        title: meta.title ?? null,
-        cwd: claude === machine ? (meta.cwd ?? null) : null,
-      });
-      await this.feed(machine, pane, lines);
-    };
-    // One after the other, and what fails waits for the next round.
-    (async () => {
-      for (const s of absent.slice(0, 12)) await one(s).catch(() => {});
-    })().finally(() => {
-      absentBusy = false;
-    });
-  }
-
-  // Starts the stand-in on the machine of the pane's space; answers its address.
-  async start(lines, folder) {
-    const { machine, pane } = this.at;
-    const v = this.view;
+  // Starts a stand-in on the machine of its pane's space; answers its address. For this
+  // pane, or `who`: { machine, pane, slot } of one that does not run (agentabsent.js).
+  async start(lines, folder, who = { ...this.at, slot: this.view.slot }) {
+    const { machine, pane, slot } = who;
     const base = ['run', '--bg', '--json', '--no-parent', '--rm'];
-    base.push('--label', `${LABEL}=${pane}`, '--label', `${SLOT}=${v.slot}`);
+    base.push('--label', `${LABEL}=${pane}`, '--label', `${SLOT}=${slot}`);
     if (machine) base.push('--on', machine);
     const program = ['--', 'sh', '-c', SCRIPT, 'sh', pane, ...lines];
     let result = folder

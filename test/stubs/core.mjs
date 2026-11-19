@@ -78,6 +78,7 @@ class World {
     this.ignores = new Set(); // commands the app does not carry out
     this.daemons = new Map(); // "<machine>|<slot>" → what `bridge.py status <slot>` answers there
     this.feedFails = false; // a stand-in's machine is there and its shell cannot write the lines
+    this.tabRecords = new Map(); // a tab as the app names it → what a pane without props goes by there
     this.appLag = 1000; // from a change of a document (or a link coming back) to the app's reading
     this.version = '0.0.0-test';
     this.keyList = [];
@@ -256,6 +257,7 @@ class World {
         view.box = view.box.slice(0, here) + text + view.box.slice(here);
       },
       aloneOrFocused: () => view.alone ?? true,
+      recordOf: tab => this.tabRecords.get(tab) ?? null,
       session: { snapshotAt: 1, guard: promise => promise },
       report: () => ({
         status: view.status,
@@ -334,7 +336,8 @@ class World {
       }
       this.now = target;
       this.app();
-      for (const agent of this.agents) agent.tick();
+      // (The world's clock is each pane's own: see Agent.tick.)
+      for (const agent of this.agents) agent.tick(true);
       await this.drain();
     }
   }

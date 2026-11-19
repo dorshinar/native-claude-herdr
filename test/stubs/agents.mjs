@@ -64,18 +64,20 @@ export const native = (n, props = {}) => ({
 });
 
 // A pane that does not run: its tab was not shown since the app started. Its stand-in
-// is there from before, with what it was last told. `claude`: where its Claude runs.
+// is there from before, with what it was last told. `claude`: where its Claude runs;
+// `props`: what the pane was opened with (default: the machine alone, as a pane known
+// by its tab has it).
 export function absent(
   machine,
   n,
   slot,
-  { claude = machine, said = 'working' } = {}
+  { claude = machine, said = 'working', props } = {}
 ) {
   const m = world.machine(machine);
   const address = `${machine ? `${machine}/` : ''}t${m.count++}`;
   const at = world.open(machine, n, {
     blocks: [
-      native(n, claude === null ? {} : { machine: claude }),
+      native(n, props ?? (claude === null ? {} : { machine: claude })),
       {
         type: 'block',
         id: ids.pane(900 + n),
@@ -95,7 +97,7 @@ export function absent(
     fifo: true,
   };
   world.terms.set(address, terminal);
-  return { ...at, terminal };
+  return { ...at, machine, terminal };
 }
 
 // The app can no longer read a machine's layout, whatever is in it; and can again.

@@ -207,7 +207,7 @@ export default class MyClaude extends View {
       }
       if (this.held?.length) this.held = this.held.filter(x => !x.cancelled && x.due > Date.now());
       this.session.tick();
-      this.agent.tick();
+      this.agent.tick(true);
       this.composer.saveDraft();
       // A pane opened with a slot of its own learns its tab the first time it is on
       // screen: the tab being shown is the one it is drawn in.
@@ -658,6 +658,17 @@ export default class MyClaude extends View {
       title: s.session.title ?? null,
       cwd: this.cwd,
     };
+  }
+
+  // What a pane opened without props in that tab goes by, as that pane wrote it down
+  // (see identity): { slot, cwd, machine }, or null. For the agent, which makes the
+  // stand-ins of panes that do not run (agentabsent.js).
+  recordOf(tab) {
+    try {
+      return JSON.parse(localStorage.getItem(`tab:${tab}`) ?? 'null');
+    } catch {
+      return null;
+    }
   }
 
   // Whether what appears by itself (a card, the folder question) may take the keyboard:

@@ -204,13 +204,56 @@ class StandIn:
         return [m for m in self.got if m.get("type") == "control_request" and m["request"].get("subtype") == subtype]
 
 
+# The daemons the test that runs now has made. What each holds open (its slot's lock, its
+# log, the pipes of its stand-ins) is closed when the test is over: the whole suite runs
+# in one process, a daemon left with its stand-in running kept five files open for good
+# (its reader waits on the stand-in), and by its last files the suite held more than a
+# thousand. `select` takes no file numbered 1024 or more: the daemon's own in vouch, and
+# test_standin_pty's, failed then.
+MADE = []
+
+
+def put_away():
+    while MADE:
+        d = MADE.pop()
+        d.stopping = True  # whatever of it still runs starts nothing more
+        started = list(getattr(d, "started", ()))
+        for claude in started:
+            if claude.poll() is None:
+                claude.end(0)  # its reader in the daemon comes to the end
+        d.ending.set()
+        for thread in threading.enumerate():
+            runs = getattr(thread, "_target", None)
+            # (Not the three that only look at a clock: they see `stopping` within a
+            # second, and write nothing after it.)
+            if getattr(runs, "__self__", None) is d and runs.__name__ not in ("watch_file", "flusher", "serve_socket") \
+                    and thread is not threading.current_thread():
+                thread.join(2)
+        for held in [d.lock, d.log.f] + [f for claude in started for f in (claude.stdout, claude.stderr)]:
+            try:
+                held.close()
+            except Exception:
+                pass
+
+
+def _cleanups_and_daemons(case, cleanups=unittest.TestCase.doCleanups):
+    try:
+        return cleanups(case)
+    finally:
+        put_away()
+
+
+unittest.TestCase.doCleanups = _cleanups_and_daemons
+
+
 def a_daemon(slot, **opts):
     """A real Daemon in the temporary state folder, in a folder of its own that the person
     trusted, with the shell's environment already known. `d.started` lists every stand-in
-    it started."""
+    it started. It is put away when the test is over (see MADE)."""
     cwd = opts.pop("cwd", None) or tempfile.mkdtemp(prefix="mc-test-cwd-")
     trusted = opts.pop("trusted", True)
     d = bridge.Daemon(slot, dict({"cwd": cwd}, **opts))
+    MADE.append(d)
     if trusted:
         bridge.trust_folder(cwd)
     d.env, d.env_from = {"PATH": os.environ.get("PATH", ""), "CLAUDE_CONFIG_DIR": CLAUDE_HOME}, "test"
@@ -2261,6 +2304,7 @@ class DaemonOps(unittest.TestCase):
         d.wrote = []
         d.write = d.wrote.append
         d.env, d.env_from = dict(os.environ), "test"  # (not asked of the person's shell: nothing is started here)
+        MADE.append(d)
         d.note_branch = lambda: None  # a look at git, off to the side
         d.state = "idle"
         d.up.set()

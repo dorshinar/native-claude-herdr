@@ -1174,9 +1174,10 @@ def search_files(raw, query, limit=40):
     each such line takes as long as scoring every name. So a line is kept as its score,
     its length and its place, and only the names that can be among those shown are made
     into text. And where a great many lines hold the query, they are sought best score
-    first, a score that fills the list ending the search; of those that hold it in
-    their folders only, the first two thousand say how short a name must be to be
-    shown, and the rest of the list is searched for lines that short alone."""
+    first, a score that fills the list ending the search; of those that do not begin
+    with it (they hold it further on in their last part, or in their folders only), the
+    first two thousand say how short a name must be to be shown, and the rest of the
+    list is searched for lines that short alone."""
     query = query.lower()
     if "\n" in query or "\0" in query or limit < 1:
         return []
@@ -1249,6 +1250,7 @@ def search_files(raw, query, limit=40):
         # There are more: the ones found are a sample, and the list is gone through
         # again, score by score.
         sample = [length for score, length, _ in scored if score == 2]
+        inside = [length for score, length, _ in scored if score < 2]
         del scored[:]
         word = re.escape(q)
         rest = rb"[^/\n]*(?=\n)"  # no slash from there to the line's end: in a name's last part
@@ -1259,11 +1261,21 @@ def search_files(raw, query, limit=40):
                 keep(0, low.rfind(b"\n", 0, m.start()) + 1, m.end())
             if enough(1):
                 return top()
-            del scored[:]
             # Then wherever a last part holds it: when those fill the list, a name that
             # holds it in its folders only cannot be in it.
-            for m in re.finditer(word + rest, low):
-                keep(0 if low[m.start() - 1] in b"\n/" else 1, low.rfind(b"\n", 0, m.start()) + 1, m.end())
+            if len(inside) >= limit:
+                # A letter that begins no name is held by the last part of most: looking
+                # at each took as long as scoring every name. The lines found first have
+                # enough such names to fill the list, so none longer than the last of
+                # those can be shown: only lines that short are sought (the names that
+                # begin with it are all there already, however long).
+                longest = heapq.nsmallest(limit, inside)[-1]
+                for m in re.finditer(rb"\n(?![^\n]{%d})(?:[^/\n]*/)*(?!" % (longest + 1) + word + rb")[^/\n]+?" + word + rest, low):
+                    keep(1, m.start() + 1, m.end())
+            else:
+                del scored[:]
+                for m in re.finditer(word + rest, low):
+                    keep(0 if low[m.start() - 1] in b"\n/" else 1, low.rfind(b"\n", 0, m.start()) + 1, m.end())
             if enough(2):
                 return top()
         # Then the lines that hold it in a folder's name, or across a slash. They are

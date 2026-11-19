@@ -7,6 +7,7 @@ import gc
 import io
 import json
 import os
+import random
 import sys
 import tempfile
 import threading
@@ -195,6 +196,42 @@ class AProcessStartedThisMoment(unittest.TestCase):
             self.assertEqual(bridge.arguments_of(other.pid), [])
         self.assertLess(time.time() - started, 1)
         self.assertGreater(len(reads), 2)
+
+
+class ALetterThatMostNamesHold(unittest.TestCase):
+    """One letter that begins no name (or too few names to fill the list) is held by the
+    last part of most names of a repository. Those are not looked at one by one: the
+    first lines found say how short a name must be to be shown, and only lines that
+    short are sought."""
+
+    def test_the_answer_is_the_same_and_most_names_are_not_looked_at(self):
+        names = tb.many_names(20000)
+        raw = bridge.laid_out([n.encode() for n in names])
+        for query in ("e", "o", "n", "d", "x"):
+            self.assertEqual(bridge.search_files(raw, query, 40), tb.ranked_as_before(names, query, 40), query)
+            # (Counted in lines of Python run, not timed: test_bridge.py `steps`. Before,
+            # such a letter took between a third and two thirds of scoring every name.)
+            now, before = tb.steps(lambda: bridge.search_files(raw, query, 40)), tb.steps(lambda: tb.ranked_as_before(names, query, 40))
+            self.assertLess(now * 6, before, "%s: %d steps now, %d name by name" % (query, now, before))
+
+    def test_the_names_shown_are_the_right_ones_wherever_they_lie(self):
+        # Names that hold the letter in their last part in every way that matters: at its
+        # start (few: they come first however long), further in (the many), in a folder
+        # only, in letters beyond ASCII, of the same length (shown by name).
+        rnd = random.Random(5)
+        ends = ["ze", "aze.py", "index.e", "tree", "e", "x/e", "le.md", "abcdefgh.json", "né.txt", "Entry.go", "E", "stem/leaf"]
+        names = ["lib/%s%d/%s" % (rnd.choice(["web", "core", "tests", "e", "x"]), n, rnd.choice(ends)) for n in range(1500)] + \
+                ["pkg/%d.py" % n for n in range(300)] + ["be", "ae", "ce.c", "a/be", "long/er/path/to/ze", "e-first-and-very-long-name-indeed.txt",
+                                                         "docs/é.md", "docs/èe.md", "zz/ee", "ee"]
+        orders = {"by name": sorted(names), "short first": sorted(names, key=len), "long first": sorted(names, key=len, reverse=True),
+                  "mixed": rnd.sample(names, len(names))}
+        with mock.patch.object(bridge, "MANY", 30):
+            for order, listed in orders.items():
+                for kept in (bridge.laid_out([n.encode() for n in listed]), "\n".join(listed).encode()):
+                    for query in ("e", "E", "a", "x", "z", "t", "é", ".", "-", "1"):
+                        for limit in (1, 3, 12, 40, 500):
+                            self.assertEqual(bridge.search_files(kept, query, limit), tb.ranked_as_before(listed, query, limit),
+                                             (order, query, limit))
 
 
 if __name__ == "__main__":

@@ -784,6 +784,24 @@ function ownWords(state, d, content, trimmed) {
   if (sent) return String(sent.text ?? '').trimStart().startsWith('<');
   return Array.isArray(content);
 }
+// The same question for the other first words Claude Code uses when it writes in the
+// person's name (a summary after compaction, "[Request interrupted…", what a skill or a
+// local command tells Claude, a pasted picture's note): pasted into the box they are the
+// person's. Asked before any of them is read as Claude Code's:
+// - what this pane sent is theirs when the echo begins with the words it sent;
+// - a summary read back from the session's file is theirs when it has the parts a
+//   client sent (Claude Code writes its own as one string, and marks it).
+const SUMMARY = /^This session is being continued from a previous conversation/;
+function ownPaste(state, d, content, trimmed, historical) {
+  if (d.isCompactSummary || d.is_compact_summary || d.isMeta || d.is_meta || d.isSynthetic) return false;
+  if (d.is_visible_in_transcript_only) return false;
+  const sent = d.uuid
+    ? (state.byId.get(`user:${d.uuid}`) ?? state.queue.find(q => q.uuid === d.uuid))
+    : null;
+  const said = String(sent?.text ?? '').trim();
+  if (said) return trimmed.startsWith(said.slice(0, 200));
+  return Boolean(historical) && SUMMARY.test(trimmed) && Array.isArray(content);
+}
 // A slash command: its name, after its message in some versions.
 const COMMAND = /^<command-(?:name|message)>/;
 
@@ -821,13 +839,9 @@ function user(state, d, at, historical) {
     return;
   }
   const trimmed = text.trim();
-  if (
-    d.isCompactSummary ||
-    d.is_compact_summary ||
-    trimmed.startsWith(
-      'This session is being continued from a previous conversation'
-    )
-  ) {
+  if (ownPaste(state, d, content, trimmed, historical))
+    return void placeUser(state, { uuid, text, images, at, historical });
+  if (d.isCompactSummary || d.is_compact_summary || SUMMARY.test(trimmed)) {
     const boundary = state.items[state.items.length - 1];
     if (boundary?.kind === 'compact' && !boundary.summary) {
       boundary.summary = text;

@@ -28,6 +28,7 @@ VERSION = 2
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "my-claude")
 
 import base64
+import calendar
 import fcntl
 import hashlib
 import heapq
@@ -599,6 +600,36 @@ KEEP_HISTORY_KEYS = (
 )
 
 
+SCHEDULE_CALLS = ("ScheduleWakeup", "CronCreate", "CronDelete", "CronList")
+
+
+def when_ms(stamp):
+    """A time as a session's file writes it ("2026-11-19T16:12:46.003Z"), in milliseconds
+    since 1970; None for anything else."""
+    try:
+        whole, _, part = stamp.rstrip("Z").partition(".")
+        return calendar.timegm(time.strptime(whole, "%Y-%m-%dT%H:%M:%S")) * 1000 + int((part + "000")[:3])
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def schedule_word(e, content, calls):
+    """What one entry of a session's file says of the session's schedules, or None: the
+    answer to a call that makes a schedule or ends one, as (the tool, what it gave), or
+    ("woke", None) where a loop's wake-up came. `calls`: such calls as the file has had
+    so far and no answer to, by their ids. (See Daemon.scheduled.)"""
+    if e.get("wakeupSource") == "loop_wakeup":
+        return "woke", None
+    for block in content if isinstance(content, list) else ():
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") == "tool_use" and block.get("name") in SCHEDULE_CALLS:
+            calls[block.get("id")] = block["name"]
+        elif block.get("type") == "tool_result" and block.get("tool_use_id") in calls:
+            return calls.pop(block["tool_use_id"]), e.get("toolUseResult")
+    return None
+
+
 def read_history(path, limit=600, leaf=None):
     """The active chain of a transcript, oldest first: user, assistant and system lines.
     `leaf` names the chain's last entry when it is not the file's last line (a rewind).
@@ -608,6 +639,8 @@ def read_history(path, limit=600, leaf=None):
     links = {}  # uuid -> parent, for every line of the chain, shown or not
     said = {}  # uuid -> the message of Claude's that an entry is a part of, by its id
     answers = {}  # uuid of a call's entry -> the entries that answer it
+    calls = {}  # the calls that make a schedule or end one, until each is answered
+    scheduled = []  # what the file says of the session's schedules: (uuid, tool, what it gave, when)
     last = None
     extras = {}
     skip = tuple(('"type":"%s"' % t).encode() for t in SKIP_HISTORY)
@@ -641,6 +674,9 @@ def read_history(path, limit=600, leaf=None):
                 # (For the calls of one message, see beside.)
                 message = e.get("message") if isinstance(e.get("message"), dict) else {}
                 content = message.get("content")
+                word = schedule_word(e, content, calls)
+                if word:
+                    scheduled.append((uuid,) + word + (e.get("timestamp"),))
                 if t == "assistant" and isinstance(message.get("id"), str):
                     said[uuid] = message["id"]
                     answers.setdefault(links[uuid], []).append(uuid)
@@ -661,6 +697,10 @@ def read_history(path, limit=600, leaf=None):
             at = links[at]
         chain.reverse()
         chain = beside(chain, seen, said, answers, places)
+        # Of the whole conversation as it is picked up, not of the entries shown alone: a
+        # schedule made long before them still stands, one made on a course that was
+        # gone back from does not.
+        extras["schedules"] = [word[1:] for word in scheduled if word[0] in seen]
         cut = max(0, len(chain) - limit)
         out = []
         if cut:
@@ -2090,6 +2130,17 @@ def a_word_on_the_folder(d):
     return NOW if d.get("again") else EACH
 
 
+def a_word_on_a_plugin(d):
+    """Whether a plugin installed: the last word on each plugin, where it was said, and a
+    row when that word is "failed". Two things go on purpose. The bracket around a whole
+    install (`started`, `completed`) names no plugin and is no row: of the moment. And
+    what a Claude Code that is gone said of its plugins: the next one installs them
+    again and says its own, so a failure kept from the one before would stand beside
+    the new one's word, or beside a plugin that has installed since (TOPIC is one Claude
+    Code's: see Daemon.fresh_process)."""
+    return TOPIC if d.get("name") else OVER
+
+
 KEPT = {kind: how for how, kinds in (
     # What a pane cannot read back from the conversation's file, and what Claude Code
     # says once in its life: the commands and models it answers `initialize` with, its
@@ -2118,6 +2169,17 @@ KEPT = {kind: how for how, kinds in (
         "c result", "c system model_fallback", "c system model_refusal_fallback", "c system model_refusal_no_fallback",
         "c system model_consent_fallback", "b bash_done", "b for_message",
         "c system informational", "c system agents_killed", "c system permission_retry",
+    )),
+    # By the same rule: what Claude Code wrote to memory and what it gave Claude from it
+    # (the file keeps the second as an attachment that is no row), its summary of what
+    # happened while the person was away, and that it cut a turn itself for a follow-up
+    # message (the file has "interrupted", as for a message sent now). And its word that
+    # it could not save the conversation: the message that one came after is among those
+    # the file is short of, so the daemon marks it with the last message the file has,
+    # and it stands behind that one (see Daemon.saved_to, NAMES_ITS_MESSAGE).
+    (EACH, (
+        "c system memory_saved", "c system memory_recall", "c system away_summary", "c system turn_preempted",
+        "c system session_writes_lost",
     )),
     # The last word on each usage limit (the five hours', the week's) and on the goal,
     # and the warning that the instruction files are large (said once in a Claude
@@ -2156,33 +2218,36 @@ KEPT = {kind: how for how, kinds in (
         "c hint_clears", "c open_message_selector", "c os_notification", "c queued_notification",
         "c refusal_continuation", "c response_length", "c session_notice", "c set_expanded_view",
         "c set_in_progress_tool_use_ids", "c stream_mode",
-        "c system api_error", "c system api_retry", "c system away_summary",
+        "c system api_error", "c system api_retry",
         "c system cloud_session_delta", "c system code_change_published", "c system control_request_progress",
         "c system dev_intent", "c system elicitation_complete", "c system feedback_draft_queued",
         "c system file_attachments_missing", "c system file_snapshot", "c system files_persisted",
         "c system hook_progress", "c system hook_started", "c system inherited_asks_settled",
-        "c system late_allow_not_run", "c system memory_recall",
-        "c system memory_saved", "c system mirror_error", "c system notification", "c system peer_message_hold",
+        "c system late_allow_not_run",
+        "c system mirror_error", "c system notification", "c system peer_message_hold",
         "c system permission_check_status", "c system permission_denied",
-        "c system per_turn_effort_changed", "c system plugin_install", "c system post_turn_summary",
-        "c system scheduled_task_fire", "c system session_metadata", "c system session_writes_lost",
+        "c system per_turn_effort_changed", "c system post_turn_summary",
+        "c system scheduled_task_fire", "c system session_metadata",
         "c system task_summary", "c system thinking", "c system thinking_tokens", "c system turn_duration",
-        "c system turn_handoff_available", "c system turn_preempted", "c system ui_focus", "c system ui_invalidate",
+        "c system turn_handoff_available", "c system ui_focus", "c system ui_invalidate",
         "c system ui_log", "c system ui_notify", "c system ui_notify_cancel", "c system ui_placed", "c system ui_scroll",
         "c system ui_toast", "c system upgrade_relay_marker", "c system vcs_state_changed", "c system worker_shutting_down",
     )),
 ) for kind in kinds}
 KEPT.update({"c system hook_response": hook_that_failed, "c system stop_hook_summary": stop_hook_that_spoke,
-             "b error": an_error_of_the_daemons, "b moved": a_word_on_the_folder, "b dirs": a_word_on_the_folder})
+             "b error": an_error_of_the_daemons, "b moved": a_word_on_the_folder, "b dirs": a_word_on_the_folder,
+             "c system plugin_install": a_word_on_a_plugin})
 
 # Lines of one kind that are about different things: each has a last word of its own.
 SUBJECT = {
     "c system ui_status": lambda d: d.get("plugin"),
     "c rate_limit_event": lambda d: (d.get("rate_limit_info") or d).get("rateLimitType"),
+    "c system plugin_install": lambda d: d.get("name"),
 }
 # A note of the daemon's about one message names the message under this key: it stands
 # behind that one, wherever it was said. What the file has itself is left out of it.
-NAMES_ITS_MESSAGE = {"b bash_done": "out", "b for_message": "uuid"}
+# (So does Claude Code's word that the conversation was not saved, under the daemon's mark.)
+NAMES_ITS_MESSAGE = {"b bash_done": "out", "b for_message": "uuid", "c system session_writes_lost": "saved_to"}
 IN_THE_FILE = ("stdout", "stderr")
 
 
@@ -2575,17 +2640,27 @@ class Daemon:
         CronDelete and CronList name the schedules that stand. Each is waited for until
         a time, and a little longer (WAKE_LATE_S): a wake-up that was set and never
         comes holds nothing for good. (It was only ever set: after "End loop" the daemon
-        stayed for a day unread, and no newer build replaced it while its pane read.)"""
+        stayed for a day unread, and no newer build replaced it while its pane read.)
+
+        A Claude Code that picks a conversation up picks its schedules up with it, those
+        that "die when Claude exits" too (seen with 2.1.328: one came again after a
+        restart on the same conversation), and says nothing of them. So a start on a
+        conversation takes them from where Claude Code does: the answers to the same
+        calls in the session's file, each with the time the answer was given (see
+        replay_history). The daemon knew none of them until the first wake-up, and was
+        put to sleep or replaced as if nothing stood."""
         now = now_ms()
         return any(now < until + WAKE_LATE_S * 1000 for until in list(self.wakes.values()))
 
-    def schedule_said(self, tool, result):
+    def schedule_said(self, tool, result, at=None):
         """What the answer to a call that makes a schedule or ends one says the session
         will wake for. An answer that is no such thing (the call failed: its error's
-        words) changes nothing."""
+        words) changes nothing. `at`: when the answer was given, for one read from the
+        session's file (a schedule that comes again is ended seven days after it was
+        made, whenever the daemon hears of it)."""
         if not isinstance(result, dict):
             return
-        now = now_ms()
+        now = at or now_ms()
         if tool == "ScheduleWakeup":
             # The loop's next wake-up, by the time it is set for; or its end: `stopped`,
             # or no time (Claude Code set none: the loop had grown too old).
@@ -2602,8 +2677,11 @@ class Daemon:
             if result.get("endedLoopWakeup"):
                 self.wakes.pop("loop", None)
         elif tool == "CronList" and isinstance(result.get("jobs"), list):
-            # All that stands, a loop's wake-up among it.
-            self.wakes = {job["id"]: now + SCHEDULE_AGE_S * 1000 if job.get("recurring") else job.get("nextFireAt") or now + FORGOTTEN_S * 1000
+            # All that stands, a loop's wake-up among it. One that comes again keeps the
+            # time it had: the list does not say when it was made, and one that the
+            # daemon first hears of here was made seven days before at the most.
+            self.wakes = {job["id"]: (self.wakes.get(job["id"]) or now + SCHEDULE_AGE_S * 1000) if job.get("recurring")
+                          else job.get("nextFireAt") or now + FORGOTTEN_S * 1000
                           for job in result["jobs"] if isinstance(job, dict) and job.get("id")}
 
     def woke(self, msg):
@@ -2617,14 +2695,14 @@ class Daemon:
                 self.wakes.pop("loop", None)
             return
         # A schedule's turn. One for a single time is over with it; one that comes again
-        # stands. One this daemon was never told of (made by a Claude Code before this
-        # one and kept in the folder's file, or the word about schedules that were
-        # missed) is believed for a day from each time it comes.
-        due = [name for name, until in self.wakes.items() if name != "loop" and until <= now + 60000]
-        for name in due:
+        # stands. One the daemon knows nothing of holds nothing: the conversation's own
+        # are known from its file (see `scheduled`), so this is one the folder's file
+        # keeps (made in another conversation: it outlives a restart, by Claude Code's
+        # own word, and whoever runs in the folder next has it), or the one word about
+        # schedules that were missed. (It was believed for a day from each time it
+        # came: no newer build replaced the daemon meanwhile.)
+        for name in [name for name, until in self.wakes.items() if name != "loop" and until <= now + 60000]:
             del self.wakes[name]
-        if not due and not any(name != "loop" for name in self.wakes):
-            self.wakes["?"] = now + FORGOTTEN_S * 1000
 
     def report(self, state, kind=None):
         """Tells herdr-core how the session stands (OSC 7501), as agents in terminals do:
@@ -3063,6 +3141,14 @@ class Daemon:
         Code keeps its files (see claude_keeps), or None."""
         return find_transcript(session_id, self.cwd, self.ran_in())
 
+    def saved_to(self):
+        """The last message of the conversation that its file has, by its uuid; None where
+        it has none. Asked when Claude Code says that it could not save all of the
+        conversation, which it says as it leaves: the file is as it stays."""
+        path = self.transcript(self.session_id) if self.session_id else None
+        entries = read_history(path, limit=1, leaf=self.opts.get("at"))[0] if path else []
+        return entries[-1].get("uuid") if entries else None
+
     # -- answers to the daemon's own requests (each named where its request is sent) ----------
 
     def initialized(self, resp):
@@ -3240,6 +3326,13 @@ class Daemon:
         cost = (extras.get("cost-state") or {}).get("totalCostUSD")
         cost = cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None
         if note == self.note:
+            # What Claude Code picks up with the conversation (see `scheduled`), as its
+            # file says it in order: made, cancelled, listed, a loop's wake-up come.
+            for tool, result, stamp in extras.get("schedules") or ():
+                if tool == "woke":
+                    self.wakes.pop("loop", None)
+                else:
+                    self.schedule_said(tool, result, when_ms(stamp))
             self.cost = cost or 0.0
         elif self.cost > (cost or 0):
             cost = self.cost
@@ -3563,7 +3656,7 @@ class Daemon:
             for block in content if isinstance(content, list) else ():
                 if not isinstance(block, dict):
                     continue
-                if block.get("type") == "tool_use" and block.get("name") in ("ScheduleWakeup", "CronCreate", "CronDelete", "CronList"):
+                if block.get("type") == "tool_use" and block.get("name") in SCHEDULE_CALLS:
                     self.wake_calls[block.get("id")] = block["name"]
                     for old in list(self.wake_calls)[:-50]:
                         del self.wake_calls[old]
@@ -3609,6 +3702,11 @@ class Daemon:
                 changed = True
             elif sub == "compact_boundary":
                 self.compacted = True
+            elif sub == "session_writes_lost":
+                # The message this came after may be one that was not saved: marked with
+                # the last one the file has, behind which it stands when the conversation
+                # is read back (see NAMES_ITS_MESSAGE).
+                msg = dict(msg, saved_to=self.saved_to())
             elif sub == "background_tasks_changed":
                 # Only what ends with this process counts: an `ambient` task is part of the
                 # session's furniture and an `off_host` one works somewhere else, so neither
@@ -3829,11 +3927,9 @@ class Daemon:
                 return {"ok": True, "again": True}
             # (That may wait for a start under way, and a stop may come meanwhile: a
             # message handed over then would go to a Claude Code that is ended next.)
-            refused = self.starts(self.wake)
+            refused = self.woken()
             if refused:
                 return refused
-            if self.wants_trust:
-                return {"ok": False, "error": "this folder is not trusted yet: answer the question in the pane first"}
             # Noted before the write, taken back when the write fails: the message can
             # then be sent again.
             if uuid:
@@ -3858,6 +3954,20 @@ class Daemon:
                 self.turn = True
                 self.save()
             return {"ok": True}
+
+    def woken(self):
+        """Claude Code is there to take what the person sends, a message or a "!"
+        command, started again when it had gone (see wake): None. Or what is answered
+        instead, with the reason: the daemon is ending, the conversation is held
+        somewhere else (a terminal has it, or another Claude Code), or the folder's
+        question waits. One answer for both: a "!" command ran in those states all the
+        same, with no Claude Code to tell and its row in a log the pane does not show
+        there (the question covers it, and the start that follows reads the
+        conversation back over it)."""
+        refused = self.starts(self.wake)
+        if not refused and self.wants_trust:
+            refused = {"ok": False, "error": "this folder is not trusted yet: answer the question in the pane first"}
+        return refused
 
     def wake(self):
         """Claude Code is gone but its daemon lives (it exited, or was stopped): a message
@@ -4005,18 +4115,18 @@ class Daemon:
         command = cmd.get("command") or ""
         # One that comes while Claude Code is being started (sent to a pane that slept,
         # it wakes the daemon and is the first thing to reach it) waits for the start, as
-        # a message does (see write): its row stood before the conversation, which is
-        # read back first.
-        if self.state == "starting" and not self.up.is_set():
-            self.up.wait(45)
-        # One for a Claude Code that has ended (it left by itself: the pane says that the
-        # next message starts it again) wakes it, as a message does: the command ran, its
-        # row stood above the conversation that the next message's start read back, and
-        # Claude Code was never told of it. (Not where the folder's question waits, or
-        # the conversation is open elsewhere: there the command runs, and says that
-        # Claude Code was not told.)
-        if self.state == "exited" and not self.running():
-            self.starts(self.wake)
+        # a message does: its row stood before the conversation, which is read back
+        # first. One for a Claude Code that has ended (it left by itself: the pane says
+        # that the next message starts it again) wakes it, as a message does: the
+        # command ran, its row stood above the conversation that the next message's
+        # start read back, and Claude Code was never told of it. And where a message is
+        # not taken it does not run (see woken). The command was answered that before
+        # it came here (see handle): this is for what changed since, and the answer was
+        # yes, so the log says it.
+        refused = self.woken()
+        if refused:
+            self.note("error", text="`!%s` was not run: %s" % (command, refused["error"]))
+            return
         uid = cmd.get("uuid") or hashlib.sha1(("%s%s" % (command, time.time())).encode()).hexdigest()[:32]
         out_id = hashlib.sha1((uid + ":out").encode()).hexdigest()
         out_uuid = "%s-%s-4%s-8%s-%s" % (out_id[:8], out_id[8:12], out_id[13:16], out_id[17:20], out_id[20:32])
@@ -4073,6 +4183,12 @@ class Daemon:
         if self.stopping and op in ("bash", "restart", "rewind", "trust"):
             return {"ok": False, "error": GOING}
         if op == "bash":
+            # Answered before it runs, as a message is: where that would not be taken
+            # the command does not run, and the pane says why beside the line, which
+            # it puts back into the box.
+            refused = self.woken()
+            if refused:
+                return refused
             threading.Thread(target=self.run_shell, args=(cmd,), daemon=True).start()
             return {"ok": True}
         if op == "control":

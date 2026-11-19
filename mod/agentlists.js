@@ -2,7 +2,7 @@
 // share (agent.js: a pane's own stand-in; agentabsent.js: those of panes that do not run).
 import { machines, panes, terminals } from 'herdr';
 
-import { LABEL, bare, machineOf, stateOf } from './standin.js';
+import { LABEL, MADE, bare, machineOf, stateOf } from './standin.js';
 
 export { MOD } from './transport.js';
 export const DOC = 'herdr-app'; // a machine's layout, in its core
@@ -18,8 +18,12 @@ export const byAge = (a, b) =>
 export const backoff = (first, tries, factor = 2) =>
   Date.now() + Math.min(300000, first * factor ** tries);
 
+// The make of the script a stand-in runs, by the labels of its terminal (standin.js,
+// MAKE): 0 where none is told, or nothing that reads as one.
+export const makeOf = labels => Number(labels?.[MADE]) || 0;
+
 // The live stand-ins in the app's list of terminals: [{ address, machine, pane, slot,
-// created, status }]; those of one machine, of one pane (its id as that machine has
+// make, created, status }]; those of one machine, of one pane (its id as that machine has
 // it), of one conversation, where asked. `pane` is the label as it stands. A terminal
 // that carries the label is a stand-in whatever the label says: counted as one, and
 // ended when nothing is there for it. A name is made of the label (of a fifo, of a pane)
@@ -32,6 +36,7 @@ export function standIns({ machine, pane, slot } = {}, listed = terminals()) {
       machine: machineOf(t.address),
       pane: t.labels[LABEL],
       slot: t.labels[SLOT] ?? null,
+      make: makeOf(t.labels),
       created: t.created_ms ?? 0,
       status: t.status ?? null,
     }))

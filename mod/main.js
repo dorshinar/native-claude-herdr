@@ -145,6 +145,7 @@ export default class MyClaude extends View {
     // -- who it is, and what it is made of
     this.ready = false; // started: it has its session, its box and its place among Herdr's agents (`start`)
     this.p = given; // who it is: { slot, cwd, machine, opts, resume, tab, fixture, shown, font } (`identity`)
+    this.ownSlot = Boolean(given.slot); // it was opened with a slot of its own: else it is known by its tab (agent.js)
     this.slot = null; // its conversation's name on Claude's machine (from `start` on)
     this.key = 'mc-new'; // what the ids of its elements begin with: "mc-<slot>"
     this.session = null; // the conversation: its daemon, its log and the state read from it (transport.js)

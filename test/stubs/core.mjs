@@ -246,6 +246,8 @@ class World {
   view({ tab, slot, machine = null, cwd = '/work/repo', agent } = {}) {
     const view = {
       p: { tab, machine, cwd, agent },
+      // Whether it was opened with a slot of its own: as the app said when it was made.
+      ownSlot: Boolean(this.paneProps?.slot),
       slot,
       cwd,
       status: 'idle',

@@ -10,7 +10,7 @@ import { ids, setShared, shared, world } from './stubs/core.mjs';
 
 const { Agent, forgetAll } = await import('../mod/agent.js');
 const { agentSwitch } = await import('../mod/agentswitch.js');
-const { LABEL } = await import('../mod/standin.js');
+const { LABEL, MADE, MAKE } = await import('../mod/standin.js');
 
 const SWITCH = 'my-claude.agent';
 const bare = id => String(id).slice(String(id).lastIndexOf('/') + 1);
@@ -337,7 +337,7 @@ function absent(machine, n, slot, { claude = machine, said = 'working', props } 
     address,
     machine,
     state: 'live',
-    labels: { [LABEL]: ids.pane(n), 'my-claude.slot': slot },
+    labels: { [LABEL]: ids.pane(n), 'my-claude.slot': slot, [MADE]: String(MAKE) },
     created_ms: world.now,
     heard: [`s state=${said}:app=claude-code`, 't Claude Code'],
     fifo: true,

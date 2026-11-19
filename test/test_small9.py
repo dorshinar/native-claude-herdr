@@ -1,8 +1,13 @@
 """The last small things the fifth pass left in the daemon: what herdr-core is told when
-Claude Code says how it stands (5D9).
-Run: python3 -B -m unittest test.test_small9   (or: discover -s test -p 'test_small9.py')
+Claude Code says how it stands (5D9); and in its tests: a helper process that a test
+starts ends with its test (5M10).
+Run: python3 -B -m unittest discover -s test -p 'test_small9.py'
 """
+import os
 import re
+import shutil
+import subprocess
+import time
 import types
 import unittest
 from unittest import mock
@@ -10,6 +15,7 @@ from unittest import mock
 # The run's temporary state folder and Claude config, and the helpers, are test_bridge's.
 import test_bridge as tb
 import test_daemon4 as t4
+import test_daemon9a as t9
 
 bridge = tb.bridge
 
@@ -134,6 +140,65 @@ class WhatHerdrCoreIsToldWhenClaudeCodeSaysHowItStands(unittest.TestCase):
         says_state(talk, "requires_action")
         says_state(talk, "running")
         self.assertEqual((d.turn, told[-2:]), (False, [("blocked", "permission"), ("idle", "")]))
+
+
+class ACommandThatWaitsForItsTest(unittest.TestCase):
+    """The tests' "!" line that runs until its test lets it go (test_daemon9a's
+    `a_command_that_waits`) was a loop with no end of its own: a test that failed before
+    it opened the gate, or a run that was ended from outside, left the shell looping for
+    good, and such loops were found many hours later with their run's folder long
+    deleted. The test that starts one opens its gate as it ends, however it ends; and
+    the loop is over by itself when its run's folder is gone, or after a minute (5M10)."""
+
+    def waiting(self, most=60):
+        line, gate = t9.a_command_that_waits(self, most=most)
+        proc = subprocess.Popen(["sh", "-c", line["command"]])
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        return proc, gate
+
+    def test_it_runs_until_its_gate_opens(self):
+        proc, gate = self.waiting()
+        time.sleep(0.3)
+        self.assertIsNone(proc.poll())
+        t9.let_go(gate)
+        self.assertEqual(proc.wait(10), 0)
+
+    def test_with_nobody_to_open_the_gate_it_is_over_after_its_time(self):
+        started = time.time()
+        proc, gate = self.waiting(most=0.5)
+        self.assertEqual(proc.wait(20), 0)
+        self.assertGreater(time.time() - started, 0.45)
+        self.assertFalse(os.path.exists(gate))
+
+    def test_it_is_over_when_the_folder_of_its_run_is_gone(self):
+        proc, gate = self.waiting()
+        time.sleep(0.3)
+        self.assertIsNone(proc.poll())
+        shutil.rmtree(os.path.dirname(gate))
+        self.assertEqual(proc.wait(10), 0)
+        t9.let_go(gate)  # (what the test's end does then: nothing, and no error)
+
+    def test_a_test_that_fails_before_it_lets_go_leaves_no_command_running(self):
+        made = []
+
+        class Fails(unittest.TestCase):
+            def test_it(inner):
+                d, _ = tb.running("s9m10a")
+                line, gate = t9.a_command_that_waits(inner)
+                made.append((d, gate))
+                inner.assertEqual(d.handle(line), {"ok": True})
+                inner.assertTrue(tb.until(lambda: [e for e in tb.log_of(d) if e["d"].get("type") == "bash"]))
+                inner.assertFalse(os.path.exists(gate))
+                inner.fail("before it let the command go")
+
+        result = unittest.TestResult()
+        Fails("test_it").run(result)
+        self.assertEqual((len(result.failures), result.errors), (1, []))
+        d, gate = made[0]
+        self.assertTrue(os.path.exists(gate))
+        self.assertTrue(tb.until(lambda: tb.notes(d, "bash_done")))
+        self.assertTrue(tb.until(lambda: not d.shells))
 
 
 if __name__ == "__main__":

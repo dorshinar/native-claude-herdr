@@ -448,6 +448,7 @@ export function codeBlock(v, id, code, lang, { open, bare = false } = {}) {
     {
       // (A block whose frame the row could not pay for, `textRow`, is its paging line.)
       bare,
+      plain: (from, to) => lineRange(code, from, to).split('\n'),
       box: () =>
         v_flex()
           .w_full()
@@ -547,13 +548,21 @@ function pagerTop(
   v,
   id,
   { pages, start, back, folds, room, apart },
-  { warn = false, word = 'line' } = {}
+  { warn = false, word = 'line', plain = null } = {}
 ) {
   if (!start) return el;
   const words = `${word}s`;
   const name = ids.all(id);
   // The room kept for what folded away (`keepRoom`), less this line's own height.
   const gap = room - 24;
+  // In that room, the page before the lines drawn, as plain text, where the block can
+  // say it (`plain`): those lines stood there until the click that paged on, right over
+  // the line that was clicked, and the room was blank. They end at the room's lower
+  // edge, each one line high, and the row pays for them as for plain lines.
+  const from = gap > 0 && plain ? Math.max(0, start - Math.min(folds.page, CAPS.page)) : start;
+  const before = from < start ? plain(from, start) : [];
+  spend(v, before.length * CAPS.plainLine);
+  const none = from ? `${words} 1–${grouped(from)}` : '';
   return el
     .when(gap > 0, el =>
       el.child(
@@ -566,14 +575,33 @@ function pagerTop(
           .pt(5)
           .text_size(SIZE.tiny)
           .text_color(v.t.dim)
-          .child(`${words[0].toUpperCase()}${words.slice(1)} 1–${grouped(start)} are not shown.`)
+          .when(Boolean(none), el =>
+            el.child(`${none[0].toUpperCase()}${none.slice(1)} are not shown.`)
+          )
+          .when(before.length > 0, el =>
+            el
+              .relative()
+              .overflow_hidden()
+              .child(
+                v_flex()
+                  .absolute()
+                  .bottom(0)
+                  .left(0)
+                  .w_full()
+                  .px(10)
+                  .font_family(v.font)
+                  .text_size(SIZE.code)
+                  .line_height("19px")
+                  .children(before.map(line => div().whitespace_nowrap().child(line || ' ')))
+              )
+          )
       )
     )
     .child(
       more(
         v,
         name,
-        `Show ${plural(back, word)} before (${words} 1–${grouped(start)} not shown)`,
+        `Show ${plural(back, word)} before${none ? ` (${none} not shown)` : ''}`,
         true,
         {
           name: `${name}:before`,
@@ -643,12 +671,15 @@ function pager(
 //            says that it scrolls); asked after the lines are drawn
 //     warn   the paging lines in the warning colour (a card asks about those lines too)
 //     word   what is paged, when it is not lines (a long answer's "part")
+//     plain  (from, to) => those lines as plain text, one string each: a block that
+//            draws a page at once shows the page before so, in the room it left
 //   body(page, group): the lines from `page.start` up to but not `page.shown` (`page` is
 //     what `paged` says) as one element; `group` puts the lines' own elements a page to
 //     a box, and is what `codeLines` and `diffView` take by that name.
 // A block whose frame the row could not pay for (`bare`) is only the line that shows it.
 export function pagedBlock(v, id, total, cap, opts, body) {
-  const { box = null, head = null, foot = null, warn = false, word = 'line', ...how } = opts;
+  const { box = null, head = null, foot = null, warn = false, word = 'line', ...rest } = opts;
+  const { plain = null, ...how } = rest;
   const page = paged(v, id, total, cap, how);
   if (page.bare) return pager(div().w_full(), v, id, page);
   const t = v.t;
@@ -656,7 +687,9 @@ export function pagedBlock(v, id, total, cap, opts, body) {
     ? box()
     : v_flex().w_full().rounded(6).bg(t.codeBg).border_1().border_color(t.line).overflow_hidden();
   if (head) el = el.child(head());
-  el = pagerTop(el, v, id, page, { warn, word }).child(body(page, els => inPages(v, id, page, els)));
+  el = pagerTop(el, v, id, page, { warn, word, plain }).child(
+    body(page, els => inPages(v, id, page, els))
+  );
   const under = foot ? foot() : null;
   if (under) el = el.child(under);
   return pager(el, v, id, page, word, { warn });
@@ -725,6 +758,8 @@ function figure(v, id, text, { bare = false } = {}) {
     {
       bare,
       cost: CAPS.figureLine,
+      plain: (from, to) =>
+        lines.slice(from, to).map(line => figureRuns(line).map(([run]) => run).join('')),
       box: () =>
         v_flex().w_full().my(4).rounded(8).border_1().border_color(t.line).bg(t.codeBg),
     },
@@ -1478,12 +1513,22 @@ function diffBody(v, row, d, id) {
   const lang = languageOf(d.langPath ?? d.path);
   // Coloured as far as it shows, kept until the row or what shows changes.
   const kept = cached(v, row, 'diff-runs', () => ({}));
-  return pagedBlock(v, id, lines.length, CAPS.diff, { cost: CAPS.diffLine }, (page, group) => {
-    const shown =
-      lines.length > page.shown || page.start ? lines.slice(page.start, page.shown) : lines;
-    const runs = sliceOf(kept, page, () => diffRuns(shown, lang));
-    return div().w_full().py(4).child(diffView(v, shown, runs, { group }));
-  });
+  // A line as plain text: its number, its sign, its words.
+  const plain = l =>
+    `${l.new ?? l.old ?? ''} ${l.type === 'add' ? '+' : l.type === 'del' ? '−' : ' '} ${l.text}`;
+  return pagedBlock(
+    v,
+    id,
+    lines.length,
+    CAPS.diff,
+    { cost: CAPS.diffLine, plain: (from, to) => lines.slice(from, to).map(plain) },
+    (page, group) => {
+      const shown =
+        lines.length > page.shown || page.start ? lines.slice(page.start, page.shown) : lines;
+      const runs = sliceOf(kept, page, () => diffRuns(shown, lang));
+      return div().w_full().py(4).child(diffView(v, shown, runs, { group }));
+    }
+  );
 }
 
 function todoList(v, todos, id) {
@@ -1607,7 +1652,13 @@ function codeBody(v, row, part) {
     part.id,
     kept.count,
     CAPS.code,
-    { cost: CAPS.numberedLine },
+    {
+      cost: CAPS.numberedLine,
+      plain: (from, to) =>
+        lineRange(part.code, from, to)
+          .split('\n')
+          .map((line, i) => `${part.startLine + from + i}  ${line}`),
+    },
     (page, group) => {
       const shown = sliceOf(kept, page, (from, to) =>
         to > from ? highlight(lineRange(part.code, from, to), languageOf(part.path)) : []

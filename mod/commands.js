@@ -720,7 +720,7 @@ export const KEYS = [
     keys: [
       {
         key: 'ctrl-enter',
-        on: ['box'],
+        on: ['box', 'pane', 'card'],
         name: 'send_now',
         run: (v, cx) => cx.spawn(async cx => v.sendNowKey(cx)),
       },

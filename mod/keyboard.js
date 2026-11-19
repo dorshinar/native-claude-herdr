@@ -61,6 +61,16 @@ export const types = e =>
   !e.modifiers?.platform &&
   !e.modifiers?.control;
 
+// Enter pressed alone. Only that is an answer to a card or to the folder question: with
+// Ctrl it is Send now (commands.js), and with any other key held it is another key, as a
+// digit is. A card read Enter whatever was held with it, and Ctrl+Enter approved a call.
+export const enterAlone = e =>
+  e.key === 'enter' &&
+  !e.modifiers?.control &&
+  !e.modifiers?.platform &&
+  !e.modifiers?.alt &&
+  !e.modifiers?.shift;
+
 export class Keyboard {
   constructor(view, cx) {
     this.v = view;

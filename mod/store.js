@@ -60,6 +60,7 @@ export function createState() {
       hook: null, // the hook running now, by name
       exit: null,
       streaming: false,
+      said: null, // Claude Code's own last word of its state (session_state_changed)
       stoppingBy: null, // the request that last asked for a Stop (its refusal takes `stopping` back)
       handedOff: null, // where the conversation went on ("terminal"), until it is started here again
       daemonEnded: false, // the daemon wrote its last line: nothing follows in this log
@@ -111,7 +112,9 @@ export function createState() {
   };
 }
 
-// What a new conversation in the same pane keeps.
+// What a new conversation in the same pane keeps. `returned`: a message typed ahead that
+// the conversation before gave back as it ended (/clear, /resume, a rewind) is for the
+// box, which takes it at its next frame: both may come in one read, with no frame between.
 const KEPT = new Set([
   'rev',
   'seq',
@@ -120,6 +123,7 @@ const KEPT = new Set([
   'outputStyles',
   'settings',
   'agentsInfo',
+  'returned',
 ]);
 
 export function reset(state) {
@@ -415,6 +419,7 @@ function liveOf(state, parent) {
 function stream(state, d, at) {
   const ev = d.event ?? {};
   const parent = d.parent_tool_use_id || null;
+  if (orphan(state, parent)) return;
   const live = liveOf(state, parent);
   if (ev.type === 'message_start') {
     settle(state, parent, at);
@@ -655,13 +660,18 @@ function blockRow(state, id, block, parent, at, streaming) {
 
 const COLOR_SAID = /^Session color (?:set to: (\w+)|reset to default)/;
 
+// An agent's step whose call has no row: of a long conversation the last entries are read
+// back, and the call that started the agent may be before them. Such a step is no row
+// (it stood among the conversation's own, under the last answer, as if Claude wrote it).
+const orphan = (state, parent) => Boolean(parent) && !state.tools.has(parent);
+
 // What is said where a turn was cut so that a new message is answered at once: by Claude
 // Code itself (a quick follow-up) or by the person's Send now (the row of the cut).
 export const STOPPED_FOR_MESSAGE = 'Stopped to answer your new message';
 
 // One finished block of an assistant message (live), or a whole message (history).
 function assistant(state, message, parent, at, wrapper) {
-  if (!message) return;
+  if (!message || orphan(state, parent)) return;
   // After a refusal fallback, or a tool call that could not be read: this message stands
   // in for the ones it names.
   for (const uuid of wrapper?.supersedes ?? []) retract(state, uuid);
@@ -1271,11 +1281,22 @@ function system(state, d, at) {
           'compact'
         );
       return;
-    case 'session_state_changed':
+    case 'session_state_changed': {
+      // Claude Code's own word of its state. It says `running` again once a question was
+      // answered: with no turn under way that question was an agent's in the background
+      // (asked after the turn's end), the agent goes on, and no turn begins: the pane
+      // said "Working" for as long as the agent took.
+      const was = run.said;
+      run.said = d.state ?? was;
+      if (d.state === 'running' && was === 'requires_action' && !run.since) {
+        if (!state.asks.length) run.state = 'idle';
+        return;
+      }
       run.state = d.state ?? run.state;
       if (d.state === 'idle') end(state);
       else if (d.state === 'running') begin(state, at);
       return;
+    }
     case 'session_title_changed':
       s.title = d.title ?? s.title;
       return;
@@ -1824,8 +1845,15 @@ function result(state, d, at) {
   // window is the session's own model's.
   const plain = id => String(id ?? '').replace(/\[1m\]$/, '').replace(/@/g, '-');
   const mine = plain(state.session.model);
+  // Only where Claude Code has not said how much fits (the `context` note): that is the
+  // size it compacts at, and the meter has one size.
   for (const [id, m] of Object.entries(d.modelUsage ?? {}))
-    if (m?.contextWindow && mine && (plain(id) === mine || plain(id).startsWith(mine) || mine.startsWith(plain(id))))
+    if (
+      !u.window &&
+      m?.contextWindow &&
+      mine &&
+      (plain(id) === mine || plain(id).startsWith(mine) || mine.startsWith(plain(id)))
+    )
       u.window = m.contextWindow;
   const last = state.items[state.items.length - 1];
   const interrupted =
@@ -1917,8 +1945,10 @@ export function dropAsk(state, id, why, at) {
     touch(tool);
     inLine(state, tool, at);
   }
+  // (With no turn under way the question was an agent's in the background, asked after
+  // the turn: the agent goes on, and the conversation rests.)
   if (!state.asks.length && state.run.state === 'requires_action')
-    state.run.state = 'running';
+    state.run.state = state.run.since ? 'running' : 'idle';
 }
 
 // The log itself closed an ask: its answer was echoed, or Claude Code took it back.
@@ -2245,6 +2275,7 @@ function fromBridge(state, d, at) {
       return;
     case 'spawn':
       run.state = 'starting';
+      run.said = null; // (another Claude Code: it has said nothing of its state yet)
       run.spawnedAt = at; // a sheet that waited for a running Claude Code asks again
       state.settled = {}; // (its daemon may count its requests from the start again)
       run.untrusted = null;
@@ -2355,17 +2386,20 @@ function fromBridge(state, d, at) {
         'folder'
       );
     case 'context':
-      // Asked once when a conversation is picked up again; a turn's own count is newer.
-      // How much fits is taken wherever no turn's end has said it: in a log that started
-      // over, the turns' ends are read before the session's model is known.
+      // Asked when a conversation is picked up again and at each turn's end. How full it
+      // is: a turn's own count is newer. How much fits is always Claude Code's word here,
+      // the size it compacts at: a turn's end names the model's own, which is another
+      // (the meter read "of 600k" until a turn had ended, and "of 1M" after it).
       if (!state.usage.turns && d.totalTokens) state.usage.context = d.totalTokens;
-      if (d.maxTokens && !(state.usage.turns && state.usage.window)) state.usage.window = d.maxTokens;
+      if (d.maxTokens) state.usage.window = d.maxTokens;
       return;
     case 'bash_done': {
+      // (Said again behind a command read back from the session's file, which has what
+      // it printed and not how it ended: then without the output.)
       const row = state.byId.get(`bash:${d.out}`);
       if (row) {
-        row.stdout = d.stdout ?? '';
-        row.stderr = d.stderr ?? '';
+        row.stdout = d.stdout ?? row.stdout ?? '';
+        row.stderr = d.stderr ?? row.stderr ?? '';
         row.code = d.code ?? 0;
         row.ms = d.ms ?? 0;
         row.running = false;
@@ -2373,21 +2407,43 @@ function fromBridge(state, d, at) {
       }
       return;
     }
-    case 'reaped':
-      // Background commands, watches and schedules live in the process: they ended with it.
-      if (d.background || d.scheduled)
+    case 'for_message': {
+      // Claude Code cut a turn for a message sent now, no Stop of the person's: said by
+      // the daemon behind the line that says "interrupted", for a conversation read back
+      // from its file (live, the answer to Send now said so before the line came).
+      const row = state.byId.get(`int:${d.uuid}`);
+      if (row && !row.forMessage) {
+        row.forMessage = true;
+        touch(row);
+      }
+      return;
+    }
+    case 'reaped': {
+      // Said whenever something ended with it. After a day nobody looked the daemon stops
+      // whatever Claude Code is at (a question that waited, a turn), and background
+      // commands, watches and schedules live in the process. A conversation at rest that
+      // was put to sleep says nothing: the next message wakes it.
+      const quiet = d.quiet_s ?? 0;
+      const day = quiet >= 86400;
+      const lost = d.background
+        ? ` ${plural(d.background, 'background task')} ended with it.`
+        : d.scheduled
+          ? ' Its schedule ended with it.'
+          : '';
+      if (day || lost)
         note(
           state,
           at,
           'warning',
-          `Claude Code was stopped: nobody had looked for ${Math.round((d.quiet_s ?? 0) / 60)} minutes. ${
-            d.background ? plural(d.background, 'background task') : 'Its schedule'
-          } ended with it.`,
+          `Claude Code was stopped: nobody had looked for ${
+            day ? 'a day' : plural(Math.round(quiet / 60), 'minute')
+          }.${lost}`,
           'asleep'
         );
       end(state);
       run.state = 'stopped';
       return;
+    }
     case 'bridge_exit':
       // The daemon is over, Claude Code with it (said or not: a machine that restarted
       // says nothing), and so is a `!` command, which the daemon runs itself.

@@ -17,9 +17,9 @@ import {
   byAge,
   layoutOf,
   standIns,
-  tabRecord,
 } from './agentlists.js';
 import { agentSwitch } from './agentswitch.js';
+import { tabRecord } from './kept.js';
 import {
   bare,
   isPaneId,
@@ -249,7 +249,7 @@ async function standFor(agent, { pane: name, tab }, record) {
     // A pane opened without a slot is known by its tab. It has not told what it goes by
     // (it did not run since panes tell that), and this copy's view of the mod's storage
     // does not have it (the app keeps a store per set of props, and gives each copy its
-    // own view of it, see agentlists.js). Another pane that runs may have it (not
+    // own view of it, see kept.js). Another pane that runs may have it (not
     // counted as a try); none does for a pane that was never shown.
     was.not.add(agent);
     tried.set(name, was);

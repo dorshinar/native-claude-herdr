@@ -41,7 +41,6 @@ import {
   SLOT,
   backoff,
   byAge,
-  keepTabRecord,
   layoutOf,
   orderOf,
   standIns,
@@ -55,6 +54,7 @@ import {
   offWords,
   turn,
 } from './agentswitch.js';
+import { keepTabRecord } from './kept.js';
 import {
   FEED,
   LABEL,
@@ -176,7 +176,7 @@ export class Agent {
     this.ownSlot = Boolean(props()?.slot); // else the pane is known by its tab
     this.since = Date.now(); // when this copy of the pane was made
     // A pane known by its tab tells every copy what it goes by there: one of them may
-    // have to stand for this pane while it does not run (agentlists.js).
+    // have to stand for this pane while it does not run (kept.js).
     const tab = view.p.tab && view.p.tab !== 'none' ? view.p.tab : null;
     if (!this.ownSlot && tab && view.slot && !view.p.fixture && !checking())
       keepTabRecord(tab, {

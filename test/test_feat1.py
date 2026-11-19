@@ -179,17 +179,17 @@ class AgentsReadBack(unittest.TestCase):
         # The inner agent's steps come after every step of the outer one.
         self.assertEqual([p for _u, p in steps], ["toolu_agent"] * 6 + ["toolu_inner"] * 4)
 
-    def test_agents_that_start_each_other_without_end_are_read_so_deep_and_no_deeper(self):
+    def test_an_agent_that_says_it_started_itself_is_read_once(self):
+        # (How deep agents that start agents are read: test_daemon6.py.)
         cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
         path = tb.transcript("sess-f1-loop", cwd, CONVERSATION)
-        # The agent's file says it started itself.
         loop = steps_of("aa11bb") + [
             dict(call("aa11bb-ic", "aa11bb-a", "toolu_again", description="Again", prompt="Again"), isSidechain=True),
             dict(answer("aa11bb-ir", "aa11bb-ic", "toolu_again", "Again.", agentId="aa11bb"), isSidechain=True),
         ]
         agent_file(path, "aa11bb", loop)
         got = bridge.agent_history(os.path.splitext(path)[0], "aa11bb", "toolu_agent")
-        self.assertEqual(len(got), 6 * bridge.AGENT_DEPTH)
+        self.assertEqual(len(got), 6)
 
     def test_a_long_agent_keeps_its_last_messages(self):
         cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")

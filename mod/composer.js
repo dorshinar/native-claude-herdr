@@ -24,6 +24,7 @@ import {
   terminalOnly,
 } from './commands.js';
 import { promptsWith } from './find.js';
+import { keep } from './kept.js';
 import { types } from './keyboard.js';
 import { baseName, joined, modelName, oneLine, plural, tokens } from './format.js';
 import {
@@ -131,14 +132,14 @@ export class Composer {
 
   init(cx) {
     let draft =
-      (!checking() && localStorage.getItem(`draft:${this.v.slot}`)) || '';
+      (!checking() && keep.getItem(`draft:${this.v.slot}`)) || '';
     // Messages that were on their way when the pane before this one closed (`keepUnsent`):
     // their words are the draft again, above what was typed since.
     const left = this.leftUnsent();
     if (left.length) {
       draft = [...left.map(m => m.text), draft].filter(Boolean).join('\n');
-      localStorage.setItem(`draft:${this.v.slot}`, draft);
-      localStorage.removeItem(`sending:${this.v.slot}`);
+      keep.setItem(`draft:${this.v.slot}`, draft);
+      keep.removeItem(`sending:${this.v.slot}`);
     }
     this.input = TextareaState.new({
       placeholder: 'Ask Claude…',
@@ -154,7 +155,7 @@ export class Composer {
     try {
       if (!checking())
         this.pastes = new Map(
-          JSON.parse(localStorage.getItem(`pastes:${this.v.slot}`) ?? '[]')
+          JSON.parse(keep.getItem(`pastes:${this.v.slot}`) ?? '[]')
         );
     } catch {
       this.pastes = new Map();
@@ -194,15 +195,15 @@ export class Composer {
     if (kept) this.unsentKept.set(id, kept);
     else this.unsentKept.delete(id);
     const key = `sending:${this.v.slot}`;
-    if (this.unsentKept.size) localStorage.setItem(key, JSON.stringify([...this.unsentKept.values()]));
-    else localStorage.removeItem(key);
+    if (this.unsentKept.size) keep.setItem(key, JSON.stringify([...this.unsentKept.values()]));
+    else keep.removeItem(key);
   }
 
   // What a pane before this one left there: [{ text, uuid?, files: [{ path, there?, show? }] }].
   leftUnsent() {
     if (checking()) return [];
     try {
-      const left = JSON.parse(localStorage.getItem(`sending:${this.v.slot}`) ?? '[]');
+      const left = JSON.parse(keep.getItem(`sending:${this.v.slot}`) ?? '[]');
       return Array.isArray(left) ? left.filter(m => m && typeof m.text === 'string') : [];
     } catch {
       return [];
@@ -341,14 +342,14 @@ export class Composer {
   saveDraft() {
     if (!this.draftDirty || checking()) return;
     this.draftDirty = false;
-    localStorage.setItem(`draft:${this.v.slot}`, this.input.value());
+    keep.setItem(`draft:${this.v.slot}`, this.input.value());
   }
 
   savePastes() {
     if (checking()) return;
     if (this.pastes.size)
-      localStorage.setItem(`pastes:${this.v.slot}`, JSON.stringify([...this.pastes]));
-    else localStorage.removeItem(`pastes:${this.v.slot}`);
+      keep.setItem(`pastes:${this.v.slot}`, JSON.stringify([...this.pastes]));
+    else keep.removeItem(`pastes:${this.v.slot}`);
   }
 
   setText(text, cx, cursor) {

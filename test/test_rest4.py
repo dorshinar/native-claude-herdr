@@ -347,10 +347,12 @@ class TheNotesThatOnlyTheLogHas(unittest.TestCase):
         talk = noted_course("r4q10s")
         said = [(uuid, d["uuid"]) for uuid, d, _ in talk.d.turns if d.get("type") == "system"]
         self.assertEqual(said, NOTED)
-        self.assertEqual([bridge.noted(d) for d in (FALLBACK, STOP_HOOK, QUIET_STOP, hook("x", "Stop"), hook("x", "Stop", "success"),
-                                                    hook("x", "Stop", "cancelled", exit_code=None), dict(FALLBACK, subtype="model_refusal_fallback"),
-                                                    {"type": "system", "subtype": "status"}, {"type": "result"}, dict(FALLBACK, type="user"))],
-                         [True, True, False, True, False, True, True, False, False, False])
+        # (Kept each one, as a turn's end is: the last but one here.)
+        each = [bridge.kept("c", d)[0] == bridge.EACH for d in (
+            FALLBACK, STOP_HOOK, QUIET_STOP, hook("x", "Stop"), hook("x", "Stop", "success"),
+            hook("x", "Stop", "cancelled", exit_code=None), dict(FALLBACK, subtype="model_refusal_fallback"),
+            {"type": "system", "subtype": "status"}, {"type": "result"}, dict(FALLBACK, type="user"))]
+        self.assertEqual(each, [True, True, False, True, False, True, True, False, True, False])
 
     def test_under_a_claude_code_that_runs_on_they_stand_where_they_were_said(self):
         talk = noted_course("r4q10a")

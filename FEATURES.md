@@ -37,15 +37,15 @@ the TUI's own behaviour, and my-composer.
 | B3 | Send while Claude works: message is queued, shown as queued, cancellable | P0 | done |
 | B4 | Stop (Esc / button): interrupt; queued messages are cancelled and come back to the box; background work goes on | P0 | done |
 | B5 | `/` menu: commands and skills from the live session (name, hint, description, source) | P0 | done |
-| B6 | `@` file mention with fuzzy search on Claude's machine (`file_suggestions`) | P0 | done |
+| B6 | `@` file mention with fuzzy search on Claude's machine (the daemon lists the folder's files) | P0 | done |
 | B7 | Paste or drop images; thumbnails; sent as image blocks | P0 | done |
 | B8 | Attach files by drop / paste (copied to Claude's machine, sent as paths) | P1 | done |
 | B9 | Prompt history with ↑ ↓ (Claude Code's own history of the folder) | P1 | done |
 | B10 | `!` bash mode: run a shell command, output into the conversation | P1 | done |
 | B11 | `/memory` (sheet). The `#` shortcut is gone from Claude Code itself (2.1 has none) | P3 | done |
 | B12 | Permission mode switch (Shift+Tab cycle and a picker): default, accept edits, plan, auto, bypass | P0 | done |
-| B13 | Model picker (`list_models`, `set_model`). Fast mode: `/fast` goes to Claude Code, its state is not shown | P1 | part |
-| B14 | Effort / thinking level picker (`/effort`, `set_max_thinking_tokens`) | P1 | done |
+| B13 | Model picker (the models Claude Code names at its start, `set_model`). Fast mode: `/fast` goes to Claude Code, its state is not shown | P1 | part |
+| B14 | Effort level picker (`/effort`; only for a model that names levels) | P1 | done |
 | B15 | Prompt suggestions (`prompt_suggestion`): ghost text, Tab accepts | P2 | done |
 | B16 | Argument hint for the command being typed | P1 | done |
 | B17 | `@agent-<name>` mentions in the `@` list. MCP resources: typed as `@server:uri` Claude reads them with its tool; no list, the protocol has none for a host | P3 | part |
@@ -156,7 +156,7 @@ built-ins `/clear /compact /config /context /effort /fast /model /mcp /rename /u
 | # | Feature | P | Status |
 |---|---|---|---|
 | H1 | Mod pane: split, zoom, close, focus like any pane; state saved with the tab | P0 | done |
-| H2 | Commands for keys (`my-claude.<name>`): open in a new tab, `focus`, `send`, `stop`, `mode` and `mode:<name>` (never bypass), `new`, `resume`, `scroll:…`, `details`, `find`, `history`, `sheet:<command>`, `paste`, `attach:<path>`, `file:<path>`, `fill:<text>`; none answers a card | P1 | done |
+| H2 | Commands for keys (`my-claude.<name>`): open in a new tab, `focus`, `send`, `stop`, `mode` and `mode:<name>` (never bypass), `new`, `resume`, `scroll:…`, `details`, `find`, `history`, `sheet:<command>`, `paste`, `attach:<path>`, `file:<path>`, `sendnow`, `quote`, `fill:<text>`; none answers a card | P1 | done |
 | H3 | Needs-you and finished: notification + sound when not looked at | P1 | done |
 | H4 | Agent status visible to the sidebar: the pane publishes it, `my-spaces` reads it (space row and folded group) | P2 | done |
 | H5 | Theme-following colours, the user's fonts, zoom | P0 | done |
@@ -171,7 +171,7 @@ built-ins `/clear /compact /config /context /effort /fast /model /mcp /rename /u
 | I1 | Enter send, Shift+Enter newline, Esc stop / close menu, ↑ ↓ history or menu, Tab complete | P0 | done |
 | I2 | Shift+Tab cycle permission mode | P0 | done |
 | I3 | Cmd+V image paste, drop files | P0 | part |
-| I4 | Answer prompts from the keyboard (1/2/3, Enter, Esc) | P1 | done |
+| I4 | Answer prompts from the keyboard (1/2/3, Enter, Esc); Ctrl+G moves the keyboard between the box and a waiting card; Ctrl+Enter sends now while Claude works | P1 | done |
 | I5 | Scroll keys: PgUp/PgDn walk your messages, Shift+PgUp/PgDn top and end; Ctrl+O unfolds every tool call and thought | P2 | done |
 | I6 | Find (Cmd+F; Ctrl+F on Linux), earlier prompts (Ctrl+R), Ctrl+J, Ctrl+B, Ctrl+V, Esc twice for the rewind list | P2 | done |
 | I7 | Quote into the box (`mod/quote.js`): select text in a message (the pane copies it, as the terminal does) and type, or press the Quote button, Ctrl+Q, `/quote`; a whole message by its icon; undoable; never sends | P2 | done |

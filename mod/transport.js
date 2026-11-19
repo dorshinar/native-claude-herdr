@@ -200,7 +200,10 @@ const sleep = (cx, ms) =>
 // through herdr-core (`hc file write --on`), which takes them from stdin as they are.
 export async function upload(machine, localPath, name) {
   const safe = String(name).replace(/[^A-Za-z0-9._-]+/g, '-').slice(-120);
-  const target = `.local/state/my-claude/uploads/${safe}`;
+  // Into the daemon's state folder there, which XDG_STATE_HOME may have moved: where the
+  // pane's helper was put. The daemon tidies its uploads in that folder, and a picture is
+  // read back from nowhere else (see fetchBlob).
+  const target = `${(await bridgePath(machine)).replace(/\/[^/]*$/, '')}/uploads/${safe}`;
   const result = await exec(
     'sh',
     ['-c', 'exec hc file write --json --on "$1" "$2" < "$3"', 'sh', machine, target, localPath],
@@ -217,9 +220,9 @@ export async function upload(machine, localPath, name) {
     throw new Error(message);
   }
   try {
-    return JSON.parse(result.stdout).path ?? `~/${target}`;
+    return JSON.parse(result.stdout).path ?? target;
   } catch {
-    return `~/${target}`;
+    return target;
   }
 }
 

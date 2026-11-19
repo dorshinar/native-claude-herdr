@@ -97,7 +97,8 @@ test('a card in a pane with room is drawn whole, and an opened one pages inside 
   body.laid(22 * 19 + 12, 0);
   body = pane.body();
   assert.equal(body.height, 22 * 19 + 12 - 80, 'no room: the window is lower');
-  assert.equal(body.max, body.height);
+  // (A height and no cap beside it: only so the kit scrolls the body.)
+  assert.equal(body.max, undefined);
 });
 
 test('the box says when it grew or shrank under a card, and only then', async () => {

@@ -12,7 +12,7 @@
 // lines from `after` on show only once `id` is open, `page` more of them for each time
 // "show more" was asked (the pane keeps that count under `id`: see `pagesOpen`), and at
 // most `window` of them at once: paging further folds the first ones away (`shownRange`).
-import { joined, stripAnsi } from './format.js';
+import { baseName, joined, stripAnsi } from './format.js';
 import { segments } from './markdown.js';
 import { diagram } from './mermaid-layout.js';
 import { scene } from './mermaid-scenes.js';
@@ -45,6 +45,7 @@ export const CAPS = {
   userHead: 12, // to this many
   notice: 40, // lines of a plugin's note
   card: 24, // lines of what a permission card asks about, before "show more"
+  cardLine: 240, // characters of one line on a card: a longer line counts as several
   cardDiff: 18, // and of a diff on one
   cardPage: 100, // lines an opened card draws at a time: the others by "earlier" and "later"
   cardPieces: 1500, // coloured pieces a card draws in a frame: a page with more is plain
@@ -623,7 +624,7 @@ export function rowTexts(
         ),
         lines(
           'file',
-          (row.files ?? []).map(f => f.slice(f.lastIndexOf('/') + 1)).join('\n')
+          (row.files ?? []).map(baseName).join('\n')
         ),
       ]);
     }

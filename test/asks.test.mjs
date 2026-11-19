@@ -14,8 +14,8 @@ const ask = (over = {}) => ({
   request: { tool_name: 'Bash', input: { command: 'ls' }, permission_suggestions: [allowRule], ...over },
 });
 
-test('allow sends the input back; always adds only what the card described', () => {
-  assert.deepEqual(responseFor(ask(), 'allow'), { behavior: 'allow', updatedInput: { command: 'ls' } });
+test('allow sends no input back; always adds only what the card described', () => {
+  assert.deepEqual(responseFor(ask(), 'allow'), { behavior: 'allow' });
   const always = responseFor(ask({ permission_suggestions: [allowRule, denyRule] }), 'always');
   assert.deepEqual(always.updatedPermissions, [allowRule]);
   assert.deepEqual(saidSuggestions([denyRule]), []);

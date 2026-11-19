@@ -15,10 +15,6 @@ holdClock();
 
 // Line 86 of the recording: Claude Code asks whether Bash may run `echo one > a.txt`.
 const ASKS_AT = 86;
-const INPUT = {
-  command: 'echo one > a.txt',
-  description: 'Write "one" to a.txt',
-};
 const RULE = {
   type: 'addRules',
   behavior: 'allow',
@@ -28,7 +24,8 @@ const RULE = {
 // What Claude Code adds to a call that auto mode's check held back.
 const GUARDED = { default_to_no: true, suppress_always_allow_rule: true };
 
-const ALLOW = { behavior: 'allow', updatedInput: INPUT };
+// (A yes sends nothing of the call back: cardkeys.test.mjs.)
+const ALLOW = { behavior: 'allow' };
 const ALWAYS = { ...ALLOW, updatedPermissions: [RULE] };
 const NO = /^The user doesn't want to proceed with this tool use/;
 

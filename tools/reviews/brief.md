@@ -34,7 +34,8 @@ reached over ssh (or on the Mac itself).
     (`~/.local/state/my-claude/slots/<slot>/events.jsonl`), takes commands on a unix socket
     (`handle(cmd)` by `op`), and has one-shot CLI commands the pane runs by remote exec.
     `tail.py` is the tiny long-poll log reader.
-- `test/*.mjs`: `node --test test/` (pure parts and the real view driven in node against
+- `tools/test.sh` runs everything (lint, node tests with a time limit, python tests).
+  `test/*.mjs`: `node --test --test-timeout=30000 test/` (pure parts and the real view driven in node against
   stand-ins in `test/stubs/`, with `fixtures/*.jsonl`); `test/test_bridge.py`:
   `python3 -m unittest discover -s test -p 'test_*.py'`; `tools/lint.sh` (names that do
   not exist, unused imports).

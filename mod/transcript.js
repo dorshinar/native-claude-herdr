@@ -3,7 +3,7 @@ import { h_flex, v_flex } from 'gpui-base';
 // elements; what is open, what is cached and what a click does belong to the view (`v`).
 import { div, image } from 'gpui-kit';
 
-import { cost, duration, endTrimmed, grouped, oneLine, plural, tokens } from './format.js';
+import { baseName, cost, duration, endTrimmed, grouped, oneLine, plural, tokens } from './format.js';
 import { highlight, languageOf, tokenColor } from './highlight.js';
 import { figureRuns } from './markdown.js';
 import { mermaidBlock } from './mermaid.js';
@@ -631,7 +631,7 @@ export function userBubble(v, row, { pending, queued } = {}) {
                     .text_size(SIZE.tiny)
                     .text_color(t.muted)
                     .child(icon('clip', 11))
-                    .child(div().child(file.slice(file.lastIndexOf('/') + 1)))
+                    .child(div().child(baseName(file)))
                 )
               )
           )
@@ -1158,6 +1158,10 @@ export function diffRuns(shown, lang) {
   );
 }
 
+// The mark of a row that goes on with the line of the row before (a card draws a line
+// over a length as several rows: asks.js `cardRows`).
+export const GOES_ON = '↪';
+
 // Lines of a diff (`shown`, of `diffLines`, with their `runs`): the numbers the diff has,
 // a mark and a tint on what is added and removed.
 export function diffView(v, shown, runs, { group = null } = {}) {
@@ -1165,7 +1169,7 @@ export function diffView(v, shown, runs, { group = null } = {}) {
     l.type === 'gap' ? '' : String(l.new ?? l.old ?? '')
   );
   const marks = shown.map(l =>
-    l.type === 'add' ? '+' : l.type === 'del' ? '−' : ' '
+    l.more ? GOES_ON : l.type === 'add' ? '+' : l.type === 'del' ? '−' : ' '
   );
   const tones = shown.map(l =>
     l.type === 'add' ? 'add' : l.type === 'del' ? 'del' : null

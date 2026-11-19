@@ -883,7 +883,8 @@ export default class MyClaude extends View {
       })),
       sheet: this.sheet?.what ?? null,
       keyboard: this.hasKeyboard(),
-      size: { ...this.size, view: this.viewH ?? null },
+      size: { ...this.size, view: this.viewH ?? null, under: this.underH ?? null },
+      card: { ...this.asks.card, body: this.asks.body, snug: this.asks.snug },
       perf: this.perf,
       views: this.rows.report(),
       prose: this.prose,
@@ -982,9 +983,11 @@ export default class MyClaude extends View {
         45000
       );
       const r = reply.result ?? {};
-      if (r.status === 'needs_trust')
+      if (r.status === 'needs_trust') {
         openSheet(this, 'trust', { path, directory: r.directory, root: r.trust_root ?? null }, cx);
-      else if (r.status !== 'ok' && !reply.recorded)
+        // (Asked for with an Enter in the box, which may still be down: as in `askTrust`.)
+        this.asks.pressed('enter', false);
+      } else if (r.status !== 'ok' && !reply.recorded)
         this.error = r.message ?? `Not moved: ${r.reason ?? r.status ?? 'no answer'}`;
       else {
         // Paths on tool rows are shown relative to the folder.
@@ -1024,7 +1027,10 @@ export default class MyClaude extends View {
   askTrust(cx) {
     const folder = this.session.state.run.untrusted;
     if (!folder || this.p.fixture) return false;
-    this.trustQuestion(folder, cx, this.composer.hasFocus);
+    const typed = this.composer.hasFocus;
+    this.trustQuestion(folder, cx, typed);
+    // That Enter may still be down: its repeats are not the answer (asks.js `repeat`).
+    if (typed) this.asks.pressed('enter', false);
     return true;
   }
 
@@ -2094,6 +2100,11 @@ export default class MyClaude extends View {
       .track_focus(this.rootFocus)
       .when(true, el => this.agent.keyed(el))
       .on_key_down((e, cx) => this.rootKey(e, cx))
+      // A key let go is heard here wherever in the pane the keyboard is (a key going
+      // down is not: the box keeps its Enter). See asks.js `repeat`.
+      .on_key_up(e => {
+        (this.letGo ??= {})[e.key] = Date.now();
+      })
       .on_size_change((size, cx) => {
         this.size = size;
         cx.notify();
@@ -2201,11 +2212,19 @@ export default class MyClaude extends View {
       )
       .child(
         h_flex()
+          .id(`${this.key}-under`)
           .w_full()
           .flex_none()
           .justify_center()
           .px(12)
           .pb(10)
+          // How tall the card, the lists and the box are together: a card is bound by
+          // what the pane has beside them (asks.js `spare`).
+          .on_size_change((size, cx) => {
+            if (size.height === this.underH) return;
+            this.underH = size.height;
+            if (ask) cx.notify();
+          })
           .child(
             v_flex()
               .w_full()

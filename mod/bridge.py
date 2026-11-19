@@ -41,11 +41,11 @@ import threading
 BIG = 60000  # longer strings in the log are cut (tool output, file contents)
 DELTA_MS = 35  # stream deltas are merged for this long before they are written
 IDLE_REAP_S = 30 * 60  # nobody read the log for this long and Claude is idle: stop
-LOG_START_OVER = 1500000  # bytes of log a daemon's start does not carry on from
 OLD_SLOT_S = 10 * 24 * 3600  # a slot nobody used for this long loses its log (not its session)
 OLD_UPLOAD_S = 7 * 24 * 3600
 DETACHED_REAP_S = 5 * 60  # the same, after the pane said it closed
 FORGOTTEN_S = 24 * 3600  # nobody read the log for a day: stop whatever it is doing
+FROZEN_S = 20  # a daemon looks at the clock every second: this long between two looks, and it did not run
 
 
 def now_ms():
@@ -1623,6 +1623,7 @@ class Daemon:
         self.delta_lock = threading.Lock()
         self.thinking_tokens = None
         self.last_read = time.time()
+        self.looked_at = self.last_read  # when the main loop last looked at the clock
         self.detached_at = None
         self.started_at = now_ms()
         self.stopping = False
@@ -1635,6 +1636,7 @@ class Daemon:
         self.status_text = None
         self.status_lock = threading.Lock()
         self.branch = None
+        self.said_last = False  # "bridge_exit" is written: nothing is noted after it
         self.status_waiting = None  # asked for before the settings were known
         self.settings_known = False
         self.up = threading.Event()  # set once claude was started, or could not be
@@ -1697,6 +1699,10 @@ class Daemon:
             pass
 
     def note(self, kind, **data):
+        # The daemon's last word is its last line: a thread that ends late (the branch
+        # asked of git, a status line) adds nothing after it.
+        if self.said_last:
+            return
         data["type"] = kind
         self.log.append("b", data)
 
@@ -1812,7 +1818,7 @@ class Daemon:
                     self.elsewhere = "another Claude Code (pid %d) still works on this conversation: end it first" % pid
                     self.note("error", text=self.elsewhere)
                 else:
-                    self.elsewhere = "this conversation is open in a terminal (claude, pid %d): leave it there first" % pid
+                    self.elsewhere = "this conversation is open in a terminal (claude, pid %d): quit Claude Code there, then send that again" % pid
                     self.note("handed_off", to="terminal", session_id=resume, pid=pid)
                 self.say(self.elsewhere)
                 self.state = "stopped"
@@ -1852,8 +1858,8 @@ class Daemon:
             self.proc = None
             self.state = "exited"
             self.exit = {"error": str(e)}
-            self.note("exit", error="cannot start claude: %s" % e)
-            self.say("cannot start claude: %s" % e)
+            self.note("exit", error=str(e))  # the pane writes "Claude Code did not start: " before it
+            self.say("Claude Code did not start: %s" % e)
             self.save()
             self.up.set()
             return True
@@ -2201,7 +2207,7 @@ class Daemon:
             self.up.wait(45)
         proc = self.proc
         if not proc or proc.poll() is not None or proc is self.shut:
-            raise Shut("claude is not running")
+            raise Shut("Claude Code is not running")
         raw = (json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8")
         if not self.stdin_lock.acquire(timeout=-1 if patience is None else patience):
             raise Stuck("Claude Code does not take what is written to it")
@@ -2211,7 +2217,7 @@ class Daemon:
         except (ValueError, OSError):
             # Closed under this write, or the pipe broke: Claude Code is on its way out.
             if proc is self.shut or proc.poll() is not None:
-                raise Shut("claude is not running")
+                raise Shut("Claude Code is not running")
             raise
         finally:
             self.stdin_lock.release()
@@ -2772,7 +2778,7 @@ class Daemon:
             # Looked up before anything ends: a name that is no conversation would end
             # the running turn and leave an empty conversation behind.
             if isinstance(resume, str) and not find_transcript(resume, self.cwd):
-                return {"ok": False, "error": "there is no conversation %s on this machine: nothing was changed" % resume}
+                return {"ok": False, "error": "there is no conversation %s on Claude's machine: nothing was changed" % resume}
             with self.starting:
                 self.worktree_next = cmd.get("worktree") or None
                 for key in ("model", "mode", "effort", "name", "continue", "args", "add_dirs"):
@@ -2895,6 +2901,25 @@ class Daemon:
         if op == "status":
             return {"ok": True, "meta": self.meta()}
         return {"ok": False, "error": "unknown op %r" % (op,)}
+
+    def unread_for(self, now):
+        """For how many seconds nobody has read the log, of those this daemon ran. While
+        the machine slept, or the daemon was stopped (kill -STOP, a debugger), nobody
+        could read it: counted, that time would end the daemon the moment it runs again
+        (idle for the night; with a question waiting, after a day), before whoever
+        opened the machine has had a look. The main loop looks at the clock every
+        second: much more than that between two looks is such a time."""
+        away = now - self.looked_at
+        self.looked_at = now
+        if away > FROZEN_S:
+            self.last_read = min(now, self.last_read + away)
+        try:
+            seen = os.path.getmtime(os.path.join(self.dir, "seen"))
+            if seen > self.last_read:
+                self.last_read = seen
+        except OSError:
+            pass
+        return now - self.last_read
 
     def serve_socket(self, server):
         while not self.stopping:
@@ -3037,13 +3062,7 @@ class Daemon:
                 break
             if self.adopts:
                 self.reap()
-            try:
-                seen = os.path.getmtime(os.path.join(self.dir, "seen"))
-                if seen > self.last_read:
-                    self.last_read = seen
-            except OSError:
-                pass
-            quiet = time.time() - self.last_read
+            quiet = self.unread_for(time.time())
             if should_reap(quiet, self.state, self.pending, self.background, self.scheduled, self.detached_at):
                 self.note("reaped", quiet_s=int(quiet), background=self.background, scheduled=self.scheduled)
                 self.say("nobody has looked for %d s: stopping" % int(quiet))
@@ -3053,6 +3072,7 @@ class Daemon:
         self.put_down()
         self.state = "stopped"
         self.note("bridge_exit")
+        self.said_last = True
         self.save()
         try:
             server.close()
@@ -3190,6 +3210,22 @@ def parents_of(pid, read=None, most=64):
     return chain
 
 
+def is_stopped(pid):
+    """Whether that process was stopped (kill -STOP, a debugger): it lives, and runs
+    nothing until it is continued."""
+    try:
+        with open("/proc/%d/stat" % pid, "rb") as f:
+            # The name, in brackets, may hold anything: the state is the field after it.
+            return f.read().rsplit(b")", 1)[1].split()[0] in (b"T", b"t")
+    except (OSError, IndexError):
+        if os.path.exists("/proc/self/stat"):
+            return False
+    try:
+        return subprocess.run(["ps", "-o", "state=", "-p", str(pid)], capture_output=True, timeout=5).stdout.strip()[:1] == b"T"
+    except Exception:
+        return False
+
+
 def is_daemon(pid, slot):
     """Whether that process is this slot's daemon. After a reboot a pid file's number can
     belong to anything: nothing is told to stop on the word of a stale file."""
@@ -3320,6 +3356,13 @@ def cmd_ensure(slot, args):
                     break
                 time.sleep(0.1)
         except Exception:
+            # No answer: taken for hung and told to end, so that another can be started.
+            # Not one that was stopped: it is as it was once it is continued, and the
+            # signal would wait for that moment and end it then, with whatever Claude
+            # was doing. Nothing can be started beside it meanwhile: it holds the slot.
+            if is_stopped(pid):
+                print(json.dumps({"started": False, "frozen": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
+                return
             try:
                 os.kill(pid, signal.SIGTERM)
             except Exception:

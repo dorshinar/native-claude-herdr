@@ -45,11 +45,13 @@ async function waiting({ box = '', focus = true, prepare, ...far } = {}) {
       given(v.render(cx), `${v.key}-sheet`, 'on_key_down')[0](e, cx);
       await cx.settle();
     },
-    // Enter in the box.
+    // Enter in the box, pressed and let go (the pane hears a key let go wherever the
+    // keyboard is; one that stays down: cardkeys.test.mjs).
     async send(text) {
       if (text !== undefined) v.composer.input.text = text;
       await v.composer.submit(cx);
       await cx.settle();
+      given(v.render(cx), `${v.key}-root`, 'on_key_up')[0]({ key: 'enter', modifiers: {} }, cx);
     },
     trusted: () => side.asked.filter(a => a.op === 'trust').map(a => a.cwd),
   };
@@ -227,6 +229,8 @@ test('the question of a move (/cd) is the person\'s own: it has the keyboard, an
   v.composer.input.text = '/cd /x';
   await v.composer.submit(cx);
   await cx.settle();
+  // (The Enter of the command is let go.)
+  given(v.render(cx), `${v.key}-root`, 'on_key_up')[0]({ key: 'enter', modifiers: {} }, cx);
   assert.equal(v.sheet?.what, 'trust');
   assert.equal(v.sheetFocus.focused, true);
   const enter = async () => {

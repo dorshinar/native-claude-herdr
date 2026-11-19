@@ -726,14 +726,14 @@ class TheSuiteItself(unittest.TestCase):
         # The limit is set where the daemon's tests are loaded; its own folder is left
         # behind by a run that is ended so (removed here).
         hangs = "import test_bridge, time; print(test_bridge._RUN, flush=True); time.sleep(60)"
-        done = subprocess.run([sys.executable, "-c", hangs], cwd=tb.HERE, env=dict(os.environ, MC_TEST_LIMIT_S="0.5"),
-                              capture_output=True, text=True, timeout=30)
+        done = subprocess.run([sys.executable, "-c", hangs], cwd=tb.HERE, env=dict(os.environ, MC_TEST_LIMIT_S="1"),
+                              capture_output=True, text=True, timeout=10)
         left = done.stdout.strip()
         if left.startswith("/") and os.path.basename(left).startswith("mc-t-"):
             shutil.rmtree(left, ignore_errors=True)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("Timeout", done.stderr)
-        self.assertIn("time.sleep(60)", done.stderr + hangs)
+        self.assertIn('File "<string>", line 1 in <module>', done.stderr)  # where it stood
 
 
 if __name__ == "__main__":

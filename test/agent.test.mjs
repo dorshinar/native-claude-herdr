@@ -215,7 +215,7 @@ test('a tab of a make this code does not know is never written to', async () => 
   assert.equal(world.count('doc.set'), 0);
   assert.deepEqual(world.machine(null).doc.value, before);
   assert.equal(p.agent.error, 'the tab is not in the layout document as expected');
-  assert.equal(world.count('hc run'), 1, 'the stand-in that runs waits for a tab it knows');
+  assert.equal(world.count('hc run'), 0, 'and no stand-in is started for it');
 });
 
 test('two stand-ins for one pane (two screens made one each): the oldest stays', async () => {

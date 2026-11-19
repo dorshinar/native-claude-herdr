@@ -31,7 +31,14 @@ export const isPaneId = id => /^p[0-9a-f]{32}$/.test(String(id ?? ''));
 //   t <title>    its terminal's title, which agent lists show
 //   d <folder>   where it is: a space is named after its first terminal's folder
 // It ends when the fifo is taken away, and takes the fifo with it when it ends.
+// Its terminal is a real one, and keys reach it (a jump to the agent lands there for a
+// moment; `hc interrupt` presses Ctrl+C, the byte): there they are no signals and no flow
+// control, so Ctrl+C does not end it and Ctrl+S does not stop its output, and it with it.
+// A signal sent by hand does not end it either: only the terminal's own end does (HUP,
+// TERM: what `hc kill` sends). Its number is written beside the fifo before the fifo is
+// made: whoever finds the fifo can ask whether its reader lives (see FEED).
 export const SCRIPT = [
+  'stty -isig -ixon 2>/dev/null',
   'f="${XDG_STATE_HOME:-$HOME/.local/state}/my-claude/agents/$1"; shift',
   'say() {',
   '  case $1 in',
@@ -41,9 +48,10 @@ export const SCRIPT = [
   '  esac',
   '  return 0',
   '}',
-  'mkdir -p "${f%/*}" && rm -f "$f" && mkfifo -m 600 "$f" || exit 1',
-  'trap \'rm -f "$f"\' EXIT',
-  "trap 'exit 0' HUP INT TERM",
+  'mkdir -p "${f%/*}" && rm -f "$f" && echo $$ > "$f.pid" && mkfifo -m 600 "$f" || exit 1',
+  'trap \'rm -f "$f" "$f.pid"\' EXIT',
+  "trap 'exit 0' HUP TERM",
+  "trap '' INT QUIT TSTP",
   "echo 'This terminal stands for a native Claude pane (my-claude) in Herdr. It reports'",
   "echo 'the state of that pane, so that agent lists and keys find it. Nothing runs here.'",
   'for line do say "$line"; done',
@@ -54,9 +62,24 @@ export const SCRIPT = [
 
 // Tells a stand-in its lines ($1 its name, the rest the lines). Says nothing to a fifo
 // that is not there: a plain file in its place would be read by nobody.
+// A stand-in that was ended outright (its machine went down under it) leaves its fifo
+// behind, and a write to it waits for a reader that never comes. So where the number
+// beside the fifo names no process that lives, the write gets one second: taken within
+// it, the stand-in lives after all (the number is not the last word: a machine may hide
+// its processes from this shell), else it is gone, which is answered like a fifo that
+// is not there (3). A stand-in of an earlier build wrote no number: fed as before.
 export const FEED = [
   'f="${XDG_STATE_HOME:-$HOME/.local/state}/my-claude/agents/$1"; shift',
   '[ -p "$f" ] || exit 3',
+  'p=$(cat "$f.pid" 2>/dev/null) || p=',
+  'if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then',
+  '  ( printf \'%s\\n\' "$@" > "$f" ) & w=$!',
+  '  ( sleep 1; kill "$w" 2>/dev/null ) > /dev/null 2>&1 & k=$!',
+  '  wait "$w"; r=$?',
+  '  kill "$k" 2>/dev/null',
+  '  [ "$r" -eq 0 ] || exit 3',
+  '  exit 0',
+  'fi',
   'printf \'%s\\n\' "$@" > "$f"',
 ].join('\n');
 
@@ -170,8 +193,11 @@ function knownNode(node, depth = 0) {
     );
   }
   if (node.type !== 'row' && node.type !== 'column') return false;
+  // (A split with nothing in it is no make this knows: tools/standin-clean.py does not
+  // write one either.)
   return (
     Array.isArray(node.children) &&
+    node.children.length > 0 &&
     node.children.every(c => knownNode(c, depth + 1))
   );
 }
@@ -300,20 +326,31 @@ export function atItsEnd(doc, tab, terminal, pane) {
 
 // The document without the stand-in's block of that id (when the app could not read the
 // document with it, see agent.js), or null when it is not there. Only a block of the
-// stand-in's make is ever taken out.
+// stand-in's make is ever taken out, and never the last thing its split or its tab
+// holds: one with nothing in it is no document this code would write to, and none that
+// tools/standin-clean.py writes (which takes such a tab out whole, and stops at such a
+// split).
 export function withoutBlock(doc, id) {
   if (!knownDoc(doc)) return null;
   const next = JSON.parse(JSON.stringify(doc));
+  // The split the block was taken out of, or null.
   const drop = node => {
-    if (!node || !Array.isArray(node.children)) return false;
+    if (!node || !Array.isArray(node.children)) return null;
     const at = node.children.findIndex(c => c?.id === id && isStandInBlock(c));
     if (at >= 0) {
       node.children.splice(at, 1);
-      return true;
+      return node;
     }
-    return node.children.some(drop);
+    for (const child of node.children) {
+      const from = drop(child);
+      if (from) return from;
+    }
+    return null;
   };
-  for (const at of tabsOf(next)) if (drop(at.tab.root)) return next;
+  for (const at of tabsOf(next)) {
+    const from = drop(at.tab.root);
+    if (from) return from.children.length ? next : null;
+  }
   return null;
 }
 

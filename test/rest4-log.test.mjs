@@ -1,4 +1,4 @@
-// The notes that only the log has (bridge.py: noted, turns_in, Daemon.replay_history),
+// The notes that only the log has (bridge.py: KEPT, each_in, Daemon.replay_history),
 // read by the pane's own store: "Model changed" and the hooks' warnings are rows again
 // after the log started over, each where it was.
 import assert from 'node:assert/strict';

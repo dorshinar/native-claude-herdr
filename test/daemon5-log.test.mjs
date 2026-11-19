@@ -1,4 +1,4 @@
-// What a log that starts over keeps (bridge.py: log_over, turns_in, Daemon.behind), read
+// What a log that starts over keeps (bridge.py: log_over, each_in, Daemon.behind), read
 // by the pane's own store: the rows of turns that failed or were stopped, where each
 // usage limit and the goal stand, plugins' status lines, the model the box names.
 import assert from 'node:assert/strict';

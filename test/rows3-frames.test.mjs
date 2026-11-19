@@ -59,7 +59,7 @@ async function slowPane() {
   return { v, cx, slow };
 }
 
-test('a frame of the pane that was cut short is drawn again within a moment, with fewer rows', async () => {
+test('a frame of the pane that was cut short is drawn again within a moment, with less to draw of rows that have no view yet', async () => {
   const { v, cx, slow } = await slowPane();
   assert.equal(
     cutShort(() => v.render(cx)),
@@ -71,7 +71,10 @@ test('a frame of the pane that was cut short is drawn again within a moment, wit
   const asked = cx.notified;
   cx.elapse(300);
   assert.ok(cx.notified > asked, 'the pane asks for another frame');
-  assert.ok(v.pos.limit < limit, 'with fewer rows');
+  // (It took eight rows out of the window too, and nothing gave them back: the window
+  // stays, rows7-window.test.mjs.)
+  assert.ok(v.lean > 0, 'with less to draw of rows that have no view yet');
+  assert.equal(v.pos.limit, limit, 'and as many rows');
   assert.ok(texts(v.render(cx)).includes('answer 29'));
   // Frames that come to their end are not drawn again for that: once the view has
   // settled, an idle minute draws nothing.

@@ -172,7 +172,19 @@ export const STATES = {
   status: [{ kept: { info: ANSWERS.get_status } }],
   tasks: [{ kept: { open: 'bouz7t4p0', out: new Map([['bouz7t4p0', { text: 'one\ntwo', total: 7 }]]) } }],
   usage: [{ data: ANSWERS.get_usage }],
-  context: [{ data: ANSWERS.get_context_usage }],
+  context: [
+    { data: ANSWERS.get_context_usage },
+    // A window the person's settings name (autoCompactWindow), smaller than the model's.
+    {
+      data: {
+        ...ANSWERS.get_context_usage,
+        maxTokens: 600000,
+        rawMaxTokens: 600000,
+        autoCompactThreshold: 567000,
+        autocompactSource: 'settings',
+      },
+    },
+  ],
   rewind: [
     { uuid: 'u', text: 'hello', files: null },
     { uuid: 'u', text: 'hello', files: { canRewind: true, filesChanged: ['/w/a.js'], insertions: 1, deletions: 2 } },

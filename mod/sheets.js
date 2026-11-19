@@ -17,6 +17,7 @@ import {
   span,
   stripAnsi,
   tokens,
+  unhidden,
 } from './format.js';
 import { FRESH_MS } from './asks.js';
 import { paneKey } from './commands.js';
@@ -1745,16 +1746,18 @@ function trustSheet(v, t) {
         )
     )
     .child(
+      // (As a card draws what it asks a yes for: a character that does not show, or that
+      // turns the ones after it around, is written out.)
       div()
         .font_family(v.font)
         .text_color(t.foreground)
-        .child(ask.directory)
+        .child(unhidden(ask.directory))
     )
     .when(Boolean(ask.root), el =>
       el.child(
         div()
           .text_color(t.dim)
-          .child(`Trusting it trusts the whole repository at ${ask.root}.`)
+          .child(`Trusting it trusts the whole repository at ${unhidden(ask.root)}.`)
       )
     )
     .child(

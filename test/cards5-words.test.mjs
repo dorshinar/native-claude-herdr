@@ -248,6 +248,26 @@ test('a plan and a question show their keys the same way', async () => {
   assert.equal(question.says(HINT), false);
 });
 
+// -- the folder question --------------------------------------------------------------------------------
+
+test('the folder question writes out the characters of a folder\'s name that do not show, as a card does', async () => {
+  farSide();
+  const { realPane } = await import('./stubs/pane.mjs');
+  const { openSheet } = await import('../mod/sheet.js');
+  const { v, cx } = await realPane();
+  // A name that reads "/w/safe" with what follows it turned around, and one with a
+  // character of no width in it.
+  const directory = '/w/\u202Eefas';
+  const root = '/w/re\u200Bpo';
+  openSheet(v, 'trust', { path: directory, directory, root, start: true }, cx);
+  const said = texts(v.render(cx));
+  assert.ok(said.includes('/w/\\u{202E}efas'), said.join(' | '));
+  assert.ok(
+    said.includes('Trusting it trusts the whole repository at /w/re\\u{200B}po.'),
+    said.join(' | ')
+  );
+});
+
 // -- words --------------------------------------------------------------------------------------------
 
 test('what scrolls on a card is "the card", not "the box" (the box is where the message is typed)', async () => {

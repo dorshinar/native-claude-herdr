@@ -42,9 +42,8 @@ async function press(pane, on, key, more = {}) {
 
 // A pane whose card was drawn `shown` ms ago and has the keyboard.
 async function onCard({ shown = 1000, ...which } = {}) {
-  const far = farSide();
-  const pane = await askingPane({ far: null, ...which });
-  pane.far = pane.side ?? far;
+  const pane = await askingPane(which);
+  pane.far = pane.side;
   pane.draw();
   handleOf(pane, 'asks').focus();
   pane.cx.elapse(shown);

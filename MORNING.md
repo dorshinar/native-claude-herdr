@@ -74,7 +74,7 @@ herdr-app do tab.new --name claude --mod my-claude \
 | / @ ! | commands and skills; files of the folder; (first character) a shell command |
 | Cmd+V or Ctrl+V, drop | attach pictures and files; a long pasted text folds |
 | 1 2 3, or ← → then Enter | answer what Claude asks |
-| PgUp PgDn (Mac: fn+↑ fn+↓) | your message before, after; with Shift: the top, the end. Home, End too, while the keyboard is not in the box |
+| PgUp PgDn (Mac: fn+↑ fn+↓) | your message before, after; with Shift: the top, the end. Home, End too, while the keyboard is not in the box. While a card waits with more than it shows: PgUp PgDn read the card |
 | Ctrl+O | unfold every tool call and thought, or fold them back |
 | Ctrl+B | what Claude waits for goes on in the background |
 | Cmd+F (Ctrl+F on Linux) | find in the conversation: Enter or ↓ next, Shift+Enter or ↑ the one before |
@@ -229,6 +229,10 @@ now (node tests 520 → 755, python 129 → 225).
   replaces every occurrence says so on the card; a file's whole path is named. A plain
   yes sends the call back as Claude Code asked it (no copy of its input). A card and its
   box scroll in a short pane, the buttons stay on screen.
+- **Cards, part three.** Hidden characters in a command (a right-to-left override, zero
+  width) are written out; the "Always allow" rule is bounded; PgUp PgDn read a long card;
+  a "no" carries pasted text whole and keeps what was attached; a path is called
+  "outside" only when it is.
 - **Keys.** A digit typed in the box is a letter, not an answer (see the top of this
   file). A key held down answers nothing: not the Enter that sent a message and is still
   down when a card or the trust question appears, not a digit that repeats.

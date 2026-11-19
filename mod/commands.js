@@ -726,7 +726,7 @@ export const KEYS = [
       { key: 'shift-home', on: ['pane'], run: scrolls('top') },
       { key: 'shift-end', on: ['pane'], run: scrolls('bottom') },
     ],
-    help: 'your message before, after; with Shift: the top, the end. Home, End too, while the keyboard is not in the box',
+    help: 'your message before, after; with Shift: the top, the end. Home, End too, while the keyboard is not in the box. While a card waits with more than it shows: PgUp PgDn read the card',
   },
   {
     keys: [

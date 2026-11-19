@@ -242,6 +242,10 @@ class AnAgentFullOfPictures(unittest.TestCase):
                 self.assertEqual(page.get("unread"), None if page["before"] is None else True)
                 seen = [e["uuid"] for e in page["steps"]] + seen
             self.assertEqual(seen, ["aa11bb-t%d" % n for n in range(60)])
+            # A page that ended there on the agent's first step has nothing before it: nothing is unread.
+            few = an_agent_of([shot(n) for n in range(len(got))], "sess-d9p4d3")
+            page = bridge.steps_page(os.path.splitext(few)[0], "aa11bb", limit=60)
+            self.assertEqual((len(page["steps"]), page["before"], "unread" in page), (len(got), None, False))
         # So for long strings that are no pictures: by what is read of them.
         words = an_agent_of([t6.wrote(n, size=30000) for n in range(40)], "sess-d9p4d2")
         with mock.patch.object(bridge, "STEPS_READ", 200000):

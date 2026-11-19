@@ -311,6 +311,9 @@ test('quote: a copy key that could not be sent after the person went on brings n
     /^To quote without Ctrl\+C/,
     'what to allow is still said'
   );
+  // (What could not be sent is remembered for every pane of the run: put right.)
+  copier(t, () => {});
+  await v.runLocal('quote', 'auto', cx);
 });
 
 test('quote: a quote of twelve lines says nothing; one of thirteen says how many it has', async () => {

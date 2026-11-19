@@ -100,9 +100,12 @@ export function endTrimmed(text) {
   return end === s.length ? s : s.slice(0, end);
 }
 
-// A text's lines as one, nothing left out.
+// A text's lines as one, nothing left out: each line break, with the blanks around it,
+// is one space. (The blanks before a break are cut line by line: a pattern that begins
+// with "any blanks" tries every blank of a long line, and each run of them to its end.)
 export function joined(text) {
-  return String(text ?? '').replace(/\s*\n\s*/g, ' ');
+  const lines = String(text ?? '').replace(/\n\s*/g, '\n').split('\n');
+  return lines.map((line, i) => (i < lines.length - 1 ? line.trimEnd() : line)).join(' ');
 }
 
 // Terminal colour and cursor codes, which programs print and a pane cannot use.
@@ -125,7 +128,11 @@ export function modelName(id) {
 // A path's last part ("/a/b/" is "b").
 export function baseName(path) {
   if (!path) return '';
-  const whole = String(path).replace(/\/+$/, '');
+  // (The slashes at its end are cut by hand, as `endTrimmed` cuts line breaks.)
+  const text = String(path);
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '/') end -= 1;
+  const whole = text.slice(0, end);
   const at = whole.lastIndexOf('/');
   return at < 0 ? whole : whole.slice(at + 1);
 }

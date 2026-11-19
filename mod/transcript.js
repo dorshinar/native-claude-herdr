@@ -31,7 +31,7 @@ import {
   userLines,
 } from './rowparts.js';
 import { errorHelp } from './states.js';
-import { isBusy, looseChanges, waiting } from './store.js';
+import { STOPPED_FOR_MESSAGE, isBusy, looseChanges, waiting } from './store.js';
 import { describe, diffLines, errorText } from './tools.js';
 import { answerOf, quoteAction } from './quote.js';
 import { alpha, fold, icon, noted, SIZE, textButton, prose, toPane } from './ui.js';
@@ -753,7 +753,7 @@ export function userBubble(v, row, { pending, queued } = {}) {
   const note = pending
     ? 'Sending…'
     : queued
-      ? 'Queued'
+      ? 'Waiting'
       : row.delivery === 'cancelled' || row.delivery === 'discarded'
         ? 'Not sent'
         : null;
@@ -2153,7 +2153,7 @@ export function rowElement(v, row, depth = 0) {
         .text_color(v.t.muted)
         .child(icon('minus', 12, v.t.muted))
         // (`forMessage`: Claude Code cut the turn for a message sent now, no Stop.)
-        .child(div().italic().child(row.forMessage ? 'Stopped for the message sent now' : 'Interrupted'));
+        .child(div().italic().child(row.forMessage ? STOPPED_FOR_MESSAGE : 'Interrupted'));
     case 'cut':
       return rule(
         v,

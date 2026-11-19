@@ -1777,19 +1777,45 @@ def about(line):
     return line.get("type"), None
 
 
+FALLBACKS = ("model_fallback", "model_refusal_fallback", "model_refusal_no_fallback", "model_consent_fallback")
+
+
+def noted(d):
+    """Whether a line of Claude Code is a note that makes a row where it is said and
+    that a headless session's file has no word of: another model answered the turn
+    ("Model changed: …"), a hook failed, a Stop hook stopped Claude or had an error to
+    say. The pane's row for it was gone when the log started over; such lines are kept
+    as the turns' ends are (see turns_in). Only those the pane makes a row of: a hook
+    that ran well says nothing."""
+    if d.get("type") != "system":
+        return False
+    sub = d.get("subtype")
+    if sub == "hook_response":
+        return d.get("outcome") not in (None, "success") or bool(d.get("exit_code"))
+    if sub == "stop_hook_summary":
+        return bool(d.get("prevented_continuation") or d.get("preventedContinuation") or d.get("hook_errors") or d.get("hookErrors"))
+    return sub in FALLBACKS
+
+
 def turns_in(path, most=600):
-    """The turns' ends a log has, each with the conversation's message it came after:
-    [(uuid, result, when)], oldest first. How a turn ended (how long it took, what it
-    cost, that it failed and why, that it was stopped) is in no file of a headless
-    Claude Code: the log alone has it, and the log starts over with each daemon. So a
-    daemon reads them from the log the one before left, before it starts that over, and
-    writes each again behind its message (Daemon.replay_history). One that the log has
-    twice (as it was said, and as it was read back) is taken once."""
+    """The turns' ends a log has, and its notes that no file has (see noted), each with
+    the conversation's message it came after: [(uuid, line, when)], oldest first. How a
+    turn ended (how long it took, what it cost, that it failed and why, that it was
+    stopped) is in no file of a headless Claude Code: the log alone has it, and the log
+    starts over with each daemon. So a daemon reads them from the log the one before
+    left, before it starts that over, and writes each again behind its message
+    (Daemon.replay_history). One that the log has twice (as it was said, and as it was
+    read back) is taken once. A note said before a conversation's first message has no
+    message (None): it stands before them all (see Daemon.replay_history)."""
     found = {}
     last = None
     try:
         with open(path, "rb") as f:
             for raw in f:
+                if b'"k":"b"' in raw[:48]:
+                    if b'"type":"reset"' in raw and b'"resume":null' in raw:
+                        last = None  # a new conversation: nothing so far is a message of it
+                    continue
                 # (Most lines are pieces of answers: passed over before they are parsed.)
                 if not (b'"k":"c"' in raw[:48] or b'"k":"h"' in raw[:48]) or b'"type":"stream_event"' in raw[:120]:
                     continue
@@ -1799,7 +1825,7 @@ def turns_in(path, most=600):
                     kind = d.get("type")
                 except (ValueError, KeyError, TypeError, AttributeError):
                     continue  # a line a crash left half written
-                if kind == "result":
+                if kind == "result" or (e.get("k") == "c" and noted(d)):
                     found.setdefault(d.get("uuid") or e.get("t"), (last, d, e.get("t")))
                 elif (e.get("k") == "h" or kind in ("assistant", "user")) and not d.get("parent_tool_use_id"):
                     last = d.get("uuid") or last  # (an agent's steps are not the conversation's messages)
@@ -2063,7 +2089,8 @@ class Daemon:
         self.at_rest = False  # Claude Code said that it is idle, and nothing began since
         self.tells_state = False  # this Claude Code says itself when it works and when it rests
         self.last_said = None  # the uuid of the conversation's last message that the log has
-        # (self.turns, above: how each turn ended, (the message it ended after, its `result`, when).)
+        # (self.turns, above: how each turn ended and the notes no file has, as (the
+        # message it came after, the line, when).)
         # What this Claude Code said of how it stands that makes a row where it is said:
         # the last word on each usage limit and on the goal, as (the message it came
         # after, the line, when). A new Claude Code says its own.
@@ -2249,6 +2276,7 @@ class Daemon:
         else:
             self.opts.pop("at", None)
             self.opts.pop("fork", None)
+            self.last_said = None  # a conversation that begins: nothing the log has is a message of it
         argv = self.argv(resume)
         env = self.ran_in()
         # File checkpoints, so that code can be rewound to before a message (off by default
@@ -2582,8 +2610,8 @@ class Daemon:
     def behind(self):
         """What the log alone knows of the conversation's course, by the message each
         thing came after, as it is written behind that message when the conversation is
-        read back: how each turn ended (see turns_in), and what the running Claude Code
-        last said of its limits and its goal."""
+        read back: how each turn ended and the notes no file has (see turns_in), and
+        what the running Claude Code last said of its limits and its goal."""
         after = {}
         for uuid, data, t in sorted(self.turns + self.said, key=lambda one: one[2] or 0):
             after.setdefault(uuid, []).append(("c", data, t))
@@ -2605,10 +2633,25 @@ class Daemon:
             return
         entries, extras = read_history(path, leaf=leaf)
         note("history_begin", session_id=session_id, count=len(entries), path=path)
+        has = {e.get("uuid") for e in entries}
+        if after and has and "history-cut" not in has:
+            # A note of before this conversation's first message (a hook that failed
+            # as it started), when that message is among those read back: before them
+            # all. (The log may have had other conversations: a note names its own.)
+            for kind, data, t in after.get(None, ()):
+                if noted(data) and data.get("session_id") == session_id:
+                    put(kind, data, t=t)
         for e in entries:
             put("h", e, limit=16000)
             for kind, data, t in (after or {}).pop(e.get("uuid"), ()):
-                put(kind, data, t=t)
+                # (A note the file has itself, as a terminal's conversation does, was
+                # read back with it: the stream says it by the file's own name.)
+                if not data.get("uuid") or data["uuid"] not in has:
+                    put(kind, data, t=t)
+        if note == self.note and entries:
+            # A daemon's start: what Claude Code says before the next message stands
+            # behind the conversation's last one.
+            self.last_said = entries[-1].get("uuid") or self.last_said
         self.replay_workflows(path, entries, put)
         self.replay_agents(path, entries, put)
         title = None
@@ -2988,8 +3031,9 @@ class Daemon:
             threading.Thread(target=files_raw, args=(self.cwd, 30, True), daemon=True).start()
             changed = True
         at = self.log.append("c", msg)
-        if t == "result":
-            # However it ended: a turn that failed or was stopped has a row too.
+        if t == "result" or noted(msg):
+            # However it ended: a turn that failed or was stopped has a row too. And a
+            # note that no file has (another model answered, a hook failed).
             self.turns.append((self.last_said, msg, at))
             del self.turns[:-600]
         elif t in ("rate_limit_event", "active_goal"):

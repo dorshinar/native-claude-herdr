@@ -284,5 +284,186 @@ class EarlierConversations(unittest.TestCase):
         self.assertEqual(self.listed("stays")[0]["turns"], 2)
 
 
+def hook(uuid, name, outcome="error", **more):
+    event = name.split(":")[0]
+    return dict({"type": "system", "subtype": "hook_response", "hook_id": "h-" + uuid, "hook_name": name, "hook_event": event, "output": "",
+                 "stdout": "", "stderr": "it broke" if outcome != "success" else "", "exit_code": 0 if outcome == "success" else 2,
+                 "outcome": outcome, "uuid": uuid, "session_id": "sess-" + uuid.split("@")[-1]}, **more)
+
+
+FALLBACK = {"type": "system", "subtype": "model_fallback", "trigger": "overloaded", "original_model": "claude-x", "fallback_model": "claude-other",
+            "content": "claude-x is overloaded. This turn uses claude-other.", "uuid": "n-fallback"}
+STOP_HOOK = {"type": "system", "subtype": "stop_hook_summary", "hook_count": 1, "hook_infos": [{"command": "check.sh"}], "hook_errors": ["check.sh: no"],
+             "prevented_continuation": True, "stop_reason": "the tests fail", "has_output": True, "level": "warning", "uuid": "n-stop"}
+QUIET_STOP = dict(STOP_HOOK, hook_errors=[], prevented_continuation=False, uuid="n-stop-quiet")
+
+
+def noted_course(slot, **opts):
+    """Three turns with what only the log has of them: a hook that failed as the
+    conversation started, another model for the second answer, a hook that failed
+    after it, and a Stop hook that ended the third turn."""
+    talk = t5.Course(slot, **opts)
+    # (Each line of Claude Code names its conversation; here only the first needs to.)
+    talk.says(dict(hook("n-start", "SessionStart:startup"), session_id=talk.session), hook("n-start-ok", "SessionStart:startup", "success"))
+    talk.turn()
+    talk.begins()
+    talk.says(FALLBACK)
+    talk.answers()
+    talk.says(hook("n-post", "PostToolUse:Edit"), hook("n-post-ok", "PostToolUse:Edit", "success"))
+    talk.ends()
+    talk.begins()
+    talk.answers()
+    talk.says(STOP_HOOK, QUIET_STOP)
+    talk.ends()
+    return talk
+
+
+def notes_of(lines):
+    """The notes among a log's lines, each with the conversation's message before it."""
+    out, last = [], None
+    for e in lines:
+        d = e["d"]
+        if e["k"] == "h" or (e["k"] == "c" and d.get("type") in ("assistant", "user") and not d.get("parent_tool_use_id")):
+            last = d.get("uuid")
+        elif e["k"] == "c" and d.get("uuid", "").startswith("n-"):
+            out.append((last, d["uuid"]))
+    return out
+
+
+# Each behind the message it was said after (the first before any message), and none of
+# the two that had nothing to say.
+NOTED = [(None, "n-start"), ("u2", "n-fallback"), ("a2", "n-post"), ("a3", "n-stop")]
+
+
+class TheNotesThatOnlyTheLogHas(unittest.TestCase):
+    """Another model answered a turn ("Model changed: …"), a hook failed, a Stop hook
+    stopped Claude: Claude Code says so once, and a headless session's file has no word
+    of it. The pane showed a warning row, which was gone when the log started over (at
+    a turn's end once it is long, at a daemon's start, when Claude Code is started
+    again). They are kept as the turns' ends are: each behind the message it came
+    after."""
+
+    def test_as_they_are_said_only_those_with_something_to_say_are_kept(self):
+        talk = noted_course("r4q10s")
+        said = [(uuid, d["uuid"]) for uuid, d, _ in talk.d.turns if d.get("type") == "system"]
+        self.assertEqual(said, NOTED)
+        self.assertEqual([bridge.noted(d) for d in (FALLBACK, STOP_HOOK, QUIET_STOP, hook("x", "Stop"), hook("x", "Stop", "success"),
+                                                    hook("x", "Stop", "cancelled", exit_code=None), dict(FALLBACK, subtype="model_refusal_fallback"),
+                                                    {"type": "system", "subtype": "status"}, {"type": "result"}, dict(FALLBACK, type="user"))],
+                         [True, True, False, True, False, True, True, False, False, False])
+
+    def test_under_a_claude_code_that_runs_on_they_stand_where_they_were_said(self):
+        talk = noted_course("r4q10a")
+        before = talk.lines()
+        self.assertEqual(notes_of(before)[:1] + notes_of(before)[2:], [NOTED[0], NOTED[1], ("a2", "n-post"), ("a2", "n-post-ok"), ("a3", "n-stop"), ("a3", "n-stop-quiet")])
+        with t4.quiet():
+            self.assertTrue(talk.d.log_over())
+        after = talk.lines()
+        self.assertEqual(notes_of(after), NOTED)
+        # As they were said, with their times: a row says when.
+        was = {e["d"]["uuid"]: (e["t"], e["d"]) for e in before if e["d"].get("uuid", "").startswith("n-")}
+        self.assertEqual({e["d"]["uuid"]: (e["t"], e["d"]) for e in after if e["d"].get("uuid", "").startswith("n-")},
+                         {uuid: was[uuid] for _, uuid in NOTED})
+        # Among the conversation read back, before how the session stands.
+        said = [t4.what(e) for e in after]
+        self.assertLess(max(i for i, e in enumerate(after) if e["d"].get("uuid", "").startswith("n-")), said.index("b history_end"))
+        # Once more, after another turn with a note: nothing twice, nothing lost.
+        talk.begins()
+        talk.says(dict(FALLBACK, uuid="n-again"))
+        talk.answers()
+        talk.ends()
+        with t4.quiet():
+            self.assertTrue(talk.d.log_over())
+        self.assertEqual(notes_of(talk.lines()), NOTED + [("u4", "n-again")])
+
+    def test_the_daemon_that_comes_next_reads_them_from_the_log_the_one_before_left(self):
+        talk = noted_course("r4q10b")
+        d = talk.again()
+        self.assertEqual(notes_of(tb.log_of(d)), NOTED)
+        # And the one after that, whose log had each as it was read back.
+        d = talk.again()
+        self.assertEqual(notes_of(tb.log_of(d)), NOTED)
+        # A note of the Claude Code that runs now, before anything was said to it,
+        # stands behind the conversation that was read back.
+        talk.says(hook("n-start-2", "SessionStart:resume"))
+        self.assertEqual([(uuid, x["uuid"]) for uuid, x, _ in d.turns if x.get("type") == "system"][-1], ("a3", "n-start-2"))
+        d = talk.again()
+        self.assertEqual(notes_of(tb.log_of(d)), NOTED + [("a3", "n-start-2")])
+
+    def test_a_claude_code_started_again_by_the_same_daemon_has_them_too(self):
+        talk = noted_course("r4q10c")
+        talk.claude.working = False  # (the stand-in was not told that its turns ended)
+        self.assertEqual(talk.d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"], True)
+        lines = talk.lines()
+        marks = [i for i, e in enumerate(lines) if e["k"] == "b" and e["d"].get("type") == "reset"]
+        self.assertEqual(notes_of(lines[marks[-1]:]), NOTED)
+
+    def test_a_note_the_file_has_itself_is_there_once(self):
+        # (A conversation held in a terminal has some of them in its file, under the
+        # name the stream says them by.)
+        talk = noted_course("r4q10d")
+        kept = {"type": "system", "subtype": "stop_hook_summary", "uuid": "n-stop", "parentUuid": talk.tip, "sessionId": "s", "hookCount": 1,
+                "hookErrors": ["check.sh: no"], "preventedContinuation": True, "stopReason": "the tests fail", "level": "warning"}
+        talk.written(kept)
+        with t4.quiet():
+            self.assertTrue(talk.d.log_over())
+        after = talk.lines()
+        self.assertEqual([(e["k"], e["d"].get("subtype")) for e in after if e["d"].get("uuid") == "n-stop"], [("h", "stop_hook_summary")])
+        self.assertEqual(notes_of(after), NOTED[:3])
+        d = talk.again()
+        self.assertEqual([e["k"] for e in tb.log_of(d) if e["d"].get("uuid") == "n-stop"], ["h"])
+
+    def test_a_new_conversation_does_not_take_the_notes_of_the_one_before(self):
+        talk = noted_course("r4q10e")
+        d = talk.d
+        talk.claude.working = False
+        self.assertEqual(d.handle({"op": "restart", "resume": False, "reason": "clear"})["ok"], True)
+        self.assertEqual(d.last_said, None)
+        talk.claude = d.started[-1]
+        tb.answer_to(d, talk.claude, "initialize", {"commands": [], "models": [], "session_state": "idle"})
+        talk.session, talk.file, talk.tip = "sess-r4q10e-new", [], None  # (its messages are numbered on: u4, a4)
+        talk.says(dict(hook("n-new", "SessionStart:clear"), session_id=talk.session))
+        talk.turn()
+        with t4.quiet():
+            self.assertTrue(d.log_over())
+        self.assertEqual(notes_of(talk.lines()), [(None, "n-new")])
+        # The daemon that comes next reads a log that had both conversations.
+        talk.says(hook("n-newer", "PostToolUse:Edit"))
+        self.assertEqual(notes_of(tb.log_of(talk.again())), [(None, "n-new"), ("a4", "n-newer")])
+
+    def test_the_daemon_that_comes_next_reads_a_log_that_had_two_conversations(self):
+        talk = noted_course("r4q10g")
+        d = talk.d
+        talk.claude.working = False
+        self.assertEqual(d.handle({"op": "restart", "resume": False, "reason": "clear"})["ok"], True)
+        talk.claude = d.started[-1]
+        talk.session, talk.file, talk.tip = "sess-r4q10g-new", [], None
+        talk.says(dict(hook("n-new", "SessionStart:clear"), session_id=talk.session))
+        talk.turn()
+        talk.says(hook("n-newer", "PostToolUse:Edit"))
+        self.assertEqual([(uuid, x["uuid"]) for uuid, x, _ in bridge.turns_in(d.log.path) if x.get("type") == "system"],
+                         NOTED + [(None, "n-new"), ("a4", "n-newer")])
+        # Each conversation has its own. Back in the first (/resume), by the same daemon:
+        talk.claude.working = False
+        self.assertEqual(d.handle({"op": "restart", "resume": "sess-r4q10g"})["ok"], True)
+        lines = talk.lines()
+        marks = [i for i, e in enumerate(lines) if e["k"] == "b" and e["d"].get("type") == "reset"]
+        self.assertEqual(notes_of(lines[marks[-1]:]), NOTED)
+        # …and by the daemon that comes next, in either.
+        talk.session = "sess-r4q10g-new"
+        self.assertEqual(notes_of(tb.log_of(talk.again())), [(None, "n-new"), ("a4", "n-newer")])
+
+    def test_a_note_of_before_the_messages_read_back_is_not_put_before_them(self):
+        # (The file's last six hundred entries are read back: what was said before any
+        # message is older than the oldest of them.)
+        talk = noted_course("r4q10f")
+        real = bridge.read_history
+        with mock.patch.object(bridge, "read_history", lambda path, limit=600, leaf=None: real(path, 3, leaf)), t4.quiet():
+            self.assertTrue(talk.d.log_over())
+        after = talk.lines()
+        self.assertEqual([e["d"].get("uuid") for e in after if e["k"] == "h"], ["history-cut", "a2", "u3", "a3"])
+        self.assertEqual(notes_of(after), [("a2", "n-post"), ("a3", "n-stop")])
+
+
 if __name__ == "__main__":
     unittest.main()

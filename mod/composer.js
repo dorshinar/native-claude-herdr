@@ -39,6 +39,7 @@ import {
   foldable,
   insertedChunk,
   folderArgAt,
+  ghostFor,
   mentionAt,
   messageOnEnter,
   pasteToken,
@@ -296,6 +297,10 @@ export class Composer {
       Boolean(mention),
       mode === 'slash' || mention ? text : '',
       Boolean(this.suggestion) && !text,
+      // The dim words after a command's name and its space (`ghost`) come with a frame
+      // and go with one; they stand after this very text. (While the "/" list is on,
+      // every key is a frame already.)
+      mode !== 'slash' && this.ghost(null) ? text : '',
     ].join('|');
     if (sign !== this.sign || hadError || this.picker) {
       this.sign = sign;
@@ -338,6 +343,16 @@ export class Composer {
       ...COMMANDS.map(c => ({ ...c, source: 'pane', order: 1 })),
       ...live.filter(c => !commandNamed(c.name)),
     ];
+  }
+
+  // The dim words drawn after the text (input.js `ghostFor`): what the command typed
+  // takes, after the rest of the name the "/" list `m` has its pick on. Never in the
+  // box's text: Enter sends, Tab completes and the draft keeps what was typed.
+  ghost(m) {
+    const text = this.text();
+    if (this.search || !/^\/\S+ ?$/.test(text)) return '';
+    const picked = m?.kind === 'slash' && m.pick >= 0 ? m.items[m.pick] : null;
+    return ghostFor(text, picked, this.commands());
   }
 
   // A list as it stands now, or null when Esc closed it:
@@ -1307,6 +1322,29 @@ export class Composer {
       .when(list.length > 0, el => el.content(this.options(t, list, onPick)));
   }
 
+  // The words after a command, in the box: laid over the text field, in its font and
+  // size, after a copy of the typed text that does not show. (The field has a placeholder
+  // only for an empty box and says nothing of where its text ends: the copy takes the
+  // text's room, so the words begin where it ends.) It takes no click: it has nothing to
+  // hear one with, and the field under it gets them all.
+  ghostLine(t, ghost) {
+    const v = this.v;
+    return h_flex()
+      .id(`${v.key}-ghost`)
+      .absolute()
+      .top(0)
+      .left(0)
+      .w_full()
+      .overflow_hidden()
+      .whitespace_nowrap()
+      .text_size(SIZE.text)
+      .when(this.mode === 'slash', el => el.font_family(v.font))
+      .child(
+        div().id(`${v.key}-ghost-typed`).flex_none().text_color('#00000000').child(this.text())
+      )
+      .child(div().id(`${v.key}-ghost-words`).flex_none().text_color(t.dim).child(ghost));
+  }
+
   render(t) {
     const v = this.v;
     const s = this.session.state;
@@ -1438,6 +1476,7 @@ export class Composer {
           )
       );
 
+    const ghost = this.ghost(m);
     const card = v_flex()
       .id(`${v.key}-box`)
       .w_full()
@@ -1468,7 +1507,14 @@ export class Composer {
           .when(Boolean(this.search), el =>
             el.child(div().pt(3).child(icon('history', 13, t.accent)))
           )
-          .child(div().flex_1().min_w(0).child(field))
+          .child(
+            div()
+              .flex_1()
+              .min_w(0)
+              .when(Boolean(ghost), el => el.relative())
+              .child(field)
+              .when(Boolean(ghost), el => el.child(this.ghostLine(t, ghost)))
+          )
       )
       .child(
         h_flex()

@@ -101,6 +101,23 @@ export function commandOf(text) {
     : null;
 }
 
+// The dim words drawn after what is typed in the box, as the terminal has them: what a
+// command takes ("<folder>", "[model]"), and before that the rest of the name of the row
+// the "/" list has its pick on (`picked`, null without one). Only for a name alone, or a
+// name and one space: with anything after it, nothing. `commands`: [{ name, aliases, hint }].
+// They are never part of the text: the box draws them over itself (composer.js).
+export function ghostFor(text, picked, commands) {
+  const found = /^\/(\S+)( ?)$/.exec(text);
+  if (!found) return '';
+  const [, typed, space] = found;
+  const after = hint => (hint ? `${space ? '' : ' '}${hint}` : '');
+  // What Tab would make of the pick: its name, then what it takes.
+  if (picked && !space && picked.name.toLowerCase().startsWith(typed.toLowerCase()))
+    return picked.name.slice(typed.length) + after(picked.hint);
+  const named = commands.find(c => c.name === typed || (c.aliases ?? []).includes(typed));
+  return after(named?.hint);
+}
+
 const fold = s => s.toLowerCase().replace(/[:_-]/g, '');
 
 // How well `query` names a command: 0 the whole name, 1 from its start, 2 from the start of a

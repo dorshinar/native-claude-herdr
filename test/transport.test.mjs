@@ -328,17 +328,23 @@ test('far: a call the app dropped ends at its deadline', async () => {
 // -- pictures ---------------------------------------------------------------------------------------
 
 const { fetchBlob } = await import('../mod/transport.js');
-const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+const { mkdtempSync, readFileSync, renameSync, rmSync } = await import('node:fs');
 const { tmpdir } = await import('node:os');
 
 // A far side that only keeps pictures: the helper's copy is at /state/bridge_x.py (so the
-// daemon's state folder there is /state), and a read answers `read(path)`.
-function picturesAt(read) {
+// daemon's state folder there is /state), and a read answers `read(path)`. `out` is
+// told when a read was asked. (A copy is moved into place once it is whole: see fetchBlob.)
+function picturesAt(read, out = () => {}) {
   const asked = [];
   globalThis.__exec = async (cmd, args, options) => {
     if (cmd === 'python3' && !args.includes('-S'))
       return { code: 0, stdout: '/state/bridge_x.py', stderr: '' };
+    if (cmd === 'mv') {
+      renameSync(args.at(-2), args.at(-1));
+      return { code: 0, stdout: '', stderr: '' };
+    }
     asked.push({ cmd, path: cmd === 'cp' ? args[0] : args.at(-1), on: options?.on ?? null });
+    out();
     return read(asked.length);
   };
   return asked;
@@ -370,20 +376,23 @@ test('a picture is read only from the daemon\'s own folders on that machine, whe
   assert.deepEqual(asked, []);
 });
 
-test('each pane reads a picture for itself: a read the app dropped holds up nobody else, and a copy made once is not read again', { timeout: 20000 }, async () => {
+test('each pane reads a picture for itself: a read the app dropped holds up nobody else, and a copy made once is not read again', async () => {
   globalThis.__appHome = mkdtempSync(`${tmpdir()}/mc-blob-`);
   try {
     // The first read never answers (the app drops a mod's calls when one of its panes closes).
-    const asked = picturesAt(n => (n === 1 ? new Promise(() => {}) : PNG));
+    let out;
+    const firstOut = new Promise(resolve => (out = resolve));
+    const asked = picturesAt(n => (n === 1 ? new Promise(() => {}) : PNG), () => out());
     const path = '/state/slots/s/blobs/shot.png';
-    fetchBlob('far-b', path);
-    // (Until that read is out: each call looks on the disk first, and which of two comes
-    // back from there first is not theirs to say. Seen on a busy machine: the second call
-    // was given the read that never answers, one run in twelve.)
-    while (!asked.length) await new Promise(resolve => setImmediate(resolve));
-    // The next one reads for itself. No clock is set against it: a busy machine takes as
-    // long as it takes, and one that waited on the first read would never be answered
-    // (the test's own time limit ends it).
+    const first = fetchBlob('far-b', path);
+    // Until that read is out, told by the far side itself: each call looks on the disk
+    // first, and which of two comes back from there first is not theirs to say (the
+    // second call was given the read that never answers, one run in twelve on a busy
+    // machine). Nothing is waited for by the clock or by turns of the loop, and a first
+    // call that ends before its read says why here.
+    await Promise.race([firstOut, first.then(at => assert.fail(`the first read was not asked: ${at}`))]);
+    // The next one reads for itself: one that waited on the first read would never be
+    // answered (the run's own time limit ends it).
     const copy = await fetchBlob('far-b', path);
     assert.match(String(copy), /^data\/my-claude\/blob-[0-9a-f]{20}\.png$/);
     assert.equal(readFileSync(`${globalThis.__appHome}/${copy}`, 'utf8'), 'a picture');

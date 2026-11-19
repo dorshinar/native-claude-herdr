@@ -104,7 +104,8 @@ function resumeSheet(v, t) {
                       item.branch && item.branch !== 'HEAD'
                         ? item.branch
                         : null,
-                      plural(item.turns ?? 0, 'prompt'),
+                      // ("4+": the count has not reached the file's end yet.)
+                      plural(item.more ? `${item.turns ?? 0}+` : (item.turns ?? 0), 'prompt'),
                       bytes(item.size),
                     ]
                       .filter(Boolean)
@@ -399,7 +400,8 @@ function tasksKey(v, e, cx) {
 }
 
 // From an agent's entry to its call in the conversation: the sheet closes, the row comes
-// into view, unfolded. What is open in the sheet stays so for the next time.
+// into view as it is (folded, unless the person unfolded it). What is open in the sheet
+// stays so for the next time.
 function showInConversation(v, row, cx) {
   closeSheet(v, cx);
   v.showRow(cx, row);

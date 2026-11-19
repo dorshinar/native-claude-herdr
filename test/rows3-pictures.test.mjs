@@ -5,7 +5,7 @@
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
 
@@ -29,6 +29,11 @@ function picturesAt(read) {
   globalThis.__exec = async (cmd, args) => {
     if (cmd === 'python3' && !args.includes('-S'))
       return { code: 0, stdout: '/state/bridge_x.py', stderr: '' };
+    // (A copy is moved into place once it is whole: see fetchBlob.)
+    if (cmd === 'mv') {
+      renameSync(args.at(-2), args.at(-1));
+      return { code: 0, stdout: '', stderr: '' };
+    }
     asked.push(args.at(-1));
     return read(asked.length);
   };

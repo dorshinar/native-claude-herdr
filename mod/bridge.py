@@ -2946,14 +2946,12 @@ def main():
         print(json.dumps({"alive": bool(pid), "meta": meta, "log": os.path.exists(os.path.join(slot_dir(rest[0]), "events.jsonl"))}))
     elif cmd == "handed":
         # A terminal took a conversation whose daemon was gone already (no log line can
-        # say so): the slot's meta says it, as after a daemon's own hand-over, until a
-        # daemon starts here again.
+        # say so): the slot's meta says it, as after a daemon's own hand-over.
         path = os.path.join(slot_dir(rest[0]), "meta.json")
-        meta = read_json(path)
-        marked = bool(meta) and not (daemon_pid(rest[0]) or slot_locked(rest[0]))
-        if marked:
+        meta = None if daemon_pid(rest[0]) or slot_locked(rest[0]) else read_json(path)
+        if meta:
             write_json(path, dict(meta, handed_off="terminal"))
-        print(json.dumps({"ok": marked}))
+        print(json.dumps({"ok": bool(meta)}))
     elif cmd == "stop":
         try:
             print(json.dumps(talk(rest[0], {"op": "stop"}, timeout=10)))

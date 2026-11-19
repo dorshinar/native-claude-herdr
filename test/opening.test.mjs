@@ -75,7 +75,10 @@ test('written once more when the pane stands at the end, or when the person went
   line(a, { type: 'spawn', argv: [] });
   a.session.snapshotAt = globalThis.__held.now;
   a.opening();
-  globalThis.__held.now += 2000;
+  globalThis.__held.now += 1000;
+  assert.equal(a.stood(), null, 'no frame has drawn it since: it stands nowhere');
+  globalThis.__held.now += 1000;
+  a.lastRender = globalThis.__held.now;
   const said = a.stood();
   assert.equal(said.stood - said.end, 2000);
   assert.equal(a.stood(), null, 'once');
@@ -85,10 +88,27 @@ test('written once more when the pane stands at the end, or when the person went
   line(b, { type: 'spawn', argv: [] });
   b.session.snapshotAt = globalThis.__held.now;
   b.opening();
+  b.lastRender = globalThis.__held.now;
   b.pos.leave();
   const left = b.stood();
   assert.ok(left.away && !left.stood);
   assert.equal(b.stood(), null);
+  // A third, whose view is still being put in place a third of a minute on.
+  farSide({});
+  const c = (await realPane()).v;
+  line(c, { type: 'spawn', argv: [] });
+  c.session.snapshotAt = globalThis.__held.now;
+  c.opening();
+  c.pos.pinned = true;
+  globalThis.__held.now += 19000;
+  c.lastRender = globalThis.__held.now;
+  assert.equal(c.stood(), null, 'not yet given up');
+  globalThis.__held.now += 1000;
+  const gave = c.stood();
+  assert.ok(gave.gave && !gave.stood);
+  assert.equal(gave.how.pinned, true);
+  assert.equal(gave.how.settled, false);
+  assert.equal(c.stood(), null);
 });
 
 test('the loop names each phase once in a row, and no more than forty', async () => {

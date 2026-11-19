@@ -598,6 +598,39 @@ class WhatALogThatStartsOverKeeps(unittest.TestCase):
         self.assertEqual([(line["type"], (line.get("rate_limit_info") or {}).get("status"), line.get("value", "-")) for _, line, _ in d.said],
                          [("rate_limit_event", "rejected", "-"), ("rate_limit_event", "allowed_warning", "-"), ("active_goal", None, None)])
 
+    def test_a_log_written_to_a_moment_ago_waits(self):
+        # (Claude Code writes its session file a moment after it speaks.)
+        talk = t4.Talk("d6h4e")
+        d = talk.d
+        talk.turn()
+        d.log.written -= 60
+        d.note("statusline", text="just now")
+        self.assertFalse(d.log_over())
+        d.log.written -= 60
+        self.assertTrue(d.log_over())
+
+    def test_a_suggestion_for_a_turn_that_has_ended_is_not_kept(self):
+        talk = t4.Talk("d6h4f")
+        d = talk.d
+        talk.turn()
+        talk.says({"type": "prompt_suggestion", "suggestion": "ask a second"})
+        talk.turn()
+        with t4.quiet():
+            self.assertTrue(d.log_over())
+        self.assertEqual([e for e in talk.lines() if e["d"].get("type") == "prompt_suggestion"], [])
+
+    def test_an_answer_that_comes_late_to_the_claude_code_before_is_not_this_ones(self):
+        talk = t4.Talk("d6h4g")
+        d, old = talk.d, talk.claude
+        talk.turn()
+        d.handle({"op": "control", "request": {"subtype": "set_model", "model": "haiku"}})
+        late = old.asked("set_model")[-1]["request_id"]
+        old.working = False
+        self.assertEqual(d.handle({"op": "restart", "resume": True})["ok"], True)
+        # (Its answer, written by the reader of the one before as that one ended.)
+        d.log.append("c", {"type": "control_response", "response": {"subtype": "success", "request_id": late, "response": {"model": "claude-haiku"}}})
+        self.assertEqual([name for name in d.log.stands if "set_model" in name], [])
+
     def test_a_note_of_the_daemons_that_a_crash_left_half_written_is_passed_over(self):
         log = os.path.join(tempfile.mkdtemp(prefix="mc-test-log-"), "events.jsonl")
         with open(log, "wb") as f:
@@ -605,6 +638,11 @@ class WhatALogThatStartsOverKeeps(unittest.TestCase):
             f.write(b'\n{"s":2,"t":2,"k":"b","d":{"uuid":"x","out":"y","code":1,"ms":2,"type":"bash_done"}}\n')
             f.write(b'{"s":3,"t":3,"k":"b","d":{"out":"half","type":"bash_done","stdout":"it printed')
         self.assertEqual(bridge.turns_in(log), [("y", {"uuid": "x", "out": "y", "code": 1, "ms": 2, "type": "bash_done"}, 2)])
+        # And a line of Claude Code's, where it is the log's first.
+        with open(log, "wb") as f:
+            f.write(b'{"s":1,"t":1,"k":"c","d":{"type":"result","uuid":"half\n')
+            f.write(b'{"s":2,"t":2,"k":"h","d":{"type":"user","uuid":"u1"}}\n{"s":3,"t":3,"k":"c","d":{"type":"result","uuid":"r1"}}\n')
+        self.assertEqual(bridge.turns_in(log), [("u1", {"type": "result", "uuid": "r1"}, 3)])
 
 
 PROTOCOL = os.path.join(tb.HERE, "..", "ref", "protocol")

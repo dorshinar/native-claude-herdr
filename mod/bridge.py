@@ -4216,29 +4216,20 @@ def last_state_said(slot):
     except OSError:
         return None
     with f:
-        f.seek(0, os.SEEK_END)
-        end, rest = f.tell(), b""
-        while end > 0:
-            step = min(STATE_READ, end)
-            end -= step
-            f.seek(end)
-            lines = (f.read(step) + rest).split(b"\n")
-            # The first is whole only at the file's start: it waits for the read before.
-            rest = lines.pop(0) if end > 0 else b""
-            for raw in reversed(lines):
-                if b"session_state_changed" not in raw and b'"spawn"' not in raw:
-                    continue
-                try:
-                    e = json.loads(raw.decode("utf-8", "replace"))
-                except ValueError:
-                    continue
-                said = e.get("d") if isinstance(e, dict) else None
-                if not isinstance(said, dict):
-                    continue
-                if e.get("k") == "b" and said.get("type") == "spawn":
-                    return None
-                if e.get("k") == "c" and said.get("type") == "system" and said.get("subtype") == "session_state_changed":
-                    return said.get("state")
+        for raw in lines_back(f, STATE_READ):
+            if b"session_state_changed" not in raw and b'"spawn"' not in raw:
+                continue
+            try:
+                e = json.loads(raw.decode("utf-8", "replace"))
+            except ValueError:
+                continue
+            said = e.get("d") if isinstance(e, dict) else None
+            if not isinstance(said, dict):
+                continue
+            if e.get("k") == "b" and said.get("type") == "spawn":
+                return None
+            if e.get("k") == "c" and said.get("type") == "system" and said.get("subtype") == "session_state_changed":
+                return said.get("state")
     return None
 
 

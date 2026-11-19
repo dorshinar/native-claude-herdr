@@ -132,3 +132,8 @@ and are merged into `main` one by one.
    agent jump: `tools/my-composer-standin.patch`), FOR-DOR-3 (the my-spaces status patch is
    doubled by the stand-in and can be reverted).
 
+Also from Dor's hands on it (2026-11-18): the key `cmd-shift-j` opens a native tab; a pane
+starts in the folder of the terminal he was in, in auto mode, on his settings' model;
+`my-spaces` shows the pane's status (applied on the Mac on his word). Things only he can
+try: Cmd+V of a picture, typing on the Mac itself, the agent keys from his keyboard.
+

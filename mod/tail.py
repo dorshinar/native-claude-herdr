@@ -160,7 +160,8 @@ def fast_tail(argv):
             else:
                 opts[argv[i][2:]] = True
         i += 1
-    ok = slot and all(c.islower() or c.isdigit() or c in "-_" for c in slot) and len(slot) <= 28
+    # (Plain ASCII, as send.py and the daemon have it: "é" is a small letter too.)
+    ok = slot and slot.isascii() and all(c.islower() or c.isdigit() or c in "-_" for c in slot) and len(slot) <= 28
     if not ok:
         sys.stdout.write('{"error":"bad slot name"}\n')
         return

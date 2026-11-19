@@ -28,6 +28,7 @@ STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.
 import base64
 import fcntl
 import hashlib
+import heapq
 import io
 import json
 import mimetypes
@@ -1127,31 +1128,57 @@ def name_score(low, query, loose):
     return 3
 
 
+MANY = 2000  # of the names that hold a query, as many are looked at one by one
+
+
 def search_files(raw, query, limit=40):
     """The names in `raw` (the list's bytes, one name a line) that answer `query`, best
     first (see name_score), then shorter first. A large repository has a couple of
     hundred thousand names and this is asked at every pause in typing after an "@", so
     the names are not scored one by one: one lowered copy of all the bytes is searched
     for the query and only the lines that hold it are looked at. Names that merely have
-    its letters in order are sought only when those lines are too few to fill the list."""
+    its letters in order are sought only when those lines are too few to fill the list.
+
+    A word like `src` is held by most names of a repository. So the lines are sought
+    best score first, and a score that fills the list ends the search; a name is kept
+    as its score, its length and its place, and only the names that can be among those
+    shown are made into text; and once many lines were found, the rest is searched for
+    lines short enough to be shown, the others being passed over without a look."""
     query = query.lower()
-    if "\n" in query or "\0" in query:
+    if "\n" in query or "\0" in query or limit < 1:
         return []
-    if not query:
-        # Nothing typed yet: what lies in the folder itself.
-        return [n for _, n in sorted((len(n), n) for n in names_of(raw) if n and "/" not in n)[:limit]]
-    loose = len(query) >= 2
-    scored = []
-
-    def top():
-        return [n for _, _, n in sorted(scored)[:limit]]
-
     # Names with letters beyond ASCII: lowering them is more than lowering bytes, and a
     # place counted in bytes is not one counted in letters. They are few and kept apart
     # (see laid_out): scored one by one. In a list that was not laid out they are sought
     # among all the lines, and passed over below.
     raw, others = two_parts(raw)
     plain = raw.isascii()
+    # Every line begins after a line break and ends at one, the first and the last too.
+    # Lowered bytes keep their places.
+    raw = b"\n" + raw + b"\n"
+    if not query:
+        # Nothing typed yet: what lies in the folder itself (the lines without a slash).
+        here = re.findall(rb"\n([^/\n]+)(?=\n)", raw) + [n for n in others.split(b"\n") if n and b"/" not in n]
+        return [n for _, n in sorted((len(n), n) for n in (name.decode("utf-8", "replace") for name in here))[:limit]]
+    loose = len(query) >= 2
+    scored = []  # the plain names: (score, length, place), the name being raw[place:place + length]
+    beyond = []  # the names with letters beyond ASCII: (score, length, name)
+
+    def top():
+        """The best `limit`: by score, then shorter first, then by name. Only the plain
+        names that can be among them are made into text: those up to the score and the
+        length of the last one."""
+        found = scored
+        if len(found) > limit:
+            worst = heapq.nsmallest(limit, found)[-1]
+            found = [e for e in found if e[0] < worst[0] or (e[0] == worst[0] and e[1] <= worst[1])]
+        named = beyond + [(score, length, raw[place:place + length].decode("ascii")) for score, length, place in found]
+        return [n for _, _, n in sorted(named)[:limit]]
+
+    def enough(below):
+        """Whether the names found with a score under `below` fill the list."""
+        return len(scored) + len([1 for entry in beyond if entry[0] < below]) >= limit
+
     others = others.split(b"\n") if others else []
     if not plain:
         others += [line for line in raw.split(b"\n") if not line.isascii()]
@@ -1160,55 +1187,58 @@ def search_files(raw, query, limit=40):
             name = line.decode("utf-8", "replace")
             score = name_score(name.lower(), query, loose)
             if score is not None:
-                scored.append((score, len(name), name))
+                beyond.append((score, len(name), name))
     try:
         q = query.encode("ascii")
     except UnicodeEncodeError:
         return top()  # no other name holds such a letter
-    # Every line begins after a line break, the first one too. Lowered bytes keep their places.
-    raw = b"\n" + raw
     low = raw.lower()
-    size = len(low)
-
-    def line_at(at):
-        """The line around a place: where it begins and ends, and its name (None for one scored above)."""
-        end = low.find(b"\n", at)
-        if end < 0:
-            end = size
-        start = low.rfind(b"\n", 0, at) + 1
-        line = raw[start:end]
-        return start, end, line.decode("ascii") if plain or line.isascii() else None
-
+    word = re.escape(q)
     if b"/" not in q:
-        # First only where the query begins a name's last part: when those alone fill the
-        # list, nothing else can be in it.
-        firsts = len(scored)
-        for lead in (b"\n" + q, b"/" + q):
-            at = low.find(lead)
-            while at >= 0:
-                start, end, name = line_at(at + 1)
-                if low.find(b"/", at + 1, end) < 0:
-                    if name is not None:
-                        scored.append((0, end - start, name))
-                    at = low.find(lead, end)
-                else:
-                    at = low.find(lead, at + 1)
-        if len([1 for entry in scored if entry[0] == 0]) >= limit:
-            scored = [entry for entry in scored if entry[0] == 0]
+        # First only where the query begins a name's last part (after a slash or a line
+        # break, and no slash behind it): when those alone fill the list, nothing else
+        # can be in it. (A line of a list that was not laid out, with letters beyond
+        # ASCII, was scored above: here and below it is passed over.)
+        for m in re.finditer(word + rb"(?<=[\n/]" + word + rb")[^/\n]*(?=\n)", low):
+            at, end = m.span()
+            start = low.rfind(b"\n", 0, at) + 1
+            if plain or raw[start:end].isascii():
+                scored.append((0, end - start, start))
+        if enough(1):
             return top()
-        del scored[firsts:]
-    # Every line that holds the query, scored by where it holds it.
+        del scored[:]
+        # Then wherever a last part holds it: when those fill the list, a name that
+        # holds it in its folders only cannot be in it.
+        for m in re.finditer(word + rb"[^/\n]*(?=\n)", low):
+            at, end = m.span()
+            start = low.rfind(b"\n", 0, at) + 1
+            if plain or raw[start:end].isascii():
+                scored.append((0 if low[at - 1] in b"\n/" else 1, end - start, start))
+        if enough(2):
+            return top()
+    # Every other line that holds the query: in a folder's name, or across a slash.
+    seen = set(place for _, _, place in scored)  # (few: they did not fill the list)
+    many = max(MANY, 8 * limit)
+    end = 0
     at = low.find(q)
-    while at >= 0:
-        start, end, name = line_at(at)
-        if name is not None:
-            base = low.rfind(b"/", start, end) + 1 or start
-            score = 0 if low.startswith(q, base) else 1 if low.find(q, base, end) >= 0 else 2
-            scored.append((score, end - start, name))
+    while at >= 0 and len(scored) < many:
+        end = low.find(b"\n", at)
+        start = low.rfind(b"\n", 0, at) + 1
+        if start not in seen and (plain or raw[start:end].isascii()):
+            scored.append((2, end - start, start))
         at = low.find(q, end)
+    if at >= 0:
+        # Many hold it, and there are more: the ones found say how short a name must be
+        # to be shown, and of the rest only lines that short are looked at.
+        longest = heapq.nsmallest(limit, scored)[-1][1]
+        for m in re.compile(rb"\n(?![^\n]{%d})[^\n]*?" % (longest + 1) + word).finditer(low, end):
+            start = m.start() + 1
+            end = low.find(b"\n", m.end())
+            if start not in seen and (plain or raw[start:end].isascii()):
+                scored.append((2, end - start, start))
     # (Enough means enough that hold it: a name beyond ASCII that only has the letters
     # was scored above, and must not stand in for a shorter plain one that has them too.)
-    if len([1 for entry in scored if entry[0] < 3]) >= limit or not loose:
+    if enough(3) or not loose:
         return top()
     # Too few: the names that have the query's letters in order, among those that do not hold it.
     start = 0
@@ -1220,7 +1250,7 @@ def search_files(raw, query, limit=40):
                 break
             at += 1
         if at >= 0 and line and q not in line and (plain or line.isascii()):
-            scored.append((3, len(line), raw[start:start + len(line)].decode("ascii")))
+            scored.append((3, len(line), start))
         start += len(line) + 1
     return top()
 
@@ -2401,9 +2431,10 @@ class Daemon:
             if msg.get("num_turns"):
                 self.opts.pop("at", None)
             threading.Thread(target=self.note_branch, daemon=True).start()
-            # A turn may have made or removed files: the "@" list is renewed, off to the side.
+            # A turn may have made or removed files: the "@" list is renewed, off to the side
+            # (as the bytes it is kept as: nobody reads the names here).
             # (Claude Code runs here: the person said yes to the folder.)
-            threading.Thread(target=list_files, args=(self.cwd, 30, True), daemon=True).start()
+            threading.Thread(target=files_raw, args=(self.cwd, 30, True), daemon=True).start()
             changed = True
         self.log.append("c", msg)
         if t == "control_request":

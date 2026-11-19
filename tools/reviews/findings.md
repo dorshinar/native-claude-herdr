@@ -1248,3 +1248,7 @@ About 100 single-line breaks tried by the fixer; seven stayed green at first: fi
 [ ] 5C5 main.js near 1060 `standing()` still says idle to Herdr while the folder question waits
 [ ] 5C6 (low) `opts.args` goes to the terminal whole, so a print-only flag there would stop it starting; `trustQuestion` still takes `keyboard` by place
 To tell Dor (small): `/tmp/mc-small10` is in the shared trusted.json; slot folder `small10-q`, `/tmp/mc-small10-claude`, scratch under `/tmp/mc-small10` are left.
+
+# Pass 6 (started 2026-11-19 23:2x UTC on main at the commit after small10's merge; node 1916, python 634; small9, the last fixer of pass 5, still out: its items are known, see above)
+What its reviewers are told: tools/reviews/pass6.md. A few lenses at a time (they read; the tests lens alone when its turn comes).
+Out: words-and-docs a46d91f8d5c49ff44, thermo a2477a80dd6347c1d.

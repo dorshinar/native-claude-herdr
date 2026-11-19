@@ -2428,8 +2428,11 @@ class Queues(StandIn):
         super().__init__(argv)
         self.waits = []  # the uuids typed ahead
         self.ran = []  # the uuids whose turn began
+        self.hold = None  # an event: a write is carried out only once the test sets it
 
     def write(self, raw):
+        if self.hold is not None:
+            self.hold.wait(5)
         if self.closed.is_set():
             raise ValueError("I/O operation on closed file")
         for message in [json.loads(line) for line in raw.split(b"\n") if line]:
@@ -2540,6 +2543,18 @@ class EndingClaudeCode(unittest.TestCase):
             ending.join(5)
         self.assertEqual(notes(d, "error"), [])
         self.assertEqual(d.sent, {})
+        # A write that began before the input was closed and is carried out after it: the same.
+        d = started_as(a_daemon("p3e5"), Queues)
+        d.spawn(None)
+        claude = d.started[-1]
+        claude.hold = threading.Event()
+        late = apart(lambda: d.handle({"op": "control", "request": {"subtype": "mcp_status"}}))
+        self.assertTrue(until(d.stdin_lock.locked))
+        d.shut = claude  # as the ending leaves it
+        claude.closed.set()
+        claude.hold.set()
+        failed = late()[0]
+        self.assertEqual((type(failed).__name__, str(failed)), ("Shut", "claude is not running"))
 
     def test_a_command_that_waited_out_a_start_while_a_stop_came_is_told_to_come_again(self):
         cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")

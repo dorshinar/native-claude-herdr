@@ -244,7 +244,9 @@ const want = key => values.get(key) || (taken.has(key) ? '' : null);
 async function put(key, text) {
   const path = fileOf(key);
   if (text === null) {
-    if (disk.get(key) !== null) await fs.unlink(path).catch(() => {});
+    // (Asked only for a file not known to be gone: `save` calls this while what the
+    // key is to hold differs from what its file holds.)
+    await fs.unlink(path).catch(() => {});
     disk.set(key, null);
     return;
   }

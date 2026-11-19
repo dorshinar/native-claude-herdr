@@ -3269,11 +3269,12 @@ class Daemon:
             self.kill_claude()
             if fork is None:
                 fork = bool(self.opts.get("fork")) and resume == self.session_id
-            if fork and resume:
+            # (With no conversation to go on, `forget` below takes both out again.)
+            if fork:
                 self.opts["fork"] = True
             else:
                 self.opts.pop("fork", None)
-            if resume and at:
+            if at:
                 self.opts["at"] = at
             else:
                 self.opts.pop("at", None)

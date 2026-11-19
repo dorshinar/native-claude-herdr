@@ -137,10 +137,12 @@ test("the keyboard is in the stand-in's terminal and the pane is not drawn: the 
 // Found with 4A9. The app gives each copy of a mod its own view of the mod's storage, as
 // the storage was when the copy was made, and writes the whole of that view at each
 // write (seen with a probe mod, 0.1.16: a key a newer copy wrote was gone from the file
-// after an older copy's next write). So the record of a tab opened later is lost from
-// the file as soon as an older pane saves its draft, and after the app's next start
-// that tab's pane would make up a new conversation.
-test("a pane without props whose storage has lost its tab's record takes what the pane told every copy: the same conversation, none made up", () => {
+// after an older copy's next write). So the record of a tab opened later was lost from
+// the file as soon as an older pane saved its draft, and after the app's next start
+// that tab's pane made up a new conversation. What a tab's pane goes by is kept where
+// every copy reads it as it stands now (mod/kept.js), and the storage is written no more
+// (4A10; test/store5-kept.test.mjs has the app's storage as it is).
+test("a pane without props takes what its tab's pane told every copy: the same conversation, none made up; a tab nobody told of is looked up in the storage of before", () => {
   farSide();
   const end = scene();
   const kept = new Map();
@@ -156,6 +158,8 @@ test("a pane without props whose storage has lost its tab's record takes what th
     },
   };
   try {
+    // What every copy reads comes first: the storage of before may hold anything.
+    kept.set('tab:A', JSON.stringify({ slot: 'other', cwd: '/x', machine: null }));
     show('A');
     const cx = context();
     const v = new MyClaude();
@@ -165,16 +169,11 @@ test("a pane without props whose storage has lost its tab's record takes what th
     assert.equal(v.ready, true);
     assert.equal(v.slot, 'slot-of-a');
     assert.deepEqual([v.p.cwd, v.p.machine, v.p.tab], ['/a', 'far', 'A']);
-    // Written down again where this copy reads it first.
-    assert.deepEqual(JSON.parse(kept.get('tab:A')), {
-      slot: 'slot-of-a',
-      cwd: '/a',
-      machine: 'far',
-    });
     v.session.close();
-    // A record in the storage is the pane's own word, and comes first.
+    // A tab nobody has told of: what the storage of before has is its conversation, and
+    // is told from then on. The storage itself is written no more.
     kept.set('tab:B', JSON.stringify({ slot: 'slot-of-b', cwd: '/b', machine: null }));
-    globalThis.__shared['my-claude.tabs'].B = { slot: 'other', cwd: '/x', machine: null, at: 2 };
+    const before = JSON.stringify([...kept]);
     show('B');
     const cx2 = context();
     const w = new MyClaude();
@@ -182,6 +181,10 @@ test("a pane without props whose storage has lost its tab's record takes what th
     w.render(cx2);
     cx2.elapse(120);
     assert.equal(w.slot, 'slot-of-b');
+    const { at, ...told } = globalThis.__shared['my-claude.tabs'].B;
+    assert.deepEqual(told, { slot: 'slot-of-b', cwd: '/b', machine: null });
+    assert.equal(typeof at, 'number');
+    assert.equal(JSON.stringify([...kept]), before);
     w.session.close();
   } finally {
     end();

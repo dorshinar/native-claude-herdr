@@ -41,8 +41,15 @@ export const appHome = () => globalThis.__appHome ?? '/app',
   layout = () => ({}),
   openOverlay = () => {},
   closeOverlay = () => {};
+// (While a test has an app that keeps files, what is under the app's own folder is read
+// and written there: keeps.mjs.)
+const kept = path => (globalThis.__disk?.covers(path) ? globalThis.__disk : null);
 export const readTextFile = async (...a) =>
-  globalThis.__readTextFile ? globalThis.__readTextFile(...a) : 'source';
-export const writeTextFile = async () => true;
+  kept(a[0])
+    ? kept(a[0]).readText(...a)
+    : globalThis.__readTextFile
+      ? globalThis.__readTextFile(...a)
+      : 'source';
+export const writeTextFile = async (...a) => (kept(a[0]) ? kept(a[0]).writeText(...a) : true);
 export const exec = async (...a) => globalThis.__exec(...a);
 export const hc = async (...a) => globalThis.__hc(...a);

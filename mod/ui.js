@@ -12,9 +12,28 @@ export const COLUMN = 880; // the transcript's widest line of text
 // through the pane's own opener (web addresses and the read-only file view): left to the
 // kit, a link could open any scheme the system knows.
 export function prose(v, id, text) {
+  const tell = toPane(v);
   return TextView.markdown(id, String(text ?? ''))
     .selectable()
-    .on_link_click((url, cx) => v.openLink(url, cx));
+    .on_link_click((url, cx) => tell(cx, cx => v.openLink(url, cx)));
+}
+
+// A click in a row that asks something of the pane (a sheet, the clipboard, a task):
+// `job(cx)` wants a context that is the pane's. A row the pane draws hears its clicks with
+// one. A row drawn by a view of its own (rowviews.js) hears them with that view's: what
+// such a context starts ends when the row leaves the window, and its `notify` draws the
+// row and not the pane. There the pane does the job itself, a frame later. Asked while
+// the element is built; then `tell(cx, job)` in the click.
+export function toPane(v) {
+  const rows = v.rows?.inView === true ? v.rows : null;
+  return (cx, job) => (rows ? rows.hand(job) : job(cx));
+}
+
+// What a row's drawing reads besides the row itself (what was copied, the clock) is said
+// to the row's own view, which draws again when it is no longer so (rowviews.js `NOW`).
+export function noted(v, kind, what, value) {
+  if (v.rows?.inView === true) v.rows.note(kind, what, value);
+  return value;
 }
 
 // "#rrggbb" with an alpha, as "#rrggbbaa".

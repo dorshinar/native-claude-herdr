@@ -29,7 +29,7 @@ import {
 import { errorHelp } from './states.js';
 import { isBusy } from './store.js';
 import { describe, diffLines, errorText } from './tools.js';
-import { alpha, icon, SIZE, textButton, prose } from './ui.js';
+import { alpha, icon, noted, SIZE, textButton, prose, toPane } from './ui.js';
 import { pastFor } from './verbs.js';
 
 // What a row derives from its data is kept until the row changes.
@@ -159,7 +159,8 @@ export function codeLines(v, lines, { numbers, start = 1, marks, tones, wrap = f
 
 function copyButton(v, id, text) {
   const t = v.t;
-  const done = v.copied === id;
+  const tell = toPane(v);
+  const done = noted(v, 'copied', id, v.copied === id);
   return h_flex()
     .id(id)
     .h(20)
@@ -171,7 +172,7 @@ function copyButton(v, id, text) {
     .text_size(SIZE.tiny)
     .text_color(done ? t.ok : t.dim)
     .hover(s => s.bg(t.hover).text_color(t.foreground))
-    .on_click((_e, cx) => v.copy(id, text, cx))
+    .on_click((_e, cx) => tell(cx, cx => v.copy(id, text, cx)))
     .child(icon(done ? 'check' : 'copy', 11))
     .child(div().child(done ? 'Copied' : 'Copy'));
 }
@@ -437,6 +438,7 @@ function textRow(v, row) {
 
 export function userBubble(v, row, { pending, queued } = {}) {
   const t = v.t;
+  const tell = toPane(v);
   // A long message (a pasted log, say) shows its head; the rest is one click away.
   const allId = ids.userAll(v.key, row);
   const whole = isOpen(v, allId, false);
@@ -552,9 +554,9 @@ export function userBubble(v, row, { pending, queued } = {}) {
                 bubbleAction(
                   v,
                   `${v.key}-ucopy-${row.id}`,
-                  v.copied === `u:${row.id}` ? 'check' : 'copy',
+                  noted(v, 'copied', `u:${row.id}`, v.copied === `u:${row.id}`) ? 'check' : 'copy',
                   'Copy',
-                  (_e, cx) => v.copy(`u:${row.id}`, row.text, cx)
+                  (_e, cx) => tell(cx, cx => v.copy(`u:${row.id}`, row.text, cx))
                 )
               )
               .when(!row.slash, a =>
@@ -564,7 +566,7 @@ export function userBubble(v, row, { pending, queued } = {}) {
                     `${v.key}-urewind-${row.id}`,
                     'undo',
                     'Go back to before this message',
-                    (_e, cx) => v.openRewind(cx, row)
+                    (_e, cx) => tell(cx, cx => v.openRewind(cx, row))
                   )
                 )
               )
@@ -697,6 +699,7 @@ function statusGlyph(v, row, d) {
 
 export function toolRow(v, row, depth = 0) {
   const t = v.t;
+  const tell = toPane(v);
   const d = cached(v, row, 'describe', () => describe(row, v.cwd, v.home));
   const id = ids.tool(v.key, row);
   const busy =
@@ -801,7 +804,9 @@ export function toolRow(v, row, depth = 0) {
           .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => {
             cx.stop_propagation();
-            cx.spawn(async cx => v.openFile(cx, d.path, d.startLine ?? d.line ?? null));
+            tell(cx, cx =>
+              cx.spawn(async cx => v.openFile(cx, d.path, d.startLine ?? d.line ?? null))
+            );
           })
           .child(icon('external', 11))
       )
@@ -813,14 +818,15 @@ export function toolRow(v, row, depth = 0) {
       depth === 0 &&
         (row.state === 'running' || row.state === 'pending') &&
         Boolean(v.session?.state) &&
-        isBusy(v.session.state) &&
         !d.background &&
         (row.name === 'Bash' || d.body === 'agent') &&
-        Date.now() - (began ?? Date.now()) > 4000,
+        noted(v, 'busy', '', isBusy(v.session.state)) &&
+        Boolean(began) &&
+        noted(v, 'past', began + 4000, Date.now() > began + 4000),
       el =>
         el.child(
           textButton(`${id}-to-bg`, 'background', t, (_e, cx) =>
-            cx.spawn(async cx => v.toBackground(row.toolId, cx))
+            tell(cx, cx => cx.spawn(async cx => v.toBackground(row.toolId, cx)))
           )
         )
     )
@@ -1086,6 +1092,7 @@ function todoList(v, todos, id) {
 // A review's findings: where, what, and what goes wrong.
 function findingList(v, findings, id) {
   const t = v.t;
+  const tell = toPane(v);
   const tone = { fixed: t.ok, skipped: t.dim, no_change_needed: t.dim, CONFIRMED: t.warn };
   return v_flex()
     .w_full()
@@ -1115,7 +1122,9 @@ function findingList(v, findings, id) {
                   .on_click((_e, cx) => {
                     cx.stop_propagation();
                     if (f.file)
-                      cx.spawn(async cx => v.openFile(cx, f.file, Number(f.line) || null));
+                      tell(cx, cx =>
+                        cx.spawn(async cx => v.openFile(cx, f.file, Number(f.line) || null))
+                      );
                   })
                   .child(f.where || 'somewhere')
               )
@@ -1192,6 +1201,7 @@ function codeBody(v, row, part) {
 // What a search found, and under it what the search itself answered.
 function linksBody(v, part) {
   const t = v.t;
+  const tell = toPane(v);
   const id = part.id;
   const page = paged(v, id, part.count, CAPS.links, { page: CAPS.linksPage, window: Infinity });
   const shown = part.links.slice(0, page.shown);
@@ -1208,7 +1218,7 @@ function linksBody(v, part) {
           .cursor_pointer()
           .text_size(SIZE.small)
           .hover(s => s.text_color(t.accent))
-          .on_click((_e, cx) => v.openLink(link.url, cx))
+          .on_click((_e, cx) => tell(cx, cx => v.openLink(link.url, cx)))
           .child(icon('external', 11, t.dim))
           .child(
             div()
@@ -1353,7 +1363,7 @@ const DRAW = {
       )
       .child(
         textButton(part.id, 'Output', v.t, (_e, cx) =>
-          v.openTasks(cx, part.taskId)
+          toPane(v)(cx, cx => v.openTasks(cx, part.taskId))
         )
       ),
   diff: (v, row, d, part) => diffBody(v, row, d, part.id),
@@ -1670,6 +1680,29 @@ function gapBefore(prev, row) {
   return 10;
 }
 
+// Whether a row shows pictures, its own or a step's of an agent. (The pane draws such a
+// row itself and gives it no view of its own: rowviews.js `plain`.)
+export function pictured(row) {
+  if (row.images?.length) return true;
+  if (row.kind !== 'tool') return false;
+  const answer = row.result?.content;
+  if (Array.isArray(answer) && answer.some(block => block?.type === 'image')) return true;
+  return Boolean(row.children?.some(pictured));
+}
+
+// A row as the pane or the row's own view draws it: one that cannot be drawn says so in
+// its place.
+export function rowOrError(v, row) {
+  try {
+    return rowElement(v, row, 0);
+  } catch (e) {
+    return div()
+      .text_size(SIZE.tiny)
+      .text_color(v.t.bad)
+      .child(`This row could not be drawn: ${e?.message ?? e}`);
+  }
+}
+
 export function rowElement(v, row, depth = 0) {
   switch (row.kind) {
     case 'user':
@@ -1830,7 +1863,9 @@ const ALWAYS = 6; // rows drawn whatever they cost
 // No row before `floor` is drawn: a run that begins before it is not folded, its steps
 // from `floor` on are drawn one by one. Returns { elements (oldest first), from: the index
 // of the first row drawn, cut: the budget ended it }.
-export function recentRows(v, rows, { limit, budget, floor = 0 }) {
+// `views`: the rows' own views (rowviews.js). A row that has one is that view in this
+// frame, and costs it nothing; one the pane draws itself here has its view from the next.
+export function recentRows(v, rows, { limit, budget, floor = 0, views = null }) {
   const began = Date.now();
   const built = [];
   const runs = foldRuns(rows, changes(v));
@@ -1850,14 +1885,10 @@ export function recentRows(v, rows, { limit, budget, floor = 0 }) {
       from = i;
       continue;
     }
-    let el;
-    try {
-      el = rowElement(v, rows[i], 0);
-    } catch (e) {
-      el = div()
-        .text_size(SIZE.tiny)
-        .text_color(v.t.bad)
-        .child(`This row could not be drawn: ${e?.message ?? e}`);
+    let el = views?.mount(rows[i]) ?? null;
+    if (!el) {
+      el = rowOrError(v, rows[i]);
+      if (el) views?.want(rows[i]);
     }
     from = i;
     if (el) built.push({ row: rows[i], el });

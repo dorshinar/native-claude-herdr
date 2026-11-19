@@ -576,6 +576,18 @@ function assistant(state, message, parent, at, wrapper) {
   // command, say), so that the API sees one: nothing anybody said.
   if (message.model === '<synthetic>' && textOf(message.content).trim() === 'No response requested.')
     return;
+  // What one of Claude Code's own commands printed (/context, /color with a name). Live it
+  // comes in Claude's name, marked as the command's; the session's file keeps it as the
+  // command's output (system/local_command). A note with the same words both ways: it is
+  // nothing Claude said.
+  if (message.model === '<synthetic>' && (wrapper?.local_command_run || wrapper?.local_command_source)) {
+    const text = textOf(message.content).trim();
+    // /color answers in words: the pane's header takes the colour from them.
+    const said = COLOR_SAID.exec(text);
+    if (said) state.session.color = said[1] && said[1] !== 'default' ? said[1] : null;
+    if (text) note(state, at, 'info', text, 'command_output');
+    return;
+  }
   const mid = message.id ?? `m${state.seq}`;
   // How full the context is, from the whole message too: a pane that opens later is not
   // given the stream it was first counted from.
@@ -1318,7 +1330,7 @@ function system(state, d, at) {
         state,
         at,
         'info',
-        `${d.verb ?? 'Saved'} ${d.written_paths?.length ?? 1} ${(d.written_paths?.length ?? 1) === 1 ? 'memory' : 'memories'}`,
+        `${d.verb ?? 'Saved'} ${plural(d.written_paths?.length ?? 1, 'memory', 'memories')}`,
         'memory',
         { paths: d.written_paths ?? [] }
       );
@@ -1327,7 +1339,7 @@ function system(state, d, at) {
         state,
         at,
         'info',
-        `Recalled ${d.memories?.length ?? 0} ${(d.memories?.length ?? 0) === 1 ? 'memory' : 'memories'}`,
+        `Recalled ${plural(d.memories?.length ?? 0, 'memory', 'memories')}`,
         'memory',
         { memories: d.memories ?? [] }
       );
@@ -1754,9 +1766,16 @@ function controlResponse(state, resp) {
   if (asked === 'set_permission_mode') {
     const wanted = state.session.pendingMode;
     state.session.pendingMode = null;
-    if (resp.subtype !== 'success') return;
+    if (resp.subtype !== 'success') {
+      // Auto mode refused for what the session is (its model, its account, its settings):
+      // kept with the model it was refused under, so that it is not offered again (`autoOff`).
+      if (/^auto_mode/.test(resp.error_code ?? ''))
+        state.session.autoRefused = { code: resp.error_code, model: state.session.model ?? null };
+      return;
+    }
     const mode = PERMISSION_MODES.has(r?.mode) ? r.mode : wanted;
     if (PERMISSION_MODES.has(mode)) state.session.mode = mode;
+    if (mode === 'auto') state.session.autoRefused = null;
     return;
   }
   if (!answered) return;
@@ -1906,9 +1925,10 @@ function gone(state, at, unseen = false) {
   }
   state.asks = [];
   state.waiting.clear();
-  // Nothing is pending for a process that is gone.
+  // Nothing is pending for a process that is gone, and what it refused the next may take.
   state.session.pendingMode = null;
   state.session.pendingModel = null;
+  state.session.autoRefused = null;
   for (const tool of state.tools.values()) {
     if (
       !tool.result &&
@@ -2077,7 +2097,7 @@ function fromBridge(state, d, at) {
           at,
           'warning',
           `Claude Code was stopped: nobody had looked for ${Math.round((d.quiet_s ?? 0) / 60)} minutes. ${
-            d.background ? `${d.background} background ${d.background === 1 ? 'task' : 'tasks'}` : 'Its schedule'
+            d.background ? plural(d.background, 'background task') : 'Its schedule'
           } ended with it.`,
           'asleep'
         );
@@ -2182,6 +2202,13 @@ export function lastOf(state, kind) {
 // (the daemon, which stays up for background work, counts the same way).
 export function ownBackground(state) {
   return (state.background ?? []).filter(task => !task?.ambient && !task?.off_host);
+}
+
+// True when Claude Code refused auto mode for the session as it is now: the refusal stands
+// while the model it was said under is the one in use.
+export function autoOff(state) {
+  const refused = state.session.autoRefused;
+  return Boolean(refused) && refused.model === (state.session.model ?? null);
 }
 
 // The permission mode the controls show: the one asked for while its answer is out, else

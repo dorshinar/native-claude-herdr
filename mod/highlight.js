@@ -2,6 +2,7 @@
 // `highlight(code, lang)` returns lines, each a list of [text, kind] with kind one of
 // keyword, string, comment, number, function, type, constant, property, tag, added, removed,
 // meta, or null for plain text.
+import { baseName } from './format.js';
 
 const WORDS = text => new Set(text.split(/\s+/).filter(Boolean));
 
@@ -193,8 +194,7 @@ const EXT = {
 
 // The language of a file, by its name.
 export function languageOf(path) {
-  const name = String(path ?? '').toLowerCase();
-  const base = name.slice(name.lastIndexOf('/') + 1);
+  const base = baseName(String(path ?? '').toLowerCase());
   if (base === 'dockerfile' || base === 'makefile' || base.startsWith('.env'))
     return 'sh';
   const dot = base.lastIndexOf('.');

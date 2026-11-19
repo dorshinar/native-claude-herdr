@@ -47,7 +47,7 @@ import {
   withStandIn,
   withoutBlock,
 } from './standin.js';
-import { newUuid } from './transport.js';
+import { newUuid, slotName } from './transport.js';
 
 const MOD = 'my-claude';
 const DOC = 'herdr-app';
@@ -349,13 +349,8 @@ export class Agent {
             ...machines().map(m => m.name ?? null),
           ]),
         ];
-    const slotOf = p =>
-      String(p.slot ?? '')
-        .toLowerCase()
-        .replace(/[^a-z0-9_-]/g, '-')
-        .slice(0, 28);
     const match = this.ownSlot
-      ? p => Boolean(p.slot) && slotOf(p) === v.slot
+      ? p => Boolean(p.slot) && slotName(p.slot) === v.slot
       : p => !p.slot;
     for (const machine of names) {
       let doc;
@@ -450,7 +445,7 @@ export class Agent {
       // space with no other terminal is named after this one's.
       const folder =
         (this.view.p.machine ?? null) === machine
-          ? (this.view.cwd ?? this.view.p.cwd ?? null)
+          ? (this.view.cwd ?? null)
           : (doc.value.spaces?.find(s => s.id === this.at.space)?.folder ??
             null);
       address = await this.start(said.lines, folder);

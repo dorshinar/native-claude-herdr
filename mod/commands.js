@@ -8,11 +8,14 @@
 //
 // SCRIPTED: what a key binding or `herdr-app do` can ask of the pane
 // (keys.json: "<key>": "my-claude.<name>", or "my-claude.<name>:<argument>").
+//
+// KEYS: the pane's own keys: what the box binds, what the pane takes when the keyboard is
+// on it, and the rows /help draws of them.
 import { readTextFile, run as runApp } from 'herdr';
 
-import { findCommand } from './findbar.js';
+import { findCommand, openFind } from './findbar.js';
 import { MODES, commandOf } from './input.js';
-import { openRename, pickColor, say } from './screens.js';
+import { openRename, pickColor } from './screens.js';
 import { openSheet, toggleSheet } from './sheet.js';
 import { askAside, openChoice } from './sheets.js';
 import { rebaseUsage } from './states.js';
@@ -136,14 +139,8 @@ export const COMMANDS = [
     run(v, args, cx) {
       const s = v.session.state;
       const styles = s.outputStyles ?? [];
-      const set = async name => {
-        try {
-          await v.session.user({ text: `/output-style ${name}` });
-        } catch (e) {
-          v.error = `Style not changed: ${e?.message ?? e}`;
-        }
-      };
-      if (args.trim()) return set(args.trim());
+      const set = (name, cx) => v.say(`/output-style ${name}`, cx, 'Style not changed');
+      if (args.trim()) return set(args.trim(), cx);
       if (!styles.length) {
         v.error = 'The styles are known once Claude Code has started';
         return undefined;
@@ -156,11 +153,7 @@ export const COMMANDS = [
           label: key,
           current: key === (s.session.outputStyle ?? 'default'),
         })),
-        (row, cx) =>
-          cx.spawn(async cx => {
-            await set(row.key);
-            cx.notify();
-          }),
+        (row, cx) => cx.spawn(async cx => set(row.key, cx)),
         cx
       );
     },
@@ -265,7 +258,7 @@ export const COMMANDS = [
     // "/mcp reconnect <server>" and the like are Claude Code's own to do.
     run: (v, args, cx) =>
       args.trim()
-        ? v.session.user({ text: `/mcp ${args.trim()}` })
+        ? v.say(`/mcp ${args.trim()}`, cx)
         : void openSheet(v, 'mcp', {}, cx),
   },
   {
@@ -341,7 +334,7 @@ export const COMMANDS = [
     hint: '[key=value]',
     run: (v, args, cx) =>
       args.trim()
-        ? say(v, `/config ${args.trim()}`, cx)
+        ? v.say(`/config ${args.trim()}`, cx)
         : void openSheet(v, 'config', {}, cx),
   },
   {
@@ -374,7 +367,7 @@ export const COMMANDS = [
     description: "This conversation's color (the mark in the header)",
     hint: '[color]',
     run: (v, args, cx) =>
-      args.trim() ? say(v, `/color ${args.trim()}`, cx) : pickColor(v, cx),
+      args.trim() ? v.say(`/color ${args.trim()}`, cx) : pickColor(v, cx),
   },
   {
     name: 'rename',
@@ -382,14 +375,14 @@ export const COMMANDS = [
     description: 'Name this conversation',
     hint: '[name]',
     run: (v, args, cx) =>
-      args.trim() ? say(v, `/rename ${args.trim()}`, cx) : openRename(v, cx),
+      args.trim() ? v.say(`/rename ${args.trim()}`, cx) : openRename(v, cx),
   },
   {
     name: 'help',
     description: 'Keys and commands of this pane',
     hint: '',
     run: (v, _args, cx) =>
-      void toggleSheet(v, 'help', { commands: COMMANDS }, cx),
+      void toggleSheet(v, 'help', { commands: COMMANDS, keys: keyRows() }, cx),
   },
   {
     name: 'stop',
@@ -505,18 +498,27 @@ export function terminalOnly(name, account) {
 
 // run(v, arg, cx): `arg` is what follows the colon, null without one. A command reaches
 // every native pane of the tab being shown, and a key the person bound in keys.json comes
-// the same way as one sent with `herdr-app do`: the pane cannot tell them apart. So:
+// the same way as one sent with `herdr-app do`: the app hands a mod the bare text
+// (`nextCommand()`), and nothing tells the two apart. So:
 //   one(…)    what changes, sends or ends something is carried out by one pane: the one
 //             alone in its tab, or the one with the keyboard (`aloneOrFocused`);
-//   keyed(…)  what only the person's own key may do (an answer to a card, another mode) is
-//             carried out only with the keyboard in this pane (`hasKeyboard`), as a key
-//             pressed there would be, and under the same guards as that key.
+//   keyed(…)  another mode is set only with the keyboard in this pane (`hasKeyboard`),
+//             as a key pressed there would be.
+// Both are against accidents: a key that was meant for another pane. Neither is a wall
+// against a program of the same person, which can send any command here and can start
+// anything without this pane (`herdr-app do tab.new --argv …`). What a program must not do
+// through the pane is therefore not in the table at all: no command answers a card (a card
+// is answered by its own keys and buttons), and `send` sends words for Claude only.
 const one = run => (v, arg, cx) =>
   v.aloneOrFocused() ? run(v, arg, cx) : undefined;
 const keyed = run => (v, arg, cx) =>
   v.hasKeyboard() ? run(v, arg, cx) : undefined;
 
 export const SCRIPTED = {
+  // focus: the keyboard into the box. Taken by whichever pane it reaches, alone in its
+  // tab or not: the app sends it to the one pane it moved onto (pane.go), which is not
+  // alone there and has not the keyboard yet. One sent to every pane of a tab ends in
+  // the pane the app has in front.
   focus: v => v.composer.focus(),
   // fill:<text>
   fill: one((v, text, cx) => {
@@ -528,7 +530,15 @@ export const SCRIPTED = {
   // which takes it only just after a jump to this pane, or in the pane that has the keyboard).
   typed: (v, text, cx) =>
     text === null ? undefined : void v.agent.typed(text, cx),
-  send: one((v, _arg, cx) => v.composer.submit(cx)),
+  // send: the box's words, to Claude. A text the pane would carry out itself (a "/"
+  // command, a "!" shell line) goes by Enter in the pane only: `fill` puts any text in
+  // the box, and sent from here "/mode bypass" would set the mode no command may set,
+  // and a shell line would run with no card.
+  send: one((v, _arg, cx) => {
+    if (v.composer.plain()) return v.composer.submit(cx);
+    v.error = 'Not sent: press Enter in the pane for a command or a shell line';
+    return undefined;
+  }),
   stop: one((v, _arg, cx) => v.stop(cx)),
   new: one((v, _arg, cx) => v.runLocal('clear', '', cx)),
   resume: one((v, _arg, cx) => v.runLocal('resume', '', cx)),
@@ -547,15 +557,6 @@ export const SCRIPTED = {
   attach: one((v, path, cx) =>
     path === null ? undefined : v.composer.attach(path, cx)
   ),
-  // answer:<n>: the nth choice of the card (a question's nth option), as its digit key;
-  // answer: send a question card's picks.
-  answer: keyed((v, n, cx) => {
-    const ask = v.session.state.asks[0];
-    if (!ask) return undefined;
-    if (n === null)
-      return ask.kind === 'question' ? v.asks.submitQuestions(ask, cx) : undefined;
-    return v.asks.digit(ask, Number(n), cx);
-  }),
   // open:<id>: a row unfolded.
   open: (v, id) => (id === null ? undefined : void v.open.set(id, true)),
   // sheet:<name>: one of the pane's commands, by name.
@@ -586,9 +587,9 @@ export const SCRIPTED = {
     openSheet(v, 'usage', state, cx);
   },
   // find, find:<text>, find:next|prev|close
-  find: (v, text, cx) => findCommand(v, text ?? '', cx),
+  find: one((v, text, cx) => findCommand(v, text ?? '', cx)),
   // history, history:<text>: the prompts typed before.
-  history: (v, text, cx) => v.composer.openSearch(cx, text ?? ''),
+  history: one((v, text, cx) => v.composer.openSearch(cx, text ?? '')),
 };
 
 export function runScripted(v, command, cx) {
@@ -596,4 +597,219 @@ export function runScripted(v, command, cx) {
   const name = at < 0 ? command : command.slice(0, at);
   if (!Object.hasOwn(SCRIPTED, name)) return undefined;
   return SCRIPTED[name](v, at < 0 ? null : command.slice(at + 1), cx);
+}
+
+// -- keys ------------------------------------------------------------------------------------------
+
+const scrolls = what => (v, cx) => v.scrollKey(what, cx);
+// The pane reads the clipboard itself: copied files and pictures are attached.
+const pastes = (v, cx) => {
+  const text = cx.read_from_clipboard?.();
+  cx.spawn(async cx => v.composer.paste(cx, text));
+};
+
+// One entry is one row of /help: { keys: [{ key, on, name, run(v, cx) }], label, help }.
+//   key:   the keystroke as a binding spells it; { mac, other } where the two differ (with
+//          one of them absent it is no key of the pane there).
+//   on:    where the pane takes it. "box": bound while the keyboard is in the box; "list":
+//          bound there only while a list is open or the box walks the earlier prompts
+//          (composer.js binds both). "pane": pressed with the keyboard on the pane itself
+//          and in no field (main.js `rootKey` looks it up here). A key with no `on` is
+//          taken by the code of the place it is pressed in (the text field, a card, a
+//          sheet, the find bar): its row only says what it does.
+//   name:  of the action a bound key runs ("my_claude_<name>").
+//   label: the row's keys in /help, where spelling `keys` out would not say it.
+//   help:  what /help says they do.
+// The keys of Herdr's agents are the person's own (keys.json; agent.js reads them): they
+// have a row of words only.
+export const KEYS = [
+  {
+    // The text field says when it was pressed (composer.js `submit`).
+    keys: [{ key: 'enter' }],
+    help: 'send; in a list, take its pick',
+  },
+  {
+    keys: [
+      { key: 'shift-enter' }, // the text field's own
+      { key: 'ctrl-j', on: ['box'], name: 'newline', run: (v, cx) => v.composer.newline(cx) },
+    ],
+    help: 'new line',
+  },
+  {
+    keys: [
+      { key: 'escape', on: ['box'], name: 'escape', run: (v, cx) => v.composer.escape(cx) },
+      { key: 'escape', on: ['pane'], run: (v, cx) => v.escape(cx) },
+    ],
+    help: 'close what is open; else answer a prompt with no; else stop Claude. Twice on an empty box: the rewind list',
+  },
+  {
+    keys: [
+      { key: 'shift-tab', on: ['box'], name: 'mode', run: (v, cx) => v.composer.cycleMode(cx) },
+    ],
+    help: 'next permission mode',
+  },
+  {
+    label: '↑ ↓',
+    keys: [
+      { key: 'up', on: ['list'], name: 'up', run: (v, cx) => v.composer.listKey('up', cx) },
+      { key: 'down', on: ['list'], name: 'down', run: (v, cx) => v.composer.listKey('down', cx) },
+    ],
+    help: 'earlier prompts (empty box), or move in a list',
+  },
+  {
+    keys: [
+      { key: 'tab', on: ['list'], name: 'tab', run: (v, cx) => v.composer.listKey('tab', cx) },
+    ],
+    help: "complete the list's pick; take the suggested prompt (empty box)",
+  },
+  {
+    // Typed, not keys of their own: the box reads its text (input.js).
+    label: '/ @ !',
+    keys: [],
+    help: 'commands and skills; files of the folder; (first character) a shell command',
+  },
+  {
+    // Bound on a Mac only (Ctrl+V as Claude Code has it there for pictures): elsewhere
+    // the text field pastes by itself.
+    label: 'Cmd+V or Ctrl+V, drop',
+    keys: [
+      { key: { mac: 'cmd-v' }, on: ['box'], name: 'paste', run: pastes },
+      { key: { mac: 'ctrl-v' }, on: ['box'], name: 'paste', run: pastes },
+    ],
+    help: 'attach pictures and files; a long pasted text folds',
+  },
+  {
+    // On a card (asks.js `key`).
+    label: '1 2 3, or ← → then Enter',
+    keys: [],
+    help: 'answer a prompt',
+  },
+  {
+    // In the box Home and End are the text's own.
+    label: 'PgUp PgDn (Mac: fn+↑ fn+↓)',
+    keys: [
+      { key: 'pageup', on: ['box', 'pane'], name: 'scroll_prev', run: scrolls('prev') },
+      { key: 'pagedown', on: ['box', 'pane'], name: 'scroll_next', run: scrolls('next') },
+      { key: 'shift-pageup', on: ['box', 'pane'], name: 'scroll_top', run: scrolls('top') },
+      { key: 'shift-pagedown', on: ['box', 'pane'], name: 'scroll_bottom', run: scrolls('bottom') },
+      { key: 'home', on: ['pane'], run: scrolls('top') },
+      { key: 'end', on: ['pane'], run: scrolls('bottom') },
+      { key: 'shift-home', on: ['pane'], run: scrolls('top') },
+      { key: 'shift-end', on: ['pane'], run: scrolls('bottom') },
+    ],
+    help: 'your message before, after; with Shift: the top, the end. Home, End too, while the keyboard is not in the box',
+  },
+  {
+    keys: [
+      { key: 'ctrl-o', on: ['box', 'pane'], name: 'details', run: (v, cx) => v.toggleDetails(cx) },
+    ],
+    help: 'unfold every tool call and thought, or fold them back',
+  },
+  {
+    keys: [
+      {
+        key: 'ctrl-b',
+        on: ['box'],
+        name: 'background',
+        run: (v, cx) => cx.spawn(async cx => v.toBackground(null, cx)),
+      },
+    ],
+    help: 'what Claude waits for goes on in the background',
+  },
+  {
+    // The bar's own keys are bound where it is drawn (findbar.js).
+    keys: [
+      {
+        key: { mac: 'cmd-f', other: 'ctrl-f' },
+        on: ['box', 'pane'],
+        name: 'find',
+        run: (v, cx) => openFind(v, cx),
+      },
+    ],
+    help: 'find in the conversation: Enter or ↓ next, Shift+Enter or ↑ the one before',
+  },
+  {
+    keys: [
+      { key: 'ctrl-r', on: ['box'], name: 'history', run: (v, cx) => v.composer.openSearch(cx) },
+    ],
+    help: 'search earlier prompts: Enter or Tab puts one in the box; Ctrl+R again, the next older',
+  },
+  {
+    label: "Herdr's agent keys (next, the one before, whoever needs you)",
+    keys: [],
+    help: 'as keys.json binds them, count from this pane',
+  },
+];
+
+const SPELLED = {
+  escape: 'Esc',
+  enter: 'Enter',
+  tab: 'Tab',
+  up: '↑',
+  down: '↓',
+  pageup: 'PgUp',
+  pagedown: 'PgDn',
+  home: 'Home',
+  end: 'End',
+  ctrl: 'Ctrl',
+  shift: 'Shift',
+  cmd: 'Cmd',
+  alt: 'Alt',
+};
+
+// A keystroke as /help writes it: "shift-tab" is "Shift+Tab"; one that differs by
+// platform names both.
+export function spelled(key) {
+  const one = stroke =>
+    stroke
+      .split('-')
+      .map(part => SPELLED[part] ?? part.toUpperCase())
+      .join('+');
+  if (typeof key === 'string') return one(key);
+  if (!key.mac || !key.other) return one(key.mac ?? key.other);
+  return `${one(key.mac)} (${one(key.other)} on Linux)`;
+}
+
+// The rows of /help's table of keys: [the keys, what they do].
+export function keyRows() {
+  return KEYS.map(row => [
+    row.label ?? [...new Set(row.keys.map(k => spelled(k.key)))].join(', '),
+    row.help,
+  ]);
+}
+
+const TAKEN = new Map();
+
+// The keys taken in one place ("box", "list" or "pane") on a platform, as that platform
+// spells them: [{ keystroke, action, run }].
+export function keysOn(place, platform) {
+  const mac = platform === 'macos';
+  const id = `${place}|${mac}`;
+  if (!TAKEN.has(id))
+    TAKEN.set(
+      id,
+      KEYS.flatMap(row => row.keys)
+        .filter(k => k.on?.includes(place))
+        .map(k => ({
+          keystroke: typeof k.key === 'string' ? k.key : mac ? k.key.mac : k.key.other,
+          action: k.name ? `my_claude_${k.name}` : null,
+          run: k.run,
+        }))
+        .filter(k => k.keystroke)
+    );
+  return TAKEN.get(id);
+}
+
+// The key of the table that a key event on the pane itself is, or undefined: the same
+// chord as a binding would take, no modifier more and none less.
+export function paneKey(e, platform) {
+  const m = e.modifiers ?? {};
+  const down = [m.control && 'ctrl', m.alt && 'alt', m.platform && 'cmd', m.shift && 'shift']
+    .filter(Boolean)
+    .sort()
+    .join('-');
+  return keysOn('pane', platform).find(k => {
+    const parts = k.keystroke.split('-');
+    return parts.pop() === e.key && parts.sort().join('-') === down;
+  });
 }

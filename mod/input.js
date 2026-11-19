@@ -162,6 +162,48 @@ export function step(pick, count, by) {
   return (pick + by + count) % count;
 }
 
+// The list over the box, whichever it is (commands, files, earlier prompts): which row is
+// picked and which rows are shown. Both belong to what the list is of (`id`: its kind and
+// the text it answers): for any other list they start over. `closed`: the list Esc closed.
+export class Picks {
+  constructor(rows) {
+    this.rows = rows; // rows shown before the list scrolls
+    this.closed = null;
+    this.forget();
+  }
+
+  forget() {
+    this.of = null;
+    this.pick = null;
+    this.top = 0;
+  }
+
+  // The text now asks for the list `id`: a pick made for another is not this one's.
+  turn(id) {
+    if (id === this.of) return;
+    this.forget();
+    this.of = id;
+  }
+
+  // Where the list `id` of `count` rows stands: { pick, top }. `first`: the row picked
+  // while the person chose none (-1: no row).
+  at(id, count, first) {
+    const mine = this.of === id && this.pick !== null && this.pick >= 0;
+    const pick = mine ? Math.min(this.pick, count - 1) : first;
+    return {
+      pick,
+      top: windowTop(this.of === id ? this.top : 0, Math.max(pick, 0), count, this.rows),
+    };
+  }
+
+  // One row up or down from where the list `m` stands ({ id, items, pick, top }).
+  move(m, by) {
+    this.of = m.id;
+    this.pick = step(m.pick, m.items.length, by);
+    this.top = windowTop(m.top, this.pick, m.items.length, this.rows);
+  }
+}
+
 const PICTURES = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp']);
 const CONVERTIBLE = new Set(['bmp', 'tif', 'tiff', 'heic', 'avif']);
 

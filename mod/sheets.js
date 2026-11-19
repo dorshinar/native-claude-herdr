@@ -100,7 +100,7 @@ function resumeSheet(v, t) {
                       item.branch && item.branch !== 'HEAD'
                         ? item.branch
                         : null,
-                      `${item.turns ?? 0} ${item.turns === 1 ? 'prompt' : 'prompts'}`,
+                      plural(item.turns ?? 0, 'prompt'),
                       bytes(item.size),
                     ]
                       .filter(Boolean)
@@ -168,7 +168,7 @@ function statusSheet(v, t) {
     .join(', ');
   const facts = [
     ['Conversation ID', s.session.id ?? 'not started'],
-    ['Folder', s.session.cwd ?? v.p.cwd ?? ''],
+    ['Folder', v.cwd ?? ''],
     ['Added folders', (s.session.dirs ?? []).join(', ')],
     ['Machine', v.p.machine ?? 'this computer'],
     ['Model', s.session.model ?? ''],
@@ -792,7 +792,7 @@ function rewindSheet(v, t) {
           ? 'There is no file checkpoint for this message.'
           : !changed.length
             ? 'No files changed since this message.'
-            : `${changed.length} ${changed.length === 1 ? 'file' : 'files'} changed since: ${names}${changed.length > 6 ? '…' : ''}  (+${files.insertions ?? 0} −${files.deletions ?? 0})`;
+            : `${plural(changed.length, 'file')} changed since: ${names}${changed.length > 6 ? '…' : ''}  (+${files.insertions ?? 0} −${files.deletions ?? 0})`;
   return v_flex()
     .w_full()
     .p(12)
@@ -1029,26 +1029,13 @@ function contextSheet(v, t) {
 
 // -- keys and commands ---------------------------------------------------------------------------
 
-// v.sheet.commands: the pane's own commands, as /help was opened with them (commands.js).
+// v.sheet.keys, v.sheet.commands: the pane's keys (each row: the keys, what they do) and
+// its own commands, as /help was opened with them (commands.js).
 function helpSheet(v) {
   const help = [
     '| Key | Does |',
     '|---|---|',
-    '| Enter | send; in a list, take its pick |',
-    '| Shift+Enter, Ctrl+J | new line |',
-    '| Esc | close what is open; else answer a prompt with no; else stop Claude. Twice on an empty box: the rewind list |',
-    '| Shift+Tab | next permission mode |',
-    '| ↑ ↓ | earlier prompts (empty box), or move in a list |',
-    "| Tab | complete the list's pick; take the suggested prompt (empty box) |",
-    '| / @ ! | commands and skills; files of the folder; (first character) a shell command |',
-    '| Cmd+V or Ctrl+V, drop | attach pictures and files; a long pasted text folds |',
-    '| 1 2 3, or ← → then Enter | answer a prompt |',
-    '| PgUp PgDn (Mac: fn+↑ fn+↓) | your message before, after; with Shift: the top, the end. Home, End too, while the keyboard is not in the box |',
-    '| Ctrl+O | unfold every tool call and thought, or fold them back |',
-    '| Ctrl+B | what Claude waits for goes on in the background |',
-    '| Cmd+F (Ctrl+F on Linux) | find in the conversation: Enter or ↓ next, Shift+Enter or ↑ the one before |',
-    '| Ctrl+R | search earlier prompts: Enter or Tab puts one in the box; Ctrl+R again, the next older |',
-    "| Herdr's agent keys (next, the one before, whoever needs you) | as keys.json binds them, count from this pane |",
+    ...(v.sheet.keys ?? []).map(([keys, does]) => `| ${keys} | ${does} |`),
     '',
     "**This pane's own commands**",
     '',
@@ -1394,7 +1381,7 @@ function diffRows(v, t, data) {
         .text_size(SIZE.tiny)
         .text_color(t.dim)
         .child(
-          `${stats.filesCount ?? files.length} ${(stats.filesCount ?? files.length) === 1 ? 'file' : 'files'}, +${stats.linesAdded ?? 0} −${stats.linesRemoved ?? 0}${diff.source?.kind === 'working-tree' ? ', against the last commit' : diff.source?.baseRef ? `, against ${diff.source.baseRef}` : ''}${budget <= 0 ? ' · the first lines are shown' : ''}`
+          `${plural(stats.filesCount ?? files.length, 'file')}, +${stats.linesAdded ?? 0} −${stats.linesRemoved ?? 0}${diff.source?.kind === 'working-tree' ? ', against the last commit' : diff.source?.baseRef ? `, against ${diff.source.baseRef}` : ''}${budget <= 0 ? ' · the first lines are shown' : ''}`
         )
     )
     .children(blocks);

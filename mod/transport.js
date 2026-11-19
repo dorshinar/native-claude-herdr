@@ -225,6 +225,13 @@ const READ_B64 =
 // from the stream, and "show the picture at /any/file" must not read any file.
 const PICTURES = /\/my-claude\/(slots\/[a-z0-9_-]+\/blobs|uploads)\/[^/]+$/;
 
+// A slot's name as the daemon takes it, from whatever a pane's props call it.
+export const slotName = text =>
+  String(text ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '-')
+    .slice(0, 28);
+
 export function fetchBlob(machine, remotePath) {
   const path = String(remotePath);
   // (On this computer the pane's own copies of pasted pictures count too.)
@@ -355,6 +362,12 @@ export class Session {
     this.state.run.handedOff = on ? 'terminal' : null;
   }
 
+  // A daemon started from here a moment ago: it may not have written its pid, or its
+  // first line, yet.
+  get justLaunched() {
+    return Date.now() - (this.launchedAt ?? 0) < 25000;
+  }
+
   // Starts the daemon when it is not running. Safe to call again.
   ensure() {
     if (this.starting) return this.starting;
@@ -468,15 +481,14 @@ export class Session {
           // A daemon started from here a moment ago (by a message, the Wake button) may
           // not have written its pid yet: asked now, the far side would start a second
           // one, and the first, with the message in it, would be killed for its name.
-          const justStarted = Date.now() - (this.launchedAt ?? 0) < 25000;
-          if (!justStarted && !(await this.asleep())) await this.ensure();
+          if (!this.justLaunched && !(await this.asleep())) await this.ensure();
           this.link = 'live';
           this.error = null;
           cx.notify();
         }
         if (this.offset === 0) {
           // A daemon that was just started may not have written its first line yet.
-          const fresh = Date.now() - (this.launchedAt ?? 0) < 25000;
+          const fresh = this.justLaunched;
           this.phase = 'snapshot';
           const first = await this.guard(
             tail(this.machine, this.slot, 0, { wait: fresh ? 3 : 0 }),
@@ -584,7 +596,7 @@ export class Session {
         this.behind = chunk.more;
       }
       for (const from of [...ready.keys()]) if (from < this.offset) ready.delete(from);
-      const fresh = Date.now() - (this.launchedAt ?? 0) < 25000;
+      const fresh = this.justLaunched;
       this.deadLog = header.alive === false && !fresh;
       if (this.opening) {
         // Still the past: what was given back to the box or rung for then is not now.

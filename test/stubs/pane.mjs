@@ -142,7 +142,6 @@ export async function realPane({ fixture, until = Infinity, cwd = '/w', machine 
   v.t = theme;
   v.font = 'mono';
   v.prose = null;
-  v.cwd = v.session.state.session.cwd ?? cwd;
   v.size = { width: 900, height: 700 };
   v.viewH = 500;
   return { v, cx };

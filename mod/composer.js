@@ -14,12 +14,19 @@ import {
 import { div, image } from 'gpui-kit';
 import { appHome, checking, exec, window as appWindow } from 'herdr';
 
-import { COMMANDS, TERMINAL_ONLY, commandNamed, runsHere, terminalOnly } from './commands.js';
+import {
+  COMMANDS,
+  TERMINAL_ONLY,
+  commandNamed,
+  keysOn,
+  runsHere,
+  terminalOnly,
+} from './commands.js';
 import { promptsWith } from './find.js';
-import { findKeystroke, openFind } from './findbar.js';
-import { baseName, joined, oneLine, tokens } from './format.js';
+import { baseName, joined, modelName, oneLine, plural, tokens } from './format.js';
 import {
   MODES,
+  Picks,
   applyMention,
   commandOf,
   enterAt,
@@ -40,11 +47,9 @@ import {
   nextMode,
   parseClipboard,
   slashQuery,
-  step,
   stepHistory,
-  windowTop,
 } from './input.js';
-import { isBusy, shownMode } from './store.js';
+import { autoOff, isBusy, shownMode } from './store.js';
 import { ansiRuns } from './tools.js';
 import { upload } from './transport.js';
 import { MOD, SIZE, alpha, icon } from './ui.js';
@@ -53,53 +58,34 @@ const ROWS = 8; // rows of a list before it scrolls
 const MAX_ROWS = 14; // rows the box grows to
 const SEARCH_MS = 90; // typing pauses this long before a file search goes out
 const DATA = `data/${MOD}`; // in the app's home: pictures pasted or dropped
-const BOX = 'MyClaudeBox';
-const LIST = 'MyClaudeList';
-const ACTIONS = {
-  up: 'my_claude_up',
-  down: 'my_claude_down',
-  tab: 'my_claude_tab',
-  escape: 'my_claude_escape',
-  mode: 'my_claude_mode',
-  paste: 'my_claude_paste',
-  newline: 'my_claude_newline',
-  background: 'my_claude_background',
-  prev: 'my_claude_scroll_prev',
-  next: 'my_claude_scroll_next',
-  top: 'my_claude_scroll_top',
-  bottom: 'my_claude_scroll_bottom',
-  details: 'my_claude_details',
-  find: 'my_claude_find',
-  history: 'my_claude_history',
-};
+// The key contexts of the box, by where the table of keys says a key is taken (commands.js).
+const CONTEXTS = { box: 'MyClaudeBox', list: 'MyClaudeList' };
 let keysBound = false;
 let pictures = 0;
 
+// What the box binds on a platform: the keys the table has for the box and for its list.
+export function boxBindings(platform) {
+  return Object.entries(CONTEXTS).flatMap(([place, context]) =>
+    keysOn(place, platform).map(k => ({
+      keystroke: k.keystroke,
+      action: k.action,
+      context: `${context} > Input`,
+    }))
+  );
+}
+
 function bindKeys(cx) {
   if (keysBound) return;
-  const keys = [
-    { keystroke: 'up', action: ACTIONS.up, context: `${LIST} > Input` },
-    { keystroke: 'down', action: ACTIONS.down, context: `${LIST} > Input` },
-    { keystroke: 'tab', action: ACTIONS.tab, context: `${LIST} > Input` },
-    { keystroke: 'escape', action: ACTIONS.escape, context: `${BOX} > Input` },
-    { keystroke: 'shift-tab', action: ACTIONS.mode, context: `${BOX} > Input` },
-    { keystroke: 'pageup', action: ACTIONS.prev, context: `${BOX} > Input` },
-    { keystroke: 'pagedown', action: ACTIONS.next, context: `${BOX} > Input` },
-    { keystroke: 'shift-pageup', action: ACTIONS.top, context: `${BOX} > Input` },
-    { keystroke: 'shift-pagedown', action: ACTIONS.bottom, context: `${BOX} > Input` },
-    { keystroke: 'ctrl-o', action: ACTIONS.details, context: `${BOX} > Input` },
-    { keystroke: 'ctrl-r', action: ACTIONS.history, context: `${BOX} > Input` },
-    // As in the terminal: a new line, and "send what runs to the background".
-    { keystroke: 'ctrl-j', action: ACTIONS.newline, context: `${BOX} > Input` },
-    { keystroke: 'ctrl-b', action: ACTIONS.background, context: `${BOX} > Input` },
-    { keystroke: findKeystroke(), action: ACTIONS.find, context: `${BOX} > Input` },
-  ];
-  if (appWindow()?.platform === 'macos')
-    // Cmd+V, and Ctrl+V as Claude Code has it on a Mac for pictures.
-    for (const keystroke of ['cmd-v', 'ctrl-v'])
-      keys.push({ keystroke, action: ACTIONS.paste, context: `${BOX} > Input` });
-  cx.bind_keys(keys);
+  cx.bind_keys(boxBindings(appWindow()?.platform));
   keysBound = true;
+}
+
+// An element of the box with what the table's keys of that place do (each action once: two
+// keys may run one).
+function keyed(el, place, v) {
+  const runs = new Map(keysOn(place, appWindow()?.platform).map(k => [k.action, k.run]));
+  for (const [action, run] of runs) el = el.on_action(action, (_e, cx) => run(v, cx));
+  return el;
 }
 
 // A status line's text as lines of coloured runs, worked out once per text.
@@ -125,24 +111,20 @@ export class Composer {
     this.files = []; // attached: { id, path, name, picture, show, there: Promise, error }
     this.typed = ['', ''];
     this.hasFocus = false;
-    this.pick = null; // the list row chosen with the arrows, for `pickText`
-    this.pickText = null;
-    this.top = 0;
-    this.closedAt = null; // the text Esc closed the list at
+    // The list over the box (commands, files or earlier prompts): its pick, its window
+    // of rows, and which one Esc closed. One for all three: `menu` says which is on.
+    this.picks = new Picks(ROWS);
     this.mention = null;
     this.fileKey = null;
     this.fileItems = [];
     this.fileLists = new Map();
     this.fileSeq = 0;
-    this.filePick = 0;
-    this.fileTop = 0;
-    this.fileClosed = null;
     this.past = null; // walking the prompts typed before: { at, text }
     this.prompts = null;
     this.loadingPrompts = null;
     this.sent = [];
     this.picker = null; // "mode" | "model": the open control
-    this.search = null; // looking through earlier prompts (Ctrl+R): { input, pick, top }
+    this.search = null; // looking through earlier prompts (Ctrl+R): { input }
     this.error = null;
     this.mode = null;
     this.sending = 0;
@@ -224,13 +206,10 @@ export class Composer {
     this.draftDirty = true; // saved by the pane's clock, not at every key
     const hadError = Boolean(this.error);
     this.error = null;
+    this.v.errorPassed(cx); // a line over the box that spoke of a text no longer in it
     if (this.past && text !== this.past.text) this.past = null;
     const mode = modeOf(text);
-    if (mode === 'slash' && text !== this.pickText) {
-      this.pick = null;
-      this.top = 0;
-      this.pickText = text;
-    }
+    if (mode === 'slash') this.picks.turn(`slash|${text}`);
     this.mode = mode;
     const cursor = Math.min(
       this.input.selected_range()?.start ?? text.length,
@@ -238,12 +217,8 @@ export class Composer {
     );
     const mention = mentionAt(text, cursor) ?? folderArgAt(text, cursor);
     if (mention) {
-      const key = `${this.v.cwd ?? ''}|${mention.dir ? 'dir:' : ''}${mention.query}`;
-      if (key !== this.fileKey) {
-        this.fileKey = key;
-        this.filePick = 0;
-        this.fileTop = 0;
-      }
+      this.fileKey = `${this.v.cwd ?? ''}|${mention.dir ? 'dir:' : ''}${mention.query}`;
+      this.picks.turn(`file|${this.fileKey}`);
       this.mention = mention;
       this.searchFiles(cx);
     } else this.mention = null;
@@ -301,51 +276,38 @@ export class Composer {
     ];
   }
 
-  // The "/" list for a text: { items, pick, top } or null.
+  // A list as it stands now, or null when Esc closed it:
+  //   { kind, id, items, pick, top, take(item, cx) }
+  // `of`: the text it answers; `first`: the row picked while the person chose none;
+  // `take`: what Tab or a click does with a row.
+  listed(kind, of, items, first, take) {
+    const id = `${kind}|${of}`;
+    if (this.picks.closed === id) return null;
+    return { kind, id, items, take, ...this.picks.at(id, items.length, first) };
+  }
+
+  // The "/" list for a text, or null.
   slash(text) {
     const query = slashQuery(text);
-    if (query === null || text === this.closedAt) return null;
+    if (query === null) return null;
     const items = matches(this.commands(), query);
     if (!items.length) return null;
-    const mine = this.pickText === text;
-    const pick =
-      mine && this.pick !== null
-        ? Math.min(this.pick, items.length - 1)
-        : highlighted(items);
-    return {
-      kind: 'slash',
-      items,
-      pick,
-      top: windowTop(
-        mine ? this.top : 0,
-        Math.max(pick, 0),
-        items.length,
-        ROWS
-      ),
-    };
+    return this.listed('slash', text, items, highlighted(items), (item, cx) =>
+      this.complete(item, cx)
+    );
   }
 
   // What floats over the box now: earlier prompts while they are looked through, files
   // for an "@", commands for a "/", or nothing.
   menu() {
     if (this.search) return this.searchMenu();
-    const text = this.text();
-    if (
-      this.mention &&
-      this.fileItems.length &&
-      this.fileClosed !== this.fileKey
-    ) {
-      const count = this.fileItems.length;
-      const pick = Math.min(this.filePick, count - 1);
-      return {
-        kind: 'file',
-        dir: Boolean(this.mention.dir),
-        items: this.fileItems,
-        pick,
-        top: windowTop(this.fileTop, pick, count, ROWS),
-      };
+    if (this.mention && this.fileItems.length) {
+      const m = this.listed('file', this.fileKey, this.fileItems, 0, (item, cx) =>
+        this.acceptFile(item, cx)
+      );
+      if (m) return { ...m, dir: Boolean(this.mention.dir) };
     }
-    return this.mode === 'slash' ? this.slash(text) : null;
+    return this.mode === 'slash' ? this.slash(this.text()) : null;
   }
 
   searchFiles(cx) {
@@ -421,32 +383,25 @@ export class Composer {
 
   // -- keys -----------------------------------------------------------------------------------
 
+  // ↑, ↓ and Tab, the same in every list: a row up or down, round; Tab takes the pick.
+  // With no list on, they walk the earlier prompts and take the suggested one.
   listKey(key, cx) {
     const m = this.menu();
     if (!m) {
       if (key === 'tab') return this.acceptSuggestion(cx);
       return this.walkHistory(key === 'up' ? 1 : -1, cx);
     }
-    if (m.kind === 'history') {
-      if (key === 'tab') return this.acceptPrompt(cx);
-      this.search.pick = step(m.pick, m.items.length, key === 'down' ? 1 : -1);
-      this.search.top = windowTop(m.top, this.search.pick, m.items.length, ROWS);
-      return cx.notify();
-    }
-    if (key === 'tab') {
-      if (m.kind === 'file') return this.acceptFile(m.items[m.pick], cx);
-      return this.complete(m.items[Math.max(m.pick, 0)], cx);
-    }
-    const by = key === 'down' ? 1 : -1;
-    if (m.kind === 'file') {
-      this.filePick = step(m.pick, m.items.length, by);
-      this.fileTop = windowTop(m.top, this.filePick, m.items.length, ROWS);
-    } else {
-      this.pick = step(m.pick, m.items.length, by);
-      this.pickText = this.text();
-      this.top = windowTop(m.top, this.pick, m.items.length, ROWS);
-    }
+    if (key === 'tab') return m.take(m.items[Math.max(m.pick, 0)], cx);
+    this.picks.move(m, key === 'down' ? 1 : -1);
     cx.notify();
+  }
+
+  // Ctrl+J: a line break, as in the terminal. The search for earlier prompts is one line:
+  // none is written into it.
+  newline(cx) {
+    if (this.search) return;
+    this.input.replace('\n');
+    this.changed(cx);
   }
 
   // Esc: closes what is open; else gives a pending prompt its "no"; else stops Claude.
@@ -458,8 +413,7 @@ export class Composer {
     if (this.search) return this.closeSearch(cx);
     const m = this.menu();
     if (m) {
-      if (m.kind === 'file') this.fileClosed = this.fileKey;
-      else this.closedAt = this.text();
+      this.picks.closed = m.id;
       return cx.notify();
     }
     this.v.escape(cx);
@@ -540,11 +494,9 @@ export class Composer {
     if (this.search && !text) return this.listKey('down', cx);
     if (!this.searchInput) {
       const input = InputState.new({ placeholder: 'Search earlier prompts…' });
+      // (Other words, another list: it starts from its first row.)
       input.on('change', (_e, cx) => {
-        if (!this.search) return;
-        this.search.pick = 0;
-        this.search.top = 0;
-        cx.notify();
+        if (this.search) cx.notify();
       });
       input.on('submit', (_e, cx) => this.acceptPrompt(cx));
       // While the field has the keyboard, the pane must not take its keys for the box.
@@ -562,7 +514,8 @@ export class Composer {
       this.searchInput = input;
     }
     this.searchInput.set_value(text);
-    this.search = { input: this.searchInput, pick: 0, top: 0 };
+    this.search = { input: this.searchInput };
+    this.picks.forget();
     this.picker = null;
     this.loadPrompts(cx);
     this.focus();
@@ -583,16 +536,13 @@ export class Composer {
     cx.notify();
   }
 
+  // (Its pick is never below the first row: a key pressed while the prompts were still
+  // coming found none to pick.)
   searchMenu() {
-    const items = promptsWith(this.earlier(), this.search.input.value());
-    // Never below the first: a key pressed while the prompts were still coming left -1.
-    const pick = Math.max(0, Math.min(this.search.pick, items.length - 1));
-    return {
-      kind: 'history',
-      items,
-      pick,
-      top: windowTop(this.search.top, Math.max(pick, 0), items.length, ROWS),
-    };
+    const words = this.search.input.value();
+    return this.listed('history', words, promptsWith(this.earlier(), words), 0, (item, cx) =>
+      this.acceptPrompt(cx, item)
+    );
   }
 
   // Puts an earlier prompt in the box, not sent: the list's pick, or `text`.
@@ -625,17 +575,24 @@ export class Composer {
     );
   }
 
-  // Shift+Tab: the next mode. `bypass: false` passes over the mode that asks nothing (a
-  // scripted step never lands there). Auto is a step only where the model in use takes
-  // it: asked of another, it is refused, the mode stays and the walk never gets past it.
-  cycleMode(cx, { bypass = true } = {}) {
-    const models = this.session.state.models ?? [];
+  // Whether auto mode is offered, in the walk and in the list alike: where the model in
+  // use takes it (before one is known: where any does), and Claude Code has not refused
+  // it for this model. Asked of another it is refused: the mode stays, and the walk
+  // would never get past it.
+  offersAuto() {
+    const s = this.session.state;
     const current = this.currentModel();
+    const taken = current
+      ? Boolean(current.supportsAutoMode)
+      : (s.models ?? []).some(m => m.supportsAutoMode);
+    return taken && !autoOff(s);
+  }
+
+  // Shift+Tab: the next mode. `bypass: false` passes over the mode that asks nothing (a
+  // scripted step never lands there).
+  cycleMode(cx, { bypass = true } = {}) {
     return this.v.setMode(
-      nextMode(shownMode(this.session.state), {
-        bypass,
-        auto: current ? Boolean(current.supportsAutoMode) : models.some(m => m.supportsAutoMode),
-      }),
+      nextMode(shownMode(this.session.state), { bypass, auto: this.offersAuto() }),
       cx
     );
   }
@@ -755,6 +712,14 @@ export class Composer {
 
   // -- sending --------------------------------------------------------------------------------
 
+  // Whether the box holds words for Claude, and nothing the pane would carry out itself
+  // on Enter: no "/" command (a part of a name is completed from the list), no "!" shell
+  // line, in what is typed or in a paste folded into it.
+  plain() {
+    const said = expandPastes(this.text(), this.pastes).trimStart();
+    return !said.startsWith('/') && !said.startsWith('!');
+  }
+
   // Enter. Whatever goes wrong here is said in the box's own line, never lost.
   async submit(cx) {
     // While earlier prompts are searched, "send" picks one: the draft underneath is not
@@ -777,15 +742,9 @@ export class Composer {
     if (token) {
       const key = `${this.v.cwd ?? ''}|${token.query}`;
       const items = this.fileLists.get(key);
-      if (key !== this.fileClosed && items?.length) {
-        const next = applyMention(
-          before,
-          token,
-          at,
-          items[
-            Math.min(key === this.fileKey ? this.filePick : 0, items.length - 1)
-          ]
-        );
+      const m = items?.length ? this.listed('file', key, items, 0) : null;
+      if (m) {
+        const next = applyMention(before, token, at, items[m.pick]);
         this.setText(next.text, cx, next.cursor);
         return;
       }
@@ -891,7 +850,7 @@ export class Composer {
   }
 
   clear(cx) {
-    this.closedAt = null;
+    this.picks.closed = null;
     this.files = [];
     this.past = null;
     this.pastes = new Map();
@@ -910,13 +869,18 @@ export class Composer {
     const texts = back.map(r => r.text).filter(Boolean);
     if (!texts.length) return;
     // Given back because the daemon died without a word: Claude Code may have carried
-    // the message out before it ended. Waking the conversation shows what it did.
-    if (back.some(r => r.maybeRan))
-      this.v.error =
-        'Back in the box, but it may have run already: Claude Code was cut off. Wake the conversation to see.';
+    // the message out before it ended. Waking the conversation shows what it did, and the
+    // line that says so stays while the message is in the box: woken or not, sending it
+    // again is still the person's to decide.
+    const risky = back.filter(r => r.maybeRan && r.text).map(r => r.text);
     const had = this.text();
     cx.timer.after(0, cx => {
       this.setText([...texts, ...(had ? [had] : [])].join('\n'), cx);
+      if (risky.length)
+        this.v.errorWhile(
+          'Back in the box, but it may have run already: Claude Code was cut off. Wake the conversation to see.',
+          () => risky.some(text => this.text().includes(text))
+        );
       cx.notify();
     });
   }
@@ -1036,7 +1000,7 @@ export class Composer {
       if (m.kind === 'history') {
         const more = item.split('\n').length - 1;
         return line
-          .on_click((_e, cx) => this.acceptPrompt(cx, item))
+          .on_click((_e, cx) => m.take(item, cx))
           .child(
             div()
               .flex_1()
@@ -1051,14 +1015,14 @@ export class Composer {
                 .flex_none()
                 .text_size(SIZE.tiny)
                 .text_color(t.dim)
-                .child(`+${more} ${more === 1 ? 'line' : 'lines'}`)
+                .child(`+${plural(more, 'line')}`)
             )
           );
       }
       if (m.kind === 'file') {
         const cut = item.replace(/\/$/, '').lastIndexOf('/');
         return line
-          .on_click((_e, cx) => this.acceptFile(item, cx))
+          .on_click((_e, cx) => m.take(item, cx))
           .child(
             icon(
               item.endsWith('/') ? 'folder' : item.startsWith('agent-') ? 'bot' : 'file',
@@ -1088,7 +1052,7 @@ export class Composer {
           );
       }
       return line
-        .on_click((_e, cx) => this.complete(item, cx))
+        .on_click((_e, cx) => m.take(item, cx))
         .child(
           div()
             .flex_none()
@@ -1281,27 +1245,23 @@ export class Composer {
     // Before the first turn says which model answers: the one asked for, as the list of
     // models resolves it, else the default's.
     const asked = s.session.asked ?? v.p.opts?.model ?? 'default';
-    const model = (
+    const model = modelName(
       s.session.pendingModel ??
-      s.session.modelUsed ??
-      s.session.model ??
-      s.settings?.model ??
-      (s.models ?? []).find(x => x.value === asked)?.resolvedModel ??
-      (asked === 'default' ? 'model' : asked)
-    )
-      .replace(/^claude-/, '')
-      .replace(/[@-]\d{8}$/, '')
-      .replace(/\[1m\]$/, '');
+        s.session.modelUsed ??
+        s.session.model ??
+        s.settings?.model ??
+        (s.models ?? []).find(x => x.value === asked)?.resolvedModel ??
+        (asked === 'default' ? 'model' : asked)
+    );
     // While earlier prompts are looked through, Enter picks one: nothing to send.
     const hasText =
       !this.search && (Boolean(this.text().trim()) || this.files.length > 0);
 
+    // (The mode in force is always among them, whatever the list of models says of it.)
     const modeRows = () =>
       Object.entries(MODES)
         .filter(
-          ([key]) =>
-            key !== 'dontAsk' &&
-            (key !== 'auto' || (s.models ?? []).some(x => x.supportsAutoMode))
+          ([key]) => key !== 'dontAsk' && (key !== 'auto' || key === modeKey || this.offersAuto())
         )
         .map(([key, def]) => ({
           key,
@@ -1368,38 +1328,16 @@ export class Composer {
       ? Math.min(1, s.usage.context / s.usage.window)
       : 0;
 
-    const field = div()
-      .id(`${v.key}-field`)
-      .w_full()
-      .key_context(BOX)
-      .on_action(ACTIONS.escape, (_e, cx) => this.escape(cx))
-      .on_action(ACTIONS.mode, (_e, cx) => this.cycleMode(cx))
-      .on_action(ACTIONS.prev, (_e, cx) => v.scrollKey('prev', cx))
-      .on_action(ACTIONS.next, (_e, cx) => v.scrollKey('next', cx))
-      .on_action(ACTIONS.top, (_e, cx) => v.scrollKey('top', cx))
-      .on_action(ACTIONS.bottom, (_e, cx) => v.scrollKey('bottom', cx))
-      .on_action(ACTIONS.details, (_e, cx) => v.toggleDetails(cx))
-      .on_action(ACTIONS.find, (_e, cx) => openFind(v, cx))
-      .on_action(ACTIONS.history, (_e, cx) => this.openSearch(cx))
-      .on_action(ACTIONS.newline, (_e, cx) => {
-        // The search for earlier prompts is one line: no break is written into it.
-        if (this.search) return;
-        this.input.replace('\n');
-        this.changed(cx);
-      })
-      .on_action(ACTIONS.background, (_e, cx) => cx.spawn(async cx => v.toBackground(null, cx)))
-      .on_action(ACTIONS.paste, (_e, cx) => {
-        const text = cx.read_from_clipboard?.();
-        cx.spawn(async cx => this.paste(cx, text));
-      })
+    const field = keyed(div().id(`${v.key}-field`).w_full().key_context(CONTEXTS.box), 'box', v)
       .child(
-        div()
-          .id(`${v.key}-field-list`)
-          .w_full()
-          .when(listContext, el => el.key_context(LIST))
-          .on_action(ACTIONS.up, (_e, cx) => this.listKey('up', cx))
-          .on_action(ACTIONS.down, (_e, cx) => this.listKey('down', cx))
-          .on_action(ACTIONS.tab, (_e, cx) => this.listKey('tab', cx))
+        keyed(
+          div()
+            .id(`${v.key}-field-list`)
+            .w_full()
+            .when(listContext, el => el.key_context(CONTEXTS.list)),
+          'list',
+          v
+        )
           .child(
             // While earlier prompts are looked through, their field stands in for the box's.
             this.search
@@ -1575,6 +1513,12 @@ export class Composer {
       : [];
     return v_flex()
       .w_full()
+      // A card over the box takes the room the box leaves: it is drawn again when the
+      // box grows or shrinks by itself (a line more typed is no frame of the pane).
+      .on_size_change((size, cx) => {
+        if (size.height !== this.tall && asking) cx.notify();
+        this.tall = size.height;
+      })
       .when(Boolean(suggestion), el =>
         el.child(
           h_flex()

@@ -2283,13 +2283,26 @@ function fromBridge(state, d, at) {
       if (d.maxTokens) state.usage.window = d.maxTokens;
       return;
     case 'bash_done': {
+      // (Said again behind a command read back from the session's file, which has what
+      // it printed and not how it ended: then without the output.)
       const row = state.byId.get(`bash:${d.out}`);
       if (row) {
-        row.stdout = d.stdout ?? '';
-        row.stderr = d.stderr ?? '';
+        row.stdout = d.stdout ?? row.stdout ?? '';
+        row.stderr = d.stderr ?? row.stderr ?? '';
         row.code = d.code ?? 0;
         row.ms = d.ms ?? 0;
         row.running = false;
+        touch(row);
+      }
+      return;
+    }
+    case 'for_message': {
+      // Claude Code cut a turn for a message sent now, no Stop of the person's: said by
+      // the daemon behind the line that says "interrupted", for a conversation read back
+      // from its file (live, the answer to Send now said so before the line came).
+      const row = state.byId.get(`int:${d.uuid}`);
+      if (row && !row.forMessage) {
+        row.forMessage = true;
         touch(row);
       }
       return;

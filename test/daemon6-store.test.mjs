@@ -217,3 +217,56 @@ test("an agent's steps under a call that has a row stand under it, as ever", () 
     ['deeper']
   );
 });
+
+// -- 4Q5 ------------------------------------------------------------------------------------------
+
+const fromFile = (uuid, content) => ({ type: 'user', uuid, message: { role: 'user', content } });
+
+test('a "!" command read back from the file says how it ended, as it did live', () => {
+  // The file has what the command printed and not how it ended: the daemon says that
+  // again behind it (`bash_done` without the output, which the file has).
+  const s = started();
+  put(s, 'h', fromFile('sh1', '<bash-input>make test</bash-input>'));
+  put(s, 'h', fromFile('out1', '<bash-stdout>2 failed</bash-stdout><bash-stderr>make: *** [test] Error 2</bash-stderr>'));
+  put(s, 'b', { type: 'bash_done', out: 'out1', code: 2, ms: 1300 });
+  const row = s.byId.get('bash:out1');
+  assert.deepEqual(
+    [row.stdout, row.stderr, row.code, row.ms, Boolean(row.running)],
+    ['2 failed', 'make: *** [test] Error 2', 2, 1300, false]
+  );
+  // Live it says what the command printed too, as ever.
+  const live = started();
+  put(live, 'u', { type: 'bash', uuid: 'sh2', out: 'out2', command: 'true' });
+  put(live, 'b', { type: 'bash_done', uuid: 'sh2', out: 'out2', stdout: 'fine', stderr: '', code: 0, ms: 5 });
+  const done = live.byId.get('bash:out2');
+  assert.deepEqual([done.stdout, done.stderr, done.code, done.running], ['fine', '', 0, false]);
+});
+
+const INTERRUPTED = fromFile('int1', [{ type: 'text', text: '[Request interrupted by user]' }]);
+const shows = (state, id) => {
+  const row = state.byId.get(id);
+  return row.forMessage ? 'Stopped for the message sent now' : 'Interrupted';
+};
+
+test('a turn that was cut for a message sent now says so when it is read back from the file', () => {
+  // (Live the answer to Send now says it; the file has only "[Request interrupted by user]".)
+  const s = started();
+  put(s, 'h', INTERRUPTED);
+  assert.equal(shows(s, 'int:int1'), 'Interrupted');
+  const rev = s.byId.get('int:int1').rev;
+  put(s, 'b', { type: 'for_message', uuid: 'int1' });
+  assert.equal(shows(s, 'int:int1'), 'Stopped for the message sent now');
+  assert.ok(s.byId.get('int:int1').rev > rev); // (its view is drawn again)
+  // A note about a line that is not among the rows changes nothing.
+  put(s, 'b', { type: 'for_message', uuid: 'nowhere' });
+  // Live, where the answer said it already, the daemon's note says nothing new.
+  const live = started();
+  put(live, 'c', stream({ type: 'message_start', message: { id: 'busy' } }));
+  put(live, 'c', {
+    type: 'control_response',
+    response: { subtype: 'success', request_id: 'r1', response: { send_now: 'stopped', still_queued: [] } },
+  });
+  put(live, 'c', { ...INTERRUPTED, uuid: 'int2' });
+  put(live, 'b', { type: 'for_message', uuid: 'int2' });
+  assert.equal(shows(live, 'int:int2'), 'Stopped for the message sent now');
+});

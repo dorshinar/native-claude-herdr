@@ -1902,6 +1902,20 @@ def noted(d):
     return sub in FALLBACKS
 
 
+# The daemon's own notes about one message of the conversation, which the message's row
+# shows and the session's file has no word of: how a "!" command of the person ended (the
+# file has what it printed), that a turn was cut for a message sent now and by no Stop
+# (the file has "interrupted"). Each names its message under the key given here, and is
+# said again behind that message when the conversation is read back: see turns_in.
+ABOUT_A_MESSAGE = {"bash_done": "out", "for_message": "uuid"}
+
+
+def about_a_message(d):
+    """Such a note as it is kept: (its message, the note without what the file has), or None."""
+    uuid = d.get(ABOUT_A_MESSAGE.get(d.get("type")) or "")
+    return (uuid, {k: v for k, v in d.items() if k not in ("stdout", "stderr")}) if uuid else None
+
+
 def turns_in(path, most=600):
     """The turns' ends a log has, and its notes that no file has (see noted), each with
     the conversation's message it came after: [(uuid, line, when)], oldest first. How a
@@ -1911,15 +1925,26 @@ def turns_in(path, most=600):
     left, before it starts that over, and writes each again behind its message
     (Daemon.replay_history). One that the log has twice (as it was said, and as it was
     read back) is taken once. A note said before a conversation's first message has no
-    message (None): it stands before them all (see Daemon.replay_history)."""
+    message (None): it stands before them all (see Daemon.replay_history). With them,
+    the daemon's own notes about a message (see ABOUT_A_MESSAGE), each with the
+    message it names."""
     found = {}
     last = None
+    marks = tuple(('"type":"%s"' % kind).encode() for kind in ABOUT_A_MESSAGE)
     try:
         with open(path, "rb") as f:
             for raw in f:
                 if b'"k":"b"' in raw[:48]:
                     if b'"type":"reset"' in raw and b'"resume":null' in raw:
                         last = None  # a new conversation: nothing so far is a message of it
+                    elif any(mark in raw for mark in marks):
+                        try:
+                            e = json.loads(raw)
+                            about = about_a_message(e["d"])
+                        except (ValueError, KeyError, TypeError, AttributeError):
+                            continue
+                        if about:
+                            found.setdefault((about[1]["type"], about[0]), (about[0], about[1], e.get("t")))
                     continue
                 # (Most lines are pieces of answers: passed over before they are parsed.)
                 if not (b'"k":"c"' in raw[:48] or b'"k":"h"' in raw[:48]) or b'"type":"stream_event"' in raw[:120]:
@@ -2197,6 +2222,7 @@ class Daemon:
         self.at_rest = False  # Claude Code said that it is idle, and nothing began since
         self.turn = False  # a turn is under way, or a message waits to begin one (see state_said)
         self.ahead = set()  # the person's messages handed to Claude Code that no turn has begun with, by uuid
+        self.cut_for = False  # Claude Code said that it cut the turn for a message sent now: its "interrupted" line is to come
         self.tells_state = False  # this Claude Code says itself when it works and when it rests
         self.last_said = None  # the uuid of the conversation's last message that the log has
         # (self.turns, above: how each turn ended and the notes no file has, as (the
@@ -2266,9 +2292,19 @@ class Daemon:
         # The daemon's last word is its last line: a thread that ends late (the branch
         # asked of git, a status line) adds nothing after it.
         if self.said_last:
-            return
+            return None
         data["type"] = kind
-        self.log.append("b", data)
+        return self.log.append("b", data)
+
+    def note_behind(self, kind, **data):
+        """A note about one message of the conversation (see ABOUT_A_MESSAGE): written,
+        and kept with how the turns ended, to be said again behind its message when
+        the conversation is read back from its file."""
+        at = self.note(kind, **data)
+        about = about_a_message(dict(data, type=kind))
+        if at and about:
+            self.turns.append((about[0], about[1], at))
+            del self.turns[:-600]
 
     # -- Claude -------------------------------------------------------------------------------
 
@@ -2346,7 +2382,7 @@ class Daemon:
         self.elsewhere = None
         self.fresh = not resume  # its file, once there, holds nothing the pane has seen
         self.at_rest = False
-        self.turn, self.ahead = False, set()
+        self.turn, self.ahead, self.cut_for = False, set(), False
         self.tells_state = False
         self.said = []
         self.said_since_model = False
@@ -2736,7 +2772,7 @@ class Daemon:
         what the running Claude Code last said of its limits and its goal."""
         after = {}
         for uuid, data, t in sorted(self.turns + self.said, key=lambda one: one[2] or 0):
-            after.setdefault(uuid, []).append(("c", data, t))
+            after.setdefault(uuid, []).append(("b" if data.get("type") in ABOUT_A_MESSAGE else "c", data, t))
         return after
 
     def replay_history(self, session_id, leaf=None, put=None, after=None):
@@ -2768,8 +2804,9 @@ class Daemon:
             put("h", e, limit=16000)
             for kind, data, t in (after or {}).pop(e.get("uuid"), ()):
                 # (A note the file has itself, as a terminal's conversation does, was
-                # read back with it: the stream says it by the file's own name.)
-                if not data.get("uuid") or data["uuid"] not in has:
+                # read back with it: the stream says it by the file's own name. One of
+                # the daemon's own names the message it is about.)
+                if kind == "b" or not data.get("uuid") or data["uuid"] not in has:
                     put(kind, data, t=t)
         if note == self.note and entries:
             # A daemon's start: what Claude Code says before the next message stands
@@ -3159,6 +3196,10 @@ class Daemon:
                         pass  # it asked for more, and Claude Code is being ended
                 sent.answer = resp
                 sent.answered.set()
+            # Send now's answer: Claude Code cut the turn for the message, and the line
+            # that says "interrupted" follows (read by what it says, as the pane reads it).
+            if isinstance(resp.get("response"), dict) and resp["response"].get("send_now") == "stopped":
+                self.cut_for = True
             # Not for the log: an answer nobody here asked for or still waits for (it may
             # be to a question for a sheet), and one the daemon or a sheet asked for.
             if not sent or not sent.shown:
@@ -3177,6 +3218,7 @@ class Daemon:
             # workflow runs in the background, for as long as that takes.)
             if not (self.ahead and self.tells_state):
                 self.turn = False
+            self.cut_for = False
             self.rested.set()
             # A turn after a rewind: the session's file now ends on the new branch.
             if msg.get("num_turns"):
@@ -3188,6 +3230,10 @@ class Daemon:
             threading.Thread(target=files_raw, args=(self.cwd, 30, True), daemon=True).start()
             changed = True
         at = self.log.append("c", msg)
+        if t == "user" and self.cut_for and msg.get("uuid") and first_text(msg.get("message")).startswith("[Request interrupted by user"):
+            # No Stop of the person's: said behind the line, for when the file is read back.
+            self.cut_for = False
+            self.note_behind("for_message", uuid=msg["uuid"])
         if t == "result" or noted(msg):
             # However it ended: a turn that failed or was stopped has a row too. And a
             # note that no file has (another model answered, a hook failed).
@@ -3536,7 +3582,7 @@ class Daemon:
             stdout, stderr, code = "", str(e), 127
         stdout = shrink(stdout, None, 30000)
         stderr = shrink(stderr, None, 30000)
-        self.note("bash_done", uuid=uid, out=out_uuid, stdout=stdout, stderr=stderr, code=code, ms=int((time.time() - started) * 1000))
+        self.note_behind("bash_done", uuid=uid, out=out_uuid, stdout=stdout, stderr=stderr, code=code, ms=int((time.time() - started) * 1000))
         try:
             for mid, text in ((uid, "<bash-input>%s</bash-input>" % command),
                               (out_uuid, "<bash-stdout>%s</bash-stdout><bash-stderr>%s</bash-stderr>" % (stdout, stderr))):

@@ -459,5 +459,105 @@ class AnAgentWhoseCallWasNotReadBack(unittest.TestCase):
         self.assertEqual({e["parent_tool_use_id"] for e in agent_lines(logged)}, {"toolu_agent"})
 
 
+def after(said, line):
+    """The lines of a log (in few words, see test_daemon4.what) from this one on."""
+    return said[said.index(line):]
+
+
+INTERRUPTED = "[Request interrupted by user]"
+
+
+class WhatAConversationReadBackSaysAsItSaidLive(unittest.TestCase):
+    """Two things a row said live and not once the conversation was read back from its
+    file, at a daemon's start or when the log started over: how a "!" command ended
+    ("exit 3", in red), and that a turn was cut for a message sent now and by no Stop of
+    the person's. The file has neither: the daemon says each again behind the message
+    it is about (4Q5)."""
+
+    def a_command_of_the_persons(self, slot):
+        talk = t4.Talk(slot)
+        d = talk.d
+        talk.turn()
+        d.handle({"op": "bash", "command": "echo printed; exit 3", "uuid": "sh1"})
+        self.assertTrue(tb.until(lambda: tb.notes(d, "bash_done") and not d.shells))
+        done = tb.notes(d, "bash_done")[0]
+        self.assertEqual((done["code"], done["stdout"]), (3, "printed\n"))
+        # Claude Code keeps what it was told of the command in its file with the next turn.
+        talk.begins()
+        first = talk.file.pop()
+        talk.file += [t4.entry("user", "sh1", "a1", "<bash-input>echo printed; exit 3</bash-input>"),
+                      t4.entry("user", done["out"], "sh1", "<bash-stdout>printed\n</bash-stdout><bash-stderr></bash-stderr>")]
+        talk.written(dict(first, parentUuid=done["out"]))
+        talk.answers()
+        talk.ends()
+        return talk, done
+
+    def test_how_a_command_of_the_persons_ended_is_said_again_when_the_log_starts_over(self):
+        talk, done = self.a_command_of_the_persons("d6q5a")
+        with t4.quiet():
+            self.assertTrue(talk.d.log_over())
+        lines = talk.lines()
+        said = [t4.what(e) for e in lines]
+        self.assertEqual(after(said, "h user " + done["out"])[:3], ["h user " + done["out"], "b bash_done sh1", "h user u2"])
+        # How it ended, and not what it printed: the file has that.
+        self.assertEqual(lines[said.index("b bash_done sh1")]["d"], {"type": "bash_done", "uuid": "sh1", "out": done["out"], "code": 3, "ms": done["ms"]})
+        # And once more, as often as the log starts over.
+        talk.turn()
+        with t4.quiet():
+            self.assertTrue(talk.d.log_over())
+        self.assertEqual([t4.what(e) for e in talk.lines()].count("b bash_done sh1"), 1)
+
+    def test_the_next_daemon_says_it_too(self):
+        talk, done = self.a_command_of_the_persons("d6q5b")
+        d = talk.d
+        kept = [(uuid, line) for uuid, line, _ in bridge.turns_in(d.log.path) if line.get("type") == "bash_done"]
+        self.assertEqual(kept, [(done["out"], {"type": "bash_done", "uuid": "sh1", "out": done["out"], "code": 3, "ms": done["ms"]})])
+        # (As a daemon's start reads it back.)
+        d.turns = bridge.turns_in(d.log.path)
+        lines = []
+        d.replay_history(talk.session, put=lambda kind, data, limit=None, t=None: lines.append("%s %s" % (kind, data.get("type") if kind == "b" else data.get("uuid"))),
+                         after=d.behind())
+        self.assertEqual(after(lines, "h " + done["out"])[:2], ["h " + done["out"], "b bash_done"])
+
+    def a_turn_cut(self, slot, send_now):
+        talk = t4.Talk(slot)
+        d, claude = talk.d, talk.claude
+        talk.turn()
+        talk.begins()
+        talk.says({"type": "system", "subtype": "init", "session_id": talk.session, "model": "claude-x", "capabilities": [bridge.SENDS_NOW]})
+        claude.deaf = True  # (the test says what Claude Code answers)
+        d.handle({"op": "user", "text": "now this", "uuid": "t2", "person": True})
+        d.handle({"op": "interrupt", "send_now": True, "message_uuid": "t2"} if send_now else {"op": "interrupt"})
+        tb.answer_to(d, claude, "interrupt", {"still_queued": [], "send_now": "stopped"} if send_now else {})
+        talk.says({"type": "user", "uuid": "int-1", "parent_tool_use_id": None, "message": {"role": "user", "content": [{"type": "text", "text": INTERRUPTED}]}})
+        talk.written(t4.entry("user", "int-1", "u2", INTERRUPTED))
+        talk.says({"type": "result", "subtype": "error_during_execution", "is_error": True, "uuid": "r-cut"},
+                  lifecycle("t2", "cancelled"), {"type": "system", "subtype": "session_state_changed", "state": "idle"})
+        return talk
+
+    def test_a_turn_cut_for_a_message_sent_now_says_so_behind_its_interrupted_line(self):
+        talk = self.a_turn_cut("d6q5c", send_now=True)
+        d = talk.d
+        said = [t4.what(e) for e in talk.lines()]
+        self.assertEqual(after(said, "c user int-1")[:3], ["c user int-1", "b for_message int-1", "c result error_during_execution"])
+        with t4.quiet():
+            self.assertTrue(d.log_over())
+        said = [t4.what(e) for e in talk.lines()]
+        self.assertEqual(after(said, "h user int-1")[:3], ["h user int-1", "b for_message int-1", "c result error_during_execution"])
+        # The next daemon reads it from this log, as it reads how the turns ended.
+        self.assertEqual([(uuid, line) for uuid, line, _ in bridge.turns_in(d.log.path) if line.get("type") == "for_message"],
+                         [("int-1", {"type": "for_message", "uuid": "int-1"})])
+
+    def test_a_stop_of_the_persons_says_nothing_of_a_message(self):
+        talk = self.a_turn_cut("d6q5d", send_now=False)
+        self.assertEqual(tb.notes(talk.d, "for_message"), [])
+        # Nor does a turn that ended by itself after a Send now that cut nothing
+        # (`delivering`), or one that begins after one that was cut.
+        talk = self.a_turn_cut("d6q5e", send_now=True)
+        talk.begins()
+        talk.says({"type": "user", "uuid": "int-2", "parent_tool_use_id": None, "message": {"role": "user", "content": [{"type": "text", "text": INTERRUPTED}]}})
+        self.assertEqual([note["uuid"] for note in tb.notes(talk.d, "for_message")], ["int-1"])
+
+
 if __name__ == "__main__":
     unittest.main()

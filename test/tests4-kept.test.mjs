@@ -186,6 +186,30 @@ test("what is written while the conversation's files are still being read is the
   assert.equal(app.file('draft-s'), 'written meanwhile');
 });
 
+test("a text taken back while the conversation's files are slow to be read still leaves its empty file: the old storage's text is not back at the next start", async () => {
+  const copy = app.copy();
+  copy.storage.setItem('draft:s', 'a draft sent long ago');
+  // The read takes its time (the app is busy): what is written meanwhile is done first.
+  const real = app.disk.readText.bind(app.disk);
+  app.disk.readText = async (...call) => {
+    for (let i = 0; i < 6; i += 1) await turn();
+    return real(...call);
+  };
+  copy.run(() => {
+    opened('s', cx, () => {});
+    // (Another pane of the conversation sends that draft: nothing is left of it.)
+    keep.setItem('draft:s', '');
+  });
+  await app.settled();
+  await turn();
+  assert.equal(app.file('draft-s'), '', 'an empty file says the old storage was taken over');
+  app.restart();
+  app.copy().run(() => opened('s', cx, () => {}));
+  await app.settled();
+  await turn();
+  assert.equal(keep.getItem('draft:s'), '');
+});
+
 test('a draft that goes on changing for longer than a lost call is given is still written one write at a time', async () => {
   const seen = writesAtOnce();
   keep.setItem('draft:s', 'one');

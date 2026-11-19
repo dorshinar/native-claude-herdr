@@ -2729,11 +2729,13 @@ class WhoElseIsOnTheConversation(unittest.TestCase):
         self.assertEqual((len(alive(d)), d.meta()["handed_off"]), (1, None))
 
     def test_the_processes_of_this_user_are_listed_with_their_arguments(self):
-        mine = self.process("one", "two words", "--three")
+        # (Where `ps` is asked, an argument with a space in it comes back as two.)
+        second = "two words" if os.path.isdir("/proc/self") else "two-words"
+        mine = self.process("one", second, "--three")
         found = dict(bridge.processes())
-        self.assertEqual(found[mine.pid][-3:], ["one", "two words", "--three"])
+        self.assertEqual(found[mine.pid][-3:], ["one", second, "--three"])
         self.assertIn(os.getpid(), found)
-        self.assertEqual(bridge.arguments_of(mine.pid)[-3:], ["one", "two words", "--three"])
+        self.assertEqual(bridge.arguments_of(mine.pid)[-3:], ["one", second, "--three"])
         mine.kill()
         mine.wait()
         self.assertEqual(bridge.arguments_of(mine.pid), [])
@@ -3036,6 +3038,176 @@ class WhatTheLogKeeps(unittest.TestCase):
             rid = claude.asked("set_model")[-1]["request_id"]
             d.on_message({"type": "control_response", "response": {"subtype": "error", "request_id": rid, "error": "set_model failed", "model": now}})
             self.assertEqual(d.opts.get("model"), kept, asked)
+
+
+# A daemon's process for the test below: it starts a stand-in for Claude Code that runs a
+# command the way a shell runs `(…) &`, the command's shell returns, and what it left
+# connects to the daemon's socket a moment later. Then the left one ends, and the
+# daemon collects it. Arguments: the mod folder, "adopt" or "plain", the socket's path.
+LEFT_BEHIND = ("import os,socket,sys,time\n"
+               "time.sleep(0.3)\n"  # the shell that started it returned at once
+               "s=socket.socket(socket.AF_UNIX)\ns.connect(sys.argv[-1])\ns.sendall(b'x')\ns.recv(1)\n")
+RUNS_AND_RETURNS = ("import subprocess,sys,time\n"
+                    "subprocess.Popen(['sh','-c','(\"$0\" -I -S -c \"$1\" \"$2\") & exit 0',sys.executable,%r,sys.argv[-1]],start_new_session=True).wait()\n"
+                    "time.sleep(20)\n" % LEFT_BEHIND)
+A_DAEMONS_PROCESS = """
+import json, os, socket, subprocess, sys, time
+sys.path.insert(0, sys.argv[1])
+import bridge
+adopts = bridge.adopt_orphans() if sys.argv[2] == "adopt" else False
+d = bridge.Daemon("p3s5" + sys.argv[2], {"cwd": os.getcwd()})
+d.adopts = adopts
+server = socket.socket(socket.AF_UNIX)
+server.bind(sys.argv[3])
+server.listen(2)
+server.settimeout(15)
+d.proc = subprocess.Popen([sys.executable, "-I", "-S", "-c", %r, sys.argv[3]], start_new_session=True)
+conn, _ = server.accept()
+conn.recv(1)
+pid = bridge.peer_pid(conn)
+out = {"me": os.getpid(), "adopts": adopts, "parents": bridge.parents_of(pid), "refused": d.from_claude(conn)}
+conn.sendall(b"x")  # it ends now
+conn.close()
+deadline = time.time() + 5
+while bridge.arguments_of(pid) and time.time() < deadline:
+    time.sleep(0.01)
+out["mine_to_collect"] = pid in (bridge.children_of_this_process() or [])
+for _ in range(3):
+    d.reap()
+    time.sleep(0.05)
+out["left_uncollected"] = pid in (bridge.children_of_this_process() or [])
+os.killpg(d.proc.pid, 9)
+out["claude_code"] = d.proc.wait()  # its own child is still its own to wait for
+print(json.dumps(out))
+""" % RUNS_AND_RETURNS
+
+
+class WhatACommandLeftBehind(unittest.TestCase):
+    """A child that a command of Claude Code left running with a plain `&`: once the
+    command's shell returned, its parents no longer lead to Claude Code."""
+
+    def daemon(self, how):
+        path = os.path.join(tempfile.mkdtemp(prefix="mc-test-peer-"), "sock")
+        done = subprocess.run([sys.executable, "-c", A_DAEMONS_PROCESS, MOD, how, path], capture_output=True, text=True, timeout=60,
+                              cwd=tempfile.mkdtemp(prefix="mc-test-cwd-"))
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        return json.loads(done.stdout.strip().split("\n")[-1])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "only Linux hands such children to the daemon")
+    def test_it_is_handed_to_the_daemon_and_so_refused_and_collected_when_it_ends(self):
+        out = self.daemon("adopt")
+        self.assertTrue(out["adopts"])
+        self.assertEqual((out["parents"][0], out["refused"]), (out["me"], True))
+        self.assertEqual((out["mine_to_collect"], out["left_uncollected"]), (True, False))
+        self.assertEqual(out["claude_code"], -9)
+
+    def test_without_that_it_belongs_to_nobody_here_and_passes(self):
+        # What macOS has, and what was so everywhere: said in the comment above from_claude.
+        out = self.daemon("plain")
+        self.assertEqual((out["adopts"], out["refused"]), (False, False))
+        self.assertNotIn(out["me"], out["parents"])
+
+    def test_a_daemon_on_a_thread_of_a_test_adopts_nothing(self):
+        with Served("p3s5t") as d:
+            self.assertFalse(d.adopts)
+
+
+class MoreOfTheFileSearch(unittest.TestCase):
+    def test_names_beyond_ascii_that_only_have_the_letters_do_not_stand_in_for_the_plain_ones(self):
+        names = ["x/a%db%dc-ñ.txt" % (i, i) for i in range(60)] + ["a-b-c.txt", "abXc.md", "deep/a_b_c.py"] + ["other%d.txt" % i for i in range(30)]
+        for limit in (40, 10, 70):
+            self.assertEqual(bridge.search_files(bridge.laid_out([n.encode() for n in names]), "abc", limit), ranked_as_before(names, "abc", limit), limit)
+        self.assertEqual(bridge.search_files(bridge.laid_out([n.encode() for n in names]), "abc", 40)[:3], ["abXc.md", "a-b-c.txt", "deep/a_b_c.py"])
+
+
+def stream(event, parent=None, **more):
+    return json.dumps({"s": 0, "t": 1, "k": "c", "d": dict({"type": "stream_event", "event": event, "parent_tool_use_id": parent}, **more)},
+                      separators=(",", ":")).encode()
+
+
+def piece(index, text, parent=None):
+    return stream({"type": "content_block_delta", "index": index, "delta": {"type": "text_delta", "text": text}}, parent)
+
+
+class ASnapshotOfACutOffAnswer(unittest.TestCase):
+    """A pane that opens reads the log without the pieces of finished messages. A message
+    that was stopped half-way has nothing but its pieces."""
+
+    def test_the_pieces_of_a_block_that_never_ended_stay(self):
+        start = lambda parent=None: stream({"type": "message_start", "message": {"id": "m"}}, parent)  # noqa: E731
+        block = lambda i, parent=None: stream({"type": "content_block_start", "index": i, "content_block": {"type": "text", "text": ""}}, parent)  # noqa: E731
+        end = lambda i, parent=None: stream({"type": "content_block_stop", "index": i}, parent)  # noqa: E731
+        stop = lambda parent=None: stream({"type": "message_stop"}, parent)  # noqa: E731
+        whole = b'{"s":0,"t":1,"k":"c","d":{"type":"assistant","message":{"content":[{"type":"text","text":"whole"}]}}}'
+        result = b'{"s":0,"t":1,"k":"c","d":{"type":"result","subtype":"error_during_execution"}}'
+        lines = [
+            b'{"s":0,"t":1,"k":"b","d":{"type":"bridge"}}',
+            # A first answer: one block that ended and came whole, one that was cut off by a Stop.
+            start(), block(0), piece(0, "done "), piece(0, "block"), end(0), whole,
+            block(1), piece(1, "cut "), piece(1, "off, with \"type\":\"content_block_stop\" in its words"), result,
+            # A subagent's message, cut off as well, between the two.
+            start("toolu_1"), block(0, "toolu_1"), piece(0, "the agent's half", "toolu_1"),
+            # One more turn, finished.
+            start(), block(0), piece(0, "second"), end(0), stream({"type": "message_delta", "delta": {}}), stop(), whole,
+            start("toolu_1"), block(0, "toolu_1"), piece(0, "the agent again", "toolu_1"), end(0, "toolu_1"), stop("toolu_1"),
+        ]
+        slot = a_slot("p3q2", [line + b"\n" for line in lines])
+        kept, _ = tail.snapshot_lines(os.path.join(slot, "events.jsonl"))
+        texts = [json.loads(line)["d"]["event"]["delta"]["text"] for line in kept if b'"content_block_delta"' in line]
+        self.assertEqual(texts, ["cut ", "off, with \"type\":\"content_block_stop\" in its words", "the agent's half"])
+        # Everything else is as it was: beginnings stay, the ends and the pieces of finished blocks go.
+        kinds = [json.loads(line)["d"].get("event", {}).get("type") or json.loads(line)["d"]["type"] for line in kept]
+        self.assertEqual(kinds, ["bridge", "message_start", "content_block_start", "assistant", "content_block_start",
+                                 "content_block_delta", "content_block_delta", "result", "message_start", "content_block_start",
+                                 "content_block_delta", "message_start", "content_block_start", "assistant", "message_start",
+                                 "content_block_start"])
+
+
+class TheSlotsStateFile(unittest.TestCase):
+    def test_two_that_write_it_at_once_do_not_share_a_file_on_the_way(self):
+        path = os.path.join(tempfile.mkdtemp(prefix="mc-test-state-"), "meta.json")
+        real, on_the_way = os.replace, []
+
+        def replace(a, b):
+            on_the_way.append(a)
+            return real(a, b)
+
+        with mock.patch.object(bridge.os, "replace", replace):
+            apart(lambda: bridge.write_json(path, {"by": "one"}), lambda: bridge.write_json(path, {"by": "two"}))()
+            bridge.write_json(path, {"by": "here"})
+        self.assertEqual(len(set(on_the_way)), 3)
+        self.assertEqual(bridge.read_json(path), {"by": "here"})
+        self.assertEqual(os.listdir(os.path.dirname(path)), ["meta.json"])
+
+    def test_a_hand_over_noted_from_outside_waits_for_a_daemon_that_is_just_ending(self):
+        slot = a_slot("p3h1")
+        bridge.write_json(os.path.join(slot, "meta.json"), {"session_id": "s", "state": "idle", "stopping": True})
+        lock = held(slot, fcntl.LOCK_EX)  # a daemon that was told to stop, and is ending Claude Code
+        answer = apart(lambda: said(bridge.cmd_handed, "p3h1"))
+        time.sleep(0.05)
+        self.assertIsNone(bridge.read_json(os.path.join(slot, "meta.json")).get("handed_off"))
+        lock.close()
+        self.assertEqual(answer(), [{"ok": True}])
+        self.assertEqual(bridge.read_json(os.path.join(slot, "meta.json"))["handed_off"], "terminal")
+        # One that takes longer to end: the pane is told, and may ask again.
+        slot = a_slot("p3h2")
+        bridge.write_json(os.path.join(slot, "meta.json"), {"session_id": "s", "stopping": True})
+        lock = held(slot, fcntl.LOCK_EX)
+        with mock.patch.object(bridge, "HANDED_WAIT_S", 0.05):
+            self.assertEqual(said(bridge.cmd_handed, "p3h2"), {"ok": False, "busy": True})
+        # One that lives says itself where its conversation is: answered at once, nothing written.
+        bridge.write_json(os.path.join(slot, "meta.json"), {"session_id": "s", "stopping": False})
+        self.assertEqual(said(bridge.cmd_handed, "p3h2"), {"ok": False})
+        lock.close()
+        self.assertIsNone(bridge.read_json(os.path.join(slot, "meta.json")).get("handed_off"))
+        self.assertEqual(said(bridge.cmd_handed, "p3h-none"), {"ok": False})
+        # A daemon says in the slot's file that it is ending, from the moment it is told to.
+        with Served("p3h3") as d:
+            d.started[-1].stays = True
+            self.assertFalse(d.meta()["stopping"])
+            bridge.talk("p3h3", {"op": "stop"}, timeout=10)
+            self.assertTrue(bridge.read_json(os.path.join(d.dir, "meta.json"))["stopping"])
+            d.started[-1].end(0)
 
 
 if __name__ == "__main__":

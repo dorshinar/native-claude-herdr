@@ -78,7 +78,9 @@ def read_json(path, default=None):
 
 
 def write_json(path, value):
-    tmp = "%s.%d.tmp" % (path, os.getpid())
+    # A name of its own for each writer: two threads of a daemon save its state at the
+    # same moment, and with one name between them the file came out as both.
+    tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(value, f)
     os.replace(tmp, path)
@@ -1200,7 +1202,9 @@ def search_files(raw, query, limit=40):
             score = 0 if low.startswith(q, base) else 1 if low.find(q, base, end) >= 0 else 2
             scored.append((score, end - start, name))
         at = low.find(q, end)
-    if len(scored) >= limit or not loose:
+    # (Enough means enough that hold it: a name beyond ASCII that only has the letters
+    # was scored above, and must not stand in for a shorter plain one that has them too.)
+    if len([1 for entry in scored if entry[0] < 3]) >= limit or not loose:
         return top()
     # Too few: the names that have the query's letters in order, among those that do not hold it.
     start = 0
@@ -1594,6 +1598,8 @@ class Daemon:
         self.left = read_json(os.path.join(self.dir, "meta.json"), {}) or {}
         self.elsewhere = None  # why Claude Code was not started: the conversation is open in a terminal
         self.said_unkept = False  # the pane was told that Claude Code did not keep the folder's trust
+        self.adopts = False  # what this daemon's descendants leave behind is handed to it (see adopt_orphans)
+        self.ended_before = set()  # children that were over at the last look, and not collected
         self.proc = None
         self.reader = None  # the thread that reads what the running Claude Code says
         self.starting = threading.RLock()  # held by whoever ends or starts Claude Code
@@ -1676,6 +1682,7 @@ class Daemon:
             "size": self.log.size, "seq": self.log.seq, "exit": self.exit, "opts": self.opts,
             "background": self.background, "scheduled": self.scheduled,
             "handed_off": self.handed_off or ("terminal" if self.elsewhere else None),
+            "stopping": self.stopping,
             "file": os.path.abspath(__file__),
         }
 
@@ -2430,6 +2437,22 @@ class Daemon:
         if reader and reader is not threading.current_thread():
             reader.join(3)
 
+    def reap(self):
+        """Collects the processes that were handed to this daemon (see adopt_orphans) and
+        have ended: nobody else will, and each would stay as a number that is used up.
+        The daemon's own children are waited for where they were started, and a wait
+        taken from them would lose what they ended with: so one is collected here only
+        when it has been over for two looks in a row, and is not Claude Code."""
+        over = set(pid for pid in children_of_this_process() or () if has_ended(pid))
+        proc = self.proc
+        for pid in over & self.ended_before:
+            if proc is None or pid != proc.pid:
+                try:
+                    os.waitpid(pid, os.WNOHANG)
+                except OSError:
+                    pass
+        self.ended_before = over
+
     def put_down(self):
         """Ends Claude Code for good and, when the conversation goes on elsewhere, says so
         right after Claude Code's own end. The command that stops the daemon does this and
@@ -2846,6 +2869,7 @@ class Daemon:
             if handoff and not self.goes_to:
                 self.goes_to = handoff
             self.stopping = True
+            self.save()  # the slot's file says that this daemon is ending: see cmd_handed
             self.ending.set()
             if not cmd.get("wait") and not handoff:
                 return {"ok": True}
@@ -2876,9 +2900,17 @@ class Daemon:
         command in a session and a process group of the command's own, so those say
         nothing. The pane's own senders come through herdr-core or ssh, never from here.
         A caller that is gone already is refused too: a sender waits for its answer, and
-        of one that left nothing can be read any more. A process that cut itself loose on
-        purpose (its parent ended, so it belongs to init) is not caught: this stops the
-        accident and the easy path, not a determined program of the same user."""
+        of one that left nothing can be read any more.
+
+        What this stops, and what it does not. On Linux the daemon has what its
+        descendants leave behind handed to itself (adopt_orphans), so a child left
+        running with `&`, or one that forked twice to be rid of its parent, still leads
+        here and is refused. On macOS there is no such call: once the command's shell
+        has returned, such a child belongs to launchd and passes. On both, a command
+        that has another service start a process is not caught, by design: tmux (its
+        server runs elsewhere), cron, at, `systemd-run --user`, launchctl, `hc run`,
+        ssh to this machine. This stops the accident and the easy path; a determined
+        program of the same user can do all the person can."""
         try:
             pid = peer_pid(conn)
         except Exception:
@@ -2976,6 +3008,8 @@ class Daemon:
             signal.signal(signal.SIGTERM, on_term)
             signal.signal(signal.SIGINT, on_term)
             signal.signal(signal.SIGHUP, on_term)
+            # (The same holds for this: it is the whole process's, for good.)
+            self.adopts = adopt_orphans()
         # The first start holds the lock from before the socket answers: a command that
         # comes at once (the pane sends as soon as the socket is there) waits for it.
         with self.starting:
@@ -2987,6 +3021,8 @@ class Daemon:
             self.ending.wait(1.0)
             if self.stopping:
                 break
+            if self.adopts:
+                self.reap()
             try:
                 seen = os.path.getmtime(os.path.join(self.dir, "seen"))
                 if seen > self.last_read:
@@ -2999,6 +3035,7 @@ class Daemon:
                 self.say("nobody has looked for %d s: stopping" % int(quiet))
                 break
         self.stopping = True
+        self.save()
         self.put_down()
         self.state = "stopped"
         self.note("bridge_exit")
@@ -3021,6 +3058,42 @@ class Daemon:
 
 # ---------------------------------------------------------------------------------------------
 # The short commands
+
+
+def adopt_orphans():
+    """Linux: has the children that this process's descendants leave behind handed to this
+    process instead of to init (PR_SET_CHILD_SUBREAPER), and says whether that is so.
+    A command of Claude Code that leaves a child running with `&` is then still in the
+    daemon's family when its shell has returned: see Daemon.from_claude. Such children
+    are collected when they end: see Daemon.reap. No other system has the call."""
+    if not sys.platform.startswith("linux"):
+        return False
+    try:
+        import ctypes
+        return ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) == 0
+    except Exception:
+        return False
+
+
+def children_of_this_process():
+    """The pids of this process's children as Linux lists them; None where it does not."""
+    out = []
+    try:
+        for task in os.listdir("/proc/self/task"):
+            with open("/proc/self/task/%s/children" % task) as f:
+                out += [int(pid) for pid in f.read().split()]
+    except (OSError, ValueError):
+        return None
+    return out
+
+
+def has_ended(pid):
+    """Whether a process is over and only waits to be collected."""
+    try:
+        with open("/proc/%d/stat" % pid, "rb") as f:
+            return f.read().rsplit(b")", 1)[1].split()[0] == b"Z"
+    except (OSError, IndexError):
+        return False
 
 
 def peer_pid(conn):
@@ -3159,6 +3232,31 @@ def talk(slot, cmd, timeout=130):
         buf += chunk
     s.close()
     return json.loads(buf.decode("utf-8")) if buf else {"ok": False, "error": "no answer"}
+
+
+HANDED_WAIT_S = 3.0  # a daemon that is just ending is waited for this long by `handed`
+
+
+def cmd_handed(slot):
+    """A terminal took a conversation whose daemon was gone already (no log line can say
+    so): the slot's state file says it, as after a daemon's own hand-over. A daemon that
+    lives says itself where its conversation is: its file is left alone. One that is
+    ending still holds the slot and writes that file last: waited for briefly, and when
+    it takes longer the answer says `busy`, so that the pane can ask again."""
+    path = os.path.join(slot_dir(slot), "meta.json")
+    deadline = time.time() + HANDED_WAIT_S
+    while slot_locked(slot):
+        if not (read_json(path) or {}).get("stopping"):
+            print(json.dumps({"ok": False}))
+            return
+        if time.time() >= deadline:
+            print(json.dumps({"ok": False, "busy": True}))
+            return
+        time.sleep(0.05)
+    meta = read_json(path)
+    if meta:
+        write_json(path, dict(meta, handed_off="terminal"))
+    print(json.dumps({"ok": bool(meta)}))
 
 
 def parse_flags(argv):
@@ -3308,13 +3406,7 @@ def main():
         meta = read_json(os.path.join(slot_dir(rest[0]), "meta.json"))
         print(json.dumps({"alive": bool(pid), "meta": meta, "log": os.path.exists(os.path.join(slot_dir(rest[0]), "events.jsonl"))}))
     elif cmd == "handed":
-        # A terminal took a conversation whose daemon was gone already (no log line can
-        # say so): the slot's meta says it, as after a daemon's own hand-over.
-        path = os.path.join(slot_dir(rest[0]), "meta.json")
-        meta = None if daemon_pid(rest[0]) or slot_locked(rest[0]) else read_json(path)
-        if meta:
-            write_json(path, dict(meta, handed_off="terminal"))
-        print(json.dumps({"ok": bool(meta)}))
+        cmd_handed(rest[0])
     elif cmd == "stop":
         try:
             print(json.dumps(talk(rest[0], {"op": "stop"}, timeout=10)))

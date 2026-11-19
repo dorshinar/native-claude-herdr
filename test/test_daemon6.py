@@ -6,6 +6,7 @@ Run: python3 -m unittest discover -s test -p 'test_*.py'
 """
 import json
 import os
+import re
 import tempfile
 import threading
 import time
@@ -604,6 +605,112 @@ class WhatALogThatStartsOverKeeps(unittest.TestCase):
             f.write(b'\n{"s":2,"t":2,"k":"b","d":{"uuid":"x","out":"y","code":1,"ms":2,"type":"bash_done"}}\n')
             f.write(b'{"s":3,"t":3,"k":"b","d":{"out":"half","type":"bash_done","stdout":"it printed')
         self.assertEqual(bridge.turns_in(log), [("y", {"uuid": "x", "out": "y", "code": 1, "ms": 2, "type": "bash_done"}, 2)])
+
+
+PROTOCOL = os.path.join(tb.HERE, "..", "ref", "protocol")
+# Messages that carry no session id in the protocol's schemas, and are messages all the same.
+WITHOUT_AN_ENVELOPE = ("user", "control_request", "control_response", "control_cancel_request", "keep_alive", "transcript_mirror")
+
+
+def schemas(family):
+    """The names the protocol's schemas have in one family (ref/protocol/<family>.<name>.txt), with each one's text."""
+    found = {}
+    for name in os.listdir(PROTOCOL):
+        if name.startswith(family + ".") and name.endswith(".txt"):
+            with open(os.path.join(PROTOCOL, name), encoding="utf-8") as f:
+                found[name[len(family) + 1:-len(".txt")]] = f.read()
+    return found
+
+
+def messages_of_the_protocol():
+    """Every kind of message Claude Code may write, as the table names kinds: each system
+    subtype, and each type that is a whole message (it carries the session's id, or is
+    one of the few that go without)."""
+    return {"c system " + sub for sub in schemas("system")} | \
+           {"c " + name for name, text in schemas("type").items() if "session_id:" in text or name in WITHOUT_AN_ENVELOPE}
+
+
+def lines_of_the_daemon():
+    """Every kind of line the daemon writes of its own, and of what the pane sent: read from its source."""
+    with open(os.path.join(tb.MOD, "bridge.py"), encoding="utf-8") as f:
+        source = f.read()
+    own = set(re.findall(r'\bnote\("(\w+)"', source)) | set(re.findall(r'put\("b", \{"type": "(\w+)"', source))
+    sent = set(re.findall(r'log\.append\("u", \{"type": "(\w+)"', source))
+    return {"b " + kind for kind in own} | {"u " + kind for kind in sent}
+
+
+class EveryKindOfLineIsNamed(unittest.TestCase):
+    """What becomes of a log line when the log starts over is said in one table, by the
+    line's kind (bridge.KEPT). There were three lists and some lines written by hand, and
+    a kind that nobody had put in any was lost without a word: the usage limits and the
+    goal, then "Model changed" and the hooks' warnings. Every message of the protocol
+    and every line of the daemon's own is held against the table here: a new one fails
+    until somebody has said what becomes of it (4H4)."""
+
+    WAYS = ("LAST", "ANSWER", "EACH", "TOPIC", "NOW", "FILE", "OVER")
+
+    def test_every_message_of_the_protocol_is_named(self):
+        protocol = messages_of_the_protocol()
+        self.assertGreater(len(protocol), 95)  # (69 system subtypes and some thirty types)
+        self.assertEqual(sorted(protocol - set(bridge.KEPT)), [])
+
+    def test_every_line_of_the_daemons_own_is_named(self):
+        own = lines_of_the_daemon()
+        self.assertTrue({"b spawn", "b bash_done", "b bridge", "u user", "u control_request"} <= own, sorted(own))
+        self.assertEqual(sorted(own - set(bridge.KEPT)), [])
+
+    def test_nothing_is_named_that_is_no_kind_of_line(self):
+        requests = {"u control_request " + sub for sub in schemas("control")}
+        types = {"c " + name for name in schemas("type")}
+        known = messages_of_the_protocol() | lines_of_the_daemon() | requests | types
+        self.assertEqual(sorted(set(bridge.KEPT) - known), [])
+
+    def test_each_goes_one_of_the_seven_ways(self):
+        ways = {getattr(bridge, name) for name in self.WAYS}
+        self.assertEqual(len(ways), 7)
+        for kind, how in bridge.KEPT.items():
+            self.assertIn(how({}) if callable(how) else how, ways, kind)
+
+    def test_a_line_is_known_by_whose_it_is_its_type_and_what_tells_its_kind_apart(self):
+        named = [bridge.kept(kind, d) for kind, d in (
+            ("b", {"type": "spawn"}), ("c", {"type": "system", "subtype": "init"}), ("c", {"type": "result", "subtype": "success"}),
+            ("u", {"type": "control_request", "request": {"subtype": "set_model"}}),
+            ("u", {"type": "control_request", "request": {"subtype": "interrupt"}}),
+            ("c", {"type": "system", "subtype": "ui_status", "plugin": "word-count"}),
+            ("c", {"type": "rate_limit_event", "rate_limit_info": {"rateLimitType": "five_hour"}}),
+            ("c", {"type": "system", "subtype": "hook_response", "outcome": "error"}),
+            ("c", {"type": "system", "subtype": "hook_response", "outcome": "success"}),
+            ("c", {"type": "system", "subtype": "one_that_is_new"}), ("c", {"type": "one_that_is_new"}), ("b", {"type": "result"}))]
+        self.assertEqual(named, [
+            (bridge.LAST, "b spawn"), (bridge.LAST, "c system init"), (bridge.EACH, "c result"),
+            (bridge.LAST, "u control_request set_model"), (bridge.OVER, "u control_request"),
+            (bridge.LAST, "c system ui_status word-count"), (bridge.TOPIC, "c rate_limit_event five_hour"),
+            (bridge.EACH, "c system hook_response"), (bridge.OVER, "c system hook_response"),
+            # One that nobody has named is of the moment.
+            (bridge.OVER, "c system one_that_is_new"), (bridge.OVER, "c one_that_is_new"), (bridge.OVER, "b result")])
+
+    def test_a_log_that_started_over_holds_what_the_table_says_and_nothing_of_the_moment(self):
+        talk = t5.course("d6h4d")
+        d = talk.d
+        d.handle({"op": "control", "request": {"subtype": "set_permission_mode", "mode": "plan"}})
+        tb.answer_to(d, talk.claude, "set_permission_mode", {"mode": "plan"})
+        talk.says({"type": "system", "subtype": "status", "status": None, "permissionMode": "plan"})
+        with t4.quiet():
+            self.assertTrue(d.log_over())
+        tb.answer_to(d, talk.claude, "get_context_usage", {"totalTokens": 1234, "maxTokens": 200000})
+        after = [e for e in talk.lines() if e["k"] != "h"]
+        ways = {}
+        for e in after:
+            how, name = bridge.kept(e["k"], e["d"])
+            ways.setdefault(how, set()).add(bridge.kind_of(e["k"], e["d"]))
+        self.assertNotIn(bridge.OVER, ways)
+        # What the daemon says anew, as it is now: all of it, written by hand in log_over.
+        self.assertEqual(ways[bridge.NOW], {kind for kind, how in bridge.KEPT.items() if how == bridge.NOW})
+        self.assertEqual(ways[bridge.TOPIC], {"c rate_limit_event", "c active_goal"})
+        self.assertEqual(ways[bridge.EACH], {"c result"})
+        self.assertEqual(ways[bridge.ANSWER], {"c control_response"})
+        self.assertTrue({"b spawn", "b settings", "b branch", "u control_request initialize", "c system init", "c system ui_status"} <= ways[bridge.LAST])
+        self.assertEqual(ways[bridge.FILE], {"b history_begin", "b history_end"})
 
 
 if __name__ == "__main__":

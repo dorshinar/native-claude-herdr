@@ -446,6 +446,7 @@ export class Session extends Deadlines {
     this.generation = 0; // the newest loop's number: an older one ends when it wakes
     this.phase = null; // where the loop is, in words: for the stats and "/status", not for the code (`at`)
     this.firstRead = false; // the log's start is on its way: megabytes, which `stall` gives their time
+    this.phases = []; // [phase, when] as the loop came to each (`at`)
     this.patience = null; // how long the read of the log's start may take (null: FIRST_READ_MS)
     this.catchUp = null; // how large a piece of the past is asked for (null: nothing ran out of time yet)
     this.behind = false; // the log holds more of the past than was read so far
@@ -695,6 +696,9 @@ export class Session extends Deadlines {
   // (`firstRead`: `stall` gives that read its time). Said together wherever the loop
   // moves on, so that the two never differ.
   at(phase, firstRead = false) {
+    // (When the loop came to each phase, for the pane's record of how it opened: the
+    // first forty.)
+    if (phase !== this.phase && this.phases.length < 40) this.phases.push([phase, Date.now()]);
     this.phase = phase;
     this.firstRead = firstRead;
   }

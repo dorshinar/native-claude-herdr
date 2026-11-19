@@ -155,8 +155,21 @@ class AnAgentFullOfPictures(unittest.TestCase):
             self.assertEqual([part["source"].get("path") for part in bare if part["type"] == "image"], [None, None, None])
         # A line with no picture is the line; text that only looks like one is left to whoever reads it.
         for raw in (b'{"type":"user","message":{"content":"plain"}}', b'{"source":{"type":"text","data":"' + b"not base64! " * 200 + b'"}}',
-                    b'{"source":{"type":"base64","data":"' + b"A" * 2000, b'{"source":{"url":"https://x"},"data":"' + b"A" * 2000 + b'"}'):
+                    b'{"source":{"type":"base64","data":"' + b"A" * 2000, b'{"content":"' + b"A" * 2000 + b'","text":"say \\"data\\":\\"' + b"A" * 2000 + b'\\""}'):
             self.assertEqual(bridge.pictures_out(raw), raw)
+
+    def test_the_copy_the_tool_keeps_of_a_picture_goes_too(self):
+        # (2.1.328 writes a picture that was read twice into the answer's line: for Claude, and as what the tool gave.)
+        e = shot(1, size=6000)
+        text = e["message"]["content"][0]["content"][0]["source"]["data"]
+        e["toolUseResult"] = {"type": "image", "file": {"base64": text, "type": "image/png", "originalSize": 4500, "dimensions": {"originalWidth": 1280}}}
+        raw = json.dumps(e, separators=(",", ":")).encode()
+        got = json.loads(bridge.pictures_out(raw))
+        self.assertLess(len(bridge.pictures_out(raw)), 600)
+        self.assertEqual(got["toolUseResult"], {"type": "image", "file": {"base64": "", "type": "image/png", "originalSize": 4500, "dimensions": {"originalWidth": 1280}}})
+        self.assertEqual(got["message"]["content"][0]["content"][0]["source"], {"type": "base64", "media_type": "image/png", "data": "", "bytes": 4500})
+        # Base64 under the name outside a picture's own part (what a server's tool gave) is emptied, with no size made up.
+        self.assertEqual(bridge.pictures_out(b'{"source":{"url":"https://x"},"data":"' + b"A" * 2000 + b'"}'), b'{"source":{"url":"https://x"},"data":""}')
 
     def test_a_picture_taken_out_already_keeps_its_size_and_its_file(self):
         # (The log shrinks what it writes: a second time over the same picture said 0 bytes and lost its file.)

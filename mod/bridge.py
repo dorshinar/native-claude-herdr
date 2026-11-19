@@ -565,36 +565,44 @@ def blob_of(data, media_type, blobs):
 
 MEDIA_TYPE = re.compile(rb'"media_type":"([^"\\]*)"')
 BASE64 = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="
+PICTURE_NAMES = (b'"data":"', b'"base64":"')
 
 
 def pictures_out(raw, blobs=None):
     """A line of a session's file with the bytes of its pictures and documents taken out
-    before it is read as JSON: each as `shrink` leaves it (emptied, its size noted;
-    with `blobs`, the file that keeps its bytes named). A screenshot is a megabyte or
-    more of base64 in its line, and nothing that reads an agent's file shows it from
-    there. Found as Claude Code writes one (`"source":{…"data":"…"…}`, its parts in
-    any order, no object inside it), by looking for those few bytes: the megabytes
-    between them are passed over, not read letter by letter."""
-    at = raw.find(b'"source":{')
-    if at < 0:
-        return raw
+    before it is read as JSON. A screenshot is a megabyte or more of base64 in its
+    line, twice (2.1.328: in the answer as the API has it, `"source":{…"data":"…"…}`,
+    and in what the tool gave, `"file":{"base64":"…"…}`), and nothing that reads an
+    agent's file shows it from there. Found by the few bytes before it, so that the
+    megabytes are passed over and not read letter by letter: long base64 text under
+    one of the two names. In a `source` it is left as `shrink` leaves it (emptied,
+    its size noted; with `blobs`, the file that keeps its bytes named); anywhere else
+    it is emptied."""
+    found = []
+    for name in PICTURE_NAMES:
+        at = raw.find(name)
+        while at >= 0:
+            begins = at + len(name)
+            ends = raw.find(b'"', begins)
+            # (Base64 text of some length: anything else named so is left to whoever reads the line.)
+            if ends - begins >= 1000 and not raw[begins:ends].translate(None, BASE64):
+                found.append((begins, ends))
+            at = raw.find(name, max(begins, ends))
     out = []
     done = 0
-    while at >= 0:
-        end = raw.find(b"}", at)
-        data = raw.find(b'"data":"', at, end) + 8 if end > 0 else 7
-        close = raw.find(b'"', data, end) if data > 7 else -1
-        # (Base64 text of some length: anything else named so is left to whoever reads the line.)
-        if close - data >= 1000 and not raw[data:close].translate(None, BASE64):
-            noted = b'","bytes":%d' % ((close - data) * 3 // 4)
+    for begins, ends in sorted(found):
+        noted = b'"'
+        source = raw.rfind(b'"source":{', max(0, begins - 400), begins)
+        if source >= 0 and raw.startswith(PICTURE_NAMES[0], begins - len(PICTURE_NAMES[0])) and not re.search(rb"[{}]", raw[source + 10:begins]):
+            noted += b',"bytes":%d' % ((ends - begins) * 3 // 4)
             if blobs:
-                media = MEDIA_TYPE.search(raw, at, data) or MEDIA_TYPE.search(raw, close, end)
-                kept = blob_of(raw[data:close], media.group(1).decode("utf-8", "replace") if media else "", blobs)
+                close = raw.find(b"}", ends)
+                media = MEDIA_TYPE.search(raw, source, begins) or MEDIA_TYPE.search(raw, ends, max(ends, close))
+                kept = blob_of(raw[begins:ends], media.group(1).decode("utf-8", "replace") if media else "", blobs)
                 if kept:
                     noted += b',"path":' + json.dumps(kept).encode("utf-8")
-            out += [raw[done:data], noted]
-            done = close + 1
-        at = raw.find(b'"source":{', max(at + 10, close))
+        out += [raw[done:begins], noted]
+        done = ends + 1
     return b"".join(out + [raw[done:]]) if out else raw
 
 

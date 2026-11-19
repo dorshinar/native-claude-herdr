@@ -57,6 +57,12 @@ const TAKEN = {
 };
 const verbs = far => far.hc.map(args => args[0]);
 
+// How a log ends when the conversation went on in a terminal.
+const HANDED_OVER = [
+  { s: 9001, t: 1, k: 'b', d: { type: 'exit', code: 143 } },
+  { s: 9002, t: 1, k: 'b', d: { type: 'handed_off', to: 'terminal', session_id: 'S' } },
+  { s: 9003, t: 1, k: 'b', d: { type: 'bridge_exit' } },
+];
 const ASLEEP = {
   alive: false,
   log: true,
@@ -316,6 +322,30 @@ test("a conversation on another machine: every call runs there, and the start ca
   // Sent a moment too early, then again to the socket it waits for.
   assert.deepEqual(far.asked.filter(a => a.op === 'user').map(a => a.waitSock), [undefined, 20]);
   s.close();
+});
+
+test('a pane made to resume a conversation, opened again when its slot has one of its own and no daemon: nothing is started', async () => {
+  for (const [how, ending, handed] of [
+    ['asleep', [line('b', { type: 'bridge_exit' })], false],
+    ['in a terminal', HANDED_OVER, true],
+  ]) {
+    const far = farSide({
+      daemon: 'dead',
+      bridge: { ensure: START, status: () => (far.daemon === 'dead' ? ASLEEP : AWAKE) },
+      tail: call => (call.offset === 0 ? piece(0, [INIT, said('since'), ...ending], { alive: false }) : new Promise(() => {})),
+    });
+    // (An app start, a save of the mod: the pane is made again with the props it had.)
+    const s = new Session({ slot: 't', machine: null, cwd: '/w', resume: 'R' });
+    s.run(context());
+    await until(`it sleeps (${how})`, () => s.link === 'stopped');
+    assert.deepEqual(far.ran(), ['status t'], how);
+    assert.deepEqual(far.hc, [], how);
+    assert.equal(s.handedOff, handed, how);
+    // The person's message wakes the slot's own conversation, not the prop's.
+    await s.user({ text: 'go on', takeBack: true });
+    assert.equal(far.ran().find(call => call.startsWith('ensure')), 'ensure t --cwd /w', how);
+    s.close();
+  }
 });
 
 test('a daemon that was just started is given time: its first read waits, "not alive" is not believed yet', async () => {
@@ -822,6 +852,38 @@ test('a daemon that is ending takes no message: it is sent again from here once 
     [sent, sent, sent] // refused, nobody there, taken
   );
   assert.equal(taken, 2);
+});
+
+test('a message sent while the daemon ends for a terminal starts nothing beside it; the next one, sent on purpose, brings the conversation back', async () => {
+  // Enter was pressed while /terminal (in this pane or another of the slot) was ending
+  // the daemon: the box sends it as the person's own message, which may take a
+  // conversation back from a terminal. This one was not meant to.
+  const handed = { ...ASLEEP, meta: { ...ASLEEP.meta, handed_off: 'terminal' } };
+  let taken = 0;
+  const far = farSide({
+    bridge: { ensure: START, status: () => (far.daemon === 'dead' ? handed : AWAKE) },
+    ops: {
+      user() {
+        if ((taken += 1) > 1) return { ok: true };
+        far.daemon = 'dead';
+        return GOING;
+      },
+    },
+  });
+  const s = new Session({ slot: 't', machine: null, cwd: '/w' });
+  let failed = null;
+  s.user({ text: 'one more thing', takeBack: true }).catch(e => (failed = e));
+  await settled();
+  s.tick(Date.now() + 2000); // the pane's clock
+  await until('it was refused', () => failed !== null);
+  assert.match(failed.message, /in a terminal/);
+  assert.equal(far.started(), false);
+  assert.deepEqual(far.hc, []);
+  assert.equal(s.handedOff, true);
+  // Enter again: the person saw where the conversation is.
+  await s.user({ text: 'one more thing', takeBack: true });
+  assert.equal(far.started(), true);
+  assert.equal(s.handedOff, false);
 });
 
 test('a daemon that does not end is asked once more, and then its word is the answer', async () => {

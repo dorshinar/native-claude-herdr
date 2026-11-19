@@ -46,10 +46,22 @@ test('asleep: a dead daemon with a log and a conversation, however it ended', as
     [{ alive: false, log: false, meta: { state: 'stopped', session_id: 'S' } }, false],
     [{ alive: false, log: true, meta: { state: 'stopped', session_id: null } }, false],
     [{ alive: false, log: true, meta: null }, false],
+    // It went on in a terminal: never started beside that one, with its log gone too
+    // (old logs are tidied away) and whatever conversation the pane was made to resume.
+    [{ alive: false, log: false, meta: { session_id: 'S', handed_off: 'terminal' } }, true, true],
+    [{ alive: false, log: true, meta: { session_id: 'S', handed_off: 'terminal' } }, true, true],
+    // A daemon that still runs holds the slot, whatever it wrote of a hand-over under way.
+    [{ alive: true, log: true, meta: { session_id: 'S', handed_off: 'terminal' } }, false, false],
   ];
-  for (const [status, want] of cases) {
-    farSide({ status });
-    assert.equal(await session().asleep(), want, JSON.stringify(status));
+  for (const [status, want, marked = false] of cases) {
+    for (const resume of [undefined, 'R']) {
+      farSide({ status });
+      const s = session({ resume });
+      // (A slot without a conversation is what a `resume` prop is for: started.)
+      const unused = resume && !status.meta?.session_id;
+      assert.equal(await s.asleep(), unused ? false : want, JSON.stringify({ status, resume }));
+      assert.equal(s.marked, marked, JSON.stringify(status));
+    }
   }
 });
 
@@ -63,10 +75,27 @@ test('asleep is asked every time, and an answer that fails is not a "no"', async
   await assert.rejects(() => session().asleep());
 });
 
-test('a pane told to resume a conversation does not ask whether it sleeps', async () => {
-  const calls = farSide({ status: { alive: false, log: true, meta: { session_id: 'S' } } });
-  assert.equal(await session({ resume: 'R' }).asleep(), false);
-  assert.deepEqual(calls, []);
+test('a pane told to resume a conversation asks first: the prop counts only while the slot has none of its own', async () => {
+  // The slot has one (a first turn, /clear, /resume since the pane was made): the prop
+  // is the past. Its daemon gone, the conversation sleeps like any other.
+  let calls = farSide({ status: { alive: false, log: true, meta: { session_id: 'S' } } });
+  const used = session({ resume: 'R' });
+  assert.equal(await used.asleep(), true);
+  assert.deepEqual(calls.filter(c => c !== 'boot'), ['status']);
+  assert.equal(used.resume, null);
+  // Its daemon runs: the pane joins it, and asks for no other conversation.
+  farSide({ status: { alive: true, log: true, meta: { session_id: 'S' } } });
+  const running = session({ resume: 'R' });
+  assert.equal(await running.asleep(), false);
+  assert.equal(running.resume, null);
+  // A slot nobody used yet: the prop's conversation is what the pane starts.
+  for (const meta of [null, {}, { session_id: null }]) {
+    calls = farSide({ status: { alive: false, log: false, meta } });
+    const fresh = session({ resume: 'R' });
+    assert.equal(await fresh.asleep(), false, JSON.stringify(meta));
+    assert.equal(fresh.resume, 'R');
+    assert.deepEqual(calls.filter(c => c !== 'boot'), ['status']);
+  }
 });
 
 test('revive: false leaves a dead daemon dead', async () => {

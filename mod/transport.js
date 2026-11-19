@@ -336,7 +336,8 @@ export class Session {
     return this.guard(new Promise(() => {}), ms, 'a pause').catch(() => {});
   }
 
-  // Waits until the slot's daemon has ended: a few seconds at most.
+  // Waits until the slot's daemon has ended: a few seconds at most. What `status` said
+  // of the slot then, or null when the daemon is still there.
   async untilGone() {
     for (let asked = 0; asked < 8; asked += 1) {
       await this.nap(1000);
@@ -345,8 +346,9 @@ export class Session {
         10000,
         'status'
       ).catch(() => null);
-      if (status?.alive === false) return;
+      if (status?.alive === false) return status;
     }
+    return null;
   }
 
   // The conversation went on in a terminal. The daemon's log says so from the hand-over
@@ -406,7 +408,6 @@ export class Session {
   // terminal) stays asleep when its pane opens: the log is shown as it was left, and the
   // first message wakes it. Asked once per pane; anything else is started.
   async asleep() {
-    if (this.resume) return false;
     // Asked at every connect (after a lost link too, each morning): a pane never starts
     // Claude Code by itself for a conversation that has no process, however its daemon
     // ended. An answer that does not come is not a "no": the caller tries again.
@@ -415,10 +416,17 @@ export class Session {
       10000,
       'status'
     );
+    const own = Boolean(status.meta?.session_id);
+    // The conversation a pane was made to resume (its `resume` prop) is for a slot that
+    // has none yet. The prop is there again at every app start and every save of the
+    // mod: by then the slot has its own (that one, or what /clear or /resume made of
+    // it), which may sleep or be in a terminal, and is not to be started or replaced.
+    if (own) this.resume = null;
     this.marked = status.alive === false && status.meta?.handed_off === 'terminal';
-    return (
-      status.alive === false && status.log !== false && Boolean(status.meta?.session_id)
-    );
+    // (In a terminal: asleep here even when its log is gone, tidied after ten days.)
+    if (this.marked) return true;
+    if (this.resume) return false;
+    return status.alive === false && status.log !== false && own;
   }
 
   // /terminal found no daemon: none is there to write in the log where the conversation
@@ -731,12 +739,18 @@ export class Session {
     // A daemon that is ending takes nothing that would start Claude Code, and says so.
     // Once it is gone the same command starts a new one: it is sent again from here,
     // once, instead of being left to the person.
+    let ended = false;
     if (reply.ok === false && GOING.test(reply.error ?? '')) {
-      await this.untilGone();
+      const left = await this.untilGone();
+      // It ended for a terminal (the log's word of that may not be read yet).
+      if (left?.meta?.handed_off === 'terminal') this.handedOff = true;
+      ended = true;
       reply = await once(timeout);
     }
     if (reply.dead && !revive) return reply;
-    if (reply.dead && this.handedOff && !takeBack)
+    // (`ended`: sent before the hand-over was known here, so not meant to take the
+    // conversation back, whatever it was sent as. The next message is.)
+    if (reply.dead && this.handedOff && (!takeBack || ended))
       throw new Error(
         'this conversation is in a terminal: a message here brings it back (quit Claude there first)'
       );

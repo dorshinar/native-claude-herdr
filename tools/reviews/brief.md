@@ -24,8 +24,11 @@ reached over ssh (or on the Mac itself).
     with `sheets.js` / `screens.js` / `screens-text.js` adding to it, `asks.js` permission
     and question cards, `find.js` / `findbar.js`, `format.js` every formatter,
     `markdown.js`, `highlight.js`, `mermaid*.js`, `states.js`, `notes.js`, `ui.js`,
-    `transport.js` (talking to the daemon: `Session.ask` / `Session.far`).
-  - `agent.js` + `standin.js`: the pane as one of Herdr's agents. Herdr lists a terminal
+    `transport.js` (talking to the daemon: `Session.ask` / `Session.far`), `keyboard.js`
+    (where the keyboard is, for one pane: the one place every key rule asks), `quote.js`
+    (quote into the box).
+  - `agent.js` + `standin.js` (+ `agentkeys.js`, `agentswitch.js`, `agentlists.js`,
+    `agentabsent.js`): the pane as one of Herdr's agents. Herdr lists a terminal
     as an agent, and a mod pane is none, so each pane keeps a small stand-in terminal (a
     shell script fed through a fifo) with a zero-size block written into the machine's
     layout document through `hc connect` (`doc.get` / `doc.set`).

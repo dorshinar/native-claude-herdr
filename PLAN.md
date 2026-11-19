@@ -38,7 +38,9 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | File | What |
 |---|---|
 | `mod/main.js` | the pane: wiring, render |
-| `mod/commands.js` | one table: the slash commands the pane answers (`COMMANDS`), the scripted ones for keys and `herdr-app do` (`SCRIPTED`), the names that need a terminal (`TERMINAL_ONLY`) |
+| `mod/commands.js` | one table: the slash commands the pane answers (`COMMANDS`), the scripted ones for keys and `herdr-app do` (`SCRIPTED`), the pane's keys and /help's rows (`KEYS`), the names that need a terminal (`TERMINAL_ONLY`) |
+| `mod/keyboard.js` | where the keyboard is, for one pane (box, a field, a card, a sheet, the pane): the one place every key rule asks |
+| `mod/quote.js` | quote into the box: part of a message after the person's own copy, a whole message by its icon |
 | `mod/bridge.py` | daemon on Claude's machine + its commands (ensure, send, sessions, files, prompts) |
 | `mod/tail.py`, `mod/send.py` | the log reader and the sender the pane runs all the time (kept tiny: python's start-up is their cost) |
 | `mod/transport.js` | bridge install, daemon start through `hc run`, the pool of waiting tails, uploads |
@@ -119,26 +121,28 @@ until they are all clean"; subagents may be used to keep the main session's cont
 `tools/reviews/brief.md` is what every reviewer reads first; `tools/reviews/findings.md`
 is the ledger of every finding and what was done about it.
 
-Where it stands (2026-11-19, evening): pass 3 ran with all eleven lenses (about 170
-findings with what the fixers found on the way). Merged, each fix with a test that fails
-without it: the daemon (three waves), tidy, views, the stand-in (two waves), the link,
-cards and keys (two waves), rows, the missing tests (126 of 174 unnoticed line breaks now
-caught), and three things Dor asked for the same day (the agents in "Background work",
-ghost text, Send now). Fixers work in worktrees and sandboxes of their own
+Where it stands (2026-11-19, afternoon): pass 3 is done and merged (all eleven lenses,
+about 170 findings, each fix with a test that fails without it), with the four refactors of
+its thermo review (`tidy4`: one owner for the keyboard, one for "handed off", one paged
+block, render's children once) and four things Dor asked for the same day (the agents in
+"Background work", ghost text, Send now, quote-reply). Pass 4 is under way: all eleven
+lenses are out on the merged code. Fixers work in worktrees and sandboxes of their own
 (`tools/newagent.sh NAME DISPLAY`, brief in `tools/reviews/fixer.md`) and are merged into
 `main` one by one; every merge is looked at in the sandbox in a pane opened fresh.
 
-1. Still out: `tidy4` (the four refactors of pass 3's thermo review: one owner for the
-   keyboard, one for "handed off", one paged block, render's children once). Merge, run
-   `tools/test.sh`, look in a new pane with real keys.
-2. Then the ledger's open items (`grep '^\[ \]' tools/reviews/findings.md`): small
-   leftovers of the fixers (3E, 3P, 3Q, 3T, 3U).
-3. Pass 4: all eleven lenses of `tools/reviews/lenses.md` on the merged code; fix; again,
-   until a pass is clean.
-4. The Mac: the live app has the build of 2026-11-18 plus one line (the digit hotfix,
-   `tools/hotfix_digit.py`). Install with `tools/install.sh` when a pass is clean and the
-   Mac is reachable (back up the layout documents first, as in
-   `~/.cache/my-claude-backups/`), then `tools/mac.sh down` to close the second window.
+1. Pass 4's findings are in the ledger as 4S (security), 4P (protocol), 4R (robustness),
+   4A (the stand-in), 4H (thermo), 4W (words and docs), with the lenses still to report
+   (bugs-daemon, bugs-rows, bugs-pane, performance, tests). Fix by area: the stand-in
+   (`agents5`), cards and keys, the box, the daemon, rows and sheets, the docs.
+2. Leftovers of earlier fixers still open: 3E, 3T6, 3U2, 3Y2, 4L, 4F
+   (`grep '^\[ \]' tools/reviews/findings.md`).
+3. Pass 5 on what pass 4's fixes changed; again, until a pass is clean.
+4. The Mac: the build goes to the live app with `tools/install.sh` once his running
+   conversations rest (4R1-4R3, the upgrade's own defects, were fixed and tried first: a
+   daemon of the earlier build under a queued turn is not replaced, and is asked for
+   again at rest). Backups: `~/.cache/my-claude-backups/` here (layout documents) and on
+   the Mac (`before-install-1119.*`: the mod folder, layouts, keys). `tools/mac.sh down`
+   closes the second window when it is no longer needed.
 5. For Dor, all at once when the loop is done (he asked to keep questions for the end):
    the ledger's "For Dor" and "to tell Dor" entries.
 

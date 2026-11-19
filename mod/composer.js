@@ -131,8 +131,16 @@ export class Composer {
   }
 
   init(cx) {
-    const draft =
+    let draft =
       (!checking() && localStorage.getItem(`draft:${this.v.slot}`)) || '';
+    // Messages that were on their way when the pane before this one closed (`keepUnsent`):
+    // their words are the draft again, above what was typed since.
+    const left = this.leftUnsent();
+    if (left.length) {
+      draft = [...left.map(m => m.text), draft].filter(Boolean).join('\n');
+      localStorage.setItem(`draft:${this.v.slot}`, draft);
+      localStorage.removeItem(`sending:${this.v.slot}`);
+    }
     this.input = TextareaState.new({
       placeholder: 'Ask Claude…',
       value: draft,
@@ -166,6 +174,62 @@ export class Composer {
       cx.spawn(async cx => this.paste(cx, undefined))
     );
     bindKeys(cx);
+    if (left.length) this.takeLeft(left, cx);
+  }
+
+  // From Enter until the daemon says it has the message, the message is nowhere but in
+  // this pane's memory: the box was cleared, and the empty box is the draft a second
+  // later. Over a link that hangs that lasts most of a minute, and an app that quits or
+  // a mod that is saved meanwhile would take the message along. So it is written beside
+  // the draft for that time: `kept` is this message's entry, null takes it out again.
+  keepUnsent(id, kept) {
+    if (checking()) return;
+    this.unsentKept ??= new Map();
+    if (kept) this.unsentKept.set(id, kept);
+    else this.unsentKept.delete(id);
+    const key = `sending:${this.v.slot}`;
+    if (this.unsentKept.size) localStorage.setItem(key, JSON.stringify([...this.unsentKept.values()]));
+    else localStorage.removeItem(key);
+  }
+
+  // What a pane before this one left there: [{ text, uuid?, files: [{ path, there?, show? }] }].
+  leftUnsent() {
+    if (checking()) return [];
+    try {
+      const left = JSON.parse(localStorage.getItem(`sending:${this.v.slot}`) ?? '[]');
+      return Array.isArray(left) ? left.filter(m => m && typeof m.text === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  // Nobody knows whether they arrived. Their files are attached again; sent again as they
+  // are, they go under the same name (uuid), so a daemon that has one takes no second;
+  // and when the log shows one, its copy leaves the box (`settleUnsent`).
+  takeLeft(left, cx) {
+    for (const message of left)
+      for (const file of message.files ?? [])
+        if (file.there) this.reattach(file);
+        else this.attach(file.path, cx);
+    const last = left.findLast(m => m.uuid);
+    if (last) {
+      const there = picture => (last.files ?? []).filter(f => Boolean(f.picture) === picture).map(f => f.there);
+      this.session.unsent = { uuid: last.uuid, text: last.text, images: there(true), files: there(false) };
+    }
+    const texts = left.map(m => m.text).filter(Boolean);
+    this.v.errorWhile(
+      'Back in the box: the pane closed while this was being sent. It may or may not have arrived: look above before sending it again.',
+      () => (texts.length ? texts.some(text => this.text().includes(text)) : this.files.length > 0)
+    );
+  }
+
+  // A file that is on Claude's machine already (it went with a message that came back):
+  // attached as it is, with nothing to copy.
+  reattach({ there, path = there, picture = isPicture(there), show = null }) {
+    if (!there || this.files.some(f => f.path === path)) return;
+    const file = { id: (pictures += 1), path, name: baseName(path), picture, show, error: null };
+    file.there = Promise.resolve(there);
+    this.files = [...this.files, file];
   }
 
   get session() {
@@ -816,35 +880,48 @@ export class Composer {
     this.sending += 1;
     this.v.sticky();
     cx.notify();
+    // Kept beside the draft until the daemon has it or the words are back in the box.
+    const kept = (this.keptSeq = (this.keptSeq ?? 0) + 1);
+    this.keepUnsent(kept, { text, files: files.map(f => ({ path: f.path })) });
     try {
       const images = [];
       const others = [];
       const shown = [];
+      const theres = [];
       for (const file of files) {
         const there = await file.there;
         if (!there)
           throw new Error(
             `${file.name} was not copied to Claude's machine (${file.error})`
           );
+        theres.push({ path: file.path, there, picture: file.picture, show: file.show });
         if (file.picture) {
           images.push(there);
           shown.push(file.show);
         } else others.push(there);
       }
-      await this.session.user({
+      const sending = this.session.user({
         text,
         images,
         files: others,
         local: { images: shown },
         takeBack: true, // the person's own message brings a handed-off conversation back
       });
+      // (Its name from here on, and where its files are: what makes a second send of it
+      // the same message.)
+      this.keepUnsent(kept, { text, uuid: this.session.outbox.at(-1)?.uuid, files: theres });
+      await sending;
       if (text.trim())
         this.sent = [text, ...this.sent.filter(p => p !== text)].slice(0, 50);
     } catch (e) {
       this.files = [...files, ...this.files];
       this.setText(this.text() ? `${text}\n${this.text()}` : text, cx);
+      // The draft at once, not at the clock's next second: nothing else holds the words.
+      this.draftDirty = true;
+      this.saveDraft();
       this.error = `Not sent: ${e?.message ?? e}`;
     }
+    this.keepUnsent(kept, null);
     this.sending -= 1;
     cx.notify();
   }

@@ -5,8 +5,8 @@ import './stubs/register-tree.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { farSide } from './stubs/far.mjs';
-import { holdClock, realPane } from './stubs/pane.mjs';
+import { LOST, farSide } from './stubs/far.mjs';
+import { holdClock, realPane, storage } from './stubs/pane.mjs';
 import { ids } from './stubs/tree.mjs';
 
 const { apply } = await import('../mod/store.js');
@@ -55,6 +55,143 @@ test('a message that was not sent comes back to the box, with its files', async 
   assert.deepEqual(sent.c.files, []);
   assert.equal(sent.c.error, null);
   assert.deepEqual(sent.far.asked.at(-1).files, ['/w/notes.txt']);
+});
+
+// -- a message on its way when the pane closes -------------------------------------------------------
+
+// Enter over a link that hangs: the send has no answer yet. Then the app quits or the mod
+// is saved, and a pane is made again for the same slot.
+async function hangs(text, files = []) {
+  const far = farSide({ ops: { user: LOST } });
+  const { v, cx } = await realPane();
+  for (const path of files) v.composer.attach(path, cx);
+  v.composer.input.text = text;
+  v.composer.submit(cx);
+  await flush();
+  return { far, v, cx, c: v.composer };
+}
+const flush = async () => {
+  for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setImmediate(resolve));
+};
+const MAYBE_SENT = /may or may not have arrived/;
+
+test('a message on its way when the pane closes is in the box of the next pane, with its files, and says it may or may not have arrived', async () => {
+  const kept = storage();
+  try {
+    const first = await hangs('remember this', ['/w/notes.txt']);
+    assert.equal(first.c.text(), '', 'the box was cleared at Enter');
+    const [sent] = first.far.asked.filter(a => a.op === 'user');
+    // A second later the pane's clock saves the empty box as the draft; then the app quits.
+    first.cx.elapse(1000);
+    assert.equal(kept.get('draft:t'), '');
+    first.v.session.close();
+
+    const far = farSide();
+    const next = await realPane();
+    assert.equal(next.v.composer.text(), 'remember this');
+    assert.deepEqual(next.v.composer.files.map(f => f.path), ['/w/notes.txt']);
+    assert.match(next.v.error, MAYBE_SENT);
+    // It is the draft now, and found only once.
+    assert.equal(kept.get('draft:t'), 'remember this');
+    assert.equal(kept.has('sending:t'), false);
+    // Sent again from there it is the same message: a daemon that has it takes no second.
+    await next.v.composer.submit(next.cx);
+    await next.cx.settle();
+    const again = far.asked.filter(a => a.op === 'user');
+    assert.deepEqual(again.map(a => [a.uuid, a.text, a.files]), [[sent.uuid, 'remember this', ['/w/notes.txt']]]);
+    assert.equal(kept.has('sending:t'), false, 'the daemon has it: nothing is kept any more');
+    next.v.session.close();
+  } finally {
+    kept.end();
+  }
+});
+
+test('one that had arrived after all leaves the box when the log shows it, and the line with it', async () => {
+  const kept = storage();
+  try {
+    const first = await hangs('did this arrive?');
+    const [sent] = first.far.asked.filter(a => a.op === 'user');
+    first.v.session.close();
+    farSide();
+    const { v, cx } = await realPane();
+    assert.equal(v.composer.text(), 'did this arrive?');
+    assert.match(v.error, MAYBE_SENT);
+    logged(v, 'u', { type: 'user', uuid: sent.uuid, text: 'did this arrive?' });
+    frame(v, cx);
+    v.errorPassed(cx);
+    assert.equal(v.composer.text(), '');
+    assert.equal(v.error, null);
+    v.session.close();
+  } finally {
+    kept.end();
+  }
+});
+
+test('a message is kept beside the draft only while nobody knows what became of it', async () => {
+  const kept = storage();
+  try {
+    // The daemon took it.
+    const sent = await typed('all fine');
+    assert.equal(kept.has('sending:t'), false);
+    assert.equal(sent.c.sending, 0);
+    sent.v.session.close();
+    // It failed: the words are back in the box, and are the draft at once (not a second
+    // later, by the clock: the app may quit before that).
+    const failed = await typed('not this time', { ops: { user: REFUSED } });
+    assert.equal(failed.c.text(), 'not this time');
+    assert.equal(kept.get('draft:t'), 'not this time');
+    assert.equal(kept.has('sending:t'), false);
+    assert.equal(failed.c.sending, 0, 'the box no longer says "sending"');
+    failed.v.session.close();
+    // Still copying a file when the pane closes: nothing was sent, all of it comes back.
+    farSide();
+    const slow = await realPane();
+    slow.v.composer.attach('/w/big.bin', slow.cx);
+    slow.v.composer.files[0].there = new Promise(() => {});
+    slow.v.composer.input.text = 'with a file';
+    slow.v.composer.submit(slow.cx);
+    await flush();
+    slow.v.session.close();
+    kept.delete('draft:t');
+    const far = farSide();
+    const next = await realPane();
+    assert.equal(next.v.composer.text(), 'with a file');
+    assert.deepEqual(next.v.composer.files.map(f => f.path), ['/w/big.bin']);
+    assert.deepEqual(far.sent(), []);
+    next.v.session.close();
+  } finally {
+    kept.end();
+  }
+});
+
+test('a file that could not be copied to Claude\'s machine holds the message back, and says which file', async () => {
+  const far = farSide();
+  const { v, cx } = await realPane();
+  const c = v.composer;
+  c.attach('/w/huge.bin', cx);
+  c.files[0].error = 'no space left on device';
+  c.files[0].there = Promise.resolve(null);
+  c.input.text = 'look at this';
+  await c.submit(cx);
+  await cx.settle();
+  assert.deepEqual(far.sent(), []);
+  assert.equal(c.error, "Not sent: huge.bin was not copied to Claude's machine (no space left on device)");
+  assert.equal(c.text(), 'look at this');
+  assert.deepEqual(c.files.map(f => f.path), ['/w/huge.bin']);
+  assert.equal(c.sending, 0);
+});
+
+test("Enter in the box is the person's own message: it brings back a conversation that went to a terminal", async () => {
+  const far = farSide({ daemon: 'dead' });
+  const { v, cx } = await realPane();
+  v.session.handedOff = true;
+  v.composer.input.text = 'back here now';
+  await v.composer.submit(cx);
+  await cx.settle();
+  assert.equal(v.composer.error, null);
+  assert.equal(far.started(), true);
+  assert.equal(v.session.handedOff, false);
+  assert.deepEqual(far.asked.filter(a => a.op === 'user').map(a => a.waitSock), [undefined, 20]);
 });
 
 test('what was typed while the send was out stays, under the message that came back', async () => {

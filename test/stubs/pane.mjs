@@ -28,6 +28,23 @@ export function field(text = '') {
   return f;
 }
 
+// What the app keeps for the mod from one start to the next (drafts, a tab's slot), kept
+// for real from here on: the default stand-in forgets everything. Returns the Map behind
+// it; `storage.end()` puts the forgetful one back.
+export function storage() {
+  const kept = new Map();
+  const before = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: key => kept.get(key) ?? null,
+    setItem: (key, value) => void kept.set(key, String(value)),
+    removeItem: key => void kept.delete(key),
+  };
+  kept.end = () => {
+    globalThis.localStorage = before;
+  };
+  return kept;
+}
+
 // A clock the test moves by hand, for a test file that asks for one (each file is a process
 // of its own): `Date.now()` stands still until `cx.elapse(ms)`.
 let held = null;
@@ -127,7 +144,8 @@ export async function realPane({ fixture, until = Infinity, cwd = '/w', machine 
   v.init({}, cx);
   v.start({ slot: 't', cwd, machine }, cx);
   cx.started = true;
-  v.composer.input = field();
+  // (The box begins with what the pane found kept for it: its draft.)
+  v.composer.input = field(v.composer.typed?.[1] ?? '');
   v.session.link = 'live';
   if (fixture)
     applyLines(

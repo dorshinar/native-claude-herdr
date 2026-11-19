@@ -10,7 +10,7 @@
 //     of a dead one: only a send that waits for the socket, --wait-sock, reaches it)
 //   Every entry of `asked` and `tails` keeps the machine the call ran on (`on`), when it
 //   is not this computer; a verb the bridge does not have exits 2.
-//   ops: { <op>: reply | (cmd) => reply }                   the daemon's own commands
+//   ops: { <op>: reply | (cmd) => reply | LOST }            the daemon's own commands
 //   tail: ({ offset, wait, client, gen, max? }) => [header, body] | header | Error | LOST
 //     one read of the log (see `piece`), or a promise of one: a long poll the test answers
 //     when it likes. Without it no read is ever answered: a loop that was started waits.
@@ -135,7 +135,9 @@ export function farSide({
           response: { subtype: 'success', response: said ?? {} },
         });
       }
-      return out(answer(ops, cmd.op, cmd) ?? { ok: true });
+      const reply = answer(ops, cmd.op, cmd);
+      if (reply === LOST) return new Promise(() => {});
+      return out(reply ?? { ok: true });
     }
     // The bridge itself: `python3 -I -c <runner> <path> <verb> …`; before that, its install.
     if (!String(args[3] ?? '').endsWith('.py'))

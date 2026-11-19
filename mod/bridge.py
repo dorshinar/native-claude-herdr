@@ -4861,7 +4861,8 @@ class Daemon:
         if not proc or proc.poll() is not None:
             return False
         try:
-            return os.getsid(pid) == os.getsid(proc.pid) or os.getpgid(pid) == os.getpgid(proc.pid)
+            # (Its process group says nothing more: a group is of one session.)
+            return os.getsid(pid) == os.getsid(proc.pid)
         except Exception:
             return False
 

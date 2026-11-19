@@ -102,8 +102,9 @@ test('a file that is not where the sender is told to read it: the message is not
     await sends(v, cx, LONG);
     assert.deepEqual(users(far), []);
     assert.deepEqual(far.byFile, []);
-    // (The sender ended with what send.py ends with for a file it cannot read.)
-    assert.match(v.composer.error, /^Not sent: send exited 2/);
+    // (The sender ended with what send.py ends with for a file it cannot read, and
+    // says why: 5E2.)
+    assert.match(v.composer.error, /^Not sent: the command could not be read: no such file/);
     assert.equal(v.composer.text(), LONG, 'back in the box in full');
     assert.deepEqual(left(kept), []);
   } finally {

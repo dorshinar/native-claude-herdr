@@ -13,6 +13,7 @@ import test_bridge as tb
 import test_daemon4 as t4
 import test_daemon7 as t7
 import test_daemon8 as t8
+import test_tests8 as x8
 
 bridge = tb.bridge
 
@@ -491,6 +492,31 @@ class TheToolThatShowsALog(unittest.TestCase):
         # With no such folder named (or an empty name): under the home folder, as before.
         for unset in (None, ""):
             self.assertEqual([line.split()[2] for line in self.shown(unset, home, "d10z3b").stdout.splitlines()], ["bridge", "reaped"])
+
+
+IN_A_SESSION_OF_ITS_OWN = "import os\nos.setsid()\n" + tb.CONNECT
+
+
+class TheSessionDecidesWhoseACallerIs(unittest.TestCase):
+    """The last rule of who may drive a pane: a caller that no rule about its parents
+    caught is Claude Code's when it is in Claude Code's session. The rule went on "or
+    in its process group", and a group is of one session: whoever is in Claude Code's
+    group is in its session, so that half never decided anything (5E2). It is gone.
+    What decides, for each way a command can leave something behind:"""
+
+    setUp = tb.WhoIsCalling.setUp
+    tearDown = tb.WhoIsCalling.tearDown
+    caller = tb.WhoIsCalling.caller
+    left_by = x8.ACallerInClaudeCodesOwnSession.left_by
+
+    def test_in_claude_codes_session_it_is_refused_whatever_its_group_and_outside_it_passes(self):
+        for name, script, in_session, in_group in (("as it was left", tb.CONNECT, True, True),
+                                                   ("in a group of its own", x8.IN_A_GROUP_OF_ITS_OWN, True, False),
+                                                   ("in a session of its own", IN_A_SESSION_OF_ITS_OWN, False, False)):
+            conn, pid = self.left_by(script)
+            claude = self.d.proc.pid
+            self.assertEqual((os.getsid(pid) == os.getsid(claude), os.getpgid(pid) == os.getpgid(claude)), (in_session, in_group), name)
+            self.assertEqual(self.d.from_claude(conn), in_session, name)
 
 
 if __name__ == "__main__":

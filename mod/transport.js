@@ -183,13 +183,29 @@ export async function sendTo(machine, slot, cmd, { timeout = 30000, waitSock = 0
   if (waitSock) args.push('--wait-sock', String(waitSock));
   const result = await exec('python3', args, { on: machine, timeout });
   if (result.code !== 0)
-    throw new Error(result.stderr.trim().split('\n').pop() || `send exited ${result.code}`);
+    throw new Error(
+      sendersWord(result.stdout) ||
+        result.stderr.trim().split('\n').pop() ||
+        `send exited ${result.code}`
+    );
   try {
     return JSON.parse(result.stdout);
   } catch {
     throw new Error(
       `the pane's helper answered something unexpected: ${result.stdout.slice(0, 200)}`
     );
+  }
+}
+
+// Why the sender itself ended with an error, as it says it: on its output, in the shape of
+// an answer (send.py `say`: a command it could not read, a slot's name that is none), with
+// nothing on its error output. The pane said "send exited 2".
+function sendersWord(out) {
+  try {
+    const error = JSON.parse(out).error;
+    return typeof error === 'string' ? error : '';
+  } catch {
+    return '';
   }
 }
 

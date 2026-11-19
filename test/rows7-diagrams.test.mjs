@@ -11,9 +11,12 @@ import fs from 'node:fs';
 import test from 'node:test';
 
 import { conversation, drive } from './drive.mjs';
+import { countFrames } from './stubs/heavy.mjs';
 import { fakePane } from './stubs/pane.mjs';
 import { stateOf } from './stubs/views.mjs';
 
+const { default: MyClaude } = await import('../mod/main.js');
+const frames = countFrames(MyClaude);
 const { CAPS, ids, rowTexts } = await import('../mod/rowparts.js');
 const { diagram, diagramCost } = await import('../mod/mermaid-layout.js');
 const { scene } = await import('../mod/mermaid-scenes.js');
@@ -156,6 +159,23 @@ test('a diagram of 300 nodes shows as its source, with a line that says so; "Dra
   assert.deepEqual(pictures(back), []);
   assert.ok(back.length < 3500);
   assert.ok(wordsOf(back).includes('Show diagram'));
+});
+
+test("a large diagram asked for all the same is never the pane's own to draw: a frame that draws the row itself leaves the picture to the row's view", () => {
+  const row = answer(1, 300);
+  const { d, block } = shown(row);
+  d.clickOn(`${block(0)}:source`);
+  d.run(300);
+  assert.deepEqual(pictures(callsOf(d, row)), [0]);
+  // The rows' views go, and the pane draws its rows itself for a frame (as it does when
+  // a row comes back into the window): all its rows in the one frame the kit gives it.
+  d.v.rows.drop();
+  frames.clear();
+  d.draw();
+  d.run(500);
+  // (It drew the diagram too: 16,000 calls and more in the pane's own frame.)
+  assert.ok(Math.max(...frames.calls) < 8000, `${Math.max(...frames.calls)} calls for a frame of the pane`);
+  assert.deepEqual(pictures(callsOf(d, row)), [0], "the row's own view has drawn it again");
 });
 
 test('three large diagrams: none is drawn by itself, however much the row has left', () => {

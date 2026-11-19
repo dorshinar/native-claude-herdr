@@ -65,7 +65,7 @@ import {
   tasksShown,
 } from './store.js';
 import { Quote, quoteChip } from './quote.js';
-import { Opens, Rows } from './rowviews.js';
+import { Opens, Rows, pictureSeen } from './rowviews.js';
 import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
 import { bare, machineOf } from './standin.js';
@@ -89,6 +89,7 @@ import {
   colors,
   icon,
   iconButton,
+  noted,
   porter,
   SCROLLBAR,
   viewHeight,
@@ -1653,10 +1654,26 @@ export default class MyClaude extends View {
     if (!img.path || this.p.fixture) return null;
     let known = this.pictures.get(img.path);
     if (!known) this.pictures.set(img.path, (known = { local: null, fetching: false, tries: 0, after: 0 }));
+    // (A row's own view draws again when the copy is there, or a read of it failed.)
+    noted(this, 'picture', img.path, pictureSeen(known));
     if (known.local) return known.local;
-    // (Never from a row's own view: what its call starts ends with the view.)
-    if (known.fetching || known.tries >= 3 || Date.now() < known.after || this.rows.inView)
+    if (known.fetching || known.tries >= 3) return null;
+    // (After a read that failed: the view draws again when the next one is due.)
+    if (known.after && !noted(this, 'past', known.after, Date.now() > known.after)) return null;
+    // Never from a row's own view: what its call starts ends with the view. The pane
+    // starts the read after a frame (rowviews.js `later`): one asked for now, for a
+    // first read; whichever comes, for one that failed (as ever: no frame is asked
+    // for to read a picture that is gone again).
+    if (this.rows.inView) {
+      if (!known.wanted) {
+        known.wanted = true;
+        this.rows.later(() => {
+          known.wanted = false;
+          this.imagePath(img);
+        }, known.tries === 0);
+      }
       return null;
+    }
     // Under the session's deadline: a read the app dropped would leave the picture
     // "on its way" for good. One that failed is tried again at a frame a while later,
     // twice: three reads of a picture that is gone, however many frames are drawn.

@@ -214,13 +214,19 @@ const spent = v => Boolean(v.budget?.spent);
 // Whether what is being drawn pays for one thing of `cost` calls that shows whole or not
 // at all (a diagram), and it is paid then: from what shows by itself, or, `asked`, from
 // what the person asked for. There the first thing paid is paid whatever it costs, under
-// a policy that is `sure`: one thing asked for alone is never held back. (Yes where
-// nothing is drawn to a budget.) `heldWhole`: what such a thing says when it was asked
-// for and is not paid.
+// a policy that is `sure`: one thing asked for alone is never held back. Except in a
+// frame of the pane that draws the row itself, which has no more than a frame's sum for
+// all its rows (`all`): there it is cut short, and the row's own view draws it. (Yes
+// where nothing is drawn to a budget.) `heldWhole`: what such a thing says when it was
+// asked for and is not paid.
 export function paysFor(v, cost, asked = false) {
   const budget = v.budget;
   if (!budget) return true;
   const free = asked && budget.policy.sure && budget.asked === budget.policy.asked;
+  if (free && budget.all < cost) {
+    budget.capped = true;
+    return false;
+  }
   return budget.lines(1, cost, { asked, free }) === 1;
 }
 export const heldWhole = v => v.budget?.policy.whole ?? '';
@@ -2245,16 +2251,6 @@ function gapBefore(prev, row) {
   return 10;
 }
 
-// Whether a row shows pictures, its own or a step's of an agent. (The pane draws such a
-// row itself and gives it no view of its own: rowviews.js `plain`.)
-export function pictured(row) {
-  if (row.images?.length) return true;
-  if (row.kind !== 'tool') return false;
-  const answer = row.result?.content;
-  if (Array.isArray(answer) && answer.some(block => block?.type === 'image')) return true;
-  return Boolean(row.children?.some(pictured));
-}
-
 // Whether a row shows anything at all. One that does not has no place among the rows:
 // no box, no gap over it, no view of its own. (One that cannot be read shows why:
 // `rowOrError`.)
@@ -2560,7 +2556,9 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
         cut = true;
         break;
       }
-      left -= paid.cost + CAPS.head;
+      // (A row that drew lines of a block drew the block's frame too: a command with
+      // its output was counted as 95 calls and took 135.)
+      left -= paid.cost + CAPS.head + (paid.cost > 0 ? CAPS.frame : 0);
       if (el && (views?.want(rows[i]) ?? true)) anew += 1;
     }
     from = i;

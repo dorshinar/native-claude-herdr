@@ -134,6 +134,8 @@ test('the one part past a page shows as it comes', () => {
   d.state.rev += 1;
   d.v.changed();
   d.draw();
+  // (A heavy answer's view waits a tenth of a second for more: test/rows7-gather.test.mjs.)
+  d.run(100);
   const calls = callsOf(d, row);
   assert.equal(Math.max(...wordsAt(calls)), 100);
   assert.equal(says(calls, `${nameOf(d, row)}:more`), null);

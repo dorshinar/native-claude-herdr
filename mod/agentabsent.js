@@ -10,7 +10,15 @@
 //   them all before, or after its machine started anew.
 import { panes } from 'herdr';
 
-import { DOC, MOD, backoff, byAge, layoutOf, standIns } from './agentlists.js';
+import {
+  DOC,
+  MOD,
+  backoff,
+  byAge,
+  layoutOf,
+  standIns,
+  tabRecord,
+} from './agentlists.js';
 import { agentSwitch } from './agentswitch.js';
 import {
   bare,
@@ -144,10 +152,13 @@ export function speakForAbsent(agent, now) {
     if (!docs.has(machine))
       docs.set(machine, agent.core('doc.get', { name: DOC, on: machine }));
     const doc = (await docs.get(machine)).value;
-    // Where its Claude runs is in the pane's props, as the pane was opened.
+    // Where its Claude runs: on the machine the pane was opened for; with none named,
+    // a pane with a slot of its own runs it on this computer, and one known by its tab
+    // on the machine of its space (see identity in main.js), which is the stand-in's.
     const opened = paneAt(doc, MOD, pane)?.props;
     if (!opened) return;
-    const says = await daemonSays(agent, opened.machine ?? null, slot, machine);
+    const claude = opened.machine ?? (opened.slot ? null : machine);
+    const says = await daemonSays(agent, claude, slot, machine);
     if (says.status !== 'working') await agent.feed(machine, pane, says.lines);
   };
   // One after the other, and what fails waits for the next round.
@@ -201,9 +212,10 @@ export function standForAbsent(agent, now) {
   agent.absentAt = now + (lacking.length ? MAKE_EVERY : SPEAK_EVERY);
   const without = lacking.find(p => when(p) <= now);
   if (!without) return;
-  // What a pane opened without props goes by is in the mod's storage: read now, before
-  // anything is awaited (after that the storage read is not surely this mod's).
-  const record = agent.view.recordOf(without.tab);
+  // What a pane opened without props goes by: as that pane told every copy; from before
+  // panes told it, as far as this copy's view of the mod's storage has it (read now,
+  // before anything is awaited: after that the storage read is not surely this mod's).
+  const record = tabRecord(without.tab) ?? agent.view.recordOf(without.tab);
   making = agent;
   makingFor = without.pane;
   agent.aside(() =>
@@ -234,9 +246,10 @@ async function standFor(agent, { pane: name, tab }, record) {
   if (!at || at.props.fixture || at.props.agent === false) return never();
   const slot = slotName(at.props.slot ?? record?.slot ?? '');
   if (!slot) {
-    // A pane opened without a slot is known by its tab, and what it goes by is written
-    // in the storage the app keeps for panes opened with the same props (seen: a store
-    // per set of props). This pane does not read it there: another that runs may (not
+    // A pane opened without a slot is known by its tab. It has not told what it goes by
+    // (it did not run since panes tell that), and this copy's view of the mod's storage
+    // does not have it (the app keeps a store per set of props, and gives each copy its
+    // own view of it, see agentlists.js). Another pane that runs may have it (not
     // counted as a try); none does for a pane that was never shown.
     was.not.add(agent);
     tried.set(name, was);

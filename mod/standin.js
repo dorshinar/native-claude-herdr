@@ -35,8 +35,9 @@ export const isPaneId = id => /^p[0-9a-f]{32}$/.test(String(id ?? ''));
 // moment; `hc interrupt` presses Ctrl+C, the byte): there they are no signals and no flow
 // control, so Ctrl+C does not end it and Ctrl+S does not stop its output, and it with it.
 // A signal sent by hand does not end it either: only the terminal's own end does (HUP,
-// TERM: what `hc kill` sends). Its number is written beside the fifo before the fifo is
-// made: whoever finds the fifo can ask whether its reader lives (see FEED).
+// TERM: what `hc kill` sends), and from before the fifo is made: one that is ended in
+// its first moment leaves none behind. Its number is written beside the fifo before the
+// fifo is made: whoever finds the fifo can ask whether its reader lives (see FEED).
 export const SCRIPT = [
   'stty -isig -ixon 2>/dev/null',
   'f="${XDG_STATE_HOME:-$HOME/.local/state}/my-claude/agents/$1"; shift',
@@ -48,10 +49,10 @@ export const SCRIPT = [
   '  esac',
   '  return 0',
   '}',
-  'mkdir -p "${f%/*}" && rm -f "$f" && echo $$ > "$f.pid" && mkfifo -m 600 "$f" || exit 1',
   'trap \'rm -f "$f" "$f.pid"\' EXIT',
   "trap 'exit 0' HUP TERM",
   "trap '' INT QUIT TSTP",
+  'mkdir -p "${f%/*}" && rm -f "$f" && echo $$ > "$f.pid" && mkfifo -m 600 "$f" || exit 1',
   "echo 'This terminal stands for a native Claude pane (my-claude) in Herdr. It reports'",
   "echo 'the state of that pane, so that agent lists and keys find it. Nothing runs here.'",
   'for line do say "$line"; done',

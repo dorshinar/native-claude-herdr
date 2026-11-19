@@ -178,3 +178,63 @@ test("while another pane is making its stand-in, a pane's own copy starts none: 
   assert.equal(world.children(c.tab).length, 2);
   assert.equal(c.agent.speaks, true);
 });
+
+// What was behind 4A9 on the person's window. The app gives each copy of a mod its own
+// view of the mod's storage, as the storage was when the copy was made (seen with a
+// probe mod, 0.1.16): what a pane opened later wrote down there is not in it, so the
+// pane that runs could not know that pane's conversation, and left it for good.
+test('a pane known by its tab that wrote down what it goes by after the pane that runs was made: read from what it told every copy', async () => {
+  // It ran once (and so told what it goes by), and its copy is gone since: the mod was
+  // loaded anew, and its tab is not the one shown.
+  const c = pane('far', 3);
+  c.view.session.snapshotAt = undefined;
+  await copyEnds(c);
+  world.daemons.set('far|slot-3', daemon('idle', { title: 'three' }));
+  const a = pane('far', 1);
+  // The storage as this copy has it holds nothing of that tab.
+  a.view.recordOf = () => null;
+  await world.advance(60000);
+  assert.equal(a.agent.speaks, true);
+  assert.equal(standIns(c).length, 1);
+  assert.equal(standIn(c).labels[SLOT], 'slot-3');
+  assert.ok(blockOf(c, standIn(c)));
+  assert.deepEqual(
+    world.log.filter(e => e.what === 'status').map(e => `${e.machine} ${e.slot}`),
+    ['far slot-3']
+  );
+});
+
+test('a pane that has a slot of its own tells nothing of its tab, and one in no tab nothing at all', async () => {
+  const { shared } = await import('./stubs/core.mjs');
+  world.paneProps = { slot: 'mine' };
+  pane(null, 1, { open: { props: { slot: 'mine' } }, view: { slot: 'mine' } });
+  world.paneProps = {};
+  pane(null, 2, { view: { tab: 'none' } });
+  assert.equal(shared('my-claude.tabs'), null);
+  const p = pane('far', 3);
+  assert.deepEqual(Object.keys(shared('my-claude.tabs')), [p.tab]);
+  const { at, ...record } = shared('my-claude.tabs')[p.tab];
+  assert.deepEqual(record, { slot: 'slot-3', cwd: '/work/repo', machine: 'far' });
+  assert.equal(at, world.now);
+  // Told once: the same again writes nothing.
+  const before = shared('my-claude.tabs');
+  world.now += 5000;
+  pane('far', 3);
+  assert.equal(shared('my-claude.tabs'), before);
+});
+
+test("a pane known by its tab, in a space of another machine: its stand-in is spoken for by the daemon on that machine, where its Claude runs", async () => {
+  // Opened without props: its conversation is on the machine of its space.
+  const c = absent('far', 3, 'slot-3', { said: 'working', props: {} });
+  world.daemons.set('far|slot-3', daemon('running'));
+  pane(null, 1);
+  await world.advance(130000);
+  assert.deepEqual(
+    [...new Set(world.log.filter(e => e.what === 'status').map(e => `${e.machine} ${e.slot}`))],
+    ['far slot-3']
+  );
+  assert.equal(lastState(c.terminal), 's state=working:app=claude-code');
+  world.daemons.set('far|slot-3', daemon('requires_action', { pending: ['r'] }));
+  await world.advance(60000);
+  assert.equal(lastState(c.terminal), 's state=blocked:app=claude-code');
+});

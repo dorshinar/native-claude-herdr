@@ -311,7 +311,7 @@ test('the keyboard is not handed back in the moment after the pane ran a command
 
 // A pane that does not run: its tab was not shown since the app started. Its stand-in
 // is there from before, with what it was last told. `claude`: where its Claude runs.
-function absent(machine, n, slot, { claude = machine, said = 'working' } = {}) {
+function absent(machine, n, slot, { claude = machine, said = 'working', props } = {}) {
   const m = world.machine(machine);
   const address = `${machine ? `${machine}/` : ''}t${m.count++}`;
   const at = world.open(machine, n, {
@@ -321,7 +321,7 @@ function absent(machine, n, slot, { claude = machine, said = 'working' } = {}) {
         id: ids.pane(n),
         content: {
           mod: 'my-claude',
-          props: claude === null ? {} : { machine: claude },
+          props: props ?? (claude === null ? {} : { machine: claude }),
         },
       },
       {
@@ -526,7 +526,8 @@ test('a running pane speaks for the stand-ins of panes that do not run, by what 
   const done = absent(null, 2, 'slot-2');
   const asks = absent('far', 3, 'slot-3');
   const busy = absent(null, 4, 'slot-4');
-  const gone = absent('far', 5, 'slot-5', { claude: null });
+  // Opened with a slot of its own and no machine named: its Claude runs on this computer.
+  const gone = absent('far', 5, 'slot-5', { props: { slot: 'slot-5' } });
   const rests = absent(null, 6, 'slot-6', { said: 'idle' });
   const daemon = (state, more = {}) => ({ alive: true, meta: { state, pending: [], ...more } });
   world.daemons.set('|slot-2', daemon('idle', { title: 'the refactor', cwd: '/work/two' }));

@@ -41,6 +41,7 @@ import {
   SLOT,
   backoff,
   byAge,
+  keepTabRecord,
   layoutOf,
   orderOf,
   standIns,
@@ -174,6 +175,15 @@ export class Agent {
     this.gone = null; // once closing: resolves true when it is the pane that closes, not the app
     this.ownSlot = Boolean(props()?.slot); // else the pane is known by its tab
     this.since = Date.now(); // when this copy of the pane was made
+    // A pane known by its tab tells every copy what it goes by there: one of them may
+    // have to stand for this pane while it does not run (agentlists.js).
+    const tab = view.p.tab && view.p.tab !== 'none' ? view.p.tab : null;
+    if (!this.ownSlot && tab && view.slot && !view.p.fixture && !checking())
+      keepTabRecord(tab, {
+        slot: view.slot,
+        cwd: view.p.cwd ?? null,
+        machine: view.p.machine ?? null,
+      });
     copies.add(this);
   }
 

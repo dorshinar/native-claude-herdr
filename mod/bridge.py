@@ -717,13 +717,14 @@ def processes():
 
 
 def names_session(args, session_id):
-    """Whether a command line picks up this conversation (`--resume ID`, `--session-id ID`)."""
+    """Where a command line picks up this conversation (`--resume ID`, `--session-id ID`):
+    the place of that flag among its arguments, or -1."""
     for i, arg in enumerate(args):
         if arg in ("--resume", "-r", "--session-id") and args[i + 1:i + 2] == [session_id]:
-            return True
+            return i
         if arg in ("--resume=" + session_id, "--session-id=" + session_id):
-            return True
-    return False
+            return i
+    return -1
 
 
 def headless(args):
@@ -739,7 +740,9 @@ def holder_of(session_id):
     among the processes once, at a start that resumes: two that write one session file
     spoil it."""
     for pid, args in processes():
-        if pid != os.getpid() and names_session(args, session_id) and any("claude" in a.lower() for a in args[:4]):
+        at = names_session(args, session_id)
+        # (Claude Code by its name, somewhere before the flag: the program, or a script it runs.)
+        if at > 0 and pid != os.getpid() and any("claude" in a.lower() for a in args[:at]):
             return pid, args
     return None
 

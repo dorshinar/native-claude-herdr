@@ -1,0 +1,241 @@
+// An agent's earlier steps, read when they are asked for.
+//
+// "Background work" shows an agent's steps from the log, and the log has only the last of
+// them: after a start of the pane's helper the last 60 of each of the last 40 agents, long
+// texts cut short, and of older agents none. What is before them is in the agent's own
+// file on Claude's machine. The pane's helper reads it a page at a time (bridge.py
+// `steps`): the page before the oldest step the pane has, then the page before that. The
+// pages stand before the log's own steps in what the sheet draws, and are drawn as those
+// are: the same rows, made by the same store.
+//
+// No drawing here. The sheet says which agent is open (`earlierFor`) and draws the row it
+// gets (`withEarlier`); the steps' own drawing asks what the line over the first step
+// says and does (`earlierSteps`).
+import { ids } from './rowparts.js';
+import { apply, createState } from './store.js';
+
+export const PAGE = 60; // steps asked for at a time
+const WAIT_MS = 30000;
+// A stretch of an agent's file with no step in it answers no step and the place where it
+// got to: asked again from there, so many times for one click. (Each such answer is all
+// the helper reads for one page: of an agent full of pictures, most of the half minute a
+// call is given.)
+const EMPTY_PAGES = 4;
+
+// The rows of steps read that way (`steps`: each what the log has of an agent's step, the
+// `d` of an "h" line, oldest first), made as the store makes an agent's steps from the
+// log: under the call that started the agent, in a state of their own.
+// `last`: nothing of the agent follows these steps (they were read from its file's end):
+// a call among them with no answer was cut short, as at the end of a conversation read
+// back. Before steps the pane has, such a call was answered in a step the pane does not
+// have (its answer came after the first of those): it is done, with nothing to show.
+export function stepRows(toolId, steps, last = false) {
+  const state = createState();
+  const log = (k, d) => apply(state, { k, d });
+  log('b', { type: 'history_begin' });
+  log('h', {
+    type: 'assistant',
+    message: {
+      id: 'call',
+      content: [{ type: 'tool_use', id: toolId, name: 'Agent', input: {} }],
+    },
+  });
+  for (const step of steps) log('h', { ...step, parent_tool_use_id: toolId });
+  const rows = state.tools.get(toolId)?.children ?? [];
+  for (const row of rows) {
+    // A message of the agent's may begin in a page and go on in the log, and the store
+    // names a message's parts by their number among the ones it saw: these are told apart
+    // from the log's own. (A call is named by its own id.)
+    if (row.kind !== 'tool') row.id = `earlier:${row.id}`;
+    else if (!row.result && row.state === 'pending')
+      row.state = last ? 'interrupted' : 'done';
+  }
+  return rows;
+}
+
+// What the sheet keeps of agents' earlier steps: by the name of the agent's steps (`ids`),
+// for one conversation. Another conversation in the pane starts with none.
+function shelf(v) {
+  const kept = v.kept?.tasks;
+  if (!kept) return null;
+  const session = v.session.state.session.id ?? null;
+  if (kept.earlier?.session !== session)
+    kept.earlier = { session, of: new Map() };
+  return kept.earlier.of;
+}
+
+// What was read of the earlier steps of the agent that the call `row` started (`agent`:
+// the agent's id, which names its file). Made when first asked for:
+//   raw      the steps read so far, oldest first, as they were answered
+//   rows     their rows
+//   before   where the page before them ends: undefined while nothing was asked, the
+//            place the last answer named, null when nothing is before them
+//   last     the first page was read from the file's end (the log had no step)
+//   reading  a page is being read
+//   failed   the last question got no answer (the pane's error line says why)
+//   unread   the last answer ended at what the helper reads for one page, with steps
+//            still before it (large ones: an agent full of pictures or of very long
+//            lines): it brought fewer steps than were asked for, or none
+//   said     why nothing more can be read, in words for the line
+// Null where there is nothing to read from: a recorded conversation, one with no id yet,
+// an agent whose id nothing said.
+export function earlierFor(v, row, agent) {
+  const of = v.session.recorded ? null : shelf(v);
+  if (!of || !agent || !row?.toolId || !v.session.state.session.id) return null;
+  const name = ids.steps(ids.tool(v.key, row));
+  let rec = of.get(name);
+  if (!rec) {
+    rec = {
+      agent,
+      tool: row.toolId,
+      raw: [],
+      rows: [],
+      before: undefined,
+      last: false,
+      reading: false,
+      failed: false,
+      unread: false,
+      said: null,
+      shown: null,
+    };
+    of.set(name, rec);
+  }
+  rec.row = row;
+  return rec;
+}
+
+// The sheet opens anew: what an earlier opening read is let go of (a page is up to 2 MB).
+export function dropEarlier(v) {
+  shelf(v)?.clear();
+}
+
+// The call `row` as the sheet draws it: with the steps read before the log's own. The
+// same row for as long as neither changed.
+export function withEarlier(rec, row) {
+  if (!rec?.rows.length) return row;
+  const own = row.children ?? [];
+  const had = rec.shown;
+  if (
+    had?.of === row &&
+    had.own === own &&
+    had.count === own.length &&
+    had.rows === rec.rows
+  )
+    return had.row;
+  const shown = Object.create(row, {
+    children: { value: [...rec.rows, ...own], enumerable: true },
+    // What a drawing keeps of a row it keeps by the row's id and count of changes
+    // (transcript.js `cached`): this one counts apart from the conversation's own row,
+    // which has other steps (an agent's tool uses are counted from them).
+    rev: { get: () => `${row.rev}+`, enumerable: true },
+  });
+  rec.shown = { of: row, own, count: own.length, rows: rec.rows, row: shown };
+  return shown;
+}
+
+// Whether the agent has a step to show, its own or one that was read.
+const any = rec => rec.rows.length > 0 || Boolean(rec.row.children?.length);
+
+// An answer of the far side (bridge.py `steps_page`), taken into what is kept. True when
+// the same is to be asked again from where this answer got to. (A member this does not
+// know is not read.)
+export function tookPage(rec, data) {
+  rec.unread = Boolean(data?.unread);
+  if (data?.missing || data?.unknown) {
+    rec.before = null;
+    rec.said = data.missing
+      ? `The agent's own file is gone from Claude's machine: its ${any(rec) ? 'earlier ' : ''}steps cannot be shown.`
+      : "The agent's own file does not have the step these begin at: earlier steps cannot be found.";
+    return false;
+  }
+  const steps = Array.isArray(data?.steps) ? data.steps : [];
+  rec.before = typeof data?.before === 'number' ? data.before : null;
+  if (!steps.length) return rec.before !== null;
+  rec.raw = [...steps, ...rec.raw];
+  rec.rows = stepRows(rec.tool, rec.raw, rec.last);
+  return false;
+}
+
+// The page before what is there is read: asked of the far side, which reads the agent's
+// file. The first question names the oldest step the pane has by its uuid (no step: the
+// file's end), each one after it the place the answer before named. Nothing is thrown:
+// what went wrong is said where the pane says such things, and the line offers the same
+// again.
+export async function readEarlier(v, rec, cx) {
+  if (rec.reading || rec.before === null) return;
+  const session = v.session.state.session.id;
+  if (rec.before === undefined) rec.last = !any(rec);
+  rec.reading = true;
+  cx.notify();
+  let got = null;
+  try {
+    for (let again = true, n = 0; again && n < EMPTY_PAGES; n += 1) {
+      const before =
+        rec.before ??
+        (rec.row.children ?? []).find(step => step.wire)?.wire ??
+        null;
+      got = await v.session.far(
+        [
+          'steps',
+          '--session',
+          session,
+          '--agent',
+          rec.agent,
+          ...(before === null ? [] : ['--before', String(before)]),
+          '--limit',
+          String(PAGE),
+          '--tool',
+          rec.tool,
+        ],
+        WAIT_MS
+      );
+      // (Another conversation by now: this answer is nobody's.)
+      if (v.session.state.session.id !== session) return;
+      again = got.ok ? tookPage(rec, got.data) : false;
+    }
+  } catch (e) {
+    got = { error: String(e?.message ?? e) };
+  } finally {
+    rec.reading = false;
+  }
+  rec.failed = Boolean(got?.error);
+  if (rec.failed)
+    v.error = `Could not read the ${any(rec) ? 'earlier ' : ''}steps: ${got.error}`;
+  cx.notify();
+}
+
+// What the line over an agent's first step says, and what a click on it does (`ask`:
+// none where a click would bring nothing). `count`: how many rows were read before the
+// log's own.
+export function earlierLine(v, rec) {
+  const count = rec.rows.length;
+  if (rec.reading) return { count, says: 'Reading…', ask: null };
+  if (rec.before === null)
+    return {
+      count,
+      says:
+        rec.said ??
+        (rec.unread
+          ? 'Some earlier steps were too large to read.'
+          : any(rec)
+            ? 'No earlier steps: the agent began here.'
+            : 'No steps of this agent were found.'),
+      ask: null,
+    };
+  // (After a page that came back short: why a click brought few steps or none, with the
+  // next page still offered from where that one got to.)
+  return {
+    count,
+    says: any(rec)
+      ? `Show earlier steps${rec.unread ? ' (the ones before are large: few come at a time)' : ''}`
+      : `Show its steps${rec.unread ? ' (they are large: few come at a time)' : ''}`,
+    ask: (_e, cx) => cx.spawn(async cx => readEarlier(v, rec, cx)),
+  };
+}
+
+// The same for a drawing of the steps named `name`; null where nothing reads that
+// agent's earlier steps (the sheet did not say so: `earlierFor`).
+export function earlierSteps(v, name) {
+  const rec = shelf(v)?.get(name);
+  return rec ? earlierLine(v, rec) : null;
+}

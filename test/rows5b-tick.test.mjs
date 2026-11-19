@@ -74,7 +74,7 @@ test('with an ended entry open it reads its output once, and then draws nothing 
   v.session.close();
 });
 
-test('while a listed entry runs, its clock is drawn every second', async () => {
+test('while a listed entry runs, its clock moves on every second', async () => {
   const { v, cx } = await resting();
   const s = v.session.state;
   const shell = [...s.tasks.values()].find(task => task.kind === 'local_bash');
@@ -90,8 +90,11 @@ test('while a listed entry runs, its clock is drawn every second', async () => {
     },
   ];
   v.render(cx);
+  // (Each second was a frame of the pane. The clock is a view of its own now, told by
+  // the sheet's tick: one frame takes the new view in. sheets.js `tendClocks`,
+  // test/sheet7-clock.test.mjs.)
   const frames = await framesIn(v, cx, 10_000);
-  assert.ok(frames >= 9, `${frames} frames in ten seconds`);
+  assert.ok(frames <= 1, `${frames} frames in ten seconds`);
   assert.ok(
     texts(v.render(cx)).some(word => /^running 1\ds$/.test(word)),
     'its clock moved on'
@@ -125,7 +128,12 @@ test('an agent Claude waits for runs without being background work: its clock is
   s.items.push(call);
   v.render(cx);
   assert.ok(texts(v.render(cx)).includes('Look around'), 'it is listed');
+  // (As above: the clock's own view, and a frame or two for it and the new row's.)
   const frames = await framesIn(v, cx, 10_000);
-  assert.ok(frames >= 9, `${frames} frames in ten seconds`);
+  assert.ok(frames <= 3, `${frames} frames in ten seconds`);
+  assert.ok(
+    texts(v.render(cx)).some(word => /^running 1\ds$/.test(word)),
+    'its clock moved on'
+  );
   v.session.close();
 });

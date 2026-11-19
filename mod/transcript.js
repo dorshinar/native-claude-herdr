@@ -34,6 +34,7 @@ import { errorHelp } from './states.js';
 import { STOPPED_FOR_MESSAGE, isBusy, looseChanges, waiting } from './store.js';
 import { describe, diffLines, errorText } from './tools.js';
 import { answerOf, quoteAction } from './quote.js';
+import { earlierSteps } from './steps.js';
 import { alpha, fold, icon, noted, SIZE, textButton, prose, toPane } from './ui.js';
 import { pastFor } from './verbs.js';
 
@@ -1733,15 +1734,29 @@ function stepsLast(v, part, depth) {
 // The same in "Background work", which is drawn with every frame of the pane: never all
 // the steps of a long agent, but the last ones and a page of the earlier ones at a time
 // (rowparts.js `stepsBack`).
+// Paged here by hand and not as a `pagedBlock`, which is another thing: a block of lines
+// stands on its first line and pages down from it (so many lines folded, "more" under
+// them, the first ones folding away above), and what it shows of them is paid line by
+// line from the budget. Steps stand on their newest and page up from it (the last ones,
+// "earlier" over them, the newest folding away below), they move on as steps come while
+// the agent runs (unless held, `holdSteps`), and each is a row that pays for itself.
+// The two share the arithmetic (rowparts.js `shownRange`, `pagesFor`), not the drawing: a
+// `pagedBlock` that also did this would be both, with a flag.
 function stepsPaged(v, part, depth) {
   const every = part.rows;
   const name = ids.stepsBack(part.id);
+  // What was read of the agent's steps before the log's own stands before them in
+  // `every`, and over the first step is the line that reads the ones before (steps.js);
+  // null for an agent nothing is read of (one among another's steps).
+  const read = earlierSteps(v, part.id);
   // While the person reads further up, the steps count as many as there were then
   // (`holdSteps`): what came since is behind the line for the later ones, and the steps
   // being read do not move on under the eye. A click on that line lets go of it.
   const hold = `${name}:held`;
   const held = isOpen(v, hold, null);
-  const count = typeof held === 'number' ? Math.min(held, every.length) : every.length;
+  // (Held by the number of the log's own steps: what was read stands before them.)
+  const count =
+    typeof held === 'number' ? Math.min(held + (read?.count ?? 0), every.length) : every.length;
   const { pages, from, to } = stepsBack(count, isOpen(v, name, 0));
   const turn = by => (_e, cx) => {
     if (by < 0 && !pages) v.open.delete(hold);
@@ -1763,6 +1778,23 @@ function stepsPaged(v, part, depth) {
           true,
           { name: `${name}:earlier`, onClick: turn(1), under: true }
         )
+      )
+    )
+    .when(from === 0 && Boolean(read), el =>
+      el.child(
+        read.ask
+          ? more(v, name, read.says, true, { name: `${name}:read`, onClick: read.ask, under: true })
+          : div()
+              .id(`${name}:read`)
+              .w_full()
+              .min_h(24)
+              .px(10)
+              .py(4)
+              .border_b(1)
+              .border_color(v.t.line)
+              .text_size(SIZE.tiny)
+              .text_color(v.t.dim)
+              .child(read.says)
       )
     )
     .children(rowsOf(v, every.slice(from, to), depth + 1))

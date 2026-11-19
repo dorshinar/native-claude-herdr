@@ -521,7 +521,7 @@ async function suggested(text) {
 }
 
 test('a suggested prompt is offered, and Tab takes it', async () => {
-  for (const text of ['run the tests', 'commit this', '/compact', 'why does !x fail?']) {
+  for (const text of ['run the tests', 'commit this', 'why does !x fail?', 'what does a/b mean', 'mail it to me@example.com']) {
     const got = await suggested(text);
     assert.equal(got.offered, true, text);
     assert.equal(got.box, text, text);
@@ -540,6 +540,15 @@ test('a suggestion that would run as a command of the person\'s own is not offer
     '/model opus',
     ' /cd /',
     ...names.map(name => `/${name}`),
+    // Any other command too: a project's or a plugin's runs what its file says.
+    '/compact',
+    '/deploy-prod now',
+    '/my-plugin:release',
+    // A file named with "@" is attached and read: no card asks.
+    'look at @~/.ssh/id_rsa',
+    '@secrets.env what is in here?',
+    'see\n@notes.txt',
+    'compare (@a.txt) with it',
   ]) {
     const got = await suggested(text);
     assert.equal(got.offered, false, text);
@@ -553,6 +562,11 @@ test('a suggestion that would run as a command of the person\'s own is not offer
   await v.composer.submit(cx);
   await cx.settle();
   assert.deepEqual(far.sent(), []);
+  // One that may be offered does not replace words already in the box.
+  logged(v, 'c', { type: 'prompt_suggestion', suggestion: 'run the tests' });
+  v.composer.input.text = 'my own words';
+  v.composer.acceptSuggestion(cx);
+  assert.equal(v.composer.text(), 'my own words');
 });
 
 // -- the search for earlier prompts (Ctrl+R) is one line ---------------------------------------

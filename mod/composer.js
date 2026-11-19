@@ -484,11 +484,14 @@ export class Composer {
   }
 
   // The prompt Claude Code suggests next, when it may be offered. It is the model's text,
-  // and Tab then Enter sends it: one that would run a shell line or one of the pane's own
-  // commands (another mode, model or folder, with no card) is never offered.
+  // and Tab then Enter sends it: never one that would do more than say words to Claude.
+  // Not a shell line or one of the pane's own commands (another mode, model or folder,
+  // with no card); not any other "/" command (a project's or a plugin's runs what its
+  // file says); and none that names a file with "@", which is attached and read.
   get suggestion() {
     const text = this.session.state.suggestion;
-    return text && !runsHere(text) ? text : null;
+    if (!text || runsHere(text)) return null;
+    return /^\s*\/|(^|[\s(\["'])@\S/.test(text) ? null : text;
   }
 
   acceptSuggestion(cx) {

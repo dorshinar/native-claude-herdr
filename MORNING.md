@@ -1,7 +1,7 @@
 # Where it stands
 
 Last written 2026-11-19, during the third review pass. PLAN.md has the phases and what is
-next, FEATURES.md the full list with status (105 done, 6 partly, 3 n/a),
+next, FEATURES.md the full list with status (106 done, 6 partly, 3 n/a),
 LOG.md every finding.
 
 ## The Mac has yesterday's build

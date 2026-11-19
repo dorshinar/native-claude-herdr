@@ -20,6 +20,7 @@ import {
   appHome,
   checking,
   nextCommand,
+  focused,
   notify,
   playSound,
   panes,
@@ -933,8 +934,22 @@ export default class MyClaude extends View {
         this.asks.hasFocus ||
         Boolean(this.fieldFocus) ||
         this.sheetFocus.is_focused() ||
-        this.rootFocus.is_focused())
+        this.rootFocus.is_focused() ||
+        this.focusedHere())
     );
+  }
+
+  // The app's own word that the keyboard is in this pane: it is the focused pane (with a
+  // terminal focused the app names no pane). After a click on the transcript none of the
+  // pane's fields has the keyboard, and it is nowhere else either: a key the person bound
+  // to one of the pane's commands is still pressed here. (Where two native panes share a
+  // tab the app's word does not say which is this one: there only a field's focus counts.)
+  focusedHere() {
+    const at = focused();
+    const tab = this.p?.tab;
+    if (!at || !tab || at.tab !== tab) return false;
+    const native = panes().filter(x => x.mod === MOD_NAME && x.tab === tab);
+    return native.length === 1 && native[0].pane === at.pane;
   }
 
   // -- folders ----------------------------------------------------------------------------------

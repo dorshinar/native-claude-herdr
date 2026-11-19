@@ -404,6 +404,41 @@ test('scripted: the mode, set or stepped, with the keyboard in the pane', async 
   assert.equal(next.v.session.state.session.mode, 'acceptEdits');
 });
 
+test('a key bound to the mode works after a click on the transcript: no field has the keyboard then, and the app still has it in this pane', async () => {
+  // What the app says after such a click: this pane is the focused one, and no terminal.
+  const here = (v, more = {}) => {
+    v.p.tab = 'tab-1';
+    globalThis.__panes = [{ pane: 'pane-1', mod: 'my-claude', tab: 'tab-1', focused: true }];
+    globalThis.__focused = { space: 'sp', tab: 'tab-1', pane: 'pane-1', terminal: null, ...more };
+  };
+  try {
+    const clicked = await scripted('mode:plan', v => here(v));
+    assert.equal(clicked.v.hasKeyboard(), true);
+    assert.deepEqual(modeAsked(clicked.far), ['plan']);
+    // Not when the app has the keyboard elsewhere: a terminal beside the pane, another
+    // tab, another window; nor where two native panes share the tab (which of them is
+    // meant is not known from here).
+    for (const [why, elsewhere] of [
+      ['a terminal has it', v => here(v, { pane: null, terminal: 't1' })],
+      ['another pane of the tab', v => here(v, { pane: 'pane-2' })],
+      ['another tab', v => here(v, { tab: 'tab-2' })],
+      ['nothing is focused', v => (here(v), (globalThis.__focused = null))],
+      ['the app is not in front', v => (here(v), (globalThis.__window = { active: false }))],
+      ['two native panes in the tab', v => (here(v), globalThis.__panes.push({ pane: 'pane-2', mod: 'my-claude', tab: 'tab-1' }))],
+      ['the pane does not know its tab', v => (here(v), (v.p.tab = null))],
+    ]) {
+      const not = await scripted('mode:plan', elsewhere);
+      assert.equal(not.v.hasKeyboard(), false, why);
+      assert.deepEqual(modeAsked(not.far), [], why);
+      delete globalThis.__window;
+    }
+  } finally {
+    globalThis.__panes = undefined;
+    globalThis.__focused = undefined;
+    delete globalThis.__window;
+  }
+});
+
 test('scripted: no mode is changed from outside the pane, and none becomes bypass', async () => {
   // Alone in its tab, but the keyboard is elsewhere (a terminal, another app): a command
   // that came is not the person's key.

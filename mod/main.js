@@ -11,9 +11,10 @@ import { h_flex, v_flex, ScrollHandle } from 'gpui-base';
 //   agent: false keeps the pane out of Herdr's agents (see agent.js).
 //
 // Commands (keys.json: "<key>": "my-claude.<command>"; they reach the shown panes) are the
-// SCRIPTED table of commands.js: focus, send, stop, new, resume, mode, bottom, paste,
-// fill:<text>, attach:<path>, open:<id>, sheet:<name>, scroll:…, details,
-// file:<path>, stats, usage:<path>, find, find:<text>, history, history:<text>, quote.
+// SCRIPTED table of commands.js: focus, send, sendnow, stop, new, resume, mode, bottom,
+// paste, fill:<text>, typed:<text>, attach:<path>, open:<id>, sheet:<name>, scroll:…,
+// details, file:<path>, stats, usage:<path>, find, find:<text>, history, history:<text>,
+// quote.
 // The slash commands the pane answers itself are the COMMANDS table there.
 import { View, div } from 'gpui-kit';
 import {
@@ -97,20 +98,41 @@ const LOOK_AGAIN_MS = 30000;
 const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
 
 // Pictures pasted, dropped or fetched for drawing are copies under the app's home: the ones
-// no conversation has shown for two weeks go. Once per run of the app.
+// older than two weeks go (one a conversation still shows is read again). Once per run
+// of the app.
 let swept = false;
 function sweepPictures() {
   if (swept || checking()) return;
   swept = true;
-  const folder = `${appHome()}/data/${MOD}`;
-  (async () => {
-    const old = Date.now() - 14 * 24 * 3600 * 1000;
-    for (const name of await fs.readdir(folder)) {
-      if (!/^(blob-|paste-|drop-|command-)/.test(name) && !/\.(png|jpe?g|gif|webp)$/i.test(name)) continue;
-      const stat = await fs.stat(`${folder}/${name}`).catch(() => null);
-      if (stat && stat.mtimeMs < old) await fs.unlink(`${folder}/${name}`).catch(() => {});
-    }
-  })().catch(() => {});
+  sweepCopies(`${appHome()}/data/${MOD}`).catch(() => {});
+}
+
+const COPIES = /^(blob-|paste-|pic-|drop-|command-)|\.(png|jpe?g|gif|webp)$/i;
+const KEPT_MS = 14 * 24 * 3600 * 1000;
+const SEEN = 'copies.json';
+
+// The app's fs says nothing of a file's age (it has no `stat`). A copy the pane named
+// itself carries the time it was made in its name (`pic-<ms>-…`, `paste-<ms>-…`). The
+// others are named by what they are (a picture read from Claude's machine, a command
+// too long for one argument): of those the sweep notes when it first saw each, in a
+// file beside them (`copies.json`: { name: ms }), and goes by that.
+export async function sweepCopies(folder, now = Date.now()) {
+  const names = (await fs.readdir(folder)).filter(name => COPIES.test(name));
+  let seen = null;
+  try {
+    seen = JSON.parse(await fs.readFile(`${folder}/${SEEN}`, 'utf8'));
+  } catch {
+    seen = null; // (no note yet, or one that cannot be read: started again)
+  }
+  const next = {};
+  for (const name of names) {
+    const made = Number(/^(?:pic|paste)-(\d{13})-/.exec(name)?.[1] ?? 0);
+    const noted = Number(seen?.[name]);
+    const since = made || (noted > 0 ? noted : now);
+    if (now - since > KEPT_MS) await fs.unlink(`${folder}/${name}`).catch(() => {});
+    else if (!made) next[name] = since;
+  }
+  await fs.writeFile(`${folder}/${SEEN}`, JSON.stringify(next));
 }
 
 export default class MyClaude extends View {
@@ -192,7 +214,11 @@ export default class MyClaude extends View {
     cx.spawn(async cx => {
       for (;;) {
         const command = await nextCommand();
-        await this.attempt(null, () => this.command(command, cx), cx);
+        // Not waited for: a `send` over a link that hangs is out for most of a minute,
+        // and what comes behind it (a Stop, the text of an agent jump, the keyboard) is
+        // not its to hold back. Each begins in the order it came; what commands send
+        // from the box also arrives in that order (`inTurn`).
+        this.attempt(null, () => this.command(command, cx), cx);
       }
     });
     if (checking()) return;
@@ -499,6 +525,13 @@ export default class MyClaude extends View {
       (s.run.spawnedAt !== failed.spawnedAt || (s.run.since && s.run.since !== failed.since))
     )
       this.error = null;
+    // A message Send now was asked for that waits no more (the turn took it, it was
+    // given back) is forgotten here, where the log said so.
+    if (this.nowAsked.size) {
+      const waiting = this.session.waiting();
+      for (const id of this.nowAsked)
+        if (!waiting.some(m => m.uuid === id)) this.nowAsked.delete(id);
+    }
     const lastRow = s.items[s.items.length - 1];
     if (lastRow?.kind === 'user' && lastRow.images?.length && lastRow.id !== this.pictured) {
       this.pictured = lastRow.id;
@@ -924,6 +957,14 @@ export default class MyClaude extends View {
     await runScripted(this, command, cx);
   }
 
+  // What commands send from the box goes out in the order the commands came: each such
+  // send waits for the one before it, and for nothing else.
+  inTurn(send) {
+    const mine = (this.sends ?? Promise.resolve()).then(send);
+    this.sends = mine.catch(() => {});
+    return mine;
+  }
+
   // How the stream arrived, for looking at smoothness: data/my-claude/stats-<slot>.json.
   async writeStats() {
     const at = this.session.arrivals;
@@ -1219,8 +1260,9 @@ export default class MyClaude extends View {
   }
 
   // The conversation as text, the way /export writes it: to the clipboard and to a file
-  // in the app's folder on this computer.
-  async exportConversation(cx) {
+  // in the app's folder on this computer. `wanted`: the file's name, when one was typed
+  // (of a path only its last part: the pane writes into that one folder).
+  async exportConversation(cx, wanted = '') {
     await this.attempt('Could not export', async () => {
       // The person asked for the text: a sleeping conversation is woken to give it.
       const got = await this.session.ask(
@@ -1230,8 +1272,9 @@ export default class MyClaude extends View {
       if (!got.ok) throw new Error(whyNot(got));
       const text = got.data.text ?? '';
       if (!text.trim()) throw new Error('the conversation is empty');
+      const named = baseName(wanted.trim());
       const name = String(
-        got.data.default_filename ?? `conversation-${Date.now()}.txt`
+        named || (got.data.default_filename ?? `conversation-${Date.now()}.txt`)
       ).replace(/[^\w.-]/g, '-');
       const folder = `${appHome()}/data/${MOD}/exports`;
       await fs.mkdir(folder, { recursive: true });
@@ -1239,7 +1282,7 @@ export default class MyClaude extends View {
       cx.write_to_clipboard(text);
       notify({
         title: 'Conversation exported',
-        body: `Copied to the clipboard. Saved in ${shortPath(folder)}`,
+        body: `Copied to the clipboard. Saved ${named ? `as ${name} ` : ''}in ${shortPath(folder)}`,
         level: 'success',
         timeout: 8000,
       });
@@ -1260,13 +1303,38 @@ export default class MyClaude extends View {
     cx.notify();
   }
 
+  // What the pane asks of Claude Code, and what came of it, said to the store in the
+  // log's own words: what a request and its answer change is the reducer's alone
+  // (store.js), so it shows at once, and what did not get there does not stay on screen.
+  // The log's own copies of both lines arrive too and say the same.
+  // `request`: answers the name the request goes by here (`mine`: the person's own in
+  // this pane, as against the log's copy of a request).
+  request(request) {
+    const id = `pane-${newUuid()}`;
+    const d = { type: 'control_request', request_id: id, request, mine: true };
+    apply(this.session.state, { k: 'u', d });
+    return id;
+  }
+
+  // `response`: { subtype: 'success', response } | { subtype: 'error', error }.
+  reply(id, response) {
+    const d = { type: 'control_response', response: { ...response, request_id: id } };
+    apply(this.session.state, { k: 'c', d });
+  }
+
   async stop(cx) {
-    this.session.state.run.stopping = true;
+    const id = this.request({ subtype: 'interrupt' });
     cx.notify();
     await this.attempt('Could not stop', async () => {
-      const reply = await this.session.interrupt(true);
-      // (A conversation that sleeps: nothing ran, nothing is being stopped.)
-      if (reply.dead) this.session.state.run.stopping = false;
+      try {
+        const reply = await this.session.interrupt(true);
+        // (A conversation that sleeps: nothing ran, nothing is being stopped.)
+        if (reply.dead) this.reply(id, { subtype: 'error', error: 'asleep' });
+      } catch (e) {
+        // It did not get there: the line says why, and nothing is said to be stopping.
+        this.reply(id, { subtype: 'error', error: String(e?.message ?? e) });
+        throw e;
+      }
     }, cx);
   }
 
@@ -1288,31 +1356,26 @@ export default class MyClaude extends View {
     this.escAt = now;
   }
 
-  // A mode or a model the person picked, which Claude Code has to confirm. The pane says
-  // its request and what came of it to the store in the log's own words: "asked, then
-  // confirmed" is the reducer's alone (store.js), so the pick shows at once, stays as
-  // Claude Code confirmed it and goes when it refused or did not answer. The log's own
-  // copies of both lines arrive too and say the same. (A recorded conversation has nobody
-  // to confirm: there the pick stands as asked.)
+  // A mode or a model the person picked, which Claude Code has to confirm: said to the
+  // store as asked, then as answered (`request`, `reply`), so the pick shows at once,
+  // stays as Claude Code confirmed it and goes when it refused or did not answer. (A
+  // recorded conversation has nobody to confirm: there the pick stands as asked.)
   async choose(request, wait, cx) {
-    const state = this.session.state;
-    const id = `pane-${newUuid()}`;
     this.error = null; // (what an earlier try said is not left above this one's answer)
-    // (`mine`: the person's pick in this pane, as against the log's copy of a request.)
-    apply(state, { k: 'u', d: { type: 'control_request', request_id: id, request, mine: true } });
+    const id = this.request(request);
     cx.notify();
     const got = await this.session.ask(request, { wait, wake: true });
     const response =
       got.ok || got.recorded
-        ? { subtype: 'success', request_id: id, response: got.data ?? {} }
-        : { subtype: 'error', request_id: id, error: whyNot(got) };
+        ? { subtype: 'success', response: got.data ?? {} }
+        : { subtype: 'error', error: whyNot(got) };
     // (A model change that failed can name the model in force, and a refusal says why
     // in a word: the store keeps both.)
     if (got.model) response.model = got.model;
     if (got.code) response.error_code = got.code;
     // (The daemon's name for this request: the log's copy of the answer is the same one.)
     if (got.id) response.same_as = got.id;
-    apply(state, { k: 'c', d: { type: 'control_response', response } });
+    this.reply(id, response);
     return got;
   }
 
@@ -1323,9 +1386,9 @@ export default class MyClaude extends View {
   }
 
   // Effort is set as Claude Code's own command, so the conversation shows the change.
+  // The level under the box follows the log (store.js reads the command once it ran):
+  // one that was not sent leaves it as it was.
   async setEffort(level, cx) {
-    this.session.state.session.effort = level;
-    cx.notify();
     await this.say(`/effort ${level}`, cx, 'Effort not changed');
   }
 
@@ -1666,18 +1729,6 @@ export default class MyClaude extends View {
     cx.notify();
   }
 
-  // The messages waiting behind the running turn: those the log has, and those still on
-  // their way to the daemon.
-  waiting() {
-    const s = this.session.state;
-    return [
-      ...s.queue,
-      ...this.session.outbox.filter(
-        m => !m.failed && isBusy(s) && !s.queue.some(q => q.uuid === m.uuid)
-      ),
-    ];
-  }
-
   // "Send now": the waiting message under this uuid (a click on its row), or every one
   // that waits (the key: no uuid), is to reach Claude now. Claude Code decides how the
   // turn makes way and says which (transport.js `sendNow`): where that worked nothing is
@@ -1699,7 +1750,7 @@ export default class MyClaude extends View {
     // One still on its way to Claude's machine is delivered first: Claude Code acts only
     // on a message it has.
     await this.session.delivered();
-    const waits = () => this.waiting().filter(m => !uuid || m.uuid === uuid);
+    const waits = () => this.session.waiting().filter(m => !uuid || m.uuid === uuid);
     const asked = waits().map(m => m.uuid);
     // (Taken in meanwhile, or not sent after all: nothing waits.)
     if (!asked.length) return;
@@ -1739,13 +1790,24 @@ export default class MyClaude extends View {
       if (isBusy(this.session.state)) await this.sendNow(null, cx);
       return;
     }
-    const before = this.session.handed;
-    await this.composer.submit(cx);
-    const uuid = this.session.handed;
-    // (Nothing went to Claude: a command of the pane, an answer to a card, a send that
-    // failed. Or it opened a turn: nothing to do.)
-    if (uuid && uuid !== before && this.waiting().some(m => m.uuid === uuid))
-      await this.sendNow(uuid, cx);
+    await this.sendThenNow(cx, true);
+  }
+
+  // The same asked by a command (`my-claude.sendnow`): nobody pressed. Its words go as
+  // nobody's own (transport.js `post`), so Claude Code cuts the running turn for them
+  // where it lets the person's in: a command's words must not count as his.
+  async sendNowScripted(cx) {
+    if (this.composer.empty()) return this.sendNowKey(cx);
+    return this.sendThenNow(cx, false);
+  }
+
+  // The box's words are sent, and asked for by name when they then wait behind a turn.
+  // `person`: he pressed for it himself.
+  async sendThenNow(cx, person) {
+    const uuid = await this.composer.submit(cx, { person });
+    // (None: nothing went to Claude: a command of the pane, an answer to a card, a send
+    // that failed. Not waiting: it opened a turn. Nothing to do.)
+    if (uuid && this.session.waiting().some(m => m.uuid === uuid)) await this.sendNow(uuid, cx);
   }
 
   // Whether Send now is offered: Claude Code says it knows it, and there is one to ask
@@ -1756,11 +1818,9 @@ export default class MyClaude extends View {
 
   // The messages waiting behind the running turn.
   queue(t) {
-    const waiting = this.waiting();
+    const waiting = this.session.waiting();
     if (!waiting.length) return null;
     const offered = this.sendsNow();
-    for (const id of this.nowAsked)
-      if (!waiting.some(m => m.uuid === id)) this.nowAsked.delete(id);
     return v_flex()
       .id(`${this.key}-queue`)
       .w_full()
@@ -2519,13 +2579,8 @@ export default class MyClaude extends View {
                     .text_size(SIZE.tiny)
                     .text_color(t.bad)
                     .child(icon('alert', 11))
-                    .child(
-                      div()
-                        .flex_1()
-                        .min_w(0)
-                        .truncate()
-                        .child(String(this.error))
-                    )
+                    // (Not cut: a long line wraps, its last words are often what to do.)
+                    .child(div().flex_1().min_w(0).child(String(this.error)))
                     .child(
                       div()
                         .id(`${this.key}-error-x`)

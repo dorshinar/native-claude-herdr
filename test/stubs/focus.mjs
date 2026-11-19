@@ -48,22 +48,41 @@ const has = thing => ({
 // ('submit', 'change').
 export function field(text = '') {
   const heard = new Map();
+  let held = text;
+  // Where the cursor is, once something said so (`set_selected_range`); null: at the
+  // text's end, whatever the text becomes. A test that writes `text` itself, and
+  // `set_value`, leave it at the end.
+  let range = null;
   const f = {
-    text,
+    get text() {
+      return held;
+    },
+    set text(next) {
+      held = next;
+      range = null;
+    },
     cx: ambient,
     released: false,
     silent: false,
-    value: () => f.text,
+    value: () => held,
     set_value(next) {
       f.text = next;
     },
-    selected_range: () => ({ start: f.text.length, end: f.text.length }),
-    set_selected_range() {},
+    selected_range: () => {
+      const at = range ?? { start: held.length, end: held.length };
+      return { start: Math.min(at.start, held.length), end: Math.min(at.end, held.length) };
+    },
+    set_selected_range(next) {
+      range = { start: next.start, end: next.end ?? next.start };
+    },
     focus() {
       move(f);
     },
+    // In place of the selection, the cursor after it.
     replace(more) {
-      f.text += more;
+      const at = f.selected_range();
+      held = held.slice(0, at.start) + more + held.slice(at.end);
+      if (range) range = { start: at.start + more.length, end: at.start + more.length };
     },
     on(name, listener) {
       heard.set(name, [...(heard.get(name) ?? []), listener]);
@@ -88,7 +107,15 @@ export function field(text = '') {
 
 // `InputState`, `TextareaState`: a text field's state is a thing of its own, not an
 // element. It holds its text and says when the keyboard comes and goes.
-export const fieldState = { new: (opts = {}) => field(opts.value ?? '') };
+// One made with a text has its cursor at the text's start, as the kit's has (app 0.1.16:
+// a draft restored into the box took the next key typed on the pane at its start).
+export const fieldState = {
+  new: (opts = {}) => {
+    const f = field(opts.value ?? '');
+    if (opts.value) f.set_selected_range({ start: 0, end: 0 });
+    return f;
+  },
+};
 
 // What `cx.focus_handle()` gives: asked whether it has the keyboard, told to take it.
 export function handle() {

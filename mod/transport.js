@@ -12,6 +12,7 @@ import { apply, applyLines, createState, isBusy, reset } from './store.js';
 export const MOD = 'my-claude'; // the mod's name: its folder in the app's home, its panes in the app's lists
 const POLL_S = 12; // how long one tail waits there for news
 const BUSY_POLLS = 5; // tails kept waiting while Claude works: enough to cover a round trip
+const FLOWING_MS = 8000; // …for this long after the log last brought something
 const CATCH_UP = 4000000; // bytes asked for in one read while the log holds more than was read
 const CATCH_UP_LEAST = 250000; // …halved each time such a read did not arrive in time, down to this
 const FIRST_READ_MS = 30000; // what the first read of a log is given: megabytes, in one answer
@@ -392,6 +393,7 @@ export class Session {
     this.closed = false;
     this.polls = 0;
     this.arrivals = []; // when pieces of the log arrived: how smooth the stream is
+    this.heardAt = 0; // when the log last brought something (its start, a piece of it)
     this.onChange = null;
     this.starting = null;
     this.calls = new Set(); // calls to the far side that are still out, each with a deadline
@@ -680,6 +682,7 @@ export class Session {
           if (this.closed || mine !== this.generation) return;
           this.lastPollAt = Date.now();
           this.snapshotAt = Date.now();
+          this.heardAt = Date.now();
           reset(this.state);
           if (first.body) applyLines(this.state, first.body);
           // Messages a Stop gave back in the past were given back then: not again now.
@@ -763,7 +766,13 @@ export class Session {
       if (this.closed || mine !== this.generation) return;
       // (Readers that take turns on a log nobody writes would only answer "not my turn";
       // and of the past one piece is on its way at a time: megabytes each.)
-      const want = isBusy(this.state) && !this.deadLog && !this.behind ? BUSY_POLLS : 1;
+      // Several only while the log brings something: each reader is a process started on
+      // Claude's machine every POLL_S seconds, and a card that waits or a command that
+      // runs for minutes without a word has nothing to hand five of them (25 starts a
+      // minute). The one that stays brings the next piece at once, and five follow it.
+      const flowing = Date.now() - this.heardAt < FLOWING_MS;
+      const want =
+        isBusy(this.state) && flowing && !this.deadLog && !this.behind ? BUSY_POLLS : 1;
       while (inflight.size < want) launch();
       this.phase = `stream: ${inflight.size} waiting`;
       const done = await Promise.race(inflight.values());
@@ -804,6 +813,7 @@ export class Session {
       }
       if (took) {
         this.frozen = null; // (it writes: it runs)
+        this.heardAt = Date.now();
         this.arrivals.push(Date.now());
         if (this.arrivals.length > 400) this.arrivals.splice(0, 200);
         this.settleOutbox();
@@ -875,6 +885,9 @@ export class Session {
     });
     this.wake = null;
     this.link = 'connecting';
+    // (The quiet of the sleep is not the reader's: counted from here, or the pane's
+    // clock takes the loop that just woke for one gone silent, and replaces it.)
+    this.lastPollAt = Date.now();
     this.deadLog = false; // somebody says a daemon is there: its log is waited on again
     cx.notify();
   }
@@ -976,8 +989,25 @@ export class Session {
     return reply;
   }
 
-  // A message from the box. Shown at once; the log confirms it.
-  async user({ text, images, files, local, priority, takeBack = false }) {
+  // The messages waiting behind the running turn: those the log has, and those still on
+  // their way to the daemon.
+  waiting() {
+    const s = this.state;
+    return [
+      ...s.queue,
+      ...this.outbox.filter(m => !m.failed && isBusy(s) && !s.queue.some(q => q.uuid === m.uuid)),
+    ];
+  }
+
+  // A message from the box. Shown at once; the log confirms it. Answers its entry in the
+  // outbox at once: `uuid` is the message's name from here on, and `sent` is over with
+  // that name once the daemon has the message, or throws why it has not.
+  // `person`: the person himself pressed for it (Enter in the box, the send button,
+  // Ctrl+Enter), as against what a command sends from the box or the pane sends in his
+  // name. Whoever heard the press says so, never the text's shape: Claude Code takes
+  // such a message for his own word (his consent in auto mode, the skills it names), and
+  // lets it into a running turn on "Send now" where any other cuts the turn.
+  post({ text, images, files, local, priority, takeBack = false, person = false }) {
     // A send that "failed" has often arrived (the answer was lost on the way, the call was
     // dropped). The same text sent again is the same message: the daemon knows its uuid
     // and does not hand it to Claude twice.
@@ -994,11 +1024,25 @@ export class Session {
       at: Date.now(),
       failed: null,
     };
+    // (The same message tried again: the try that failed leaves, and its row with it.)
+    this.outbox = this.outbox.filter(m => m.uuid !== uuid);
     this.outbox.push(entry);
     keep(senders, uuid, this);
+    entry.sent = this.hand(entry, { priority, takeBack, person });
     // (Over once the daemon answered, or did not: see `delivered`.)
-    let arrived;
-    entry.going = new Promise(resolve => (arrived = resolve));
+    const over = () => {};
+    entry.going = entry.sent.then(over, over);
+    return entry;
+  }
+
+  // The same, for whoever only waits for the daemon to have it: the message's uuid.
+  user(message) {
+    return this.post(message).sent;
+  }
+
+  // An outbox entry on its way to the daemon: its uuid once the daemon has it.
+  async hand(entry, { priority, takeBack, person }) {
+    const { uuid, text } = entry;
     try {
       await this.send(
         {
@@ -1009,9 +1053,7 @@ export class Session {
           files: entry.files,
           local: entry.local,
           priority,
-          // The person's own words, as against a command the pane sends in their name:
-          // the daemon tells Claude Code so of a message that joins a running turn.
-          person: !String(text ?? '').trimStart().startsWith('/'),
+          person: Boolean(person),
         },
         30000,
         { takeBack }
@@ -1020,11 +1062,8 @@ export class Session {
       entry.failed = String(e?.message ?? e);
       this.unsent = { uuid, text, images: entry.images, files: entry.files };
       throw e;
-    } finally {
-      arrived();
     }
     this.unsent = null;
-    this.handed = uuid; // the last message the daemon took from this pane
     return uuid;
   }
 

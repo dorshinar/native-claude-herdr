@@ -3308,12 +3308,12 @@ class Daemon:
             msg["uuid"] = cmd["uuid"]
         if cmd.get("priority"):
             msg["priority"] = cmd["priority"]
-        # What the person typed while a turn runs is said to be a person's own. Only such
-        # a message does Claude Code let into the turn on "Send now" (the call the turn
-        # waits for goes on in the background): for any other it stops the turn, and the
-        # call with it (2.1.328: `delivering` against `stopped`). The message that opens
-        # a turn goes as it always did.
-        if cmd.get("person") and self.state in ("running", "requires_action"):
+        # What the person himself sent (the pane says who pressed) is said to be a
+        # person's own, the message that opens a turn too. Only such messages does Claude
+        # Code let into the turn on "Send now" (the call the turn waits for goes on in
+        # the background): with any other among those that wait it stops the turn, and
+        # the call with it (2.1.328: `delivering` against `stopped`).
+        if cmd.get("person"):
             msg["origin"] = {"kind": "human"}
         return msg
 

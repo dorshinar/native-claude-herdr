@@ -64,7 +64,15 @@ import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
 import { closeSheet, openSheet, sheetTick, sheetVeil } from './sheet.js';
 import { recentRows, userBubble } from './transcript.js';
-import { MOD as MOD_NAME, Session, fetchBlob, newUuid, slotName, whyNot } from './transport.js';
+import {
+  BACK_BY_MESSAGE,
+  MOD as MOD_NAME,
+  Session,
+  fetchBlob,
+  newUuid,
+  slotName,
+  whyNot,
+} from './transport.js';
 import {
   COLUMN,
   SIZE,
@@ -2009,7 +2017,7 @@ export default class MyClaude extends View {
         : s.run.exit?.error
         ? `Claude Code did not start: ${s.run.exit.error}`
         : this.session.handedOff
-          ? 'This conversation went to a terminal. A message here brings it back: quit Claude Code there first.'
+          ? `This conversation went to a terminal. ${BACK_BY_MESSAGE}`
           : 'This conversation is asleep. Send a message to wake it.';
     return v_flex()
       .id(`${this.key}-stopped`)
@@ -2054,11 +2062,7 @@ export default class MyClaude extends View {
                         resume: true,
                         reason: 'wake',
                       });
-                    else {
-                      this.session.handedOff = false;
-                      await this.session.ensure();
-                      this.session.wake?.();
-                    }
+                    else await this.session.takeBack();
                   }, cx)
                 )
               )

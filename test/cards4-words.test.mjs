@@ -181,7 +181,7 @@ test('the program is "Claude Code" wherever the pane names it', async () => {
   );
   // A conversation that went to a terminal: the note under the rows, a sheet, a refusal.
   v.session.link = 'stopped';
-  v.session.handedOff = true;
+  v.session.wentToTerminal();
   const note =
     'This conversation went to a terminal. A message here brings it back: quit Claude Code there first.';
   assert.ok(said(v, cx).includes(note), said(v, cx).join(' | '));

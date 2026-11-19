@@ -12,7 +12,8 @@ import { farSide } from './stubs/far.mjs';
 import { holdClock, realPane } from './stubs/pane.mjs';
 import { click, ids, texts } from './stubs/tree.mjs';
 
-const { apply } = await import('../mod/store.js');
+const store = await import('../mod/store.js');
+const { apply } = store;
 const { openSheet } = await import('../mod/sheet.js');
 
 holdClock();
@@ -135,5 +136,20 @@ test('handed: the rewind list of a conversation with no process says why it cann
     if (typeof words === 'string') assert.equal(sheet.filesError, words);
     else assert.match(sheet.filesError, words);
     assert.equal(pane.far.started(), false, 'looking starts nothing');
+  }
+});
+
+test('handed: the store holds it from the log\'s line until Claude Code is started here again, by the pane\'s word or the daemon\'s', () => {
+  const { createState } = store;
+  const line = d => ({ k: 'b', t: 1, d });
+  for (const back of [{ type: 'taken_back' }, { type: 'spawn', cwd: '/w' }, { type: 'bridge' }]) {
+    const state = createState();
+    apply(state, HANDED);
+    assert.equal(state.run.handedOff, 'terminal');
+    // What the dying turn still wrote changes nothing.
+    apply(state, line({ type: 'bridge_exit' }));
+    assert.equal(state.run.handedOff, 'terminal');
+    apply(state, line(back));
+    assert.equal(state.run.handedOff, null, back.type);
   }
 });

@@ -31,6 +31,7 @@
 import { h_flex, v_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
 
+import { BACK_BY_MESSAGE } from './transport.js';
 import { SIZE, alpha, iconButton, textButton, viewHeight } from './ui.js';
 
 export const SHEETS = {};
@@ -201,7 +202,7 @@ function asleepNote(v, t, entry, sheet) {
         .text_color(t.dim)
         .child(
           sheet.handedOff
-            ? `This conversation went to a terminal, and only a running Claude Code can tell ${tells}. A message here brings it back: quit Claude Code there first.`
+            ? `This conversation went to a terminal, and only a running Claude Code can tell ${tells}. ${BACK_BY_MESSAGE}`
             : `This conversation is asleep, and only a running Claude Code can tell ${tells}.`
         )
     )

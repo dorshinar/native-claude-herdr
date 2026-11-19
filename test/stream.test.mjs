@@ -264,7 +264,7 @@ test('a message typed here leaves the outbox when the log shows it', async () =>
   // box's again, not a bubble.
   const queued = await s.user({ text: 'next' });
   far.daemon = 'dead';
-  s.handedOff = true; // so the failed send is not a start
+  s.wentToTerminal(); // so the failed send is not a start
   await assert.rejects(() => s.user({ text: 'lost' }));
   assert.equal(s.outbox.length, 2);
   await until('reads wait', () => open.length >= 3);
@@ -802,6 +802,55 @@ test('a terminal took a conversation whose daemon was gone already: a pane that 
   s.close();
 });
 
+test('the slot says "in a terminal" and its log is longer than one answer: the pane knows it once the log is read to its end', async () => {
+  const first = piece(0, [INIT, said('before')], { alive: false, more: true });
+  const { far, open, s } = reading({
+    daemon: 'dead',
+    bridge: { ensure: START, status: () => (far.daemon === 'live' ? AWAKE : MARKED) },
+    snapshots: [first],
+  });
+  await until('it reads on', () => open.length === 1);
+  assert.equal(s.link, 'live');
+  // The rest of the log holds the start of the time before: read after the slot's word,
+  // it does not undo it.
+  open[0].answer(
+    piece(first[0].o, [line('b', { type: 'spawn', cwd: '/w' }), said('more of it')], { alive: false })
+  );
+  await until('the rest is read', () => open.length === 2);
+  open[1].answer(piece(open[1].offset, [], { alive: false }));
+  await until('it sleeps', () => s.link === 'stopped');
+  assert.deepEqual(notes(s), ['before', 'more of it']);
+  assert.equal(s.handedOff, true);
+  assert.equal(far.started(), false);
+  s.close();
+});
+
+test('a pane still reading the log of a conversation in a terminal when another pane took it back: when that daemon ends later, the conversation only sleeps', async () => {
+  // The slot said "in a terminal" when this pane connected, and its log is longer than
+  // one answer: the pane has not come to its end, and does not sleep yet.
+  const { far, open, s, cx } = reading({
+    daemon: 'dead',
+    bridge: { status: () => (far.daemon === 'live' ? AWAKE : MARKED) },
+    snapshots: [
+      piece(0, [INIT, said('before')], { alive: false, more: true }),
+      piece(0, [INIT, said('before'), said('back')], { g: 2 }),
+    ],
+  });
+  await until('it reads on', () => open.length === 1);
+  // Another pane sent the person's message meanwhile: a daemon lives, the log starts over.
+  far.daemon = 'live';
+  open[0].answer([{ from: 0, o: 0, alive: true, g: 2, rewound: true }]);
+  await until('it reads the new log', () => open.length === 2);
+  assert.deepEqual(notes(s), ['before', 'back']);
+  assert.equal(s.handedOff, false);
+  cx.elapse(60000);
+  far.daemon = 'dead';
+  open[1].answer(piece(open[1].offset, [line('b', { type: 'bridge_exit' })], { alive: false, g: 2 }));
+  await until('it sleeps', () => s.link === 'stopped');
+  assert.equal(s.handedOff, false, 'what the slot said was about the time before');
+  s.close();
+});
+
 test('a pane that sleeps beside the one that sent its conversation to a terminal learns it when it looks again', async () => {
   let marked = false;
   const { far, v, cx } = await watching({
@@ -833,7 +882,7 @@ test("a hand-over stands through the dying turn's last events, until Claude Code
   logged('b', { type: 'spawn', cwd: '/w' });
   logged('c', WORKING.d);
   // /terminal was answered: Claude Code is gone here. What its turn still wrote arrives after.
-  v.session.handedOff = true;
+  v.session.wentToTerminal();
   logged('c', {
     type: 'stream_event',
     event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },

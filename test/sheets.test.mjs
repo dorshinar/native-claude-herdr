@@ -486,7 +486,7 @@ test('the person asks: "Wake it and ask" starts Claude Code and shows the answer
 test('a conversation that went to a terminal: the sheet says so, offers nothing, starts nothing', async () => {
   const far = farSide({ daemon: 'dead', control: ANSWERS });
   const { v, cx } = await realPane();
-  v.session.handedOff = true;
+  v.session.wentToTerminal();
   for (const name of ['usage', 'mcp', 'config']) {
     await v.runLocal(name, '', cx);
     await cx.settle();

@@ -2099,6 +2099,11 @@ function fromBridge(state, d, at) {
       // Claude Code is started here again (`spawn`, or the next daemon's `bridge`).
       run.handedOff = d.to ?? 'terminal';
       return;
+    case 'taken_back':
+      // A pane's own word, which no daemon writes (transport.js `takeBack`): the
+      // conversation is being started here again. `spawn` says the same when it comes.
+      run.handedOff = null;
+      return;
     case 'history_begin':
       state.history = { loading: true, count: d.count ?? 0 };
       state.session.id = d.session_id ?? state.session.id;

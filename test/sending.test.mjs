@@ -63,7 +63,7 @@ test('a pasted text that was not sent is back in the box in full', async () => {
 test("after /terminal the person's own message brings the conversation back here", async () => {
   const far = farSide({ daemon: 'dead' });
   const { v, cx } = await realPane();
-  v.session.handedOff = true;
+  v.session.wentToTerminal();
   types(v, cx, 'back to work');
   await enter(v, cx);
   // Nobody there: the daemon is started, and the message sent again.
@@ -77,7 +77,7 @@ test("after /terminal the person's own message brings the conversation back here
 test('a shell line does not bring it back: it stays in the box, and nothing is started', async () => {
   const far = farSide({ daemon: 'dead' });
   const { v, cx } = await realPane();
-  v.session.handedOff = true;
+  v.session.wentToTerminal();
   types(v, cx, '!make');
   await enter(v, cx);
   assert.equal(far.started(), false);

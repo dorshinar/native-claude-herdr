@@ -10,7 +10,10 @@ set -eu
 cd "$(dirname "$0")/.."
 what=${1:-all}
 [ $# -gt 0 ] && shift
-node_tests() { node --test --test-timeout=30000 "${@:-test/}"; }
+# A loop inside the code under test that never lets go of the thread is beyond node's own
+# limit for a test: the whole run is ended after 15 minutes (MC_NODE_LIMIT_S seconds).
+limit() { if command -v timeout > /dev/null; then timeout -k 10 "${MC_NODE_LIMIT_S:-900}" "$@"; else "$@"; fi; }
+node_tests() { limit node --test --test-timeout=30000 "${@:-test/}"; }
 py_tests() { python3 -m unittest discover -s test -p 'test_*.py'; }
 case "$what" in
   lint) tools/lint.sh ;;

@@ -15,6 +15,7 @@ import { readTextFile, run as runApp } from 'herdr';
 
 import { closeFind, findCommand, openFind, stepFind } from './findbar.js';
 import { MODES, commandOf } from './input.js';
+import { quoteCopied } from './quote.js';
 import { openRename, pickColor } from './screens.js';
 import { openSheet, toggleSheet } from './sheet.js';
 import { askAside, openChoice } from './sheets.js';
@@ -167,6 +168,12 @@ export const COMMANDS = [
       if (last) v.copy('last', last.text, cx);
       else v.error = 'Nothing to copy yet';
     },
+  },
+  {
+    name: 'quote',
+    description: 'Quote into the box what you copied from the conversation',
+    hint: '',
+    run: (v, _args, cx) => void quoteCopied(v, cx),
   },
   {
     name: 'terminal',
@@ -589,6 +596,10 @@ export const SCRIPTED = {
     name === null ? undefined : v.runLocal(name, '', cx)
   ),
   paste: one((v, _arg, cx) => v.composer.paste(cx, cx.read_from_clipboard?.())),
+  // quote: what was copied from the conversation, into the box as a quote (quote.js).
+  // Nothing is sent, and the clipboard's text goes in only when the pane knows it for
+  // the conversation's own: no more than `paste` puts there.
+  quote: one((v, _arg, cx) => void quoteCopied(v, cx)),
   // scroll:prev|next|top|bottom
   scroll: (v, what, cx) => (what === null ? undefined : v.scrollKey(what, cx)),
   details: (v, _arg, cx) => v.toggleDetails(cx),
@@ -796,6 +807,14 @@ export const KEYS = [
       { key: 'ctrl-r', on: ['box'], name: 'history', run: (v, cx) => v.composer.openSearch(cx) },
     ],
     help: 'search earlier prompts: Enter or Tab puts one in the box; Ctrl+R again, the next older',
+  },
+  {
+    // The kit does not say what is selected, and takes no order to copy it (quote.js):
+    // the person's own copy is what tells the pane.
+    keys: [
+      { key: 'ctrl-q', on: ['box', 'pane'], name: 'quote', run: (v, cx) => void quoteCopied(v, cx) },
+    ],
+    help: 'quote into the box what you copied from the conversation: select text in a message, copy it (Cmd+C, on Linux Ctrl+C), then this key, /quote, or the Quote button by the selection',
   },
   {
     label: "Herdr's agent keys (next, the one before, whoever needs you)",

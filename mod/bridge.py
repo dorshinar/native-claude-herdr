@@ -28,6 +28,7 @@ VERSION = 2
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "my-claude")
 
 import base64
+import calendar
 import fcntl
 import hashlib
 import heapq
@@ -599,6 +600,36 @@ KEEP_HISTORY_KEYS = (
 )
 
 
+SCHEDULE_CALLS = ("ScheduleWakeup", "CronCreate", "CronDelete", "CronList")
+
+
+def when_ms(stamp):
+    """A time as a session's file writes it ("2026-11-19T16:12:46.003Z"), in milliseconds
+    since 1970; None for anything else."""
+    try:
+        whole, _, part = stamp.rstrip("Z").partition(".")
+        return calendar.timegm(time.strptime(whole, "%Y-%m-%dT%H:%M:%S")) * 1000 + int((part + "000")[:3])
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def schedule_word(e, content, calls):
+    """What one entry of a session's file says of the session's schedules, or None: the
+    answer to a call that makes a schedule or ends one, as (the tool, what it gave), or
+    ("woke", None) where a loop's wake-up came. `calls`: such calls as the file has had
+    so far and no answer to, by their ids. (See Daemon.scheduled.)"""
+    if e.get("wakeupSource") == "loop_wakeup":
+        return "woke", None
+    for block in content if isinstance(content, list) else ():
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") == "tool_use" and block.get("name") in SCHEDULE_CALLS:
+            calls[block.get("id")] = block["name"]
+        elif block.get("type") == "tool_result" and block.get("tool_use_id") in calls:
+            return calls.pop(block["tool_use_id"]), e.get("toolUseResult")
+    return None
+
+
 def read_history(path, limit=600, leaf=None):
     """The active chain of a transcript, oldest first: user, assistant and system lines.
     `leaf` names the chain's last entry when it is not the file's last line (a rewind).
@@ -608,6 +639,8 @@ def read_history(path, limit=600, leaf=None):
     links = {}  # uuid -> parent, for every line of the chain, shown or not
     said = {}  # uuid -> the message of Claude's that an entry is a part of, by its id
     answers = {}  # uuid of a call's entry -> the entries that answer it
+    calls = {}  # the calls that make a schedule or end one, until each is answered
+    scheduled = []  # what the file says of the session's schedules: (uuid, tool, what it gave, when)
     last = None
     extras = {}
     skip = tuple(('"type":"%s"' % t).encode() for t in SKIP_HISTORY)
@@ -641,6 +674,9 @@ def read_history(path, limit=600, leaf=None):
                 # (For the calls of one message, see beside.)
                 message = e.get("message") if isinstance(e.get("message"), dict) else {}
                 content = message.get("content")
+                word = schedule_word(e, content, calls)
+                if word:
+                    scheduled.append((uuid,) + word + (e.get("timestamp"),))
                 if t == "assistant" and isinstance(message.get("id"), str):
                     said[uuid] = message["id"]
                     answers.setdefault(links[uuid], []).append(uuid)
@@ -661,6 +697,10 @@ def read_history(path, limit=600, leaf=None):
             at = links[at]
         chain.reverse()
         chain = beside(chain, seen, said, answers, places)
+        # Of the whole conversation as it is picked up, not of the entries shown alone: a
+        # schedule made long before them still stands, one made on a course that was
+        # gone back from does not.
+        extras["schedules"] = [word[1:] for word in scheduled if word[0] in seen]
         cut = max(0, len(chain) - limit)
         out = []
         if cut:
@@ -2600,17 +2640,27 @@ class Daemon:
         CronDelete and CronList name the schedules that stand. Each is waited for until
         a time, and a little longer (WAKE_LATE_S): a wake-up that was set and never
         comes holds nothing for good. (It was only ever set: after "End loop" the daemon
-        stayed for a day unread, and no newer build replaced it while its pane read.)"""
+        stayed for a day unread, and no newer build replaced it while its pane read.)
+
+        A Claude Code that picks a conversation up picks its schedules up with it, those
+        that "die when Claude exits" too (seen with 2.1.328: one came again after a
+        restart on the same conversation), and says nothing of them. So a start on a
+        conversation takes them from where Claude Code does: the answers to the same
+        calls in the session's file, each with the time the answer was given (see
+        replay_history). The daemon knew none of them until the first wake-up, and was
+        put to sleep or replaced as if nothing stood."""
         now = now_ms()
         return any(now < until + WAKE_LATE_S * 1000 for until in list(self.wakes.values()))
 
-    def schedule_said(self, tool, result):
+    def schedule_said(self, tool, result, at=None):
         """What the answer to a call that makes a schedule or ends one says the session
         will wake for. An answer that is no such thing (the call failed: its error's
-        words) changes nothing."""
+        words) changes nothing. `at`: when the answer was given, for one read from the
+        session's file (a schedule that comes again is ended seven days after it was
+        made, whenever the daemon hears of it)."""
         if not isinstance(result, dict):
             return
-        now = now_ms()
+        now = at or now_ms()
         if tool == "ScheduleWakeup":
             # The loop's next wake-up, by the time it is set for; or its end: `stopped`,
             # or no time (Claude Code set none: the loop had grown too old).
@@ -2627,8 +2677,11 @@ class Daemon:
             if result.get("endedLoopWakeup"):
                 self.wakes.pop("loop", None)
         elif tool == "CronList" and isinstance(result.get("jobs"), list):
-            # All that stands, a loop's wake-up among it.
-            self.wakes = {job["id"]: now + SCHEDULE_AGE_S * 1000 if job.get("recurring") else job.get("nextFireAt") or now + FORGOTTEN_S * 1000
+            # All that stands, a loop's wake-up among it. One that comes again keeps the
+            # time it had: the list does not say when it was made, and one that the
+            # daemon first hears of here was made seven days before at the most.
+            self.wakes = {job["id"]: (self.wakes.get(job["id"]) or now + SCHEDULE_AGE_S * 1000) if job.get("recurring")
+                          else job.get("nextFireAt") or now + FORGOTTEN_S * 1000
                           for job in result["jobs"] if isinstance(job, dict) and job.get("id")}
 
     def woke(self, msg):
@@ -2642,14 +2695,14 @@ class Daemon:
                 self.wakes.pop("loop", None)
             return
         # A schedule's turn. One for a single time is over with it; one that comes again
-        # stands. One this daemon was never told of (made by a Claude Code before this
-        # one and kept in the folder's file, or the word about schedules that were
-        # missed) is believed for a day from each time it comes.
-        due = [name for name, until in self.wakes.items() if name != "loop" and until <= now + 60000]
-        for name in due:
+        # stands. One the daemon knows nothing of holds nothing: the conversation's own
+        # are known from its file (see `scheduled`), so this is one the folder's file
+        # keeps (made in another conversation: it outlives a restart, by Claude Code's
+        # own word, and whoever runs in the folder next has it), or the one word about
+        # schedules that were missed. (It was believed for a day from each time it
+        # came: no newer build replaced the daemon meanwhile.)
+        for name in [name for name, until in self.wakes.items() if name != "loop" and until <= now + 60000]:
             del self.wakes[name]
-        if not due and not any(name != "loop" for name in self.wakes):
-            self.wakes["?"] = now + FORGOTTEN_S * 1000
 
     def report(self, state, kind=None):
         """Tells herdr-core how the session stands (OSC 7501), as agents in terminals do:
@@ -3273,6 +3326,13 @@ class Daemon:
         cost = (extras.get("cost-state") or {}).get("totalCostUSD")
         cost = cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None
         if note == self.note:
+            # What Claude Code picks up with the conversation (see `scheduled`), as its
+            # file says it in order: made, cancelled, listed, a loop's wake-up come.
+            for tool, result, stamp in extras.get("schedules") or ():
+                if tool == "woke":
+                    self.wakes.pop("loop", None)
+                else:
+                    self.schedule_said(tool, result, when_ms(stamp))
             self.cost = cost or 0.0
         elif self.cost > (cost or 0):
             cost = self.cost
@@ -3596,7 +3656,7 @@ class Daemon:
             for block in content if isinstance(content, list) else ():
                 if not isinstance(block, dict):
                     continue
-                if block.get("type") == "tool_use" and block.get("name") in ("ScheduleWakeup", "CronCreate", "CronDelete", "CronList"):
+                if block.get("type") == "tool_use" and block.get("name") in SCHEDULE_CALLS:
                     self.wake_calls[block.get("id")] = block["name"]
                     for old in list(self.wake_calls)[:-50]:
                         del self.wake_calls[old]

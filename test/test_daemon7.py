@@ -394,15 +394,13 @@ class ASessionThatWakesByItself(unittest.TestCase):
         d.on_message(answered("toolu_l2", {"jobs": []}))
         self.assertEqual((d.scheduled, d.wakes), (False, {}))
 
-    def test_a_schedule_nobody_told_this_daemon_of_is_believed_for_a_day(self):
-        # (Made by a Claude Code before this one and kept in the folder's file, or the
-        # one word about schedules that were missed.)
+    def test_a_schedule_nobody_told_this_daemon_of_holds_nothing(self):
+        # (One the folder's file keeps, made in another conversation, or the one word
+        # about schedules that were missed. It was believed for a day from each time it
+        # came; the conversation's own are known from its file: see test_daemon8, 4V2.)
         d, _ = tb.running("d7g3i")
-        now = bridge.now_ms()
         d.on_message(woke("schedule_wakeup"))
-        self.assertTrue(d.scheduled)
-        with mock.patch.object(bridge, "now_ms", lambda: now + (bridge.FORGOTTEN_S + bridge.WAKE_LATE_S + 60) * 1000):
-            self.assertFalse(d.scheduled)
+        self.assertFalse(d.scheduled)
 
     def test_a_new_claude_code_has_no_schedule(self):
         d, _ = tb.running("d7g3j")

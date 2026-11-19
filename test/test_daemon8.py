@@ -258,11 +258,12 @@ class ASchedulePickedUpWithItsConversation(unittest.TestCase):
         talk.ends()
         until = dict(d.wakes)
         self.assertEqual(list(until), ["66a33419"])
-        # A log that starts over reads the file too, and changes nothing the daemon heard live.
-        d.wakes["heard-live"] = until["66a33419"]
+        # A log that starts over reads the file too, under a Claude Code that runs on:
+        # what the daemon heard from that one stands, whatever the file says.
+        d.wakes = {"heard-live": until["66a33419"]}
         with t4.quiet():
             self.assertTrue(d.log_over())
-        self.assertEqual(sorted(d.wakes), ["66a33419", "heard-live"])
+        self.assertEqual(list(d.wakes), ["heard-live"])
         d.started[-1].working = False
         self.assertEqual(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"], True)
         self.assertEqual((sorted(d.wakes), abs(d.wakes["66a33419"] - until["66a33419"]) < 2000, d.scheduled), (["66a33419"], True, True))

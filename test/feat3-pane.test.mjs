@@ -244,8 +244,10 @@ test('quote: a clipboard that did not change, or changed to a text from elsewher
     .run(v, cx);
   assert.equal(v.error, NOTHING);
   assert.equal(v.composer.text(), 'kept');
-  // Copied since, in another program.
+  // Copied since, in another program. (A new selection takes the line back: it spoke
+  // of the one before.)
   drag(t);
+  assert.equal(v.error, null);
   cx.clipboard = 'npm install left-pad';
   cx.elapse(2000);
   assert.equal(v.quote.chip?.kind, 'hint');

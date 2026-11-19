@@ -39,7 +39,7 @@ import { div } from 'gpui-kit';
 import { window as appWindow } from 'herdr';
 
 import { rowTexts } from './rowparts.js';
-import { SIZE, icon } from './ui.js';
+import { SIZE, alpha, icon } from './ui.js';
 
 // -- the block (as his terminal mod has it) ----------------------------------------------------
 
@@ -256,6 +256,7 @@ export class Quote {
     const source = this.prose(down.row, to, forward);
     if (!source.trim()) return;
     this.known.selected({ source: () => source, clip: cx.read_from_clipboard?.() });
+    if (this.v.error === NOTHING) this.v.error = null;
     const place = chipAt(at, this.v.viewBox, WIDE.hint, !forward);
     this.wait = { at: place, since: Date.now(), draft: this.v.composer.text() };
     this.show({ kind: 'hint', at: place }, cx);
@@ -300,13 +301,15 @@ export class Quote {
     return out.join('\n\n');
   }
 
-  // For the `stats` command: what floats, and what is known of the clipboard.
+  // For the `stats` command: what floats, and what is known of the clipboard. How long
+  // its texts are, never the texts: what was in the clipboard before a selection is
+  // none of the conversation's, and that file is read by others.
   report() {
     const { sel, copy } = this.known;
     return {
       chip: this.chip && { ...this.chip, draft: undefined },
-      selected: sel && { base: sel.base.slice(0, 80), refused: sel.refused?.slice(0, 80) ?? null },
-      copy: copy?.slice(0, 80) ?? null,
+      selected: sel && { base: sel.base.length, refused: sel.refused?.length ?? null },
+      copy: copy?.length ?? null,
       waiting: Boolean(this.wait),
       watching: Boolean(this.clock),
     };
@@ -424,9 +427,8 @@ export function quoteAction(v, id, tip, text, tell) {
     .justify_center()
     .rounded(4)
     .cursor_pointer()
-    .text_color(t.dim)
-    .opacity(0.55)
-    .hover(s => s.bg(t.hover).text_color(t.foreground).opacity(1))
+    .text_color(alpha(t.dim, 0.55))
+    .hover(s => s.bg(t.hover).text_color(t.foreground))
     .tooltip(tip)
     .on_click((_e, cx) => tell(cx, cx => quoteText(v, text(), cx)))
     .child(icon('quote', 11));

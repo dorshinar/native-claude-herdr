@@ -180,8 +180,8 @@ def fast_tail(argv):
         pass
     flags = []
     body = b""
-    # The log starts over when a daemon starts with a large one: a reader that holds an
-    # offset into the one before (it says which with --gen) begins again.
+    # The log starts over each time a daemon starts: a reader that holds an offset into
+    # the one before (it says which with --gen) begins again.
     try:
         with open(os.path.join(d, "gen")) as g:
             gen = int(g.read().strip() or 0)

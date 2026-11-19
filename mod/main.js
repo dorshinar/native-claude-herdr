@@ -30,12 +30,13 @@ import {
   setShared,
   shared,
   spaces,
+  terminals,
   theme,
   window as appWindow,
 } from 'herdr';
 
 import { Agent, Caretaker } from './agent.js';
-import { byAge, standIns } from './agentlists.js';
+import { byAge, layoutOf, standIns } from './agentlists.js';
 import { Asks, askCard } from './asks.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
 import { Composer } from './composer.js';
@@ -58,6 +59,7 @@ import {
   applyLines,
   canSendNow,
   createState,
+  cutOut,
   isBusy,
   lastOf,
   modelInUse,
@@ -99,6 +101,9 @@ const BUDGET_MS = 22; // of a frame's time for the transcript's rows
 // each time is one process started on Claude's machine (two a minute at most).
 const LOOK_AGAIN_MS = 30000;
 const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
+// How far into its life a pane opened without props still waits for the app's list of
+// terminals before it makes up a conversation for a tab nothing is kept of (`early`).
+const LISTS_MS = 5000;
 
 // Pictures pasted, dropped or fetched for drawing are copies under the app's home: the ones
 // older than two weeks go (one a conversation still shows is read again). Once per run
@@ -145,12 +150,14 @@ export default class MyClaude extends View {
     // -- who it is, and what it is made of
     this.ready = false; // started: it has its session, its box and its place among Herdr's agents (`start`)
     this.p = given; // who it is: { slot, cwd, machine, opts, resume, tab, fixture, shown, font } (`identity`)
+    this.ownSlot = Boolean(given.slot); // it was opened with a slot of its own: else it is known by its tab (agent.js)
     this.slot = null; // its conversation's name on Claude's machine (from `start` on)
     this.key = 'mc-new'; // what the ids of its elements begin with: "mc-<slot>"
     this.session = null; // the conversation: its daemon, its log and the state read from it (transport.js)
     this.composer = null; // the box (composer.js)
     this.agent = null; // the pane's place among Herdr's agents (agent.js)
     this.care = null; // until it starts: what speaks for the stand-ins of panes that do not run (agent.js `Caretaker`)
+    this.madeAt = Date.now(); // when this copy was made (`early`)
     this.seenAt = 0; // when a pane that has not started was last drawn (`seen`)
     this.seenTab = null; // …and the tab it took for its own in that frame
     this.tabGuess = null; // the tab a pane with a slot of its own may be in, to be seen twice: { tab, at }
@@ -239,7 +246,13 @@ export default class MyClaude extends View {
         // started, or the app's word on the shown tab was a moment old): that one is
         // not this pane's, and its conversation not this pane's to take. It asks to be
         // drawn again, which happens only where it is shown.
-        if (this.tabNow() !== this.seenTab) {
+        // Nor does it begin in a tab the app does not name yet ("none": no space is
+        // listed in the app's first moments; the conversation made up then was kept
+        // under that, and the pane stayed with it), or before the tab's stand-in can
+        // have said which conversation the pane has (`early`): another frame, and
+        // another look, for as long as that takes.
+        const tab = this.tabNow();
+        if (tab !== this.seenTab || tab === 'none' || this.early(tab)) {
           this.seen = 0;
           return void cx.notify();
         }
@@ -489,6 +502,24 @@ export default class MyClaude extends View {
         };
     if (!kept?.slot) keepTabRecord(tab, known);
     return { ...known, ...p, slot: known.slot, tab };
+  }
+
+  // True while a conversation is not to be made up yet for a tab nothing is kept of: what
+  // its stand-in says may still come. At its start the app lists a machine's panes
+  // before its terminals (seen on 0.1.16: the layout "ready", every pane listed, and no
+  // terminal until after the first frame), and `standsFor` reads the terminals: the
+  // conversation made up in that moment was kept for good, ahead of the stand-in's word
+  // at every later start. So not while the app still reads the tab's machine, nor while
+  // a pane of that machine shows a terminal the list of terminals lacks. Not for ever
+  // (a terminal that ended, a machine that is away): LISTS_MS into this copy's life one
+  // is made up all the same. A new tab does not wait: its machine's lists are in.
+  early(tab) {
+    if (Date.now() - this.madeAt >= LISTS_MS) return false;
+    if (tabRecord(tab)?.slot || this.standsFor(tab, null)) return false;
+    const machine = machineOf(tab);
+    if (layoutOf(machine) === 'loading') return true;
+    const listed = new Set(terminals().map(t => t.address));
+    return panes().some(x => x.terminal && machineOf(x.pane) === machine && !listed.has(x.terminal));
   }
 
   // What the stand-in of the tab's pane says of its conversation, for a tab nothing is
@@ -1371,7 +1402,7 @@ export default class MyClaude extends View {
     r.busy = what;
     cx.notify();
     await this.attempt('Could not rewind', async () => {
-      await this.session.send(
+      const reply = await this.session.send(
         {
           op: 'rewind',
           uuid: r.uuid,
@@ -1381,13 +1412,51 @@ export default class MyClaude extends View {
         },
         90000
       );
+      // What did not go back as asked: [the words, while they are worth saying].
+      const notes = [];
+      // The files: Claude Code leaves one as it is where a link, or anything else that is
+      // no plain file, stands in its place or on its way, and answers how many
+      // (`skippedLinks`, a count; a list of them is named). Said until the next turn
+      // begins: the start that follows a rewound conversation takes any other line away.
+      const left = reply?.files?.skippedLinks;
+      const paths = Array.isArray(left) ? left.map(String) : [];
+      const count = Array.isArray(left) ? left.length : Number(left) || 0;
+      if (count > 0) {
+        const cwd = this.cwd ? `${this.cwd}/` : '';
+        const names = paths.slice(0, 3).map(f => (cwd && f.startsWith(cwd) ? f.slice(cwd.length) : f));
+        const since = this.session.state.run.since;
+        notes.push([
+          `${count} ${count === 1 ? 'file was' : 'files were'} not restored: ${
+            names.length
+              ? `${names.join(', ')}${paths.length > names.length ? '…' : ''}`
+              : 'Claude Code leaves a file as it is where a link stands in its place or on its way.'
+          }`,
+          () => !this.session.state.run.since || this.session.state.run.since === since,
+        ]);
+      }
       if (what !== 'code') {
         // The conversation ends before that message again: its words go back to the box.
+        // Whole, as the daemon read them from the session's file (`text`). The row has the
+        // log's copy, which past a length is cut in its middle: where that is all there
+        // is, the line says so while it is in the box (16,000 characters and the line
+        // "characters cut" stood there as the message, ready to be sent).
         this.forgetDrawn();
-        if (!this.composer.text().trim()) this.composer.setText(r.text, cx);
+        const whole = typeof reply?.text === 'string';
+        const back = whole ? reply.text : r.text;
+        if (!this.composer.text().trim()) {
+          this.composer.setText(back, cx);
+          const lacks = whole ? 0 : cutOut(back);
+          if (lacks)
+            notes.push([
+              `This message was too long to bring back whole: about ${tokens(lacks)} characters are missing from its middle.`,
+              () => cutOut(this.composer.text()) > 0,
+            ]);
+        }
         this.sticky();
       }
       closeSheet(this, cx);
+      if (notes.length)
+        this.errorWhile(notes.map(([text]) => text).join(' '), () => notes.some(([, stays]) => stays()));
     }, cx);
     r.busy = null;
     cx.notify();
@@ -1561,16 +1630,14 @@ export default class MyClaude extends View {
       return key.run(this, cx);
     }
     if (this.sheet || !types(e)) return;
-    // A digit answers what Claude asks only while the keyboard is not in the box and the
-    // box holds no draft: the app hands the pane the keys typed there too, letters typed
-    // on the pane go on into the box, and "use v1" is not a yes. (Nor is Option+1.)
-    if (
-      this.session.state.asks.length &&
-      /^[1-9]$/.test(e.key) &&
-      !e.modifiers?.alt &&
-      at !== 'box' &&
-      this.composer.empty()
-    )
+    // A digit answers what Claude asks only where the card shows its digits (asks.js
+    // `digits`: the pane itself has the keyboard and the box holds no draft). Anywhere
+    // else it is a letter: the app hands the pane the keys typed in the box too, "use v1"
+    // is not a yes, and after a press on a message's text (the kit's text has the
+    // keyboard, the card shows no key) "2 things…" is the start of a reply, not "Always
+    // allow". (Nor is Option+1 an answer.)
+    const ask = this.session.state.asks[0];
+    if (ask && /^[1-9]$/.test(e.key) && !e.modifiers?.alt && this.asks.digits(ask))
       return this.asks.key(e, cx);
     this.composer.type(e, cx);
   }
@@ -1900,6 +1967,15 @@ export default class MyClaude extends View {
           : 'This Claude Code has no Send now: the message waits for the turn to end';
       return void cx.notify();
     }
+    // A command waits too: asked now, Claude Code would stop the turn (`commandWaits`).
+    const command = this.commandWaits();
+    if (command) {
+      this.errorWhile(
+        `No Send now while a command waits (${command}): Claude Code would stop the turn for it. What waits goes when the turn ends.`,
+        () => Boolean(this.commandWaits())
+      );
+      return void cx.notify();
+    }
     for (const id of asked) this.nowAsked.add(id);
     cx.notify();
     const got = await this.session.sendNow(uuid);
@@ -1953,11 +2029,22 @@ export default class MyClaude extends View {
     return canSendNow(this.session.state) && !this.session.recorded && !this.session.stale;
   }
 
+  // The command that waits behind the turn, by its name ("/rename"), or null: one of the
+  // pane's own that Claude Code carries out (/rename, /effort from a control), or one
+  // typed in the box. Claude Code takes only the person's plain messages into a running
+  // turn: with a command among those that wait it answers Send now by stopping the turn,
+  // and the call the turn waited for with it (seen live). So Send now is not offered
+  // while one waits (`queue`), and its key says why (`askNow`).
+  commandWaits() {
+    const held = this.session.waiting().find(m => /^\s*\/\S/.test(m.text ?? ''));
+    return held ? held.text.trim().split(/\s/)[0] : null;
+  }
+
   // The messages waiting behind the running turn.
   queue(t) {
     const waiting = this.session.waiting();
     if (!waiting.length) return null;
-    const offered = this.sendsNow();
+    const offered = this.sendsNow() && !this.commandWaits();
     return v_flex()
       .id(`${this.key}-queue`)
       .w_full()

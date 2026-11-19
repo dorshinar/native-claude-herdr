@@ -22,7 +22,6 @@ import {
   hc,
   machines,
   panes,
-  props,
   run,
 } from 'herdr';
 
@@ -42,6 +41,7 @@ import {
   backoff,
   byAge,
   layoutOf,
+  makeOf,
   orderOf,
   standIns,
 } from './agentlists.js';
@@ -58,6 +58,8 @@ import { keepTabRecord } from './kept.js';
 import {
   FEED,
   LABEL,
+  MADE,
+  MAKE,
   SCRIPT,
   bare,
   findPane,
@@ -86,6 +88,8 @@ const SURE = 10000; // unreadable: the machine answered all this time, and the a
 const CURE = 20000; // the block is out: the layout reads again within this, or it was not the block
 const STAYED = 60000; // a stand-in the app has shown this long has come to stay
 const MOVE_EVERY = 60000; // how often a stand-in's block may be moved to the tab's other end
+const REMAKE_EVERY = 5000; // from one stand-in that is ended to be made anew to the next, among this app's panes
+let remakeAt = 0; // when the next one may be (see remake)
 // What fails is told in /status ("Herdr agent: not listed: …"), in the screen's words:
 // there the stand-in is the terminal that stands for this pane.
 const ITS_TERMINAL = 'the terminal that stands for this pane';
@@ -95,6 +99,7 @@ const UNEXPECTED = 'the tab is not in the layout document as expected';
 
 // For tests: a new app.
 export function forgetAll() {
+  remakeAt = 0;
   copies.clear();
   absentAnew();
   forgetSwitch();
@@ -224,9 +229,13 @@ export class Agent {
     this.settleAt = 0; // when that order is looked into once more
     this.absentAt = 0; // when panes that do not run are next looked for (agentabsent.js)
     this.retired = false; // not wanted, and what stood for it was ended
+    this.remade = false; // this copy ended a stand-in it found, to make it anew: once (see outdated)
     this.closed = false;
     this.gone = null; // once closing: resolves true when it is the pane that closes, not the app
-    this.ownSlot = Boolean(props()?.slot); // else the pane is known by its tab
+    // Whether the pane was opened with a slot of its own: else it is known by its tab.
+    // As the pane kept it when its copy was made (main.js `init`): the pane starts after
+    // its kept files were read, and the app's word on props is not asked that late.
+    this.ownSlot = Boolean(view.ownSlot);
     this.since = Date.now(); // when this copy of the pane was made
     // A pane known by its tab tells every copy what it goes by there: one of them may
     // have to stand for this pane while it does not run (kept.js).
@@ -503,14 +512,51 @@ export class Agent {
     return listed;
   }
 
-  // The pane's stand-in that lives, or null: a terminal that carries the pane's id as
-  // its label. The app's list answers first (it has every terminal of every machine it
-  // reaches). One it does not list yet is asked of the core: the terminals that have a
-  // block in the pane's tab.
+  // True for a stand-in that lives and is to end all the same, for a new one to be
+  // made: it runs an older make of the script (standin.js, MAKE: a stand-in outlives
+  // installs), or it carries another conversation's name than this pane goes by (what
+  // speaks and stands for panes that do not run takes the conversation from that
+  // label). `found`: { slot, make }, as its terminal's labels have them.
+  // Once for each copy of the pane, whatever the labels say after that. So two copies
+  // that do not agree on one pane (two apps that know it by different conversations)
+  // replace what they find once each and then keep what is there; and labels that
+  // cannot be read cost one stand-in, not one at every look. A pane that has no
+  // conversation name yet replaces nothing for its name.
+  outdated(found) {
+    if (this.remade) return false;
+    const slot = this.view.slot;
+    return found.make < MAKE || (Boolean(slot) && found.slot !== slot);
+  }
+
+  // Ends a stand-in that is to be made anew (see outdated). The next look, a moment
+  // later, finds none and makes one, with its block, as for a pane that never had any
+  // (the app takes the old block out with its terminal): one write to the layout. One
+  // at a time among the panes of this app, and some seconds apart: after an install
+  // every pane with props starts at once.
+  async remake(found) {
+    const now = Date.now();
+    if (now < remakeAt) {
+      this.lookAt = remakeAt;
+      return;
+    }
+    remakeAt = now + REMAKE_EVERY;
+    this.remade = true;
+    this.address = null;
+    this.seen = false;
+    this.told = null;
+    this.toldStatus = null;
+    await this.end(found.address);
+    this.lookAt = Date.now() + 2000;
+  }
+
+  // The pane's stand-in that lives, { address, slot, make }, or null: a terminal that
+  // carries the pane's id as its label. The app's list answers first (it has every
+  // terminal of every machine it reaches). One it does not list yet is asked of the
+  // core: the terminals that have a block in the pane's tab.
   async standIn(doc) {
     const { machine, pane, tab } = this.at;
     const [listed] = this.keepOldest();
-    if (listed) return listed.address;
+    if (listed) return listed;
     for (const terminal of terminalsOf(doc, tab)) {
       const address = named(machine, terminal);
       const result = await this.guard(
@@ -525,7 +571,11 @@ export class Agent {
         facts = null;
       }
       if (facts?.state === 'live' && facts.labels?.[LABEL] === pane)
-        return address;
+        return {
+          address,
+          slot: facts.labels[SLOT] ?? null,
+          make: makeOf(facts.labels),
+        };
     }
     return null;
   }
@@ -552,8 +602,18 @@ export class Agent {
     this.at = found.at;
     const { machine, tab } = this.at;
     let doc = found.doc;
-    let address = await this.standIn(doc.value);
+    const listed = await this.standIn(doc.value);
+    let address = listed?.address ?? null;
     if (this.closed) return this.leave(address);
+    // One to end and make anew (see outdated): only where a new one could be made now.
+    // Else it stays, and is told as it is.
+    if (
+      listed &&
+      this.outdated(listed) &&
+      takesBlock(doc.value, tab) &&
+      layoutOf(machine) === 'ready'
+    )
+      return this.remake(listed);
     // Nothing is started where its block could not be written now (placeBlock asks the
     // same again at the write): it would live on with no block, on no agent list.
     if (!address) {
@@ -755,7 +815,8 @@ export class Agent {
     // past the look for one): the oldest stays, and is this copy's from now on.
     const own = this.keepOldest();
     if (own.length > 1 && this.address !== own[0].address) {
-      this.address = own[0].address;
+      // (One to make anew is not taken up here: the next look finds it, see attach.)
+      this.address = this.outdated(own[0]) ? null : own[0].address;
       this.told = null;
       this.toldStatus = null;
       this.order = null;
@@ -860,6 +921,7 @@ export class Agent {
     const { machine, pane, slot } = who;
     const base = ['run', '--bg', '--json', '--no-parent', '--rm'];
     base.push('--label', `${LABEL}=${pane}`, '--label', `${SLOT}=${slot}`);
+    base.push('--label', `${MADE}=${MAKE}`);
     if (machine) base.push('--on', machine);
     const program = ['--', 'sh', '-c', SCRIPT, 'sh', pane, ...lines];
     let result = folder

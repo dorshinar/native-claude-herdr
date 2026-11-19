@@ -138,7 +138,7 @@ export class Scroll {
 
   // Following, and nothing in the way of going after the end.
   get chasing() {
-    return this.following && !this.pinned && !this.kept && !this.grabbed;
+    return this.following && !this.pinned && !this.kept;
   }
 
   // The kit went where it was sent, and keeps the view inside the content. It goes after

@@ -25,7 +25,10 @@ tools/sandbox.sh app do "my-claude.fill:text for the box"   # then: my-claude.se
 tools/sandbox.sh app do tab.select --id TAB_ID              # `app ls` lists ids
 tools/x focus                         # before any key or click
 tools/x key Return | tools/x key ctrl+o | tools/x type "text" | tools/x click X Y | tools/x scroll X Y down 5
-tools/b send SLOT '{"op":"status"}'   # ask a live daemon ; tools/b show SLOT [from-seq]
+tools/b send SLOT '{"op":"status"}'   # ask a live daemon ; tools/b stop SLOT ; tools/b show SLOT [from-seq]
+                                      # (send and stop go through your sandbox's hc: a pane's socket answers only
+                                      # `status` to what a Claude Code ran, so `bridge.py send`, `bridge.py stop` or
+                                      # `bridge.talk` by hand is refused: tools/sandbox.sh hc exec -- python3 …)
 ```
 
 NAME is your agent name (given in your task). Prefix every slot you make with it and

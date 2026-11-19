@@ -684,7 +684,11 @@ function cardRuns(rows, colored) {
 const toColour = row => (row.long ? { ...row, text: '' } : row);
 
 function codeBox(v, text, lang, id) {
-  const all = kept(v, `${id}|lines`, () => cardRows(seen(text).split('\n')));
+  // (`text` may be what gives the text: asked once, when the lines are made. A call's
+  // input written out as JSON at every frame cost 7 ms a frame at 300 KB.)
+  const all = kept(v, `${id}|lines`, () =>
+    cardRows(seen(typeof text === 'function' ? text() : text).split('\n'))
+  );
   // Rows that go on with the line before are marked, in a column the others leave empty.
   const marked = kept(v, `${id}|marked`, () => all.some(row => row.more));
   const memo = kept(v, `${id}|code`, () => ({}));
@@ -848,12 +852,12 @@ function permissionBody(v, ask) {
     title = `Read ${shortPath(input.file_path ?? '', v.cwd, home)}?`;
   } else if (mcp) {
     title = `Use ${mcp.tool.replace(/[_-]+/g, ' ')} (${mcp.server})?`;
-    body = codeBox(v, JSON.stringify(input, null, 2), 'json', boxId);
+    body = codeBox(v, () => JSON.stringify(input, null, 2), 'json', boxId);
   } else {
     const d = describe({ name, input, result: null, state: 'asking' }, v.cwd, home);
     title = `Allow ${d.title}?`;
     body = Object.keys(input).length
-      ? codeBox(v, JSON.stringify(input, null, 2), 'json', boxId)
+      ? codeBox(v, () => JSON.stringify(input, null, 2), 'json', boxId)
       : null;
   }
   const why = seen(stripAnsi(req.decision_reason));
@@ -1673,10 +1677,11 @@ export class Asks {
   }
 
   // Whether the keyboard is where the key that brings it to the card is taken (the box,
-  // the pane itself) and the card's digits would not answer from there.
+  // the pane itself, a text of the conversation that was pressed: none of the pane's
+  // places then) and the card's digits would not answer from there.
   away(ask) {
     const at = this.v.keyboard.place();
-    return (at === 'box' || at === 'pane') && !this.digits(ask);
+    return (at === 'box' || at === 'pane' || at === null) && !this.digits(ask);
   }
 
   // The keyboard to a card: a form's first field, else the card itself. Its first moment
@@ -1708,8 +1713,12 @@ export class Asks {
         placeholder: field.format ?? (field.type === 'string' ? '' : field.type),
         value: field.def === undefined || field.def === null ? '' : String(field.def),
       });
-      // Enter in a field sends the form, but not in the form's first moment.
+      // Enter in a field sends the form, but not in the form's first moment, and not as
+      // the repeat of an Enter that is still down (the one that answered the card before
+      // this form, or one pressed in that first moment): see `repeat`.
       input.on('submit', (_e, cx) => {
+        if (this.repeat('enter')) return;
+        this.pressed('enter');
         if (!this.fresh(ask)) cx.spawn(async cx => this.submitForm(ask, cx));
       });
       // While a field has the keyboard, the pane must not take its keys for the box. It

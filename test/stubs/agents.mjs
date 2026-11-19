@@ -6,7 +6,7 @@ import './register-core.mjs';
 import { ids, world } from './core.mjs';
 
 const { Agent } = await import('../../mod/agent.js');
-const { LABEL } = await import('../../mod/standin.js');
+const { LABEL, MADE, MAKE } = await import('../../mod/standin.js');
 
 export const SWITCH = 'my-claude.agent'; // the app's shared key
 export const OWN = 'my-claude'; // a machine's own document
@@ -66,12 +66,13 @@ export const native = (n, props = {}) => ({
 // A pane that does not run: its tab was not shown since the app started. Its stand-in
 // is there from before, with what it was last told. `claude`: where its Claude runs;
 // `props`: what the pane was opened with (default: the machine alone, as a pane known
-// by its tab has it).
+// by its tab has it); `make`: the make of the script it runs (default: this build's;
+// null: none on its terminal, as the builds before there were makes left them).
 export function absent(
   machine,
   n,
   slot,
-  { claude = machine, said = 'working', props } = {}
+  { claude = machine, said = 'working', props, make = MAKE } = {}
 ) {
   const m = world.machine(machine);
   const address = `${machine ? `${machine}/` : ''}t${m.count++}`;
@@ -91,7 +92,11 @@ export function absent(
     address,
     machine,
     state: 'live',
-    labels: { [LABEL]: ids.pane(n), [SLOT]: slot },
+    labels: {
+      [LABEL]: ids.pane(n),
+      [SLOT]: slot,
+      ...(make === null ? {} : { [MADE]: String(make) }),
+    },
     created_ms: world.now,
     heard: [`s state=${said}:app=claude-code`, 't Claude Code'],
     fifo: true,

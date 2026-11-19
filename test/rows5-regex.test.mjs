@@ -36,10 +36,14 @@ import {
   mcpName,
 } from '../mod/tools.js';
 
+// By the process's own processor time, not the wall's: on a loaded machine a run that
+// waited for a core took no longer by this clock (the wall's failed this test three times
+// in a day of many agents, at loads of 33 to 45 on 24 cores).
 const clock = run => {
-  const before = performance.now();
+  const before = process.cpuUsage();
   run();
-  return performance.now() - before;
+  const spent = process.cpuUsage(before);
+  return (spent.user + spent.system) / 1000;
 };
 const best = (run, times) => {
   let ms = Infinity;

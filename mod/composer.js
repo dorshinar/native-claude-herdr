@@ -1725,6 +1725,20 @@ export class Composer {
               .child(field)
           )
       )
+      // The box's own line (why the last message did not go), whole, in a row of its
+      // own: it wraps. (In the row of the controls it was one line, cut where the mode
+      // and the model left off, and its last words are often what to do.)
+      .when(Boolean(this.error), el =>
+        el.child(
+          div()
+            .id(`${v.key}-box-error`)
+            .w_full()
+            .pt(6)
+            .text_size(SIZE.tiny)
+            .text_color(t.bad)
+            .child(this.error)
+        )
+      )
       .child(
         h_flex()
           .w_full()
@@ -1758,20 +1772,6 @@ export class Composer {
             )
           )
           .child(div().flex_1())
-          .when(Boolean(this.error), el =>
-            el.child(
-              // (One line, in the row of the controls: all of it shows over the pointer.)
-              div()
-                .id(`${v.key}-box-error`)
-                .flex_none()
-                .max_w(420)
-                .truncate()
-                .text_size(SIZE.tiny)
-                .text_color(t.bad)
-                .tooltip(this.error)
-                .child(this.error)
-            )
-          )
           .when(this.sending > 0, el =>
             el.child(
               div()

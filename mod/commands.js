@@ -814,7 +814,7 @@ export const KEYS = [
     keys: [
       { key: 'ctrl-q', on: ['box', 'pane'], name: 'quote', run: (v, cx) => void quoteCopied(v, cx) },
     ],
-    help: 'quote into the box what you copied from the conversation: select text in a message, copy it (Cmd+C, on Linux Ctrl+C), then this key, /quote, or the Quote button by the selection',
+    help: 'quote into the box what you copied from the conversation: select text in a message, copy it (Cmd+C, on Linux Ctrl+C), then type (the quote goes in first, while the Quote button shows), or use this key, /quote, or the Quote button by the selection',
   },
   {
     label: "Herdr's agent keys (next, the one before, whoever needs you)",

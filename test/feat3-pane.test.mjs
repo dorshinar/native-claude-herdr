@@ -9,29 +9,58 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { field, holdClock, realPane } from './stubs/pane.mjs';
+import { elsewhere, holdClock, realPane } from './stubs/pane.mjs';
 import { click, elements, ids, texts } from './stubs/tree.mjs';
 
 holdClock();
 
 const { apply } = await import('../mod/store.js');
-const { commandNamed, keysOn, paneKey, runScripted } =
+const { KEYS, commandNamed, keysOn, paneKey, runScripted } =
   await import('../mod/commands.js');
+const { closeFind, openFind } = await import('../mod/findbar.js');
 const { NOTHING } = await import('../mod/quote.js');
 
 const ANSWER =
   'The **first** paragraph, with a [link](https://example.com/a).\n\nThe second one.';
 const PROMPT = 'Tell me.\nSecond line.';
 
-// A box that keeps its cursor, as the kit's does.
-function boxWith(text, cursor = text.length) {
-  const box = field(text);
-  let at = cursor;
-  box.selected_range = () => ({ start: at, end: at });
-  box.set_selected_range = range => {
-    at = range.start;
+// The pane's own box, made to keep a cursor and to undo as the kit's does (seen in the
+// sandbox, app 0.1.16): `replace` puts a text in place of the selection, leaves the
+// cursor after it, is one step of the box's undo, and says "change" once the call that
+// made it is over; `set_value` is no step of the undo and says nothing.
+function boxOf(v, cx, text, cursor = text.length) {
+  const box = v.composer.input;
+  let range = { start: 0, end: 0 };
+  const steps = [];
+  const words = []; // the "change" the kit has yet to say
+  box.selected_range = () => ({ ...range });
+  box.set_selected_range = next => {
+    range = { start: next.start, end: next.end ?? next.start };
   };
-  box.cursor = () => at;
+  box.set_value = next => {
+    box.text = next;
+    range = { start: next.length, end: next.length };
+  };
+  box.replace = more => {
+    steps.push([box.text, range]);
+    box.text = box.text.slice(0, range.start) + more + box.text.slice(range.end);
+    const at = range.start + more.length;
+    range = { start: at, end: at };
+    words.push(() => box.say('change'));
+  };
+  // The kit says what it has to say.
+  box.settle = () => {
+    while (words.length) words.shift()();
+  };
+  // The box's own undo (Ctrl+Z; Cmd+Z on a Mac): one step back.
+  box.undo = () => {
+    const step = steps.pop();
+    if (!step) return;
+    [box.text, range] = step;
+    box.say('change');
+  };
+  box.cursor = () => range.start;
+  v.composer.setText(text, cx, cursor);
   return box;
 }
 
@@ -89,7 +118,7 @@ async function talked({ answer = ANSWER, draft = '', cursor } = {}) {
     usage: { input_tokens: 1, output_tokens: 2 },
   });
   v.changed(cx);
-  v.composer.input = boxWith(draft, cursor);
+  boxOf(v, cx, draft, cursor);
   v.viewBox = { x: 0, y: 100, width: 800, height: 500 };
   // The clipboard, as the test sets it; the pane's own Copy writes it too.
   cx.clipboard = 'what was there before';
@@ -99,7 +128,7 @@ async function talked({ answer = ANSWER, draft = '', cursor } = {}) {
     cx.frame(v);
     cx.elapse(500);
   }
-  const t = { v, cx, far, draw: () => cx.frame(v) };
+  const t = { v, cx, far, say, draw: () => cx.frame(v) };
   // A click in a row is done by the pane a frame later (rowviews.js `hand`).
   t.click = async id => {
     await click(t.draw(), id, cx);
@@ -177,6 +206,32 @@ const chipWords = t => {
         .flatMap(([, args]) => (typeof args[0] === 'string' ? [args[0]] : texts(args[0])))
     : null;
 };
+// Keys typed with the keyboard in the box: the kit puts each character in at the
+// cursor, then says so.
+function typeInBox(t, text) {
+  const box = t.v.composer.input;
+  box.focus();
+  for (const ch of text) {
+    box.replace(ch);
+    box.settle();
+  }
+}
+// A key typed with the keyboard on the pane (on the text that was just selected, which
+// is none of the pane's places): the pane's root hears it.
+function typeOnPane(t, ch) {
+  elsewhere();
+  const e = { key: ch, key_char: ch, keystroke: ch, modifiers: {} };
+  for (const handler of heard(t.draw(), `${t.v.key}-root`, 'on_key_down')) handler(e, t.cx);
+  t.v.composer.input.settle();
+}
+// A selection in Claude's answer, copied: the button is offered.
+function offered(t, copy = 'The second one.') {
+  t.cx.clipboard = 'old';
+  drag(t);
+  t.cx.clipboard = copy;
+  t.cx.elapse(250);
+  assert.equal(t.v.quote.chip?.kind, 'offer');
+}
 const sent = t => [
   ...t.v.session.outbox.map(m => m.text),
   ...t.far.asked
@@ -190,7 +245,7 @@ test('quote: a drag in a message brings the hint, the copy makes it the button, 
   assert.equal(v.quote.chip, null);
   drag(t);
   assert.equal(v.quote.chip?.kind, 'hint');
-  assert.deepEqual(chipWords(t), ['To quote it: Ctrl+C first']);
+  assert.deepEqual(chipWords(t), ['Ctrl+C, then type or press Quote']);
   // The hint is no button: it has nothing to quote yet.
   assert.throws(
     () => click(t.draw(), `${v.key}-quote`, cx),
@@ -217,6 +272,9 @@ test('quote: a drag in a message brings the hint, the copy makes it the button, 
   // The draft is saved as usual, and nothing was sent.
   assert.equal(v.composer.draftDirty, true);
   assert.deepEqual(sent(t), []);
+  // One step of the box's own undo takes the block out again.
+  v.composer.input.undo();
+  assert.equal(v.composer.text(), 'my draft');
 });
 
 test('quote: on a Mac the hint names its copy key', async () => {
@@ -224,7 +282,7 @@ test('quote: on a Mac the hint names its copy key', async () => {
   try {
     const t = await talked();
     drag(t);
-    assert.deepEqual(chipWords(t), ['To quote it: Cmd+C first']);
+    assert.deepEqual(chipWords(t), ['Cmd+C, then type or press Quote']);
   } finally {
     globalThis.__window = undefined;
   }
@@ -332,10 +390,11 @@ test('quote: the hint goes with a press, a scroll, Esc, a key typed in the box, 
   v.escape(cx);
   gone('Esc');
   up();
-  v.composer.input.replace('x');
-  v.composer.changed(cx);
+  typeInBox(t, 'x');
   cx.elapse(250);
   gone('a key typed in the box');
+  // (Nothing was copied: the key is all that went into the box.)
+  assert.equal(v.composer.text(), 'x');
 });
 
 test('quote: the hint goes by itself, and a copy made later still brings the button', async () => {
@@ -386,7 +445,7 @@ test('quote: the button goes too, and what was copied is still quoted by the key
   assert.equal(v.composer.text(), '> The second one.\n\n');
 });
 
-test('quote: watching for the copy draws no frame, and typing quotes nothing by itself', async () => {
+test('quote: watching for the copy draws no frame; with nothing copied, typing quotes nothing', async () => {
   const t = await talked();
   const { v, cx } = t;
   drag(t);
@@ -394,28 +453,255 @@ test('quote: watching for the copy draws no frame, and typing quotes nothing by 
   const frames = cx.notified;
   cx.elapse(2000);
   assert.equal(cx.notified, frames, 'eight looks at the clipboard, no frame');
-  // Copied: one frame, for the button.
-  cx.clipboard = 'The second one.';
-  cx.elapse(250);
-  assert.equal(cx.notified, frames + 1);
   // A key typed on the pane (the keyboard is on the selected text) goes to the box as
-  // it is: the copy may have been made for something else.
-  v.rootKey({ key: 'h', key_char: 'h', keystroke: 'h', modifiers: {} }, cx);
+  // it is: the pane knows of no copy, and the clipboard is not looked at for it.
+  cx.clipboard = 'The second one.';
+  typeOnPane(t, 'h');
   assert.equal(v.composer.text(), 'h');
-  v.composer.input.replace('i');
-  v.composer.changed(cx);
+  typeInBox(t, 'i');
   assert.equal(v.composer.text(), 'hi');
-  // Typing took the button away, in one frame; the keys after it cost none.
+  // Typing took the hint away, in one frame; the keys after it cost none.
   cx.elapse(250);
   assert.equal(v.quote.chip, null);
+  t.draw();
   const after = cx.notified;
-  for (const ch of ' there') {
-    v.composer.input.replace(ch);
-    v.composer.changed(cx);
-  }
+  typeInBox(t, ' there');
   cx.elapse(1000);
   assert.equal(cx.notified, after);
+  assert.equal(v.composer.text(), 'hi there');
   assert.deepEqual(sent(t), []);
+});
+
+test('quote: while the button is offered, what is typed on the pane comes after the quote', async () => {
+  const t = await talked({ draft: 'my draft', cursor: 3 });
+  const { v } = t;
+  const box = v.composer.input;
+  offered(t);
+  // The keyboard is on the text he selected: the key reaches the pane, which hands
+  // it to the box.
+  typeOnPane(t, 'h');
+  assert.equal(box.text, 'my \n\n> The second one.\n\nhdraft');
+  assert.equal(box.text.slice(box.cursor()), 'draft', 'the cursor after his character');
+  assert.equal(box.focused, true);
+  assert.equal(v.quote.chip, null, 'the button went');
+  assert.equal(chipWords(t), null);
+  // Once: what he types next is typed as it is.
+  typeInBox(t, 'i');
+  typeOnPane(t, '!');
+  assert.equal(box.text, 'my \n\n> The second one.\n\nhi!draft');
+  // The box's own undo drops the quote and leaves what he typed: the two keys after
+  // it first, then the block, one step.
+  box.undo();
+  box.undo();
+  box.undo();
+  assert.equal(box.text, 'my hdraft');
+  assert.equal(v.composer.draftDirty, true);
+  assert.deepEqual(sent(t), []);
+});
+
+test('quote: a click into the box keeps the offer, and what is typed there comes after the quote', async () => {
+  const t = await talked({ draft: 'Yes. ' });
+  const { v } = t;
+  const box = v.composer.input;
+  offered(t);
+  // He clicks into the box to write his reply: no press in the conversation.
+  press(t, null, { x: 400, y: 650 }, { view: false });
+  assert.equal(v.quote.chip?.kind, 'offer');
+  typeInBox(t, 'So');
+  assert.equal(box.text, 'Yes. \n\n> The second one.\n\nSo');
+  assert.equal(box.cursor(), box.text.length);
+  assert.equal(v.quote.chip, null);
+  // Right after the first key, one undo is enough to drop the quote.
+  box.undo();
+  box.undo();
+  assert.equal(box.text, 'Yes. S');
+  // A long one says how many lines went in, as the button does.
+  const lines = Array.from({ length: 20 }, (_, i) => `Line ${i + 1} of the answer.`);
+  const long = await talked({ answer: lines.join('\n') });
+  offered(long, lines.join('\n'));
+  typeInBox(long, 'x');
+  assert.equal(long.v.composer.text().split('\n').filter(line => line.startsWith('> ')).length, 20);
+  assert.ok(long.v.composer.text().endsWith('\n\nx'));
+  assert.deepEqual(chipWords(long), ['Quoted 20 lines']);
+});
+
+test('quote: after Esc, a scroll, a press in the conversation or half a minute, typing quotes nothing; the key still does', async () => {
+  const t = await talked();
+  const { v, cx } = t;
+  const box = v.composer.input;
+  const ways = {
+    Esc: () => v.escape(cx),
+    'a scroll': () => {
+      for (const wheel of heard(t.draw(), `${v.key}-view`, 'on_scroll_wheel'))
+        wheel({ delta: { y: -30 } }, cx);
+    },
+    'a press in the conversation': () => press(t, null, { x: 400, y: 300 }),
+    'half a minute': () => {
+      cx.elapse(29000);
+      assert.equal(v.quote.chip?.kind, 'offer', 'not before');
+      cx.elapse(1500);
+    },
+  };
+  for (const [how, way] of Object.entries(ways)) {
+    v.composer.setText('', cx);
+    offered(t);
+    way();
+    assert.equal(v.quote.chip, null, how);
+    typeOnPane(t, 'a');
+    typeInBox(t, 'b');
+    assert.equal(box.text, 'ab', how);
+    // What he copied is still the conversation's: the key quotes it where the cursor is.
+    keysOn('box', 'linux')
+      .find(k => k.keystroke === 'ctrl-q')
+      .run(v, cx);
+    assert.equal(box.text, 'ab\n\n> The second one.\n\n', how);
+  }
+});
+
+test('quote: a digit that answers a waiting card answers the card and quotes nothing', async () => {
+  const t = await talked();
+  const { v, cx } = t;
+  const box = v.composer.input;
+  offered(t);
+  t.say('c', {
+    type: 'control_request',
+    request_id: 'r1',
+    request: {
+      subtype: 'can_use_tool',
+      tool_name: 'Bash',
+      display_name: 'Bash',
+      input: { command: 'echo one > a.txt', description: 'Write "one" to a.txt' },
+      description: 'Write "one" to a.txt',
+      tool_use_id: 'toolu_1',
+    },
+  });
+  v.changed(cx);
+  t.draw();
+  cx.elapse(1000);
+  assert.equal(v.session.state.asks.length, 1, 'a card waits');
+  assert.equal(v.quote.chip?.kind, 'offer');
+  // On the pane the digit is the card's.
+  typeOnPane(t, '1');
+  await cx.settle();
+  assert.equal(t.far.asked.filter(a => a.op === 'respond').length, 1, 'the card was answered');
+  assert.equal(box.text, '');
+  assert.equal(v.quote.chip?.kind, 'offer', 'and the offer stands');
+  // In the box the same digit is a letter of his message: it comes after the quote.
+  typeInBox(t, '1');
+  assert.equal(box.text, '> The second one.\n\n1');
+});
+
+test('quote: keys typed in the find bar or the search for earlier prompts quote nothing', async () => {
+  const t = await talked();
+  const { v, cx } = t;
+  const box = v.composer.input;
+  offered(t);
+  openFind(v, cx);
+  v.find.input.focus();
+  // (The app hands the pane's root the keys typed in a field too.)
+  const e = { key: 'x', key_char: 'x', keystroke: 'x', modifiers: {} };
+  for (const handler of heard(t.draw(), `${v.key}-root`, 'on_key_down')) handler(e, cx);
+  v.find.input.replace('x');
+  v.find.input.say('change');
+  assert.equal(box.text, '');
+  closeFind(v, cx);
+  v.composer.openSearch(cx);
+  v.composer.type({ key: 'y', key_char: 'y', modifiers: {} }, cx);
+  assert.equal(v.composer.search.input.value(), 'y');
+  assert.equal(box.text, '');
+  v.composer.closeSearch(cx);
+  // The offer is still good for the box.
+  assert.equal(v.quote.chip?.kind, 'offer');
+  typeInBox(t, 'z');
+  assert.equal(box.text, '> The second one.\n\nz');
+});
+
+test('quote: a paste, a selection typed over and the first key of a command end the offer and quote nothing', async () => {
+  const t = await talked();
+  const { v, cx } = t;
+  const box = v.composer.input;
+  const ends = (how, act, expected, draft = '', after = `${expected}x`) => {
+    v.composer.setText(draft, cx);
+    offered(t);
+    box.focus();
+    act();
+    box.settle();
+    assert.equal(box.text, expected, how);
+    assert.equal(v.quote.chip, null, `${how}: the offer went`);
+    // And the next key is typed as it is.
+    typeInBox(t, 'x');
+    assert.equal(box.text, after, how);
+  };
+  // He pastes what he copied: he wants the words themselves.
+  ends('a paste', () => box.replace('The second one.'), 'The second one.');
+  ends(
+    'a selection typed over',
+    () => {
+      box.set_selected_range({ start: 0, end: 5 });
+      box.replace('n');
+    },
+    'n words',
+    'three words',
+    'nx words'
+  );
+  ends('a command', () => box.replace('/'), '/');
+  ends('a shell line', () => box.replace('!'), '!');
+  // In a draft "/" is a character like any other.
+  v.composer.setText('either', cx);
+  offered(t);
+  typeInBox(t, '/');
+  assert.equal(box.text, 'either\n\n> The second one.\n\n/');
+  // /quote itself still quotes what was copied.
+  v.composer.setText('', cx);
+  offered(t);
+  typeInBox(t, '/quote');
+  assert.equal(box.text, '/quote');
+  await v.composer.submit(cx);
+  assert.equal(box.text, '> The second one.\n\n');
+});
+
+test('quote: a blank or a deletion leaves the offer, and the first text after it quotes', async () => {
+  const t = await talked({ draft: 'Yes.x' });
+  const { v, cx } = t;
+  const box = v.composer.input;
+  offered(t);
+  box.focus();
+  // Backspace over a stray letter, a line break (Ctrl+J), a space.
+  box.set_selected_range({ start: 4, end: 5 });
+  box.replace('');
+  box.settle();
+  v.composer.newline(cx);
+  box.settle();
+  typeInBox(t, ' ');
+  assert.equal(box.text, 'Yes.\n ');
+  cx.elapse(500);
+  assert.equal(v.quote.chip?.kind, 'offer', 'the button stays');
+  typeInBox(t, 'So');
+  assert.equal(box.text, 'Yes.\n \n\n> The second one.\n\nSo');
+  assert.equal(v.quote.chip, null);
+  // The same letter twice in a row says no place by itself: the cursor does.
+  v.composer.setText('aaa', cx, 1);
+  offered(t);
+  typeInBox(t, 'a');
+  assert.equal(box.text, 'a\n\n> The second one.\n\naaa');
+  assert.equal(box.cursor(), box.text.length - 2);
+});
+
+test('quote: the copy made for another window does not quote: the clipboard is read again at the key', async () => {
+  const t = await talked();
+  const { v, cx } = t;
+  offered(t);
+  // Something else was copied since, elsewhere.
+  cx.clipboard = 'npm install left-pad';
+  typeInBox(t, 'x');
+  assert.equal(v.composer.text(), 'x');
+  assert.equal(v.quote.chip, null);
+});
+
+test("quote: the key's row in /help says that typing after the copy quotes too", () => {
+  const row = KEYS.find(r => r.keys.some(k => k.name === 'quote'));
+  assert.match(row.help, /then type/);
+  assert.match(row.help, /this key, \/quote, or the Quote button/);
 });
 
 test('quote: /quote and my-claude.quote quote what was copied, each as the key does', async () => {

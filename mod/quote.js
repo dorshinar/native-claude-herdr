@@ -24,7 +24,10 @@
 // - a drag that begins outside the kit's text (on a fenced block, beside the lines)
 //   still draws a selection in the text it passes, but the copy key copies nothing
 //   then: the keyboard went to the pane, not to the text. Only a press on the text
-//   itself begins a selection that can be copied.
+//   itself begins a selection that can be copied;
+// - the box keeps its own undo (Ctrl+Z; Cmd+Z on a Mac). `replace(text)` puts a text in
+//   place of the box's selection as one step of it, and the box says "change" for it once
+//   the call is over; `set_value` is no step: what it wrote cannot be taken back.
 //
 // So the pane cannot read a selection and cannot make the copy. What it can do: see
 // that a drag (or a double click) ended in a message, and read the clipboard. The
@@ -32,7 +35,9 @@
 // text that was not there when the drag ended and that the message says (`saidIn`):
 // that text is quoted by the button that comes up where the drag ended, by the key and
 // by /quote. A clipboard that did not change since the drag is never taken for the
-// selection, and nothing is quoted because a key was typed: a copy has other uses.
+// selection. While the button is offered (half a minute at most), the first text typed
+// into the box comes after the quote (`typing`): select, copy, type. Without the button
+// nothing is quoted because a key was typed: a copy has other uses.
 // What the pane's own Copy buttons copied is the conversation's as well.
 // One thing follows that the pane cannot mend: a text that is in the clipboard already
 // when it is selected and copied again leaves the clipboard as it was, and is not
@@ -41,6 +46,7 @@ import { h_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
 import { window as appWindow } from 'herdr';
 
+import { modeOf } from './input.js';
 import { rowTexts } from './rowparts.js';
 import { SIZE, alpha, icon } from './ui.js';
 
@@ -177,12 +183,15 @@ export const NOTHING =
   'Nothing was copied from the conversation. Select text in a message and copy it first.';
 const DRAG = 4; // px between press and release that make a drag
 const TICK = 250; // ms between two looks at the clipboard after a selection
-const LASTS = { hint: 8000, offer: 30000, said: 2500 }; // ms each stays by itself
+// ms each stays by itself. The button's is also how long after the copy a typed key
+// still quotes: a copy made for another window must not quote into a message begun
+// much later.
+const LASTS = { hint: 8000, offer: 30000, said: 2500 };
 const WAITS = 60000; // ms a selection's copy is waited for: the button comes after the hint went, too
 const LONG = 12; // a quote of more lines says how many it has: the box shows 14
 const SPAN = 60; // rows a selection is looked for in, at most
 const CHIP_H = 26;
-const WIDE = { hint: 190, offer: 96 }; // px, about: what keeps the chip inside the view
+const WIDE = { hint: 240, offer: 96 }; // px, about: what keeps the chip inside the view
 const SCROLLBAR = 16;
 
 // The system's copy key, as the person reads it.
@@ -208,6 +217,27 @@ export function chipAt(point, box, wide, above = false) {
     top: Math.round(Math.max(6, Math.min(top, box.height - CHIP_H - 6))),
   };
 }
+
+// What one step did to the box's text: `gone` characters went at `at`, and `text` came
+// in their place.
+function stepOf(before, now) {
+  const most = Math.min(before.length, now.length);
+  let head = 0;
+  while (head < most && before[head] === now[head]) head += 1;
+  let tail = 0;
+  while (
+    tail < most - head &&
+    before[before.length - 1 - tail] === now[now.length - 1 - tail]
+  )
+    tail += 1;
+  return {
+    at: head,
+    gone: before.length - head - tail,
+    text: now.slice(head, now.length - tail),
+  };
+}
+
+const spaced = text => text.replace(/\s+/g, ' ').trim();
 
 export class Quote {
   constructor(v) {
@@ -326,6 +356,56 @@ export class Quote {
     this.known.copied(text);
   }
 
+  // The person changed the box's text from `before` to `now` (a key typed in it, or on
+  // the pane and handed on by `composer.type`; never the pane's own writing). While the
+  // button is offered, the first text typed comes after the quote: the block goes in
+  // where the cursor was and the typed text after it, as one step of the box's undo,
+  // which takes the block out again and leaves what was typed. True when it did.
+  // What else is done in the box quotes nothing: a blank or a deletion leaves the offer
+  // as it is; a paste (it pastes the copy: its words are wanted as they are), a
+  // selection typed over, and the first key of a command or a shell line end it.
+  typing(before, now, cx) {
+    const chip = this.chip;
+    if (chip?.kind !== 'offer') return false;
+    const step = stepOf(before, now);
+    if (!step.text.trim()) {
+      chip.draft = now;
+      return false;
+    }
+    // (The clipboard is read again: what was copied elsewhere since is not quoted.)
+    const copy = step.gone ? null : this.known.offer(cx.read_from_clipboard?.());
+    if (!copy || modeOf(now) || spaced(step.text) === spaced(copy)) {
+      this.away(cx);
+      return false;
+    }
+    // Where the text was typed: before the cursor (the same letter twice says no place).
+    const c = this.v.composer;
+    const end = c.input.selected_range?.()?.start;
+    const from = end - step.text.length;
+    const at =
+      from >= 0 && now.slice(0, from) + now.slice(end) === before ? from : step.at;
+    const next = quotedInto(before, at, copy);
+    if (!next) return false;
+    this.chip = null; // (first: the box says "change" once more for what goes in now)
+    c.put(
+      { start: at, end: at + step.text.length },
+      next.text.slice(at, next.cursor) + step.text,
+      cx
+    );
+    this.done(copy, cx);
+    return true;
+  }
+
+  // A quote went into the box: what floats goes, and a long one says how many lines
+  // it has.
+  done(text, cx) {
+    if (this.v.error === NOTHING) this.v.error = null;
+    const lines = quoteLines(text);
+    if (lines > LONG) this.say(`Quoted ${lines} lines`, cx);
+    else this.away(cx);
+    cx.notify();
+  }
+
   show(chip, cx) {
     this.chip = { ...chip, since: Date.now(), draft: this.v.composer.text() };
     this.clock ??= cx.timer.every(TICK, cx => this.tick(cx));
@@ -380,21 +460,20 @@ export class Quote {
 }
 
 // A text goes into the box as a quote, at the cursor; the keyboard to the box, the
-// cursor after the block. Nothing is sent. A long one says how many lines it has.
+// cursor after the block. Nothing is sent, and the box's undo takes the block out again.
+// A long one says how many lines it has.
 export function quoteText(v, text, cx) {
   const c = v.composer;
-  const next = quotedInto(c.text(), c.input.selected_range?.()?.start, text);
+  const draft = c.text();
+  const at = Math.min(c.input.selected_range?.()?.start ?? draft.length, draft.length);
+  const next = quotedInto(draft, at, text);
   if (!next) return false;
-  c.setText(next.text, cx, next.cursor);
+  c.put({ start: at, end: at }, next.text.slice(at, next.cursor), cx);
   // (The search for earlier prompts stands in the box's place while it is open: the
   // draft under it took the quote, and is what shows again.)
   if (c.search) c.closeSearch(cx);
   else c.focus();
-  if (v.error === NOTHING) v.error = null;
-  const lines = quoteLines(text);
-  if (lines > LONG) v.quote.say(`Quoted ${lines} lines`, cx);
-  else v.quote.away(cx);
-  cx.notify();
+  v.quote.done(text, cx);
   return true;
 }
 
@@ -482,7 +561,7 @@ export function quoteChip(v, t) {
             ? chip.lines > 1
               ? `Quote ${chip.lines} lines`
               : 'Quote'
-            : `To quote it: ${copyKey()} first`
+            : `${copyKey()}, then type or press Quote`
       )
     );
   if (chip.at)

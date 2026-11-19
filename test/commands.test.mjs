@@ -783,7 +783,7 @@ test('a terminal screen that exists only with a claude.ai login says so, where t
     '/teleport needs a claude.ai login. With one, it opens in /terminal.'
   );
   // Each of them, and none of the others.
-  const needs = ['desktop', 'passes', 'privacy-settings', 'rc', 'remote-control', 'remote-env', 'teleport', 'tp', 'ultraplan', 'upgrade', 'voice', 'web-setup'];
+  const needs = ['app', 'desktop', 'passes', 'privacy-settings', 'rc', 'remote-control', 'remote-env', 'teleport', 'tp', 'ultraplan', 'upgrade', 'voice', 'web-setup'];
   for (const name of TERMINAL_ONLY)
     assert.equal(
       /needs a claude\.ai login/.test(terminalOnly(name, { apiProvider: 'vertex' })),

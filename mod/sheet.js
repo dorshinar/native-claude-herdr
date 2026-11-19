@@ -31,7 +31,7 @@
 import { h_flex, v_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
 
-import { SIZE, alpha, iconButton, textButton } from './ui.js';
+import { SIZE, alpha, iconButton, textButton, viewHeight } from './ui.js';
 
 export const SHEETS = {};
 
@@ -137,8 +137,14 @@ export function sheetKey(v, e, cx) {
     cx.stop_propagation();
     return closeSheet(v, cx);
   }
+  // A key that is held down picks nothing in any sheet: the Enter that ran the command
+  // which opened it repeats for as long as it is down (asks.js `repeat`).
+  if (picks(e) && (v.asks.repeat(e.key) || Boolean(e.is_held))) return cx.stop_propagation();
   return entryOf(v)?.key?.(v, e, cx);
 }
+
+// Whether a key is one that picks a row of a list: Enter, or a row's digit.
+export const picks = e => e.key === 'enter' || /^[1-9]$/.test(e.key);
 
 // Up and down in a sheet's list of `count` rows: true when the key was one of them.
 export function walked(v, e, count, cx) {
@@ -195,7 +201,7 @@ function asleepNote(v, t, entry, sheet) {
         .text_color(t.dim)
         .child(
           sheet.handedOff
-            ? `This conversation went to a terminal, and only a running Claude Code can tell ${tells}. A message here brings it back: quit Claude there first.`
+            ? `This conversation went to a terminal, and only a running Claude Code can tell ${tells}. A message here brings it back: quit Claude Code there first.`
             : `This conversation is asleep, and only a running Claude Code can tell ${tells}.`
         )
     )
@@ -215,8 +221,7 @@ function asleepNote(v, t, entry, sheet) {
 // The height a sheet's body may take: what the transcript's area has, less the sheet's
 // own head and the air around it.
 export function roomFor(v) {
-  const area = v.viewH || (v.size.height || 700) * 0.7;
-  return Math.max(160, Math.round(area - 84));
+  return Math.max(160, Math.round(viewHeight(v) - 84));
 }
 
 // A sheet's body in a scroll area no taller than the room there is. The kit's scroll

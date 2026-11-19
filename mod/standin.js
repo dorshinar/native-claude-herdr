@@ -111,13 +111,17 @@ export function findPane(doc, mod, { tab = null, match = () => true } = {}) {
   return null;
 }
 
-// The props a pane of the mod was opened with, by the pane's id; null when no such pane
-// is in the document.
-export function propsOf(doc, mod, pane) {
+// A pane of the mod by its id: { space, tab, props } (ids, and the props it was opened
+// with); null when no such pane is in the document.
+export function paneAt(doc, mod, pane) {
   for (const at of tabsOf(doc))
     for (const block of blocksOf(at.tab.root))
       if (block.id === bare(pane) && block.content?.mod === mod)
-        return block.content.props ?? {};
+        return {
+          space: at.space.id,
+          tab: at.tab.id,
+          props: block.content.props ?? {},
+        };
   return null;
 }
 
@@ -186,6 +190,17 @@ const knownDoc = doc =>
   Array.isArray(doc.spaces) &&
   doc.spaces.every(s => s && typeof s === 'object' && Array.isArray(s.tabs));
 
+// The tab of that id, where a block may be written into it: a document and a tab of the
+// known make, and one tab of that id. Else null.
+function writableTab(doc, tab) {
+  if (!knownDoc(doc)) return null;
+  const tabs = [...tabsOf(doc)].filter(at => at.tab?.id === bare(tab));
+  return tabs.length === 1 && knownTab(tabs[0].tab) ? tabs[0].tab : null;
+}
+// True where withStandIn would not refuse the tab: asked before a stand-in is started
+// for a pane that does not run (agentabsent.js).
+export const takesBlock = (doc, tab) => Boolean(writableTab(doc, tab));
+
 // The stand-in's block. `size: { px: 0 }`: part of the tab, drawn with it, no room in it.
 // (Not `hidden`: Herdr counts a terminal as looked at when its block is drawn with its
 // tab, and a hidden block never is, so every turn's end would ring and toast even in
@@ -205,21 +220,32 @@ const isStandInBlock = node =>
   typeof node.content?.terminal === 'string' &&
   (node.max === 0 || node.size?.px === 0);
 
-// The first pane of a tab that is no stand-in's block, in the order the app lists and
-// walks them: a block's id, or null.
-export function firstPane(doc, tab) {
+// The panes of a tab that are no stand-in's block, in the order the app lists and walks
+// them: their blocks' ids.
+function panesOf(doc, tab) {
   const at = [...tabsOf(doc)].find(a => a.tab?.id === bare(tab));
-  for (const block of blocksOf(at?.tab.root))
-    if (!isStandInBlock(block)) return block.id ?? null;
-  return null;
+  return [...blocksOf(at?.tab.root)]
+    .filter(block => !isStandInBlock(block))
+    .map(block => block.id ?? null);
+}
+
+// Which end of its tab the block of a native pane's stand-in belongs at: true for the
+// first (see withStandIn).
+export function belongsFirst(doc, tab, pane) {
+  const panes = panesOf(doc, tab);
+  return panes.length > 1 && panes[0] === bare(pane);
 }
 
 // The document with a block for the stand-in's terminal put at one end of the tab: last,
 // or first (`first`). pane.go walks onto the block like onto any pane, and the keyboard
-// then goes to the native pane (agent.js, frame): beside the native pane that is a step
-// that ends where it began; at the tab's other end it would carry the person away from
+// then goes to the native pane (agentkeys.js, frame): beside the native pane that is a
+// step that ends where it began; at the tab's other end it would carry the person away from
 // the pane they were in. So the block goes first where the native pane is the tab's first
-// pane, and last otherwise. Null, and so nothing written, unless everything is as
+// pane, and last otherwise. Where the native pane is the tab's only pane, no step leads
+// anywhere, and the block goes last: the frame keeps its space between panes beside the
+// block too (only a hidden block has none), and at the right edge that is seen least;
+// first, the pane's left edge would stand that much to the right of every other tab's.
+// Null, and so nothing written, unless everything is as
 // expected: a document and a tab of the known make (see knownNode), one tab of that id,
 // a terminal no block shows yet, and a result from which withoutBlock gives back the
 // document as it was, byte for byte: what is written can be taken out again, and is that
@@ -233,9 +259,9 @@ export function withStandIn(doc, tab, terminal, id, first = false) {
   // No block has this id yet: withoutBlock would take that one out instead.
   for (const at of tabsOf(next))
     for (const block of blocksOf(at.tab?.root)) if (block.id === id) return null;
-  const tabs = [...tabsOf(next)].filter(at => at.tab?.id === bare(tab));
-  if (tabs.length !== 1 || !knownTab(tabs[0].tab)) return null;
-  const kids = tabs[0].tab.root.children;
+  const into = writableTab(next, tab);
+  if (!into) return null;
+  const kids = into.root.children;
   if (first) kids.unshift(standInBlock(id, terminal));
   else kids.push(standInBlock(id, terminal));
   if (JSON.stringify(withoutBlock(next, id)) !== before) return null;
@@ -263,7 +289,7 @@ export function atItsEnd(doc, tab, terminal, pane) {
   if (typeof place.block.size?.px !== 'number') return null;
   const out = withoutBlock(doc, place.block.id);
   if (!out) return null;
-  const first = firstPane(out, tab) === bare(pane);
+  const first = belongsFirst(out, tab, pane);
   const root = [...tabsOf(doc)].find(a => a.tab?.id === bare(tab))?.tab.root;
   const at = root?.children?.findIndex(c => c?.id === place.block.id) ?? -1;
   const beyond = first ? root.children.slice(0, at) : root.children.slice(at + 1);

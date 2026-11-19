@@ -216,10 +216,12 @@ export const COMMANDS = [
     name: 'fork',
     aliases: ['branch'],
     description:
-      'Continue in a copy of this conversation; this one stays in /resume',
-    hint: '',
-    // A copy of the conversation under a new id; the one so far stays in /resume.
-    run(v) {
+      "Go on in a copy of this conversation (the terminal's /branch); this one stays in /resume",
+    hint: '[what to say there]',
+    // A copy of the conversation under a new id; the one so far stays in /resume. What
+    // was typed after it stays in the box, to send in the copy (as /plan keeps it).
+    run(v, args, cx) {
+      if (args.trim()) v.composer.setText(args.trim(), cx);
       if (v.session.state.session.id)
         return v.startOver({ resume: true, fork: true, reason: 'fork' });
       v.error = 'The conversation has not started yet';
@@ -242,8 +244,12 @@ export const COMMANDS = [
     name: 'background',
     aliases: ['bg'],
     description: 'Let what Claude waits for go on in the background',
-    hint: '',
-    run: (v, _args, cx) => v.toBackground(null, cx),
+    hint: '[what to say next]',
+    // What was typed after it stays in the box: Claude is free for it now.
+    run(v, args, cx) {
+      if (args.trim()) v.composer.setText(args.trim(), cx);
+      return v.toBackground(null, cx);
+    },
   },
   {
     name: 'diff',
@@ -438,12 +444,16 @@ export function runsHere(text) {
 // terminal does not offer and the pane has no sheet for: typed here, the pane says so and
 // points to /terminal instead of sending what would go nowhere.
 export const TERMINAL_ONLY = new Set([
+  'android',
+  'app',
   'bug',
+  'checkup',
   'desktop',
   'doctor',
   'feedback',
   'ide',
   'install-github-app',
+  'ios',
   'keybindings',
   'login',
   'logout',
@@ -456,6 +466,7 @@ export const TERMINAL_ONLY = new Set([
   'remote-env',
   'setup-bedrock',
   'setup-vertex',
+  'share',
   'statusline',
   'stickers',
   'teleport',
@@ -475,6 +486,7 @@ export const TERMINAL_ONLY = new Set([
 // what is missing instead of pointing there. "anthropic": claude.ai or an API key of the
 // Console, not Bedrock or Vertex.
 const NEEDS_LOGIN = {
+  app: 'claude.ai',
   desktop: 'claude.ai',
   passes: 'claude.ai',
   'privacy-settings': 'claude.ai',
@@ -611,7 +623,12 @@ export function runScripted(v, command, cx) {
 
 // -- keys ------------------------------------------------------------------------------------------
 
-const scrolls = what => (v, cx) => v.scrollKey(what, cx);
+// PgUp and PgDn first move what a card holds, while not all of it shows (asks.js `page`);
+// with no such card, or at its end, the conversation.
+const scrolls = what => (v, cx) => {
+  const by = what === 'next' ? 1 : what === 'prev' ? -1 : 0;
+  if (!by || !v.asks.page(by, cx)) v.scrollKey(what, cx);
+};
 // The pane reads the clipboard itself: copied files and pictures are attached.
 const pastes = (v, cx) => {
   const text = cx.read_from_clipboard?.();
@@ -709,7 +726,7 @@ export const KEYS = [
       { key: 'shift-home', on: ['pane'], run: scrolls('top') },
       { key: 'shift-end', on: ['pane'], run: scrolls('bottom') },
     ],
-    help: 'your message before, after; with Shift: the top, the end. Home, End too, while the keyboard is not in the box',
+    help: 'your message before, after; with Shift: the top, the end. Home, End too, while the keyboard is not in the box. While a card waits with more than it shows: PgUp PgDn read the card',
   },
   {
     keys: [
@@ -819,6 +836,16 @@ export function keysOn(place, platform) {
         .filter(k => k.keystroke)
     );
   return TAKEN.get(id);
+}
+
+// An element with what the table's keys of a place do there (each action once: two keys
+// may run one). The place binds the keys (composer.js, findbar.js); this is what each
+// then does.
+export function keyedOn(el, place, platform, v) {
+  const runs = new Map(keysOn(place, platform).map(k => [k.action, k.run]));
+  for (const [action, run] of runs)
+    if (action) el = el.on_action(action, (_e, cx) => run(v, cx));
+  return el;
 }
 
 // The key of the table that a key event on the pane itself is, or undefined: the same

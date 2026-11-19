@@ -478,43 +478,46 @@ test('only the newest loop of a session goes on', async () => {
   await second;
 });
 
+// Whether the loop should have heard from the far side by now and has not.
+const stalled = s => Boolean(s.stall());
+
 test('stalled: a loop that should have heard from the far side by now and has not', async () => {
   const { open, s, cx } = reading({ snapshots: [piece(0, [INIT])] });
   await until('it reads on', () => open.length === 1);
   // Every read answers within 12 seconds, news or none; twice that is silence.
   cx.elapse(24000);
-  assert.equal(s.stalled(), false);
+  assert.equal(stalled(s), false);
   cx.elapse(1);
-  assert.equal(s.stalled(), true);
+  assert.equal(stalled(s), true);
   open[0].answer(piece(open[0].offset));
   await until('the next read', () => open.length === 2);
-  assert.equal(s.stalled(), false, 'an answer without news is still an answer');
+  assert.equal(stalled(s), false, 'an answer without news is still an answer');
 
   // A message sent from here is echoed at once: four seconds without it and without any
   // answer, and the loop may be deaf.
   await s.user({ text: 'anyone there?' });
   cx.elapse(4000);
-  assert.equal(s.stalled(), false);
+  assert.equal(stalled(s), false);
   cx.elapse(1);
-  assert.equal(s.stalled(), true);
+  assert.equal(stalled(s), true);
   // Not for ever: a message that never shows must not restart the loop every few seconds.
   open[1].answer(piece(open[1].offset));
   await until('the next read', () => open.length === 3);
-  assert.equal(s.stalled(), false);
+  assert.equal(stalled(s), false);
   cx.elapse(56000);
   open[2].answer(piece(open[2].offset));
   await until('the next read', () => open.length === 4);
   cx.elapse(5000);
-  assert.equal(s.stalled(), false);
+  assert.equal(stalled(s), false);
 
   // A conversation that sleeps, and a pane that closed, have no loop to miss.
   cx.elapse(60000);
-  assert.equal(s.stalled(), true);
+  assert.equal(stalled(s), true);
   s.link = 'stopped';
-  assert.equal(s.stalled(), false);
+  assert.equal(stalled(s), false);
   s.link = 'live';
   s.close();
-  assert.equal(s.stalled(), false);
+  assert.equal(stalled(s), false);
 });
 
 // -- starting the daemon ---------------------------------------------------------------------------
@@ -900,7 +903,7 @@ test('a message sent while the daemon ends for a terminal starts nothing beside 
   await settled();
   s.tick(Date.now() + 2000); // the pane's clock
   await until('it was refused', () => failed !== null);
-  assert.match(failed.message, /in a terminal/);
+  assert.match(failed.message, /went to a terminal/);
   assert.equal(far.started(), false);
   assert.deepEqual(far.hc, []);
   assert.equal(s.handedOff, true);

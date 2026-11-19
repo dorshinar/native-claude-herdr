@@ -9,8 +9,8 @@ import fs from 'node:fs';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { field, holdClock, realPane } from './stubs/pane.mjs';
-import { click, elements, given, ids } from './stubs/tree.mjs';
+import { askingPane, field, holdClock, realPane } from './stubs/pane.mjs';
+import { click, elements, given } from './stubs/tree.mjs';
 
 const { apply, applyLines } = await import('../mod/store.js');
 
@@ -32,23 +32,10 @@ async function asking({
   shown = 1000,
   focus = true,
 } = {}) {
-  const side = farSide();
-  const { v, cx } = await realPane({ fixture, until });
+  const pane = await askingPane({ fixture, until, request });
+  const { v, cx } = pane;
   v.composer.hasFocus = focus;
-  const ask = v.session.state.asks[0];
-  Object.assign(ask.request, request);
-  const pane = {
-    v,
-    cx,
-    ask,
-    id: `${v.key}-ask-${ask.id}`,
-    draw: () => v.render(cx),
-    answers: () =>
-      side.asked.filter(a => a.op === 'respond').map(a => a.response),
-    async click(key) {
-      await click(pane.draw(), `${pane.id}-${key}`, cx);
-      await cx.settle();
-    },
+  Object.assign(pane, {
     // A key on the card, or on the pane itself (`on`: "root"). `held`: the key is down and
     // repeats.
     async key(key, { held = false, on = 'asks' } = {}) {
@@ -61,7 +48,6 @@ async function asking({
       given(pane.draw(), `${v.key}-${on}`, 'on_key_down')[0](e, cx);
       await cx.settle();
     },
-    open: () => ids(pane.draw()).includes(pane.id),
     // A key is let go: the pane hears it wherever the keyboard is.
     up(key) {
       given(pane.draw(), `${v.key}-root`, 'on_key_up')[0]({ key, modifiers: {} }, cx);
@@ -82,7 +68,7 @@ async function asking({
       v.changed(cx);
       return v.session.state.asks[0];
     },
-  };
+  });
   pane.draw();
   cx.elapse(shown);
   return pane;

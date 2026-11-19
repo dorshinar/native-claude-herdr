@@ -113,9 +113,13 @@ test('a running agent whose last fifteen steps are edits: the newest show their 
     `${calls.length} calls for one drawing of the agent's row`
   );
   const more = i => says(calls, `${d.v.key}-tool-tool:e${i}:all:more`);
-  // The newest three: 28 of their 60 lines, as each would show alone.
-  for (const i of [14, 13, 12])
+  // Every step's own line and frame are paid first (CAPS.head, CAPS.frame). Then the
+  // newest two: 28 of their 60 lines, as each would show alone; the third, what is left.
+  for (const i of [14, 13])
     assert.equal(more(i), 'Show 32 more lines', `step ${i}`);
+  const left = CAPS.row - 15 * (CAPS.head + CAPS.frame) - 2 * 28 * CAPS.diffLine;
+  assert.equal(more(12), `Show ${60 - Math.floor(left / CAPS.diffLine)} more lines`);
+  assert.equal(more(12), 'Show 48 more lines');
   // The oldest ones: their line of the list, and how to see the diff. Nothing is cut
   // without a word.
   for (const i of [0, 5, 10])
@@ -181,18 +185,19 @@ test('an answer with twenty-three fenced blocks: the first ones whole, the later
   );
   const block = i => `${d.v.key}-md-a-big-${2 * i + 1}`;
   const more = (from, i) => says(from, `${block(i)}:all:more`);
-  // What the budget pays for: 133 lines at 45 calls each. Four blocks of thirty, …
-  for (const i of [0, 1, 2, 3])
+  // What the budget pays for: the frames of the twenty-three blocks, then 102 lines at
+  // 45 calls each. Three blocks of thirty, …
+  for (const i of [0, 1, 2])
     assert.equal(more(calls, i), null, `block ${i} shows whole`);
-  // … thirteen lines of the fifth, and of every later one its head and this line.
-  assert.equal(more(calls, 4), 'Show 17 more lines');
-  for (const i of [5, 12, 22])
+  // … twelve lines of the fourth, and of every later one its head and this line.
+  assert.equal(more(calls, 3), 'Show 18 more lines');
+  for (const i of [4, 12, 22])
     assert.equal(more(calls, i), 'Show 30 more lines', `block ${i}`);
-  assert.equal(Math.floor(CAPS.row / CAPS.codeLine), 4 * 30 + 13);
+  assert.equal(Math.floor((CAPS.row - 23 * CAPS.frame) / CAPS.codeLine), 3 * 30 + 12);
   const drawn = pieces(calls);
   assert.ok(drawn.includes('"text b0n29"'));
-  assert.ok(drawn.includes('"text b4n12"'));
-  assert.equal(drawn.includes('"text b4n13"'), false);
+  assert.ok(drawn.includes('"text b3n11"'));
+  assert.equal(drawn.includes('"text b3n12"'), false);
   assert.equal(drawn.includes('"text b22n0"'), false);
 
   // The click shows that block, and no other block moves.
@@ -200,7 +205,7 @@ test('an answer with twenty-three fenced blocks: the first ones whole, the later
   const after = callsOf(d, row);
   assert.ok(pieces(after).includes('"text b22n29"'));
   assert.equal(more(after, 22), null);
-  assert.equal(more(after, 4), 'Show 17 more lines');
+  assert.equal(more(after, 3), 'Show 18 more lines');
   assert.equal(more(after, 21), 'Show 30 more lines');
 
   // A find that stands in a block the budget left folded shows what it found.

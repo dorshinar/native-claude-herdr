@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, realPane } from './stubs/pane.mjs';
+import { askingPane, holdClock, realPane } from './stubs/pane.mjs';
 import { click, elements, given, ids, texts, theme } from './stubs/tree.mjs';
 
 const { CAPS } = await import('../mod/rowparts.js');
@@ -17,11 +17,9 @@ const { askCard, cardRows, unseen } = await import('../mod/asks.js');
 holdClock();
 
 async function card(request) {
-  farSide();
-  const { v, cx } = await realPane({ fixture: 'permission.jsonl', until: 86 });
-  const ask = v.session.state.asks[0];
-  Object.assign(ask.request, { display_name: request.tool_name, ...request });
-  const box = `${v.key}-ask-${ask.id}:all`;
+  const { v, cx, ask, box } = await askingPane({
+    request: { display_name: request.tool_name, ...request },
+  });
   const pane = {
     v,
     cx,
@@ -222,7 +220,7 @@ test('the words Claude gave a command are one line of the card, however long the
 // -- a box that scrolls says so ---------------------------------------------------------------------
 
 test('a box that holds more than shows of it scrolls, and says so in the warning colour', async () => {
-  const SAYS = 'Not all of it shows: scroll the box.';
+  const SAYS = 'Not all of it shows: scroll the box (PgDn).';
   farSide();
   const { v, cx } = await realPane({ fixture: 'permission.jsonl', until: 86 });
   const ask = v.session.state.asks[0];

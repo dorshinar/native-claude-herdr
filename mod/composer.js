@@ -18,6 +18,7 @@ import {
   COMMANDS,
   TERMINAL_ONLY,
   commandNamed,
+  keyedOn,
   keysOn,
   runsHere,
   terminalOnly,
@@ -50,7 +51,7 @@ import {
   slashQuery,
   stepHistory,
 } from './input.js';
-import { autoOff, isBusy, shownMode } from './store.js';
+import { autoOff, isBusy, modelInUse, shownMode } from './store.js';
 import { ansiRuns } from './tools.js';
 import { upload } from './transport.js';
 import { MOD, SIZE, alpha, icon } from './ui.js';
@@ -79,14 +80,6 @@ function bindKeys(cx) {
   if (keysBound) return;
   cx.bind_keys(boxBindings(appWindow()?.platform));
   keysBound = true;
-}
-
-// An element of the box with what the table's keys of that place do (each action once: two
-// keys may run one).
-function keyed(el, place, v) {
-  const runs = new Map(keysOn(place, appWindow()?.platform).map(k => [k.action, k.run]));
-  for (const [action, run] of runs) el = el.on_action(action, (_e, cx) => run(v, cx));
-  return el;
 }
 
 // A status line's text as lines of coloured runs, worked out once per text.
@@ -161,6 +154,10 @@ export class Composer {
     this.pasteSeq = Math.max(0, ...this.pastes.keys());
     this.input.on('change', (_e, cx) => this.changed(cx));
     this.input.on('submit', (e, cx) => {
+      // The pane hears no other word of the box's Enter going down. It may still be down
+      // when something takes the keyboard from the box (a card, a question, a list): its
+      // repeats are no answer there (asks.js `repeat`). With Shift too.
+      this.v.asks.pressed('enter', false);
       if (!e?.shift) cx.spawn(async cx => this.submit(cx));
     });
     this.input.on('focus', (_e, cx) => {
@@ -243,6 +240,11 @@ export class Composer {
 
   text() {
     return this.input.value();
+  }
+
+  // The words in the box as they go out: what was folded away when it was pasted, in full.
+  said() {
+    return expandPastes(this.text(), this.pastes);
   }
 
   empty() {
@@ -641,20 +643,10 @@ export class Composer {
     this.setText(picked, cx);
   }
 
-  // The entry of the model list for the model in use: the one asked for while its answer
-  // is out, else the one the session named, else (before a first turn names one) the one
-  // this start was told to use. An id is written "…-20251001" or "…@20251001".
-  currentModel() {
-    const s = this.session.state;
-    const models = s.models ?? [];
-    const plain = id => String(id ?? '').replace('@', '-');
-    const id = plain(s.session.modelUsed ?? s.session.model ?? s.settings?.model);
-    return (
-      models.find(x => x.value === s.session.pendingModel) ??
-      (id
-        ? models.find(x => x.resolvedModel && id.startsWith(plain(x.resolvedModel)))
-        : models.find(x => x.value === (s.session.asked ?? this.v.p.opts?.model ?? 'default')))
-    );
+  // The model in use, as the store works it out (`modelInUse`): its row of the model list
+  // (`entry`), its id, and what the control calls it.
+  modelInUse() {
+    return modelInUse(this.session.state, this.v.p.opts?.model);
   }
 
   // Whether auto mode is offered, in the walk and in the list alike: where the model in
@@ -663,7 +655,7 @@ export class Composer {
   // would never get past it.
   offersAuto() {
     const s = this.session.state;
-    const current = this.currentModel();
+    const current = this.modelInUse().entry;
     const taken = current
       ? Boolean(current.supportsAutoMode)
       : (s.models ?? []).some(m => m.supportsAutoMode);
@@ -852,13 +844,14 @@ export class Composer {
     const typed = text;
     // What was folded away when it was pasted goes out in full.
     text = expandPastes(text, this.pastes);
-    // A prompt Claude waits on takes the text as its answer.
+    // A prompt Claude waits on takes the text as its answer. The box is as it was typed
+    // until the card took the words (a form takes none); what is attached stays.
     if (
       this.session.state.asks.length &&
       text.trim() &&
       !text.startsWith('/')
     ) {
-      this.clear(cx);
+      this.setText(typed, cx);
       return this.v.asks.answerWithText(text, cx);
     }
     // "!" first: a shell command, run in the session's folder and told to Claude.
@@ -945,8 +938,14 @@ export class Composer {
   }
 
   clear(cx) {
-    this.picks.closed = null;
     this.files = [];
+    this.clearText(cx);
+  }
+
+  // The words went somewhere that takes words only (the answer to a card): the box is
+  // empty, and what is attached stays for the next message.
+  clearText(cx) {
+    this.picks.closed = null;
     this.past = null;
     this.pastes = new Map();
     this.savePastes();
@@ -1197,7 +1196,7 @@ export class Composer {
     const hint =
       m.kind === 'history'
         ? m.items.length
-          ? '↵ puts it in the box · esc close'
+          ? '↵ puts it in the box · esc closes'
           : this.loadingPrompts
             ? 'Reading the prompts typed before…'
             : this.search.input.value()
@@ -1207,7 +1206,7 @@ export class Composer {
         ? 'tab completes · ↵ runs the command'
         : m.kind === 'file'
         ? '↵ or tab to pick'
-        : '↵ run · tab complete · esc close';
+        : '↵ runs · tab completes · esc closes';
     return v_flex()
       .id(`${v.key}-menu`)
       .w_full()
@@ -1365,17 +1364,9 @@ export class Composer {
         : this.hasFocus || this.search
           ? alpha(t.accent, 0.7)
           : t.line;
-    // Before the first turn says which model answers: the one asked for, as the list of
-    // models resolves it, else the default's.
-    const asked = s.session.asked ?? v.p.opts?.model ?? 'default';
-    const model = modelName(
-      s.session.pendingModel ??
-        s.session.modelUsed ??
-        s.session.model ??
-        s.settings?.model ??
-        (s.models ?? []).find(x => x.value === asked)?.resolvedModel ??
-        (asked === 'default' ? 'model' : asked)
-    );
+    // (Before anything names a model, and with no list to say what "default" is: "model".)
+    const using = this.modelInUse();
+    const model = modelName(using.shown) || 'model';
     // While earlier prompts are looked through, Enter picks one: nothing to send.
     const hasText =
       !this.search && (Boolean(this.text().trim()) || this.files.length > 0);
@@ -1400,12 +1391,10 @@ export class Composer {
         label: x.displayName ?? x.value,
         about: x.description ?? '',
         glyph: 'cpu',
-        current:
-          x.value === (s.session.pendingModel ?? null) ||
-          (x.resolvedModel && (s.session.model ?? '').startsWith(x.resolvedModel)),
+        current: x === using.entry,
       }));
     // Thinking effort, where the session's model takes one.
-    const current = this.currentModel();
+    const current = using.entry;
     const levels =
       current?.supportedEffortLevels ??
       (s.models ?? []).find(x => x.supportsEffort)?.supportedEffortLevels ??
@@ -1451,14 +1440,21 @@ export class Composer {
       ? Math.min(1, s.usage.context / s.usage.window)
       : 0;
 
-    const field = keyed(div().id(`${v.key}-field`).w_full().key_context(CONTEXTS.box), 'box', v)
+    const platform = appWindow()?.platform;
+    const field = keyedOn(
+      div().id(`${v.key}-field`).w_full().key_context(CONTEXTS.box),
+      'box',
+      platform,
+      v
+    )
       .child(
-        keyed(
+        keyedOn(
           div()
             .id(`${v.key}-field-list`)
             .w_full()
             .when(listContext, el => el.key_context(CONTEXTS.list)),
           'list',
+          platform,
           v
         )
           .child(

@@ -643,4 +643,25 @@ The tests
   objects a row's parts are made of are new at every frame.
 - A test that leaves its pane open keeps a returned message from the next pane on that
   slot (`senders` is the app's, not a pane's): tests close their panes.
+- Keyboard, more: a focused element that is no longer drawn leaves the keyboard nowhere
+  (the pane's root hears neither key-down nor key-up): a card that goes by itself hands
+  the keyboard to the box. Bindings run before key-down listeners; Enter held in the empty
+  box fires `submit` at every repeat. The kit's text takes the keyboard on a click, so a
+  pane learns from a click that it is the one in use.
+- Module state is shared by all panes of the mod, and the app keeps one mod store per set
+  of props (panes opened without props share one).
+- An absolute first child plus `scroll_to_item(0)` scrolls an area to an exact offset.
+- Claude Code asks for the next of parallel calls about 75 ms after an answer.
+- Only `ensure` says `frozen` (a daemon stopped with SIGSTOP); the pane says so, with the
+  `kill -CONT` that wakes it.
+- The log starts over at a turn's end too, once it is past 30 MB and nothing is pending
+  (as a daemon's start does: next `gen`, history from the session file; readers get
+  "rewound"). The `context` note sets the window when no turn's end has.
+- The reader (`tail.py`) is installed beside the bridge copy as `tail_<hash>.py` and run
+  from there; its source is no longer sent with every read (200 KB/s of arguments while
+  output streams). The wait for a burst stays 0.03 s: 0.07 s saved a third of the reads
+  and doubled the gap between pieces on screen (median 61 -> 106 ms).
+- A stream-json message's `uuid` is its session-file entry's uuid. `system init` comes at
+  every turn's start; after `result` come `command_lifecycle` and
+  `session_state_changed idle`.
 

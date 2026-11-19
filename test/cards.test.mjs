@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { field, holdClock, realPane } from './stubs/pane.mjs';
+import { askingPane, field, holdClock, realPane } from './stubs/pane.mjs';
 import { click, given, ids } from './stubs/tree.mjs';
 
 holdClock();
@@ -36,26 +36,10 @@ async function asking({
   shown = 1000,
   ...far
 } = {}) {
-  const side = farSide(far);
-  const { v, cx } = await realPane({
-    fixture: 'permission.jsonl',
-    until: ASKS_AT,
-  });
-  const ask = v.session.state.asks[0];
-  Object.assign(ask.request, request);
-  const pane = {
-    v,
-    cx,
-    id: `${v.key}-ask-${ask.id}`,
-    draw: () => v.render(cx),
-    // The answers that went to Claude Code, in order.
-    answers: () =>
-      side.asked.filter(a => a.op === 'respond').map(a => a.response),
+  const pane = await askingPane({ until: ASKS_AT, request, far });
+  const { v, cx, side } = pane;
+  Object.assign(pane, {
     sent: () => side.sent(),
-    async click(key) {
-      await click(pane.draw(), `${pane.id}-${key}`, cx);
-      await cx.settle();
-    },
     // A key on the card (it has the keyboard), or on the pane itself.
     async key(key, on = 'asks') {
       const e = {
@@ -71,8 +55,7 @@ async function asking({
       await v.composer.submit(cx);
       await cx.settle();
     },
-    open: () => ids(pane.draw()).includes(pane.id),
-  };
+  });
   // The card appears, and some time passes before the person acts.
   pane.draw();
   cx.elapse(shown);
@@ -260,8 +243,7 @@ test('an answer that was not sent puts the card back, and says so', async () => 
 test('a card takes the keyboard only from the empty box of its own pane', async () => {
   // The handle the drawn card tracks: focused when the card took the keyboard.
   const took = async ({ focus = true, text = '', prepare } = {}) => {
-    farSide();
-    const { v, cx } = await realPane({ fixture: 'permission.jsonl', until: ASKS_AT });
+    const { v, cx } = await askingPane({ until: ASKS_AT });
     v.composer.hasFocus = focus;
     v.composer.input.text = text;
     await prepare?.(v, cx);

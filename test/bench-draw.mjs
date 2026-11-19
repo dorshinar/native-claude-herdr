@@ -3,26 +3,12 @@
 import './stubs/register.mjs';
 
 import { anything } from './stubs/chain.mjs';
+import { fakePane } from './stubs/pane.mjs';
 
 const { ids } = await import('../mod/rowparts.js');
 const { rowElement } = await import('../mod/transcript.js');
 
-function pane(open) {
-  const real = {
-    key: 'k',
-    cwd: '/w',
-    home: null,
-    font: 'mono',
-    prose: null,
-    cache: new Map(),
-    open,
-    allOpen: false,
-    copied: null,
-    imagePath: () => null,
-  };
-  const rest = anything();
-  return new Proxy(real, { get: (o, k) => (k in o ? o[k] : rest) });
-}
+const pane = open => fakePane({ open }, anything());
 
 const tool = (name, over) => ({
   id: `tool:${name}`,

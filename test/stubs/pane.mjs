@@ -176,3 +176,70 @@ export async function realPane({ fixture, until = Infinity, cwd = '/w', machine 
   v.viewH = 500;
   return { v, cx };
 }
+
+// { v, cx, ask }: a real pane at the moment a recorded conversation asks the person
+// something, the card waiting. Without a word it is permission.jsonl at its line 86, where
+// Claude Code asks whether Bash may run `echo one > a.txt`. `request`: what the test adds
+// to the recorded request (the recording has neither a rule to suggest nor a guarded
+// call). `far`: the far side to answer it (far.mjs `farSide`), made before the pane.
+// What comes back also has what every test of a card reads: the card's id and its box's,
+// the pane drawn, the answers that went to Claude Code, a click on one of its buttons.
+export async function askingPane({
+  fixture = 'permission.jsonl',
+  until = 86,
+  request = {},
+  far = null,
+} = {}) {
+  const { farSide } = await import('./far.mjs');
+  const { click, ids } = await import('./tree.mjs');
+  const side = farSide(far ?? {});
+  const { v, cx } = await realPane({ fixture, until });
+  const ask = v.session.state.asks[0];
+  Object.assign(ask.request, request);
+  const id = `${v.key}-ask-${ask.id}`;
+  const pane = {
+    v,
+    cx,
+    ask,
+    side,
+    id,
+    box: `${id}:all`,
+    draw: () => v.render(cx),
+    // The answers that went to Claude Code, in order.
+    answers: () => side.asked.filter(a => a.op === 'respond').map(a => a.response),
+    async click(key) {
+      await click(pane.draw(), `${id}-${key}`, cx);
+      await cx.settle();
+    },
+    open: () => ids(pane.draw()).includes(id),
+  };
+  return pane;
+}
+
+// A pane to draw with, for a test of the drawing alone (no session, no app): the members
+// the drawing computes with are real, `over` adds to them or replaces them, and with
+// `rest` every other member is that (chain.mjs `anything()`: it answers any call). One
+// place says what a drawing may take for granted of the pane: the code in mod/ asks no
+// "is it there?" of these.
+export function fakePane(over = {}, rest = undefined) {
+  const real = {
+    key: 'k',
+    cwd: '/w',
+    home: null,
+    font: 'mono',
+    prose: null,
+    cache: new Map(),
+    open: new Map(),
+    tall: new Map(),
+    allOpen: false,
+    copied: null,
+    imagePath: () => null,
+    userScrolled() {},
+    rows: { inView: false }, // no row's own view is drawing
+    ...over,
+  };
+  return rest === undefined ? real : loose(real, rest);
+}
+
+// An object whose missing members are all `rest`.
+export const loose = (real, rest) => new Proxy(real, { get: (o, k) => (k in o ? o[k] : rest) });

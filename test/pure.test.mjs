@@ -218,11 +218,14 @@ test('store: slash commands', () => {
     '/rename fixture session',
     '/compact',
   ]);
+  // What a command printed is a note, as when the conversation is read back: nothing
+  // Claude said.
   assert.ok(
     s.items.some(
-      i => i.kind === 'text' && i.synthetic && i.text.includes('Context Usage')
+      i => i.kind === 'notice' && i.subtype === 'command_output' && i.text.includes('Context Usage')
     )
   );
+  assert.ok(!s.items.some(i => i.kind === 'text' && i.text.includes('Context Usage')));
   assert.equal(s.session.title, 'fixture session');
   const compact = s.items.filter(i => i.kind === 'compact');
   assert.equal(compact.length, 1);

@@ -576,6 +576,18 @@ function assistant(state, message, parent, at, wrapper) {
   // command, say), so that the API sees one: nothing anybody said.
   if (message.model === '<synthetic>' && textOf(message.content).trim() === 'No response requested.')
     return;
+  // What one of Claude Code's own commands printed (/context, /color with a name). Live it
+  // comes in Claude's name, marked as the command's; the session's file keeps it as the
+  // command's output (system/local_command). A note with the same words both ways: it is
+  // nothing Claude said.
+  if (message.model === '<synthetic>' && (wrapper?.local_command_run || wrapper?.local_command_source)) {
+    const text = textOf(message.content).trim();
+    // /color answers in words: the pane's header takes the colour from them.
+    const said = COLOR_SAID.exec(text);
+    if (said) state.session.color = said[1] && said[1] !== 'default' ? said[1] : null;
+    if (text) note(state, at, 'info', text, 'command_output');
+    return;
+  }
   const mid = message.id ?? `m${state.seq}`;
   // How full the context is, from the whole message too: a pane that opens later is not
   // given the stream it was first counted from.

@@ -262,3 +262,88 @@ test("a card shortens a path with the home folder of Claude's machine, as the ro
   // Under the folder itself a path stays relative.
   assert.equal(title('Write', { file_path: '/data/people/dor/proj/src/a.js', content: 'x' }), 'Write src/a.js?');
 });
+
+// -- what a command of Claude Code's own printed ----------------------------------------------------
+
+const { createState } = await import('../mod/store.js');
+
+test("what Claude Code's own command printed is the same row live and read back", () => {
+  // As recorded (2.1.327) for "/context" sent to Claude Code, live and from its file.
+  const printed = '## Context Usage\n\n**Tokens:** 28.2k / 200k (14%)\n\n| Category | Tokens |\n|---|---|\n| Messages | 6.5k |';
+  const wrapped = `<local-command-stdout>${printed}\n\n</local-command-stdout>`;
+  const ways = {
+    live: [
+      ['u', { type: 'user', uuid: 'u1', text: '/context', images: [], files: [] }],
+      ['c', { type: 'system', subtype: 'session_state_changed', state: 'running' }],
+      [
+        'c',
+        {
+          type: 'assistant',
+          uuid: 'o1',
+          parent_tool_use_id: null,
+          local_command_source: wrapped,
+          local_command_run: { command: 'context', args: '' },
+          message: { id: 'm1', model: '<synthetic>', role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: printed }] },
+        },
+      ],
+      ['c', { type: 'result', subtype: 'success', is_error: false, num_turns: 0, duration_api_ms: 0, result: printed, uuid: 'r1' }],
+      ['c', { type: 'system', subtype: 'session_state_changed', state: 'idle' }],
+    ],
+    history: [
+      [
+        'h',
+        {
+          type: 'user',
+          uuid: 'c0',
+          isMeta: true,
+          message: { role: 'user', content: '<local-command-caveat>The command below was run directly in Claude Code.</local-command-caveat>' },
+        },
+      ],
+      [
+        'h',
+        {
+          type: 'user',
+          uuid: 'u1',
+          message: {
+            role: 'user',
+            content: '<command-name>/context</command-name>\n            <command-message>context</command-message>\n            <command-args></command-args>',
+          },
+        },
+      ],
+      ['h', { type: 'system', subtype: 'local_command', uuid: 'o1', level: 'info', isMeta: false, content: wrapped }],
+    ],
+  };
+  // What a person sees of it: the rows that draw something, by kind and words.
+  const seen = {};
+  for (const [way, lines] of Object.entries(ways)) {
+    const state = createState();
+    lines.forEach(([k, d], i) => apply(state, { s: i + 1, t: 1000 + i, k, d }));
+    seen[way] = state.items
+      .filter(row => !(row.kind === 'turn' && row.local))
+      .map(row => `${row.kind}${row.subtype ? ` ${row.subtype}` : ''}: ${row.text}`);
+    // Nothing of it counts as Claude's answer (what /copy copies, what a finished turn is announced with).
+    assert.equal(state.items.some(row => row.kind === 'text'), false, way);
+  }
+  assert.deepEqual(seen.history, ['user: /context', `notice command_output: ${printed}`]);
+  assert.deepEqual(seen.live, seen.history);
+});
+
+test('/color answered in words still colours the header, and the words are a note', () => {
+  const state = createState();
+  apply(state, {
+    s: 1,
+    t: 1,
+    k: 'c',
+    d: {
+      type: 'assistant',
+      uuid: 'o2',
+      local_command_run: { command: 'color', args: 'blue' },
+      message: { id: 'm2', model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: 'Session color set to: blue' }] },
+    },
+  });
+  assert.equal(state.session.color, 'blue');
+  assert.deepEqual(
+    state.items.map(row => [row.kind, row.subtype, row.text]),
+    [['notice', 'command_output', 'Session color set to: blue']]
+  );
+});

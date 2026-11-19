@@ -576,6 +576,7 @@ export const appHome = () => '/tmp/mc-test-app',
   terminals = () =>
     world.live().map(t => ({
       address: t.address,
+      name: t.name ?? null,
       state: t.state,
       labels: { ...t.labels },
       created_ms: t.created_ms,

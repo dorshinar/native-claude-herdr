@@ -97,20 +97,41 @@ const LOOK_AGAIN_MS = 30000;
 const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
 
 // Pictures pasted, dropped or fetched for drawing are copies under the app's home: the ones
-// no conversation has shown for two weeks go. Once per run of the app.
+// older than two weeks go (one a conversation still shows is read again). Once per run
+// of the app.
 let swept = false;
 function sweepPictures() {
   if (swept || checking()) return;
   swept = true;
-  const folder = `${appHome()}/data/${MOD}`;
-  (async () => {
-    const old = Date.now() - 14 * 24 * 3600 * 1000;
-    for (const name of await fs.readdir(folder)) {
-      if (!/^(blob-|paste-|drop-|command-)/.test(name) && !/\.(png|jpe?g|gif|webp)$/i.test(name)) continue;
-      const stat = await fs.stat(`${folder}/${name}`).catch(() => null);
-      if (stat && stat.mtimeMs < old) await fs.unlink(`${folder}/${name}`).catch(() => {});
-    }
-  })().catch(() => {});
+  sweepCopies(`${appHome()}/data/${MOD}`).catch(() => {});
+}
+
+const COPIES = /^(blob-|paste-|pic-|drop-|command-)|\.(png|jpe?g|gif|webp)$/i;
+const KEPT_MS = 14 * 24 * 3600 * 1000;
+const SEEN = 'copies.json';
+
+// The app's fs says nothing of a file's age (it has no `stat`). A copy the pane named
+// itself carries the time it was made in its name (`pic-<ms>-…`, `paste-<ms>-…`). The
+// others are named by what they are (a picture read from Claude's machine, a command
+// too long for one argument): of those the sweep notes when it first saw each, in a
+// file beside them (`copies.json`: { name: ms }), and goes by that.
+export async function sweepCopies(folder, now = Date.now()) {
+  const names = (await fs.readdir(folder)).filter(name => COPIES.test(name));
+  let seen = null;
+  try {
+    seen = JSON.parse(await fs.readFile(`${folder}/${SEEN}`, 'utf8'));
+  } catch {
+    seen = null; // (no note yet, or one that cannot be read: started again)
+  }
+  const next = {};
+  for (const name of names) {
+    const made = Number(/^(?:pic|paste)-(\d{13})-/.exec(name)?.[1] ?? 0);
+    const noted = Number(seen?.[name]);
+    const since = made || (noted > 0 ? noted : now);
+    if (now - since > KEPT_MS) await fs.unlink(`${folder}/${name}`).catch(() => {});
+    else if (!made) next[name] = since;
+  }
+  await fs.writeFile(`${folder}/${SEEN}`, JSON.stringify(next));
 }
 
 export default class MyClaude extends View {

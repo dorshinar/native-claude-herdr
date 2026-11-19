@@ -2148,11 +2148,20 @@ export default class MyClaude extends View {
     const stopped = this.stoppedNote(t) ?? authCard(this, t);
     const empty = !all.length && !pending.length && !failed.length;
     // The scroll area's own children, one per row: the kit scrolls to a direct child, so
-    // the keys can bring a message into view.
+    // the keys can bring a message into view. Each is described once, { key, row, el }:
+    // `key` is what the child is, the same from frame to frame (scroll.js keeps its
+    // height under it, and the kit tells an element by its id when it says its size: one
+    // without is told by its place, and a child that took another's place with the same
+    // height says nothing); `row` is the id of the row it draws, null for what is no row.
+    // What scroll.js hears and what the kit is given are both read from this one list.
     const wrap = el => div().w_full().max_w(COLUMN).px(20).child(el);
-    const kids = [div().id(`${this.key}-top`).w_full().h(16).flex_none()];
+    const kids = [];
+    const add = (key, el, row = null) => kids.push({ key, row, el });
+    const top = (more = 0) => div().id(`${this.key}-top`).w_full().h(16 + more).flex_none();
+    add('top', top());
     if (from > 0)
-      kids.push(
+      add(
+        'earlier',
         wrap(
           h_flex()
             .id(`${this.key}-earlier`)
@@ -2174,7 +2183,8 @@ export default class MyClaude extends View {
         )
       );
     if (s.history.loading)
-      kids.push(
+      add(
+        'loading',
         wrap(
           div()
             .pb(8)
@@ -2195,30 +2205,29 @@ export default class MyClaude extends View {
     // change the shape of what the scroll area holds (see findbar.js).
     const stretch = keyed >= 0 ? keyed : findProbe(this, view, cx);
     const tall = Math.max(120, Math.round(viewHeight(this)));
-    const names = []; // the row each child draws
     rows.forEach((row, index) => {
       const box = this.find
         ? findMark(this, wrap(row), view.ids[index], index === stretch)
         : wrap(row);
-      names[kids.length] = view.ids[index];
-      if (index !== stretch) return void kids.push(box);
+      // (A folded run's line draws no row; it is a child by the run's own name.)
+      const key = `row-${view.names[index]}`;
+      if (index !== stretch) return void add(key, box, view.ids[index]);
       // With `into` px of the row above the edge (the view goes back to where it was
       // read): the child before it is as much taller for this frame, so the box starts
       // that much lower, and the view stays there when both have their own height back.
       const into = index === keyed ? pos.into : 0;
       if (into > 0) {
-        const before = kids.length - 1;
-        kids[before] = before
-          ? kids[before].pb(into)
-          : div().id(`${this.key}-top`).w_full().h(16 + into).flex_none();
+        const before = kids[kids.length - 1];
+        before.el = kids.length > 1 ? before.el.pb(into) : top(into);
       }
       this.scroll.scroll_to_item(kids.length);
       pos.atTop(kids.length, true);
-      kids.push(box.h(tall).flex_none().overflow_hidden());
+      add(key, box.h(tall).flex_none().overflow_hidden(), view.ids[index]);
       cx.timer.after(30, cx => cx.notify());
     });
     for (const m of pending)
-      kids.push(
+      add(
+        `out-${m.uuid}`,
         wrap(
           div()
             .w_full()
@@ -2227,7 +2236,8 @@ export default class MyClaude extends View {
         )
       );
     for (const m of failed)
-      kids.push(
+      add(
+        `out-${m.uuid}`,
         wrap(
           div()
             .w_full()
@@ -2238,7 +2248,8 @@ export default class MyClaude extends View {
         )
       );
     if (pos.skip > 0)
-      kids.push(
+      add(
+        'later',
         wrap(
           h_flex()
             .id(`${this.key}-later`)
@@ -2259,10 +2270,11 @@ export default class MyClaude extends View {
             .child(div().child(`Show later (${pos.skip} newer)`))
         )
       );
-    if (working && !pos.skip) kids.push(wrap(working));
+    if (working && !pos.skip) add('working', wrap(working));
     // An element has one place: with nothing said yet the note goes under the greeting.
-    if (stopped && !empty) kids.push(wrap(stopped));
-    kids.push(
+    if (stopped && !empty) add('stopped', wrap(stopped));
+    add(
+      'end',
       div()
         .id(`${this.key}-end`)
         .w_full()
@@ -2276,32 +2288,27 @@ export default class MyClaude extends View {
           if (this.onScrollbar(e) ? pos.grab(at) : pos.saw(at)) cx.notify();
         })
     );
+    // With nothing said yet: the greeting, and a line for the end.
     const shownKids = empty
       ? [
-          v_flex()
-            .w_full()
-            .items_center()
-            .child(this.emptyState(t))
-            .when(Boolean(stopped), el => el.child(wrap(stopped))),
-          div().id(`${this.key}-end`).w_full().h(1).flex_none(),
+          {
+            key: 'empty',
+            row: null,
+            el: v_flex()
+              .w_full()
+              .items_center()
+              .child(this.emptyState(t))
+              .when(Boolean(stopped), el => el.child(wrap(stopped))),
+          },
+          { key: 'end', row: null, el: div().id(`${this.key}-end`).w_full().h(1).flex_none() },
         ]
       : kids;
     const endIndex = shownKids.length - 1;
-    // What each child is, in the order they were added above. The kit tells an element
-    // by its id when it says its size (one without is told by its place, and a child
-    // that took another's place with the same height says nothing): each child has one.
-    const keys = ['top'];
-    if (from > 0) keys.push('earlier');
-    if (s.history.loading) keys.push('loading');
-    for (const name of view.names) keys.push(`row-${name}`);
-    for (const m of pending) keys.push(`out-${m.uuid}`);
-    for (const m of failed) keys.push(`out-${m.uuid}`);
-    if (pos.skip > 0) keys.push('later');
-    if (working && !pos.skip) keys.push('working');
-    if (stopped && !empty) keys.push('stopped');
-    keys.push('end');
-    if (empty) keys.splice(0, keys.length, 'empty', 'end');
-    pos.children(shownKids.length, empty ? [] : names, keys);
+    pos.children(
+      shownKids.length,
+      shownKids.map(kid => kid.row),
+      shownKids.map(kid => kid.key)
+    );
     // What this frame holds, in a word: while the view follows the conversation, a frame
     // that differs from the last one asks for the end again.
     const last = all[all.length - 1];
@@ -2400,9 +2407,9 @@ export default class MyClaude extends View {
                 }
               })
               .children(
-                shownKids.map((kid, i) =>
+                shownKids.map(({ key, el }, i) =>
                   // The first and the last have their ids already.
-                  (i && i < endIndex ? kid.id(`${this.key}-kid-${keys[i]}`) : kid).on_size_change(
+                  (i && i < endIndex ? el.id(`${this.key}-kid-${key}`) : el).on_size_change(
                     (size, cx) => {
                       if (pos.sized(i, size.height)) this.laidSoon(cx);
                     }

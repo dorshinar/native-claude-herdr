@@ -14,9 +14,15 @@ import {
 import { div, image } from 'gpui-kit';
 import { appHome, checking, exec, window as appWindow } from 'herdr';
 
-import { COMMANDS, TERMINAL_ONLY, commandNamed, runsHere, terminalOnly } from './commands.js';
+import {
+  COMMANDS,
+  TERMINAL_ONLY,
+  commandNamed,
+  keysOn,
+  runsHere,
+  terminalOnly,
+} from './commands.js';
 import { promptsWith } from './find.js';
-import { findKeystroke, openFind } from './findbar.js';
 import { baseName, joined, oneLine, tokens } from './format.js';
 import {
   MODES,
@@ -53,53 +59,34 @@ const ROWS = 8; // rows of a list before it scrolls
 const MAX_ROWS = 14; // rows the box grows to
 const SEARCH_MS = 90; // typing pauses this long before a file search goes out
 const DATA = `data/${MOD}`; // in the app's home: pictures pasted or dropped
-const BOX = 'MyClaudeBox';
-const LIST = 'MyClaudeList';
-const ACTIONS = {
-  up: 'my_claude_up',
-  down: 'my_claude_down',
-  tab: 'my_claude_tab',
-  escape: 'my_claude_escape',
-  mode: 'my_claude_mode',
-  paste: 'my_claude_paste',
-  newline: 'my_claude_newline',
-  background: 'my_claude_background',
-  prev: 'my_claude_scroll_prev',
-  next: 'my_claude_scroll_next',
-  top: 'my_claude_scroll_top',
-  bottom: 'my_claude_scroll_bottom',
-  details: 'my_claude_details',
-  find: 'my_claude_find',
-  history: 'my_claude_history',
-};
+// The key contexts of the box, by where the table of keys says a key is taken (commands.js).
+const CONTEXTS = { box: 'MyClaudeBox', list: 'MyClaudeList' };
 let keysBound = false;
 let pictures = 0;
 
+// What the box binds on a platform: the keys the table has for the box and for its list.
+export function boxBindings(platform) {
+  return Object.entries(CONTEXTS).flatMap(([place, context]) =>
+    keysOn(place, platform).map(k => ({
+      keystroke: k.keystroke,
+      action: k.action,
+      context: `${context} > Input`,
+    }))
+  );
+}
+
 function bindKeys(cx) {
   if (keysBound) return;
-  const keys = [
-    { keystroke: 'up', action: ACTIONS.up, context: `${LIST} > Input` },
-    { keystroke: 'down', action: ACTIONS.down, context: `${LIST} > Input` },
-    { keystroke: 'tab', action: ACTIONS.tab, context: `${LIST} > Input` },
-    { keystroke: 'escape', action: ACTIONS.escape, context: `${BOX} > Input` },
-    { keystroke: 'shift-tab', action: ACTIONS.mode, context: `${BOX} > Input` },
-    { keystroke: 'pageup', action: ACTIONS.prev, context: `${BOX} > Input` },
-    { keystroke: 'pagedown', action: ACTIONS.next, context: `${BOX} > Input` },
-    { keystroke: 'shift-pageup', action: ACTIONS.top, context: `${BOX} > Input` },
-    { keystroke: 'shift-pagedown', action: ACTIONS.bottom, context: `${BOX} > Input` },
-    { keystroke: 'ctrl-o', action: ACTIONS.details, context: `${BOX} > Input` },
-    { keystroke: 'ctrl-r', action: ACTIONS.history, context: `${BOX} > Input` },
-    // As in the terminal: a new line, and "send what runs to the background".
-    { keystroke: 'ctrl-j', action: ACTIONS.newline, context: `${BOX} > Input` },
-    { keystroke: 'ctrl-b', action: ACTIONS.background, context: `${BOX} > Input` },
-    { keystroke: findKeystroke(), action: ACTIONS.find, context: `${BOX} > Input` },
-  ];
-  if (appWindow()?.platform === 'macos')
-    // Cmd+V, and Ctrl+V as Claude Code has it on a Mac for pictures.
-    for (const keystroke of ['cmd-v', 'ctrl-v'])
-      keys.push({ keystroke, action: ACTIONS.paste, context: `${BOX} > Input` });
-  cx.bind_keys(keys);
+  cx.bind_keys(boxBindings(appWindow()?.platform));
   keysBound = true;
+}
+
+// An element of the box with what the table's keys of that place do (each action once: two
+// keys may run one).
+function keyed(el, place, v) {
+  const runs = new Map(keysOn(place, appWindow()?.platform).map(k => [k.action, k.run]));
+  for (const [action, run] of runs) el = el.on_action(action, (_e, cx) => run(v, cx));
+  return el;
 }
 
 // A status line's text as lines of coloured runs, worked out once per text.
@@ -447,6 +434,14 @@ export class Composer {
       this.top = windowTop(m.top, this.pick, m.items.length, ROWS);
     }
     cx.notify();
+  }
+
+  // Ctrl+J: a line break, as in the terminal. The search for earlier prompts is one line:
+  // none is written into it.
+  newline(cx) {
+    if (this.search) return;
+    this.input.replace('\n');
+    this.changed(cx);
   }
 
   // Esc: closes what is open; else gives a pending prompt its "no"; else stops Claude.
@@ -1368,38 +1363,16 @@ export class Composer {
       ? Math.min(1, s.usage.context / s.usage.window)
       : 0;
 
-    const field = div()
-      .id(`${v.key}-field`)
-      .w_full()
-      .key_context(BOX)
-      .on_action(ACTIONS.escape, (_e, cx) => this.escape(cx))
-      .on_action(ACTIONS.mode, (_e, cx) => this.cycleMode(cx))
-      .on_action(ACTIONS.prev, (_e, cx) => v.scrollKey('prev', cx))
-      .on_action(ACTIONS.next, (_e, cx) => v.scrollKey('next', cx))
-      .on_action(ACTIONS.top, (_e, cx) => v.scrollKey('top', cx))
-      .on_action(ACTIONS.bottom, (_e, cx) => v.scrollKey('bottom', cx))
-      .on_action(ACTIONS.details, (_e, cx) => v.toggleDetails(cx))
-      .on_action(ACTIONS.find, (_e, cx) => openFind(v, cx))
-      .on_action(ACTIONS.history, (_e, cx) => this.openSearch(cx))
-      .on_action(ACTIONS.newline, (_e, cx) => {
-        // The search for earlier prompts is one line: no break is written into it.
-        if (this.search) return;
-        this.input.replace('\n');
-        this.changed(cx);
-      })
-      .on_action(ACTIONS.background, (_e, cx) => cx.spawn(async cx => v.toBackground(null, cx)))
-      .on_action(ACTIONS.paste, (_e, cx) => {
-        const text = cx.read_from_clipboard?.();
-        cx.spawn(async cx => this.paste(cx, text));
-      })
+    const field = keyed(div().id(`${v.key}-field`).w_full().key_context(CONTEXTS.box), 'box', v)
       .child(
-        div()
-          .id(`${v.key}-field-list`)
-          .w_full()
-          .when(listContext, el => el.key_context(LIST))
-          .on_action(ACTIONS.up, (_e, cx) => this.listKey('up', cx))
-          .on_action(ACTIONS.down, (_e, cx) => this.listKey('down', cx))
-          .on_action(ACTIONS.tab, (_e, cx) => this.listKey('tab', cx))
+        keyed(
+          div()
+            .id(`${v.key}-field-list`)
+            .w_full()
+            .when(listContext, el => el.key_context(CONTEXTS.list)),
+          'list',
+          v
+        )
           .child(
             // While earlier prompts are looked through, their field stands in for the box's.
             this.search

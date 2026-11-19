@@ -34,15 +34,13 @@ import {
 
 import { Agent } from './agent.js';
 import { Asks, askCard } from './asks.js';
-import { commandNamed, runScripted } from './commands.js';
+import { commandNamed, paneKey, runScripted } from './commands.js';
 import { Composer } from './composer.js';
 import {
   closeFind,
   findBar,
-  findKeystroke,
   findMark,
   findProbe,
-  openFind,
 } from './findbar.js';
 import { cost, duration, homeOf, oneLine, shortPath, tokens } from './format.js';
 import { startFolder } from './input.js';
@@ -1173,30 +1171,21 @@ export default class MyClaude extends View {
   }
 
   // A key that reaches the pane itself (it was clicked somewhere that takes no typing):
-  // text goes to the box, Esc does what it does there.
+  // one of the pane's keys does what the table says (commands.js KEYS), text goes to
+  // the box.
   rootKey(e, cx) {
     if (!this.ready) return;
-    if (this.sheet) {
-      // A sheet whose button was clicked has lost the keyboard to the pane: Esc still
-      // closes it (and the keyboard goes back to the box).
-      if (e.key === 'escape') this.escape(cx);
-      return;
+    // A sheet whose button was clicked has lost the keyboard to the pane: Esc still
+    // closes it (and the keyboard goes back to the box). Beside a field in use, too,
+    // only Esc is the pane's.
+    if ((this.sheet || this.fieldFocus) && e.key !== 'escape') return;
+    const key = paneKey(e, appWindow()?.platform);
+    if (key) {
+      // (Esc is left for the app to hear as well.)
+      if (e.key !== 'escape') cx.stop_propagation();
+      return key.run(this, cx);
     }
-    if (this.fieldFocus && e.key !== 'escape') return;
-    if (e.key === 'escape') return this.escape(cx);
-    const scroll = { pageup: 'prev', pagedown: 'next', home: 'top', end: 'bottom' }[e.key];
-    if (scroll) {
-      cx.stop_propagation();
-      return this.scrollKey(e.modifiers?.shift ? (scroll === 'prev' ? 'top' : scroll === 'next' ? 'bottom' : scroll) : scroll, cx);
-    }
-    if (e.key === 'o' && e.modifiers?.control) {
-      cx.stop_propagation();
-      return this.toggleDetails(cx);
-    }
-    if (e.keystroke === findKeystroke()) {
-      cx.stop_propagation();
-      return openFind(this, cx);
-    }
+    if (this.sheet) return;
     if (!e.key_char || e.modifiers?.platform || e.modifiers?.control || e.key === 'enter' || e.key === 'tab') return;
     if (this.session.state.asks.length && /^[1-9]$/.test(e.key)) return this.asks.key(e, cx);
     cx.stop_propagation();

@@ -1029,26 +1029,13 @@ function contextSheet(v, t) {
 
 // -- keys and commands ---------------------------------------------------------------------------
 
-// v.sheet.commands: the pane's own commands, as /help was opened with them (commands.js).
+// v.sheet.keys, v.sheet.commands: the pane's keys (each row: the keys, what they do) and
+// its own commands, as /help was opened with them (commands.js).
 function helpSheet(v) {
   const help = [
     '| Key | Does |',
     '|---|---|',
-    '| Enter | send; in a list, take its pick |',
-    '| Shift+Enter, Ctrl+J | new line |',
-    '| Esc | close what is open; else answer a prompt with no; else stop Claude. Twice on an empty box: the rewind list |',
-    '| Shift+Tab | next permission mode |',
-    '| ↑ ↓ | earlier prompts (empty box), or move in a list |',
-    "| Tab | complete the list's pick; take the suggested prompt (empty box) |",
-    '| / @ ! | commands and skills; files of the folder; (first character) a shell command |',
-    '| Cmd+V or Ctrl+V, drop | attach pictures and files; a long pasted text folds |',
-    '| 1 2 3, or ← → then Enter | answer a prompt |',
-    '| PgUp PgDn (Mac: fn+↑ fn+↓) | your message before, after; with Shift: the top, the end. Home, End too, while the keyboard is not in the box |',
-    '| Ctrl+O | unfold every tool call and thought, or fold them back |',
-    '| Ctrl+B | what Claude waits for goes on in the background |',
-    '| Cmd+F (Ctrl+F on Linux) | find in the conversation: Enter or ↓ next, Shift+Enter or ↑ the one before |',
-    '| Ctrl+R | search earlier prompts: Enter or Tab puts one in the box; Ctrl+R again, the next older |',
-    "| Herdr's agent keys (next, the one before, whoever needs you) | as keys.json binds them, count from this pane |",
+    ...(v.sheet.keys ?? []).map(([keys, does]) => `| ${keys} | ${does} |`),
     '',
     "**This pane's own commands**",
     '',

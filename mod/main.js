@@ -13,7 +13,7 @@ import { h_flex, v_flex, ScrollHandle } from 'gpui-base';
 // Commands (keys.json: "<key>": "my-claude.<command>"; they reach the shown panes) are the
 // SCRIPTED table of commands.js: focus, send, stop, new, resume, mode, bottom, paste,
 // fill:<text>, attach:<path>, open:<id>, sheet:<name>, scroll:…, details,
-// file:<path>, stats, usage:<path>, find, find:<text>, history, history:<text>.
+// file:<path>, stats, usage:<path>, find, find:<text>, history, history:<text>, quote.
 // The slash commands the pane answers itself are the COMMANDS table there.
 import { View, div } from 'gpui-kit';
 import {
@@ -59,6 +59,7 @@ import {
   modelInUse,
   ownBackground,
 } from './store.js';
+import { Quote, quoteChip } from './quote.js';
 import { Opens, Rows } from './rowviews.js';
 import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
@@ -128,6 +129,7 @@ export default class MyClaude extends View {
     this.tall = new Map(); // how tall the layout made a page of a long block (transcript.js `inPages`)
     this.pictures = new Map(); // what is known of each picture on Claude's machine, by its path (`imagePath`)
     this.copied = null;
+    this.quote = new Quote(this); // what was copied from a message, and the button for it (quote.js)
     this.pos = new Scroll(); // which rows are drawn and whether the view follows the end
     this.scroll = ScrollHandle.new();
     this.taskScroll = ScrollHandle.new(); // of the list in "Background work" (sheets.js)
@@ -1265,6 +1267,7 @@ export default class MyClaude extends View {
 
   // Esc from the box with nothing open: a pending prompt gets its "no", else Claude is stopped.
   escape(cx) {
+    this.quote.away(cx); // (the button by a selection goes with any Esc)
     if (this.sheet) return closeSheet(this, cx);
     if (this.find) return closeFind(this, cx);
     const s = this.session.state;
@@ -1374,6 +1377,7 @@ export default class MyClaude extends View {
 
   copy(id, text, cx) {
     cx.write_to_clipboard(text);
+    this.quote.copied(text);
     this.copied = id;
     cx.notify();
     cx.timer.after(1400, cx => {
@@ -2196,10 +2200,17 @@ export default class MyClaude extends View {
     const stretch = keyed >= 0 ? keyed : findProbe(this, view, cx);
     const tall = Math.max(120, Math.round(viewHeight(this)));
     const names = []; // the row each child draws
+    // Which row a press or a release is over: its box says so before the pane hears
+    // the event itself (quote.js).
+    const over = (box, id) =>
+      box
+        .on_mouse_down('left', () => this.quote.over(id))
+        .on_mouse_up('left', () => this.quote.over(id));
     rows.forEach((row, index) => {
-      const box = this.find
-        ? findMark(this, wrap(row), view.ids[index], index === stretch)
-        : wrap(row);
+      const box = over(
+        this.find ? findMark(this, wrap(row), view.ids[index], index === stretch) : wrap(row),
+        view.ids[index]
+      );
       names[kids.length] = view.ids[index];
       if (index !== stretch) return void kids.push(box);
       // With `into` px of the row above the edge (the view goes back to where it was
@@ -2345,6 +2356,8 @@ export default class MyClaude extends View {
         (this.letGo ??= {})[e.key] = Date.now();
       })
       .on_mouse_down('left', (_e, cx) => this.pressed(cx))
+      // (A drag that selects text may end anywhere in the pane: quote.js.)
+      .on_mouse_up('left', (e, cx) => this.quote.released(e, cx))
       .on_size_change((size, cx) => {
         this.size = size;
         cx.notify();
@@ -2364,6 +2377,7 @@ export default class MyClaude extends View {
           })
           // Where the view is (`place`). The "Latest" button comes and goes with it.
           .on_scroll_wheel((e, cx) => {
+            this.quote.away(cx);
             const at = this.place(e);
             if (at && pos.wheel(e?.delta?.y ?? 0, at)) cx.notify();
           })
@@ -2371,6 +2385,7 @@ export default class MyClaude extends View {
             if (pos.saw(this.place(e))) cx.notify();
           })
           .on_mouse_down('left', (e, cx) => {
+            this.quote.pressed(e, cx);
             if (pos.saw(this.place(e))) cx.notify();
           })
           .on_mouse_up('left', (e, cx) => {
@@ -2447,6 +2462,7 @@ export default class MyClaude extends View {
                 )
             )
           )
+          .when(Boolean(this.quote.chip), el => el.child(quoteChip(this, t)))
           .when(Boolean(this.find), el => el.child(findBar(this, t)))
           .when(Boolean(this.sheet), el => el.child(sheetVeil(this, t)))
       )

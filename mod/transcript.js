@@ -32,6 +32,7 @@ import {
 import { errorHelp } from './states.js';
 import { isBusy, looseChanges } from './store.js';
 import { describe, diffLines, errorText } from './tools.js';
+import { answerOf, quoteAction } from './quote.js';
 import { alpha, fold, icon, noted, SIZE, textButton, prose, toPane } from './ui.js';
 import { pastFor } from './verbs.js';
 
@@ -794,6 +795,9 @@ export function userBubble(v, row, { pending, queued } = {}) {
                   'Copy',
                   (_e, cx) => tell(cx, cx => v.copy(`u:${row.id}`, row.text, cx))
                 )
+              )
+              .child(
+                quoteAction(v, `${v.key}-uquote-${row.id}`, 'Quote this message', () => row.text, tell)
               )
               .when(!row.slash, a =>
                 a.child(
@@ -1829,7 +1833,20 @@ function turnRow(v, row) {
     .text_size(SIZE.tiny)
     .text_color(t.dim)
     .child(icon('spark', 11, t.dim))
-    .child(div().child(turnFooter(row)));
+    .child(div().child(turnFooter(row)))
+    // Claude's answer has no controls of its own: the one that quotes it whole stands
+    // by the line that ends its turn.
+    .when(Boolean(answerOf(v.session?.state?.items ?? [], row)), el =>
+      el.child(
+        quoteAction(
+          v,
+          `${v.key}-aquote-${row.id}`,
+          "Quote Claude's answer",
+          () => answerOf(v.session.state.items, row),
+          toPane(v)
+        )
+      )
+    );
 }
 
 // What is written under a turn that ended well; the find reads the same words.

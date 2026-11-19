@@ -80,6 +80,7 @@ herdr-app do tab.new --name claude --mod my-claude \
 | Ctrl+B | what Claude waits for goes on in the background |
 | Cmd+F (Ctrl+F on Linux) | find in the conversation: Enter or ↓ next, Shift+Enter or ↑ the one before |
 | Ctrl+R | search earlier prompts: Enter or Tab puts one in the box; Ctrl+R again, the next older |
+| Ctrl+Q | quote into the box what you copied from the conversation: select text in a message, copy it (Cmd+C, on Linux Ctrl+C), then this key, /quote, or the Quote button by the selection |
 | Herdr's agent keys (next, the one before, whoever needs you) | as keys.json binds them, count from this pane |
 
 The pane's own commands (`/help` lists them): `/clear /resume /model /mode /plan /context

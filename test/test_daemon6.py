@@ -5,6 +5,7 @@ from its file says as it said live.
 Run: python3 -m unittest discover -s test -p 'test_*.py'
 """
 import os
+import tempfile
 import threading
 import time
 import unittest
@@ -194,6 +195,112 @@ class ATurnThatIsOverWhileClaudeCodeSaysItRuns(unittest.TestCase):
         self.assertEqual((d.turn, said_of(d)), (False, ("idle", "idle")))
         talk.says({"type": "system", "subtype": "session_state_changed", "state": "running"})
         self.assertEqual((d.turn, said_of(d), told[-1]), (True, ("running", "running"), "working"))
+
+
+class TheContextsSizeAtEachTurnsEnd(unittest.TestCase):
+    """How much fits into the context is what Claude Code compacts at, which its answer to
+    `get_context_usage` says (maxTokens), and not the model's own window, which a turn's
+    `result` names: the meter said "of 600k" until a turn ended and "of 1M" after it.
+    Asked at each turn's end, so that the pane always has Claude Code's number (4P1)."""
+
+    def test_it_is_asked_at_each_turns_end_and_noted_behind_it(self):
+        talk = t4.Talk("d6p1a")
+        d, claude = talk.d, talk.claude
+        for n in (1, 2):
+            before = len(claude.asked("get_context_usage"))
+            talk.turn()
+            asked = claude.asked("get_context_usage")
+            self.assertEqual((len(asked), asked[-1]["request"]), (before + 1, {"subtype": "get_context_usage", "detail": "summary"}))
+            tb.answer_to(d, claude, "get_context_usage", {"totalTokens": 41000 * n, "maxTokens": 600000, "percentage": 7 * n})
+            self.assertEqual(tb.notes(d, "context")[-1], {"type": "context", "totalTokens": 41000 * n, "maxTokens": 600000})
+        said = [t4.what(e) for e in talk.lines()]
+        self.assertEqual(said[-3:], ["c result success", "c system session_state_changed", "b context"])
+        # The daemon's own question: neither it nor its answer is in the log.
+        self.assertEqual([e for e in said if "get_context_usage" in e], [])
+        self.assertEqual([e for e in talk.lines() if e["d"].get("type") == "control_response" and "maxTokens" in str(e["d"])], [])
+
+    def test_a_turn_that_ends_as_claude_code_is_ended_is_in_the_log_all_the_same(self):
+        talk = t4.Talk("d6p1b")
+        d, claude = talk.d, talk.claude
+        talk.begins()
+        talk.answers()
+        d.shut = claude  # its input was closed: nothing can be asked of it any more
+        asked = len(claude.asked("get_context_usage"))
+        talk.ends()
+        self.assertEqual(([t4.what(e) for e in talk.lines()][-2:], len(claude.asked("get_context_usage")), tb.notes(d, "error")),
+                         (["c result success", "c system session_state_changed"], asked, []))
+        # (And how the turn ended is kept for a log that starts over, as ever.)
+        self.assertEqual([line.get("type") for _, line, _ in d.turns], ["result"])
+
+
+def taken_in(uuid, parent, source, text="and one more thing", **more):
+    """A message the turn took in while it ran, as Claude Code 2.1.328 writes it into the
+    session's file: an attachment under a number of its own, the sender's beside it."""
+    return {"type": "attachment", "uuid": uuid, "parentUuid": parent, "sessionId": "s", "timestamp": "2026-11-19T13:38:30.548Z",
+            "attachment": dict({"type": "queued_command", "prompt": [{"type": "text", "text": text}], "source_uuid": source,
+                                "delivery_id": "dd8045eb", "commandMode": "prompt", "origin": {"kind": "human"}, "humanTurn": True}, **more)}
+
+
+class AMessageTheTurnTookIn(unittest.TestCase):
+    """A message handed over while a turn runs that the turn takes in (every Send now that
+    Claude Code answers `delivering`) is in the session's file as an attachment with a
+    number Claude Code made, and the number the pane sent it under beside it
+    (attachment.source_uuid). The pane's row has the pane's number: asked to go back to
+    before it, the daemon said for good "that message is not in the conversation's file
+    yet" (4P3)."""
+
+    def a_file(self, session):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        called = {"type": "assistant", "uuid": "a1", "parentUuid": "u1", "sessionId": "s",
+                  "message": {"id": "msg_1", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {}}]}}
+        answered = {"type": "user", "uuid": "r1", "parentUuid": "a1", "sessionId": "s",
+                    "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "moved to the background"}]}}
+        path = tb.transcript(session, cwd, [
+            tb.said_by("user", "u1", None, "a long one"), called, answered,
+            taken_in("minted-1", "r1", "sent-1"),
+            tb.said_by("assistant", "a2", "minted-1", "five"),
+            # (One from before Claude Code wrote the sender's number, and one of its own.)
+            taken_in("minted-2", "a2", None, "an older one", origin=None),
+            taken_in("minted-3", "minted-2", "sent-3", "a reminder", isMeta=True),
+            tb.said_by("assistant", "a3", "minted-3", "done")])
+        return cwd, path
+
+    def test_it_is_found_by_the_number_the_pane_sent_it_under(self):
+        _, path = self.a_file("sess-d6p3a")
+        self.assertEqual((bridge.parent_of(path, "sent-1"), bridge.parent_of(path, "minted-1")), ("r1", "r1"))
+        self.assertEqual(bridge.parent_of(path, "u1"), None)  # (the first: nothing is before it)
+        self.assertIs(bridge.parent_of(path, "sent-9"), False)
+
+    def test_read_back_its_row_has_the_panes_number_and_says_who_wrote_it(self):
+        _, path = self.a_file("sess-d6p3b")
+        entries, _ = bridge.read_history(path)
+        self.assertEqual([(e["type"], e["uuid"]) for e in entries],
+                         [("user", "u1"), ("assistant", "a1"), ("user", "r1"), ("user", "sent-1"), ("assistant", "a2"),
+                          ("user", "minted-2"), ("assistant", "a3")])
+        mine = entries[3]
+        self.assertEqual((mine["message"], mine["origin"], mine["timestamp"]),
+                         ({"role": "user", "content": [{"type": "text", "text": "and one more thing"}]}, {"kind": "human"}, "2026-11-19T13:38:30.548Z"))
+        self.assertNotIn("origin", entries[5])
+
+    def test_the_daemon_goes_back_to_before_it(self):
+        cwd, _ = self.a_file("sess-d6p3c")
+        d = tb.a_daemon("d6p3c", cwd=cwd, resume="sess-d6p3c")
+        d.spawn(d.session_id)
+        # The row a pane has of it live, and the one it has once the file was read back.
+        self.assertEqual([e["d"]["uuid"] for e in tb.log_of(d) if e["k"] == "h"][3], "sent-1")
+        self.assertEqual(d.handle({"op": "rewind", "uuid": "sent-1", "conversation": True}), {"ok": True})
+        argv = d.started[-1].argv
+        self.assertEqual((len(d.started), tb.flag(argv, "--resume"), tb.flag(argv, "--resume-session-at")), (2, "sess-d6p3c", "r1"))
+
+    def test_what_the_log_has_behind_it_stands_behind_it_when_the_log_starts_over(self):
+        # (Live the message is said again under the pane's number: a turn's end that
+        # came after it is kept by that number, and had no row to stand behind.)
+        cwd, _ = self.a_file("sess-d6p3d")
+        d = tb.a_daemon("d6p3d", cwd=cwd, resume="sess-d6p3d")
+        lines = []
+        d.replay_history("sess-d6p3d", put=lambda kind, data, limit=None, t=None: lines.append((kind, data.get("uuid") or data.get("type"))),
+                         after={"sent-1": [("c", {"type": "result", "uuid": "res-1"}, 5)]})
+        self.assertEqual(lines[4:6], [("h", "sent-1"), ("c", "res-1")])
 
 
 if __name__ == "__main__":

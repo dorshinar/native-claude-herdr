@@ -105,3 +105,55 @@ test('a conversation at rest that was put to sleep after its half hour says noth
   for (const quiet_s of [301, 1801])
     assert.deepEqual(notes(reaped({ quiet_s })), [], String(quiet_s));
 });
+
+// -- 4P1 ------------------------------------------------------------------------------------------
+
+const RESULT = {
+  type: 'result',
+  subtype: 'success',
+  num_turns: 1,
+  duration_api_ms: 10,
+  modelUsage: { 'claude-x': { contextWindow: 1000000 } },
+};
+const context = (totalTokens, maxTokens) => ({ type: 'context', totalTokens, maxTokens });
+
+test('the context meter has one size, the one Claude Code compacts at, before and after a turn', () => {
+  // (The person saw "of 600k" until a turn ended, then "of 1M": the model's own window,
+  // which a turn's end names, against the size `get_context_usage` gives.)
+  const lines = [
+    line('b', context(30000, 600000)), // a conversation picked up again
+    line('c', RESULT),
+    line('b', context(41000, 600000)), // asked at the turn's end
+    line('c', RESULT),
+  ];
+  const s = started();
+  const seen = [];
+  for (const one of lines) {
+    applyLines(s, one);
+    seen.push(s.usage.window);
+  }
+  assert.deepEqual(seen, [600000, 600000, 600000, 600000]);
+  // Claude Code's number changes (another model, a window set in the settings): the note says so.
+  put(s, 'b', context(41000, 200000));
+  assert.equal(s.usage.window, 200000);
+  // A pane that opens on the same log later says the same.
+  const later = started();
+  applyLines(later, lines.join('\n'));
+  assert.equal(later.usage.window, 600000);
+});
+
+test("a turn's end names the size only where Claude Code has said none", () => {
+  // (An older daemon's log, or a Claude Code that did not answer.)
+  const s = started();
+  put(s, 'c', RESULT);
+  assert.equal(s.usage.window, 1000000);
+  put(s, 'b', context(41000, 600000));
+  assert.equal(s.usage.window, 600000);
+  // How full it is stays the turn's own count once a turn has ended.
+  put(s, 'c', {
+    type: 'assistant',
+    message: { id: 'm1', role: 'assistant', model: 'claude-x', usage: { input_tokens: 50000 }, content: [] },
+  });
+  put(s, 'b', context(41000, 600000));
+  assert.equal(s.usage.context, 50000);
+});

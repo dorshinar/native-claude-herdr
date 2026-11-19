@@ -660,12 +660,14 @@ def read_history(path, limit=600, leaf=None):
         for uuid in chain[cut:]:
             try:
                 f.seek(places[uuid])
-                e = shown_entry(history_line(f.readline()) or {})
+                line = history_line(f.readline()) or {}
             except OSError:
-                e = None
+                line = {}
             # Claude Code may rewrite the file between the two passes: whatever line begins
             # at that place now is only taken when it is still the entry that was sought.
-            if e is not None and e.get("uuid") == uuid:
+            # (By the file's own number: the entry shown may carry another, see shown_entry.)
+            e = shown_entry(line) if line.get("uuid") == uuid else None
+            if e is not None:
                 out.append({k: e[k] for k in KEEP_HISTORY_KEYS if k in e})
     return out, extras
 
@@ -790,18 +792,28 @@ def shown_entry(e):
     if t in ("user", "assistant", "system"):
         return e
     if t == "attachment":
-        # A message typed while Claude worked is kept as a queued command.
+        # A message typed while Claude worked is kept as a queued command, under a number
+        # Claude Code made for it. The number it was sent under is beside it
+        # (source_uuid, 2.1.328), and that one is the row's: the pane's row of the
+        # message has it, and so does everything the log says of the message (what came
+        # after it, a rewind to before it). `origin`: who wrote it (a person's words
+        # that begin like one of Claude Code's own wrappers are shown as theirs).
         att = e.get("attachment") or {}
         prompt = att.get("prompt")
         if att.get("type") == "queued_command" and prompt and not att.get("isMeta"):
-            return {"type": "user", "uuid": e.get("uuid"), "timestamp": e.get("timestamp"),
-                    "message": {"role": "user", "content": prompt}}
+            shown = {"type": "user", "uuid": att.get("source_uuid") or e.get("uuid"), "timestamp": e.get("timestamp"),
+                     "message": {"role": "user", "content": prompt}}
+            if isinstance(att.get("origin"), dict):
+                shown["origin"] = att["origin"]
+            return shown
     return None
 
 
 def parent_of(path, uuid):
     """The chain entry before the one with this uuid: None when it is the first, False when
-    the file does not have it."""
+    the file does not have it. A message that a turn took in while it ran is in the file
+    under a number of Claude Code's, with the one it was sent under beside it (see
+    shown_entry): found by either."""
     if not path or not uuid:
         return False
     try:
@@ -814,7 +826,8 @@ def parent_of(path, uuid):
                     e = json.loads(line)
                 except Exception:
                     continue
-                if e.get("uuid") == uuid:
+                att = e.get("attachment") if e.get("type") == "attachment" else None
+                if e.get("uuid") == uuid or (isinstance(att, dict) and att.get("type") == "queued_command" and att.get("source_uuid") == uuid):
                     return e.get("parentUuid") or e.get("logicalParentUuid") or None
     except OSError:
         pass
@@ -3136,6 +3149,15 @@ class Daemon:
         elif t == "system" and msg.get("subtype") == "session_state_changed":
             state = msg.get("state") and self.state_said()
             self.report("idle" if state == "idle" else "working" if state == "running" else "blocked", None if state != "requires_action" else "permission")
+        if t == "result":
+            # How much fits into the context, as Claude Code counts it: the size it
+            # compacts at, which is not the model's own that this `result` names (the
+            # meter read "of 600k", and "of 1M" once a turn had ended). Asked at each
+            # turn's end, and noted behind it (see context_read).
+            try:
+                self.control({"subtype": "get_context_usage", "detail": "summary"}, then=self.context_read, shown=False)
+            except Exception:
+                pass  # Claude Code is being ended: the next one is asked as it starts
         if changed:
             self.save()
 

@@ -1742,8 +1742,15 @@ function result(state, d, at) {
   // window is the session's own model's.
   const plain = id => String(id ?? '').replace(/\[1m\]$/, '').replace(/@/g, '-');
   const mine = plain(state.session.model);
+  // Only where Claude Code has not said how much fits (the `context` note): that is the
+  // size it compacts at, and the meter has one size.
   for (const [id, m] of Object.entries(d.modelUsage ?? {}))
-    if (m?.contextWindow && mine && (plain(id) === mine || plain(id).startsWith(mine) || mine.startsWith(plain(id))))
+    if (
+      !u.window &&
+      m?.contextWindow &&
+      mine &&
+      (plain(id) === mine || plain(id).startsWith(mine) || mine.startsWith(plain(id)))
+    )
       u.window = m.contextWindow;
   const last = state.items[state.items.length - 1];
   const interrupted =
@@ -2262,11 +2269,12 @@ function fromBridge(state, d, at) {
         'folder'
       );
     case 'context':
-      // Asked once when a conversation is picked up again; a turn's own count is newer.
-      // How much fits is taken wherever no turn's end has said it: in a log that started
-      // over, the turns' ends are read before the session's model is known.
+      // Asked when a conversation is picked up again and at each turn's end. How full it
+      // is: a turn's own count is newer. How much fits is always Claude Code's word here,
+      // the size it compacts at: a turn's end names the model's own, which is another
+      // (the meter read "of 600k" until a turn had ended, and "of 1M" after it).
       if (!state.usage.turns && d.totalTokens) state.usage.context = d.totalTokens;
-      if (d.maxTokens && !(state.usage.turns && state.usage.window)) state.usage.window = d.maxTokens;
+      if (d.maxTokens) state.usage.window = d.maxTokens;
       return;
     case 'bash_done': {
       const row = state.byId.get(`bash:${d.out}`);

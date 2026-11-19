@@ -307,8 +307,13 @@ export async function fetchBlob(machine, remotePath) {
   const target = `${appHome()}/${relative}`;
   if (!(await fs.exists(target))) {
     await fs.mkdir(`${appHome()}/data/${MOD}`, { recursive: true });
+    // Written under a name of this call's own and moved into place when it is whole:
+    // the copy is there whole or not at all. Two panes of one conversation read the same
+    // picture at the same moment, and the one that found the other's copy half written
+    // drew that half. (`mv`: the app's fs has no rename.)
+    const part = `${target}.${newUuid().slice(0, 8)}.part`;
     if (!machine) {
-      const copied = await exec('cp', [remotePath, target], { timeout: 20000 });
+      const copied = await exec('cp', [remotePath, part], { timeout: 20000 });
       if (copied.code !== 0) throw new Error(copied.stderr.trim() || 'cp failed');
     } else {
       const read = await exec('python3', ['-I', '-S', '-c', READ_B64, remotePath], {
@@ -316,8 +321,10 @@ export async function fetchBlob(machine, remotePath) {
         timeout: 60000,
       });
       if (read.code !== 0) throw new Error(read.stderr.trim() || 'cannot read the picture');
-      await fs.writeFile(target, Buffer.from(read.stdout, 'base64'));
+      await fs.writeFile(part, Buffer.from(read.stdout, 'base64'));
     }
+    const moved = await exec('mv', ['-f', part, target], { timeout: 20000 });
+    if (moved.code !== 0) throw new Error(moved.stderr.trim() || 'the picture could not be kept');
   }
   return relative;
 }

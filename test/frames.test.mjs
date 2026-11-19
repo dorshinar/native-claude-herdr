@@ -173,7 +173,7 @@ test('a pane opened without props takes the tab its frame was drawn in, never th
     assert.equal(v.ready, false);
     cx.elapse(1000);
     assert.equal(v.ready, false);
-    assert.equal(localStorage.getItem('tab:A'), null, 'nothing was made up meanwhile');
+    assert.equal(globalThis.__shared?.['my-claude.tabs']?.A ?? null, null, 'nothing was made up meanwhile');
     // Shown again, and still shown a moment later: it is tab A's pane.
     show('A');
     v.render(cx);
@@ -181,6 +181,7 @@ test('a pane opened without props takes the tab its frame was drawn in, never th
     assert.equal(v.ready, true);
     assert.equal(v.p.tab, 'A');
     assert.notEqual(v.slot, 'slot-of-b');
+    assert.equal(globalThis.__shared['my-claude.tabs'].A.slot, v.slot, 'kept for every copy, at once');
     v.session.close();
 
     // What the app says of the shown tab may be a moment old at the first frame (it
@@ -202,6 +203,7 @@ test('a pane opened without props takes the tab its frame was drawn in, never th
     late.session.close();
   } finally {
     globalThis.__spaces = undefined;
+    globalThis.__shared = undefined;
     globalThis.localStorage = storage;
   }
 });

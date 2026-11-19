@@ -4,28 +4,33 @@
 import fs from 'node:fs';
 
 import { attend, handle } from './focus.mjs';
+import { appKeeps } from './keeps.mjs';
 import { entities, theme } from './tree.mjs';
 import { heldIn, nest } from './views.mjs';
 
 // A text field that holds its text, and the keyboard of the stand-in kit (focus.mjs).
 export { elsewhere, field, keyboardAt, order } from './focus.mjs';
 
-// What the app keeps for the mod from one start to the next (drafts, a tab's slot), kept
-// for real from here on: the default stand-in forgets everything. Returns the Map behind
-// it; `storage.end()` puts the forgetful one back.
+// What the mod keeps from one start of the app to the next (mod/kept.js: a draft, a
+// choice), kept for real from here on, in an app of its own (keeps.mjs): by default
+// nothing is kept under a key. Returns what is kept, by its key, as the mod has it at
+// this moment; `storage.end()` goes back to keeping nothing.
 export function storage() {
-  const kept = new Map();
-  const before = globalThis.localStorage;
-  globalThis.localStorage = {
-    getItem: key => kept.get(key) ?? null,
-    setItem: (key, value) => void kept.set(key, String(value)),
-    removeItem: key => void kept.delete(key),
+  const app = appKeeps();
+  return {
+    app,
+    get: key => keep.getItem(key) ?? undefined,
+    has: key => keep.getItem(key) !== null,
+    set: (key, value) => keep.setItem(key, value),
+    delete: key => keep.removeItem(key),
+    end() {
+      app.end();
+      if (globalThis.__shared) delete globalThis.__shared['my-claude.kept'];
+    },
   };
-  kept.end = () => {
-    globalThis.localStorage = before;
-  };
-  return kept;
 }
+
+const { keep } = await import('../../mod/kept.js');
 
 // A clock the test moves by hand, for a test file that asks for one (each file is a process
 // of its own): `Date.now()` stands still until `cx.elapse(ms)`.

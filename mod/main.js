@@ -35,10 +35,10 @@ import {
 } from 'herdr';
 
 import { Agent } from './agent.js';
-import { tabRecord } from './agentlists.js';
 import { Asks, askCard } from './asks.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
 import { Composer } from './composer.js';
+import { keepTabRecord, opened, tabRecord, takeOver } from './kept.js';
 import { Keyboard, openPanes, types } from './keyboard.js';
 import {
   bringRow,
@@ -162,9 +162,10 @@ export default class MyClaude extends View {
     this.was = { busy: false, ask: null };
     this.keyboard = new Keyboard(this, cx); // where the keyboard is (keyboard.js)
     this.asks = new Asks(this); // the cards of what Claude waits on (asks.js)
+    takeOver(); // what this copy's view of the old storage has (kept.js)
     // A pane opened without props finds out which tab it is in a moment after it is made
     // (the app's own facts still name the tab before it until then).
-    if (given.slot || given.fixture || checking()) this.start(this.identity(given), cx);
+    if (given.slot || given.fixture || checking()) this.begin(this.identity(given), cx);
     else {
       // A pane opened without props is known by its tab, and it can only tell which tab
       // that is while it is on screen: a copy that is not shown (another tab, or every
@@ -180,11 +181,19 @@ export default class MyClaude extends View {
           this.seen = 0;
           return void cx.notify();
         }
-        this.start(this.identity(given), cx);
+        this.begin(this.identity(given), cx);
         look.cancel();
-        cx.notify();
       });
     }
+  }
+
+  // What is kept for the pane's conversation (its draft, what was pasted into it, a
+  // message that was on its way: kept.js) is read first: the box is made with it.
+  begin(p, cx) {
+    opened(slotName(p.slot), cx, cx => {
+      this.start(p, cx);
+      cx.notify();
+    });
   }
 
   start(p, cx) {
@@ -362,34 +371,24 @@ export default class MyClaude extends View {
     if (p.slot || p.fixture || checking()) return { slot: 'check', ...p };
     const space = spaces().find(s => s.active) ?? null;
     const tab = this.tabNow();
-    const key = `tab:${tab}`;
-    let known = null;
-    try {
-      known = JSON.parse(localStorage.getItem(key) ?? 'null');
-    } catch {
-      known = null;
-    }
-    if (!known?.slot) {
-      // Not in the storage as this copy has it. The app gives each copy its own view of
-      // the mod's storage and writes the whole of that view at every write: an older
-      // pane that saves its draft takes a newer tab's record out of the file, and after
-      // the app's next start this pane would make up a new conversation. What the pane
-      // told every copy (agentlists.js) is its conversation still; one is made up only
-      // where there is neither.
-      const told = tabRecord(tab);
-      known = told?.slot
-        ? {
-            slot: told.slot,
-            cwd: told.cwd ?? p.cwd ?? startFolder(space, tab, panes()),
-            machine: told.machine ?? null,
-          }
-        : {
-            slot: `p${newUuid().replace(/-/g, '').slice(0, 12)}`,
-            cwd: p.cwd ?? startFolder(space, tab, panes()),
-            machine: p.machine ?? space?.machine ?? null,
-          };
-      localStorage.setItem(key, JSON.stringify(known));
-    }
+    // What the tab's pane goes by is kept where every copy reads it as it stands now
+    // (kept.js; the app's own storage for a mod is no such place: an older pane's write
+    // took a newer tab out of it, and after the app's next start that tab's pane made
+    // up a new conversation). One is made up only where nothing is kept, and kept at
+    // once.
+    const told = tabRecord(tab);
+    const known = told?.slot
+      ? {
+          slot: told.slot,
+          cwd: told.cwd ?? p.cwd ?? startFolder(space, tab, panes()),
+          machine: told.machine ?? null,
+        }
+      : {
+          slot: `p${newUuid().replace(/-/g, '').slice(0, 12)}`,
+          cwd: p.cwd ?? startFolder(space, tab, panes()),
+          machine: p.machine ?? space?.machine ?? null,
+        };
+    if (!told?.slot) keepTabRecord(tab, known);
     return { ...known, ...p, slot: known.slot, tab };
   }
 
@@ -756,15 +755,11 @@ export default class MyClaude extends View {
     this.publish(this.standing());
   }
 
-  // What a pane opened without props in that tab goes by, as that pane wrote it down
-  // (see identity): { slot, cwd, machine }, or null. For the agent, which makes the
+  // What a pane opened without props in that tab goes by, as that pane had it kept (see
+  // identity): { slot, cwd, machine }, or null. For the agent, which makes the
   // stand-ins of panes that do not run (agentabsent.js).
   recordOf(tab) {
-    try {
-      return JSON.parse(localStorage.getItem(`tab:${tab}`) ?? 'null');
-    } catch {
-      return null;
-    }
+    return tabRecord(tab);
   }
 
   // Whether what appears by itself (a card, the folder question) may take the keyboard:

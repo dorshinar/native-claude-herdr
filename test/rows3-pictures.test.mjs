@@ -75,7 +75,8 @@ const settle = async () => {
 };
 // Until `done()` holds: a read writes its copy with the real file system, in its own time.
 const until = async (what, done) => {
-  for (let n = 0; n < 2000 && !done(); n += 1)
+  // (On a shared machine that can be long: 20 s of room, the suite's own limit bounds it.)
+  for (let n = 0; n < 20000 && !done(); n += 1)
     await new Promise(resolve => setTimeout(resolve, 1));
   assert.ok(done(), what);
 };

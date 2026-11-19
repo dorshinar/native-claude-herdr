@@ -5,7 +5,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { bodyParts } from '../mod/rowparts.js';
 import { apply, createState } from '../mod/store.js';
 import { describe } from '../mod/tools.js';
 
@@ -170,12 +169,12 @@ test('the late result of a call that stepped aside is its answer live, as the da
     session_id: 'S',
     from_file: true,
   });
+  // (The answer is words alone here: its links are read from them, pane6-tools.test.mjs.)
   const d = describe(row, '/w', '/home/u');
-  assert.equal(d.meta, '');
-  assert.match(
-    bodyParts(row, d, 'k-tool').parts[0].text,
-    /^Web search results for query: "kit scroll position"/
-  );
+  assert.equal(d.meta, '1 result');
+  assert.deepEqual(d.links, [
+    { title: 'ScrollHandle', url: 'https://docs.rs/gpui' },
+  ]);
   assert.equal(row.state, 'done');
   assert.deepEqual(
     s.items.map(item => item.kind),

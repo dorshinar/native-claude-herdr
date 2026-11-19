@@ -66,7 +66,7 @@ import {
   tasksShown,
 } from './store.js';
 import { Quote, quoteChip } from './quote.js';
-import { Opens, Rows } from './rowviews.js';
+import { Opens, Rows, pictureSeen } from './rowviews.js';
 import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
 import { bare, machineOf } from './standin.js';
@@ -90,6 +90,7 @@ import {
   colors,
   icon,
   iconButton,
+  noted,
   porter,
   SCROLLBAR,
   viewHeight,
@@ -101,6 +102,10 @@ const BUDGET_MS = 22; // of a frame's time for the transcript's rows
 // each time is one process started on Claude's machine (two a minute at most).
 const LOOK_AGAIN_MS = 30000;
 const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
+// Under a conversation whose helper and Claude Code were ended from outside in the middle
+// of a turn. "Asleep" would read as if it had come to rest by itself.
+const CUT_OFF =
+  "Claude was cut off in the middle of its work: the pane's helper was ended from outside (the machine was short of memory, or restarted). Nothing of the conversation is lost. Send a message to go on.";
 // How far into its life a pane opened without props still waits for the app's list of
 // terminals before it makes up a conversation for a tab nothing is kept of (`early`).
 const LISTS_MS = 5000;
@@ -173,6 +178,7 @@ export default class MyClaude extends View {
     this.agent = null; // the pane's place among Herdr's agents (agent.js)
     this.care = null; // until it starts: what speaks for the stand-ins of panes that do not run (agent.js `Caretaker`)
     this.madeAt = Date.now(); // when this copy was made (`early`)
+    this.marks = { made: this.madeAt }; // when it came to each step of its opening (`opening`)
     this.seenAt = 0; // when a pane that has not started was last drawn (`seen`)
     this.seenTab = null; // …and the tab it took for its own in that frame
     this.began = false; // it knows who it is, and what is kept for it is being read (`begin`): it looks no more
@@ -276,8 +282,13 @@ export default class MyClaude extends View {
 
   lookNow(cx) {
     if (this.began) return;
+    const marks = this.marks;
+    marks.looks = (marks.looks ?? 0) + 1;
     // (A look that came late, under load: the frame is too old to go by. Another.)
-    if (!this.seen || Date.now() - this.seen > 400) return void cx.notify();
+    if (!this.seen || Date.now() - this.seen > 400) {
+      marks.late = (marks.late ?? 0) + 1;
+      return void cx.notify();
+    }
     // Another tab is shown by now than at the frame (two quick tab keys after the app
     // started, or the app's word on the shown tab was a moment old): that one is
     // not this pane's, and its conversation not this pane's to take. It asks to be
@@ -290,6 +301,8 @@ export default class MyClaude extends View {
     const tab = this.tabNow();
     if (tab === this.seenTab && tab !== 'none' && !this.early(tab))
       return this.begin(this.identity(this.p), cx);
+    // (What held the last look back, for the record of the opening.)
+    marks.held = tab === 'none' ? 'no tab named' : tab !== this.seenTab ? 'another tab' : 'early';
     this.seen = 0;
     this.unnamedAt = tab === 'none' ? this.unnamedAt || Date.now() : 0;
     const unnamed = this.unnamedAt ? Date.now() - this.unnamedAt : 0;
@@ -309,6 +322,7 @@ export default class MyClaude extends View {
   // message that was on its way: kept.js) is read first: the box is made with it.
   begin(p, cx) {
     this.began = true;
+    this.marks.began = Date.now();
     const start = cx => {
       this.start(p, cx);
       cx.notify();
@@ -327,6 +341,7 @@ export default class MyClaude extends View {
     this.care?.close(); // (an Agent of its own from here on)
     this.care = null;
     this.p = p;
+    this.marks.started = Date.now();
     sweepPictures();
     if (p.shown) this.pos.rows(p.shown);
     this.slot = slotName(p.slot);
@@ -367,13 +382,13 @@ export default class MyClaude extends View {
       // about 50 ms, and the first frame under load can take longer; no `finally` of it
       // runs). The app then says "This view could not be re-rendered" over a pane that
       // may be blank, and nothing in the frame asked for another: it stayed so until
-      // something else drew it. It is drawn again, with fewer rows and half of what it
-      // may draw of rows that have no view yet (`lean`), three times at most.
+      // something else drew it. It is drawn again, with half of what it may draw of rows
+      // that have no view yet (`lean`), three times at most. (And with eight rows fewer
+      // each time, which nothing gave back: see where a frame's time is looked at.)
       if (this.framing) {
         this.framing = false;
         this.cutFrames = (this.cutFrames ?? 0) + 1;
         if (this.cutFrames <= 3) {
-          this.pos.tighten();
           this.lean = (this.lean ?? 0) + 1;
           cx.notify();
         }
@@ -747,8 +762,30 @@ export default class MyClaude extends View {
   }
 
   // Called when the log brought something new.
+  // How this copy's opening went, written once, when the log has been read to its end:
+  // data/my-claude/opening-<slot>.json. A pane that is slow to show a long conversation
+  // says there where the time went (the wait for its tab, the kept files, each phase of
+  // the reading), on the machine where it happened and without anybody watching it.
+  // Returns what it wrote, or null.
+  opening() {
+    const marks = this.marks;
+    const session = this.session;
+    if (marks.end || this.p?.fixture || checking()) return null;
+    if (session.state.seq && !marks.first) marks.first = Date.now();
+    if (!marks.first || session.firstRead || session.behind) return null;
+    if (session.link !== 'live' && session.link !== 'stopped') return null;
+    marks.end = Date.now();
+    const said = { ...marks, phases: session.phases, bytes: session.offset, lines: session.state.seq };
+    const folder = `${appHome()}/data/${MOD}`;
+    fs.mkdir(folder, { recursive: true })
+      .then(() => fs.writeFile(`${folder}/opening-${this.slot}.json`, JSON.stringify(said)))
+      .catch(() => {});
+    return said;
+  }
+
   changed(cx) {
     const s = this.session.state;
+    this.opening();
     this.pos.news();
     this.rows.refresh();
     // A turn that began after the error line was said, or Claude Code started again: what
@@ -1775,10 +1812,26 @@ export default class MyClaude extends View {
     if (!img.path || this.p.fixture) return null;
     let known = this.pictures.get(img.path);
     if (!known) this.pictures.set(img.path, (known = { local: null, fetching: false, tries: 0, after: 0 }));
+    // (A row's own view draws again when the copy is there, or a read of it failed.)
+    noted(this, 'picture', img.path, pictureSeen(known));
     if (known.local) return known.local;
-    // (Never from a row's own view: what its call starts ends with the view.)
-    if (known.fetching || known.tries >= 3 || Date.now() < known.after || this.rows.inView)
+    if (known.fetching || known.tries >= 3) return null;
+    // (After a read that failed: the view draws again when the next one is due.)
+    if (known.after && !noted(this, 'past', known.after, Date.now() > known.after)) return null;
+    // Never from a row's own view: what its call starts ends with the view. The pane
+    // starts the read after a frame (rowviews.js `later`): one asked for now, for a
+    // first read; whichever comes, for one that failed (as ever: no frame is asked
+    // for to read a picture that is gone again).
+    if (this.rows.inView) {
+      if (!known.wanted) {
+        known.wanted = true;
+        this.rows.later(() => {
+          known.wanted = false;
+          this.imagePath(img);
+        }, known.tries === 0);
+      }
       return null;
+    }
     // Under the session's deadline: a read the app dropped would leave the picture
     // "on its way" for good. One that failed is tried again at a frame a while later,
     // twice: three reads of a picture that is gone, however many frames are drawn.
@@ -2409,7 +2462,9 @@ export default class MyClaude extends View {
         ? `Claude Code did not start: ${s.run.exit.error}`
         : handedOff
           ? `This conversation went to a terminal. ${BACK_BY_MESSAGE}`
-          : 'This conversation is asleep. Send a message to wake it.';
+          : s.run.cut
+            ? CUT_OFF
+            : 'This conversation is asleep. Send a message to wake it.';
     return v_flex()
       .id(`${this.key}-stopped`)
       .w_full()
@@ -2488,6 +2543,7 @@ export default class MyClaude extends View {
     this.lastRender = Date.now();
     if (!this.ready) {
       this.seen = Date.now();
+      this.marks.frame ??= this.seen;
       this.lookSoon(cx);
       return v_flex()
         .id('mc-starting')
@@ -2568,7 +2624,10 @@ export default class MyClaude extends View {
           .w_full()
           .h(28)
           .when(way === 'earlier', el => el.mb(8))
-          .when(way === 'later', el => el.mt(10))
+          // (Room under "Show later": with the view at the bottom of the rows the line
+          // sat under the "Latest" button, which floats 10 px over the area's bottom edge
+          // and is 26 high, and the room under the end is 20.)
+          .when(way === 'later', el => el.mt(10).mb(24))
           .justify_center()
           .items_center()
           .rounded(6)
@@ -2718,13 +2777,13 @@ export default class MyClaude extends View {
     const todos = this.todos(t);
     this.perf.render = Date.now() - began;
     // A frame that came close to the kit's limit: the next ones draw half as much of
-    // rows that have no view yet, while there are such rows (`lean`); one that drew none
-    // was slow for the rows it holds, and gets fewer. (Every slow frame took rows out of
-    // the window, for good: after a slow start a conversation of 25 rows showed 16.)
-    if (this.perf.render > 36) {
-      if (view.anew && view.cut) this.lean = (this.lean ?? 0) + 1;
-      else if (!view.anew) pos.tighten();
-    }
+    // rows that have no view yet, while there are such rows (`lean`). One that drew none
+    // anew is left as it is: its rows are their views', a box each in the frame, and
+    // fewer of them make no frame faster. (Such a frame took eight rows out of the
+    // window, and so did every frame the kit cut short, and nothing gave them back:
+    // three of them on a loaded machine and the pane showed sixteen rows until "Show
+    // earlier".)
+    if (this.perf.render > 36 && view.anew && view.cut) this.lean = (this.lean ?? 0) + 1;
     this.perf.worst = Math.max(this.perf.worst, this.perf.render);
     this.perf.frames += 1;
     this.framing = false;

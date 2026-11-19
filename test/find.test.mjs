@@ -171,7 +171,7 @@ test('find: lines past "show more" name what opens them', () => {
   };
   assert.deepEqual(search(f, [user], 'line 5 of')[0].open, []);
   assert.deepEqual(search(f, [user], 'line 450 of')[0].open, [
-    'mc-t-user-all-u1',
+    'mc-t-user-all-u1:all',
   ]);
 });
 

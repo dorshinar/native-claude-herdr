@@ -71,9 +71,9 @@ test('a new conversation forgets how the last one was drawn, the size of its win
   ]) {
     farSide();
     const { v, cx } = await realPane();
-    // Slow frames left the window short, and something was unfolded.
-    for (let i = 0; i < 5; i += 1) v.pos.tighten();
-    assert.ok(v.pos.limit < WINDOW);
+    // "Show earlier" left the window larger, and something was unfolded.
+    v.pos.turn('earlier');
+    assert.ok(v.pos.limit > WINDOW);
     v.open.set('tool:1', true);
     v.cache.set('k', 1);
     await start(v, cx);

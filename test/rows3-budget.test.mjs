@@ -173,7 +173,9 @@ test("everything unfolded (Ctrl+O) does not lift the budget of an agent's row", 
 });
 
 test('an answer with twenty-three fenced blocks: the first ones whole, the later ones one click away, each saying how many lines', async () => {
-  const row = answerWith(23);
+  // (One that is not being written: while it is, its newest blocks are the ones paid
+  // first, test/rows7-newest.test.mjs.)
+  const row = { ...answerWith(23), streaming: false };
   const d = drive([...conversation(10), row]);
   d.draw();
   touch(d, row);

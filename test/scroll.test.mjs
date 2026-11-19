@@ -1410,9 +1410,9 @@ test('scroll: "Show earlier" and "Show later" turn the page under a view that st
   s.skip = 80;
   assert.deepEqual(s.window(50), { limit: WINDOW, skip: 49, floor: 0, until: 1 });
   assert.deepEqual(s.window(0), { limit: WINDOW, skip: 0, floor: 0, until: 0 });
-  // A frame that came close to the app's limit gets fewer rows, never under 16.
-  for (let i = 0; i < 20; i += 1) s.tighten();
-  assert.equal(s.limit, 16);
+  // Another conversation in the pane: the window's size starts over. (A slow frame no
+  // longer makes it smaller: test/rows7-window.test.mjs.)
+  s.limit = 16;
   s.rows();
   assert.equal(s.limit, WINDOW);
   // Clicked with the end in view (a pane that draws three rows): the rows come above, the
@@ -1617,7 +1617,12 @@ test('scroll: whatever is done in whatever order, the same things hold', () => {
       const rows = w.names.filter(Boolean);
       w.fold(rows[rnd(rows.length)], [30, 100, 250, 1200][rnd(4)]);
     }],
-    ['tighten', () => (s.tighten(), w.draw())],
+    // (A window of fewer rows, as a pane told how many to draw has: what `tighten` did
+    // while slow frames made the window smaller.)
+    ['fewer', () => {
+      if (s.limit > 16) s.limit = Math.max(16, s.limit - 8);
+      return w.draw();
+    }],
     ['settle', () => (s.settleTick(rnd(5000)).redraw ? w.draw() : w)],
     ['move', () => w.move()],
     ['burst', () =>

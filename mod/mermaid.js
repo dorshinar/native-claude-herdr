@@ -3,9 +3,10 @@ import { h_flex, v_flex } from 'gpui-base';
 // The geometry comes from mermaid-layout.js; a diagram it cannot lay out is shown as source.
 import { div, PathBuilder } from 'gpui-kit';
 
-import { diagram } from './mermaid-layout.js';
-import { scene } from './mermaid-scenes.js';
-import { codeBlock } from './transcript.js';
+import { diagram, diagramCost, kindOf, leastCost, sourceSize } from './mermaid-layout.js';
+import { scene, sceneKind } from './mermaid-scenes.js';
+import { CAPS } from './rowparts.js';
+import { codeBlock, heldWhole, leftFor, paysFor } from './transcript.js';
 import { SIZE, alpha, fold, icon } from './ui.js';
 
 const LINE = 17;
@@ -825,30 +826,69 @@ function draw(v, d) {
   }
 }
 
-// A ```mermaid block: the picture, with its source one click away.
-export function mermaidBlock(v, id, text, open) {
-  const t = v.t;
-  if (open) return codeBlock(v, id, text, 'mermaid', { open });
-  let cached = v.cache.get(`${id}:diagram`);
-  if (!cached || cached.text !== text) {
-    cached = { text, value: diagram(text) ?? scene(text) };
-    v.cache.set(`${id}:diagram`, cached);
+// What is known of a diagram, kept with the pane until its source changes: { text, kind,
+// lines, large, value, cost }. `kind`: what the source says it is, null for a kind that
+// is not drawn here; `lines`, `large`: of `sourceSize`. `value`: its layout once it was
+// made (`laid`), null for a source that cannot be laid out; `cost`: what drawing that
+// takes.
+function known(v, id, text) {
+  let d = v.cache.get(`${id}:diagram`);
+  if (!d || d.text !== text) {
+    d = { text, kind: kindOf(text) ?? sceneKind(text), ...sourceSize(text), value: undefined, cost: 0 };
+    v.cache.set(`${id}:diagram`, d);
   }
-  const d = cached.value;
-  const source = v.open.get(`${id}:source`) ?? false;
-  if (!d || source) {
+  return d;
+}
+function laid(d) {
+  if (d.value === undefined) {
+    d.value = d.kind ? (diagram(d.text) ?? scene(d.text)) : null;
+    d.cost = d.value ? diagramCost(d.value) : 0;
+  }
+  return d.value;
+}
+
+// Why a diagram's picture is not drawn, or null when it is (and is paid for then, from
+// the budget of what is being drawn: transcript.js `paysFor`). `asked`: the person asked
+// for the picture. By itself a diagram is drawn when it is not large and the row has
+// that much left: twenty flowcharts in one answer were 14,600 calls for one drawing, one
+// of 300 nodes 15,600, and a view that takes too long is not drawn at all. Where the
+// source alone tells, nothing is laid out: a long one only for the row's own view, which
+// has its own time, and only when asked for (in a frame of the pane it would cost every
+// row its drawing).
+function held(v, d, asked, bare) {
+  if (d.large && !(asked && v.rows.inView === true)) return asked ? 'asked' : 'large';
+  if (!asked && (bare || leftFor(v) < leastCost(d.lines))) return 'spent';
+  if (!laid(d)) return null;
+  if (asked) return paysFor(v, d.cost, true) ? null : 'asked';
+  if (d.cost > CAPS.diagram) return 'large';
+  return paysFor(v, d.cost) ? null : 'spent';
+}
+
+// A ```mermaid block: the picture, with its source one click away. `bare`: the row has
+// not paid for the block's frame (`codeBlock`). What the person chose is kept under
+// `:source`: true for the source, false for the picture.
+export function mermaidBlock(v, id, text, open, { bare = false } = {}) {
+  const t = v.t;
+  if (open) return codeBlock(v, id, text, 'mermaid', { open, bare });
+  const is = known(v, id, text);
+  const chosen = v.open.get(`${id}:source`);
+  const why = is.kind && chosen !== true ? held(v, is, chosen === false, bare) : null;
+  // (Not laid out yet, for a source the person turned to: it was drawn before that.)
+  const cannot = !is.kind || is.value === null;
+  const d = is.value;
+  if (!d || chosen === true || why) {
     const block = codeBlock(
       v,
       id,
       text,
-      d ? 'mermaid' : 'mermaid (shown as source)',
-      {}
+      cannot ? 'mermaid (shown as source)' : 'mermaid',
+      { bare }
     );
-    if (!d) return block;
+    if (cannot) return block;
     return v_flex()
       .w_full()
       .child(block)
-      .child(toggle(v, id, true));
+      .child(why ? notDrawn(v, id, why) : toggle(v, id, true));
   }
   const picture = draw(v, d);
   return v_flex()
@@ -894,7 +934,26 @@ export function mermaidBlock(v, id, text, open) {
     );
 }
 
-function toggle(v, id, showing) {
+// Under the source of a diagram that is not drawn for what it costs: why, and the way to
+// draw it all the same.
+function notDrawn(v, id, why) {
+  const says = {
+    large: 'A large diagram: shown as its source.',
+    spent: 'Not drawn: this answer shows a lot already.',
+    asked: heldWhole(v),
+  };
+  return h_flex()
+    .gap(6)
+    .items_center()
+    .text_size(SIZE.tiny)
+    .text_color(v.t.dim)
+    .child(div().pl(6).child(says[why]))
+    .when(why !== 'asked', el =>
+      el.child(toggle(v, id, true, why === 'large' ? 'Draw it anyway' : 'Draw it'))
+    );
+}
+
+function toggle(v, id, showing, label = showing ? 'Show diagram' : 'Source') {
   const t = v.t;
   return h_flex()
     .id(`${id}:source`)
@@ -908,5 +967,5 @@ function toggle(v, id, showing) {
     .text_color(t.dim)
     .hover(s => s.bg(t.hover).text_color(t.foreground))
     .on_click((_e, cx) => fold(v, `${id}:source`, !showing, cx))
-    .child(div().child(showing ? 'Show diagram' : 'Source'));
+    .child(div().child(label));
 }

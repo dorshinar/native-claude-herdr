@@ -106,12 +106,12 @@ test('a queued message that is cancelled comes back to the pane that sent it, no
   b.v.session.close();
 });
 
-test('a message nobody here is known to have sent (before the mod was saved, from another computer) comes back to every pane: better twice than lost', async () => {
+test('a message nobody here is known to have sent (before the mod was saved, from another computer) comes back to one pane, the first drawn: not lost, and not in two boxes', async () => {
   const { a, b, both } = await twoPanes();
   both('u', { type: 'user', uuid: 'sent-before-a-reload', text: 'whose is this', images: [], files: [] });
   both('c', { type: 'command_lifecycle', command_uuid: 'sent-before-a-reload', state: 'discarded' });
   for (const p of [a, b]) frame(p.v, p.cx);
-  assert.deepEqual([a, b].map(p => p.v.composer.text()), ['whose is this', 'whose is this']);
+  assert.deepEqual([a, b].map(p => p.v.composer.text()), ['whose is this', '']);
   for (const p of [a, b]) p.v.session.close();
 });
 

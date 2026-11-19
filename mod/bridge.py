@@ -4521,7 +4521,9 @@ class Daemon:
         descendants leave behind handed to itself (adopt_orphans), so a child left
         running with `&`, or one that forked twice to be rid of its parent, still leads
         here and is refused. On macOS there is no such call: once the command's shell
-        has returned, such a child belongs to launchd and passes. On both, a command
+        has returned, such a child belongs to launchd and passes. So does one that a
+        command of a Claude Code in a terminal left, on Linux too: nobody is handed
+        what that Claude Code's descendants leave behind. On both, a command
         that has another service start a process is not caught, by design: tmux (its
         server runs elsewhere), cron, at, `systemd-run --user`, launchctl, `hc run`,
         ssh to this machine. This stops the accident and the easy path; a determined

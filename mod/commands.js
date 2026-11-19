@@ -15,7 +15,7 @@ import { readTextFile, run as runApp } from 'herdr';
 
 import { closeFind, findCommand, openFind, stepFind } from './findbar.js';
 import { MODES, commandOf } from './input.js';
-import { quoteCopied } from './quote.js';
+import { quoteAuto, quoteCopied } from './quote.js';
 import { openRename, pickColor } from './screens.js';
 import { openSheet, toggleSheet } from './sheet.js';
 import { askAside, openChoice } from './sheets.js';
@@ -171,9 +171,14 @@ export const COMMANDS = [
   },
   {
     name: 'quote',
-    description: 'Quote into the box what you copied from the conversation',
-    hint: '',
-    run: (v, _args, cx) => void quoteCopied(v, cx),
+    description: 'Quote what you selected in a message; "auto off": selecting does not copy',
+    hint: '[auto | auto off]',
+    run(v, args, cx) {
+      const said = args.trim().toLowerCase().split(/\s+/).join(' ');
+      if (said === 'auto' || said === 'auto on') return quoteAuto(v, true, cx);
+      if (said === 'auto off') return quoteAuto(v, false, cx);
+      return void quoteCopied(v, cx);
+    },
   },
   {
     name: 'terminal',
@@ -814,7 +819,7 @@ export const KEYS = [
     keys: [
       { key: 'ctrl-q', on: ['box', 'pane'], name: 'quote', run: (v, cx) => void quoteCopied(v, cx) },
     ],
-    help: 'quote into the box what you copied from the conversation: select text in a message, copy it (Cmd+C, on Linux Ctrl+C), then type (the quote goes in first, while the Quote button shows), or use this key, /quote, or the Quote button by the selection',
+    help: 'quote into the box what you selected in a message: select text there (the pane copies it; after /quote auto off, copy it yourself: Cmd+C, on Linux Ctrl+C), then type (the quote goes in first, while the Quote button shows), or use this key, /quote, or the Quote button by the selection',
   },
   {
     label: "Herdr's agent keys (next, the one before, whoever needs you)",

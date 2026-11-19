@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { elsewhere, holdClock, realPane } from './stubs/pane.mjs';
+import { elsewhere, holdClock, realPane, storage } from './stubs/pane.mjs';
 import { click, elements, ids, texts } from './stubs/tree.mjs';
 
 holdClock();
@@ -18,7 +18,7 @@ const { apply } = await import('../mod/store.js');
 const { KEYS, commandNamed, keysOn, paneKey, runScripted } =
   await import('../mod/commands.js');
 const { closeFind, openFind } = await import('../mod/findbar.js');
-const { NOTHING } = await import('../mod/quote.js');
+const { NOTHING, COPY_SCRIPT, sendCopyKey } = await import('../mod/quote.js');
 
 const ANSWER =
   'The **first** paragraph, with a [link](https://example.com/a).\n\nThe second one.';
@@ -300,7 +300,7 @@ test('quote: a clipboard that did not change, or changed to a text from elsewher
   keysOn('pane', 'linux')
     .find(k => k.keystroke === 'ctrl-q')
     .run(v, cx);
-  assert.equal(v.error, NOTHING);
+  assert.ok(v.error.startsWith(NOTHING));
   assert.equal(v.composer.text(), 'kept');
   // Copied since, in another program. (A new selection takes the line back: it spoke
   // of the one before.)
@@ -310,12 +310,12 @@ test('quote: a clipboard that did not change, or changed to a text from elsewher
   cx.elapse(2000);
   assert.equal(v.quote.chip?.kind, 'hint');
   await v.runLocal('quote', '', cx);
-  assert.equal(v.error, NOTHING);
+  assert.ok(v.error.startsWith(NOTHING));
   assert.equal(v.composer.text(), 'kept');
   // A picture in the clipboard is no text at all.
   cx.clipboard = null;
   await v.runLocal('quote', '', cx);
-  assert.equal(v.error, NOTHING);
+  assert.ok(v.error.startsWith(NOTHING));
   assert.equal(v.composer.text(), 'kept');
 });
 
@@ -709,7 +709,7 @@ test('quote: /quote and my-claude.quote quote what was copied, each as the key d
   const { v, cx } = t;
   const command = commandNamed('quote');
   assert.ok(command, "/quote is one of the pane's commands");
-  assert.match(command.description, /copied/);
+  assert.match(command.description, /selected/);
   drag(t);
   cx.clipboard = 'The second one.';
   await v.runLocal('quote', '', cx);
@@ -747,7 +747,7 @@ test("quote: what one of the pane's Copy buttons copied is quoted by the key", a
   keysOn('pane', 'linux')
     .find(k => k.keystroke === 'ctrl-q')
     .run(v, cx);
-  assert.equal(v.error, NOTHING);
+  assert.ok(v.error.startsWith(NOTHING));
   assert.equal(v.composer.text(), '> const x = 1;\n>   return x;\n\n');
 });
 
@@ -890,4 +890,242 @@ test('quote: a turn in which Claude said nothing has no control', async () => {
     false
   );
   assert.equal(texts(drawn).includes("Quote Claude's answer"), false);
+});
+
+// -- copy on select: the pane presses the copy key itself ------------------------------------------
+
+const HINT = 'Ctrl+C, then type or press Quote';
+// The pane's press of the copy key, stood in for. `kit`: what the app does when the key
+// arrives (the kit copies the selection). The times it was sent are returned.
+function copier(
+  t,
+  kit = () => {
+    t.cx.clipboard = 'The second one.';
+  }
+) {
+  const keys = [];
+  t.v.quote.copier = async () => {
+    keys.push(Date.now());
+    await kit();
+  };
+  // The press on the message's text brought the keyboard to this pane.
+  t.v.keyboard.pane.focus();
+  return keys;
+}
+const refused = () => {
+  throw new Error('System Events got an error: osascript is not allowed to send keystrokes. (1002)');
+};
+
+test('quote: selecting copies: the button comes without his copy key, and typing quotes', async () => {
+  const t = await talked();
+  const { v, cx } = t;
+  cx.clipboard = 'old';
+  const keys = copier(t);
+  drag(t);
+  assert.equal(chipWords(t), null, 'no hint about the copy key');
+  await cx.settle();
+  assert.equal(keys.length, 1);
+  assert.deepEqual(chipWords(t), ['Quote']);
+  assert.equal(cx.clipboard, 'The second one.', 'the selection stays in the clipboard');
+  assert.equal(v.error, null);
+  typeOnPane(t, 'h');
+  assert.equal(v.composer.text(), '> The second one.\n\nh');
+  assert.deepEqual(sent(t), [], 'nothing went to Claude');
+  // The same words selected again leave the clipboard as it was: the pane's own copy is
+  // believed, a moment after the key (it may still be on its way).
+  v.composer.setText('', cx);
+  v.keyboard.pane.focus();
+  drag(t);
+  await cx.settle();
+  assert.equal(v.quote.chip, null);
+  cx.elapse(250);
+  assert.equal(keys.length, 2);
+  assert.equal(v.quote.chip?.kind, 'offer');
+  // What the rows do not say is not offered for it either.
+  v.escape(cx);
+  v.quote.copier = async () => {
+    cx.clipboard = 'npm install left-pad';
+  };
+  v.keyboard.pane.focus();
+  drag(t);
+  await cx.settle();
+  cx.elapse(500);
+  assert.equal(v.quote.chip, null);
+});
+
+test('quote: when the key cannot be sent, the drag goes on as before, the pane says once what to allow, and no other is tried', async () => {
+  const t = await talked();
+  const { v, cx } = t;
+  cx.clipboard = 'old';
+  const keys = copier(t, refused);
+  drag(t);
+  await cx.settle();
+  assert.equal(keys.length, 1);
+  assert.deepEqual(chipWords(t), [HINT]);
+  assert.match(v.error, /^To quote without Ctrl\+C: install xdotool, then \/quote auto/);
+  // His own copy still brings the button.
+  cx.clipboard = 'The second one.';
+  cx.elapse(250);
+  assert.deepEqual(chipWords(t), ['Quote']);
+  // The next drags send nothing and say nothing: the hint at once.
+  v.escape(cx);
+  v.error = null;
+  for (let i = 0; i < 3; i += 1) {
+    v.keyboard.pane.focus();
+    drag(t);
+    await cx.settle();
+    assert.deepEqual(chipWords(t), [HINT]);
+  }
+  assert.equal(keys.length, 1);
+  assert.equal(v.error, null);
+  // /quote with nothing to quote says how things stand.
+  v.escape(cx);
+  cx.clipboard = '';
+  await v.runLocal('quote', '', cx);
+  assert.match(v.error, /install xdotool, then \/quote auto/);
+  // On a Mac the line names what to allow, by what the system said.
+  globalThis.__window = { platform: 'macos' };
+  try {
+    await v.runLocal('quote', 'auto', cx);
+    assert.equal(keys.length, 2, '/quote auto tries again');
+    assert.equal(
+      v.error,
+      'To quote without Cmd+C: allow Herdr in System Settings → Privacy & Security → Accessibility, then /quote auto'
+    );
+    v.quote.copier = async () => {
+      throw new Error('Not authorized to send Apple events to System Events. (-1743)');
+    };
+    await v.runLocal('quote', 'auto', cx);
+    assert.match(v.error, /Privacy & Security → Automation \(Herdr: System Events\), then \/quote auto$/);
+  } finally {
+    delete globalThis.__window;
+  }
+  // Once it can be sent, /quote auto says so, and the next drag copies.
+  const again = copier(t);
+  await v.runLocal('quote', 'auto', cx);
+  assert.equal(again.length, 1);
+  assert.match(v.error, /^Selecting text in a message copies it/);
+  cx.clipboard = 'old';
+  v.keyboard.pane.focus();
+  drag(t);
+  await cx.settle();
+  assert.equal(again.length, 2);
+  assert.deepEqual(chipWords(t), ['Quote']);
+});
+
+test('quote: /quote auto off: nothing is sent, the hint as before; the choice is kept; /quote auto turns it on again', async () => {
+  const kept = storage();
+  try {
+    const t = await talked();
+    const { v, cx } = t;
+    cx.clipboard = 'old';
+    const keys = copier(t);
+    await v.runLocal('quote', 'auto off', cx);
+    assert.equal(kept.get('quote:auto'), 'off');
+    assert.match(v.error, /no longer copies/);
+    assert.equal(keys.length, 0, 'no key for turning it off');
+    v.keyboard.pane.focus();
+    drag(t);
+    await cx.settle();
+    assert.equal(keys.length, 0);
+    assert.deepEqual(chipWords(t), [HINT]);
+    cx.clipboard = 'The second one.';
+    cx.elapse(250);
+    assert.deepEqual(chipWords(t), ['Quote']);
+    v.escape(cx);
+    cx.clipboard = '';
+    await v.runLocal('quote', '', cx);
+    assert.match(v.error, /\/quote auto: selecting copies/);
+    await v.runLocal('quote', 'auto', cx);
+    assert.equal(kept.get('quote:auto') ?? null, null);
+    assert.equal(keys.length, 1, 'tried once, to say what it found');
+    cx.clipboard = 'old';
+    v.keyboard.pane.focus();
+    drag(t);
+    await cx.settle();
+    assert.equal(keys.length, 2);
+    assert.deepEqual(chipWords(t), ['Quote']);
+  } finally {
+    kept.end();
+  }
+});
+
+test('quote: no key is sent while the app is not in front, the keyboard is not on the pane, a modifier is held, or one is on its way', async () => {
+  const t = await talked();
+  const { v, cx } = t;
+  cx.clipboard = 'old';
+  const keys = copier(t);
+  const asBefore = how => {
+    assert.equal(keys.length, 0, how);
+    assert.deepEqual(chipWords(t), [HINT], how);
+    assert.equal(v.error, null, how);
+    v.escape(cx);
+  };
+  // Another program's window is in front: the key would go there.
+  globalThis.__window = { active: false };
+  try {
+    drag(t);
+    asBefore('another window is in front');
+  } finally {
+    delete globalThis.__window;
+  }
+  // The box has the keyboard: the key would copy what is selected in it.
+  v.composer.input.focus();
+  drag(t);
+  asBefore('the keyboard is in the box');
+  // Another pane has it.
+  elsewhere();
+  drag(t);
+  asBefore('the keyboard is elsewhere');
+  // Shift is down (a click with Shift selects): the key would be another one.
+  v.keyboard.pane.focus();
+  press(t, 'msg_1:0', { x: 100, y: 200 });
+  release(t, 'msg_1:0', { x: 300, y: 260 }, { shift: true });
+  asBefore('Shift is held');
+  // None of that counted as "cannot": the next drag sends the key. While it is on its
+  // way, a second selection sends no other.
+  let arrive;
+  v.quote.copier = async () => {
+    keys.push(Date.now());
+    await new Promise(done => {
+      arrive = done;
+    });
+    cx.clipboard = 'The second one.';
+  };
+  v.keyboard.pane.focus();
+  drag(t);
+  drag(t);
+  assert.equal(keys.length, 1);
+  assert.deepEqual(chipWords(t), [HINT]);
+  arrive();
+  await cx.settle();
+  cx.elapse(250);
+  assert.deepEqual(chipWords(t), ['Quote']);
+});
+
+test('quote: the copy key is one program run with its arguments apart, on a Mac System Events', async () => {
+  const runs = [];
+  const before = globalThis.__exec;
+  globalThis.__exec = async (...call) => {
+    runs.push(call);
+    return { code: runs.length === 3 ? 1 : 0, stdout: '', stderr: 'not allowed (1002)\n' };
+  };
+  try {
+    await sendCopyKey();
+    globalThis.__window = { platform: 'macos' };
+    await sendCopyKey();
+    await assert.rejects(sendCopyKey(), /not allowed \(1002\)/);
+  } finally {
+    globalThis.__exec = before;
+    delete globalThis.__window;
+  }
+  assert.equal(COPY_SCRIPT, 'tell application "System Events" to keystroke "c" using command down');
+  assert.deepEqual(
+    runs.map(([program, args]) => [program, args]),
+    [
+      ['xdotool', ['key', '--clearmodifiers', 'ctrl+c']],
+      ['osascript', ['-e', COPY_SCRIPT]],
+      ['osascript', ['-e', COPY_SCRIPT]],
+    ]
+  );
 });

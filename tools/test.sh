@@ -28,5 +28,5 @@ case "$what" in
     fi
     if py_tests > "$out" 2>&1; then tail -3 "$out"; else tail -30 "$out"; exit 1; fi
     ;;
-  *) sed -n '2,7p' "$0"; exit 2 ;;
+  *) sed -n '2,8p' "$0"; exit 2 ;;
 esac

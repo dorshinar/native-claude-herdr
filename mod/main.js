@@ -926,6 +926,14 @@ export default class MyClaude extends View {
         port: this.asks.port,
         sent: this.asks.sent,
       },
+      // What the cards go by: the key that may still be down, when Enter was last let go,
+      // and since when the first card takes answers.
+      keys: {
+        now: Date.now(),
+        down: this.asks.down ?? null,
+        letGo: this.letGo?.enter ?? null,
+        shown: s.asks[0] ? this.asks.state(s.asks[0]).shownAt : null,
+      },
       perf: this.perf,
       views: this.rows.report(),
       prose: this.prose,

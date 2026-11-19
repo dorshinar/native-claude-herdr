@@ -627,3 +627,75 @@ test('a page of a card that is open costs the frame of the pane little more than
     assert.ok(calls(pane.draw()) <= most, `${what}, three pages on`);
   }
 });
+
+// -- an answer that is slow to arrive ------------------------------------------------------------------------
+
+test('the next card keeps the keyboard it has while the answer before it is on its way: its first moment is not started again when that answer arrives', async () => {
+  // Seen live: Claude Code asked again a tenth of a second after an answer, the answer
+  // took two seconds to be confirmed (a busy machine, a slow link), and the Enter pressed
+  // on the new card just after that was dropped as "too soon".
+  const pane = await asking();
+  const { v, cx } = pane;
+  const { press, arrived } = await answeredSlowly(pane);
+  pane.up('enter');
+  // The next request, a tenth of a second later: its card is drawn with the keyboard
+  // still on the cards.
+  cx.elapse(100);
+  applyLines(v.session.state, lines('permission.jsonl', 87, 104));
+  v.changed(cx);
+  const next = v.session.state.asks[0];
+  assert.notEqual(next.id, pane.ask.id);
+  pane.draw();
+  cx.elapse(2000);
+  assert.equal(v.asks.fresh(next), false, 'on show for two seconds');
+  v.composer.input.focused = false; // the card took the keyboard from the box
+  arrived();
+  await cx.settle();
+  assert.equal(v.asks.fresh(next), false, 'and no newer for the answer that arrived');
+  assert.notEqual(v.composer.input.focused, true, 'the keyboard stays on the card');
+  press('enter');
+  await cx.settle();
+  assert.equal(pane.answers().length, 2);
+});
+
+test('the keyboard is in the box as soon as a card is answered, not when the answer has arrived: the key that answered is heard when it is let go', async () => {
+  // Seen live: the card was drawn no more, so the keyboard was nowhere until the answer
+  // was confirmed and nobody heard the Enter let go; the next card took the Enter after
+  // it for the same one, still down, and the person had to press twice.
+  const pane = await asking();
+  const { v, cx } = pane;
+  assert.notEqual(v.composer.input.focused, true, 'the card has the keyboard');
+  const { arrived } = await answeredSlowly(pane);
+  assert.equal(v.session.state.asks.length, 0, 'the card is gone at once');
+  assert.equal(v.composer.input.focused, true, 'and the keyboard is in the box');
+  arrived();
+  await cx.settle();
+  assert.deepEqual(pane.answers().map(a => a.behavior), ['allow']);
+});
+
+// Enter on the card of `pane`, and the answer on its way: it has reached Claude Code, and
+// its reply waits for `arrived()`. `press` is a key on the cards, not awaited.
+async function answeredSlowly(pane) {
+  const { v, cx } = pane;
+  let arrived = null;
+  const exec = globalThis.__exec;
+  globalThis.__exec = async (cmd, args, options) => {
+    const reply = await exec(cmd, args, options);
+    const sent = pane.side.asked.at(-1);
+    if (sent?.op === 'respond' && !arrived) await new Promise(resolve => (arrived = resolve));
+    return reply;
+  };
+  const press = key =>
+    given(pane.draw(), `${v.key}-asks`, 'on_key_down')[0]({ key, modifiers: {} }, cx);
+  press('enter');
+  await until(() => arrived);
+  return { press, arrived: () => arrived() };
+}
+
+async function until(holds) {
+  for (let turn = 0; turn < 300; turn += 1) {
+    if (holds()) return;
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.fail('it never came');
+}

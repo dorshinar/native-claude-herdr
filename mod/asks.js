@@ -1706,6 +1706,10 @@ export class Asks {
     if (tool && response.feedback) tool.feedback = response.feedback;
     const { feedback: _feedback, ...payload } = response;
     cx.notify();
+    // At once, and again below: the card that had the keyboard is drawn no more, and
+    // with the keyboard nowhere until the answer is confirmed nobody would hear the key
+    // that answered being let go (the next card would take its next press for a repeat).
+    this.v.takeKeyboard();
     try {
       await this.session.respond(ask.id, payload);
     } catch (e) {
@@ -1716,7 +1720,11 @@ export class Asks {
     }
     // To the box; with the box empty, to the next card that waits, as if it arrived now
     // (several calls asked at once: each card is answered from the keyboard in its turn).
-    this.v.takeKeyboard();
+    // Not where that card has the keyboard already: it was drawn while this answer was
+    // on its way, over the same element, and its first moment began then.
+    const next = this.session.state.asks[0];
+    const stays = next && !isForm(next) && this.hasFocus && this.v.composer.empty();
+    if (!stays) this.v.takeKeyboard();
     cx.notify();
   }
 

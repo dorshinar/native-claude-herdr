@@ -3,7 +3,7 @@ import { h_flex, v_flex } from 'gpui-base';
 // elements; what is open, what is cached and what a click does belong to the view (`v`).
 import { div, image } from 'gpui-kit';
 
-import { baseName, cost, duration, endTrimmed, grouped, oneLine, plural, tokens } from './format.js';
+import { baseName, cost, duration, endTrimmed, grouped, oneLine, plural, tokens, unhidden } from './format.js';
 import { highlight, languageOf, tokenColor } from './highlight.js';
 import { figureRuns } from './markdown.js';
 import { mermaidBlock } from './mermaid.js';
@@ -1609,7 +1609,9 @@ function linksBody(v, part) {
                 .max_w(420)
                 .truncate()
                 .text_color(t.foreground)
-                .child(link.title)
+                // (A result's name and address are text from the network: a character that
+                // does not show, or turns the ones after it around, is written out.)
+                .child(unhidden(link.title))
             )
             .child(
               div()
@@ -1618,7 +1620,7 @@ function linksBody(v, part) {
                 .truncate()
                 .text_color(t.dim)
                 .text_size(SIZE.tiny)
-                .child(link.url)
+                .child(unhidden(link.url))
             );
         })
       )

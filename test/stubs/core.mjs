@@ -64,6 +64,7 @@ class World {
     this.terms = new Map(); // address as the app names it → the terminal
     this.sharedState = new Map();
     this.focus = null; // { pane, terminal }
+    this.zoomed = null; // the pane that fills its tab, as the app names it
     this.ran = []; // app commands: [name, args]
     this.log = []; // what reached the core: { what, machine, ... }
     this.timers = [];
@@ -76,6 +77,7 @@ class World {
     this.before = null; // (method, params) => void, ahead of every call of the core's API
     this.ignores = new Set(); // commands the app does not carry out
     this.daemons = new Map(); // "<machine>|<slot>" → what `bridge.py status <slot>` answers there
+    this.feedFails = false; // a stand-in's machine is there and its shell cannot write the lines
     this.appLag = 1000; // from a change of a document (or a link coming back) to the app's reading
     this.version = '0.0.0-test';
     this.keyList = [];
@@ -208,8 +210,8 @@ class World {
     return this.log.filter(entry => entry.what === what && more(entry)).length;
   }
 
-  // Calls of one kind ('hc run', 'hc kill', 'doc.get', 'doc.set') wait until the function
-  // this answers is called.
+  // Calls of one kind ('hc run', 'hc get', 'hc kill', 'doc.get', 'doc.set') wait until the
+  // function this answers is called.
   hold(what) {
     let release;
     const gate = new Promise(resolve => {
@@ -373,6 +375,12 @@ class World {
     if (method === 'doc.get')
       return { result: { value: copy(m.doc.value), version: m.doc.version } };
     if (method === 'doc.set') {
+      // A layout is a list of spaces. What the real core does with anything else must
+      // never be found out: no test gets such a write through (it stays in the log).
+      if (!Array.isArray(params.value?.spaces)) {
+        this.log[this.log.length - 1].refused = true;
+        return fail('a layout document without spaces', 'invalid');
+      }
       if (params.version !== m.doc.version)
         return fail('the document changed', 'conflict');
       m.doc.value = copy(params.value);
@@ -435,6 +443,7 @@ class World {
     const m = this.machineList.get(machineOf(address));
     if (command === 'get') {
       this.log.push({ what: 'hc get', address });
+      await this.wait('hc get');
       if (!m || m.away || terminal?.state !== 'live')
         return answer(1, { error: { kind: 'not_found' } });
       return answer(0, { address, state: 'live', labels: terminal.labels });
@@ -484,6 +493,7 @@ class World {
     this.log.push({ what: 'feed', machine: name, pane, lines });
     const m = this.machineList.get(name);
     if (!m || m.away) throw new Error(`${name} is unreachable`);
+    if (this.feedFails) return { code: 1, stdout: '', stderr: 'cannot create' };
     const terminal = this.live(name).find(
       t => t.labels[LABEL] === pane && t.fifo
     );

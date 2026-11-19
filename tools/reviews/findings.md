@@ -1003,3 +1003,13 @@ daemon8 merged after the lenses that read bridge.py had reported (4V1, 4V2, 4V4:
 [ ] 5N6 (low) main.js:311, :2555 with scroll.js:212, :724 `pos.tighten()` takes 8 rows out of the window and nothing gives them back: three cut or slow frames on a loaded machine and the pane shows 16 rows until "Show earlier" -> drop both calls (`lean` is the regulator), or `limit = base` in `follow()`
 Sound: `identity()` / `standsFor()` with machine-prefixed ids; kept.js `put` / `save` / `want` and the take-over (apart from 5R2, 5R3); the clock's steps and their order; the folder question and who pressed; cards (clicks and keys in the first moment, "enter sends" only from a field); scroll.js; `porter` / `ported` / `roomy`; rowviews.
 
+## Pass 5: who has what (2026-11-19, about 17:05 UTC; ten of eleven lenses in, the tests lens still out)
+robust5 a97ef17e61d6c9157 (137): 5R3, 5R4, 5R1 (+ handed off), 5R2, 5R7 if small. Urgent.
+agents6 a16660fce4c3aaa05 (138): 5A1-5A5.
+keys7 a6c64be43dcb09c3b (139): 5N1, 5N2 first (urgent, to message when done), then 5N3, 5N5, 5S2's pane half, 5S5, 5W2, 5W4, 5P6, 4U3's pane half.
+daemon9a a0b2455284d929c35 (140): 5S1 (with tools/b), 5S2's daemon half with 5D5, 5D1's daemon half (`ensure --replace`: the pane's line is mine to wire after the merges), 5D2 with 5R5, 5D4.
+daemon9b ac24bfc4ae0d938ca (141): 5B1's daemon half (the rewind answer's `text`), 5D3, 5P4, 5P7, 5Q4, 5Q6, 5H5's bridge half.
+store7 af3955b4f6cbb2199 (142): 5B1's pane half, 5B4, 5B5, 5Q1, 5Q2, 5Q3, 5Q7, 5P1, 4V5, 4V3.
+tests4 af5fddd8b35d536b6 (136): 3Y2 and its own breaks.
+Not given yet (when the machine has room; their files): quote (quote.js, find.js): 5S3, 5S4, 5R6, 5N4, 5W3, 4F1, 5P5. rows (transcript.js, rowparts.js, rowviews.js, mermaid.js, scroll): 5B2, 5B3 with 5P2, 5P3, 4Z1-4Z4, 4Z6, 5N6, 5S6. sheet (sheets.js): 4K1's pane half, 4U2, 4U6 with 5Q5, 4Z5, 5H4. Then structure: 5H1 with 4U4, 5H2, 5H5's JS half, 5H6, 5H8, 5H9, 4U1, 4U5, 4U7, 4Y2, 4Z7, 5P8, 5R7, 5S7. Docs are mine: 5W5, 5W6, 5W7.
+

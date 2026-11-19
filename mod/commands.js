@@ -644,9 +644,10 @@ const pastes = (v, cx) => {
 //          bound there only while a list is open or the box walks the earlier prompts
 //          (composer.js binds both). "find": bound while the keyboard is in the find
 //          bar's field (findbar.js binds them). "pane": pressed with the keyboard on the
-//          pane itself and in no field (main.js `rootKey` looks it up here). A key with
-//          no `on` is taken by the code of the place it is pressed in (the text field, a
-//          card, a sheet): its row only says what it does.
+//          pane itself and in no field (main.js `rootKey` looks it up here). "card":
+//          pressed with the keyboard on a card (main.js `cardKey`). A key with no `on` is
+//          taken by the code of the place it is pressed in (the text field, a card, a
+//          sheet): its row only says what it does.
 //   name:  of the action a bound key runs ("my_claude_<name>").
 //   label: the row's keys in /help, where spelling `keys` out would not say it.
 //   help:  what /help says they do.
@@ -726,6 +727,15 @@ export const KEYS = [
     label: '1 2 3, or ← → then Enter',
     keys: [],
     help: 'answer what Claude asks',
+  },
+  {
+    // A card takes the keyboard by itself only from an empty box: with a draft there
+    // this is the way to it without the mouse, and the way back to the draft.
+    keys: [
+      { key: 'ctrl-g', on: ['box', 'pane'], name: 'card', run: (v, cx) => v.toCard(cx) },
+      { key: 'ctrl-g', on: ['card'], run: v => v.composer.focus() },
+    ],
+    help: 'the keyboard to the card of what Claude asks, and back to the box: with a draft in the box the card does not take it by itself',
   },
   {
     // In the box Home and End are the text's own.

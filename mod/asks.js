@@ -1601,10 +1601,11 @@ export class Asks {
 
   // The keyboard to a card: a form's first field, else the card itself. Its first moment
   // starts again: a key on its way when the keyboard came (an agent key brings it to a
-  // card that stood there a while) was meant for where the keyboard was before.
-  focus(ask) {
+  // card that stood there a while) was meant for where the keyboard was before. Not when
+  // the person's own key brought it (`own`): the key after that one is the card's.
+  focus(ask, { own = false } = {}) {
     const st = this.state(ask);
-    st.shownAt = Date.now();
+    if (!own) st.shownAt = Date.now();
     const first = isForm(ask) ? [...st.inputs.values()][0] : null;
     return (first ?? this.v.keyboard.card).focus();
   }

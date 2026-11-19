@@ -723,6 +723,16 @@ export default class MyClaude extends View {
     return this.asks.focus(ask);
   }
 
+  // The person's own key to the card that waits (commands.js KEYS), whatever is in the
+  // box: a card takes the keyboard by itself only from an empty one. Its first moment
+  // does not start again: the key that follows is meant for it.
+  toCard(cx) {
+    const ask = this.session.state.asks[0];
+    if (!ask) return;
+    this.asks.focus(ask, { own: true });
+    cx.notify();
+  }
+
   // A sound and a note when Claude needs the person or finished, and this pane is not in view.
   fireAlert() {
     const alert = this.alert;
@@ -1312,6 +1322,15 @@ export default class MyClaude extends View {
     if (this.session.state.asks.length && /^[1-9]$/.test(e.key) && at !== 'box')
       return this.asks.key(e, cx);
     this.composer.type(e, cx);
+  }
+
+  // A key on the card that has the keyboard: one of the table's keys for a card does
+  // what the table says; any other is the card's own (asks.js `key`).
+  cardKey(e, cx) {
+    const key = keyAt('card', e, appWindow()?.platform);
+    if (!key) return this.asks.key(e, cx);
+    cx.stop_propagation();
+    return key.run(this, cx);
   }
 
   // -- small services for the rows --------------------------------------------------------------
@@ -2454,7 +2473,7 @@ export default class MyClaude extends View {
                     .w_full()
                     .pb(6)
                     .track_focus(this.keyboard.card)
-                    .on_key_down((e, cx) => this.asks.key(e, cx))
+                    .on_key_down((e, cx) => this.cardKey(e, cx))
                     .child(askCard(this, ask))
                 )
               )

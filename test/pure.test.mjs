@@ -466,6 +466,18 @@ test('a picture in an answer shows as a link, since the view draws none', async 
   assert.equal(pictureLinks('<img src="https://x.test/a.png" alt="A chart" width="10">'), '[A chart](https://x.test/a.png)');
   assert.equal(pictureLinks("<IMG SRC='a.png'>"), '[picture](a.png)');
   assert.equal(pictureLinks('<img alt="no address">'), '<img alt="no address">');
+  // A picture that is a link: one link, to where it led.
+  assert.equal(pictureLinks('[![build](https://x.test/b.svg)](https://x.test/ci)'), '[build](https://x.test/ci)');
+  assert.equal(pictureLinks('[![](b.svg "t")](ci)'), '[picture](ci)');
+  // Not a picture: no "[b]:" line names it; code of a language that writes "!![".
+  assert.equal(pictureLinks('x![a][b] stays'), 'x![a][b] stays');
+  assert.equal(pictureLinks('val v = a!![0][1]'), 'val v = a!![0][1]');
+  assert.equal(pictureLinks('![chart][]\n\n[chart]: a.png'), '[chart][]\n\n[chart]: a.png');
+  assert.equal(pictureLinks('![Chart][ONE]\n\n[one]: a.png'), '[Chart][ONE]\n\n[one]: a.png');
+  // An indented block is code: as written. A continued line of a list is not.
+  assert.equal(pictureLinks('text\n\n    ![kept](a.png)\n    more\n\nafter ![x](b.png)'), 'text\n\n    ![kept](a.png)\n    more\n\nafter [x](b.png)');
+  assert.equal(pictureLinks('- item\n    ![x](a.png)'), '- item\n    [x](a.png)');
+  assert.equal(pictureLinks('no pictures here'), 'no pictures here');
   const [md, code] = segments('![shot](a.png)\n```md\n![kept](b.png)\n```');
   assert.equal(md.text, '[shot](a.png)');
   assert.equal(md.raw, '![shot](a.png)');

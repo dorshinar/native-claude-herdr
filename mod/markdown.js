@@ -116,27 +116,52 @@ export function hardBreaks(text) {
 
 // The native markdown view draws no pictures and fetches none: `![alt](address)` would
 // leave nothing on screen. It becomes a link with the picture's words, which the pane's
-// own opener takes. Not inside inline code, where it is text about markdown.
+// own opener takes. Not inside code (a span, an indented block), where it is text about
+// markdown, and only what is a picture: "![a][b]" needs its "[b]:" line to be one.
 export function pictureLinks(text) {
-  return String(text ?? '')
-    .split(/(`+[^`\n]*`+)/)
-    .map((part, i) =>
-      i % 2
-        ? part
-        : part
-            .replace(
-              /!\[([^\]\n]*)\]\(([^)\s]+)(?:\s+"[^"\n]*")?\)/g,
-              (all, alt, address) => `[${alt.trim() || 'picture'}](${address})`
-            )
-            // "![alt][name]", its address on a line of its own further down.
-            .replace(/!(\[[^\]\n]+\]\[[^\]\n]*\])/g, '$1')
-            .replace(/<img\b[^>]*>/gi, tag => {
-              const address = /\bsrc\s*=\s*["']([^"'\s]+)["']/i.exec(tag)?.[1];
-              const alt = /\balt\s*=\s*["']([^"']*)["']/i.exec(tag)?.[1]?.trim();
-              return address ? `[${alt || 'picture'}](${address})` : tag;
-            })
-    )
-    .join('');
+  const source = String(text ?? '');
+  if (!source.includes('![') && !/<img\b/i.test(source)) return source;
+  const named = new Set();
+  for (const [, name] of source.matchAll(/^ {0,3}\[([^\]\n]+)\]:\s*\S/gm))
+    named.add(name.trim().toLowerCase());
+  const words = alt => alt.trim() || 'picture';
+  const rewrite = part =>
+    part
+      // A picture that is itself a link ("[![badge](a.svg)](target)"): one link, to the target.
+      .replace(
+        /\[!\[([^\]\n]*)\]\([^)\s]+(?:\s+"[^"\n]*")?\)\]\(([^)\s]+)\)/g,
+        (all, alt, target) => `[${words(alt)}](${target})`
+      )
+      .replace(
+        /!\[([^\]\n]*)\]\(([^)\s]+)(?:\s+"[^"\n]*")?\)/g,
+        (all, alt, address) => `[${words(alt)}](${address})`
+      )
+      // "![alt][name]", its address on a line of its own further down.
+      .replace(/!(\[([^\]\n]+)\]\[([^\]\n]*)\])/g, (all, link, alt, name) =>
+        named.has((name || alt).trim().toLowerCase()) ? link : all
+      )
+      .replace(/<img\b[^>]*>/gi, tag => {
+        const address = /\bsrc\s*=\s*["']([^"'\s]+)["']/i.exec(tag)?.[1];
+        const alt = /\balt\s*=\s*["']([^"']*)["']/i.exec(tag)?.[1]?.trim();
+        return address ? `[${alt || 'picture'}](${address})` : tag;
+      });
+  let block = false; // inside an indented code block
+  let blank = true; // the line before was empty (or there was none)
+  return source
+    .split('\n')
+    .map(line => {
+      const indented = /^(?: {4}|\t)/.test(line);
+      const empty = !line.trim();
+      // Indented code begins after a blank line and goes on while lines stay indented.
+      block = indented && (block || blank);
+      blank = empty;
+      if (block) return line;
+      return line
+        .split(/(`+[^`]*`+)/)
+        .map((part, i) => (i % 2 ? part : rewrite(part)))
+        .join('');
+    })
+    .join('\n');
 }
 
 // A file named in inline code (`src/app.ts`, `lib/x.py:42`) becomes a link the pane opens

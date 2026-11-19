@@ -1282,14 +1282,24 @@ export class Asks {
   // what the cards that are gone held is let go.
   changed() {
     this.prepareForms();
+    const asks = this.session.state.asks;
+    // The card on show went by itself (answered in another pane of the conversation,
+    // taken back by Claude Code) while it had the keyboard, or a field of its form had.
+    let had = this.on !== null && !asks.some(a => a.id === this.on) && this.hasFocus;
     for (const [id, st] of [...this.held])
-      if (!this.session.state.asks.some(a => a.id === id)) {
+      if (!asks.some(a => a.id === id)) {
         for (const input of st.inputs?.values() ?? []) {
-          if (this.v.fieldFocus === input) this.v.fieldFocus = null;
+          if (this.v.fieldFocus === input) {
+            this.v.fieldFocus = null;
+            had = true;
+          }
           input.release();
         }
         this.held.delete(id);
       }
+    // What had the keyboard is drawn no more: no key would reach the pane until a click.
+    // It goes where the person's own answer leaves it (`respond`).
+    if (had) this.v.takeKeyboard();
   }
 
   // How tall the body of a card may be drawn (the command, the diff, the plan, the
@@ -1529,7 +1539,9 @@ export class Asks {
       if (reopenAsk(this.session.state, ask))
         this.v.error = `Answer not sent: ${e?.message ?? e}`;
     }
-    this.v.composer.focus();
+    // To the box; with the box empty, to the next card that waits, as if it arrived now
+    // (several calls asked at once: each card is answered from the keyboard in its turn).
+    this.v.takeKeyboard();
     cx.notify();
   }
 

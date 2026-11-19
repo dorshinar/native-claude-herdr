@@ -244,6 +244,10 @@ now (node tests 520 → 755, python 129 → 225).
   with its attachments; mode and model no longer flicker on quick presses; a pane told to
   resume asks first and starts nothing by itself; nothing starts beside a terminal's
   Claude Code.
+- **Long conversations open fast again.** A conversation's log starts over at a turn's
+  end once it is past 30 MB (the pane shows the same rows); "@" file search is three to
+  eight times faster in a large repository; the log reader is installed once instead of
+  being sent with every read.
 - **Sleep.** A daemon that was frozen (the machine slept, or SIGSTOP) is no longer ended by
   the next pane that opens: it goes on where it was, a question still waiting.
 - **The daemon.** Claude's own commands cannot reach it even through a child left running

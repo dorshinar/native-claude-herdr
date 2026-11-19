@@ -198,27 +198,35 @@ export class Agent {
     copies.add(this);
   }
 
-  // `agent: false` in a pane's props leaves it out of Herdr's agents.
+  // The machine of the pane's space (null: this computer), as far as the pane knows where
+  // it is: one opened with a slot of its own learns its tab when it is first shown.
+  get machine() {
+    if (this.at) return this.at.machine;
+    const tab = this.view.p.tab;
+    return tab && tab !== 'none' ? machineOf(tab) : undefined;
+  }
+
+  // `agent: false` in a pane's props leaves it out of Herdr's agents; so does the switch,
+  // the app's own or its machine's.
   get wanted() {
     if (this.view.p.fixture || checking() || this.view.p.agent === false)
       return false;
-    return !agentSwitch();
+    return !agentSwitch(this.machine);
   }
 
   // Why the pane is not among Herdr's agents, for /status.
   get offWords() {
-    const off = agentSwitch();
+    const off = agentSwitch(this.machine);
     return off ? offWords(off) : 'off (agent: false in the props of this pane)';
   }
 
   // `/agent on` and `/agent off` (agentswitch.js): what there is to say about it, or null.
   turn(word) {
-    const tab = this.view.p.tab && this.view.p.tab !== 'none' ? this.view.p.tab : null;
-    const here = this.at ? this.at.machine : tab ? machineOf(tab) : null;
-    return turn(word, (method, params) => this.core(method, params), here);
+    const core = (method, params) => this.core(method, params);
+    return turn(word, core, this.machine ?? null);
   }
 
-  // A machine's own switch: true when it is off there (and then the app's is too).
+  // A machine's own switch: true when it is off there (and then for its panes here).
   switchedOff(machine) {
     return machineOff((method, params) => this.core(method, params), machine);
   }
@@ -342,12 +350,14 @@ export class Agent {
     if (this.retired || checking() || this.view.p.fixture) return;
     this.retired = true;
     const left = this.leftovers().map(s => s.address);
-    // The switch is for every pane: also for those of tabs not shown since the app
-    // started, which have no copy running to end theirs. Every stand-in the app lists
-    // ends, once for all the copies that run.
-    const off = agentSwitch();
+    // The switch is for every pane it names (the app's: all; a machine's: those of its
+    // spaces): also for those of tabs not shown since the app started, which have no
+    // copy running to end theirs. Every such stand-in the app lists ends, once for all
+    // the copies that run.
+    const off = agentSwitch(this.machine);
     const ended = off ? ending(off) : null;
-    if (ended?.first) left.push(...standIns().map(s => s.address));
+    const whose = off?.machine === undefined ? {} : { machine: off.machine };
+    if (ended?.first) left.push(...standIns(whose).map(s => s.address));
     for (const address of new Set([this.address, ...left])) {
       // Not twice for the same switch: another copy may have ended this one already.
       if (!address || ended?.done.has(address)) continue;

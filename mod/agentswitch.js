@@ -1,11 +1,14 @@
 // The switch: whether native panes are among Herdr's agents at all. agent.js makes and
-// ends the stand-ins; this says when there are to be none, and why.
+// ends the stand-ins; this says when there are to be none, for whom, and why.
 import { setShared, shared, updates } from 'herdr';
 
-// For every pane of this app: { off, app, why, at, machines }. Set when the app could not
-// read a layout with a stand-in's block in it (`app`: its version; under another version
-// panes try again), by `/agent off`, and where a machine's own switch says so (`app: '*'`:
-// until `/agent on`). No pane has a stand-in while it is off.
+// What this app knows of it, for all its panes: { off, app, why, at, machines }.
+// - off, app, why, at: the app's own switch, for every pane. Set when the app could not
+//   read a layout with a stand-in's block in it (`app`: its version; under another version
+//   panes try again) and by `/agent off` (`app: '*'`: until `/agent on`).
+// - machines: [{ name, why, at }], the machines whose own switch was found off (`name`
+//   null: this computer): for the panes in their spaces, until `/agent on`.
+// No pane has a stand-in while the switch is off for it.
 const SWITCH = 'my-claude.agent';
 // A machine's own switch, in its core: the document { agent: { off, why, at } }. Written
 // by tools/standin-clean.py before it takes blocks out, so that no pane puts them back;
@@ -24,64 +27,85 @@ const appVersion = () => {
   return version;
 };
 
-// The switch as it is stored, or null when it is not off for this version of the app.
-export function agentSwitch() {
-  const off = shared(SWITCH);
-  return off?.off && (off.app === '*' || off.app === appVersion()) ? off : null;
+// The machines known to be off, as stored. (An earlier build kept their names alone, and
+// turned the whole app off with them.)
+const machinesOf = stored =>
+  (stored?.machines ?? []).map(m =>
+    m && typeof m === 'object' ? m : { name: m ?? null }
+  );
+
+// The switch as it stands for the panes of a machine (null: this computer): what turns
+// them off, { off, why, at, machine }, or null. The app's own comes first, and has no
+// `machine`; a pane that does not know its machine yet (none given) goes by that alone.
+export function agentSwitch(machine) {
+  const stored = shared(SWITCH);
+  if (stored?.off && (stored.app === '*' || stored.app === appVersion()))
+    return stored;
+  if (machine === undefined) return null;
+  const own = machinesOf(stored).find(m => m.name === machine);
+  return own ? { off: true, machine, why: own.why, at: own.at } : null;
 }
 
 // What /status says of a switch that is off.
 export function offWords(off) {
+  const where =
+    off.machine === undefined ? '' : ` on ${off.machine ?? 'this computer'}`;
   const since = Number.isFinite(off.at)
     ? ` since ${new Date(off.at).toLocaleString()}`
     : '';
-  return `off${since}: ${off.why ?? 'no reason given'}. /agent on turns it on again`;
+  return `off${where}${since}: ${off.why ?? 'no reason given'}. /agent on turns it on again`;
 }
+
+// The app's own switch goes off; what is known of machines stays beside it.
+const appOff = (app, why, at) =>
+  setShared(SWITCH, {
+    off: true,
+    app,
+    why,
+    at,
+    machines: machinesOf(shared(SWITCH)),
+  });
 
 // The app could not read a layout with a stand-in's block in it (agent.js, watch): off
 // for this version of the app.
-export function layoutUnread(now) {
-  setShared(SWITCH, {
-    off: true,
-    app: appVersion(),
-    why: 'the app could not read a layout with a stand-in block in it',
-    at: now,
-  });
-}
+export const layoutUnread = now =>
+  appOff(
+    appVersion(),
+    'the app could not read a layout with a stand-in block in it',
+    now
+  );
 
-// A machine's own switch (see OWN): true when it is off there, and then the app's
-// switch is off too, with the machine's reason. `core(method, params)`: herdr-core's API.
+// A machine's own switch (see OWN): true when it is off there, and then this app knows
+// it, for the panes of that machine. `core(method, params)`: herdr-core's API.
 export async function machineOff(core, machine) {
   const own = await core('doc.get', { name: OWN, on: machine });
   const off = own.value?.agent;
   if (!off?.off) return false;
-  const had = agentSwitch();
+  const stored = shared(SWITCH) ?? {};
   setShared(SWITCH, {
-    off: true,
-    app: '*',
-    why: off.why ?? `switched off on ${machine ?? 'this computer'}`,
-    at: off.at ?? Date.now(),
-    machines: [...new Set([...(had?.machines ?? []), machine])],
+    ...stored,
+    machines: [
+      ...machinesOf(stored).filter(m => m.name !== machine),
+      {
+        name: machine,
+        why: off.why ?? `switched off on ${machine ?? 'this computer'}`,
+        at: off.at ?? Date.now(),
+      },
+    ],
   });
   return true;
 }
 
-// `/agent on` and `/agent off`: the switch, for every pane of this app. On: also the
-// own switch of every machine known to be off, and of `here`, the machine of the pane
-// that was asked. Answers what there is to say about it, or null.
+// `/agent on` and `/agent off`: the app's own switch, for every pane. On: also the own
+// switch of every machine known to be off, and of `here`, the machine of the pane that
+// was asked. Answers what there is to say about it, or null.
 export async function turn(word, core, here) {
   if (word === 'off') {
-    setShared(SWITCH, {
-      off: true,
-      app: '*',
-      why: 'turned off with /agent off',
-      at: Date.now(),
-    });
+    appOff('*', 'turned off with /agent off', Date.now());
     return null;
   }
   if (word !== 'on') return 'Usage: /agent on|off';
-  const off = shared(SWITCH);
-  const known = off?.machines ?? [];
+  const known = machinesOf(shared(SWITCH)).map(m => m.name);
   const still = [];
   for (const machine of new Set([...known, here])) {
     try {
@@ -103,24 +127,25 @@ export async function turn(word, core, here) {
     }
   }
   setShared(SWITCH, null);
-  endedFor = null;
+  ended.clear();
   return still.length
     ? `On again here. Still switched off on ${still.join(', ')}: panes there turn it off again until /agent on reaches it`
     : null;
 }
 
-// The switch is for every pane: also for those of tabs not shown since the app started,
-// which have no copy running to end their stand-ins. So every stand-in the app lists
-// ends when it goes off, once for all the copies that run. Answers, for a switch that
+// A switch is for every pane it names: also for those of tabs not shown since the app
+// started, which have no copy running to end their stand-ins. So when one goes off, every
+// stand-in it is for ends, once for all the copies that run. Answers, for a switch that
 // is off: { first: nobody asked for this one yet, done: the addresses ended for it }.
-let endedFor = null; // { at, done }
+const ended = new Map(); // whose switch (a machine's name, or the app's) → { at, done }
 export function ending(off) {
-  const first = endedFor?.at !== off.at;
-  if (first) endedFor = { at: off.at, done: new Set() };
-  return { first, done: endedFor.done };
+  const whose = off.machine === undefined ? 'the app' : `on ${off.machine}`;
+  const first = ended.get(whose)?.at !== off.at;
+  if (first) ended.set(whose, { at: off.at, done: new Set() });
+  return { first, done: ended.get(whose).done };
 }
 
 // For tests: a new app.
 export function forgetSwitch() {
-  endedFor = null;
+  ended.clear();
 }

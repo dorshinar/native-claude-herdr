@@ -407,6 +407,10 @@ export class Session {
         await this.launch(reply);
         this.launchedAt = Date.now();
       }
+      // The daemon's process is stopped (kill -STOP, a debugger): it holds the slot, its
+      // log can be read, and it takes nothing until it is continued. The pane says so
+      // until something comes from it again (`thawed`, a new line of the log).
+      this.frozen = reply.frozen ? { pid: reply.meta?.pid ?? null } : null;
       this.resume = null;
       return reply;
     })().then(
@@ -420,6 +424,15 @@ export class Session {
       }
     );
     return this.starting;
+  }
+
+  // Whether the daemon that was found stopped answers again, or is gone: asked of the
+  // daemon itself, which starts nothing.
+  async thawed() {
+    const reply = await this.send({ op: 'status' }, 4000, { revive: false }).catch(() => null);
+    if (!reply?.ok && !reply?.dead) return false;
+    this.frozen = null;
+    return true;
   }
 
   // A conversation that was put to sleep (nobody looked for a while, or it went on in a
@@ -516,18 +529,25 @@ export class Session {
           // A daemon that was just started may not have written its first line yet.
           const fresh = this.justLaunched;
           this.phase = 'snapshot';
-          // The log's start comes in one answer of up to 4 MB (tail.py decides its size).
-          // Over a slow link that takes as long as it takes: a try that ran out of time
-          // is given twice as long at the next, so the log opens in the end.
+          // The log's start comes in one answer of up to 4 MB. Over a slow link that takes
+          // as long as it takes: a try that ran out of time is given twice as long at the
+          // next and asks for half as much (the rest is read on in pieces of that size,
+          // see `stream`), so the log opens in the end.
           const patience = this.patience ?? FIRST_READ_MS;
           const began = Date.now();
           const first = await this.guard(
-            tail(this.machine, this.slot, 0, { wait: fresh ? 3 : 0, timeout: patience }),
+            tail(this.machine, this.slot, 0, {
+              wait: fresh ? 3 : 0,
+              max: this.catchUp, // (none said: a whole answer)
+              timeout: patience,
+            }),
             patience + 8000,
             'reading the log'
           ).catch(e => {
-            if (Date.now() - began >= patience)
+            if (Date.now() - began >= patience) {
               this.patience = Math.min(FIRST_READ_MOST_MS, patience * 2);
+              this.catchUp = Math.max(CATCH_UP_LEAST, (this.catchUp ?? CATCH_UP) / 2);
+            }
             throw e;
           });
           if (this.closed || mine !== this.generation) return;
@@ -652,6 +672,7 @@ export class Session {
         this.opening = this.behind || this.deadLog;
       }
       if (took) {
+        this.frozen = null; // (it writes: it runs)
         this.arrivals.push(Date.now());
         if (this.arrivals.length > 400) this.arrivals.splice(0, 200);
         this.settleOutbox();

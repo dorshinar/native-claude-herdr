@@ -221,6 +221,13 @@ export default class MyClaude extends View {
       }
       if (this.held?.length) this.held = this.held.filter(x => !x.cancelled && x.due > Date.now());
       this.session.tick();
+      // A process that was found stopped is asked now and then whether it goes on.
+      if (this.session.frozen && Date.now() - (this.thawAsked ?? 0) >= 10000) {
+        this.thawAsked = Date.now();
+        cx.spawn(async cx => {
+          if (await this.session.thawed()) cx.notify();
+        });
+      }
       this.agent.tick();
       this.composer.saveDraft();
       // A pane opened with a slot of its own learns its tab the first time it is on
@@ -1810,6 +1817,28 @@ export default class MyClaude extends View {
         .child(
           div().child(
             `Not connected${this.session.error ? `: ${oneLine(this.session.error, 200)}` : ''}. Trying again; what Claude does meanwhile shows when the link is back.`
+          )
+        );
+    // The daemon's process is stopped (`Session.ensure` found it so): nothing sent to it
+    // arrives, and the pane would only look as if Claude did not answer.
+    const frozen = this.session.frozen;
+    if (frozen && !exited && link !== 'stopped')
+      return v_flex()
+        .id(`${this.key}-frozen`)
+        .w_full()
+        .mt(12)
+        .px(12)
+        .py(8)
+        .rounded(8)
+        .border_1()
+        .border_color(alpha(t.warn, 0.4))
+        .text_size(SIZE.small)
+        .text_color(t.muted)
+        .child(
+          div().child(
+            frozen.pid
+              ? `This conversation's process is stopped (pid ${frozen.pid} on Claude's machine): nothing reaches it until it is continued. There: kill -CONT ${frozen.pid}`
+              : "This conversation's process is stopped on Claude's machine: nothing reaches it until it is continued."
           )
         );
     if (!exited && link !== 'stopped') return null;

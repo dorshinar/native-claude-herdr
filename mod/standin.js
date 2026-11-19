@@ -205,13 +205,20 @@ const isStandInBlock = node =>
   typeof node.content?.terminal === 'string' &&
   (node.max === 0 || node.size?.px === 0);
 
-// The first pane of a tab that is no stand-in's block, in the order the app lists and
-// walks them: a block's id, or null.
-export function firstPane(doc, tab) {
+// The panes of a tab that are no stand-in's block, in the order the app lists and walks
+// them: their blocks' ids.
+function panesOf(doc, tab) {
   const at = [...tabsOf(doc)].find(a => a.tab?.id === bare(tab));
-  for (const block of blocksOf(at?.tab.root))
-    if (!isStandInBlock(block)) return block.id ?? null;
-  return null;
+  return [...blocksOf(at?.tab.root)]
+    .filter(block => !isStandInBlock(block))
+    .map(block => block.id ?? null);
+}
+
+// Which end of its tab the block of a native pane's stand-in belongs at: true for the
+// first (see withStandIn).
+export function belongsFirst(doc, tab, pane) {
+  const panes = panesOf(doc, tab);
+  return panes.length > 1 && panes[0] === bare(pane);
 }
 
 // The document with a block for the stand-in's terminal put at one end of the tab: last,
@@ -219,7 +226,12 @@ export function firstPane(doc, tab) {
 // then goes to the native pane (agent.js, frame): beside the native pane that is a step
 // that ends where it began; at the tab's other end it would carry the person away from
 // the pane they were in. So the block goes first where the native pane is the tab's first
-// pane, and last otherwise. Null, and so nothing written, unless everything is as
+// pane, and last otherwise. Where the native pane is the tab's only pane, no step leads
+// anywhere, and the block goes last: the frame keeps its space between panes beside the
+// block too (only a hidden block has none), and at the right edge that is seen least;
+// first, the pane's left edge would stand that much to the right of every other tab's.
+// (A block that is with an only pane stays at the end it is at: see atItsEnd.)
+// Null, and so nothing written, unless everything is as
 // expected: a document and a tab of the known make (see knownNode), one tab of that id,
 // a terminal no block shows yet, and a result from which withoutBlock gives back the
 // document as it was, byte for byte: what is written can be taken out again, and is that
@@ -263,7 +275,9 @@ export function atItsEnd(doc, tab, terminal, pane) {
   if (typeof place.block.size?.px !== 'number') return null;
   const out = withoutBlock(doc, place.block.id);
   if (!out) return null;
-  const first = firstPane(out, tab) === bare(pane);
+  // With the tab's only pane it is well at either end: nothing is written for a look.
+  if (panesOf(out, tab).length < 2) return null;
+  const first = belongsFirst(out, tab, pane);
   const root = [...tabsOf(doc)].find(a => a.tab?.id === bare(tab))?.tab.root;
   const at = root?.children?.findIndex(c => c?.id === place.block.id) ?? -1;
   const beyond = first ? root.children.slice(0, at) : root.children.slice(at + 1);

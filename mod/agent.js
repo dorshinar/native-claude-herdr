@@ -43,7 +43,7 @@ import {
   bare,
   findPane,
   atItsEnd,
-  firstPane,
+  belongsFirst,
   isFirst,
   isPaneId,
   linesFor,
@@ -516,8 +516,9 @@ export class Agent {
       if (layoutOf(machine) !== 'ready')
         throw new Error('the layout is not ready');
       const id = `p${newUuid().replace(/-/g, '')}`;
-      // First where the native pane is the tab's first pane, else last (see standin.js).
-      const first = firstPane(doc.value, tab) === this.at.pane;
+      // First where the native pane is the first of the tab's panes and not the only
+      // one, else last (see standin.js).
+      const first = belongsFirst(doc.value, tab, this.at.pane);
       const next = withStandIn(doc.value, tab, terminal, id, first);
       if (!next)
         throw new Error('the tab is not in the layout document as expected');
@@ -650,9 +651,9 @@ export class Agent {
   // True when the order of the tab's panes is to be looked into: something moved. A pane
   // that is no stand-in is beyond this pane's stand-in, whose block was put at one end
   // of the tab (see standin.js): pane.swap moves a pane into the stand-in's place of no
-  // room. Or the native pane is the tab's first pane now, or no longer, and the block's
-  // end is the other one (see settle). Once for an order, and once more when settle asks
-  // for it.
+  // room. Or the native pane is the first of the tab's panes now, or no longer, and the
+  // block's end is the other one (see settle); beside the tab's only pane either end is
+  // its end. Once for an order, and once more when settle asks for it.
   astray(all) {
     const tab = named(this.at.machine, this.at.tab);
     const inTab = all.filter(p => p.tab === tab);
@@ -670,7 +671,9 @@ export class Agent {
     );
     const isStandIn = p => Boolean(p.terminal) && theirs.has(p.terminal);
     const at = inTab.findIndex(p => p.terminal === this.address);
-    const first = inTab.find(p => !isStandIn(p))?.pane === this.paneId;
+    const others = inTab.filter(p => !isStandIn(p));
+    const first =
+      others.length > 1 ? others[0].pane === this.paneId : this.front;
     const beyond = this.front ? inTab.slice(0, Math.max(at, 0)) : inTab.slice(at + 1);
     return first !== this.front || !beyond.every(isStandIn);
   }

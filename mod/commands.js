@@ -311,6 +311,16 @@ export const COMMANDS = [
     hint: '',
     run: (v, _args, cx) => void toggleSheet(v, 'status', {}, cx),
   },
+  {
+    name: 'agent',
+    description: "Claude panes among Herdr's agents: on or off, for every pane",
+    hint: '<on|off>',
+    // What there is to say about it is said; else /status shows where it stands.
+    async run(v, args, cx) {
+      v.error = await v.agent.turn(args.trim());
+      if (!v.error) void openSheet(v, 'status', {}, cx);
+    },
+  },
   // What Claude Code draws as screens of its terminal: the pane's own sheets (screens.js).
   // With an argument, /config, /color and /rename are Claude Code's own to do: the text
   // goes to it as typed.

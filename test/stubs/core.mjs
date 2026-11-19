@@ -74,6 +74,8 @@ class World {
     this.cannotRead = () => false;
     this.onRun = null; // (terminal) => void, as it starts
     this.before = null; // (method, params) => void, ahead of every call of the core's API
+    this.ignores = new Set(); // commands the app does not carry out
+    this.daemons = new Map(); // "<machine>|<slot>" → what `bridge.py status <slot>` answers there
     this.appLag = 1000; // from a change of a document (or a link coming back) to the app's reading
     this.version = '0.0.0-test';
     this.keyList = [];
@@ -93,6 +95,7 @@ class World {
         name,
         doc: { value: { spaces: [] }, version: 1 },
         model: { spaces: [] },
+        others: {}, // documents of other names
         layout: 'ready',
         away: false,
         readAt: null,
@@ -341,7 +344,12 @@ class World {
     const fail = (message, kind = null) => ({
       error: { message, data: { kind } },
     });
-    this.log.push({ what: method, machine: name, version: params.version });
+    this.log.push({
+      what: method,
+      machine: name,
+      name: params.name,
+      version: params.version,
+    });
     // What happens first: another writer gets in, or the core says no (it throws).
     try {
       this.before?.(method, params);
@@ -351,6 +359,17 @@ class World {
     }
     if (!m) return fail(`no machine "${name}"`, 'machine_unknown');
     if (m.away) return fail(`${name} is unreachable`, 'unavailable');
+    // Any other document than the app's layout: kept as written, read by nobody else.
+    if (params.name !== 'herdr-app') {
+      const held = (m.others[params.name] ??= { value: null, version: 0 });
+      if (method === 'doc.get')
+        return { result: { value: copy(held.value), version: held.version } };
+      if (params.version !== held.version)
+        return fail('the document changed', 'conflict');
+      held.value = copy(params.value);
+      held.version += 1;
+      return { result: { version: held.version } };
+    }
     if (method === 'doc.get')
       return { result: { value: copy(m.doc.value), version: m.doc.version } };
     if (method === 'doc.set') {
@@ -432,6 +451,20 @@ class World {
   }
 
   async exec(command, args, options = {}) {
+    // The daemon's script (transport.js, bridge): where it is, then one of its commands.
+    if (command === 'python3') {
+      const at = args.indexOf('status');
+      if (at < 0) return { code: 0, stdout: '/state/bridge_test.py\n', stderr: '' };
+      const name = options.on ?? null;
+      this.log.push({ what: 'status', machine: name, slot: args[at + 1] });
+      if (this.machineList.get(name)?.away) throw new Error(`${name} is unreachable`);
+      const daemon = this.daemons.get(`${name ?? ''}|${args[at + 1]}`);
+      return {
+        code: 0,
+        stdout: JSON.stringify(daemon ?? { alive: false, meta: null, log: false }),
+        stderr: '',
+      };
+    }
     if (args[1].includes('hc connect')) {
       const request = args[1].includes('<')
         ? fs.readFileSync(args[3], 'utf8')
@@ -482,6 +515,7 @@ class World {
 
   run(name, args = {}) {
     this.ran.push([name, args]);
+    if (this.ignores.has(name)) return null;
     if (name === 'pane.focus') {
       const pane = this.panes().find(p => p.pane === args.pane);
       if (pane) this.focus = { pane: pane.pane, terminal: pane.terminal };
@@ -524,6 +558,11 @@ export const appHome = () => '/tmp/mc-test-app',
       labels: { ...t.labels },
       created_ms: t.created_ms,
       cwd: t.cwd,
+      // What it last reported of itself: the last state line it was told.
+      status:
+        (t.heard ?? [])
+          .findLast(line => line.startsWith('s state='))
+          ?.match(/state=(\w+)/)?.[1] ?? null,
     })),
   keys = () => world.keyList,
   updates = () => ({ app: { version: world.version } }),

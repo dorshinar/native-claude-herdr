@@ -195,7 +195,7 @@ function statusSheet(v, t) {
     [
       'Herdr agent',
       !v.agent.wanted
-        ? 'off'
+        ? v.agent.offWords
         : v.agent.speaks
           ? 'listed'
           : v.agent.error

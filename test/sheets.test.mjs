@@ -641,3 +641,32 @@ test('plugins are not reloaded under a running turn: Claude Code is asked to ref
   got = await reload([], false);
   assert.equal(got.asked.length, 1);
 });
+
+test('a reload of the plugins tells the pane its commands and agents: the daemon keeps that answer out of the log', async () => {
+  const reloaded = {
+    commands: [{ name: 'deploy', description: 'Ship it' }, { name: 'release:notes', description: '' }],
+    agents: [{ name: 'reviewer', description: 'Reads the diff' }],
+    plugins: [{ name: 'shipping', source: 'shipping@acme' }],
+    mcpServers: [],
+    error_count: 0,
+  };
+  const pane = await opened('plugin', { far: { control: { ...ANSWERS, reload_plugins: reloaded } } });
+  const s = pane.v.session.state;
+  s.commands = [{ name: 'compact', description: '' }];
+  s.session.agents = ['general-purpose'];
+  await click(sheetView(pane.v, theme), 'mc-t-scr-pl-reload', pane.cx);
+  await pane.cx.settle();
+  assert.ok(said(pane.v).includes('Reloaded: 1 plugin.'), said(pane.v).join(' | '));
+  // The box's "/" list and the agents the pane names are those of the reloaded plugins.
+  assert.deepEqual(s.commands, reloaded.commands);
+  assert.deepEqual(s.agentsInfo, reloaded.agents);
+  assert.deepEqual(s.session.agents, ['reviewer']);
+  // An answer that names neither leaves both.
+  const bare = await opened('plugin', { far: { control: { ...ANSWERS, reload_plugins: { plugins: [], error_count: 0 } } } });
+  bare.v.session.state.commands = [{ name: 'compact', description: '' }];
+  bare.v.session.state.session.agents = ['general-purpose'];
+  await click(sheetView(bare.v, theme), 'mc-t-scr-pl-reload', bare.cx);
+  await bare.cx.settle();
+  assert.deepEqual(bare.v.session.state.commands, [{ name: 'compact', description: '' }]);
+  assert.deepEqual(bare.v.session.state.session.agents, ['general-purpose']);
+});

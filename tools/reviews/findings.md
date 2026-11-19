@@ -258,7 +258,7 @@
 [x] 2F7 = 2A3 agent.js:395 (looks reset: 80 processes a minute per pane when a stand-in dies at once)
 [x] 2F8 bridge.py:807: each "@" pause scores every name in a python loop: 170–230 ms on a 175,345-file list → one lowercased text searched with str.find, scoring only lines that hold the query (3–15 ms), the loose tier only when those are too few
 [x] 2F9 small: tail.py:190 an idle long poll stats the log every 15 ms (1.2% of a core per idle pane): 100 ms while nothing streams; main.js:137 the 120 ms timer of a pane without props never stops; ui.js:59 with a `font` prop fonts() is read every frame
-[ ] 2F10 unverified, larger: cx.new(ViewClass, props) (ref/gpui-kit.d.ts:375) makes retained nested views rebuilt only on set_props: finished rows as such would end the per-frame rebuild → probe in the sandbox before deciding → PROBED: render median 7 → 3 ms on rows.jsonl; 10–12 ms (worst 25–55) → 3 ms (worst 5–11) on 40 diffs; 0 child redraws in 60 parent frames; scroll_to_item, clicks, find, selection held. Do it as its own change: finished rows as retained views (cx.new from a timer, not in render; props by reference; bulk set_props loses calls), streaming rows inline, cx.notify(entity) to invalidate, views released by hand
+[x] 2F10 unverified, larger: cx.new(ViewClass, props) (ref/gpui-kit.d.ts:375) makes retained nested views rebuilt only on set_props: finished rows as such would end the per-frame rebuild → probe in the sandbox before deciding → PROBED: render median 7 → 3 ms on rows.jsonl; 10–12 ms (worst 25–55) → 3 ms (worst 5–11) on 40 diffs; 0 child redraws in 60 parent frames; scroll_to_item, clicks, find, selection held. Do it as its own change: finished rows as retained views (cx.new from a timer, not in render; props by reference; bulk set_props loses calls), streaming rows inline, cx.notify(entity) to invalidate, views released by hand
 
 ## P2 security (lines as of cc2200d). Three pass-1 fixes do not hold: S4 trust gate, S2 card, H2 peer check.
 [x] 2S1 main.js:343-350, sheet.js:58, sheets.js:1684-1688: the trust sheet opens by itself, takes the keyboard unconditionally, Enter accepts at once (the S5/U2 defect, fixed for cards only): typing in a fresh clone, the Enter that ends the message is "Trust and start" and its SessionStart hook runs → opened from changed(): focus only as the card does (main.js:1848-1854), ignore Enter for 600 ms (with 2R4)
@@ -308,7 +308,7 @@ Incident: an early test run of the daemon fixer wrote 13 stand-in conversation f
 ## Left by the cards fixer
 [x] 2C1 a script that first sends `my-claude.focus` or `fill` (both move the keyboard into the pane) and then `answer:1` still approves → `answer` out of the scripted table unless the app can tell a key press from `herdr-app do` (check nextCommand's payload in ref/herdr.d.ts for a source), or focus/fill never moving the keyboard from another pane's
 [x] 2C2 a tall card pushes the box partly off screen in a short window
-[ ] 2C3 transcript rows cut long code lines at the edge (the card wraps them now)
+[x] 2C3 transcript rows cut long code lines at the edge (the card wraps them now)
 [x] 2C4 scripted `find`, `history` and `focus` act in every pane of the tab
 [x] 2C5 the mode list offers auto when only another model takes it
 Facts: about 12,000 kit calls is the limit of a frame; /tmp is trusted in ~/.claude.json here, so the trust sheet only shows with opts.env.CLAUDE_CONFIG_DIR set elsewhere; window().active is false under Xvfb until `tools/x focus`.
@@ -318,10 +318,10 @@ Facts: about 12,000 kit calls is the limit of a frame; /tmp is trusted in ~/.cla
 
 ## Left by the drawing fixer, and by the merge
 [x] 2G1 mod/asks.js still shortens paths without the home folder
-[ ] 2G2 paging past the window shifts what is on screen → a spacer of the folded height
+[x] 2G2 paging past the window shifts what is on screen → a spacer of the folded height
 [x] 2G3 /context output shows as a note when read back, not live
 [x] 2G4 (said in fixer.md) a pane opened without props starts the default model: fine for the person; agents testing must pass opts.model haiku (fixer.md)
-[ ] 2G5 two pagers: the card's (asks.js: "these are 101–200 of 1,000", earlier / later) and the transcript's (paged / pager / pagerTop in transcript.js) → one
+[x] 2G5 two pagers: the card's (asks.js: "these are 101–200 of 1,000", earlier / later) and the transcript's (paged / pager / pagerTop in transcript.js) → one
 [x] 2S8b tools half done in main (mac.sh under the home folder, scenario.py checks its folder); screens-text half done by the drawing fixer → 2S8 closed
 Facts: background_tasks answers success with backgrounded: false for a call not in the foreground (the field only when tool_use_id is named); Claude Code blocks a bare `sleep 60`; session file 2.1.327: Claude Code's wrappers are string content, a client's message keeps its list of parts, neither carries isMeta or origin; kit: bulk set_props loses calls, cx.new throws during render but works from a timer, props pass by reference; coloured code costs about 0.1 ms a line per frame in the app, plain about 0.007.
 
@@ -413,6 +413,11 @@ Seen only in the sandbox or on the Mac (no node or python test covers): the hop 
 [ ] 3T3 mod/findbar.js keeps its own findKeystroke() and bindings (a test holds it equal to the table) → read the table; hand-made plurals and base names remain in transcript.js:492, rowparts.js:595, findbar.js:418
 [ ] 3T4 a key bound to `my-claude.send` refuses any text starting with "/" or "!", Claude Code's own commands included (/compact): right for a program, a surprise for a person's key → say it in MORNING; PLAN.md:41 should name KEYS
 Facts: nextCommand() gives a bare string; a broadcast `focus` ends in the pane the app has in front (pane.go sends focus to one copy only); printable key-downs reach the root's on_key_down even with focus in the textarea; set_value fires no change; an overflowed flex view reports height 0; a local command's output arrives live as an assistant message with model <synthetic> plus local_command_run, under the same uuid as the file's system/local_command; scripted `answer` is gone (a bound key finds the card's own handler).
+
+## Left by the views fixer (rows as retained views, merged 88fdb8a; 2F10, 2G2, 2C3, 2G5 done)
+[ ] 3V1 the first frame after a reload under load can stay blank until the next event (seen in the sandbox, not reproduced in node)
+[ ] 3V2 what a click inside a row's view asks of the pane is run at the pane's next frame: a job that throws is only seen then (and its error names the frame, not the click)
+Facts: pane render on 40 diffs 24 ms -> 2 ms, idle 13 -> 1 ms; a view is made and released outside a frame; mounting a released view fails the whole frame; merged cardBox keeps tidy's room limit (max_h, on_size_change) with the shared pager and a window of 22 lines.
 
 ## The daemon fixer's second hand-over (merged; the pane's side: the `link` fixer has these)
 Daemon side done for 3P2, 3R2, 3R9, 3S8. For the pane:

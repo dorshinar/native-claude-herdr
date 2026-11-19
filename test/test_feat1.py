@@ -99,6 +99,17 @@ class AgentsReadBack(unittest.TestCase):
         # The answer of the agent's own call, as it stood.
         self.assertEqual(steps[2]["message"]["content"][0]["content"], "a.txt\nb.txt")
 
+    def test_a_log_that_starts_over_gets_the_agents_steps_with_the_rest(self):
+        # (The daemon writes a long log anew from the session's file: its lines go where
+        # the conversation's go, none to the log as it stands.)
+        d, _path, logged = picked_up("f1-over", CONVERSATION, {"aa11bb": steps_of("aa11bb")})
+        seq, lines = d.log.seq, []
+        d.replay_history(d.session_id, None, lambda kind, data, limit=None, t=None: lines.append((kind, data)))
+        self.assertEqual([(data["uuid"], data.get("parent_tool_use_id")) for kind, data in lines if kind == "h"],
+                         [(e["uuid"], e.get("parent_tool_use_id")) for e in logged])
+        self.assertEqual(len([e for e in logged if e.get("parent_tool_use_id")]), 4)
+        self.assertEqual(d.log.seq, seq)
+
     def test_a_conversation_without_agents_and_an_agent_without_a_file_log_nothing_more(self):
         plain = [tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1")]
         _d, _path, logged = picked_up("f1-plain", plain, {})

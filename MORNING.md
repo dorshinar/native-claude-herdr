@@ -1,26 +1,40 @@
 # Where it stands
 
-Last written 2026-11-19, evening, during the fifth review pass. PLAN.md has the phases
+Last written 2026-11-19, late evening, during the fixes of the fifth review pass. PLAN.md has the phases
 and what is next, FEATURES.md the full list with status (110 done, 6 partly, 3 n/a),
 LOG.md every finding, `tools/reviews/findings.md` every review finding and what was done.
 
 ## The Mac has today's build
 
-Installed 2026-11-19 five times (15:00 commit 42eb1a8, 15:37 commit 0fa256c, 17:22 commit
-78e18a5, 19:22 commit 8337669, 19:29 commit a9aa03a, by the Mac's clock;
-`tools/install.sh`), each at a moment
-all your conversations rested; each time `herdr-app check` passed and the live app's
-`errors` stayed empty. The fifth review pass found things in these builds (the ledger's
-`# Pass 5`); the last two builds have the first of its fixes: Enter answers a card only when
-pressed alone (Ctrl+Enter approved a card); a digit typed after selecting text is the
-first letter of your reply, not an answer to a waiting card; Enter held down no longer
-sends what it only picked; a restart no longer brings old drafts or
-"Back in the box" for a sent message (for a pane shown once since the install; your old
-file holds only empty drafts anyway), a sleeping conversation is not woken by the pane's
-own clock, a pane does not make up a new conversation when the app's lists are late.
-Still in it, being fixed: a message or an answer over 16,000 characters loses its middle
-after a restart of the pane's helper (Copy and "Go back" then give the cut text); a
-command run by a Claude Code in a terminal can still reach a pane's helper.
+Installed 2026-11-19 seven times (15:00 commit 42eb1a8, 15:37 commit 0fa256c, 17:22 commit
+78e18a5, 19:22 commit 8337669, 19:29 commit a9aa03a, 20:37 commit 5a55b76, 20:57 commit
+c744e49, by the Mac's clock; `tools/install.sh`), each at a moment all your conversations
+rested; each time `herdr-app check` passed and the live app's `errors` stayed empty. The
+fifth review pass found things in these builds (the ledger's `# Pass 5`); what the last
+build has of its fixes: Enter answers a card only when pressed alone (Ctrl+Enter approved
+a card); a digit typed after selecting text is the first letter of your reply, not an
+answer to a waiting card; Enter held down no longer sends what it only picked; a restart
+no longer brings old drafts or "Back in the box" for a sent message; a sleeping
+conversation is not woken by the pane's own clock; a pane does not make up a new
+conversation when the app's lists are late; a message or an answer over 16,000 characters
+is whole again after a restart of the pane's helper; a command run by a Claude Code in a
+terminal can no longer drive a pane's helper (it may ask its status, nothing else);
+**selecting text and then typing works again** (from the 17:22 build to the 20:57 one a
+selection vanished at once, Ctrl+C copied nothing and the typing went nowhere); a quote
+never attaches a file through an "@" in it (the word goes in backticks, and a line says
+so); "Show earlier steps" in an agent's steps; closing a pane removes its draft's files
+(a quit and a reload keep them).
+
+**At 20:27 your wz-141213 turn was cut, and not by the pane.** The machine's memory guard
+(`systemd-oomd`: "memory pressure … 69.30% > 50.00% for > 20s") killed the herdr-core
+holder unit that held every terminal made since the 17th: the pane's helper with its
+Claude Code and the format / lint / type-check it was running, six of your own terminals
+in wz-142473, wz-141213 and wz-6174 (herdr-core started them again at once: t4x, t4y,
+t55, t5s, t5v, t5w), and three zero-size stand-ins (remade by themselves). That unit held
+31 GB then; my fixers and their test runs were in the same user service beside it. The
+conversation sleeps with its log whole: a message wakes it, the cut check has to run
+again. Since then at most two agents work at a time and a test run uses six processes,
+not twenty-three. The ledger has the journal lines ("What ended Dor's wz-141213 turn").
 Before it: everything of the second and third review passes, the pane as one of Herdr's
 agents, and what you asked for that day, each tried in the sandbox and in a second Herdr
 on the Mac. What you will notice:

@@ -1833,7 +1833,12 @@ function result(state, d, at) {
   const u = state.usage;
   const before = u.cost;
   if (typeof d.total_cost_usd === 'number') u.cost = d.total_cost_usd;
-  u.turnCost = Math.max(0, u.cost - before);
+  // What the turn cost is the daemon's word (`turn_cost_usd`, bridge.py `result`), said
+  // when the turn ended and read back as it was said. Worked out here it was what the
+  // session's cost grew by since the last number the pane had, which is another number
+  // live than read back, and all the conversation's cost for the first turn read back.
+  u.turnCost =
+    typeof d.turn_cost_usd === 'number' ? d.turn_cost_usd : Math.max(0, u.cost - before);
   u.turns = d.num_turns ?? u.turns;
   u.apiMs = d.duration_api_ms ?? u.apiMs;
   const usage = d.usage ?? {};
@@ -2369,6 +2374,8 @@ function fromBridge(state, d, at) {
       return;
     case 'moved':
       state.session.cwd = d.cwd ?? state.session.cwd;
+      // (Said anew by a log that started over: the row is behind its message already.)
+      if (d.again) return;
       return void note(
         state,
         at,
@@ -2378,6 +2385,7 @@ function fromBridge(state, d, at) {
       );
     case 'dirs':
       state.session.dirs = d.dirs ?? [];
+      if (d.again) return;
       return void note(
         state,
         at,

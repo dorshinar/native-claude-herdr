@@ -1054,6 +1054,7 @@ function contextSheet(v, t) {
         .pb(4)
         .child(
           div()
+            .flex_none()
             .text_size(SIZE.text)
             .font_medium()
             .text_color(
@@ -1066,6 +1067,8 @@ function contextSheet(v, t) {
         .child(
           div()
             .flex_1()
+            // (It wraps: with who set the window, the line is longer than the sheet is wide.)
+            .min_w(0)
             .text_size(SIZE.tiny)
             .text_color(t.dim)
             .child(

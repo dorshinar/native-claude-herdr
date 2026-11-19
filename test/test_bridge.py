@@ -27,6 +27,12 @@ tempfile.tempdir = _RUN
 atexit.register(shutil.rmtree, _RUN, ignore_errors=True)
 from contextlib import redirect_stdout
 
+# A run that hangs is ended, and says where each thread stood: unittest has no time limit
+# of its own, and a daemon's test that waits for ever would hold whatever runs the suite.
+import faulthandler  # noqa: E402
+
+faulthandler.dump_traceback_later(float(os.environ.get("MC_TEST_LIMIT_S") or 300), exit=True)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 MOD = os.path.join(HERE, "..", "mod")
 STATE_HOME = tempfile.mkdtemp(prefix="mc-test-state-")
@@ -1711,10 +1717,6 @@ class History(unittest.TestCase):
         self.assertEqual(bridge.parent_of(path, "c"), "b")
         self.assertIsNone(bridge.parent_of(path, "a"))
         self.assertIs(bridge.parent_of(path, "nope"), False)
-
-    def test_an_id_cannot_name_another_folder(self):
-        self.assertIsNone(bridge.find_transcript("../../etc/passwd", "/tmp"))
-        self.assertIsNone(bridge.find_transcript("", "/tmp"))
 
 
 class Ensure(unittest.TestCase):

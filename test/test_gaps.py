@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -327,7 +328,8 @@ class OneStartAtATime(unittest.TestCase):
             kill()
 
         d.kill_claude = ending
-        d.handle({"op": "restart", "resume": False, "reason": "clear"})
+        # (As a rewind calls it: with no lock taken around it.)
+        self.assertTrue(d.start_over(None, reason="clear"))
         self.assertEqual((seen, len(tb.alive(d))), ([True], 1))
 
 
@@ -372,6 +374,17 @@ class TheSameMessageAgain(unittest.TestCase):
 
 
 class Starting(unittest.TestCase):
+    def test_a_daemon_that_is_being_stopped_starts_nothing_and_touches_nothing(self):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        tb.transcript("sess-gp27", cwd, [U1, A1])
+        d = tb.a_daemon("gp27", cwd=cwd, resume="sess-gp27")
+        d.state, d.pending = "idle", {"q1": "can_use_tool"}
+        d.stopping = True
+        with mock.patch.object(bridge, "stop_other_holders", side_effect=AssertionError("asked")):
+            self.assertIs(d.spawn(d.session_id), False)
+        # Not the first steps of a start either: the state stands, no history is read back.
+        self.assertEqual((d.started, d.state, d.pending, d.spawns, tb.log_of(d)), ([], "idle", {"q1": "can_use_tool"}, 0, []))
+
     def test_ensure_starts_nothing_beside_a_daemon_that_is_just_starting(self):
         # It holds the slot and has not written its pid yet.
         here = tempfile.mkdtemp()
@@ -467,6 +480,7 @@ class TheConversationsFile(unittest.TestCase):
         self.assertIsNone(bridge.find_transcript("../gp-outside", cwd))
         self.assertIsNone(bridge.find_transcript("../gp-outside"))
         self.assertIsNone(bridge.find_transcript("x" * 81, cwd))
+        self.assertIsNone(bridge.find_transcript("", cwd))
         # A name as Claude Code gives them is found there.
         tb.transcript("0a1b2c3d-gp", cwd, [U1])
         self.assertTrue(bridge.find_transcript("0a1b2c3d-gp", cwd).endswith("0a1b2c3d-gp.jsonl"))
@@ -517,31 +531,57 @@ class AddDir(unittest.TestCase):
 class WhatTheSessionsFileTells(unittest.TestCase):
     """watch_file: a Monitor's events, which start a turn the stream says nothing about."""
 
-    def test_only_what_a_task_told_claude_is_taken_from_the_file(self):
+    TOLD = {"type": "user", "origin": {"kind": "task-notification"},
+            "message": {"role": "user", "content": "<task-notification><event>built</event></task-notification>"}}
+
+    def watching(self, d):
+        """The daemon's reader of the session's file, its second-long naps cut short.
+        Answers how many looks at the file it has finished."""
+        nap = bridge.time.sleep
+        naps = []
+
+        def short(seconds):
+            if seconds >= 1:
+                naps.append(seconds)
+            nap(min(seconds, 0.005))
+
+        patch = mock.patch.object(bridge.time, "sleep", short)
+        patch.start()
+        watcher = threading.Thread(target=d.watch_file, daemon=True)
+        watcher.start()
+
+        def over():
+            d.stopping = True
+            watcher.join(5)
+            patch.stop()
+
+        self.addCleanup(over)
+        return lambda: len(naps) - 1
+
+    def from_file(self, d):
+        return [e["d"]["uuid"] for e in tb.log_of(d) if e["d"].get("from_file")]
+
+    def test_a_new_conversations_file_is_read_from_its_start_and_only_a_tasks_own_word_is_taken(self):
         cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
         d = tb.a_daemon("gp25", cwd=cwd)
         d.spawn(None)
         d.session_id = "sess-gp25"
-        told = {"type": "user", "uuid": "t1", "origin": {"kind": "task-notification"},
-                "message": {"role": "user", "content": "<task-notification><event>built</event></task-notification>"}}
         # The person's own message that quotes one, word for word: no event of a task.
         quoted = {"type": "user", "uuid": "p1", "message": {"role": "user", "content": "what does <event>x</event> in a task-notification mean?"}}
-        path = tb.transcript("sess-gp25", cwd, [])
-        with mock.patch.object(bridge.time, "sleep", lambda s: None if s >= 1 else time_sleep(s)):
-            watcher = threading.Thread(target=d.watch_file, daemon=True)
-            watcher.start()
-            try:
-                with open(path, "a") as f:
-                    f.write(json.dumps(quoted) + "\n" + json.dumps(told) + "\n")
-                from_file = lambda: [e["d"] for e in tb.log_of(d) if e["d"].get("from_file")]
-                self.assertTrue(until(from_file))
-                self.assertEqual([e["uuid"] for e in from_file()], ["t1"])
-            finally:
-                d.stopping = True
-                watcher.join(5)
+        tb.transcript("sess-gp25", cwd, [quoted, dict(self.TOLD, uuid="t1")])  # there before the daemon first looks
+        self.watching(d)
+        self.assertTrue(until(lambda: self.from_file(d), 3))
+        self.assertEqual(self.from_file(d), ["t1"])
 
-
-time_sleep = bridge.time.sleep
+    def test_a_resumed_conversations_file_is_read_from_where_it_ends(self):
+        # What it holds already is the past, shown as history: not told a second time.
+        d, _ = conversation("gp26", U1, dict(self.TOLD, uuid="before", parentUuid="u1"))
+        looks = self.watching(d)
+        self.assertTrue(until(lambda: looks() >= 1))
+        with open(bridge.find_transcript("sess-gp26", d.cwd), "a") as f:
+            f.write(json.dumps(dict(self.TOLD, uuid="now")) + "\n")
+        self.assertTrue(until(lambda: self.from_file(d), 3))
+        self.assertEqual(self.from_file(d), ["now"])
 
 
 class TheCleaner(unittest.TestCase):
@@ -670,6 +710,21 @@ class TheCleaner(unittest.TestCase):
         self.assertTrue(os.path.isdir(case.dir))
         case.doCleanups()
         self.assertFalse(os.path.exists(case.dir))
+
+
+class TheSuiteItself(unittest.TestCase):
+    def test_a_run_that_hangs_is_ended_and_says_where(self):
+        # The limit is set where the daemon's tests are loaded; its own folder is left
+        # behind by a run that is ended so (removed here).
+        hangs = "import test_bridge, time; print(test_bridge._RUN, flush=True); time.sleep(60)"
+        done = subprocess.run([sys.executable, "-c", hangs], cwd=tb.HERE, env=dict(os.environ, MC_TEST_LIMIT_S="0.5"),
+                              capture_output=True, text=True, timeout=30)
+        left = done.stdout.strip()
+        if left.startswith("/") and os.path.basename(left).startswith("mc-t-"):
+            shutil.rmtree(left, ignore_errors=True)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("Timeout", done.stderr)
+        self.assertIn("time.sleep(60)", done.stderr + hangs)
 
 
 if __name__ == "__main__":

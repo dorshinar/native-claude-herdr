@@ -347,7 +347,11 @@ class AskedOnlyToReplace(unittest.TestCase):
         bridge.write_json(os.path.join(folder, "meta.json"), {"session_id": "sess-d9d1f", "state": "running"})
         reply, told, signals = ensure("d9d1f", {}, silent=True, replace=True)
         self.assertEqual((reply, signals), ({"started": False, "silent": True, "meta": {"session_id": "sess-d9d1f", "state": "running"}}, []))
-        # Asked plainly it is taken for hung and ended, and a start is answered: as before.
+        # Asked plainly, one at a turn is left as well (test_silent.py); one at rest that
+        # wrote nothing for a while is taken for hung and ended, and a start is answered.
+        reply, told, signals = ensure("d9d1f", {}, silent=True)
+        self.assertEqual((signals, reply.get("silent")), ([], True))
+        bridge.write_json(os.path.join(folder, "meta.json"), {"session_id": "sess-d9d1f", "state": "idle"})
         reply, told, signals = ensure("d9d1f", {}, silent=True)
         self.assertEqual((signals, "start" in reply), ([(4242, signal.SIGTERM)], True))
 

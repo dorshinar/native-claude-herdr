@@ -48,10 +48,13 @@ const fileOf = key => `${folder()}/${key.replace(/[^A-Za-z0-9_-]/g, '-')}`;
 const values = new Map(); // key → its text as it stands now
 const disk = new Map(); // key → what its file held when this run last read or wrote it (null: no file)
 const taken = new Set(); // keys the old storage has a text for (see `want`)
-const reading = new Map(); // slot → the read of its files, on its way or done
 const read = new Set(); // slots whose files were read
-const writing = new Map(); // key → the write on its way
+const reading = new Set(); // the reads on their way
+const writing = new Map(); // key → the write on its way: { work, since }
 let keeps = true;
+// A call that has not come back by then never will: the app drops the calls of a pane
+// that closes, and what another pane's call was holding must not stay held.
+const LOST_MS = 15000;
 
 const on = () => keeps && !checking();
 
@@ -65,16 +68,17 @@ export function keptAnew(on = true) {
 
 // Every read and write that is on its way has come to its end.
 export async function settled() {
-  while (reading.size > read.size || writing.size)
-    await Promise.all([...reading.values(), ...writing.values()]);
+  while (reading.size || writing.size)
+    await Promise.all([...reading, ...[...writing.values()].map(w => w.work)]);
 }
 
 // What the app's own storage holds under a key, as this copy has it. Asked in a copy's
 // own turn only (when it is made, by its clock), never after a wait: the storage a task
-// finds after one is not surely this copy's, or this mod's (LOG.md).
+// finds after one is not surely this copy's, or this mod's (LOG.md). (The app's storage
+// reads a key that is not there as undefined.)
 function old(key) {
   try {
-    return localStorage.getItem(key);
+    return localStorage.getItem(key) ?? null;
   } catch {
     return null;
   }
@@ -199,24 +203,29 @@ async function put(key, text) {
 // a mix of both), and the text as it stands when a write begins. One that fails is left
 // for the key's next change (a draft that changed is saved again a second later).
 function save(key) {
-  if (writing.has(key)) return;
-  const work = (async () => {
+  const now = writing.get(key);
+  if (now && Date.now() - now.since < LOST_MS) return;
+  const mine = { since: Date.now(), work: null };
+  writing.set(key, mine);
+  mine.work = (async () => {
     try {
-      while (want(key) !== disk.get(key)) await put(key, want(key));
+      while (writing.get(key) === mine && want(key) !== disk.get(key)) {
+        mine.since = Date.now();
+        await put(key, want(key));
+      }
     } catch {
       // Left.
     } finally {
-      writing.delete(key);
+      if (writing.get(key) === mine) writing.delete(key);
     }
   })();
-  writing.set(key, work);
 }
 
 // Reads what is kept for a conversation. A key that has no file yet has what the old
 // storage holds for it, as this copy sees it (the pane's own view has its own writes),
-// and a file from then on.
+// and a file from then on. Every caller reads for itself: a read on its way belongs to
+// the pane that asked, and goes with it.
 function open(slot) {
-  if (reading.has(slot)) return reading.get(slot);
   const keys = KINDS.map(kind => `${kind}:${slot}`);
   const was = new Map(keys.map(key => [key, old(key)]));
   const work = Promise.all(
@@ -231,8 +240,10 @@ function open(slot) {
         save(key);
       }
     })
-  ).then(() => void read.add(slot));
-  reading.set(slot, work);
+  )
+    .then(() => void read.add(slot))
+    .finally(() => reading.delete(work));
+  reading.add(work);
   return work;
 }
 

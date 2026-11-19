@@ -13,6 +13,7 @@
 //   without props), and each copy of the mod has its own view of it, as the file was
 //   when the copy was made; a write is the whole file from that view. A pane the app
 //   brings back at its start has its props' keys sorted: another text, another file.
+//   A key that is not there reads as undefined.
 // - Shared state: one for all copies, there again after a restart (`globalThis.__shared`).
 //
 // const app = appKeeps();
@@ -42,6 +43,7 @@ class Disk {
     this.busy = new Map(); // path → writes in place on their way
     this.mixed = 0;
     this.calls = []; // [name, path], in order
+    this.lost = new Set(); // calls by these names never come back (their pane closed)
   }
 
   covers(path) {
@@ -50,6 +52,7 @@ class Disk {
 
   async call(name, path) {
     this.calls.push([name, path.slice(this.root.length + 1)]);
+    if (this.lost.has(name)) await new Promise(() => {});
     await turn();
   }
 
@@ -200,8 +203,9 @@ export function appKeeps({ mod = 'my-claude' } = {}) {
         get length() {
           return view.size;
         },
-        key: i => [...view.keys()][i] ?? null,
-        getItem: key => (view.has(key) ? view.get(key) : null),
+        // (A key that is not there reads as undefined, not null as in a browser: seen.)
+        key: i => [...view.keys()][i],
+        getItem: key => view.get(key),
         setItem(key, value) {
           view.set(key, String(value));
           write();

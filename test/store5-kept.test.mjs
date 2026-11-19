@@ -11,7 +11,7 @@ import { farSide } from './stubs/far.mjs';
 import { appKeeps } from './stubs/keeps.mjs';
 import { context, holdClock } from './stubs/pane.mjs';
 
-holdClock();
+const clock = holdClock();
 const { default: MyClaude } = await import('../mod/main.js');
 const { keep, keepTabRecord, tabRecord, takeOver } =
   await import('../mod/kept.js');
@@ -113,7 +113,7 @@ test("the stand-in's storage is the app's: each copy has its own view of it, as 
     a.run(() => {
       assert.equal(
         localStorage.getItem('k2'),
-        null,
+        undefined,
         'written after this copy was made'
       );
       localStorage.setItem('k3', 'from a');
@@ -132,7 +132,7 @@ test("the stand-in's storage is the app's: each copy has its own view of it, as 
     );
     // After a start of the app a copy has what the file holds.
     app.restart();
-    app.copy().run(() => assert.equal(localStorage.getItem('k2'), null));
+    app.copy().run(() => assert.equal(localStorage.getItem('k2'), undefined));
   } finally {
     app.end();
   }
@@ -148,7 +148,7 @@ test('the stand-in gives a pane with props another storage when the app brings i
     app.restart();
     const back = app.copy(props, { restored: true });
     assert.deepEqual(Object.keys(back.props), ['cwd', 'slot']);
-    back.run(() => assert.equal(localStorage.getItem('k'), null));
+    back.run(() => assert.equal(localStorage.getItem('k'), undefined));
     // Props that are sorted as written, and a pane without props, keep their file.
     app
       .copy({ cwd: '/w', slot: 's1' })
@@ -181,6 +181,7 @@ test("two panes without props: the older one saves a draft after the newer one's
     assert.equal(a2.v.slot, slotA);
     assert.equal(a2.v.composer.text(), "the older pane's draft");
     assert.equal(app.storeWrites, 0, "nothing writes the app's own storage");
+    assert.equal(globalThis.__shared['my-claude.kept'], undefined, 'and no choice was made up');
   } finally {
     app.over();
   }
@@ -468,6 +469,39 @@ test('a file that no longer holds what this run saw there is read again and writ
     // Read already: the next pane of this conversation starts at once.
     opened('s', cx, () => (started += 1));
     assert.equal(started, 2);
+  } finally {
+    app.end();
+  }
+});
+
+test("a call the app dropped (its pane closed) holds nothing back: the next pane of the conversation starts, and its draft is written", async () => {
+  const app = appKeeps();
+  try {
+    const { opened } = await import('../mod/kept.js');
+    const cx = context();
+    cx.started = true;
+    // A pane asks for what is kept, and closes before the answer: none ever comes.
+    app.disk.lost.add('readTextFile');
+    let first = 0;
+    opened('s', cx, () => (first += 1));
+    await turns();
+    app.disk.lost.clear();
+    let second = 0;
+    opened('s', cx, () => (second += 1));
+    await turns();
+    assert.deepEqual([first, second], [0, 1]);
+    // A write on its way when its pane closed.
+    app.disk.lost.add('writeTextFile');
+    keep.setItem('draft:s', 'of the pane that closed');
+    await turns();
+    app.disk.lost.clear();
+    keep.setItem('draft:s', 'of the next pane');
+    await turns();
+    assert.equal(app.file('draft-s'), undefined, 'one write of a file at a time: not yet');
+    clock.now += 16000;
+    keep.setItem('draft:s', 'of the next pane, a moment later');
+    await turns();
+    assert.equal(app.file('draft-s'), 'of the next pane, a moment later');
   } finally {
     app.end();
   }

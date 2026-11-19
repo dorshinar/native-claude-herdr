@@ -2059,13 +2059,13 @@ defineSheets({
     body: trustSheet,
     // Answered only by a key meant for it, as a card is: no Enter in its first moment (one
     // on its way was meant for what was there before), none that is held down (the Enter
-    // that ended a message repeats past that moment: asks.js `repeat`), and typing goes
-    // to the box, where its Enter is the box's.
+    // that ended a message repeats past that moment: dropped before it comes here, as in
+    // every sheet: sheet.js `sheetKey`), and typing goes to the box, where its Enter is
+    // the box's.
     key(v, e, cx) {
       if (e.key === 'enter') {
         cx.stop_propagation();
-        const held = v.asks.repeat('enter') || Boolean(e.is_held);
-        if (enterAlone(e) && !held && Date.now() - v.sheet.shownAt >= FRESH_MS)
+        if (enterAlone(e) && Date.now() - v.sheet.shownAt >= FRESH_MS)
           cx.spawn(async cx => v.acceptTrust(cx));
         return;
       }

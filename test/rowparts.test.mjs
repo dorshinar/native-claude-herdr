@@ -27,6 +27,7 @@ const {
 const { createFinder, partsOf, search, stops } = await import('../mod/find.js');
 const { applyLines, createState } = await import('../mod/store.js');
 const { describe } = await import('../mod/tools.js');
+const { grouped } = await import('../mod/format.js');
 const { foldRuns, recentRows, rowElement, toolRow, turnFooter } =
   await import('../mod/transcript.js');
 
@@ -762,7 +763,7 @@ test('pages: "show more" adds 100 lines at each click, down to the last line', (
     const count = d => d.said.filter(s => s.startsWith(`${word} `) && s.endsWith(' here')).length;
     let d = drawing(v, row);
     assert.equal(count(d), cap, name);
-    assert.equal(d.said.includes(`Show 100 more lines (${2000 - cap - 100} left)`), true, name);
+    assert.equal(d.said.includes(`Show 100 more lines (${grouped(2000 - cap)} not shown)`), true, name);
     assert.equal(d.click(less), null, `${name}: nothing to fold yet`);
     d.click(more)({}, cx);
     d = drawing(v, row);
@@ -791,7 +792,7 @@ test('pages: "show more" adds 100 lines at each click, down to the last line', (
     assert.equal(d.said.includes(`${word} 0 here`), false, name);
     // What folded away is a click back, a page at a time.
     const folded = 2000 - count(d);
-    assert.equal(d.said.includes(`Show 100 lines before (lines 1–${folded} are folded away)`), true, name);
+    assert.equal(d.said.includes(`Show 100 lines before (lines 1–${grouped(folded)} not shown)`), true, name);
     d.click(before)({}, cx);
     d = drawing(v, row);
     assert.equal(d.said.includes(`${word} ${folded - 100} here`), true, name);
@@ -950,7 +951,7 @@ test('pages: search results past the first ones come 50 at a time, all of them',
   const count = d => d.said.filter(s => /^Result number \d+\.$/.test(s)).length;
   let d = drawing(v, row);
   assert.equal(count(d), 10);
-  assert.equal(d.said.includes('Show 50 more results (70 left)'), true);
+  assert.equal(d.said.includes('Show 50 more results (120 not shown)'), true);
   d.click(`${ids.all(block)}:more`)({}, cx);
   d = drawing(v, row);
   assert.equal(count(d), 60);

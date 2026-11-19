@@ -3,7 +3,7 @@ import { h_flex, v_flex } from 'gpui-base';
 // elements; what is open, what is cached and what a click does belong to the view (`v`).
 import { div, image } from 'gpui-kit';
 
-import { cost, duration, endTrimmed, oneLine, plural, tokens } from './format.js';
+import { cost, duration, endTrimmed, grouped, oneLine, plural, tokens } from './format.js';
 import { highlight, languageOf, tokenColor } from './highlight.js';
 import { figureRuns } from './markdown.js';
 import { mermaidBlock } from './mermaid.js';
@@ -61,18 +61,30 @@ const isOpen = (v, id, fallback) =>
 // "show more" (the count is kept where the folds are; rowparts.js `pagesOpen` reads it),
 // from line `start` up to but not `shown`: at most `window` at once (rowparts.js
 // `shownRange`), so that no block, however far it is paged, costs a frame more than that.
+// `back`: how many lines the page before brings back.
 // `folds`: paged far enough, the block's first lines fold away: its lines are drawn a
 // page to a box (`inPages`), and `room` px are kept over the first one drawn (`keepRoom`).
-function paged(v, id, total, cap, { page = CAPS.page, window = CAPS.window } = {}) {
+// Not where the lines scroll in a box of their own (`room: false`: a permission card).
+// The paging lines are `pagerTop` and `pager`: the transcript's rows and the cards page
+// with these, in the same words.
+export function paged(
+  v,
+  id,
+  total,
+  cap,
+  { page = CAPS.page, window = CAPS.window, room: keeps = true } = {}
+) {
   const name = ids.all(id);
   const more = { after: cap, page, window };
   const pages = pagesOpen(isOpen(v, name, false));
   const { start, end } = shownRange(more, pages);
   const shown = Math.min(total, end);
   const from = Math.min(start, shown);
-  const folds = total > 0 && shownRange(more, pagesFor(more, total - 1)).start > 0 ? more : null;
+  const back = from - Math.min(from, shownRange(more, pages - 1).start);
+  const folds =
+    keeps && total > 0 && shownRange(more, pagesFor(more, total - 1)).start > 0 ? more : null;
   const room = folds && from ? roomOver(v, name, pages) : 0;
-  return { pages, total, cap, page, shown, start: from, folds, room };
+  return { pages, total, cap, page, shown, start: from, back, folds, room };
 }
 
 // The box a line of a block is drawn in: the lines that show folded are the first, each
@@ -351,8 +363,9 @@ const pagesTo = (v, name, to, folds = null) => (_e, cx) => {
 };
 
 // Over a block whose first lines have folded away (it was paged past what is drawn at
-// once): a line that brings the page before back.
-function pagerTop(el, v, id, { pages, page, start, folds, room }) {
+// once): a line that brings the page before back. `warn`: what says that lines are not
+// shown is in the warning colour (a card asks about those lines too).
+export function pagerTop(el, v, id, { pages, start, back, folds, room }, { warn = false } = {}) {
   if (!start) return el;
   const name = ids.all(id);
   // The room kept for what folded away (`keepRoom`), less this line's own height.
@@ -369,16 +382,21 @@ function pagerTop(el, v, id, { pages, page, start, folds, room }) {
           .pt(5)
           .text_size(SIZE.tiny)
           .text_color(v.t.dim)
-          .child(`Lines 1–${start} are folded away.`)
+          .child(`Lines 1–${grouped(start)} are not shown.`)
       )
     )
     .child(
       more(
         v,
         name,
-        `Show ${plural(Math.min(page, start), 'line')} before (lines 1–${start} are folded away)`,
+        `Show ${plural(back, 'line')} before (lines 1–${grouped(start)} not shown)`,
         true,
-        { name: `${name}:before`, onClick: pagesTo(v, name, pages - 1, folds), under: true }
+        {
+          name: `${name}:before`,
+          onClick: pagesTo(v, name, pages - 1, folds),
+          under: true,
+          tone: warn ? v.t.warn : null,
+        }
       )
     );
 }
@@ -386,16 +404,25 @@ function pagerTop(el, v, id, { pages, page, start, folds, room }) {
 // Under a block longer than what shows of it: a line that shows a page more, a line that
 // folds it back. Each has a name of its own: as one element with one name, the click on
 // "more" under an open block folded it, and the lines past the first page were never seen.
-function pager(el, v, id, { pages, total, cap, page, shown, folds }, word = 'line') {
+export function pager(
+  el,
+  v,
+  id,
+  { pages, total, cap, page, shown, folds },
+  word = 'line',
+  { warn = false } = {}
+) {
   const name = ids.all(id);
   const set = to => pagesTo(v, name, to, folds);
   let out = el;
   if (total > shown) {
-    const next = Math.min(page, total - shown);
-    const left = total - shown - next;
+    const hidden = total - shown;
+    const next = Math.min(page, hidden);
+    const says = hidden > next ? ` (${grouped(hidden)} not shown)` : '';
     out = out.child(
-      more(v, name, `Show ${plural(next, `more ${word}`)}${left > 0 ? ` (${left} left)` : ''}`, false, {
+      more(v, name, `Show ${plural(next, `more ${word}`)}${says}`, false, {
         onClick: set(pages + 1),
+        tone: warn ? v.t.warn : null,
       })
     );
   }
@@ -405,7 +432,13 @@ function pager(el, v, id, { pages, total, cap, page, shown, folds }, word = 'lin
 }
 
 // `under`: the line stands over what it belongs to, and is ruled off below.
-function more(v, id, label, opened, { name = `${id}:more`, onClick = null, under = false } = {}) {
+function more(
+  v,
+  id,
+  label,
+  opened,
+  { name = `${id}:more`, onClick = null, under = false, tone = null } = {}
+) {
   const t = v.t;
   return h_flex()
     .id(name)
@@ -416,7 +449,7 @@ function more(v, id, label, opened, { name = `${id}:more`, onClick = null, under
     .gap(5)
     .cursor_pointer()
     .text_size(SIZE.tiny)
-    .text_color(t.muted)
+    .text_color(tone ?? t.muted)
     .when(under, el => el.border_b(1))
     .when(!under, el => el.border_t(1))
     .border_color(t.line)

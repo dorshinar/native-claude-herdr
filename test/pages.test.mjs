@@ -84,7 +84,7 @@ test('wired: a find in lines that folded away above brings them back, then puts 
   d.draw();
   assert.equal(said(d).includes('line 1999 of it'), true);
   assert.equal(said(d).includes('the needle is here'), false);
-  assert.equal(said(d).includes('Show 100 lines before (lines 1–1010 are folded away)'), true);
+  assert.equal(said(d).includes('Show 100 lines before (lines 1–1,010 not shown)'), true);
   await d.command('find:the needle');
   d.run(400);
   assert.equal(said(d).includes('the needle is here'), true);

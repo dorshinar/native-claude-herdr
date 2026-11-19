@@ -472,6 +472,8 @@ export class Quote {
       copy: copy?.length ?? null,
       waiting: Boolean(this.wait),
       watching: Boolean(this.clock),
+      // Copy on select: 'on', 'off', or what the system said when the key was not sent.
+      auto: !selectCopies() ? 'off' : cannot ? `cannot: ${cannot}` : 'on',
     };
   }
 

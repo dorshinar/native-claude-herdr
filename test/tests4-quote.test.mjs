@@ -388,7 +388,8 @@ test('quote: /quote auto presses no key while another window is in front, and do
     delete globalThis.__window;
   }
   assert.equal(keys.length, 0);
-  assert.match(v.error, /^Selecting text in a message copies it/);
+  // (No line for errors: what was done is said as a success, test/quote7-pane.test.mjs.)
+  assert.equal(v.error, null);
 });
 
 test('quote: on a Mac, what the system said without its number still names Automation as what to allow', async () => {

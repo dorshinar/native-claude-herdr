@@ -2816,7 +2816,11 @@ export default class MyClaude extends View {
           )
       );
     // Around it, the key context of the pane's own bound keys (keyboard.js `keyed`): the
-    // root's own context is the agent keys'.
-    return this.keyboard.keyed('pane', div().size_full()).child(root);
+    // root's own context is the agent keys'. (With an id: while the pane's outermost
+    // element had none, the first frame that drew something new after a press on a
+    // message's text (the Quote hint, a card's "Ctrl+G" line) lost what the kit's text
+    // held: its selection, and the keyboard, which was nowhere until the next click. Seen
+    // in the sandbox with real keys, app 0.1.16.)
+    return this.keyboard.keyed('pane', div().id(`${this.key}-keys`).size_full()).child(root);
   }
 }

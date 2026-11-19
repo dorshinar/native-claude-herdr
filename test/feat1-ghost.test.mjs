@@ -88,43 +88,37 @@ async function box() {
     return cx.notified - before;
   };
   const drawn = () => elements(c.render(v.t));
-  // The ghost's own words: [what stands for the typed text, the dim words].
+  // The ghost's line: [its copy of the typed text, the dim words after it].
   const ghost = () => {
     const el = drawn().find(e =>
       e.calls.some(([n, a]) => n === 'id' && a[0] === `${v.key}-ghost`)
     );
     if (!el) return null;
-    const words = [];
-    const visit = e => {
-      for (const [name, args] of e.calls) {
-        if (name !== 'child') continue;
-        if (typeof args[0] === 'string') words.push(args[0]);
-      }
-    };
-    for (const e of drawn())
-      if (
-        e.calls.some(
-          ([n, a]) => n === 'id' && String(a[0]).startsWith(`${v.key}-ghost-`)
-        )
-      )
-        visit(e);
-    return words;
+    const line = el.calls.find(([n, a]) => n === 'child' && typeof a[0] === 'string')[1][0];
+    assert.ok(line.startsWith(c.text()), line);
+    return [c.text(), line.slice(c.text().length)];
   };
   return { v, cx, c, type, ghost };
 }
 
-test('ghost: drawn over the box after a copy of the text that does not show; the text stays what was typed', async () => {
+test('ghost: one dim line under the field, the text and then the words; the text stays what was typed', async () => {
   const { v, c, type, ghost } = await box();
   type('/cd ');
   assert.deepEqual(ghost(), ['/cd ', '<folder>']);
   assert.equal(c.text(), '/cd ');
-  // The copy of the typed text takes its room and shows nothing.
-  const copy = elements(c.render(v.t)).find(e =>
-    e.calls.some(([n, a]) => n === 'id' && a[0] === `${v.key}-ghost-typed`)
+  // One run of text, so the words begin exactly where the typed text ends; drawn before
+  // the field, whose own text covers the copy; and a hint longer than the box ends in
+  // "…" where the box does.
+  const all = elements(c.render(v.t));
+  const has = (e, id) => e.calls.some(([n, a]) => n === 'id' && a[0] === id);
+  const line = all.find(e => has(e, `${v.key}-ghost`));
+  const names = line.calls.map(([n]) => n);
+  assert.deepEqual(line.calls.find(([n]) => n === 'text_color')[1], [v.t.dim]);
+  assert.ok(names.includes('truncate') && names.includes('absolute'));
+  assert.ok(
+    all.indexOf(line) < all.findIndex(e => has(e, `${v.key}-field`)),
+    'under the field: drawn before it'
   );
-  assert.deepEqual(copy.calls.find(([n]) => n === 'text_color')[1], [
-    '#00000000',
-  ]);
   type('/cd s');
   assert.equal(ghost(), null);
   type('/model');

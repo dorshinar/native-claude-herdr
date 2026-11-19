@@ -1430,27 +1430,26 @@ export class Composer {
       .when(list.length > 0, el => el.content(this.options(t, list, onPick)));
   }
 
-  // The words after a command, in the box: laid over the text field, in its font and
-  // size, after a copy of the typed text that does not show. (The field has a placeholder
-  // only for an empty box and says nothing of where its text ends: the copy takes the
-  // text's room, so the words begin where it ends.) It takes no click: it has nothing to
-  // hear one with, and the field under it gets them all.
+  // The words after a command, in the box: one dim line under the text field, in its
+  // font and size, of the typed text and then the words. (The field has a placeholder
+  // only for an empty box and says nothing of where its text ends.) The field has no
+  // background, and its own text covers the line's copy of it: one run of text, so the
+  // words begin exactly where the typed text ends (after a copy in a box of its own
+  // they began up to a pixel later), and a hint longer than the box ends in "…" at the
+  // box's edge. Under the field it takes no click either.
   ghostLine(t, ghost) {
     const v = this.v;
-    return h_flex()
+    return div()
       .id(`${v.key}-ghost`)
       .absolute()
       .top(0)
       .left(0)
       .w_full()
-      .overflow_hidden()
-      .whitespace_nowrap()
+      .truncate()
       .text_size(SIZE.text)
+      .text_color(t.dim)
       .when(this.mode === 'slash', el => el.font_family(v.font))
-      .child(
-        div().id(`${v.key}-ghost-typed`).flex_none().text_color('#00000000').child(this.text())
-      )
-      .child(div().id(`${v.key}-ghost-words`).flex_none().text_color(t.dim).child(ghost));
+      .child(`${this.text()}${ghost}`);
   }
 
   render(t) {
@@ -1618,9 +1617,8 @@ export class Composer {
             div()
               .flex_1()
               .min_w(0)
-              .when(Boolean(ghost), el => el.relative())
+              .when(Boolean(ghost), el => el.relative().child(this.ghostLine(t, ghost)))
               .child(field)
-              .when(Boolean(ghost), el => el.child(this.ghostLine(t, ghost)))
           )
       )
       .child(

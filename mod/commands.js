@@ -577,7 +577,11 @@ const words = send => (v, _arg, cx) =>
     if (!v.composer.plain())
       v.error = 'Not sent: press Enter in the pane for a command or a shell line';
     else if (v.session.state.asks.length && !v.composer.empty())
-      v.error = 'Not sent: answer what Claude asks in the pane first';
+      // (The line goes with the card it speaks of.)
+      v.errorWhile(
+        'Not sent: answer what Claude asks in the pane first',
+        () => v.session.state.asks.length > 0
+      );
     else return send(v, cx);
     return undefined;
   });

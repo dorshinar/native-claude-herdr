@@ -84,6 +84,8 @@ export function createState() {
     returned: [], // queued messages that were cancelled, in order: the box takes them out
     background: [], // the process's background work (whole set each time it changes)
     requests: new Map(), // request id → subtype of what was asked (answers are read by it)
+    wanted: new Map(), // request id → the mode or model that request asked for
+    settled: {}, // { mode, model }: the daemon's id of the newest request whose answer was read
     limitsSaid: {}, // rate limit window → the status last announced for it
     toastsCut: 0, // toasts dropped from the front of `toasts` (a reader counts from here)
     skillCall: null, // the Skill call whose result came last: its words follow
@@ -1730,6 +1732,47 @@ export function reopenAsk(state, ask) {
   return true;
 }
 
+// A mode or a model, asked for and then confirmed, when several requests are out at once
+// (three quick presses of Shift+Tab) and each is read here twice: as the pane says it at
+// once (`mine`: its own request; its answer names the daemon's id for the same request
+// in `same_as`) and as the log brings the daemon's copy. What is shown is the last pick,
+// until that pick's own answer: so the pending value is set by the pane's own request
+// always, by another's (a second pane, the log read back) only when nothing is pending
+// and nothing newer was answered; and it is cleared by the answer to the request that set
+// it, no other. What is confirmed is the answer Claude Code gave last: the daemon numbers
+// its requests in the order it wrote them ("mc-<start>-<n>"), and an answer read after a
+// newer one, or a second time, changes nothing.
+const PENDING = { mode: 'pendingMode', model: 'pendingModel' };
+const numbered = id => {
+  const m = /^mc-(\d+)-(\d+)$/.exec(id ?? '');
+  return m ? [Number(m[1]), Number(m[2])] : null;
+};
+// (An id of another make says nothing of the order: taken as newer, as it always was.)
+function newer(id, than) {
+  const a = numbered(id);
+  const b = numbered(than);
+  return !a || !b || a[0] > b[0] || (a[0] === b[0] && a[1] > b[1]);
+}
+
+function asks(state, what, d, value) {
+  const s = state.session;
+  state.wanted.set(d.request_id, value);
+  if (!d.mine && (s[PENDING[what]] != null || !newer(d.request_id, state.settled[what]))) return;
+  s[PENDING[what]] = value;
+  s[`${PENDING[what]}By`] = d.request_id;
+}
+
+// True when this answer is to be read: the first copy of the newest answer so far.
+function answers(state, what, resp) {
+  const s = state.session;
+  state.wanted.delete(resp.request_id);
+  if (s[`${PENDING[what]}By`] === resp.request_id) s[PENDING[what]] = s[`${PENDING[what]}By`] = null;
+  const id = resp.same_as ?? resp.request_id;
+  if (!newer(id, state.settled[what])) return false;
+  if (numbered(id)) state.settled[what] = id;
+  return true;
+}
+
 function controlResponse(state, resp) {
   const r = resp.response;
   const answered = resp.subtype === 'success' && r && typeof r === 'object';
@@ -1746,8 +1789,8 @@ function controlResponse(state, resp) {
   // the one before stands. The pane says its own request and what came of it through
   // `apply`, in the log's words, so this holds before the log's copy arrives too.
   if (asked === 'set_model') {
-    const wanted = state.session.pendingModel;
-    state.session.pendingModel = null;
+    const wanted = state.wanted.get(resp.request_id);
+    if (!answers(state, 'model', resp)) return;
     // An answer that names no model leaves the one asked for; a failure can name the model
     // in force too ("set_model failed" can follow a switch that was applied).
     const model =
@@ -1765,8 +1808,8 @@ function controlResponse(state, resp) {
     return;
   }
   if (asked === 'set_permission_mode') {
-    const wanted = state.session.pendingMode;
-    state.session.pendingMode = null;
+    const wanted = state.wanted.get(resp.request_id);
+    if (!answers(state, 'mode', resp)) return;
     if (resp.subtype !== 'success') {
       // Auto mode refused for what the session is (its model, its account, its settings):
       // kept with the model it was refused under, so that it is not offered again (`autoOff`).
@@ -1897,11 +1940,15 @@ function fromPane(state, d, at) {
     // What was asked, so the answer is read for what it is.
     if (d.request_id && req.subtype) {
       state.requests.set(d.request_id, req.subtype);
-      if (state.requests.size > 200) state.requests.delete(state.requests.keys().next().value);
+      if (state.requests.size > 200) {
+        const oldest = state.requests.keys().next().value;
+        state.requests.delete(oldest);
+        state.wanted.delete(oldest);
+      }
     }
     // (The default model is asked for as no model at all.)
-    if (req.subtype === 'set_model') state.session.pendingModel = req.model ?? 'default';
-    if (req.subtype === 'set_permission_mode') state.session.pendingMode = req.mode ?? null;
+    if (req.subtype === 'set_model') asks(state, 'model', d, req.model ?? 'default');
+    if (req.subtype === 'set_permission_mode') asks(state, 'mode', d, req.mode ?? null);
     if (req.subtype === 'interrupt') state.run.stopping = true;
   }
 }
@@ -1927,8 +1974,8 @@ function gone(state, at, unseen = false) {
   state.asks = [];
   state.waiting.clear();
   // Nothing is pending for a process that is gone, and what it refused the next may take.
-  state.session.pendingMode = null;
-  state.session.pendingModel = null;
+  state.session.pendingMode = state.session.pendingModeBy = null;
+  state.session.pendingModel = state.session.pendingModelBy = null;
   state.session.autoRefused = null;
   for (const tool of state.tools.values()) {
     if (
@@ -1969,6 +2016,7 @@ function fromBridge(state, d, at) {
     case 'spawn':
       run.state = 'starting';
       run.spawnedAt = at; // a sheet that waited for a running Claude Code asks again
+      state.settled = {}; // (its daemon may count its requests from the start again)
       run.untrusted = null;
       run.untrustedRoot = null;
       run.handedOff = null;

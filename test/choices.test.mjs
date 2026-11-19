@@ -186,3 +186,32 @@ test('the walk through the modes offers auto only where the model in use takes i
   assert.deepEqual(await fresh('default'), ['default']);
   assert.deepEqual(await fresh('opus'), ['auto']);
 });
+
+test('three quick presses of Shift+Tab from "accept edits" ask for plan, bypass and "ask first", and "ask first" it is, the log\'s copies arriving as they may', async () => {
+  const far = farSide({ control: { set_permission_mode: request => ({ mode: request.mode }) } });
+  const { v, cx } = await realPane();
+  const s = v.session.state;
+  apply(s, { s: 1, t: 1, k: 'c', d: { type: 'system', subtype: 'init', permissionMode: 'acceptEdits' } });
+  const shown = () => texts(v.composer.render(v.t));
+  const logged = (k, d) => apply(s, { s: s.seq + 1, t: 1, k, d });
+  const copy = (n, mode) => ({ type: 'control_request', request_id: `mc-1-${n}`, request: { subtype: 'set_permission_mode', mode } });
+  const answer = (n, mode) => ({ type: 'control_response', response: { subtype: 'success', request_id: `mc-1-${n}`, response: { mode } } });
+  // Before any answer is back, and with the log's copy of the first request in between.
+  const presses = [v.composer.cycleMode(cx), v.composer.cycleMode(cx)];
+  logged('u', copy(1, 'plan'));
+  presses.push(v.composer.cycleMode(cx));
+  assert.ok(shown().includes('ask'), shown().join(' | '));
+  await Promise.all(presses);
+  assert.deepEqual(
+    far.asked.filter(a => a.op === 'control').map(a => a.request.mode),
+    ['plan', 'bypassPermissions', 'default']
+  );
+  assert.deepEqual([s.session.mode, s.session.pendingMode], ['default', null]);
+  // The rest of the log's copies come after the pane's own answers: nothing moves.
+  for (const line of [answer(1, 'plan'), copy(2, 'bypassPermissions'), answer(2, 'bypassPermissions'), copy(3, 'default'), answer(3, 'default')]) {
+    logged(line.type === 'control_request' ? 'u' : 'c', line);
+    assert.ok(shown().includes('ask'), `${JSON.stringify(line)}: ${shown().join(' | ')}`);
+  }
+  assert.deepEqual([s.session.mode, s.session.pendingMode], ['default', null]);
+  assert.equal(v.error, null);
+});

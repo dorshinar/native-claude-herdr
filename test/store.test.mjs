@@ -1154,3 +1154,132 @@ test('the recorded signals: every one is read, none is left as unknown', () => {
   assert.equal(said.filter(line => line.startsWith('Moving the fir')).length, 1);
   assert.ok(said.includes('Goal met: the migration runs clean'));
 });
+
+// -- a mode picked several times in quick succession ---------------------------------------------------
+
+// Every order in which a set of events can arrive, given what must come before what
+// (`after[x]`: the events that come before x).
+function orders(events, after) {
+  const out = [];
+  const walk = (done, left) => {
+    if (!left.length) return void out.push(done);
+    for (const e of left)
+      if ((after[e] ?? []).every(b => done.includes(b)))
+        walk([...done, e], left.filter(x => x !== e));
+  };
+  walk([], events);
+  return out;
+}
+
+test('three quick Shift+Tab presses from "accept edits" end in "ask first", and the indicator shows the last pick all along, in every order of echoes and answers', async () => {
+  const { nextMode } = await import('../mod/input.js');
+  // What happens for each press: the pane says its own request to the store at once (P);
+  // the daemon's answer comes back to the pane (A), which says it to the store; and the
+  // log brings the daemon's copy of the request (L) and of the answer (LA), numbered
+  // there in the order Claude Code got them.
+  const events = ['P1', 'P2', 'P3', 'A1', 'A2', 'A3', 'L1', 'L2', 'L3', 'LA1', 'LA2', 'LA3'];
+  const after = {
+    P2: ['P1'], P3: ['P2'],
+    A1: ['P1'], A2: ['P2'], A3: ['P3'],
+    L1: ['P1'], L2: ['P2', 'L1'], L3: ['P3', 'L2'],
+    LA1: ['L1'], LA2: ['L2', 'LA1'], LA3: ['L3', 'LA2'],
+  };
+  const all = orders(events, after);
+  assert.ok(all.length > 1000, String(all.length));
+  for (const named of [true, false]) {
+    for (const order of all) {
+      const state = createState();
+      feed(state, { type: 'system', subtype: 'init', permissionMode: 'acceptEdits' });
+      const asked = [];
+      let picked = 'acceptEdits';
+      for (const event of order) {
+        const n = Number(event.at(-1));
+        const answer = named ? { mode: asked[n - 1] } : {};
+        if (event[0] === 'P') {
+          picked = nextMode(shownMode(state), { bypass: true });
+          asked.push(picked);
+          const request = { subtype: 'set_permission_mode', mode: picked };
+          feed(state, { type: 'control_request', request_id: `pane-${n}`, request, mine: true }, 'u');
+        } else if (event[0] === 'A')
+          feed(state, {
+            type: 'control_response',
+            response: { subtype: 'success', request_id: `pane-${n}`, same_as: `mc-1-${n + 4}`, response: answer },
+          });
+        else if (event.startsWith('LA'))
+          feed(state, {
+            type: 'control_response',
+            response: { subtype: 'success', request_id: `mc-1-${n + 4}`, response: answer },
+          });
+        else
+          feed(
+            state,
+            { type: 'control_request', request_id: `mc-1-${n + 4}`, request: { subtype: 'set_permission_mode', mode: asked[n - 1] } },
+            'u'
+          );
+        assert.equal(shownMode(state), picked, `${order.join(' ')}: after ${event}`);
+      }
+      assert.deepEqual(asked, ['plan', 'bypassPermissions', 'default'], order.join(' '));
+      assert.deepEqual([state.session.mode, state.session.pendingMode], ['default', null], order.join(' '));
+    }
+  }
+});
+
+test('a mode asked for from elsewhere (another pane, the log read back) shows as pending until its answer; an answer read twice, or after a later one, changes nothing', () => {
+  const state = createState();
+  feed(state, { type: 'system', subtype: 'init', permissionMode: 'default' });
+  const ask = (id, mode) => feed(state, { type: 'control_request', request_id: id, request: { subtype: 'set_permission_mode', mode } }, 'u');
+  const answer = (id, mode, more = {}) =>
+    feed(state, { type: 'control_response', response: { subtype: 'success', request_id: id, response: { mode }, ...more } });
+  ask('mc-1-3', 'plan');
+  assert.equal(shownMode(state), 'plan');
+  assert.equal(state.session.mode, 'default');
+  answer('mc-1-3', 'plan');
+  assert.deepEqual([state.session.mode, state.session.pendingMode], ['plan', null]);
+  // A later request and its answer, then the earlier answer once more: the later stands.
+  ask('mc-1-5', 'acceptEdits');
+  answer('mc-1-5', 'acceptEdits');
+  answer('mc-1-3', 'plan');
+  assert.equal(shownMode(state), 'acceptEdits');
+  // Nor does the earlier request, read again, show as pending.
+  ask('mc-1-3', 'plan');
+  assert.equal(shownMode(state), 'acceptEdits');
+  // Claude Code started again: its daemon counts from the start, and is believed.
+  feed(state, { type: 'spawn', cwd: '/w' }, 'b');
+  ask('mc-1-1', 'plan');
+  answer('mc-1-1', 'plan');
+  assert.equal(shownMode(state), 'plan');
+});
+
+test('a model picked twice in quick succession: the second pick is shown until its own answer, whichever answer comes first', () => {
+  for (const first of ['A1', 'A2']) {
+    const state = createState();
+    feed(state, { type: 'system', subtype: 'init', model: 'claude-old-1' });
+    const pick = (n, model) =>
+      feed(state, { type: 'control_request', request_id: `pane-${n}`, request: { subtype: 'set_model', model }, mine: true }, 'u');
+    const answered = (n, model) =>
+      feed(state, {
+        type: 'control_response',
+        response: { subtype: 'success', request_id: `pane-${n}`, same_as: `mc-1-${n}`, response: { model } },
+      });
+    pick(1, 'opus');
+    pick(2, 'haiku');
+    assert.equal(state.session.pendingModel, 'haiku');
+    const answers = { A1: () => answered(1, 'claude-opus-9'), A2: () => answered(2, 'claude-haiku-9') };
+    answers[first]();
+    assert.equal(state.session.pendingModel, first === 'A2' ? null : 'haiku', first);
+    answers[first === 'A1' ? 'A2' : 'A1']();
+    assert.deepEqual([state.session.model, state.session.pendingModel], ['claude-haiku-9', null], first);
+  }
+});
+
+test('the kinds of the last two hundred requests are kept, no more: an answer to one older than that says nothing about the session', () => {
+  const state = createState();
+  feed(state, { type: 'system', subtype: 'init', permissionMode: 'default' });
+  feed(state, { type: 'control_request', request_id: 'old', request: { subtype: 'set_permission_mode', mode: 'plan' } }, 'u');
+  for (let n = 0; n < 200; n += 1)
+    feed(state, { type: 'control_request', request_id: `usage-${n}`, request: { subtype: 'get_context_usage' } }, 'u');
+  assert.equal(state.requests.size, 200);
+  assert.equal(state.wanted.size, 0);
+  feed(state, { type: 'control_response', response: { subtype: 'success', request_id: 'old', response: { mode: 'plan' } } });
+  assert.equal(state.session.mode, 'default');
+});

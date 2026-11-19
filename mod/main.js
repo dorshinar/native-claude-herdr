@@ -1164,7 +1164,8 @@ export default class MyClaude extends View {
     const state = this.session.state;
     const id = `pane-${newUuid()}`;
     this.error = null; // (what an earlier try said is not left above this one's answer)
-    apply(state, { k: 'u', d: { type: 'control_request', request_id: id, request } });
+    // (`mine`: the person's pick in this pane, as against the log's copy of a request.)
+    apply(state, { k: 'u', d: { type: 'control_request', request_id: id, request, mine: true } });
     cx.notify();
     const got = await this.session.ask(request, { wait, wake: true });
     const response =
@@ -1175,6 +1176,8 @@ export default class MyClaude extends View {
     // in a word: the store keeps both.)
     if (got.model) response.model = got.model;
     if (got.code) response.error_code = got.code;
+    // (The daemon's name for this request: the log's copy of the answer is the same one.)
+    if (got.id) response.same_as = got.id;
     apply(state, { k: 'c', d: { type: 'control_response', response } });
     return got;
   }

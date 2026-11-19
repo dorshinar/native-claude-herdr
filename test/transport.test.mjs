@@ -167,7 +167,8 @@ const answer = response => ({ ok: true, request_id: 'r', response: { subtype: 's
 
 test('ask: an answer is { ok, data }', async () => {
   const calls = farSide({ status: {}, send: answer({ mode: 'plan' }) });
-  assert.deepEqual(await session().ask({ subtype: 'get_status' }), { ok: true, data: { mode: 'plan' } });
+  // (`id`: the daemon's name for the request, as its reply gives it.)
+  assert.deepEqual(await session().ask({ subtype: 'get_status' }), { ok: true, data: { mode: 'plan' }, id: 'r' });
   assert.deepEqual(calls.filter(c => c !== 'boot'), ['send']);
   // An answer with nothing in it is still an answer.
   farSide({ status: {}, send: { ok: true, response: { subtype: 'success' } } });
@@ -245,6 +246,7 @@ test('ask: a sleeping conversation is left asleep, and woken only when told to',
   assert.deepEqual(await session().ask({ subtype: 'set_model' }, { wake: true }), {
     ok: true,
     data: { fine: true },
+    id: 'r',
   });
   assert.deepEqual(woken.filter(c => c !== 'boot'), ['send', 'ensure', 'send']);
 });

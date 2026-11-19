@@ -49,7 +49,7 @@ export function farSide({
   // `tails`: the reads of the log that were asked for; `hc`: herdr-core's commands;
   // `on`: the machine each call of any kind was run on (null: this computer), in order.
   // `waits`: how long the app was told to let each read of the log run (ms).
-  const far = { asked: [], tails: [], waits: [], hc: [], on: [], daemon };
+  const far = { asked: [], tails: [], waits: [], hc: [], on: [], daemon, requests: 0 };
   const out = value => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
   // What the bridge's own verbs answer when there is nothing to tell. A verb the bridge
   // does not have prints its usage and exits 2, as the real one does.
@@ -114,16 +114,19 @@ export function farSide({
         const said = answer(control, cmd.request?.subtype, cmd.request);
         if (said === LOST) return new Promise(() => {});
         if (said === TIMEOUT) passes((cmd.wait ?? 0) * 1000);
+        // (The daemon numbers its requests to Claude Code, and names the number.)
+        const request_id = `mc-1-${(far.requests += 1)}`;
         if (said === TIMEOUT || said === ENDED)
           return out({
             ok: true,
-            request_id: 'r',
+            request_id,
             response: null,
             timeout: true,
           });
         if (said?.refused)
           return out({
             ok: true,
+            request_id,
             response: {
               subtype: 'error',
               error: said.refused,
@@ -132,6 +135,7 @@ export function farSide({
           });
         return out({
           ok: true,
+          request_id,
           response: { subtype: 'success', response: said ?? {} },
         });
       }

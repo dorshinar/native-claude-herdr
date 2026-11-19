@@ -895,12 +895,14 @@ export class Session {
         error: ended ? 'Claude Code ended before it answered' : 'Claude Code did not answer in time',
       };
     }
+    // (`id`: the daemon's name for the request. The log brings the same answer under it.)
+    const named = reply.request_id ? { id: reply.request_id } : {};
     if (r.subtype === 'error') {
-      const failed = { error: r.error ?? 'refused', code: r.error_code ?? null };
+      const failed = { error: r.error ?? 'refused', code: r.error_code ?? null, ...named };
       // (set_model only: the model in force as of this answer.)
       return r.model ? { ...failed, model: r.model } : failed;
     }
-    return { ok: true, data: r.response ?? {} };
+    return { ok: true, data: r.response ?? {}, ...named };
   }
 
   // One of the bridge's one-shot commands on Claude's machine (sessions, files, prompts,

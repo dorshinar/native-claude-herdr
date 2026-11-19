@@ -1386,8 +1386,11 @@ export default class MyClaude extends View {
 
   // Whether a scripted command that changes, sends or ends something is this pane's to
   // carry out: yes when it is the tab's only native pane, else only with the keyboard in it.
+  // A pane that does not know its tab (a recorded conversation never learns it) counts
+  // the panes of the tab being shown: a command reaches only those. (It counted every
+  // pane of the mod in the app, and with two open anywhere a command was ignored.)
   aloneOrFocused() {
-    const tab = this.p?.tab;
+    const tab = this.p?.tab ?? this.tabShown();
     const copies = panes().filter(x => x.mod === MOD && (!tab || x.tab === tab)).length;
     return copies <= 1 || this.hasKeyboard();
   }

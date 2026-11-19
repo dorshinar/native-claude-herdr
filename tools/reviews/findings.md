@@ -567,4 +567,5 @@ Facts: `hc server status` starts a stopped core; `hc machine add --via 'sh -c' -
 [-] 3P5b the card's body as a view of its own (3F5): not done on purpose: a blank box on an approval surface needs a watchdog first; the smaller page (50 lines) brought an open card to 3,000-5,200 kit calls a frame
 Found live and fixed by it: with two calls asked back to back the second card needed Enter twice (Asks.respond).
 Facts: in LOG.md.
+[ ] DOR-4 "the option to immediately send a queued message like in claude": the terminal's send now (ctrl+enter, ctrl+x ctrl+s; "Queued · ctrl+enter send now"; a click on the waiting message): control `interrupt` with send_now: true and message_uuid (capability interrupt_send_now_v1); builder feat2
 

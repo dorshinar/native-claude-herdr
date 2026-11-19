@@ -123,3 +123,39 @@ test('4P4 read back, the result that came later is the call\'s answer, and no ne
   });
   assert.deepEqual(state.items.map(item => item.kind), ['tool']);
 });
+
+// 5M3
+test('a result that came later and failed is the call\'s error: its row says so, and does not read as an answer that worked', () => {
+  const told = (status, result) => `<task-notification>
+<tool-use-id>call</tool-use-id>
+<task-type>tool_call</task-type>
+<status>${status}</status>
+<summary>The WebFetch call ${status}.</summary>
+<result>
+${result}
+</result>
+</task-notification>`;
+  for (const [status, result, state, isError] of [
+    ['failed', 'Request failed with status code 503', 'error', true],
+    ['completed', 'It is a page about scroll handles.', 'done', false],
+  ]) {
+    const row = steppedAside('WebFetch', { url: 'https://example.com/a', prompt: 'What is it?' });
+    const s = createState();
+    s.tools.set('call', row);
+    s.items.push(row);
+    apply(s, {
+      s: 9,
+      t: 9000,
+      k: 'h',
+      d: {
+        type: 'user',
+        uuid: 'u2',
+        origin: { kind: 'task-notification', producer: 'session-task' },
+        message: { role: 'user', content: told(status, result) },
+      },
+    });
+    assert.equal(row.state, state, status);
+    assert.deepEqual(row.result, { content: result, isError, structured: null }, status);
+    assert.deepEqual(s.items.map(item => item.kind), ['tool'], status);
+  }
+});

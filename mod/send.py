@@ -49,12 +49,13 @@ def main(argv):
         return 2
     deadline = time.time() + wait
     while True:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             s.settimeout(130)
             s.connect(sock)
             break
         except OSError as e:
+            s.close()  # (one is made for every try: none is left for python to collect)
             # A daemon that was just started has not made its socket yet.
             if time.time() >= deadline:
                 say("bridge is not running: %s" % e, dead=True)
@@ -68,13 +69,14 @@ def main(argv):
             if not chunk:
                 break
             buf += chunk
-        s.close()
         if buf:
             sys.stdout.write(buf.decode("utf-8", "replace").strip() + "\n")
         else:
             say("no answer")
     except Exception as e:
         say("the bridge did not answer: %s" % e)
+    finally:
+        s.close()
     return 0
 
 

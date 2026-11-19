@@ -681,17 +681,34 @@ def ends_with(path, uuid, most=4 << 20):
         return False
 
 
+# How long a process whose arguments read empty is given to show them, read by read (a
+# tenth of a second in all; the last read is the last word).
+STARTING_NAPS = (0.001, 0.002, 0.005, 0.01, 0.02, 0.03, 0.03, None)
+
+
 def arguments_of(pid, unknown=()):
     """The arguments a process was started with; none when it is gone (or only its
     number is left, waiting to be collected). `unknown`: what to answer where nobody
     can be asked (no /proc, and `ps` did not run)."""
     if os.path.isdir("/proc/self"):
-        try:
-            with open("/proc/%d/cmdline" % pid, "rb") as f:
-                raw = f.read(1 << 16)
-        except OSError:
-            return []
-        return raw.rstrip(b"\0").decode("utf-8", "replace").split("\0") if raw else []
+        for nap in STARTING_NAPS:
+            try:
+                with open("/proc/%d/cmdline" % pid, "rb") as f:
+                    raw = f.read(1 << 16)
+            except OSError:
+                return []
+            if raw:
+                return raw.rstrip(b"\0").decode("utf-8", "replace").split("\0")
+            # None: it is over, or it was started this very moment. While a process turns
+            # into the program it was started as, its arguments read empty (seen for 19 of
+            # 400 processes asked right after their start, for up to 5 ms): taken for gone,
+            # a live Claude Code was left running beside the next one. So one that is
+            # still there, and is no kernel's own, is asked again after a moment.
+            stat = stat_of(pid)
+            if nap is None or not stat or stat[0] in (b"Z", b"X", b"x") or stat[1] == 2:
+                break
+            time.sleep(nap)
+        return []
     try:
         res = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
         text = res.stdout.strip()
@@ -3519,16 +3536,18 @@ def daemon_pid(slot):
 
 def talk(slot, cmd, timeout=130):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(timeout)
-    s.connect(os.path.join(slot_dir(slot), "sock"))
-    s.sendall((json.dumps(cmd) + "\n").encode("utf-8"))
-    buf = b""
-    while not buf.endswith(b"\n"):
-        chunk = s.recv(65536)
-        if not chunk:
-            break
-        buf += chunk
-    s.close()
+    try:
+        s.settimeout(timeout)
+        s.connect(os.path.join(slot_dir(slot), "sock"))
+        s.sendall((json.dumps(cmd) + "\n").encode("utf-8"))
+        buf = b""
+        while not buf.endswith(b"\n"):
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            buf += chunk
+    finally:
+        s.close()  # also when there was no daemon to connect to, or no answer in time
     return json.loads(buf.decode("utf-8")) if buf else {"ok": False, "error": "no answer"}
 
 

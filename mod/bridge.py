@@ -1528,6 +1528,7 @@ LEAVE_S = 6.0  # Claude Code, its input closed, is given this long to leave by i
 
 # What is answered to a command that would start Claude Code while its daemon is ending.
 GOING = "this conversation is being put to sleep: send that again"
+SENDS_NOW = "interrupt_send_now_v1"  # system/init's word for: this Claude Code takes `interrupt` with send_now
 
 
 class Shut(RuntimeError):
@@ -1646,6 +1647,7 @@ class Daemon:
         self.env_from = None
         self.defaulted = None  # a mode the daemon itself asked for, until Claude Code confirms it
         self.written = []  # uuids of the person's messages handed to Claude Code (the last 200)
+        self.capabilities = ()  # what this Claude Code said it can do (system/init), once a turn began
         self.asked = {}  # request id -> the whole input of a permission request
         self.scheduled = False  # the session has a schedule or a loop: it wakes by itself
         self.wants_trust = None  # what to start once the folder is trusted (a session id, or True)
@@ -1768,6 +1770,7 @@ class Daemon:
         nothing was started and whoever asked must be told: the daemon is being stopped,
         or the conversation is open somewhere else (`elsewhere` then says where)."""
         self.spawns += 1
+        self.capabilities = ()
         self.pending.clear()
         self.unanswered()
         self.defaulted = None
@@ -2345,6 +2348,7 @@ class Daemon:
                 self.session_id = msg.get("session_id") or self.session_id
                 self.model = msg.get("model") or self.model
                 self.mode = msg.get("permissionMode") or self.mode
+                self.capabilities = msg.get("capabilities") or ()
                 changed = True
             elif sub == "status":
                 if msg.get("permissionMode"):
@@ -2589,6 +2593,13 @@ class Daemon:
             msg["uuid"] = cmd["uuid"]
         if cmd.get("priority"):
             msg["priority"] = cmd["priority"]
+        # What the person typed while a turn runs is said to be a person's own. Only such
+        # a message does Claude Code let into the turn on "Send now" (the call the turn
+        # waits for goes on in the background): for any other it stops the turn, and the
+        # call with it (2.1.328: `delivering` against `stopped`). The message that opens
+        # a turn goes as it always did.
+        if cmd.get("person") and self.state in ("running", "requires_action"):
+            msg["origin"] = {"kind": "human"}
         return msg
 
     def watch_file(self):
@@ -2770,7 +2781,13 @@ class Daemon:
             return {"ok": True}
         if op == "interrupt":
             req = {"subtype": "interrupt"}
-            if cmd.get("cancel_queued"):
+            if cmd.get("send_now"):
+                # Send now is no Stop: nothing is cancelled with it, and a Claude Code that
+                # does not know it is not asked (it would stop the turn, as for a Stop).
+                if SENDS_NOW not in self.capabilities:
+                    return {"ok": False, "error": "this Claude Code has no Send now"}
+                req.update({"send_now": True}, **({"message_uuid": cmd["message_uuid"]} if cmd.get("message_uuid") else {}))
+            elif cmd.get("cancel_queued"):
                 req["cancel_queued"] = True
             return dict(self.control(req, wait=float(cmd.get("wait") or 0)), ok=True)
         if op == "restart":

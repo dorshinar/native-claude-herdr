@@ -568,10 +568,19 @@ export default class MyClaude extends View {
           cwd: p.cwd ?? startFolder(space, tab, panes()),
           machine: p.machine ?? space?.machine ?? null,
         };
-    // (A record the pane begins by is told as used now, to the day: the list of records
-    // is cut by that. Only the pane's Agent said so, once the pane had started.)
-    keepTabRecord(tab, kept?.slot ? kept : known);
-    return { ...known, ...p, slot: known.slot, tab };
+    const mine = { ...known, ...p, slot: known.slot, tab };
+    // The one place that tells what this tab's pane goes by, as the pane has it from
+    // here on (its props' folder and machine come before a record's; a record that names
+    // no folder gets the one the pane starts in): every copy reads it, and one of them
+    // may have to stand for this pane while it does not run (agentabsent.js). A record
+    // the pane begins by unchanged is told as used now, to the day: the list of records
+    // is cut by that (`keepTabRecord` tells nothing that is told so within the day).
+    keepTabRecord(tab, {
+      slot: slotName(mine.slot),
+      cwd: mine.cwd ?? null,
+      machine: mine.machine ?? null,
+    });
+    return mine;
   }
 
   // True while a conversation is not to be made up yet for a tab nothing is kept of: what
@@ -1072,13 +1081,6 @@ export default class MyClaude extends View {
     this.p.tab = tab;
     this.published = undefined;
     this.publish(this.standing());
-  }
-
-  // What a pane opened without props in that tab goes by, as that pane had it kept (see
-  // identity): { slot, cwd, machine }, or null. For the agent, which makes the
-  // stand-ins of panes that do not run (agentabsent.js).
-  recordOf(tab) {
-    return tabRecord(tab);
   }
 
   // Whether what appears by itself (a card, the folder question) may take the keyboard:

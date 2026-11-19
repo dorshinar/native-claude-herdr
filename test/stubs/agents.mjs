@@ -6,6 +6,7 @@ import './register-core.mjs';
 import { ids, world } from './core.mjs';
 
 const { Agent } = await import('../../mod/agent.js');
+const { keepTabRecord } = await import('../../mod/kept.js');
 const { LABEL, MADE, MAKE } = await import('../../mod/standin.js');
 
 export const SWITCH = 'my-claude.agent'; // the app's shared key
@@ -28,6 +29,12 @@ export function pane(machine, n, { claude = machine, open, view } = {}) {
   world.agents.push(agent);
   return { ...at, machine, view: v, agent, cx };
 }
+
+// What a pane opened without props goes by in its tab ({ slot, cwd, machine }), as that
+// pane told every copy when it began (main.js `identity`, the one place that tells it:
+// an Agent tells nothing). Whoever stands for the pane while it does not run reads it.
+export const told = (tab, record) =>
+  keepTabRecord(tab, { cwd: null, machine: null, ...record });
 
 export const standIns = p =>
   world.live(p.machine).filter(t => t.labels[LABEL] === bare(p.pane));

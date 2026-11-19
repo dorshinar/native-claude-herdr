@@ -55,7 +55,6 @@ import {
   offWords,
   turn,
 } from './agentswitch.js';
-import { keepTabRecord } from './kept.js';
 import {
   FEED,
   LABEL,
@@ -238,15 +237,8 @@ export class Agent {
     // its kept files were read, and the app's word on props is not asked that late.
     this.ownSlot = Boolean(view.ownSlot);
     this.since = Date.now(); // when this copy of the pane was made
-    // A pane known by its tab tells every copy what it goes by there: one of them may
-    // have to stand for this pane while it does not run (kept.js).
-    const tab = view.p.tab && view.p.tab !== 'none' ? view.p.tab : null;
-    if (!this.ownSlot && tab && view.slot && !view.p.fixture && !checking())
-      keepTabRecord(tab, {
-        slot: view.slot,
-        cwd: view.p.cwd ?? null,
-        machine: view.p.machine ?? null,
-      });
+    // (What a pane known by its tab goes by there is told by the pane as it begins,
+    // main.js `identity`: a copy that stands for it while it does not run reads that.)
     copies.add(this);
   }
 

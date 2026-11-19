@@ -184,13 +184,16 @@ test("a pane that begins by its tab's record says so as it begins: the record's 
     clock.now += DAY / 2;
     await app.pane(app.copy(), 'A', { settle: false });
     assert.equal(globalThis.__shared['my-claude.tabs'], told);
-    // A record that names no folder is told as it is: the folder the pane starts in for
-    // want of one is not written into it.
+    // A record that names no folder gets the one the pane starts in for want of one: as
+    // the pane begins, where only its Agent wrote it once the pane had started (the one
+    // writer of a tab's record is the pane's `identity`). The next start is in the
+    // same folder, wherever the person is then.
     keepTabRecord('B', { slot: 'p11111111kept', cwd: null, machine: null });
     clock.now += 2 * DAY;
     const b = await app.pane(app.copy(), 'B', { settle: false });
     assert.equal(b.v.began, true);
-    assert.equal(tabRecord('B').cwd, null);
+    assert.equal(tabRecord('B').cwd, '/w');
+    assert.equal(tabRecord('B').slot, 'p11111111kept');
     assert.equal(tabRecord('B').at, clock.now);
   } finally {
     app.disk.lost.clear();

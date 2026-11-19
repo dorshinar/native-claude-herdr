@@ -13,6 +13,7 @@ import {
   pane,
   standIn,
   standIns,
+  told,
 } from './stubs/agents.mjs';
 import { world } from './stubs/core.mjs';
 
@@ -29,9 +30,9 @@ const daemon = (state, more = {}) => ({
 const runs = () => world.log.filter(e => e.what === 'hc run');
 const lastState = terminal =>
   terminal.heard.findLast(line => line.startsWith('s '));
-// A pane known by its tab: what it goes by there, as the pane wrote it down.
+// A pane known by its tab: what it goes by there, as the pane told it when it began.
 const known = (p, slot, machine = p.machine) =>
-  world.tabRecords.set(p.tab, { slot, cwd: `/w/${slot}`, machine });
+  told(p.tab, { slot, cwd: `/w/${slot}`, machine });
 // A copy of the mod goes away while its pane stays (the app made the copy anew: the new
 // one starts when its tab is next shown).
 const copyEnds = async p => {
@@ -184,15 +185,15 @@ test("while another pane is making its stand-in, a pane's own copy starts none: 
 // probe mod, 0.1.16): what a pane opened later wrote down there is not in it, so the
 // pane that runs could not know that pane's conversation, and left it for good.
 test('a pane known by its tab that wrote down what it goes by after the pane that runs was made: read from what it told every copy', async () => {
-  // It ran once (and so told what it goes by), and its copy is gone since: the mod was
-  // loaded anew, and its tab is not the one shown.
+  // It ran once (and so told what it goes by, as it began), and its copy is gone since:
+  // the mod was loaded anew, and its tab is not the one shown.
   const c = pane('far', 3);
   c.view.session.snapshotAt = undefined;
+  known(c, 'slot-3');
   await copyEnds(c);
   world.daemons.set('far|slot-3', daemon('idle', { title: 'three' }));
+  // (The storage as this copy has it holds nothing of that tab: none is there.)
   const a = pane('far', 1);
-  // The storage as this copy has it holds nothing of that tab.
-  a.view.recordOf = () => null;
   await world.advance(60000);
   assert.equal(a.agent.speaks, true);
   assert.equal(standIns(c).length, 1);
@@ -204,22 +205,24 @@ test('a pane known by its tab that wrote down what it goes by after the pane tha
   );
 });
 
-test('a pane that has a slot of its own tells nothing of its tab, and one in no tab nothing at all', async () => {
+// What a tab's pane goes by is told in one place, by the pane as it begins (main.js
+// `identity`: test/small10-record.test.mjs has what it tells, and when). The pane's
+// Agent told it a second time once the pane had started.
+test('an Agent tells nothing of a tab: not for a pane with a slot of its own, not for one known by its tab', async () => {
   const { shared } = await import('./stubs/core.mjs');
   world.paneProps = { slot: 'mine' };
   pane(null, 1, { open: { props: { slot: 'mine' } }, view: { slot: 'mine' } });
   world.paneProps = {};
   pane(null, 2, { view: { tab: 'none' } });
-  assert.equal(shared('my-claude.tabs'), null);
-  const p = pane('far', 3);
-  assert.deepEqual(Object.keys(shared('my-claude.tabs')), [p.tab]);
-  const { at, ...record } = shared('my-claude.tabs')[p.tab];
-  assert.deepEqual(record, { slot: 'slot-3', cwd: '/work/repo', machine: 'far' });
-  assert.equal(at, world.now);
-  // Told once: the same again writes nothing.
-  const before = shared('my-claude.tabs');
-  world.now += 5000;
   pane('far', 3);
+  await world.advance(5000);
+  assert.equal(shared('my-claude.tabs'), null);
+  // And what the pane told stays as it was told, whatever its Agent's view says.
+  const p = pane('far', 4, { view: { cwd: '/elsewhere' } });
+  known(p, 'slot-4');
+  const before = shared('my-claude.tabs');
+  pane('far', 4, { view: { cwd: '/elsewhere' } });
+  await world.advance(5000);
   assert.equal(shared('my-claude.tabs'), before);
 });
 

@@ -301,7 +301,7 @@ export function standForAbsent(agent, now) {
   // What a pane opened without props goes by: as that pane told every copy; from before
   // panes told it, as far as this copy's view of the mod's storage has it (read now,
   // before anything is awaited: after that the storage read is not surely this mod's).
-  const record = tabRecord(without.tab) ?? agent.view.recordOf(without.tab);
+  const record = tabRecord(without.tab);
   making = agent;
   makingFor = without.pane;
   agent.aside(() =>

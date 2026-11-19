@@ -16,6 +16,7 @@ import {
   native,
   pane,
   standIns,
+  told,
 } from './stubs/agents.mjs';
 import { world } from './stubs/core.mjs';
 
@@ -91,7 +92,7 @@ test('several copies wait: one round a minute for all of them, not one each', as
 test('it makes no stand-in and writes no layout: that takes a pane that runs', async () => {
   // A pane with no stand-in at all.
   world.open(null, 5, { blocks: [native(5, {})] });
-  world.tabRecords.set('tb5', { slot: 'slot-5', cwd: '/w', machine: null });
+  told('tb5', { slot: 'slot-5', cwd: '/w', machine: null });
   waiting();
   await world.advance(120000);
   assert.equal(world.count('hc run'), 0);

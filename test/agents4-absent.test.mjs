@@ -17,6 +17,7 @@ import {
   shell,
   standIn,
   standIns,
+  told,
 } from './stubs/agents.mjs';
 import { ids, shared, world } from './stubs/core.mjs';
 
@@ -50,7 +51,7 @@ test('after /agent on, a pane whose tab was not shown since the app started is l
     props: { slot: 'slot-3', cwd: '/work/three' },
   });
   const byTab = absent('far', 4, 'slot-4', { said: 'idle', props: {} });
-  world.tabRecords.set(byTab.tab, {
+  told(byTab.tab, {
     slot: 'slot-4',
     cwd: '/home/me/four',
     machine: null,
@@ -303,46 +304,92 @@ test('the pane that stood for another closes while its write is out: a pane that
   assert.equal(b.agent.written, null, 'which ends when the app shows the block');
 });
 
+// The mod's old storage (the app's own, for a mod), where a tab's record is from before
+// panes told it: the app keeps a store for each set of props and gives each copy its own
+// view of it, so a copy reads `items` only if it is among `readers`. Which copy reads is
+// the one whose clock runs at that moment (`tabRecord` is asked nowhere else).
+function oldStorage(items) {
+  const was = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const store = { readers: new Set(), turn: null, reads: [] };
+  store.of = agent => {
+    const tick = agent.tick;
+    agent.tick = (...how) => {
+      store.turn = agent;
+      try {
+        return tick.apply(agent, how);
+      } finally {
+        store.turn = null;
+      }
+    };
+  };
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem(key) {
+        store.reads.push(key);
+        return store.readers.has(store.turn) ? items[key] : undefined;
+      },
+    },
+  });
+  store.end = () => Object.defineProperty(globalThis, 'localStorage', was);
+  return store;
+}
+
 test('a pane known by its tab is stood for by a pane that can read what it goes by: the others leave it to that one', async () => {
-  // The app keeps a store for each set of props: this pane, opened with props of its
-  // own, does not read what panes without props wrote down.
-  const a = pane(null, 1);
-  a.view.recordOf = () => null;
+  // It has not told what it goes by (it did not run since panes tell that): that is in
+  // the old storage, as a pane without props wrote it down there.
   const c = unshown(null, 3, {});
-  world.tabRecords.set(c.tab, { slot: 'slot-3', machine: null });
-  await world.advance(300000);
-  assert.equal(runs().length, 1, 'not by guessing a name');
-  const reads = world.count('doc.get');
-  await world.advance(600000);
-  assert.equal(world.count('doc.get'), reads, 'and it does not ask again');
-  // A pane opened like the absent one runs: it knows.
-  const b = pane(null, 2);
-  await world.advance(90000);
-  assert.equal(standIns(c).length, 1);
-  assert.equal(standIn(c).labels[SLOT], 'slot-3');
-  assert.ok(blockOf(c, standIn(c)));
-  assert.equal(b.agent.speaks, true);
+  const store = oldStorage({
+    [`tab:${c.tab}`]: JSON.stringify({ slot: 'slot-3', machine: null }),
+  });
+  try {
+    // This pane, opened with props of its own, has another store: it does not read that.
+    const a = pane(null, 1);
+    store.of(a.agent);
+    await world.advance(300000);
+    assert.equal(runs().length, 1, 'not by guessing a name');
+    assert.equal(shared('my-claude.tabs'), null);
+    const reads = world.count('doc.get');
+    await world.advance(600000);
+    assert.equal(world.count('doc.get'), reads, 'and it does not ask again');
+    // A pane opened like the absent one runs: it knows, and tells every copy.
+    const b = pane(null, 2);
+    store.of(b.agent);
+    store.readers.add(b.agent);
+    await world.advance(90000);
+    assert.equal(standIns(c).length, 1);
+    assert.equal(standIn(c).labels[SLOT], 'slot-3');
+    assert.ok(blockOf(c, standIn(c)));
+    assert.equal(b.agent.speaks, true);
+    assert.equal(shared('my-claude.tabs')[c.tab].slot, 'slot-3');
+  } finally {
+    store.end();
+  }
 });
 
 test("only the pane's clock stands for another pane: the mod's storage is read there, never from a task that waited", async () => {
   const a = pane(null, 1);
   await world.advance(3000);
-  unshown(null, 3, {});
-  let reads = 0;
-  a.view.recordOf = () => {
-    reads += 1;
-    return { slot: 'slot-3' };
-  };
-  // A minute on, the pane's state changes: its reader's task tells the agent.
-  world.now += 61000;
-  a.agent.tick();
-  await world.drain();
-  assert.equal(reads, 0);
-  assert.equal(runs().length, 1);
-  a.agent.tick(true);
-  await world.drain();
-  assert.equal(reads, 1);
-  assert.equal(runs().length, 2);
+  const c = unshown(null, 3, {});
+  const key = `tab:${c.tab}`;
+  const store = oldStorage({ [key]: JSON.stringify({ slot: 'slot-3' }) });
+  try {
+    store.of(a.agent);
+    store.readers.add(a.agent);
+    const reads = () => store.reads.filter(read => read === key).length;
+    // A minute on, the pane's state changes: its reader's task tells the agent.
+    world.now += 61000;
+    a.agent.tick();
+    await world.drain();
+    assert.equal(reads(), 0);
+    assert.equal(runs().length, 1);
+    a.agent.tick(true);
+    await world.drain();
+    assert.equal(reads(), 1);
+    assert.equal(runs().length, 2);
+  } finally {
+    store.end();
+  }
 });
 
 test('a pane that closed writes no block for another: nobody would watch it', async () => {

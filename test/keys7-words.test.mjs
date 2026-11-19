@@ -56,3 +56,12 @@ test('without an error the box draws no such line', async () => {
   const { v } = await realPane();
   assert.equal(named(v.composer.render(v.t), `${v.key}-box-error`), null);
 });
+
+// -- /help ------------------------------------------------------------------------------------------
+
+test('/help names the Mac keys for Home and End, as it does for PgUp and PgDn', async () => {
+  const { KEYS } = await import('../mod/commands.js');
+  const row = KEYS.find(k => /^PgUp PgDn/.test(k.label ?? ''));
+  assert.match(row.label, /\(Mac: fn\+↑ fn\+↓\)/);
+  assert.match(row.help, /Home, End \(Mac: fn\+← fn\+→\) too, while the keyboard is not in the box/);
+});

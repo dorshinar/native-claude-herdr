@@ -2555,5 +2555,207 @@ class EndingClaudeCode(unittest.TestCase):
         self.assertNotIn("m1", d.written)
 
 
+def flag(argv, name):
+    return argv[argv.index(name) + 1] if name in argv else None
+
+
+class ACopyThatHasNotBegun(unittest.TestCase):
+    """A fork has no name of its own until its first turn: until then every start of it
+    must still be a start of the copy, cut where it was cut."""
+
+    def copy(self, slot):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        transcript("sess-" + slot, cwd, [said_by("user", "u1", None), said_by("assistant", "a1", "u1"), said_by("user", "u2", "a1"),
+                                         said_by("assistant", "a2", "u2"), said_by("user", "u3", "a2")])
+        d = a_daemon(slot, cwd=cwd, resume="sess-" + slot)
+        d.spawn(d.session_id)
+        self.assertEqual(d.handle({"op": "rewind", "uuid": "u3", "conversation": True, "fork": True}), {"ok": True})
+        self.is_the_copy(d, "a2")
+        return d
+
+    def is_the_copy(self, d, at, why=None):
+        argv = d.started[-1].argv
+        self.assertEqual((flag(argv, "--resume"), flag(argv, "--resume-session-at"), "--fork-session" in argv),
+                         ("sess-" + d.slot, at, True), why)
+
+    def test_started_again_before_its_first_turn_it_is_still_the_copy(self):
+        d = self.copy("p3f1")
+        stopped = []
+        with mock.patch.object(bridge, "stop_other_holders", lambda session, keep: stopped.append(session)):
+            d.handle({"op": "restart", "resume": True, "reason": "restart"})
+            self.is_the_copy(d, "a2", "/restart")
+            d.started[-1].end(0)  # Claude Code ended by itself
+            self.assertTrue(until(lambda: d.state == "exited"))
+            self.assertTrue(d.handle({"op": "user", "text": "on we go", "uuid": "m1"})["ok"])
+            self.is_the_copy(d, "a2", "woken by a message")
+            # Rewound once more, it is the copy cut further up, not the conversation it was made from.
+            self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True}), {"ok": True})
+            self.is_the_copy(d, "a1", "a rewind in the copy")
+        # The conversation it was copied from is not this slot's to take from anyone.
+        self.assertEqual(stopped, [])
+        self.assertEqual((d.meta()["session_id"], d.meta()["opts"].get("fork"), d.meta()["opts"].get("at")), ("sess-p3f1", True, "a1"))
+
+    def test_the_daemon_that_comes_after_starts_the_copy_too(self):
+        # A newer bridge replaced the resting daemon, or the reaper ended it: the next
+        # one is started from what the slot's state file says.
+        d = self.copy("p3f2")
+        d.save()
+        d.kill_claude()
+        d.lock.close()
+        opts, _ = Ensure.ensure(self, "p3f2", None, cwd=d.cwd)
+        self.assertEqual((opts.get("resume"), opts.get("fork"), opts.get("at")), ("sess-p3f2", True, "a2"))
+        after = a_daemon("p3f2", **opts)
+        after.spawn(after.session_id)
+        self.is_the_copy(after, "a2")
+
+    def test_once_its_first_turn_named_it_the_copy_is_a_conversation_like_any_other(self):
+        d = self.copy("p3f3")
+        d.on_message({"type": "system", "subtype": "init", "session_id": "sess-the-copy", "model": "m"})
+        self.assertNotIn("fork", d.opts)
+        transcript("sess-the-copy", d.cwd, [said_by("user", "u1", None), said_by("assistant", "a1", "u1")])
+        d.on_message({"type": "result", "subtype": "success", "num_turns": 1})
+        d.handle({"op": "restart", "resume": True})
+        argv = d.started[-1].argv
+        self.assertEqual((flag(argv, "--resume"), flag(argv, "--resume-session-at"), "--fork-session" in argv), ("sess-the-copy", None, False))
+
+    def test_a_new_or_another_conversation_ends_the_copy(self):
+        d = self.copy("p3f4")
+        d.handle({"op": "restart", "resume": False, "reason": "clear"})
+        self.assertEqual((flag(d.started[-1].argv, "--resume"), "--fork-session" in d.started[-1].argv, d.opts.get("fork")), (None, False, None))
+        d = self.copy("p3f5")
+        transcript("sess-other", d.cwd, [said_by("user", "u1", None)])
+        d.handle({"op": "restart", "resume": "sess-other", "reason": "resume"})
+        self.assertEqual((flag(d.started[-1].argv, "--resume"), "--fork-session" in d.started[-1].argv, d.opts.get("fork")), ("sess-other", False, None))
+        # Picked from /resume, the conversation it was made from is that one itself.
+        d = self.copy("p3f6")
+        d.handle({"op": "restart", "resume": "sess-p3f6", "reason": "resume"})
+        self.assertEqual((flag(d.started[-1].argv, "--resume"), "--fork-session" in d.started[-1].argv), ("sess-p3f6", False))
+
+    def test_a_slot_whose_copy_has_not_begun_does_not_hold_the_conversation_it_copies(self):
+        with Served("p3f7") as d:
+            d.session_id, d.opts["fork"] = "sess-shared", True
+            d.save()
+            bridge.stop_other_holders("sess-shared", "elsewhere")
+            self.assertFalse(d.stopping)
+            # One that is on the conversation itself is stopped, as before.
+            del d.opts["fork"]
+            d.save()
+            bridge.stop_other_holders("sess-shared", "elsewhere")
+            self.assertTrue(d.stopping)
+
+
+def a_process(*argv):
+    """A real process whose arguments are these, that does nothing for a minute."""
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", *argv], start_new_session=True)
+
+
+CLAUDES = ("claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--permission-prompt-tool", "stdio")
+
+
+class WhoElseIsOnTheConversation(unittest.TestCase):
+    """Two Claude Codes must not write one session file: what a killed daemon left
+    running is ended, and nothing is started beside a terminal's."""
+
+    def setUp(self):
+        self.started = []
+
+    def tearDown(self):
+        for proc in self.started:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+
+    def process(self, *argv):
+        self.started.append(a_process(*argv))
+        return self.started[-1]
+
+    def slot_left_by(self, slot, session_id, pid):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        transcript(session_id, cwd, [said_by("user", "u1", None), said_by("assistant", "a1", "u1")])
+        os.makedirs(bridge.slot_dir(slot), exist_ok=True)
+        bridge.write_json(os.path.join(bridge.slot_dir(slot), "meta.json"), {"session_id": session_id, "claude_pid": pid, "opts": {"cwd": cwd}})
+        return a_daemon(slot, cwd=cwd, resume=session_id)
+
+    def test_the_claude_code_a_killed_daemon_left_running_is_ended_before_the_next_starts(self):
+        left = self.process(*CLAUDES, "--resume", "sess-p3w1")
+        d = self.slot_left_by("p3w1", "sess-p3w1", left.pid)
+        d.spawn(d.session_id)
+        self.assertEqual(left.wait(5), -bridge.signal.SIGTERM)
+        self.assertEqual(len(alive(d)), 1)
+        # One that had no conversation to resume names none in its arguments.
+        fresh = self.process(*CLAUDES)
+        d = self.slot_left_by("p3w2", "sess-p3w2", fresh.pid)
+        d.spawn(d.session_id)
+        self.assertEqual(fresh.wait(5), -bridge.signal.SIGTERM)
+
+    def test_a_number_that_is_another_process_by_now_is_left_alone(self):
+        other = self.process("some", "other", "program")
+        elsewhere = self.process(*CLAUDES, "--resume", "sess-of-another-slot")
+        for slot, proc in (("p3w3", other), ("p3w4", elsewhere)):
+            d = self.slot_left_by(slot, "sess-" + slot, proc.pid)
+            d.spawn(d.session_id)
+            self.assertEqual(len(alive(d)), 1)
+        self.assertEqual((other.poll(), elsewhere.poll()), (None, None))
+
+    def test_nothing_is_started_beside_a_terminal_that_has_the_conversation(self):
+        terminal = self.process("claude", "--resume", "sess-p3w5")
+        d = self.slot_left_by("p3w5", "sess-p3w5", None)
+        self.assertTrue(d.spawn(d.session_id) is False)
+        self.assertEqual((d.started, d.state), ([], "stopped"))
+        self.assertEqual(notes(d, "handed_off"), [{"type": "handed_off", "to": "terminal", "session_id": "sess-p3w5", "pid": terminal.pid}])
+        self.assertEqual(d.meta()["handed_off"], "terminal")
+        self.assertEqual(len(notes(d, "history_begin")), 1)  # the conversation so far is shown
+        reply = d.handle({"op": "user", "text": "hello", "uuid": "m1"})
+        self.assertEqual((reply["ok"], "terminal" in reply["error"], d.started), (False, True, []))
+        self.assertNotIn("m1", d.written)
+        self.assertEqual(d.handle({"op": "restart", "resume": True})["ok"], False)
+        # A copy of it writes a file of its own: /fork starts here all the same.
+        self.assertTrue(d.handle({"op": "restart", "resume": True, "fork": True, "reason": "fork"})["ok"])
+        self.assertEqual((len(alive(d)), "--fork-session" in d.started[-1].argv, d.meta()["handed_off"]), (1, True, None))
+        # Once the terminal is closed the person's message starts it here.
+        terminal.terminate()
+        terminal.wait()
+        d = self.slot_left_by("p3w6", "sess-p3w5b", None)
+        named = self.process("claude", "--session-id=sess-p3w5b")
+        self.assertFalse(d.spawn(d.session_id))
+        named.terminate()
+        named.wait()
+        self.assertTrue(d.handle({"op": "user", "text": "hello", "uuid": "m2"})["ok"])
+        self.assertEqual((len(alive(d)), d.meta()["handed_off"]), (1, None))
+
+    def test_the_processes_of_this_user_are_listed_with_their_arguments(self):
+        mine = self.process("one", "two words", "--three")
+        found = dict(bridge.processes())
+        self.assertEqual(found[mine.pid][-3:], ["one", "two words", "--three"])
+        self.assertIn(os.getpid(), found)
+        self.assertEqual(bridge.arguments_of(mine.pid)[-3:], ["one", "two words", "--three"])
+        mine.kill()
+        mine.wait()
+        self.assertEqual(bridge.arguments_of(mine.pid), [])
+
+
+class ThePanesResumeProp(unittest.TestCase):
+    """The conversation a pane's props name is where its slot begins, once."""
+
+    def ensure(self, slot, meta, **args):
+        return Ensure.ensure(self, slot, meta, **args)[0]
+
+    def test_it_is_taken_once_and_not_again_after_the_slot_went_elsewhere(self):
+        here = tempfile.mkdtemp()
+        first = self.ensure("p3r1", None, cwd=here, resume="A")
+        self.assertEqual((first["resume"], first["resume_prop"]), ("A", "A"))
+        # /resume or a first turn after /clear gave the slot another conversation.
+        opts = self.ensure("p3r2", {"session_id": "B", "opts": dict(first, resume="B")}, cwd=here, resume="A")
+        self.assertEqual(opts["resume"], "B")
+        # /clear, and no turn yet: the slot has none, and must not go back to the prop's.
+        cleared = {k: v for k, v in first.items() if k != "resume"}
+        self.assertNotIn("resume", self.ensure("p3r3", {"session_id": None, "opts": cleared}, cwd=here, resume="A"))
+        # A slot from before this was kept track of, with a conversation: its own.
+        opts = self.ensure("p3r4", {"session_id": "B", "opts": {"cwd": here}}, cwd=here, resume="A")
+        self.assertEqual((opts["resume"], opts["resume_prop"]), ("B", "A"))
+        # Props that name another conversation than last time are new props.
+        self.assertEqual(self.ensure("p3r5", {"session_id": None, "opts": cleared}, cwd=here, resume="C")["resume"], "C")
+
+
 if __name__ == "__main__":
     unittest.main()

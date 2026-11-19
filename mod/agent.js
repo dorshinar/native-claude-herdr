@@ -607,11 +607,13 @@ export class Agent {
     if (this.closed) return this.leave(address);
     // One to end and make anew (see outdated): only where a new one could be made now.
     // Else it stays, and is told as it is.
-    const old =
-      Boolean(listed) &&
+    if (
+      listed &&
       this.outdated(listed) &&
       takesBlock(doc.value, tab) &&
-      layoutOf(machine) === 'ready';
+      layoutOf(machine) === 'ready'
+    )
+      return this.remake(listed);
     // Nothing is started where its block could not be written now (placeBlock asks the
     // same again at the write): it would live on with no block, on no agent list.
     if (!address) {
@@ -625,11 +627,10 @@ export class Agent {
       }
     }
     // Before anything is started or written there: the machine may be switched off.
-    if (!address || old || placeOf(doc.value, bare(address))?.tab !== tab) {
+    if (!address || placeOf(doc.value, bare(address))?.tab !== tab) {
       if (await this.switchedOff(machine)) return;
       if (this.closed) return this.leave(address);
     }
-    if (old) return this.remake(listed);
     if (!address) {
       const said = this.say();
       // Where Claude works when that is on this machine, else the space's own folder: a

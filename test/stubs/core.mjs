@@ -576,7 +576,8 @@ export const appHome = () => '/tmp/mc-test-app',
         }
       : null,
   terminals = () =>
-    world.live().map(t => ({
+    // (`listed: false`: a terminal the core has and the app's list does not, yet.)
+    world.live().filter(t => t.listed !== false).map(t => ({
       address: t.address,
       name: t.name ?? null,
       state: t.state,

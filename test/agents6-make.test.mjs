@@ -144,6 +144,23 @@ test('where no new one could be made now (a tab this code does not write to), th
   assert.equal(lastState(old.terminal), 's state=working:app=claude-code');
 });
 
+test('a stand-in the app does not list yet, found by its block in the tab: one of an older make is made anew all the same, one of this make is taken', async () => {
+  const old = absent(null, 3, 'slot-3', { said: 'idle', make: null });
+  const same = absent(null, 4, 'slot-4', { said: 'idle' });
+  old.terminal.listed = false;
+  same.terminal.listed = false;
+  const a = starts(old, 'slot-3');
+  const b = starts(same, 'slot-4');
+  await world.advance(30000);
+  assert.equal(world.count('hc get'), 2, 'each asked of the core');
+  assert.deepEqual(kills(), [old.terminal.address]);
+  assert.equal(standIn(a).labels[MADE], String(MAKE));
+  assert.equal(a.agent.address, standIn(a).address);
+  assert.equal(b.agent.address, same.terminal.address);
+  assert.equal(runs().length, 1);
+  assert.equal(layoutWrites(), 1);
+});
+
 test('panes that start at the same moment (panes with props, after an install), each with a stand-in of an older make: replaced one after the other, not all at once', async () => {
   const when = [];
   world.onRun = () => when.push(world.now);

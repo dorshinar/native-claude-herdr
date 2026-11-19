@@ -115,8 +115,9 @@ class InATerminal(unittest.TestCase):
         # What `hc kill` sends (seen: HUP, then TERM): it ends, and takes its fifo along.
         os.kill(self.pid, signal.SIGHUP)
         self.wait(lambda: not self.lives(), "it did not end at HUP")
-        self.assertFalse(os.path.exists(self.fifo))
-        self.assertFalse(os.path.exists(self.fifo + ".pid"))
+        # (A moment after it ended: the tidying up is a second process's.)
+        self.wait(lambda: not os.path.exists(self.fifo), "its fifo stayed")
+        self.wait(lambda: not os.path.exists(self.fifo + ".pid"), "its number stayed")
 
 
 if __name__ == "__main__":

@@ -533,7 +533,8 @@ test('the script says what it is told, follows its fifo, and tidies up', async (
     assert.ok(!existsSync(join(home, 'my-claude', 'agents', 'p2')));
     child.kill('SIGHUP');
     await new Promise(r => child.on('exit', r));
-    assert.ok(!existsSync(fifo), 'the fifo goes with the script');
+    // The fifo goes with the script (a moment after: a second process takes it away).
+    await until(() => !existsSync(fifo));
   } finally {
     child.kill('SIGKILL');
     rmSync(home, { recursive: true, force: true });

@@ -31,14 +31,28 @@ export const isPaneId = id => /^p[0-9a-f]{32}$/.test(String(id ?? ''));
 //   s <record>   reported as its state (OSC 7501)
 //   t <title>    its terminal's title, which agent lists show
 //   d <folder>   where it is: a space is named after its first terminal's folder
-// It ends when the fifo is taken away, and takes the fifo with it when it ends.
+// It ends when the fifo is taken away, and the fifo goes with it when it ends.
 // Its terminal is a real one, and keys reach it (a jump to the agent lands there for a
 // moment; `hc interrupt` presses Ctrl+C, the byte): there they are no signals and no flow
 // control, so Ctrl+C does not end it and Ctrl+S does not stop its output, and it with it.
-// A signal sent by hand does not end it either: only the terminal's own end does (HUP,
-// TERM: what `hc kill` sends), and from before the fifo is made: one that is ended in
-// its first moment leaves none behind. Its number is written beside the fifo before the
-// fifo is made: whoever finds the fifo can ask whether its reader lives (see FEED).
+// INT, QUIT and TSTP sent by hand do not end it either: only the terminal's own end does
+// (`hc kill`, seen on 0.1.16: HUP to every process of the terminal, TERM half a second
+// later, KILL after a second).
+// HUP and TERM are left to end the script as they end any program: at once, wherever it
+// stands. (It used to catch them, to take its fifo away. A shell takes a caught signal
+// only between two commands: one that came just as the script went to open its fifo
+// was not taken until the fifo had a writer, and the stand-in lived on: 5 of 600 under
+// bash, each signalled the moment its fifo was there.) So the tidying up is a second
+// process's, which those two signals do not end. It makes the fifo and the number beside
+// it (the number first: whoever finds the fifo can ask whether its reader lives, see
+// FEED), waits for the script's end, whatever ended it, and takes both away. It knows
+// that end by a pipe the script holds open and never writes to: a fifo of its own
+// ("<name>.end"), opened by the script at both ends before anything else is made, and
+// its name taken away a moment later. A script ended in that moment leaves that name
+// behind and nothing else: nobody opens it, and a stand-in that starts a day later or
+// more removes it.
+// The script itself stays its terminal's first process: Herdr reads a terminal's folder
+// from that one (so `d` is its own `cd`), and FEED asks after its number.
 export const SCRIPT = [
   'stty -isig -ixon 2>/dev/null',
   'f="${XDG_STATE_HOME:-$HOME/.local/state}/my-claude/agents/$1"; shift',
@@ -50,10 +64,12 @@ export const SCRIPT = [
   '  esac',
   '  return 0',
   '}',
-  'trap \'rm -f "$f" "$f.pid"\' EXIT',
-  "trap 'exit 0' HUP TERM",
   "trap '' INT QUIT TSTP",
-  'mkdir -p "${f%/*}" && rm -f "$f" && echo $$ > "$f.pid" && mkfifo -m 600 "$f" || exit 1',
+  'mkdir -p "${f%/*}" && rm -f "$f.end" && mkfifo -m 600 "$f.end" && exec 3<> "$f.end" 4< "$f.end" || exit 1',
+  '( trap \'\' HUP TERM; rm -f "$f" "$f.end" && echo $$ > "$f.pid" && mkfifo -m 600 "$f"; made=$?',
+  '  { exec 3>&- < /dev/null > /dev/null 2>&1',
+  '    find "${f%/*}" -name \'*.end\' -type p -mtime +0 -exec rm -f {} +',
+  '    read gone <&4; rm -f "$f" "$f.pid"; } & exit $made ) || exit 1',
   "echo 'This terminal stands for a native Claude pane (my-claude) in Herdr. It reports'",
   "echo 'the state of that pane, so that agent lists and keys find it. Nothing runs here.'",
   'for line do say "$line"; done',
@@ -70,7 +86,8 @@ export const SCRIPT = [
 // a mark of the text: only what is older is replaced, so two builds that look after one
 // pane (two apps on one machine's panes, the copies around an install) never replace
 // each other's in turn. A stand-in with no such label is of before there were makes: 0.
-export const MAKE = 1;
+// (2: HUP and TERM are no longer caught, and a second process tidies up.)
+export const MAKE = 2;
 
 // Tells a stand-in its lines ($1 its name, the rest the lines). Says nothing to a fifo
 // that is not there: a plain file in its place would be read by nobody.

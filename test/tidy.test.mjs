@@ -163,3 +163,153 @@ test('a daemon just started is given its moment, told one way', async () => {
   session.launchedAt = Date.now() - 26000;
   assert.equal(session.justLaunched, false);
 });
+
+// -- the list over the box: one for commands, files and earlier prompts -----------------------------
+
+const { Picks } = await import('../mod/input.js');
+const { field } = await import('./stubs/pane.mjs');
+
+test('a list keeps its pick and its window for the text it answers, and starts over for another', () => {
+  const picks = new Picks(8);
+  const rows = Array.from({ length: 20 }, (_, i) => i);
+  const at = (id = 'a', count = 20, first = -1) => ({ id, items: rows.slice(0, count), ...picks.at(id, count, first) });
+  assert.deepEqual(picks.at('a', 20, -1), { pick: -1, top: 0 });
+  picks.move(at(), 1); // from no pick, down takes the first row
+  assert.deepEqual(picks.at('a', 20, -1), { pick: 0, top: 0 });
+  for (let i = 0; i < 9; i += 1) picks.move(at(), 1);
+  assert.deepEqual(picks.at('a', 20, -1), { pick: 9, top: 2 }, 'the window follows the pick');
+  // Fewer rows than the pick: the last one.
+  assert.equal(picks.at('a', 3, 0).pick, 2);
+  // Another list: its own first row, from the top.
+  assert.deepEqual(picks.at('b', 20, 0), { pick: 0, top: 0 });
+  picks.turn('a');
+  assert.equal(picks.at('a', 20, -1).pick, 9, 'the same list again keeps it');
+  picks.turn('b');
+  assert.deepEqual(picks.at('a', 20, -1), { pick: -1, top: 0 }, 'typed on, the pick is forgotten');
+  // Up from the first row goes round to the last.
+  picks.move(at('b', 20, 0), -1);
+  assert.deepEqual(picks.at('b', 20, 0), { pick: 19, top: 12 });
+  // A key pressed on a list of nothing leaves no pick: the first row once there are rows.
+  picks.move({ id: 'c', items: [], pick: 0, top: 0 }, 1);
+  assert.equal(picks.at('c', 5, 0).pick, 0);
+});
+
+// A pane with one of the three lists on, each opened the way a person does.
+const LISTS = {
+  async slash() {
+    farSide();
+    const pane = await realPane();
+    pane.v.composer.setText('/c', pane.cx);
+    return pane;
+  },
+  async file() {
+    farSide({ bridge: { files: { items: ['src/a.js', 'src/b.js', 'src/c.js', 'src/d.js'] } } });
+    const pane = await realPane();
+    pane.cx.timer.after = (_ms, f) => f(pane.cx); // the pause before a search goes out
+    pane.v.composer.setText('see @src', pane.cx);
+    await pane.cx.settle();
+    return pane;
+  },
+  async history() {
+    farSide({ bridge: { prompts: { prompts: [] } } });
+    const pane = await realPane();
+    pane.v.composer.sent = ['first prompt', 'second prompt', 'third prompt', 'fourth prompt'];
+    pane.v.composer.searchInput = field();
+    pane.v.composer.openSearch(pane.cx);
+    await pane.cx.settle();
+    return pane;
+  },
+};
+// What Tab leaves in the box for the row that was picked.
+const TAKEN = {
+  slash: item => `/${item.name} `,
+  file: item => `see @${item} `,
+  history: item => item,
+};
+
+test('↑, ↓ and Tab do the same in each of the three lists', async () => {
+  for (const [kind, open] of Object.entries(LISTS)) {
+    const { v, cx } = await open();
+    const c = v.composer;
+    const first = c.menu();
+    assert.equal(first.kind, kind);
+    assert.ok(first.items.length >= 4, `${kind}: ${first.items.length} rows`);
+    const start = Math.max(first.pick, 0);
+    c.listKey('down', cx);
+    c.listKey('down', cx);
+    assert.equal(c.menu().pick, start + 2, `${kind}: two rows down`);
+    c.listKey('up', cx);
+    assert.equal(c.menu().pick, start + 1, `${kind}: one back up`);
+    // Up from the first row goes round to the last.
+    c.listKey('up', cx);
+    c.listKey('up', cx);
+    assert.equal(c.menu().pick, first.items.length - 1, `${kind}: round`);
+    c.listKey('down', cx);
+    c.listKey('down', cx);
+    const picked = c.menu().items[1];
+    c.listKey('tab', cx);
+    assert.equal(c.text(), TAKEN[kind](picked), `${kind}: Tab takes the pick`);
+  }
+});
+
+test('a click on a row takes it, in each list', async () => {
+  const { elements } = await import('./stubs/tree.mjs');
+  for (const [kind, open] of Object.entries(LISTS)) {
+    const { v, cx } = await open();
+    const c = v.composer;
+    const m = c.menu();
+    const row = elements(c.list(v.t, m)).find(el =>
+      el.calls.some(([n, a]) => n === 'id' && a[0] === `${v.key}-menu-2`)
+    );
+    row.calls.find(([n]) => n === 'on_click')[1][0]({}, cx);
+    assert.equal(c.text(), TAKEN[kind](m.items[2]), kind);
+  }
+});
+
+test('Esc closes the list that is on, for that text; a pick is for the text it was made at', async () => {
+  for (const [kind, other] of [
+    ['slash', '/co'],
+    ['file', 'see @sr'],
+  ]) {
+    const { v, cx } = await LISTS[kind]();
+    const c = v.composer;
+    const text = c.text();
+    c.listKey('down', cx);
+    c.listKey('down', cx);
+    const moved = c.menu().pick;
+    // Typed on and back: the list starts from its own first row again.
+    c.setText(other, cx);
+    await cx.settle();
+    c.setText(text, cx);
+    await cx.settle();
+    assert.notEqual(c.menu().pick, moved, `${kind}: the pick was for the other text`);
+    c.escape(cx);
+    assert.equal(c.menu(), null, `${kind}: closed`);
+    c.setText(other, cx);
+    await cx.settle();
+    assert.equal(c.menu()?.kind, kind, `${kind}: another text lists again`);
+    c.setText(text, cx);
+    await cx.settle();
+    assert.equal(c.menu(), null, `${kind}: still closed for the text it was closed at`);
+    // The message went (or was cleared): the next one lists as any other.
+    c.clear(cx);
+    c.setText(text, cx);
+    await cx.settle();
+    assert.equal(c.menu()?.kind, kind, `${kind}: listed again in the next message`);
+  }
+});
+
+test('other words in the prompt search start its list from the first row', async () => {
+  const { v, cx } = await LISTS.history();
+  const c = v.composer;
+  c.listKey('down', cx);
+  c.listKey('down', cx);
+  assert.equal(c.menu().pick, 2);
+  c.search.input.text = 'prompt';
+  assert.equal(c.menu().pick, 0);
+  // Opened again, it starts from the first row too.
+  c.listKey('down', cx);
+  c.closeSearch(cx);
+  c.openSearch(cx, 'prompt');
+  assert.equal(c.menu().pick, 0);
+});

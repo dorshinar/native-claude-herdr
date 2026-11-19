@@ -291,6 +291,33 @@ test('a daemon that went away while the pane read: the conversation sleeps', asy
   await done;
 });
 
+test("a conversation on another machine: every call runs there, and the start carries its folder, options and the conversation to resume", async () => {
+  const far = farSide({
+    daemon: 'dead',
+    bridge: { ensure: START, status: { alive: false, log: false, meta: {} } },
+    tail: () => new Promise(() => {}),
+  });
+  const s = new Session({ slot: 't', machine: 'cloudtop', cwd: '/w', opts: { model: 'haiku' }, resume: 'R' });
+  s.run(context());
+  await until('it reads', () => far.tails.length === 1);
+  // The daemon has no socket in its first moment: the message waits for it.
+  await s.user({ text: 'hello' });
+  const opts = Buffer.from('{"model":"haiku"}').toString('base64');
+  assert.equal(
+    far.ran().find(call => call.startsWith('ensure')),
+    `ensure t --cwd /w --opts ${opts} --resume R`
+  );
+  // The helper's copy, the start, the read and the message: none on this computer.
+  assert.ok(far.on.length >= 4, String(far.on.length));
+  assert.deepEqual([...new Set(far.on)], ['cloudtop']);
+  assert.deepEqual(far.tails.map(t => t.on), ['cloudtop']);
+  assert.deepEqual(far.asked.map(a => a.on), far.asked.map(() => 'cloudtop'));
+  assert.deepEqual(far.hc[0].slice(0, 9), [...RUN, '--on', 'cloudtop']);
+  // Sent a moment too early, then again to the socket it waits for.
+  assert.deepEqual(far.asked.filter(a => a.op === 'user').map(a => a.waitSock), [undefined, 20]);
+  s.close();
+});
+
 test('a daemon that was just started is given time: its first read waits, "not alive" is not believed yet', async () => {
   const start = {
     start: { argv: ['python3', '-c', 'daemon'] },

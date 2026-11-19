@@ -1698,6 +1698,8 @@ export default class MyClaude extends View {
     const did = got.ok ? (got.data.send_now ?? null) : null;
     // Nothing was done: the rows are as they were, to be pressed again.
     if (!got.ok || did === 'nothing_waiting') for (const id of asked) this.nowAsked.delete(id);
+    // What was done takes along everything that waited: the answer lists it.
+    else for (const id of got.data.still_queued ?? []) this.nowAsked.add(id);
     if (!got.ok) this.error = `Could not send now: ${whyNot(got)}`;
     // (Said only while a row still looks as if it waited: the log is a moment behind.)
     else if (did === 'nothing_waiting' && waits().length)

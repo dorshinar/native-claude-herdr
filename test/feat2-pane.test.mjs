@@ -93,16 +93,24 @@ test('a click asks Claude Code to take that message now: no Stop, nothing cancel
     ['t2', 't3']
   );
   assert.equal(v.session.state.run.stopping ?? false, false);
-  // What was pressed says so, and cannot be pressed twice; its × stays.
+  // What was pressed says so, and cannot be pressed twice; its × stays. So does what
+  // Claude Code said goes along with it (its answer lists what waited: "t2" here).
   assert.deepEqual(
     [row(v, 1).has('now'), row(v, 1).has('x'), row(v, 0).has('now')],
-    [false, true, true]
+    [false, true, false]
   );
-  assert.ok(row(v, 1).words.includes('Sending now…'));
+  assert.deepEqual(
+    row(v, 0).words.filter(w => w === 'Sending now…'),
+    ['Sending now…', 'Sending now…']
+  );
+  // One typed after the answer was not part of it.
+  logged(v, cx, 'u', { type: 'user', uuid: 't4', text: 'say t4' });
+  assert.equal(row(v, 2).has('now'), true);
+  taken(v, cx, 't2');
   taken(v, cx, 't3');
   assert.deepEqual(
     v.session.state.queue.map(q => q.uuid),
-    ['t2']
+    ['t4']
   );
   assert.ok(!texts(v.queue(theme)).includes('Sending now…'));
 });

@@ -9,7 +9,15 @@ LOG.md every finding.
 Installed 2026-11-18 after the first review pass's fixes. Everything since (the pane as one
 of Herdr's agents, the second and third passes' fixes, rows as views of their own) is in
 `main` on the cloudtop, tested there and, up to the second pass, in a second Herdr on the
-Mac. It goes in with `tools/install.sh` the next time the Mac is reachable. Open native panes reload by themselves; a daemon is replaced the next time its
+Mac. It goes in with `tools/install.sh` the next time the Mac is reachable.
+
+One line was changed in the Mac's build on 2026-11-19 (09:56 there), without waiting for
+you, because it was a hole: **a digit typed in the box while a permission card waited
+answered the card** ("no, use v1" approved the call at its "1"; found by a reviewer, seen
+with real keys in the sandbox, in the installed build too). Digits now answer a card only
+while the keyboard is not in the box. `tools/hotfix_digit.py` did it; the file as it was
+is `~/.cache/my-claude-backups/main.js.before-digit-hotfix` on the Mac; `herdr-app check`
+and the live app's `errors` were clean after it. Open native panes reload by themselves; a daemon is replaced the next time its
 pane connects while Claude is idle.
 
 ## How to try it

@@ -104,7 +104,7 @@ const DOES = [
     [],
     [],
     null,
-    'Nothing was copied from the conversation. Select text in a message and copy it first.',
+    'Nothing was copied from the conversation. Select text in a message: that copies it.',
     null,
   ],
   ['/terminal', [], [], null, null, null],
@@ -299,8 +299,6 @@ test('/terminal: the terminal opens once Claude Code is gone here, and the daemo
 test('/terminal: a stop that failed or left Claude Code running opens no terminal, and says so', async () => {
   for (const [answer, words] of [
     [{ ok: true, gone: false, session_id: 'S' }, /Claude Code is still running here/],
-    // A daemon of an older version only says it will stop.
-    [{ ok: true }, /Claude Code is still running here/],
     [{ ok: false, error: 'the socket closed' }, /could not be stopped here \(the socket closed\)/],
   ]) {
     const { v, opened } = await toTerminal(answer);

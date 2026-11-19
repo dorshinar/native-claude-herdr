@@ -20,9 +20,28 @@
 // Beside its own places a pane has the app's word, the pane the app calls focused: after
 // a click on a text of the transcript none of the places has the keyboard (the kit's text
 // takes it, for its selection) and it is nowhere else either. That is 'pane' too.
-import { focused, panes } from 'herdr';
+import { focused, panes, window as appWindow } from 'herdr';
 
+import { keyedOn, keysOn } from './commands.js';
 import { MOD } from './transport.js';
+
+// The key contexts of the two places where the pane reads its keys as they go down
+// (main.js `rootKey`, `cardKey`): the pane itself and a card. The keys the table has for
+// them by name are bound there too, as the box binds its own: a chord the app binds for
+// itself is never heard going down (Shift+Tab on a card moved the keyboard to the tab
+// stop before, and the mode stayed), and a binding in a pane's own context comes before
+// the app's.
+const CONTEXTS = { pane: 'MyClaudePane', card: 'MyClaudeCard' };
+let keysBound = false;
+
+// What those two places bind on a platform.
+export function placeBindings(platform) {
+  return Object.entries(CONTEXTS).flatMap(([place, context]) =>
+    keysOn(place, platform)
+      .filter(k => k.action)
+      .map(k => ({ keystroke: k.keystroke, action: k.action, context }))
+  );
+}
 
 // The panes of this mod that are open, and the one the mouse was last pressed in: what a
 // pane cannot know alone about where the keyboard is (`named`).
@@ -53,6 +72,28 @@ export class Keyboard {
     this.typing = null;
     this.paneId = null; // the app's name for this pane, once it is known (`pressed`)
     OPEN.add(this);
+    // (The keymap is the app's: bound once in a run of it.)
+    if (!keysBound) {
+      cx.bind_keys(placeBindings(appWindow()?.platform));
+      keysBound = true;
+    }
+  }
+
+  // An element as one of those two places: its key context, and what the bound keys of
+  // the place do there (commands.js `keyedOn`).
+  keyed(place, el) {
+    const takes = () => this.takes(place);
+    return keyedOn(el.key_context(CONTEXTS[place]), place, appWindow()?.platform, this.v, takes);
+  }
+
+  // Whether a bound key of a place is that place's now. The pane's own: not under a sheet
+  // nor beside a field in use (the rule main.js `rootKey` has for a key going down). A
+  // card's: while the card itself has the keyboard, not a field of its form (Shift+Tab
+  // there is the kit's, to the field before).
+  takes(place) {
+    const at = this.where();
+    if (place === 'card') return at === 'card';
+    return Boolean(this.v.ready) && !this.v.sheet && at !== 'field';
   }
 
   // The pane closed: it is asked nothing any more.

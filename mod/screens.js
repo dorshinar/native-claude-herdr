@@ -133,16 +133,14 @@ async function reloadPlugins(v, cx, screen, force) {
     screen.loaded = Array.isArray(data.plugins)
       ? data.plugins
       : screen.loaded;
-    if (Array.isArray(data.plugins))
-      v.session.state.session.plugins = data.plugins;
-    // The commands and agents of the plugins as they are now: for the box's "/" list
-    // and wherever agents are named. (This answer is not in the log, where the store
-    // would read it: it carries the servers' configurations, which stay on that machine.)
-    if (Array.isArray(data.commands)) s.commands = data.commands;
-    if (Array.isArray(data.agents)) {
-      s.agentsInfo = data.agents;
-      s.session.agents = data.agents.map(a => a?.name ?? a).filter(Boolean);
-    }
+    // The plugins, and their commands and agents as they are now: for the box's "/" list
+    // and wherever agents are named. Said to the store as the answer it is (main.js
+    // `request`): the daemon keeps this answer out of the log, where the store would
+    // read it (it carries the servers' configurations, which stay on that machine).
+    v.reply(v.request({ subtype: 'reload_plugins' }), {
+      subtype: 'success',
+      response: { plugins: data.plugins, commands: data.commands, agents: data.agents },
+    });
     screen.live = {
       commands: data.commands,
       agents: data.agents,
@@ -248,7 +246,11 @@ export function openRename(v, cx) {
   const sheet = openSheet(v, 'rename', {}, cx);
   if (!sheet.kept.input) {
     const input = InputState.new({ placeholder: 'Empty: Claude picks a name' });
-    input.on('submit', (_e, cx) => cx.spawn(async cx => submitRename(v, cx)));
+    // Not by an Enter that is still down: the one that ran /rename repeats into this
+    // field (asks.js `repeat`), and would send the name as it stands, or a bare /rename.
+    input.on('submit', (_e, cx) => {
+      if (!v.asks.repeat('enter')) cx.spawn(async cx => submitRename(v, cx));
+    });
     // A field of the pane like any other: while the name is typed the keyboard is here.
     v.keyboard.field(input, { drawn: () => v.sheet?.what === 'rename' });
     sheet.kept.input = input;

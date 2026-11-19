@@ -342,7 +342,9 @@ test("a command the pane sends in the person's name is not said to be typed by a
   const { v, cx } = await realPane();
   await v.say('/compact', cx);
   v.composer.input.text = 'and then the tests';
-  await v.composer.submit(cx);
+  // (His own Enter: the text field says it. See box5-sending.test.mjs for who pressed.)
+  v.composer.input.say('submit', {});
+  await cx.settle();
   assert.deepEqual(
     toDaemon(far).map(cmd => [cmd.text, cmd.person]),
     [

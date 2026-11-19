@@ -219,6 +219,18 @@ test('Esc closes a sheet also after a click inside it took the keyboard to the p
   assert.equal(again.v.composer.text(), '');
 });
 
+// The sheet lies over the conversation: a wheel turned over it (its list at an end, or a
+// sheet with nothing to scroll) went on to the conversation under it and scrolled that.
+test('the wheel over a sheet stops there: the conversation under it does not scroll', async () => {
+  const { sheetVeil } = await import('../mod/sheet.js');
+  const { v } = await opened('help');
+  const wheel = given(sheetVeil(v, theme), 'mc-t-veil', 'on_scroll_wheel');
+  assert.ok(wheel, 'the veil hears the wheel');
+  let stopped = 0;
+  wheel[0]({ delta: { y: -120 } }, { stop_propagation: () => (stopped += 1) });
+  assert.equal(stopped, 1);
+});
+
 test('the close button and a click beside the sheet close it', async () => {
   const { sheetVeil } = await import('../mod/sheet.js');
   const { v, cx } = await opened('help');

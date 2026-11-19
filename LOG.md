@@ -686,4 +686,29 @@ The tests
   history, sessions, plugins, notes.
 - A headless session's file has no `system` entries: turn ends (time, cost, "Interrupted")
   are carried from the old log when the log starts over.
+- Selection (app 0.1.16): `TextView` has `.selectable()` and nothing else: no selection
+  event, no selected text. `window.dispatch_action` of 15 names copied nothing (unhandled
+  names run as Herdr commands: `unknown command "shell_root::Copy"`); a chord bound with
+  `cx.bind_keys` to `shell_root::Copy` or `input::Copy` copies nothing; with a selection
+  standing the copy key copies the words as drawn, and the pane's root hears neither its
+  key-down nor its key-up; no copy-on-select, X11 primary stays empty. Code blocks, the
+  person's own messages and tool output are the pane's own drawing: a selection across a
+  code block leaves the code out. So a mod learns a selection only from the clipboard, and
+  can press the copy key only through the system (System Events on a Mac, which needs
+  Accessibility and Automation; `xdotool` on Linux): `mod/quote.js`.
+- The box's `replace()` is one undo step and fires its change event after the call;
+  `set_value` is not undoable. After a press on message text `keyboard.where()` is
+  `'pane'`.
+- The app's `fs/promises` has only `exists, mkdir, readFile, readdir, rmdir, unlink,
+  writeFile` (no `stat`).
+- Claude Code 2.1.328: for two commands that each ask, the second `can_use_tool` comes
+  after the first's result, and nothing on the wire says "waiting"; read-only commands
+  run side by side unasked; a foreground Bash gets `task_started` (`local_bash`,
+  `tool_use_id`) about 2.7 s in. In the session file each tool result hangs on its own
+  call, the next entry on the result written last. `session_state_changed idle` is
+  withheld while a background agent runs (the schema's own words), and an older daemon
+  said idle from `result` on: `last_state_said` reads Claude Code's own word.
+- A mod's panes that were shown before a hot reload exist again after it, but one whose
+  tab is not shown is not drawn, and a pane opened without props learns its tab only when
+  drawn (seen on the Mac at the install of 2026-11-19: no stand-in for such a pane).
 

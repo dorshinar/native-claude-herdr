@@ -174,3 +174,4 @@ built-ins `/clear /compact /config /context /effort /fast /model /mcp /rename /u
 | I4 | Answer prompts from the keyboard (1/2/3, Enter, Esc) | P1 | done |
 | I5 | Scroll keys: PgUp/PgDn walk your messages, Shift+PgUp/PgDn top and end; Ctrl+O unfolds every tool call and thought | P2 | done |
 | I6 | Find (Cmd+F; Ctrl+F on Linux), earlier prompts (Ctrl+R), Ctrl+J, Ctrl+B, Ctrl+V, Esc twice for the rewind list | P2 | done |
+| I7 | Quote into the box (`mod/quote.js`): select text in a message (the pane copies it, as the terminal does) and type, or press the Quote button, Ctrl+Q, `/quote`; a whole message by its icon; undoable; never sends | P2 | done |

@@ -720,7 +720,7 @@ test('a `!` command outlives Claude Code, not the daemon that runs it', () => {
   assert.equal(row.running, true);
   feed(state, { type: 'bridge_exit' }, 'b');
   assert.equal(row.running, false);
-  assert.match(row.stderr, /^The daemon stopped before this command ended/);
+  assert.match(row.stderr, /^The pane's helper stopped before this command ended/);
   assert.deepEqual(underWay(state, { own: true }), []);
   // One that ended in time keeps what it printed.
   const done = createState();

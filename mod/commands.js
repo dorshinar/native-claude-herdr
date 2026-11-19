@@ -14,13 +14,13 @@
 import { readTextFile, run as runApp } from 'herdr';
 
 import { closeFind, findCommand, openFind, stepFind } from './findbar.js';
+import { plural } from './format.js';
 import { MODES, commandOf } from './input.js';
-import { quoteCopied } from './quote.js';
+import { quoteAuto, quoteCopied } from './quote.js';
 import { openRename, pickColor } from './screens.js';
 import { openSheet, toggleSheet } from './sheet.js';
 import { askAside, openChoice } from './sheets.js';
 import { rebaseUsage } from './states.js';
-import { lastOf } from './store.js';
 
 // A command that only opens its sheet.
 const sheet = what => (v, _args, cx) => void openSheet(v, what, {}, cx);
@@ -161,19 +161,33 @@ export const COMMANDS = [
   },
   {
     name: 'copy',
-    description: "Copy Claude's last answer",
-    hint: '',
-    run(v, _args, cx) {
-      const last = lastOf(v.session.state, 'text');
-      if (last) v.copy('last', last.text, cx);
-      else v.error = 'Nothing to copy yet';
+    description: "Copy Claude's last answer, or the nth from the end",
+    hint: '[n]',
+    run(v, args, cx) {
+      const said = args.trim() || '1';
+      if (!/^[1-9]\d*$/.test(said)) {
+        v.error = 'Usage: /copy [n]: the nth answer from the end';
+        return;
+      }
+      const answers = v.session.state.items.filter(row => row.kind === 'text');
+      const answer = answers.at(-Number(said));
+      if (answer) v.copy('last', answer.text, cx);
+      else
+        v.error = answers.length
+          ? `Claude has given ${plural(answers.length, 'answer')} so far`
+          : 'Nothing to copy yet';
     },
   },
   {
     name: 'quote',
-    description: 'Quote into the box what you copied from the conversation',
-    hint: '',
-    run: (v, _args, cx) => void quoteCopied(v, cx),
+    description: 'Quote what you selected in a message; "auto off": selecting does not copy',
+    hint: '[auto | auto off]',
+    run(v, args, cx) {
+      const said = args.trim().toLowerCase().split(/\s+/).join(' ');
+      if (said === 'auto' || said === 'auto on') return quoteAuto(v, true, cx);
+      if (said === 'auto off') return quoteAuto(v, false, cx);
+      return void quoteCopied(v, cx);
+    },
   },
   {
     name: 'terminal',
@@ -232,8 +246,8 @@ export const COMMANDS = [
   {
     name: 'export',
     description: 'Copy the whole conversation as text, and save it to a file',
-    hint: '',
-    run: (v, _args, cx) => v.exportConversation(cx),
+    hint: '[file name]',
+    run: (v, args, cx) => v.exportConversation(cx, args),
   },
   {
     name: 'tasks',
@@ -334,10 +348,16 @@ export const COMMANDS = [
   // goes to it as typed.
   {
     name: 'plugin',
-    aliases: ['plugins'],
+    aliases: ['plugins', 'marketplace'],
     description: 'The plugins of this conversation: what each brings, reload',
     hint: '',
-    run: sheet('plugin'),
+    // The sheet lists and reloads. Installing and the rest are `claude plugin …` in a
+    // shell (the sheet says so too): words typed after the name are not carried out.
+    run(v, args, cx) {
+      openSheet(v, 'plugin', {}, cx);
+      if (args.trim())
+        v.error = `Not done from here. In a shell on Claude's machine: claude plugin ${args.trim()}, then Reload plugins`;
+    },
   },
   {
     name: 'todos',
@@ -448,8 +468,11 @@ export function runsHere(text) {
 export const TERMINAL_ONLY = new Set([
   'android',
   'app',
+  'artifacts',
   'bug',
   'checkup',
+  'cloud-plugins',
+  'daemon',
   'desktop',
   'doctor',
   'feedback',
@@ -466,15 +489,18 @@ export const TERMINAL_ONLY = new Set([
   'rc',
   'remote-control',
   'remote-env',
+  'scroll-speed',
   'setup-bedrock',
   'setup-vertex',
   'share',
   'statusline',
   'stickers',
+  'subtask',
   'teleport',
   'terminal-setup',
   'theme',
   'tp',
+  'tui',
   'ultraplan',
   'upgrade',
   'vim',
@@ -537,6 +563,28 @@ const one = run => (v, arg, cx) =>
   v.aloneOrFocused() ? run(v, arg, cx) : undefined;
 const keyed = run => (v, arg, cx) =>
   v.hasKeyboard() ? run(v, arg, cx) : undefined;
+// The box's words, sent by a command: words for Claude only. A text the pane would carry
+// out itself (a "/" command, a "!" shell line) goes by Enter in the pane only: `fill`
+// puts any text in the box, and sent from here "/mode bypass" would set the mode no
+// command may set, and a shell line would run with no card. Nor while Claude asks
+// something: sent then the words would be the answer to its card, and no command
+// answers a card. Nobody pressed for them either: they go as nobody's own (composer.js
+// `submit`).
+// They go out in the order the commands came (main.js `inTurn`): what the box holds
+// when its turn comes is what is looked at, and sent.
+const words = send => (v, _arg, cx) =>
+  v.inTurn(() => {
+    if (!v.composer.plain())
+      v.error = 'Not sent: press Enter in the pane for a command or a shell line';
+    else if (v.session.state.asks.length && !v.composer.empty())
+      // (The line goes with the card it speaks of.)
+      v.errorWhile(
+        'Not sent: answer what Claude asks in the pane first',
+        () => v.session.state.asks.length > 0
+      );
+    else return send(v, cx);
+    return undefined;
+  });
 
 export const SCRIPTED = {
   // focus: the keyboard into the box. Taken by whichever pane it reaches, alone in its
@@ -551,26 +599,15 @@ export const SCRIPTED = {
     v.composer.setText(text, cx);
     v.composer.focus();
   }),
-  // typed:<text>: what was typed while the keyboard was on its way here (see agent.js,
+  // typed:<text>: what was typed while the keyboard was on its way here (see agentkeys.js,
   // which takes it only just after a jump to this pane, or in the pane that has the keyboard).
   typed: (v, text, cx) =>
-    text === null ? undefined : void v.agent.typed(text, cx),
-  // send: the box's words, to Claude. A text the pane would carry out itself (a "/"
-  // command, a "!" shell line) goes by Enter in the pane only: `fill` puts any text in
-  // the box, and sent from here "/mode bypass" would set the mode no command may set,
-  // and a shell line would run with no card.
-  send: one((v, _arg, cx) => {
-    if (v.composer.plain()) return v.composer.submit(cx);
-    v.error = 'Not sent: press Enter in the pane for a command or a shell line';
-    return undefined;
-  }),
-  // sendnow: Ctrl+Enter in the box (the words in it, or what waits, reach Claude now).
-  // The same words as `send` takes, and no others.
-  sendnow: one((v, _arg, cx) => {
-    if (v.composer.plain()) return v.sendNowKey(cx);
-    v.error = 'Not sent: press Enter in the pane for a command or a shell line';
-    return undefined;
-  }),
+    text === null ? undefined : void v.agent.keys.typed(text, cx),
+  // send: the box's words, to Claude (`words`).
+  send: one(words((v, cx) => v.composer.submit(cx))),
+  // sendnow: as Ctrl+Enter in the box (the words in it, or what waits, reach Claude
+  // now). The same words as `send` takes, and no others.
+  sendnow: one(words((v, cx) => v.sendNowScripted(cx))),
   stop: one((v, _arg, cx) => v.stop(cx)),
   new: one((v, _arg, cx) => v.runLocal('clear', '', cx)),
   resume: one((v, _arg, cx) => v.runLocal('resume', '', cx)),
@@ -643,8 +680,10 @@ const scrolls = what => (v, cx) => {
   const by = what === 'next' ? 1 : what === 'prev' ? -1 : 0;
   if (!by || !v.asks.page(by, cx)) v.scrollKey(what, cx);
 };
-// The pane reads the clipboard itself: copied files and pictures are attached.
+// The pane reads the clipboard itself: copied files and pictures are attached. Pressed
+// off the box (on the pane itself, on a card), the keyboard goes to the box with it.
 const pastes = (v, cx) => {
+  v.composer.focus();
   const text = cx.read_from_clipboard?.();
   cx.spawn(async cx => v.composer.paste(cx, text));
 };
@@ -657,13 +696,15 @@ const pastes = (v, cx) => {
 //          (composer.js binds both). "find": bound while the keyboard is in the find
 //          bar's field (findbar.js binds them). "pane": pressed with the keyboard on the
 //          pane itself and in no field (main.js `rootKey` looks it up here). "card":
-//          pressed with the keyboard on a card (main.js `cardKey`). A key with no `on` is
-//          taken by the code of the place it is pressed in (the text field, a card, a
-//          sheet): its row only says what it does.
+//          pressed with the keyboard on a card (main.js `cardKey`). One of these two
+//          that has a name is bound in the place's own key context as well
+//          (keyboard.js): a chord the app binds for itself never comes as a key going
+//          down. A key with no `on` is taken by the code of the place it is pressed in
+//          (the text field, a card, a sheet): its row only says what it does.
 //   name:  of the action a bound key runs ("my_claude_<name>").
 //   label: the row's keys in /help, where spelling `keys` out would not say it.
 //   help:  what /help says they do.
-// The keys of Herdr's agents are the person's own (keys.json; agent.js reads them): they
+// The keys of Herdr's agents are the person's own (keys.json; agentkeys.js reads them): they
 // have a row of words only.
 export const KEYS = [
   {
@@ -700,7 +741,12 @@ export const KEYS = [
   },
   {
     keys: [
-      { key: 'shift-tab', on: ['box'], name: 'mode', run: (v, cx) => v.composer.cycleMode(cx) },
+      {
+        key: 'shift-tab',
+        on: ['box', 'pane', 'card'],
+        name: 'mode',
+        run: (v, cx) => v.composer.cycleMode(cx),
+      },
     ],
     help: 'next permission mode',
   },
@@ -725,12 +771,14 @@ export const KEYS = [
     help: 'commands and skills; files of the folder; (first character) a shell command',
   },
   {
-    // Bound on a Mac only (Ctrl+V as Claude Code has it there for pictures): elsewhere
-    // the text field pastes by itself.
+    // Bound in the box on a Mac only (Ctrl+V as Claude Code has it there for pictures):
+    // elsewhere the text field pastes by itself. On the pane itself and on a card
+    // nothing pastes by itself: there the pane reads the key on every platform.
     label: 'Cmd+V or Ctrl+V, drop',
     keys: [
-      { key: { mac: 'cmd-v' }, on: ['box'], name: 'paste', run: pastes },
-      { key: { mac: 'ctrl-v' }, on: ['box'], name: 'paste', run: pastes },
+      { key: { mac: 'cmd-v' }, on: ['box', 'pane', 'card'], name: 'paste', run: pastes },
+      { key: { mac: 'ctrl-v' }, on: ['box', 'pane', 'card'], name: 'paste', run: pastes },
+      { key: { other: 'ctrl-v' }, on: ['pane', 'card'], run: pastes },
     ],
     help: 'attach pictures and files; a long pasted text folds',
   },
@@ -745,7 +793,8 @@ export const KEYS = [
     // this is the way to it without the mouse, and the way back to the draft.
     keys: [
       { key: 'ctrl-g', on: ['box', 'pane'], name: 'card', run: (v, cx) => v.toCard(cx) },
-      { key: 'ctrl-g', on: ['card'], run: v => v.composer.focus() },
+      // (Bound on the card too: the pane's binding of the chord would take it first.)
+      { key: 'ctrl-g', on: ['card'], name: 'box', run: v => v.composer.focus() },
     ],
     help: 'the keyboard to the card of what Claude asks, and back to the box: with a draft in the box the card does not take it by itself',
   },
@@ -774,7 +823,7 @@ export const KEYS = [
     keys: [
       {
         key: 'ctrl-b',
-        on: ['box'],
+        on: ['box', 'pane', 'card'],
         name: 'background',
         run: (v, cx) => cx.spawn(async cx => v.toBackground(null, cx)),
       },
@@ -804,7 +853,12 @@ export const KEYS = [
   },
   {
     keys: [
-      { key: 'ctrl-r', on: ['box'], name: 'history', run: (v, cx) => v.composer.openSearch(cx) },
+      {
+        key: 'ctrl-r',
+        on: ['box', 'pane', 'card'],
+        name: 'history',
+        run: (v, cx) => v.composer.openSearch(cx),
+      },
     ],
     help: 'search earlier prompts: Enter or Tab puts one in the box; Ctrl+R again, the next older',
   },
@@ -814,7 +868,7 @@ export const KEYS = [
     keys: [
       { key: 'ctrl-q', on: ['box', 'pane'], name: 'quote', run: (v, cx) => void quoteCopied(v, cx) },
     ],
-    help: 'quote into the box what you copied from the conversation: select text in a message, copy it (Cmd+C, on Linux Ctrl+C), then this key, /quote, or the Quote button by the selection',
+    help: 'quote into the box what you selected in a message: select text there (the pane copies it; after /quote auto off, copy it yourself: Cmd+C, on Linux Ctrl+C), then type (the quote goes in first, while the Quote button shows), or use this key, /quote, or the Quote button by the selection',
   },
   {
     label: "Herdr's agent keys (next, the one before, whoever needs you)",
@@ -889,12 +943,14 @@ export function keysOn(place, platform) {
 }
 
 // An element with what the table's keys of a place do there (each action once: two keys
-// may run one). The place binds the keys (composer.js, findbar.js); this is what each
-// then does.
-export function keyedOn(el, place, platform, v) {
+// may run one). The place binds the keys (composer.js, findbar.js, keyboard.js); this is
+// what each then does. `takes()`: whether the place takes its keys now; while it does
+// not, a key goes on to whoever else binds it.
+export function keyedOn(el, place, platform, v, takes = null) {
   const runs = new Map(keysOn(place, platform).map(k => [k.action, k.run]));
   for (const [action, run] of runs)
-    if (action) el = el.on_action(action, (_e, cx) => run(v, cx));
+    if (action)
+      el = el.on_action(action, (_e, cx) => (!takes || takes() ? run(v, cx) : cx.propagate()));
   return el;
 }
 

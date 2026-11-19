@@ -302,13 +302,16 @@ function goTo(v, cx, stop) {
 }
 
 // A call of the conversation is brought to the top of the view with no bar open ("Show
-// in conversation" in "Background work"), unfolded: by the same frames as a find's row
-// (`findProbe`), wherever in the conversation it is. A call inside an agent is a step of
-// that agent: the agent's row is what comes into view, with what hides the step unfolded.
-// `v.goal` holds what a find holds for its row (`want`) until it is there.
+// in conversation" in "Background work"), as it is: by the same frames as a find's row
+// (`findProbe`), wherever in the conversation it is. It is not unfolded: an agent's steps
+// were just read in the sheet, and a screen of them looks like the sheet again, not like
+// the conversation the call stands in ("how do I get back?", 2026-11-19). A call inside
+// an agent is a step of that agent: the agent's row is what comes into view, with what
+// hides the step unfolded. `v.goal` holds what a find holds for its row (`want`) until
+// it is there.
 export function bringRow(v, cx, row) {
   const state = v.session.state;
-  const opens = [names.tool(v.key, row)];
+  const opens = [];
   let top = row;
   for (let n = 0; top.parent && n < 8; n += 1) {
     const outer = state.tools.get(top.parent);

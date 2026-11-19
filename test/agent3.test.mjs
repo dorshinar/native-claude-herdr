@@ -173,37 +173,37 @@ test('what was typed under a stand-in goes to the pane it stands for, and to no 
   await world.advance(3000);
   // Two quick jumps: to a, then on to b.
   world.focus = { pane: shown(a).pane, terminal: shown(a).terminal };
-  a.agent.frame(a.cx);
+  a.agent.keys.frame(a.cx);
   await world.advance(200, 10);
   world.focus = { pane: shown(b).pane, terminal: shown(b).terminal };
-  b.agent.frame(b.cx);
+  b.agent.keys.frame(b.cx);
   await world.advance(200, 10);
   b.view.box = 'z';
   // The command reaches every native pane of the tab being shown.
-  for (const p of [a, b]) p.agent.typed(`${standIn(b).address} 1 xy`, p.cx);
+  for (const p of [a, b]) p.agent.keys.typed(`${standIn(b).address} 1 xy`, p.cx);
   assert.equal(a.view.box, '');
   assert.equal(b.view.box, 'xyz');
   // The person went on: what still comes for a is a's, behind what its box holds.
   a.view.box = 'draft';
-  for (const p of [a, b]) p.agent.typed(`${standIn(a).address} 2 q`, p.cx);
+  for (const p of [a, b]) p.agent.keys.typed(`${standIn(a).address} 2 q`, p.cx);
   assert.equal(a.view.box, 'draftq');
   assert.equal(b.view.box, 'xyz');
   // A text has spaces of its own; a terminal that is nobody's stand-in is nobody's.
-  for (const p of [a, b]) p.agent.typed(`${standIn(b).address} 3  a b`, p.cx);
+  for (const p of [a, b]) p.agent.keys.typed(`${standIn(b).address} 3  a b`, p.cx);
   assert.equal(b.view.box, 'xy a bz');
-  assert.equal(a.agent.typed('t99 4 lost', a.cx), false);
+  assert.equal(a.agent.keys.typed('t99 4 lost', a.cx), false);
 });
 
 // 3A4 (the pane's half: whoever passes text on cannot know that it arrived)
 test('text passed on is offered again and again, longer each time: each character is taken once', async () => {
   const p = pane(null, 1);
   // A pane just made stands for nothing yet: the first offer finds nobody.
-  assert.equal(p.agent.typed('t1 5 a', p.cx), false);
+  assert.equal(p.agent.keys.typed('t1 5 a', p.cx), false);
   await world.advance(3000);
   const to = (n, text) =>
-    p.agent.typed(`${standIn(p).address} ${n} ${text}`, p.cx);
+    p.agent.keys.typed(`${standIn(p).address} ${n} ${text}`, p.cx);
   world.focus = { pane: shown(p).pane, terminal: shown(p).terminal };
-  p.agent.frame(p.cx);
+  p.agent.keys.frame(p.cx);
   await world.advance(200, 10);
   p.view.box = 'z';
   // The next offer brings what the first one held too.
@@ -288,13 +288,13 @@ test('the keyboard is not handed back in the moment after the pane ran a command
   world.focus = { pane: p.pane, terminal: null };
   // The attention key in the pane: the stand-in gets the focus and the mod is opened. It
   // acts a moment later, in its own start; the pane is drawn before that.
-  p.agent.from(['mod.open', { name: 'attention' }]);
+  p.agent.keys.from(['mod.open', { name: 'attention' }]);
   assert.deepEqual(world.ran.slice(-2), [
     ['pane.focus', { pane: shown(p).pane }],
     ['mod.open', { name: 'attention' }],
   ]);
   const ran = world.ran.length;
-  p.agent.frame(p.cx);
+  p.agent.keys.frame(p.cx);
   assert.equal(
     world.ran.length,
     ran,
@@ -305,13 +305,13 @@ test('the keyboard is not handed back in the moment after the pane ran a command
   const notified = world.notified;
   await world.advance(400, 50);
   assert.ok(world.notified > notified);
-  p.agent.frame(p.cx);
+  p.agent.keys.frame(p.cx);
   assert.deepEqual(world.ran.at(-1), ['pane.focus', { pane: p.pane }]);
 });
 
 // A pane that does not run: its tab was not shown since the app started. Its stand-in
 // is there from before, with what it was last told. `claude`: where its Claude runs.
-function absent(machine, n, slot, { claude = machine, said = 'working' } = {}) {
+function absent(machine, n, slot, { claude = machine, said = 'working', props } = {}) {
   const m = world.machine(machine);
   const address = `${machine ? `${machine}/` : ''}t${m.count++}`;
   const at = world.open(machine, n, {
@@ -321,7 +321,7 @@ function absent(machine, n, slot, { claude = machine, said = 'working' } = {}) {
         id: ids.pane(n),
         content: {
           mod: 'my-claude',
-          props: claude === null ? {} : { machine: claude },
+          props: props ?? (claude === null ? {} : { machine: claude }),
         },
       },
       {
@@ -526,7 +526,8 @@ test('a running pane speaks for the stand-ins of panes that do not run, by what 
   const done = absent(null, 2, 'slot-2');
   const asks = absent('far', 3, 'slot-3');
   const busy = absent(null, 4, 'slot-4');
-  const gone = absent('far', 5, 'slot-5', { claude: null });
+  // Opened with a slot of its own and no machine named: its Claude runs on this computer.
+  const gone = absent('far', 5, 'slot-5', { props: { slot: 'slot-5' } });
   const rests = absent(null, 6, 'slot-6', { said: 'idle' });
   const daemon = (state, more = {}) => ({ alive: true, meta: { state, pending: [], ...more } });
   world.daemons.set('|slot-2', daemon('idle', { title: 'the refactor', cwd: '/work/two' }));

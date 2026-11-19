@@ -60,6 +60,7 @@ export function createState() {
       hook: null, // the hook running now, by name
       exit: null,
       streaming: false,
+      stoppingBy: null, // the request that last asked for a Stop (its refusal takes `stopping` back)
       handedOff: null, // where the conversation went on ("terminal"), until it is started here again
       daemonEnded: false, // the daemon wrote its last line: nothing follows in this log
     },
@@ -558,6 +559,8 @@ function begin(state, at) {
     run.verb = (state.seq * 7 + 3) % 1000;
     // A Stop that landed as the turn before ended is not asked of this one.
     run.stopping = false;
+    // Nor is the prompt Claude Code suggested after the turn before this one's to offer.
+    state.suggestion = null;
   }
   if (run.state !== 'requires_action') run.state = 'running';
 }
@@ -1221,8 +1224,14 @@ function lifecycle(state, d, at) {
     }
   } else if (d.state === 'completed' && row) {
     row.delivery = 'delivered';
+    // "/effort high" ran: the level from here on. (Nothing else in a headless session's
+    // stream names it; the pane's own pick is this same message: main.js `setEffort`.)
+    const level = /^\/effort\s+(\S+)\s*$/.exec(row.text ?? '')?.[1];
+    if (EFFORTS.has(level)) state.session.effort = level;
   }
 }
+
+const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
 function system(state, d, at) {
   const s = state.session;
@@ -1986,6 +1995,10 @@ function controlResponse(state, resp) {
     state.requests.get(resp.request_id) ??
     (answered && Array.isArray(r.commands) && r.models ? 'initialize' : null);
   state.requests.delete(resp.request_id);
+  // A Stop that was refused, or that never got there (the pane says that of its own
+  // request: main.js `stop`), is not under way: unless another was asked since.
+  if (resp.subtype === 'error' && resp.request_id && resp.request_id === state.run.stoppingBy)
+    state.run.stopping = false;
   // Send now's answer says what Claude Code did (read by what it says: the daemon logs
   // its request after it is sent, and the answer can be first). `stopped`: it cut the
   // running turn for the message, and the turn's end follows.
@@ -2033,8 +2046,13 @@ function controlResponse(state, resp) {
   }
   if (!answered) return;
   if (asked !== 'initialize' && asked !== 'reload_plugins') return;
+  // A reload names its lists as they are now: they take the place of what was known. (Its
+  // answer is not in the log: the pane says it, without the servers' configurations it
+  // came with. See screens.js `reloadPlugins`.)
+  const reloaded = asked === 'reload_plugins';
+  if (reloaded && Array.isArray(r.plugins)) state.session.plugins = r.plugins;
   if (Array.isArray(r.models)) state.models = r.models;
-  if (Array.isArray(r.commands) && !state.commands.length)
+  if (Array.isArray(r.commands) && (reloaded || !state.commands.length))
     state.commands = r.commands;
   if (Array.isArray(r.available_output_styles))
     state.outputStyles = r.available_output_styles;
@@ -2042,7 +2060,7 @@ function controlResponse(state, resp) {
   // What `init` also says, but only once a turn has run: known from the start this way.
   if (Array.isArray(r.agents)) {
     state.agentsInfo = r.agents;
-    if (!state.session.agents?.length)
+    if (reloaded || !state.session.agents?.length)
       state.session.agents = r.agents.map(a => a?.name ?? a).filter(Boolean);
   }
   if (r.claude_code_version && !state.session.version)
@@ -2159,8 +2177,10 @@ function fromPane(state, d, at) {
     if (req.subtype === 'set_model') asks(state, 'model', d, req.model ?? 'default');
     if (req.subtype === 'set_permission_mode') asks(state, 'mode', d, req.mode ?? null);
     // (Send now is no Stop: what it did to the turn is in its answer.)
-    if (req.subtype === 'interrupt' && (req.send_now !== true || req.cancel_queued === true))
+    if (req.subtype === 'interrupt' && (req.send_now !== true || req.cancel_queued === true)) {
       state.run.stopping = true;
+      state.run.stoppingBy = d.request_id ?? null;
+    }
   }
 }
 
@@ -2376,7 +2396,7 @@ function fromBridge(state, d, at) {
       for (const row of state.items) {
         if (row.kind !== 'bash' || !row.running) continue;
         row.running = false;
-        row.stderr = 'The daemon stopped before this command ended: what it printed is not known.';
+        row.stderr = "The pane's helper stopped before this command ended: what it printed is not known.";
         touch(row);
       }
       run.state = 'stopped';

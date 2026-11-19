@@ -330,6 +330,10 @@ export function sheetVeil(v, t) {
     .px(16)
     .bg(alpha(t.background, 0.82))
     .on_mouse_down('left', (_e, cx) => closeSheet(v, cx))
+    // The wheel stops here. A scroll area passes on what it does not use (its list at an
+    // end, or nothing to scroll), and what lies under the sheet is the conversation: it
+    // scrolled behind the sheet, and lost its place at the end.
+    .on_scroll_wheel((_e, cx) => cx.stop_propagation())
     .child(
       div()
         .w_full()

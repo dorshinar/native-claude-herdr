@@ -215,7 +215,7 @@ test('a tab of a make this code does not know is never written to', async () => 
   assert.equal(world.count('doc.set'), 0);
   assert.deepEqual(world.machine(null).doc.value, before);
   assert.equal(p.agent.error, 'the tab is not in the layout document as expected');
-  assert.equal(world.count('hc run'), 1, 'the stand-in that runs waits for a tab it knows');
+  assert.equal(world.count('hc run'), 0, 'and no stand-in is started for it');
 });
 
 test('two stand-ins for one pane (two screens made one each): the oldest stays', async () => {
@@ -484,13 +484,13 @@ test('the keyboard is handed to the pane only while the person is still there', 
   const at = world.panes().find(x => x.terminal === terminal.address);
   // The person goes to the agent: Herdr focuses the stand-in.
   world.focus = { pane: at.pane, terminal: at.terminal };
-  p.agent.frame(p.cx);
+  p.agent.keys.frame(p.cx);
   assert.deepEqual(world.ran.at(-1), ['pane.focus', { pane: p.pane }]);
   await world.advance(200, 10);
   assert.equal(p.view.took, 2);
   // Again, and a quick second jump takes them to another pane before the timers run.
   world.focus = { pane: at.pane, terminal: at.terminal };
-  p.agent.frame(p.cx);
+  p.agent.keys.frame(p.cx);
   await world.advance(20, 10);
   world.focus = { pane: elsewhere.pane, terminal: null };
   await world.advance(300, 10);
@@ -504,14 +504,14 @@ test('a pane that cannot take the focus stops asking after five times a second, 
   const before = world.ran.length;
   for (let i = 0; i < 8; i += 1) {
     world.focus = { pane: at.pane, terminal: at.terminal };
-    p.agent.frame(p.cx);
+    p.agent.keys.frame(p.cx);
   }
   assert.equal(world.ran.length - before, 5);
   const notified = world.notified;
   world.focus = { pane: at.pane, terminal: at.terminal };
   await world.advance(1100, 100);
   assert.ok(world.notified > notified, 'the pane asked to be drawn again');
-  p.agent.frame(p.cx);
+  p.agent.keys.frame(p.cx);
   assert.equal(world.ran.length - before, 6);
 });
 
@@ -525,7 +525,7 @@ test("before the pane has found its stand-in, the keyboard is handed over by the
   view.session.snapshotAt = 0;
   const again = new Agent(view, world.cx());
   world.focus = { pane: at.pane, terminal: at.terminal };
-  again.frame(world.cx());
+  again.keys.frame(world.cx());
   assert.deepEqual(world.ran.at(-1), ['pane.focus', { pane: p.pane }]);
   // Another pane's stand-in is not this pane's to answer for.
   const other = new Agent(
@@ -534,7 +534,7 @@ test("before the pane has found its stand-in, the keyboard is handed over by the
   );
   const ran = world.ran.length;
   world.focus = { pane: at.pane, terminal: at.terminal };
-  other.frame(world.cx());
+  other.keys.frame(world.cx());
   assert.equal(world.ran.length, ran);
 });
 
@@ -543,10 +543,10 @@ test('what was typed on the way to the pane goes in front of what was typed sinc
   await world.advance(3000);
   const at = world.panes().find(x => x.terminal === standIn(p).address);
   const to = (n, text) =>
-    p.agent.typed(`${standIn(p).address} ${n} ${text}`, p.cx);
+    p.agent.keys.typed(`${standIn(p).address} ${n} ${text}`, p.cx);
   p.view.box = 'draft ';
   world.focus = { pane: at.pane, terminal: at.terminal };
-  p.agent.frame(p.cx);
+  p.agent.keys.frame(p.cx);
   await world.advance(200, 10);
   // The box has the keyboard and got "cd"; "a" and "b" were typed before that, into
   // whatever had the keyboard then. It passes on all it got so far, under one number.

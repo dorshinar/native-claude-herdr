@@ -34,6 +34,7 @@ import {
 } from 'herdr';
 
 import { Agent } from './agent.js';
+import { tabRecord } from './agentlists.js';
 import { Asks, askCard } from './asks.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
 import { Composer } from './composer.js';
@@ -343,11 +344,24 @@ export default class MyClaude extends View {
       known = null;
     }
     if (!known?.slot) {
-      known = {
-        slot: `p${newUuid().replace(/-/g, '').slice(0, 12)}`,
-        cwd: p.cwd ?? startFolder(space, tab, panes()),
-        machine: p.machine ?? space?.machine ?? null,
-      };
+      // Not in the storage as this copy has it. The app gives each copy its own view of
+      // the mod's storage and writes the whole of that view at every write: an older
+      // pane that saves its draft takes a newer tab's record out of the file, and after
+      // the app's next start this pane would make up a new conversation. What the pane
+      // told every copy (agentlists.js) is its conversation still; one is made up only
+      // where there is neither.
+      const told = tabRecord(tab);
+      known = told?.slot
+        ? {
+            slot: told.slot,
+            cwd: told.cwd ?? p.cwd ?? startFolder(space, tab, panes()),
+            machine: told.machine ?? null,
+          }
+        : {
+            slot: `p${newUuid().replace(/-/g, '').slice(0, 12)}`,
+            cwd: p.cwd ?? startFolder(space, tab, panes()),
+            machine: p.machine ?? space?.machine ?? null,
+          };
       localStorage.setItem(key, JSON.stringify(known));
     }
     return { ...known, ...p, slot: known.slot, tab };

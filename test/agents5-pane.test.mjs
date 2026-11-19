@@ -7,9 +7,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, realPane } from './stubs/pane.mjs';
+import { context, holdClock, realPane } from './stubs/pane.mjs';
 
 holdClock();
+const { default: MyClaude } = await import('../mod/main.js');
 
 const show = tab => {
   globalThis.__spaces = [
@@ -130,5 +131,61 @@ test("the keyboard is in the stand-in's terminal and the pane is not drawn: the 
   } finally {
     end();
     v.session.close();
+  }
+});
+
+// Found with 4A9. The app gives each copy of a mod its own view of the mod's storage, as
+// the storage was when the copy was made, and writes the whole of that view at each
+// write (seen with a probe mod, 0.1.16: a key a newer copy wrote was gone from the file
+// after an older copy's next write). So the record of a tab opened later is lost from
+// the file as soon as an older pane saves its draft, and after the app's next start
+// that tab's pane would make up a new conversation.
+test("a pane without props whose storage has lost its tab's record takes what the pane told every copy: the same conversation, none made up", () => {
+  farSide();
+  const end = scene();
+  const kept = new Map();
+  const storage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: key => kept.get(key) ?? null,
+    setItem: (key, value) => void kept.set(key, value),
+    removeItem: key => void kept.delete(key),
+  };
+  globalThis.__shared = {
+    'my-claude.tabs': {
+      A: { slot: 'slot-of-a', cwd: '/a', machine: 'far', at: 1 },
+    },
+  };
+  try {
+    show('A');
+    const cx = context();
+    const v = new MyClaude();
+    v.init({}, cx);
+    v.render(cx);
+    cx.elapse(120);
+    assert.equal(v.ready, true);
+    assert.equal(v.slot, 'slot-of-a');
+    assert.deepEqual([v.p.cwd, v.p.machine, v.p.tab], ['/a', 'far', 'A']);
+    // Written down again where this copy reads it first.
+    assert.deepEqual(JSON.parse(kept.get('tab:A')), {
+      slot: 'slot-of-a',
+      cwd: '/a',
+      machine: 'far',
+    });
+    v.session.close();
+    // A record in the storage is the pane's own word, and comes first.
+    kept.set('tab:B', JSON.stringify({ slot: 'slot-of-b', cwd: '/b', machine: null }));
+    globalThis.__shared['my-claude.tabs'].B = { slot: 'other', cwd: '/x', machine: null, at: 2 };
+    show('B');
+    const cx2 = context();
+    const w = new MyClaude();
+    w.init({}, cx2);
+    w.render(cx2);
+    cx2.elapse(120);
+    assert.equal(w.slot, 'slot-of-b');
+    w.session.close();
+  } finally {
+    end();
+    globalThis.__shared = undefined;
+    globalThis.localStorage = storage;
   }
 });

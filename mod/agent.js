@@ -767,13 +767,6 @@ export class Agent {
   astray(all) {
     const tab = named(this.at.machine, this.at.tab);
     const inTab = all.filter(p => p.tab === tab);
-    const at = inTab.findIndex(p => p.terminal === this.address);
-    const standIns = new Set(
-      this.standIns(this.at.machine).map(s => s.address)
-    );
-    const isStandIn = p => Boolean(p.terminal) && standIns.has(p.terminal);
-    const first = inTab.find(p => !isStandIn(p))?.pane === this.paneId;
-    const beyond = this.front ? inTab.slice(0, Math.max(at, 0)) : inTab.slice(at + 1);
     const order = inTab.map(p => p.pane).join(' ');
     if (order === this.order) {
       if (!this.settleAt || Date.now() < this.settleAt) return false;
@@ -783,6 +776,13 @@ export class Agent {
     this.order = order;
     this.settles = 0;
     this.settleAt = 0;
+    const standIns = new Set(
+      this.standIns(this.at.machine).map(s => s.address)
+    );
+    const isStandIn = p => Boolean(p.terminal) && standIns.has(p.terminal);
+    const at = inTab.findIndex(p => p.terminal === this.address);
+    const first = inTab.find(p => !isStandIn(p))?.pane === this.paneId;
+    const beyond = this.front ? inTab.slice(0, Math.max(at, 0)) : inTab.slice(at + 1);
     return first !== this.front || !beyond.every(isStandIn);
   }
 

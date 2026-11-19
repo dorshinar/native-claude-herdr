@@ -86,6 +86,10 @@ export function field(text = '') {
   return f;
 }
 
+// `InputState`, `TextareaState`: a text field's state is a thing of its own, not an
+// element. It holds its text and says when the keyboard comes and goes.
+export const fieldState = { new: (opts = {}) => field(opts.value ?? '') };
+
 // What `cx.focus_handle()` gives: asked whether it has the keyboard, told to take it.
 export function handle() {
   const h = {

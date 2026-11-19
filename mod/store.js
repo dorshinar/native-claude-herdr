@@ -53,6 +53,7 @@ export function createState() {
       state: 'starting', // starting | idle | running | requires_action | exited | stopped
       status: null, // requesting | compacting | null
       since: 0, // when the current turn started (ms)
+      next: false, // a turn ended with a message typed ahead behind it that has not begun yet
       tokens: 0, // output tokens of the turn so far
       thinkingTokens: 0,
       retry: null, // { attempt, max, delayMs, error }
@@ -500,6 +501,7 @@ function begin(state, at) {
 
 function end(state) {
   const run = state.run;
+  run.next = false;
   run.since = 0;
   run.status = null;
   run.streaming = false;
@@ -1072,6 +1074,7 @@ function lifecycle(state, d, at) {
   if (d.state === 'queued') {
     if (q) q.state = 'queued';
   } else if (d.state === 'started') {
+    state.run.next = false;
     if (q) placeUser(state, { uuid, text: q.text, images: q.images, at });
     // A turn nobody typed: a scheduled prompt (CronCreate, a missed-tasks notice) or the
     // wakeup of a /loop. The prompt itself is not in the stream.
@@ -1094,6 +1097,11 @@ function lifecycle(state, d, at) {
     if (q) {
       state.queue = state.queue.filter(x => x.uuid !== uuid);
       giveBack(state, q, d.state);
+      // It was all that stood behind a turn that has ended: nothing is under way.
+      if (state.run.next && !state.queue.length) {
+        end(state);
+        if (state.run.state !== 'requires_action') state.run.state = 'idle';
+      }
     } else if (row && row.delivery !== 'delivered') {
       row.delivery = d.state;
       touch(row);
@@ -1714,6 +1722,15 @@ function result(state, d, at) {
   state.suggestion = null;
   settle(state, null, at);
   end(state);
+  // A message typed ahead waits behind this turn: Claude Code starts on it at once and
+  // says that it rests only after the last one. A read of the log that ends right here
+  // must not show the pane at rest (its stand-in said "done" to Herdr, and the pane rang
+  // and wrote "finished" a second later, under the turn that had begun).
+  if (state.queue.length) {
+    begin(state, at);
+    state.run.next = true;
+    return;
+  }
   if (state.run.state !== 'requires_action') state.run.state = 'idle';
 }
 

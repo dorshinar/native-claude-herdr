@@ -65,9 +65,14 @@ const stands = state => ({
   suggestion: state.suggestion,
   background: state.background,
   run: [state.run.state, state.run.status, state.run.spawnedAt, state.run.since, state.run.streaming],
-  // (The model the box names: the last message's, else the session's. A model that was
-  // set stands in the new log behind the messages, and leaves it to the session's.)
-  session: { ...state.session, modelUsed: state.session.modelUsed ?? state.session.model },
+  // (A model that was chosen before the last answer is not asked again in the new log:
+  // nothing is pending there either way. The model the box names is the same: see
+  // daemon5-log.test.mjs.)
+  session: {
+    ...state.session,
+    pendingModel: state.session.pendingModel ?? null,
+    pendingModelBy: state.session.pendingModelBy ?? null,
+  },
   usage: state.usage,
   asks: state.asks,
   queue: state.queue,

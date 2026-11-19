@@ -570,18 +570,18 @@ Facts: in LOG.md.
 [x] DOR-4 "the option to immediately send a queued message like in claude": the terminal's send now (ctrl+enter, ctrl+x ctrl+s; "Queued · ctrl+enter send now"; a click on the waiting message): control `interrupt` with send_now: true and message_uuid (capability interrupt_send_now_v1); builder feat2
 
 ## Left by the daemon fixer, wave 2 (daemon4, merged: 3F2 3F6 3F7 3Y1 3H6; tests in test/test_daemon4.py, test/daemon4*.test.mjs; node 870, python 257)
-[ ] 3Z1 find_transcript reads the daemon's own environment, not the pane's opts.env.CLAUDE_CONFIG_DIR: a pane with a config folder of its own forgets its conversation at each daemon start, and its log never starts over
-[ ] 3Z2 send.py leaves its socket open on a failed connect
-[ ] 3Z3 the daemon sets `idle` at `result` even when a queued message starts the next turn at once
-[ ] 3Z4 not carried over when the log starts over (as at a daemon's start): rate-limit and sign-in notices, the active goal, plugin status lines, rows of failed or interrupted turns; after it the box names the session's model even if a fallback model wrote the last message
-[ ] 3Z5 a single letter that begins no name still takes about 200 ms on 175,000 names ("@" search)
+[x] 3Z1 find_transcript reads the daemon's own environment, not the pane's opts.env.CLAUDE_CONFIG_DIR: a pane with a config folder of its own forgets its conversation at each daemon start, and its log never starts over
+[x] 3Z2 send.py leaves its socket open on a failed connect
+[x] 3Z3 the daemon sets `idle` at `result` even when a queued message starts the next turn at once
+[x] 3Z4 not carried over when the log starts over (as at a daemon's start): rate-limit and sign-in notices, the active goal, plugin status lines, rows of failed or interrupted turns; after it the box names the session's model even if a fallback model wrote the last message
+[x] 3Z5 a single letter that begins no name still takes about 200 ms on 175,000 names ("@" search)
 Changed on purpose by 3H6: a restart refused because a stop arrives no longer changes the slot's options; is_daemon says no for a vanished pid when ps cannot run.
 Numbers: "@" on 175,345 names: `src` 176 -> 41 ms, `src/` 290 -> 33 ms, `s` 245 -> 78 ms; the list thrown away at each turn's end (31.5 ms) is gone. The log starts over at a turn's end past 30 MB: the pane, and one opened fresh, show the same rows, cost, model, mode and place.
 
 ## Left by the tidy fixer, wave 2 (tidy3, merged: 3H3 3H9 3N2 3K7, the clock tests, 3H10's rest; node 891, python 257)
 [ ] 3T5 a row of about 165 or more fenced blocks still exceeds a frame (150 blocks: 11,254 kit calls)
 [ ] 3T6 the effort control is offered for a model that names no levels
-[ ] 3T7 bridge.py arguments_of can miss a process started milliseconds ago (/proc/<pid>/cmdline reads empty for a moment after Popen: 19 of 400 starts): end_leftover then takes a live process for gone (the test waits now; the daemon does not)
+[x] 3T7 bridge.py arguments_of can miss a process started milliseconds ago (/proc/<pid>/cmdline reads empty for a moment after Popen: 19 of 400 starts): end_leftover then takes a live process for gone (the test waits now; the daemon does not)
 Numbers (kit calls a redraw): an agent with 15 edits 8,214 -> 6,291; an answer of 23 blocks 8,055 -> 6,684; of 150 blocks 19,825 -> 11,254; 15 agents of 15 steps 32,731 -> 4,853. Ten full suite runs, a second copy beside each, at load 15: all green.
 Facts: in a pane task started from `tend`, cx.notify(), cx.notify(entity) and cx.new are all taken in a new pane; X06 of the mutation table is transport.js's wake after ensure (caught now).
 
@@ -597,3 +597,21 @@ Facts: a run_in_background agent's messages are forwarded with parent_tool_use_i
 [ ] 3U2 Ctrl+X Ctrl+S is not bound (the chord holds the box's Cut back about a second on Linux); "Nothing was waiting: Claude already has it" was never seen drawn live; not tried on a Mac
 Live values (2.1.328, haiku): over a running command `delivering` (the call's result then carries backgroundedToDeliverMessage: true); over an answer being written `stopped` (the text is kept where it was cut, the row reads "Stopped for the message sent now"); nothing waiting `nothing_waiting`; two waiting, one pressed: `delivering`, still_queued lists both, both taken in order. priority "now" was tried and not used: over a command it waited for the command to end, then ended the turn as a success without a marker.
 
+## Left by the daemon fixer, wave 3 (daemon5, merged: 3Z1-3Z5, 3T7; seen by me in a new pane: two queued turns, the daemon stopped, a third message woke it with every turn's row once; node 953, python 307)
+[ ] 3Q8 "!" commands and the branch lookup run without the pane's opts.env
+[ ] 3Q9 "Earlier conversations" counts prompts in a file's first 256 KB only ("1 prompt" for four)
+[ ] 3Q10 "Model changed" notes and hook warnings are still lost when the log starts over
+Found by 3Z3: between two queued turns the daemon said idle to `status` and herdr-core, and the pane rang "done" and toasted "finished": the daemon now waits for Claude Code's own idle, the store stays at work while a message waits.
+Facts (2.1.328): between queued turns come result, completed, started (14 ms), init, status (47 ms), and no session_state_changed until the final idle; a stopped turn: the "[Request interrupted by user]" message, then result error_during_execution, cancelled, idle; a headless session's file has no `system` entries and writes no history.jsonl (the turn ends are read from the old log at a start-over).
+To tell Dor (small): this fixer read another slot's log once for a timing, one of its tests read ~/.claude/plugins/known_marketplaces.json once before it was fixed, and its probe added /tmp/mc-daemon5 to the pane's shared trusted.json.
+
+## Asked by Dor (2026-11-19, later): builder feat3
+[ ] DOR-5 quote-reply to part of a message: select text, a small Quote button, the text goes into the box as a markdown quote ("> …"), as his terminal mod ~/.claude/mods/quote-selection does (/quote, and typing with a selection quotes it first). The kit's selectable text view has no selection API: to be probed (window.dispatch_action of a copy, the clipboard)
+
+
+## Asked by Dor (2026-11-19, noon): "it still doesn't show up in the Agents sidebar"
+[ ] DOR-6 his Mac's live build was 0eea7c7 (2026-11-18 15:03) plus the digit hotfix: no agent.js, standin.js, rowviews.js there, so no stand-in and no agent. Checked `main` (ffdc52d) in the Mac's second Herdr, in a pane made with tab.new (slot mac-new1, machine cloudtop): the pane is in the Agents list (Idle, then Working, then Done with the unread dot), rows drawn while streamed reach their end (3M1 holds on macOS), no errors. Backups before installing: the Mac's `~/.cache/my-claude-backups/before-install-1119.HfX3po/` (mod folder, layouts, keys.json, shared.json), here `~/.cache/my-claude-backups/doc-{cloudtop,mac}-20261119-121235.json`. The install waits for his running conversations to rest (a running daemon is not replaced; a resting one is, and the pane reloads).
+Fact: `herdr-app do my-claude.fill` / `.send` sent to the Mac's second Herdr right after `tab.new` reached no pane (the box stayed empty); the message was sent through the daemon (`tools/b send SLOT {"op":"user",…}`) instead. Not looked into.
+Rest for pass 4 (fixer rest4): 3Q8, 3Q9, 3Q10, 3P3, 3P4b, 3T5.
+Upgrade from his build, tried in the sandbox before the install (daemons started from `git archive 0eea7c7`, panes of f75ea5d opened with tab.new on their slots): a resting old daemon is replaced at the pane's start and the conversation is read back (same session id, rows there after "Starting Claude Code…"); an old daemon with a background command stays, and the new pane shows its chip, the command's end, the turn it wakes, and takes a new message; an old daemon with a permission question waiting: the card is drawn, "Needs you" in the Agents list, the key 1 answers it, the file is written. errors [] throughout. An old daemon that stays is replaced only at the next start of a pane on its slot. Earlier miss of `my-claude.fill` on the Mac was timing (sent before the pane was up): a retry reached the pane.
+The install itself waits for the agent and robustness reviewers of pass 4 (both asked about this install), then for his conversations to rest.

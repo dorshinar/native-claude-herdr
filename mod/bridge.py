@@ -102,15 +102,51 @@ def project_slug(cwd):
     return re.sub(r"[^A-Za-z0-9]", "-", cwd)
 
 
-def projects_root():
-    return os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects")
+def claude_keeps(env, *path):
+    """Where Claude Code keeps one of its files: the conversations of each project, its
+    history, plugins, tasks, its own record of the person and of each folder. `env` is
+    the environment that Claude Code runs in, which is not this process's own: the
+    person's shell or a pane's options may name another folder (CLAUDE_CONFIG_DIR). A
+    daemon that looked where its own environment said found no conversation to pick up
+    when it started, and never one whose log could start over. Whatever reads a file of
+    Claude Code's asks here. No `env`: this process's own, for a short command that was
+    told of no conversation (see slot_env)."""
+    named = (env or os.environ).get("CLAUDE_CONFIG_DIR")
+    if path == (".claude.json",) and not named:
+        return os.path.expanduser("~/.claude.json")  # its own record lies beside the usual folder, not in it
+    return os.path.join(named or os.path.expanduser("~/.claude"), *path)
 
 
-def find_transcript(session_id, cwd=None):
+def slot_env(slot, env=None):
+    """`env` (this process's own when none is given) as far as it says where the Claude
+    Code of a slot's conversation keeps its files: the pane runs short commands for a
+    conversation (its folder's sessions, the prompts typed before, plugins, tasks), and
+    those start with herdr-core's environment, as a daemon does. The slot's daemon wrote
+    where that is into the slot's state; of a slot from before it did, the pane's options
+    say it. Told of no slot, or of one that never ran, a command reads its own."""
+    env = dict(os.environ if env is None else env)
+    if isinstance(slot, str) and re.match(r"^[a-z0-9_-]{1,28}$", slot):
+        meta = read_json(os.path.join(STATE, "slots", slot, "meta.json"), None)
+        if isinstance(meta, dict):
+            opts = meta.get("opts") if isinstance(meta.get("opts"), dict) else {}
+            asked = opts.get("env") if isinstance(opts.get("env"), dict) else {}
+            named = meta["config_dir"] if "config_dir" in meta else asked.get("CLAUDE_CONFIG_DIR") or env.get("CLAUDE_CONFIG_DIR")
+            if named:
+                env["CLAUDE_CONFIG_DIR"] = str(named)
+            else:
+                env.pop("CLAUDE_CONFIG_DIR", None)
+    return env
+
+
+def projects_root(env=None):
+    return claude_keeps(env, "projects")
+
+
+def find_transcript(session_id, cwd=None, env=None):
     # An id is letters, digits and dashes: nothing that could name another folder.
     if not session_id or not re.fullmatch(r"[A-Za-z0-9-]{1,80}", str(session_id)):
         return None
-    root = projects_root()
+    root = projects_root(env)
     if cwd:
         path = os.path.join(root, project_slug(cwd), session_id + ".jsonl")
         if os.path.exists(path):
@@ -137,8 +173,7 @@ def is_private(request):
 
 
 def config_file(env=None):
-    home = (env or os.environ).get("CLAUDE_CONFIG_DIR")
-    return os.path.join(home, ".claude.json") if home else os.path.expanduser("~/.claude.json")
+    return claude_keeps(env, ".claude.json")
 
 
 def home_folder():
@@ -747,17 +782,34 @@ def ends_with(path, uuid, most=4 << 20):
         return False
 
 
+# How long a process whose arguments read empty is given to show them, read by read (a
+# tenth of a second in all; the last read is the last word).
+STARTING_NAPS = (0.001, 0.002, 0.005, 0.01, 0.02, 0.03, 0.03, None)
+
+
 def arguments_of(pid, unknown=()):
     """The arguments a process was started with; none when it is gone (or only its
     number is left, waiting to be collected). `unknown`: what to answer where nobody
     can be asked (no /proc, and `ps` did not run)."""
     if os.path.isdir("/proc/self"):
-        try:
-            with open("/proc/%d/cmdline" % pid, "rb") as f:
-                raw = f.read(1 << 16)
-        except OSError:
-            return []
-        return raw.rstrip(b"\0").decode("utf-8", "replace").split("\0") if raw else []
+        for nap in STARTING_NAPS:
+            try:
+                with open("/proc/%d/cmdline" % pid, "rb") as f:
+                    raw = f.read(1 << 16)
+            except OSError:
+                return []
+            if raw:
+                return raw.rstrip(b"\0").decode("utf-8", "replace").split("\0")
+            # None: it is over, or it was started this very moment. While a process turns
+            # into the program it was started as, its arguments read empty (seen for 19 of
+            # 400 processes asked right after their start, for up to 5 ms): taken for gone,
+            # a live Claude Code was left running beside the next one. So one that is
+            # still there, and is no kernel's own, is asked again after a moment.
+            stat = stat_of(pid)
+            if nap is None or not stat or stat[0] in (b"Z", b"X", b"x") or stat[1] == 2:
+                break
+            time.sleep(nap)
+        return []
     try:
         res = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
         text = res.stdout.strip()
@@ -993,7 +1045,7 @@ def session_summary(path):
 def cmd_sessions(args):
     cwd = os.path.abspath(os.path.expanduser(args.get("cwd") or os.getcwd()))
     limit = int(args.get("limit") or 60)
-    folder = os.path.join(projects_root(), project_slug(cwd))
+    folder = os.path.join(projects_root(slot_env(args.get("slot"))), project_slug(cwd))
     out = []
     try:
         names = [n for n in os.listdir(folder) if n.endswith(".jsonl")]
@@ -1011,7 +1063,7 @@ def cmd_prompts(args):
     """Prompts typed before in a folder, newest first: Claude Code's own history file."""
     cwd = os.path.abspath(os.path.expanduser(args.get("cwd") or os.getcwd()))
     limit = int(args.get("limit") or 100)
-    path = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "history.jsonl")
+    path = claude_keeps(slot_env(args.get("slot")), "history.jsonl")
     prompts = []
     seen = set()
     try:
@@ -1071,12 +1123,12 @@ def git_env(env=None):
     return dict(os.environ if env is None else env, GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
 
 
-def files_raw(cwd, max_age=120, trusted=None):
+def files_raw(cwd, max_age=120, trusted=None, env=None):
     """The folder's files, one a line (git's view of them when it is a repository), as the
     bytes of the list kept for two minutes: listing a large monorepo takes over a second,
     and an "@" asks on every pause in typing. `trusted`: the person said that the folder
-    may be worked in (looked up when not given). Anywhere else git is not run: the
-    folder's files are walked."""
+    may be worked in (looked up when not given, in the record of the Claude Code that
+    runs in `env`). Anywhere else git is not run: the folder's files are walked."""
     cache_dir = os.path.join(STATE, "cache")
     cache = os.path.join(cache_dir, "files-%s.txt" % hashlib.sha1(cwd.encode("utf-8", "replace")).hexdigest()[:16])
     try:
@@ -1087,7 +1139,7 @@ def files_raw(cwd, max_age=120, trusted=None):
         pass
     names = []
     if trusted is None:
-        trusted = folder_trusted(cwd)
+        trusted = folder_trusted(cwd, env)
     try:
         # -z: every name as it is spelled. Without it git writes a name with a letter
         # beyond ASCII, a quote or a tab in octal between quotes, which no "@" finds.
@@ -1223,9 +1275,10 @@ def search_files(raw, query, limit=40):
     each such line takes as long as scoring every name. So a line is kept as its score,
     its length and its place, and only the names that can be among those shown are made
     into text. And where a great many lines hold the query, they are sought best score
-    first, a score that fills the list ending the search; of those that hold it in
-    their folders only, the first two thousand say how short a name must be to be
-    shown, and the rest of the list is searched for lines that short alone."""
+    first, a score that fills the list ending the search; of those that do not begin
+    with it (they hold it further on in their last part, or in their folders only), the
+    first two thousand say how short a name must be to be shown, and the rest of the
+    list is searched for lines that short alone."""
     query = query.lower()
     if "\n" in query or "\0" in query or limit < 1:
         return []
@@ -1298,6 +1351,7 @@ def search_files(raw, query, limit=40):
         # There are more: the ones found are a sample, and the list is gone through
         # again, score by score.
         sample = [length for score, length, _ in scored if score == 2]
+        inside = [length for score, length, _ in scored if score < 2]
         del scored[:]
         word = re.escape(q)
         rest = rb"[^/\n]*(?=\n)"  # no slash from there to the line's end: in a name's last part
@@ -1308,11 +1362,21 @@ def search_files(raw, query, limit=40):
                 keep(0, low.rfind(b"\n", 0, m.start()) + 1, m.end())
             if enough(1):
                 return top()
-            del scored[:]
             # Then wherever a last part holds it: when those fill the list, a name that
             # holds it in its folders only cannot be in it.
-            for m in re.finditer(word + rest, low):
-                keep(0 if low[m.start() - 1] in b"\n/" else 1, low.rfind(b"\n", 0, m.start()) + 1, m.end())
+            if len(inside) >= limit:
+                # A letter that begins no name is held by the last part of most: looking
+                # at each took as long as scoring every name. The lines found first have
+                # enough such names to fill the list, so none longer than the last of
+                # those can be shown: only lines that short are sought (the names that
+                # begin with it are all there already, however long).
+                longest = heapq.nsmallest(limit, inside)[-1]
+                for m in re.finditer(rb"\n(?![^\n]{%d})(?:[^/\n]*/)*(?!" % (longest + 1) + word + rb")[^/\n]+?" + word + rest, low):
+                    keep(1, m.start() + 1, m.end())
+            else:
+                del scored[:]
+                for m in re.finditer(word + rest, low):
+                    keep(0 if low[m.start() - 1] in b"\n/" else 1, low.rfind(b"\n", 0, m.start()) + 1, m.end())
             if enough(2):
                 return top()
         # Then the lines that hold it in a folder's name, or across a slash. They are
@@ -1350,7 +1414,7 @@ def cmd_files(args):
     limit = int(args.get("limit") or 40)
     # From the list as it is, up to a day old: the daemon renews it after every turn, so an
     # "@" never waits for a large repository to be listed again.
-    raw = files_raw(cwd, max_age=86400 if not args.get("warm") else 120)
+    raw = files_raw(cwd, max_age=86400 if not args.get("warm") else 120, env=slot_env(args.get("slot")))
     if args.get("warm"):
         print(json.dumps({"count": sum(part.count(b"\n") + 1 for part in two_parts(raw) if part)}))
         return
@@ -1361,10 +1425,6 @@ def cmd_files(args):
 # What Claude Code keeps on this machine, for the sheets that stand in for its terminal screens
 
 NOTES_URL = "https://raw.githubusercontent.com/anthropics/claude-code/refs/heads/main/CHANGELOG.md"
-
-
-def config_root():
-    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
 
 
 def plugin_about(path):
@@ -1426,8 +1486,10 @@ def cmd_plugins(args):
     if not os.path.isdir(cwd):
         cwd = os.path.expanduser("~")
     # As the daemon runs Claude Code: with the person's shell environment (an nvm or npm
-    # install is on no other PATH).
+    # install is on no other PATH), and where the conversation's Claude Code keeps its
+    # files (another folder has other plugins).
     env, _ = login_env()
+    env = slot_env(args.get("slot"), env)
     claude = find_claude_in(env)
     cwd = os.path.realpath(cwd)
     # The command reads the settings of the folder it runs in (the plugins and marketplaces
@@ -1485,7 +1547,7 @@ def cmd_plugins(args):
             about = plugin_about(path)
             if about:
                 out["about"][path] = about
-    known = read_json(os.path.join(config_root(), "plugins", "known_marketplaces.json"), {})
+    known = read_json(claude_keeps(env, "plugins", "known_marketplaces.json"), {})
     for name, market in (known.items() if isinstance(known, dict) else []):
         source = market.get("source") if isinstance(market, dict) else None
         if isinstance(source, dict):
@@ -1533,7 +1595,7 @@ def cmd_notes(args):
         except Exception as e:
             out["fetch_error"] = str(e)[:200]
     best = None
-    for path, where in ((os.path.join(config_root(), "cache", "changelog.md"), "claude"), (mine, "fetched")):
+    for path, where in ((claude_keeps(slot_env(args.get("slot")), "cache", "changelog.md"), "claude"), (mine, "fetched")):
         found = note_sections(path)
         if not found or not found["sections"]:
             continue
@@ -1547,10 +1609,10 @@ def cmd_notes(args):
                           at=best["at"], where=best["where"])))
 
 
-def cmd_stats(_args):
+def cmd_stats(args):
     """The activity counts Claude Code keeps for its own stats screen (stats-cache.json):
     it brings them up to date only when that screen is opened in a terminal."""
-    path = os.path.join(config_root(), "stats-cache.json")
+    path = claude_keeps(slot_env(args.get("slot")), "stats-cache.json")
     stats = read_json(path, None)
     if not isinstance(stats, dict):
         print(json.dumps({"missing": True}))
@@ -1567,7 +1629,7 @@ def cmd_todos(args):
     session = args.get("session") if isinstance(args.get("session"), str) else ""
     tasks = []
     if re.fullmatch(r"[\w-]{1,80}", session):
-        folder = os.path.join(config_root(), "tasks", session)
+        folder = claude_keeps(slot_env(args.get("slot")), "tasks", session)
         try:
             names = [n for n in os.listdir(folder) if n.endswith(".json")]
         except OSError:
@@ -1600,8 +1662,9 @@ def standing(kind, d, asked):
     at a turn's start, the settings, the branch). The last line of each name is written
     again when the log starts over under a Claude Code that runs on (Daemon.log_over).
     `asked`: the daemon's requests whose answers are such lines, by their ids. Only
-    lines that set something and add no row: a limit that was announced, a sign-in that
-    failed would be said a second time."""
+    lines that set something and add no row: what stands and makes a row where it is
+    said (a usage limit, the goal) is kept behind the message it came after (see
+    Daemon.said); a sign-in that failed is over, and is not said again."""
     t = d.get("type")
     if kind == "b":
         return t if t in ("spawn", "settings", "branch", "statusline") else None
@@ -1617,7 +1680,48 @@ def standing(kind, d, asked):
             return t
         if t == "system" and d.get("subtype") in ("init", "commands_changed", "session_title_changed", "background_tasks_changed"):
             return d["subtype"]
+        if t == "system" and d.get("subtype") == "ui_status":
+            return "ui_status %s" % d.get("plugin")  # a plugin's status line, as it last was
     return None
+
+
+def about(line):
+    """What a line that says how the session stands is about: one usage limit (the five
+    hours', the week's), or the goal. The last line on each is kept (Daemon.said)."""
+    if line.get("type") == "rate_limit_event":
+        return "limit", (line.get("rate_limit_info") or line).get("rateLimitType")
+    return line.get("type"), None
+
+
+def turns_in(path, most=600):
+    """The turns' ends a log has, each with the conversation's message it came after:
+    [(uuid, result, when)], oldest first. How a turn ended (how long it took, what it
+    cost, that it failed and why, that it was stopped) is in no file of a headless
+    Claude Code: the log alone has it, and the log starts over with each daemon. So a
+    daemon reads them from the log the one before left, before it starts that over, and
+    writes each again behind its message (Daemon.replay_history). One that the log has
+    twice (as it was said, and as it was read back) is taken once."""
+    found = {}
+    last = None
+    try:
+        with open(path, "rb") as f:
+            for raw in f:
+                # (Most lines are pieces of answers: passed over before they are parsed.)
+                if not (b'"k":"c"' in raw[:48] or b'"k":"h"' in raw[:48]) or b'"type":"stream_event"' in raw[:120]:
+                    continue
+                try:
+                    e = json.loads(raw)
+                    d = e["d"]
+                    kind = d.get("type")
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue  # a line a crash left half written
+                if kind == "result":
+                    found.setdefault(d.get("uuid") or e.get("t"), (last, d, e.get("t")))
+                elif (e.get("k") == "h" or kind in ("assistant", "user")) and not d.get("parent_tool_use_id"):
+                    last = d.get("uuid") or last  # (an agent's steps are not the conversation's messages)
+    except OSError:
+        pass
+    return list(found.values())[-most:]
 
 
 class Log:
@@ -1666,9 +1770,10 @@ class Log:
         except UnicodeEncodeError:
             return sound(line).encode("utf-8")
 
-    def append(self, kind, data, limit=BIG):
-        """Writes a line, and says when (the time that stands in it)."""
-        at = now_ms()
+    def append(self, kind, data, limit=BIG, t=None):
+        """Writes a line, and says when (the time that stands in it: `t` for a line that
+        is written again, as when it was first said)."""
+        at = t or now_ms()
         line = self.line(kind, data, limit, at)
         with self.lock:
             self.seq += 1
@@ -1807,6 +1912,9 @@ class Daemon:
                 if time.time() >= deadline:
                     raise SystemExit("slot %s already has a daemon" % slot)
                 time.sleep(0.02)
+        # How the turns ended that the daemon before this one saw: read from its log
+        # before that starts over (see turns_in).
+        self.turns = turns_in(os.path.join(self.dir, "events.jsonl"))
         self.log = Log(os.path.join(self.dir, "events.jsonl"), os.path.join(self.dir, "blobs"))
         # What the daemon before this one says it left: looked at once, at the first start.
         self.left = read_json(os.path.join(self.dir, "meta.json"), {}) or {}
@@ -1869,8 +1977,14 @@ class Daemon:
         self.reported = None
         self.shells = set()  # the threads that run a "!" command of the person right now
         self.at_rest = False  # Claude Code said that it is idle, and nothing began since
+        self.tells_state = False  # this Claude Code says itself when it works and when it rests
         self.last_said = None  # the uuid of the conversation's last message that the log has
-        self.turns = []  # the turns this Claude Code ended well: (the message each ended after, its `result`, when)
+        # (self.turns, above: how each turn ended, (the message it ended after, its `result`, when).)
+        # What this Claude Code said of how it stands that makes a row where it is said:
+        # the last word on each usage limit and on the goal, as (the message it came
+        # after, the line, when). A new Claude Code says its own.
+        self.said = []
+        self.said_since_model = False  # an answer was written since the person last chose a model
 
     def report(self, state, kind=None):
         """Tells herdr-core how the session stands (OSC 7501), as agents in terminals do:
@@ -1904,6 +2018,9 @@ class Daemon:
             "background": self.background, "scheduled": self.scheduled,
             "handed_off": self.handed_off or ("terminal" if self.elsewhere else None),
             "stopping": self.stopping,
+            # Where this conversation's Claude Code keeps its files, when its environment
+            # names a folder: for the short commands the pane runs (see slot_env).
+            "config_dir": self.ran_in().get("CLAUDE_CONFIG_DIR") or None,
             "file": os.path.abspath(__file__),
         }
 
@@ -1997,7 +2114,9 @@ class Daemon:
         self.elsewhere = None
         self.fresh = not resume  # its file, once there, holds nothing the pane has seen
         self.at_rest = False
-        self.turns = []  # (the history that is replayed now has no word of them)
+        self.tells_state = False
+        self.said = []
+        self.said_since_model = False
         if self.env is None:
             self.env, self.env_from = login_env()
             self.say("environment from %s, PATH has %d entries" % (self.env_from, len(self.env.get("PATH", "").split(":"))))
@@ -2013,7 +2132,7 @@ class Daemon:
             self.save()
             self.up.set()
             return True
-        if resume and not find_transcript(resume, self.cwd):
+        if resume and not self.transcript(resume):
             # Its file is gone: Claude Code would refuse to resume it, at every try.
             self.note("history", session_id=resume, found=False, count=0)
             resume = None
@@ -2026,7 +2145,7 @@ class Daemon:
             copy = bool(self.opts.get("fork"))
             if not copy:
                 stop_other_holders(resume, self.slot)
-            self.replay_history(resume, self.opts.get("at"))
+            self.replay_history(resume, self.opts.get("at"), after=self.behind())
             held = None if copy else holder_of(resume)
             if held:
                 # Nothing is started beside it. A terminal's (/terminal, or the person's
@@ -2255,9 +2374,14 @@ class Daemon:
             one.answered.set()
 
     def ran_in(self):
-        """The environment Claude Code runs in: the person's shell's, and what the pane's
-        options add to it."""
-        return dict(self.env or {}, **{str(k): str(v) for k, v in (self.opts.get("env") or {}).items()})
+        """The environment Claude Code runs in: the person's shell's (the daemon's own
+        until the shell was asked), and what the pane's options add to it."""
+        return dict(os.environ if self.env is None else self.env, **{str(k): str(v) for k, v in (self.opts.get("env") or {}).items()})
+
+    def transcript(self, session_id):
+        """The file of a conversation of this folder, where this conversation's Claude
+        Code keeps its files (see claude_keeps), or None."""
+        return find_transcript(session_id, self.cwd, self.ran_in())
 
     # -- answers to the daemon's own requests (each named where its request is sent) ----------
 
@@ -2338,6 +2462,7 @@ class Daemon:
     def model_chosen(self, model, resp):
         """A model the person chose stays chosen when Claude Code is started again, once
         Claude Code took it: one it refused would be handed to every later start."""
+        self.said_since_model = False
         if resp.get("subtype") != "success":
             # "set_model failed" can follow a switch that applied all the same, so the
             # error names the model now in force. Kept when the session moved to it (to
@@ -2364,16 +2489,27 @@ class Daemon:
             self.opts["mode"] = inner["mode"]
             self.save()
 
+    def behind(self):
+        """What the log alone knows of the conversation's course, by the message each
+        thing came after, as it is written behind that message when the conversation is
+        read back: how each turn ended (see turns_in), and what the running Claude Code
+        last said of its limits and its goal."""
+        after = {}
+        for uuid, data, t in sorted(self.turns + self.said, key=lambda one: one[2] or 0):
+            after.setdefault(uuid, []).append(("c", data, t))
+        return after
+
     def replay_history(self, session_id, leaf=None, put=None, after=None):
         """The conversation so far, from its file, for the pane to show. `put` takes the
         lines where they are not for the log as it stands (a log that starts over:
-        see log_over); `after`: what is put behind an entry, by the entry's uuid."""
+        see log_over); `after`: what is put behind an entry, by the entry's uuid (see
+        behind; what was put is taken out of it)."""
         if put is None:
             put = self.log.append
             note = self.note
         else:
             note = lambda kind, **data: put("b", dict(data, type=kind))  # noqa: E731
-        path = find_transcript(session_id, self.cwd)
+        path = self.transcript(session_id)
         if not path:
             note("history", session_id=session_id, found=False, count=0)
             return
@@ -2381,7 +2517,7 @@ class Daemon:
         note("history_begin", session_id=session_id, count=len(entries), path=path)
         for e in entries:
             put("h", e, limit=16000)
-            for kind, data, t in (after or {}).get(e.get("uuid"), ()):
+            for kind, data, t in (after or {}).pop(e.get("uuid"), ()):
                 put(kind, data, t=t)
         self.replay_workflows(path, entries, put)
         self.replay_agents(path, entries, put)
@@ -2431,7 +2567,8 @@ class Daemon:
         write: the conversation so far from its file (the last six hundred entries),
         then how the session stands (see standing), which no new Claude Code is there to
         say again; with each turn's end behind the message it ended after, for the rows
-        that said how long a turn took and what it cost. Readers find another
+        that said how long a turn took and what it cost or why it failed, and the last
+        word on each usage limit and on the goal where it was said. Readers find another
         generation and begin again.
 
         Only when Claude Code rests and all that the log has is in that file or in
@@ -2446,7 +2583,7 @@ class Daemon:
                 and not any(sent.shown for sent in list(self.sent.values()))):
             return False
         since = self.log.seq
-        path = find_transcript(self.session_id, self.cwd)
+        path = self.transcript(self.session_id)
         if not path or (self.last_said and quiet < LOG_LEVEL_S and not ends_with(path, self.last_said)):
             return False
         lines = []
@@ -2455,11 +2592,26 @@ class Daemon:
             lines.append(self.log.line(kind, data, limit, t))
 
         put("b", {"type": "bridge", "version": VERSION, "pid": os.getpid(), "cwd": self.cwd, "again": self.log.size})
-        after = {}
-        for uuid, result, t in self.turns:
-            after.setdefault(uuid, []).append(("c", result, t))
+        after = self.behind()
         self.replay_history(self.session_id, self.opts.get("at"), put, after)
-        lines += list(self.log.stands.values())
+        # What stands and whose message was not among those read back (the file has the
+        # last six hundred) is said behind them: it still holds. (A turn's end without
+        # its message has no row to stand behind.)
+        for uuid, data, t in self.said:
+            if uuid in after:
+                put("c", data, t=t)
+        stands = dict(self.log.stands)
+        if self.said_since_model and "spawn" in stands and stands.pop("set_model, answered", None):
+            # A model the person chose, and an answer written since. Behind the history
+            # the choice would read as the newer word of the two, and the box named the
+            # session's model though another had written the last answer (a fallback for
+            # one turn). The choice is left out: the answer says who wrote last, the
+            # turn's `init` which model the session runs, and the start's line the name
+            # it was chosen by, as a daemon started now would be told it.
+            stands.pop("set_model", None)
+            start = json.loads(stands["spawn"])
+            stands["spawn"] = self.log.line("b", dict(start["d"], model=self.opts.get("model")), t=start["t"])
+        lines += list(stands.values())
         # The mode and the rest as they are now: lines of their own, since the last of
         # each kind in the log says more than that (a status of a turn under way).
         if self.mode:
@@ -2633,6 +2785,8 @@ class Daemon:
             self.at_rest = False  # something is under way
             if t in ("assistant", "user") and msg.get("uuid") and not msg.get("parent_tool_use_id"):
                 self.last_said = msg["uuid"]
+                if t == "assistant" and (msg.get("message") or {}).get("model") not in (None, "<synthetic>"):
+                    self.said_since_model = True
         if t == "stream_event":
             ev = msg.get("event") or {}
             if ev.get("type") == "content_block_delta":
@@ -2686,6 +2840,7 @@ class Daemon:
                         self.opts["mode"] = self.mode
                     changed = True
             elif sub == "session_state_changed":
+                self.tells_state = True
                 self.state = msg.get("state") or self.state
                 if self.state == "idle":
                     self.rested.set()
@@ -2725,7 +2880,12 @@ class Daemon:
             if not sent or not sent.shown:
                 return
         elif t == "result":
-            if self.state != "requires_action":
+            # A turn's end is not rest: a message typed ahead starts the next turn at
+            # once, and Claude Code says `idle` only after the last of them (a daemon that
+            # took itself for idle in between was replaced or put to sleep under the
+            # queued turn, and `hc wait` returned). Claude Code's own word is waited for;
+            # one that says nothing of its state is taken to rest here, as before.
+            if self.state != "requires_action" and not self.tells_state:
                 self.state = "idle"
             self.rested.set()
             # A turn after a rewind: the session's file now ends on the new branch.
@@ -2738,13 +2898,17 @@ class Daemon:
             threading.Thread(target=files_raw, args=(self.cwd, 30, True), daemon=True).start()
             changed = True
         at = self.log.append("c", msg)
-        if t == "result" and msg.get("subtype") == "success" and not msg.get("is_error"):
+        if t == "result":
+            # However it ended: a turn that failed or was stopped has a row too.
             self.turns.append((self.last_said, msg, at))
             del self.turns[:-600]
+        elif t in ("rate_limit_event", "active_goal"):
+            # The last word on that limit, or on the goal: the one before is taken out.
+            self.said = [one for one in self.said if about(one[1]) != about(msg)] + [(self.last_said, msg, at)]
         if t == "control_request":
             name = (msg.get("request") or {}).get("tool_name")
             self.report("blocked", "question" if name == "AskUserQuestion" else "permission")
-        elif t == "result" and not self.pending:
+        elif t == "result" and self.state == "idle":
             self.report("idle")
         elif t == "stream_event" or (t == "system" and msg.get("subtype") == "status" and msg.get("status")):
             if not self.pending:
@@ -2942,7 +3106,7 @@ class Daemon:
                 if not self.session_id or not (self.proc and self.proc.poll() is None):
                     continue
                 if sid != self.session_id or not path or not os.path.exists(path):
-                    found = find_transcript(self.session_id, self.cwd)
+                    found = self.transcript(self.session_id)
                     if not found:
                         nap = 2.0  # a conversation has no file before its first turn
                         continue
@@ -3006,11 +3170,13 @@ class Daemon:
             data.setdefault("cwd", self.cwd)
             data.setdefault("workspace", {"current_dir": self.cwd, "project_dir": self.cwd})
             if self.session_id and "transcript_path" not in data:
-                data["transcript_path"] = find_transcript(self.session_id, self.cwd) or ""
+                data["transcript_path"] = self.transcript(self.session_id) or ""
             if self.env is None:
                 self.env, self.env_from = login_env()
+            # (As Claude Code runs it: a status line that reads Claude Code's files looks
+            # where its environment says they are.)
             done = subprocess.run(command, shell=True, input=json.dumps(data).encode("utf-8"), stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, cwd=self.cwd, env=self.env, timeout=10)
+                                  stderr=subprocess.DEVNULL, cwd=self.cwd, env=self.ran_in(), timeout=10)
             text = "\n".join(done.stdout.decode("utf-8", "replace").split("\n")[:4]).rstrip()[:4000]
             if text != self.status_text:
                 self.status_text = text
@@ -3130,7 +3296,7 @@ class Daemon:
             resume = cmd.get("resume", True)
             # Looked up before anything ends: a name that is no conversation would end
             # the running turn and leave an empty conversation behind.
-            if isinstance(resume, str) and not find_transcript(resume, self.cwd):
+            if isinstance(resume, str) and not self.transcript(resume):
                 return {"ok": False, "error": "there is no conversation %s on Claude's machine: nothing was changed" % resume}
 
             def restart():
@@ -3157,7 +3323,7 @@ class Daemon:
             if cmd.get("conversation"):
                 # Looked up before anything changes: files rewound and then "that message
                 # is not in the file" would be half a rewind.
-                parent = parent_of(find_transcript(self.session_id, self.cwd), uuid)
+                parent = parent_of(self.transcript(self.session_id), uuid)
                 if parent is False:
                     return {"ok": False, "error": "that message is not in the conversation's file yet"}
             if cmd.get("dry") or cmd.get("code"):
@@ -3617,16 +3783,18 @@ def daemon_pid(slot):
 
 def talk(slot, cmd, timeout=130):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.settimeout(timeout)
-    s.connect(os.path.join(slot_dir(slot), "sock"))
-    s.sendall((json.dumps(cmd) + "\n").encode("utf-8"))
-    buf = b""
-    while not buf.endswith(b"\n"):
-        chunk = s.recv(65536)
-        if not chunk:
-            break
-        buf += chunk
-    s.close()
+    try:
+        s.settimeout(timeout)
+        s.connect(os.path.join(slot_dir(slot), "sock"))
+        s.sendall((json.dumps(cmd) + "\n").encode("utf-8"))
+        buf = b""
+        while not buf.endswith(b"\n"):
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            buf += chunk
+    finally:
+        s.close()  # also when there was no daemon to connect to, or no answer in time
     return json.loads(buf.decode("utf-8")) if buf else {"ok": False, "error": "no answer"}
 
 

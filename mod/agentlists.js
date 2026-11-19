@@ -76,6 +76,27 @@ export function daemonsSay(listed = terminals()) {
 export const layoutOf = machine =>
   machines().find(m => (m.name ?? null) === machine)?.layout ?? null;
 
+// When a closing pane looks whether it is still in the app's list, ms into the call: a
+// pane the person closed leaves that list a moment in, the panes of an app that quits
+// (or of a mod loaded anew) stay listed. Several times: the app ends the copy a quarter
+// of a second in, and its timers come late meanwhile (seen: those of 20 to 100 ms at
+// 117, those of 130 to 200 at 230; a pane closed by hand was out of the list after 5
+// ms). What one look late in the call asks of the app does not land.
+const LEFT_LOOKS = [0, 60, 120, 200];
+// `look()` at each of those moments: true when it finds the pane gone. Answers true at
+// the first look that does (the later ones are made all the same: gone at one look, it
+// is gone at the next), and false after the last. For the pane's kept files (main.js,
+// `leaves`) and for its stand-in (agent.js, `close`).
+export const leftLooks = (cx, look) =>
+  new Promise(resolve => {
+    LEFT_LOOKS.forEach((ms, i) =>
+      cx.timer.after(ms, () => {
+        const gone = Boolean(look());
+        if (gone || i === LEFT_LOOKS.length - 1) resolve(gone);
+      })
+    );
+  });
+
 // The panes of a tab as the app lists them now, in order: their names in one line.
 export const orderOf = tab =>
   panes()

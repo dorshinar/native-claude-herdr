@@ -69,15 +69,6 @@ class ASlotsName(unittest.TestCase):
             self.assertEqual((code, json.loads(out.getvalue()).get("dead")), (0, True), name)
 
 
-def best(work, runs=5):
-    times = []
-    for _ in range(runs):
-        started = time.perf_counter()
-        work()
-        times.append(time.perf_counter() - started)
-    return min(times)
-
-
 class TheFileSearchOnWhatManyNamesHold(unittest.TestCase):
     """A word that most names of a repository hold (`src`, one letter): the names that
     hold it are scored where they lie, and only those that are shown are made into text."""
@@ -101,8 +92,9 @@ class TheFileSearchOnWhatManyNamesHold(unittest.TestCase):
         raw = bridge.laid_out([n.encode() for n in names])
         for query in ("src", "s", "src/"):
             self.assertEqual(bridge.search_files(raw, query, 40), tb.ranked_as_before(names, query, 40), query)
-            now, before = best(lambda: bridge.search_files(raw, query, 40)), best(lambda: tb.ranked_as_before(names, query, 40), 2)
-            self.assertLess(now * 1.8, before, "%s: %.1f ms now, %.1f ms name by name" % (query, now * 1000, before * 1000))
+            # (Counted in lines of Python run, not timed: test_bridge.py `steps`.)
+            now, before = tb.steps(lambda: bridge.search_files(raw, query, 40)), tb.steps(lambda: tb.ranked_as_before(names, query, 40))
+            self.assertLess(now * 1.8, before, "%s: %d steps now, %d name by name" % (query, now, before))
 
     def test_many_that_hold_a_word_in_whatever_order_they_lie(self):
         # Once many lines that hold the word were found, the rest is searched for lines

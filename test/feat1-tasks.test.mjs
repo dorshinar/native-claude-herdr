@@ -500,7 +500,7 @@ test('tasks: the list scrolls once it is taller than the room it has, and not be
   assert.equal(has('max_h'), false);
 });
 
-test('tasks: "Show in conversation" closes the sheet and unfolds the agent\'s row; nothing in the sheet is lost', async () => {
+test('tasks: "Show in conversation" closes the sheet and brings the agent\'s row as it is, folded; nothing in the sheet is lost', async () => {
   const { v, cx, said, agent } = await watching(1139);
   const row = agent().row;
   const thought = row.children[0];
@@ -509,7 +509,9 @@ test('tasks: "Show in conversation" closes the sheet and unfolds the agent\'s ro
   assert.equal(v.open.get(names.tool(v.key, row)), undefined);
   click(sheetView(v, theme), `${v.key}-task-show`, cx);
   assert.equal(v.sheet, null);
-  assert.equal(v.open.get(names.tool(v.key, row)), true);
+  // Not unfolded: its steps were just read in the sheet, and a screen of them looks like
+  // the sheet again, not like the conversation the call stands in.
+  assert.equal(v.open.get(names.tool(v.key, row)), undefined);
   // The row is on its way to the top of the view (findbar.js `bringRow`).
   assert.equal(v.goal.want.row, row.id);
   assert.equal(v.goal.want.index, v.session.state.items.indexOf(row));

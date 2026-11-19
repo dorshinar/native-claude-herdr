@@ -599,10 +599,10 @@ export const SCRIPTED = {
     v.composer.setText(text, cx);
     v.composer.focus();
   }),
-  // typed:<text>: what was typed while the keyboard was on its way here (see agent.js,
+  // typed:<text>: what was typed while the keyboard was on its way here (see agentkeys.js,
   // which takes it only just after a jump to this pane, or in the pane that has the keyboard).
   typed: (v, text, cx) =>
-    text === null ? undefined : void v.agent.typed(text, cx),
+    text === null ? undefined : void v.agent.keys.typed(text, cx),
   // send: the box's words, to Claude (`words`).
   send: one(words((v, cx) => v.composer.submit(cx))),
   // sendnow: as Ctrl+Enter in the box (the words in it, or what waits, reach Claude
@@ -680,8 +680,10 @@ const scrolls = what => (v, cx) => {
   const by = what === 'next' ? 1 : what === 'prev' ? -1 : 0;
   if (!by || !v.asks.page(by, cx)) v.scrollKey(what, cx);
 };
-// The pane reads the clipboard itself: copied files and pictures are attached.
+// The pane reads the clipboard itself: copied files and pictures are attached. Pressed
+// off the box (on the pane itself, on a card), the keyboard goes to the box with it.
 const pastes = (v, cx) => {
+  v.composer.focus();
   const text = cx.read_from_clipboard?.();
   cx.spawn(async cx => v.composer.paste(cx, text));
 };
@@ -694,9 +696,11 @@ const pastes = (v, cx) => {
 //          (composer.js binds both). "find": bound while the keyboard is in the find
 //          bar's field (findbar.js binds them). "pane": pressed with the keyboard on the
 //          pane itself and in no field (main.js `rootKey` looks it up here). "card":
-//          pressed with the keyboard on a card (main.js `cardKey`). A key with no `on` is
-//          taken by the code of the place it is pressed in (the text field, a card, a
-//          sheet): its row only says what it does.
+//          pressed with the keyboard on a card (main.js `cardKey`). One of these two
+//          that has a name is bound in the place's own key context as well
+//          (keyboard.js): a chord the app binds for itself never comes as a key going
+//          down. A key with no `on` is taken by the code of the place it is pressed in
+//          (the text field, a card, a sheet): its row only says what it does.
 //   name:  of the action a bound key runs ("my_claude_<name>").
 //   label: the row's keys in /help, where spelling `keys` out would not say it.
 //   help:  what /help says they do.
@@ -737,7 +741,12 @@ export const KEYS = [
   },
   {
     keys: [
-      { key: 'shift-tab', on: ['box'], name: 'mode', run: (v, cx) => v.composer.cycleMode(cx) },
+      {
+        key: 'shift-tab',
+        on: ['box', 'pane', 'card'],
+        name: 'mode',
+        run: (v, cx) => v.composer.cycleMode(cx),
+      },
     ],
     help: 'next permission mode',
   },
@@ -762,12 +771,14 @@ export const KEYS = [
     help: 'commands and skills; files of the folder; (first character) a shell command',
   },
   {
-    // Bound on a Mac only (Ctrl+V as Claude Code has it there for pictures): elsewhere
-    // the text field pastes by itself.
+    // Bound in the box on a Mac only (Ctrl+V as Claude Code has it there for pictures):
+    // elsewhere the text field pastes by itself. On the pane itself and on a card
+    // nothing pastes by itself: there the pane reads the key on every platform.
     label: 'Cmd+V or Ctrl+V, drop',
     keys: [
-      { key: { mac: 'cmd-v' }, on: ['box'], name: 'paste', run: pastes },
-      { key: { mac: 'ctrl-v' }, on: ['box'], name: 'paste', run: pastes },
+      { key: { mac: 'cmd-v' }, on: ['box', 'pane', 'card'], name: 'paste', run: pastes },
+      { key: { mac: 'ctrl-v' }, on: ['box', 'pane', 'card'], name: 'paste', run: pastes },
+      { key: { other: 'ctrl-v' }, on: ['pane', 'card'], run: pastes },
     ],
     help: 'attach pictures and files; a long pasted text folds',
   },
@@ -782,7 +793,8 @@ export const KEYS = [
     // this is the way to it without the mouse, and the way back to the draft.
     keys: [
       { key: 'ctrl-g', on: ['box', 'pane'], name: 'card', run: (v, cx) => v.toCard(cx) },
-      { key: 'ctrl-g', on: ['card'], run: v => v.composer.focus() },
+      // (Bound on the card too: the pane's binding of the chord would take it first.)
+      { key: 'ctrl-g', on: ['card'], name: 'box', run: v => v.composer.focus() },
     ],
     help: 'the keyboard to the card of what Claude asks, and back to the box: with a draft in the box the card does not take it by itself',
   },
@@ -811,7 +823,7 @@ export const KEYS = [
     keys: [
       {
         key: 'ctrl-b',
-        on: ['box'],
+        on: ['box', 'pane', 'card'],
         name: 'background',
         run: (v, cx) => cx.spawn(async cx => v.toBackground(null, cx)),
       },
@@ -841,7 +853,12 @@ export const KEYS = [
   },
   {
     keys: [
-      { key: 'ctrl-r', on: ['box'], name: 'history', run: (v, cx) => v.composer.openSearch(cx) },
+      {
+        key: 'ctrl-r',
+        on: ['box', 'pane', 'card'],
+        name: 'history',
+        run: (v, cx) => v.composer.openSearch(cx),
+      },
     ],
     help: 'search earlier prompts: Enter or Tab puts one in the box; Ctrl+R again, the next older',
   },
@@ -926,12 +943,14 @@ export function keysOn(place, platform) {
 }
 
 // An element with what the table's keys of a place do there (each action once: two keys
-// may run one). The place binds the keys (composer.js, findbar.js); this is what each
-// then does.
-export function keyedOn(el, place, platform, v) {
+// may run one). The place binds the keys (composer.js, findbar.js, keyboard.js); this is
+// what each then does. `takes()`: whether the place takes its keys now; while it does
+// not, a key goes on to whoever else binds it.
+export function keyedOn(el, place, platform, v, takes = null) {
   const runs = new Map(keysOn(place, platform).map(k => [k.action, k.run]));
   for (const [action, run] of runs)
-    if (action) el = el.on_action(action, (_e, cx) => run(v, cx));
+    if (action)
+      el = el.on_action(action, (_e, cx) => (!takes || takes() ? run(v, cx) : cx.propagate()));
   return el;
 }
 

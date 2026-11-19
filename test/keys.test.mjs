@@ -47,7 +47,9 @@ const said = keys => keys.map(k => `${k.keystroke} ${k.context} ${k.action}`);
 
 test('every key the box binds is in the table, and every key the table has for the box is bound', () => {
   assert.ok(bound.length > 10, 'the pane bound its keys');
-  assert.deepEqual(said(bound).sort(), tabled('linux').sort());
+  // (What it binds for the pane itself and for a card: cards5-bound.test.mjs.)
+  const boxes = bound.filter(k => Object.values(CONTEXT).includes(k.context));
+  assert.deepEqual(said(boxes).sort(), tabled('linux').sort());
   for (const platform of ['macos', 'linux'])
     assert.deepEqual(
       said(boxBindings(platform)).sort(),

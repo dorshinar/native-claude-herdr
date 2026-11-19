@@ -98,7 +98,7 @@ test('to a card past a draft: a card that only just appeared still takes no answ
   assert.equal(keyboardAt(), first);
 });
 
-test('to a card past a draft: the key is in the table: /help has its row, and a card takes no other key of the table', () => {
+test('to a card past a draft: the key is in the table: /help has its row, and a card takes it and the keys of the box that type nothing', () => {
   const row = KEYS.find(r => r.keys.some(k => k.name === 'card'));
   assert.ok(row);
   assert.deepEqual(
@@ -112,9 +112,10 @@ test('to a card past a draft: the key is in the table: /help has its row, and a 
   assert.equal(keys, 'Ctrl+G');
   assert.match(help, /card/);
   assert.match(help, /back/);
+  // (Beside it, what the box's keys do that are no typing: cards5-keys.test.mjs.)
   assert.deepEqual(
     keysOn('card', 'linux').map(k => k.keystroke),
-    ['ctrl-g']
+    ['shift-tab', 'ctrl-v', 'ctrl-g', 'ctrl-b', 'ctrl-r']
   );
   // The same chord, no modifier more and none less.
   const e = (key, modifiers) => ({ key, modifiers });

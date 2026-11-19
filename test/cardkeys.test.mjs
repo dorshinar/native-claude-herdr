@@ -287,8 +287,12 @@ test('a form takes no Enter in its first moment, nor in the moment the keyboard 
   later.cx.elapse(600);
   await later.enter();
   assert.equal(later.answers().length, 1);
-  // Its button is a click: the person's own, at any moment.
+  // Its button is a click: the person's own, once the form's first moment has passed
+  // (cards5-clicks.test.mjs).
   const clicked = await form({ summary: 'the build is red' });
+  await clicked.click('send');
+  assert.deepEqual(clicked.answers(), []);
+  clicked.cx.elapse(600);
   await clicked.click('send');
   assert.equal(clicked.answers().length, 1);
 });

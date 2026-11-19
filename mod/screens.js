@@ -246,7 +246,11 @@ export function openRename(v, cx) {
   const sheet = openSheet(v, 'rename', {}, cx);
   if (!sheet.kept.input) {
     const input = InputState.new({ placeholder: 'Empty: Claude picks a name' });
-    input.on('submit', (_e, cx) => cx.spawn(async cx => submitRename(v, cx)));
+    // Not by an Enter that is still down: the one that ran /rename repeats into this
+    // field (asks.js `repeat`), and would send the name as it stands, or a bare /rename.
+    input.on('submit', (_e, cx) => {
+      if (!v.asks.repeat('enter')) cx.spawn(async cx => submitRename(v, cx));
+    });
     // A field of the pane like any other: while the name is typed the keyboard is here.
     v.keyboard.field(input, { drawn: () => v.sheet?.what === 'rename' });
     sheet.kept.input = input;

@@ -243,8 +243,10 @@ fixed with a test that fails without the fix (node tests 264 → 520, python 19 
 - **See what an agent does.** `/tasks` (the header's chip, "Background work") lists the
   conversation's agents, running first. "Steps" on one opens its prompt, its thoughts
   (click a "Thought", or Ctrl+O for all), every call with its output, its text, the report
-  last; it follows the newest step while the agent runs. "Show in conversation" goes to
-  the agent's row. A conversation opened again later has the agents' steps too.
+  last; it follows the newest step while the agent runs. "Show in conversation" closes
+  the sheet and brings the agent's call to the top of the conversation, folded as it
+  was; "Latest" (or Shift+PgDn) goes back to the end. The wheel over the sheet scrolls
+  the sheet only. A conversation opened again later has the agents' steps too.
 - **Ghost text.** Type `/cd`: the dim `<folder>` after it is a hint, not text (Enter sends
   only what you typed, Tab does not insert it). While the "/" list is open the rest of the
   picked name shows the same way: that is what Tab completes.

@@ -37,9 +37,11 @@ export function toPane(v) {
 
 // A fold is opened or closed under the person's hand: kept where the folds are, the view
 // stays where it is (the pane's `userScrolled`), and what the click belongs to draws again.
-export function fold(v, id, value, cx) {
+// `apart`: what folds is no part of the conversation (a card's box, which scrolls by
+// itself): nothing there changed shape, and the conversation's end goes on being followed.
+export function fold(v, id, value, cx, apart = false) {
   v.open.set(id, value);
-  v.userScrolled();
+  if (!apart) v.userScrolled();
   cx.notify();
 }
 

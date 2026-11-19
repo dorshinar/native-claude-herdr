@@ -68,11 +68,12 @@ const isOpen = (v, id, fallback) =>
 // Not where the lines scroll in a box of their own (`room: false`: a permission card):
 // such a block is `apart` from the conversation, and paging it moves nothing there.
 // The paging lines are `pagerTop` and `pager`: the transcript's rows and the cards page
-// with these, in the same words.
+// with these, in the same words. A block is put together from all of it in one place:
+// `pagedBlock`.
 // `cost`: what a line of the block takes of the row's budget (`afforded`).
 // `bare`: the row has not paid for this block's frame: it gets no line, and `bare` comes
 // back true when nothing else shows it (the paging line then stands for the block).
-export function paged(
+function paged(
   v,
   id,
   total,
@@ -336,56 +337,63 @@ const sideways = (id, lines) => h_flex().id(id).w_full().overflow_x_scrollbar().
 
 export function codeBlock(v, id, code, lang, { open, bare = false } = {}) {
   const t = v.t;
-  // Coloured as far as it is shown: a long block that is still being written changes at
-  // every piece, and colouring 2,000 lines for the 40 on screen cost the frame.
   const count = lineCount(code);
-  const page = paged(v, id, count, CAPS.code, { bare });
-  // A block whose frame the row could not pay for (`textRow`): the line that shows it.
-  if (page.bare) return pager(div().w_full(), v, id, page);
-  const shown =
-    count > page.shown || page.start ? lineRange(code, page.start, page.shown) : code;
-  const lines =
-    page.shown > page.start ? cachedText(v, `${id}|lines`, shown, () => highlight(shown, lang)) : [];
-  // Without a language it may be a table: its columns are kept.
-  const keep = !lang && cachedText(v, `${id}|columns`, code, () => inColumns(code));
-  const drawn = codeLines(v, lines, { keep, group: els => inPages(v, id, page, els) });
-  return v_flex()
-    .w_full()
-    .my(4)
-    .rounded(8)
-    .border_1()
-    .border_color(t.line)
-    .bg(t.codeBg)
-    .overflow_hidden()
-    .child(
-      h_flex()
-        .w_full()
-        .h(26)
-        .px(10)
-        .items_center()
-        .justify_between()
-        .border_b(1)
-        .border_color(t.line)
-        .child(
-          div()
-            .text_size(SIZE.tiny)
-            .text_color(t.dim)
-            .font_family(v.font)
-            .child(lang || 'text')
-        )
-        .child(
-          open
-            ? div().text_size(SIZE.tiny).text_color(t.dim).child('writing…')
-            : copyButton(v, `${id}:copy`, code)
-        )
-    )
-    .when(true, el => pagerTop(el, v, id, page))
-    .child(
-      keep
+  return pagedBlock(
+    v,
+    id,
+    count,
+    CAPS.code,
+    {
+      // (A block whose frame the row could not pay for, `textRow`, is its paging line.)
+      bare,
+      box: () =>
+        v_flex()
+          .w_full()
+          .my(4)
+          .rounded(8)
+          .border_1()
+          .border_color(t.line)
+          .bg(t.codeBg)
+          .overflow_hidden(),
+      head: () =>
+        h_flex()
+          .w_full()
+          .h(26)
+          .px(10)
+          .items_center()
+          .justify_between()
+          .border_b(1)
+          .border_color(t.line)
+          .child(
+            div()
+              .text_size(SIZE.tiny)
+              .text_color(t.dim)
+              .font_family(v.font)
+              .child(lang || 'text')
+          )
+          .child(
+            open
+              ? div().text_size(SIZE.tiny).text_color(t.dim).child('writing…')
+              : copyButton(v, `${id}:copy`, code)
+          ),
+    },
+    (page, group) => {
+      // Coloured as far as it is shown: a long block that is still being written changes
+      // at every piece, and colouring 2,000 lines for the 40 on screen cost the frame.
+      const shown =
+        count > page.shown || page.start ? lineRange(code, page.start, page.shown) : code;
+      const lines =
+        page.shown > page.start
+          ? cachedText(v, `${id}|lines`, shown, () => highlight(shown, lang))
+          : [];
+      // Without a language it may be a table: its columns are kept.
+      const keep = !lang && cachedText(v, `${id}|columns`, code, () => inColumns(code));
+      const drawn = codeLines(v, lines, { keep, group });
+      return keep
         ? sideways(`${id}:wide`, div().flex_none().min_w_full().px(10).pt(8).pb(16).child(drawn))
-        : div().w_full().px(10).py(8).child(drawn)
-    )
-    .when(true, el => pager(el, v, id, page));
+        : div().w_full().px(10).py(8).child(drawn);
+    }
+  );
 }
 
 // Derived values keyed by the text itself, for blocks that are not rows.
@@ -426,15 +434,13 @@ function cachedText(v, id, text, compute) {
 // conversation, whose end goes on being followed.
 const pagesTo = (v, name, to, folds = null, apart = false) => (_e, cx) => {
   if (folds) keepRoom(v, name, folds, pagesOpen(to));
-  v.open.set(name, to);
-  if (!apart) v.userScrolled();
-  cx.notify();
+  fold(v, name, to, cx, apart);
 };
 
 // Over a block whose first lines have folded away (it was paged past what is drawn at
 // once): a line that brings the page before back. `warn`: what says that lines are not
 // shown is in the warning colour (a card asks about those lines too).
-export function pagerTop(
+function pagerTop(
   el,
   v,
   id,
@@ -479,7 +485,7 @@ export function pagerTop(
 // Under a block longer than what shows of it: a line that shows a page more, a line that
 // folds it back. Each has a name of its own: as one element with one name, the click on
 // "more" under an open block folded it, and the lines past the first page were never seen.
-export function pager(
+function pager(
   el,
   v,
   id,
@@ -519,6 +525,50 @@ export function pager(
   if (pages > 0 && total > cap)
     out = out.child(more(v, name, 'Show less', true, { name: `${name}:less`, onClick: set(false) }));
   return out;
+}
+
+// A block of lines that pages, put together here and nowhere else: its box, the line over
+// the lines that brings the page before back (`pagerTop`), the lines a page to a box where
+// the first ones fold away (`inPages`), the line under them (`pager`). (Each kind of block
+// did this for itself, five times: one that leaves out the boxes or the line over them
+// loses what they are for, the view staying put when a page folds away and lines that
+// folded away being reachable again.)
+//   opts: what `paged` takes, and
+//     box    () => the element the block stands in; a tool's box without one
+//     head   () => what stands in it over the lines (a fenced block's language and Copy)
+//     foot   () => what stands under them, over the paging line, or null (a card's box
+//            says that it scrolls); asked after the lines are drawn
+//     warn   the paging lines in the warning colour (a card asks about those lines too)
+//   body(page, group): the lines from `page.start` up to but not `page.shown` (`page` is
+//     what `paged` says) as one element; `group` puts the lines' own elements a page to
+//     a box, and is what `codeLines` and `diffView` take by that name.
+// A block whose frame the row could not pay for (`bare`) is only the line that shows it.
+export function pagedBlock(v, id, total, cap, opts, body) {
+  const { box = null, head = null, foot = null, warn = false, ...how } = opts;
+  const page = paged(v, id, total, cap, how);
+  if (page.bare) return pager(div().w_full(), v, id, page);
+  const t = v.t;
+  let el = box
+    ? box()
+    : v_flex().w_full().rounded(6).bg(t.codeBg).border_1().border_color(t.line).overflow_hidden();
+  if (head) el = el.child(head());
+  el = pagerTop(el, v, id, page, { warn }).child(body(page, els => inPages(v, id, page, els)));
+  const under = foot ? foot() : null;
+  if (under) el = el.child(under);
+  return pager(el, v, id, page, 'line', { warn });
+}
+
+// What a block works out for the lines that show (cut out of its text, coloured) is kept
+// for as long as the same lines show: `kept` is what the block keeps anyway (for its row,
+// or while its card is open), `compute(from, to)` makes it for the lines from `from` up to
+// but not `to`.
+export function sliceOf(kept, page, compute) {
+  const range = `${page.start}-${page.shown}`;
+  if (kept.n !== range) {
+    kept.slice = compute(page.start, page.shown);
+    kept.n = range;
+  }
+  return kept.slice;
 }
 
 // `under`: the line stands over what it belongs to, and is ruled off below.
@@ -1124,53 +1174,41 @@ function pre(v, row, id, text, { tone, limit = CAPS.output, columns = false } = 
     return {
       text: trimmed,
       count: lineCount(trimmed),
-      n: -1,
-      lines: [],
       keep: columns && inColumns(trimmed),
     };
   };
   const kept = row ? cached(v, row, `pre:${id}`, whole) : whole();
-  const page = paged(v, id, kept.count, limit, { window: CAPS.windowPlain, cost: CAPS.plainLine });
-  const range = `${page.start}-${page.shown}`;
-  if (kept.n !== range) {
-    kept.lines =
-      page.shown > page.start ? lineRange(kept.text, page.start, page.shown).split('\n') : [];
-    kept.n = range;
-  }
-  const shown = kept.lines;
-  const lines = v_flex()
-    .px(10)
-    .py(6)
-    .font_family(v.font)
-    .text_size(SIZE.code - 0.5)
-    .line_height("18px")
-    .text_color(tone ?? t.muted)
-    .children(
-      inPages(
-        v,
-        id,
-        page,
-        shown.map(line =>
-          div()
-            .min_h(18)
-            .child(line.replace(/\t/g, '  ') || ' ')
-        )
-      )
-    );
-  return v_flex()
-    .w_full()
-    .rounded(6)
-    .bg(t.codeBg)
-    .border_1()
-    .border_color(t.line)
-    .overflow_hidden()
-    .when(true, el => pagerTop(el, v, id, page))
-    .child(
-      kept.keep
+  return pagedBlock(
+    v,
+    id,
+    kept.count,
+    limit,
+    { window: CAPS.windowPlain, cost: CAPS.plainLine },
+    (page, group) => {
+      const shown = sliceOf(kept, page, (from, to) =>
+        to > from ? lineRange(kept.text, from, to).split('\n') : []
+      );
+      const lines = v_flex()
+        .px(10)
+        .py(6)
+        .font_family(v.font)
+        .text_size(SIZE.code - 0.5)
+        .line_height("18px")
+        .text_color(tone ?? t.muted)
+        .children(
+          group(
+            shown.map(line =>
+              div()
+                .min_h(18)
+                .child(line.replace(/\t/g, '  ') || ' ')
+            )
+          )
+        );
+      return kept.keep
         ? sideways(`${id}:wide`, lines.flex_none().min_w_full().whitespace_nowrap().pb(14))
-        : lines.w_full()
-    )
-    .when(true, el => pager(el, v, id, page));
+        : lines.w_full();
+    }
+  );
 }
 
 // A workflow's phases, each with its agents: how each stands, what it cost, what it said.
@@ -1285,35 +1323,17 @@ export function diffView(v, shown, runs, { group = null } = {}) {
 }
 
 function diffBody(v, row, d, id) {
-  const t = v.t;
   const lines = cached(v, row, 'diff', () => diffLines(row));
   if (!lines.length) return null;
-  const page = paged(v, id, lines.length, CAPS.diff, { cost: CAPS.diffLine });
-  const shown =
-    lines.length > page.shown || page.start ? lines.slice(page.start, page.shown) : lines;
   const lang = languageOf(d.langPath ?? d.path);
   // Coloured as far as it shows, kept until the row or what shows changes.
-  const kept = cached(v, row, 'diff-runs', () => ({ n: '', runs: [] }));
-  const range = `${page.start}-${page.shown}`;
-  if (kept.n !== range) {
-    kept.runs = diffRuns(shown, lang);
-    kept.n = range;
-  }
-  return v_flex()
-    .w_full()
-    .rounded(6)
-    .bg(t.codeBg)
-    .border_1()
-    .border_color(t.line)
-    .overflow_hidden()
-    .when(true, el => pagerTop(el, v, id, page))
-    .child(
-      div()
-        .w_full()
-        .py(4)
-        .child(diffView(v, shown, kept.runs, { group: els => inPages(v, id, page, els) }))
-    )
-    .when(true, el => pager(el, v, id, page));
+  const kept = cached(v, row, 'diff-runs', () => ({}));
+  return pagedBlock(v, id, lines.length, CAPS.diff, { cost: CAPS.diffLine }, (page, group) => {
+    const shown =
+      lines.length > page.shown || page.start ? lines.slice(page.start, page.shown) : lines;
+    const runs = sliceOf(kept, page, () => diffRuns(shown, lang));
+    return div().w_full().py(4).child(diffView(v, shown, runs, { group }));
+  });
 }
 
 function todoList(v, todos, id) {
@@ -1427,47 +1447,38 @@ function findingList(v, findings, id) {
 
 // A file that was read: its lines, numbered from where the read began.
 function codeBody(v, row, part) {
-  const t = v.t;
-  const id = part.id;
   // Coloured as far as it shows (a file of 2,000 lines was coloured whole for the 40 on
   // screen, and a frame interrupted inside that kept nothing of it): kept until the row or
   // what shows changes. (Paged so far that its first lines fold away, it is coloured from
   // the first line drawn: a comment or string that began above may lose its colour.)
-  const kept = cached(v, row, 'code', () => ({ count: lineCount(part.code), n: '', lines: [] }));
-  const page = paged(v, id, kept.count, CAPS.code, { cost: CAPS.numberedLine });
-  const range = `${page.start}-${page.shown}`;
-  if (kept.n !== range) {
-    kept.lines =
-      page.shown > page.start
-        ? highlight(lineRange(part.code, page.start, page.shown), languageOf(part.path))
-        : [];
-    kept.n = range;
-  }
-  const shown = kept.lines;
-  return v_flex()
-    .w_full()
-    .rounded(6)
-    .bg(t.codeBg)
-    .border_1()
-    .border_color(t.line)
-    .overflow_hidden()
-    .when(true, el => pagerTop(el, v, id, page))
-    .child(
-      div()
+  const kept = cached(v, row, 'code', () => ({ count: lineCount(part.code) }));
+  return pagedBlock(
+    v,
+    part.id,
+    kept.count,
+    CAPS.code,
+    { cost: CAPS.numberedLine },
+    (page, group) => {
+      const shown = sliceOf(kept, page, (from, to) =>
+        to > from ? highlight(lineRange(part.code, from, to), languageOf(part.path)) : []
+      );
+      return div()
         .w_full()
         .py(6)
         .pl(4)
         .child(
           codeLines(v, shown, {
             numbers: shown.map((_, i) => String(part.startLine + page.start + i)),
-            group: els => inPages(v, id, page, els),
+            group,
           })
-        )
-    )
-    .when(true, el => pager(el, v, id, page));
+        );
+    }
+  );
 }
 
-// What a search found, and under it what the search itself answered.
+// What a search found, and under it what the search itself answered. (A list that only
+// grows, `window: Infinity`: none of its rows ever folds away above, so it has `paged` and
+// the line under it, and is no `pagedBlock`.)
 function linksBody(v, part) {
   const t = v.t;
   const tell = toPane(v);

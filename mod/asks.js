@@ -20,7 +20,7 @@ import { highlight, languageOf } from './highlight.js';
 import { CAPS, ids } from './rowparts.js';
 import { dropAsk, reopenAsk } from './store.js';
 import { describe, diffLines, mcpName } from './tools.js';
-import { GOES_ON, codeLines, diffRuns, diffView, paged, pager, pagerTop } from './transcript.js';
+import { GOES_ON, codeLines, diffRuns, diffView, pagedBlock, sliceOf } from './transcript.js';
 import { SIZE, alpha, icon, prose } from './ui.js';
 
 // The suggestions "always allow" can say in words: only these are sent with it. One the
@@ -559,37 +559,39 @@ function scrollBox(v, id, content, { start = 0, height = null } = {}) {
   );
 }
 
-// The box around what a card asks about: `total` lines, of which `view(from, count)`
-// draws some. Closed, the first `limit`; then a page at a time, which scrolls in the box,
-// by the transcript's own paging lines (transcript.js `paged`): the same clicks, the same
-// words, here in the warning colour while lines are not shown. (Never all of a long one
-// at once: the pane has some 50 ms to describe a frame, see LOG.md.) Either way it is no
-// taller than the pane has room for (`Asks.room`), scrolls inside that, and says so.
+// The box around what a card asks about: `total` lines, of which `view(page)` draws those
+// from `page.start` up to but not `page.shown`. Closed, the first `limit`; then a page at
+// a time, which scrolls in the box, as a block of the transcript pages (transcript.js
+// `pagedBlock`): the same clicks, the same words, here in the warning colour while lines
+// are not shown. (Never all of a long one at once: the pane has some 50 ms to describe a
+// frame, see LOG.md.) Either way it is no taller than the pane has room for (`Asks.room`),
+// scrolls inside that, and says so. It is apart from the conversation (`room: false`):
+// paging it keeps no room and leaves the conversation's end followed.
 function cardBox(v, id, total, limit, view) {
   const t = v.t;
-  const page = paged(v, id, total, limit, {
-    page: CAPS.cardPage,
-    window: CAPS.cardPage,
-    room: false,
-  });
-  const count = page.shown - page.start;
-  return v_flex()
-    .w_full()
-    .rounded(8)
-    .bg(t.background)
-    .border_1()
-    .border_color(t.line)
-    .overflow_hidden()
-    .when(true, el => pagerTop(el, v, id, page, { warn: true }))
-    .child(
-      scrollBox(v, id, div().w_full().py(6).child(view(page.start, count)), {
+  return pagedBlock(
+    v,
+    id,
+    total,
+    limit,
+    {
+      page: CAPS.cardPage,
+      window: CAPS.cardPage,
+      room: false,
+      warn: true,
+      box: () =>
+        v_flex().w_full().rounded(8).bg(t.background).border_1().border_color(t.line).overflow_hidden(),
+      foot: () => (v.asks.unshown(id) ? scrollLine(v, id, { warn: true, ruled: true }) : null),
+    },
+    page => {
+      const count = page.shown - page.start;
+      return scrollBox(v, id, div().w_full().py(6).child(view(page)), {
         start: page.start,
         // An opened page: a window of 22 lines over it.
         height: page.pages > 0 && count > limit ? Math.min(count, 22) * 19 + 12 : null,
-      })
-    )
-    .when(v.asks.unshown(id), el => el.child(scrollLine(v, id, { warn: true, ruled: true })))
-    .when(true, el => pager(el, v, id, page, 'line', { warn: true }));
+      });
+    }
+  );
 }
 
 // The rows a card draws for lines of text: a line over CAPS.cardLine characters is
@@ -653,16 +655,17 @@ function codeBox(v, text, lang, id) {
   const all = kept(v, `${id}|lines`, () => cardRows(seen(text).split('\n')));
   // Rows that go on with the line before are marked, in a column the others leave empty.
   const marked = kept(v, `${id}|marked`, () => all.some(row => row.more));
-  return cardBox(v, id, all.length, CAPS.card, (from, count) => {
-    const page = kept(v, `${id}|code|${from}|${count}`, () => {
-      const shown = all.slice(from, from + count);
+  const memo = kept(v, `${id}|code`, () => ({}));
+  return cardBox(v, id, all.length, CAPS.card, page => {
+    const drawn = sliceOf(memo, page, (from, to) => {
+      const shown = all.slice(from, to);
       return {
         // Coloured as far as it is shown, not the whole of a long file.
         runs: cardRuns(shown, highlight(shown.map(row => toColour(row).text).join('\n'), lang)),
         marks: marked ? shown.map(row => (row.more ? GOES_ON : ' ')) : null,
       };
     });
-    return div().w_full().px(10).child(codeLines(v, page.runs, { marks: page.marks }));
+    return div().w_full().px(10).child(codeLines(v, drawn.runs, { marks: drawn.marks }));
   });
 }
 
@@ -676,14 +679,13 @@ function diffBox(v, req, id, lang) {
     )
   );
   if (!all.length) return null;
-  return cardBox(v, id, all.length, CAPS.cardDiff, (from, count) => {
-    const shown = all.slice(from, from + count);
+  const memo = kept(v, `${id}|runs`, () => ({}));
+  return cardBox(v, id, all.length, CAPS.cardDiff, page => {
+    const shown = all.slice(page.start, page.shown);
     return diffView(
       v,
       shown,
-      kept(v, `${id}|diff|${from}|${count}`, () =>
-        cardRuns(shown, diffRuns(shown.map(toColour), lang))
-      )
+      sliceOf(memo, page, () => cardRuns(shown, diffRuns(shown.map(toColour), lang)))
     );
   });
 }

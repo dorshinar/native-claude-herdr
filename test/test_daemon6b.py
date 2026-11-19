@@ -559,7 +559,7 @@ class TheShellIsAskedBeforeAnythingIsLookedUp(unittest.TestCase):
         d, shell = self.asleep("d6d5b", resume="sess-d6d5b")
         asked = tb.apart(lambda: d.handle({"op": "rewind", "uuid": "u2", "conversation": True}))
         shell.go.set()
-        self.assertEqual(asked(), [{"ok": True}])
+        self.assertEqual(asked(), [{"ok": True, "text": "t"}])
         self.assertEqual((tb.notes(d, "reset")[-1]["at"], shell.times), ("a1", 1))
 
     def test_the_slots_state_is_said_at_once_all_the_same(self):

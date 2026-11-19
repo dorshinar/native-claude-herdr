@@ -391,6 +391,7 @@ test('messages a Stop gave back come to the box once, in the order typed, above 
   });
   frame(v, cx);
   assert.equal(c.text(), 'a third');
+  v.session.close();
 });
 
 test('a message given back by a daemon that died without a word may have been carried out: the pane says so; not when Claude Code ended in the open', async () => {
@@ -408,6 +409,7 @@ test('a message given back by a daemon that died without a word may have been ca
   frame(killed.v, killed.cx);
   assert.equal(killed.c.text(), 'queued while busy: say hi after you finish');
   assert.match(killed.v.error, MAYBE);
+  killed.v.session.close();
   // The daemon saw Claude Code end: what the log does not show was not carried out.
   const ended = await waiting();
   logged(ended.v, 'b', { type: 'exit', code: 0 });
@@ -415,6 +417,7 @@ test('a message given back by a daemon that died without a word may have been ca
   frame(ended.v, ended.cx);
   assert.equal(ended.c.text(), 'queued while busy: say hi after you finish');
   assert.equal(ended.v.error, null);
+  ended.v.session.close();
   // Nor is it said of a message the person cancelled, or Claude Code dropped.
   const dropped = await waiting();
   logged(dropped.v, 'c', {
@@ -425,6 +428,7 @@ test('a message given back by a daemon that died without a word may have been ca
   frame(dropped.v, dropped.cx);
   assert.equal(dropped.c.text(), 'queued while busy: say hi after you finish');
   assert.equal(dropped.v.error, null);
+  dropped.v.session.close();
 });
 
 test('a message said to be not sent that arrived all the same: its copy leaves the box', async () => {
@@ -505,6 +509,7 @@ test('a message given back after the daemon was replaced still reaches the box',
   c.input.text = '';
   frame(v, cx);
   assert.equal(c.text(), '');
+  v.session.close();
 });
 
 // -- the prompt Claude Code suggests next --------------------------------------------------------

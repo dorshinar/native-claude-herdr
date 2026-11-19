@@ -69,7 +69,7 @@ import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
 import { bare, machineOf } from './standin.js';
 import { closeSheet, openSheet, sheetTick, sheetVeil } from './sheet.js';
-import { recentRows, userBubble } from './transcript.js';
+import { frameCalls, recentRows, userBubble } from './transcript.js';
 import {
   BACK_BY_MESSAGE,
   MOD,
@@ -88,12 +88,13 @@ import {
   colors,
   icon,
   iconButton,
+  porter,
+  SCROLLBAR,
   viewHeight,
 } from './ui.js';
 import { VERBS, verbFor } from './verbs.js';
 
 const BUDGET_MS = 22; // of a frame's time for the transcript's rows
-const SCROLLBAR = 16; // px at the right edge of the scroll area that are its scrollbar
 // How often a sleeping pane in view asks whether its conversation was woken elsewhere:
 // each time is one process started on Claude's machine (two a minute at most).
 const LOOK_AGAIN_MS = 30000;
@@ -240,12 +241,14 @@ export default class MyClaude extends View {
       // about 50 ms, and the first frame under load can take longer; no `finally` of it
       // runs). The app then says "This view could not be re-rendered" over a pane that
       // may be blank, and nothing in the frame asked for another: it stayed so until
-      // something else drew it. It is drawn again, with fewer rows, three times at most.
+      // something else drew it. It is drawn again, with fewer rows and half of what it
+      // may draw of rows that have no view yet (`lean`), three times at most.
       if (this.framing) {
         this.framing = false;
         this.cutFrames = (this.cutFrames ?? 0) + 1;
         if (this.cutFrames <= 3) {
           this.pos.tighten();
+          this.lean = (this.lean ?? 0) + 1;
           cx.notify();
         }
       }
@@ -912,20 +915,24 @@ export default class MyClaude extends View {
     cx.timer.after(130, tick);
   }
 
-  // A pointer event reached the box around the scroll area. Over the rows the area heard
-  // it first and noted the box of what it scrolls: with this box, that says how far down
-  // the view is (scroll.js `look`). Null for an event over what floats above the rows.
-  place(e) {
-    const content = this.content;
-    this.content = null;
-    const box = e?.bounds;
-    if (!content || !box) return null;
-    this.viewBox = box;
-    return { top: box.y - content.y, total: content.height, viewH: box.height };
+  // A pointer event reached the box around the scroll area, and with what the area heard
+  // of it first, said how far down the view is (`at`: ui.js `porter`, for scroll.js
+  // `look`; null for an event over what floats above the rows). The "Latest" button
+  // comes and goes with it.
+  pointed(kind, at, e, cx) {
+    const pos = this.pos;
+    if (at) this.viewBox = e.bounds;
+    if (kind === 'wheel') {
+      this.quote.away(cx);
+      if (at && pos.wheel(at.dy, at)) cx.notify();
+      return;
+    }
+    if (kind === 'press') this.quote.pressed(e, cx);
+    if (kind === 'release' ? pos.dropped(at) : pos.saw(at)) cx.notify();
   }
 
   // A press anywhere outside the room under the end says where that room is, and with
-  // it how far down the view is: as `place`, without the scroll area's part.
+  // it how far down the view is: as ui.js `porter`, without the scroll area's part.
   endAt(e) {
     const box = this.viewBox;
     const end = e?.bounds;
@@ -963,9 +970,11 @@ export default class MyClaude extends View {
   }
 
   // What is drawn changed shape under the person's hand (a fold opened or closed): the
-  // view stays where it is.
+  // view stays where it is. Not while a sheet covers the conversation: the hand is on
+  // the sheet then, and the conversation under it goes on following its end. (A fold or
+  // a paging click in "Background work", or Ctrl+O there, left "Latest" behind it.)
   userScrolled() {
-    this.pos.reshaped();
+    if (!this.sheet) this.pos.reshaped();
     this.rows.refresh();
   }
 
@@ -2223,8 +2232,11 @@ export default class MyClaude extends View {
       budget: BUDGET_MS,
       floor,
       views,
+      calls: frameCalls(this.lean),
     });
     views.end(cx);
+    // Every row it holds is drawn: the next row that comes is drawn with all a frame has.
+    if (!view.cut) this.lean = 0;
     const rows = view.elements;
     const from = view.from;
     // A frame its time cut short is given a few more: what the rows derive is kept, so the
@@ -2258,29 +2270,32 @@ export default class MyClaude extends View {
     const add = (key, el, row = null) => kids.push({ key, row, el });
     const top = (more = 0) => div().id(`${this.key}-top`).w_full().h(16 + more).flex_none();
     add('top', top());
-    if (from > 0)
-      add(
-        'earlier',
-        wrap(
-          h_flex()
-            .id(`${this.key}-earlier`)
-            .w_full()
-            .h(28)
-            .mb(8)
-            .justify_center()
-            .items_center()
-            .rounded(6)
-            .cursor_pointer()
-            .text_size(SIZE.tiny)
-            .text_color(t.muted)
-            .hover(st => st.bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => {
-              pos.page('earlier');
-              cx.notify();
-            })
-            .child(div().child(`Show earlier (${from} more)`))
-        )
+    // The line over the rows that are drawn and the one under them (`way`: 'earlier' or
+    // 'later'): a click moves the window of rows a page that way.
+    const pager = (way, words) =>
+      wrap(
+        h_flex()
+          .id(`${this.key}-${way}`)
+          .w_full()
+          .h(28)
+          .when(way === 'earlier', el => el.mb(8))
+          .when(way === 'later', el => el.mt(10))
+          .justify_center()
+          .items_center()
+          .rounded(6)
+          .cursor_pointer()
+          .text_size(SIZE.tiny)
+          .text_color(t.muted)
+          .hover(st => st.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => {
+            pos.page(way);
+            cx.notify();
+          })
+          .child(div().child(words))
       );
+    // The conversation's last child: the room under its end.
+    const endLine = height => div().id(`${this.key}-end`).w_full().h(height).flex_none();
+    if (from > 0) add('earlier', pager('earlier', `Show earlier (${from} more)`));
     if (s.history.loading)
       add(
         'loading',
@@ -2353,39 +2368,13 @@ export default class MyClaude extends View {
             )
         )
       );
-    if (pos.skip > 0)
-      add(
-        'later',
-        wrap(
-          h_flex()
-            .id(`${this.key}-later`)
-            .w_full()
-            .h(28)
-            .mt(10)
-            .justify_center()
-            .items_center()
-            .rounded(6)
-            .cursor_pointer()
-            .text_size(SIZE.tiny)
-            .text_color(t.muted)
-            .hover(st => st.bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => {
-              pos.page('later');
-              cx.notify();
-            })
-            .child(div().child(`Show later (${pos.skip} newer)`))
-        )
-      );
+    if (pos.skip > 0) add('later', pager('later', `Show later (${pos.skip} newer)`));
     if (working && !pos.skip) add('working', wrap(working));
     // An element has one place: with nothing said yet the note goes under the greeting.
     if (stopped && !empty) add('stopped', wrap(stopped));
     add(
       'end',
-      div()
-        .id(`${this.key}-end`)
-        .w_full()
-        .h(pos.endHeight(tall))
-        .flex_none()
+      endLine(pos.endHeight(tall))
         // A drag of the scrollbar says nothing while it lasts; its press is one outside
         // every child of the scroll area. Any other press is a look at where the view is
         // (the button of a drag may have been let go where the pane does not hear it).
@@ -2406,7 +2395,7 @@ export default class MyClaude extends View {
               .child(this.emptyState(t))
               .when(Boolean(stopped), el => el.child(wrap(stopped))),
           },
-          { key: 'end', row: null, el: div().id(`${this.key}-end`).w_full().h(1).flex_none() },
+          { key: 'end', row: null, el: endLine(1) },
         ]
       : kids;
     const endIndex = shownKids.length - 1;
@@ -2439,11 +2428,19 @@ export default class MyClaude extends View {
     const queue = this.queue(t);
     const todos = this.todos(t);
     this.perf.render = Date.now() - began;
-    if (this.perf.render > 36) pos.tighten();
+    // A frame that came close to the kit's limit: the next ones draw half as much of
+    // rows that have no view yet, while there are such rows (`lean`); one that drew none
+    // was slow for the rows it holds, and gets fewer. (Every slow frame took rows out of
+    // the window, for good: after a slow start a conversation of 25 rows showed 16.)
+    if (this.perf.render > 36) {
+      if (view.anew && view.cut) this.lean = (this.lean ?? 0) + 1;
+      else if (!view.anew) pos.tighten();
+    }
     this.perf.worst = Math.max(this.perf.worst, this.perf.render);
     this.perf.frames += 1;
     this.framing = false;
     this.cutFrames = 0;
+    const port = porter((kind, at, e, cx) => this.pointed(kind, at, e, cx));
     const root = v_flex()
       .id(`${this.key}-root`)
       .size_full()
@@ -2477,22 +2474,11 @@ export default class MyClaude extends View {
             this.viewH = size.height;
             if (pos.view(size.height)) this.laidSoon(cx);
           })
-          // Where the view is (`place`). The "Latest" button comes and goes with it.
-          .on_scroll_wheel((e, cx) => {
-            this.quote.away(cx);
-            const at = this.place(e);
-            if (at && pos.wheel(e?.delta?.y ?? 0, at)) cx.notify();
-          })
-          .on_mouse_move((e, cx) => {
-            if (pos.saw(this.place(e))) cx.notify();
-          })
-          .on_mouse_down('left', (e, cx) => {
-            this.quote.pressed(e, cx);
-            if (pos.saw(this.place(e))) cx.notify();
-          })
-          .on_mouse_up('left', (e, cx) => {
-            if (pos.dropped(this.place(e))) cx.notify();
-          })
+          // Where the view is (`pointed`).
+          .on_scroll_wheel(port.says('wheel'))
+          .on_mouse_move(port.says('move'))
+          .on_mouse_down('left', port.says('press'))
+          .on_mouse_up('left', port.says('release'))
           .child(
             v_flex()
               .id(`${this.key}-scroll`)
@@ -2500,17 +2486,11 @@ export default class MyClaude extends View {
               .items_center()
               .overflow_y_scrollbar()
               .track_scroll(this.scroll)
-              .on_scroll_wheel(e => {
-                this.content = e?.bounds ?? null;
-              })
-              .on_mouse_move(e => {
-                this.content = e?.bounds ?? null;
-              })
-              .on_mouse_up('left', e => {
-                this.content = e?.bounds ?? null;
-              })
+              .on_scroll_wheel(port.holds)
+              .on_mouse_move(port.holds)
+              .on_mouse_up('left', port.holds)
               .on_mouse_down('left', (e, cx) => {
-                this.content = e?.bounds ?? null;
+                port.holds(e);
                 if (this.composer.picker) {
                   this.composer.picker = null;
                   cx.notify();

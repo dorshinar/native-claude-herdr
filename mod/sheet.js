@@ -32,7 +32,7 @@ import { h_flex, v_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
 
 import { BACK_BY_MESSAGE } from './transport.js';
-import { SIZE, alpha, iconButton, textButton, viewHeight } from './ui.js';
+import { SIZE, alpha, iconButton, roomy, textButton, viewHeight } from './ui.js';
 
 export const SHEETS = {};
 
@@ -225,19 +225,11 @@ export function roomFor(v) {
   return Math.max(160, Math.round(viewHeight(v) - 84));
 }
 
-// A sheet's body in a scroll area no taller than the room there is. The kit's scroll
-// area scrolls only when its height is given: one that is merely capped cuts what is
-// below and the wheel does nothing. So the body's own height is measured, and one taller
-// than the room gets the room as its height.
+// A sheet's body in a scroll area no taller than the room there is (ui.js `roomy`): the
+// body's own height is measured, to tell whether it is taller.
 function scrolled(v, sheet, body) {
   const room = roomFor(v);
-  const tall = sheet.height > room;
-  return div()
-    .id(`${v.key}-sheet-body`)
-    .w_full()
-    .when(tall, el => el.h(room))
-    .when(!tall, el => el.max_h(room))
-    .overflow_y_scrollbar()
+  return roomy(div().id(`${v.key}-sheet-body`).w_full(), room, sheet.height > room)
     .child(
       div()
         .w_full()

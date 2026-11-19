@@ -24,7 +24,7 @@ import { closeSheet, defineSheets, factRows, openSheet, quiet } from './sheet.js
 import { openChoice } from './sheets.js';
 import { isBusy } from './store.js';
 import { b64 } from './transport.js';
-import { SIZE, alpha, icon, textButton, prose } from './ui.js';
+import { SIZE, alpha, focusSoon, icon, textButton, prose } from './ui.js';
 
 const NOTES_PAGE = 'https://code.claude.com/docs/en/changelog';
 const NOTES_STEP = 3; // versions shown, and added by "older"
@@ -979,8 +979,7 @@ function renameBody(v, t) {
         .cursor_text()
         .on_mouse_down('left', (_e, cx) => {
           cx.stop_propagation();
-          input.focus();
-          cx.timer.after(40, () => input.focus());
+          focusSoon(cx, input);
         })
         .child(
           Input.new(input)

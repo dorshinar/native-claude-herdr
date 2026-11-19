@@ -87,16 +87,15 @@ function paged(
   const pages = pagesOpen(isOpen(v, name, false));
   const { start, end } = shownRange(more, pages);
   const whole = Math.min(total, end);
-  const strict = v.budget?.strict === true;
-  let shown = whole;
-  if (!pages) shown = afforded(v, name, whole, cost, bare);
-  else if (strict) {
-    // In a sheet what the person paged is held to a budget too (`afforded`): as many
-    // lines as show folded are paid as any block's, as far as that goes, and the rest
-    // from the sum for what was asked for.
+  let shown;
+  if (!pages) shown = afforded(v, name, whole, cost, { bare });
+  else {
+    // What the person paged is held to the budget too (`afforded`): as many lines as
+    // show folded are paid as any block's (`folded`), and the rest from the sum for what
+    // was asked for.
     const first = Math.min(start, whole);
-    const paid = afforded(v, name, Math.min(whole - first, cap), cost);
-    shown = first + paid + afforded(v, name, whole - first - paid, cost, false, true);
+    const paid = afforded(v, name, Math.min(whole - first, cap), cost, { folded: true });
+    shown = first + paid + afforded(v, name, whole - first - paid, cost, { asked: true });
   }
   const from = Math.min(start, shown);
   const back = from - Math.min(from, shownRange(more, pages - 1).start);
@@ -118,44 +117,98 @@ function paged(
     apart: !keeps,
     bare: bare && !pages && shown === 0 && total > 0,
     // The budget, not the paging, is what holds the next lines back: paging on would
-    // show no more of them here (`pager` says where they show).
-    held: strict && pages > 0 && shown < whole,
+    // show no more of them here (`pager` says how they show, in the budget's words).
+    held: pages > 0 && shown < whole ? v.budget.policy.held : null,
   };
 }
 
-// A row draws so much without being asked, whatever the number of its blocks (CAPS.row,
-// counted from `rowOrError` on): a folded block shows the lines that are still paid for,
-// and its "show more" line says how many there are besides. (Each block had its own cap
-// and the row none: an answer with twenty fenced blocks, or an agent whose last fifteen
-// steps are edits, was drawn whole at every piece that arrived, at twice what a frame can
-// take.) Not held to it: a block the person paged, which shows what they asked for, and
-// the block a find stands in, which shows as it would alone: what was found is in it.
-// What shows whatever is left is paid before any line (`spend`): each block's frame and
-// each step's own line, where their number is known; the lines get the rest. (Counted in
-// lines alone, those two rows still took 8,000 calls of the 6,000.)
-// A `strict` budget (what "Background work" draws of an agent, with every frame of the
-// pane: `agentBody`) holds those too: what the person paged (`asked`) is paid from a
-// second sum, `budget.asked`, so that it shows whatever the newer steps took.
-function afforded(v, name, want, cost, bare = false, asked = false) {
+// What one drawing may cost, in calls of the kit, all its blocks together: a row's
+// (`rowOrError`), or what "Background work" shows of an agent (`agentBody`). It is the
+// pane's `budget` while that is drawn. Two sums:
+// - `own`, for what shows without being asked: a folded block shows the lines that are
+//   still paid for, and its "show more" line says how many there are besides. (Each block
+//   had its own cap and the row none: an answer with twenty fenced blocks, or an agent
+//   whose last fifteen steps are edits, was drawn whole at every piece that arrived, at
+//   twice what a frame can take.) What shows whatever is left is paid before any line
+//   (`spend`): each block's frame and each step's own line, where their number is known;
+//   the lines get the rest. (Counted in lines alone, those two rows still took 8,000
+//   calls of the 6,000.);
+// - `asked`, for what the person paged: it shows whatever the rest of the row took, as
+//   far as this sum goes. The parts of a call they unfolded (`hand`) are paid from `own`
+//   while that lasts, then from this. (Each such block showed all that was asked of it,
+//   outside every count: two blocks paged in one row, or eight steps unfolded by hand,
+//   were 19,000 calls.) A paged block that it holds back says so, in the policy's words
+//   (`held`).
+// `all`: what both may take together, where one drawing is not all there is to pay: the
+// rows a frame of the pane draws itself share what that frame has (`recentRows`).
+// A policy says how much, and what differs between a row and the sheet (`ROW`, `SHEET`):
+//   own, asked  the two sums
+//   finds       the block a find stands in shows as it would alone: what was found is in it
+//   sure        of a block the person paged, the lines that show folded are paid whatever
+//               is left: with the page from `asked`, one block alone is never held back
+//   held        what a paged block says of the lines the budget holds back
+//   steps       how an agent's steps are drawn
+class Budget {
+  constructor(policy, all = Infinity) {
+    this.policy = policy;
+    this.own = policy.own;
+    this.asked = policy.asked;
+    this.all = all;
+    this.hand = false; // what is drawn now is inside a call the person unfolded
+    this.capped = false; // `all` held something back that the sums would have paid
+  }
+
+  // What was paid so far.
+  get cost() {
+    return this.policy.own - this.own + this.policy.asked - this.asked;
+  }
+
+  // Nothing left for what shows by itself: what a row would open by itself stays closed.
+  get spent() {
+    if (this.own > 0 && this.all <= 0) this.capped = true;
+    return this.own <= 0 || this.all <= 0;
+  }
+
+  // Paid whatever is left.
+  pay(cost) {
+    this.own -= cost;
+    this.all -= cost;
+  }
+
+  // As many of `want` lines at `cost` each as the sum `from` pays, paid. `free`: all of
+  // them, whatever is left.
+  take(from, want, cost, free = false) {
+    const fits = left => Math.min(want, Math.max(0, Math.floor(left / cost)));
+    const lines = free ? want : fits(Math.min(this[from], this.all));
+    if (lines < fits(this[from])) this.capped = true;
+    this[from] -= lines * cost;
+    this.all -= lines * cost;
+    return lines;
+  }
+
+  // How many of `want` lines at `cost` each show. `asked`: lines the person paged to.
+  lines(want, cost, { asked = false, free = false } = {}) {
+    const own = asked ? 0 : this.take('own', want, cost, free);
+    return asked || this.hand ? own + this.take('asked', want - own, cost, free) : own;
+  }
+}
+
+// How many of the `want` lines of the block `name` show, by the budget of what is being
+// drawn (all of them where nothing is: a card, a sheet's own text). `bare`: the block's
+// frame was not paid for, and neither is any line of it. `asked`: lines the person paged
+// to; `folded`: the lines that show folded, of a block they paged.
+function afforded(v, name, want, cost, { bare = false, asked = false, folded = false } = {}) {
   const budget = v.budget;
   if (!budget) return want;
-  const found = budget.strict !== true && Boolean(v.find?.now?.pages?.[name]);
-  const sum = asked ? 'asked' : 'left';
-  const lines = found
-    ? want
-    : bare
-      ? 0
-      : Math.min(want, Math.max(0, Math.floor(budget[sum] / cost)));
+  const found = budget.policy.finds && Boolean(v.find?.now?.pages?.[name]);
+  const free = found || (folded && budget.policy.sure);
+  const lines = bare && !found ? 0 : budget.lines(want, cost, { asked, free });
   // (The row's own view draws again when a find comes to the block or leaves it.)
   if (found || lines < want) noted(v, 'found', name, found);
-  budget[sum] -= lines * cost;
   return lines;
 }
-const spend = (v, cost) => {
-  if (v.budget) v.budget.left -= cost;
-};
-// Nothing left: what a row would open by itself stays closed.
-const spent = v => Boolean(v.budget) && v.budget.left <= 0;
+const spend = (v, cost) => v.budget?.pay(cost);
+const spent = v => Boolean(v.budget?.spent);
 
 // The box a line of a block is drawn in: the lines that show folded are the first, each
 // page after them the next.
@@ -214,6 +267,22 @@ function keepRoom(v, name, more, to) {
   for (let i = boxOf(more, from); i < boxOf(more, next); i += 1) px += tall(i);
   for (let i = boxOf(more, next); i < boxOf(more, from); i += 1) px -= tall(i);
   v.open.set(key, [to, Math.max(0, px)]);
+}
+
+// While an answer is being written its newest part shows: its parts are paged on as they
+// come, as "Show 50 more parts" would page them. (They sat behind that line: the words
+// being written were not on screen.) Only while the view follows the conversation's end:
+// the first parts fold away with it, and the person may be reading them. And not once
+// the person paged the answer themselves (`:tail` keeps how far this paged it).
+function tailOpen(v, more, total) {
+  const name = more.id;
+  const mark = `${name}:tail`;
+  const kept = isOpen(v, name, false);
+  if (!v.pos?.following || (v.open.has(name) && kept !== isOpen(v, mark, null))) return;
+  const to = pagesFor(more, total - 1);
+  keepRoom(v, name, more, to);
+  v.open.set(name, to);
+  v.open.set(mark, to);
 }
 
 // The same for a whole tool call or thought: "everything open" (Ctrl+O) is their default
@@ -495,7 +564,7 @@ function pager(
   el,
   v,
   id,
-  { pages, total, cap, page, shown, folds, apart, held = false },
+  { pages, total, cap, page, shown, folds, apart, held = null },
   word = 'line',
   { warn = false } = {}
 ) {
@@ -503,7 +572,7 @@ function pager(
   const set = to => pagesTo(v, name, to, folds, apart);
   let out = el;
   if (total > shown && held) {
-    // A sheet draws so much and no more: the rest is in the row of the conversation.
+    // The budget draws so much and no more (`Budget`): its policy says where the rest is.
     out = out.child(
       div()
         .w_full()
@@ -515,7 +584,7 @@ function pager(
         .border_color(v.t.line)
         .text_size(SIZE.tiny)
         .text_color(v.t.dim)
-        .child(`${plural(total - shown, `more ${word}`)} in the conversation`)
+        .child(`${plural(total - shown, `more ${word}`)}${held}`)
     );
   } else if (total > shown) {
     const hidden = total - shown;
@@ -722,6 +791,7 @@ function textRow(v, row) {
   // line is paid from the row's budget here, its blocks' frames and lines as ever.
   const more = partsFold(v.key, row, all.length);
   if (more) {
+    if (row.streaming) tailOpen(v, more, all.length);
     const box = col;
     col = pagedBlock(
       v,
@@ -1633,9 +1703,10 @@ function promptFold(v, part, id) {
 
 // An agent's steps: the last ones, with the earlier ones behind one line. An agent with a
 // hundred steps is open while it works and drawn again at every piece of its output.
-function stepsBody(v, part, depth) {
+const stepsBody = (v, part, depth) => (v.budget?.policy ?? ROW).steps(v, part, depth);
+
+function stepsLast(v, part, depth) {
   const every = part.rows;
-  if (v.budget?.strict === true) return stepsPaged(v, part, depth);
   const showAll = isOpen(v, part.id, false);
   const steps = shownSteps(every, showAll);
   // Each call among them has its own line, and the frame of what it shows, whatever is
@@ -1666,8 +1737,17 @@ function stepsBody(v, part, depth) {
 function stepsPaged(v, part, depth) {
   const every = part.rows;
   const name = ids.stepsBack(part.id);
-  const { pages, from, to } = stepsBack(every.length, isOpen(v, name, 0));
-  const turn = by => (_e, cx) => fold(v, name, Math.max(0, pages + by), cx);
+  // While the person reads further up, the steps count as many as there were then
+  // (`holdSteps`): what came since is behind the line for the later ones, and the steps
+  // being read do not move on under the eye. A click on that line lets go of it.
+  const hold = `${name}:held`;
+  const held = isOpen(v, hold, null);
+  const count = typeof held === 'number' ? Math.min(held, every.length) : every.length;
+  const { pages, from, to } = stepsBack(count, isOpen(v, name, 0));
+  const turn = by => (_e, cx) => {
+    if (by < 0 && !pages) v.open.delete(hold);
+    fold(v, name, Math.max(0, pages + by), cx);
+  };
   const earlier = Math.min(CAPS.steps, from);
   return v_flex()
     .w_full()
@@ -1783,26 +1863,61 @@ function toolBody(v, row, d, id, depth) {
     allSteps: isOpen(v, ids.steps(id), false),
   });
   const drawn = [];
-  // A call the person unfolded (or a find did) shows its own parts as it would alone,
-  // outside the row's budget (`afforded`). An agent's steps are rows of their own.
+  // A call the person unfolded (or a find did) shows its own parts as it would alone, as
+  // far as what the person asked for is paid (`Budget`). An agent's steps are rows of
+  // their own.
   const budget = v.budget;
-  const free = Boolean(budget) && budget.strict !== true && v.open.has(id);
+  const hand = Boolean(budget) && v.open.has(id);
   for (const part of parts) {
-    if (free) v.budget = part.type === 'steps' ? budget : null;
+    if (hand) budget.hand = part.type !== 'steps';
     const el = DRAW[part.type](v, row, d, part, id, depth);
     if (el) drawn.push(el);
   }
-  if (free) v.budget = budget;
+  if (hand) budget.hand = false;
   if (!drawn.length) return null;
   return stacked ? v_flex().w_full().gap(4).children(drawn) : drawn[0];
 }
 
+// The two policies of a budget (`Budget`): a row of the conversation, and what "Background
+// work" shows of an agent. The sheet is the pane's own drawing, made again with every
+// frame (a row is drawn when it changed), so it has less, a find lifts nothing there, and
+// its steps come a page at a time.
+const ROW = {
+  own: CAPS.row,
+  asked: CAPS.rowAsked,
+  finds: true,
+  sure: true,
+  held: ': fold another block first',
+  steps: stepsLast,
+};
+const SHEET = {
+  own: CAPS.sheet,
+  asked: CAPS.sheetAsked,
+  finds: false,
+  sure: false,
+  held: ' in the conversation',
+  steps: stepsPaged,
+};
+
+// The steps of the agent `row`, as "Background work" shows them, stay as many as they are
+// now while `on` (the person scrolled up among them: see `stepsPaged`); true when they
+// are held. Without `on`, only whether they are. Where the folds are kept, under a name
+// that says so.
+export function holdSteps(v, row, on = null) {
+  const name = `${ids.stepsBack(ids.steps(ids.tool(v.key, row)))}:held`;
+  if (on === true && !v.open.has(name)) v.open.set(name, row.children?.length ?? 0);
+  if (on === false) v.open.delete(name);
+  return v.open.has(name);
+}
+
+// A row's budget. `all`: what it may take at most, where that is less (`Budget`).
+export const rowBudget = (all = Infinity) => new Budget(ROW, all);
+
 // What "Background work" shows of an agent: what unfolding its row shows (its prompt, its
-// steps, what failed, its report), the steps a page at a time. The sheet is the pane's own
-// drawing, made again with every frame, so all of it is held to one budget, whatever is
-// unfolded or paged in it (`strict`: see `afforded`). Null for an agent with nothing to show.
+// steps, what failed, its report), the steps a page at a time, all of it held to the
+// sheet's budget whatever is unfolded or paged in it. Null for an agent with nothing to show.
 export function agentBody(v, row) {
-  v.budget = { left: CAPS.sheet, asked: CAPS.sheetAsked, strict: true };
+  v.budget = new Budget(SHEET);
   try {
     const d = cached(v, row, 'describe', () => describe(row, v.cwd, v.home));
     return toolBody(v, row, d, ids.tool(v.key, row), 0);
@@ -2113,9 +2228,10 @@ export function shows(row) {
 }
 
 // A row as the pane or the row's own view draws it: one that cannot be drawn says so in
-// its place. The row's budget starts here (`afforded`).
-export function rowOrError(v, row) {
-  v.budget = { left: CAPS.row };
+// its place. The row's budget starts here (`Budget`); `budget`: the one to draw it with,
+// for a caller that wants to know what the row took of it.
+export function rowOrError(v, row, budget = rowBudget()) {
+  v.budget = budget;
   try {
     return rowElement(v, row, 0);
   } catch (e) {
@@ -2352,24 +2468,37 @@ function foldLine(v, rows, run, open) {
     .child(div().flex_1().min_w(0).truncate().child(what));
 }
 
-const ALWAYS = 6; // rows drawn whatever they cost
+// What the rows a frame of the pane draws itself may cost, all together, in calls of the
+// kit: what one row may. `cut`: how many frames in a row the kit cut short before this
+// one: each try has half of what the one before had.
+export const frameCalls = (cut = 0) => CAPS.row >> Math.min(cut, 3);
+const LEAST = CAPS.row / 8; // what a row is drawn with at the least
 
 // The app gives a view about 50 ms to describe itself and interrupts one that takes longer,
-// so the transcript is drawn from its newest row backwards until `budget` ms are spent or
-// `limit` rows are in. Runs of quiet steps in finished turns are folded into one line.
+// so the transcript is drawn from its newest row backwards until `budget` ms are spent,
+// what the rows it draws itself cost is `calls` (in calls of the kit, by the rows' own
+// count: `Budget`), or `limit` rows are in. A frame that is over stops once it has drawn
+// one row anew: each frame gets somewhere, and the next goes on from there. (It drew six
+// rows whatever they cost, each up to what a row may: where no row had a view yet, at a
+// start or after the mod was loaded again, six heavy rows were a frame of 37,000 calls,
+// which the kit cut short, and the one after it, with fewer rows, as well.)
+// Runs of quiet steps in finished turns are folded into one line.
 // No row before `floor` is drawn: a run that begins before it is not folded, its steps
 // from `floor` on are drawn one by one. Returns { elements (oldest first), from: the index
-// of the first row drawn, cut: the budget ended it }.
+// of the first row drawn, cut: the budget ended it, anew: how many rows it drew that have
+// a view from the next frame on }.
 // `views`: the rows' own views (rowviews.js). A row that has one is that view in this
 // frame, and costs it nothing; one the pane draws itself here has its view from the next.
-export function recentRows(v, rows, { limit, budget, floor = 0, views = null }) {
+export function recentRows(v, rows, { limit, budget, floor = 0, views = null, calls = Infinity }) {
   const began = Date.now();
   const built = [];
   const { endsAt, startsAt } = folded(rows, changes(v));
   let from = rows.length;
   let cut = false;
+  let left = calls;
+  let anew = 0; // rows this frame drew that have their own view from the next on
   for (let i = rows.length - 1; i >= floor && built.length < limit; i -= 1) {
-    if (built.length >= ALWAYS && Date.now() - began > budget) {
+    if (anew > 0 && (Date.now() - began > budget || left <= 0)) {
       cut = true;
       break;
     }
@@ -2382,8 +2511,16 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null }) 
     }
     let el = views?.mount(rows[i]) ?? null;
     if (!el) {
-      el = rowOrError(v, rows[i]);
-      if (el) views?.want(rows[i]);
+      const paid = rowBudget(Math.max(left, LEAST));
+      el = rowOrError(v, rows[i], paid);
+      // What is left of the frame's sum cut the row short: it is not shown so. It is the
+      // first row of the next frame, with all a row has.
+      if (paid.capped && anew > 0) {
+        cut = true;
+        break;
+      }
+      left -= paid.cost + CAPS.head;
+      if (el && (views?.want(rows[i]) ?? true)) anew += 1;
     }
     from = i;
     if (el) built.push({ row: rows[i], el });
@@ -2410,6 +2547,7 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null }) 
     elements,
     from,
     cut,
+    anew,
     users,
     ids: built.map(b => b.row.id ?? null),
     names: built.map(b => b.row.id ?? b.name),

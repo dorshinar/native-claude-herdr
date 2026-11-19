@@ -268,11 +268,17 @@ test("views: an agent's row is drawn again when one of its steps changes", () =>
   step.rev += 1;
   p.v.rows.refresh();
   p.settle();
+  // (A moment later: an agent's row waits for what else the log brings, `gather`.)
+  assert.deepEqual(p.draws(), [1, 1]);
+  p.cx.elapse(300);
+  p.settle();
   assert.deepEqual(p.draws(), [1, 2]);
   // A step more.
   agent.children.push(bash('s2', 'more'));
   agent.rev += 1;
   p.v.rows.refresh();
+  p.settle();
+  p.cx.elapse(300);
   p.settle();
   assert.deepEqual(p.draws(), [1, 3]);
 });

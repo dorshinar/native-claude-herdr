@@ -272,6 +272,7 @@ test("the person's own answer leaves the keyboard on the next card that waits, w
 
 const { inFolders, unhidden } = await import('../mod/format.js');
 const { askCard, choicesOf } = await import('../mod/asks.js');
+const { CAPS } = await import('../mod/rowparts.js');
 
 // The colour of the element of a card that says `text` (a theme whose colours are their
 // names).
@@ -565,10 +566,10 @@ test('another page of a card, and another card, start at their top', async () =>
   // Again: the first lines fold away, and what is drawn is another scroll area on the
   // same scroll state. It is sent to its top, and was not shown to its end.
   await pane.click(':all:more');
-  const second = `${pane.id}:all:box:124`;
+  const second = `${pane.id}:all:box:${CAPS.card + CAPS.cardPage}`;
   assert.deepEqual(sentTo(pane, second), { top: 0, height: 1 }, 'sent to its top');
   assert.equal(sends(pane), before + 1);
-  laid(pane, { body: 430, inner: 1912 });
+  laid(pane, { body: 430, inner: 962 });
   assert.ok(pane.said().includes(SCROLL_LINE));
   await pageKey(pane, 'pagedown');
   assert.deepEqual(sentTo(pane, second), { top: 411, height: 430 });
@@ -600,4 +601,29 @@ test('a plan is read with the same keys', async () => {
   assert.deepEqual(sentTo(pane, box), { top: 620, height: 280 });
   assert.ok(!pane.said().includes(SCROLL_LINE));
   assert.deepEqual(moved, []);
+});
+
+// -- what an opened card costs a frame ---------------------------------------------------------------------
+
+test('a page of a card that is open costs the frame of the pane little more than twice a closed card', async () => {
+  // The pane describes the card at every frame: each arrow key on it, each piece of
+  // output that arrives behind it. About 12,000 calls of the kit is all a frame can take.
+  const calls = root => elements(root).reduce((n, el) => n + 1 + el.calls.length, 0);
+  const line = i => `const value${i} = compute(${i}, "text ${i}") + other[${i}]; // note ${i}`;
+  const text = Array.from({ length: 1000 }, (_, i) => line(i)).join('\n');
+  for (const [what, request, most] of [
+    ['a command', { tool_name: 'Bash', input: { command: text } }, 4500],
+    ['a new file', { tool_name: 'Write', input: { file_path: '/w/a.js', content: text } }, 5500],
+  ]) {
+    const pane = await asking({ request });
+    const closed = calls(pane.draw());
+    assert.ok(closed < 2500, `${what}, closed: ${closed}`);
+    await pane.click(':all:more');
+    const open = calls(pane.draw());
+    assert.ok(open <= most, `${what}, a page open: ${open} calls`);
+    // Paged on: never more than a page at once.
+    await pane.click(':all:more');
+    await pane.click(':all:more');
+    assert.ok(calls(pane.draw()) <= most, `${what}, three pages on`);
+  }
 });

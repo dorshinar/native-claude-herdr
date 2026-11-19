@@ -47,8 +47,11 @@ export const CAPS = {
   card: 24, // lines of what a permission card asks about, before "show more"
   cardLine: 240, // characters of one line on a card: a longer line counts as several
   cardDiff: 18, // and of a diff on one
-  cardPage: 100, // lines an opened card draws at a time: the others by "earlier" and "later"
-  cardPieces: 1500, // coloured pieces a card draws in a frame: a page with more is plain
+  // Lines an opened card draws at a time, the others by "before" and "more": the pane
+  // describes the card at every frame (a key on it, output arriving behind it), and a
+  // page of 100 coloured lines took 6,000 to 8,000 of a frame's 12,000 calls.
+  cardPage: 50,
+  cardPieces: 750, // coloured pieces a card draws in a frame: a page with more is plain
 };
 
 // The names of what a click opens (`v.open` in the pane) and of the rows' elements.

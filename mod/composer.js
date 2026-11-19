@@ -24,7 +24,7 @@ import {
   terminalOnly,
 } from './commands.js';
 import { promptsWith } from './find.js';
-import { keep } from './kept.js';
+import { kept } from './kept.js';
 import { types } from './keyboard.js';
 import { baseName, joined, modelName, oneLine, plural, tokens } from './format.js';
 import {
@@ -149,14 +149,14 @@ export class Composer {
 
   init(cx) {
     let draft =
-      (!checking() && keep.getItem(`draft:${this.v.slot}`)) || '';
+      (!checking() && this.keeps.draft.get()) || '';
     // Messages that were on their way when the pane before this one closed (`keepUnsent`):
     // their words are the draft again, above what was typed since.
     const left = this.leftUnsent();
     if (left.length) {
       draft = [...left.map(m => m.text), draft].filter(Boolean).join('\n');
-      keep.setItem(`draft:${this.v.slot}`, draft);
-      keep.removeItem(`sending:${this.v.slot}`);
+      this.keeps.draft.set(draft);
+      this.keeps.sending.remove();
     }
     this.input = TextareaState.new({
       placeholder: 'Ask Claude…',
@@ -172,7 +172,7 @@ export class Composer {
     try {
       if (!checking())
         this.pastes = new Map(
-          JSON.parse(keep.getItem(`pastes:${this.v.slot}`) ?? '[]')
+          JSON.parse(this.keeps.pastes.get() ?? '[]')
         );
     } catch {
       this.pastes = new Map();
@@ -218,16 +218,15 @@ export class Composer {
     this.unsentKept ??= new Map();
     if (kept) this.unsentKept.set(id, kept);
     else this.unsentKept.delete(id);
-    const key = `sending:${this.v.slot}`;
-    if (this.unsentKept.size) keep.setItem(key, JSON.stringify([...this.unsentKept.values()]));
-    else keep.removeItem(key);
+    if (this.unsentKept.size) this.keeps.sending.set(JSON.stringify([...this.unsentKept.values()]));
+    else this.keeps.sending.remove();
   }
 
   // What a pane before this one left there: [{ text, uuid?, files: [{ path, there?, show? }] }].
-  leftUnsent(kept = keep.getItem(`sending:${this.v.slot}`)) {
+  leftUnsent(found = this.keeps.sending.get()) {
     if (checking()) return [];
     try {
-      const left = JSON.parse(kept ?? '[]');
+      const left = JSON.parse(found ?? '[]');
       return Array.isArray(left) ? left.filter(m => m && typeof m.text === 'string') : [];
     } catch {
       return [];
@@ -310,6 +309,12 @@ export class Composer {
 
   get session() {
     return this.v.session;
+  }
+
+  // What outlives the box: its draft, what was pasted into it, a message on its way
+  // (kept.js), by the conversation's name.
+  get keeps() {
+    return kept.of(this.v.slot);
   }
 
   focus() {
@@ -418,14 +423,14 @@ export class Composer {
   saveDraft() {
     if (!this.draftDirty || checking()) return;
     this.draftDirty = false;
-    keep.setItem(`draft:${this.v.slot}`, this.input.value());
+    this.keeps.draft.set(this.input.value());
   }
 
   savePastes() {
     if (checking()) return;
     if (this.pastes.size)
-      keep.setItem(`pastes:${this.v.slot}`, JSON.stringify([...this.pastes]));
-    else keep.removeItem(`pastes:${this.v.slot}`);
+      this.keeps.pastes.set(JSON.stringify([...this.pastes]));
+    else this.keeps.pastes.remove();
   }
 
   setText(text, cx, cursor) {

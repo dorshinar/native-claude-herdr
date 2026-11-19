@@ -16,7 +16,7 @@ import { holdClock } from './stubs/pane.mjs';
 
 const clock = holdClock();
 const { turns, world } = await import('./robust5-world.mjs');
-const { keep, keepTabRecord, sweep, tabRecord } =
+const { kept, keepTabRecord, sweep, tabRecord } =
   await import('../mod/kept.js');
 
 const DAY = 24 * 3600 * 1000;
@@ -306,8 +306,8 @@ test("5R7: a tab's record says when a pane last began by it (not more often than
 // Files as earlier runs left them, each forty days old.
 async function left(app, slots) {
   for (const slot of slots) {
-    keep.setItem(`draft:${slot}`, `a draft of ${slot}`);
-    keep.setItem(`pastes:${slot}`, '[[1,"pasted"]]');
+    kept.of(slot).draft.set(`a draft of ${slot}`);
+    kept.of(slot).pastes.set('[[1,"pasted"]]');
   }
   await app.settled();
   for (const name of app.names()) app.aged(name, 40);

@@ -13,7 +13,7 @@ import { context, holdClock } from './stubs/pane.mjs';
 
 const clock = holdClock();
 const { default: MyClaude } = await import('../mod/main.js');
-const { keep, keepTabRecord, tabRecord, takeOver } =
+const { keep, kept, keepTabRecord, tabRecord, takeOver } =
   await import('../mod/kept.js');
 const { forgetAll } = await import('../mod/agent.js');
 
@@ -448,9 +448,9 @@ test('a tab whose conversation nobody has told is looked up in the old storage, 
 test("a conversation's file is written one write at a time, the newest text last; nothing kept leaves no file", async () => {
   const app = appKeeps();
   try {
-    for (const text of ['one', 'two', 'three']) keep.setItem('draft:s', text);
+    for (const text of ['one', 'two', 'three']) kept.of('s').draft.set(text);
     assert.equal(
-      keep.getItem('draft:s'),
+      kept.of('s').draft.get(),
       'three',
       'read at once, by every copy'
     );
@@ -462,9 +462,9 @@ test("a conversation's file is written one write at a time, the newest text last
       ['writeTextFile', 'data/my-claude/kept/draft-s'],
     ]);
     assert.equal(app.disk.mixed, 0);
-    keep.setItem('draft:s', '');
-    keep.setItem('sending:s', '[]');
-    keep.removeItem('sending:s');
+    kept.of('s').draft.set('');
+    kept.of('s').sending.set('[]');
+    kept.of('s').sending.remove();
     await app.settled();
     assert.deepEqual(app.names(), []);
     assert.equal(app.storeWrites, 0);
@@ -477,16 +477,16 @@ test('a file that no longer holds what this run saw there is read again and writ
   const app = appKeeps();
   try {
     const path = `${app.root}/data/my-claude/kept/draft-s`;
-    keep.setItem('draft:s', 'mine');
+    kept.of('s').draft.set('mine');
     await app.settled();
     app.disk.files.set(path, "another window's");
-    keep.setItem('draft:s', 'mine, newer');
+    kept.of('s').draft.set('mine, newer');
     await app.settled();
     assert.equal(app.file('draft-s'), 'mine, newer');
     // More than writeTextFile takes: written in place, one write at a time.
     const large = 'x'.repeat(1024 * 1024 + 10);
-    keep.setItem('pastes:s', large);
-    keep.setItem('pastes:s', `${large}y`);
+    kept.of('s').pastes.set(large);
+    kept.of('s').pastes.set(`${large}y`);
     await app.settled();
     assert.equal(app.file('pastes-s'), `${large}y`);
     assert.equal(app.disk.mixed, 0);
@@ -501,9 +501,9 @@ test('a file that no longer holds what this run saw there is read again and writ
     await app.settled();
     await turns();
     assert.equal(started, 1);
-    assert.equal(keep.getItem('pastes:s'), `${large}y`);
-    assert.equal(keep.getItem('draft:s'), 'mine, newer');
-    keep.setItem('pastes:s', '[]');
+    assert.equal(kept.of('s').pastes.get(), `${large}y`);
+    assert.equal(kept.of('s').draft.get(), 'mine, newer');
+    kept.of('s').pastes.set('[]');
     await app.settled();
     assert.equal(app.file('pastes-s'), '[]');
     // Read already: the next pane of this conversation starts at once.
@@ -532,14 +532,14 @@ test("a call the app dropped (its pane closed) holds nothing back: the next pane
     assert.deepEqual([first, second], [0, 1]);
     // A write on its way when its pane closed.
     app.disk.lost.add('writeTextFile');
-    keep.setItem('draft:s', 'of the pane that closed');
+    kept.of('s').draft.set('of the pane that closed');
     await turns();
     app.disk.lost.clear();
-    keep.setItem('draft:s', 'of the next pane');
+    kept.of('s').draft.set('of the next pane');
     await turns();
     assert.equal(app.file('draft-s'), '', 'one write of a file at a time: not yet (empty since it was opened)');
     clock.now += 16000;
-    keep.setItem('draft:s', 'of the next pane, a moment later');
+    kept.of('s').draft.set('of the next pane, a moment later');
     await turns();
     assert.equal(app.file('draft-s'), 'of the next pane, a moment later');
   } finally {

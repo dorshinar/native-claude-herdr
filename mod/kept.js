@@ -18,8 +18,9 @@
 //   (Setting it draws every mod again, and a key never leaves it: so two keys, and
 //   nothing the clock writes.)
 // - What belongs to one conversation, and only its pane writes: the draft, what was
-//   pasted into it, a message on its way (`draft:<slot>`, `pastes:<slot>`,
-//   `sending:<slot>`). A file per key under data/my-claude/kept/, put in place whole
+//   pasted into it, a message on its way (`kept.of(slot)`; under the keys the old
+//   storage had for them: `draft:<slot>`, `pastes:<slot>`, `sending:<slot>`). A file
+//   per key under data/my-claude/kept/ (`draft-<slot>`, …), put in place whole
 //   (`writeTextFile` replaces a file only while it holds what this run last saw there).
 //   A file is not read at once: a pane starts when its conversation's were (`opened`).
 import * as fs from 'fs/promises';
@@ -41,7 +42,6 @@ const TABS = 'my-claude.tabs';
 const CHOICES = 'my-claude.kept';
 const CHOSEN = ['quote:auto']; // the choices there are (quote.js)
 const KINDS = ['draft', 'pastes', 'sending'];
-const ofSlot = key => KINDS.includes(key.slice(0, key.indexOf(':')));
 const folder = () => `${appHome()}/data/${MOD}/kept`;
 const clean = name => name.replace(/[^A-Za-z0-9_-]/g, '-');
 const fileOf = key => `${folder()}/${clean(key)}`;
@@ -471,33 +471,43 @@ export async function sweep(named = () => []) {
   }
 }
 
-// Read and written by key, as the app's own storage was: a conversation's keys in its
-// files, any other (a choice) in the shared state. A choice that is taken back stays
-// there as null: it is not asked of the old storage again.
+// What is kept for one conversation, asked by the conversation's name: its draft, what
+// was pasted into it, a message on its way ({ draft, pastes, sending }). Each is a text:
+// `get()` (null: nothing is kept, or its files are not read yet: `opened`), `set(text)`,
+// `remove()`; written to its file from here.
+const entry = key => ({
+  get: () => (on() ? (values.get(key) ?? null) : null),
+  set(text) {
+    if (!on()) return;
+    values.set(key, String(text));
+    save(key);
+  },
+  remove() {
+    if (!on()) return;
+    values.delete(key);
+    save(key);
+  },
+});
+export const kept = {
+  of: slot =>
+    Object.fromEntries(KINDS.map(kind => [kind, entry(`${kind}:${slot}`)])),
+};
+
+// The person's choices, read and written by key as the app's own storage was (CHOSEN:
+// the choices there are), in the shared state. A choice that is taken back stays there
+// as null: it is not asked of the old storage again.
 export const keep = {
   getItem(key) {
     if (!on()) return null;
-    if (ofSlot(key)) return values.get(key) ?? null;
     return chosen(key) ?? null;
   },
   setItem(key, value) {
     if (!on()) return;
-    if (!ofSlot(key))
-      return void setShared(CHOICES, {
-        ...shared(CHOICES),
-        [key]: String(value),
-      });
-    values.set(key, String(value));
-    save(key);
+    setShared(CHOICES, { ...shared(CHOICES), [key]: String(value) });
   },
   removeItem(key) {
     if (!on()) return;
-    if (!ofSlot(key)) {
-      if (chosen(key) !== null)
-        setShared(CHOICES, { ...shared(CHOICES), [key]: null });
-      return;
-    }
-    values.delete(key);
-    save(key);
+    if (chosen(key) !== null)
+      setShared(CHOICES, { ...shared(CHOICES), [key]: null });
   },
 };

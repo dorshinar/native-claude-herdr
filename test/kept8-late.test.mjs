@@ -15,7 +15,7 @@ import { context, holdClock } from './stubs/pane.mjs';
 
 const clock = holdClock();
 const { turns, world } = await import('./robust5-world.mjs');
-const { keep, keepTabRecord, opened } = await import('../mod/kept.js');
+const { kept, keepTabRecord, opened } = await import('../mod/kept.js');
 
 const SLOT = 'p00000000kept';
 const SENT = JSON.stringify([{ text: 'deploy it', uuid: 'u1', files: [] }]);
@@ -96,8 +96,8 @@ test('5X3: a read whose pane closed (no clock asks again) is over after as long 
 async function startedWithout({ draft = null } = {}) {
   const app = world();
   keepTabRecord('A', { slot: SLOT, cwd: '/w', machine: null });
-  keep.setItem(`sending:${SLOT}`, SENT);
-  if (draft) keep.setItem(`draft:${SLOT}`, draft);
+  kept.of(SLOT).sending.set(SENT);
+  if (draft) kept.of(SLOT).draft.set(draft);
   await app.settled();
   app.restart();
   const late = holds(app);

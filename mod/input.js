@@ -130,8 +130,11 @@ export function commandOf(text) {
 // the "/" list has its pick on (`picked`, null without one). Only for a name alone, or a
 // name and one space: with anything after it, nothing. `commands`: [{ name, aliases, hint }].
 // They are never part of the text: the box draws them over itself (composer.js).
+const GHOSTED = /^\/(\S+)( ?)$/;
+// Whether a text may have such words at all (asked before the commands are listed).
+export const ghosted = text => GHOSTED.test(text);
 export function ghostFor(text, picked, commands) {
-  const found = /^\/(\S+)( ?)$/.exec(text);
+  const found = GHOSTED.exec(text);
   if (!found) return '';
   const [, typed, space] = found;
   const after = hint => (hint ? `${space ? '' : ' '}${hint}` : '');

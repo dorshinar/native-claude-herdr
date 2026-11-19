@@ -45,6 +45,7 @@ import {
   folderParts,
   foldersNamed,
   ghostFor,
+  ghosted,
   mentionAt,
   messageOnEnter,
   pasteToken,
@@ -505,7 +506,7 @@ export class Composer {
   // box's text: Enter sends, Tab completes and the draft keeps what was typed.
   ghost(m) {
     const text = this.text();
-    if (this.search || !/^\/\S+ ?$/.test(text)) return '';
+    if (this.search || !ghosted(text)) return '';
     const picked = m?.kind === 'slash' && m.pick >= 0 ? m.items[m.pick] : null;
     return ghostFor(text, picked, this.commands());
   }

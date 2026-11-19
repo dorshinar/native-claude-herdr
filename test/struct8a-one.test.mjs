@@ -146,3 +146,38 @@ test('a key on the pane and what "Background work" lists are asked by one name e
   const key = commands.keyAt('pane', { key: 'o', modifiers: { control: true } }, 'linux');
   assert.equal(key.action, 'my_claude_details');
 });
+
+// -- the dim words after a command ------------------------------------------------------------------------
+
+test('which text may have dim words after it is said once (input.js), and the box asks that before it lists the commands', async () => {
+  const { ghostFor, ghosted } = await import('../mod/input.js');
+  assert.deepEqual(having(/\\S\+\)?\(? \?\)?\$\//), ['input.js']);
+  const commands = [{ name: 'cd', aliases: [], hint: '<folder>' }];
+  const texts = ['/cd', '/cd ', '/x', '/', '/cd  ', '/cd s', ' /cd', 'cd', '', '!ls', '/cd\n'];
+  assert.deepEqual(
+    texts.filter(ghosted),
+    ['/cd', '/cd ', '/x']
+  );
+  // (No words for a text that may have none, whatever the list holds.)
+  for (const text of texts.filter(t => !ghosted(t)))
+    assert.equal(ghostFor(text, commands[0], commands), '', JSON.stringify(text));
+  assert.equal(ghostFor('/cd', null, commands), ' <folder>');
+  // The box: the commands are listed for a text that may have the words, and for no other.
+  const { Composer } = await import('../mod/composer.js');
+  let listed = 0;
+  const box = (text, search = null) => ({
+    search,
+    text: () => text,
+    commands: () => {
+      listed += 1;
+      return commands;
+    },
+  });
+  const ghost = (text, search) => Composer.prototype.ghost.call(box(text, search), null);
+  assert.equal(ghost('hello'), '');
+  assert.equal(ghost('/cd s'), '');
+  assert.equal(ghost('/cd', { query: '' }), '');
+  assert.equal(listed, 0);
+  assert.equal(ghost('/cd '), '<folder>');
+  assert.equal(listed, 1);
+});

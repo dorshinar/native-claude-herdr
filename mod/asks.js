@@ -124,7 +124,10 @@ export function responseFor(ask, key, text) {
         feedback: said || null,
       };
     }
-    const out = { behavior: 'allow', updatedInput: req.input ?? {} };
+    // No input goes back with a yes: Claude Code then runs the call as it asked about it.
+    // (The pane has the log's copy, after a trip through JavaScript: a whole number over
+    // 2^53 in it is another number, and sent back it would be taken for an edit.)
+    const out = { behavior: 'allow' };
     const rules = saidSuggestions(req.permission_suggestions);
     if (key === 'always' && rules.length && !req.suppress_always_allow_rule)
       out.updatedPermissions = rules;
@@ -142,7 +145,7 @@ export function responseFor(ask, key, text) {
       : { action: 'accept', content: {} };
   return key === 'deny'
     ? { behavior: 'deny', message: said || 'The user declined.' }
-    : { behavior: 'allow', updatedInput: req.input ?? {} };
+    : { behavior: 'allow' };
 }
 
 // The answers of a question card, as AskUserQuestion wants them.
@@ -1100,9 +1103,19 @@ export class Asks {
     if (this.v.keyboardFree()) cx.timer.after(0, () => this.focus(ask));
   }
 
-  // The keyboard to a card: a form's first field, else the card itself.
+  // Whether the card is in its first moment (FRESH_MS), counted from when it appeared or,
+  // later, from when the keyboard was brought to it.
+  fresh(ask) {
+    return Date.now() - this.state(ask).shownAt < FRESH_MS;
+  }
+
+  // The keyboard to a card: a form's first field, else the card itself. Its first moment
+  // starts again: a key on its way when the keyboard came (an agent key brings it to a
+  // card that stood there a while) was meant for where the keyboard was before.
   focus(ask) {
-    const first = isForm(ask) ? [...this.state(ask).inputs.values()][0] : null;
+    const st = this.state(ask);
+    st.shownAt = Date.now();
+    const first = isForm(ask) ? [...st.inputs.values()][0] : null;
     return (first ?? this.handle).focus();
   }
 
@@ -1124,7 +1137,10 @@ export class Asks {
         placeholder: field.format ?? (field.type === 'string' ? '' : field.type),
         value: field.def === undefined || field.def === null ? '' : String(field.def),
       });
-      input.on('submit', (_e, cx) => cx.spawn(async cx => this.submitForm(ask, cx)));
+      // Enter in a field sends the form, but not in the form's first moment.
+      input.on('submit', (_e, cx) => {
+        if (!this.fresh(ask)) cx.spawn(async cx => this.submitForm(ask, cx));
+      });
       // While a field has the keyboard, the pane must not take its keys for the box.
       input.on('focus', () => {
         this.v.fieldFocus = input;
@@ -1218,7 +1234,7 @@ export class Asks {
   // card's first moment, not on a form (its fields are its answer), and no approval where
   // Claude Code asked that a single key does not give one.
   digit(ask, n, cx) {
-    if (Date.now() - this.state(ask).shownAt < FRESH_MS || isForm(ask)) return undefined;
+    if (this.fresh(ask) || isForm(ask)) return undefined;
     if (ask.kind === 'question') return this.pickNumber(ask, n, cx);
     const choice = guarded(ask) ? null : choicesOf(ask)[n - 1];
     return choice ? this.answer(ask, choice.key, cx) : undefined;
@@ -1278,13 +1294,16 @@ export class Asks {
     const choices = choicesOf(ask);
     const stopIt = () => cx.stop_propagation();
     // A card that just appeared takes no answer for a moment. Esc ("no") is always taken.
-    if (key !== 'escape' && Date.now() - st.shownAt < FRESH_MS) return stopIt();
+    if (key !== 'escape' && this.fresh(ask)) return stopIt();
     if (key === 'escape') {
       stopIt();
       return this.deny(ask, cx);
     }
     // A form's fields take the typing themselves; only Esc is the card's.
     if (isForm(ask)) return;
+    // A key held down is no answer: its repeats go on past the first moment (the Enter
+    // that sent a message, still down when the card took the keyboard).
+    if (e.is_held && (key === 'enter' || /^[1-9]$/.test(key))) return stopIt();
     if (
       /^[1-9]$/.test(key) &&
       !e.modifiers?.platform &&

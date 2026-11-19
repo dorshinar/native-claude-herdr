@@ -42,13 +42,17 @@ export const CAPS = {
   // (a frame can take about 12,000, and a row being written is drawn again at every
   // piece): a block past it shows no line, only how many there are to show. And what a
   // line costs of that, counted for a line of a dozen words: a plain one, a coloured
-  // one, one with its number, one of a diff; and a search result.
+  // one, one with its number, one of a diff; and a search result. What shows of a block
+  // or a step whatever is left is paid first: a block's frame with the line that pages
+  // it, a step's own line.
   row: 6000,
   plainLine: 3,
   codeLine: 45,
   numberedLine: 55,
   diffLine: 60,
   link: 12,
+  frame: 60,
+  head: 65,
   links: 10, // search results before "show more"
   linksPage: 50, // and what each "show more" adds
   steps: 15, // steps of an agent shown before "N earlier steps"

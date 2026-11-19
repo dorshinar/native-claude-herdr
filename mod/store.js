@@ -978,8 +978,10 @@ function user(state, d, at, historical) {
     state.wokenBy = null;
     return;
   }
-  // (Read back, the session's file marks that prompt itself: the same line for it.)
-  if (d.wakeupSource) return void note(state, at, 'info', wokeUp(d.wakeupSource), 'scheduled');
+  // (Read back, the session's file marks that prompt itself: the same line for it. The
+  // skill's text given with it has the mark too: nothing for that.)
+  if (d.wakeupSource)
+    return d.isMeta ? undefined : void note(state, at, 'info', wokeUp(d.wakeupSource), 'scheduled');
   const trimmed = text.trim();
   if (ownPaste(state, d, content, trimmed, historical))
     return void placeUser(state, { uuid, text, images, at, historical });

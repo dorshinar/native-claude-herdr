@@ -180,8 +180,18 @@ test('4Q6 read back, the prompt of a wake-up is the same line, and no message of
       content: '<command-message>loop</command-message>\n<command-name>/loop</command-name>\n<command-args>say tick</command-args>',
     },
   });
-  s.bridge({ type: 'history_begin', count: 2 });
+  s.bridge({ type: 'history_begin', count: 3 });
   s.read(prompt('loop_wakeup'));
+  // The skill's text given with it carries the same mark: Claude's reading, no second line.
+  s.read({
+    ...prompt('loop_wakeup'),
+    uuid: 'w-skill',
+    isMeta: true,
+    message: {
+      role: 'user',
+      content: [{ type: 'text', text: '# /loop — schedule a recurring prompt' }],
+    },
+  });
   s.read(prompt('schedule_wakeup'));
   s.bridge({ type: 'history_end' });
   assert.deepEqual(

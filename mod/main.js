@@ -1255,7 +1255,10 @@ export default class MyClaude extends View {
     }
     if (this.sheet) return;
     if (!e.key_char || e.modifiers?.platform || e.modifiers?.control || e.key === 'enter' || e.key === 'tab') return;
-    if (this.session.state.asks.length && /^[1-9]$/.test(e.key)) return this.asks.key(e, cx);
+    // A digit answers what Claude asks only while the keyboard is not in the box: the app
+    // hands the pane the keys typed there too, and "use v1" is not a yes.
+    if (this.session.state.asks.length && /^[1-9]$/.test(e.key) && !this.composer.hasFocus)
+      return this.asks.key(e, cx);
     cx.stop_propagation();
     // A key typed on the pane goes to the field in use: the prompt search's while it is
     // open (the draft under it is not what the person sees).

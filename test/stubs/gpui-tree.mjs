@@ -1,4 +1,5 @@
 // `gpui-base` and `gpui-kit` as builders that remember (see tree.mjs).
+import { fieldState } from './focus.mjs';
 import { maker } from './tree.mjs';
 
 export const h_flex = maker('h_flex'),
@@ -12,10 +13,10 @@ export const h_flex = maker('h_flex'),
   h_virtual_list = maker('h_virtual_list'),
   PathBuilder = maker('PathBuilder'),
   Input = maker('Input'),
-  InputState = maker('InputState'),
+  InputState = fieldState,
   TextView = maker('TextView'),
   Popup = maker('Popup'),
-  TextareaState = maker('TextareaState'),
+  TextareaState = fieldState,
   Textarea = maker('Textarea'),
   EditorState = maker('EditorState'),
   Editor = maker('Editor'),

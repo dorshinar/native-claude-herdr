@@ -20,9 +20,15 @@ export function prose(v, id, text) {
     .on_link_click((url, cx) => tell(cx, cx => v.openLink(url, cx)));
 }
 
+// How tall the pane is: what the layout said, and a guess before it has.
+export const paneHeight = v => v.size.height || 700;
+
+// What the transcript's view is tall by a guess: the pane's height less its head and the box.
+export const viewGuess = v => Math.max(0, paneHeight(v) - 150);
+
 // How tall the transcript's view is: what the layout said, else (before it has said, and
-// where the view got no room at all) the pane's height less its head and the box.
-export const viewHeight = v => v.viewH || Math.max(0, (v.size.height || 700) - 150);
+// where the view got no room at all) the guess.
+export const viewHeight = v => v.viewH || viewGuess(v);
 
 // A click in a row that asks something of the pane (a sheet, the clipboard, a task):
 // `job(cx)` wants a context that is the pane's. A row the pane draws hears its clicks with
@@ -37,9 +43,11 @@ export function toPane(v) {
 
 // A fold is opened or closed under the person's hand: kept where the folds are, the view
 // stays where it is (the pane's `userScrolled`), and what the click belongs to draws again.
-export function fold(v, id, value, cx) {
+// `apart`: what folds is no part of the conversation (a card's box, which scrolls by
+// itself): nothing there changed shape, and the conversation's end goes on being followed.
+export function fold(v, id, value, cx, apart = false) {
   v.open.set(id, value);
-  v.userScrolled();
+  if (!apart) v.userScrolled();
   cx.notify();
 }
 

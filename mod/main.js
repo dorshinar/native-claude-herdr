@@ -35,8 +35,9 @@ import {
 
 import { Agent } from './agent.js';
 import { Asks, askCard } from './asks.js';
-import { commandNamed, keySpelled, paneKey, runScripted } from './commands.js';
+import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
 import { Composer } from './composer.js';
+import { Keyboard, openPanes, types } from './keyboard.js';
 import {
   bringRow,
   closeFind,
@@ -64,7 +65,15 @@ import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
 import { closeSheet, openSheet, sheetTick, sheetVeil } from './sheet.js';
 import { recentRows, userBubble } from './transcript.js';
-import { MOD as MOD_NAME, Session, fetchBlob, newUuid, slotName, whyNot } from './transport.js';
+import {
+  BACK_BY_MESSAGE,
+  MOD,
+  Session,
+  fetchBlob,
+  newUuid,
+  slotName,
+  whyNot,
+} from './transport.js';
 import {
   COLUMN,
   SIZE,
@@ -84,19 +93,6 @@ const SCROLLBAR = 16; // px at the right edge of the scroll area that are its sc
 // each time is one process started on Claude's machine (two a minute at most).
 const LOOK_AGAIN_MS = 30000;
 const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
-// The panes of this mod that are open, and the one the mouse was last pressed in: what a
-// pane cannot know alone about where the keyboard is (see `focusedHere`).
-const PANES = new Set();
-let pressedIn = null;
-// Whether a pane holds the keyboard; one whose handles are gone is no pane any more.
-function holds(pane) {
-  try {
-    return pane.holdsKeyboard();
-  } catch {
-    PANES.delete(pane);
-    return false;
-  }
-}
 
 // Pictures pasted, dropped or fetched for drawing are copies under the app's home: the ones
 // no conversation has shown for two weeks go. Once per run of the app.
@@ -104,7 +100,7 @@ let swept = false;
 function sweepPictures() {
   if (swept || checking()) return;
   swept = true;
-  const folder = `${appHome()}/data/${MOD_NAME}`;
+  const folder = `${appHome()}/data/${MOD}`;
   (async () => {
     const old = Date.now() - 14 * 24 * 3600 * 1000;
     for (const name of await fs.readdir(folder)) {
@@ -139,9 +135,8 @@ export default class MyClaude extends View {
     this.lastRender = 0;
     this.alert = null;
     this.was = { busy: false, ask: null };
-    this.asks = new Asks(this, cx); // the cards of what Claude waits on (asks.js)
-    this.sheetFocus = cx.focus_handle();
-    this.rootFocus = cx.focus_handle();
+    this.keyboard = new Keyboard(this, cx); // where the keyboard is (keyboard.js)
+    this.asks = new Asks(this); // the cards of what Claude waits on (asks.js)
     // A pane opened without props finds out which tab it is in a moment after it is made
     // (the app's own facts still name the tab before it until then).
     if (given.slot || given.fixture || checking()) this.start(this.identity(given), cx);
@@ -184,11 +179,10 @@ export default class MyClaude extends View {
     this.session.recorded = Boolean(p.fixture);
     this.composer = new Composer(this);
     this.composer.init(cx);
-    PANES.add(this);
     this.agent = new Agent(this, cx); // the pane's place among Herdr's agents
     this.ready = true;
     // A pane that was just opened has the keyboard: it belongs in the box.
-    if (!checking() && !p.fixture && panes().some(x => x.mod === MOD_NAME && x.focused)) {
+    if (!checking() && !p.fixture && panes().some(x => x.mod === MOD && x.focused)) {
       cx.timer.after(80, () => this.composer.focus());
     }
 
@@ -250,7 +244,7 @@ export default class MyClaude extends View {
       // screen: the tab being shown is the one it is drawn in.
       if (this.p && !this.p.tab && !this.p.fixture && Date.now() - this.lastRender < 1500) {
         const shown = spaces().find(x => x.active)?.tabs.find(t => t.active)?.id ?? null;
-        if (shown && panes().some(x => x.mod === MOD_NAME && x.tab === shown)) {
+        if (shown && panes().some(x => x.mod === MOD && x.tab === shown)) {
           this.p.tab = shown;
           this.published = undefined;
           this.publish(this.standing());
@@ -265,7 +259,7 @@ export default class MyClaude extends View {
       // A read loop that went silent is replaced by a new one, from where it stopped. So
       // is one whose calls the app just cancelled: it does that to every copy of a mod
       // when one of them closes.
-      const copies = panes().filter(x => x.mod === MOD_NAME).length;
+      const copies = panes().filter(x => x.mod === MOD).length;
       const fewer = copies < (this.copies ?? copies);
       this.copies = copies;
       const why = fewer ? 'a copy closed' : this.session.stall();
@@ -298,13 +292,16 @@ export default class MyClaude extends View {
   // Who this pane is. Props say it best ({ slot, cwd, machine }). A pane opened with none
   // (a plain key binding: tab.new { mod: "my-claude" }) is known by the tab it was opened
   // in: its session is made up once, with the space's folder and machine, and remembered
-  // under that tab's id. The mod's storage is one for all its panes, so nothing else here
-  // tells two such panes apart: a second native pane in the same tab needs a slot of its own.
+  // under that tab's id. The app keeps one store for the mod per set of props: the panes
+  // opened without props share one, so nothing else here tells two such panes apart (a
+  // second native pane in the same tab needs a slot of its own). A pane opened with props
+  // has another store: it sees none of these records, and cannot stand for the panes
+  // opened without (`recordOf`).
   // The tab a pane without props would take for its own at this moment. The pane that
   // was just made has the keyboard; one that the app brings back at its start is in the
   // tab being shown.
   tabNow() {
-    const mine = panes().find(x => x.mod === MOD_NAME && x.focused) ?? null;
+    const mine = panes().find(x => x.mod === MOD && x.focused) ?? null;
     return mine?.tab ?? spaces().find(s => s.active)?.tabs.find(t => t.active)?.id ?? 'none';
   }
 
@@ -343,7 +340,7 @@ export default class MyClaude extends View {
 
   async close(cx) {
     this.rows.drop();
-    PANES.delete(this);
+    this.keyboard.close();
     if (!this.session) return;
     this.composer?.saveDraft();
     this.session.close();
@@ -486,7 +483,7 @@ export default class MyClaude extends View {
       this.trustAsked = null;
       // Answered elsewhere (another pane of this conversation): nothing left to ask.
       if (this.sheet?.what === 'trust' && this.sheet.start) {
-        const had = this.sheetFocus.is_focused();
+        const had = this.keyboard.where() === 'sheet';
         this.sheet = null;
         if (had) this.composer.focus();
       }
@@ -702,19 +699,13 @@ export default class MyClaude extends View {
   // Whether what appears by itself (a card, the folder question) may take the keyboard:
   // only from this pane's own empty box. Someone typing there, in a terminal or another
   // pane, in the find bar or the prompt search, keeps it: their next key would have been
-  // its answer.
+  // its answer. (With the find bar open the box is not free either: the bar is what the
+  // person is at.)
   keyboardFree() {
-    return (
-      this.composer.empty() &&
-      this.composer.hasFocus &&
-      !this.composer.search &&
-      !this.find &&
-      !this.fieldFocus
-    );
+    return this.keyboard.where() === 'box' && this.composer.empty() && !this.find;
   }
 
-  // The keyboard comes from outside the pane (an agent key, a row of an agent list): to
-  // the card that waits when the box is empty, as when a card arrives, else to the box.
+  // How long the text in the box is (see Agent.typed).
   boxLength() {
     return this.composer.text().length;
   }
@@ -726,10 +717,23 @@ export default class MyClaude extends View {
     this.composer.setText(now.slice(0, here) + text + now.slice(here), cx);
   }
 
+  // The keyboard comes from outside the pane (an agent key, a row of an agent list), or
+  // what had it went (a card that was answered): to the card that waits when the box is
+  // empty, as when a card arrives, else to the box.
   takeKeyboard() {
     const ask = this.session.state.asks[0];
     if (!ask || !this.composer.empty()) return this.composer.focus();
     return this.asks.focus(ask);
+  }
+
+  // The person's own key to the card that waits (commands.js KEYS), whatever is in the
+  // box: a card takes the keyboard by itself only from an empty one. Its first moment
+  // does not start again: the key that follows is meant for it.
+  toCard(cx) {
+    const ask = this.session.state.asks[0];
+    if (!ask) return;
+    this.asks.focus(ask, { own: true });
+    cx.notify();
   }
 
   // A sound and a note when Claude needs the person or finished, and this pane is not in view.
@@ -922,17 +926,20 @@ export default class MyClaude extends View {
       })),
       sheet: this.sheet?.what ?? null,
       keyboard: this.hasKeyboard(),
-      // Which of the pane's own places has it: the box, a card, a sheet, the pane itself.
+      // Where it is (keyboard.js `where`), and which of the pane's own places has it: the
+      // box, a card, a sheet, the pane itself, another field.
       focus: {
-        box: this.composer.hasFocus,
-        card: this.asks.hasFocus,
-        sheet: this.sheetFocus.is_focused(),
-        pane: this.rootFocus.is_focused(),
-        field: Boolean(this.fieldFocus),
+        where: this.keyboard.where(),
+        ...Object.fromEntries(
+          ['box', 'card', 'sheet', 'pane', 'field'].map(place => [
+            place,
+            this.keyboard.place() === place,
+          ])
+        ),
         // The app's word: its focused pane, and which pane this one takes itself for.
         app: focused()?.pane ?? null,
-        mine: this.paneId ?? null,
-        open: PANES.size,
+        mine: this.keyboard.paneId ?? null,
+        open: openPanes(),
       },
       size: { ...this.size, view: this.viewH ?? null, under: this.underH ?? null },
       card: {
@@ -970,9 +977,9 @@ export default class MyClaude extends View {
       },
       floor: this.pos.floor,
     };
-    await fs.mkdir(`${appHome()}/data/${MOD_NAME}`, { recursive: true });
+    await fs.mkdir(`${appHome()}/data/${MOD}`, { recursive: true });
     await fs.writeFile(
-      `${appHome()}/data/${MOD_NAME}/stats-${this.slot}.json`,
+      `${appHome()}/data/${MOD}/stats-${this.slot}.json`,
       JSON.stringify(stats)
     );
   }
@@ -996,60 +1003,17 @@ export default class MyClaude extends View {
   // carry out: yes when it is the tab's only native pane, else only with the keyboard in it.
   aloneOrFocused() {
     const tab = this.p?.tab;
-    const copies = panes().filter(x => x.mod === MOD_NAME && (!tab || x.tab === tab)).length;
+    const copies = panes().filter(x => x.mod === MOD && (!tab || x.tab === tab)).length;
     return copies <= 1 || this.hasKeyboard();
   }
 
   // Whether the keyboard is in this pane: the app is the window in front, and the box, a
-  // card, a sheet, a field of the pane or the pane itself has it. What only the person's
-  // own key may do (an answer to a card, another mode) is done for a command only then: a
-  // key the person bound finds the keyboard here, a command sent from elsewhere need not.
+  // card, a sheet, a field of the pane or the pane itself has it (keyboard.js `where`).
+  // What only the person's own key may do (an answer to a card, another mode) is done for
+  // a command only then: a key the person bound finds the keyboard here, a command sent
+  // from elsewhere need not.
   hasKeyboard() {
-    return appWindow()?.active !== false && (this.holdsKeyboard() || this.focusedHere());
-  }
-
-  // One of the pane's own places has the keyboard: the box, a card, a field, a sheet, the
-  // pane itself.
-  holdsKeyboard() {
-    return (
-      this.composer.hasFocus ||
-      this.asks.hasFocus ||
-      Boolean(this.fieldFocus) ||
-      this.sheetFocus.is_focused() ||
-      this.rootFocus.is_focused()
-    );
-  }
-
-  // The app's own word that the keyboard is in this pane: it is the focused pane (with a
-  // terminal focused the app names no pane). After a click on a text of the transcript
-  // none of the pane's places has the keyboard (the kit's text takes it, for its
-  // selection), and it is nowhere else either: a key the person bound to one of the
-  // pane's commands is still pressed here.
-  // Which pane the app means: the one this pane knows itself to be (`pressed`); until
-  // then, the only native pane of its tab. Not while a place of another pane of the mod
-  // holds the keyboard: a `focus` sent to every pane of a tab ends in the last one, with
-  // the app's word still on the pane before.
-  focusedHere() {
-    const at = focused();
-    if (!at?.pane) return false;
-    if (this.paneId) return at.pane === this.paneId && ![...PANES].some(p => p !== this && holds(p));
-    const tab = this.p?.tab;
-    if (!tab || at.tab !== tab) return false;
-    const native = panes().filter(x => x.mod === MOD_NAME && x.tab === tab);
-    return native.length === 1 && native[0].pane === at.pane;
-  }
-
-  // The mouse was pressed in the pane: the app has this pane in front from then on, so
-  // the pane it names as focused a moment later is this one. (A pane is told its own name
-  // no other way, and two native panes in one tab are told apart by nothing else.) Not
-  // when another pane of the mod was pressed meanwhile.
-  pressed(cx) {
-    pressedIn = this;
-    cx.timer.after(120, () => {
-      const at = focused();
-      if (pressedIn !== this || !at?.pane) return;
-      if (panes().some(x => x.pane === at.pane && x.mod === MOD_NAME)) this.paneId = at.pane;
-    });
+    return appWindow()?.active !== false && this.keyboard.where() !== null;
   }
 
   // -- folders ----------------------------------------------------------------------------------
@@ -1104,7 +1068,7 @@ export default class MyClaude extends View {
       );
     if (keyboard) {
       open.shownAt = Date.now();
-      this.sheetFocus.focus();
+      this.keyboard.sheet.focus();
     }
     cx.notify();
   }
@@ -1116,7 +1080,7 @@ export default class MyClaude extends View {
   askTrust(cx) {
     const folder = this.session.state.run.untrusted;
     if (!folder || this.p.fixture) return false;
-    const typed = this.composer.hasFocus;
+    const typed = this.keyboard.where() === 'box';
     this.trustQuestion(folder, cx, typed);
     // That Enter may still be down: its repeats are not the answer (asks.js `repeat`).
     if (typed) this.asks.pressed('enter', false);
@@ -1229,7 +1193,7 @@ export default class MyClaude extends View {
       const name = String(
         got.data.default_filename ?? `conversation-${Date.now()}.txt`
       ).replace(/[^\w.-]/g, '-');
-      const folder = `${appHome()}/data/${MOD_NAME}/exports`;
+      const folder = `${appHome()}/data/${MOD}/exports`;
       await fs.mkdir(folder, { recursive: true });
       await fs.writeFile(`${folder}/${name}`, text);
       cx.write_to_clipboard(text);
@@ -1344,30 +1308,32 @@ export default class MyClaude extends View {
   // the box.
   rootKey(e, cx) {
     if (!this.ready) return;
+    const at = this.keyboard.where();
     // A sheet whose button was clicked has lost the keyboard to the pane: Esc still
     // closes it (and the keyboard goes back to the box). Beside a field in use, too,
     // only Esc is the pane's.
-    if ((this.sheet || this.fieldFocus) && e.key !== 'escape') return;
-    const key = paneKey(e, appWindow()?.platform);
+    if ((this.sheet || at === 'field') && e.key !== 'escape') return;
+    const key = keyAt('pane', e, appWindow()?.platform);
     if (key) {
       // (Esc is left for the app to hear as well.)
       if (e.key !== 'escape') cx.stop_propagation();
       return key.run(this, cx);
     }
-    if (this.sheet) return;
-    if (!e.key_char || e.modifiers?.platform || e.modifiers?.control || e.key === 'enter' || e.key === 'tab') return;
+    if (this.sheet || !types(e)) return;
     // A digit answers what Claude asks only while the keyboard is not in the box: the app
     // hands the pane the keys typed there too, and "use v1" is not a yes.
-    if (this.session.state.asks.length && /^[1-9]$/.test(e.key) && !this.composer.hasFocus)
+    if (this.session.state.asks.length && /^[1-9]$/.test(e.key) && at !== 'box')
       return this.asks.key(e, cx);
+    this.composer.type(e, cx);
+  }
+
+  // A key on the card that has the keyboard: one of the table's keys for a card does
+  // what the table says; any other is the card's own (asks.js `key`).
+  cardKey(e, cx) {
+    const key = keyAt('card', e, appWindow()?.platform);
+    if (!key) return this.asks.key(e, cx);
     cx.stop_propagation();
-    // A key typed on the pane goes to the field in use: the prompt search's while it is
-    // open (the draft under it is not what the person sees).
-    const search = this.composer.search;
-    if (search) search.input.focus();
-    else this.composer.focus();
-    (search?.input ?? this.composer.input).replace(e.key_char);
-    this.composer.changed(cx);
+    return key.run(this, cx);
   }
 
   // -- small services for the rows --------------------------------------------------------------
@@ -2009,7 +1975,7 @@ export default class MyClaude extends View {
         : s.run.exit?.error
         ? `Claude Code did not start: ${s.run.exit.error}`
         : this.session.handedOff
-          ? 'This conversation went to a terminal. A message here brings it back: quit Claude Code there first.'
+          ? `This conversation went to a terminal. ${BACK_BY_MESSAGE}`
           : 'This conversation is asleep. Send a message to wake it.';
     return v_flex()
       .id(`${this.key}-stopped`)
@@ -2054,11 +2020,7 @@ export default class MyClaude extends View {
                         resume: true,
                         reason: 'wake',
                       });
-                    else {
-                      this.session.handedOff = false;
-                      await this.session.ensure();
-                      this.session.wake?.();
-                    }
+                    else await this.session.takeBack();
                   }, cx)
                 )
               )
@@ -2148,11 +2110,20 @@ export default class MyClaude extends View {
     const stopped = this.stoppedNote(t) ?? authCard(this, t);
     const empty = !all.length && !pending.length && !failed.length;
     // The scroll area's own children, one per row: the kit scrolls to a direct child, so
-    // the keys can bring a message into view.
+    // the keys can bring a message into view. Each is described once, { key, row, el }:
+    // `key` is what the child is, the same from frame to frame (scroll.js keeps its
+    // height under it, and the kit tells an element by its id when it says its size: one
+    // without is told by its place, and a child that took another's place with the same
+    // height says nothing); `row` is the id of the row it draws, null for what is no row.
+    // What scroll.js hears and what the kit is given are both read from this one list.
     const wrap = el => div().w_full().max_w(COLUMN).px(20).child(el);
-    const kids = [div().id(`${this.key}-top`).w_full().h(16).flex_none()];
+    const kids = [];
+    const add = (key, el, row = null) => kids.push({ key, row, el });
+    const top = (more = 0) => div().id(`${this.key}-top`).w_full().h(16 + more).flex_none();
+    add('top', top());
     if (from > 0)
-      kids.push(
+      add(
+        'earlier',
         wrap(
           h_flex()
             .id(`${this.key}-earlier`)
@@ -2174,7 +2145,8 @@ export default class MyClaude extends View {
         )
       );
     if (s.history.loading)
-      kids.push(
+      add(
+        'loading',
         wrap(
           div()
             .pb(8)
@@ -2195,30 +2167,29 @@ export default class MyClaude extends View {
     // change the shape of what the scroll area holds (see findbar.js).
     const stretch = keyed >= 0 ? keyed : findProbe(this, view, cx);
     const tall = Math.max(120, Math.round(viewHeight(this)));
-    const names = []; // the row each child draws
     rows.forEach((row, index) => {
       const box = this.find
         ? findMark(this, wrap(row), view.ids[index], index === stretch)
         : wrap(row);
-      names[kids.length] = view.ids[index];
-      if (index !== stretch) return void kids.push(box);
+      // (A folded run's line draws no row; it is a child by the run's own name.)
+      const key = `row-${view.names[index]}`;
+      if (index !== stretch) return void add(key, box, view.ids[index]);
       // With `into` px of the row above the edge (the view goes back to where it was
       // read): the child before it is as much taller for this frame, so the box starts
       // that much lower, and the view stays there when both have their own height back.
       const into = index === keyed ? pos.into : 0;
       if (into > 0) {
-        const before = kids.length - 1;
-        kids[before] = before
-          ? kids[before].pb(into)
-          : div().id(`${this.key}-top`).w_full().h(16 + into).flex_none();
+        const before = kids[kids.length - 1];
+        before.el = kids.length > 1 ? before.el.pb(into) : top(into);
       }
       this.scroll.scroll_to_item(kids.length);
       pos.atTop(kids.length, true);
-      kids.push(box.h(tall).flex_none().overflow_hidden());
+      add(key, box.h(tall).flex_none().overflow_hidden(), view.ids[index]);
       cx.timer.after(30, cx => cx.notify());
     });
     for (const m of pending)
-      kids.push(
+      add(
+        `out-${m.uuid}`,
         wrap(
           div()
             .w_full()
@@ -2227,7 +2198,8 @@ export default class MyClaude extends View {
         )
       );
     for (const m of failed)
-      kids.push(
+      add(
+        `out-${m.uuid}`,
         wrap(
           div()
             .w_full()
@@ -2238,7 +2210,8 @@ export default class MyClaude extends View {
         )
       );
     if (pos.skip > 0)
-      kids.push(
+      add(
+        'later',
         wrap(
           h_flex()
             .id(`${this.key}-later`)
@@ -2259,10 +2232,11 @@ export default class MyClaude extends View {
             .child(div().child(`Show later (${pos.skip} newer)`))
         )
       );
-    if (working && !pos.skip) kids.push(wrap(working));
+    if (working && !pos.skip) add('working', wrap(working));
     // An element has one place: with nothing said yet the note goes under the greeting.
-    if (stopped && !empty) kids.push(wrap(stopped));
-    kids.push(
+    if (stopped && !empty) add('stopped', wrap(stopped));
+    add(
+      'end',
       div()
         .id(`${this.key}-end`)
         .w_full()
@@ -2276,32 +2250,27 @@ export default class MyClaude extends View {
           if (this.onScrollbar(e) ? pos.grab(at) : pos.saw(at)) cx.notify();
         })
     );
+    // With nothing said yet: the greeting, and a line for the end.
     const shownKids = empty
       ? [
-          v_flex()
-            .w_full()
-            .items_center()
-            .child(this.emptyState(t))
-            .when(Boolean(stopped), el => el.child(wrap(stopped))),
-          div().id(`${this.key}-end`).w_full().h(1).flex_none(),
+          {
+            key: 'empty',
+            row: null,
+            el: v_flex()
+              .w_full()
+              .items_center()
+              .child(this.emptyState(t))
+              .when(Boolean(stopped), el => el.child(wrap(stopped))),
+          },
+          { key: 'end', row: null, el: div().id(`${this.key}-end`).w_full().h(1).flex_none() },
         ]
       : kids;
     const endIndex = shownKids.length - 1;
-    // What each child is, in the order they were added above. The kit tells an element
-    // by its id when it says its size (one without is told by its place, and a child
-    // that took another's place with the same height says nothing): each child has one.
-    const keys = ['top'];
-    if (from > 0) keys.push('earlier');
-    if (s.history.loading) keys.push('loading');
-    for (const name of view.names) keys.push(`row-${name}`);
-    for (const m of pending) keys.push(`out-${m.uuid}`);
-    for (const m of failed) keys.push(`out-${m.uuid}`);
-    if (pos.skip > 0) keys.push('later');
-    if (working && !pos.skip) keys.push('working');
-    if (stopped && !empty) keys.push('stopped');
-    keys.push('end');
-    if (empty) keys.splice(0, keys.length, 'empty', 'end');
-    pos.children(shownKids.length, empty ? [] : names, keys);
+    pos.children(
+      shownKids.length,
+      shownKids.map(kid => kid.row),
+      shownKids.map(kid => kid.key)
+    );
     // What this frame holds, in a word: while the view follows the conversation, a frame
     // that differs from the last one asks for the end again.
     const last = all[all.length - 1];
@@ -2336,7 +2305,7 @@ export default class MyClaude extends View {
       .size_full()
       .bg(t.background)
       .text_color(t.foreground)
-      .track_focus(this.rootFocus)
+      .track_focus(this.keyboard.pane)
       .when(true, el => this.agent.keyed(el))
       .on_key_down((e, cx) => this.rootKey(e, cx))
       // A key let go is heard here wherever in the pane the keyboard is (a key going
@@ -2344,7 +2313,7 @@ export default class MyClaude extends View {
       .on_key_up(e => {
         (this.letGo ??= {})[e.key] = Date.now();
       })
-      .on_mouse_down('left', (_e, cx) => this.pressed(cx))
+      .on_mouse_down('left', (_e, cx) => this.keyboard.pressed(cx))
       .on_size_change((size, cx) => {
         this.size = size;
         cx.notify();
@@ -2400,9 +2369,9 @@ export default class MyClaude extends View {
                 }
               })
               .children(
-                shownKids.map((kid, i) =>
+                shownKids.map(({ key, el }, i) =>
                   // The first and the last have their ids already.
-                  (i && i < endIndex ? kid.id(`${this.key}-kid-${keys[i]}`) : kid).on_size_change(
+                  (i && i < endIndex ? el.id(`${this.key}-kid-${key}`) : el).on_size_change(
                     (size, cx) => {
                       if (pos.sized(i, size.height)) this.laidSoon(cx);
                     }
@@ -2506,8 +2475,8 @@ export default class MyClaude extends View {
                     .id(`${this.key}-asks`)
                     .w_full()
                     .pb(6)
-                    .track_focus(this.asks.handle)
-                    .on_key_down((e, cx) => this.asks.key(e, cx))
+                    .track_focus(this.keyboard.card)
+                    .on_key_down((e, cx) => this.cardKey(e, cx))
                     .child(askCard(this, ask))
                 )
               )

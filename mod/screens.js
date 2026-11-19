@@ -249,6 +249,8 @@ export function openRename(v, cx) {
   if (!sheet.kept.input) {
     const input = InputState.new({ placeholder: 'Empty: Claude picks a name' });
     input.on('submit', (_e, cx) => cx.spawn(async cx => submitRename(v, cx)));
+    // A field of the pane like any other: while the name is typed the keyboard is here.
+    v.keyboard.field(input, { drawn: () => v.sheet?.what === 'rename' });
     sheet.kept.input = input;
   }
   const title = v.session.state.session.title ?? '';

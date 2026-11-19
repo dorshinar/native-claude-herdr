@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
-import { askingPane, field, holdClock } from './stubs/pane.mjs';
+import { askingPane, elsewhere, holdClock } from './stubs/pane.mjs';
 import { click, elements, given, ids, texts, theme } from './stubs/tree.mjs';
 
 const { applyLines } = await import('../mod/store.js');
@@ -35,7 +35,8 @@ async function asking({
 } = {}) {
   const pane = await askingPane({ fixture, until, request });
   const { v, cx } = pane;
-  v.composer.hasFocus = focus;
+  if (focus) v.composer.input.focus();
+  else elsewhere();
   v.changed(cx);
   Object.assign(pane, {
     // The words on the card (not the conversation's over it).
@@ -180,26 +181,28 @@ test("a server's form takes no words from the box: they stay there as typed, the
 test('a card that goes by itself while it has the keyboard hands it to the box; one that never had it moves nothing', async () => {
   // Answered in another pane of the conversation, or taken back by Claude Code.
   const pane = await asking();
-  assert.equal(pane.v.asks.hasFocus, true, 'the card took the keyboard from the empty box');
+  assert.equal(pane.v.keyboard.where(), 'card', 'the card took the keyboard from the empty box');
   assert.notEqual(pane.v.composer.input.focused, true);
   pane.answeredElsewhere();
   assert.equal(pane.v.session.state.asks.length, 0);
   assert.equal(pane.v.composer.input.focused, true, 'the keyboard is in the box again');
   // The person was typing in a terminal: nothing is taken from there.
   const away = await asking({ focus: false });
-  assert.equal(away.v.asks.hasFocus, false);
+  assert.equal(away.v.keyboard.where(), null);
   away.answeredElsewhere();
   assert.notEqual(away.v.composer.input.focused, true);
   // A form whose field had the keyboard.
   const form = await asking({ fixture: 'elicitation.jsonl', until: Infinity });
   const st = form.v.asks.state(form.ask);
   const [key] = [...st.inputs.keys()];
-  const typing = field('half an answ');
-  st.inputs.set(key, typing);
-  form.v.fieldFocus = typing;
+  const typing = st.inputs.get(key);
+  typing.set_value('half an answ');
+  typing.focus();
+  assert.equal(form.v.keyboard.where(), 'field');
   form.v.session.state.asks = [];
   form.v.changed(form.cx);
-  assert.equal(form.v.fieldFocus, null);
+  assert.equal(typing.released, true, 'the field is let go');
+  assert.equal(form.v.keyboard.where(), 'box');
   assert.equal(form.v.composer.input.focused, true);
 });
 
@@ -212,11 +215,7 @@ test('with another card waiting, that one has the keyboard from then, and its fi
   v.session.state.asks.push(next);
   v.changed(cx);
   const st = v.asks.state(next);
-  const fields = [...st.inputs.keys()].map(key => {
-    const f = field('');
-    st.inputs.set(key, f);
-    return f;
-  });
+  const fields = [...st.inputs.values()];
   cx.elapse(5000);
   assert.equal(v.asks.fresh(next), false, 'it has waited five seconds');
   pane.answeredElsewhere();
@@ -236,7 +235,7 @@ test("the person's own answer leaves the keyboard on the next card that waits, w
   assert.deepEqual(pane.answers().map(a => a.behavior), ['allow']);
   assert.deepEqual(v.session.state.asks.map(a => a.id), ['second']);
   assert.notEqual(v.composer.input.focused, true, 'not to the box: a card waits');
-  assert.equal(v.asks.hasFocus, true);
+  assert.equal(v.keyboard.where(), 'card');
   // The Enter that answered the first is still down, and repeats.
   cx.elapse(650);
   for (let i = 0; i < 20; i += 1) {

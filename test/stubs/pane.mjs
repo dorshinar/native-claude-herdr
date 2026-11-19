@@ -3,31 +3,12 @@
 // remembered: `settle()` waits for all of it. Import a register module first.
 import fs from 'node:fs';
 
+import { attend, handle } from './focus.mjs';
 import { entities, theme } from './tree.mjs';
 import { heldIn, nest } from './views.mjs';
 
-// A text field that holds its text: enough for the box.
-export function field(text = '') {
-  const f = {
-    text,
-    value: () => f.text,
-    set_value(next) {
-      f.text = next;
-    },
-    selected_range: () => ({ start: f.text.length, end: f.text.length }),
-    set_selected_range() {},
-    focus() {
-      f.focused = true;
-    },
-    replace(more) {
-      f.text += more;
-    },
-    on() {},
-    set_auto_grow() {},
-    release() {},
-  };
-  return f;
-}
+// A text field that holds its text, and the keyboard of the stand-in kit (focus.mjs).
+export { elsewhere, field, keyboardAt, order } from './focus.mjs';
 
 // What the app keeps for the mod from one start to the next (drafts, a tab's slot), kept
 // for real from here on: the default stand-in forgets everything. Returns the Map behind
@@ -79,16 +60,7 @@ export function context() {
     },
     stop_propagation() {},
     bind_keys() {},
-    focus_handle: () => {
-      const handle = {
-        focused: false,
-        focus() {
-          handle.focused = true;
-        },
-        is_focused: () => handle.focused,
-      };
-      return handle;
-    },
+    focus_handle: handle,
     // Kept, and run only when the test lets time pass (`elapse`). As in the kit, each is a
     // task that can be cancelled.
     timer: {
@@ -142,6 +114,7 @@ export function context() {
     else cx.kit.paint(entities(root), entities);
     return root;
   };
+  attend(cx);
   return cx;
 }
 
@@ -156,8 +129,6 @@ export async function realPane({ fixture, until = Infinity, cwd = '/w', machine 
   v.init({}, cx);
   v.start({ slot: 't', cwd, machine }, cx);
   cx.started = true;
-  // (The box begins with what the pane found kept for it: its draft.)
-  v.composer.input = field(v.composer.typed?.[1] ?? '');
   v.session.link = 'live';
   if (fixture)
     applyLines(

@@ -31,6 +31,7 @@
 import { h_flex, v_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
 
+import { BACK_BY_MESSAGE } from './transport.js';
 import { SIZE, alpha, iconButton, textButton, viewHeight } from './ui.js';
 
 export const SHEETS = {};
@@ -59,7 +60,7 @@ export function openSheet(v, what, state, cx) {
   const load = 'data' in sheet ? null : loaderOf(entry);
   sheet.loading = Boolean(load && waitingOf(entry));
   v.sheet = sheet;
-  if (entry.keyboard !== false && sheet.keyboard !== false) v.sheetFocus.focus();
+  if (entry.keyboard !== false && sheet.keyboard !== false) v.keyboard.sheet.focus();
   cx.notify();
   if (load)
     cx.spawn(async cx => {
@@ -201,7 +202,7 @@ function asleepNote(v, t, entry, sheet) {
         .text_color(t.dim)
         .child(
           sheet.handedOff
-            ? `This conversation went to a terminal, and only a running Claude Code can tell ${tells}. A message here brings it back: quit Claude Code there first.`
+            ? `This conversation went to a terminal, and only a running Claude Code can tell ${tells}. ${BACK_BY_MESSAGE}`
             : `This conversation is asleep, and only a running Claude Code can tell ${tells}.`
         )
     )
@@ -276,7 +277,7 @@ export function sheetView(v, t) {
     .bg(t.popover ?? t.surface)
     .shadow_lg()
     .overflow_hidden()
-    .track_focus(v.sheetFocus)
+    .track_focus(v.keyboard.sheet)
     .on_key_down((e, cx) => sheetKey(v, e, cx))
     .child(
       h_flex()

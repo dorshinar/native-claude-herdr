@@ -1,0 +1,159 @@
+// Where the keyboard is, for one pane (`v.keyboard`). Every rule that asks goes through
+// `where()`, and nothing else keeps a word of its own about it. (It was kept in several
+// places, each asked by a rule that listed some of them: a digit typed in the box
+// answered a card, a card that went left the keyboard nowhere, a key bound to the mode
+// was refused after a click on the transcript.)
+//
+// A pane has five places that can hold the keyboard:
+//   'box'    the text box (composer.js)
+//   'field'  another text field of the pane: the find bar's, the prompt search's, a field
+//            of a card's form, the name in /rename
+//   'card'   the card of what Claude asks (asks.js)
+//   'sheet'  what covers the transcript (sheet.js)
+//   'pane'   the pane itself: it was clicked somewhere that takes no typing
+// The kit says it in two ways. The card, a sheet and the pane are focus handles, which
+// are asked. A text field says when it gets the keyboard and when it loses it, and its
+// word does not always come: not from a field that was released, and a field that is
+// drawn no more (a bar that closed, the box while the prompt search stands in for it)
+// must not go on counting. So each field is made known here once, with `field`, together
+// with whether it is drawn, and what it last said counts only while it is.
+// Beside its own places a pane has the app's word, the pane the app calls focused: after
+// a click on a text of the transcript none of the places has the keyboard (the kit's text
+// takes it, for its selection) and it is nowhere else either. That is 'pane' too.
+import { focused, panes } from 'herdr';
+
+import { MOD } from './transport.js';
+
+// The panes of this mod that are open, and the one the mouse was last pressed in: what a
+// pane cannot know alone about where the keyboard is (`named`).
+const OPEN = new Set();
+let pressedIn = null;
+
+// How many panes of the mod are open (what `stats` writes).
+export const openPanes = () => OPEN.size;
+
+// Whether a key going down types: it has a character, it is neither Enter nor Tab, and
+// neither Ctrl nor Cmd is down. Pressed where the pane takes no typing, such a key is
+// meant for the field in use (composer.js `type`).
+export const types = e =>
+  Boolean(e.key_char) &&
+  e.key !== 'enter' &&
+  e.key !== 'tab' &&
+  !e.modifiers?.platform &&
+  !e.modifiers?.control;
+
+export class Keyboard {
+  constructor(view, cx) {
+    this.v = view;
+    this.card = cx.focus_handle();
+    this.sheet = cx.focus_handle();
+    this.pane = cx.focus_handle();
+    // The text field that last said it has the keyboard, until it says it lost it:
+    // { input, place, drawn }.
+    this.typing = null;
+    this.paneId = null; // the app's name for this pane, once it is known (`pressed`)
+    OPEN.add(this);
+  }
+
+  // The pane closed: it is asked nothing any more.
+  close() {
+    OPEN.delete(this);
+  }
+
+  // A text field of the pane, when it is made: from here on it says when the keyboard is
+  // in it. `place`: 'box' for the text box, 'field' for any other. `drawn()`: whether it
+  // is on screen now. `took(cx)`, `lost(cx)`: what else happens when it gets and loses
+  // the keyboard.
+  field(
+    input,
+    { place = 'field', drawn = null, took = null, lost = null } = {}
+  ) {
+    input.on('focus', (_e, cx) => {
+      this.typing = { input, place, drawn };
+      took?.(cx);
+    });
+    input.on('blur', (_e, cx) => {
+      if (this.typing?.input === input) this.typing = null;
+      lost?.(cx);
+    });
+    return input;
+  }
+
+  // A field that goes for good (a form whose card went) is released, and its word with
+  // it. True when the keyboard was in it: it is nowhere now, and whoever let the field go
+  // says where it goes next.
+  release(input) {
+    const had = this.typing?.input === input;
+    if (had) this.typing = null;
+    input.release();
+    return had;
+  }
+
+  // Whether the keyboard is in this very field.
+  holds(input) {
+    const at = this.typing;
+    return at?.input === input && this.place() === at.place;
+  }
+
+  // The one of the pane's own places that has the keyboard, or null. A handle's word is
+  // the kit's own and comes first: with one of them focused, what a field last said is
+  // the past. (What the pane draws by is this, not `where`: it asks the app nothing.)
+  place() {
+    if (this.card.is_focused()) return 'card';
+    if (this.sheet.is_focused()) return 'sheet';
+    if (this.pane.is_focused()) return 'pane';
+    const at = this.typing;
+    return at && (!at.drawn || at.drawn()) ? at.place : null;
+  }
+
+  // Where the keyboard is: 'box', 'field', 'card', 'sheet' or 'pane' (see the top), or
+  // null: elsewhere, in a terminal, another pane, nowhere this pane knows of.
+  where() {
+    return this.place() ?? (this.named() ? 'pane' : null);
+  }
+
+  // The app's own word that the keyboard is in this pane: it is the focused pane (with a
+  // terminal focused the app names no pane).
+  // Which pane the app means: the one this pane knows itself to be (`pressed`); until
+  // then, the only native pane of its tab. Not while a place of another pane of the mod
+  // holds the keyboard: a `focus` sent to every pane of a tab ends in the last one, with
+  // the app's word still on the pane before.
+  named() {
+    const at = focused();
+    if (!at?.pane) return false;
+    if (this.paneId)
+      return (
+        at.pane === this.paneId &&
+        ![...OPEN].some(other => other !== this && other.held())
+      );
+    const tab = this.v.p?.tab;
+    if (!tab || at.tab !== tab) return false;
+    const native = panes().filter(x => x.mod === MOD && x.tab === tab);
+    return native.length === 1 && native[0].pane === at.pane;
+  }
+
+  // Whether one of this pane's own places holds the keyboard, asked by another pane; one
+  // whose handles are gone is no pane any more.
+  held() {
+    try {
+      return this.place() !== null;
+    } catch {
+      OPEN.delete(this);
+      return false;
+    }
+  }
+
+  // The mouse was pressed in the pane: the app has this pane in front from then on, so
+  // the pane it names as focused a moment later is this one. (A pane is told its own name
+  // no other way, and two native panes in one tab are told apart by nothing else.) Not
+  // when another pane of the mod was pressed meanwhile.
+  pressed(cx) {
+    pressedIn = this;
+    cx.timer.after(120, () => {
+      const at = focused();
+      if (pressedIn !== this || !at?.pane) return;
+      if (panes().some(x => x.pane === at.pane && x.mod === MOD))
+        this.paneId = at.pane;
+    });
+  }
+}

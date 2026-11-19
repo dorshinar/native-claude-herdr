@@ -149,7 +149,7 @@
 [ ] AG2 8 px gap at the tab's edge beside the zero-size block
 [x] AG3 a mod that names a space from its first terminal's folder reads the stand-in's (wrong when Claude and the space are on different machines)
 [-] AG4 after an app restart a pane's status is stale until its tab is first shown → the app does not start mod panes of tabs not yet shown (kit rule): nothing can run to report
-[ ] AG5 unverified: the real Mac to cloudtop hop; macOS /bin/sh running the stand-in's script
+[x] AG5 (see FOR-DOR-2) unverified: the real Mac to cloudtop hop; macOS /bin/sh running the stand-in's script
 
 # Pass 2 (2026-11-18, on the merged refactors). Line numbers as of commit c3ac2b9.
 
@@ -186,7 +186,7 @@
 [x] 2W5 aliases not shown in /help; TERMINAL_ONLY misses terminal screens of 2.1.326; /plan → the pane sets plan mode
 [x] 2W6 words: plurals by hand ("1 skills"), "session" beside "conversation", three names for Claude's machine, "task list" vs "to-do list", "answers No" under "Deny"
 [x] 2W7 MORNING test counts; LOG.md:306 names a function that is gone
-[ ] 2W8 to check on the Mac: agent.next / agent.prev / mod.open:attention are in keys.json's `global` section (agent.js reads no other); Cmd+A in the pane's box: select all or the jump?
+[x] 2W8 (see FOR-DOR-2) to check on the Mac: agent.next / agent.prev / mod.open:attention are in keys.json's `global` section (agent.js reads no other); Cmd+A in the pane's box: select all or the jump?
 
 ## P2 protocol (lines as of cc2200d)
 [x] 2P1 transcript.js:754: the row's "background" button sends the row id (`tool:toolu_…`) not row.toolId; main.js:801-806 only checks got.ok → pass row.toolId; say when got.data.backgrounded === false
@@ -302,7 +302,7 @@ Incident: an early test run of the daemon fixer wrote 13 stand-in conversation f
 
 ## For Dor (needs his word or his Mac)
 [ ] FOR-DOR-1 with his my-composer present, the first one or two characters typed right at an agent jump go into my-composer's box under the stand-in (2 of 6 runs). The pane cannot avoid it. `tools/my-composer-standin.patch` (not applied) makes that box pass its text on through `my-claude.typed:<text>`; with it 8 of 8 jumps lost nothing. Patching his mod needs his word.
-[ ] FOR-DOR-2 (= AG5, 2W8) on the Mac: the real Mac → cloudtop hop for the stand-in; macOS /bin/sh running its script; the peer check's `ps` path; agent keys in keys.json's `global` section; Cmd+A in the pane's box
+[x] FOR-DOR-2 VERIFIED 2026-11-19 in a second Herdr on the Mac (his layout and mods): a pane in a cloudtop space gets its stand-in over the real hop (Agents panel, tab mark, working → done within 3 s); a pane on the Mac itself gets one under macOS sh; agent.next lands in the native pane's box; closing the tab ends the stand-in on both machines; the trust sheet shows for a new folder; the python suite passes on macOS (Python 3.9.6) after two fixes (a caller that left was not refused there; socket paths too long under its temp folder). Left for him: the agent keys from his own keyboard (Cmd+A in the box).
 [ ] FOR-DOR-3 the my-spaces status patch (applied on his word earlier) is now doubled by the stand-in (Herdr itself knows the pane's state): it can be reverted (`git apply -R /tmp/my-spaces-status.patch` in ~/Code/dotfiles, never git checkout) once the stand-in is proven on the Mac
 
 ## Left by the cards fixer

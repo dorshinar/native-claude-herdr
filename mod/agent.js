@@ -143,7 +143,9 @@ async function core(guard, method, params) {
 export class Agent {
   constructor(view, cx) {
     this.view = view;
-    this.keys = new Handover(this, cx); // the keyboard, from the stand-in to the pane
+    // The keyboard between the stand-in and the pane, and the keys that go by the agent
+    // in front (agentkeys.js): the pane asks it directly (keyed, from, frame, typed).
+    this.keys = new Handover(this, cx);
     this.at = null; // where the pane is: { machine, space, tab, pane }, ids as that machine has them
     this.address = null; // the stand-in's terminal, as the app names it
     this.seen = false; // the app shows the stand-in's block among its panes
@@ -846,25 +848,6 @@ export class Agent {
       throw new Error(`the stand-in did not take its lines (${result.code})`);
     }
     this.heard(said);
-  }
-
-  // The keyboard between the stand-in and the pane, and the keys that go by the agent in
-  // front: agentkeys.js. The pane's root element with those keys on it; a command run
-  // from the stand-in; every frame of the pane; text typed on the keyboard's way here.
-  keyed(root) {
-    return this.keys.keyed(root);
-  }
-
-  from(command) {
-    return this.keys.from(command);
-  }
-
-  frame(cx) {
-    return this.keys.frame(cx);
-  }
-
-  typed(said, cx) {
-    return this.keys.typed(said, cx);
   }
 
   // The pane closes. Its stand-in goes with it, unless the pane itself stays: the app

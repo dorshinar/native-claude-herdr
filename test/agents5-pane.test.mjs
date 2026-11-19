@@ -92,3 +92,43 @@ test('drawn again in its own tab, and another tab is shown by the next look: not
     v.session.close();
   }
 });
+
+// 4A3: with a pane zoomed, a jump to the agent zooms the stand-in in the pane's place
+// (seen in a sandbox, 0.1.16): the pane is not drawn, so no frame of it hands the
+// keyboard on, and what is typed goes to the stand-in's terminal.
+test("the keyboard is in the stand-in's terminal and the pane is not drawn: the pane's clock hands it on", async () => {
+  farSide();
+  const { v, cx } = await realPane();
+  const end = scene();
+  const PANE = `p${'ab'.repeat(16)}`;
+  try {
+    // The pane's stand-in, as the app lists it: known by the labels on it.
+    globalThis.__terminals = [
+      {
+        address: 't9',
+        state: 'live',
+        labels: { 'my-claude.agent': PANE, 'my-claude.slot': v.slot },
+      },
+    ];
+    globalThis.__ran = [];
+    // The keyboard is somewhere else: nothing is taken.
+    globalThis.__focused = { pane: 'px', terminal: 't3' };
+    cx.elapse(3000);
+    assert.deepEqual(globalThis.__ran, []);
+    // On the stand-in, and no frame of the pane comes.
+    globalThis.__focused = { pane: 'ps', terminal: 't9' };
+    v.composer.input.focused = false;
+    cx.elapse(1000);
+    assert.deepEqual(globalThis.__ran, [['pane.focus', { pane: PANE }]]);
+    // The app focuses the pane; the keyboard goes to the box a moment later.
+    globalThis.__focused = { pane: PANE, terminal: null };
+    cx.elapse(200);
+    assert.equal(v.composer.input.focused, true);
+    // And that was all: the stand-in no longer has the keyboard.
+    cx.elapse(5000);
+    assert.equal(globalThis.__ran.length, 1);
+  } finally {
+    end();
+    v.session.close();
+  }
+});

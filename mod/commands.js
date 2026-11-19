@@ -551,10 +551,10 @@ export const SCRIPTED = {
     v.composer.setText(text, cx);
     v.composer.focus();
   }),
-  // typed:<text>: what was typed while the keyboard was on its way here (see agent.js,
+  // typed:<text>: what was typed while the keyboard was on its way here (see agentkeys.js,
   // which takes it only just after a jump to this pane, or in the pane that has the keyboard).
   typed: (v, text, cx) =>
-    text === null ? undefined : void v.agent.typed(text, cx),
+    text === null ? undefined : void v.agent.keys.typed(text, cx),
   // send: the box's words, to Claude. A text the pane would carry out itself (a "/"
   // command, a "!" shell line) goes by Enter in the pane only: `fill` puts any text in
   // the box, and sent from here "/mode bypass" would set the mode no command may set,

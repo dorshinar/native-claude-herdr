@@ -241,6 +241,10 @@ export default class MyClaude extends View {
         });
       }
       this.agent.tick(true);
+      // The keyboard is handed on from the stand-in in every frame of the pane. Where no
+      // frame comes it is handed on here: with a pane zoomed, a jump to the agent zooms
+      // the stand-in in this pane's place, and what is typed would go to its terminal.
+      this.agent.keys.frame(cx);
       this.session.renew();
       this.composer.saveDraft();
       // A pane opened with a slot of its own learns its tab the first time it is on
@@ -725,12 +729,12 @@ export default class MyClaude extends View {
     return this.keyboard.where() === 'box' && this.composer.empty() && !this.find;
   }
 
-  // How long the text in the box is (see Agent.typed).
+  // How long the text in the box is (see agentkeys.js, typed).
   boxLength() {
     return this.composer.text().length;
   }
 
-  // Puts a text into the box at a place (see Agent.typed); the cursor stays at the end.
+  // Puts a text into the box at a place (see agentkeys.js, typed); the cursor stays at the end.
   typeAt(at, text, cx) {
     const now = this.composer.text();
     const here = Math.min(at, now.length);
@@ -2105,7 +2109,7 @@ export default class MyClaude extends View {
       this.cache.clear();
     this.drawnCwd = folderNow;
     this.home = homeNow;
-    this.agent.frame(cx);
+    this.agent.keys.frame(cx);
     this.composer.takeReturned(cx);
     const all = s.items;
     const pos = this.pos;
@@ -2346,7 +2350,7 @@ export default class MyClaude extends View {
       .bg(t.background)
       .text_color(t.foreground)
       .track_focus(this.keyboard.pane)
-      .when(true, el => this.agent.keyed(el))
+      .when(true, el => this.agent.keys.keyed(el))
       .on_key_down((e, cx) => this.rootKey(e, cx))
       // A key let go is heard here wherever in the pane the keyboard is (a key going
       // down is not: the box keeps its Enter). See asks.js `repeat`.

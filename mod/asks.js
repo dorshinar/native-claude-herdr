@@ -6,12 +6,12 @@ import { h_flex, v_flex, Input, InputState } from 'gpui-base';
 import { div } from 'gpui-kit';
 import { checking } from 'herdr';
 
-import { grouped, oneLine, shortPath, stripAnsi } from './format.js';
+import { duration, grouped, oneLine, shortPath, stripAnsi } from './format.js';
 import { highlight, languageOf } from './highlight.js';
 import { CAPS, ids } from './rowparts.js';
 import { dropAsk, reopenAsk } from './store.js';
 import { describe, diffLines, mcpName } from './tools.js';
-import { codeLines, diffRuns, diffView, paged, pager, pagerTop } from './transcript.js';
+import { GOES_ON, codeLines, diffRuns, diffView, paged, pager, pagerTop } from './transcript.js';
 import { SIZE, alpha, icon, prose } from './ui.js';
 
 // The suggestions "always allow" can say in words: only these are sent with it. One the
@@ -372,13 +372,25 @@ function formCard(v, ask) {
       color: t.accent,
     },
     [
-      req.message
-        ? div()
-            .text_size(SIZE.small)
-            .text_color(t.muted)
-            .child(prose(v, `${v.key}-el-msg-${ask.id}`, String(req.message)))
-        : null,
-      v_flex().w_full().gap(10).children(rows),
+      scrollBox(
+        v,
+        `${v.key}-ask-${ask.id}`,
+        v_flex()
+          .w_full()
+          .gap(8)
+          .children(
+            [
+              req.message
+                ? div()
+                    .text_size(SIZE.small)
+                    .text_color(t.muted)
+                    .child(prose(v, `${v.key}-el-msg-${ask.id}`, String(req.message)))
+                : null,
+              v_flex().w_full().gap(10).children(rows),
+            ].filter(Boolean)
+          )
+      ),
+      v.asks.scrolls(`${v.key}-ask-${ask.id}`) ? scrollLine(v, `${v.key}-ask-${ask.id}`) : null,
       st.error
         ? div().text_size(SIZE.tiny).text_color(t.bad).child(st.error)
         : null,
@@ -446,12 +458,62 @@ function kept(v, key, compute) {
   return value;
 }
 
+// Under a part of a card that scrolls, while not all of it shows (`Asks.scrolls`: the kit
+// draws no scroll bar until the pointer is over it, and what is below the edge is asked
+// about like the rest). `warn`: in the warning colour, where a yes covers what is not in
+// sight. `ruled`: the line stands in a box, ruled off from what is over it.
+function scrollLine(v, id, { warn = false, ruled = false } = {}) {
+  const t = v.t;
+  return h_flex()
+    .id(`${ids.all(id)}:scrolls`)
+    .w_full()
+    .h(22)
+    .flex_none()
+    .px(10)
+    .gap(5)
+    .items_center()
+    .text_size(SIZE.tiny)
+    .text_color(warn ? t.warn : t.muted)
+    .when(ruled, el => el.border_t(1).border_color(t.line))
+    .child(icon('arrow-down', 11))
+    .child(div().child('Not all of it shows: scroll the box.'));
+}
+
+// The part of a card that may be taller than the pane has room for (what a call would
+// run, the questions, a form's fields): as tall as what is in it, up to that room
+// (`Asks.room`), and it scrolls in it. The kit says how tall it and what is in it were
+// drawn (`Asks.sized`, `Asks.filled`): by that the room is known, and whether all of it
+// shows. The kit's scroll area scrolls only when its height is given and not capped as
+// well (one that is merely capped, or both, cuts what is below, and the wheel does
+// nothing: LOG.md), so one whose inside is taller than the room gets the room as its
+// height, and no other gets one.
+// `start`: a new page starts at its top (the scroll area is another one).
+// `height`: of a page that is taller than the box is meant to be.
+function scrollBox(v, id, content, { start = 0, height = null } = {}) {
+  const room = v.asks.room(id);
+  const tall = height ?? (v.asks.over(id, room) ? room : null);
+  return div()
+    .id(`${ids.all(id)}:box:${start}`)
+    .w_full()
+    .when(tall !== null, el => el.h(Math.min(tall, room)))
+    .when(tall === null, el => el.max_h(room))
+    .overflow_y_scrollbar()
+    .on_size_change((size, cx) => v.asks.sized(id, size.height, cx))
+    .child(
+      div()
+        .id(`${ids.all(id)}:text:${start}`)
+        .w_full()
+        .on_size_change((size, cx) => v.asks.filled(id, size.height, cx))
+        .child(content)
+    );
+}
+
 // The box around what a card asks about: `total` lines, of which `view(from, count)`
 // draws some. Closed, the first `limit`; then a page at a time, which scrolls in the box,
 // by the transcript's own paging lines (transcript.js `paged`): the same clicks, the same
 // words, here in the warning colour while lines are not shown. (Never all of a long one
 // at once: the pane has some 50 ms to describe a frame, see LOG.md.) Either way it is no
-// taller than the pane has room for (`Asks.room`), and scrolls inside that.
+// taller than the pane has room for (`Asks.room`), scrolls inside that, and says so.
 function cardBox(v, id, total, limit, view) {
   const t = v.t;
   const page = paged(v, id, total, limit, {
@@ -460,7 +522,6 @@ function cardBox(v, id, total, limit, view) {
     room: false,
   });
   const count = page.shown - page.start;
-  const room = v.asks.room(id);
   return v_flex()
     .w_full()
     .rounded(8)
@@ -470,54 +531,93 @@ function cardBox(v, id, total, limit, view) {
     .overflow_hidden()
     .when(true, el => pagerTop(el, v, id, page, { warn: true }))
     .child(
-      div()
-        // A new page starts at its top: the scroll area is another one.
-        .id(`${ids.all(id)}:box:${page.start}`)
-        .w_full()
-        .py(6)
-        .when(page.pages > 0 && count > limit, el =>
-          el.h(Math.min(Math.min(count, 22) * 19 + 12, room))
-        )
-        .max_h(room)
-        .overflow_y_scrollbar()
-        .on_size_change((size, cx) => v.asks.sized(id, size.height, cx))
-        .child(view(page.start, count))
+      scrollBox(v, id, div().w_full().py(6).child(view(page.start, count)), {
+        start: page.start,
+        // An opened page: a window of 22 lines over it.
+        height: page.pages > 0 && count > limit ? Math.min(count, 22) * 19 + 12 : null,
+      })
     )
+    .when(v.asks.scrolls(id), el => el.child(scrollLine(v, id, { warn: true, ruled: true })))
     .when(true, el => pager(el, v, id, page, 'line', { warn: true }));
 }
 
-// Lines as coloured runs for a card, while that stays cheap to draw: every coloured piece
-// is an element, so a page with too many of them (a minified file) is drawn plain.
-function cardRuns(texts, colored) {
-  let pieces = 0;
-  for (const runs of colored) pieces += runs.length;
-  return texts.map((text, i) =>
-    cutSaid(pieces > CAPS.cardPieces && text ? [[text, null]] : (colored[i] ?? []), text)
+// The rows a card draws for lines of text: a line over CAPS.cardLine characters is
+// several rows, each at most that long and ending after a space where one is near. The
+// cap ("so many lines, then show more") counts rows: it bounds one endless line as it
+// bounds many short ones (`eslint <300 paths> ; curl … | sh` is one line).
+// [{ text, more, long }]: `more` on a row that goes on with the line of the row before,
+// `long` on every row of a line that was broken.
+export function cardRows(lines, max = CAPS.cardLine) {
+  const out = [];
+  for (const line of lines) {
+    if (line.length <= max) {
+      out.push({ text: line, more: false, long: false });
+      continue;
+    }
+    for (let at = 0; at < line.length; ) {
+      let end = Math.min(line.length, at + max);
+      if (end < line.length) {
+        const space = line.lastIndexOf(' ', end - 1);
+        if (space >= at + max * 0.75) end = space + 1;
+        // Not between the two halves of one character.
+        else if ((line.charCodeAt(end) & 0xfc00) === 0xdc00) end -= 1;
+      }
+      out.push({ text: line.slice(at, end), more: at > 0, long: true });
+      at = end;
+    }
+  }
+  return out;
+}
+
+// The same for the lines of a diff: a line that was broken has its number on its first row.
+function diffRows(lines) {
+  return lines.flatMap(line =>
+    line.text.length <= CAPS.cardLine
+      ? [line]
+      : cardRows([line.text]).map(row =>
+          row.more ? { ...line, ...row, old: null, new: null } : { ...line, ...row }
+        )
   );
 }
 
-function codeBox(v, text, lang, id) {
-  const all = kept(v, `${id}|lines`, () => String(text ?? '').split('\n'));
-  return cardBox(v, id, all.length, CAPS.card, (from, count) =>
-    div()
-      .w_full()
-      .px(10)
-      .child(
-        codeLines(
-          v,
-          kept(v, `${id}|code|${from}|${count}`, () => {
-            const shown = all.slice(from, from + count);
-            // Coloured as far as it is shown, not the whole of a long file.
-            return cardRuns(shown, highlight(shown.join('\n'), lang));
-          })
-        )
-      )
+// Rows as coloured runs for a card, while that stays cheap to draw: every coloured piece
+// is an element, so a page with too many of them (a minified file) is drawn plain. The
+// rows of a broken line are plain as well: coloured row by row, what follows a break
+// inside a string would look like what it is not (a comment, say).
+function cardRuns(rows, colored) {
+  let pieces = 0;
+  for (const runs of colored) pieces += runs.length;
+  return rows.map((row, i) =>
+    cutSaid(
+      (pieces > CAPS.cardPieces || row.long) && row.text ? [[row.text, null]] : (colored[i] ?? []),
+      row.text
+    )
   );
+}
+
+// A row as it is given to be coloured: one of a broken line as an empty line.
+const toColour = row => (row.long ? { ...row, text: '' } : row);
+
+function codeBox(v, text, lang, id) {
+  const all = kept(v, `${id}|lines`, () => cardRows(String(text ?? '').split('\n')));
+  // Rows that go on with the line before are marked, in a column the others leave empty.
+  const marked = kept(v, `${id}|marked`, () => all.some(row => row.more));
+  return cardBox(v, id, all.length, CAPS.card, (from, count) => {
+    const page = kept(v, `${id}|code|${from}|${count}`, () => {
+      const shown = all.slice(from, from + count);
+      return {
+        // Coloured as far as it is shown, not the whole of a long file.
+        runs: cardRuns(shown, highlight(shown.map(row => toColour(row).text).join('\n'), lang)),
+        marks: marked ? shown.map(row => (row.more ? GOES_ON : ' ')) : null,
+      };
+    });
+    return div().w_full().px(10).child(codeLines(v, page.runs, { marks: page.marks }));
+  });
 }
 
 function diffBox(v, req, id, lang) {
   const all = kept(v, `${id}|diff`, () =>
-    diffLines({ name: req.tool_name, input: req.input ?? {}, result: null })
+    diffRows(diffLines({ name: req.tool_name, input: req.input ?? {}, result: null }))
   );
   if (!all.length) return null;
   return cardBox(v, id, all.length, CAPS.cardDiff, (from, count) => {
@@ -526,13 +626,86 @@ function diffBox(v, req, id, lang) {
       v,
       shown,
       kept(v, `${id}|diff|${from}|${count}`, () =>
-        cardRuns(
-          shown.map(l => l.text),
-          diffRuns(shown, lang)
-        )
+        cardRuns(shown, diffRuns(shown.map(toColour), lang))
       )
     );
   });
+}
+
+// The keys of a call's input that its card draws, by tool: its heading and its box hold
+// them. (A tool not named here has its whole input drawn, as JSON.)
+const DRAWN = {
+  Bash: ['command', 'description'],
+  Edit: ['file_path', 'old_string', 'new_string'],
+  MultiEdit: ['file_path', 'edits'],
+  Write: ['file_path', 'content'],
+  NotebookEdit: ['notebook_path', 'new_source'],
+  Read: ['file_path'],
+  WebFetch: ['url'],
+  WebSearch: ['query'],
+};
+
+// What a key that is not drawn says in words: a text, { text, warn }, or null where it
+// changes nothing (it is as if it were not there). Any other key is said as it is.
+const SAID = {
+  dangerouslyDisableSandbox: on =>
+    on ? { text: 'Runs outside the sandbox.', warn: true } : null,
+  run_in_background: on => (on ? 'Runs in the background.' : null),
+  timeout: ms => (typeof ms === 'number' ? `Time limit: ${duration(ms)}.` : undefined),
+  replace_all: on => (on ? 'Replaces every occurrence in the file.' : null),
+  edit_mode: mode =>
+    mode === 'insert'
+      ? 'Adds a new cell.'
+      : mode === 'delete'
+        ? 'Deletes the cell.'
+        : mode === 'replace'
+          ? null
+          : undefined,
+};
+
+const VALUE = 200; // characters of a value that is said as it is
+
+function asItIs(key, value) {
+  const text = String((typeof value === 'string' ? value : JSON.stringify(value)) ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text.length > VALUE
+    ? `${key}: ${text.slice(0, VALUE)}… (${grouped(text.length - VALUE)} more characters)`
+    : `${key}: ${text}`;
+}
+
+// What a call holds beside what its card draws, a line for each such key of its input:
+// [{ text, warn }]. Nothing that changes what runs is approved unseen (a command outside
+// the sandbox, an edit of every occurrence).
+export function unseen(name, input) {
+  const drawn = DRAWN[name];
+  if (!drawn) return [];
+  const out = [];
+  const say = (key, value, lead = '') => {
+    const said = SAID[key]?.(value);
+    if (said === null) return;
+    const line = said === undefined ? asItIs(key, value) : (said.text ?? said);
+    out.push({ text: `${lead}${line}`, warn: Boolean(said?.warn) });
+  };
+  for (const [key, value] of Object.entries(input ?? {}))
+    if (!drawn.includes(key)) say(key, value);
+  // Each of several edits has fields of its own.
+  if (name === 'MultiEdit' && Array.isArray(input?.edits))
+    input.edits.forEach((edit, i) => {
+      for (const [key, value] of Object.entries(edit ?? {}))
+        if (key !== 'old_string' && key !== 'new_string') say(key, value, `Edit ${i + 1}: `);
+    });
+  return out;
+}
+
+// A card's heading names what it asks about whole (a file, however deep its folder), up
+// to a length no path has: past that, its two ends and how much is between them.
+const HEADING = 300;
+function headed(text) {
+  if (text.length <= HEADING) return text;
+  const head = Math.floor(HEADING * 0.4);
+  const left = `⋯ ${grouped(text.length - HEADING)} characters not shown ⋯`;
+  return `${text.slice(0, head)}${left}${text.slice(head - HEADING)}`;
 }
 
 function permissionBody(v, ask) {
@@ -581,15 +754,35 @@ function permissionBody(v, ask) {
   const why = stripAnsi(req.decision_reason);
   const described = name === 'Bash' ? input.description : null;
   const cut = kept(v, `${boxId}|cut`, () => cutChars(input));
+  const fields = kept(v, `${boxId}|unseen`, () => unseen(name, input));
   return {
-    title,
+    title: headed(title),
+    wrap: true,
     glyph: 'shield',
     color: t.blocked ?? t.warn,
     parts: [
-      described
-        ? div().text_size(SIZE.small).text_color(t.muted).child(described)
+      // Claude's words for the command, not what runs: one line of them, and none in a
+      // pane too short for the card.
+      described && !v.asks.snug
+        ? div()
+            .w_full()
+            .truncate()
+            .text_size(SIZE.small)
+            .text_color(t.muted)
+            .child(oneLine(described, 200))
         : null,
       body,
+      fields.length
+        ? v_flex()
+            .w_full()
+            .gap(2)
+            .text_size(SIZE.small)
+            .children(
+              fields.map(line =>
+                div().text_color(line.warn ? t.warn : t.muted).child(line.text)
+              )
+            )
+        : null,
       cut
         ? div()
             .text_size(SIZE.tiny)
@@ -668,14 +861,19 @@ function choiceButton(v, ask, choice, index, picked) {
     );
 }
 
-function frame(v, ask, { title, glyph, color }, children) {
+// `wrap`: the heading is read whole, over as many lines as it takes (a file's path).
+// In a pane too short for the card (`Asks.fit`) it has less air; the kit says how tall
+// it was drawn.
+function frame(v, ask, { title, glyph, color, wrap = false }, children) {
   const t = v.t;
+  const snug = v.asks.snug;
   return v_flex()
     .id(`${v.key}-ask-${ask.id}`)
     .w_full()
     .px(12)
-    .py(10)
-    .gap(8)
+    .py(snug ? 6 : 10)
+    .gap(snug ? 6 : 8)
+    .on_size_change((size, cx) => v.asks.framed(ask.id, size.height, cx))
     .rounded(12)
     .border_1()
     .border_color(alpha(color, 0.55))
@@ -685,12 +883,14 @@ function frame(v, ask, { title, glyph, color }, children) {
         .w_full()
         .gap(8)
         .items_center()
-        .child(icon(glyph, 14, color))
+        // (Beside a heading of several lines the mark stays on the first.)
+        .when(wrap, el => el.items_start())
+        .child(wrap ? div().flex_none().pt(3).child(icon(glyph, 14, color)) : icon(glyph, 14, color))
         .child(
           div()
             .flex_1()
             .min_w(0)
-            .truncate()
+            .when(!wrap, el => el.truncate())
             .text_size(SIZE.text)
             .font_medium()
             .text_color(t.foreground)
@@ -876,7 +1076,8 @@ function questionCard(v, ask) {
       color: t.accent,
     },
     [
-      ...blocks,
+      scrollBox(v, `${v.key}-ask-${ask.id}`, v_flex().w_full().gap(8).children(blocks)),
+      v.asks.scrolls(`${v.key}-ask-${ask.id}`) ? scrollLine(v, `${v.key}-ask-${ask.id}`) : null,
       h_flex()
         .w_full()
         .gap(8)
@@ -892,7 +1093,7 @@ function questionCard(v, ask) {
             .text_color(t.dim)
             .child('Type in the box below for an answer of your own')
         ),
-    ]
+    ].filter(Boolean)
   );
 }
 
@@ -901,6 +1102,11 @@ function planCard(v, ask) {
   const plan = ask.request?.input?.plan ?? '';
   const choices = choicesOf(ask);
   const st = v.asks.state(ask);
+  // Two fifths of the pane, where the pane has that to give.
+  const most = Math.min(
+    Math.max(160, Math.round((v.size.height || 700) * 0.4)),
+    v.asks.room(`plan-${ask.id}`)
+  );
   return frame(
     v,
     ask,
@@ -913,29 +1119,28 @@ function planCard(v, ask) {
       div()
         .id(`${v.key}-plan-${ask.id}`)
         .w_full()
-        // Two fifths of the pane, where the pane has that to give.
-        .max_h(
-          Math.min(
-            Math.max(160, Math.round((v.size.height || 700) * 0.4)),
-            v.asks.room(`plan-${ask.id}`)
-          )
-        )
+        // (A height of its own where the plan is taller: only then it scrolls, see `scrollBox`.)
+        .when(v.asks.over(`plan-${ask.id}`, most), el => el.h(most))
+        .when(!v.asks.over(`plan-${ask.id}`, most), el => el.max_h(most))
         .overflow_y_scrollbar()
         .on_size_change((size, cx) => v.asks.sized(`plan-${ask.id}`, size.height, cx))
         .px(10)
-        .py(6)
         .rounded(8)
         .bg(t.background)
         .border_1()
         .border_color(t.line)
         .child(
           div()
+            .id(`${v.key}-plan-${ask.id}-text`)
+            .py(6)
+            .on_size_change((size, cx) => v.asks.filled(`plan-${ask.id}`, size.height, cx))
             .text_size(SIZE.text)
             .when(Boolean(v.prose), el => el.font_family(v.prose))
             .child(
               prose(v, `${v.key}-plan-md-${ask.id}`, plan)
             )
         ),
+      v.asks.scrolls(`plan-${ask.id}`) ? scrollLine(v, `plan-${ask.id}`) : null,
       h_flex()
         .w_full()
         .gap(8)
@@ -945,12 +1150,13 @@ function planCard(v, ask) {
             choiceButton(v, ask, choice, index, st.cursor === index)
           )
         ),
-    ]
+    ].filter(Boolean)
   );
 }
 
 export function askCard(v, ask) {
   const t = v.t;
+  v.asks.fit(ask);
   if (ask.kind === 'question') return questionCard(v, ask);
   if (ask.kind === 'plan') return planCard(v, ask);
   if (isForm(ask)) return formCard(v, ask);
@@ -970,11 +1176,13 @@ export function askCard(v, ask) {
           )
         ),
       // Said here because the box's own hint is hidden once there is text in it.
-      div()
-        .text_size(SIZE.tiny)
-        .text_color(t.dim)
-        .child('Text in the box, then Enter, denies with those words.'),
-    ]);
+      v.asks.snug
+        ? null
+        : div()
+            .text_size(SIZE.tiny)
+            .text_color(t.dim)
+            .child('Text in the box, then Enter, denies with those words.'),
+    ].filter(Boolean));
   }
   const req = ask.request ?? {};
   const title =
@@ -1019,7 +1227,10 @@ export const FRESH_MS = 600;
 
 const KEEP = 40; // px of the conversation that stay in view over a card
 const LEAST = 69; // a card's body is never lower than this: three lines
+const SNUG = 50; // or this, in a pane too short for the card: two lines
 const AROUND = 190; // what a card is tall beside its body, until the kit said its sizes
+const HEAD = 34; // the pane's header (main.js `header`)
+const STAYS = 8; // px more than a whole card needs before a snug one is drawn whole again
 
 // What the open cards hold, whether one has the keyboard, and what a click or a key on one
 // does. The pane keeps one, beside its Composer and its Agent: `view` is the pane.
@@ -1029,7 +1240,11 @@ export class Asks {
     this.held = new Map(); // ask id → what its card holds (see `state`)
     this.handle = cx.focus_handle(); // focused while a card has the keyboard
     this.met = null; // the ask whose arrival was decided on
-    this.body = null; // the body of the card on show, as last drawn: { id, height }
+    this.body = null; // the body of the card on show, as last drawn: { id, height, inner }
+    this.card = null; // the card on show, as last drawn: { id, height }
+    this.on = null; // the ask of the card on show
+    this.snug = false; // the pane is too short for it as it is: see `fit`
+    this.whole = null; // what the card on show is tall beside its body, when not snug
   }
 
   get session() {
@@ -1073,25 +1288,87 @@ export class Asks {
       }
   }
 
-  // How tall the body of a card may be drawn (the command, the diff, the plan), so that a
-  // card with much to show leaves the text box under it on screen: as tall as it was last
-  // drawn, plus what the conversation over the card has to spare beyond KEEP px (the kit
-  // says both sizes after each layout). A card that stands over the pane's top edge has
-  // left the conversation nothing, and how far over it stands nobody says: its body
-  // steps down until the conversation has its KEEP px again. Before the first layout of a
-  // card, by what the conversation had and a guess at the card's other parts.
+  // How tall the body of a card may be drawn (the command, the diff, the plan, the
+  // questions, a form's fields), so that a card with much to show leaves the text box
+  // under it on screen: as tall as it was last drawn, plus what the pane has to spare
+  // (`spare`) beyond KEEP px of the conversation (the kit says the sizes after each
+  // layout). A card that stands over the pane's edge has left the conversation nothing:
+  // its body steps back by as much as it stands over. Before the first layout of a card,
+  // by what the conversation had and a guess at the card's other parts.
   room(id) {
-    const v = this.v;
-    const view = v.viewH ?? Math.max(0, (v.size.height || 700) - 150);
-    if (this.body?.id !== id) return Math.max(LEAST, Math.round(view - AROUND - KEEP));
-    return Math.max(LEAST, Math.round(this.body.height + (view >= 1 ? view : -KEEP) - KEEP));
+    const least = this.snug ? SNUG : LEAST;
+    const spare = this.spare();
+    if (this.body?.id !== id || this.body.height === null)
+      return Math.max(least, Math.round((spare ?? 0) - AROUND - KEEP));
+    // (Nobody said by how much the card stands over the edge: down in steps.)
+    if (spare === null) return Math.max(least, Math.round(this.body.height - 2 * KEEP));
+    // A snug card keeps nothing of the conversation in view: there is none to keep.
+    return Math.max(least, Math.round(this.body.height + spare - (this.snug ? 0 : KEEP)));
   }
 
-  // The kit says how tall a card's body was drawn.
+  // What the pane has to spare over the card and the box: the height the conversation
+  // got, or, where they stand over the pane's edge (the conversation got 0 px), by how
+  // much, below zero: the kit says how tall they are together (`underH`). Null where it
+  // has not.
+  spare() {
+    const v = this.v;
+    const view = v.viewH ?? Math.max(0, (v.size.height || 700) - 150);
+    if (view >= 1) return view;
+    return v.underH > 0 && v.size.height > 0
+      ? Math.min(0, v.size.height - HEAD - v.underH)
+      : null;
+  }
+
+  // Called when a card is drawn: whether the pane is too short for it as it is, with its
+  // body at its lowest. Then the card is drawn snug: less air, no description and no hint,
+  // a body of two lines at least (`SNUG`), so that its buttons and the box under it stay
+  // on screen. By the sizes the kit said of the card as it stands; a snug card is whole
+  // again when the pane has what the whole one was tall, and a little more (`STAYS`).
+  fit(ask) {
+    if (this.on !== ask.id) {
+      // Another card: what the kit said of the one before is not its size.
+      Object.assign(this, { on: ask.id, body: null, card: null, snug: false, whole: null });
+    }
+    const spare = this.spare();
+    if (this.card?.id !== ask.id || spare === null) return this.snug;
+    const body = this.body?.height ?? null;
+    const around = this.card.height - (body ?? 0);
+    if (!this.snug) this.whole = around;
+    const needs = (this.whole ?? around) + (body === null ? 0 : LEAST);
+    this.snug = this.card.height + spare < needs + (this.snug ? STAYS : 0);
+    return this.snug;
+  }
+
+  // The kit says how tall the card was drawn.
+  framed(id, height, cx) {
+    if (this.card?.id === id && this.card.height === height) return;
+    this.card = { id, height };
+    cx.notify();
+  }
+
+  // The kit says how tall a card's body was drawn,
   sized(id, height, cx) {
     if (this.body?.id === id && this.body.height === height) return;
-    this.body = { id, height };
+    this.body = { id, height, inner: this.body?.id === id ? this.body.inner : null };
     cx.notify();
+  }
+
+  // and how tall what is in it is.
+  filled(id, inner, cx) {
+    if (this.body?.id === id && this.body.inner === inner) return;
+    this.body = { id, height: this.body?.id === id ? this.body.height : null, inner };
+    cx.notify();
+  }
+
+  // Whether what is in the body was drawn taller than `room`.
+  over(id, room) {
+    return this.body?.id === id && this.body.inner !== null && this.body.inner > room;
+  }
+
+  // Whether the body holds more than shows of it: it scrolls, and the card says so.
+  scrolls(id) {
+    const body = this.body;
+    return body?.id === id && body.inner !== null && body.height !== null && body.inner > body.height + 1;
   }
 
   // Decided once, when the card arrives: it takes the keyboard only where the pane lets

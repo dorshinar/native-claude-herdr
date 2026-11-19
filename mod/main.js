@@ -858,7 +858,8 @@ export default class MyClaude extends View {
       })),
       sheet: this.sheet?.what ?? null,
       keyboard: this.hasKeyboard(),
-      size: { ...this.size, view: this.viewH ?? null },
+      size: { ...this.size, view: this.viewH ?? null, under: this.underH ?? null },
+      card: { ...this.asks.card, body: this.asks.body, snug: this.asks.snug },
       perf: this.perf,
       views: this.rows.report(),
       prose: this.prose,
@@ -2150,11 +2151,19 @@ export default class MyClaude extends View {
       )
       .child(
         h_flex()
+          .id(`${this.key}-under`)
           .w_full()
           .flex_none()
           .justify_center()
           .px(12)
           .pb(10)
+          // How tall the card, the lists and the box are together: a card is bound by
+          // what the pane has beside them (asks.js `spare`).
+          .on_size_change((size, cx) => {
+            if (size.height === this.underH) return;
+            this.underH = size.height;
+            if (ask) cx.notify();
+          })
           .child(
             v_flex()
               .w_full()

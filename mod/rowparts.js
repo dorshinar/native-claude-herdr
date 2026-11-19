@@ -45,6 +45,7 @@ export const CAPS = {
   userHead: 12, // to this many
   notice: 40, // lines of a plugin's note
   card: 24, // lines of what a permission card asks about, before "show more"
+  cardLine: 240, // characters of one line on a card: a longer line counts as several
   cardDiff: 18, // and of a diff on one
   cardPage: 100, // lines an opened card draws at a time: the others by "earlier" and "later"
   cardPieces: 1500, // coloured pieces a card draws in a frame: a page with more is plain

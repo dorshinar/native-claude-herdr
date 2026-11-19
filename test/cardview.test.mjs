@@ -245,7 +245,8 @@ test('a long line is shown to its end: it breaks on the card, it is not cut at t
         el.calls.some(([name, args]) => name === 'child' && typeof args[0] === 'string' && args[0].includes(text))
       )
       .map(el => el.calls.some(([name]) => name === 'whitespace_nowrap'));
-  const long = 'x'.repeat(300);
+  // (Under the length at which a card draws a line as several rows: cardseen.test.mjs.)
+  const long = 'x'.repeat(200);
   const command = await card({ tool_name: 'Bash', input: { command: `run --flag=${long}` } });
   assert.equal(kept(command, long).length > 0, true, 'the long piece is drawn');
   assert.deepEqual(kept(command, long).filter(Boolean), []);

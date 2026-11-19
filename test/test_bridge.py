@@ -3014,7 +3014,7 @@ class GitWhereNobodySaidYes(unittest.TestCase):
         # The daemon lists where its Claude Code runs: the person said yes there.
         d, _ = running("p3g2", cwd=repo)
         lists = []
-        with mock.patch.object(bridge, "list_files", lambda *args: lists.append(args)):
+        with mock.patch.object(bridge, "files_raw", lambda *args: lists.append(args)):
             d.on_message({"type": "result", "subtype": "success"})
             self.assertTrue(until(lambda: lists))
         self.assertEqual(lists[0], (repo, 30, True))

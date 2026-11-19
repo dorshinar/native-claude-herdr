@@ -178,7 +178,7 @@ export class Keyboard {
         at.pane === this.paneId &&
         ![...OPEN].some(other => other !== this && other.held())
       );
-    const tab = this.v.p?.tab;
+    const tab = this.v.p.tab;
     if (!tab || at.tab !== tab) return false;
     const native = panes().filter(x => x.mod === MOD && x.tab === tab);
     return native.length === 1 && native[0].pane === at.pane;

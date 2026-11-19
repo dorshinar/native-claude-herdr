@@ -62,7 +62,7 @@ export function stepRows(toolId, steps, last = false) {
 // What the sheet keeps of agents' earlier steps: by the name of the agent's steps (`ids`),
 // for one conversation. Another conversation in the pane starts with none.
 function shelf(v) {
-  const kept = v.kept?.tasks;
+  const kept = v.kept.tasks;
   if (!kept) return null;
   const session = v.session.state.session.id ?? null;
   if (kept.earlier?.session !== session)

@@ -307,7 +307,7 @@ function tailOpen(v, more, total) {
   const name = more.id;
   const mark = `${name}:tail`;
   const kept = isOpen(v, name, false);
-  if (!v.pos?.following || (v.open.has(name) && kept !== isOpen(v, mark, null))) return;
+  if (!v.pos.following || (v.open.has(name) && kept !== isOpen(v, mark, null))) return;
   const to = pagesFor(more, total - 1);
   keepRoom(v, name, more, to);
   v.open.set(name, to);

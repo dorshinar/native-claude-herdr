@@ -53,7 +53,7 @@ export function openSheet(v, what, state, cx) {
   const sheet = {
     what,
     pick: 0,
-    kept: ((v.kept ??= {})[what] ??= {}),
+    kept: (v.kept[what] ??= {}),
     shownAt: Date.now(),
     ...state,
   };

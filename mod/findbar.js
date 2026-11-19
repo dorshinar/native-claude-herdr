@@ -328,7 +328,7 @@ export function bringRow(v, cx, row) {
   if (run) v.open.set(run.id, true);
   // (What was unfolded: the rows' own views are told now, not a frame late. The scroll
   // is told by `goTo` below, which sets all that `userScrolled` would.)
-  v.rows?.refresh();
+  v.rows.refresh();
   v.goal = {
     want: {
       row: top.id,

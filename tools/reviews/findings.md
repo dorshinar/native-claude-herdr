@@ -409,7 +409,7 @@ Seen only in the sandbox or on the Mac (no node or python test covers): the hop 
 
 ## Left by the tidy fixer
 [x] 3T1 in a 331 px pane the card's body stops at three lines and the box's control row is still cut; question and form cards are not bound to the room that is left
-[ ] 3T2 after a click on the transcript no handle of the pane has focus, so hasKeyboard() is false and a bound `mode` key is refused → a click in the pane leaves the keyboard with the pane (rootFocus), and hasKeyboard counts it
+[x] 3T2 (with 3K5: a click on the transcript leaves the keyboard with the pane) after a click on the transcript no handle of the pane has focus, so hasKeyboard() is false and a bound `mode` key is refused → a click in the pane leaves the keyboard with the pane (rootFocus), and hasKeyboard counts it
 [x] 3T3 mod/findbar.js keeps its own findKeystroke() and bindings (a test holds it equal to the table) → read the table; hand-made plurals and base names remain in transcript.js:492, rowparts.js:595, findbar.js:418
 [x] 3T4 a key bound to `my-claude.send` refuses any text starting with "/" or "!", Claude Code's own commands included (/compact): right for a program, a surprise for a person's key → say it in MORNING; PLAN.md:41 should name KEYS
 Facts: nextCommand() gives a bare string; a broadcast `focus` ends in the pane the app has in front (pane.go sends focus to one copy only); printable key-downs reach the root's on_key_down even with focus in the textarea; set_value fires no change; an overflowed flex view reports height 0; a local command's output arrives live as an assistant message with model <synthetic> plus local_command_run, under the same uuid as the file's system/local_command; scripted `answer` is gone (a bound key finds the card's own handler).
@@ -420,7 +420,7 @@ Facts: nextCommand() gives a bare string; a broadcast `focus` ends in the pane t
 Facts: pane render on 40 diffs 24 ms -> 2 ms, idle 13 -> 1 ms; a view is made and released outside a frame; mounting a released view fails the whole frame; merged cardBox keeps tidy's room limit (max_h, on_size_change) with the shared pager and a window of 22 lines.
 
 ## Left by the agents fixer, pass 3 (merged; 3A1-3A10 done; tests in test/agent3.test.mjs, standin.test.mjs, test_standin_clean.py)
-[ ] 3G1 Herdr drops keys typed during a tab's first frame after an agent jump (about 50 ms, 1-3 characters at xdotool speed); only my-composer's hidden box catches them, and only where the block is last: in native-first tabs (block first, so a jump lands in the pressed pane: AG1) the offered patch saves nothing; unpatched the loss is the same in both orders -> a limit of the app: say so in MORNING
+[-] 3G1 (the app's own limit; said in MORNING under the agent's known gaps) Herdr drops keys typed during a tab's first frame after an agent jump (about 50 ms, 1-3 characters at xdotool speed); only my-composer's hidden box catches them, and only where the block is last: in native-first tabs (block first, so a jump lands in the pressed pane: AG1) the offered patch saves nothing; unpatched the loss is the same in both orders -> a limit of the app: say so in MORNING
 [x] 3G2 after `/agent on`, a pane whose tab was not shown since the app started is listed only once shown
 [x] 3G3 one machine's switch (core document `my-claude`, written by tools/standin-clean.py) turns the stand-ins off for the whole app, not for that machine
 [x] 3G4 (as far as it goes: a pane alone in its tab has its block last, so its left edge is where every tab's is; first of several panes the block stays first and the gap is left: the gap is the frame's space between panes, only `hidden` removes it, and a hidden agent is never looked at) the zero-size block's gap is on the left where the block is first
@@ -551,7 +551,7 @@ For the person: a row draws about 6,000 kit calls unasked; past that a block sho
 ## Left by the stand-in fixer, wave 2 (agents4, merged: 3H4 3G2 3G3 3G4 3X6, 23 of its 28 mutation rows; agent.js 1,111 -> 859 lines, new modules agentkeys.js, agentswitch.js, agentlists.js, agentabsent.js)
 [ ] 3J1 the app keeps one mod store per set of props, so a pane with props cannot stand for panes opened without (those share one); main.js's comment at the pane's identity says otherwise; a pane without props that was never shown gets no stand-in until shown
 [x] 3J2 test/agent.test.mjs and agent3.test.mjs still carry copies of pane() / absent() (test/stubs/agents.mjs has the shared ones)
-[ ] 3J3 documents: PLAN's file table (the four new modules), FEATURES, MORNING, LOG
+[x] 3J3 documents: PLAN's file table (the four new modules), FEATURES, MORNING, LOG
 Found and fixed by it: the watch ended at once for a block that was only moved (listed before the write): it ends when the app lists the tab anew with the block.
 Facts: `hc server status` starts a stopped core; `hc machine add --via 'sh -c' --name far --session X` gives a second machine on one box.
 

@@ -22,32 +22,46 @@ const line = (v, d) => {
 test('nothing is written before the log has been read to its end, then once', async () => {
   farSide({});
   const { v } = await realPane();
-  v.session.at('reading the log', true);
-  assert.equal(v.opening(), null, 'nothing read yet');
-  line(v, { type: 'spawn', argv: [] });
+  const session = v.session;
+  session.snapshotAt = 0;
+  session.at('snapshot', true);
+  assert.equal(v.opening(), null, "the log's start has not arrived");
+  // It arrives, and the log holds more than one answer.
   globalThis.__held.now += 700;
-  assert.equal(v.opening(), null, 'the start of the log is still on its way');
-  assert.equal(v.marks.first, globalThis.__held.now);
-  v.session.at('reading on', false);
-  v.session.behind = true;
+  line(v, { type: 'spawn', argv: [] });
+  session.snapshotAt = globalThis.__held.now;
+  session.behind = true;
   assert.equal(v.opening(), null, 'the log holds more than was read');
-  v.session.behind = false;
+  assert.equal(v.marks.first, session.snapshotAt);
+  session.at('stream');
+  session.behind = false;
   globalThis.__held.now += 300;
   const said = v.opening();
   assert.equal(said.end - said.first, 300);
   assert.ok(said.made <= said.started && said.started <= said.first);
   assert.deepEqual(
     said.phases.map(p => p[0]),
-    ['reading the log', 'reading on']
+    ['snapshot', 'stream']
   );
   assert.equal(said.lines, 1);
   assert.equal(v.opening(), null, 'once');
+});
+
+test('a log nobody writes is at its end with its first answer, whatever the phase says', async () => {
+  farSide({});
+  const { v } = await realPane();
+  // (As the loop leaves it for a conversation that sleeps: transport.js `run`.)
+  v.session.at('snapshot', true);
+  line(v, { type: 'spawn', argv: [] });
+  v.session.snapshotAt = globalThis.__held.now;
+  assert.ok(v.opening());
 });
 
 test('while the link is down the opening is not over', async () => {
   farSide({});
   const { v } = await realPane();
   line(v, { type: 'spawn', argv: [] });
+  v.session.snapshotAt = globalThis.__held.now;
   v.session.link = 'offline';
   assert.equal(v.opening(), null);
   v.session.link = 'stopped';

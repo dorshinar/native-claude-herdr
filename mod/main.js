@@ -771,9 +771,10 @@ export default class MyClaude extends View {
     const marks = this.marks;
     const session = this.session;
     if (marks.end || this.p?.fixture || checking()) return null;
-    if (session.state.seq && !marks.first) marks.first = Date.now();
-    if (!marks.first || session.firstRead || session.behind) return null;
-    if (session.link !== 'live' && session.link !== 'stopped') return null;
+    // (`snapshotAt`: when the log's start arrived; `behind`: the log holds more.)
+    if (!session.snapshotAt) return null;
+    marks.first ??= session.snapshotAt;
+    if (session.behind || (session.link !== 'live' && session.link !== 'stopped')) return null;
     marks.end = Date.now();
     const said = { ...marks, phases: session.phases, bytes: session.offset, lines: session.state.seq };
     const folder = `${appHome()}/data/${MOD}`;

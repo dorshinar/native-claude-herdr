@@ -165,6 +165,7 @@ class Budget {
 
   // Nothing left for what shows by itself: what a row would open by itself stays closed.
   get spent() {
+    if (this.own > 0 && this.all <= 0) this.capped = true;
     return this.own <= 0 || this.all <= 0;
   }
 
@@ -2430,24 +2431,36 @@ function foldLine(v, rows, run, open) {
     .child(div().flex_1().min_w(0).truncate().child(what));
 }
 
-const ALWAYS = 6; // rows drawn whatever they cost
+// What the rows a frame of the pane draws itself may cost, all together, in calls of the
+// kit: what one row may. `cut`: how many frames in a row the kit cut short before this
+// one: each try has half of what the one before had.
+export const frameCalls = (cut = 0) => CAPS.row >> Math.min(cut, 3);
+const LEAST = CAPS.row / 8; // what a row is drawn with at the least
 
 // The app gives a view about 50 ms to describe itself and interrupts one that takes longer,
-// so the transcript is drawn from its newest row backwards until `budget` ms are spent or
-// `limit` rows are in. Runs of quiet steps in finished turns are folded into one line.
+// so the transcript is drawn from its newest row backwards until `budget` ms are spent,
+// what the rows it draws itself cost is `calls` (in calls of the kit, by the rows' own
+// count: `Budget`), or `limit` rows are in. A frame that is over stops once it has drawn
+// one row anew: each frame gets somewhere, and the next goes on from there. (It drew six
+// rows whatever they cost, each up to what a row may: where no row had a view yet, at a
+// start or after the mod was loaded again, six heavy rows were a frame of 37,000 calls,
+// which the kit cut short, and the one after it, with fewer rows, as well.)
+// Runs of quiet steps in finished turns are folded into one line.
 // No row before `floor` is drawn: a run that begins before it is not folded, its steps
 // from `floor` on are drawn one by one. Returns { elements (oldest first), from: the index
 // of the first row drawn, cut: the budget ended it }.
 // `views`: the rows' own views (rowviews.js). A row that has one is that view in this
 // frame, and costs it nothing; one the pane draws itself here has its view from the next.
-export function recentRows(v, rows, { limit, budget, floor = 0, views = null }) {
+export function recentRows(v, rows, { limit, budget, floor = 0, views = null, calls = Infinity }) {
   const began = Date.now();
   const built = [];
   const { endsAt, startsAt } = folded(rows, changes(v));
   let from = rows.length;
   let cut = false;
+  let left = calls;
+  let anew = 0; // rows this frame drew that have their own view from the next on
   for (let i = rows.length - 1; i >= floor && built.length < limit; i -= 1) {
-    if (built.length >= ALWAYS && Date.now() - began > budget) {
+    if (anew > 0 && (Date.now() - began > budget || left <= 0)) {
       cut = true;
       break;
     }
@@ -2460,8 +2473,16 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null }) 
     }
     let el = views?.mount(rows[i]) ?? null;
     if (!el) {
-      el = rowOrError(v, rows[i]);
-      if (el) views?.want(rows[i]);
+      const paid = rowBudget(Math.max(left, LEAST));
+      el = rowOrError(v, rows[i], paid);
+      // What is left of the frame's sum cut the row short: it is not shown so. It is the
+      // first row of the next frame, with all a row has.
+      if (paid.capped && anew > 0) {
+        cut = true;
+        break;
+      }
+      left -= paid.cost + CAPS.head;
+      if (el && (views?.want(rows[i]) ?? true)) anew += 1;
     }
     from = i;
     if (el) built.push({ row: rows[i], el });

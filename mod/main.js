@@ -65,7 +65,7 @@ import { Opens, Rows } from './rowviews.js';
 import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
 import { closeSheet, openSheet, sheetTick, sheetVeil } from './sheet.js';
-import { recentRows, userBubble } from './transcript.js';
+import { frameCalls, recentRows, userBubble } from './transcript.js';
 import {
   BACK_BY_MESSAGE,
   MOD,
@@ -202,12 +202,14 @@ export default class MyClaude extends View {
       // about 50 ms, and the first frame under load can take longer; no `finally` of it
       // runs). The app then says "This view could not be re-rendered" over a pane that
       // may be blank, and nothing in the frame asked for another: it stayed so until
-      // something else drew it. It is drawn again, with fewer rows, three times at most.
+      // something else drew it. It is drawn again, with fewer rows and half of what it
+      // may draw of rows that have no view yet (`lean`), three times at most.
       if (this.framing) {
         this.framing = false;
         this.cutFrames = (this.cutFrames ?? 0) + 1;
         if (this.cutFrames <= 3) {
           this.pos.tighten();
+          this.lean = (this.lean ?? 0) + 1;
           cx.notify();
         }
       }
@@ -2109,8 +2111,11 @@ export default class MyClaude extends View {
       budget: BUDGET_MS,
       floor,
       views,
+      calls: frameCalls(this.lean),
     });
     views.end(cx);
+    // Every row it holds is drawn: the next row that comes is drawn with all a frame has.
+    if (!view.cut) this.lean = 0;
     const rows = view.elements;
     const from = view.from;
     // A frame its time cut short is given a few more: what the rows derive is kept, so the

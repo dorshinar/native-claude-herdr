@@ -41,7 +41,7 @@ import { SIZE, alpha, icon, iconButton } from './ui.js';
 
 const BAR = 'MyClaudeFind'; // the key context of the bar's field
 const SLICE_MS = 8; // of reading rows at a time, so a long conversation does not hold up the pane
-const NEAR = 5; // rows below the row a window starts at: with it, the six recentRows always draws
+const NEAR = 5; // rows below the row a window starts at: few enough to be drawn in a frame or two
 const AFTER = 15; // and when a frame has the time for them
 const HEAVY_MS = 12; // a frame that took longer has no time to spare for more rows
 const LOOKS = 12; // frames spent on bringing one row into sight at most

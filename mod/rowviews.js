@@ -196,8 +196,11 @@ export class Rows {
   }
 
   // The pane drew `row` itself in this frame: it has a view of its own from the next.
+  // False for a row that stays the pane's to draw.
   want(row) {
-    if (this.holding && !this.plain(row)) this.wanted.push(row);
+    if (!this.holding || this.plain(row)) return false;
+    this.wanted.push(row);
+    return true;
   }
 
   // The frame's rows are described: `tend` comes after it when there is something to do.

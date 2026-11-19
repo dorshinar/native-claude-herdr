@@ -916,6 +916,18 @@ def headless(args):
         and "--permission-prompt-tool" in args
 
 
+# This file by its base name: as it is in the mod's folder, and as the pane installs it
+# (bridge_<hash>.py; an earlier build wrote bridge-<hash>.py).
+BRIDGE_FILE = re.compile(r"bridge([-_][0-9a-f]+)?\.py")
+
+
+def pane_daemon(args):
+    """Whether a command line is a pane's daemon, of whatever slot: this file, told to
+    `serve` (the line cmd_ensure names; "serve" alone is herdr-core's word too), or told
+    to start the daemon itself, which keeps that line (`ensure --spawn`)."""
+    return ("serve" in args or "--spawn" in args) and any(BRIDGE_FILE.fullmatch(os.path.basename(a)) for a in args)
+
+
 def holder_of(session_id):
     """A Claude Code of this user that has this conversation open, as (pid, arguments):
     one in a terminal (`claude --resume ID`, as /terminal starts it or the person did),
@@ -2470,7 +2482,7 @@ class Daemon:
         # One whose daemon lives is another slot's (the number was used again): what a
         # killed daemon left belongs to nobody.
         up = parents_of(pid) or []
-        if up and "serve" in arguments_of(up[0]):
+        if up and pane_daemon(arguments_of(up[0])):
             return
         self.say("ending the Claude Code the daemon before left running (pid %d)" % pid)
         for sig, patience in ((signal.SIGTERM, 3.0), (signal.SIGKILL, 2.0)):
@@ -3642,6 +3654,16 @@ class Daemon:
         A caller that is gone already is refused too: a sender waits for its answer, and
         of one that left nothing can be read any more.
 
+        Another pane's family on this machine is refused the same way: a caller with any
+        pane's daemon among its parents, or a Claude Code as a daemon starts it (each
+        known by its command line: see pane_daemon, headless). A command of pane A's
+        Claude Code passed pane B's check, and what B's daemon then ran for it (a "!"
+        command) passed A's: it could answer A's cards. Not held against a caller: a
+        parent that this daemon has itself. A Herdr that was started from inside a pane
+        (a sandbox for testing this program) has the outer pane's daemon above its
+        daemons and above every sender of its panes alike; what the outer Claude Code
+        runs besides has that Claude Code among its parents, which such a daemon has not.
+
         What this stops, and what it does not. On Linux the daemon has what its
         descendants leave behind handed to itself (adopt_orphans), so a child left
         running with `&`, or one that forked twice to be rid of its parent, still leads
@@ -3664,9 +3686,12 @@ class Daemon:
             return True
         if pid == os.getpid():
             return False
+        # (Where there is no /proc, `ps` is asked once, for the caller's parents and this
+        # daemon's own.)
+        read = parent_pid if os.path.exists("/proc/self/stat") else ps_parents().get
         watch = peer_handle(conn)
         try:
-            parents = parents_of(pid)
+            parents = parents_of(pid, read)
             # Still the process that connected, not another that got its number since.
             if parents is None or (watch is not None and ended(watch)):
                 return True
@@ -3676,6 +3701,10 @@ class Daemon:
         mine = [os.getpid()] + ([proc.pid] if proc and proc.poll() is None else [])
         if any(p in parents for p in mine):
             return True
+        own = parents_of(os.getpid(), read) or []
+        for line in (arguments_of(p) for p in parents if p not in own):
+            if pane_daemon(line) or headless(line):
+                return True
         if not proc or proc.poll() is not None:
             return False
         try:
@@ -3696,7 +3725,7 @@ class Daemon:
             cmd = json.loads(buf.decode("utf-8"))
             try:
                 if cmd.get("op") != "status" and self.from_claude(conn):
-                    reply = {"ok": False, "error": "refused: this session's own process may not drive its pane's daemon"}
+                    reply = {"ok": False, "error": "refused: what Claude Code or a pane's helper started may not drive a pane"}
                 else:
                     reply = self.handle(cmd)
             except Exception as e:

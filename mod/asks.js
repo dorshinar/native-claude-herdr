@@ -25,6 +25,7 @@ import { GOES_ON, codeLines, diffRuns, diffView, pagedBlock, sliceOf } from './t
 import {
   SIZE,
   alpha,
+  focusSoon,
   icon,
   paneHeight,
   ported as inPort,
@@ -354,9 +355,8 @@ function formCard(v, ask) {
           .cursor_text()
           .on_mouse_down('left', (_e, cx) => {
             cx.stop_propagation();
-            input.focus();
             // The card takes the keyboard when the click ends: the field takes it back.
-            cx.timer.after(40, () => input.focus());
+            focusSoon(cx, input);
           })
           .child(
             Input.new(input)
@@ -547,7 +547,7 @@ function ported(v, name, area, content) {
         el.child(div().id(`${name}:to`).absolute().top(to.top).left(0).w(1).h(to.height))
       )
       .child(content),
-    (kind, at, _e, cx) => kind === 'grab' || v.asks.looked(name, at, cx)
+    (_kind, at, _e, cx) => v.asks.looked(name, at, cx)
   );
 }
 

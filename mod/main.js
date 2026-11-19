@@ -2246,29 +2246,32 @@ export default class MyClaude extends View {
     const add = (key, el, row = null) => kids.push({ key, row, el });
     const top = (more = 0) => div().id(`${this.key}-top`).w_full().h(16 + more).flex_none();
     add('top', top());
-    if (from > 0)
-      add(
-        'earlier',
-        wrap(
-          h_flex()
-            .id(`${this.key}-earlier`)
-            .w_full()
-            .h(28)
-            .mb(8)
-            .justify_center()
-            .items_center()
-            .rounded(6)
-            .cursor_pointer()
-            .text_size(SIZE.tiny)
-            .text_color(t.muted)
-            .hover(st => st.bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => {
-              pos.page('earlier');
-              cx.notify();
-            })
-            .child(div().child(`Show earlier (${from} more)`))
-        )
+    // The line over the rows that are drawn and the one under them (`way`: 'earlier' or
+    // 'later'): a click moves the window of rows a page that way.
+    const pager = (way, words) =>
+      wrap(
+        h_flex()
+          .id(`${this.key}-${way}`)
+          .w_full()
+          .h(28)
+          .when(way === 'earlier', el => el.mb(8))
+          .when(way === 'later', el => el.mt(10))
+          .justify_center()
+          .items_center()
+          .rounded(6)
+          .cursor_pointer()
+          .text_size(SIZE.tiny)
+          .text_color(t.muted)
+          .hover(st => st.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => {
+            pos.page(way);
+            cx.notify();
+          })
+          .child(div().child(words))
       );
+    // The conversation's last child: the room under its end.
+    const endLine = height => div().id(`${this.key}-end`).w_full().h(height).flex_none();
+    if (from > 0) add('earlier', pager('earlier', `Show earlier (${from} more)`));
     if (s.history.loading)
       add(
         'loading',
@@ -2341,39 +2344,13 @@ export default class MyClaude extends View {
             )
         )
       );
-    if (pos.skip > 0)
-      add(
-        'later',
-        wrap(
-          h_flex()
-            .id(`${this.key}-later`)
-            .w_full()
-            .h(28)
-            .mt(10)
-            .justify_center()
-            .items_center()
-            .rounded(6)
-            .cursor_pointer()
-            .text_size(SIZE.tiny)
-            .text_color(t.muted)
-            .hover(st => st.bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => {
-              pos.page('later');
-              cx.notify();
-            })
-            .child(div().child(`Show later (${pos.skip} newer)`))
-        )
-      );
+    if (pos.skip > 0) add('later', pager('later', `Show later (${pos.skip} newer)`));
     if (working && !pos.skip) add('working', wrap(working));
     // An element has one place: with nothing said yet the note goes under the greeting.
     if (stopped && !empty) add('stopped', wrap(stopped));
     add(
       'end',
-      div()
-        .id(`${this.key}-end`)
-        .w_full()
-        .h(pos.endHeight(tall))
-        .flex_none()
+      endLine(pos.endHeight(tall))
         // A drag of the scrollbar says nothing while it lasts; its press is one outside
         // every child of the scroll area. Any other press is a look at where the view is
         // (the button of a drag may have been let go where the pane does not hear it).
@@ -2394,7 +2371,7 @@ export default class MyClaude extends View {
               .child(this.emptyState(t))
               .when(Boolean(stopped), el => el.child(wrap(stopped))),
           },
-          { key: 'end', row: null, el: div().id(`${this.key}-end`).w_full().h(1).flex_none() },
+          { key: 'end', row: null, el: endLine(1) },
         ]
       : kids;
     const endIndex = shownKids.length - 1;

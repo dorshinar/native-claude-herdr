@@ -37,7 +37,7 @@ import { plural } from './format.js';
 import { CAPS, ids as names, pagesOpen } from './rowparts.js';
 import { isBusy } from './store.js';
 import { changes, foldRuns, turnFooter } from './transcript.js';
-import { SIZE, alpha, icon, iconButton } from './ui.js';
+import { SIZE, alpha, focusSoon, icon, iconButton } from './ui.js';
 
 const BAR = 'MyClaudeFind'; // the key context of the bar's field
 const SLICE_MS = 8; // of reading rows at a time, so a long conversation does not hold up the pane
@@ -109,10 +109,7 @@ export function openFind(v, cx, text) {
   if (typed !== v.find.query)
     runFind(v, cx, text === undefined ? 'quiet' : 'go');
   input.set_selected_range({ start: 0, end: typed.length });
-  input.focus();
-  cx.timer.after(40, () => {
-    if (v.find) input.focus();
-  });
+  focusSoon(cx, input, () => Boolean(v.find));
   cx.notify();
 }
 
@@ -483,10 +480,7 @@ export function findBar(v, t) {
         // The click is the field's own: the pane around it would take the keyboard.
         .on_mouse_down('left', (_e, cx) => {
           cx.stop_propagation();
-          f.input.focus();
-          cx.timer.after(40, () => {
-            if (v.find === f) f.input.focus();
-          });
+          focusSoon(cx, f.input, () => v.find === f);
         })
         .child(
           Input.new(f.input)

@@ -165,6 +165,10 @@ test('a press on the scrollbar of "Background work" puts the list in the person\
   assert.equal(follows(v), false, 'while the thumb is held');
   cx.elapse(1000);
   assert.equal(follows(v), false, 'a second into the drag');
+  // (The press itself, should the list hear it too, says the end is in view: it is, and
+  // the thumb is held there.)
+  point(v, cx, 'on_mouse_down', 600);
+  assert.equal(follows(v), false, 'whatever the press says');
   // Let go up the list: the view stays the person's.
   point(v, cx, 'on_mouse_up', 200);
   assert.equal(follows(v), false);
@@ -172,6 +176,15 @@ test('a press on the scrollbar of "Background work" puts the list in the person\
   pressOut(v, cx, 595);
   point(v, cx, 'on_mouse_up', 598);
   assert.equal(follows(v), true);
+  // Held and let go where it stands, at the end: the same, at once.
+  pressOut(v, cx, 595);
+  assert.equal(follows(v), false);
+  point(v, cx, 'on_mouse_up', 598);
+  assert.equal(follows(v), true);
+  // The drag is over: a pointer that passes while the list is short of its end for a
+  // moment (text grew after its frame) changes nothing again.
+  point(v, cx, 'on_mouse_move', 540);
+  assert.equal(follows(v), true, 'a move after the drag is only a move');
   // Held, and let go where the list does not hear it (outside the sheet), at the end:
   // the next move of the pointer over the list says so.
   pressOut(v, cx, 595);
@@ -236,9 +249,12 @@ test('scrolled up on a running agent, the steps the person reads stay: what come
     [Math.min(...numbered(v)), Math.max(...numbered(v))],
     [5, 19]
   );
-  // The wheel goes up: the view is the person's.
+  // The wheel goes up: the view is the person's, and a frame is asked for (which holds
+  // the steps where they are).
+  const asked = cx.notified;
   point(v, cx, 'on_scroll_wheel', 600, { delta: { y: 300 } });
   assert.equal(v.kept.tasks.follow, false);
+  assert.ok(cx.notified > asked, 'a frame for it');
   const read = numbered(v);
   // Three steps more arrive. (The window of the last fifteen moved on with each: the
   // step being read went away under the eye.)

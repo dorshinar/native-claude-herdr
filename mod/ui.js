@@ -121,6 +121,17 @@ export const roomy = (el, room, tall) =>
     .when(!tall, e => e.max_h(room))
     .overflow_y_scrollbar();
 
+// The keyboard to a field (anything with `focus()`: a native input, the text box): now,
+// and again a moment later. What is drawn or ends in between takes it away: the click
+// that asked for it ends on the pane around the field, and a field is drawn again in the
+// frame that follows. `still`: whether it is still wanted by then.
+export function focusSoon(cx, field, still = null) {
+  field.focus();
+  cx.timer.after(40, () => {
+    if (!still || still()) field.focus();
+  });
+}
+
 // A fold is opened or closed under the person's hand: kept where the folds are, the view
 // stays where it is (the pane's `userScrolled`), and what the click belongs to draws again.
 // `apart`: what folds is no part of the conversation (a card's box, which scrolls by

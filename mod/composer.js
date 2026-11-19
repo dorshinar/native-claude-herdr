@@ -153,6 +153,10 @@ export class Composer {
     this.pasteSeq = Math.max(0, ...this.pastes.keys());
     this.input.on('change', (_e, cx) => this.changed(cx));
     this.input.on('submit', (e, cx) => {
+      // The pane hears no other word of the box's Enter going down. It may still be down
+      // when something takes the keyboard from the box (a card, a question, a list): its
+      // repeats are no answer there (asks.js `repeat`). With Shift too.
+      this.v.asks.pressed('enter', false);
       if (!e?.shift) cx.spawn(async cx => this.submit(cx));
     });
     this.input.on('focus', (_e, cx) => {

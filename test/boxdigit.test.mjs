@@ -42,3 +42,26 @@ test('the same digit on the pane itself, the keyboard not in the box, answers th
   assert.equal(pane.answers().length, 1);
   assert.equal(pane.answers()[0].behavior, 'allow');
 });
+
+// One click later: the keyboard on the pane (he clicked a row to read what Claude asks
+// about), a draft in the box. Letters typed there go on into the box; so does a digit.
+test('with a draft in the box a digit typed on the pane goes on with the draft', async () => {
+  for (const digit of ['1', '2', '3']) {
+    const pane = await asking();
+    pane.v.composer.input.text = 'use v';
+    elsewhere();
+    await pane.key(digit);
+    assert.deepEqual(pane.answers(), [], `"${digit}" after "use v" is no answer`);
+    assert.equal(pane.v.session.state.asks.length, 1, 'the card still waits');
+    assert.equal(pane.v.composer.text(), `use v${digit}`);
+  }
+});
+
+test('Option held with a digit is a character (¡ on a Mac), not an answer', async () => {
+  const pane = await asking();
+  elsewhere();
+  const e = { key: '1', key_char: '¡', modifiers: { alt: true } };
+  given(pane.v.render(pane.cx), `${pane.v.key}-root`, 'on_key_down')[0](e, pane.cx);
+  await pane.cx.settle();
+  assert.deepEqual(pane.answers(), []);
+});

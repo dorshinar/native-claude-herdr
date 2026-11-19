@@ -53,6 +53,13 @@ export const CAPS = {
   link: 12,
   frame: 60,
   head: 65,
+  // The parts of an answer (words, a fenced block, words…) drawn before "show more", and
+  // what each "show more" adds: every part has a line of its own whatever the budget (the
+  // words; the line that shows a block), and an answer of 165 blocks was more than a
+  // frame takes. `part`: what such a line costs of the row's budget, where parts page.
+  parts: 100,
+  partsPage: 50,
+  part: 14,
   links: 10, // search results before "show more"
   linksPage: 50, // and what each "show more" adds
   steps: 15, // steps of an agent shown before "N earlier steps"
@@ -81,6 +88,7 @@ export const ids = {
   thinking: (key, row) => `${key}-think-${row.id}`,
   userAll: (key, row) => `${key}-user-all-${row.id}`,
   md: (key, row, index) => `${key}-md-${row.id}-${index}`,
+  parts: (key, row) => `${key}-parts-${row.id}`, // the parts of a long answer, paged
   row: (key, row) => `${key}-${row.id}`, // a summary of a compaction, a `!` command, a note
   all: id => `${id}:all`, // the "show more" of the block named `id`
   prompt: id => `${id}:prompt`, // an agent's prompt
@@ -108,6 +116,13 @@ const fold = (id, after, window = CAPS.window) => ({
   page: CAPS.page,
   window,
 });
+
+// How the parts of an answer page, when it has more of them than show at once (each
+// part counts as a line of a block does), or null.
+export const partsFold = (key, row, count) =>
+  count > CAPS.parts
+    ? { id: ids.all(ids.parts(key, row)), after: CAPS.parts, page: CAPS.partsPage, window: CAPS.partsPage }
+    : null;
 
 // How many pages of a block are open, from what the pane keeps under the block's "show
 // more": none while it is folded, one for a plain "open" (a scripted command), else the
@@ -664,25 +679,31 @@ export function rowTexts(
         ),
       ]);
     }
-    case 'text':
+    case 'text': {
       if (!textShows(row)) return only([]);
+      const parts = textParts(row, key);
+      // An answer of very many parts shows a page of them: `within` says which page a
+      // part is on (the part's place among them, as a line's in a block).
+      const paged = partsFold(key, row, parts.length);
+      const said = part => {
+        if (part.type === 'md') return prose('text', part.raw);
+        if (part.type === 'alert') return prose('text', part.text);
+        if (part.type === 'figure')
+          return lines('text', figureText(part.text));
+        // A diagram is a picture: the words on it. (Its source, one click away, says
+        // the same words.) While it is being written, and when it cannot be laid out,
+        // it shows as the fenced block it is.
+        const words =
+          part.type === 'mermaid' && !(part.open && row.streaming)
+            ? diagramWords(part.text)
+            : null;
+        if (words) return lines('diagram', words.join('\n'));
+        return lines('block', part.text, fold(part.id, CAPS.code));
+      };
       return only(
-        textParts(row, key).map(part => {
-          if (part.type === 'md') return prose('text', part.raw);
-          if (part.type === 'alert') return prose('text', part.text);
-          if (part.type === 'figure')
-            return lines('text', figureText(part.text));
-          // A diagram is a picture: the words on it. (Its source, one click away, says
-          // the same words.) While it is being written, and when it cannot be laid out,
-          // it shows as the fenced block it is.
-          const words =
-            part.type === 'mermaid' && !(part.open && row.streaming)
-              ? diagramWords(part.text)
-              : null;
-          if (words) return lines('diagram', words.join('\n'));
-          return lines('block', part.text, fold(part.id, CAPS.code));
-        })
+        paged ? parts.map((part, at) => ({ ...said(part), within: { more: paged, at } })) : parts.map(said)
       );
+    }
     case 'thinking':
       if (!thinkingShows(row)) return only([]);
       return only([prose('thinking', row.text, [ids.thinking(key, row)])]);

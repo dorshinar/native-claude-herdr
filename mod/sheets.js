@@ -103,7 +103,8 @@ function resumeSheet(v, t) {
                       item.branch && item.branch !== 'HEAD'
                         ? item.branch
                         : null,
-                      plural(item.turns ?? 0, 'prompt'),
+                      // ("4+": the count has not reached the file's end yet.)
+                      plural(item.more ? `${item.turns ?? 0}+` : (item.turns ?? 0), 'prompt'),
                       bytes(item.size),
                     ]
                       .filter(Boolean)

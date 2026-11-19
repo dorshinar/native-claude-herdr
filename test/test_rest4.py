@@ -1,0 +1,288 @@
+"""The daemon after the fourth pass's leftovers: what runs beside Claude Code runs in its
+environment, a conversation's prompts are counted to the file's end, and a log that
+starts over keeps the notes that only the log had.
+Run: python3 -m unittest discover -s test -p 'test_*.py'
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+# The run's temporary state folder and Claude config, and the helpers, are test_bridge's.
+import test_bridge as tb
+import test_daemon4 as t4
+import test_daemon5 as t5
+
+bridge = tb.bridge
+
+SHOW = "import os; print('|'.join(os.environ.get(k, '-') for k in %r))"
+
+
+def shown(d, *names):
+    """What a "!" command of the person finds under these names in its environment."""
+    d.run_shell({"command": '%s -c "%s"' % (sys.executable, SHOW % (names,)), "uuid": "sh-%d" % len(tb.notes(d, "bash_done"))})
+    done = tb.notes(d, "bash_done")[-1]
+    return (done["stdout"].strip() or done["stderr"]).split("|")
+
+
+class WhatRunsBesideClaudeCode(unittest.TestCase):
+    """A "!" command of the person and the daemon's look at the branch run in the
+    environment Claude Code runs in: the person's shell's, and what the pane's options
+    add to it. (They ran in the shell's alone: a pane with a config folder or a PATH of
+    its own had commands that saw another.) What the daemon sets for one of them only
+    stays with that one."""
+
+    def pane(self, slot, **env):
+        config = tempfile.mkdtemp(prefix="mc-test-claude2-")
+        d = tb.a_daemon(slot, env=dict({"CLAUDE_CONFIG_DIR": config, "MC_PANE_SAYS": "the pane's"}, **env))
+        d.env = dict(d.env, MC_SHELL_SAYS="the shell's")
+        d.note_branch = lambda: None
+        return d, config
+
+    def test_a_command_of_the_person_sees_what_the_panes_options_name(self):
+        d, config = self.pane("r4q8a")
+        d.spawn(None)
+        self.assertEqual(shown(d, "MC_PANE_SAYS", "MC_SHELL_SAYS", "CLAUDE_CONFIG_DIR"), ["the pane's", "the shell's", config])
+        # As Claude Code was started: the same three.
+        self.assertEqual(shown(d, "MC_PANE_SAYS", "MC_SHELL_SAYS", "CLAUDE_CONFIG_DIR"),
+                         [d.ran_in()[k] for k in ("MC_PANE_SAYS", "MC_SHELL_SAYS", "CLAUDE_CONFIG_DIR")])
+
+    def test_it_runs_in_the_shell_the_panes_options_name(self):
+        d, _ = self.pane("r4q8b", SHELL="/bin/sh")
+        d.env = dict(d.env, SHELL="/no/such/shell")
+        d.spawn(None)
+        self.assertEqual(shown(d, "MC_PANE_SAYS"), ["the pane's"])
+
+    def test_what_the_daemon_sets_for_claude_code_alone_is_not_the_commands(self):
+        d, _ = self.pane("r4q8c")
+        seen = {}
+        launch = d.launch
+
+        def started(argv, env):
+            seen.update(env)
+            return launch(argv, env)
+
+        d.launch = started
+        d.spawn(None)
+        # Claude Code was told to say when a turn starts and ends, and to keep checkpoints…
+        self.assertEqual((seen["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"], seen["CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"]), ("1", "1"))
+        # …a `claude` the person starts from the box is not; nor is it told how git is asked here.
+        self.assertEqual(shown(d, "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING",
+                               "GIT_TERMINAL_PROMPT", "GIT_NO_LAZY_FETCH"), ["-", "-", "-", "-"])
+        self.assertFalse({"GIT_TERMINAL_PROMPT", "GIT_NO_LAZY_FETCH"} & set(seen))
+        # And what the pane's options name is not written into the shell's environment,
+        # which the daemon keeps: options that change (a restart) leave nothing behind.
+        self.assertNotIn("MC_PANE_SAYS", d.env)
+
+    def test_the_branch_is_asked_as_claude_codes_git_would_see_it(self):
+        d, config = self.pane("r4q8d", GIT_TERMINAL_PROMPT="1")
+        del d.note_branch
+        asked = []
+        real = subprocess.run
+
+        def run(argv, **how):
+            if "branch" in argv:
+                asked.append(how.get("env") or {})
+            return real(argv, **how)
+
+        with mock.patch.object(bridge.subprocess, "run", run):
+            d.note_branch()
+        self.assertEqual(len(asked), 1)
+        self.assertEqual([asked[0].get(k) for k in ("MC_PANE_SAYS", "MC_SHELL_SAYS", "CLAUDE_CONFIG_DIR")], ["the pane's", "the shell's", config])
+        # Whatever the options say, git fetches nothing by itself here and asks nobody.
+        self.assertEqual((asked[0]["GIT_TERMINAL_PROMPT"], asked[0]["GIT_NO_LAZY_FETCH"]), ("0", "1"))
+
+    def test_the_branch_of_a_repository_the_panes_options_name(self):
+        # (As Claude's own git sees it: a pane whose options name a repository.)
+        apart = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        repo = tempfile.mkdtemp(prefix="mc-test-git-")
+        if subprocess.run(["git", "-C", repo, "init", "-q", "-b", "named-by-the-pane"], capture_output=True, env=apart).returncode != 0:
+            self.skipTest("no git here (or one without init -b)")
+        d, _ = self.pane("r4q8e", GIT_DIR=os.path.join(repo, ".git"))
+        del d.note_branch
+        d.note_branch()
+        self.assertEqual([n["name"] for n in tb.notes(d, "branch")], ["named-by-the-pane"])
+
+
+def prompt(n, text=None):
+    return dict(tb.said_by("user", "u%d" % n, "a%d" % (n - 1) if n > 1 else None, text or "prompt %d" % n), cwd="/work", gitBranch="main")
+
+
+def work(n, size):
+    """What lies between two prompts of a long conversation: an answer, and a tool's
+    result of `size` bytes (a user line too, and most of such a file)."""
+    result = {"type": "user", "uuid": "t%d" % n, "parentUuid": "a%d" % n, "toolUseResult": {"stdout": "x" * size},
+              "message": {"role": "user", "content": [{"tool_use_id": "toolu_%d" % n, "type": "tool_result", "content": "x" * size}]}}
+    return [tb.said_by("assistant", "a%d" % n, "u%d" % n), result]
+
+
+def long_talk(prompts=4, size=200 * 1024, compact=False):
+    """A conversation of so many prompts, each followed by work of 2 * `size` bytes."""
+    entries = []
+    for n in range(1, prompts + 1):
+        entries += [prompt(n)] + work(n, size)
+    how = {"separators": (",", ":")} if compact else {}
+    return b"".join(json.dumps(e, **how).encode() + b"\n" for e in entries)
+
+
+class Reads:
+    """bridge.py's `open`, with what was read of each file through it counted (in bytes)."""
+
+    def __init__(self):
+        self.count = 0
+
+    def __call__(self, path, mode="r", *more, **how):
+        f = open(path, mode, *more, **how)
+        if "b" not in mode or "r" not in mode:
+            return f
+        reads = self
+
+        class Counted:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                f.close()
+
+            def __getattr__(self, name):
+                return getattr(f, name)
+
+            def __iter__(self):
+                for raw in f:
+                    reads.count += len(raw)
+                    yield raw
+
+            def read(self, *n):
+                got = f.read(*n)
+                reads.count += len(got)
+                return got
+
+            def readline(self, *n):
+                got = f.readline(*n)
+                reads.count += len(got)
+                return got
+
+        return Counted()
+
+
+class EarlierConversations(unittest.TestCase):
+    """The list of a folder's conversations says how many prompts each has. It counted
+    those in a file's first 256 KB: "1 prompt" for a conversation of four. A file is
+    counted to its end, and not read whole at every listing: what was counted is kept
+    with the place it got to, a listing goes on from there, and reads so much of a
+    file and no more. A count that has not reached the end says so."""
+
+    def setUp(self):
+        self.cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        self.n = 0
+
+    def file(self, raw, name="talk"):
+        folder = os.path.join(bridge.projects_root(), bridge.project_slug(self.cwd))
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, name + ".jsonl")
+        with open(path, "wb") as f:
+            f.write(raw)
+        return path
+
+    def listed(self, name="talk"):
+        """One listing, as the pane asks for it: (what it says of that conversation, the bytes it read of the files)."""
+        reads = Reads()
+        with mock.patch.object(bridge, "open", reads, create=True):
+            got = t5.ran("sessions", "--cwd", self.cwd)["sessions"]
+        return next(x for x in got if x["id"] == name), reads.count
+
+    def test_every_prompt_of_a_long_conversation_is_counted(self):
+        for compact in (False, True):  # (as Claude Code writes its lines, and as these tests write theirs)
+            raw = long_talk(4, compact=compact)
+            self.assertGreater(len(raw), 4 * 256 * 1024)
+            self.file(raw, "talk%d" % compact)
+            info, _ = self.listed("talk%d" % compact)
+            self.assertEqual((info["turns"], info.get("more"), info["first"], info["cwd"], info["branch"]), (4, None, "prompt 1", "/work", "main"))
+
+    def test_what_is_no_prompt_of_the_person_is_not_counted(self):
+        noise = [prompt(9, "<local-command-stdout>ok</local-command-stdout>"), prompt(9, "Caveat: the messages below…"),
+                 prompt(9, "[Request interrupted by user]"), dict(prompt(9, "a rule file"), isMeta=True), dict(prompt(9, "an agent's"), isSidechain=True),
+                 {"type": "assistant", "uuid": "a", "message": {"role": "assistant", "content": [{"type": "text", "text": '"type":"user" is said here'}]}}]
+        said = prompt(2, 'the words "type":"tool_result" and "toolUseResult": in a prompt')
+        self.file(long_talk(1) + b"".join(json.dumps(e).encode() + b"\n" for e in noise + [said]) + long_talk(1))
+        self.assertEqual(self.listed()[0]["turns"], 3)
+
+    def test_a_listing_reads_so_much_of_a_file_and_the_next_goes_on(self):
+        raw = long_talk(8)
+        path = self.file(raw)
+        with mock.patch.object(bridge, "COUNT_MOST", 1024 * 1024):
+            first, read = self.listed()
+            # Not at the end yet: it says so, and read about that much and the file's two ends.
+            self.assertEqual((first["turns"], first["more"]), (3, True))
+            self.assertLess(read, 1024 * 1024 + 2 * 200 * 1024 + 256 * 1024 + 192 * 1024 + 4096)
+            second, _ = self.listed()
+            self.assertEqual((second["turns"], second["more"]), (6, True))
+            self.listed()
+            last, read = self.listed()
+            self.assertEqual((last["turns"], last.get("more")), (8, None))
+            # Counted to its end: a listing reads the two ends, and nothing in between.
+            self.assertLess(read, 256 * 1024 + 192 * 1024 + 4096)
+        # The conversation goes on: only what is new is read.
+        with open(path, "ab") as f:
+            f.write(long_talk(2, size=1000))
+        grown, read = self.listed()
+        self.assertEqual((grown["turns"], grown.get("more")), (10, None))
+        self.assertLess(read, 256 * 1024 + 192 * 1024 + 4096 + 2 * 2 * 1000 + 4096)
+        # A line that is still being written is counted once it is whole.
+        with open(path, "ab") as f:
+            f.write(json.dumps(prompt(11)).encode()[:-10])
+        self.assertEqual(self.listed()[0]["turns"], 10)
+        with open(path, "ab") as f:
+            f.write(json.dumps(prompt(11)).encode()[-10:] + b"\n")
+        self.assertEqual(self.listed()[0]["turns"], 11)
+
+    def test_all_the_files_of_a_listing_together_are_read_so_far_too(self):
+        for name in ("one", "two", "three"):
+            self.file(long_talk(4), name)
+        with mock.patch.object(bridge, "COUNT_ALL", 2 * 1024 * 1024):
+            reads = Reads()
+            with mock.patch.object(bridge, "open", reads, create=True):
+                got = t5.ran("sessions", "--cwd", self.cwd)["sessions"]
+            self.assertLess(reads.count, 2 * 1024 * 1024 + 2 * 200 * 1024 + 3 * (256 + 192) * 1024 + 4096)
+            # One was counted to its end, one as far as the listing's share went; the
+            # one that was not reached says what its beginning has. Both: there is more.
+            self.assertEqual(sorted((x["turns"], x.get("more")) for x in got), [(1, True), (2, True), (4, None)])
+            got = t5.ran("sessions", "--cwd", self.cwd)["sessions"]
+            self.assertEqual([(x["turns"], x.get("more")) for x in got], [(4, None)] * 3)
+
+    def test_a_file_written_anew_is_counted_from_its_start(self):
+        self.file(long_talk(5))
+        self.assertEqual(self.listed()[0]["turns"], 5)
+        # Shorter than what was counted.
+        self.file(long_talk(2))
+        self.assertEqual(self.listed()[0]["turns"], 2)
+        # As long or longer, with other lines where the count had got to.
+        self.file(long_talk(1, size=3 * 200 * 1024))
+        self.assertEqual(self.listed()[0]["turns"], 1)
+
+    def test_what_was_counted_is_kept_for_the_files_that_are_there(self):
+        self.file(long_talk(2), "stays")
+        gone = self.file(long_talk(2), "goes")
+        self.listed("stays")
+        kept = os.path.join(bridge.STATE, "cache")
+        mine = [n for n in os.listdir(kept) if n.startswith("prompts-")]
+        held = [n for n in mine if "stays.jsonl" in (tb.bridge.read_json(os.path.join(kept, n), {}) or {})]
+        self.assertEqual(len(held), 1)
+        self.assertEqual(sorted(bridge.read_json(os.path.join(kept, held[0]))), ["goes.jsonl", "stays.jsonl"])
+        os.unlink(gone)
+        self.listed("stays")
+        self.assertEqual(sorted(bridge.read_json(os.path.join(kept, held[0]))), ["stays.jsonl"])
+        # A record that is broken counts for nothing: the files are counted again.
+        with open(os.path.join(kept, held[0]), "w") as f:
+            f.write('{"stays.jsonl": "what"')
+        self.assertEqual(self.listed("stays")[0]["turns"], 2)
+        with open(os.path.join(kept, held[0]), "w") as f:
+            f.write('{"stays.jsonl": ["x", null]}')
+        self.assertEqual(self.listed("stays")[0]["turns"], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

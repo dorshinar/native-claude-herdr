@@ -976,8 +976,74 @@ def is_noise_prompt(text):
     return (not t) or t.startswith("<") or t.startswith("Caveat:") or t.startswith("[Request interrupted")
 
 
+COUNT_MOST = 32 << 20  # of one conversation's file, so much is read for its prompts at one listing
+COUNT_ALL = 128 << 20  # …and so much of a folder's files together: the next listing goes on
+
+
+def prompt_in(raw):
+    """Whether a line of a conversation's file is a prompt of the person. An answer to a
+    tool call is a user line too, and most of a long file: passed over before it is
+    parsed (as JSON's own structure the words cannot stand inside a text, where a quote
+    is written with a backslash)."""
+    if b'"type":"user"' not in raw[:400] and b'"type": "user"' not in raw[:400]:
+        return False
+    if b'"type":"tool_result"' in raw or b'"type": "tool_result"' in raw:
+        return False
+    try:
+        e = json.loads(raw)
+    except Exception:
+        return False
+    if not isinstance(e, dict) or e.get("type") != "user" or e.get("isMeta") or e.get("isSidechain"):
+        return False
+    return not is_noise_prompt(first_text(e.get("message")))
+
+
+def marked(f, place):
+    """A mark of what a file holds just before a place: a count that got there goes on
+    from it only while those bytes are the ones it read."""
+    f.seek(max(0, place - 64))
+    return hashlib.sha1(f.read(min(64, place))).hexdigest()[:16]
+
+
+def count_prompts(path, kept=None, most=COUNT_MOST):
+    """How many prompts of the person a conversation's file has, as far as the count
+    got: ([count, place, mark], whether that is the file's end, the bytes read for it).
+    A long conversation's file runs to hundreds of megabytes and a folder has dozens:
+    at most `most` bytes are read here (and a line's rest), and what was counted is
+    kept with its place (`kept`, from the listing before), so that a file is read once
+    and after that only where it grew. A file written anew (shorter, or other bytes at
+    the place) is counted from its start; a last line still being written, once it is
+    whole."""
+    count, place, mark, read = 0, 0, "", 0
+    try:
+        with open(path, "rb") as f:
+            try:
+                n, at, was = kept
+                if isinstance(n, int) and isinstance(at, int) and 0 < at <= os.fstat(f.fileno()).st_size and marked(f, at) == was:
+                    count, place, mark = n, at, was
+            except (TypeError, ValueError):
+                pass
+            f.seek(place)
+            ended = False
+            while read < most:
+                raw = f.readline()
+                if not raw.endswith(b"\n"):
+                    ended = True
+                    break
+                read += len(raw)
+                if prompt_in(raw):
+                    count += 1
+            if read:
+                place += read
+                mark = marked(f, place)
+            return [count, place, mark], ended or place >= os.fstat(f.fileno()).st_size, read
+    except OSError:
+        return [count, place, mark], True, read
+
+
 def session_summary(path):
-    """Title, first prompt, last prompt, age and size of one transcript, from its two ends."""
+    """Title, first prompt, last prompt, age and size of one transcript, from its two
+    ends (`turns`: the prompts its beginning has; see count_prompts for all of them)."""
     try:
         st = os.stat(path)
     except OSError:
@@ -1052,10 +1118,28 @@ def cmd_sessions(args):
     except OSError:
         names = []
     paths = sorted((os.path.join(folder, n) for n in names), key=lambda p: -os.path.getmtime(p))[:limit]
+    # How far each file's prompts were counted, kept between listings (see count_prompts).
+    record = os.path.join(private_folder(os.path.join(STATE, "cache")), "prompts-%s.json" % hashlib.sha1(folder.encode("utf-8", "replace")).hexdigest()[:16])
+    was = read_json(record, None)
+    kept = {n: v for n, v in was.items() if n in names} if isinstance(was, dict) else {}
+    left = COUNT_ALL
     for path in paths:
         info = session_summary(path)
         if info and (info.get("first") or info.get("last") or info.get("title")):
+            # A count that has not reached the file's end says so (`more`), with what
+            # the beginning has when that is further than the count got.
+            name = os.path.basename(path)
+            kept[name], whole, read = count_prompts(path, kept.get(name), max(0, min(COUNT_MOST, left)))
+            left -= read
+            info["turns"] = max(info.get("turns") or 0, kept[name][0])
+            if not whole:
+                info["more"] = True
             out.append(info)
+    if kept != was:
+        try:
+            write_json(record, kept)
+        except OSError:
+            pass
     print(json.dumps({"cwd": cwd, "sessions": out}))
 
 
@@ -2375,7 +2459,13 @@ class Daemon:
 
     def ran_in(self):
         """The environment Claude Code runs in: the person's shell's (the daemon's own
-        until the shell was asked), and what the pane's options add to it."""
+        until the shell was asked), and what the pane's options add to it. Whatever the
+        daemon runs beside Claude Code for the conversation runs in it too (a "!"
+        command, the status line, git asked for the branch): a command that saw the
+        shell's alone read another config folder and another PATH than Claude Code's
+        own tools do. A copy each time: what one of them is given besides (Claude Code
+        its own switches, see start; git its guards, see git_env) stays with that one,
+        and the pane's options are never written into the shell's environment."""
         return dict(os.environ if self.env is None else self.env, **{str(k): str(v) for k, v in (self.opts.get("env") or {}).items()})
 
     def transcript(self, session_id):
@@ -3146,7 +3236,7 @@ class Daemon:
         """The git branch of the session's folder, noted when it changes."""
         try:
             done = subprocess.run([*GIT, "-C", self.cwd, "branch", "--show-current"], stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, timeout=4, env=git_env(self.env or None))
+                                  stderr=subprocess.DEVNULL, timeout=4, env=git_env(self.ran_in()))
             name = done.stdout.decode("utf-8", "replace").strip() if done.returncode == 0 else ""
         except Exception:
             name = ""
@@ -3209,8 +3299,9 @@ class Daemon:
         started = time.time()
         if self.env is None:
             self.env, self.env_from = login_env()
+        env = self.ran_in()
         try:
-            res = subprocess.run([self.env.get("SHELL") or user_shell(), "-c", command], cwd=self.cwd, env=self.env, stdin=subprocess.DEVNULL,
+            res = subprocess.run([env.get("SHELL") or user_shell(), "-c", command], cwd=self.cwd, env=env, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=float(cmd.get("timeout") or 120))
             stdout = res.stdout.decode("utf-8", "replace")
             stderr = res.stderr.decode("utf-8", "replace")

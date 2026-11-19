@@ -902,4 +902,5 @@ Facts: Claude Code takes only a person's plain messages into a running turn; cop
 
 # Pass 5 (started 2026-11-19 16:30 UTC on main at db6395a + the pass's notes, node 1436, python 485)
 All eleven lenses out at once, each told `tools/reviews/brief.md` then `tools/reviews/pass5.md`. Agents (for this session's own tracking): bugs-daemon a77f8f1b64b106abc, bugs-rows af294001bc50f8682, bugs-pane a2c11fadac752b0c0, agent a14f89a1889f371a9, thermo a2dcd985fceaf9312, security a82b6484b58681c88, performance ae5709397395bb375, robustness ab2269c4c138bb370, protocol adf799062a182832f, tests a84e44b3974503712, words-and-docs a62bf7991d8bf67d1. Fixers still out: daemon8 aafed1d4f6838e0d5 (4V1, 4V2, 4V4), tests4 af5fddd8b35d536b6 (3Y2). Held until the lenses report (the machine is loaded, and their files overlap): the pane's open items 4K1's pane half, 4U1-4U7, 4V3, 4V5, 4F1, 4Y2, 4Z1-4Z7.
+daemon8 reported (16:5x UTC): 4V1, 4V2, 4V4 fixed on `agent/daemon8` (node 1436, python 503). Its merge is held until the lenses that read bridge.py have reported (main stays as they were told it is).
 

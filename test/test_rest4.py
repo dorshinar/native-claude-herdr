@@ -465,5 +465,98 @@ class TheNotesThatOnlyTheLogHas(unittest.TestCase):
         self.assertEqual(notes_of(after), [("a2", "n-post"), ("a3", "n-stop")])
 
 
+def called(uuid, parent, mid, tool):
+    """An entry of Claude's message `mid` that calls a tool, as the session's file has it."""
+    return {"type": "assistant", "uuid": uuid, "parentUuid": parent, "sessionId": "s",
+            "message": {"id": mid, "role": "assistant", "content": [{"type": "tool_use", "id": tool, "name": "Bash", "input": {"command": tool}}]}}
+
+
+def answered(uuid, parent, tool, text="ok"):
+    return {"type": "user", "uuid": uuid, "parentUuid": parent, "sessionId": "s", "toolUseResult": {"stdout": text},
+            "message": {"role": "user", "content": [{"tool_use_id": tool, "type": "tool_result", "content": text}]}}
+
+
+def thought(uuid, parent, mid):
+    return {"type": "assistant", "uuid": uuid, "parentUuid": parent, "sessionId": "s",
+            "message": {"id": mid, "role": "assistant", "content": [{"type": "thinking", "thinking": "…"}]}}
+
+
+def note_to_claude(uuid, parent):
+    """What Claude Code keeps between two entries for Claude alone: it is in the chain, and no row."""
+    return {"type": "attachment", "uuid": uuid, "parentUuid": parent, "sessionId": "s", "attachment": {"type": "total_tokens_reminder"}}
+
+
+class CallsMadeSideBySide(unittest.TestCase):
+    """Claude makes several calls in one message. The session's file hangs each answer on
+    its own call, and what comes next on the answer written last: read back from the
+    file's last entry by who follows whom, the other answers were on no path (a call
+    read "interrupted" after every start of a daemon), and a call whose answer came
+    first was not there at all. Seen with 2.1.328; the shapes below are that file's."""
+
+    def read(self, entries, leaf=None):
+        path = tb.transcript("sess-side-%d" % id(entries), tempfile.mkdtemp(prefix="mc-test-cwd-"), entries)
+        return [e["uuid"] for e in bridge.read_history(path, leaf=leaf)[0]]
+
+    def test_two_commands_that_ran_one_after_the_other(self):
+        # (Each asked first: the second one's answer is the last written.)
+        entries = [tb.said_by("user", "p1", None), note_to_claude("n1", "p1"), thought("t1", "n1", "m1"), called("c1", "t1", "m1", "toolu_c"),
+                   called("c2", "c1", "m1", "toolu_d"), answered("r1", "c1", "toolu_c"), answered("r2", "c2", "toolu_d"), note_to_claude("n2", "r2"),
+                   tb.said_by("assistant", "a1", "n2", "Files created.")]
+        self.assertEqual(self.read(entries), ["p1", "t1", "c1", "c2", "r1", "r2", "a1"])
+
+    def test_two_commands_that_ran_at_once_the_first_answering_last(self):
+        entries = [tb.said_by("user", "p1", None), thought("t1", "p1", "m1"), called("c1", "t1", "m1", "toolu_a"), called("c2", "c1", "m1", "toolu_b"),
+                   answered("r2", "c2", "toolu_b", "second"), answered("r1", "c1", "toolu_a", "first"), note_to_claude("n1", "r1"),
+                   tb.said_by("assistant", "a1", "n1", "Both ran.")]
+        self.assertEqual(self.read(entries), ["p1", "t1", "c1", "c2", "r2", "r1", "a1"])
+
+    def test_three_calls_and_a_message_after_them_with_two_more(self):
+        entries = [tb.said_by("user", "p1", None), called("c1", "p1", "m1", "toolu_1"), called("c2", "c1", "m1", "toolu_2"), called("c3", "c2", "m1", "toolu_3"),
+                   answered("r3", "c3", "toolu_3"), answered("r1", "c1", "toolu_1"), answered("r2", "c2", "toolu_2"),
+                   called("c4", "r2", "m2", "toolu_4"), called("c5", "c4", "m2", "toolu_5"), answered("r5", "c5", "toolu_5"), answered("r4", "c4", "toolu_4"),
+                   tb.said_by("assistant", "a1", "r4", "Done.")]
+        self.assertEqual(self.read(entries), ["p1", "c1", "c2", "c3", "r3", "r1", "r2", "c4", "c5", "r5", "r4", "a1"])
+        # Cut where a rewind left it: what the file has behind that is no part of it.
+        self.assertEqual(self.read(entries, leaf="r2"), ["p1", "c1", "c2", "c3", "r3", "r1", "r2"])
+
+    def test_what_a_rewind_left_behind_stays_out(self):
+        # A message taken back, with its answer and a call: each hangs on an entry of
+        # the conversation, and none of them is an answer to a call of a message in it.
+        entries = [tb.said_by("user", "p1", None), called("c1", "p1", "m1", "toolu_1"), answered("r1", "c1", "toolu_1"), tb.said_by("assistant", "a1", "r1"),
+                   tb.said_by("user", "old", "a1", "taken back"), called("oc", "old", "m9", "toolu_9"), answered("or", "oc", "toolu_9"),
+                   tb.said_by("user", "p2", "a1", "said instead"), tb.said_by("assistant", "a2", "p2")]
+        self.assertEqual(self.read(entries), ["p1", "c1", "r1", "a1", "p2", "a2"])
+        # Another try of the same message of Claude's (its own entries, another message's name).
+        entries = [tb.said_by("user", "p1", None), called("x1", "p1", "m-first-try", "toolu_x"), called("c1", "p1", "m1", "toolu_1"),
+                   answered("r1", "c1", "toolu_1"), tb.said_by("assistant", "a1", "r1")]
+        self.assertEqual(self.read(entries), ["p1", "c1", "r1", "a1"])
+
+    def test_entries_of_another_shape_are_read_as_before(self):
+        # (A message that is no object, content that is no list, an entry with no parent.)
+        entries = [tb.said_by("user", "p1", None), {"type": "assistant", "uuid": "odd1", "parentUuid": "p1", "message": "words"},
+                   {"type": "user", "uuid": "odd2", "parentUuid": "odd1", "message": {"role": "user", "content": {"type": "tool_result"}}},
+                   {"type": "assistant", "uuid": "odd3", "parentUuid": "odd2", "message": {"id": 7, "content": None}},
+                   {"type": "user", "uuid": "odd4", "parentUuid": "odd3"}, tb.said_by("assistant", "a1", "odd4")]
+        self.assertEqual(self.read(entries), ["p1", "odd1", "odd2", "odd3", "odd4", "a1"])
+
+    def test_a_conversation_read_back_has_every_call_answered(self):
+        # As the daemon writes it for the pane: no call is left without its answer.
+        talk = t5.Course("r4side")
+        talk.turn()
+        n = talk.begins()
+        for e in (called("c1", "u%d" % n, "msg_s", "toolu_a"), called("c2", "c1", "msg_s", "toolu_b"), answered("r2", "c2", "toolu_b"), answered("r1", "c1", "toolu_a")):
+            talk.says({"type": e["type"], "uuid": e["uuid"], "parent_tool_use_id": None, "message": e["message"]})
+            talk.file.append(e)
+        last = t4.entry("assistant", "a%d" % n, "r1", "Both ran.", id="msg_%d" % n, model="claude-x")
+        talk.says({"type": "assistant", "uuid": last["uuid"], "parent_tool_use_id": None, "message": last["message"]})
+        talk.written(last)
+        talk.ends()
+        d = talk.again()
+        read = [e["d"] for e in tb.log_of(d) if e["k"] == "h"]
+        calls = [b["id"] for e in read for b in e["message"]["content"] if isinstance(b, dict) and b.get("type") == "tool_use"]
+        answers = [b["tool_use_id"] for e in read for b in e["message"]["content"] if isinstance(b, dict) and b.get("type") == "tool_result"]
+        self.assertEqual((calls, answers), (["toolu_a", "toolu_b"], ["toolu_b", "toolu_a"]))
+
+
 if __name__ == "__main__":
     unittest.main()

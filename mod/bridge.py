@@ -598,6 +598,8 @@ def read_history(path, limit=600, leaf=None):
     who follows whom and where each line begins, the second reads the lines that are shown."""
     places = {}  # uuid -> where the line of a shown entry begins
     links = {}  # uuid -> parent, for every line of the chain, shown or not
+    said = {}  # uuid -> the message of Claude's that an entry is a part of, by its id
+    answers = {}  # uuid of a call's entry -> the entries that answer it
     last = None
     extras = {}
     skip = tuple(('"type":"%s"' % t).encode() for t in SKIP_HISTORY)
@@ -628,6 +630,14 @@ def read_history(path, limit=600, leaf=None):
                 last = uuid
                 if shown_entry(e) is not None:
                     places[uuid] = at
+                # (For the calls of one message, see beside.)
+                message = e.get("message") if isinstance(e.get("message"), dict) else {}
+                content = message.get("content")
+                if t == "assistant" and isinstance(message.get("id"), str):
+                    said[uuid] = message["id"]
+                    answers.setdefault(links[uuid], []).append(uuid)
+                elif t == "user" and isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+                    answers.setdefault(links[uuid], []).append(uuid)
         except OSError:
             return [], extras
         if last is None:
@@ -642,6 +652,7 @@ def read_history(path, limit=600, leaf=None):
                 chain.append(at)
             at = links[at]
         chain.reverse()
+        chain = beside(chain, seen, said, answers, places)
         cut = max(0, len(chain) - limit)
         out = []
         if cut:
@@ -657,6 +668,46 @@ def read_history(path, limit=600, leaf=None):
             if e is not None and e.get("uuid") == uuid:
                 out.append({k: e[k] for k in KEEP_HISTORY_KEYS if k in e})
     return out, extras
+
+
+def beside(chain, seen, said, answers, places):
+    """A conversation's entries (`chain`, by who follows whom from its last one) with
+    those that hang beside them put in: Claude makes several calls in one message, and
+    the file hangs each call on the one before, each answer on its own call, and what
+    comes next on the answer that was written last. Followed back from the end, the
+    other answers are on no path, nor is a call whose answer came before the first
+    one's (seen with 2.1.328: read back, one call of two read "interrupted" and the
+    other was not there). So behind the last entry of each message of Claude's come the
+    message's calls that are not on the path, and the answers to its calls that are
+    not, as the file has them. `said`: the message each of Claude's entries is a part
+    of; `answers`: what hangs on an entry, of those two kinds. Nothing else is taken in:
+    what a rewind left behind is a message of the person's, or another message of
+    Claude's."""
+    out = []
+    for at, uuid in enumerate(chain):
+        out.append(uuid)
+        message = said.get(uuid)
+        if not message or (at + 1 < len(chain) and said.get(chain[at + 1]) == message):
+            continue
+        # From the message's entries on the path, back to its first.
+        found = []
+        look = []
+        back = at
+        while back >= 0 and said.get(chain[back]) == message:
+            look.append(chain[back])
+            back -= 1
+        while look:
+            for hung in answers.get(look.pop(), ()):
+                if hung in seen or hung not in places:
+                    continue
+                if hung in said:
+                    if said[hung] != message:
+                        continue
+                    look.append(hung)  # a call of the message: its answer hangs on it
+                seen.add(hung)
+                found.append(hung)
+        out.extend(sorted(found, key=places.get))
+    return out
 
 
 AGENTS_READ = 40  # agents of a conversation whose steps are read back: the last ones

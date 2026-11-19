@@ -16,7 +16,11 @@
 // - what is made while a view's own call runs (a click on one of its elements) is that
 //   view's and ends with it: views, timers, tasks, whichever context made them. And
 //   `cx.notify()` there draws that view, not the pane. Only the context a timer of the
-//   pane hands its callback draws the pane from wherever it is used;
+//   pane hands its callback draws the pane from wherever it is used. The same holds for
+//   what a task of the pane's own makes when such a click wakes it (it goes on within a
+//   millisecond, as the click's handler returns), also after its `cx.sleep(0)`: a timer
+//   and a task made each way, the row's view released a second later, none came back;
+//   the ones `tend` made did (see `hand`);
 // - each view has its own 50 ms to describe itself; one that takes longer keeps what it
 //   showed, alone. The kit ends that call from outside: nothing more of it runs, no
 //   `catch` and no `finally` (a view that took 80 ms: seen). It is not asked again when
@@ -352,7 +356,12 @@ export class Rows {
   }
 
   // A click in a row's own view asks something of the pane: `job(cx)` is run by `tend`,
-  // after the frame this asks for.
+  // after the frame this asks for (57 to 80 ms after the click, in the sandbox). Not at
+  // once: every such job makes something that must outlive the row's view (the timer that
+  // takes "Copied" back, the read behind a file, a sheet, a rewind), and nothing made in
+  // the click's own turn does: not with the pane's context kept here, not in a task of
+  // the pane's that the click wakes (the head says what was seen). A frame of the pane
+  // and the timer it starts are the first call that is the pane's again.
   hand(job) {
     this.jobs.push(job);
     this.cx.notify();

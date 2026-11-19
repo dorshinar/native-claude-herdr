@@ -52,6 +52,12 @@ export const CAPS = {
   links: 10, // search results before "show more"
   linksPage: 50, // and what each "show more" adds
   steps: 15, // steps of an agent shown before "N earlier steps"
+  // What "Background work" draws of an agent's steps, in calls of the kit. The sheet is
+  // drawn with every frame of the pane (a row is drawn when it changed), so it is held to
+  // this whatever is unfolded in it: `sheet` for what shows by itself, `sheetAsked` for
+  // the blocks the person paged.
+  sheet: 1800,
+  sheetAsked: 2700,
   userLong: 16, // a message of the person with more lines than this is folded
   userHead: 12, // to this many
   notice: 40, // lines of a plugin's note
@@ -72,6 +78,7 @@ export const ids = {
   all: id => `${id}:all`, // the "show more" of the block named `id`
   prompt: id => `${id}:prompt`, // an agent's prompt
   steps: id => `${id}:steps`, // an agent's earlier steps
+  stepsBack: id => `${id}:steps:back`, // and how far back "Background work" shows them
 };
 
 const lines = (name, text, more = null, open = []) => ({
@@ -183,6 +190,17 @@ const box = (name, id, text, look = 'quiet') => ({
 // The steps of an agent that show: the last ones, or all once "earlier steps" is open.
 export function shownSteps(every, all) {
   return all || every.length <= CAPS.steps ? every : every.slice(-CAPS.steps);
+}
+
+// The steps of an agent that "Background work" shows: the last ones, and a page of the
+// ones before for each time they were asked for (`pages`), never more than two pages at
+// once: paged further back, the newest fold away. { from, to }: the steps from `from` up
+// to but not `to`; `pages`: how many pages back that is, at most as many as there are.
+const STEPS_BACK = { after: CAPS.steps, page: CAPS.steps, window: CAPS.steps };
+export function stepsBack(count, asked) {
+  const pages = Math.min(pagesOpen(asked), pagesFor(STEPS_BACK, count - 1));
+  const { start, end } = shownRange(STEPS_BACK, pages);
+  return { pages, from: Math.max(0, count - end), to: Math.max(0, count - start) };
 }
 
 // Whether an agent's last words, already among its rows, are its report.

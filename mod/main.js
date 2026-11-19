@@ -38,6 +38,7 @@ import { Asks, askCard } from './asks.js';
 import { commandNamed, paneKey, runScripted } from './commands.js';
 import { Composer } from './composer.js';
 import {
+  bringRow,
   closeFind,
   findBar,
   findMark,
@@ -114,6 +115,7 @@ export default class MyClaude extends View {
     this.copied = null;
     this.pos = new Scroll(); // which rows are drawn and whether the view follows the end
     this.scroll = ScrollHandle.new();
+    this.taskScroll = ScrollHandle.new(); // of the list in "Background work" (sheets.js)
     this.size = { width: 0, height: 0 };
     this.error = null;
     this.sheet = null; // what covers the transcript: { what, …its own state } (sheet.js)
@@ -1077,6 +1079,12 @@ export default class MyClaude extends View {
   // The tasks sheet; with an id, that task's output unfolded.
   openTasks(cx, id) {
     openSheet(this, 'tasks', id ? { show: id } : {}, cx);
+  }
+
+  // A call of the conversation (an agent's, from "Background work") comes into view,
+  // unfolded.
+  showRow(cx, row) {
+    bringRow(this, cx, row);
   }
 
   // What Ctrl+B does in the terminal: a command or agent Claude waits for goes on in the

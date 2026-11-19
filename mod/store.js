@@ -2224,7 +2224,9 @@ function fromBridge(state, d, at) {
 
 function fromHistory(state, e, at) {
   const when = e.timestamp ? Date.parse(e.timestamp) || at : at;
-  if (e.type === 'assistant') return assistant(state, e.message, null, when, e);
+  // (An agent's steps, read back from the agent's own file, name the call that started it.)
+  if (e.type === 'assistant')
+    return assistant(state, e.message, e.parent_tool_use_id || null, when, e);
   if (e.type === 'user')
     return user(
       state,

@@ -26,6 +26,7 @@ VERSION = 2
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "my-claude")
 
 import base64
+import collections
 import fcntl
 import hashlib
 import io
@@ -620,6 +621,71 @@ def read_history(path, limit=600, leaf=None):
             if e is not None and e.get("uuid") == uuid:
                 out.append({k: e[k] for k in KEEP_HISTORY_KEYS if k in e})
     return out, extras
+
+
+AGENTS_READ = 40  # agents of a conversation whose steps are read back: the last ones
+AGENT_STEPS = 300  # of one agent's messages: the last ones
+AGENT_DEPTH = 3  # agents started by agents, so deep
+
+
+def agent_started(e):
+    """The call that started an agent and the agent's id, from the entry that answers the
+    call: (tool_use_id, agent id), or None for any other entry."""
+    res = e.get("toolUseResult")
+    if not isinstance(res, dict) or not isinstance(res.get("agentId"), str):
+        return None
+    content = (e.get("message") or {}).get("content")
+    if not isinstance(content, list):
+        return None
+    tool_id = next((b.get("tool_use_id") for b in content if isinstance(b, dict) and b.get("type") == "tool_result"), None)
+    return (tool_id, res["agentId"]) if isinstance(tool_id, str) and tool_id else None
+
+
+def agent_history(folder, agent_id, tool_id, depth=0):
+    """What an agent did, as history entries that name the call that started it
+    (`parent_tool_use_id`), the way a running agent's messages are forwarded. Claude Code
+    keeps each agent's messages in a file of its own in the session's folder
+    (<session>/subagents/agent-<id>.jsonl). The file is named by the id alone: letters,
+    digits, "-" and "_", so nothing that names another folder; and neither it nor its
+    folder is followed where a link leads out of the session's own. Its last messages;
+    the prompt it began with is not among them (the call's row has it)."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", str(agent_id)):
+        return []
+    path = os.path.join(folder, "subagents", "agent-%s.jsonl" % agent_id)
+    if os.path.realpath(path) != os.path.join(os.path.realpath(folder), "subagents", "agent-%s.jsonl" % agent_id):
+        return []
+    skip = tuple(('"type":"%s"' % t).encode() for t in SKIP_HISTORY)
+    kept = collections.deque(maxlen=AGENT_STEPS)
+    try:
+        with open(path, "rb") as f:
+            for raw in f:
+                # The bulky bookkeeping lines are dropped before they are parsed, and so
+                # is whatever cannot be a message.
+                if any(t in raw[:60] for t in skip):
+                    continue
+                if b'"user"' not in raw and b'"assistant"' not in raw:
+                    continue
+                e = history_line(raw)
+                if e is None or e.get("type") not in ("user", "assistant"):
+                    continue
+                content = (e.get("message") or {}).get("content")
+                if e["type"] == "user" and not (isinstance(content, list) and any(
+                        isinstance(b, dict) and b.get("type") == "tool_result" for b in content)):
+                    continue
+                kept.append(e)
+    except OSError:
+        return []
+    out = []
+    inner = []
+    for e in kept:
+        out.append(dict({k: e[k] for k in KEEP_HISTORY_KEYS if k in e and k != "isSidechain"}, parent_tool_use_id=tool_id))
+        started = agent_started(e)
+        if started and depth + 1 < AGENT_DEPTH:
+            inner.append(started)
+    # An agent's own agents: after it, so that the call each belongs to is there first.
+    for inner_tool, inner_agent in inner:
+        out.extend(agent_history(folder, inner_agent, inner_tool, depth + 1))
+    return out
 
 
 def history_line(raw):
@@ -2156,6 +2222,7 @@ class Daemon:
         for e in entries:
             self.log.append("h", e, limit=16000)
         self.replay_workflows(path, entries)
+        self.replay_agents(path, entries)
         title = None
         for key in ("custom-title", "ai-title", "summary"):
             e = extras.get(key)
@@ -2193,6 +2260,20 @@ class Daemon:
             self.log.append("c", dict(base, subtype="task_progress", description=run.get("summary"),
                                       workflow_progress=run["workflowProgress"]))
             self.log.append("c", dict(base, subtype="task_updated", patch={"status": run.get("status") or "completed"}))
+
+    def replay_agents(self, path, entries):
+        """An agent's steps are not in the session's file either (only its call and its
+        report are): read from the agent's own file beside it and logged after the
+        conversation, so the rows of past agents show what they did, as they did live."""
+        folder = os.path.splitext(path)[0]
+        started = [found for found in (agent_started(e) for e in entries) if found]
+        for tool_id, agent_id in started[-AGENTS_READ:]:
+            try:
+                steps = agent_history(folder, agent_id, tool_id)
+            except Exception:
+                steps = []
+            for e in steps:
+                self.log.append("h", e, limit=16000)
 
     def write(self, obj, patience=None):
         """The one place where Claude Code is written to. It knows when there is nobody to

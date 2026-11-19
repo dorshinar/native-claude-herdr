@@ -239,6 +239,7 @@ export default class MyClaude extends View {
         });
       }
       this.agent.tick(true);
+      this.session.renew();
       this.composer.saveDraft();
       // A pane opened with a slot of its own learns its tab the first time it is on
       // screen: the tab being shown is the one it is drawn in.
@@ -1655,7 +1656,9 @@ export default class MyClaude extends View {
     // (A recorded conversation has nobody to ask, and nothing is said of it, as of a send.)
     if (!this.sendsNow()) {
       if (!this.session.recorded)
-        this.error = 'This Claude Code has no Send now: the message waits for the turn to end';
+        this.error = this.session.stale
+          ? 'Send now comes when this turn ends: the conversation was started before the pane was updated'
+          : 'This Claude Code has no Send now: the message waits for the turn to end';
       return void cx.notify();
     }
     for (const id of asked) this.nowAsked.add(id);
@@ -1691,9 +1694,10 @@ export default class MyClaude extends View {
       await this.sendNow(uuid, cx);
   }
 
-  // Whether Send now is offered: Claude Code says it knows it, and there is one to ask.
+  // Whether Send now is offered: Claude Code says it knows it, and there is one to ask
+  // who knows it too (the daemon of an earlier build would stop the turn).
   sendsNow() {
-    return canSendNow(this.session.state) && !this.session.recorded;
+    return canSendNow(this.session.state) && !this.session.recorded && !this.session.stale;
   }
 
   // The messages waiting behind the running turn.

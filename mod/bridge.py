@@ -2307,7 +2307,7 @@ class Daemon:
         # One whose daemon lives is another slot's (the number was used again): what a
         # killed daemon left belongs to nobody.
         up = parents_of(pid) or []
-        if up and any(a.endswith("bridge.py") for a in arguments_of(up[0])):
+        if up and "serve" in arguments_of(up[0]):
             return
         self.say("ending the Claude Code the daemon before left running (pid %d)" % pid)
         for sig, patience in ((signal.SIGTERM, 3.0), (signal.SIGKILL, 2.0)):
@@ -3843,6 +3843,46 @@ def parse_flags(argv):
     return args, rest
 
 
+STATE_READ = 1 << 20
+
+
+def last_state_said(slot):
+    """Claude Code's own last word of its state in the slot's log (`idle`, `running`,
+    `requires_action`), since it was last started; nothing when it has said none. A daemon
+    of an older build says idle from a turn's `result` on, through every turn that waited
+    behind it: Claude Code says idle when the last of them has ended. Read from the end,
+    as far back as it takes: a turn's output can be many times one read."""
+    try:
+        f = open(os.path.join(slot_dir(slot), "events.jsonl"), "rb")
+    except OSError:
+        return None
+    with f:
+        f.seek(0, os.SEEK_END)
+        end, rest = f.tell(), b""
+        while end > 0:
+            step = min(STATE_READ, end)
+            end -= step
+            f.seek(end)
+            lines = (f.read(step) + rest).split(b"\n")
+            # The first is whole only at the file's start: it waits for the read before.
+            rest = lines.pop(0) if end > 0 else b""
+            for raw in reversed(lines):
+                if b"session_state_changed" not in raw and b'"spawn"' not in raw:
+                    continue
+                try:
+                    e = json.loads(raw.decode("utf-8", "replace"))
+                except ValueError:
+                    continue
+                said = e.get("d") if isinstance(e, dict) else None
+                if not isinstance(said, dict):
+                    continue
+                if e.get("k") == "b" and said.get("type") == "spawn":
+                    return None
+                if e.get("k") == "c" and said.get("type") == "system" and said.get("subtype") == "session_state_changed":
+                    return said.get("state")
+    return None
+
+
 def cmd_ensure(slot, args):
     d = slot_dir(slot)
     os.makedirs(d, exist_ok=True)
@@ -3860,6 +3900,10 @@ def cmd_ensure(slot, args):
             # that holds any is not replaced under them.
             resting = (meta.get("state") in ("idle", "exited", "stopped", "starting") and not meta.get("pending")
                        and not meta.get("background") and not meta.get("scheduled"))
+            # An older daemon's "idle" is not believed against Claude Code's own word: it
+            # said so through a turn that waited behind another, and that turn would be cut.
+            if stale and resting and meta.get("state") == "idle" and last_state_said(slot) not in (None, "idle"):
+                resting = False
             if not (stale and resting):
                 print(json.dumps({"started": False, "meta": meta, "stale": stale}))
                 return

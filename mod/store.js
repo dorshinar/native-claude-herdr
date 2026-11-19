@@ -87,7 +87,7 @@ export function createState() {
     // all at each line. `rows` is a ring, `n` counts every row ever put in it, `at` is
     // `rev` after the last line applied: `rev` moved on any other way leaves `at` behind,
     // and says that this list does not tell everything.
-    touched: { n: 0, rows: new Array(32), at: 0 },
+    touched: { n: 0, rows: new Array(256), at: 0 },
     background: [], // the process's background work (whole set each time it changes)
     requests: new Map(), // request id → subtype of what was asked (answers are read by it)
     wanted: new Map(), // request id → the mode or model that request asked for

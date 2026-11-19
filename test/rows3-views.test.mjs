@@ -242,27 +242,46 @@ test("a pane's frame after a cut drawing starts clean: pictures are read and cli
 });
 
 for (const strict of FRESH)
-  test(`a row cut short twice as it is says so in a line, and is drawn again when it changes${where(strict)}`, () => {
+  test(`a row cut short twice as it is says so in a line; it is tried again a while later, and at once when it changes${where(strict)}`, () => {
+    const SAID = 'This row took too long to draw.';
     const { d, rows, more } = withSlowRow(strict);
-    d.slow = 5;
+    d.slow = 9;
     more('One two');
     // (Throws "the pane never stops asking for frames" if the tries went on.)
     d.run(2000);
     assert.equal(d.cuts, 2, 'tried twice, not for ever');
-    assert.equal(d.slow, 3);
-    assert.ok(words(d.seen).includes('This row took too long to draw.'));
+    assert.ok(words(d.seen).includes(SAID));
+    // Nothing draws the pane: nothing is tried.
     const before = rows.count.draws;
-    d.run(5000);
+    d.run(4000);
     assert.equal(rows.count.draws, before);
-    // The row changes, and can be drawn now.
+    // Five seconds after the line was put there the pane is drawn for something else:
+    // the row is tried once more. Still too slow: the line stays.
+    d.draw();
+    d.run(500);
+    assert.equal(d.cuts, 3);
+    assert.ok(words(d.seen).includes(SAID));
+    // The next try waits longer: not after six seconds more.
+    d.run(6000);
+    d.draw();
+    d.run(500);
+    assert.equal(d.cuts, 3);
+    // The machine is free again: the try after that draws the row, which did not change.
     d.slow = 0;
+    d.run(6000);
+    d.draw();
+    d.run(500);
+    assert.ok(words(d.seen).includes('One two'));
+    assert.equal(words(d.seen).includes(SAID), false);
+    // A row that changes is not kept waiting.
+    d.slow = 2;
     more('One two three');
+    d.run(2000);
+    assert.ok(words(d.seen).includes(SAID));
+    more('One two three four');
     d.run(300);
-    assert.ok(words(d.seen).includes('One two three'));
-    assert.equal(
-      words(d.seen).includes('This row took too long to draw.'),
-      false
-    );
+    assert.ok(words(d.seen).includes('One two three four'));
+    assert.equal(words(d.seen).includes(SAID), false);
   });
 
 // -- 3V2: a click's job that fails ------------------------------------------------------------------

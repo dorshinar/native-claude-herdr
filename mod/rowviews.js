@@ -78,6 +78,7 @@ const NOW = {
 // the clock is in whole ms, and says 0 of most rows.
 const UNKNOWN_MS = 8;
 const LOOK_MS = 120; // after views were told, until they are looked at (`lookSoon`)
+const AGAIN_MS = 5000; // before a row that was cut short twice is tried once more
 
 // A row's count of changes with those of its steps: an agent's steps change without a
 // word to the agent's own row.
@@ -109,11 +110,11 @@ export class Rows {
   constructor(pane, budget = Infinity) {
     this.pane = pane;
     this.budget = budget;
-    // row → { rows, row, entity, told, stamp, around, reads, ms, began, cutAt, cuts, none,
-    // shown }. `told`: it draws again when a frame next holds it; what it last read is
-    // not looked at until then. `began`: a drawing of it is under way (see `cut`).
-    // `none`: its last drawing was of nothing. `shown`: the row's count of changes when
-    // it was last drawn with something to show.
+    // row → { rows, row, entity, told, stamp, around, reads, ms, began, cutAt, cuts, again,
+    // none, shown }. `told`: it draws again when a frame next holds it; what it last
+    // read is not looked at until then. `began`: a drawing of it is under way (see
+    // `cut`). `none`: its last drawing was of nothing. `shown`: the row's count of
+    // changes when it was last drawn with something to show.
     this.views = new Map();
     this.cx = null; // the context `tend` was last given: the pane's, from wherever
     this.jobs = []; // what clicks in rows' views asked of the pane
@@ -248,6 +249,7 @@ export class Rows {
         began: null,
         cutAt: null,
         cuts: 0,
+        again: null,
         none: false,
         shown: revOf(row), // (the pane drew it in the frame before this)
       };
@@ -382,12 +384,21 @@ export class Rows {
     this.reading = reads;
     this.inView = true;
     v.open.watch = this.note;
-    // Cut short twice as it is now: a third drawing would end the same way. A line says
-    // so, which costs nothing, until the row changes.
-    const el =
-      rec.cuts >= 2 && rec.cutAt === stamp
-        ? div().text_size(SIZE.tiny).text_color(v.t.dim).child('This row took too long to draw.')
-        : rowOrError(v, rec.row);
+    // Cut short twice as it is now: a third drawing at once would end the same way. A
+    // line says so, which costs nothing, until the row changes; and the row is tried
+    // again when the pane is drawn a while later (the machine may only have been busy),
+    // after a longer while each time.
+    let el;
+    if (rec.cuts >= 2 && rec.cutAt === stamp && (rec.again === null || began < rec.again)) {
+      rec.again ??= began + AGAIN_MS * (rec.cuts - 1);
+      this.note('past', rec.again, false);
+      el = div().text_size(SIZE.tiny).text_color(v.t.dim).child('This row took too long to draw.');
+    } else {
+      rec.again = null;
+      el = rowOrError(v, rec.row);
+      rec.cuts = 0;
+      rec.cutAt = null;
+    }
     this.rest();
     rec.reads = reads;
     rec.stamp = stamp;

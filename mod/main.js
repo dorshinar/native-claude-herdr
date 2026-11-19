@@ -1243,13 +1243,38 @@ export default class MyClaude extends View {
     cx.notify();
   }
 
+  // What the pane asks of Claude Code, and what came of it, said to the store in the
+  // log's own words: what a request and its answer change is the reducer's alone
+  // (store.js), so it shows at once, and what did not get there does not stay on screen.
+  // The log's own copies of both lines arrive too and say the same.
+  // `request`: answers the name the request goes by here (`mine`: the person's own in
+  // this pane, as against the log's copy of a request).
+  request(request) {
+    const id = `pane-${newUuid()}`;
+    const d = { type: 'control_request', request_id: id, request, mine: true };
+    apply(this.session.state, { k: 'u', d });
+    return id;
+  }
+
+  // `response`: { subtype: 'success', response } | { subtype: 'error', error }.
+  reply(id, response) {
+    const d = { type: 'control_response', response: { ...response, request_id: id } };
+    apply(this.session.state, { k: 'c', d });
+  }
+
   async stop(cx) {
-    this.session.state.run.stopping = true;
+    const id = this.request({ subtype: 'interrupt' });
     cx.notify();
     await this.attempt('Could not stop', async () => {
-      const reply = await this.session.interrupt(true);
-      // (A conversation that sleeps: nothing ran, nothing is being stopped.)
-      if (reply.dead) this.session.state.run.stopping = false;
+      try {
+        const reply = await this.session.interrupt(true);
+        // (A conversation that sleeps: nothing ran, nothing is being stopped.)
+        if (reply.dead) this.reply(id, { subtype: 'error', error: 'asleep' });
+      } catch (e) {
+        // It did not get there: the line says why, and nothing is said to be stopping.
+        this.reply(id, { subtype: 'error', error: String(e?.message ?? e) });
+        throw e;
+      }
     }, cx);
   }
 
@@ -1271,31 +1296,26 @@ export default class MyClaude extends View {
     this.escAt = now;
   }
 
-  // A mode or a model the person picked, which Claude Code has to confirm. The pane says
-  // its request and what came of it to the store in the log's own words: "asked, then
-  // confirmed" is the reducer's alone (store.js), so the pick shows at once, stays as
-  // Claude Code confirmed it and goes when it refused or did not answer. The log's own
-  // copies of both lines arrive too and say the same. (A recorded conversation has nobody
-  // to confirm: there the pick stands as asked.)
+  // A mode or a model the person picked, which Claude Code has to confirm: said to the
+  // store as asked, then as answered (`request`, `reply`), so the pick shows at once,
+  // stays as Claude Code confirmed it and goes when it refused or did not answer. (A
+  // recorded conversation has nobody to confirm: there the pick stands as asked.)
   async choose(request, wait, cx) {
-    const state = this.session.state;
-    const id = `pane-${newUuid()}`;
     this.error = null; // (what an earlier try said is not left above this one's answer)
-    // (`mine`: the person's pick in this pane, as against the log's copy of a request.)
-    apply(state, { k: 'u', d: { type: 'control_request', request_id: id, request, mine: true } });
+    const id = this.request(request);
     cx.notify();
     const got = await this.session.ask(request, { wait, wake: true });
     const response =
       got.ok || got.recorded
-        ? { subtype: 'success', request_id: id, response: got.data ?? {} }
-        : { subtype: 'error', request_id: id, error: whyNot(got) };
+        ? { subtype: 'success', response: got.data ?? {} }
+        : { subtype: 'error', error: whyNot(got) };
     // (A model change that failed can name the model in force, and a refusal says why
     // in a word: the store keeps both.)
     if (got.model) response.model = got.model;
     if (got.code) response.error_code = got.code;
     // (The daemon's name for this request: the log's copy of the answer is the same one.)
     if (got.id) response.same_as = got.id;
-    apply(state, { k: 'c', d: { type: 'control_response', response } });
+    this.reply(id, response);
     return got;
   }
 
@@ -1306,9 +1326,9 @@ export default class MyClaude extends View {
   }
 
   // Effort is set as Claude Code's own command, so the conversation shows the change.
+  // The level under the box follows the log (store.js reads the command once it ran):
+  // one that was not sent leaves it as it was.
   async setEffort(level, cx) {
-    this.session.state.session.effort = level;
-    cx.notify();
     await this.say(`/effort ${level}`, cx, 'Effort not changed');
   }
 

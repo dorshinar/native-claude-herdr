@@ -1502,12 +1502,14 @@ export class Composer {
         glyph: 'cpu',
         current: x === using.entry,
       }));
-    // Thinking effort, where the session's model takes one.
+    // Thinking effort, where the session's model takes one: the levels its row of the
+    // model list names (none: no control). Before the model in use has a row there,
+    // those of the first model that takes any.
     const current = using.entry;
     const levels =
-      current?.supportedEffortLevels ??
-      (s.models ?? []).find(x => x.supportsEffort)?.supportedEffortLevels ??
-      [];
+      (current
+        ? current.supportedEffortLevels
+        : (s.models ?? []).find(x => x.supportsEffort)?.supportedEffortLevels) ?? [];
     const effort = s.session.effort ?? s.settings?.effort ?? null;
     const effortRows = () =>
       levels.map(level => ({

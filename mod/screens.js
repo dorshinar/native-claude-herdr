@@ -133,16 +133,14 @@ async function reloadPlugins(v, cx, screen, force) {
     screen.loaded = Array.isArray(data.plugins)
       ? data.plugins
       : screen.loaded;
-    if (Array.isArray(data.plugins))
-      v.session.state.session.plugins = data.plugins;
-    // The commands and agents of the plugins as they are now: for the box's "/" list
-    // and wherever agents are named. (This answer is not in the log, where the store
-    // would read it: it carries the servers' configurations, which stay on that machine.)
-    if (Array.isArray(data.commands)) s.commands = data.commands;
-    if (Array.isArray(data.agents)) {
-      s.agentsInfo = data.agents;
-      s.session.agents = data.agents.map(a => a?.name ?? a).filter(Boolean);
-    }
+    // The plugins, and their commands and agents as they are now: for the box's "/" list
+    // and wherever agents are named. Said to the store as the answer it is (main.js
+    // `request`): the daemon keeps this answer out of the log, where the store would
+    // read it (it carries the servers' configurations, which stay on that machine).
+    v.reply(v.request({ subtype: 'reload_plugins' }), {
+      subtype: 'success',
+      response: { plugins: data.plugins, commands: data.commands, agents: data.agents },
+    });
     screen.live = {
       commands: data.commands,
       agents: data.agents,

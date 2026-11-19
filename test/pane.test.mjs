@@ -228,6 +228,9 @@ test("a picker's list is built only while that picker is open", async () => {
   farSide();
   const { v } = await realPane({ fixture: 'tools.jsonl' });
   const c = v.composer;
+  // (The recording ran a model that names no effort levels: for that one the control is
+  // not there at all. See box5-store.test.mjs.)
+  v.session.state.session.model = 'claude-opus-5-5';
   let built = [];
   const options = c.options.bind(c);
   c.options = (t, rows, onPick) => {

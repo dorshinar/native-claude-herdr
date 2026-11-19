@@ -252,6 +252,18 @@ function tasksKept(v) {
 
 const taskLive = (v, id) => ownBackground(v.session.state).some(b => b.task_id === id);
 
+// The entry that is unfolded, as the list has it now (`list`: the one a drawing already
+// worked out), or null. What the sheet's body shows of it and what its head offers are
+// both read from here. (The body told the head through fields it set while it was drawn.)
+function openEntry(v, list = tasksShown(v.session.state).list) {
+  const id = tasksKept(v).open;
+  return id ? (list.find(task => task.id === id) ?? null) : null;
+}
+
+// The call of the agent whose steps an entry opens to, or null: any other entry opens to
+// text.
+const stepsOf = entry => (entry?.kind === 'local_agent' && entry.row) || null;
+
 // The end of a shell task's output; an agent's steps and report are already in the state.
 async function readTask(v, id, cx) {
   const kept = tasksKept(v);
@@ -341,15 +353,16 @@ const MOVED_PX = 4; // further than this from where it last stood, the list was 
 // when it was let go elsewhere. So does a button let go after the list moved with no
 // turn of the wheel and no press that was heard. A move or a press says only that the
 // end is in view: text that grew after its frame leaves the list short of its end for a
-// moment, under a pointer that only passes.
-function tasksPointed(kept, kind, at) {
+// moment, under a pointer that only passes. `dy`: what a wheel event turns by, also when
+// it did not say where the list stands.
+function tasksPointed(kept, kind, at, dy = 0) {
   if (kind === 'grab') {
     kept.grabbed = true;
     kept.follow = false;
     return;
   }
   if (!at) {
-    if (kind === 'wheel' && kept.wheeled > 0) kept.follow = false;
+    if (kind === 'wheel' && dy > 0) kept.follow = false;
     return;
   }
   const top = at.top - at.dy;
@@ -447,13 +460,13 @@ function agentSteps(v, t, task, index) {
 
 // In the sheet's head, where it stays while the list goes after an agent's newest step:
 // the open agent's state and its Stop (its own line scrolls away with the list), and the
-// way to its row. (The sheet's body is drawn before its head: it says which agent is
-// open, `kept.shows`, and whether it runs, `kept.going`.)
+// way to its row.
 function tasksActions(v, t) {
   const sheet = v.sheet;
-  const row = sheet.error || sheet.asleep || sheet.loading ? null : sheet.kept?.shows;
+  const entry = sheet.error || sheet.asleep || sheet.loading ? null : openEntry(v);
+  const row = stepsOf(entry);
   if (!row) return [];
-  const going = sheet.kept.going;
+  const going = entry.live || entry.running ? entry : null;
   return [
     going
       ? div()
@@ -529,19 +542,17 @@ function taskText(v, t, task, index, out) {
 // The list scrolls by itself (the sheet's own frame does not: `bare`): its entries and
 // what the open one shows are the scroll area's own children, which is what the kit can
 // bring into view. While the open entry is an agent that runs, the mark after its steps
-// is brought into view with every frame: the newest step shows, until the wheel is turned
-// up (`tasksWheel`).
+// is brought into view with every frame: the newest step shows, until the person moves
+// the list (`tasksPointed`).
 function tasksSheet(v, t) {
   const kept = tasksKept(v);
   const { list, unlisted } = tasksShown(v.session.state);
   // The agent whose steps were held where the person reads (`holdSteps`): let go of when
   // the view goes after the newest step again, and the other way round (a click on the
   // line for the later steps lets go of them).
-  const held = kept.shows;
+  const held = stepsOf(openEntry(v, list));
   if (held && kept.holds && !holdSteps(v, held)) kept.follow = true;
   kept.holds = held ? holdSteps(v, held, kept.follow === false) : false;
-  kept.shows = null;
-  kept.going = null;
   if (!list.length)
     return quiet(
       t,
@@ -553,11 +564,9 @@ function tasksSheet(v, t) {
     const open = kept.open === task.id;
     kids.push([`head:${task.id}`, taskHead(v, t, task, index, open)]);
     if (!open) return;
-    if (task.kind === 'local_agent' && task.row) {
-      kept.shows = task.row;
+    if (stepsOf(task)) {
       kids.push([`steps:${task.id}`, agentSteps(v, t, task, index)]);
       if (task.live || task.running) {
-        kept.going = task;
         end = kids.length;
         kids.push(['end', div().id(`${v.key}-task-end`).w_full().h(1).flex_none()]);
       }
@@ -606,8 +615,7 @@ function tasksSheet(v, t) {
       ),
     (kind, at, e, cx) => {
       const was = kept.follow;
-      if (kind === 'wheel') kept.wheeled = e?.delta?.y ?? 0;
-      tasksPointed(kept, kind, at);
+      tasksPointed(kept, kind, at, e?.delta?.y ?? 0);
       if (kept.follow !== was) cx?.notify();
     }
   );

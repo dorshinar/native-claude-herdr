@@ -244,6 +244,15 @@ const WAITS = 60000; // ms a selection's copy is waited for: the button comes af
 const LONG = 12; // a quote of more lines says how many it has: the box shows 14
 const SPAN = 60; // rows a selection is looked for in, at most
 const STEPS = 120; // and steps of agents behind "earlier steps", all the agents' together
+// Of the steps further back than those, where "earlier steps" is open and they show: so
+// many characters of what they say, as it was written, for the whole selection.
+export const FAR = 2_000_000;
+// What a step says as it was written, oldest first: an answer's or a thought's text, an
+// agent's own steps the same way. (No reading of a row's parts: that is what costs.)
+const written = row =>
+  row.kind === 'text' || row.kind === 'thinking'
+    ? [String(row.text ?? '')]
+    : (row.children ?? []).flatMap(written);
 const CHIP_H = 26;
 const WIDE = { hint: 240, offer: 96 }; // px, about: what keeps the chip inside the view
 const SCROLLBAR = 16;
@@ -567,9 +576,12 @@ export class Quote {
     const out = [];
     // Of an agent's steps: the last ones, which show with the agent's row (`nested.last`),
     // and of the ones behind "earlier steps" the latest, STEPS for the whole selection.
-    // (Every step was read at each selection: 800 ms for an agent of 5,000. A selection
-    // in a step further back than that is not known as the conversation's.)
+    // (Every step was read at each selection: 800 ms for an agent of 5,000.) The steps
+    // further back show once "earlier steps" is open, all of them: a selection there was
+    // not known as the conversation's, and no Quote came. They are read as they were
+    // written (`written`), the nearest first, FAR characters for the whole selection.
     let more = STEPS;
+    let far = FAR;
     const read = (row, depth) => {
       const { texts, nested } = rowTexts(row, {
         key: v.key,
@@ -583,7 +595,15 @@ export class Quote {
       const kids = nested?.rows ?? [];
       const inside = [];
       for (let i = kids.length - 1; i >= 0; i -= 1) {
-        if (i < kids.length - nested.last && (more -= 1) < 0) break;
+        if (i < kids.length - nested.last && (more -= 1) < 0) {
+          if (!v.open.get(nested.steps)) break;
+          for (let j = i; j >= 0 && far > 0; j -= 1) {
+            const told = written(kids[j]).filter(text => text.trim());
+            far -= told.reduce((sum, text) => sum + text.length, 0);
+            inside.unshift(told);
+          }
+          break;
+        }
         inside.unshift(read(kids[i], depth + 1));
       }
       return said.concat(...inside);

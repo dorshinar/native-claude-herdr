@@ -168,7 +168,7 @@ async function watching(file, from, { steps = null, show = 'aa11bb' } = {}) {
       const all = said();
       return (
         all.find(word =>
-          /^(Show earlier steps|Show its steps|Reading…|No earlier steps|No steps of this agent|The agent's own file|Some earlier steps)/.test(
+          /^(Show earlier steps|Show its steps|Reading…|No earlier steps|No steps of this agent|The agent's own file|Some earlier steps|Could not read)/.test(
             word
           )
         ) ?? null
@@ -372,8 +372,8 @@ test('a file that is gone, a step the file does not know, a helper that cannot b
   );
   unknown.v.session.close();
 
-  // The far side does not answer: said where the pane says what went wrong, and the line
-  // offers the same again.
+  // The far side does not answer: said by the line itself, which offers the same again
+  // (not in the pane's error line: test/pane9-sheet.test.mjs).
   let down = true;
   const file = fileOf(40);
   const away = await watching(file, 30, {
@@ -383,11 +383,11 @@ test('a file that is gone, a step the file does not know, a helper that cannot b
         : page(file, args),
   });
   await away.press(`${away.back}:read`);
+  assert.equal(away.v.error, null);
   assert.equal(
-    away.v.error,
-    'Could not read the earlier steps: ssh: connect to host cloudtop: Connection timed out'
+    away.line(),
+    'Could not read the earlier steps (ssh: connect to host cloudtop: Connection timed out). Try again'
   );
-  assert.equal(away.line(), 'Show earlier steps');
   down = false;
   await away.press(`${away.back}:read`);
   assert.equal(away.asked().length, 2);
@@ -468,8 +468,11 @@ test('…opened with the sheet, or found open when the sheet opens again, it is 
   await cx.settle();
   const said = () => texts(sheetView(v, theme));
   assert.equal(far.ran().length, 1, 'read as the sheet opens on it');
-  assert.equal(v.error, 'Could not read the steps: no route to host');
-  assert.ok(said().includes('Show its steps'), said().join(' | '));
+  assert.equal(v.error, null);
+  assert.ok(
+    said().includes('Could not read the steps (no route to host). Try again'),
+    said().join(' | ')
+  );
   // Not asked again by itself, second after second.
   sheetTick(v, cx);
   await cx.settle();

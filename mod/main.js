@@ -124,6 +124,9 @@ const SWEEP_AFTER_MS = 60000;
 const LEFT_LOOKS = [0, 60, 120, 200];
 const UNNAMED_QUICK_MS = 1000;
 const UNNAMED_SLOW_MS = 31000;
+// A waiting text's first word that can be a command's name, as Claude Code spells one
+// ("/rename", "/plugin:skill"); "/tmp/x" is a path (`commandWaits`).
+const COMMAND_NAME = /^\/[a-zA-Z0-9_][a-zA-Z0-9:_-]*$/;
 
 // Pictures pasted, dropped or fetched for drawing are copies under the app's home: the ones
 // older than two weeks go (one a conversation still shows is read again). Once per run
@@ -418,6 +421,9 @@ export default class MyClaude extends View {
     // frame comes it is handed on here: with a pane zoomed, a jump to the agent zooms
     // the stand-in in this pane's place, and what is typed would go to its terminal.
     this.agent.keys.frame(cx);
+    // (The keyboard may leave a text of the conversation with no word to the pane: a card
+    // that named the key to it is drawn again.)
+    if (this.keyboard.text && !this.keyboard.onText()) cx.notify();
     this.session.renew();
     this.composer.saveDraft();
     this.learnTab(cx);
@@ -430,6 +436,7 @@ export default class MyClaude extends View {
     if (!this.p.fixture) this.lookAgain(looking, cx);
     if (this.sheet) sheetTick(this, cx);
     this.countSeconds(cx);
+    this.stood();
   }
 
   // Whoever is to be rung for had a moment to look first (`changed` notes the alert).
@@ -466,7 +473,7 @@ export default class MyClaude extends View {
   // when that frame came and the same tab is still shown.
   learnTab(cx) {
     if (this.p && !this.p.tab && !this.p.fixture && Date.now() - this.lastRender < 1500) {
-      const shown = spaces().find(x => x.active)?.tabs.find(t => t.active)?.id ?? null;
+      const shown = this.tabShown();
       if (shown && panes().some(x => x.mod === MOD && x.tab === shown)) {
         const guess = this.tabGuess;
         const now = Date.now();
@@ -477,6 +484,22 @@ export default class MyClaude extends View {
         }
       }
     }
+  }
+
+  // The tab the app shows now, or null.
+  tabShown() {
+    return spaces().find(x => x.active)?.tabs.find(t => t.active)?.id ?? null;
+  }
+
+  // A frame of a pane that guessed its tab and has not taken it yet: drawn while another
+  // tab is shown, the pane is not in the one it guessed. (Guessed with another pane's
+  // tab shown, drawn in its own for a moment, and the other tab shown again at the next
+  // look: the frame came after the guess, and the pane took the other pane's tab; only
+  // the agent's own look into the layout put that right, and a pane kept out of Herdr's
+  // agents has none.)
+  drawnWhile() {
+    // (Once the tab is taken the guess is let go of, and no frame asks the app again.)
+    if (this.tabGuess && (this.p.tab || this.tabGuess.tab !== this.tabShown())) this.tabGuess = null;
   }
 
   // Looked at again: what finished unseen is not news any more.
@@ -567,7 +590,9 @@ export default class MyClaude extends View {
           cwd: p.cwd ?? startFolder(space, tab, panes()),
           machine: p.machine ?? space?.machine ?? null,
         };
-    if (!kept?.slot) keepTabRecord(tab, known);
+    // (A record the pane begins by is told as used now, to the day: the list of records
+    // is cut by that. Only the pane's Agent said so, once the pane had started.)
+    keepTabRecord(tab, kept?.slot ? kept : known);
     return { ...known, ...p, slot: known.slot, tab };
   }
 
@@ -776,7 +801,24 @@ export default class MyClaude extends View {
     marks.first ??= session.snapshotAt;
     if (session.behind || (session.link !== 'live' && session.link !== 'stopped')) return null;
     marks.end = Date.now();
-    const said = { ...marks, phases: session.phases, bytes: session.offset, lines: session.state.seq };
+    return this.sayOpening();
+  }
+
+  // …and once more when the pane first stands at the conversation's end with nothing
+  // still being put in place (`stood`), or when the person went elsewhere before that
+  // (`away`). Looked at by the pane's clock: to the second.
+  stood() {
+    const marks = this.marks;
+    if (!marks.end || marks.stood || marks.away) return null;
+    if (!this.pos.following) marks.away = Date.now();
+    else if (this.pos.atEnd && this.pos.settled) marks.stood = Date.now();
+    else return null;
+    return this.sayOpening();
+  }
+
+  sayOpening() {
+    const session = this.session;
+    const said = { ...this.marks, phases: session.phases, bytes: session.offset, lines: session.state.seq };
     const folder = `${appHome()}/data/${MOD}`;
     fs.mkdir(folder, { recursive: true })
       .then(() => fs.writeFile(`${folder}/opening-${this.slot}.json`, JSON.stringify(said)))
@@ -1295,6 +1337,7 @@ export default class MyClaude extends View {
             this.keyboard.place() === place,
           ])
         ),
+        text: this.keyboard.onText(), // …or a text of the conversation that was pressed
         // The app's word: its focused pane, and which pane this one takes itself for.
         app: focused()?.pane ?? null,
         mine: this.keyboard.paneId ?? null,
@@ -1361,8 +1404,11 @@ export default class MyClaude extends View {
 
   // Whether a scripted command that changes, sends or ends something is this pane's to
   // carry out: yes when it is the tab's only native pane, else only with the keyboard in it.
+  // A pane that does not know its tab (a recorded conversation never learns it) counts
+  // the panes of the tab being shown: a command reaches only those. (It counted every
+  // pane of the mod in the app, and with two open anywhere a command was ignored.)
   aloneOrFocused() {
-    const tab = this.p?.tab;
+    const tab = this.p?.tab ?? this.tabShown();
     const copies = panes().filter(x => x.mod === MOD && (!tab || x.tab === tab)).length;
     return copies <= 1 || this.hasKeyboard();
   }
@@ -1876,8 +1922,13 @@ export default class MyClaude extends View {
     const link = this.session.link;
     const busy = isBusy(s);
     const background = tasksShown(s).running.length;
-    const dot =
-      link === 'live'
+    // A conversation that went on in a terminal does not run here, whatever its helper
+    // does (one that reads on beside the terminal's Claude Code is "live": the dot was
+    // green, which says "running here").
+    const away = this.session.handedOff && (link === 'live' || link === 'stopped');
+    const dot = away
+      ? t.dim
+      : link === 'live'
         ? s.asks.length
           ? (t.blocked ?? t.warn)
           : busy
@@ -1888,8 +1939,9 @@ export default class MyClaude extends View {
           : link === 'stopped'
             ? t.dim
             : t.bad;
-    const state =
-      link === 'offline'
+    const state = away
+      ? 'in a terminal'
+      : link === 'offline'
         ? 'offline'
         : link === 'connecting'
           ? 'connecting'
@@ -1945,7 +1997,7 @@ export default class MyClaude extends View {
           .flex_none()
           .rounded(4)
           .bg(dot)
-          .when(busy && link === 'live' && !s.asks.length, el =>
+          .when(busy && link === 'live' && !s.asks.length && !away, el =>
             el.loop('opacity', { from: 0.35, to: 1, period: 1300 })
           )
       )
@@ -2105,11 +2157,14 @@ export default class MyClaude extends View {
       return void cx.notify();
     }
     // A command waits too: asked now, Claude Code would stop the turn (`commandWaits`).
+    // (What only begins like one, a path, is not called a command.)
     const command = this.commandWaits();
     if (command) {
-      this.errorWhile(
-        `No Send now while a command waits (${command}): Claude Code would stop the turn for it. What waits goes when the turn ends.`,
-        () => Boolean(this.commandWaits())
+      const why = COMMAND_NAME.test(command)
+        ? `a command waits (${command}): Claude Code would stop the turn for it`
+        : 'a message that begins with "/" waits: Claude Code reads it as a command and would stop the turn';
+      this.errorWhile(`No Send now while ${why}. What waits goes when the turn ends.`, () =>
+        Boolean(this.commandWaits())
       );
       return void cx.notify();
     }
@@ -2171,9 +2226,11 @@ export default class MyClaude extends View {
   // typed in the box. Claude Code takes only the person's plain messages into a running
   // turn: with a command among those that wait it answers Send now by stopping the turn,
   // and the call the turn waited for with it (seen live). So Send now is not offered
-  // while one waits (`queue`), and its key says why (`askNow`).
+  // while one waits (`queue`), and its key says why (`askNow`). Claude Code counts as a
+  // command there every waiting text that begins with "/", a path too ("/tmp/x is the
+  // file": asked for Send now with that waiting, 2.1.328 stopped the turn), so this does.
   commandWaits() {
-    const held = this.session.waiting().find(m => /^\s*\/\S/.test(m.text ?? ''));
+    const held = this.session.waiting().find(m => (m.text ?? '').trim().startsWith('/'));
     return held ? held.text.trim().split(/\s/)[0] : null;
   }
 
@@ -2542,6 +2599,8 @@ export default class MyClaude extends View {
     this.font = codeFont();
     this.prose = proseFont(this.p?.font);
     this.lastRender = Date.now();
+    // (How many frames the opening took, for its record.)
+    if (!this.marks.stood && !this.marks.away) this.marks.frames = (this.marks.frames ?? 0) + 1;
     if (!this.ready) {
       this.seen = Date.now();
       this.marks.frame ??= this.seen;
@@ -2554,6 +2613,7 @@ export default class MyClaude extends View {
         .bg(t.background)
         .child(div().text_color(t.spark).text_size(24).frames(FRAMES, 130));
     }
+    this.drawnWhile();
     const began = Date.now();
     const s = this.session.state;
     const folderNow = this.cwd;

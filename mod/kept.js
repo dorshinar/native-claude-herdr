@@ -43,6 +43,10 @@ const CHOICES = 'my-claude.kept';
 const CHOSEN = ['quote:auto']; // the choices there are (quote.js)
 const KINDS = ['draft', 'pastes', 'sending'];
 const folder = () => `${appHome()}/data/${MOD}/kept`;
+// Beside that folder, the pane's own notes of a conversation (main.js): how its opening
+// went and what `stats` wrote, "opening-<slot>.json" and "stats-<slot>.json" (`sweep`).
+const beside = () => `${appHome()}/data/${MOD}`;
+const NOTE = /^(?:opening|stats)-(.+)\.json$/;
 const clean = name => name.replace(/[^A-Za-z0-9_-]/g, '-');
 const fileOf = key => `${folder()}/${clean(key)}`;
 
@@ -432,21 +436,24 @@ export function leaving(slot) {
 // conversation, no pane of this run has opened it, and `named()` does not have it: the
 // conversations a daemon is listed for (main.js). The app's fs tells no file's age:
 // `find` does, here and on a Mac. Where it cannot be asked nothing is removed.
+// The pane's notes of a conversation (`NOTE`: one small file per conversation, written
+// beside the folder and never removed) are files of the conversation here: they go with
+// the rest, and one of them that is newer keeps the rest.
 const SWEEP_DAYS = 30;
 export async function sweep(named = () => []) {
   if (swept || !on()) return;
   swept = true;
   try {
     const names = await fs.readdir(folder());
+    const notes = (await fs.readdir(beside())).filter(name => NOTE.test(name));
+    // (The files right under the two folders, by their paths as `find` prints them.)
     const found = await exec(
       'find',
-      [folder(), '-type', 'f', '-mtime', `+${SWEEP_DAYS}`],
+      [folder(), beside(), '-maxdepth', '1', '-type', 'f', '-mtime', `+${SWEEP_DAYS}`],
       { timeout: 20000 }
     );
     if (found?.code !== 0) return;
-    const aged = new Set(
-      found.stdout.split('\n').map(path => path.slice(path.lastIndexOf('/') + 1))
-    );
+    const aged = new Set(found.stdout.split('\n'));
     const inUse = new Set(
       [
         ...Object.values(shared(TABS) ?? {}).map(record => record?.slot),
@@ -456,17 +463,17 @@ export async function sweep(named = () => []) {
         .filter(Boolean)
         .map(clean)
     );
-    // By conversation, as the files' names have it: "<kind>-<slot>".
+    // By conversation, as the files' names have it: "<kind>-<slot>", and a note's.
     const bySlot = new Map();
+    const add = (slot, path) => bySlot.set(slot, [...(bySlot.get(slot) ?? []), path]);
     for (const name of names) {
       const kind = KINDS.find(kind => name.startsWith(`${kind}-`));
-      if (!kind) continue;
-      const slot = name.slice(kind.length + 1);
-      bySlot.set(slot, [...(bySlot.get(slot) ?? []), name]);
+      if (kind) add(name.slice(kind.length + 1), `${folder()}/${name}`);
     }
+    for (const name of notes) add(NOTE.exec(name)[1], `${beside()}/${name}`);
     for (const [slot, files] of bySlot) {
-      if (inUse.has(slot) || !files.every(name => aged.has(name))) continue;
-      for (const name of files) await fs.unlink(`${folder()}/${name}`).catch(() => {});
+      if (inUse.has(slot) || !files.every(path => aged.has(path))) continue;
+      for (const path of files) await fs.unlink(path).catch(() => {});
     }
   } catch {
     // (No folder yet, or the app does not answer: nothing to remove in this run.)

@@ -688,9 +688,10 @@ export function pagedBlock(v, id, total, cap, opts, body) {
     ? box()
     : v_flex().w_full().rounded(6).bg(t.codeBg).border_1().border_color(t.line).overflow_hidden();
   if (head) el = el.child(head());
-  el = pagerTop(el, v, id, page, { warn, word, plain }).child(
-    body(page, els => inPages(v, id, page, els))
-  );
+  el = pagerTop(el, v, id, page, { warn, word, plain });
+  // (With every line held back by the budget there is no body: it was the lines' own
+  // box, an empty band with its padding, between the head and the line that shows them.)
+  if (page.shown > page.start || !total) el = el.child(body(page, els => inPages(v, id, page, els)));
   const under = foot ? foot() : null;
   if (under) el = el.child(under);
   return pager(el, v, id, page, word, { warn });

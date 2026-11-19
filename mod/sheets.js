@@ -35,7 +35,7 @@ import {
   walked,
 } from './sheet.js';
 import { limitNote } from './states.js';
-import { dropEarlier, earlierFor, earlierLine, readEarlier, withEarlier } from './steps.js';
+import { earlierFor, earlierLine, keepEarlier, readEarlier, withEarlier } from './steps.js';
 import { ownBackground, tasksShown } from './store.js';
 import { agentBody, holdSteps } from './transcript.js';
 import { whyNot } from './transport.js';
@@ -334,8 +334,8 @@ export async function stopTask(v, id, cx) {
 async function loadTasks(v, cx, sheet) {
   const kept = tasksKept(v);
   kept.bring = sheet.show ?? '';
-  // (What an earlier opening read of agents' earlier steps is let go of.)
-  dropEarlier(v);
+  // (What an earlier opening read of agents' earlier steps stays, within a bound.)
+  keepEarlier(v, null, true);
   kept.plain = false;
   if (!sheet.show) return;
   kept.open = sheet.show;
@@ -546,7 +546,8 @@ function taskHead(v, t, task, index, open) {
         { active: open }
       )
     )
-    .when(Boolean(task.live), el =>
+    // (Not for what works outside Claude Code, as its line says: not stopped from here.)
+    .when(Boolean(task.live) && !task.elsewhere, el =>
       el.child(
         textButton(
           `${v.key}-task-stop-${index}`,

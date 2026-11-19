@@ -240,10 +240,23 @@ export class Composer {
   // typed since, the box is theirs: the draft that was kept gives way to it, but a
   // message that was on its way is in no other place. It stays in its file beside the
   // pane's own (under a name no send has), a line says so, and it comes to the box
-  // when that is empty.
+  // when that is empty. So does the kept draft then (`draft`: no message that was being
+  // sent): the pane's clock writes what was typed over its file a second later, and it
+  // was in no other place either. With what was pasted into it written out: the box
+  // has pastes of its own by now.
   late(found, cx) {
-    const left = this.leftUnsent(found.sending);
+    const sent = this.leftUnsent(found.sending);
     const empty = !this.text();
+    let pasted = new Map();
+    try {
+      pasted = new Map(JSON.parse(found.pastes ?? '[]'));
+    } catch {
+      // (As it stands: its tokens say that something was pasted there.)
+    }
+    const left =
+      !empty && found.draft
+        ? [...sent, { text: expandPastes(found.draft, pasted), draft: true }]
+        : sent;
     if (empty && found.draft) {
       try {
         if (!this.pastes.size) this.pastes = new Map(JSON.parse(found.pastes ?? '[]'));
@@ -258,7 +271,9 @@ export class Composer {
     this.aside = left;
     if (empty) return this.takeAside(cx);
     this.v.errorWhile(
-      'A message was on its way when the pane closed. It is kept, and comes back when the box is empty.',
+      sent.length
+        ? 'A message was on its way when the pane closed. It is kept, and comes back when the box is empty.'
+        : 'The draft that was kept for this conversation comes back when the box is empty.',
       () => Boolean(this.aside)
     );
   }
@@ -280,8 +295,11 @@ export class Composer {
 
   // Nobody knows whether they arrived. Their files are attached again; sent again as they
   // are, they go under the same name (uuid), so a daemon that has one takes no second;
-  // and when the log shows one, its copy leaves the box (`settleUnsent`).
-  takeLeft(left, cx) {
+  // and when the log shows one, its copy leaves the box (`settleUnsent`). (A draft that
+  // waited beside them was never on its way: nothing is said of it.)
+  takeLeft(all, cx) {
+    const left = all.filter(m => !m.draft);
+    if (!left.length) return;
     for (const message of left)
       for (const file of message.files ?? [])
         if (file.there) this.reattach(file);
@@ -356,6 +374,11 @@ export class Composer {
   changed(cx) {
     const text = this.input.value();
     if (text !== this.typed[1]) {
+      // The repeat of a digit that is still down since it answered a card writes nothing
+      // (asks.js `heldDigit`): the box is as it was before it.
+      const one = insertedChunk(this.typed[1], text);
+      if (one?.text.length === 1 && this.v.asks?.heldDigit(one.text))
+        return this.setText(this.typed[1], cx, one.at);
       // While the Quote button is offered, the first text typed comes after the quote.
       if (this.v.quote?.typing(this.typed[1], text, cx)) return;
       // A long text that arrived in one step (a paste) is folded into a token.
@@ -683,11 +706,12 @@ export class Composer {
   // and Tab then Enter sends it: never one that would do more than say words to Claude.
   // Not a shell line or one of the pane's own commands (another mode, model or folder,
   // with no card); not any other "/" command (a project's or a plugin's runs what its
-  // file says); and none that names a file with "@", which is attached and read.
+  // file says); and none that names a file with "@", which is attached and read: where a
+  // word begins, and after one of 。、？！ (Claude Code attaches there too: quote.js).
   get suggestion() {
     const text = this.session.state.suggestion;
     if (!text || runsHere(text)) return null;
-    return /^\s*\/|(^|[\s(\["'])@\S/.test(text) ? null : text;
+    return /^\s*\/|(^|[\s(\["'。、？！])@\S/.test(text) ? null : text;
   }
 
   // The suggested prompt where the box offers it: in an empty box, with Claude at rest

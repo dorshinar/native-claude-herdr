@@ -67,12 +67,15 @@ async function card(request = {}) {
 
 // The kit's text has the keyboard (a press on a message's text): none of the pane's
 // places has it. `named`: the app names this pane the focused one, as it does then.
-function onText({ v }, named = true) {
+// The pane knows of it by the press itself (keyboard.js `onText`).
+function onText({ v, cx, draw }, named = true) {
   elsewhere();
   if (named) {
     v.keyboard.paneId = 'p-keys7';
     globalThis.__focused = { pane: 'p-keys7' };
   }
+  given(draw(), `${v.key}-root`, 'on_mouse_down')[1]({}, cx);
+  cx.elapse(150);
 }
 const offText = () => {
   globalThis.__focused = undefined;
@@ -150,16 +153,18 @@ test('a digit on the pane answers the card exactly where the card shows its keyc
     ],
     ["a message's text, the box empty", p => onText(p), '', false],
     ["a message's text, a draft in the box", p => onText(p), 'use v', false],
+    // (Nowhere this pane knows of: the key to the card would not be heard either.)
     [
       "a message's text, the app naming no pane",
       p => onText(p, false),
       '',
       false,
+      false,
     ],
     ['the box, empty', p => p.v.composer.input.focus(), '', false],
     ['the box, a draft in it', p => p.v.composer.input.focus(), 'use v', false],
   ];
-  for (const [name, go, draft, answers] of places) {
+  for (const [name, go, draft, answers, hint = !answers] of places) {
     const pane = await card();
     const { v } = pane;
     try {
@@ -169,7 +174,7 @@ test('a digit on the pane answers the card exactly where the card shows its keyc
       assert.equal(shown, answers, `${name}: keycaps`);
       assert.equal(v.asks.digits(pane.ask), answers, name);
       // A card that shows no digit says how the keyboard gets to it.
-      assert.equal(pane.hinted(), !answers, `${name}: the key to the card`);
+      assert.equal(pane.hinted(), hint, `${name}: the key to the card`);
       await pane.key('1');
       assert.equal(pane.answers().length, answers ? 1 : 0, `${name}: answered`);
       assert.equal(

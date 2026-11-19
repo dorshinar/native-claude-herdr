@@ -81,6 +81,7 @@ export class Keyboard {
     // { input, place, drawn }.
     this.typing = null;
     this.paneId = null; // the app's name for this pane, once it is known (`pressed`)
+    this.text = false; // a press in the pane left the keyboard on a text of the conversation (`onText`)
     OPEN.add(this);
     // (The keymap is the app's: bound once in a run of it.)
     if (!keysBound) {
@@ -183,6 +184,19 @@ export class Keyboard {
     return native.length === 1 && native[0].pane === at.pane;
   }
 
+  // Whether a text of the conversation has the keyboard. The kit's own text takes it with
+  // a press, for its selection, and a key still reaches the pane from there, the pane's
+  // bound keys too (seen with real keys). The pane is told nothing of it: it is so when
+  // the mouse went down in the pane and, a moment later and at every look since, none of
+  // the pane's places had the keyboard and the app named the pane. The app names the
+  // pane as well when its tab is shown again, and then nothing in the pane has the
+  // keyboard and no key reaches it until the next click (seen): that is not this, so a
+  // card does not say there which key brings the keyboard to it (asks.js `away`).
+  onText() {
+    if (this.text && (this.place() !== null || !this.named())) this.text = false;
+    return this.text;
+  }
+
   // Whether one of this pane's own places holds the keyboard, asked by another pane; one
   // whose handles are gone is no pane any more.
   held() {
@@ -200,11 +214,18 @@ export class Keyboard {
   // when another pane of the mod was pressed meanwhile.
   pressed(cx) {
     pressedIn = this;
-    cx.timer.after(120, () => {
+    this.text = false;
+    cx.timer.after(120, cx => {
       const at = focused();
       if (pressedIn !== this || !at?.pane) return;
       if (panes().some(x => x.pane === at.pane && x.mod === MOD))
         this.paneId = at.pane;
+      // The press left the keyboard in none of the pane's places: on a text (`onText`).
+      // (Drawn again: a card that waits says by it which key brings the keyboard.)
+      if (this.place() === null && this.named()) {
+        this.text = true;
+        cx.notify();
+      }
     });
   }
 }

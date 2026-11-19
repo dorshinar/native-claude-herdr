@@ -1649,6 +1649,17 @@ export class Asks {
     return true;
   }
 
+  // Whether `key`, a character that just came into the box, is the repeat of the digit
+  // that answered a card and is still down: the keyboard went to the box with the answer,
+  // and the key's repeats wrote "111…" there. A key that is down repeats well within
+  // HELD_MS: the same digit later than that is pressed anew, also where nobody heard the
+  // first one let go (in another window).
+  heldDigit(key) {
+    const was = this.down;
+    if (!/^[1-9]$/.test(key) || was?.key !== key) return false;
+    return Date.now() - was.at < HELD_MS && this.repeat(key);
+  }
+
   // Whether the card is in its first moment (FRESH_MS), counted from when it appeared or,
   // later, from when the keyboard was brought to it.
   fresh(ask) {
@@ -1678,10 +1689,14 @@ export class Asks {
 
   // Whether the keyboard is where the key that brings it to the card is taken (the box,
   // the pane itself, a text of the conversation that was pressed: none of the pane's
-  // places then) and the card's digits would not answer from there.
+  // places then) and the card's digits would not answer from there. Not wherever none of
+  // the pane's places has it: in a terminal, or in the pane's tab shown again with
+  // nothing in the pane holding the keyboard, the key is not heard (keyboard.js `onText`).
   away(ask) {
-    const at = this.v.keyboard.place();
-    return (at === 'box' || at === 'pane' || at === null) && !this.digits(ask);
+    const keyboard = this.v.keyboard;
+    const at = keyboard.place();
+    const heard = at === 'box' || at === 'pane' || (at === null && keyboard.onText());
+    return heard && !this.digits(ask);
   }
 
   // The keyboard to a card: a form's first field, else the card itself. Its first moment

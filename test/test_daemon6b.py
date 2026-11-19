@@ -624,7 +624,8 @@ class WhatTheDaemonKnowsOfOneProcess(unittest.TestCase):
 
     # Each with something a process before could have left in it.
     LEFT = {"capabilities": ("interrupt_send_now_v1",), "pending": {"q1": "can_use_tool"}, "defaulted": "auto", "exit": {"code": 1},
-            "branch": "main", "background": 2, "scheduled": True, "asked": {"q1": {"command": "ls"}}, "elsewhere": "in a terminal",
+            "branch": "main", "background": 2, "wakes": {"loop": 4102444800000}, "wake_calls": {"toolu_1": "CronCreate"}, "cost": 1.5, "compacted": True,
+            "asked": {"q1": {"command": "ls"}}, "elsewhere": "in a terminal",
             "held_by": "terminal", "at_rest": True, "tells_state": True, "said": [("u1", {"type": "x"}, 1)], "said_since_model": True,
             "state": "requires_action"}
 
@@ -645,7 +646,7 @@ class WhatTheDaemonKnowsOfOneProcess(unittest.TestCase):
         d = tb.a_daemon("d6h8a")
         self.assertEqual({name: getattr(d, name) for name in self.LEFT},
                          dict({name: None for name in ("defaulted", "exit", "branch", "elsewhere", "held_by")}, capabilities=(), pending={},
-                              background=0, scheduled=False, asked={}, at_rest=False, tells_state=False, said=[], said_since_model=False,
+                              background=0, wakes={}, wake_calls={}, cost=0.0, compacted=False, asked={}, at_rest=False, tells_state=False, said=[], said_since_model=False,
                               state="starting"))
         self.assertEqual((d.spawns, d.sent, d.up.is_set(), d.fresh), (0, {}, False, False))
 

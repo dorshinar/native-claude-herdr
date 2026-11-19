@@ -2085,7 +2085,7 @@ class Send(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIs(reply["dead"], True)
         self.assertIs(reply["ok"], False)
-        self.assertIn("bridge is not running", reply["error"])
+        self.assertIn("the pane's helper is not running", reply["error"])
 
     def test_the_command_goes_as_one_line_and_the_answer_comes_back(self):
         cmd = {"op": "user", "text": "two\nlines", "uuid": "u1"}

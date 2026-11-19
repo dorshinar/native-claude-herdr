@@ -15,6 +15,8 @@ The mod never holds a connection: it calls this file's short commands through `e
   files --cwd DIR --query Q         file search for @ mentions (fallback)
   plugins --cwd DIR | notes | stats | todos --session ID
                                     what Claude Code keeps here: plugins, release notes, activity, tasks
+  steps --session ID --agent ID [--before PLACE] [--limit N]
+                                    what an agent of a conversation did, a page at a time
 
 Python 3.8+, standard library only.
 """
@@ -47,6 +49,8 @@ OLD_UPLOAD_S = 7 * 24 * 3600
 DETACHED_REAP_S = 5 * 60  # the same, after the pane said it closed
 FORGOTTEN_S = 24 * 3600  # nobody read the log for a day: stop whatever it is doing
 FROZEN_S = 20  # a daemon looks at the clock every second: this long between two looks, and it did not run
+WAKE_LATE_S = 10 * 60  # a wake-up that has not come this long after the time it was set for is not coming
+SCHEDULE_AGE_S = 7 * 24 * 3600  # Claude Code ends a schedule that comes again and again after a week
 
 
 def now_ms():
@@ -725,6 +729,12 @@ AGENT_STEPS = 60  # of one agent's messages: the last ones
 AGENT_TAIL = 4 << 20  # …of those in the last so many bytes of its file: the rest of it is not read
 AGENT_STRING = 2000  # a string of an agent's step is cut to this in the log (one of the conversation's own: 16,000)
 AGENT_DEPTH = 3  # agents started by agents, so deep
+# What the log does not have of an agent is read when the pane asks for it, a page at a time (see steps_page):
+STEPS_MOST = 200  # messages in one page, at most (AGENT_STEPS when no number is asked for)
+STEPS_BYTES = 2 << 20  # …and about so much of them: a page of large messages is a shorter one
+STEPS_READ = 16 << 20  # of the agent's file, so much is read for one page
+STEPS_PEEK = 1 << 16  # …and so much more, to say whether anything is before a page that is full
+STEP_STRING = 16000  # a string of such a step is cut where one of the conversation's own is in the log
 
 
 def lines_back(f, step, most=None):
@@ -765,41 +775,70 @@ def agent_started(e):
     return (tool_id, res["agentId"]) if isinstance(tool_id, str) and tool_id else None
 
 
+def agent_file(folder, agent_id):
+    """The file Claude Code keeps of one agent of a session, in the session's folder
+    (<session>/subagents/agent-<id>.jsonl), or None. The file is named by the id alone:
+    letters, digits, "-" and "_", so nothing that names another folder; and neither it
+    nor its folder is followed where a link leads out of the session's own."""
+    if not isinstance(agent_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", agent_id):
+        return None
+    path = os.path.join(folder, "subagents", "agent-%s.jsonl" % agent_id)
+    if os.path.realpath(path) != os.path.join(os.path.realpath(folder), "subagents", "agent-%s.jsonl" % agent_id):
+        return None
+    return path
+
+
+SKIPPED = tuple(('"type":"%s"' % t).encode() for t in SKIP_HISTORY)
+
+
+def agent_step(raw):
+    """A line of an agent's file as one of its steps (a message of the agent's, or the
+    answer to one of its calls), or None: the prompt it began with is none (the call's
+    row has it), nor is Claude Code's bookkeeping."""
+    # The bulky bookkeeping lines are dropped before they are parsed, and so is
+    # whatever cannot be a message.
+    if any(t in raw[:60] for t in SKIPPED):
+        return None
+    if b'"user"' not in raw and b'"assistant"' not in raw:
+        return None
+    e = history_line(raw)
+    if e is None or e.get("type") not in ("user", "assistant"):
+        return None
+    content = (e.get("message") or {}).get("content")
+    if e["type"] == "user" and not (isinstance(content, list) and any(
+            isinstance(b, dict) and b.get("type") == "tool_result" for b in content)):
+        return None
+    return e
+
+
+def as_logged(e, tool_id=None):
+    """An agent's step as the log has it: what the pane reads of an entry, and the call
+    that started the agent when it is named (`parent_tool_use_id`)."""
+    out = {k: e[k] for k in KEEP_HISTORY_KEYS if k in e and k != "isSidechain"}
+    if tool_id is not None:
+        out["parent_tool_use_id"] = tool_id
+    return out
+
+
 def agent_history(folder, agent_id, tool_id, depth=0, seen=None):
     """What an agent did, as history entries that name the call that started it
     (`parent_tool_use_id`), the way a running agent's messages are forwarded. Claude Code
-    keeps each agent's messages in a file of its own in the session's folder
-    (<session>/subagents/agent-<id>.jsonl). The file is named by the id alone: letters,
-    digits, "-" and "_", so nothing that names another folder; and neither it nor its
-    folder is followed where a link leads out of the session's own. Its last messages
+    keeps each agent's messages in a file of its own (see agent_file). Its last messages
     (see AGENT_STEPS), sought from the file's end; the prompt it began with is not among
     them (the call's row has it). `seen`: the agents read so far at this reading. Each
     file is read once, whoever names it (one that names itself was read three hundred
     times, and each of those as often again), and no more files than AGENTS_ALL."""
     seen = set() if seen is None else seen
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", str(agent_id)) or agent_id in seen or len(seen) >= AGENTS_ALL:
+    path = agent_file(folder, agent_id)
+    if not path or agent_id in seen or len(seen) >= AGENTS_ALL:
         return []
     seen.add(agent_id)
-    path = os.path.join(folder, "subagents", "agent-%s.jsonl" % agent_id)
-    if os.path.realpath(path) != os.path.join(os.path.realpath(folder), "subagents", "agent-%s.jsonl" % agent_id):
-        return []
-    skip = tuple(('"type":"%s"' % t).encode() for t in SKIP_HISTORY)
     kept = []
     try:
         with open(path, "rb") as f:
             for raw in lines_back(f, 1 << 18, AGENT_TAIL):
-                # The bulky bookkeeping lines are dropped before they are parsed, and so
-                # is whatever cannot be a message.
-                if any(t in raw[:60] for t in skip):
-                    continue
-                if b'"user"' not in raw and b'"assistant"' not in raw:
-                    continue
-                e = history_line(raw)
-                if e is None or e.get("type") not in ("user", "assistant"):
-                    continue
-                content = (e.get("message") or {}).get("content")
-                if e["type"] == "user" and not (isinstance(content, list) and any(
-                        isinstance(b, dict) and b.get("type") == "tool_result" for b in content)):
+                e = agent_step(raw)
+                if e is None:
                     continue
                 kept.append(e)
                 if len(kept) >= AGENT_STEPS:
@@ -813,7 +852,7 @@ def agent_history(folder, agent_id, tool_id, depth=0, seen=None):
     # known by the call's answer alone, its steps would have no row to stand under.
     calls = calls_in(kept)
     for e in kept:
-        out.append(dict({k: e[k] for k in KEEP_HISTORY_KEYS if k in e and k != "isSidechain"}, parent_tool_use_id=tool_id))
+        out.append(as_logged(e, tool_id))
         started = agent_started(e)
         if started and started[0] in calls and depth + 1 < AGENT_DEPTH:
             inner.append(started)
@@ -821,6 +860,91 @@ def agent_history(folder, agent_id, tool_id, depth=0, seen=None):
     for inner_tool, inner_agent in inner:
         out.extend(agent_history(folder, inner_agent, inner_tool, depth + 1, seen))
     return out
+
+
+def lines_before(f, end, step):
+    """The whole lines of an open file that lie before the place `end`, from the last
+    one back, each with the place it begins at: (place, line). Read `step` bytes at a
+    time, so that a page of a long file costs what the page holds."""
+    rest = b""
+    while end > 0:
+        size = min(step, end)
+        end -= size
+        f.seek(end)
+        lines = (f.read(size) + rest).split(b"\n")
+        # The first is whole only at the file's start: it waits for the read before.
+        rest = lines.pop(0) if end > 0 else b""
+        place = end + len(rest) + 1 if end > 0 else 0
+        found = []
+        for line in lines:
+            found.append((place, line))
+            place += len(line) + 1
+        yield from reversed(found)
+
+
+def steps_page(folder, agent_id, before=None, limit=None, tool_id=None):
+    """One page of what an agent of a session did, for the pane's "Steps": the log has an
+    agent's last messages only, cut short (see AGENT_STEPS), and the rest is read when
+    it is asked for. {"steps": the agent's steps, oldest first, each as the log has an
+    agent's step (see as_logged; long strings cut as the conversation's own are,
+    pictures left out), "before": where the page before this one ends, or None when
+    nothing is before it}.
+
+    `before` says where the page ends: nothing, at the file's end; a number, at that
+    place of the file (the `before` of an answer: the page before it); anything else,
+    before the step of that uuid (the oldest one the pane has from the log, whose place
+    it does not know), and {"unknown": True} when the file has no such step. `limit`:
+    how many steps, AGENT_STEPS when it is not said and never more than STEPS_MOST; a
+    page also ends when it holds STEPS_BYTES, or when STEPS_READ of the file were read
+    for it: it may hold fewer steps, or none, and its `before` is where the next page
+    goes on. {"missing": True}: the agent has no file here (see agent_file)."""
+    path = agent_file(folder, agent_id)
+    try:
+        limit = int(limit or 0)
+    except (TypeError, ValueError):
+        limit = 0
+    limit = min(limit, STEPS_MOST) if limit > 0 else AGENT_STEPS
+    sought = None if before is None or re.fullmatch(r"\d+", str(before)) else str(before).encode("utf-8", "replace")
+    steps, held, read, first, full = [], 0, 0, None, False
+    try:
+        if not path:
+            raise OSError("no such agent")
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            end = f.tell() if before is None or sought is not None else min(int(before), f.tell())
+            for place, raw in lines_before(f, end, 1 << 18):
+                read += len(raw) + 1
+                if sought is not None:
+                    # Before the step the pane has: found by its number, from the file's end.
+                    if sought in raw and (history_line(raw) or {}).get("uuid") == sought.decode("utf-8", "replace"):
+                        sought, read = None, 0
+                    elif read > STEPS_READ * 4:
+                        break
+                    continue
+                e = agent_step(raw)
+                if full:
+                    # Whether anything is before a page that is full: a step is, and
+                    # the file's first line says that nothing is; looked for so far.
+                    if e is not None or read > STEPS_PEEK:
+                        break
+                elif e is not None:
+                    step = shrink(as_logged(e, tool_id), None, STEP_STRING)
+                    held += len(json.dumps(step))
+                    steps.append(step)
+                    first = place
+                    if len(steps) >= limit or held >= STEPS_BYTES:
+                        full, read = True, 0
+                elif read > STEPS_READ:
+                    first = place  # the next page goes on before this line
+                    break
+            else:
+                first = None  # the file's first line was reached: nothing is before this page
+    except (OSError, ValueError):
+        return {"steps": [], "before": None, "missing": True}
+    if sought is not None:
+        return {"steps": [], "before": None, "unknown": True}
+    steps.reverse()
+    return {"steps": steps, "before": first}
 
 
 def history_line(raw):
@@ -878,6 +1002,41 @@ def parent_of(path, uuid):
     except OSError:
         pass
     return False
+
+
+# What is said of the files of a message a turn took in (see turn_that_took_in).
+TAKEN_IN = ("this message was sent while Claude worked, and Claude Code keeps the files only as they were when a turn began: "
+            "go back to the message that began that turn")
+
+
+def turn_that_took_in(path, uuid):
+    """For a message that a turn took in while it ran (see shown_entry): the message that
+    began that turn, by its uuid ("" where the file does not say); None for any other
+    message. Claude Code keeps a file checkpoint where a turn begins and nowhere else,
+    and writes each into the session's file with the message it is of: asked to put the
+    files back to before a message it took in, it says "No file checkpoint found",
+    under the number the message was sent under and under the one it made for it alike
+    (seen with 2.1.328)."""
+    began = ""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                # A cheap look before parsing: a checkpoint's line, or one with the id.
+                if "file-history-snapshot" not in line[:80] and uuid not in line:
+                    continue
+                try:
+                    e = json.loads(line)
+                except Exception:
+                    continue
+                if e.get("type") == "file-history-snapshot":
+                    began = e.get("messageId") or began
+                    continue
+                att = e.get("attachment") if e.get("type") == "attachment" else None
+                if isinstance(att, dict) and att.get("type") == "queued_command" and uuid in (e.get("uuid"), att.get("source_uuid")):
+                    return began
+    except (OSError, TypeError):
+        pass
+    return None
 
 
 def ends_with(path, uuid, most=4 << 20):
@@ -1859,6 +2018,19 @@ def cmd_todos(args):
     print(json.dumps({"tasks": tasks}))
 
 
+def cmd_steps(args):
+    """A page of what one agent of a conversation did (see steps_page):
+    steps --session ID --agent ID [--before PLACE or UUID] [--limit N] [--tool CALL ID] [--cwd DIR]."""
+    session = args.get("session") if isinstance(args.get("session"), str) else ""
+    cwd = args.get("cwd") if isinstance(args.get("cwd"), str) else None
+    path = find_transcript(session, cwd and os.path.abspath(os.path.expanduser(cwd)), slot_env(args.get("slot")))
+    if not path:
+        print(json.dumps({"steps": [], "before": None, "missing": True}))
+        return
+    one = lambda name: args.get(name) if isinstance(args.get(name), str) and args.get(name) else None  # noqa: E731
+    print(json.dumps(steps_page(os.path.splitext(path)[0], args.get("agent"), one("before"), one("limit"), one("tool"))))
+
+
 # ---------------------------------------------------------------------------------------------
 # The daemon
 
@@ -1903,6 +2075,21 @@ def stop_hook_that_spoke(d):
     return EACH if spoke else OVER
 
 
+def an_error_of_the_daemons(d):
+    """An error of the daemon's own is a row that says why something the person asked
+    for did not happen (a picture that could not be read, a command Claude Code was not
+    told of): it stays. Not the word of a start that found the conversation held by
+    another Claude Code (`held`): the start that finds it so says it, and one that
+    does not must not."""
+    return OVER if d.get("held") else EACH
+
+
+def a_word_on_the_folder(d):
+    """/cd and /add-dir, as they were said: a row behind its message. Said anew by a
+    log that starts over (`again`): how the folder is now, and no row (see log_over)."""
+    return NOW if d.get("again") else EACH
+
+
 KEPT = {kind: how for how, kinds in (
     # What a pane cannot read back from the conversation's file, and what Claude Code
     # says once in its life: the commands and models it answers `initialize` with, its
@@ -1921,13 +2108,22 @@ KEPT = {kind: how for how, kinds in (
     # message: how a "!" command of the person ended (the file has what it printed),
     # that a turn was cut for a message sent now and by no Stop (the file has
     # "interrupted"). (A hook's end and a Stop hook's summary, below: when they say something.)
+    # And what else the person would miss when he scrolls back after a restart, by one
+    # rule: a row that says something no other row says stays behind its message; what
+    # was only of the moment goes. Claude Code's notes (`informational`: a Stop hook
+    # that kept Claude going, a warning), that the background agents were stopped,
+    # that a call was tried again after a permission. (The daemon's own errors and
+    # its words on the folder, below.)
     (EACH, (
         "c result", "c system model_fallback", "c system model_refusal_fallback", "c system model_refusal_no_fallback",
         "c system model_consent_fallback", "b bash_done", "b for_message",
+        "c system informational", "c system agents_killed", "c system permission_retry",
     )),
-    # The last word on each usage limit (the five hours', the week's) and on the goal.
-    # A new Claude Code says its own: what the one before said is over with it.
-    (TOPIC, ("c rate_limit_event", "c active_goal")),
+    # The last word on each usage limit (the five hours', the week's) and on the goal,
+    # and the warning that the instruction files are large (said once in a Claude
+    # Code's life). A new Claude Code says its own: what the one before said is over
+    # with it.
+    (TOPIC, ("c rate_limit_event", "c active_goal", "c system instruction_size_warning")),
     # A log's first line, the mode and the state as they are, how full the context is
     # (asked again: the answer is noted).
     (NOW, ("b bridge", "b context", "c system status", "c system session_state_changed")),
@@ -1941,10 +2137,9 @@ KEPT = {kind: how for how, kinds in (
         "c system task_started", "c system task_progress", "c system task_updated", "c system task_notification",
     )),
     # The daemon's own: what a start or an end said (a log starts over under a Claude
-    # Code that runs), an error's row, a folder changed or added (the next turn's
-    # `init` names both).
+    # Code that runs).
     (OVER, (
-        "b untrusted", "b exit", "b error", "b handed_off", "b reset", "b moved", "b dirs", "b stderr", "b stdout",
+        "b untrusted", "b exit", "b handed_off", "b reset", "b stderr", "b stdout",
         "b reaped", "b bridge_exit",
     )),
     # The pane's: any other request (its answer was read when it came), an answer to a
@@ -1952,7 +2147,8 @@ KEPT = {kind: how for how, kinds in (
     (OVER, ("u control_request", "u control_response")),
     # Claude Code's: a question and its withdrawal, what is queued, a sign-in (one that
     # failed is over, and is not said again), a turn under way, and what the pane shows
-    # for a moment or not at all.
+    # for a moment or not at all. (A summary of tool calls restates rows that are read
+    # back themselves.)
     (OVER, (
         "c control_request", "c control_cancel_request", "c command_lifecycle", "c conversation_reset", "c keep_alive",
         "c auth_status", "c tool_progress", "c tool_use_summary", "c transcript_mirror", "c tombstone",
@@ -1960,14 +2156,14 @@ KEPT = {kind: how for how, kinds in (
         "c hint_clears", "c open_message_selector", "c os_notification", "c queued_notification",
         "c refusal_continuation", "c response_length", "c session_notice", "c set_expanded_view",
         "c set_in_progress_tool_use_ids", "c stream_mode",
-        "c system agents_killed", "c system api_error", "c system api_retry", "c system away_summary",
+        "c system api_error", "c system api_retry", "c system away_summary",
         "c system cloud_session_delta", "c system code_change_published", "c system control_request_progress",
         "c system dev_intent", "c system elicitation_complete", "c system feedback_draft_queued",
         "c system file_attachments_missing", "c system file_snapshot", "c system files_persisted",
-        "c system hook_progress", "c system hook_started", "c system informational", "c system inherited_asks_settled",
-        "c system instruction_size_warning", "c system late_allow_not_run", "c system memory_recall",
+        "c system hook_progress", "c system hook_started", "c system inherited_asks_settled",
+        "c system late_allow_not_run", "c system memory_recall",
         "c system memory_saved", "c system mirror_error", "c system notification", "c system peer_message_hold",
-        "c system permission_check_status", "c system permission_denied", "c system permission_retry",
+        "c system permission_check_status", "c system permission_denied",
         "c system per_turn_effort_changed", "c system plugin_install", "c system post_turn_summary",
         "c system scheduled_task_fire", "c system session_metadata", "c system session_writes_lost",
         "c system task_summary", "c system thinking", "c system thinking_tokens", "c system turn_duration",
@@ -1976,7 +2172,8 @@ KEPT = {kind: how for how, kinds in (
         "c system ui_toast", "c system upgrade_relay_marker", "c system vcs_state_changed", "c system worker_shutting_down",
     )),
 ) for kind in kinds}
-KEPT.update({"c system hook_response": hook_that_failed, "c system stop_hook_summary": stop_hook_that_spoke})
+KEPT.update({"c system hook_response": hook_that_failed, "c system stop_hook_summary": stop_hook_that_spoke,
+             "b error": an_error_of_the_daemons, "b moved": a_word_on_the_folder, "b dirs": a_word_on_the_folder})
 
 # Lines of one kind that are about different things: each has a last word of its own.
 SUBJECT = {
@@ -2040,7 +2237,7 @@ def turns_in(path, most=600):
     (see Daemon.replay_history)."""
     found = {}
     last = None
-    own = tuple(('"type":"%s"' % name[2:]).encode() for name, how in KEPT.items() if name.startswith("b ") and how == EACH)
+    own = tuple(('"type":"%s"' % name[2:]).encode() for name, how in KEPT.items() if name.startswith("b ") and (how == EACH or callable(how)))
     try:
         with open(path, "rb") as f:
             for raw in f:
@@ -2323,6 +2520,10 @@ class Daemon:
         self.reported = None
         self.shells = set()  # the threads that run a "!" command of the person right now
         self.last_said = None  # the uuid of the conversation's last message that the log has
+        # What changed about the folder since a turn last began ("moved", "dirs"): the
+        # turn's `init` names the folder and the folders added, and until the next one
+        # a log that starts over says them anew (see log_over).
+        self.since_init = set()
         # (self.turns, above: how each turn ended and the notes no file has, as (the
         # message it came after, the line, when).)
         self.fresh_process()
@@ -2340,7 +2541,14 @@ class Daemon:
         self.defaulted = None  # a mode the daemon itself asked for, until Claude Code confirms it
         self.branch = None  # noted again: the pane starts over with each start
         self.background = 0  # background work is one process's: a new one has none
-        self.scheduled = False  # the session has a schedule or a loop: it wakes by itself
+        # What this Claude Code is to wake for by itself (see `scheduled`): "loop", the next
+        # wake-up of a loop, or a schedule's id; each with the time (ms) it is waited for until.
+        self.wakes = {}
+        self.wake_calls = {}  # the calls that make a schedule or end one and are not answered yet: id -> tool
+        self.compacted = False  # the conversation was compacted since the context's size was last asked
+        # What the session had cost when the daemon last heard: as its file says when it is
+        # picked up (Claude Code goes on from that), then at each turn's end (see `result`).
+        self.cost = 0.0
         self.elsewhere = None  # why Claude Code was not started: the conversation is open in a terminal
         self.held_by = None  # …and what has it open there: "terminal", or "another Claude Code" (one no terminal shows)
         self.at_rest = False  # Claude Code said that it is idle, and nothing began since
@@ -2353,6 +2561,70 @@ class Daemon:
         # after, the line, when). A new Claude Code says its own.
         self.said = []
         self.said_since_model = False  # an answer was written since the person last chose a model
+
+    @property
+    def scheduled(self):
+        """Whether the session wakes by itself: a loop's next wake-up is set, or a
+        schedule stands. Those live in Claude Code's process, so such a daemon is given a
+        day unread and is not replaced by a newer build. Told from what Claude Code says
+        on the wire (2.1.328; nothing there says "no schedule is left" in one word):
+        the answer to a ScheduleWakeup call names the time of the next wake-up
+        (`scheduledFor`) or says that the loop was ended (`stopped`); a wake-up that
+        comes says the time it was set for (`command_lifecycle`, `scheduled_for`), and
+        its turn sets the next one or the loop is over; the answers to CronCreate,
+        CronDelete and CronList name the schedules that stand. Each is waited for until
+        a time, and a little longer (WAKE_LATE_S): a wake-up that was set and never
+        comes holds nothing for good. (It was only ever set: after "End loop" the daemon
+        stayed for a day unread, and no newer build replaced it while its pane read.)"""
+        now = now_ms()
+        return any(now < until + WAKE_LATE_S * 1000 for until in list(self.wakes.values()))
+
+    def schedule_said(self, tool, result):
+        """What the answer to a call that makes a schedule or ends one says the session
+        will wake for. An answer that is no such thing (the call failed: its error's
+        words) changes nothing."""
+        if not isinstance(result, dict):
+            return
+        now = now_ms()
+        if tool == "ScheduleWakeup":
+            # The loop's next wake-up, by the time it is set for; or its end: `stopped`,
+            # or no time (Claude Code set none: the loop had grown too old).
+            if result.get("stopped") or not result.get("scheduledFor"):
+                self.wakes.pop("loop", None)
+            else:
+                self.wakes["loop"] = result["scheduledFor"]
+        elif tool == "CronCreate" and result.get("id"):
+            # One that comes again and again, until it is cancelled or Claude Code ends
+            # it; one for a single time, until that time (a day, where it names none).
+            self.wakes[result["id"]] = now + SCHEDULE_AGE_S * 1000 if result.get("recurring") else result.get("nextFireAt") or now + FORGOTTEN_S * 1000
+        elif tool == "CronDelete":
+            self.wakes.pop(result.get("id"), None)
+            if result.get("endedLoopWakeup"):
+                self.wakes.pop("loop", None)
+        elif tool == "CronList" and isinstance(result.get("jobs"), list):
+            # All that stands, a loop's wake-up among it.
+            self.wakes = {job["id"]: now + SCHEDULE_AGE_S * 1000 if job.get("recurring") else job.get("nextFireAt") or now + FORGOTTEN_S * 1000
+                          for job in result["jobs"] if isinstance(job, dict) and job.get("id")}
+
+    def woke(self, msg):
+        """Claude Code began a turn by itself (`command_lifecycle` with `wakeup_source`)."""
+        now = now_ms()
+        if msg.get("wakeup_source") == "loop_wakeup":
+            # The wake-up that was waited for: its turn sets the next one, and a turn
+            # that sets none was the loop's last. One that waited in the queue while a
+            # turn set a newer one names another time: the newer one still stands.
+            if msg.get("scheduled_for") in (None, self.wakes.get("loop")):
+                self.wakes.pop("loop", None)
+            return
+        # A schedule's turn. One for a single time is over with it; one that comes again
+        # stands. One this daemon was never told of (made by a Claude Code before this
+        # one and kept in the folder's file, or the word about schedules that were
+        # missed) is believed for a day from each time it comes.
+        due = [name for name, until in self.wakes.items() if name != "loop" and until <= now + 60000]
+        for name in due:
+            del self.wakes[name]
+        if not due and not any(name != "loop" for name in self.wakes):
+            self.wakes["?"] = now + FORGOTTEN_S * 1000
 
     def report(self, state, kind=None):
         """Tells herdr-core how the session stands (OSC 7501), as agents in terminals do:
@@ -2535,7 +2807,7 @@ class Daemon:
                     self.elsewhere = ("another Claude Code (pid %d on Claude's machine) still works on this conversation: "
                                       "`kill %d` there, then send that again" % (pid, pid))
                     self.held_by = "another Claude Code"
-                    self.note("error", text=self.elsewhere)
+                    self.note("error", text=self.elsewhere, held=True)
                 else:
                     self.elsewhere = "this conversation is open in a terminal (claude, pid %d): quit Claude Code there, then send that again" % pid
                     self.held_by = "terminal"
@@ -2863,6 +3135,7 @@ class Daemon:
         self.opts["cwd"] = cwd
         self.opts["moved"] = True
         self.save()
+        self.since_init.add("moved")
         if noted:
             self.note("moved", cwd=cwd, **how)
         threading.Thread(target=self.note_branch, daemon=True).start()
@@ -2929,9 +3202,14 @@ class Daemon:
             # A note of before this conversation's first message (a hook that failed
             # as it started), when that message is among those read back: before them
             # all. (The log may have had other conversations: a note names its own.)
-            for kind, data, t in after.get(None, ()):
-                if data.get("type") == "system" and data.get("session_id") == session_id:
-                    put(kind, data, t=t)
+            first = [one for one in after.get(None, ()) if one[1].get("type") == "system" and one[1].get("session_id") == session_id]
+            for kind, data, t in first:
+                put(kind, data, t=t)
+            if first:
+                # (Put: not once more by whoever says what is left; see log_over.)
+                after[None] = [one for one in after[None] if one not in first]
+                if not after[None]:
+                    del after[None]
         for e in entries:
             put("h", e, limit=16000)
             for kind, data, t in (after or {}).pop(e.get("uuid"), ()):
@@ -2955,8 +3233,18 @@ class Daemon:
                     break
         if title:
             self.title = title
+        # What the session has cost: its file's word, written as a Claude Code leaves. A
+        # Claude Code that picks the conversation up goes on from it, and so does the
+        # daemon's count (see `result`). Under a Claude Code that runs on (a log that
+        # starts over) that word is the one before's, and older than the last turn's.
+        cost = (extras.get("cost-state") or {}).get("totalCostUSD")
+        cost = cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None
+        if note == self.note:
+            self.cost = cost or 0.0
+        elif self.cost > (cost or 0):
+            cost = self.cost
         # The colour /color gave the session: its file keeps the last one.
-        note("history_end", session_id=session_id, title=title, cost=(extras.get("cost-state") or {}).get("totalCostUSD"),
+        note("history_end", session_id=session_id, title=title, cost=cost,
              color=(extras.get("agent-color") or {}).get("agentColor"))
         if note == self.note:
             # What was read back into the log as it stands is what a log that starts
@@ -3044,6 +3332,14 @@ class Daemon:
             start = json.loads(stands["b spawn"])
             stands["b spawn"] = self.log.line("b", dict(start["d"], model=self.opts.get("model")), t=start["t"])
         lines += list(stands.values())
+        # The folder and the folders added, where a /cd or an /add-dir came since a turn
+        # last began: the lines above name them as that turn's `init` and the start
+        # did, and the pane's header and "@" list were the old folder's until the next
+        # turn. No rows: the notes themselves stand behind their message.
+        if "moved" in self.since_init:
+            put("b", {"type": "moved", "cwd": self.cwd, "again": True})
+        if "dirs" in self.since_init:
+            put("b", {"type": "dirs", "dirs": list(self.opts.get("add_dirs") or []), "again": True})
         # The mode and the rest as they are now: lines of their own, since the last of
         # each kind in the log says more than that (a status of a turn under way).
         if self.mode:
@@ -3260,11 +3556,19 @@ class Daemon:
         elif t == "user" and not msg.get("parent_tool_use_id"):
             self.ahead.discard(msg.get("uuid"))  # (said again as a turn takes it in)
         if t == "command_lifecycle" and msg.get("wakeup_source"):
-            self.scheduled = True
-        elif t == "assistant":
-            for block in (msg.get("message") or {}).get("content") or []:
-                if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") in ("CronCreate", "ScheduleWakeup"):
-                    self.scheduled = True
+            self.woke(msg)
+        elif t in ("assistant", "user"):
+            # A call that makes a schedule or ends one, and then its answer (see `scheduled`).
+            content = (msg.get("message") or {}).get("content")
+            for block in content if isinstance(content, list) else ():
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "tool_use" and block.get("name") in ("ScheduleWakeup", "CronCreate", "CronDelete", "CronList"):
+                    self.wake_calls[block.get("id")] = block["name"]
+                    for old in list(self.wake_calls)[:-50]:
+                        del self.wake_calls[old]
+                elif block.get("type") == "tool_result" and block.get("tool_use_id") in self.wake_calls:
+                    self.schedule_said(self.wake_calls.pop(block["tool_use_id"]), msg.get("tool_use_result"))
         if t == "system":
             sub = msg.get("subtype")
             if sub == "init":
@@ -3276,6 +3580,7 @@ class Daemon:
                 self.model = msg.get("model") or self.model
                 self.mode = msg.get("permissionMode") or self.mode
                 self.capabilities = msg.get("capabilities") or ()
+                self.since_init.clear()  # (it names the folder and the folders added, as they are)
                 self.at_rest = False  # a turn begins
                 self.turn = True  # (whoever began it: the person, a schedule, an agent that is done)
                 changed = True
@@ -3302,6 +3607,8 @@ class Daemon:
             elif sub == "session_title_changed":
                 self.title = msg.get("title") or self.title
                 changed = True
+            elif sub == "compact_boundary":
+                self.compacted = True
             elif sub == "background_tasks_changed":
                 # Only what ends with this process counts: an `ambient` task is part of the
                 # session's furniture and an `off_host` one works somewhere else, so neither
@@ -3355,6 +3662,17 @@ class Daemon:
             # A turn after a rewind: the session's file now ends on the new branch.
             if msg.get("num_turns"):
                 self.opts.pop("at", None)
+            # What this turn cost: what the session's cost grew by since the daemon last
+            # heard it. Said here, in the line that is kept, and not worked out by
+            # whoever reads the log: read back, a turn counted from the turn's end
+            # before it, where live it had counted from the session's file's last word
+            # (written as the Claude Code before left, with what it spent after its last
+            # turn), and the first turn read back of a long conversation cost what all
+            # of it had. (A crashed turn's end may name no cost: it counts for nothing.)
+            total = msg.get("total_cost_usd")
+            if isinstance(total, (int, float)) and not isinstance(total, bool):
+                msg = dict(msg, turn_cost_usd=round(max(0.0, total - self.cost), 8))
+                self.cost = max(self.cost, total)
             threading.Thread(target=self.note_branch, daemon=True).start()
             # A turn may have made or removed files: the "@" list is renewed, off to the side
             # (as the bytes it is kept as: nobody reads the names here).
@@ -3380,12 +3698,17 @@ class Daemon:
         elif t == "system" and msg.get("subtype") == "session_state_changed":
             state = msg.get("state") and self.state_said()
             self.report("idle" if state == "idle" else "working" if state == "running" else "blocked", None if state != "requires_action" else "permission")
-        if t == "result":
+        if t == "result" and (msg.get("num_turns") or self.compacted):
             # How much fits into the context, as Claude Code counts it: the size it
             # compacts at, which is not the model's own that this `result` names (the
             # meter read "of 600k", and "of 1M" once a turn had ended). Asked at each
             # turn's end, and noted behind it (see context_read). (From the thread that
-            # reads Claude Code: it does not wait long for another writer.)
+            # reads Claude Code: it does not wait long for another writer.) At the end
+            # of a turn of Claude's, or of a compaction: a "!" line of the person's is
+            # two messages to Claude Code, each with a `result` of its own and no turn
+            # in it (num_turns 0), and so is a command Claude Code answers itself;
+            # nothing in the context changed that the next turn's end does not say.
+            self.compacted = False
             try:
                 self.control({"subtype": "get_context_usage", "detail": "summary"}, then=self.context_read, shown=False, patience=STUCK_S)
             except Exception:
@@ -3557,7 +3880,9 @@ class Daemon:
         text = cmd.get("text") or ""
         files = cmd.get("files") or []
         if files:
-            text = (text + "\n\n" if text else "") + "\n".join("@" + p for p in files)
+            # A name with a blank in it in quotes: bare, Claude Code reads it as two
+            # mentions, of which the first names no file (2.1.x takes @"…" as one).
+            text = (text + "\n\n" if text else "") + "\n".join('@"%s"' % p if re.search(r"\s", p) else "@" + p for p in files)
         if text or not content:
             content.append({"type": "text", "text": text})
         msg = {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None}
@@ -3578,7 +3903,11 @@ class Daemon:
 
     def watch_file(self):
         """What Claude is told that the stream does not carry: a Monitor's events start a
-        turn with nothing to say why. They are in the session's file, read as it grows."""
+        turn with nothing to say why; and the late result of a call that stepped aside
+        for a message sent now (a web search: `detachedToolCall`) is told to Claude as
+        news of a task that names the call, with no word on the wire (2.1.328): live,
+        the call's row never got its answer. Both are in the session's file, read as it
+        grows."""
         path = None
         sid = None
         offset = 0
@@ -3613,7 +3942,7 @@ class Daemon:
                     continue
                 offset += cut + 1
                 for raw in chunk[:cut].split(b"\n"):
-                    if b"<event>" not in raw or b"task-notification" not in raw:
+                    if b"task-notification" not in raw or not (b"<event>" in raw or b"<task-type>tool_call</task-type>" in raw):
                         continue
                     try:
                         e = json.loads(raw)
@@ -3680,6 +4009,14 @@ class Daemon:
         # read back first.
         if self.state == "starting" and not self.up.is_set():
             self.up.wait(45)
+        # One for a Claude Code that has ended (it left by itself: the pane says that the
+        # next message starts it again) wakes it, as a message does: the command ran, its
+        # row stood above the conversation that the next message's start read back, and
+        # Claude Code was never told of it. (Not where the folder's question waits, or
+        # the conversation is open elsewhere: there the command runs, and says that
+        # Claude Code was not told.)
+        if self.state == "exited" and not self.running():
+            self.starts(self.wake)
         uid = cmd.get("uuid") or hashlib.sha1(("%s%s" % (command, time.time())).encode()).hexdigest()[:32]
         out_id = hashlib.sha1((uid + ":out").encode()).hexdigest()
         out_uuid = "%s-%s-4%s-8%s-%s" % (out_id[:8], out_id[8:12], out_id[13:16], out_id[17:20], out_id[20:32])
@@ -3822,6 +4159,19 @@ class Daemon:
             if cmd.get("dry") or cmd.get("code"):
                 out["files"], error = self.ask({"subtype": "rewind_files", "user_message_id": uuid, "dry_run": bool(cmd.get("dry"))},
                                                30, "the files could not be rewound")
+                # Claude Code's "no" may be an answer (2.1.328: canRewind false, and why):
+                # a no all the same. The conversation was rewound behind it, with the
+                # files as they were.
+                if not error and isinstance(out["files"], dict) and out["files"].get("canRewind") is False:
+                    error = out["files"].get("error") or "the files could not be rewound"
+                if error and error is not NO_ANSWER and "checkpoint" in error:
+                    # A message a turn took in has none: said in words that say why, with
+                    # the message that has the checkpoint (see turn_that_took_in).
+                    began = turn_that_took_in(self.transcript(self.session_id), uuid)
+                    if began is not None:
+                        error = TAKEN_IN
+                        if began and cmd.get("dry"):
+                            out["began"] = began
                 # No answer is a failure whatever was asked; a no is one when the files
                 # themselves were to change, and an answer to show when only asked which.
                 if error is NO_ANSWER or (error and cmd.get("code") and not cmd.get("dry")):
@@ -3882,6 +4232,7 @@ class Daemon:
                     return {"ok": False, "error": error}
             self.opts["add_dirs"] = dirs
             self.save()
+            self.since_init.add("dirs")
             self.note("dirs", dirs=dirs, added=path)
             return {"ok": True, "dirs": dirs, "path": path}
         if op == "detach":
@@ -4555,6 +4906,8 @@ def main():
         cmd_stats(args)
     elif cmd == "todos":
         cmd_todos(args)
+    elif cmd == "steps":
+        cmd_steps(args)
     elif cmd == "serve":
         opts = json.loads(base64.b64decode(args["opts"]).decode("utf-8")) if args.get("opts") else {}
         opts.setdefault("cwd", os.getcwd())

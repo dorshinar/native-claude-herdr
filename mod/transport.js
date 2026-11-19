@@ -13,6 +13,9 @@ const MOD = 'my-claude';
 const POLL_S = 12; // how long one tail waits there for news
 const BUSY_POLLS = 5; // tails kept waiting while Claude works: enough to cover a round trip
 const CATCH_UP = 4000000; // bytes asked for in one read while the log holds more than was read
+const CATCH_UP_LEAST = 250000; // …halved each time such a read did not arrive in time, down to this
+const FIRST_READ_MS = 30000; // what the first read of a log is given: megabytes, in one answer
+const FIRST_READ_MOST_MS = 240000; // …doubled each time it did not arrive in time, up to this
 // What a daemon that is ending answers to a command that would start Claude Code.
 const GOING = /being put to sleep/;
 let tailSource = null; // tail.py, read once: its source is what runs on the far machine
@@ -164,14 +167,18 @@ export async function sendTo(machine, slot, cmd, { timeout = 30000, waitSock = 0
 }
 
 // One read of a slot's log: { header, body }. See tail.py for the header's fields.
-export async function tail(machine, slot, offset, { wait = 0, client, gen, max } = {}) {
+// `timeout`: how long the read may take, where the default (its wait and 30 s) is not it.
+export async function tail(machine, slot, offset, { wait = 0, client, gen, max, timeout } = {}) {
   tailSource ??= await readTextFile(`${appHome()}/mods/${MOD}/tail.py`);
   if (!tailSource) throw new Error("tail.py is missing from the mod's folder");
   const args = ['-I', '-S', '-c', tailSource, slot, String(offset), '--wait', String(wait)];
   if (client) args.push('--client', client);
   if (gen !== null && gen !== undefined && offset > 0) args.push('--gen', String(gen));
   if (max) args.push('--max', String(max));
-  const result = await exec('python3', args, { on: machine, timeout: (wait + 30) * 1000 });
+  const result = await exec('python3', args, {
+    on: machine,
+    timeout: timeout ?? (wait + 30) * 1000,
+  });
   if (result.code !== 0)
     throw new Error(result.stderr.trim().split('\n').pop() || `tail exited ${result.code}`);
   const out = result.stdout;
@@ -498,11 +505,20 @@ export class Session {
           // A daemon that was just started may not have written its first line yet.
           const fresh = this.justLaunched;
           this.phase = 'snapshot';
+          // The log's start comes in one answer of up to 4 MB (tail.py decides its size).
+          // Over a slow link that takes as long as it takes: a try that ran out of time
+          // is given twice as long at the next, so the log opens in the end.
+          const patience = this.patience ?? FIRST_READ_MS;
+          const began = Date.now();
           const first = await this.guard(
-            tail(this.machine, this.slot, 0, { wait: fresh ? 3 : 0 }),
-            38000,
+            tail(this.machine, this.slot, 0, { wait: fresh ? 3 : 0, timeout: patience }),
+            patience + 8000,
             'reading the log'
-          );
+          ).catch(e => {
+            if (Date.now() - began >= patience)
+              this.patience = Math.min(FIRST_READ_MOST_MS, patience * 2);
+            throw e;
+          });
           if (this.closed || mine !== this.generation) return;
           this.lastPollAt = Date.now();
           this.snapshotAt = Date.now();
@@ -554,6 +570,9 @@ export class Session {
     let serial = 0;
     const launch = () => {
       const id = (serial += 1);
+      const began = Date.now();
+      // A piece of the past, as large as the link carried so far.
+      const past = this.behind;
       inflight.set(
         id,
         this.guard(
@@ -562,20 +581,27 @@ export class Session {
             wait: this.deadLog ? 0 : POLL_S,
             client,
             gen: this.gen,
-            max: this.behind ? CATCH_UP : undefined,
+            max: past ? (this.catchUp ?? CATCH_UP) : undefined,
           }),
           (POLL_S + 34) * 1000,
           'reading the log'
         ).then(
           result => ({ id, ...result }),
-          error => ({ id, error })
+          error => {
+            // It ran out of time, which a link that dropped does not: too much for this
+            // link in one answer. The next asks for half.
+            if (past && Date.now() - began >= (POLL_S + 30) * 1000)
+              this.catchUp = Math.max(CATCH_UP_LEAST, (this.catchUp ?? CATCH_UP) / 2);
+            return { id, error };
+          }
         )
       );
     };
     for (;;) {
       if (this.closed || mine !== this.generation) return;
-      // (Readers that take turns on a log nobody writes would only answer "not my turn".)
-      const want = isBusy(this.state) && !this.deadLog ? BUSY_POLLS : 1;
+      // (Readers that take turns on a log nobody writes would only answer "not my turn";
+      // and of the past one piece is on its way at a time: megabytes each.)
+      const want = isBusy(this.state) && !this.deadLog && !this.behind ? BUSY_POLLS : 1;
       while (inflight.size < want) launch();
       this.phase = `stream: ${inflight.size} waiting`;
       const done = await Promise.race(inflight.values());
@@ -647,6 +673,11 @@ export class Session {
   // 'no echo' (a message sent from here does not show).
   stall() {
     if (this.link !== 'live' || this.closed) return null;
+    // A read of the past is on its way (the log's start, or a piece of a log longer than
+    // one answer): megabytes over a link that may be slow. It has until its own deadline,
+    // which ends it if the link hangs. Replaced here, its answer would be dropped and the
+    // same bytes asked for again, and the log would never open.
+    if (this.phase === 'snapshot' || this.behind) return null;
     const quiet = Date.now() - (this.lastPollAt ?? Date.now());
     if (quiet > (POLL_S + 12) * 1000) return 'silent';
     // A message not echoed within seconds: the loop may be deaf. Not for ever: one that

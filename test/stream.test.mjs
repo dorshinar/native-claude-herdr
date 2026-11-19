@@ -431,6 +431,30 @@ test('a far side that stays away is tried ever more rarely, up to every 15 secon
   s.close();
 });
 
+test("a loop that was replaced while it waited for the log's start applies nothing when that comes after all", async () => {
+  const reads = [];
+  farSide({
+    bridge: { status: AWAKE },
+    tail: call => new Promise(resolve => reads.push({ ...call, answer: resolve })),
+  });
+  const s = new Session({ slot: 't', machine: null, cwd: '/w' });
+  const cx = context();
+  const first = s.run(cx);
+  await until('the first loop reads', () => reads.length === 1);
+  s.run(cx);
+  await until('the second loop reads', () => reads.length === 2);
+  reads[1].answer(piece(0, [INIT, said('now')]));
+  await until('it reads on', () => reads.length === 3);
+  const stood = [s.offset, s.snapshotAt, s.lastPollAt];
+  cx.elapse(5000);
+  // What the first loop asked for arrives late, and is older than what is shown.
+  reads[0].answer(piece(0, [INIT, said('then'), said('and then')]));
+  await first;
+  assert.deepEqual(notes(s), ['now']);
+  assert.deepEqual([s.offset, s.snapshotAt, s.lastPollAt], stood);
+  s.close();
+});
+
 test('only the newest loop of a session goes on', async () => {
   const { open, s, cx, done } = reading({
     snapshots: [piece(0, [INIT, said('one')])],
@@ -918,25 +942,26 @@ test('a log longer than one answer is read on in large pieces; what it holds was
   ];
   const snapshot = piece(0, [INIT, WORKING, said('one')], { more: true });
   const { open, s, cx } = reading({ snapshots: [snapshot] });
-  await until('it reads on', () => open.length === 5);
-  assert.deepEqual(
-    open.map(poll => poll.max),
-    [4000000, 4000000, 4000000, 4000000, 4000000]
-  );
+  // One large read at a time, turn or no turn: five at once would be 20 MB on the way.
+  await until('it reads on', () => open.length === 1);
+  await settled();
+  assert.deepEqual(open.map(poll => poll.max), [4000000]);
   cx.elapse(5000);
   const two = piece(open[0].offset, [said('two'), ...cancelled('a')], { more: true });
   open[0].answer(two);
-  await until('the next read', () => open.length === 6);
-  assert.equal(open[5].max, 4000000);
+  await until('the next read', () => open.length === 2);
+  await settled();
+  assert.deepEqual(open.map(poll => poll.max), [4000000, 4000000]);
   // Still what the pane reads as it opens: nothing to give back, nothing to ring for.
   assert.deepEqual(s.state.returned, []);
   assert.equal(Date.now() - s.snapshotAt, 0);
   cx.elapse(5000);
   const three = piece(two[0].o, [said('three')]);
   open[1].answer(three);
-  await until('the next read', () => open.length === 7);
-  // Level with the log: reads are as small as ever, and what comes now is news.
-  assert.equal(open[6].max, undefined);
+  await until('the next reads', () => open.length === 7);
+  // Level with the log: reads are as small as ever, several wait while Claude works,
+  // and what comes now is news.
+  assert.deepEqual(open.slice(2).map(poll => poll.max), [undefined, undefined, undefined, undefined, undefined]);
   cx.elapse(5000);
   open[2].answer(piece(three[0].o, cancelled('b')));
   await until('it came back', () => s.state.returned.length === 1);
@@ -1299,4 +1324,112 @@ test('a pane that just fell asleep does not ask at once: the daemon may still be
   await inView(v, cx, 15000);
   assert.equal(statusAsked(far), before + 1);
   v.session.close();
+});
+
+// -- a long log over a slow link -------------------------------------------------------------------------
+
+test('a read of the past is not taken for silence: it has until its own deadline, and no second loop asks for the same bytes', async () => {
+  // The first read (the log's start, megabytes of it) is still on its way after 30 s.
+  let first = null;
+  const far = farSide({
+    bridge: { status: AWAKE },
+    tail: call =>
+      call.offset === 0
+        ? new Promise(resolve => (first = resolve))
+        : new Promise(resolve => later.push({ ...call, answer: resolve })),
+  });
+  const later = [];
+  const { v, cx } = await realPane();
+  v.session.link = 'connecting';
+  v.session.run(cx);
+  await until('the first read is asked', () => far.tails.length === 1);
+  await pass(cx, 30000);
+  assert.equal(v.kicks, undefined, 'no loop was replaced');
+  assert.equal(far.tails.length, 1);
+  assert.equal(v.session.link, 'live');
+  first(piece(0, [INIT, WORKING, said('one')], { more: true }));
+  await until('it reads on', () => later.length === 1);
+  // So is the next piece of a log longer than one answer, mid-turn or not; a message
+  // typed meanwhile shows only when the reading is level, and is no sign of deafness.
+  v.session.outbox.push({ uuid: 'typed-meanwhile', text: 'hello', at: Date.now() });
+  await pass(cx, 40000);
+  assert.equal(v.kicks, undefined, 'no loop was replaced');
+  assert.equal(later.length, 1);
+  assert.equal(v.session.link, 'live');
+  later[0].answer(piece(later[0].offset, [said('two')]));
+  await until('it is level', () => later.length === 6);
+  assert.deepEqual(notes(v.session), ['one', 'two']);
+  // Level with the log, silence is silence again.
+  v.session.outbox = [];
+  await pass(cx, 25000);
+  assert.equal(v.kicks?.length, 1);
+  v.session.close();
+});
+
+test('a read of the past that misses its deadline is asked again at half the size, down to a quarter megabyte', async () => {
+  const { far, open, v, cx } = await watching({
+    snapshots: [piece(0, [INIT, said('one')], { more: true })],
+  });
+  await until('it reads on', () => open.length === 1);
+  const sizes = () => open.map(poll => poll.max);
+  // A read that failed at once (the link dropped) says nothing about the size.
+  open[0].answer(new Error('ssh: connection lost'));
+  for (let s = 0; s < 60 && open.length === 1; s += 1) await pass(cx, 1000);
+  assert.deepEqual(sizes(), [4000000, 4000000]);
+  for (const size of [2000000, 1000000, 500000, 250000, 250000]) {
+    const asked = open.length;
+    for (let s = 0; s < 120 && open.length === asked; s += 1) await pass(cx, 1000);
+    assert.equal(sizes().at(-1), size, sizes().join(' '));
+    assert.equal(open.length, asked + 1, 'one read at a time');
+  }
+  assert.equal(far.started(), true); // (asked to go on after each miss; it ran all along)
+  v.session.close();
+});
+
+test('the first read of a log is given twice the time after a miss, up to four minutes', async () => {
+  // (The very first try fails at once, the link dropped: that is no reason for more time.)
+  let dropped = false;
+  const far = farSide({
+    bridge: { status: AWAKE },
+    tail: () => (dropped ? LOST : ((dropped = true), new Error('ssh: connection lost'))),
+  });
+  const { v, cx } = await realPane();
+  v.session.link = 'connecting';
+  v.session.run(cx);
+  await until('the first read is asked', () => far.tails.length === 1);
+  for (let s = 0; s < 60 && far.tails.length === 1; s += 1) await pass(cx, 1000);
+  assert.deepEqual(far.waits, [30000, 30000]);
+  far.tails.shift();
+  far.waits.shift();
+  for (let tries = 1; tries <= 6; tries += 1) {
+    const began = Date.now();
+    let said = null;
+    for (let s = 0; s < 400 && far.tails.length === tries; s += 1) {
+      await pass(cx, 1000);
+      said = v.session.error ?? said;
+    }
+    assert.equal(far.tails.length, tries + 1, 'asked again');
+    // Each try had all of its time; then the pane said that it is not connected, and why.
+    assert.ok(Date.now() - began >= far.waits[tries - 1], `try ${tries}`);
+    assert.equal(said, 'no answer (reading the log)');
+  }
+  assert.deepEqual(far.waits, [30000, 60000, 120000, 240000, 240000, 240000, 240000]);
+  v.session.close();
+});
+
+test('a log nobody writes is read one piece at a time, to its end, though it stops mid-turn', async () => {
+  const { far, open, s } = reading({
+    daemon: 'dead',
+    snapshots: [piece(0, [INIT, WORKING, said('one')], { more: true, alive: false })],
+  });
+  await until('it reads on', () => open.length === 1);
+  open[0].answer(piece(open[0].offset, [said('two')], { alive: false }));
+  // Its end is found by one more read that brings nothing: one, not five.
+  await until('it looks for more', () => open.length === 2);
+  await settled();
+  assert.equal(open.length, 2);
+  open[1].answer(piece(open[1].offset, [], { alive: false }));
+  await until('it sleeps', () => s.link === 'stopped');
+  assert.equal(far.tails.length, 3);
+  s.close();
 });

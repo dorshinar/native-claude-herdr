@@ -48,7 +48,8 @@ export function farSide({
 } = {}) {
   // `tails`: the reads of the log that were asked for; `hc`: herdr-core's commands;
   // `on`: the machine each call of any kind was run on (null: this computer), in order.
-  const far = { asked: [], tails: [], hc: [], on: [], daemon };
+  // `waits`: how long the app was told to let each read of the log run (ms).
+  const far = { asked: [], tails: [], waits: [], hc: [], on: [], daemon };
   const out = value => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
   // What the bridge's own verbs answer when there is nothing to tell. A verb the bridge
   // does not have prints its usage and exits 2, as the real one does.
@@ -90,6 +91,7 @@ export function farSide({
         };
         if (option('--max') !== null) call.max = Number(option('--max'));
         far.tails.push(call);
+        far.waits.push(options?.timeout ?? null);
         // Never "nothing, at offset 0": on that a loop reads from 0 again at once, for
         // ever, and nothing else in the test gets to run.
         if (!tail) return new Promise(() => {});

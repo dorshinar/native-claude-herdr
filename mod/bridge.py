@@ -2961,7 +2961,7 @@ class Daemon:
         self.wakes = Wakes()  # what this Claude Code is to wake for by itself (a loop, schedules)
         self.compacted = False  # the conversation was compacted since the context's size was last asked
         # What the session had cost when the daemon last heard: as its file says when it is
-        # picked up (Claude Code goes on from that), then at each turn's end (see `result`).
+        # picked up (Claude Code goes on from that), then at each turn's end (see on_result).
         self.cost = 0.0
         self.elsewhere = None  # why Claude Code was not started: the conversation is open in a terminal
         self.held_by = None  # …and what has it open there: "terminal", or "another Claude Code" (one no terminal shows)
@@ -3106,7 +3106,7 @@ class Daemon:
             if o.get("at"):
                 argv += ["--resume-session-at", o["at"]]
             # A copy: kept in the options (and so in the slot's state file) until its
-            # first turn names it, see `init`. Any start before that is a start of the
+            # first turn names it, see on_init. Any start before that is a start of the
             # copy: without the flag it would resume the conversation it was made from,
             # and the next message would cut that one at `at`.
             if o.get("fork"):
@@ -3625,7 +3625,7 @@ class Daemon:
             self.title = title
         # What the session has cost: its file's word, written as a Claude Code leaves. A
         # Claude Code that picks the conversation up goes on from it, and so does the
-        # daemon's count (see `result`). Under a Claude Code that runs on (a log that
+        # daemon's count (see on_result). Under a Claude Code that runs on (a log that
         # starts over) that word is the one before's, and older than the last turn's.
         cost = (extras.get("cost-state") or {}).get("totalCostUSD")
         cost = cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None
@@ -3925,6 +3925,10 @@ class Daemon:
             self.save()
 
     def on_message(self, msg):
+        """One message of Claude Code's, on the thread that reads them. First what a message
+        of its type leaves with the daemon (see ON: each gives the line as it goes into the
+        log, or None for one that does not, and whether the slot's file is to be written
+        again); then, for all alike, the line, what is kept of it, and what herdr-core is told."""
         t = msg.get("type")
         if t in ("stream_event", "assistant", "user", "control_request"):
             self.at_rest = False  # something is under way
@@ -3932,167 +3936,13 @@ class Daemon:
                 self.last_said = msg["uuid"]
                 if t == "assistant" and (msg.get("message") or {}).get("model") not in (None, "<synthetic>"):
                     self.said_since_model = True
-        if t == "stream_event":
-            ev = msg.get("event") or {}
-            if ev.get("type") == "content_block_delta":
-                delta = ev.get("delta") or {}
-                kind = delta.get("type")
-                if kind == "signature_delta":
-                    return
-                field = {"text_delta": "text", "thinking_delta": "thinking", "input_json_delta": "partial_json"}.get(kind)
-                if field:
-                    key = (msg.get("parent_tool_use_id"), ev.get("index"), kind)
-                    with self.delta_lock:
-                        held = self.deltas.get(key)
-                        if held:
-                            held[1] += delta.get(field) or ""
-                        else:
-                            self.deltas[key] = [msg, delta.get(field) or ""]
-                            self.delta_order.append(key)
-                    return
-        elif t == "system" and msg.get("subtype") == "thinking_tokens":
-            with self.delta_lock:
-                self.thinking_tokens = msg
+        if self.holds_back(msg):
             return
         self.flush_deltas()
-        changed = False
-        if t == "command_lifecycle":
-            # A message waits to begin a turn from `queued` until Claude Code says anything
-            # else of it (started, given back): see `ahead`.
-            if msg.get("state") == "queued":
-                self.ahead.add(msg.get("command_uuid"))
-            else:
-                self.ahead.discard(msg.get("command_uuid"))
-        elif t == "user" and not msg.get("parent_tool_use_id"):
-            self.ahead.discard(msg.get("uuid"))  # (said again as a turn takes it in)
-        if t == "command_lifecycle" and msg.get("wakeup_source"):
-            self.wakes.woke(msg)
-        elif t in ("assistant", "user"):
-            self.wakes.calls_said(msg)
-        if t == "system":
-            sub = msg.get("subtype")
-            if sub == "init":
-                if msg.get("session_id") and msg.get("session_id") != self.session_id:
-                    self.say("session %s" % msg.get("session_id"))
-                    # A copy has its own name from here on: started again, it is itself.
-                    self.opts.pop("fork", None)
-                self.session_id = msg.get("session_id") or self.session_id
-                self.model = msg.get("model") or self.model
-                self.mode = msg.get("permissionMode") or self.mode
-                self.capabilities = msg.get("capabilities") or ()
-                self.since_init.clear()  # (it names the folder and the folders added, as they are)
-                self.at_rest = False  # a turn begins
-                self.turn = True  # (whoever began it: the person, a schedule, an agent that is done)
-                changed = True
-            elif sub == "status":
-                if msg.get("permissionMode"):
-                    self.mode = msg["permissionMode"]
-                    # The daemon's own start-in-auto is not the person's choice to keep.
-                    if self.defaulted == self.mode:
-                        self.defaulted = None
-                    else:
-                        self.opts["mode"] = self.mode
-                    changed = True
-            elif sub == "session_state_changed":
-                self.tells_state = True
-                was, self.state = self.state, msg.get("state") or self.state
-                if self.state == "idle":
-                    self.rested.set()
-                    self.turn = False  # nothing is under way, and nothing waits
-                    self.ahead.clear()
-                elif self.state == "running" and was in ("idle", "starting"):
-                    self.turn = True  # it rested, and runs: a turn begins (its `init` follows)
-                self.at_rest = self.state == "idle"
-                changed = True
-            elif sub == "session_title_changed":
-                self.title = msg.get("title") or self.title
-                changed = True
-            elif sub == "compact_boundary":
-                self.compacted = True
-            elif sub == "session_writes_lost":
-                # The message this came after may be one that was not saved: marked with
-                # the last one the file has, behind which it stands when the conversation
-                # is read back (see NAMES_ITS_MESSAGE).
-                msg = dict(msg, saved_to=self.saved_to())
-            elif sub == "background_tasks_changed":
-                # Only what ends with this process counts: an `ambient` task is part of the
-                # session's furniture and an `off_host` one works somewhere else, so neither
-                # keeps the daemon from resting, being reaped or being replaced.
-                self.background = sum(1 for task in msg.get("tasks") or []
-                                      if isinstance(task, dict) and not task.get("ambient") and not task.get("off_host"))
-        elif t == "control_request":
-            self.pending[msg.get("request_id")] = (msg.get("request") or {}).get("subtype")
-            if isinstance((msg.get("request") or {}).get("input"), dict):
-                self.asked[msg.get("request_id")] = msg["request"]["input"]
-            self.state = "requires_action"
-            changed = True
-        elif t == "control_cancel_request":
-            self.settled(msg.get("request_id"))
-            changed = True
-        elif t == "control_response":
-            resp = msg.get("response") or {}
-            sent = self.sent.pop(resp.get("request_id"), None)
-            if sent:
-                if sent.then:
-                    try:
-                        sent.then(resp)
-                    except Shut:
-                        pass  # it asked for more, and Claude Code is being ended
-                sent.answer = resp
-                sent.answered.set()
-            # Send now's answer: Claude Code cut the turn for the message, and the line
-            # that says "interrupted" follows (read by what it says, as the pane reads it).
-            if isinstance(resp.get("response"), dict) and resp["response"].get("send_now") == "stopped":
-                self.cut_for = True
-            # Not for the log: an answer nobody here asked for or still waits for (it may
-            # be to a question for a sheet), and one the daemon or a sheet asked for.
-            if not sent or not sent.shown:
-                return
-        elif t == "result":
-            # A turn's end is not rest: a message typed ahead starts the next turn at
-            # once, and Claude Code says `idle` only after the last of them (a daemon that
-            # took itself for idle in between was replaced or put to sleep under the
-            # queued turn, and `hc wait` returned). Claude Code's own word is waited for;
-            # one that says nothing of its state is taken to rest here, as before.
-            if self.state != "requires_action" and not self.tells_state:
-                self.state = "idle"
-            # The turn is over all the same, unless a message waits behind it: said to
-            # whoever asks (see state_said), and nothing more of it is waited for when
-            # Claude Code is ended. (Claude Code withholds `idle` while an agent or a
-            # workflow runs in the background, for as long as that takes.)
-            if not (self.ahead and self.tells_state):
-                self.turn = False
-            self.cut_for = False
-            self.rested.set()
-            # A turn after a rewind: the session's file now ends on the new branch.
-            if msg.get("num_turns"):
-                self.opts.pop("at", None)
-            # What this turn cost: what the session's cost grew by since the daemon last
-            # heard it. Said here, in the line that is kept, and not worked out by
-            # whoever reads the log: read back, a turn counted from the turn's end
-            # before it, where live it had counted from the session's file's last word
-            # (written as the Claude Code before left, with what it spent after its last
-            # turn), and the first turn read back of a long conversation cost what all
-            # of it had. (A crashed turn's end may name no cost: it counts for nothing.)
-            total = msg.get("total_cost_usd")
-            if isinstance(total, (int, float)) and not isinstance(total, bool):
-                # A total below the last one is a new count: this Claude Code did not go
-                # on from what the daemon took for the session's cost. (It goes on from
-                # the cost its file says for the session of the conversation's last
-                # message, when it takes that word for sound; a copy made with
-                # --fork-session goes on from the cost of what it was copied from: seen
-                # with 2.1.328. The daemon takes the file's last such word, whoever
-                # wrote it.) Its turns cost what its own count grows by: counted from
-                # the old one, each cost $0 until the new count had passed it. (No total
-                # at all is no count: a crashed turn's zeros.)
-                if 0 < total < self.cost:
-                    self.cost = 0.0
-                msg = dict(msg, turn_cost_usd=round(max(0.0, total - self.cost), 8))
-                self.cost = max(self.cost, total)
-            threading.Thread(target=self.note_branch, daemon=True).start()
-            # A turn may have made or removed files: the "@" list is renewed, off to the side.
-            threading.Thread(target=self.renew_files, daemon=True).start()
-            changed = True
+        on = self.ON.get(t) if isinstance(t, str) else None
+        msg, changed = on(self, msg) if on else (msg, False)
+        if msg is None:
+            return
         at = self.log.append("c", said_whole(msg))
         if t == "user" and self.cut_for and msg.get("uuid") and first_text(msg.get("message")).startswith("[Request interrupted by user"):
             # No Stop of the person's: said behind the line, for when the file is read back.
@@ -4129,6 +3979,223 @@ class Daemon:
                 pass  # Claude Code is being ended, or does not take what is written: the next turn's end asks again
         if changed:
             self.save()
+
+    def on_command_lifecycle(self, msg):
+        """What becomes of a message in Claude Code's queue, and a turn it began by itself."""
+        # A message waits to begin a turn from `queued` until Claude Code says anything
+        # else of it (started, given back): see `ahead`.
+        if msg.get("state") == "queued":
+            self.ahead.add(msg.get("command_uuid"))
+        else:
+            self.ahead.discard(msg.get("command_uuid"))
+        if msg.get("wakeup_source"):
+            self.wakes.woke(msg)
+        return msg, False
+
+    def on_user(self, msg):
+        """A message the conversation takes in: the person's, or the answers to Claude's calls."""
+        if not msg.get("parent_tool_use_id"):
+            self.ahead.discard(msg.get("uuid"))  # (said again as a turn takes it in)
+        self.wakes.calls_said(msg)
+        return msg, False
+
+    def on_assistant(self, msg):
+        """A message of Claude's."""
+        self.wakes.calls_said(msg)
+        return msg, False
+
+    def on_system(self, msg):
+        """Claude Code's word on the session and its turns, by its subtype (see ON_SYSTEM)."""
+        sub = msg.get("subtype")
+        on = self.ON_SYSTEM.get(sub) if isinstance(sub, str) else None
+        return on(self, msg) if on else (msg, False)
+
+    def on_init(self, msg):
+        """A turn begins: Claude Code names the session, its model and its mode as they are."""
+        if msg.get("session_id") and msg.get("session_id") != self.session_id:
+            self.say("session %s" % msg.get("session_id"))
+            # A copy has its own name from here on: started again, it is itself.
+            self.opts.pop("fork", None)
+        self.session_id = msg.get("session_id") or self.session_id
+        self.model = msg.get("model") or self.model
+        self.mode = msg.get("permissionMode") or self.mode
+        self.capabilities = msg.get("capabilities") or ()
+        self.since_init.clear()  # (it names the folder and the folders added, as they are)
+        self.at_rest = False  # a turn begins
+        self.turn = True  # (whoever began it: the person, a schedule, an agent that is done)
+        return msg, True
+
+    def on_status(self, msg):
+        """What Claude Code is at; the mode, when that changed."""
+        if msg.get("permissionMode"):
+            self.mode = msg["permissionMode"]
+            # The daemon's own start-in-auto is not the person's choice to keep.
+            if self.defaulted == self.mode:
+                self.defaulted = None
+            else:
+                self.opts["mode"] = self.mode
+            return msg, True
+        return msg, False
+
+    def on_session_state_changed(self, msg):
+        """Claude Code's own word on whether it works, waits for an answer or rests."""
+        self.tells_state = True
+        was, self.state = self.state, msg.get("state") or self.state
+        if self.state == "idle":
+            self.rested.set()
+            self.turn = False  # nothing is under way, and nothing waits
+            self.ahead.clear()
+        elif self.state == "running" and was in ("idle", "starting"):
+            self.turn = True  # it rested, and runs: a turn begins (its `init` follows)
+        self.at_rest = self.state == "idle"
+        return msg, True
+
+    def on_session_title_changed(self, msg):
+        self.title = msg.get("title") or self.title
+        return msg, True
+
+    def on_compact_boundary(self, msg):
+        self.compacted = True
+        return msg, False
+
+    def on_session_writes_lost(self, msg):
+        # The message this came after may be one that was not saved: marked with
+        # the last one the file has, behind which it stands when the conversation
+        # is read back (see NAMES_ITS_MESSAGE).
+        msg = dict(msg, saved_to=self.saved_to())
+        return msg, False
+
+    def on_background_tasks_changed(self, msg):
+        # Only what ends with this process counts: an `ambient` task is part of the
+        # session's furniture and an `off_host` one works somewhere else, so neither
+        # keeps the daemon from resting, being reaped or being replaced.
+        self.background = sum(1 for task in msg.get("tasks") or []
+                              if isinstance(task, dict) and not task.get("ambient") and not task.get("off_host"))
+        return msg, False
+
+    def on_control_request(self, msg):
+        """A question of Claude Code's: it waits for an answer (see handle, "respond")."""
+        self.pending[msg.get("request_id")] = (msg.get("request") or {}).get("subtype")
+        if isinstance((msg.get("request") or {}).get("input"), dict):
+            self.asked[msg.get("request_id")] = msg["request"]["input"]
+        self.state = "requires_action"
+        return msg, True
+
+    def on_control_cancel_request(self, msg):
+        """Claude Code took a question back."""
+        self.settled(msg.get("request_id"))
+        return msg, True
+
+    def on_control_response(self, msg):
+        """The answer to a request Claude Code was sent: the daemon's own, or one the pane asked for."""
+        resp = msg.get("response") or {}
+        sent = self.sent.pop(resp.get("request_id"), None)
+        if sent:
+            if sent.then:
+                try:
+                    sent.then(resp)
+                except Shut:
+                    pass  # it asked for more, and Claude Code is being ended
+            sent.answer = resp
+            sent.answered.set()
+        # Send now's answer: Claude Code cut the turn for the message, and the line
+        # that says "interrupted" follows (read by what it says, as the pane reads it).
+        if isinstance(resp.get("response"), dict) and resp["response"].get("send_now") == "stopped":
+            self.cut_for = True
+        # Not for the log: an answer nobody here asked for or still waits for (it may
+        # be to a question for a sheet), and one the daemon or a sheet asked for.
+        if not sent or not sent.shown:
+            return None, False
+        return msg, False
+
+    def on_result(self, msg):
+        """A turn's end."""
+        # A turn's end is not rest: a message typed ahead starts the next turn at
+        # once, and Claude Code says `idle` only after the last of them (a daemon that
+        # took itself for idle in between was replaced or put to sleep under the
+        # queued turn, and `hc wait` returned). Claude Code's own word is waited for;
+        # one that says nothing of its state is taken to rest here, as before.
+        if self.state != "requires_action" and not self.tells_state:
+            self.state = "idle"
+        # The turn is over all the same, unless a message waits behind it: said to
+        # whoever asks (see state_said), and nothing more of it is waited for when
+        # Claude Code is ended. (Claude Code withholds `idle` while an agent or a
+        # workflow runs in the background, for as long as that takes.)
+        if not (self.ahead and self.tells_state):
+            self.turn = False
+        self.cut_for = False
+        self.rested.set()
+        # A turn after a rewind: the session's file now ends on the new branch.
+        if msg.get("num_turns"):
+            self.opts.pop("at", None)
+        # What this turn cost: what the session's cost grew by since the daemon last
+        # heard it. Said here, in the line that is kept, and not worked out by
+        # whoever reads the log: read back, a turn counted from the turn's end
+        # before it, where live it had counted from the session's file's last word
+        # (written as the Claude Code before left, with what it spent after its last
+        # turn), and the first turn read back of a long conversation cost what all
+        # of it had. (A crashed turn's end may name no cost: it counts for nothing.)
+        total = msg.get("total_cost_usd")
+        if isinstance(total, (int, float)) and not isinstance(total, bool):
+            # A total below the last one is a new count: this Claude Code did not go
+            # on from what the daemon took for the session's cost. (It goes on from
+            # the cost its file says for the session of the conversation's last
+            # message, when it takes that word for sound; a copy made with
+            # --fork-session goes on from the cost of what it was copied from: seen
+            # with 2.1.328. The daemon takes the file's last such word, whoever
+            # wrote it.) Its turns cost what its own count grows by: counted from
+            # the old one, each cost $0 until the new count had passed it. (No total
+            # at all is no count: a crashed turn's zeros.)
+            if 0 < total < self.cost:
+                self.cost = 0.0
+            msg = dict(msg, turn_cost_usd=round(max(0.0, total - self.cost), 8))
+            self.cost = max(self.cost, total)
+        threading.Thread(target=self.note_branch, daemon=True).start()
+        # A turn may have made or removed files: the "@" list is renewed, off to the side.
+        threading.Thread(target=self.renew_files, daemon=True).start()
+        return msg, True
+
+    # What takes a message of each type before its line is written (see on_message), and a
+    # `system` message of each subtype (see on_system). Any other is written as it comes.
+    ON = {
+        "command_lifecycle": on_command_lifecycle, "user": on_user, "assistant": on_assistant, "system": on_system,
+        "control_request": on_control_request, "control_cancel_request": on_control_cancel_request,
+        "control_response": on_control_response, "result": on_result,
+    }
+    ON_SYSTEM = {
+        "init": on_init, "status": on_status, "session_state_changed": on_session_state_changed,
+        "session_title_changed": on_session_title_changed, "compact_boundary": on_compact_boundary,
+        "session_writes_lost": on_session_writes_lost, "background_tasks_changed": on_background_tasks_changed,
+    }
+
+    def holds_back(self, msg):
+        """Whether a message is not written now: a piece of an answer, and the count of the
+        thinking's tokens, are held and written together a moment later (see flush_deltas);
+        a piece of a signature is passed over."""
+        t = msg.get("type")
+        if t == "stream_event":
+            ev = msg.get("event") or {}
+            if ev.get("type") == "content_block_delta":
+                delta = ev.get("delta") or {}
+                kind = delta.get("type")
+                if kind == "signature_delta":
+                    return True
+                field = {"text_delta": "text", "thinking_delta": "thinking", "input_json_delta": "partial_json"}.get(kind)
+                if field:
+                    key = (msg.get("parent_tool_use_id"), ev.get("index"), kind)
+                    with self.delta_lock:
+                        held = self.deltas.get(key)
+                        if held:
+                            held[1] += delta.get(field) or ""
+                        else:
+                            self.deltas[key] = [msg, delta.get(field) or ""]
+                            self.delta_order.append(key)
+                    return True
+        elif t == "system" and msg.get("subtype") == "thinking_tokens":
+            with self.delta_lock:
+                self.thinking_tokens = msg
+            return True
+        return False
 
     def flush_deltas(self):
         with self.delta_lock:

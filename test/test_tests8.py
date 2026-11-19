@@ -187,6 +187,33 @@ class TwoThatSaveTheSlotsStateAtOnce(unittest.TestCase):
         self.assertEqual([name for name in os.listdir(d.dir) if name.endswith(".tmp")], [])
 
 
+class ANewConversationTakesNothingOfTheOldOne(unittest.TestCase):
+    """`start_over` with no conversation to go on begins a new one: whatever it was told
+    of a copy (`fork`) or of where the old one was cut (`at`) is not kept for the next
+    start (5T1: `forget` takes both out; `start_over` asked for a conversation before
+    it kept either, which was the same thing said twice)."""
+
+    def test_neither_a_copy_nor_a_cut_is_kept_or_asked_of_claude_code(self):
+        d, _ = tb.running("t8t1a")
+        d.session_id = "an-old-conversation"
+        d.opts.update(fork=True, at="entry-of-the-old-one")
+        self.assertTrue(d.start_over(None, "clear", at="entry-of-the-old-one", fork=True))
+        self.assertEqual((d.opts.get("fork"), d.opts.get("at"), d.session_id), (None, None, None))
+        argv = d.started[-1].argv
+        self.assertEqual([a for a in argv if a in ("--fork-session", "--resume-session-at", "--resume")], [])
+        self.assertEqual(tb.notes(d, "reset")[-1], {"type": "reset", "resume": None, "reason": "clear", "at": None})
+        # With one to go on, both are kept: a daemon started again goes on as the copy, cut there.
+        for name in ("sess-t8t1b", "sess-t8t1c"):
+            tb.transcript(name, d.cwd, [tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1")])
+        self.assertTrue(d.start_over("sess-t8t1b", "resume", at="a1", fork=True))
+        self.assertEqual((d.opts.get("fork"), d.opts.get("at"), d.session_id), (True, "a1", "sess-t8t1b"))
+        argv = d.started[-1].argv
+        self.assertEqual((tb.flag(argv, "--resume"), tb.flag(argv, "--resume-session-at"), "--fork-session" in argv), ("sess-t8t1b", "a1", True))
+        # And one that is neither a copy nor cut forgets what the one before was.
+        self.assertTrue(d.start_over("sess-t8t1c", "resume"))
+        self.assertEqual((d.opts.get("fork"), d.opts.get("at"), d.session_id), (None, None, "sess-t8t1c"))
+
+
 def end(pid):
     try:
         os.kill(pid, 9)

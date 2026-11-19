@@ -459,7 +459,7 @@ export class Session extends Deadlines {
     this.closed = false; // the pane closed: every loop ends
     this.onChange = null; // told when the log brought something: cx => …
     // -- the loop that reads the log (`run`, `stream`)
-    this.generation = 0; // the newest loop's number: an older one ends when it wakes
+    this.generation = 0; // the newest loop's number (moved on by `kick` and by `run`): an older one ends when it wakes
     this.phase = null; // where the loop is, in words: for the stats and "/status", not for the code (`at`)
     this.firstRead = false; // the log's start is on its way: megabytes, which `stall` gives their time
     this.phases = []; // [phase, when] as the loop came to each (`at`)
@@ -736,8 +736,8 @@ export class Session extends Deadlines {
   // The loop: lives in one cx.spawn task for as long as the pane does. It brings the daemon
   // up, takes a snapshot of the log, then streams what is added.
   async run(cx) {
-    // Only the newest loop of a session goes on: one that was replaced (see `kick`)
-    // ends the next time it wakes.
+    // Only the newest loop of a session goes on: one that was replaced (`kick` says when,
+    // and so does a newer loop's start) ends the next time it wakes.
     const mine = (this.generation += 1);
     this.lastPollAt = Date.now();
     this.starting = null; // a start the loop before this one never heard back from
@@ -755,6 +755,9 @@ export class Session extends Deadlines {
           // not have written its pid yet: asked now, the far side would start a second
           // one, and the first, with the message in it, would be killed for its name.
           slot = this.justLaunched ? null : await this.status();
+          // (Replaced while it asked: starting the daemon is the newer loop's, by what
+          // the slot says then.)
+          if (mine !== this.generation) return;
           if (slot && !this.sleeps(slot)) await this.ensure();
           if (mine !== this.generation) return;
           this.link = 'live';
@@ -985,6 +988,10 @@ export class Session extends Deadlines {
     this.kicks.push({ at: Date.now(), why, polls });
     if (this.kicks.length > 20) this.kicks.shift();
     this.lastPollAt = Date.now();
+    // The loop is replaced from this moment, not from when the app gets to start the new
+    // one's task: until then it was still the newest, and its hung call, failing at its
+    // deadline, wrote its own reason over the line above (or a late answer took the link).
+    this.generation += 1;
     return true;
   }
 

@@ -1855,6 +1855,8 @@ function controlResponse(state, resp) {
       state.session.model = model;
       state.session.modelUsed = null;
     }
+    // (The name it was picked by is the one a later start is told, as the daemon keeps it.)
+    if (resp.subtype === 'success' && wanted) state.session.asked = wanted === 'default' ? null : wanted;
     return;
   }
   if (asked === 'set_permission_mode') {
@@ -2314,6 +2316,50 @@ export function autoOff(state) {
 // the one Claude Code confirmed.
 export function shownMode(state) {
   return state.session.pendingMode ?? state.session.mode ?? 'default';
+}
+
+// A model's id in parts, to tell whether two ids are one model: it is written
+// "…-20251001" or "…@20251001", with or without that date, and the long window's ends
+// "[1m]".
+function modelParts(id) {
+  const text = String(id ?? '').replace(/@/g, '-');
+  const long = text.endsWith('[1m]');
+  return { name: (long ? text.slice(0, -4) : text).replace(/-\d{8}$/, ''), long };
+}
+// (`of` may be the shorter word for it: a row of the list names a family, the session
+// the one it runs. "…-5-50" is not "…-5-5".)
+const isModel = (id, of) => id.name === of.name || id.name.startsWith(`${of.name}-`);
+
+// The model in use, for everything that names it or reads what it can do (the name under
+// the box, the row the list marks, auto mode and effort, the person's status line): the
+// one asked for while its answer is out, else the one the session runs, else the one the
+// settings name, else, before any of those is known, the one this start was told to use
+// (`asked`: the pane's own word for that, until the daemon says it).
+//   entry  the model list's row for it: by its name there ("opus"), else by its id
+//   id     its id where anything says it; "" when all there is is the word "default"
+//   shown  what the control calls it: as it was asked for while the answer is out
+// Of rows that are one model (the list's "default" is one of the others) the one with the
+// same window is taken, then the one the session was told by name.
+export function modelInUse(state, asked) {
+  const s = state.session;
+  const models = state.models ?? [];
+  const told = s.asked ?? asked ?? 'default';
+  // An answer names its model without the "[1m]" the session's own word for it has.
+  const same = s.modelUsed && s.model && isModel(modelParts(s.modelUsed), modelParts(s.model));
+  const named = s.pendingModel ?? (same ? s.model : (s.modelUsed ?? s.model)) ?? state.settings?.model ?? told;
+  let entry = models.find(x => x.value === named) ?? null;
+  if (!entry) {
+    const id = modelParts(named);
+    let best = -1;
+    for (const x of models) {
+      const of = x.resolvedModel ? modelParts(x.resolvedModel) : null;
+      if (!of || !isModel(id, of)) continue;
+      const fit = of.name.length * 4 + (of.long === id.long ? 2 : 0) + (x.value === told ? 1 : 0);
+      if (fit > best) [best, entry] = [fit, x];
+    }
+  }
+  const id = entry?.value === named && entry.resolvedModel ? entry.resolvedModel : named === 'default' ? '' : named;
+  return { entry, id, shown: s.pendingModel ?? id };
 }
 
 export function isBusy(state) {

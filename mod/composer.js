@@ -49,7 +49,7 @@ import {
   slashQuery,
   stepHistory,
 } from './input.js';
-import { autoOff, isBusy, shownMode } from './store.js';
+import { autoOff, isBusy, modelInUse, shownMode } from './store.js';
 import { ansiRuns } from './tools.js';
 import { upload } from './transport.js';
 import { MOD, SIZE, alpha, icon } from './ui.js';
@@ -626,20 +626,10 @@ export class Composer {
     this.setText(picked, cx);
   }
 
-  // The entry of the model list for the model in use: the one asked for while its answer
-  // is out, else the one the session named, else (before a first turn names one) the one
-  // this start was told to use. An id is written "…-20251001" or "…@20251001".
-  currentModel() {
-    const s = this.session.state;
-    const models = s.models ?? [];
-    const plain = id => String(id ?? '').replace('@', '-');
-    const id = plain(s.session.modelUsed ?? s.session.model ?? s.settings?.model);
-    return (
-      models.find(x => x.value === s.session.pendingModel) ??
-      (id
-        ? models.find(x => x.resolvedModel && id.startsWith(plain(x.resolvedModel)))
-        : models.find(x => x.value === (s.session.asked ?? this.v.p.opts?.model ?? 'default')))
-    );
+  // The model in use, as the store works it out (`modelInUse`): its row of the model list
+  // (`entry`), its id, and what the control calls it.
+  modelInUse() {
+    return modelInUse(this.session.state, this.v.p.opts?.model);
   }
 
   // Whether auto mode is offered, in the walk and in the list alike: where the model in
@@ -648,7 +638,7 @@ export class Composer {
   // would never get past it.
   offersAuto() {
     const s = this.session.state;
-    const current = this.currentModel();
+    const current = this.modelInUse().entry;
     const taken = current
       ? Boolean(current.supportsAutoMode)
       : (s.models ?? []).some(m => m.supportsAutoMode);
@@ -1327,17 +1317,9 @@ export class Composer {
         : this.hasFocus || this.search
           ? alpha(t.accent, 0.7)
           : t.line;
-    // Before the first turn says which model answers: the one asked for, as the list of
-    // models resolves it, else the default's.
-    const asked = s.session.asked ?? v.p.opts?.model ?? 'default';
-    const model = modelName(
-      s.session.pendingModel ??
-        s.session.modelUsed ??
-        s.session.model ??
-        s.settings?.model ??
-        (s.models ?? []).find(x => x.value === asked)?.resolvedModel ??
-        (asked === 'default' ? 'model' : asked)
-    );
+    // (Before anything names a model, and with no list to say what "default" is: "model".)
+    const using = this.modelInUse();
+    const model = modelName(using.shown) || 'model';
     // While earlier prompts are looked through, Enter picks one: nothing to send.
     const hasText =
       !this.search && (Boolean(this.text().trim()) || this.files.length > 0);
@@ -1362,12 +1344,10 @@ export class Composer {
         label: x.displayName ?? x.value,
         about: x.description ?? '',
         glyph: 'cpu',
-        current:
-          x.value === (s.session.pendingModel ?? null) ||
-          (x.resolvedModel && (s.session.model ?? '').startsWith(x.resolvedModel)),
+        current: x === using.entry,
       }));
     // Thinking effort, where the session's model takes one.
-    const current = this.currentModel();
+    const current = using.entry;
     const levels =
       current?.supportedEffortLevels ??
       (s.models ?? []).find(x => x.supportsEffort)?.supportedEffortLevels ??

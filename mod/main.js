@@ -54,6 +54,7 @@ import {
   createState,
   isBusy,
   lastOf,
+  modelInUse,
   ownBackground,
 } from './store.js';
 import { Opens, Rows } from './rowviews.js';
@@ -543,19 +544,8 @@ export default class MyClaude extends View {
     this.statusAsked = Date.now();
     const s = this.session.state;
     const u = s.usage;
-    // Before the first turn the session has not said its model: the one asked for stands in.
-    const wanted = this.p.opts?.model ?? null;
-    const alias = (s.models ?? []).find(m => m.value === (wanted ?? 'default'));
-    const id =
-      s.session.modelUsed ??
-      s.session.model ??
-      s.settings?.model ??
-      alias?.resolvedModel ??
-      wanted ??
-      '';
-    const known = (s.models ?? []).find(
-      m => m.resolvedModel && id.replace(/@/, '-').startsWith(m.resolvedModel)
-    );
+    // (Before the first turn the session has not said its model: the one asked for stands in.)
+    const { id, entry: known } = modelInUse(s, this.p.opts?.model);
     const display =
       known?.displayName && known.displayName !== 'Default'
         ? known.displayName

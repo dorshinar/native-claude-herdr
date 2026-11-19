@@ -401,6 +401,10 @@ test('quote: a digit that answers a waiting card answers the card and quotes not
   assert.equal(box.text, '');
   assert.equal(v.quote.chip?.kind, 'offer', 'and the offer stands');
   // In the box the same digit is a letter of his message: it comes after the quote.
+  // (Let go and pressed again, as a person does: while the key that answered is still
+  // down its repeats write nothing, test/pane9-keys.test.mjs.)
+  for (const handler of heard(t.draw(), `${v.key}-root`, 'on_key_up')) handler({ key: '1' }, cx);
+  cx.elapse(200);
   typeInBox(t, '1');
   assert.equal(box.text, '> The second one.\n\n1');
 });

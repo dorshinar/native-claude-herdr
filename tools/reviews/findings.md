@@ -1038,4 +1038,5 @@ For his window at the next install: each native pane replaces its stand-in once 
 [ ] 5Y1 (low) a stand-in told by the round says "blocked" without a kind
 [ ] 5Y2 (low) a "working" stand-in is still asked about each minute, even where its daemon's terminal agrees
 Facts: `terminals()` lists the daemon's terminal though no tab shows it (`name: "mc-<slot>"`, `status` null until its first report, then a plain word); a stand-in survives `app.quit`; not checked on a second machine (the code takes the name with or without the machine in front).
+Given out (17:4x UTC): quote7 ab8180d2ff5526653 (display 143): 5S3, 5S4, 5R6, 5N4, 5W3, 5P5, 5K1. Still parked: rows (5B2, 5B3 with 5P2, 5P3, 4Z1-4Z4, 4Z6, 5N6, 5S6), sheet (4K1's pane half, 4U2, 4U6 with 5Q5, 4Z5, 5H4), structure (5H1 with 4U4, 5H2, 5H5's JS half, 5H6, 5H8, 5H9, 4U1, 4U5, 4U7, 4Y2, 4Z7, 5P8, 5R7, 5S7, 5X1-5X3, 5Y1, 5Y2).
 

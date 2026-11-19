@@ -553,8 +553,6 @@ export default class MyClaude extends View {
           machine: p.machine ?? space?.machine ?? null,
         };
     if (!kept?.slot) keepTabRecord(tab, known);
-    // (A pane begins by it: said again where it was last said more than a day ago.)
-    else keepTabRecord(tab, kept);
     return { ...known, ...p, slot: known.slot, tab };
   }
 

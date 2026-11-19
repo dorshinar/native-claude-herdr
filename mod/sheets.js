@@ -3,7 +3,7 @@
 // entry of the sheets' registry (sheet.js): what it reads when it opens, what it shows
 // and its keys. The screens of Claude Code's terminal UI are in screens.js.
 import { h_flex, v_flex, Editor, EditorState } from 'gpui-base';
-import { div } from 'gpui-kit';
+import { View, div } from 'gpui-kit';
 import { readTextFile, theme, window as appWindow } from 'herdr';
 
 import {
@@ -336,6 +336,7 @@ async function loadTasks(v, cx, sheet) {
   kept.bring = sheet.show ?? '';
   // (What an earlier opening read of agents' earlier steps is let go of.)
   dropEarlier(v);
+  kept.plain = false;
   if (!sheet.show) return;
   kept.open = sheet.show;
   kept.follow = true;
@@ -343,10 +344,89 @@ async function loadTasks(v, cx, sheet) {
   await readTask(v, sheet.show, cx);
 }
 
-// The sheet follows the output of the task it shows, and its clocks: a frame a second
-// while an entry it lists runs (each says for how long), none otherwise. (It asked for
-// one at every tick: sixty frames in an idle minute with nothing running.) A read draws
-// what it brought by itself.
+// For how long an entry has run: the one thing in the sheet that changes by itself, each
+// second. The sheet is the pane's own drawing, made whole with every frame of the pane:
+// drawn by the pane, the clocks cost its whole frame each second while anything listed
+// ran (6,346 calls of the kit with the sheet's costliest drawing open). Each is a view of
+// its own (rowviews.js says how the kit has such views): the sheet's tick tells the
+// clocks, about ten calls each, and the pane is not drawn.
+const runningFor = since => `running ${duration(Date.now() - (since ?? Date.now()))}`;
+const clockText = (t, since) =>
+  div().flex_none().text_size(SIZE.tiny).text_color(t.accent).child(runningFor(since));
+
+// Its props, the very object: { v, since }.
+class Clock extends View {
+  init(props) {
+    this.p = props;
+  }
+
+  render() {
+    return clockText(this.p.v.t, this.p.since);
+  }
+}
+
+// The clock that stands at `key` ("list:<id>" in an entry's line, "head:<id>" in the
+// sheet's head: a view is in a frame once), or the same words drawn by the pane while it
+// has no view (until the next tick; where the kit takes none).
+const clockAt = (v, t, key, since) =>
+  tasksKept(v).clocks?.get(key)?.entity ?? clockText(t, since);
+
+// The clocks, each second, from the sheet's tick: a timer of the pane's, the call in
+// which the kit takes a view being made and being told. One is made for each entry that
+// runs and for the open agent in the head (a frame of the pane takes the new ones in),
+// each is told the time, and one whose entry no longer runs is released: taken out of
+// what a frame reads first, a released view in a frame fails the frame.
+// False where the kit refused: no view is kept then, and the pane draws the clocks.
+function tendClocks(v, cx, list) {
+  const kept = tasksKept(v);
+  const wanted = new Map();
+  for (const task of list)
+    if (task.live || task.running) wanted.set(`list:${task.id}`, task.startedAt ?? null);
+  const open = openEntry(v, list);
+  if (stepsOf(open) && (open.live || open.running))
+    wanted.set(`head:${open.id}`, open.startedAt ?? null);
+  const clocks = (kept.clocks ??= new Map());
+  let made = false;
+  try {
+    for (const [key, clock] of clocks) {
+      if (wanted.has(key)) continue;
+      clocks.delete(key);
+      clock.entity.release();
+    }
+    if (kept.plain) return wanted.size === 0;
+    for (const [key, since] of wanted) {
+      const clock = clocks.get(key);
+      if (clock) {
+        clock.props.since = since;
+        cx.notify(clock.entity);
+        continue;
+      }
+      const props = { v, since };
+      clocks.set(key, { props, entity: cx.new(Clock, props) });
+      made = true;
+    }
+  } catch {
+    // (For as long as this sheet is open: asked again each second, a view was made and
+    // released each second.)
+    kept.plain = true;
+    for (const [key, clock] of clocks) {
+      clocks.delete(key);
+      try {
+        clock.entity.release();
+      } catch {
+        // Gone already.
+      }
+    }
+    return wanted.size === 0;
+  }
+  if (made) cx.notify();
+  return true;
+}
+
+// The sheet follows the output of the task it shows, and its clocks, each second while an
+// entry it lists runs (`tendClocks`). (It asked for a frame at every tick: sixty frames in
+// an idle minute with nothing running; then for one each second while something ran.) A
+// read draws what it brought by itself.
 function tasksTick(v, cx) {
   const kept = tasksKept(v);
   const { list } = tasksShown(v.session.state);
@@ -358,7 +438,7 @@ function tasksTick(v, cx) {
     cx.spawn(async cx => readTask(v, id, cx));
   // (An agent's entry that the sheet found open as it opened.)
   if (stepsDue(v, open)) readSteps(v, cx);
-  if (list.some(task => task.live || task.running)) cx.notify();
+  if (!tendClocks(v, cx, list)) cx.notify();
 }
 
 // Ctrl+O, as in the conversation: every thought and call unfolded, or back to their own
@@ -415,11 +495,7 @@ function taskHead(v, t, task, index, open) {
   const [glyph, kind] = TASK_KINDS[task.kind] ?? ['layers', task.kind];
   const going = task.live || task.running;
   const steps = task.kind === 'local_agent' && Boolean(task.row);
-  const state = going
-    ? `running ${duration(Date.now() - (task.startedAt ?? Date.now()))}`
-    : task.status === 'completed'
-      ? 'finished'
-      : (task.status ?? 'ended');
+  const state = task.status === 'completed' ? 'finished' : (task.status ?? 'ended');
   const tone = going ? t.accent : task.status === 'completed' ? t.ok : t.bad;
   const detail = [
     task.agent ?? kind,
@@ -456,7 +532,11 @@ function taskHead(v, t, task, index, open) {
         )
         .child(div().truncate().text_size(SIZE.tiny).text_color(t.dim).child(detail))
     )
-    .child(div().flex_none().text_size(SIZE.tiny).text_color(tone).child(state))
+    .child(
+      going
+        ? clockAt(v, t, `list:${task.id}`, task.startedAt)
+        : div().flex_none().text_size(SIZE.tiny).text_color(tone).child(state)
+    )
     .child(
       textButton(
         `${v.key}-task-out-${index}`,
@@ -523,13 +603,7 @@ function tasksActions(v, t) {
   if (!row) return [];
   const going = entry.live || entry.running ? entry : null;
   return [
-    going
-      ? div()
-          .flex_none()
-          .text_size(SIZE.tiny)
-          .text_color(t.accent)
-          .child(`running ${duration(Date.now() - (going.startedAt ?? Date.now()))}`)
-      : null,
+    going ? clockAt(v, t, `head:${going.id}`, going.startedAt) : null,
     going?.live
       ? textButton(
           `${v.key}-task-stop-open`,

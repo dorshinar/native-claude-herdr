@@ -7,10 +7,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { conversation, drive } from './drive.mjs';
-import { code, edit, watching, words } from './stubs/heavy.mjs';
+import { code, edit, read, watching, words } from './stubs/heavy.mjs';
+import { stateOf } from './stubs/views.mjs';
 
 const { ids } = await import('../mod/rowparts.js');
-const { sheetView } = await import('../mod/sheet.js');
+const { sheetTick, sheetView } = await import('../mod/sheet.js');
 const { earlierFor, tookPage } = await import('../mod/steps.js');
 
 function sheetCalls(d) {
@@ -161,4 +162,60 @@ test("a step that was read and is unfolded by hand is held to the sheet's sums a
   const calls = sheetCalls(d);
   assert.ok(calls.length < 6000, `${calls.length} calls`);
   assert.ok(shown(calls).includes(44));
+});
+
+// -- a second with the sheet open ---------------------------------------------------------------------
+
+test("a second with the sheet open on a running agent costs the clocks' own drawing, not the pane's frame", () => {
+  // The sheet's costliest drawing (test/rows5b-sheet.test.mjs): fourteen edits and a file
+  // that was read, paged; the agent runs in the background, the turn is at rest.
+  const { d } = watching(drive, conversation, [
+    ...rows(0, 14),
+    read('r', { parent: 'ag' }),
+  ]);
+  const file = `${d.v.key}-tool-tool:r`;
+  d.clickOn(file);
+  d.clickOn(`${file}:all:more`);
+  d.draw();
+  // What each second cost: a frame of the pane, the sheet's whole drawing in it.
+  const frame = d.seen.own;
+  assert.ok(frame > 6000 && frame < 6600, `${frame} calls for the pane's frame`);
+  // The pane's frames that are asked for, from here on.
+  let asked = 0;
+  const notify = d.cx.notify;
+  d.cx.notify = target => {
+    if (target === undefined) asked += 1;
+    return notify(target);
+  };
+  // What the app does between two frames of the pane: the views that were told describe
+  // themselves.
+  const paint = () => {
+    d.cx.timer.after(0, () => {});
+    d.run(0);
+  };
+  // The first second: the clocks are made (the agent's in its line, and in the head),
+  // and one frame of the pane takes them in.
+  sheetTick(d.v, d.cx);
+  assert.equal(asked, 1);
+  d.draw();
+  asked = 0;
+  const clocks = d
+    .mounted()
+    .filter(entity => stateOf(entity).view.constructor.name === 'Clock');
+  assert.equal(clocks.length, 2);
+  // Ten seconds: no frame of the pane, and each second the clocks alone.
+  const drawn = clocks.map(entity => stateOf(entity).draws);
+  let calls = 0;
+  for (let n = 0; n < 10; n += 1) {
+    sheetTick(d.v, d.cx);
+    paint();
+    for (const entity of clocks) calls += stateOf(entity).calls.length;
+  }
+  assert.equal(asked, 0, 'no frame of the pane');
+  assert.deepEqual(
+    clocks.map(entity => stateOf(entity).draws),
+    drawn.map(n => n + 10)
+  );
+  // (Counted: 6,346 calls a second before, 10 after: five for each clock.)
+  assert.equal(calls / 10, 10, `${calls / 10} calls of the kit a second`);
 });

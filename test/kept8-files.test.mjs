@@ -58,17 +58,22 @@ function files() {
   };
   // The pane closes. `person`: the person closed it (it leaves the app's list of panes
   // a moment into the call); else the app quits, and its panes stay listed.
-  app.closes = async (a, { person = true, pane = `p${a.v.p.tab}` } = {}) => {
+  // `ms`: how long the app lets the closing pane's clock run (a quarter of a second, when
+  // its timers come in time).
+  app.closes = async (
+    a,
+    { person = true, pane = `p${a.v.p.tab}`, ms = 250 } = {}
+  ) => {
     let done = false;
     a.copy.run(() => a.v.close(a.cx)).then(() => (done = true));
     await turns();
     if (person)
       globalThis.__panes = globalThis.__panes.filter(p => p.pane !== pane);
-    a.copy.run(() => a.cx.elapse(250));
+    a.copy.run(() => a.cx.elapse(ms));
     await turns();
     await app.settled();
     await turns();
-    assert.equal(done, true, 'the close came to its end');
+    if (ms >= 250) assert.equal(done, true, 'the close came to its end');
   };
   // A pane with a slot of its own learns its tab when it was on screen for a moment.
   app.shown = async a => {
@@ -124,6 +129,36 @@ for (const props of [null, { slot: 'own-slot', cwd: '/w' }]) {
     }
   });
 }
+
+// Seen in the app (0.1.16, Linux): a closed pane was out of the list 5 ms into the call;
+// the closing pane's timers came late and in bursts (those of 20 to 100 ms at 117, those
+// of 130 to 200 at 230), and the copy was ended at 250: a look at 200 ms alone came too
+// late to remove anything every other time.
+test('5R7: the pane is looked for as soon as the call begins and a few times after: its files go at the first look that finds it gone, not at the last', async () => {
+  const app = files();
+  try {
+    const a = await app.pane(app.copy(), 'A');
+    await a.types('a draft');
+    await app.closes(a, { ms: 0 });
+    assert.deepEqual(app.names().filter(of(a.v.slot)), []);
+    // Still listed at the first looks (a pane was seen to leave the list 100 ms in, on
+    // another build): gone at a later one.
+    globalThis.__panes.push({ pane: 'pB2', mod: 'my-claude', tab: 'B' });
+    const b = await app.pane(app.copy(), 'B');
+    await b.types('a draft');
+    b.copy.run(() => b.v.close(b.cx));
+    b.copy.run(() => b.cx.elapse(60));
+    await turns();
+    assert.equal(app.file(`draft-${b.v.slot}`), 'a draft', 'listed: not yet');
+    globalThis.__panes = globalThis.__panes.filter(p => p.tab !== 'B');
+    b.copy.run(() => b.cx.elapse(60));
+    await turns();
+    await app.settled();
+    assert.deepEqual(app.names().filter(of(b.v.slot)), []);
+  } finally {
+    app.over();
+  }
+});
 
 test('5R7: a pane that cannot tell whether it left the list (its tab is not known to it) keeps its files', async () => {
   const app = files();

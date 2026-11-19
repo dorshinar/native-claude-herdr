@@ -1266,15 +1266,15 @@ Sound: transport.js's loop, `Wakes`, the `ON` tables, `kept.of(slot)` with `tell
 
 ## 6W words-and-docs (HEAD 425daf3). Held: 5W1-5W7, 5K2, 5K4, 5S3, 5V1, 5C3, 4U7; 5I1 for the note only (6W1)
 [ ] 6W1 (medium, ran it) main.js:1952-1953: the header says "asleep" over a conversation whose turn was cut, right above the note "Claude was cut off…" -> `link === 'stopped' ? (s.run.cut ? 'cut off' : 'asleep')`; goes with 6H1 (`standsAs`)
-[ ] 6W2 (medium, docs: mine) lenses.md:8 "One subagent per lens below, all at once" and brief.md:43 bare `node --test … test/` go against the rule since the incident -> "a few lenses at a time (two heavy agents at most)", `tools/test.sh node <files>`
-[ ] 6W3 (medium, docs: mine) PLAN.md:128-130 lists small9 as merged; it is still out
-[ ] 6W4 (medium, docs: mine) MORNING.md:9-11 says ten installs (eleven: 22:59 commit e282bf2); :26 the last build's list lacks rows7, pane9, daemon10
-[ ] 6W5 (low, docs: mine) MORNING.md:349-351 test counts and passes are old (1916 / 634; the fourth and fifth done, the sixth begun)
-[ ] 6W6 (low, docs: mine) MORNING.md:451-452, :393-394: "stale until the tab is shown", "within about a minute" no longer hold (5A1)
-[ ] 6W7 (low, docs: mine) MORNING.md:88-89, :427 "the four tabs": wz-143138's space was torn down -> three
-[ ] 6W8 (low, docs: mine) MORNING.md:431: name the pane's own line for a row cut twice ("This row took too long to draw." with "Fold it" / "Try again")
-[ ] 6W9 (low, docs: mine) FEATURES.md lacks A9 (the terminal's Claude Code gets the pane's environment, model, mode), A12 (a skill or project command), B2 (closing removes, 30 days, a late read waits aside), C7 ("Draw it"), C20 ("Fold it" / "Try again"), D17 (a loop that lost its wake-up), F7 ("in a terminal", "not started")
-[ ] 6W10 (low, docs: mine) brief.md:22-26, 41 name neither steps.js, send.py nor clipboard.jxa; no lens has clipboard.jxa; PLAN.md:65 "reading a picture" -> "reading copied files or a picture"
+[x] 6W2 (medium, docs: mine) lenses.md:8 "One subagent per lens below, all at once" and brief.md:43 bare `node --test … test/` go against the rule since the incident -> "a few lenses at a time (two heavy agents at most)", `tools/test.sh node <files>`
+[x] 6W3 (medium, docs: mine) PLAN.md:128-130 lists small9 as merged; it is still out
+[x] 6W4 (medium, docs: mine) MORNING.md:9-11 says ten installs (eleven: 22:59 commit e282bf2); :26 the last build's list lacks rows7, pane9, daemon10
+[x] 6W5 (low, docs: mine) MORNING.md:349-351 test counts and passes are old (1916 / 634; the fourth and fifth done, the sixth begun)
+[x] 6W6 (low, docs: mine) MORNING.md:451-452, :393-394: "stale until the tab is shown", "within about a minute" no longer hold (5A1)
+[x] 6W7 (low, docs: mine) MORNING.md:88-89, :427 "the four tabs": wz-143138's space was torn down -> three
+[x] 6W8 (low, docs: mine) MORNING.md:431: name the pane's own line for a row cut twice ("This row took too long to draw." with "Fold it" / "Try again")
+[x] 6W9 (low, docs: mine) FEATURES.md lacks A9 (the terminal's Claude Code gets the pane's environment, model, mode), A12 (a skill or project command), B2 (closing removes, 30 days, a late read waits aside), C7 ("Draw it"), C20 ("Fold it" / "Try again"), D17 (a loop that lost its wake-up), F7 ("in a terminal", "not started")
+[x] 6W10 (low, docs: mine) brief.md:22-26, 41 name neither steps.js, send.py nor clipboard.jxa; no lens has clipboard.jxa; PLAN.md:65 "reading a picture" -> "reading copied files or a picture"
 [ ] 6W11 (low, read, width unverified) quote.js:98-99, 688, 817: the pill `Quoted 12 lines · The quote names a file with "@": it is in backticks, and not attached` is 87 characters on one line -> `An "@" word is in backticks: no file attached`
 [ ] 6W12 (low, read, unverified) steps.js:230, 257 (sheets.js:586, transcript.js:1874): "Could not read the earlier steps (<up to 200 characters>). Try again" on a one-line button: the instruction is what gets cut -> `oneLine(…, 80)`
 [ ] 6W13 (low) composer.js:112-113 says what happened, not what to do -> add `Fill the gap marked "characters cut" before you send.`; store.js:291 `"Go back"` is no label on screen -> `the arrow under it, then "Restore conversation"`

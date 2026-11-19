@@ -19,10 +19,10 @@ the TUI's own behaviour, and my-composer.
 | A6 | Continue the most recent session of the folder (`/continue`) | P1 | done |
 | A7 | Fork session (`/fork`, or from a message in `/rewind`) | P2 | done |
 | A8 | Rename session; title shown in the header (`session_title_changed`) | P1 | done |
-| A9 | Hand-off: open this session in a terminal (`claude --resume`), and the reverse | P1 | done |
+| A9 | Hand-off: open this session in a terminal (`claude --resume`), and the reverse; the terminal's Claude Code gets the pane's environment, model and mode | P1 | done |
 | A10 | Claude process died / bridge died: clear message, one-click restart | P0 | done |
 | A11 | Auth: `auth_status` (a login command running, its failure), nobody logged in (one card that points at `/terminal`) | P1 | done |
-| A12 | Rewind to before a message: code (file checkpoints), conversation, or both; message picker; a message sent while Claude worked has no checkpoint: the sheet says so and offers the conversation only | P2 | done |
+| A12 | Rewind to before a message: code (file checkpoints), conversation, or both; message picker; a message sent while Claude worked has no checkpoint: the sheet says so and offers the conversation only; a skill or project command is offered too | P2 | done |
 | A13 | Export the conversation (`/export [file name]`: clipboard and a file), copy the last answer (`/copy`, `/copy n` the nth-last), copy your own messages and any code block | P2 | done |
 | A14 | Extra working directories (`/add-dir`), move session (`/cd`, with the trust question for a folder never used) | P3 | done |
 | A15 | Worktree sessions (`EnterWorktree`/`ExitWorktree` shown; `/worktree [name]` or `opts.worktree` starts one) | P3 | done |
@@ -33,7 +33,7 @@ the TUI's own behaviour, and my-composer.
 | # | Feature | P | Status |
 |---|---|---|---|
 | B1 | Local typing, multiline (Shift+Enter), auto-grow, wraps | P0 | done |
-| B2 | Enter sends; the draft, long pasted texts and a message on its way are kept per pane across reloads and restarts of the app (`mod/kept.js`) | P0 | done |
+| B2 | Enter sends; the draft, long pasted texts and a message on its way are kept per pane across reloads and restarts of the app (`mod/kept.js`); closing the pane removes them, files unused for 30 days go; one read too late waits aside for an empty box | P0 | done |
 | B3 | Send while Claude works: message is queued, shown as queued, cancellable | P0 | done |
 | B4 | Stop (Esc / button): interrupt; queued messages are cancelled and come back to the box; background work goes on | P0 | done |
 | B5 | `/` menu: commands and skills from the live session (name, hint, description, source) | P0 | done |
@@ -66,7 +66,7 @@ the TUI's own behaviour, and my-composer.
 | C4 | Code blocks: monospace, syntax colours, language label, copy | P0 | done |
 | C5 | Tables | P1 | done |
 | C6 | GitHub alerts (`> [!NOTE]`, `[!WARNING]`...) | P2 | done |
-| C7 | Mermaid, drawn natively: flowchart, state, mindmap, sequence, pie, xy chart, gantt, quadrant, journey, kanban, git graph, timeline, class, ER; other kinds fall back to source | P1 | done |
+| C7 | Mermaid, drawn natively: flowchart, state, mindmap, sequence, pie, xy chart, gantt, quadrant, journey, kanban, git graph, timeline, class, ER; other kinds fall back to source; a large diagram stays source until "Draw it" | P1 | done |
 | C8 | Thinking: streamed, collapsible, "Thought for Ns", token estimate, redacted thinking | P0 | done |
 | C9 | Working line: spinner, the thinking phrases (verbs), elapsed time, tokens, "esc to interrupt" | P0 | done |
 | C10 | Turn footer: duration, cost, tokens (`result`, `turn_duration`) | P1 | done |
@@ -79,7 +79,7 @@ the TUI's own behaviour, and my-composer.
 | C17 | Errors: API error, tool error, `result` error subtypes (max turns, budget, execution error) | P0 | done |
 | C18 | Hook activity: started / progress / response, stop-hook summary, blocked prompt reason | P2 | done |
 | C19 | Memory: recalled / saved banners | P2 | done |
-| C20 | Long sessions stay fast (windowed rendering, "show earlier") | P1 | done |
+| C20 | Long sessions stay fast (windowed rendering, "show earlier"); a row too slow to draw says so, with "Fold it" / "Try again" | P1 | done |
 | C21 | Interrupted marker (`[Request interrupted by user]`) | P1 | done |
 | C22 | Plugin UI lines (`ui_status`, `ui_toast`, `ui_log`, `ui_notify`) | P3 | done |
 | C23 | Output styles (`/output-style` lists them; shown in `/status`) | P2 | done |
@@ -104,7 +104,7 @@ the TUI's own behaviour, and my-composer.
 | D14 | NotebookEdit | P2 | done |
 | D15 | ToolSearch, Monitor, TaskStop, ListAgents, SendMessage, TaskCreate / Update / List / Get, worktree tools, wake-ups, findings: all with real calls | P2 | done |
 | D16 | Workflow: phases and agents (`workflow_phase`, `workflow_agent`) | P2 | done |
-| D17 | Cron / ScheduleWakeup / scheduled task fire | P3 | done |
+| D17 | Cron / ScheduleWakeup / scheduled task fire; a loop that lost its wake-up (its Claude Code stopped) says so, with the /loop line to send again | P3 | done |
 | D18 | Tool progress (`tool_progress`: elapsed time on long calls), tool use summaries | P1 | done |
 | D19 | Parallel tool calls grouped; collapsed "N tool calls" work log per turn | P1 | done |
 
@@ -131,7 +131,7 @@ the TUI's own behaviour, and my-composer.
 | F4 | Session usage per model (`/usage`); plan rate limits (drawn from a recorded reply: none on Vertex) | P2 | done |
 | F5 | MCP servers (`/mcp`): state, tools, reconnect, turn off and on | P2 | done |
 | F6 | Background tasks (`/tasks`, header chip): list, live output, stop; move a running call to the background; a server's long task is listed ("works outside Claude Code") | P1 | done |
-| F7 | Connection state: connecting, live, offline (with the last error, and a note in the transcript), asleep; a turn cut off from outside (the helper and Claude Code ended in the middle of it: the machine short of memory, a restart) is said so, not called asleep | P0 | done |
+| F7 | Connection state: connecting, live, offline (with the last error, and a note in the transcript), asleep, "in a terminal", "not started"; a turn cut off from outside (the helper and Claude Code ended in the middle of it: the machine short of memory, a restart) is said so, not called asleep | P0 | done |
 | F8 | Session info: id, version, tools, plugins, skills, agents, memory paths | P2 | done |
 | F9 | Status line (the user's `statusLine` command, run on Claude's machine, in its colours) | P3 | done |
 | F10 | Git branch in the header, refreshed after each turn | P2 | done |

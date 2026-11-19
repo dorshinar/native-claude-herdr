@@ -6,10 +6,10 @@ LOG.md every finding, `tools/reviews/findings.md` every review finding and what 
 
 ## The Mac has today's build
 
-Installed 2026-11-19 ten times (15:00 commit 42eb1a8, 15:37 commit 0fa256c, 17:22 commit
+Installed 2026-11-19 eleven times (15:00 commit 42eb1a8, 15:37 commit 0fa256c, 17:22 commit
 78e18a5, 19:22 commit 8337669, 19:29 commit a9aa03a, 20:37 commit 5a55b76, 20:57 commit
-c744e49, 21:15 commit 4af6434, 21:36 commit 75deac2, 22:38 commit 0632252, by the Mac's
-clock; `tools/install.sh`), each at a moment all your conversations
+c744e49, 21:15 commit 4af6434, 21:36 commit 75deac2, 22:38 commit 0632252, 22:59 commit
+e282bf2, by the Mac's clock; `tools/install.sh`), each at a moment all your conversations
 rested; each time `herdr-app check` passed and the live app's `errors` stayed empty. The
 fifth review pass found things in these builds (the ledger's `# Pass 5`); what the last
 build has of its fixes: Enter answers a card only when pressed alone (Ctrl+Enter approved
@@ -23,8 +23,11 @@ terminal can no longer drive a pane's helper (it may ask its status, nothing els
 **selecting text and then typing works again** (from the 17:22 build to the 20:57 one a
 selection vanished at once, Ctrl+C copied nothing and the typing went nowhere); a quote
 never attaches a file through an "@" in it (the word goes in backticks, and a line says
-so); "Show earlier steps" in an agent's steps; closing a pane removes its draft's files
-(a quit and a reload keep them).
+so); "Show earlier steps" in an agent's steps; a loop that stopped with its Claude Code
+says so, with the /loop line to send again; your words and Claude's are whole up to
+500,000 characters; "Go back" is offered on a skill; a large diagram stays source until
+"Draw it"; a row too slow to draw has "Fold it" / "Try again"; the header says "in a
+terminal"; closing a pane removes its draft's files (a quit and a reload keep them).
 
 Merged since the last install and waiting for the Mac to be reachable again (it went
 to sleep around midnight): the stand-in's script loses no signal any more (each native
@@ -81,11 +84,12 @@ on the Mac. What you will notice:
   storage for a mod loses records: on your window two of four tabs (wz-6174, wz-143138)
   were no longer in the file, and at the app's next start their panes would have opened
   empty, with the conversations still running behind. The records now live in the app's
-  shared state (`shared.json`, `my-claude.tabs`); all four are there. Drafts, long
+  shared state (`shared.json`, `my-claude.tabs`); all four are there (wz-143138's space
+  was torn down since; its record stays). Drafts, long
   pasted texts (what "[Pasted text +N lines]" stands for) and a message on its way are
   kept one file each under
   `data/my-claude/kept/`. Not yet seen live: a start of the app with this build (tested
-  in the second Herdr with a pane that has props); after your next restart the four
+  in the second Herdr with a pane that has props); after your next restart the three
   tabs should show their conversations.
 - **"of 600k"** on the context meter is your own `autoCompactWindow` setting, not the
   model's window: `/context` says so, and the meter keeps that one number.
@@ -346,9 +350,8 @@ fixed with a test that fails without the fix (node tests 264 → 520, python 19 
 Eleven reviewers again, on the merged second-pass fixes; about 170 findings with what the
 fixers met on the way, fixed as before (a test that fails without the fix). One of them
 broke 531 single lines of the code in a copy to see which the tests would not notice: 167
-then, 126 of those caught since (node tests 520 → 1440, python 129 → 503). The fourth pass
-is done (88 findings, fixed the same way); the fifth is under way: its findings are 5H,
-5R, 5S, 5A, 5D, 5W, 5P, 5Q, 5B, 5N in the ledger.
+then, 126 of those caught since (node tests 520 → 1916, python 129 → 634). The fourth pass
+(88 findings) and the fifth (about 60) are done, fixed the same way; the sixth has begun.
 
 - **Each row is a view of its own.** A frame of the pane on a conversation of 40 diffs
   takes 2 ms instead of 24, an idle one 1 instead of 13: a row is drawn again only when it
@@ -391,7 +394,7 @@ is done (88 findings, fixed the same way); the fifth is under way: its findings 
   and `/status` says since when and why; `tools/standin-clean.py` turns them off before it
   cleans, so nothing puts a block back. In a tab whose first pane is a native one the
   block is first, so an agent jump lands in the pane you pressed for. A pane whose tab is
-  not shown turns Done within about a minute of its turn's end.
+  not shown turns Done within seconds of its turn's end.
 
 ## What was checked, and where
 
@@ -424,11 +427,12 @@ Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 piece
   you can see what it asks and whether it names Herdr.
 - **Ctrl+Enter** (Send now): since macOS 15 the system may take that key itself ("Show
   Contextual Menu"); if nothing happens, say so.
-- **Herdr's next start**: the four native tabs should show their conversations, and no new
+- **Herdr's next start**: the three native tabs should show their conversations, and no new
   conversation should appear (best after the next install: see the top).
 - **A long real session** (`/resume` one of yours): the app interrupts a view that takes over
   about 50 ms to draw, so the transcript draws 40 rows and pages older ones. If you ever
-  see "This view could not be re-rendered", tell me.
+  see "This view could not be re-rendered", tell me. The pane's own line for a row the app
+  cut twice is "This row took too long to draw." with "Fold it" or "Try again".
 - **The status line's glyphs**: the branch icon is from a Nerd Font. In the test window it
   drew as a box; it shows if the pane's code font (your terminal font) has it.
 
@@ -448,8 +452,9 @@ Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 piece
 - Scroll keys go by your messages, not by screenfuls: the UI kit can only bring an element
   into view.
 - The agent: its stand-in is a real terminal (`hc ls` shows it); `pane.go` stops on it for a
-  moment; 8 px gap at the tab's edge; after an app restart the status is stale until the tab
-  is shown (a working one asks once a minute). Tried on the Mac in a second Herdr
+  moment; 8 px gap at the tab's edge; after an app restart a tab not yet shown follows its
+  conversation within seconds once any native pane is shown; with none shown it stays as
+  it was. Tried on the Mac in a second Herdr
   (2026-11-19), and in your window since the first install. Herdr drops what is typed in the first 50 ms or so
   after an agent jump (one to three characters at a script's speed).
 - In your layout the pane frame is my-composer, which draws its head line ("my-claude") in a

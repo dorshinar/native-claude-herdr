@@ -5,7 +5,9 @@ again, until a pass comes back clean. Reviews run in subagents; so may fixes.
 
 ## How one pass goes
 
-1. One subagent per lens below, all at once, each told: "First read
+1. One subagent per lens below, a few at a time (they only read; the tests lens alone;
+   never more than two agents that run sandboxes or whole test runs: the machine is shared
+   with Dor's own work and its memory guard ended one of his conversations), each told: "First read
    `tools/reviews/brief.md` in the repo (what the project is, the rules, the report
    format). Your lens: <the lens text>." For a pass after the first, add: "`tools/reviews/
    findings.md` lists what earlier passes found and what was done about each ([x] fixed,
@@ -39,7 +41,7 @@ code: the next pass reviews it like any other.
   give the same rows; rows drawn while a tool's input still streams (every `input.*` may be
   missing); notices shown twice or never; maps that only grow; cache keys.
 - **bugs-pane**: `mod/main.js`, `mod/keyboard.js`, `mod/scroll.js`, `mod/composer.js`, `mod/input.js`,
-  `mod/find.js`, `mod/findbar.js`, `mod/asks.js`, `mod/sheets.js`, `mod/steps.js`, `mod/kept.js`, `mod/quote.js`: redraw loops, rows as retained views
+  `mod/find.js`, `mod/findbar.js`, `mod/asks.js`, `mod/sheets.js`, `mod/steps.js`, `mod/kept.js`, `mod/quote.js`, `mod/clipboard.jxa`: redraw loops, rows as retained views
   (`mod/rowviews.js`: a row not drawn again when it should be, a released view mounted, views
   that pile up), the scroll state as a
   whole (stuck away from the end, yanked while reading), find and prompt search, cards and

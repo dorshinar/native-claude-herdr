@@ -21,7 +21,8 @@ reached over ssh (or on the Mac itself).
     it), `rowviews.js` each row as a retained view of its own (`cx.new`: drawn again
     only when its row changed; made and released outside a frame), `tools.js` what a tool call's row says (pure), `store.js` a pure reducer from
     logged events to view state, `sheet.js` the registry of what covers the transcript
-    with `sheets.js` / `screens.js` / `screens-text.js` adding to it, `asks.js` permission
+    with `sheets.js` / `screens.js` / `screens-text.js` / `steps.js` (an agent's earlier
+    steps, by pages) adding to it, `asks.js` permission
     and question cards, `find.js` / `findbar.js`, `format.js` every formatter,
     `markdown.js`, `highlight.js`, `mermaid*.js`, `states.js`, `notes.js`, `ui.js`,
     `transport.js` (talking to the daemon: `Session.ask` / `Session.far`), `keyboard.js`
@@ -38,9 +39,12 @@ reached over ssh (or on the Mac itself).
     `claude -p` in stream-json mode, appends every event to an append-only log
     (`~/.local/state/my-claude/slots/<slot>/events.jsonl`), takes commands on a unix socket
     (`handle(cmd)` by `op`), and has one-shot CLI commands the pane runs by remote exec.
-    `tail.py` is the tiny long-poll log reader.
+    `tail.py` is the tiny long-poll log reader, `send.py` the sender of one command to
+    the daemon's socket. `clipboard.jxa` reads copied files or a picture from the Mac's
+    clipboard.
 - `tools/test.sh` runs everything (lint, node tests with a time limit, python tests).
-  `test/*.mjs`: `node --test --test-timeout=30000 test/` (pure parts and the real view driven in node against
+  `test/*.mjs`: `tools/test.sh node <files>` (never bare `node --test test/`: a process
+  per core on a shared machine; pure parts and the real view driven in node against
   stand-ins in `test/stubs/`, with `fixtures/*.jsonl`); `test/test_bridge.py`:
   `python3 -m unittest discover -s test -p 'test_*.py'`; `tools/lint.sh` (names that do
   not exist, unused imports).

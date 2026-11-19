@@ -62,7 +62,7 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `mod/screens.js`, `mod/screens-text.js` | sheets for Claude Code's terminal screens (plugins, settings, release notes, activity, …): drawing, and the pure text behind it |
 | `mod/find.js`, `mod/findbar.js` | find in the conversation: matching (pure), the bar and going to a row |
 | `mod/states.js`, `mod/notes.js` | limits, logins and what a stopped session says (pure), the login card |
-| `mod/clipboard.jxa`, `mod/mod.json` | reading a picture from the Mac's clipboard; the mod's manifest |
+| `mod/clipboard.jxa`, `mod/mod.json` | reading copied files or a picture from the Mac's clipboard; the mod's manifest |
 | `mod/mermaid-scenes.js` | gantt, quadrant, journey, kanban, git graph, timeline (pure); class and ER as graphs |
 | `mod/agent.js`, `mod/standin.js` | the pane as one of Herdr's agents: the stand-in terminal and its block in the layout document; the script and the document's shapes (pure) |
 | `mod/agentkeys.js`, `mod/agentswitch.js`, `mod/agentlists.js`, `mod/agentabsent.js` | the agent's parts: the keyboard handed over at an agent jump, the on/off switch (`/agent`), the app's lists as the agent reads them, panes that do not run |
@@ -127,8 +127,9 @@ is the ledger of every finding and what was done about it.
 Where it stands (2026-11-20, 01:00 by the Mac's clock): pass 5 is done (all eleven
 lenses, about 60 findings, 8 of them high) and its fixes are merged: fixers robust5,
 keys7, agents6, daemon9a, daemon9b, store7, tests4, quote7, rows7, sheet7, kept8, tests8,
-pane9, daemon10, agents7, struct8a, struct8b, small9, small10, each fix with a test that
-fails without it; what the main session fixed itself is in the ledger under its ids
+pane9, daemon10, agents7, struct8a, struct8b, small10, each fix with a test that
+fails without it (small9, the last: 5D6, 5D9, 5M10, 5C2, 5A6, 5A7, 5F1, is still out on
+`agent/small9`); what the main session fixed itself is in the ledger under its ids
 (5W1, 5I1, 5I3, the pane's record of its opening). The Mac's live app has the build of
 22:59 (commit e282bf2, the eleventh install of the day); what is merged since waits for
 the Mac to be reachable again (MORNING.md). Fixers work in worktrees and sandboxes of

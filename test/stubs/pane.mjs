@@ -37,6 +37,9 @@ export function holdClock(at = 1_700_000_000_000) {
   return held;
 }
 
+const STILL = 200; // timers run at one moment before `elapse` gives up (the suite's most: 6)
+const TASKS = 1000; // tasks one `settle` waits for before it gives up (the suite's most: 4)
+
 export function context() {
   const tasks = [];
   const timers = []; // what the pane asked its clock for: { due, f, every }
@@ -74,14 +77,20 @@ export function context() {
     // The repeating timers still running, by their interval.
     every: () => timers.filter(t => t.every).map(t => t.every),
     // The held clock moves on by `ms`: every timer that comes due runs, at its own time
-    // and in order, one that repeats as often as it fits.
+    // and in order, one that repeats as often as it fits. A timer of no delay that sets
+    // itself again would keep this going for ever, and no time limit ends a loop that
+    // never waits: past STILL timers run with the clock standing still this throws.
     elapse(ms) {
       if (!held) throw new Error('holdClock() first: this test file has no clock to move');
       const until = held.now + ms;
+      let still = 0; // timers run since the clock last moved
       for (;;) {
         timers.sort((a, b) => a.due - b.due);
         const next = timers[0];
         if (!next || next.due > until) break;
+        still = next.due > held.now ? 1 : still + 1;
+        if (still > STILL)
+          throw new Error('the pane never stops asking its clock: a timer of no delay is set again every time it runs');
         held.now = Math.max(held.now, next.due);
         if (next.every) next.due += next.every;
         else timers.shift();
@@ -99,8 +108,13 @@ export function context() {
     open_url(url) {
       cx.opened.push(url);
     },
+    // (A task that starts another every time would keep this going for ever, and where
+    // none of them waits for anything real no time limit ends it: past TASKS it throws.)
     async settle() {
-      while (tasks.length) await tasks.shift();
+      for (let n = 0; tasks.length; n += 1) {
+        if (n >= TASKS) throw new Error('the pane never stops starting tasks');
+        await tasks.shift();
+      }
     },
   };
   // Nested views as the kit has them (views.mjs). `cx.frame(v)` is a frame of the app:

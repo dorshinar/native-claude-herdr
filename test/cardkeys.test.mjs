@@ -125,6 +125,7 @@ test('a key held down answers nothing: not Enter, not a digit, on the card or on
   // A digit held with the keyboard on the pane itself: no answer, and not typed either.
   // (In the box it is a letter of the message: boxdigit.test.mjs.)
   const root = await asking({ focus: false });
+  root.v.keyboard.pane.focus();
   await root.key('1', { held: true, on: 'root' });
   assert.deepEqual(root.answers(), []);
   assert.equal(root.v.composer.text(), '');

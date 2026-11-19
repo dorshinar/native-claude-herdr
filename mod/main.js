@@ -1561,16 +1561,14 @@ export default class MyClaude extends View {
       return key.run(this, cx);
     }
     if (this.sheet || !types(e)) return;
-    // A digit answers what Claude asks only while the keyboard is not in the box and the
-    // box holds no draft: the app hands the pane the keys typed there too, letters typed
-    // on the pane go on into the box, and "use v1" is not a yes. (Nor is Option+1.)
-    if (
-      this.session.state.asks.length &&
-      /^[1-9]$/.test(e.key) &&
-      !e.modifiers?.alt &&
-      at !== 'box' &&
-      this.composer.empty()
-    )
+    // A digit answers what Claude asks only where the card shows its digits (asks.js
+    // `digits`: the pane itself has the keyboard and the box holds no draft). Anywhere
+    // else it is a letter: the app hands the pane the keys typed in the box too, "use v1"
+    // is not a yes, and after a press on a message's text (the kit's text has the
+    // keyboard, the card shows no key) "2 things…" is the start of a reply, not "Always
+    // allow". (Nor is Option+1 an answer.)
+    const ask = this.session.state.asks[0];
+    if (ask && /^[1-9]$/.test(e.key) && !e.modifiers?.alt && this.asks.digits(ask))
       return this.asks.key(e, cx);
     this.composer.type(e, cx);
   }

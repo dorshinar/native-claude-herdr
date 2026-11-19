@@ -1673,10 +1673,11 @@ export class Asks {
   }
 
   // Whether the keyboard is where the key that brings it to the card is taken (the box,
-  // the pane itself) and the card's digits would not answer from there.
+  // the pane itself, a text of the conversation that was pressed: none of the pane's
+  // places then) and the card's digits would not answer from there.
   away(ask) {
     const at = this.v.keyboard.place();
-    return (at === 'box' || at === 'pane') && !this.digits(ask);
+    return (at === 'box' || at === 'pane' || at === null) && !this.digits(ask);
   }
 
   // The keyboard to a card: a form's first field, else the card itself. Its first moment

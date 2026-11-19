@@ -53,6 +53,7 @@ the TUI's own behaviour, and my-composer.
 | B19 | Side question (`/btw`) without touching the conversation, also while Claude works; follow-ups | P3 | done |
 | B20 | Vim mode, custom keybindings: not wanted (Dor, 2026-11-18) | P3 | n/a |
 | B21 | Voice dictation | P3 | n/a |
+| B23 | Send now: a waiting message reaches Claude at once (click, Ctrl+Enter, `my-claude.sendnow`); shown as Claude Code answers | P1 | done |
 | B22 | Ghost text: the box shows what a command takes, dim, after its name (`/cd <folder>`), and the rest of the list's pick; never part of the text | P2 | done |
 
 ## C. Transcript

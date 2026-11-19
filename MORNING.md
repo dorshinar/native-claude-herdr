@@ -1,7 +1,7 @@
 # Where it stands
 
 Last written 2026-11-19, during the third review pass. PLAN.md has the phases and what is
-next, FEATURES.md the full list with status (108 done, 6 partly, 3 n/a),
+next, FEATURES.md the full list with status (109 done, 6 partly, 3 n/a),
 LOG.md every finding.
 
 ## The Mac has yesterday's build
@@ -92,7 +92,7 @@ Keys of your own (keys.json: `"<key>": "my-claude.<name>"`; they act on the nati
 has the keyboard): `focus`, `send` (words for Claude; a `/` command or a `!` line needs
 Enter in the pane), `stop`, `new`, `resume`, `mode`, `mode:<name>` (never bypass),
 `scroll:prev|next|top|bottom`, `details`, `find`, `history`, `sheet:<command>`, `paste`,
-`attach:<path>`, `file:<path>`, `fill:<text>`. No command answers a card: only its own keys
+`attach:<path>`, `file:<path>`, `fill:<text>`, `sendnow`. No command answers a card: only its own keys
 and buttons do.
 
 ## New in the third round
@@ -219,7 +219,11 @@ fixed with a test that fails without the fix (node tests 264 → 520, python 19 
 - **Ghost text.** Type `/cd`: the dim `<folder>` after it is a hint, not text (Enter sends
   only what you typed, Tab does not insert it). While the "/" list is open the rest of the
   picked name shows the same way: that is what Tab completes.
-- **Send now** for a waiting message: being built.
+- **Send now.** A message waiting while Claude works has "Send now" beside its ×, and
+  Ctrl+Enter (Ctrl on a Mac too) sends what waits, or the words in the box, at once. What
+  Claude waits for (a long command) goes on in the background, as in the terminal; an
+  answer it is writing is cut where it stands. Other waiting messages and background work
+  are left alone.
 
 ## New in the seventh round (the third review pass, under way)
 

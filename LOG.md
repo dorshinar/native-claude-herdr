@@ -669,4 +669,12 @@ The tests
   `<session>/subagents/agent-<agentId>.jsonl`, read by the daemon when it replays history.
 - The kit's text field has no styled runs and no caret position: ghost text is an overlay
   with an unseen copy of the typed text before the dim hint.
+- Send now is the control request `interrupt` with `send_now: true` and the waiting
+  message's uuid (capability `interrupt_send_now_v1`). Claude Code 2.1.328 answers
+  `delivering` over a running command and moves the command to the background (its result
+  carries `backgroundedToDeliverMessage: true`), but only for a message it knows as a
+  person's (`origin: {kind: "human"}`): without that it answers `stopped` and ends the
+  command. Over an answer being written it answers `stopped`; with nothing waiting,
+  `nothing_waiting`. A message with `priority: "now"` waits for a running command to end.
+  A mod's `ctrl-enter` in the box wins over the field's own `secondary-enter`.
 

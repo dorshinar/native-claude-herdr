@@ -567,7 +567,7 @@ Facts: `hc server status` starts a stopped core; `hc machine add --via 'sh -c' -
 [-] 3P5b the card's body as a view of its own (3F5): not done on purpose: a blank box on an approval surface needs a watchdog first; the smaller page (50 lines) brought an open card to 3,000-5,200 kit calls a frame
 Found live and fixed by it: with two calls asked back to back the second card needed Enter twice (Asks.respond).
 Facts: in LOG.md.
-[ ] DOR-4 "the option to immediately send a queued message like in claude": the terminal's send now (ctrl+enter, ctrl+x ctrl+s; "Queued · ctrl+enter send now"; a click on the waiting message): control `interrupt` with send_now: true and message_uuid (capability interrupt_send_now_v1); builder feat2
+[x] DOR-4 "the option to immediately send a queued message like in claude": the terminal's send now (ctrl+enter, ctrl+x ctrl+s; "Queued · ctrl+enter send now"; a click on the waiting message): control `interrupt` with send_now: true and message_uuid (capability interrupt_send_now_v1); builder feat2
 
 ## Left by the daemon fixer, wave 2 (daemon4, merged: 3F2 3F6 3F7 3Y1 3H6; tests in test/test_daemon4.py, test/daemon4*.test.mjs; node 870, python 257)
 [ ] 3Z1 find_transcript reads the daemon's own environment, not the pane's opts.env.CLAUDE_CONFIG_DIR: a pane with a config folder of its own forgets its conversation at each daemon start, and its log never starts over
@@ -591,4 +591,9 @@ Facts: in a pane task started from `tend`, cx.notify(), cx.notify(entity) and cx
 [ ] 3E3 the header's chip still counts only background work, while the sheet lists every agent
 [ ] 3E4 the ghost starts up to 1 px right of where typed text would; a long hint is clipped at the box's edge
 Facts: a run_in_background agent's messages are forwarded with parent_tool_use_id like a foreground agent's (whole messages); the session file does not hold an agent's messages: Claude Code 2.1.328 writes them to <session>/subagents/agent-<agentId>.jsonl, which the daemon reads on replay and on a log start-over (validated id, realpath inside the session's folder, last 300 messages, depth 3, last 40 agents); the kit's text field has no styled runs and no caret position: the ghost is an overlay holding an unseen copy of the text.
+
+## Left by the builder feat2 (merged: DOR-4 Send now; seen by me with real keys in a new pane: a command of 45 s went to the background, the waiting message was answered; node 945, python 277)
+[ ] 3U1 (for the security and protocol reviewers of pass 4) a message typed while a turn runs now goes with origin {kind: "human"} (the pane sends person: true for what is not a "/" command; never for a turn's opening message): without it Claude Code 2.1.328 answers a send-now with `stopped` and ends the running command; with it `delivering`, and the command moves to the background as in the terminal. Claude Code reads `origin` in about 40 places: only "not delivered early by itself" was tested. A scripted `my-claude.send` is marked the same way. One line in user_frame (bridge.py) takes it back.
+[ ] 3U2 Ctrl+X Ctrl+S is not bound (the chord holds the box's Cut back about a second on Linux); "Nothing was waiting: Claude already has it" was never seen drawn live; not tried on a Mac
+Live values (2.1.328, haiku): over a running command `delivering` (the call's result then carries backgroundedToDeliverMessage: true); over an answer being written `stopped` (the text is kept where it was cut, the row reads "Stopped for the message sent now"); nothing waiting `nothing_waiting`; two waiting, one pressed: `delivering`, still_queued lists both, both taken in order. priority "now" was tried and not used: over a command it waited for the command to end, then ended the turn as a success without a marker.
 

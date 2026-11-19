@@ -120,6 +120,50 @@ test('a row that says it took too long is tried again five seconds after it said
   assert.equal(words(d.seen).includes(SAID), false);
 });
 
+// -- views left for a later frame --------------------------------------------------------------------
+
+const code = n =>
+  Array.from({ length: n }, (_, i) => `  const value${i} = compute(${i}, "text ${i}"); // line ${i}`);
+// A file of three hundred lines that was read: folded, one line; unfolded, a frame's work.
+const read = i => ({
+  id: `tool:r${i}`,
+  kind: 'tool',
+  toolId: `r${i}`,
+  name: 'Read',
+  rev: 1,
+  state: 'done',
+  input: { file_path: `/w/src/big${i}.ts` },
+  result: {
+    content: 'x',
+    structured: { file: { content: code(300).join('\n'), startLine: 1, numLines: 300 } },
+  },
+});
+
+test('after more than a frame\'s worth of views was behind and all are drawn, nothing is "left": no frame is asked for nothing', () => {
+  const user = { id: 'u0', kind: 'user', rev: 1, uuid: 'u0', text: 'go' };
+  const d = drive([user, ...Array.from({ length: 39 }, (_, i) => read(i))]);
+  d.run(2000);
+  // Everything unfolded: forty views behind, a few told at each frame, the rest left.
+  d.v.toggleDetails(d.cx);
+  d.draw();
+  d.run(2000);
+  let frames = 0;
+  const render = d.v.render.bind(d.v);
+  d.v.render = cx => {
+    frames += 1;
+    return render(cx);
+  };
+  // The log brings news that changes no row drawn: nothing is behind, no frame.
+  d.v.rows.refresh();
+  d.move();
+  assert.equal(frames, 0, 'a look that found nothing behind');
+  // A click's job: the one frame it asks for, and none after it was done.
+  d.v.rows.hand(() => {});
+  d.move();
+  d.run(500);
+  assert.equal(frames, 1, 'a job done');
+});
+
 // -- an agent's steps in "Background work", page by page -------------------------------------------
 
 test("an agent's steps: the last ones, a page back for each time asked, and no page that would be empty", () => {

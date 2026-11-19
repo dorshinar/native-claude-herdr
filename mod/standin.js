@@ -238,8 +238,8 @@ export function belongsFirst(doc, tab, pane) {
 
 // The document with a block for the stand-in's terminal put at one end of the tab: last,
 // or first (`first`). pane.go walks onto the block like onto any pane, and the keyboard
-// then goes to the native pane (agent.js, frame): beside the native pane that is a step
-// that ends where it began; at the tab's other end it would carry the person away from
+// then goes to the native pane (agentkeys.js, frame): beside the native pane that is a
+// step that ends where it began; at the tab's other end it would carry the person away from
 // the pane they were in. So the block goes first where the native pane is the tab's first
 // pane, and last otherwise. Where the native pane is the tab's only pane, no step leads
 // anywhere, and the block goes last: the frame keeps its space between panes beside the

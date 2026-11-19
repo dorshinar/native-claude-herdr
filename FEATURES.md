@@ -127,15 +127,15 @@ the TUI's own behaviour, and my-composer.
 |---|---|---|---|
 | F1 | Header: title, folder, branch, state, cost, the conversation's color; model, mode and effort in the box; output style in `/status` | P0 | done |
 | F2 | Context window meter (`get_context_usage`), `/context` sheet with what fills it | P1 | done |
-| F3 | Cost and token usage of the session (`get_session_cost`, `result`) | P1 | done |
+| F3 | Cost and token usage of the session (`get_session_cost`, `result`); the header's cost goes on over a Claude Code that lost its own count (one that was killed leaves no cost in the session's file) | P1 | done |
 | F4 | Session usage per model (`/usage`); plan rate limits (drawn from a recorded reply: none on Vertex) | P2 | done |
 | F5 | MCP servers (`/mcp`): state, tools, reconnect, turn off and on | P2 | done |
 | F6 | Background tasks (`/tasks`, header chip): list, live output, stop; move a running call to the background; a server's long task is listed ("works outside Claude Code") | P1 | done |
-| F7 | Connection state: connecting, live, offline (with the last error, and a note in the transcript), asleep | P0 | done |
+| F7 | Connection state: connecting, live, offline (with the last error, and a note in the transcript), asleep; a turn cut off from outside (the helper and Claude Code ended in the middle of it: the machine short of memory, a restart) is said so, not called asleep | P0 | done |
 | F8 | Session info: id, version, tools, plugins, skills, agents, memory paths | P2 | done |
 | F9 | Status line (the user's `statusLine` command, run on Claude's machine, in its colours) | P3 | done |
 | F10 | Git branch in the header, refreshed after each turn | P2 | done |
-| F11 | "Background work" lists the conversation's agents, running first; Steps shows what each does, thinking included, live; Show in conversation; also in a conversation opened again later; a call cut before it ran reads "interrupted", one that ran "stopped" | P1 | done |
+| F11 | "Background work" lists the conversation's agents, running first; Steps shows what each does, thinking included, live; Show in conversation; also in a conversation opened again later (its last steps, and "Show earlier steps" by pages back to where the agent began); a command or Monitor has Output, the others a Summary; a call cut before it ran reads "interrupted", one that ran "stopped" | P1 | done |
 
 ## G. Slash commands
 
@@ -174,4 +174,4 @@ built-ins `/clear /compact /config /context /effort /fast /model /mcp /rename /u
 | I4 | Answer prompts from the keyboard (1/2/3, Enter, Esc); Ctrl+G moves the keyboard between the box and a waiting card; Ctrl+Enter sends now while Claude works | P1 | done |
 | I5 | Scroll keys: PgUp/PgDn walk your messages, Shift+PgUp/PgDn top and end; Ctrl+O unfolds every tool call and thought | P2 | done |
 | I6 | Find (Cmd+F; Ctrl+F on Linux), earlier prompts (Ctrl+R), Ctrl+J, Ctrl+B, Ctrl+V, Esc twice for the rewind list | P2 | done |
-| I7 | Quote into the box (`mod/quote.js`): select text in a message (the pane copies it, as the terminal does) and type, or press the Quote button, Ctrl+Q, `/quote`; a whole message by its icon; undoable; never sends | P2 | done |
+| I7 | Quote into the box (`mod/quote.js`): select text in a message (the pane copies it, as the terminal does) and type, or press the Quote button, Ctrl+Q, `/quote`; a whole message by its icon; undoable; never sends; a quoted word that begins with `@` goes in backticks, so a quote never attaches a file | P2 | done |

@@ -1,14 +1,16 @@
 # Where it stands
 
-Last written 2026-11-18, after the fifth round of work. PLAN.md has the phases and what is
+Last written 2026-11-19, after the second review pass. PLAN.md has the phases and what is
 next, FEATURES.md the full list with status (105 done, 6 partly, 3 n/a),
 LOG.md every finding.
 
-## The Mac has the current build
+## The Mac has yesterday's build
 
-Installed 2026-11-18 after the first review pass's fixes (`tools/install.sh`: check passed,
-the live app reports no errors). Open native panes reload by themselves; a daemon of the first build is
-replaced the next time its pane connects while Claude is idle.
+Installed 2026-11-18 after the first review pass's fixes. Everything since (the pane as one
+of Herdr's agents, the second pass's fixes) is in `main` on the cloudtop, tested there and
+in a second Herdr on the Mac, and goes in with `tools/install.sh` the next time the Mac is
+reachable. Open native panes reload by themselves; a daemon is replaced the next time its
+pane connects while Claude is idle.
 
 ## How to try it
 
@@ -159,6 +161,38 @@ Everything else that starts with `/` goes to Claude Code.
   the key's `args`). Props are fixed when a pane opens.
 - **`/plan`** sets plan mode, as in the terminal; `/help` names each command's other names.
 
+## New in the sixth round (the second review pass)
+
+Eleven reviewers went through the merged code, each with one lens; about 95 findings, all
+fixed with a test that fails without the fix (node tests 264 → 520, python 19 → 129).
+
+- **Only your own key approves, trusts or changes the mode.** The trust question no longer
+  takes the Enter that ends a message being typed, and comes back if it was closed. A
+  command sent from outside (`herdr-app do my-claude.answer:1`, `mode`) needs the keyboard
+  in the pane; bypass cannot be bound to a key. Claude's own Bash command can no longer
+  talk to the pane's daemon.
+- **The card shows what you approve.** A long command or diff opens 100 lines at a time
+  with line numbers and colours, and always says how much it does not show.
+- **One Claude Code per conversation.** /clear or /resume in a sleeping pane used to start
+  two; /terminal hands over only once the first is gone, and the pane remembers the
+  hand-over across a reload.
+- **Sleeping and broken links.** A long sleeping conversation is shown whole (it stopped at
+  4 MB). A link that hangs says "Not connected". A daemon that died leaves no stale card;
+  a queued message that comes back says when it may have run already.
+- **Rows.** Long output opens in pages and find reaches all of it; the "background" button
+  works; searches inside agents show their counts; nothing keeps spinning after Claude
+  Code ends; paths under the home folder show as `~`; a picture in an answer shows as a
+  link; nested secrets in /config are hidden.
+- **Speed.** Idle and waiting panes stop redrawing; a Read is coloured only as far as it
+  shows; file search behind "@" is about eight times faster on a large repository; the
+  history of a 186 MB conversation loads in half the time.
+- **Scroll.** Opening a fold at the end keeps following; "Show earlier" and PgUp keep your
+  place; "Latest" shows exactly when the end is out of view; scrollbar drags are seen.
+- **Words.** One key table (below and in /help), aliases in /help, /plan, "conversation"
+  and "Claude's machine" throughout.
+- **If the layout ever goes wrong** because of the agent stand-in: `tools/standin-clean.py`
+  takes every stand-in block out (`--dry-run` first).
+
 ## What was checked, and where
 
 | Area | Linux sandbox (real keys and mouse) | Mac sandbox (by command, background window) |
@@ -213,7 +247,7 @@ Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 piece
 
 ## Where things are
 
-- Source and tests: `~/Code/herdr-my-claude` on the cloudtop (`node --test test/`, 265 pass; `python3 -m unittest discover -s test -p 'test_*.py'`, 19 pass).
+- Source and tests: `~/Code/herdr-my-claude` on the cloudtop (`tools/lint.sh`; `node --test test/`, 520 pass; `python3 -m unittest discover -s test -p 'test_*.py'`, 129 pass, also on the Mac's Python 3.9).
   `tools/install.sh` copies `mod/` to the Mac and touches the link so open panes reload.
 - Sandbox Herdr on the cloudtop: `tools/sandbox.sh up|shot|sync|down`, keys with `tools/x`.
   It is still running (display :97, core session `mc-sandbox`) with a live test session in

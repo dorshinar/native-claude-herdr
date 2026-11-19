@@ -114,23 +114,21 @@ until they are all clean"; subagents may be used to keep the main session's cont
 `tools/reviews/brief.md` is what every reviewer reads first; `tools/reviews/findings.md`
 is the ledger of every finding and what was done about it.
 
-Where it stands (second pass under way): the first pass's findings are fixed, 3 declined.
-Merged since: the thermo refactors (`scroll.js`, `sheet.js`, `commands.js`, `format.js`,
-`rowparts.js`, `Session.ask`) and the pane as one of Herdr's agents. Still open, in the
-ledger as `[ ]`:
+Where it stands (2026-11-19): the second pass (eleven lenses, about 95 findings) is fixed
+and merged, each fix with a test that fails without it. Fixers work in worktrees and
+sandboxes of their own (`tools/newagent.sh NAME DISPLAY`, brief in `tools/reviews/fixer.md`)
+and are merged into `main` one by one.
 
-1. Scroll: SC1 to SC8. Tool rows: TB1.
-2. The agent: AG1 to AG4; AG5 needs the Mac (the real hop, macOS `/bin/sh`).
-3. Documents: U5 (one key table for `/help` and MORNING.md).
-4. The second pass's own findings (2T1 and on), then a third pass, until one is clean.
+1. Two fixers are still out: `tidy` (one `KEYS` table, small copies, leftovers 2C1–2C5,
+   2G1, 2G3, 2K1, 2K2) and `views` (finished rows as retained views: 2F10; 2G2, 2C3, 2G5).
+   Merge each, run `tools/lint.sh` and both suites, look in the sandbox.
+2. The Mac: the stand-in was proven there in a second Herdr over the real hop (ledger:
+   FOR-DOR-2). The live app still has the build of 2026-11-18. Install with
+   `tools/install.sh` when the Mac is reachable (back up the layout documents first, as in
+   `~/.cache/my-claude-backups/`), then `tools/mac.sh down` to close the second window.
+3. Pass 3: all eleven lenses of `tools/reviews/lenses.md` on the merged code; fix; again,
+   until a pass is clean.
+4. For Dor to decide: FOR-DOR-1 (a patch to my-composer so no typed letter is lost at an
+   agent jump: `tools/my-composer-standin.patch`), FOR-DOR-3 (the my-spaces status patch is
+   doubled by the stand-in and can be reverted).
 
-Also from Dor's hands on it (2026-11-18): the key `cmd-shift-j` opens a native tab; a pane
-starts in the folder of the terminal he was in, in auto mode, on his settings' model;
-`my-spaces` shows the pane's status (applied on the Mac on his word). Things only he can
-try: Cmd+V of a picture, typing on the Mac itself.
-
-Working loop: edit `mod/`, `node --test test/` and
-`python3 -m unittest discover -s test -p 'test_*.py'`, `tools/sandbox.sh sync`, look with
-`tools/sandbox.sh shot <name>` (keys and mouse: `tools/x`), then `tools/install.sh` to update
-the Mac. Commit after each working step. A new fixture from a markdown answer:
-`tools/mkfixture.py answer.md fixtures/name.jsonl`.

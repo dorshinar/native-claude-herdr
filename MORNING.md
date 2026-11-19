@@ -1,7 +1,7 @@
 # Where it stands
 
 Last written 2026-11-19, afternoon, during the fourth review pass. PLAN.md has the phases
-and what is next, FEATURES.md the full list with status (109 done, 6 partly, 3 n/a),
+and what is next, FEATURES.md the full list with status (110 done, 6 partly, 3 n/a),
 LOG.md every finding, `tools/reviews/findings.md` every review finding and what was done.
 
 ## The Mac has today's build
@@ -20,9 +20,14 @@ on the Mac. What you will notice:
   model's window: `/context` now says so. (Being fixed: after a turn the meter can show
   the model's 1M again until the pane reconnects; it will show one number, the one Claude
   Code compacts at.)
-- **Quote**: select text in Claude's message, Cmd+C, then the Quote button by the pointer
-  (or Ctrl+Q, `/quote`): it goes into the box as `> …`. The quote icon under a message
-  takes all of it. The app does not tell a mod what is selected, hence the Cmd+C.
+- **Quote**: select text in Claude's message and start typing: the selection goes into
+  the box first as `> …`, then your words. Or press the Quote button that comes by the
+  pointer, Ctrl+Q, `/quote`; the quote icon under a message takes all of it; Cmd+Z takes
+  a quote out again. Selecting copies, as in the terminal: the app does not tell a mod
+  what is selected, so the pane has macOS press Cmd+C, and **macOS asks once to allow
+  Herdr under Privacy & Security → Accessibility** (and Automation for System Events).
+  Not allowed: the hint says to press Cmd+C yourself, and the rest is the same.
+  `/quote auto off` stops the copying, `/quote auto` tries again.
 - **Send now** (Ctrl+Enter), **the agents' steps** in "Background work", **ghost text**,
   **Ctrl+G** (the keyboard to a waiting card and back): see below.
 - A digit answers a card only while the keyboard is not in the box and the box is empty.
@@ -101,7 +106,7 @@ herdr-app do tab.new --name claude --mod my-claude \
 | Ctrl+B | what Claude waits for goes on in the background |
 | Cmd+F (Ctrl+F on Linux) | find in the conversation: Enter or ↓ next, Shift+Enter or ↑ the one before |
 | Ctrl+R | search earlier prompts: Enter or Tab puts one in the box; Ctrl+R again, the next older |
-| Ctrl+Q | quote into the box what you copied from the conversation: select text in a message, copy it (Cmd+C, on Linux Ctrl+C), then this key, /quote, or the Quote button by the selection |
+| Ctrl+Q | quote into the box what you selected in a message: select text there (the pane copies it; after /quote auto off, copy it yourself: Cmd+C, on Linux Ctrl+C), then type (the quote goes in first, while the Quote button shows), or use this key, /quote, or the Quote button by the selection |
 | Herdr's agent keys (next, the one before, whoever needs you) | as keys.json binds them, count from this pane |
 
 The pane's own commands (`/help` lists them): `/clear /resume /model /mode /plan /context
@@ -238,16 +243,20 @@ fixed with a test that fails without the fix (node tests 264 → 520, python 19 
 - **See what an agent does.** `/tasks` (the header's chip, "Background work") lists the
   conversation's agents, running first. "Steps" on one opens its prompt, its thoughts
   (click a "Thought", or Ctrl+O for all), every call with its output, its text, the report
-  last; it follows the newest step while the agent runs. "Show in conversation" goes to
-  the agent's row. A conversation opened again later has the agents' steps too.
+  last; it follows the newest step while the agent runs. "Show in conversation" closes
+  the sheet and brings the agent's call to the top of the conversation, folded as it
+  was; "Latest" (or Shift+PgDn) goes back to the end. The wheel over the sheet scrolls
+  the sheet only. A conversation opened again later has the agents' steps too.
 - **Ghost text.** Type `/cd`: the dim `<folder>` after it is a hint, not text (Enter sends
   only what you typed, Tab does not insert it). While the "/" list is open the rest of the
   picked name shows the same way: that is what Tab completes.
-- **Quote.** Select text in Claude's message (drag, or double-click a word), copy it
-  (Cmd+C), and a Quote button comes by the pointer; it, Ctrl+Q or `/quote` put the text
-  into the box as `> …` at the cursor, and send nothing. A code block: its Copy button,
-  then Ctrl+Q. A whole message: the quote icon under yours, or at the end of the line
-  under Claude's answer.
+- **Quote.** Select text in Claude's message (drag, or double-click a word): the pane
+  copies it (see the top) and a Quote button comes by the pointer for half a minute.
+  Typing then puts the quote into the box first, as `> …` at the cursor, then what you
+  type; the button, Ctrl+Q and `/quote` do the same without typing; nothing is sent. A
+  code block: its Copy button, then Ctrl+Q. A whole message: the quote icon under yours,
+  or at the end of the line under Claude's answer. Esc, a scroll or a click in the
+  conversation drop the offer; Cmd+Z in the box takes a quote out.
 - **Send now.** A message waiting while Claude works has "Send now" beside its ×, and
   Ctrl+Enter (Ctrl on a Mac too) sends what waits, or the words in the box, at once. What
   Claude waits for (a long command) goes on in the background, as in the terminal; an

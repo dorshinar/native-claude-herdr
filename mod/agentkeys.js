@@ -87,9 +87,22 @@ export class Handover {
     return agent.leftovers().find(s => s.address === terminal)?.pane ?? null;
   }
 
-  // Every frame of the pane. Herdr gives the keyboard to the stand-in when the person
-  // goes to the agent (agent.focus, agent.next, a row of an agent list, the toast), and
-  // when a command run from it (see `from`) went nowhere: it is meant for the pane.
+  // One more frame of the pane in `ms`, asked for once: a pane at rest is not drawn
+  // again by itself.
+  later(cx, ms) {
+    if (this.again) return;
+    this.again = true;
+    cx.timer.after(ms, cx => {
+      this.again = false;
+      cx.notify();
+    });
+  }
+
+  // Every frame of the pane, and every second by its clock (a pane that is not drawn has
+  // no frame: with a pane zoomed, the jump to the agent zooms the stand-in instead).
+  // Herdr gives the keyboard to the stand-in when the person goes to the agent
+  // (agent.focus, agent.next, a row of an agent list, the toast), and when a command
+  // run from it (see `from`) went nowhere: it is meant for the pane.
   frame(cx) {
     if (this.agent.closed) return;
     const terminal = focused()?.terminal;
@@ -99,27 +112,12 @@ export class Handover {
     // The pane itself has just put the stand-in in front (see from), and the command it
     // ran may act a moment later (a mod acts when it starts): not taken back before
     // that. Should the command have gone nowhere, the pane is drawn again then.
-    if (now - this.fromAt < MOMENT) {
-      if (this.again) return;
-      this.again = true;
-      cx.timer.after(MOMENT - (now - this.fromAt), cx => {
-        this.again = false;
-        cx.notify();
-      });
-      return;
-    }
+    if (now - this.fromAt < MOMENT)
+      return this.later(cx, MOMENT - (now - this.fromAt));
     this.handed = this.handed.filter(at => now - at < 1000);
-    if (this.handed.length >= 5) {
-      // Not without end, should the pane ever fail to take the focus. A pane at rest is
-      // not drawn again by itself: it is, when the second is over, and tries once more.
-      if (this.again) return;
-      this.again = true;
-      cx.timer.after(1000, cx => {
-        this.again = false;
-        cx.notify();
-      });
-      return;
-    }
+    // Not without end, should the pane ever fail to take the focus: once more when the
+    // second is over.
+    if (this.handed.length >= 5) return this.later(cx, 1000);
     this.handed.push(now);
     this.came = {
       at: now,

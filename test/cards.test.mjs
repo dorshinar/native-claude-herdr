@@ -101,6 +101,9 @@ test('a plan: approve, approve with edits accepted, keep planning', async () => 
     const side = farSide();
     const { v, cx } = await realPane({ fixture: 'plan.jsonl', until: 89 });
     const ask = v.session.state.asks[0];
+    // (A yes is no click of the card's first moment: cards5-clicks.test.mjs.)
+    v.render(cx);
+    cx.elapse(600);
     await click(v.render(cx), `${v.key}-ask-${ask.id}-${key}`, cx);
     sent[key] = side.asked.filter(a => a.op === 'respond').map(a => a.response);
     assert.equal(sent[key].length, 1, key);

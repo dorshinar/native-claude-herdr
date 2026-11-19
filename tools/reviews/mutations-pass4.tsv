@@ -1,0 +1,57 @@
+id	file	line	break (was => made)	why it matters	weight	result
+PA01	mod/bridge.py	662	AGENTS_READ = 40 => AGENTS_READ = 1	after a pane is reopened or the log starts over, only the conversation's last agent has its steps (no test has two agents)	matters	green
+PA02	mod/bridge.py	2638	started[-AGENTS_READ:] => started[:AGENTS_READ]	past 40 agents the oldest are read back, the newest show no steps	minor	green
+PA05	mod/bridge.py	691	os.path.join(os.path.realpath(folder), => os.path.join(folder,	a session folder reached through a link (a linked ~/.claude or CLAUDE_CONFIG_DIR, macOS /var) reads back no agent's steps	minor	green
+PA08	mod/bridge.py	2644	put("h", e, limit=16000) => put("h", e, limit=160)	a past agent's step is cut at 160 characters instead of 16,000	minor	green
+PA10	mod/bridge.py	2786	and not msg.get("parent_tool_use_id"): => :	a background agent's step that arrives before a turn's end takes the turn's end with it: its row (time, cost) is lost when the log starts over	minor	green
+PS05	mod/bridge.py	3091	("running", "requires_action") => ("running",)	a message typed while a permission card waits goes without origin human: Send now then stops the turn and ends its command	matters	green
+PQ02	mod/bridge.py	2845	if self.state == "idle": => if False:	redundant with rested.set() at result	no observable difference alone	green
+PQ03	mod/bridge.py	2847	self.at_rest = self.state == "idle" => self.at_rest = True	log_over also asks state == idle	no observable difference alone	green
+PQ06	mod/bridge.py	2890	self.rested.set() => pass	with a Claude Code that does not say how it stands, every stop, /clear or restart under a turn takes TURN_END_S (5 s): the python suite ran 26 s longer and stayed green	minor	green
+PQ10	mod/bridge.py	2785	self.at_rest = False  # something is under way => pass	redundant with the same line at init and at a message	no observable difference alone	green
+PQ11	mod/bridge.py	2831	self.at_rest = False  # a turn begins => pass	redundant with the line for every message	no observable difference alone	green
+PQ12	mod/bridge.py	3048	self.at_rest = False  # a turn will begin => pass	the state is running by then	no observable difference alone	green
+PQ13	mod/bridge.py	3200	self.at_rest = False => pass	log_over also asks for no shells	no observable difference alone	green
+PV03	mod/bridge.py	2176	and not self.stopping: => :	the loop in vouch asks stopping itself	no observable difference alone	green
+PV07	mod/bridge.py	2263	if proc.poll() is not None: => if False:	a vouching process that dies at once is waited for the whole VOUCH_S (20 s) before the conversation starts	minor	green
+PV09	mod/bridge.py	2277	if answer.get("subtype") == "success" else None => if True else None	an error answer has no workspace_trust_recorded	no observable difference alone	green
+SS03	mod/store.js	2029	(req.send_now !== true || req.cancel_queued === true)) => (req.send_now !== true))	the daemon never sends send_now with cancel_queued: the condition is dead	no observable difference alone	green
+SQ04	mod/store.js	1101	if (state.run.next && !state.queue.length) { => if (state.run.next) {	two messages wait between turns, one is taken back: the pane rests (and may ring done) for the moment before the other starts	minor	green
+SQ05	mod/store.js	1103	if (state.run.state !== 'requires_action') state.run.state = 'idle'; => state.run.state = 'idle';	the last waiting message taken back between turns while a card waits: the state says idle	minor	green
+SQ06	mod/store.js	1077	state.run.next = false; => (line removed)	once a queued turn has started, typing another message and taking it back with its x shows the running turn as over: at rest, done to Herdr, the done sound	matters	green
+SQ07	mod/store.js	504	run.next = false; => (line removed)	every turn begins with started, which resets it	no observable difference alone	green
+SQ08	mod/store.js	1730	begin(state, at); => (line removed)	started calls begin 14 ms later	no observable difference alone	green
+SN04	mod/main.js	1650	this.waiting().filter(m => !uuid || m.uuid === uuid); => this.waiting();	a click on one waiting row marks every row Sending now until the answer	minor	green
+SN11	mod/main.js	1671	else if (did === 'nothing_waiting' && waits().length) => else if (did === 'nothing_waiting')	Nothing was waiting is set with no row left (cleared at the next change)	minor	green
+SN16	mod/main.js	1624	m => !m.failed && isBusy(s) && !s.queue.some(q => q.uuid === m.uuid) => m => isBusy(s) && !s.queue.some(q => q.uuid === m.uuid)	a message whose send failed is listed as Queued with Send now until the outbox is settled	minor	green
+GH02	mod/input.js	115	if (picked && !space && picked.name => if (picked && picked.name	the list is closed once a space is typed: no pick reaches ghostFor with one	no observable difference alone	green
+GH04	mod/composer.js	369	if (this.search || !/^\/\S+ ?$/.test(text)) return ''; => if (!/^\/\S+ ?$/.test(text)) return '';	dim command words over the prompt search (Ctrl+R) when the search text is a command	minor	green
+GH05	mod/composer.js	1351	.when(this.mode === 'slash', el => el.font_family(v.font)) => (line removed)	the unseen copy is not in the field's font while a command is typed: the dim words start over the text or after a gap	matters	green
+GH06	mod/composer.js	1521	.when(Boolean(ghost), el => el.relative()) => (line removed)	the overlay is placed against another box: the dim words are drawn away from the text	matters	green
+GH07	mod/composer.js	1344	.absolute() => (line removed)	the overlay is no overlay: the words and the copy make a second line and the box grows	matters	green
+TK01	mod/sheets.js	248	const detached = Boolean(answer?.isAsync); => const detached = false;	a background agent read back without a task reads finished though nothing says how it ended	minor	green
+TK02	mod/sheets.js	250	? Boolean(task) && runs(task.status) => ? runs(task?.status)	a background agent read back from the file is listed as running, with a clock that grows, at every reopening of the pane	matters	green
+TK03	mod/sheets.js	251	: !row.result && (row.state === 'running' || row.state === 'pending'); => : !row.result;	an agent whose turn was stopped before it answered is listed as running for ever	matters	green
+TK04	mod/sheets.js	253	row.state === 'error' ? 'failed' : row.state === 'done' ? 'completed' : 'stopped'; => row.state === 'error' ? 'stopped' : row.state === 'done' ? 'completed' : 'failed';	an agent that failed is listed as stopped, one that was stopped as failed	matters	green
+TK05	mod/sheets.js	262	detached && !task ? null : ended, => ended,	as TK01	minor	green
+TK06	mod/sheets.js	269	(row.children ?? []).filter(x => x.kind === 'tool').length, => (row.children ?? []).length,	read back, an agent's thoughts and words count as tool uses	minor	green
+TK09	mod/sheets.js	308	.filter(x => x.id && x.background && !seen.has(x.id) && !runs(x.status)) => .filter(x => x.id && !seen.has(x.id) && !runs(x.status))	every foreground task that ended is listed under Background work	minor	green
+TK11	mod/sheets.js	339	if (!task || task.kind === 'local_agent' || kept.reading === id) return; => if (!task || kept.reading === id) return;	Claude Code is asked get_task_output for an agent every second while its entry is open	minor	green
+TK13	mod/sheets.js	388	if (id && (taskLive(v, id) || !out || out.live)) cx.spawn => if (id) cx.spawn	an ended command's output is asked of Claude Code every second while the sheet is open	minor	caught only by the lint (mod/sheets.js:386:9: Variable 'out' is declared but never used. Unused variables should st)
+TK17	mod/sheets.js	428	const steps = task.kind === 'local_agent' && Boolean(task.row); => const steps = task.kind === 'local_agent';	Steps on an agent that has no row (it opens to a report)	minor	green
+TK19	mod/sheets.js	511	sheet.error || sheet.asleep || sheet.loading ? null : sheet.kept?.shows; => sheet.kept?.shows;	Show in conversation offered over an error or a loading sheet, for the agent shown before	minor	green
+TK24	mod/sheets.js	360	kept.follow = true; => kept.follow = false;	an agent's entry opened with its Steps button does not go after the newest step (only one opened by /tasks <id> is tested)	minor	green
+TK26	mod/findbar.js	328	if (run) v.open.set(run.id, true); => (line removed)	a row inside a folded run of quiet steps stays folded when it is brought into view	minor	caught only by the lint (mod/findbar.js:327:9: Variable 'run' is declared but never used. Unused variables should s)
+TK27	mod/findbar.js	329	v.userScrolled?.(); => (line removed)	after Show in conversation the view is not the person's: the next piece of output takes it back to the end	minor	green
+TK28	mod/transcript.js	1786	v.budget = null; => (line removed)	the next frame's begin() clears the budget	no observable difference alone	green
+TK29	mod/rowparts.js	208	pagesFor(STEPS_BACK, count - 1) => pagesFor(STEPS_BACK, count)	one page of earlier steps too many at a page's boundary	minor	green
+CW02	mod/sheets.js	1145	info.isAutoCompactEnabled && info.autoCompactThreshold => info.autoCompactThreshold	compacts by itself at N shown with auto-compact off	minor	green
+RV06	mod/rowviews.js	214	if (!work || this.armed) return; => if (!work) return;	more timers, the same work	no observable difference alone	green
+RV11	mod/rowviews.js	296	rec.cuts = rec.cutAt === rec.began ? rec.cuts + 1 : 1; => rec.cuts = rec.cuts + 1;	a row cut once as it is now, after an earlier cut of other content, says took too long instead of being tried again	minor	green
+RV13	mod/rowviews.js	324	this.left = false; => (line removed)	one frame more after every tend once a budget was exceeded	minor	green
+RV15	mod/rowviews.js	327	if (rec.told || !this.stale(rec) || this.lost.has(rec.row)) continue; => if (rec.told || !this.stale(rec)) continue;	a lost row has no view in the frame	no observable difference alone	green
+RV19	mod/rowviews.js	336	if (!own) break; => break;	the suite never ends: test/viewtell.test.mjs loops in test/drive.mjs due() (for (;;) over timers of no delay), which --test-timeout cannot end; the process ran 588 s at a full core after its runner was killed	matters	hang: not ended by --test-timeout
+RV20	mod/rowviews.js	337	this.lost.add(rec.row); => (line removed)	as RV19: the break the test is named for (a view that can never be told is never given up) hangs tools/test.sh for ever	matters	hang: not ended by --test-timeout
+RV26	mod/rowviews.js	403	rec.again ??= began + AGAIN_MS * (rec.cuts - 1); => rec.again = began + AGAIN_MS * (rec.cuts - 1);	the retry of a row that took too long moves away with every frame: while the pane is drawn (Claude writes) it is never tried again	minor	green
+RV28	mod/rowviews.js	409	rec.cuts = 0; => (line removed)	after a good drawing, one cut says took too long at once	minor	green
+SN13b	mod/main.js	1690	uuid !== before && => (uuid !== before || true) &&	Ctrl+Enter with a pane command in the box (/cost, an answer to a card) sends the earlier waiting message now: its turn's command goes to the background or the answer is cut	matters	green

@@ -34,6 +34,7 @@ import {
 } from 'herdr';
 
 import { Agent } from './agent.js';
+import { tabRecord } from './agentlists.js';
 import { Asks, askCard } from './asks.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
 import { Composer } from './composer.js';
@@ -241,16 +242,28 @@ export default class MyClaude extends View {
         });
       }
       this.agent.tick(true);
+      // The keyboard is handed on from the stand-in in every frame of the pane. Where no
+      // frame comes it is handed on here: with a pane zoomed, a jump to the agent zooms
+      // the stand-in in this pane's place, and what is typed would go to its terminal.
+      this.agent.keys.frame(cx);
       this.session.renew();
       this.composer.saveDraft();
       // A pane opened with a slot of its own learns its tab the first time it is on
-      // screen: the tab being shown is the one it is drawn in.
+      // screen: the tab being shown is the one it is drawn in. Not at the first look:
+      // drawn up to a second and a half ago, the pane may be in the tab that was shown
+      // before this one (and would hold another pane's tab for good). It asks to be
+      // drawn, which happens only where it is shown, and takes the tab at the next look
+      // when that frame came and the same tab is still shown.
       if (this.p && !this.p.tab && !this.p.fixture && Date.now() - this.lastRender < 1500) {
         const shown = spaces().find(x => x.active)?.tabs.find(t => t.active)?.id ?? null;
         if (shown && panes().some(x => x.mod === MOD && x.tab === shown)) {
-          this.p.tab = shown;
-          this.published = undefined;
-          this.publish(this.standing());
+          const guess = this.tabGuess;
+          const now = Date.now();
+          if (guess?.tab === shown && this.lastRender >= guess.at && now - guess.at < 1500) this.tabIs(shown);
+          else {
+            this.tabGuess = { tab: shown, at: now };
+            cx.notify();
+          }
         }
       }
       // Looked at again: what finished unseen is not news any more.
@@ -331,11 +344,24 @@ export default class MyClaude extends View {
       known = null;
     }
     if (!known?.slot) {
-      known = {
-        slot: `p${newUuid().replace(/-/g, '').slice(0, 12)}`,
-        cwd: p.cwd ?? startFolder(space, tab, panes()),
-        machine: p.machine ?? space?.machine ?? null,
-      };
+      // Not in the storage as this copy has it. The app gives each copy its own view of
+      // the mod's storage and writes the whole of that view at every write: an older
+      // pane that saves its draft takes a newer tab's record out of the file, and after
+      // the app's next start this pane would make up a new conversation. What the pane
+      // told every copy (agentlists.js) is its conversation still; one is made up only
+      // where there is neither.
+      const told = tabRecord(tab);
+      known = told?.slot
+        ? {
+            slot: told.slot,
+            cwd: told.cwd ?? p.cwd ?? startFolder(space, tab, panes()),
+            machine: told.machine ?? null,
+          }
+        : {
+            slot: `p${newUuid().replace(/-/g, '').slice(0, 12)}`,
+            cwd: p.cwd ?? startFolder(space, tab, panes()),
+            machine: p.machine ?? space?.machine ?? null,
+          };
       localStorage.setItem(key, JSON.stringify(known));
     }
     return { ...known, ...p, slot: known.slot, tab };
@@ -688,6 +714,15 @@ export default class MyClaude extends View {
     };
   }
 
+  // The tab of a pane opened with a slot of its own, once it is known: by the pane's
+  // clock (drawn in the tab being shown), or by the agent, which finds the pane in the
+  // layout by its slot.
+  tabIs(tab) {
+    this.p.tab = tab;
+    this.published = undefined;
+    this.publish(this.standing());
+  }
+
   // What a pane opened without props in that tab goes by, as that pane wrote it down
   // (see identity): { slot, cwd, machine }, or null. For the agent, which makes the
   // stand-ins of panes that do not run (agentabsent.js).
@@ -708,12 +743,12 @@ export default class MyClaude extends View {
     return this.keyboard.where() === 'box' && this.composer.empty() && !this.find;
   }
 
-  // How long the text in the box is (see Agent.typed).
+  // How long the text in the box is (see agentkeys.js, typed).
   boxLength() {
     return this.composer.text().length;
   }
 
-  // Puts a text into the box at a place (see Agent.typed); the cursor stays at the end.
+  // Puts a text into the box at a place (see agentkeys.js, typed); the cursor stays at the end.
   typeAt(at, text, cx) {
     const now = this.composer.text();
     const here = Math.min(at, now.length);
@@ -1033,7 +1068,8 @@ export default class MyClaude extends View {
       this.error = 'Claude is working: /cd when the turn has ended';
       return cx.notify();
     }
-    if (this.sheet?.what === 'trust') this.sheet = null;
+    // (Closed, not only dropped: after "Trust and move" by Enter the keyboard is on it.)
+    if (this.sheet?.what === 'trust') closeSheet(this, cx);
     await this.attempt('Not moved', async () => {
       const reply = await this.session.send(
         { op: 'cd', path, trusted: trusted ?? null },
@@ -1211,13 +1247,16 @@ export default class MyClaude extends View {
   }
 
   async resumeSession(id, cx) {
-    this.sheet = null;
+    // The list is closed and the keyboard is in the box from here on, not when the
+    // answer has come: picked by Enter, the list had the keyboard, and no key reached
+    // the pane for as long as the daemon took. (After the answer it is taken from
+    // nowhere: the person may be in a terminal by then.)
+    closeSheet(this, cx);
     // (A conversation the daemon does not find is refused, and this one goes on as it
     // was: nothing of how it is drawn is forgotten before the answer.)
     const restart = () => this.session.restart({ resume: id, reason: 'resume' });
     if (await this.attempt('Could not resume', restart, cx)) this.forgetDrawn();
     this.sticky();
-    this.composer.focus();
     cx.notify();
   }
 
@@ -1693,6 +1732,9 @@ export default class MyClaude extends View {
   // with priority "now" they would wait for a running call to end, and a turn cut for
   // them would look like one that ended by itself). While Claude rests it is Enter.
   async sendNowKey(cx) {
+    // While earlier prompts are looked through it is the search's Enter: the draft under
+    // it is not what the person sees, and neither it nor what waits is sent.
+    if (this.composer.search) return this.composer.submit(cx);
     if (this.composer.empty()) {
       if (isBusy(this.session.state)) await this.sendNow(null, cx);
       return;
@@ -2088,7 +2130,7 @@ export default class MyClaude extends View {
       this.cache.clear();
     this.drawnCwd = folderNow;
     this.home = homeNow;
-    this.agent.frame(cx);
+    this.agent.keys.frame(cx);
     this.composer.takeReturned(cx);
     const all = s.items;
     const pos = this.pos;
@@ -2323,13 +2365,13 @@ export default class MyClaude extends View {
     this.perf.frames += 1;
     this.framing = false;
     this.cutFrames = 0;
-    return v_flex()
+    const root = v_flex()
       .id(`${this.key}-root`)
       .size_full()
       .bg(t.background)
       .text_color(t.foreground)
       .track_focus(this.keyboard.pane)
-      .when(true, el => this.agent.keyed(el))
+      .when(true, el => this.agent.keys.keyed(el))
       .on_key_down((e, cx) => this.rootKey(e, cx))
       // A key let go is heard here wherever in the pane the keyboard is (a key going
       // down is not: the box keeps its Enter). See asks.js `repeat`.
@@ -2504,6 +2546,7 @@ export default class MyClaude extends View {
                     .w_full()
                     .pb(6)
                     .track_focus(this.keyboard.card)
+                    .when(true, el => this.keyboard.keyed('card', el))
                     .on_key_down((e, cx) => this.cardKey(e, cx))
                     .child(askCard(this, ask))
                 )
@@ -2513,5 +2556,8 @@ export default class MyClaude extends View {
               .child(this.composer.render(t))
           )
       );
+    // Around it, the key context of the pane's own bound keys (keyboard.js `keyed`): the
+    // root's own context is the agent keys'.
+    return this.keyboard.keyed('pane', div().size_full()).child(root);
   }
 }

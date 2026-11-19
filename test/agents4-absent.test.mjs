@@ -181,9 +181,7 @@ test('nothing is made for a pane that is to have none, or that cannot be stood f
   world.machine('gone');
   world.away('gone', true);
   unshown(null, 8, { slot: 'slot-8', machine: 'gone' });
-  // One that runs, and has not found its place yet.
-  const b = pane(null, 9, { open: { props: { slot: 'slot-9' } } });
-  b.view.session.snapshotAt = undefined;
+  // (One that runs and has not found its place yet: test/agents5-reload.test.mjs.)
   const before = structuredClone(world.machine(null).doc.value);
   await world.advance(3000);
   const mine = blockOf(a, standIn(a));

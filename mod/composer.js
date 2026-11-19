@@ -270,6 +270,8 @@ export class Composer {
   changed(cx) {
     const text = this.input.value();
     if (text !== this.typed[1]) {
+      // While the Quote button is offered, the first text typed comes after the quote.
+      if (this.v.quote?.typing(this.typed[1], text, cx)) return;
       // A long text that arrived in one step (a paste) is folded into a token.
       const chunk = insertedChunk(this.typed[1], text);
       const lines = chunk ? foldable(chunk.text) : 0;
@@ -343,6 +345,18 @@ export class Composer {
     this.input.set_value(text);
     const at = cursor ?? text.length;
     this.input.set_selected_range({ start: at, end: at });
+    this.changed(cx);
+  }
+
+  // A text the pane itself puts in place of `range`, as one step of the box's own undo
+  // (`set_value` is none: the person could not take it back). It is no paste: nothing
+  // of it is folded.
+  put(range, text, cx) {
+    const now = this.input.value();
+    const next = now.slice(0, range.start) + text + now.slice(range.end);
+    this.typed = [next, next];
+    this.input.set_selected_range(range);
+    this.input.replace(text);
     this.changed(cx);
   }
 

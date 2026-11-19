@@ -256,68 +256,84 @@ test('"everything open" (Ctrl+O) opens no more agents among the steps than the r
   );
 });
 
-test('an answer with a hundred and fifty fenced blocks is drawn within a frame: frames for the first ones, and of each later one the line that shows it', () => {
+test('an answer with a hundred and fifty fenced blocks is drawn within its budget: the first ones in their frames, the rest a page of parts away', () => {
   const row = answerWith(150, 12);
   const d = drawn(row);
   const calls = callsOf(d, row);
-  // (It was 20,055: a frame can take about 12,000, and a row past it is not drawn at all.)
+  // (It was 20,055, then 11,254: a frame can take about 12,000, and a row past it is not
+  // drawn at all. An answer of so many parts now shows a page of them: rowparts.js
+  // CAPS.parts, and test/rest4-parts.test.mjs.)
   assert.ok(
-    calls.length < 12000,
+    calls.length < WITHIN,
     `${calls.length} calls for one drawing of the answer`
   );
   const block = i => `${d.v.key}-md-a-big-${2 * i + 1}`;
+  const parts = `${d.v.key}-parts-a-big:all`;
   const ids = drawnIds(calls);
-  // The frames may take half the budget; the blocks after those are one line each.
+  // The frames may take half the budget: as many blocks as that are a page of parts.
   const framed = Math.floor(CAPS.row / 2 / CAPS.frame);
-  assert.ok(framed >= 30 && framed < 150, `${framed} frames`);
+  assert.equal(framed, CAPS.parts / 2);
   assert.ok(ids.has(`${block(0)}:copy`));
   assert.ok(ids.has(`${block(framed - 1)}:copy`));
   assert.equal(ids.has(`${block(framed)}:copy`), false);
-  assert.equal(ids.has(`${block(149)}:copy`), false);
-  // The first blocks show their lines; every other block says how many it has, framed or
-  // not: nothing is cut without a word.
+  // The first blocks show their lines; every other block of the page says how many it
+  // has, and one line says how many parts there are besides: nothing is cut without a word.
   assert.ok(pieces(calls).includes('"text b0n11"'));
   let whole = 0;
-  for (let i = 0; i < 150; i += 1) {
+  for (let i = 0; i < framed; i += 1) {
     const line = says(calls, `${block(i)}:all:more`);
     if (line === null) whole += 1;
     else assert.match(line, /^Show \d+ more lines?$/, `block ${i}`);
   }
-  assert.ok(whole > 0 && whole < 150, `${whole} blocks show whole`);
-  // The words between the blocks are all there.
-  const words = calls.flatMap(([name, args]) => (name === 'markdown' ? [args[0]] : []));
-  assert.equal(words.length, 150);
-  assert.equal(words.at(-1), `${d.v.key}-md-a-big-${2 * 149}`, 'the words over the last block');
-  // One click on such a line shows the block, in its frame, and the next stays a line.
-  d.clickOn(`${block(149)}:all:more`);
+  assert.ok(whole > 0 && whole < framed, `${whole} blocks show whole`);
+  assert.equal(says(calls, `${parts}:more`), `Show ${CAPS.partsPage} more parts (200 not shown)`);
+  // The words between the blocks of the page are all there.
+  const words = from => from.flatMap(([name, args]) => (name === 'markdown' ? [args[0]] : []));
+  assert.equal(words(calls).length, framed);
+  assert.equal(words(calls).at(-1), `${d.v.key}-md-a-big-${2 * (framed - 1)}`, 'the words over the last block of the page');
+  // A page more by hand: its blocks are past what the frames may take, and each is the
+  // line that shows it.
+  d.clickOn(`${parts}:more`);
+  const more = callsOf(d, row);
+  assert.ok(more.length < 12000, `${more.length} calls with a page more`);
+  const last = framed + CAPS.partsPage / 2 - 1;
+  assert.equal(words(more).at(-1), `${d.v.key}-md-a-big-${2 * last}`);
+  assert.equal(drawnIds(more).has(`${block(framed)}:copy`), false);
+  assert.equal(says(more, `${block(framed)}:all:more`), 'Show 12 more lines');
+  assert.equal(says(more, `${block(last)}:all:more`), 'Show 12 more lines');
+  // One click on such a line shows the block, in its frame, and the one before stays a line.
+  d.clickOn(`${block(last)}:all:more`);
   const after = callsOf(d, row);
-  assert.ok(pieces(after).includes('"text b149n11"'));
-  assert.ok(drawnIds(after).has(`${block(149)}:copy`));
-  assert.equal(drawnIds(after).has(`${block(148)}:copy`), false);
-  assert.equal(says(after, `${block(148)}:all:more`), 'Show 12 more lines');
+  assert.ok(pieces(after).includes(`"text b${last}n11"`));
+  assert.ok(drawnIds(after).has(`${block(last)}:copy`));
+  assert.equal(drawnIds(after).has(`${block(last - 1)}:copy`), false);
+  assert.equal(says(after, `${block(last - 1)}:all:more`), 'Show 12 more lines');
 });
 
 test('a find that stands in a block drawn as one line shows the block', async () => {
   const row = answerWith(150, 12);
   const d = drawn(row);
   const block = i => `${d.v.key}-md-a-big-${2 * i + 1}`;
-  assert.equal(pieces(callsOf(d, row)).includes('"text b140n7"'), false);
-  await d.command('find:text b140n7"');
+  // (A page of parts more by hand: its blocks are drawn as the line that shows each.)
+  d.clickOn(`${d.v.key}-parts-a-big:all:more`);
+  assert.equal(drawnIds(callsOf(d, row)).has(`${block(70)}:all:more`), true);
+  assert.equal(pieces(callsOf(d, row)).includes('"text b70n7"'), false);
+  await d.command('find:text b70n7"');
   d.run(500);
   const found = callsOf(d, row);
   assert.ok(
-    pieces(found).includes('"text b140n7"'),
+    pieces(found).includes('"text b70n7"'),
     'the line that was found is drawn'
   );
-  assert.ok(drawnIds(found).has(`${block(140)}:copy`), 'in its frame');
+  assert.ok(drawnIds(found).has(`${block(70)}:copy`), 'in its frame');
   assert.equal(
-    drawnIds(found).has(`${block(141)}:copy`),
+    drawnIds(found).has(`${block(71)}:copy`),
     false,
     'the block after it stays a line'
   );
   await d.command('find:close');
   d.run(500);
-  assert.equal(pieces(callsOf(d, row)).includes('"text b140n7"'), false);
+  assert.equal(pieces(callsOf(d, row)).includes('"text b70n7"'), false);
 });
 
 test('a row within its budget is drawn as before', () => {

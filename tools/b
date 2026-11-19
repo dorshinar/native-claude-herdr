@@ -1,9 +1,24 @@
 #!/bin/sh
 # Bridge helper for manual tests: tools/b send <slot> '<json>' encodes the json; other
 # commands pass through. tools/b opts '<json>' prints the --opts value for ensure.
-B="$(cd "$(dirname "$0")/.." && pwd)/mod/bridge.py"
+#
+# What is sent to a daemon (send, stop) is run by the sandbox's own herdr-core
+# (tools/sandbox.sh hc exec), as a pane's senders are: a pane's socket answers nothing but
+# `status` to a command that a Claude Code ran (bridge.py, from_claude), and the agents
+# that work on this program are Claude Codes. The rest reads the slot's files, or starts
+# a daemon (which must outlive the command: not through hc, which ends what it ran).
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+B="$ROOT/mod/bridge.py"
+to_daemon() {
+  if command -v hc >/dev/null 2>&1; then
+    "$ROOT/tools/sandbox.sh" hc exec --timeout 150 ${XDG_STATE_HOME:+--env "XDG_STATE_HOME=$XDG_STATE_HOME"} -- python3 "$B" "$@"
+  else
+    python3 "$B" "$@"
+  fi
+}
 case "$1" in
-  send) exec python3 "$B" send "$2" "$(printf '%s' "$3" | base64 -w0)" ;;
+  send) to_daemon send "$2" "$(printf '%s' "$3" | base64 -w0)" ;;
+  stop) to_daemon "$@" ;;
   opts) printf '%s' "$2" | base64 -w0 ;;
   show) # tools/b show <slot> [from-seq]: the log, one short line per event
     python3 - "$2" "${3:-0}" <<'PY'

@@ -5,9 +5,16 @@ keeps its files, what it says. Run: python3 -m unittest discover -s test -p 'tes
 import io
 import json
 import os
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
 import unittest
-from unittest import mock
 from contextlib import redirect_stdout
+from unittest import mock
 
 # The run's temporary state folder and Claude config, and the helpers, are test_bridge's.
 import test_bridge as tb
@@ -130,6 +137,157 @@ class ASnapshotOfAResponseThatWasGivenUp(unittest.TestCase):
         self.assertEqual(self.kept("d3k3b", lines), [
             "bridge", "message_start", "content_block_start", "message_start", "content_block_start", (0, "the agent's"),
             "message_stop", "assistant"])
+
+
+class Input(io.FileIO):
+    """Claude Code's input as the daemon holds it: a real pipe's end, so that a write
+    after it was closed fails the way it does there. What is written reaches the
+    stand-in, and so does the closing."""
+
+    def __init__(self, fd, claude):
+        super().__init__(fd, "wb")
+        self.claude = claude
+
+    def write(self, raw):
+        done = super().write(raw)
+        tb.StandIn.write(self.claude, raw)
+        return done
+
+    def close(self):
+        super().close()
+        tb.StandIn.close(self.claude)
+
+
+class RealInput(tb.StandIn):
+    def __init__(self, argv=()):
+        super().__init__(argv)
+        self.reads, writes = os.pipe()  # nobody reads it: the daemon's few lines fit
+        self.stdin = Input(writes, self)
+
+
+class StoppedWhileItStarts(unittest.TestCase):
+    def test_a_daemon_stopped_while_claude_code_still_answers_its_first_questions_leaves_no_red_row(self):
+        # Seen as "bridge failed on a message: ValueError('I/O operation on closed file')":
+        # the answer with the settings came after the input was closed, and made the
+        # daemon ask for auto mode.
+        served = tb.Served("d3k4a")
+        tb.started_as(served.d, RealInput)
+        with mock.patch.object(bridge, "auto_is_default", lambda env=None: True), served as d:
+            claude = d.started[-1]
+            self.addCleanup(os.close, claude.reads)
+            claude.stays = True  # its input closed, it takes a moment to leave
+            stop = tb.apart(lambda: bridge.talk("d3k4a", {"op": "stop", "wait": True}, timeout=20))
+            self.assertTrue(claude.closed.wait(10))
+            with self.assertRaisesRegex(ValueError, "closed file"):
+                claude.stdin.write(b"{}\n")
+            rid = claude.asked("get_settings")[0]["request_id"]
+            claude.says({"type": "control_response", "response": {"subtype": "success", "request_id": rid, "response": {"effective": {}}}})
+            self.assertTrue(tb.until(lambda: tb.notes(d, "settings")))
+            claude.end(0)
+            self.assertEqual(stop()[0]["gone"], True)
+        self.assertEqual(tb.notes(d, "error"), [])
+        self.assertEqual(tb.kinds(d)[-2:], ["exit", "bridge_exit"])
+
+
+class Clock:
+    """The daemon's clock, which a test can put forward: the machine slept that long, or
+    the daemon was stopped that long. Everything else is `time` as it is."""
+
+    def __init__(self):
+        self.ahead = 0.0
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+    def time(self):
+        return time.time() + self.ahead
+
+
+class Brisk(threading.Event):
+    """A daemon's main loop looks around once a second: with this one, a hundred times."""
+
+    def wait(self, timeout=None):
+        return super().wait(0.01)
+
+
+class ADaemonThatDidNotRun(unittest.TestCase):
+    """A daemon stops itself when nobody has read its log for a while. While the machine
+    slept, or the daemon was stopped (kill -STOP, a debugger), nobody could."""
+
+    def test_the_time_it_did_not_run_is_not_time_in_which_nobody_looked(self):
+        served = tb.Served("d3k4c")
+        served.d.ending = Brisk()
+        clock = Clock()
+        gone = lambda d: d.stopping or tb.notes(d, "reaped")  # noqa: E731
+        with mock.patch.object(bridge, "time", clock), served as d:
+            # Two hours later by the clock, a moment later for the daemon.
+            clock.ahead += 2 * 3600
+            self.assertFalse(tb.until(lambda: gone(d), 0.3))
+            # Two days, with a question waiting: whoever opens the machine again finds it.
+            d.pending["r1"], d.state = "can_use_tool", "requires_action"
+            clock.ahead += 2 * 24 * 3600
+            self.assertFalse(tb.until(lambda: gone(d), 0.3))
+            d.pending.clear()
+            d.state = "idle"
+            # A reader's mark counts as it did: nothing the daemon heard for an hour, but
+            # the log was read a moment ago.
+            seen = os.path.join(d.dir, "seen")
+            open(seen, "w").close()
+            os.utime(seen, (clock.time(), clock.time()))
+            d.last_read = clock.time() - 3600
+            self.assertFalse(tb.until(lambda: gone(d), 0.3))
+            # Unread for an hour while it ran, it stops itself as before.
+            os.utime(seen, (clock.time() - 3600, clock.time() - 3600))
+            d.last_read = clock.time() - 3600
+            self.assertTrue(tb.until(lambda: tb.notes(d, "reaped"), 5))
+            self.assertGreaterEqual(tb.notes(d, "reaped")[0]["quiet_s"], 3600)
+
+
+class ADaemonThatDoesNotAnswer(unittest.TestCase):
+    """`ensure` takes a daemon that gives no answer for hung and tells it to end, so that
+    another can be started. One that was stopped is not hung: the signal would wait for
+    the moment it is continued and end it then, with whatever Claude was doing."""
+
+    def a_process(self):
+        child = subprocess.Popen([sys.executable, "-c", "import time\ntime.sleep(60)"])
+        self.addCleanup(child.wait, 5)
+        self.addCleanup(child.kill)
+        return child
+
+    def ensure(self, slot, pid):
+        """With that process as the slot's daemon, and no answer on its socket."""
+        def talk(_slot, cmd, timeout=130):
+            raise socket.timeout("timed out")
+
+        with mock.patch.object(bridge, "daemon_pid", lambda _slot: pid), mock.patch.object(bridge, "talk", talk):
+            return tb.said(bridge.cmd_ensure, slot, {"cwd": tempfile.mkdtemp()})
+
+    def test_a_stopped_daemon_is_left_as_it_is_and_one_that_hangs_is_told_to_end(self):
+        frozen = self.a_process()
+        os.kill(frozen.pid, signal.SIGSTOP)
+        self.assertTrue(os.WIFSTOPPED(os.waitpid(frozen.pid, os.WUNTRACED)[1]))
+        bridge.write_json(os.path.join(tb.a_slot("d3k4s"), "meta.json"), {"session_id": "S", "state": "running"})
+        reply = self.ensure("d3k4s", frozen.pid)
+        self.assertEqual(reply, {"started": False, "frozen": True, "meta": {"session_id": "S", "state": "running"}})
+        # Continued, it goes on: nothing was waiting for it.
+        os.kill(frozen.pid, signal.SIGCONT)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            frozen.wait(0.3)
+        # One that runs and gives no answer is told to end, and a start is answered.
+        hung = self.a_process()
+        reply = self.ensure("d3k4h", hung.pid)
+        self.assertEqual((hung.wait(5), reply["name"]), (-signal.SIGTERM, "mc-d3k4h"))
+
+    def test_a_stopped_process_is_known_from_one_that_runs_or_is_gone(self):
+        child = self.a_process()
+        self.assertFalse(bridge.is_stopped(child.pid))
+        os.kill(child.pid, signal.SIGSTOP)
+        os.waitpid(child.pid, os.WUNTRACED)
+        self.assertTrue(bridge.is_stopped(child.pid))
+        os.kill(child.pid, signal.SIGCONT)
+        child.kill()
+        child.wait(5)
+        self.assertFalse(bridge.is_stopped(child.pid))
 
 
 if __name__ == "__main__":

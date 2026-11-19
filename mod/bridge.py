@@ -46,6 +46,7 @@ OLD_SLOT_S = 10 * 24 * 3600  # a slot nobody used for this long loses its log (n
 OLD_UPLOAD_S = 7 * 24 * 3600
 DETACHED_REAP_S = 5 * 60  # the same, after the pane said it closed
 FORGOTTEN_S = 24 * 3600  # nobody read the log for a day: stop whatever it is doing
+FROZEN_S = 20  # a daemon looks at the clock every second: this long between two looks, and it did not run
 
 
 def now_ms():
@@ -1623,6 +1624,7 @@ class Daemon:
         self.delta_lock = threading.Lock()
         self.thinking_tokens = None
         self.last_read = time.time()
+        self.looked_at = self.last_read  # when the main loop last looked at the clock
         self.detached_at = None
         self.started_at = now_ms()
         self.stopping = False
@@ -2896,6 +2898,25 @@ class Daemon:
             return {"ok": True, "meta": self.meta()}
         return {"ok": False, "error": "unknown op %r" % (op,)}
 
+    def unread_for(self, now):
+        """For how many seconds nobody has read the log, of those this daemon ran. While
+        the machine slept, or the daemon was stopped (kill -STOP, a debugger), nobody
+        could read it: counted, that time would end the daemon the moment it runs again
+        (idle for the night; with a question waiting, after a day), before whoever
+        opened the machine has had a look. The main loop looks at the clock every
+        second: much more than that between two looks is such a time."""
+        away = now - self.looked_at
+        self.looked_at = now
+        if away > FROZEN_S:
+            self.last_read += away
+        try:
+            seen = os.path.getmtime(os.path.join(self.dir, "seen"))
+            if seen > self.last_read:
+                self.last_read = seen
+        except OSError:
+            pass
+        return now - self.last_read
+
     def serve_socket(self, server):
         while not self.stopping:
             try:
@@ -3037,13 +3058,7 @@ class Daemon:
                 break
             if self.adopts:
                 self.reap()
-            try:
-                seen = os.path.getmtime(os.path.join(self.dir, "seen"))
-                if seen > self.last_read:
-                    self.last_read = seen
-            except OSError:
-                pass
-            quiet = time.time() - self.last_read
+            quiet = self.unread_for(time.time())
             if should_reap(quiet, self.state, self.pending, self.background, self.scheduled, self.detached_at):
                 self.note("reaped", quiet_s=int(quiet), background=self.background, scheduled=self.scheduled)
                 self.say("nobody has looked for %d s: stopping" % int(quiet))
@@ -3190,6 +3205,22 @@ def parents_of(pid, read=None, most=64):
     return chain
 
 
+def is_stopped(pid):
+    """Whether that process was stopped (kill -STOP, a debugger): it lives, and runs
+    nothing until it is continued."""
+    try:
+        with open("/proc/%d/stat" % pid, "rb") as f:
+            # The name, in brackets, may hold anything: the state is the field after it.
+            return f.read().rsplit(b")", 1)[1].split()[0] in (b"T", b"t")
+    except (OSError, IndexError):
+        if os.path.exists("/proc/self/stat"):
+            return False
+    try:
+        return subprocess.run(["ps", "-o", "state=", "-p", str(pid)], capture_output=True, timeout=5).stdout.strip()[:1] == b"T"
+    except Exception:
+        return False
+
+
 def is_daemon(pid, slot):
     """Whether that process is this slot's daemon. After a reboot a pid file's number can
     belong to anything: nothing is told to stop on the word of a stale file."""
@@ -3320,6 +3351,13 @@ def cmd_ensure(slot, args):
                     break
                 time.sleep(0.1)
         except Exception:
+            # No answer: taken for hung and told to end, so that another can be started.
+            # Not one that was stopped: it is as it was once it is continued, and the
+            # signal would wait for that moment and end it then, with whatever Claude
+            # was doing. Nothing can be started beside it meanwhile: it holds the slot.
+            if is_stopped(pid):
+                print(json.dumps({"started": False, "frozen": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
+                return
             try:
                 os.kill(pid, signal.SIGTERM)
             except Exception:

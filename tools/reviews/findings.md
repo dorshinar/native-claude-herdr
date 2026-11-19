@@ -608,3 +608,8 @@ To tell Dor (small): this fixer read another slot's log once for a timing, one o
 ## Asked by Dor (2026-11-19, later): builder feat3
 [ ] DOR-5 quote-reply to part of a message: select text, a small Quote button, the text goes into the box as a markdown quote ("> …"), as his terminal mod ~/.claude/mods/quote-selection does (/quote, and typing with a selection quotes it first). The kit's selectable text view has no selection API: to be probed (window.dispatch_action of a copy, the clipboard)
 
+
+## Asked by Dor (2026-11-19, noon): "it still doesn't show up in the Agents sidebar"
+[ ] DOR-6 his Mac's live build was 0eea7c7 (2026-11-18 15:03) plus the digit hotfix: no agent.js, standin.js, rowviews.js there, so no stand-in and no agent. Checked `main` (ffdc52d) in the Mac's second Herdr, in a pane made with tab.new (slot mac-new1, machine cloudtop): the pane is in the Agents list (Idle, then Working, then Done with the unread dot), rows drawn while streamed reach their end (3M1 holds on macOS), no errors. Backups before installing: the Mac's `~/.cache/my-claude-backups/before-install-1119.HfX3po/` (mod folder, layouts, keys.json, shared.json), here `~/.cache/my-claude-backups/doc-{cloudtop,mac}-20261119-121235.json`. The install waits for his running conversations to rest (a running daemon is not replaced; a resting one is, and the pane reloads).
+Fact: `herdr-app do my-claude.fill` / `.send` sent to the Mac's second Herdr right after `tab.new` reached no pane (the box stayed empty); the message was sent through the daemon (`tools/b send SLOT {"op":"user",…}`) instead. Not looked into.
+Rest for pass 4 (fixer rest4): 3Q8, 3Q9, 3Q10, 3P3, 3P4b, 3T5.

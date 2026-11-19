@@ -2532,6 +2532,8 @@ class Daemon:
             pid = peer_pid(conn)
         except Exception:
             pid = 0
+        if pid < 0:
+            return True  # gone already, and nothing can be read of it: refused, as below
         if not pid:
             return False  # nothing is known about the caller: as before
         proc = self.proc
@@ -2672,13 +2674,17 @@ class Daemon:
 
 def peer_pid(conn):
     """The pid of the process on the other end of a unix socket, as it was when it
-    connected; 0 when it cannot be told."""
+    connected; 0 when it cannot be told; -1 when that process is gone and its number with
+    it (macOS forgets the number once the caller left; Linux keeps it)."""
+    import errno
     import struct
     if hasattr(socket, "SO_PEERCRED"):
         return struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))[0]
     try:
         # macOS: LOCAL_PEERPID.
         return struct.unpack("i", conn.getsockopt(0, 0x002, struct.calcsize("i")))[0]
+    except OSError as e:
+        return -1 if e.errno == errno.ENOTCONN else 0
     except Exception:
         return 0
 

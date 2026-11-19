@@ -20,7 +20,9 @@ import shutil  # noqa: E402
 
 # Every temp folder of a run lives under one folder that goes when the run ends: a run
 # makes some two thousand of them, and /tmp is not emptied between runs.
-_RUN = tempfile.mkdtemp(prefix="mc-t-")
+# Under /tmp where there is one: a unix socket's path may be 104 characters on macOS, and
+# its own temp folder is half of that already.
+_RUN = tempfile.mkdtemp(prefix="mc-t-", dir="/tmp" if os.path.isdir("/tmp") else None)
 tempfile.tempdir = _RUN
 atexit.register(shutil.rmtree, _RUN, ignore_errors=True)
 from contextlib import redirect_stdout
@@ -1241,7 +1243,7 @@ class PluginsSheet(unittest.TestCase):
             self.assertEqual(len(ran), 1)
             what, where, holds = ran[0]
             # Somewhere of the daemon's own with nothing in it: only the person's settings count there.
-            self.assertTrue(where.startswith(os.path.realpath(bridge.STATE) + os.sep), where)
+            self.assertTrue(os.path.realpath(where).startswith(os.path.realpath(bridge.STATE) + os.sep), where)
             self.assertEqual(holds, [])
             self.assertEqual(os.stat(where).st_mode & 0o777, 0o700)
             if not args:
@@ -1335,7 +1337,11 @@ class WhoIsCalling(unittest.TestCase):
     def test_a_caller_that_did_not_wait_for_its_answer_is_refused(self):
         self.start(ORPHAN, stay="0").wait()
         conn = self.caller()
-        self.assertTrue(until(lambda: bridge.parents_of(bridge.peer_pid(conn)) is None))
+        # Gone: Linux still names it and /proc no longer has it; macOS no longer names it.
+        def gone():
+            pid = bridge.peer_pid(conn)
+            return pid < 0 or bridge.parents_of(pid) is None
+        self.assertTrue(until(gone))
         self.assertTrue(self.d.from_claude(conn))
 
     def test_the_daemons_own_process_may_call(self):

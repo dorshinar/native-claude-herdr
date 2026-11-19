@@ -2752,6 +2752,7 @@ class Daemon:
         self.at_rest = False  # Claude Code said that it is idle, and nothing began since
         self.turn = False  # a turn is under way, or a message waits to begin one (see state_said)
         self.ahead = set()  # the person's messages handed to Claude Code that no turn has begun with, by uuid
+        self.told = []  # the messages a "!" line was told to this Claude Code with, by uuid (the last few): see handle, "interrupt"
         self.cut_for = False  # Claude Code said that it cut the turn for a message sent now: its "interrupted" line is to come
         self.tells_state = False  # this Claude Code says itself when it works and when it rests
         # What this Claude Code said of how it stands that makes a row where it is said:
@@ -2781,7 +2782,18 @@ class Daemon:
         conversation takes them from where Claude Code does: the answers to the same
         calls in the session's file, each with the time the answer was given (see
         replay_history). The daemon knew none of them until the first wake-up, and was
-        put to sleep or replaced as if nothing stood."""
+        put to sleep or replaced as if nothing stood.
+
+        Not a loop's next wake-up (ScheduleWakeup): that one is over with the Claude
+        Code that set it. Claude Code arms it again after a restart only from a note of
+        its own that its terminal's screen keeps, and a Claude Code without a terminal
+        (as the daemon runs it) keeps none: seen with 2.1.328, a wake-up set for
+        17:46:00 and a restart on the same conversation at 17:43:31, and nothing came.
+        Taken from the file, it held the daemon until ten minutes after its time for a
+        wake-up that was not coming. (Nor does such a Claude Code set a wake-up by
+        itself where a loop's turn set none, the "keepalive" of its terminal: seen
+        with CLAUDE_CODE_LOOP_KEEPALIVE=1, nothing was armed and nothing came twenty
+        minutes later. A loop whose turn sets no next wake-up is over.)"""
         now = now_ms()
         return any(now < until + WAKE_LATE_S * 1000 for until in list(self.wakes.values()))
 
@@ -3462,9 +3474,8 @@ class Daemon:
             # What Claude Code picks up with the conversation (see `scheduled`), as its
             # file says it in order: made, cancelled, listed, a loop's wake-up come.
             for tool, result, stamp in extras.get("schedules") or ():
-                if tool == "woke":
-                    self.wakes.pop("loop", None)
-                else:
+                # (Not a loop's next wake-up: no Claude Code started here has it. See `scheduled`.)
+                if tool not in ("woke", "ScheduleWakeup"):
                     self.schedule_said(tool, result, when_ms(stamp))
             self.cost = cost or 0.0
         elif self.cost > (cost or 0):
@@ -4315,6 +4326,8 @@ class Daemon:
         stdout = shrink(stdout, None, 30000)
         stderr = shrink(stderr, None, 30000)
         self.note("bash_done", uuid=uid, out=out_uuid, stdout=stdout, stderr=stderr, code=code, ms=int((time.time() - started) * 1000))
+        self.told += [uid, out_uuid]
+        del self.told[:-40]
         try:
             for mid, text in ((uid, "<bash-input>%s</bash-input>" % command),
                               (out_uuid, "<bash-stdout>%s</bash-stdout><bash-stderr>%s</bash-stderr>" % (stdout, stderr))):
@@ -4391,6 +4404,14 @@ class Daemon:
                 # does not know it is not asked (it would stop the turn, as for a Stop).
                 if SENDS_NOW not in self.capabilities:
                     return {"ok": False, "error": "this Claude Code has no Send now"}
+                # A "!" line run while Claude works waits in Claude Code's queue as the
+                # person's messages do, and is none of them for Claude Code (the daemon
+                # tells it, with no word of who typed): with one among those that wait,
+                # Send now of any message stops the turn and the call it waits for
+                # (2.1.328: `stopped`, where it says `delivering` without the line). The
+                # pane's list of what waits has no such line. Not asked, and said why.
+                if any(uuid in self.ahead for uuid in list(self.told)):
+                    return {"ok": False, "error": "a command you ran is still waiting: Send now would stop Claude instead"}
                 req.update({"send_now": True}, **({"message_uuid": cmd["message_uuid"]} if cmd.get("message_uuid") else {}))
             elif cmd.get("cancel_queued"):
                 req["cancel_queued"] = True

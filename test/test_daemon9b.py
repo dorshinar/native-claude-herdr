@@ -23,6 +23,7 @@ import test_daemon6 as t6
 import test_daemon7 as t7
 import test_daemon8 as t8
 import test_feat1 as f1
+import test_feat2 as f2
 
 bridge = tb.bridge
 
@@ -463,6 +464,131 @@ class OneListingOfTheFolderAtATime(unittest.TestCase):
             for n in (1, 2):
                 d.on_message({"type": "result", "subtype": "success", "num_turns": 1})
                 self.assertTrue(tb.until(lambda: len(asked) == n and not d.listing.locked()), n)
+
+
+class ALoopsWakeUpAfterAStart(unittest.TestCase):
+    """A start on a conversation takes the conversation's schedules from its file (4V2),
+    and took a loop's next wake-up with them: the last ScheduleWakeup answer's time.
+    A Claude Code started on the conversation does not have that wake-up. It arms one
+    again only from a note its terminal's screen keeps, and the daemon's Claude Code has
+    no terminal (seen with 2.1.328: a wake-up set for 17:46:00, a restart on the same
+    conversation at 17:43:31, nothing came; nothing is armed by itself after a loop's
+    turn that set none either, whatever CLAUDE_CODE_LOOP_KEEPALIVE says). So the daemon
+    said "scheduled" until ten minutes after the time: a day unread before it slept,
+    and no newer build in its place, for a wake-up that was not coming (5Q4). What a
+    schedule call made (CronCreate) Claude Code does pick up, and so does the daemon."""
+
+    def picked_up(self, slot, kept, **opts):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        tb.transcript("sess-" + slot, cwd, kept.entries)
+        d = tb.a_daemon(slot, cwd=cwd, resume="sess-" + slot, **opts)
+        d.spawn(d.session_id)
+        return d
+
+    def at_rest(self, d):
+        """Whether the daemon would be put to sleep after an hour unread, and whether a newer build replaces it."""
+        reply, told = tb.Replace().ensure(d.slot + "-e", dict(d.meta(), file="/somewhere/bridge_0123.py"))
+        return bridge.should_reap(3600, d.state, d.pending, d.background, d.scheduled), told == ["status", "stop"]
+
+    def test_a_loops_next_wake_up_is_not_picked_up_with_the_conversation(self):
+        now = bridge.now_ms()
+        for name, kept in (
+                ("set for a time that is to come", t8.Kept().call("toolu_w1", "ScheduleWakeup", {"scheduledFor": now + t8.HOUR // 3, "clampedDelaySeconds": 1200}, now)),
+                ("set for a minute ago", t8.Kept().call("toolu_w1", "ScheduleWakeup", {"scheduledFor": now - 60000}, now - 5 * 60000)),
+                ("set again by the turn a wake-up began", t8.Kept().call("toolu_w1", "ScheduleWakeup", {"scheduledFor": now - 60000}, now - 5 * 60000)
+                 .woke("loop_wakeup", now - 59000).call("toolu_w2", "ScheduleWakeup", {"scheduledFor": now + 60000}, now - 50000))):
+            d = self.picked_up("d9q4a%d" % len(tb.MADE), kept)
+            self.assertEqual((d.wakes, d.scheduled, d.meta()["scheduled"], self.at_rest(d)), ({}, False, False, (True, True)), name)
+
+    def test_a_schedule_beside_it_is_picked_up_all_the_same(self):
+        now = bridge.now_ms()
+        kept = t8.Kept().call("toolu_c1", "CronCreate", t8.every("aa"), now - t8.HOUR).call("toolu_w1", "ScheduleWakeup", {"scheduledFor": now + 60000}, now - 60000)
+        d = self.picked_up("d9q4b", kept.call("toolu_c2", "CronCreate", t8.once("bb", now + t8.HOUR), now - 30000))
+        self.assertEqual((d.wakes, d.scheduled, self.at_rest(d)), ({"aa": now - t8.HOUR + 7 * t8.DAY, "bb": now + t8.HOUR}, True, (False, False)))
+
+    def test_while_the_claude_code_that_set_it_runs_it_stands_and_a_restart_ends_it(self):
+        talk = t4.Talk("d9q4c")
+        d = talk.d
+        talk.begins()
+        at = bridge.now_ms() + 150000
+        made, answer = t7.call("ScheduleWakeup", "toolu_w1", delaySeconds=150), t7.answered("toolu_w1", {"scheduledFor": at, "clampedDelaySeconds": 150, "wasClamped": False})
+        talk.says(made, answer)
+        for said in (made, answer):
+            talk.written(dict(said, parentUuid=talk.file[-1]["uuid"], toolUseResult=said.get("tool_use_result"), timestamp=t8.stamp(bridge.now_ms())))
+        talk.ends()
+        self.assertEqual((d.wakes, d.scheduled, self.at_rest(d)), ({"loop": at}, True, (False, False)))
+        # A log that starts over reads the file under the Claude Code that runs on: what it set stands.
+        with t4.quiet():
+            self.assertTrue(d.log_over())
+        self.assertEqual(d.wakes, {"loop": at})
+        # Claude Code started again on the same conversation: the loop was the other one's.
+        d.started[-1].working = False
+        self.assertEqual(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"], True)
+        self.assertEqual((d.wakes, d.scheduled), ({}, False))
+
+
+class SendNowWhileACommandWaits(unittest.TestCase):
+    """Send now asks Claude Code to take a waiting message into the running turn, and
+    Claude Code does that only while every message that waits is a person's own: with any
+    other among them it stops the turn, and the call the turn waits for with it. A "!"
+    line run while Claude works is told to Claude Code in two messages that wait in the
+    same queue and are no person's for it (the daemon writes them), and the pane's list
+    of what waits has no such line: Send now of the message typed after it stopped the
+    turn (seen with 2.1.328: `stopped`, the running command ended, "interrupted"). The
+    daemon knows the messages it wrote for a "!" line and which of them Claude Code has
+    not begun with: while one waits, Send now is not asked, and the answer says why
+    (5Q6)."""
+
+    WHY = "a command you ran is still waiting: Send now would stop Claude instead"
+
+    def a_line_during_a_turn(self, slot):
+        d, claude = f2.working(slot)
+        self.assertEqual(d.handle({"op": "bash", "command": "true", "uuid": "sh1"}), {"ok": True})
+        self.assertTrue(tb.until(lambda: len(f2.frames(claude, "user")) == 3 and not d.shells))
+        line = [m["uuid"] for m in f2.frames(claude, "user")][1:]
+        self.assertEqual((line[0], [m["message"]["content"][:12] for m in f2.frames(claude, "user")][1:]), ("sh1", ["<bash-input>", "<bash-stdout"]))
+        for uuid in line:
+            d.on_message({"type": "command_lifecycle", "command_uuid": uuid, "state": "queued"})
+        self.assertEqual(d.handle({"op": "user", "text": "say hi", "uuid": "t2", "person": True}), {"ok": True})
+        d.on_message({"type": "command_lifecycle", "command_uuid": "t2", "state": "queued"})
+        return d, claude, line
+
+    def test_send_now_is_not_asked_while_the_line_waits_and_the_answer_says_why(self):
+        d, claude, line = self.a_line_during_a_turn("d9q6a")
+        for named in ({"message_uuid": "t2"}, {}):
+            self.assertEqual(d.handle(dict({"op": "interrupt", "send_now": True, "wait": 5}, **named)), {"ok": False, "error": self.WHY})
+        # Claude Code was asked nothing, the turn runs on, and the log has no request.
+        self.assertEqual((claude.asked("interrupt"), claude.working, claude.waits), ([], True, line + ["t2"]))
+        self.assertEqual([e for e in f2.logged(d, "control_request", "u") if e["request"].get("subtype") == "interrupt"], [])
+
+    def test_once_claude_code_has_begun_with_the_line_send_now_is_asked_as_before(self):
+        d, claude, line = self.a_line_during_a_turn("d9q6b")
+        # (Claude Code says of each of the two that it began; one alone still waits.)
+        d.on_message({"type": "command_lifecycle", "command_uuid": line[0], "state": "started"})
+        self.assertEqual(d.handle({"op": "interrupt", "send_now": True, "message_uuid": "t2", "wait": 5})["ok"], False)
+        d.on_message({"type": "command_lifecycle", "command_uuid": line[1], "state": "started"})
+        reply = d.handle({"op": "interrupt", "send_now": True, "message_uuid": "t2", "wait": 5})
+        self.assertEqual((reply["ok"], reply["response"]["response"]["send_now"]), (True, "delivering"))
+        self.assertEqual(claude.asked("interrupt")[-1]["request"], {"subtype": "interrupt", "send_now": True, "message_uuid": "t2"})
+
+    def test_a_line_run_while_claude_rests_holds_nothing_and_a_stop_is_a_stop(self):
+        # (Told at once: Claude Code never says that it waits.)
+        d, claude = f2.working("d9q6c")
+        self.assertEqual(d.handle({"op": "bash", "command": "true", "uuid": "sh1"}), {"ok": True})
+        self.assertTrue(tb.until(lambda: len(f2.frames(claude, "user")) == 3 and not d.shells))
+        d.handle({"op": "user", "text": "say hi", "uuid": "t2", "person": True})
+        self.assertEqual(d.handle({"op": "interrupt", "send_now": True, "message_uuid": "t2", "wait": 5})["ok"], True)
+        # Stop is Stop's, whatever waits.
+        d, claude, line = self.a_line_during_a_turn("d9q6d")
+        d.handle({"op": "interrupt", "cancel_queued": True, "wait": 5})
+        self.assertEqual(claude.asked("interrupt")[-1]["request"], {"subtype": "interrupt", "cancel_queued": True})
+
+    def test_the_next_claude_code_knows_nothing_of_the_line(self):
+        d, claude, line = self.a_line_during_a_turn("d9q6e")
+        self.assertEqual(d.told, line)
+        claude.working = False
+        self.assertEqual(d.handle({"op": "restart", "resume": False, "reason": "clear"})["ok"], True)
+        self.assertEqual((d.told, d.ahead), ([], set()))
 
 
 if __name__ == "__main__":

@@ -19,8 +19,12 @@ const { keep, keepTabRecord, opened, tabRecord, takeOver } =
 const TABS = 'my-claude.tabs';
 const CHOICES = 'my-claude.kept';
 const turn = () => new Promise(resolve => setImmediate(resolve));
-// A pane's context, as far as `opened` asks one.
-const cx = { spawn: work => void work(cx) };
+// A pane's context, as far as `opened` asks one: its tasks run, and its clock never
+// comes by (no read is asked a second time here).
+const cx = {
+  spawn: work => void work(cx),
+  timer: { every: () => ({ cancel() {} }) },
+};
 const showing = (...tabs) => {
   globalThis.__spaces = [
     {

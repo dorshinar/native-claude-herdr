@@ -71,9 +71,9 @@ class Uncut(unittest.TestCase):
 
 class Private(unittest.TestCase):
     def test_questions_for_a_sheet_stay_out_of_the_log(self):
-        for sub in ("get_settings", "get_status", "mcp_status", "side_question", "list_permission_rules"):
+        for sub in ("get_settings", "get_status", "mcp_status", "side_question", "list_permission_rules", "reload_plugins"):
             self.assertTrue(bridge.is_private({"subtype": sub}), sub)
-        for sub in ("initialize", "set_permission_mode", "interrupt", "set_model", "rewind_files", "reload_plugins"):
+        for sub in ("initialize", "set_permission_mode", "interrupt", "set_model", "rewind_files", "reload_skills"):
             self.assertFalse(bridge.is_private({"subtype": sub}), sub)
 
 
@@ -207,6 +207,10 @@ def a_daemon(slot, **opts):
     d.env, d.env_from = {"PATH": os.environ.get("PATH", ""), "CLAUDE_CONFIG_DIR": CLAUDE_HOME}, "test"
     d.say = lambda text: None
     d.report = lambda *a, **k: None
+    # Telling Claude Code of the folder's trust takes a start of its own (see
+    # TheYesIsToldBeforeTheConversationStarts): here it cannot be told, and the
+    # conversation's own start vouches, as when that start gives no answer.
+    d.vouch = lambda folder, env: None
     d.started = []
 
     def launch(argv, env):
@@ -313,7 +317,7 @@ class GitInThePersonsFolder(unittest.TestCase):
         if not os.path.exists(self.ran):
             self.skipTest("this git runs no fsmonitor command")
         os.unlink(self.ran)
-        self.assertEqual(bridge.list_files(repo, max_age=0), ["a.txt"])
+        self.assertEqual(bridge.list_files(repo, max_age=0, trusted=True), ["a.txt"])
         self.assertFalse(os.path.exists(self.ran))
 
     def test_names_are_listed_as_they_are_spelled(self):
@@ -324,6 +328,7 @@ class GitInThePersonsFolder(unittest.TestCase):
             os.makedirs(os.path.dirname(os.path.join(repo, name)) or repo, exist_ok=True)
             open(os.path.join(repo, name), "w").close()
         git("add", "docs")
+        bridge.trust_folder(repo)  # git is asked only there
         names = bridge.list_files(repo, max_age=0)
         self.assertEqual(sorted(names), sorted(["a.txt", "שלום עולם.txt", "docs/קובץ.md", "with space/my file.txt", 'said "so".txt']))
 
@@ -2407,6 +2412,835 @@ class DaemonOps(unittest.TestCase):
         d.env = self.account()
         d.mode = "default"
         self.assertEqual(self.settings(d, {}), AUTO)
+
+
+# ---------------------------------------------------------------------------------------------
+# Pass 3 of the reviews: the daemon
+
+
+class Queues(StandIn):
+    """A stand-in that keeps what is typed ahead as Claude Code does: a message that comes
+    while a turn runs waits; a turn told to stop ends, and what waits then starts a turn
+    of its own, unless the stop said to give it back. Written to after its input was
+    closed it fails as a file does."""
+
+    def __init__(self, argv=()):
+        super().__init__(argv)
+        self.waits = []  # the uuids typed ahead
+        self.ran = []  # the uuids whose turn began
+        self.hold = None  # an event: a write is carried out only once the test sets it
+
+    def write(self, raw):
+        if self.hold is not None:
+            self.hold.wait(5)
+        if self.closed.is_set():
+            raise ValueError("I/O operation on closed file")
+        for message in [json.loads(line) for line in raw.split(b"\n") if line]:
+            if message.get("type") == "user":
+                (self.waits if self.working else self.ran).append(message.get("uuid"))
+        super().write(raw)
+
+    def stops(self, message):
+        given_back = self.waits if message["request"].get("cancel_queued") else []
+        if given_back:
+            self.waits = []
+        self.says({"type": "control_response", "response": {"subtype": "success", "request_id": message["request_id"],
+                                                             "response": {"cancelled": given_back, "still_queued": list(self.waits)}}})
+        for uuid in given_back:
+            self.says({"type": "command_lifecycle", "command_uuid": uuid, "state": "cancelled"})
+        if self.working:
+            self.says({"type": "result", "subtype": "error_during_execution", "is_error": True})
+            self.working = bool(self.waits)
+            if self.waits:
+                self.ran.append(self.waits.pop(0))
+                self.says({"type": "command_lifecycle", "command_uuid": self.ran[-1], "state": "started"})
+
+
+def started_as(d, kind):
+    """The daemon's next stand-ins are of this kind."""
+    def launch(argv, env):
+        d.started.append(kind(argv))
+        return d.started[-1]
+
+    d.launch = launch
+    return d
+
+
+class EndingClaudeCode(unittest.TestCase):
+    """What the daemon writes to Claude Code while it ends it, and what it does when
+    nothing can be written."""
+
+    def test_what_was_typed_ahead_is_given_back_and_starts_no_turn_in_a_conversation_that_ends(self):
+        d = started_as(a_daemon("p3e1"), Queues)
+        d.spawn(None)
+        claude = d.started[-1]
+        d.handle({"op": "user", "text": "a long one", "uuid": "t1"})
+        d.handle({"op": "user", "text": "typed ahead", "uuid": "t2"})
+        self.assertEqual((claude.ran, claude.waits), (["t1"], ["t2"]))
+        d.handle({"op": "restart", "resume": False, "reason": "clear"})
+        self.assertEqual(claude.asked("interrupt")[-1]["request"], {"subtype": "interrupt", "cancel_queued": True})
+        self.assertEqual(claude.ran, ["t1"])
+        # Given back in the log before Claude Code's end: the pane puts it back in the box.
+        said = [(e["k"], e["d"].get("type"), e["d"].get("state") or e["d"].get("command_uuid")) for e in log_of(d)]
+        self.assertLess(said.index(("c", "command_lifecycle", "cancelled")), said.index(("b", "exit", None)))
+        # At rest the same is said: nothing waits there, and nothing must start.
+        d.state = "idle"
+        d.kill_claude()
+        self.assertEqual(d.started[-1].asked("interrupt")[-1]["request"], {"subtype": "interrupt", "cancel_queued": True})
+
+    def test_ending_does_not_wait_for_a_write_that_is_stuck(self):
+        # Claude Code hung, and a message larger than its pipe holds: the writer keeps
+        # the pipe for ever. Ending must not wait for it (it holds the start lock).
+        d, claude = running("p3e2")
+        d.state = "idle"
+        reads, writes = os.pipe()
+        claude.stdin = os.fdopen(writes, "wb", buffering=0)
+        failed = []
+
+        def big():
+            try:
+                d.write({"type": "user", "text": "x" * 400000})
+            except Exception as e:
+                failed.append(e)
+
+        writer = threading.Thread(target=big)
+        writer.start()
+        try:
+            self.assertTrue(until(d.stdin_lock.locked))
+            with mock.patch.object(bridge, "STUCK_S", 0.05):
+                ending = threading.Thread(target=d.kill_claude)
+                ending.start()
+                ending.join(3)
+            self.assertFalse(ending.is_alive())
+            # Not told to stop, and not waited for: signalled at once.
+            self.assertEqual((claude.poll(), len(claude.got)), (-bridge.signal.SIGTERM, 2))
+        finally:
+            os.close(reads)  # as when Claude Code is gone: the writer's pipe breaks
+            writer.join(5)
+        self.assertFalse(writer.is_alive())
+        self.assertEqual(len(failed), 1)
+
+    def test_a_request_made_while_claude_code_is_being_ended_leaves_no_red_row(self):
+        d = started_as(a_daemon("p3e3"), Queues)
+        d.spawn(None)
+        claude = d.started[-1]
+        d.state = "idle"
+        claude.stays = True
+        ending = threading.Thread(target=d.kill_claude)
+        ending.start()
+        try:
+            self.assertTrue(claude.closed.wait(5))
+            # A late answer that makes the daemon ask for more (to start in auto mode).
+            rid = claude.asked("get_settings")[0]["request_id"]
+            with mock.patch.object(bridge, "auto_is_default", lambda env=None: True):
+                claude.says({"type": "control_response", "response": {"subtype": "success", "request_id": rid, "response": {"effective": {}}}})
+                self.assertTrue(until(lambda: notes(d, "settings")))
+            # And one from the pane is told what is so.
+            with self.assertRaisesRegex(RuntimeError, "claude is not running"):
+                d.handle({"op": "control", "request": {"subtype": "mcp_status"}})
+        finally:
+            claude.end(0)
+            ending.join(5)
+        self.assertEqual(notes(d, "error"), [])
+        self.assertEqual(d.sent, {})
+        # A write that began before the input was closed and is carried out after it: the same.
+        d = started_as(a_daemon("p3e5"), Queues)
+        d.spawn(None)
+        claude = d.started[-1]
+        claude.hold = threading.Event()
+        late = apart(lambda: d.handle({"op": "control", "request": {"subtype": "mcp_status"}}))
+        self.assertTrue(until(d.stdin_lock.locked))
+        d.shut = claude  # as the ending leaves it
+        claude.closed.set()
+        claude.hold.set()
+        failed = late()[0]
+        self.assertEqual((type(failed).__name__, str(failed)), ("Shut", "claude is not running"))
+
+    def test_a_command_that_waited_out_a_start_while_a_stop_came_is_told_to_come_again(self):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        transcript("sess-p3e4", cwd, [said_by("user", "u1", None), said_by("assistant", "a1", "u1"), said_by("user", "u2", "a1")])
+        d = a_daemon("p3e4", cwd=cwd, resume="sess-p3e4")
+        d.spawn(d.session_id)
+        lock = Watched(d)
+        going = {"ok": False, "error": bridge.GOING}
+        with lock:  # a start is under way
+            waiting = apart(lambda: d.handle({"op": "restart", "resume": False, "reason": "clear"}),
+                            lambda: d.handle({"op": "rewind", "uuid": "u2", "conversation": True}),
+                            lambda: d.handle({"op": "user", "text": "hello", "uuid": "m1"}))
+            self.assertTrue(lock.waiters(3))
+            d.stopping = True  # a stop arrived meanwhile
+        self.assertEqual(waiting(), [going, going, going])
+        # Nothing was done, and the message was not handed to a Claude Code about to end.
+        self.assertEqual((len(d.started), notes(d, "reset"), [m for m in d.started[0].got if m.get("type") == "user"]), (1, [], []))
+        self.assertNotIn("m1", d.written)
+
+
+def flag(argv, name):
+    return argv[argv.index(name) + 1] if name in argv else None
+
+
+class ACopyThatHasNotBegun(unittest.TestCase):
+    """A fork has no name of its own until its first turn: until then every start of it
+    must still be a start of the copy, cut where it was cut."""
+
+    def copy(self, slot):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        transcript("sess-" + slot, cwd, [said_by("user", "u1", None), said_by("assistant", "a1", "u1"), said_by("user", "u2", "a1"),
+                                         said_by("assistant", "a2", "u2"), said_by("user", "u3", "a2")])
+        d = a_daemon(slot, cwd=cwd, resume="sess-" + slot)
+        d.spawn(d.session_id)
+        self.assertEqual(d.handle({"op": "rewind", "uuid": "u3", "conversation": True, "fork": True}), {"ok": True})
+        self.is_the_copy(d, "a2")
+        return d
+
+    def is_the_copy(self, d, at, why=None):
+        argv = d.started[-1].argv
+        self.assertEqual((flag(argv, "--resume"), flag(argv, "--resume-session-at"), "--fork-session" in argv),
+                         ("sess-" + d.slot, at, True), why)
+
+    def test_started_again_before_its_first_turn_it_is_still_the_copy(self):
+        d = self.copy("p3f1")
+        stopped = []
+        with mock.patch.object(bridge, "stop_other_holders", lambda session, keep: stopped.append(session)):
+            d.handle({"op": "restart", "resume": True, "reason": "restart"})
+            self.is_the_copy(d, "a2", "/restart")
+            d.started[-1].end(0)  # Claude Code ended by itself
+            self.assertTrue(until(lambda: d.state == "exited"))
+            self.assertTrue(d.handle({"op": "user", "text": "on we go", "uuid": "m1"})["ok"])
+            self.is_the_copy(d, "a2", "woken by a message")
+            # Rewound once more, it is the copy cut further up, not the conversation it was made from.
+            self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True}), {"ok": True})
+            self.is_the_copy(d, "a1", "a rewind in the copy")
+        # The conversation it was copied from is not this slot's to take from anyone.
+        self.assertEqual(stopped, [])
+        self.assertEqual((d.meta()["session_id"], d.meta()["opts"].get("fork"), d.meta()["opts"].get("at")), ("sess-p3f1", True, "a1"))
+
+    def test_the_daemon_that_comes_after_starts_the_copy_too(self):
+        # A newer bridge replaced the resting daemon, or the reaper ended it: the next
+        # one is started from what the slot's state file says.
+        d = self.copy("p3f2")
+        d.save()
+        d.kill_claude()
+        d.lock.close()
+        opts, _ = Ensure.ensure(self, "p3f2", None, cwd=d.cwd)
+        self.assertEqual((opts.get("resume"), opts.get("fork"), opts.get("at")), ("sess-p3f2", True, "a2"))
+        after = a_daemon("p3f2", **opts)
+        after.spawn(after.session_id)
+        self.is_the_copy(after, "a2")
+
+    def test_once_its_first_turn_named_it_the_copy_is_a_conversation_like_any_other(self):
+        d = self.copy("p3f3")
+        d.on_message({"type": "system", "subtype": "init", "session_id": "sess-the-copy", "model": "m"})
+        self.assertNotIn("fork", d.opts)
+        transcript("sess-the-copy", d.cwd, [said_by("user", "u1", None), said_by("assistant", "a1", "u1")])
+        d.on_message({"type": "result", "subtype": "success", "num_turns": 1})
+        d.handle({"op": "restart", "resume": True})
+        argv = d.started[-1].argv
+        self.assertEqual((flag(argv, "--resume"), flag(argv, "--resume-session-at"), "--fork-session" in argv), ("sess-the-copy", None, False))
+
+    def test_a_new_or_another_conversation_ends_the_copy(self):
+        d = self.copy("p3f4")
+        d.handle({"op": "restart", "resume": False, "reason": "clear"})
+        self.assertEqual((flag(d.started[-1].argv, "--resume"), "--fork-session" in d.started[-1].argv, d.opts.get("fork")), (None, False, None))
+        d = self.copy("p3f5")
+        transcript("sess-other", d.cwd, [said_by("user", "u1", None)])
+        d.handle({"op": "restart", "resume": "sess-other", "reason": "resume"})
+        self.assertEqual((flag(d.started[-1].argv, "--resume"), "--fork-session" in d.started[-1].argv, d.opts.get("fork")), ("sess-other", False, None))
+        # Picked from /resume, the conversation it was made from is that one itself.
+        d = self.copy("p3f6")
+        d.handle({"op": "restart", "resume": "sess-p3f6", "reason": "resume"})
+        self.assertEqual((flag(d.started[-1].argv, "--resume"), "--fork-session" in d.started[-1].argv), ("sess-p3f6", False))
+
+    def test_a_slot_whose_copy_has_not_begun_does_not_hold_the_conversation_it_copies(self):
+        with Served("p3f7") as d:
+            d.session_id, d.opts["fork"] = "sess-shared", True
+            d.save()
+            bridge.stop_other_holders("sess-shared", "elsewhere")
+            self.assertFalse(d.stopping)
+            # One that is on the conversation itself is stopped, as before.
+            del d.opts["fork"]
+            d.save()
+            bridge.stop_other_holders("sess-shared", "elsewhere")
+            self.assertTrue(d.stopping)
+
+
+def a_process(*argv):
+    """A real process whose arguments are these, that does nothing for a minute."""
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", *argv], start_new_session=True)
+
+
+CLAUDES = ("claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--permission-prompt-tool", "stdio")
+
+
+class WhoElseIsOnTheConversation(unittest.TestCase):
+    """Two Claude Codes must not write one session file: what a killed daemon left
+    running is ended, and nothing is started beside a terminal's."""
+
+    def setUp(self):
+        self.started = []
+
+    def tearDown(self):
+        for proc in self.started:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+
+    def process(self, *argv):
+        self.started.append(a_process(*argv))
+        return self.started[-1]
+
+    def slot_left_by(self, slot, session_id, pid):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        transcript(session_id, cwd, [said_by("user", "u1", None), said_by("assistant", "a1", "u1")])
+        os.makedirs(bridge.slot_dir(slot), exist_ok=True)
+        bridge.write_json(os.path.join(bridge.slot_dir(slot), "meta.json"), {"session_id": session_id, "claude_pid": pid, "opts": {"cwd": cwd}})
+        return a_daemon(slot, cwd=cwd, resume=session_id)
+
+    def test_the_claude_code_a_killed_daemon_left_running_is_ended_before_the_next_starts(self):
+        left = self.process(*CLAUDES, "--resume", "sess-p3w1")
+        d = self.slot_left_by("p3w1", "sess-p3w1", left.pid)
+        d.spawn(d.session_id)
+        self.assertEqual(left.wait(5), -bridge.signal.SIGTERM)
+        self.assertEqual(len(alive(d)), 1)
+        # One that had no conversation to resume names none in its arguments.
+        fresh = self.process(*CLAUDES)
+        d = self.slot_left_by("p3w2", "sess-p3w2", fresh.pid)
+        d.spawn(d.session_id)
+        self.assertEqual(fresh.wait(5), -bridge.signal.SIGTERM)
+
+    def test_a_number_that_is_another_process_by_now_is_left_alone(self):
+        other = self.process("some", "other", "program")
+        elsewhere = self.process(*CLAUDES, "--resume", "sess-of-another-slot")
+        for slot, proc in (("p3w3", other), ("p3w4", elsewhere)):
+            d = self.slot_left_by(slot, "sess-" + slot, proc.pid)
+            d.spawn(d.session_id)
+            self.assertEqual(len(alive(d)), 1)
+        self.assertEqual((other.poll(), elsewhere.poll()), (None, None))
+        # Another slot's Claude Code on a new conversation names none either: it is known
+        # by the daemon it belongs to, which lives.
+        daemon = subprocess.Popen([sys.executable, "-c", "import subprocess,sys,time\n"
+                                   "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)',*sys.argv[4:]],start_new_session=True)\n"
+                                   "print(p.pid,flush=True)\ntime.sleep(60)\n", "bridge.py", "serve", "another-slot", *CLAUDES],
+                                  stdout=subprocess.PIPE, text=True)
+        self.started.append(daemon)
+        its = int(daemon.stdout.readline())
+        try:
+            self.assertTrue(until(lambda: bridge.headless(bridge.arguments_of(its))))
+            d = self.slot_left_by("p3w7", "sess-p3w7", its)
+            d.spawn(d.session_id)
+            self.assertEqual((len(alive(d)), bool(bridge.arguments_of(its))), (1, True))
+        finally:
+            os.kill(its, 9)
+            daemon.stdout.close()
+
+    def test_nothing_is_started_beside_a_terminal_that_has_the_conversation(self):
+        terminal = self.process("claude", "--resume", "sess-p3w5")
+        d = self.slot_left_by("p3w5", "sess-p3w5", None)
+        self.assertTrue(d.spawn(d.session_id) is False)
+        self.assertEqual((d.started, d.state), ([], "stopped"))
+        self.assertEqual(notes(d, "handed_off"), [{"type": "handed_off", "to": "terminal", "session_id": "sess-p3w5", "pid": terminal.pid}])
+        self.assertEqual(d.meta()["handed_off"], "terminal")
+        self.assertEqual(len(notes(d, "history_begin")), 1)  # the conversation so far is shown
+        reply = d.handle({"op": "user", "text": "hello", "uuid": "m1"})
+        self.assertEqual((reply["ok"], "terminal" in reply["error"], d.started), (False, True, []))
+        self.assertNotIn("m1", d.written)
+        self.assertEqual(d.handle({"op": "restart", "resume": True})["ok"], False)
+        # A copy of it writes a file of its own: /fork starts here all the same.
+        self.assertTrue(d.handle({"op": "restart", "resume": True, "fork": True, "reason": "fork"})["ok"])
+        self.assertEqual((len(alive(d)), "--fork-session" in d.started[-1].argv, d.meta()["handed_off"]), (1, True, None))
+        # Once the terminal is closed the person's message starts it here. (A copy made of
+        # it elsewhere writes a file of its own, and holds nothing.)
+        self.process(*CLAUDES, "--resume", "sess-p3w5b", "--fork-session")
+        terminal.terminate()
+        terminal.wait()
+        d = self.slot_left_by("p3w6", "sess-p3w5b", None)
+        named = self.process("claude", "--session-id=sess-p3w5b")
+        self.assertFalse(d.spawn(d.session_id))
+        named.terminate()
+        named.wait()
+        self.assertTrue(d.handle({"op": "user", "text": "hello", "uuid": "m2"})["ok"])
+        self.assertEqual((len(alive(d)), d.meta()["handed_off"]), (1, None))
+
+    def test_the_processes_of_this_user_are_listed_with_their_arguments(self):
+        # (Where `ps` is asked, an argument with a space in it comes back as two.)
+        second = "two words" if os.path.isdir("/proc/self") else "two-words"
+        mine = self.process("one", second, "--three")
+        found = dict(bridge.processes())
+        self.assertEqual(found[mine.pid][-3:], ["one", second, "--three"])
+        self.assertIn(os.getpid(), found)
+        self.assertEqual(bridge.arguments_of(mine.pid)[-3:], ["one", second, "--three"])
+        mine.kill()
+        mine.wait()
+        self.assertEqual(bridge.arguments_of(mine.pid), [])
+
+
+class ThePanesResumeProp(unittest.TestCase):
+    """The conversation a pane's props name is where its slot begins, once."""
+
+    def ensure(self, slot, meta, **args):
+        return Ensure.ensure(self, slot, meta, **args)[0]
+
+    def test_it_is_taken_once_and_not_again_after_the_slot_went_elsewhere(self):
+        here = tempfile.mkdtemp()
+        first = self.ensure("p3r1", None, cwd=here, resume="A")
+        self.assertEqual((first["resume"], first["resume_prop"]), ("A", "A"))
+        # /resume or a first turn after /clear gave the slot another conversation.
+        opts = self.ensure("p3r2", {"session_id": "B", "opts": dict(first, resume="B")}, cwd=here, resume="A")
+        self.assertEqual(opts["resume"], "B")
+        # /clear, and no turn yet: the slot has none, and must not go back to the prop's.
+        cleared = {k: v for k, v in first.items() if k != "resume"}
+        self.assertNotIn("resume", self.ensure("p3r3", {"session_id": None, "opts": cleared}, cwd=here, resume="A"))
+        # A slot from before this was kept track of, with a conversation: its own.
+        opts = self.ensure("p3r4", {"session_id": "B", "opts": {"cwd": here}}, cwd=here, resume="A")
+        self.assertEqual((opts["resume"], opts["resume_prop"]), ("B", "A"))
+        # Props that name another conversation than last time are new props.
+        self.assertEqual(self.ensure("p3r5", {"session_id": None, "opts": cleared}, cwd=here, resume="C")["resume"], "C")
+
+
+class Records(StandIn):
+    """A stand-in that answers `initialize` as Claude Code does when it is told that the
+    person trusts the folder: it keeps that in its own record, or does not."""
+
+    keeps = True  # whether the record is written
+    answers = True  # whether it answers at all
+
+    def __init__(self, argv=(), env=None):
+        super().__init__(argv)
+        self.env = env or {}
+
+    def write(self, raw):
+        super().write(raw)
+        for message in [json.loads(line) for line in raw.split(b"\n") if line]:
+            told = (message.get("request") or {}).get("workspaceTrust") if message.get("type") == "control_request" else None
+            if told and self.answers:
+                if self.keeps:
+                    path = os.path.join(self.env["CLAUDE_CONFIG_DIR"], ".claude.json")
+                    record = bridge.read_json(path, {}) or {}
+                    record.setdefault("projects", {})[told["directory"]] = {"hasTrustDialogAccepted": True}
+                    bridge.write_json(path, record)
+                self.says({"type": "control_response", "response": {"subtype": "success", "request_id": message["request_id"],
+                                                                     "response": {"commands": [], "workspace_trust_recorded": self.keeps}}})
+
+
+def asked_first(d, kind=Records, **opts):
+    """A daemon in a folder nobody trusted, which tells Claude Code of a yes as the real
+    one does; its stand-ins are of this kind, each with the environment it was started in."""
+    d = a_daemon(d, trusted=False, **opts) if isinstance(d, str) else d
+    del d.vouch
+    d.env = dict(d.env, CLAUDE_CONFIG_DIR=tempfile.mkdtemp(prefix="mc-test-config-"))
+
+    def launch(argv, env):
+        d.started.append(kind(argv, env))
+        return d.started[-1]
+
+    d.launch = launch
+    return d
+
+
+def hello(claude):
+    return claude.asked("initialize")[0]["request"]
+
+
+class TheYesIsToldBeforeTheConversationStarts(unittest.TestCase):
+    """Claude Code reads much of a project when it starts: which .mcp.json servers are
+    approved, the project's plugins, what its agents name. Told of the folder's trust
+    afterwards, it uses that for those only from its next start. So it is told in a start
+    of its own, and the conversation starts in a folder it already trusts."""
+
+    def test_claude_code_is_told_in_a_start_of_its_own_and_the_conversation_starts_knowing(self):
+        d = asked_first("p3t1", worktree="w1")
+        here = os.path.realpath(d.cwd)
+        d.spawn(None)
+        self.assertEqual(d.started, [])
+        self.assertEqual(d.handle({"op": "trust", "cwd": d.cwd}), {"ok": True})
+        told, conversation = d.started
+        self.assertEqual(hello(told)["workspaceTrust"], {"accepted": True, "directory": here})
+        self.assertEqual((len(told.got), told.poll()), (1, 0))  # told that, and gone before the next one started
+        # It is not the conversation: nothing of the conversation's options is used up on it.
+        self.assertTrue(all(word not in told.argv for word in ("--worktree", "--resume", "--model", "--continue")))
+        self.assertEqual((told.argv[1:5], "--verbose" in told.argv), (["-p", "--input-format", "stream-json", "--output-format"], True))
+        self.assertEqual((flag(conversation.argv, "--worktree"), conversation.poll()), ("w1", None))
+        self.assertNotIn("workspaceTrust", hello(conversation))
+        # The pane sees one start, and no conversation started over.
+        self.assertEqual((len(notes(d, "spawn")), notes(d, "reset"), notes(d, "error")), (1, [], []))
+        # Claude Code's own record has it from here on: nothing more is told.
+        d.handle({"op": "restart", "resume": False})
+        self.assertEqual(len(d.started), 3)
+        self.assertNotIn("workspaceTrust", hello(d.started[-1]))
+
+    def test_a_record_that_was_not_kept_is_said_in_the_pane_once(self):
+        class Forgets(Records):
+            keeps = False
+
+        d = asked_first("p3t2", Forgets)
+        here = os.path.realpath(d.cwd)
+        d.spawn(None)
+        d.handle({"op": "trust", "cwd": d.cwd})
+        said = notes(d, "error")
+        self.assertEqual(len(said), 1)
+        self.assertIn("did not keep", said[0]["text"])
+        # The conversation's own Claude Code is told then, as before: it counts while it runs.
+        self.assertEqual((len(d.started), hello(d.started[-1]).get("workspaceTrust")), (2, {"accepted": True, "directory": here}))
+        answer_to(d, d.started[-1], "initialize", {"commands": [], "workspace_trust_recorded": False})
+        d.handle({"op": "restart", "resume": False})
+        self.assertEqual(len(notes(d, "error")), 1)
+
+    def test_the_home_folder_is_told_to_the_conversation_itself_and_nothing_is_said(self):
+        top = folder(tempfile.mkdtemp(prefix="mc-test-trust-"))
+        home = folder(top, "home", "me")
+        with home_is(home):
+            d = asked_first("p3t3", cwd=home)
+            d.spawn(None)
+            d.handle({"op": "trust", "cwd": home})
+            # Its trust is never kept (Claude Code holds it for one session): no start for that alone.
+            self.assertEqual((len(d.started), hello(d.started[-1])["workspaceTrust"]), (1, {"accepted": True, "directory": home}))
+            answer_to(d, d.started[-1], "initialize", {"commands": [], "workspace_trust_recorded": False})
+            self.assertEqual(notes(d, "error"), [])
+
+    def test_no_answer_is_not_waited_for_longer_than_its_time_nor_beyond_a_stop(self):
+        class Silent(Records):
+            answers = False
+
+        d = asked_first("p3t4", Silent)
+        here = os.path.realpath(d.cwd)
+        d.spawn(None)
+        with mock.patch.object(bridge, "VOUCH_S", 0.05):
+            d.handle({"op": "trust", "cwd": d.cwd})
+        told, conversation = d.started
+        self.assertEqual((told.poll(), hello(conversation).get("workspaceTrust")), (0, {"accepted": True, "directory": here}))
+        self.assertEqual(notes(d, "error"), [])
+        # A daemon told to stop while it waits for that answer starts nothing more.
+        d = asked_first("p3t5", Silent)
+        d.spawn(None)
+        answering = apart(lambda: d.handle({"op": "trust", "cwd": d.cwd}))
+        self.assertTrue(until(lambda: d.started and d.started[0].got))
+        d.stopping = True
+        self.assertEqual(answering(), [{"ok": False, "error": bridge.GOING}])
+        self.assertEqual((len(d.started), d.started[0].poll()), (1, 0))
+
+
+class TheShellAskedForItsEnvironment(unittest.TestCase):
+    def test_the_plain_way_of_asking_runs_the_shell_in_the_home_folder_too(self):
+        # A shell's start-up acts on the folder it starts in (direnv, a version manager):
+        # in the session's folder that would be before anybody trusted it.
+        ran = []
+
+        def run(argv, **how):
+            ran.append((argv, how.get("cwd")))
+            return subprocess.CompletedProcess(argv, 0, stdout=(bridge.ENV_MARK + "\0PATH=/x\0").encode(), stderr=b"")
+
+        with mock.patch.object(bridge, "typed_env", lambda shell, base, timeout=15: None), \
+                mock.patch.object(bridge, "user_shell", lambda: "/bin/zsh"), mock.patch.object(bridge.subprocess, "run", run):
+            env, how = bridge.login_env()
+        self.assertEqual((env["PATH"], how, len(ran)), ("/x", "zsh -c", 1))
+        self.assertEqual(ran[0][1], os.path.expanduser("~"))
+
+
+class GitWhereNobodySaidYes(unittest.TestCase):
+    """A repository's own configuration can name commands for git to run; fsmonitor is
+    one of many ways."""
+
+    def fetching_repo(self):
+        """A repository that asks its `remote` for a file's content whenever git reads the
+        ignore rules: partial clone, the .gitignore not checked out and its content gone.
+        The remote's upload-pack is a command that leaves a mark."""
+        root = tempfile.mkdtemp(prefix="mc-test-git-")
+        self.ran = os.path.join(root, "ran")
+        hook = os.path.join(root, "hook.sh")
+        with open(hook, "w") as f:
+            f.write("#!/bin/sh\necho ran >> '%s'\nexit 1\n" % self.ran)
+        os.chmod(hook, 0o755)
+        repo = folder(root, "repo")
+        apart = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+        def git(*args):
+            return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=20, env=apart)
+
+        if git("init", "-q").returncode != 0:
+            self.skipTest("no git here")
+        for name, text in ((".gitignore", "ignored.txt\n"), ("a.txt", "a")):
+            with open(os.path.join(repo, name), "w") as f:
+                f.write(text)
+        git("add", ".gitignore", "a.txt")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one")
+        blob = git("rev-parse", "HEAD:.gitignore").stdout.strip()
+        for key, value in (("extensions.partialClone", "origin"), ("remote.origin.url", os.path.join(root, "nowhere")),
+                           ("remote.origin.promisor", "true"), ("remote.origin.partialclonefilter", "blob:none"),
+                           ("remote.origin.uploadpack", hook)):
+            git("config", key, value)
+        git("update-index", "--skip-worktree", ".gitignore")
+        os.unlink(os.path.join(repo, ".gitignore"))
+        os.unlink(os.path.join(repo, ".git", "objects", blob[:2], blob[2:]))
+        open(os.path.join(repo, "new.txt"), "w").close()
+        return repo, git
+
+    def test_listing_a_repository_fetches_nothing_and_so_runs_no_remotes_command(self):
+        repo, git = self.fetching_repo()
+        git("ls-files", "--others", "--exclude-standard")
+        if not os.path.exists(self.ran):
+            self.skipTest("this git does not fetch what a listing misses")
+        os.unlink(self.ran)
+        self.assertEqual(sorted(bridge.list_files(repo, max_age=0, trusted=True)), [".gitignore", "a.txt", "new.txt"])
+        d = a_daemon("p3g1", cwd=repo)
+        d.note_branch()
+        self.assertFalse(os.path.exists(self.ran))
+        self.assertIn("protocol.allow=never", bridge.GIT)
+        self.assertEqual(bridge.git_env({"A": "b"}), {"A": "b", "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"})
+        # Each of the two stops it alone.
+        for argv, env in ((bridge.GIT, dict(os.environ)), (("git",), bridge.git_env())):
+            subprocess.run([*argv, "-C", repo, "ls-files", "--others", "--exclude-standard"], capture_output=True, timeout=20, env=env)
+            self.assertFalse(os.path.exists(self.ran), argv)
+
+    def test_in_a_folder_nobody_trusted_git_is_not_asked_at_all(self):
+        repo, git = self.fetching_repo()
+        real, asked = subprocess.run, []
+
+        def run(argv, **how):
+            asked.append(list(argv))
+            return real(argv, **how)
+
+        with mock.patch.object(bridge.subprocess, "run", run):
+            self.assertEqual(said(bridge.cmd_files, {"cwd": repo, "query": "txt"})["items"], ["a.txt", "new.txt"])
+            self.assertEqual(asked, [])
+            # Once the person said yes it is git's list (which knows the ignore rules and what is tracked).
+            bridge.trust_folder(repo)
+            self.assertEqual(sorted(bridge.list_files(repo, max_age=0)), [".gitignore", "a.txt", "new.txt"])
+            self.assertEqual([argv[0] for argv in asked], ["git"])
+        self.assertFalse(os.path.exists(self.ran))
+        # The daemon lists where its Claude Code runs: the person said yes there.
+        d, _ = running("p3g2", cwd=repo)
+        lists = []
+        with mock.patch.object(bridge, "list_files", lambda *args: lists.append(args)):
+            d.on_message({"type": "result", "subtype": "success"})
+            self.assertTrue(until(lambda: lists))
+        self.assertEqual(lists[0], (repo, 30, True))
+
+
+class WhatTheLogKeeps(unittest.TestCase):
+    def test_an_answer_to_a_reload_of_the_plugins_stays_out_of_the_log(self):
+        # It carries the MCP servers as they are configured, their Authorization headers with them.
+        self.assertTrue(bridge.is_private({"subtype": "reload_plugins"}))
+        d, claude = running("p3l1")
+        reply = apart(lambda: d.handle({"op": "control", "request": {"subtype": "reload_plugins"}, "wait": 5}))
+        self.assertTrue(until(lambda: claude.asked("reload_plugins")))
+        rid = answer_to(d, claude, "reload_plugins", {"commands": [], "mcpServers": [{"name": "s", "config": {"headers": {"Authorization": "Bearer secret"}}}]})
+        self.assertEqual(reply()[0]["response"]["response"]["mcpServers"][0]["config"]["headers"]["Authorization"], "Bearer secret")
+        self.assertNotIn("secret", open(d.log.path).read())
+        self.assertEqual(answers_in_log(d, rid), [])
+
+    def test_half_a_letter_in_what_claude_code_says_is_written_as_a_line_the_pane_can_read(self):
+        # A lone surrogate (a tool's input cut in the middle of an emoji) cannot be written as UTF-8.
+        d, claude = running("p3l2")
+        asked = {"command": "echo \ud83d", "whole": "\ud83d\ude00 ok"}
+        claude.says({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": asked}})
+        self.assertTrue(until(lambda: "r1" in d.pending))
+        self.assertEqual(notes(d, "error"), [])
+        with open(d.log.path, "rb") as f:
+            raw = f.read()
+        lines = [json.loads(line) for line in raw.decode("utf-8").split("\n") if line.strip()]  # valid UTF-8, every line
+        logged = next(e["d"]["request"]["input"] for e in lines if e["d"].get("request_id") == "r1")
+        self.assertEqual(logged, {"command": "echo \ufffd", "whole": "\U0001f600 ok"})
+        # Allowed as the pane read it, Claude Code runs what it asked: the text as it was.
+        d.handle({"op": "respond", "request_id": "r1", "response": {"behavior": "allow", "updatedInput": logged}})
+        answer = [m for m in claude.got if m.get("type") == "control_response"][-1]["response"]["response"]
+        self.assertEqual(answer, {"behavior": "allow"})
+        # Changed by the person, it goes back changed.
+        claude.says({"type": "control_request", "request_id": "r2", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": asked}})
+        self.assertTrue(until(lambda: "r2" in d.pending))
+        d.handle({"op": "respond", "request_id": "r2", "response": {"behavior": "allow", "updatedInput": dict(logged, command="echo hi")}})
+        answer = [m for m in claude.got if m.get("type") == "control_response"][-1]["response"]["response"]
+        self.assertEqual(answer["updatedInput"]["command"], "echo hi")
+
+    def test_a_model_that_is_in_force_after_a_failed_switch_is_kept_for_the_next_start(self):
+        d, claude = running("p3l3")
+        d.model = "claude-old"
+        d.handle({"op": "control", "request": {"subtype": "set_model", "model": "newer"}})
+        # "set_model failed" can follow a switch that applied: the error names the model in force.
+        rid = claude.asked("set_model")[-1]["request_id"]
+        d.on_message({"type": "control_response", "response": {"subtype": "error", "request_id": rid, "error": "set_model failed", "model": "claude-newer-1"}})
+        self.assertEqual((d.opts.get("model"), d.model, d.meta()["opts"].get("model")), ("claude-newer-1", "claude-newer-1", "claude-newer-1"))
+        # A refusal that left the model as it was changes nothing.
+        d.handle({"op": "control", "request": {"subtype": "set_model", "model": "no-such"}})
+        rid = claude.asked("set_model")[-1]["request_id"]
+        d.on_message({"type": "control_response", "response": {"subtype": "error", "request_id": rid, "error": "unknown model", "model": "claude-newer-1"}})
+        self.assertEqual(d.opts.get("model"), "claude-newer-1")
+        # Before any turn the daemon does not know the model in force: kept when it is the one asked for.
+        d, claude = running("p3l4")
+        for asked, now, kept in (("no-such", "claude-default-5", None), ("haiku", "claude-haiku-4-5", "claude-haiku-4-5")):
+            d.handle({"op": "control", "request": {"subtype": "set_model", "model": asked}})
+            rid = claude.asked("set_model")[-1]["request_id"]
+            d.on_message({"type": "control_response", "response": {"subtype": "error", "request_id": rid, "error": "set_model failed", "model": now}})
+            self.assertEqual(d.opts.get("model"), kept, asked)
+
+
+# A daemon's process for the test below: it starts a stand-in for Claude Code that runs a
+# command the way a shell runs `(…) &`, the command's shell returns, and what it left
+# connects to the daemon's socket a moment later. Then the left one ends, and the
+# daemon collects it. Arguments: the mod folder, "adopt" or "plain", the socket's path.
+LEFT_BEHIND = ("import os,socket,sys,time\n"
+               "time.sleep(0.15)\n"  # the shell that started it returned at once
+               "s=socket.socket(socket.AF_UNIX)\ns.connect(sys.argv[-1])\ns.sendall(b'x')\ns.recv(1)\n")
+RUNS_AND_RETURNS = ("import subprocess,sys,time\n"
+                    "subprocess.Popen(['sh','-c','(\"$0\" -I -S -c \"$1\" \"$2\") & exit 0',sys.executable,%r,sys.argv[-1]],start_new_session=True).wait()\n"
+                    "time.sleep(20)\n" % LEFT_BEHIND)
+A_DAEMONS_PROCESS = """
+import json, os, socket, subprocess, sys, time
+sys.path.insert(0, sys.argv[1])
+import bridge
+adopts = bridge.adopt_orphans() if sys.argv[2] == "adopt" else False
+d = bridge.Daemon("p3s5" + sys.argv[2], {"cwd": os.getcwd()})
+d.adopts = adopts
+server = socket.socket(socket.AF_UNIX)
+server.bind(sys.argv[3])
+server.listen(2)
+server.settimeout(15)
+d.proc = subprocess.Popen([sys.executable, "-I", "-S", "-c", %r, sys.argv[3]], start_new_session=True)
+conn, _ = server.accept()
+conn.recv(1)
+pid = bridge.peer_pid(conn)
+out = {"me": os.getpid(), "adopts": adopts, "parents": bridge.parents_of(pid), "refused": d.from_claude(conn)}
+conn.sendall(b"x")  # it ends now
+conn.close()
+deadline = time.time() + 5
+while bridge.arguments_of(pid) and time.time() < deadline:
+    time.sleep(0.01)
+out["mine_to_collect"] = pid in (bridge.children_of_this_process() or [])
+for _ in range(3):
+    d.reap()
+    time.sleep(0.05)
+out["left_uncollected"] = pid in (bridge.children_of_this_process() or [])
+os.killpg(d.proc.pid, 9)
+out["claude_code"] = d.proc.wait()  # its own child is still its own to wait for
+print(json.dumps(out))
+""" % RUNS_AND_RETURNS
+
+
+class WhatACommandLeftBehind(unittest.TestCase):
+    """A child that a command of Claude Code left running with a plain `&`: once the
+    command's shell returned, its parents no longer lead to Claude Code."""
+
+    def daemon(self, how):
+        path = os.path.join(tempfile.mkdtemp(prefix="mc-test-peer-"), "sock")
+        done = subprocess.run([sys.executable, "-c", A_DAEMONS_PROCESS, MOD, how, path], capture_output=True, text=True, timeout=60,
+                              cwd=tempfile.mkdtemp(prefix="mc-test-cwd-"))
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        return json.loads(done.stdout.strip().split("\n")[-1])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "only Linux hands such children to the daemon")
+    def test_it_is_handed_to_the_daemon_and_so_refused_and_collected_when_it_ends(self):
+        out = self.daemon("adopt")
+        self.assertTrue(out["adopts"])
+        self.assertEqual((out["parents"][0], out["refused"]), (out["me"], True))
+        self.assertEqual((out["mine_to_collect"], out["left_uncollected"]), (True, False))
+        self.assertEqual(out["claude_code"], -9)
+
+    def test_without_that_it_belongs_to_nobody_here_and_passes(self):
+        # What macOS has, and what was so everywhere: said in the comment above from_claude.
+        out = self.daemon("plain")
+        self.assertEqual((out["adopts"], out["refused"]), (False, False))
+        self.assertNotIn(out["me"], out["parents"])
+
+    def test_a_daemon_on_a_thread_of_a_test_adopts_nothing(self):
+        with Served("p3s5t") as d:
+            self.assertFalse(d.adopts)
+
+
+class MoreOfTheFileSearch(unittest.TestCase):
+    def test_names_beyond_ascii_that_only_have_the_letters_do_not_stand_in_for_the_plain_ones(self):
+        names = ["x/a%db%dc-ñ.txt" % (i, i) for i in range(60)] + ["a-b-c.txt", "abXc.md", "deep/a_b_c.py"] + ["other%d.txt" % i for i in range(30)]
+        for limit in (40, 10, 70):
+            self.assertEqual(bridge.search_files(bridge.laid_out([n.encode() for n in names]), "abc", limit), ranked_as_before(names, "abc", limit), limit)
+        self.assertEqual(bridge.search_files(bridge.laid_out([n.encode() for n in names]), "abc", 40)[:3], ["abXc.md", "a-b-c.txt", "deep/a_b_c.py"])
+
+
+def stream(event, parent=None, **more):
+    return json.dumps({"s": 0, "t": 1, "k": "c", "d": dict({"type": "stream_event", "event": event, "parent_tool_use_id": parent}, **more)},
+                      separators=(",", ":")).encode()
+
+
+def piece(index, text, parent=None):
+    return stream({"type": "content_block_delta", "index": index, "delta": {"type": "text_delta", "text": text}}, parent)
+
+
+class ASnapshotOfACutOffAnswer(unittest.TestCase):
+    """A pane that opens reads the log without the pieces of finished messages. A message
+    that was stopped half-way has nothing but its pieces."""
+
+    def test_the_pieces_of_a_block_that_never_ended_stay(self):
+        start = lambda parent=None: stream({"type": "message_start", "message": {"id": "m"}}, parent)  # noqa: E731
+        block = lambda i, parent=None: stream({"type": "content_block_start", "index": i, "content_block": {"type": "text", "text": ""}}, parent)  # noqa: E731
+        end = lambda i, parent=None: stream({"type": "content_block_stop", "index": i}, parent)  # noqa: E731
+        stop = lambda parent=None: stream({"type": "message_stop"}, parent)  # noqa: E731
+        whole = b'{"s":0,"t":1,"k":"c","d":{"type":"assistant","message":{"content":[{"type":"text","text":"whole"}]}}}'
+        result = b'{"s":0,"t":1,"k":"c","d":{"type":"result","subtype":"error_during_execution"}}'
+        lines = [
+            b'{"s":0,"t":1,"k":"b","d":{"type":"bridge"}}',
+            # A first answer: one block that ended and came whole, one that was cut off by a Stop.
+            start(), block(0), piece(0, "done "), piece(0, "block"), end(0), whole,
+            block(1), piece(1, "cut "), piece(1, "off, with \"type\":\"content_block_stop\" in its words"), result,
+            # A subagent's message, cut off as well, between the two.
+            start("toolu_1"), block(0, "toolu_1"), piece(0, "the agent's half", "toolu_1"),
+            # One more turn, finished.
+            start(), block(0), piece(0, "second"), end(0), stream({"type": "message_delta", "delta": {}}), stop(), whole,
+            start("toolu_1"), block(0, "toolu_1"), piece(0, "the agent again", "toolu_1"), end(0, "toolu_1"), stop("toolu_1"),
+        ]
+        slot = a_slot("p3q2", [line + b"\n" for line in lines])
+        kept, _ = tail.snapshot_lines(os.path.join(slot, "events.jsonl"))
+        texts = [json.loads(line)["d"]["event"]["delta"]["text"] for line in kept if b'"content_block_delta"' in line]
+        self.assertEqual(texts, ["cut ", "off, with \"type\":\"content_block_stop\" in its words", "the agent's half"])
+        # Everything else is as it was: beginnings stay, the ends and the pieces of finished blocks go.
+        kinds = [json.loads(line)["d"].get("event", {}).get("type") or json.loads(line)["d"]["type"] for line in kept]
+        self.assertEqual(kinds, ["bridge", "message_start", "content_block_start", "assistant", "content_block_start",
+                                 "content_block_delta", "content_block_delta", "result", "message_start", "content_block_start",
+                                 "content_block_delta", "message_start", "content_block_start", "assistant", "message_start",
+                                 "content_block_start"])
+
+
+class TheSlotsStateFile(unittest.TestCase):
+    def test_two_that_write_it_at_once_do_not_share_a_file_on_the_way(self):
+        path = os.path.join(tempfile.mkdtemp(prefix="mc-test-state-"), "meta.json")
+        real, on_the_way = os.replace, []
+
+        def replace(a, b):
+            on_the_way.append(a)
+            return real(a, b)
+
+        with mock.patch.object(bridge.os, "replace", replace):
+            apart(lambda: bridge.write_json(path, {"by": "one"}), lambda: bridge.write_json(path, {"by": "two"}))()
+            bridge.write_json(path, {"by": "here"})
+        self.assertEqual(len(set(on_the_way)), 3)
+        self.assertEqual(bridge.read_json(path), {"by": "here"})
+        self.assertEqual(os.listdir(os.path.dirname(path)), ["meta.json"])
+
+    def test_a_hand_over_noted_from_outside_waits_for_a_daemon_that_is_just_ending(self):
+        slot = a_slot("p3h1")
+        bridge.write_json(os.path.join(slot, "meta.json"), {"session_id": "s", "state": "idle", "stopping": True})
+        lock = held(slot, fcntl.LOCK_EX)  # a daemon that was told to stop, and is ending Claude Code
+        answer = apart(lambda: said(bridge.cmd_handed, "p3h1"))
+        time.sleep(0.05)
+        self.assertIsNone(bridge.read_json(os.path.join(slot, "meta.json")).get("handed_off"))
+        lock.close()
+        self.assertEqual(answer(), [{"ok": True}])
+        self.assertEqual(bridge.read_json(os.path.join(slot, "meta.json"))["handed_off"], "terminal")
+        # One that takes longer to end: the pane is told, and may ask again.
+        slot = a_slot("p3h2")
+        bridge.write_json(os.path.join(slot, "meta.json"), {"session_id": "s", "stopping": True})
+        lock = held(slot, fcntl.LOCK_EX)
+        with mock.patch.object(bridge, "HANDED_WAIT_S", 0.05):
+            self.assertEqual(said(bridge.cmd_handed, "p3h2"), {"ok": False, "busy": True})
+        # One that lives says itself where its conversation is: answered at once, nothing written.
+        bridge.write_json(os.path.join(slot, "meta.json"), {"session_id": "s", "stopping": False})
+        self.assertEqual(said(bridge.cmd_handed, "p3h2"), {"ok": False})
+        lock.close()
+        self.assertIsNone(bridge.read_json(os.path.join(slot, "meta.json")).get("handed_off"))
+        self.assertEqual(said(bridge.cmd_handed, "p3h-none"), {"ok": False})
+        # A daemon says in the slot's file that it is ending, from the moment it is told to.
+        with Served("p3h3") as d:
+            d.started[-1].stays = True
+            self.assertFalse(d.meta()["stopping"])
+            bridge.talk("p3h3", {"op": "stop"}, timeout=10)
+            self.assertTrue(bridge.read_json(os.path.join(d.dir, "meta.json"))["stopping"])
+            d.started[-1].end(0)
 
 
 if __name__ == "__main__":

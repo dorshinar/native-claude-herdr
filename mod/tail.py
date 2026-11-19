@@ -59,7 +59,8 @@ def snapshot_lines(path):
     Of a finished message the pieces are left out (its blocks follow whole), but not the
     lines that say where the message and each of its blocks began: a row stands where it
     first appeared, above what arrived while it was being written, and a thought took
-    as long as it took from there."""
+    as long as it took from there. The pieces of a block that never ended stay: a
+    message stopped half-way has nothing else, and its row would open empty."""
     import re
     with open(path, "rb") as f:
         raw = f.read()
@@ -84,18 +85,36 @@ def snapshot_lines(path):
             break
     lines = lines[start:]
     parent = re.compile(rb'"parent_tool_use_id":("(?:[^"\\]|\\.)*"|null)')
+    index = re.compile(rb'"index":(\d+)')
     last_stop = {}
+    message = {}  # for each parent, the line its message under way began at
+    block = {}  # for each piece's line, the block it belongs to: (parent, message, index)
+    ended = set()  # the blocks that got their end, and the messages that got theirs
     for i, line in enumerate(lines):
-        if b'"type":"stream_event"' in line and b'"message_stop"' in line:
-            m = parent.search(line)
-            last_stop[m.group(1) if m else b"null"] = i
+        if b'"type":"stream_event"' not in line:
+            continue
+        m = parent.search(line)
+        who = m.group(1) if m else b"null"
+        if b'"message_stop"' in line:
+            last_stop[who] = i
+            ended.add((who, message.get(who)))
+        elif b'"type":"message_start"' in line:
+            message[who] = i
+        elif b'"type":"content_block_stop"' in line or b'"type":"content_block_delta"' in line:
+            n = index.search(line)
+            of = (who, message.get(who), n.group(1) if n else None)
+            if b'"type":"content_block_stop"' in line:
+                ended.add(of)
+            else:
+                block[i] = of
     out = []
     size = 0
     for i, line in enumerate(lines):
         if b'"type":"stream_event"' in line:
             m = parent.search(line)
             began = b'"type":"message_start"' in line or b'"type":"content_block_start"' in line
-            if i <= last_stop.get(m.group(1) if m else b"null", -1) and not began:
+            if i <= last_stop.get(m.group(1) if m else b"null", -1) and not began and (
+                    i not in block or block[i] in ended or block[i][:2] in ended):
                 continue
         elif b'"subtype":"thinking_tokens"' in line and last_stop and i <= max(last_stop.values()):
             continue

@@ -35,7 +35,7 @@ import {
 
 import { Agent } from './agent.js';
 import { Asks, askCard } from './asks.js';
-import { commandNamed, paneKey, runScripted } from './commands.js';
+import { commandNamed, keySpelled, paneKey, runScripted } from './commands.js';
 import { Composer } from './composer.js';
 import {
   closeFind,
@@ -51,6 +51,7 @@ import { exitHelp } from './states.js';
 import {
   apply,
   applyLines,
+  canSendNow,
   createState,
   isBusy,
   lastOf,
@@ -129,6 +130,7 @@ export default class MyClaude extends View {
     this.scroll = ScrollHandle.new();
     this.size = { width: 0, height: 0 };
     this.error = null;
+    this.nowAsked = new Set(); // the waiting messages Send now was asked for, until the turn takes them
     this.sheet = null; // what covers the transcript: { what, …its own state } (sheet.js)
     this.kept = {}; // what each sheet keeps from one opening to the next, by its name
     this.lastRender = 0;
@@ -460,6 +462,7 @@ export default class MyClaude extends View {
     // A turn that began after the error line was said, or Claude Code started again: what
     // the line spoke of is over, and it would only be read as news of now.
     // (A line about something still on screen stays with it: see `errorWhile`.)
+    this.errorPassed(cx);
     const failed = this.failed;
     if (
       failed &&
@@ -1647,16 +1650,81 @@ export default class MyClaude extends View {
     cx.notify();
   }
 
-  // The messages waiting behind the running turn.
-  queue(t) {
+  // The messages waiting behind the running turn: those the log has, and those still on
+  // their way to the daemon.
+  waiting() {
     const s = this.session.state;
-    const waiting = [
+    return [
       ...s.queue,
       ...this.session.outbox.filter(
         m => !m.failed && isBusy(s) && !s.queue.some(q => q.uuid === m.uuid)
       ),
     ];
+  }
+
+  // "Send now": the waiting message under this uuid (a click on its row), or every one
+  // that waits (the key: no uuid), is to reach Claude now. Claude Code decides how the
+  // turn makes way and says which (transport.js `sendNow`): where that worked nothing is
+  // said here, the conversation shows it. Nothing is taken off the rows over the box by
+  // the press: a message leaves them when the log says the turn took it in.
+  async sendNow(uuid, cx) {
+    // One still on its way to Claude's machine is delivered first: Claude Code acts only
+    // on a message it has.
+    await this.session.delivered();
+    const waits = () => this.waiting().filter(m => !uuid || m.uuid === uuid);
+    const asked = waits().map(m => m.uuid);
+    // (Taken in meanwhile, or not sent after all: nothing waits.)
+    if (!asked.length) return;
+    // A Claude Code that does not know the request would stop the turn: that is Stop's.
+    // (A recorded conversation has nobody to ask, and nothing is said of it, as of a send.)
+    if (!this.sendsNow()) {
+      if (!this.session.recorded)
+        this.error = 'This Claude Code has no Send now: the message waits for the turn to end';
+      return void cx.notify();
+    }
+    for (const id of asked) this.nowAsked.add(id);
+    cx.notify();
+    const got = await this.session.sendNow(uuid);
+    const did = got.ok ? (got.data.send_now ?? null) : null;
+    // Nothing was done: the rows are as they were, to be pressed again.
+    if (!got.ok || did === 'nothing_waiting') for (const id of asked) this.nowAsked.delete(id);
+    if (!got.ok) this.error = `Could not send now: ${whyNot(got)}`;
+    // (Said only while a row still looks as if it waited: the log is a moment behind.)
+    else if (did === 'nothing_waiting' && waits().length)
+      this.errorWhile('Nothing was waiting: Claude already has it', () => waits().length > 0);
+    cx.notify();
+  }
+
+  // Ctrl+Enter in the box. Empty: what waits is sent now. With words: they are sent, and
+  // while Claude works they are then asked for by name, so that they reach it now (sent
+  // with priority "now" they would wait for a running call to end, and a turn cut for
+  // them would look like one that ended by itself). While Claude rests it is Enter.
+  async sendNowKey(cx) {
+    if (this.composer.empty()) {
+      if (isBusy(this.session.state)) await this.sendNow(null, cx);
+      return;
+    }
+    const before = this.session.handed;
+    await this.composer.submit(cx);
+    const uuid = this.session.handed;
+    // (Nothing went to Claude: a command of the pane, an answer to a card, a send that
+    // failed. Or it opened a turn: nothing to do.)
+    if (uuid && uuid !== before && this.waiting().some(m => m.uuid === uuid))
+      await this.sendNow(uuid, cx);
+  }
+
+  // Whether Send now is offered: Claude Code says it knows it, and there is one to ask.
+  sendsNow() {
+    return canSendNow(this.session.state) && !this.session.recorded;
+  }
+
+  // The messages waiting behind the running turn.
+  queue(t) {
+    const waiting = this.waiting();
     if (!waiting.length) return null;
+    const offered = this.sendsNow();
+    for (const id of this.nowAsked)
+      if (!waiting.some(m => m.uuid === id)) this.nowAsked.delete(id);
     return v_flex()
       .id(`${this.key}-queue`)
       .w_full()
@@ -1685,6 +1753,33 @@ export default class MyClaude extends View {
                 .truncate()
                 .text_color(t.muted)
                 .child(oneLine(m.text, 200))
+            )
+            .when(offered && this.nowAsked.has(m.uuid), el =>
+              el.child(div().flex_none().italic().text_color(t.dim).child('Sending now…'))
+            )
+            .when(offered && !this.nowAsked.has(m.uuid), el =>
+              el.child(
+                h_flex()
+                  .id(`${this.key}-queued-now-${index}`)
+                  .flex_none()
+                  .h(18)
+                  .px(6)
+                  .gap(6)
+                  .items_center()
+                  .rounded(9)
+                  .cursor_pointer()
+                  .text_color(t.accent)
+                  .hover(st => st.bg(t.hover))
+                  .tooltip(
+                    'Claude takes it now: what it waits for goes on in the background, an answer it is writing is cut'
+                  )
+                  .on_click((_e, cx) => cx.spawn(async cx => this.sendNow(m.uuid, cx)))
+                  .child('Send now')
+                  // (The key sends all that wait: said once, on the row nearest the box.)
+                  .when(index === waiting.length - 1, el =>
+                    el.child(div().text_color(t.dim).child(keySpelled('send_now')))
+                  )
+              )
             )
             .child(
               div()

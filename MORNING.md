@@ -66,6 +66,7 @@ herdr-app do tab.new --name claude --mod my-claude \
 | Key | Does |
 |---|---|
 | Enter | send; in a list, take its pick |
+| Ctrl+Enter | send now, while Claude works: the box's message, or with an empty box the waiting ones, reach Claude at once. What Claude waits for goes on in the background; an answer it is writing is cut |
 | Shift+Enter, Ctrl+J | new line |
 | Esc | close what is open; else say no to what Claude asks; else stop Claude. Twice on an empty box: the rewind list |
 | Shift+Tab | next permission mode |

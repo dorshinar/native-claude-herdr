@@ -880,6 +880,9 @@ export class Session {
     };
     this.outbox.push(entry);
     keep(senders, uuid, this);
+    // (Over once the daemon answered, or did not: see `delivered`.)
+    let arrived;
+    entry.going = new Promise(resolve => (arrived = resolve));
     try {
       await this.send(
         {
@@ -890,6 +893,9 @@ export class Session {
           files: entry.files,
           local: entry.local,
           priority,
+          // The person's own words, as against a command the pane sends in their name:
+          // the daemon tells Claude Code so of a message that joins a running turn.
+          person: !String(text ?? '').trimStart().startsWith('/'),
         },
         30000,
         { takeBack }
@@ -898,9 +904,18 @@ export class Session {
       entry.failed = String(e?.message ?? e);
       this.unsent = { uuid, text, images: entry.images, files: entry.files };
       throw e;
+    } finally {
+      arrived();
     }
     this.unsent = null;
+    this.handed = uuid; // the last message the daemon took from this pane
     return uuid;
+  }
+
+  // Over once none of this pane's messages is still on its way to the daemon: each was
+  // handed over, or was not and says so (`failed`).
+  async delivered() {
+    await Promise.all(this.outbox.map(m => m.going));
   }
 
   // One question for Claude Code, and one shape for whatever comes of it:
@@ -913,13 +928,33 @@ export class Session {
   // the person asked for the thing itself (a mode, a model, a question on the side), never
   // for what a sheet shows by itself. A conversation that went to a terminal is not
   // started for any question: only the person's own message brings it back.
-  async ask(request, { wait = 20, wake = false } = {}) {
+  ask(request, { wait = 20, wake = false } = {}) {
+    return this.answerTo({ op: 'control', request, wait }, wait, wake);
+  }
+
+  // "Send now" for the message that waits behind the running turn under this uuid, or,
+  // with none, for every one that waits: Claude Code is asked to take it now. Not a Stop:
+  // nothing that is queued is cancelled, nothing in the background is ended, and the
+  // message itself is not sent again (Claude Code acts only on one it already has: see
+  // `delivered`). Answered as `ask` is; `data.send_now` says what Claude Code did:
+  //   'delivering'       the turn takes the message in (a call it waited for goes on in
+  //                      the background), or the message runs when its place comes;
+  //   'stopped'          it cut the running turn for the message: the turn's end follows;
+  //   'nothing_waiting'  it did nothing: the message is with Claude already.
+  // Nothing is started for it: a conversation that sleeps has nothing waiting.
+  sendNow(uuid) {
+    const named = uuid ? { message_uuid: uuid } : {};
+    return this.answerTo({ op: 'interrupt', send_now: true, ...named, wait: 10 }, 10, false);
+  }
+
+  // One command of the daemon's that Claude Code answers, read as `ask` says.
+  async answerTo(cmd, wait, wake) {
     if (this.recorded)
       return { error: 'A recorded conversation has no Claude Code to ask.', recorded: true };
     const began = Date.now();
     let reply;
     try {
-      reply = await this.send({ op: 'control', request, wait }, (wait + 30) * 1000, {
+      reply = await this.send(cmd, (wait + 30) * 1000, {
         revive: wake && !this.handedOff,
       });
     } catch (e) {

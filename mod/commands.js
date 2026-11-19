@@ -561,6 +561,13 @@ export const SCRIPTED = {
     v.error = 'Not sent: press Enter in the pane for a command or a shell line';
     return undefined;
   }),
+  // sendnow: Ctrl+Enter in the box (the words in it, or what waits, reach Claude now).
+  // The same words as `send` takes, and no others.
+  sendnow: one((v, _arg, cx) => {
+    if (v.composer.plain()) return v.sendNowKey(cx);
+    v.error = 'Not sent: press Enter in the pane for a command or a shell line';
+    return undefined;
+  }),
   stop: one((v, _arg, cx) => v.stop(cx)),
   new: one((v, _arg, cx) => v.runLocal('clear', '', cx)),
   resume: one((v, _arg, cx) => v.runLocal('resume', '', cx)),
@@ -655,6 +662,18 @@ export const KEYS = [
     // The text field says when it was pressed (composer.js `submit`).
     keys: [{ key: 'enter' }],
     help: 'send; in a list, take its pick',
+  },
+  {
+    // Ctrl on a Mac too, as Claude Code has it (Cmd+Enter is the text field's own Enter).
+    keys: [
+      {
+        key: 'ctrl-enter',
+        on: ['box'],
+        name: 'send_now',
+        run: (v, cx) => cx.spawn(async cx => v.sendNowKey(cx)),
+      },
+    ],
+    help: "send now, while Claude works: the box's message, or with an empty box the waiting ones, reach Claude at once. What Claude waits for goes on in the background; an answer it is writing is cut",
   },
   {
     keys: [
@@ -806,6 +825,12 @@ export function spelled(key) {
   if (typeof key === 'string') return one(key);
   if (!key.mac || !key.other) return one(key.mac ?? key.other);
   return `${one(key.mac)} (${one(key.other)} on Linux)`;
+}
+
+// A key of the table by the name of its action, as /help spells it: "Ctrl+Enter".
+export function keySpelled(name) {
+  const key = KEYS.flatMap(row => row.keys).find(k => k.name === name)?.key;
+  return key ? spelled(key) : '';
 }
 
 // The rows of /help's table of keys: [the keys, what they do].

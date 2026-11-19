@@ -1970,7 +1970,8 @@ export function rowElement(v, row, depth = 0) {
         .text_size(SIZE.small)
         .text_color(v.t.muted)
         .child(icon('minus', 12, v.t.muted))
-        .child(div().italic().child('Interrupted'));
+        // (`forMessage`: Claude Code cut the turn for a message sent now, no Stop.)
+        .child(div().italic().child(row.forMessage ? 'Stopped for the message sent now' : 'Interrupted'));
     case 'cut':
       return rule(
         v,

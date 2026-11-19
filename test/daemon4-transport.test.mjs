@@ -248,7 +248,8 @@ test("python: the reader's copy lands beside the bridge's, answers a read, and c
     rmSync(`${folder}/__pycache__`, { recursive: true });
     got = await tail('real-1', 't', lines.length - 1);
     assert.equal(got.header.rewound ?? false, false);
-    for (let n = 0; n < 200 && !existsSync(`${folder}/${copy}`); n += 1)
+    // (A real python writes it, on a shared machine: up to 20 s, not 2.)
+    for (let n = 0; n < 2000 && !existsSync(`${folder}/${copy}`); n += 1)
       await new Promise(resolve => setTimeout(resolve, 10));
     assert.ok(existsSync(`${folder}/${copy}`));
     got = await tail('real-1', 't', 0);

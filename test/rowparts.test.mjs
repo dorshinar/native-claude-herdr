@@ -150,7 +150,7 @@ test('parts: each kind of body, and its error in its place', () => {
     id: 'T:all',
     after: 40,
     page: 100,
-    window: 200,
+    window: 100,
   });
   assert.deepEqual(types(ok, { body: 'code', code: '' }), []);
   errorOnly({ body: 'code', code: 'a' });
@@ -760,12 +760,16 @@ test('pages: "show more" adds 100 lines at each click, down to the last line', (
     assert.ok(d.click(less), `${name}: "Show less" is a line of its own`);
     d.click(more)({}, cx);
     d = drawing(v, row);
-    assert.equal(count(d), cap + 200, name);
-    assert.equal(pagesOpen(open.get(ids.all(block))), 2, name);
-    assert.equal(d.click(before), null, name);
-    // On to the end: the last page is what is left, and then there is nothing to ask for.
-    // No frame draws more of a block than its window: the first lines fold away.
+    // No frame draws more of a block than its window past the lines that show folded: a
+    // page of coloured lines (the first lines fold away at the second click), ten of
+    // plain ones.
     const window = row.name === 'Bash' ? CAPS.windowPlain : CAPS.window;
+    const folds = window < 2 * CAPS.page;
+    assert.equal(count(d), folds ? CAPS.page : cap + 200, name);
+    assert.equal(d.said.includes(`${word} ${cap + 199} here`), true, name);
+    assert.equal(pagesOpen(open.get(ids.all(block))), 2, name);
+    assert.equal(Boolean(d.click(before)), folds, name);
+    // On to the end: the last page is what is left, and then there is nothing to ask for.
     let most = 0;
     for (let n = 0; n < 30 && d.click(more); n += 1) {
       d.click(more)({}, cx);
@@ -795,13 +799,13 @@ test('pages: "show more" adds 100 lines at each click, down to the last line', (
 test('pages: a file paged past its window keeps its line numbers', () => {
   const [, read] = longBlocks().find(([name]) => name === 'a file read');
   const block = ids.tool('k', read);
-  // 40 lines, then 100 a page, two pages drawn at once: with 10 pages open, lines 841 to
+  // 40 lines, then 100 a page, one page drawn at once: with 10 pages open, lines 941 to
   // 1040 are drawn.
   const d = drawing(pane(null, new Map([[block, true], [ids.all(block), 10]])), read);
-  assert.equal(d.said.includes('read 840 here'), true);
-  assert.equal(d.said.includes('841'), true);
-  assert.equal(d.said.includes('read 839 here'), false);
-  assert.equal(d.said.includes('840'), false);
+  assert.equal(d.said.includes('read 940 here'), true);
+  assert.equal(d.said.includes('941'), true);
+  assert.equal(d.said.includes('read 939 here'), false);
+  assert.equal(d.said.includes('940'), false);
   assert.equal(d.said.includes('1040'), true);
   assert.equal(d.said.includes('1041'), false);
 });
@@ -858,8 +862,9 @@ test('pages: lines that fold away above leave their height behind, and what is o
       boxes(d).reduce((px, i) => px + (i < index ? tall(i) : 0), 0);
     let d = laid(drawing(v, row));
     assert.deepEqual(boxes(d), [0], name);
-    // Paged on, past where the first lines fold away: the last box drawn stays where it
-    // was at every click ("Show more" was under the eye, right below it).
+    // Paged on, past where the first lines fold away: the page that comes begins where
+    // the last one ended at every click ("Show more" was under the eye, right there),
+    // whether the last one is still drawn over it or has left its height as room.
     let folded = 0;
     for (let n = 1; n <= 14; n += 1) {
       const last = boxes(d).at(-1);
@@ -867,13 +872,14 @@ test('pages: lines that fold away above leave their height behind, and what is o
       d.click(`${all}:more`)({}, cx);
       d = laid(drawing(v, row));
       assert.equal(boxes(d).at(-1), n, name);
-      assert.equal(top(d, last), at, `${name}: page ${last} moved when page ${n} came`);
+      assert.equal(top(d, n), at + tall(last), `${name}: page ${n} does not begin where page ${last} ended`);
       if (boxes(d)[0] > 0) folded += 1;
     }
     assert.ok(folded > 2, `${name}: ${folded} clicks folded lines away`);
     assert.ok(room(d) > 1900, `${name}: ${room(d)} px of room`);
     // And back: a page that returns takes its own place, the first one drawn stays.
-    while (d.click(`${all}:before`)) {
+    // (With an end of its own: a block that never gets back to its top would page for ever.)
+    for (let back = 0; d.click(`${all}:before`) && back < 1000; back += 1) {
       const first = boxes(d)[0];
       const at = top(d, first);
       d.click(`${all}:before`)({}, cx);
@@ -900,17 +906,17 @@ test('pages: lines that fold away above leave their height behind, and what is o
 });
 
 test('pages: a block that never folds its first lines away is drawn as it was, without boxes', () => {
-  // 40 lines, then two pages of 100: all of them fit what is drawn at once.
+  // 40 lines, then a page of 100: all of them fit what is drawn at once.
   const row = tool('Read', {
     input: { file_path: '/w/some.txt' },
     result: {
       content: 'x',
-      structured: { file: { content: numbered(240, 'read').join('\n'), startLine: 1, numLines: 240 } },
+      structured: { file: { content: numbered(140, 'read').join('\n'), startLine: 1, numLines: 140 } },
     },
   });
   const block = ids.tool('k', row);
-  const d = drawing(pane(null, new Map([[block, true], [ids.all(block), 2]])), row);
-  assert.equal(d.said.includes('read 239 here'), true);
+  const d = drawing(pane(null, new Map([[block, true], [ids.all(block), 1]])), row);
+  assert.equal(d.said.includes('read 139 here'), true);
   assert.equal(d.calls.some(([n, a]) => n === 'id' && String(a[0]).includes(':page:')), false);
 });
 

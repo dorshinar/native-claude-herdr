@@ -73,11 +73,13 @@ const agent = (name, children, more = {}) => ({
   children,
   ...more,
 });
-const answerWith = (blocks, lines = 30) => ({
+// (`written`: not being written any more. An answer of more than a hundred parts that is
+// shows its newest ones: test/rows5b-tail.test.mjs.)
+const answerWith = (blocks, lines = 30, written = false) => ({
   id: 'a-big',
   kind: 'text',
   rev: 1,
-  streaming: true,
+  streaming: !written,
   text: Array.from(
     { length: blocks },
     (_, i) =>
@@ -257,7 +259,7 @@ test('"everything open" (Ctrl+O) opens no more agents among the steps than the r
 });
 
 test('an answer with a hundred and fifty fenced blocks is drawn within its budget: the first ones in their frames, the rest a page of parts away', () => {
-  const row = answerWith(150, 12);
+  const row = answerWith(150, 12, true);
   const d = drawn(row);
   const calls = callsOf(d, row);
   // (It was 20,055, then 11,254: a frame can take about 12,000, and a row past it is not
@@ -311,7 +313,7 @@ test('an answer with a hundred and fifty fenced blocks is drawn within its budge
 });
 
 test('a find that stands in a block drawn as one line shows the block', async () => {
-  const row = answerWith(150, 12);
+  const row = answerWith(150, 12, true);
   const d = drawn(row);
   const block = i => `${d.v.key}-md-a-big-${2 * i + 1}`;
   // (A page of parts more by hand: its blocks are drawn as the line that shows each.)

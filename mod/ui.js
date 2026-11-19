@@ -41,6 +41,97 @@ export function toPane(v) {
   return (cx, job) => (rows ? rows.hand(job) : job(cx));
 }
 
+// Where a scroll area stands. The kit has no scroll position to ask for, but a pointer
+// event over the area carries the box of what it scrolls (which moves with the scroll),
+// and the element around the area hears the same event with its own bounds: the box it
+// scrolls in. The two say how far down the area stands, as of the last paint.
+// `heard(kind, at, e, cx)` is called at every such event: `kind` is 'wheel', 'move',
+// 'press' or 'release'; `at` is { top, total, viewH, dy }: px from the content's top down
+// to the area's top edge, px of content, the area's height, and what a wheel event turns
+// by (up is positive; the area has not turned yet: `top` is where it was before). Null
+// when the event did not say: it was over something that floats above the area.
+// A drag of the scrollbar says nothing while it lasts, and what the pane draws meanwhile
+// would take the thumb out of the hand that holds it. Its press is heard as one outside
+// an element that lies along the area's right edge (`grabs`): `kind` is 'grab' then, and
+// `at` null.
+// What comes back are the handlers: `holds` for the area itself, `says(kind)` for the
+// element around it, `grabs` for the one along the edge (`ported` puts them on all three;
+// the conversation, whose elements hear more than this, puts them there itself).
+export const SCROLLBAR = 16; // px at the right edge of a scroll area that are its scrollbar
+export function porter(heard) {
+  let content = null;
+  return {
+    grabs: (e, cx) => {
+      const edge = e?.bounds;
+      const p = e?.position;
+      if (!edge || !p) return;
+      const right = edge.x + edge.width;
+      if (p.x <= right - SCROLLBAR || p.x > right) return;
+      if (p.y >= edge.y && p.y <= edge.y + edge.height) heard('grab', null, e, cx);
+    },
+    holds: e => {
+      content = e?.bounds ?? null;
+    },
+    says: kind => (e, cx) => {
+      const inner = content;
+      content = null;
+      const box = e?.bounds;
+      const at =
+        inner && box
+          ? { top: box.y - inner.y, total: inner.height, viewH: box.height, dy: e.delta?.y ?? 0 }
+          : null;
+      heard(kind, at, e, cx);
+    },
+  };
+}
+
+// A scroll area (`area`, with what it holds) in an element around it (named `name`), which
+// says where the area stands at every pointer event over it (`porter`): the wheel, a
+// move, a press, and the button let go, which is how a drag of the scrollbar ends. How
+// one begins is heard by an element of no width along the right edge.
+export function ported(name, area, heard) {
+  const { holds, says, grabs } = porter(heard);
+  return div()
+    .id(name)
+    .relative()
+    .w_full()
+    .on_scroll_wheel(says('wheel'))
+    .on_mouse_move(says('move'))
+    .on_mouse_down('left', says('press'))
+    .on_mouse_up('left', says('release'))
+    .child(
+      area
+        .on_scroll_wheel(holds)
+        .on_mouse_move(holds)
+        .on_mouse_down('left', holds)
+        .on_mouse_up('left', holds)
+    )
+    .child(
+      div().id(`${name}:edge`).absolute().top(0).right(0).w(0).h_full().on_mouse_down_out(grabs)
+    );
+}
+
+// An element as a scroll area no taller than `room`. The kit's scroll area scrolls only
+// with a height of its own and no cap as well (one that is merely capped cuts what is
+// below, and the wheel does nothing: LOG.md): one whose inside is taller than the room
+// (`tall`: its caller measures that) gets the room as its height, and no other gets one.
+export const roomy = (el, room, tall) =>
+  el
+    .when(tall, e => e.h(room))
+    .when(!tall, e => e.max_h(room))
+    .overflow_y_scrollbar();
+
+// The keyboard to a field (anything with `focus()`: a native input, the text box): now,
+// and again a moment later. What is drawn or ends in between takes it away: the click
+// that asked for it ends on the pane around the field, and a field is drawn again in the
+// frame that follows. `still`: whether it is still wanted by then.
+export function focusSoon(cx, field, still = null) {
+  field.focus();
+  cx.timer.after(40, () => {
+    if (!still || still()) field.focus();
+  });
+}
+
 // A fold is opened or closed under the person's hand: kept where the folds are, the view
 // stays where it is (the pane's `userScrolled`), and what the click belongs to draws again.
 // `apart`: what folds is no part of the conversation (a card's box, which scrolls by

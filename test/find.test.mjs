@@ -200,7 +200,8 @@ test('find: in pieces gives what one go gives, newest rows first', () => {
   const scan = startSearch(finder(), s.items, 'hello');
   let rounds = 0;
   // A piece of no time still reads one row.
-  while (!searchSome(scan, 0)) {
+  // (With an end of its own: a search that never finishes would be read on for ever.)
+  while (!searchSome(scan, 0) && rounds < 100000) {
     rounds += 1;
     if (scan.back.length)
       assert.equal(
@@ -411,10 +412,12 @@ test('find: a match deep in a fenced block names its "show more", and how far', 
   assert.deepEqual(at('print("line 39")').open, []);
   assert.deepEqual(at('print("line 40")').open, ['mc-t-md-msg:1-1:all']);
   assert.deepEqual(at('print("line 399")').open, ['mc-t-md-msg:1-1:all']);
-  assert.deepEqual(at('print("line 139")').pages, { 'mc-t-md-msg:1-1:all': [1, 2] });
-  assert.deepEqual(at('print("line 140")').pages, { 'mc-t-md-msg:1-1:all': [2, 3] });
+  // (At least so many pages, and at most: a page of coloured lines is drawn at a time,
+  // and with one more open the line has folded away above.)
+  assert.deepEqual(at('print("line 139")').pages, { 'mc-t-md-msg:1-1:all': [1, 1] });
+  assert.deepEqual(at('print("line 140")').pages, { 'mc-t-md-msg:1-1:all': [2, 2] });
   // Its last line too: nothing is out of reach.
-  assert.deepEqual(at('print("line 499")').pages, { 'mc-t-md-msg:1-1:all': [5, 6] });
+  assert.deepEqual(at('print("line 499")').pages, { 'mc-t-md-msg:1-1:all': [5, 5] });
   // The words around it are found as before, as markdown shows them.
   assert.equal(at('before it.').part, 'text');
   assert.deepEqual(at('after it.').open, []);

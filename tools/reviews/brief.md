@@ -26,7 +26,9 @@ reached over ssh (or on the Mac itself).
     `markdown.js`, `highlight.js`, `mermaid*.js`, `states.js`, `notes.js`, `ui.js`,
     `transport.js` (talking to the daemon: `Session.ask` / `Session.far`), `keyboard.js`
     (where the keyboard is, for one pane: the one place every key rule asks), `quote.js`
-    (quote into the box).
+    (quote into the box), `kept.js` (what outlives a pane: which conversation a tab has
+    and the person's choices in the app's shared state, the draft, pastes and a message on
+    its way one file each; the app's own storage for a mod loses writes, see LOG.md).
   - `agent.js` + `standin.js` (+ `agentkeys.js`, `agentswitch.js`, `agentlists.js`,
     `agentabsent.js`): the pane as one of Herdr's agents. Herdr lists a terminal
     as an agent, and a mod pane is none, so each pane keeps a small stand-in terminal (a

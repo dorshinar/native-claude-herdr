@@ -139,6 +139,9 @@ class StandIn:
         self.working = False  # a turn is under way
         self.at_close = None  # how much it had been told when its input closed
         self.closed = threading.Event()  # its input was closed
+        self.polls = 0  # how often the daemon asked whether it still runs (it does at each round of a wait)
+        self.open_when_heard = None  # whether its input was still open when it said that it heard a stop
+        self.open_when_over = None  # … and when the turn told to stop said that it was over
         self.done = threading.Event()
         out, self.mouth = os.pipe()
         err, self.err = os.pipe()
@@ -159,14 +162,18 @@ class StandIn:
 
     def stops(self, message):
         """Told to stop it says that it heard; a turn under way ends, and says so."""
+        self.open_when_heard = not self.closed.is_set()
         self.says({"type": "control_response", "response": {"subtype": "success", "request_id": message["request_id"], "response": {}}})
         if self.working:
             self.working = False
-            over = {"type": "result", "subtype": "error_during_execution", "is_error": True}
             if self.turn_ends is None:
-                self.says(over)
+                self.over()
             else:
-                threading.Thread(target=lambda: self.turn_ends.wait(5) and self.says(over), daemon=True).start()
+                threading.Thread(target=lambda: self.turn_ends.wait(5) and self.over(), daemon=True).start()
+
+    def over(self):
+        self.open_when_over = not self.closed.is_set()
+        self.says({"type": "result", "subtype": "error_during_execution", "is_error": True})
 
     def flush(self):
         pass
@@ -189,6 +196,7 @@ class StandIn:
             self.done.set()
 
     def poll(self):
+        self.polls += 1
         return self.code
 
     def wait(self, timeout=None):
@@ -954,12 +962,22 @@ class StartingOver(unittest.TestCase):
         d.handle({"op": "user", "text": "work", "uuid": "t1"})
         self.assertEqual(d.state, "running")
         claude.turn_ends = threading.Event()
-        again = threading.Thread(target=d.handle, args=({"op": "restart", "resume": False},))
-        again.start()
-        self.assertTrue(until(lambda: claude.asked("interrupt")))
-        self.assertFalse(claude.closed.wait(0.05))  # it heard, but the turn is not over yet
-        claude.turn_ends.set()
-        again.join(5)
+        # (The turn's end is what the daemon waits for here, not its patience with one
+        # that does not end: on a busy machine five seconds can pass in the test's own steps.)
+        with mock.patch.object(bridge, "TURN_END_S", 60):
+            again = threading.Thread(target=d.handle, args=({"op": "restart", "resume": False},))
+            again.start()
+            self.assertTrue(until(lambda: claude.asked("interrupt")))
+            # It heard, but the turn is not over yet. Not "nothing closed for a moment": the
+            # daemon went round its wait several times (each round asks whether Claude Code
+            # still runs) and the input is open.
+            self.assertTrue(until(lambda: claude.open_when_heard is not None))
+            rounds = claude.polls
+            self.assertTrue(until(lambda: claude.polls >= rounds + 3))
+            self.assertFalse(claude.closed.is_set())
+            claude.turn_ends.set()
+            again.join(20)
+        self.assertEqual((claude.open_when_heard, claude.open_when_over), (True, True))
         told = [m["request"]["subtype"] for m in claude.got if m.get("type") == "control_request"]
         self.assertEqual(told[-1], "interrupt")
         self.assertTrue(claude.closed.is_set())
@@ -979,12 +997,20 @@ class StartingOver(unittest.TestCase):
         answer_to(d, claude, "initialize", {"session_state": "idle"})
         self.assertEqual(d.state, "idle")
         claude.hears = threading.Event()
-        ending = threading.Thread(target=d.kill_claude)
-        ending.start()
-        self.assertTrue(until(lambda: claude.asked("interrupt")))
-        self.assertFalse(claude.closed.wait(0.05))  # not before it has heard
-        claude.hears.set()
-        ending.join(5)
+        # (That it heard is what the daemon waits for here, not its half second of
+        # patience with one that says nothing: a busy machine can take that long.)
+        with mock.patch.object(bridge, "HEARD_S", 60):
+            ending = threading.Thread(target=d.kill_claude)
+            ending.start()
+            self.assertTrue(until(lambda: claude.asked("interrupt")))
+            # Not before it has heard: the daemon went round its wait several times (each
+            # round asks whether Claude Code still runs) and the input is open.
+            rounds = claude.polls
+            self.assertTrue(until(lambda: claude.polls >= rounds + 3))
+            self.assertFalse(claude.closed.is_set())
+            claude.hears.set()
+            ending.join(20)
+        self.assertIs(claude.open_when_heard, True)
         self.assertTrue(claude.closed.is_set())
         self.assertEqual(claude.got[claude.at_close - 1]["request"]["subtype"], "interrupt")
         # What the daemon asked for itself is not the pane's to read.

@@ -90,7 +90,8 @@ test('every line of a long command can be read on the card, a page at a time', a
   assert.equal(pane.can('before'), false);
   let pages = 1;
   let most = 0;
-  while (pane.can('more')) {
+  // (With an end of its own: a card that never runs out of pages would turn them for ever.)
+  while (pane.can('more') && pages < 5000) {
     await pane.press('more');
     pages += 1;
     read();

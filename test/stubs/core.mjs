@@ -51,6 +51,7 @@ const parentOf = (node, id) => {
 };
 
 const realNow = Date.now;
+const STILL = 200; // timers run at one moment before `advance` gives up (the suite's most: 5)
 
 class World {
   constructor() {
@@ -327,11 +328,16 @@ class World {
     const end = this.now + ms;
     while (this.now < end) {
       const target = Math.min(end, this.now + step);
+      let still = 0; // timers run since the clock last moved
       for (;;) {
         const due = this.timers
           .filter(t => t.at <= target)
           .sort((a, b) => a.at - b.at)[0];
         if (!due) break;
+        // A timer of no delay that sets itself again would keep this going for ever.
+        still = due.at > this.now ? 1 : still + 1;
+        if (still > STILL)
+          throw new Error('the agent never stops asking its clock: a timer of no delay is set again every time it runs');
         this.timers.splice(this.timers.indexOf(due), 1);
         this.now = Math.max(this.now, due.at);
         due.fn(due.cx);

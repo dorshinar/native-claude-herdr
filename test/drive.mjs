@@ -26,6 +26,7 @@ const WIDTH = 800;
 export const LONG = 600;
 export const SHORT = 10;
 const WHOLE_MS = 70; // how long the short pass lasts
+const STILL = 200; // timers run at one moment before `due` gives up (the suite's most: 14)
 
 // The kit's scroll area, as a probe in the sandbox showed it to be:
 // - it keeps its offset from the content's top when the content changes, and only pulls
@@ -182,12 +183,17 @@ export function drive(
   let held = []; // the nested views the pane's last frame holds
   const sizeWas = new Map(); // the height each child last said, by its id
 
+  // (A sheet over the conversation has a scroll area of its own, "Background work" its
+  // list: where that is sent is not the conversation's. The sheet is described after
+  // its veil is named.)
   const noteSent = calls => {
-    for (const [name, args] of calls)
+    for (const [name, args] of calls) {
+      if (name === 'id' && args[0] === `${key}-veil`) break;
       if (name === 'scroll_to_item') {
         sent.push(args[0]);
         asked.push(args[0]);
       }
+    }
   };
 
   // One frame, then the layout's part: the view goes where it was sent, and every child
@@ -313,12 +319,19 @@ export function drive(
     });
   }
 
-  // Timers that are due now, each followed by its frames.
+  // Timers that are due now, each followed by its frames. A timer of no delay that every
+  // frame sets again would keep this going for ever, and no time limit ends a loop that
+  // never waits (the whole suite hung on one): past STILL timers run with the clock
+  // standing still this throws, as `frames` does.
   function due(until) {
+    let still = 0; // timers run since the clock last moved
     for (;;) {
       timers.sort((a, b) => a.due - b.due);
       if (!timers.length || timers[0].due > until) return;
       const next = timers.shift();
+      still = next.due > clock ? 1 : still + 1;
+      if (still > STILL)
+        throw new Error('the pane never stops asking its clock: a timer of no delay is set again every time it runs');
       clock = Math.max(clock, next.due);
       next.f(cx);
       frames();

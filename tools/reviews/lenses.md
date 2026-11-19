@@ -39,12 +39,13 @@ code: the next pass reviews it like any other.
   give the same rows; rows drawn while a tool's input still streams (every `input.*` may be
   missing); notices shown twice or never; maps that only grow; cache keys.
 - **bugs-pane**: `mod/main.js`, `mod/keyboard.js`, `mod/scroll.js`, `mod/composer.js`, `mod/input.js`,
-  `mod/find.js`, `mod/findbar.js`, `mod/asks.js`, `mod/sheets.js`: redraw loops, rows as retained views
+  `mod/find.js`, `mod/findbar.js`, `mod/asks.js`, `mod/sheets.js`, `mod/kept.js`, `mod/quote.js`: redraw loops, rows as retained views
   (`mod/rowviews.js`: a row not drawn again when it should be, a released view mounted, views
   that pile up), the scroll state as a
   whole (stuck away from the end, yanked while reading), find and prompt search, cards and
   keys (can anything but the person's own key approve), drafts lost or sent by mistake,
-  acting on the wrong pane.
+  acting on the wrong pane, a tab taking another tab's conversation or a new one (what is
+  kept across a reload and a restart of the app), the clipboard and the copy key.
 - **agent**: `mod/agent.js`, `mod/standin.js`, `mod/agentkeys.js`, `mod/agentswitch.js`,
   `mod/agentlists.js`, `mod/agentabsent.js` and their lines in `main.js`: the pane as
   one of Herdr's agents through a stand-in terminal and a block written into the layout

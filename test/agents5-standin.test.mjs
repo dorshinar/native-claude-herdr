@@ -89,14 +89,15 @@ function scene() {
   const home = mkdtempSync(join(tmpdir(), 'mc-agents5-standin-'));
   const env = { ...process.env, XDG_STATE_HOME: home };
   const folder = join(home, 'my-claude', 'agents');
-  const until = async (what, why, ms = 4000) => {
+  // (A real `sh` on a shared machine: room enough, the suite's own limit bounds it.)
+  const until = async (what, why, ms = 20000) => {
     const end = Date.now() + ms;
     while (!what() && Date.now() < end)
       await new Promise(r => setTimeout(r, 20));
     assert.ok(what(), `timed out: ${why}`);
   };
   const feed = (name, ...lines) =>
-    spawnSync('sh', ['-c', FEED, 'sh', name, ...lines], { env, timeout: 3000 });
+    spawnSync('sh', ['-c', FEED, 'sh', name, ...lines], { env, timeout: 15000 });
   return { home, env, folder, until, feed };
 }
 

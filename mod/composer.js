@@ -58,7 +58,7 @@ import {
 import { autoOff, isBusy, modelInUse, shownMode } from './store.js';
 import { ansiRuns } from './tools.js';
 import { upload } from './transport.js';
-import { MOD, SIZE, alpha, icon } from './ui.js';
+import { MOD, SIZE, alpha, focusSoon, icon } from './ui.js';
 
 const ROWS = 8; // rows of a list before it scrolls
 const MAX_ROWS = 14; // rows the box grows to
@@ -698,8 +698,7 @@ export class Composer {
     this.picks.forget();
     this.picker = null;
     this.loadPrompts(cx);
-    this.focus();
-    cx.timer.after(40, () => this.focus());
+    focusSoon(cx, this);
     cx.notify();
   }
 
@@ -708,9 +707,8 @@ export class Composer {
     if (!this.search) return;
     this.search = null;
     if (focus) {
-      this.focus();
       // The box is drawn again in the frame that follows.
-      cx.timer.after(40, () => this.focus());
+      focusSoon(cx, this);
     }
     cx.notify();
   }

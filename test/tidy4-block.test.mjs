@@ -11,7 +11,7 @@ import { fakePane } from './stubs/pane.mjs';
 import { elements, ids, texts, theme } from './stubs/tree.mjs';
 
 const { div } = await import('gpui-kit');
-const { pagedBlock, sliceOf } = await import('../mod/transcript.js');
+const { pagedBlock, rowBudget, sliceOf } = await import('../mod/transcript.js');
 const { CAPS } = await import('../mod/rowparts.js');
 
 const pane = (over = {}) => fakePane({ t: theme, ...over });
@@ -83,7 +83,12 @@ test('block: paged past what is drawn at once, the line over the lines brings th
   assert.ok(got.page.start > 0, 'its first lines folded away');
   assert.equal(got.page.shown - got.page.start <= CAPS.window, true);
   const boxes = ids(el).filter(id => id.startsWith('k-b:all:page:'));
-  assert.ok(boxes.length >= 2, `a page to a box: ${boxes}`);
+  assert.deepEqual(boxes, ['k-b:all:page:12'], 'a page to a box');
+  // (A block whose window is more than a page: each page drawn in a box of its own.)
+  assert.deepEqual(
+    ids(block(v, 5000, { window: 2 * CAPS.page }).el).filter(id => id.startsWith('k-b:all:page:')),
+    ['k-b:all:page:11', 'k-b:all:page:12']
+  );
   // Each box says how tall the layout made it: kept for when it folds away.
   const [first] = elements(el).filter(e =>
     e.calls.some(([n, a]) => n === 'id' && a[0] === boxes[0])
@@ -152,7 +157,9 @@ test('block: its own box, and the paging lines in the warning colour, where it i
 });
 
 test('block: one the row could not pay for is only the line that shows it', () => {
-  const v = pane({ budget: { left: 0 } });
+  const budget = rowBudget();
+  budget.pay(CAPS.row);
+  const v = pane({ budget });
   const { el, got } = block(v, 1000, { head: true, bare: true });
   assert.equal(got.bodies, 0, 'nothing of it is drawn');
   assert.deepEqual(got.order, []);

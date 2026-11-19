@@ -188,7 +188,7 @@ test('ghost: the draft that is kept is the text, never the words after it', asyn
     assert.deepEqual(ghost(), ['/cd ', '<folder>']);
     c.saveDraft();
     // (A pane under `herdr-app check` saves nothing: the test's is not.)
-    assert.equal(kept.get('draft:t') ?? '/cd ', '/cd ');
+    assert.equal(kept.get('draft:t'), '/cd ');
     assert.equal(c.input.value(), '/cd ');
   } finally {
     kept.end();

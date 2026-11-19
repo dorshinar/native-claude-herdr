@@ -284,7 +284,7 @@ class ASessionThatWakesByItself(unittest.TestCase):
     def at_rest(self, d, slot):
         """Whether the daemon would be put to sleep after an hour unread, and whether a newer build replaces it."""
         reply, told = tb.Replace().ensure(slot + "-e", dict(d.meta(), file="/somewhere/bridge_0123.py"))
-        return bridge.should_reap(3600, d.state, d.pending, d.background, d.scheduled), told == ["status", "stop"]
+        return bridge.should_reap(3600, d.state, d.pending, d.background, d.wakes.scheduled), told == ["status", "stop"]
 
     def a_turn(self, talk, *said):
         talk.begins()
@@ -296,32 +296,32 @@ class ASessionThatWakesByItself(unittest.TestCase):
         talk = t4.Talk("d7g3a")
         d = talk.d
         talk.turn()
-        self.assertEqual((d.scheduled, d.meta()["scheduled"], self.at_rest(d, "d7g3a")), (False, False, (True, True)))
+        self.assertEqual((d.wakes.scheduled, d.meta()["scheduled"], self.at_rest(d, "d7g3a")), (False, False, (True, True)))
         at = bridge.now_ms() + 71000
         self.a_turn(talk, call("ScheduleWakeup", "toolu_w1", delaySeconds=60, reason="again in a minute", prompt="/loop check"),
                     answered("toolu_w1", {"scheduledFor": at, "clampedDelaySeconds": 60, "wasClamped": False}))
-        self.assertEqual((d.scheduled, d.meta()["scheduled"], self.at_rest(d, "d7g3a")), (True, True, (False, False)))
+        self.assertEqual((d.wakes.scheduled, d.meta()["scheduled"], self.at_rest(d, "d7g3a")), (True, True, (False, False)))
         # The wake-up comes, and its turn sets the next one.
         talk.says(woke("loop_wakeup", scheduled_for=at))
         later = at + 60000
         self.a_turn(talk, call("ScheduleWakeup", "toolu_w2", delaySeconds=60, reason="once more", prompt="/loop check"),
                     answered("toolu_w2", {"scheduledFor": later, "clampedDelaySeconds": 60, "wasClamped": False}))
-        self.assertEqual((d.scheduled, self.at_rest(d, "d7g3a")), (True, (False, False)))
+        self.assertEqual((d.wakes.scheduled, self.at_rest(d, "d7g3a")), (True, (False, False)))
         # "End loop".
         talk.says(woke("loop_wakeup", scheduled_for=later))
         self.a_turn(talk, call("ScheduleWakeup", "toolu_w3", stop=True),
                     answered("toolu_w3", {"scheduledFor": 0, "clampedDelaySeconds": 0, "wasClamped": False, "stopped": True, "cancelledWakeups": 0}))
-        self.assertEqual((d.scheduled, d.meta()["scheduled"], self.at_rest(d, "d7g3a")), (False, False, (True, True)))
+        self.assertEqual((d.wakes.scheduled, d.meta()["scheduled"], self.at_rest(d, "d7g3a")), (False, False, (True, True)))
 
     def test_a_wake_up_whose_turn_sets_no_other_was_the_loops_last(self):
         d, _ = tb.running("d7g3b")
         at = bridge.now_ms() + 71000
         d.on_message(call("ScheduleWakeup", "toolu_w1", delaySeconds=60))
-        self.assertFalse(d.scheduled)  # (asked for, and not answered yet: Claude Code may refuse it)
+        self.assertFalse(d.wakes.scheduled)  # (asked for, and not answered yet: Claude Code may refuse it)
         d.on_message(answered("toolu_w1", {"scheduledFor": at, "clampedDelaySeconds": 60, "wasClamped": False}))
-        self.assertTrue(d.scheduled)
+        self.assertTrue(d.wakes.scheduled)
         d.on_message(woke("loop_wakeup", scheduled_for=at))
-        self.assertFalse(d.scheduled)
+        self.assertFalse(d.wakes.scheduled)
 
     def test_a_wake_up_set_for_another_time_meanwhile_still_stands(self):
         # (While the first one waited in the queue a turn set a newer one: see the protocol's `scheduled_for`.)
@@ -331,9 +331,9 @@ class ASessionThatWakesByItself(unittest.TestCase):
             d.on_message(call("ScheduleWakeup", "toolu_w%d" % n, delaySeconds=60))
             d.on_message(answered("toolu_w%d" % n, {"scheduledFor": when, "clampedDelaySeconds": 60, "wasClamped": False}))
         d.on_message(woke("loop_wakeup", scheduled_for=at))
-        self.assertTrue(d.scheduled)
+        self.assertTrue(d.wakes.scheduled)
         d.on_message(woke("loop_wakeup", scheduled_for=at + 600000))
-        self.assertFalse(d.scheduled)
+        self.assertFalse(d.wakes.scheduled)
 
     def test_a_wake_up_that_does_not_come_is_not_waited_for_for_good(self):
         d, _ = tb.running("d7g3d")
@@ -341,9 +341,9 @@ class ASessionThatWakesByItself(unittest.TestCase):
         d.on_message(call("ScheduleWakeup", "toolu_w1", delaySeconds=60))
         d.on_message(answered("toolu_w1", {"scheduledFor": at, "clampedDelaySeconds": 60, "wasClamped": False}))
         with mock.patch.object(bridge, "now_ms", lambda: at + bridge.WAKE_LATE_S * 1000 - 1000):
-            self.assertTrue(d.scheduled)
+            self.assertTrue(d.wakes.scheduled)
         with mock.patch.object(bridge, "now_ms", lambda: at + bridge.WAKE_LATE_S * 1000 + 1000):
-            self.assertEqual((d.scheduled, d.meta()["scheduled"]), (False, False))
+            self.assertEqual((d.wakes.scheduled, d.meta()["scheduled"]), (False, False))
 
     def test_a_call_that_scheduled_nothing_holds_nothing(self):
         d, _ = tb.running("d7g3e")
@@ -357,21 +357,21 @@ class ASessionThatWakesByItself(unittest.TestCase):
         # Another tool's answer that happens to have such members.
         d.on_message(call("Bash", "toolu_b1", command="echo"))
         d.on_message(answered("toolu_b1", {"scheduledFor": bridge.now_ms() + 71000, "id": "x", "recurring": True}))
-        self.assertEqual((d.scheduled, d.wakes), (False, {}))
+        self.assertEqual((d.wakes.scheduled, d.wakes.until), (False, {}))
 
     def test_a_schedule_holds_the_daemon_until_it_is_cancelled(self):
         d, _ = tb.running("d7g3f")
         d.on_message(call("CronCreate", "toolu_c1", cron="*/5 * * * *", prompt="check"))
         d.on_message(answered("toolu_c1", {"id": "ab12cd34", "humanSchedule": "every 5 minutes", "recurring": True, "durable": False}))
-        self.assertTrue(d.scheduled)
+        self.assertTrue(d.wakes.scheduled)
         # It comes, again and again.
         d.on_message(woke("schedule_wakeup"))
-        self.assertTrue(d.scheduled)
+        self.assertTrue(d.wakes.scheduled)
         # Cancelling another one leaves it; cancelling it ends it.
         for n, (cron, still) in enumerate((("ffffffff", True), ("ab12cd34", False))):
             d.on_message(call("CronDelete", "toolu_d%d" % n, id=cron))
             d.on_message(answered("toolu_d%d" % n, {"id": cron}))
-            self.assertEqual(d.scheduled, still, cron)
+            self.assertEqual(d.wakes.scheduled, still, cron)
 
     def test_a_loop_ended_by_cancelling_its_wake_up_holds_nothing_more(self):
         # (5M4. The answer to a CronDelete that ended the loop's next wake-up says so,
@@ -381,24 +381,24 @@ class ASessionThatWakesByItself(unittest.TestCase):
         at = bridge.now_ms() + 71000
         d.on_message(call("ScheduleWakeup", "toolu_w1", delaySeconds=60))
         d.on_message(answered("toolu_w1", {"scheduledFor": at, "clampedDelaySeconds": 60, "wasClamped": False}))
-        self.assertEqual((d.scheduled, self.at_rest(d, "t8m4a")), (True, (False, False)))
+        self.assertEqual((d.wakes.scheduled, self.at_rest(d, "t8m4a")), (True, (False, False)))
         # Cancelling a schedule that is not the loop's leaves the loop's wake-up.
         d.on_message(call("CronDelete", "toolu_d0", id="ffffffff"))
         d.on_message(answered("toolu_d0", {"id": "ffffffff"}))
-        self.assertEqual((d.scheduled, sorted(d.wakes)), (True, ["loop"]))
+        self.assertEqual((d.wakes.scheduled, sorted(d.wakes.until)), (True, ["loop"]))
         d.on_message(call("CronDelete", "toolu_d1", id="1c1c1c1c"))
         d.on_message(answered("toolu_d1", {"id": "1c1c1c1c", "endedLoopWakeup": True}))
-        self.assertEqual((d.scheduled, d.wakes, d.meta()["scheduled"], self.at_rest(d, "t8m4a")), (False, {}, False, (True, True)))
+        self.assertEqual((d.wakes.scheduled, d.wakes.until, d.meta()["scheduled"], self.at_rest(d, "t8m4a")), (False, {}, False, (True, True)))
 
     def test_a_schedule_for_one_time_is_over_once_it_came(self):
         d, _ = tb.running("d7g3g")
         at = bridge.now_ms() + 30000
         d.on_message(call("CronCreate", "toolu_c1", cron="30 14 28 2 *", prompt="remind me", recurring=False))
         d.on_message(answered("toolu_c1", {"id": "0a0a0a0a", "humanSchedule": "Feb 28 at 2:30pm", "recurring": False, "nextFireAt": at}))
-        self.assertTrue(d.scheduled)
+        self.assertTrue(d.wakes.scheduled)
         with mock.patch.object(bridge, "now_ms", lambda: at + 500):
             d.on_message(woke("schedule_wakeup"))
-            self.assertFalse(d.scheduled)
+            self.assertFalse(d.wakes.scheduled)
 
     def test_the_list_of_schedules_is_what_stands(self):
         d, _ = tb.running("d7g3h")
@@ -406,10 +406,10 @@ class ASessionThatWakesByItself(unittest.TestCase):
         d.on_message(answered("toolu_c1", {"id": "ab12cd34", "humanSchedule": "every 5 minutes", "recurring": True}))
         d.on_message(call("CronList", "toolu_l1"))
         d.on_message(answered("toolu_l1", {"jobs": [{"id": "77777777", "cron": "0 9 * * *", "humanSchedule": "daily", "prompt": "p", "recurring": True}]}))
-        self.assertEqual((d.scheduled, sorted(d.wakes)), (True, ["77777777"]))
+        self.assertEqual((d.wakes.scheduled, sorted(d.wakes.until)), (True, ["77777777"]))
         d.on_message(call("CronList", "toolu_l2"))
         d.on_message(answered("toolu_l2", {"jobs": []}))
-        self.assertEqual((d.scheduled, d.wakes), (False, {}))
+        self.assertEqual((d.wakes.scheduled, d.wakes.until), (False, {}))
 
     def test_a_schedule_nobody_told_this_daemon_of_holds_nothing(self):
         # (One the folder's file keeps, made in another conversation, or the one word
@@ -417,7 +417,7 @@ class ASessionThatWakesByItself(unittest.TestCase):
         # came; the conversation's own are known from its file: see test_daemon8, 4V2.)
         d, _ = tb.running("d7g3i")
         d.on_message(woke("schedule_wakeup"))
-        self.assertFalse(d.scheduled)
+        self.assertFalse(d.wakes.scheduled)
 
     def test_a_new_claude_code_has_no_schedule(self):
         d, _ = tb.running("d7g3j")
@@ -426,7 +426,7 @@ class ASessionThatWakesByItself(unittest.TestCase):
         d.on_message(call("ScheduleWakeup", "toolu_w1", delaySeconds=60))
         d.started[-1].working = False
         self.assertEqual(d.handle({"op": "restart", "resume": False, "reason": "clear"})["ok"], True)
-        self.assertEqual((d.scheduled, d.wakes, d.wake_calls), (False, {}, {}))
+        self.assertEqual((d.wakes.scheduled, d.wakes.until, d.wakes.calls), (False, {}, {}))
 
 
 class TheFolderWhenTheLogStartsOver(unittest.TestCase):

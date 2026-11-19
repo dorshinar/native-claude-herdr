@@ -23,7 +23,7 @@ class APaneThatClosedAndCameBack(unittest.TestCase):
     of thirty. The pane's next command is the pane, back: thirty again (5M6)."""
 
     def rests(self, d, quiet):
-        return bridge.should_reap(quiet, d.state, d.pending, d.background, d.scheduled, d.detached_at)
+        return bridge.should_reap(quiet, d.state, d.pending, d.background, d.wakes.scheduled, d.detached_at)
 
     def test_its_next_command_gives_the_daemon_its_half_hour_again(self):
         d, _ = tb.running("t8m6a")
@@ -237,10 +237,10 @@ class WhatASessionStillWakesFor(unittest.TestCase):
         at = bridge.now_ms() + 71000
         d.on_message(t7.call("ScheduleWakeup", "toolu_w1", delaySeconds=60))
         d.on_message(t7.answered("toolu_w1", {"scheduledFor": at, "clampedDelaySeconds": 60, "wasClamped": False}))
-        self.assertTrue(d.scheduled)
+        self.assertTrue(d.wakes.scheduled)
         d.on_message(t7.call("ScheduleWakeup", "toolu_w2", stop=True))
         d.on_message(t7.answered("toolu_w2", {"scheduledFor": at, "stopped": True, "cancelledWakeups": 1}))
-        self.assertEqual((d.scheduled, d.wakes), (False, {}))
+        self.assertEqual((d.wakes.scheduled, d.wakes.until), (False, {}))
 
     def test_a_schedules_turn_that_begins_a_little_early_ends_the_one_for_that_time_and_no_other(self):
         d, _ = tb.running("t8w5a")
@@ -248,11 +248,11 @@ class WhatASessionStillWakesFor(unittest.TestCase):
         for n, at in enumerate((soon, later)):
             d.on_message(t7.call("CronCreate", "toolu_c%d" % n, cron="30 14 28 2 *", prompt="remind me", recurring=False))
             d.on_message(t7.answered("toolu_c%d" % n, {"id": "0a0a0a0%d" % n, "humanSchedule": "once", "recurring": False, "nextFireAt": at}))
-        self.assertEqual(sorted(d.wakes), ["0a0a0a00", "0a0a0a01"])
+        self.assertEqual(sorted(d.wakes.until), ["0a0a0a00", "0a0a0a01"])
         # Its turn begins half a minute before the time it named: that one is over, the
         # one for ten minutes from now stands.
         d.on_message(t7.woke("schedule_wakeup"))
-        self.assertEqual((sorted(d.wakes), d.scheduled), (["0a0a0a01"], True))
+        self.assertEqual((sorted(d.wakes.until), d.wakes.scheduled), (["0a0a0a01"], True))
 
 
 def end(pid):

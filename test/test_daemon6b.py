@@ -5,6 +5,7 @@ trust told once, and the daemon's words.
 Run: python3 -m unittest discover -s test -p 'test_*.py'
 """
 import json
+import operator
 import os
 import socket
 import subprocess
@@ -653,17 +654,22 @@ class WhatTheDaemonKnowsOfOneProcess(unittest.TestCase):
 
     # Each with something a process before could have left in it.
     LEFT = {"capabilities": ("interrupt_send_now_v1",), "pending": {"q1": "can_use_tool"}, "defaulted": "auto", "exit": {"code": 1},
-            "branch": "main", "background": 2, "wakes": {"loop": 4102444800000}, "wake_calls": {"toolu_1": "CronCreate"}, "cost": 1.5, "compacted": True,
+            "branch": "main", "background": 2, "wakes.until": {"loop": 4102444800000}, "wakes.calls": {"toolu_1": "CronCreate"}, "cost": 1.5, "compacted": True,
             "asked": {"q1": {"command": "ls"}}, "elsewhere": "in a terminal",
             "held_by": "terminal", "at_rest": True, "tells_state": True, "said": [("u1", {"type": "x"}, 1)], "said_since_model": True,
             "state": "requires_action"}
+
+    @staticmethod
+    def field(d, name):
+        """A field of the daemon's by its name (`wakes.until`: one of what it wakes for)."""
+        return operator.attrgetter(name)(d)
 
     def started(self, d, resume=None):
         """What the daemon held at the moment it started the next Claude Code."""
         held, launch = {}, d.launch
 
         def at_launch(argv, env):
-            held.update({name: getattr(d, name) for name in self.LEFT}, sent=dict(d.sent), up=d.up.is_set(), fresh=d.fresh)
+            held.update({name: self.field(d, name) for name in self.LEFT}, sent=dict(d.sent), up=d.up.is_set(), fresh=d.fresh)
             return launch(argv, env)
 
         d.launch = at_launch
@@ -673,22 +679,23 @@ class WhatTheDaemonKnowsOfOneProcess(unittest.TestCase):
 
     def test_a_daemon_that_was_just_made_knows_nothing_of_any(self):
         d = tb.a_daemon("d6h8a")
-        self.assertEqual({name: getattr(d, name) for name in self.LEFT},
+        self.assertEqual({name: self.field(d, name) for name in self.LEFT},
                          dict({name: None for name in ("defaulted", "exit", "branch", "elsewhere", "held_by")}, capabilities=(), pending={},
-                              background=0, wakes={}, wake_calls={}, cost=0.0, compacted=False, asked={}, at_rest=False, tells_state=False, said=[], said_since_model=False,
-                              state="starting"))
+                              background=0, cost=0.0, compacted=False, asked={}, at_rest=False, tells_state=False, said=[], said_since_model=False,
+                              state="starting", **{"wakes.until": {}, "wakes.calls": {}}))
         self.assertEqual((d.spawns, d.sent, d.up.is_set(), d.fresh), (0, {}, False, False))
 
     def test_every_start_begins_as_a_daemon_that_was_just_made(self):
         new = tb.a_daemon("d6h8b")
         d = tb.a_daemon("d6h8c")
         for name, value in self.LEFT.items():
-            setattr(d, name, value)
+            whose, _, last = name.rpartition(".")
+            setattr(self.field(d, whose) if whose else d, last, value)
         d.up.set()
         waiting = bridge.Sent(None, False)  # a request the process before never answered, and somebody waits for
         d.sent = {"mc-0-1": waiting}
         held = self.started(d)
-        self.assertEqual({name: held[name] for name in self.LEFT}, {name: getattr(new, name) for name in self.LEFT})
+        self.assertEqual({name: held[name] for name in self.LEFT}, {name: self.field(new, name) for name in self.LEFT})
         self.assertEqual((held["sent"], waiting.answered.is_set(), held["up"], held["fresh"]), ({}, True, False, True))
         # The requests it is sent are named for it: the second Claude Code's, mc-2-….
         self.assertEqual((d.spawns, d.started[-1].asked("initialize")[0]["request_id"][:5]), (1, "mc-1-"))

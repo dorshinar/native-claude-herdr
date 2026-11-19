@@ -278,7 +278,7 @@ class BetweenTwoTurnsOfAQueue(unittest.TestCase):
         self.assertEqual((d.state, d.handle({"op": "status"})["meta"]["state"], told), ("running", "running", ["working"]))
         self.assertEqual(bridge.read_json(os.path.join(d.dir, "meta.json"))["state"], "running")
         # Nobody reads for an hour, the pane said it closed: it is not put to sleep.
-        self.assertFalse(bridge.should_reap(3600, d.state, d.pending, d.background, d.scheduled, time.time()))
+        self.assertFalse(bridge.should_reap(3600, d.state, d.pending, d.background, d.wakes.scheduled, time.time()))
         # A newer bridge file does not replace it under the queued turn.
         reply, asked = tb.Replace().ensure("d5z3a-e", dict(d.meta(), file="/somewhere/bridge_0123.py"))
         self.assertEqual((asked, reply["started"], reply["stale"]), (["status"], False, True))
@@ -296,7 +296,7 @@ class BetweenTwoTurnsOfAQueue(unittest.TestCase):
         talk.says({"type": "command_lifecycle", "command_uuid": "ahead", "state": "completed"},
                   {"type": "system", "subtype": "session_state_changed", "state": "idle"})
         self.assertEqual((d.state, d.at_rest, told), ("idle", True, ["working", "idle"]))
-        self.assertTrue(bridge.should_reap(3600, d.state, d.pending, d.background, d.scheduled, time.time()))
+        self.assertTrue(bridge.should_reap(3600, d.state, d.pending, d.background, d.wakes.scheduled, time.time()))
 
     def test_ended_between_them_the_turn_that_may_have_begun_is_waited_for(self):
         # (A daemon that took itself for idle gave an ending turn half a second.)

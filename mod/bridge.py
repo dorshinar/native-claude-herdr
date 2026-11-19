@@ -725,7 +725,7 @@ def schedule_word(e, content, calls):
     answer to a call that makes a schedule or ends one, as (the tool, what it gave, the
     command the call named: a loop's, see loop_command), or ("woke", None, None) where a
     loop's wake-up came. `calls`: such calls as the file has had so far and no answer
-    to, by their ids. (See Daemon.scheduled.)"""
+    to, by their ids. (See Wakes.scheduled.)"""
     if e.get("wakeupSource") == "loop_wakeup":
         return "woke", None, None
     for block in content if isinstance(content, list) else ():
@@ -749,7 +749,7 @@ def loop_command(block):
 def loop_left(pending, tool, result, prompt):
     """A loop's next wake-up as one more word on the schedules leaves it (see
     schedule_word): (the time it is set for, the loop's command), or None. `pending`:
-    how it stood before. The rules are Daemon.schedule_said's and Daemon.woke's, for a
+    how it stood before. The rules are Wakes.schedule_said's and Wakes.woke's, for a
     file read in order: a wake-up that came is over, and so is the loop unless its turn
     set another; an answer that is no such thing (the call failed) changes nothing.
     (Nor does a list of the schedules: the wake-up is in it under a number of its own.)"""
@@ -2720,6 +2720,139 @@ class Sent:
         self.answered = threading.Event()
 
 
+class Wakes:
+    """What one Claude Code is to wake for by itself, as the daemon heard of it: a loop's
+    next wake-up and the schedules that stand (see `scheduled`). Nothing is written or
+    asked here: the daemon tells it what Claude Code said, on the wire or in the file of
+    a conversation that is picked up, and asks it what holds. One Claude Code's: every
+    start has a new one (see Daemon.fresh_process)."""
+
+    def __init__(self):
+        # What this Claude Code is to wake for by itself (see `scheduled`): "loop", the next
+        # wake-up of a loop, or a schedule's id; each with the time (ms) it is waited for until.
+        self.until = {}
+        self.calls = {}  # the calls that make a schedule or end one and are not answered yet: id -> tool
+        self.loop_prompt = None  # the command the loop comes again with, as its last ScheduleWakeup call named it
+
+    @property
+    def scheduled(self):
+        """Whether the session wakes by itself: a loop's next wake-up is set, or a
+        schedule stands. Those live in Claude Code's process, so such a daemon is given a
+        day unread and is not replaced by a newer build. Told from what Claude Code says
+        on the wire (2.1.328; nothing there says "no schedule is left" in one word):
+        the answer to a ScheduleWakeup call names the time of the next wake-up
+        (`scheduledFor`) or says that the loop was ended (`stopped`); a wake-up that
+        comes says the time it was set for (`command_lifecycle`, `scheduled_for`), and
+        its turn sets the next one or the loop is over; the answers to CronCreate,
+        CronDelete and CronList name the schedules that stand. Each is waited for until
+        a time, and a little longer (WAKE_LATE_S): a wake-up that was set and never
+        comes holds nothing for good. (It was only ever set: after "End loop" the daemon
+        stayed for a day unread, and no newer build replaced it while its pane read.)
+
+        A Claude Code that picks a conversation up picks its schedules up with it, those
+        that "die when Claude exits" too (seen with 2.1.328: one came again after a
+        restart on the same conversation), and says nothing of them. So a start on a
+        conversation takes them from where Claude Code does: the answers to the same
+        calls in the session's file, each with the time the answer was given (see
+        Daemon.replay_history). The daemon knew none of them until the first wake-up, and was
+        put to sleep or replaced as if nothing stood.
+
+        Not a loop's next wake-up (ScheduleWakeup): that one is over with the Claude
+        Code that set it. Claude Code arms it again after a restart only from a note of
+        its own that its terminal's screen keeps, and a Claude Code without a terminal
+        (as the daemon runs it) keeps none: seen with 2.1.328, a wake-up set for
+        17:46:00 and a restart on the same conversation at 17:43:31, and nothing came.
+        Taken from the file, it held the daemon until ten minutes after its time for a
+        wake-up that was not coming. (Nor does such a Claude Code set a wake-up by
+        itself where a loop's turn set none, the "keepalive" of its terminal: seen
+        with CLAUDE_CODE_LOOP_KEEPALIVE=1, nothing was armed and nothing came twenty
+        minutes later. A loop whose turn sets no next wake-up is over.)"""
+        now = now_ms()
+        return any(now < until + WAKE_LATE_S * 1000 for until in list(self.until.values()))
+
+    def schedule_said(self, tool, result, at=None):
+        """What the answer to a call that makes a schedule or ends one says the session
+        will wake for. An answer that is no such thing (the call failed: its error's
+        words) changes nothing. `at`: when the answer was given, for one read from the
+        session's file (a schedule that comes again is ended seven days after it was
+        made, whenever the daemon hears of it)."""
+        if not isinstance(result, dict):
+            return
+        now = at or now_ms()
+        if tool == "ScheduleWakeup":
+            # The loop's next wake-up, by the time it is set for; or its end: `stopped`,
+            # or no time (Claude Code set none: the loop had grown too old).
+            if result.get("stopped") or not result.get("scheduledFor"):
+                self.until.pop("loop", None)
+            else:
+                self.until["loop"] = result["scheduledFor"]
+        elif tool == "CronCreate" and result.get("id"):
+            # One that comes again and again, until it is cancelled or Claude Code ends
+            # it; one for a single time, until that time (a day, where it names none).
+            self.until[result["id"]] = now + SCHEDULE_AGE_S * 1000 if result.get("recurring") else result.get("nextFireAt") or now + FORGOTTEN_S * 1000
+        elif tool == "CronDelete":
+            self.until.pop(result.get("id"), None)
+            if result.get("endedLoopWakeup"):
+                self.until.pop("loop", None)
+        elif tool == "CronList" and isinstance(result.get("jobs"), list):
+            # All that stands, a loop's wake-up among it. One that comes again keeps the
+            # time it had: the list does not say when it was made, and one that the
+            # daemon first hears of here was made seven days before at the most.
+            # The loop's wake-up is listed as a schedule for one time, under a number of
+            # its own and with the time it is set for (2.1.328): it stays the loop's.
+            # Under its number the daemon no longer knew it for a loop's, held on after
+            # the loop was ended, and said nothing when it went with Claude Code.
+            loop = self.until.get("loop")
+            listed = [job for job in result["jobs"] if isinstance(job, dict) and job.get("id")]
+            its = next((job["id"] for job in listed if loop and not job.get("recurring") and job.get("nextFireAt") == loop), None)
+            self.until = {job["id"]: (self.until.get(job["id"]) or now + SCHEDULE_AGE_S * 1000) if job.get("recurring")
+                          else job.get("nextFireAt") or now + FORGOTTEN_S * 1000
+                          for job in listed if job["id"] != its}
+            if its:
+                self.until["loop"] = loop
+
+    def woke(self, msg):
+        """Claude Code began a turn by itself (`command_lifecycle` with `wakeup_source`)."""
+        now = now_ms()
+        if msg.get("wakeup_source") == "loop_wakeup":
+            # The wake-up that was waited for: its turn sets the next one, and a turn
+            # that sets none was the loop's last. One that waited in the queue while a
+            # turn set a newer one names another time: the newer one still stands.
+            if msg.get("scheduled_for") in (None, self.until.get("loop")):
+                self.until.pop("loop", None)
+            return
+        # A schedule's turn. One for a single time is over with it; one that comes again
+        # stands. One the daemon knows nothing of holds nothing: the conversation's own
+        # are known from its file (see `scheduled`), so this is one the folder's file
+        # keeps (made in another conversation: it outlives a restart, by Claude Code's
+        # own word, and whoever runs in the folder next has it), or the one word about
+        # schedules that were missed. (It was believed for a day from each time it
+        # came: no newer build replaced the daemon meanwhile.)
+        for name in [name for name, until in self.until.items() if name != "loop" and until <= now + 60000]:
+            del self.until[name]
+
+    def calls_said(self, msg):
+        """A call that makes a schedule or ends one, and then its answer (see `scheduled`),
+        in a message of Claude's or in the answers it is given, as the wire says them."""
+        content = (msg.get("message") or {}).get("content")
+        for block in content if isinstance(content, list) else ():
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use" and block.get("name") in SCHEDULE_CALLS:
+                self.calls[block.get("id")] = block["name"]
+                if block["name"] == "ScheduleWakeup":
+                    self.loop_prompt = loop_command(block)
+                for old in list(self.calls)[:-50]:
+                    del self.calls[old]
+            elif block.get("type") == "tool_result" and block.get("tool_use_id") in self.calls:
+                self.schedule_said(self.calls.pop(block["tool_use_id"]), msg.get("tool_use_result"))
+
+    def loop_gone(self):
+        """The loop's next wake-up is not coming (see Daemon.loop_ended): it holds nothing
+        any more. Says the time it was set for, or None where none was waited for."""
+        return self.until.pop("loop", None)
+
+
 class Daemon:
     def __init__(self, slot, opts):
         self.slot = slot
@@ -2825,11 +2958,7 @@ class Daemon:
         self.defaulted = None  # a mode the daemon itself asked for, until Claude Code confirms it
         self.branch = None  # noted again: the pane starts over with each start
         self.background = 0  # background work is one process's: a new one has none
-        # What this Claude Code is to wake for by itself (see `scheduled`): "loop", the next
-        # wake-up of a loop, or a schedule's id; each with the time (ms) it is waited for until.
-        self.wakes = {}
-        self.wake_calls = {}  # the calls that make a schedule or end one and are not answered yet: id -> tool
-        self.loop_prompt = None  # the command the loop comes again with, as its last ScheduleWakeup call named it
+        self.wakes = Wakes()  # what this Claude Code is to wake for by itself (a loop, schedules)
         self.compacted = False  # the conversation was compacted since the context's size was last asked
         # What the session had cost when the daemon last heard: as its file says when it is
         # picked up (Claude Code goes on from that), then at each turn's end (see `result`).
@@ -2848,103 +2977,6 @@ class Daemon:
         self.said = []
         self.said_since_model = False  # an answer was written since the person last chose a model
 
-    @property
-    def scheduled(self):
-        """Whether the session wakes by itself: a loop's next wake-up is set, or a
-        schedule stands. Those live in Claude Code's process, so such a daemon is given a
-        day unread and is not replaced by a newer build. Told from what Claude Code says
-        on the wire (2.1.328; nothing there says "no schedule is left" in one word):
-        the answer to a ScheduleWakeup call names the time of the next wake-up
-        (`scheduledFor`) or says that the loop was ended (`stopped`); a wake-up that
-        comes says the time it was set for (`command_lifecycle`, `scheduled_for`), and
-        its turn sets the next one or the loop is over; the answers to CronCreate,
-        CronDelete and CronList name the schedules that stand. Each is waited for until
-        a time, and a little longer (WAKE_LATE_S): a wake-up that was set and never
-        comes holds nothing for good. (It was only ever set: after "End loop" the daemon
-        stayed for a day unread, and no newer build replaced it while its pane read.)
-
-        A Claude Code that picks a conversation up picks its schedules up with it, those
-        that "die when Claude exits" too (seen with 2.1.328: one came again after a
-        restart on the same conversation), and says nothing of them. So a start on a
-        conversation takes them from where Claude Code does: the answers to the same
-        calls in the session's file, each with the time the answer was given (see
-        replay_history). The daemon knew none of them until the first wake-up, and was
-        put to sleep or replaced as if nothing stood.
-
-        Not a loop's next wake-up (ScheduleWakeup): that one is over with the Claude
-        Code that set it. Claude Code arms it again after a restart only from a note of
-        its own that its terminal's screen keeps, and a Claude Code without a terminal
-        (as the daemon runs it) keeps none: seen with 2.1.328, a wake-up set for
-        17:46:00 and a restart on the same conversation at 17:43:31, and nothing came.
-        Taken from the file, it held the daemon until ten minutes after its time for a
-        wake-up that was not coming. (Nor does such a Claude Code set a wake-up by
-        itself where a loop's turn set none, the "keepalive" of its terminal: seen
-        with CLAUDE_CODE_LOOP_KEEPALIVE=1, nothing was armed and nothing came twenty
-        minutes later. A loop whose turn sets no next wake-up is over.)"""
-        now = now_ms()
-        return any(now < until + WAKE_LATE_S * 1000 for until in list(self.wakes.values()))
-
-    def schedule_said(self, tool, result, at=None):
-        """What the answer to a call that makes a schedule or ends one says the session
-        will wake for. An answer that is no such thing (the call failed: its error's
-        words) changes nothing. `at`: when the answer was given, for one read from the
-        session's file (a schedule that comes again is ended seven days after it was
-        made, whenever the daemon hears of it)."""
-        if not isinstance(result, dict):
-            return
-        now = at or now_ms()
-        if tool == "ScheduleWakeup":
-            # The loop's next wake-up, by the time it is set for; or its end: `stopped`,
-            # or no time (Claude Code set none: the loop had grown too old).
-            if result.get("stopped") or not result.get("scheduledFor"):
-                self.wakes.pop("loop", None)
-            else:
-                self.wakes["loop"] = result["scheduledFor"]
-        elif tool == "CronCreate" and result.get("id"):
-            # One that comes again and again, until it is cancelled or Claude Code ends
-            # it; one for a single time, until that time (a day, where it names none).
-            self.wakes[result["id"]] = now + SCHEDULE_AGE_S * 1000 if result.get("recurring") else result.get("nextFireAt") or now + FORGOTTEN_S * 1000
-        elif tool == "CronDelete":
-            self.wakes.pop(result.get("id"), None)
-            if result.get("endedLoopWakeup"):
-                self.wakes.pop("loop", None)
-        elif tool == "CronList" and isinstance(result.get("jobs"), list):
-            # All that stands, a loop's wake-up among it. One that comes again keeps the
-            # time it had: the list does not say when it was made, and one that the
-            # daemon first hears of here was made seven days before at the most.
-            # The loop's wake-up is listed as a schedule for one time, under a number of
-            # its own and with the time it is set for (2.1.328): it stays the loop's.
-            # Under its number the daemon no longer knew it for a loop's, held on after
-            # the loop was ended, and said nothing when it went with Claude Code.
-            loop = self.wakes.get("loop")
-            listed = [job for job in result["jobs"] if isinstance(job, dict) and job.get("id")]
-            its = next((job["id"] for job in listed if loop and not job.get("recurring") and job.get("nextFireAt") == loop), None)
-            self.wakes = {job["id"]: (self.wakes.get(job["id"]) or now + SCHEDULE_AGE_S * 1000) if job.get("recurring")
-                          else job.get("nextFireAt") or now + FORGOTTEN_S * 1000
-                          for job in listed if job["id"] != its}
-            if its:
-                self.wakes["loop"] = loop
-
-    def woke(self, msg):
-        """Claude Code began a turn by itself (`command_lifecycle` with `wakeup_source`)."""
-        now = now_ms()
-        if msg.get("wakeup_source") == "loop_wakeup":
-            # The wake-up that was waited for: its turn sets the next one, and a turn
-            # that sets none was the loop's last. One that waited in the queue while a
-            # turn set a newer one names another time: the newer one still stands.
-            if msg.get("scheduled_for") in (None, self.wakes.get("loop")):
-                self.wakes.pop("loop", None)
-            return
-        # A schedule's turn. One for a single time is over with it; one that comes again
-        # stands. One the daemon knows nothing of holds nothing: the conversation's own
-        # are known from its file (see `scheduled`), so this is one the folder's file
-        # keeps (made in another conversation: it outlives a restart, by Claude Code's
-        # own word, and whoever runs in the folder next has it), or the one word about
-        # schedules that were missed. (It was believed for a day from each time it
-        # came: no newer build replaced the daemon meanwhile.)
-        for name in [name for name, until in self.wakes.items() if name != "loop" and until <= now + 60000]:
-            del self.wakes[name]
-
     def loop_ended(self):
         """The Claude Code that had a loop's next wake-up is gone, and the loop with it:
         no Claude Code started on the conversation has that wake-up (see `scheduled`),
@@ -2952,9 +2984,9 @@ class Daemon:
         Said once, as a row that stays behind the message it came after (`loop_lost`:
         the time the wake-up was set for, and the command the loop comes again with,
         for the pane to name). The wake-up holds the daemon no longer."""
-        due = self.wakes.pop("loop", None)
+        due = self.wakes.loop_gone()
         if due:
-            self.note("loop_lost", due=due, prompt=self.loop_prompt)
+            self.note("loop_lost", due=due, prompt=self.wakes.loop_prompt)
 
     def report(self, state, kind=None):
         """Tells herdr-core how the session stands (OSC 7501), as agents in terminals do:
@@ -2996,7 +3028,7 @@ class Daemon:
             "session_id": self.session_id, "model": self.model, "mode": self.mode, "title": self.title,
             "state": self.state_said(), "pending": list(self.pending.keys()), "started_at": self.started_at,
             "size": self.log.size, "seq": self.log.seq, "exit": self.exit, "opts": self.opts,
-            "background": self.background, "scheduled": self.scheduled,
+            "background": self.background, "scheduled": self.wakes.scheduled,
             # The person's "!" commands that run right now: they end with this process.
             "shells": len(self.shells),
             # Where the conversation is instead of here: "terminal" is the pane's word for
@@ -3015,7 +3047,7 @@ class Daemon:
         background, nothing the session wakes for by itself. What cmd_ensure reads from
         `status` before it replaces a daemon, asked of the daemon itself (see `stop`)."""
         return (self.state_said() in ("idle", "exited", "stopped", "starting") and not self.pending and not self.shells
-                and not self.background and not self.scheduled)
+                and not self.background and not self.wakes.scheduled)
 
     def save(self):
         # The picture is taken and written in one step. Two threads save at the same
@@ -3598,13 +3630,13 @@ class Daemon:
         cost = (extras.get("cost-state") or {}).get("totalCostUSD")
         cost = cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None
         if note == self.note:
-            # What Claude Code picks up with the conversation (see `scheduled`), as its
+            # What Claude Code picks up with the conversation (see Wakes.scheduled), as its
             # file says it in order: made, cancelled, listed, a loop's wake-up come.
             pending = None  # a loop's next wake-up, where the file's last word on it leaves it set
             for tool, result, prompt, stamp in extras.get("schedules") or ():
-                # (Not a loop's next wake-up: no Claude Code started here has it. See `scheduled`.)
+                # (Not a loop's next wake-up: no Claude Code started here has it. See Wakes.scheduled.)
                 if tool not in ("woke", "ScheduleWakeup"):
-                    self.schedule_said(tool, result, when_ms(stamp))
+                    self.wakes.schedule_said(tool, result, when_ms(stamp))
                 pending = loop_left(pending, tool, result, prompt)
             self.cost = cost or 0.0
         elif self.cost > (cost or 0):
@@ -3934,21 +3966,9 @@ class Daemon:
         elif t == "user" and not msg.get("parent_tool_use_id"):
             self.ahead.discard(msg.get("uuid"))  # (said again as a turn takes it in)
         if t == "command_lifecycle" and msg.get("wakeup_source"):
-            self.woke(msg)
+            self.wakes.woke(msg)
         elif t in ("assistant", "user"):
-            # A call that makes a schedule or ends one, and then its answer (see `scheduled`).
-            content = (msg.get("message") or {}).get("content")
-            for block in content if isinstance(content, list) else ():
-                if not isinstance(block, dict):
-                    continue
-                if block.get("type") == "tool_use" and block.get("name") in SCHEDULE_CALLS:
-                    self.wake_calls[block.get("id")] = block["name"]
-                    if block["name"] == "ScheduleWakeup":
-                        self.loop_prompt = loop_command(block)
-                    for old in list(self.wake_calls)[:-50]:
-                        del self.wake_calls[old]
-                elif block.get("type") == "tool_result" and block.get("tool_use_id") in self.wake_calls:
-                    self.schedule_said(self.wake_calls.pop(block["tool_use_id"]), msg.get("tool_use_result"))
+            self.wakes.calls_said(msg)
         if t == "system":
             sub = msg.get("subtype")
             if sub == "init":
@@ -4962,8 +4982,8 @@ class Daemon:
                 except Exception as e:
                     self.say("the log could not be started over: %r" % (e,))
             quiet = self.unread_for(time.time())
-            if should_reap(quiet, self.state, self.pending, self.background, self.scheduled, self.detached_at):
-                self.note("reaped", quiet_s=int(quiet), background=self.background, scheduled=self.scheduled)
+            if should_reap(quiet, self.state, self.pending, self.background, self.wakes.scheduled, self.detached_at):
+                self.note("reaped", quiet_s=int(quiet), background=self.background, scheduled=self.wakes.scheduled)
                 self.say("nobody has looked for %d s: stopping" % int(quiet))
                 break
         self.stopping = True

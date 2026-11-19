@@ -85,7 +85,7 @@ class ATurnThatIsOverWhileClaudeCodeSaysItRuns(unittest.TestCase):
                    "message": {"id": "ag", "role": "assistant", "content": [{"type": "text", "text": "a step"}]}})
         self.assertEqual((d.turn, said_of(d), told), (False, ("idle", "idle"), ["working", "idle"]))
         # It is neither put to sleep nor replaced under the agent, and its log does not start over.
-        self.assertFalse(bridge.should_reap(3600, d.state, d.pending, d.background, d.scheduled, time.time()))
+        self.assertFalse(bridge.should_reap(3600, d.state, d.pending, d.background, d.wakes.scheduled, time.time()))
         reply, asked = tb.Replace().ensure("d6p2a-e", dict(d.meta(), file="/somewhere/bridge_0123.py"))
         self.assertEqual((asked, reply["started"]), (["status"], False))
         with t4.quiet():

@@ -506,7 +506,7 @@ class ALoopsWakeUpAfterAStart(unittest.TestCase):
     def at_rest(self, d):
         """Whether the daemon would be put to sleep after an hour unread, and whether a newer build replaces it."""
         reply, told = tb.Replace().ensure(d.slot + "-e", dict(d.meta(), file="/somewhere/bridge_0123.py"))
-        return bridge.should_reap(3600, d.state, d.pending, d.background, d.scheduled), told == ["status", "stop"]
+        return bridge.should_reap(3600, d.state, d.pending, d.background, d.wakes.scheduled), told == ["status", "stop"]
 
     def test_a_loops_next_wake_up_is_not_picked_up_with_the_conversation(self):
         now = bridge.now_ms()
@@ -516,13 +516,13 @@ class ALoopsWakeUpAfterAStart(unittest.TestCase):
                 ("set again by the turn a wake-up began", t8.Kept().call("toolu_w1", "ScheduleWakeup", {"scheduledFor": now - 60000}, now - 5 * 60000)
                  .woke("loop_wakeup", now - 59000).call("toolu_w2", "ScheduleWakeup", {"scheduledFor": now + 60000}, now - 50000))):
             d = self.picked_up("d9q4a%d" % len(tb.MADE), kept)
-            self.assertEqual((d.wakes, d.scheduled, d.meta()["scheduled"], self.at_rest(d)), ({}, False, False, (True, True)), name)
+            self.assertEqual((d.wakes.until, d.wakes.scheduled, d.meta()["scheduled"], self.at_rest(d)), ({}, False, False, (True, True)), name)
 
     def test_a_schedule_beside_it_is_picked_up_all_the_same(self):
         now = bridge.now_ms()
         kept = t8.Kept().call("toolu_c1", "CronCreate", t8.every("aa"), now - t8.HOUR).call("toolu_w1", "ScheduleWakeup", {"scheduledFor": now + 60000}, now - 60000)
         d = self.picked_up("d9q4b", kept.call("toolu_c2", "CronCreate", t8.once("bb", now + t8.HOUR), now - 30000))
-        self.assertEqual((d.wakes, d.scheduled, self.at_rest(d)), ({"aa": now - t8.HOUR + 7 * t8.DAY, "bb": now + t8.HOUR}, True, (False, False)))
+        self.assertEqual((d.wakes.until, d.wakes.scheduled, self.at_rest(d)), ({"aa": now - t8.HOUR + 7 * t8.DAY, "bb": now + t8.HOUR}, True, (False, False)))
 
     def test_while_the_claude_code_that_set_it_runs_it_stands_and_a_restart_ends_it(self):
         talk = t4.Talk("d9q4c")
@@ -534,15 +534,15 @@ class ALoopsWakeUpAfterAStart(unittest.TestCase):
         for said in (made, answer):
             talk.written(dict(said, parentUuid=talk.file[-1]["uuid"], toolUseResult=said.get("tool_use_result"), timestamp=t8.stamp(bridge.now_ms())))
         talk.ends()
-        self.assertEqual((d.wakes, d.scheduled, self.at_rest(d)), ({"loop": at}, True, (False, False)))
+        self.assertEqual((d.wakes.until, d.wakes.scheduled, self.at_rest(d)), ({"loop": at}, True, (False, False)))
         # A log that starts over reads the file under the Claude Code that runs on: what it set stands.
         with t4.quiet():
             self.assertTrue(d.log_over())
-        self.assertEqual(d.wakes, {"loop": at})
+        self.assertEqual(d.wakes.until, {"loop": at})
         # Claude Code started again on the same conversation: the loop was the other one's.
         d.started[-1].working = False
         self.assertEqual(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"], True)
-        self.assertEqual((d.wakes, d.scheduled), ({}, False))
+        self.assertEqual((d.wakes.until, d.wakes.scheduled), ({}, False))
 
 
 class SendNowWhileACommandWaits(unittest.TestCase):

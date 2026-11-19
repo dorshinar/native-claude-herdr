@@ -68,7 +68,7 @@ class ALoopsWakeUpThatWentWithItsClaudeCode(unittest.TestCase):
     def test_a_restart_says_that_the_loop_stopped_and_the_conversation_read_back_has_it_once(self):
         talk, due = self.looping("d10v1a")
         d = talk.d
-        self.assertEqual((d.wakes, lost(d)), ({"loop": due}, []))
+        self.assertEqual((d.wakes.until, lost(d)), ({"loop": due}, []))
         self.restart(d)
         said = [t4.what(e) for e in talk.lines()]
         # As Claude Code ended, …
@@ -77,7 +77,7 @@ class ALoopsWakeUpThatWentWithItsClaudeCode(unittest.TestCase):
         # … and in the conversation read back: behind the message it came after.
         back = read_back(d)
         self.assertEqual(back[back.index("h assistant a-last"):], ["h assistant a-last", "c result success", "b loop_lost", "b history_end", "b spawn"])
-        self.assertEqual((d.wakes, d.scheduled), ({}, False))
+        self.assertEqual((d.wakes.until, d.wakes.scheduled), ({}, False))
         # Started once more, with nothing said since: the same line, not a second one.
         self.restart(d)
         self.assertEqual([word for word in read_back(d) if word == "b loop_lost"], ["b loop_lost"])
@@ -86,10 +86,10 @@ class ALoopsWakeUpThatWentWithItsClaudeCode(unittest.TestCase):
     def test_so_does_a_claude_code_that_ends_by_itself_and_the_daemon_holds_nothing_for_the_loop_any_more(self):
         talk, due = self.looping("d10v1b")
         d = talk.d
-        self.assertEqual((d.scheduled, d.rests()), (True, False))
+        self.assertEqual((d.wakes.scheduled, d.rests()), (True, False))
         d.started[-1].end(1)
         self.assertTrue(tb.until(lambda: d.state == "exited"))
-        self.assertEqual((lost(d), d.wakes, d.scheduled, d.meta()["scheduled"], d.rests()),
+        self.assertEqual((lost(d), d.wakes.until, d.wakes.scheduled, d.meta()["scheduled"], d.rests()),
                          ([{"due": due, "prompt": "/loop check the deploy"}], {}, False, False, True))
         said = [t4.what(e) for e in talk.lines()]
         self.assertEqual(said[-2:], ["b exit", "b loop_lost"])
@@ -156,14 +156,14 @@ class ALoopsWakeUpThatWentWithItsClaudeCode(unittest.TestCase):
         d.on_message(t7.answered("toolu_c1", {"id": "ab12cd34", "humanSchedule": "every 5 minutes", "recurring": True}))
         claude.end(0)
         self.assertTrue(tb.until(lambda: d.state == "exited"))
-        self.assertEqual((lost(d), sorted(d.wakes)), ([], ["ab12cd34"]))
+        self.assertEqual((lost(d), sorted(d.wakes.until)), ([], ["ab12cd34"]))
 
     def test_the_command_is_the_last_calls_and_a_new_claude_code_knows_none(self):
         talk, due = self.looping("d10v1f")
         d = talk.d
-        self.assertEqual(d.loop_prompt, "/loop check the deploy")
+        self.assertEqual(d.wakes.loop_prompt, "/loop check the deploy")
         self.restart(d)
-        self.assertIsNone(d.loop_prompt)
+        self.assertIsNone(d.wakes.loop_prompt)
         # A call that names no command (or something that is no text): none is said.
         later = bridge.now_ms() + 5 * MIN
         d.on_message(t7.call("ScheduleWakeup", "toolu_w5", delaySeconds=300, prompt=["no", "text"]))
@@ -185,15 +185,15 @@ class ALoopsWakeUpThatWentWithItsClaudeCode(unittest.TestCase):
         mine = {"id": "047932ed", "cron": "2 21 * * *", "humanSchedule": "Every day at 9:02 PM", "prompt": "/loop check the deploy", "durable": False, "nextFireAt": due}
         other = {"id": "0a0a0a0a", "cron": "30 14 28 2 *", "humanSchedule": "Feb 28 at 2:30pm", "prompt": "remind me", "durable": False, "nextFireAt": due + 5 * MIN}
         talk.says(t7.call("CronList", "toolu_l1"), t7.answered("toolu_l1", {"jobs": [other, mine]}))
-        self.assertEqual((d.wakes, d.scheduled), ({"loop": due, "0a0a0a0a": due + 5 * MIN}, True))
+        self.assertEqual((d.wakes.until, d.wakes.scheduled), ({"loop": due, "0a0a0a0a": due + 5 * MIN}, True))
         # Its wake-up comes: nothing of it holds the daemon after that.
         talk.says(t7.woke("loop_wakeup", scheduled_for=due))
-        self.assertEqual(d.wakes, {"0a0a0a0a": due + 5 * MIN})
+        self.assertEqual(d.wakes.until, {"0a0a0a0a": due + 5 * MIN})
         # Set again, listed again, and Claude Code ends: the loop's end is said.
         talk.says(t7.call("ScheduleWakeup", "toolu_w7", delaySeconds=1200, prompt="/loop check the deploy"),
                   t7.answered("toolu_w7", {"scheduledFor": due + 20 * MIN}),
                   t7.call("CronList", "toolu_l2"), t7.answered("toolu_l2", {"jobs": [dict(mine, nextFireAt=due + 20 * MIN)]}))
-        self.assertEqual(d.wakes, {"loop": due + 20 * MIN})
+        self.assertEqual(d.wakes.until, {"loop": due + 20 * MIN})
         d.started[-1].end(0)
         self.assertTrue(tb.until(lambda: d.state == "exited"))
         self.assertEqual(lost(d), [{"due": due + 20 * MIN, "prompt": "/loop check the deploy"}])
@@ -207,19 +207,19 @@ class ALoopsWakeUpThatWentWithItsClaudeCode(unittest.TestCase):
             if jobs is None:
                 jobs, left = [{"id": "bb", "recurring": True, "nextFireAt": due}], ["bb"]
             talk.says(t7.call("CronList", "toolu_l1"), t7.answered("toolu_l1", {"jobs": jobs}))
-            self.assertEqual(d.wakes if isinstance(left, dict) else sorted(d.wakes), left, name)
+            self.assertEqual(d.wakes.until if isinstance(left, dict) else sorted(d.wakes.until), left, name)
         # With no loop at all, a schedule that names no time is a schedule; what is no schedule is passed over.
         d, _ = tb.running("d10v1l")
         d.on_message(t7.call("CronList", "toolu_l1"))
         d.on_message(t7.answered("toolu_l1", {"jobs": [{"id": "cc", "cron": "0 9 * * *"}, {"cron": "no number"}, "no job", {"id": "dd", "nextFireAt": 7}]}))
-        self.assertEqual((sorted(d.wakes), d.wakes["dd"]), (["cc", "dd"], 7))
+        self.assertEqual((sorted(d.wakes.until), d.wakes.until["dd"]), (["cc", "dd"], 7))
 
     def test_a_log_that_starts_over_under_the_claude_code_that_runs_says_nothing(self):
         talk, due = self.looping("d10v1g")
         d = talk.d
         with t4.quiet():
             self.assertTrue(d.log_over())
-        self.assertEqual((lost(d), d.wakes), ([], {"loop": due}))
+        self.assertEqual((lost(d), d.wakes.until), ([], {"loop": due}))
 
     def test_a_conversation_gone_back_to_before_the_note_has_it_behind_its_last_message(self):
         # (The line stands behind the message it came after, and that one is no longer
@@ -269,7 +269,7 @@ class ALoopsWakeUpTheFileLeavesSet(unittest.TestCase):
         self.assertEqual(lost(d), [{"due": now + 20 * MIN, "prompt": "/loop check"}])
         self.assertEqual([(uuid, line["type"]) for uuid, line, _ in d.turns], [("a9", "loop_lost")])
         # (And as before: the wake-up holds nothing in the daemon.)
-        self.assertEqual((d.wakes, d.scheduled), ({}, False))
+        self.assertEqual((d.wakes.until, d.wakes.scheduled), ({}, False))
         # The daemon after it reads the line from this log: behind its message, not anew.
         d.lock.close()
         d = tb.a_daemon("d10v1m", cwd=d.cwd, resume="sess-d10v1m")

@@ -45,7 +45,10 @@
   break at a time there, run the one test file that should catch it, undo it. No harness
   that runs breaks side by side, no background jobs, no loops that wait on a pid, no
   `sh -c` or `nohup` strings that hold `rm`. A test that fails only under load is a
-  finding only if you can point at the real-time wait in it.
+  finding only if you can point at the real-time wait in it. Breaks of `mod/bridge.py`:
+  run python with `-B` and `PYTHONDONTWRITEBYTECODE=1` (its bytecode cache knows a source
+  by its size and the second it was written: two breaks of the same length within one
+  second ran the first one's code, and a table made that way holds wrong rows).
 - Never end a process you did not start; never `pkill` by command line. Never look under
   `~/.claude`, under `~/.config`, or under the slots of `~/.local/state/my-claude/slots/`
   (they hold the person's conversations). Never start an app, a daemon or `claude`

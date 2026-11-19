@@ -99,21 +99,24 @@ test('a card that comes while nobody looks rings once, the better part of a seco
   assert.equal(rung().length, 2);
 });
 
-test('a second card rings for itself', async () => {
+test('a card that waits behind another rings when it becomes the one to answer', async () => {
   const { cx, card, logged, state } = await pane();
   card('q1');
   cx.elapse(2000);
-  // Answered, and another one comes.
+  assert.deepEqual(sounds(), ['blocked']);
+  // A second question comes while the first still waits: the pane shows the first.
+  card('q2');
+  cx.elapse(2000);
+  assert.deepEqual(sounds(), ['blocked']);
+  // The first is answered: the second is what waits now, and nobody looks.
   logged('u', {
     type: 'control_response',
-    response: {
-      subtype: 'success',
-      request_id: 'q1',
-      response: { behavior: 'allow' },
-    },
+    response: { subtype: 'success', request_id: 'q1', response: { behavior: 'allow' } },
   });
-  assert.equal(state.asks.length, 0);
-  card('q2');
+  assert.deepEqual(
+    state.asks.map(a => a.id),
+    ['q2']
+  );
   cx.elapse(2000);
   assert.deepEqual(sounds(), ['blocked', 'blocked']);
 });

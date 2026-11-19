@@ -35,6 +35,7 @@ import {
   walked,
 } from './sheet.js';
 import { limitNote } from './states.js';
+import { dropEarlier, earlierFor, earlierLine, readEarlier, withEarlier } from './steps.js';
 import { ownBackground, tasksShown } from './store.js';
 import { agentBody, holdSteps } from './transcript.js';
 import { whyNot } from './transport.js';
@@ -295,11 +296,30 @@ async function readTask(v, id, cx) {
   cx.notify();
 }
 
+// The agent's id, which names its own file on Claude's machine: its task's, or what the
+// answer to its call said. An entry known by its call alone has none.
+const agentOf = entry => (entry.id === entry.row?.toolId ? null : entry.id);
+
+// The open entry is an agent's that ended with no step in the log (the log has the steps
+// of the last agents only): its last steps are read by themselves, once (steps.js). What
+// they are kept in when that is still to do, or null.
+function stepsDue(v, entry) {
+  const row = stepsOf(entry);
+  if (!row || entry.live || entry.running || row.children?.length) return null;
+  const back = earlierFor(v, row, agentOf(entry));
+  return back && back.before === undefined && !back.reading && !back.failed ? back : null;
+}
+function readSteps(v, cx) {
+  const due = stepsDue(v, openEntry(v));
+  if (due) cx.spawn(async cx => readEarlier(v, due, cx));
+}
+
 function toggleTask(v, id, cx) {
   const kept = tasksKept(v);
   kept.open = kept.open === id ? null : id;
   kept.follow = true;
   if (kept.open) cx.spawn(async cx => readTask(v, id, cx));
+  if (kept.open) readSteps(v, cx);
   cx.notify();
 }
 
@@ -314,9 +334,12 @@ export async function stopTask(v, id, cx) {
 async function loadTasks(v, cx, sheet) {
   const kept = tasksKept(v);
   kept.bring = sheet.show ?? '';
+  // (What an earlier opening read of agents' earlier steps is let go of.)
+  dropEarlier(v);
   if (!sheet.show) return;
   kept.open = sheet.show;
   kept.follow = true;
+  readSteps(v, cx);
   await readTask(v, sheet.show, cx);
 }
 
@@ -333,6 +356,8 @@ function tasksTick(v, cx) {
   // One read after the task ended brings its last lines.
   if (hasOutput(open) && (taskLive(v, id) || !out || out.live))
     cx.spawn(async cx => readTask(v, id, cx));
+  // (An agent's entry that the sheet found open as it opened.)
+  if (stepsDue(v, open)) readSteps(v, cx);
   if (list.some(task => task.live || task.running)) cx.notify();
 }
 
@@ -456,16 +481,35 @@ function taskHead(v, t, task, index, open) {
 
 // What an agent's entry opens to: its steps as its row in the conversation has them
 // (prompt, thoughts, calls with their output, what it wrote), and its report at the end.
+// With what was read of its steps before the log's own (steps.js): the line that reads
+// them stands over the first step, drawn with the steps. An agent with no step to draw
+// has no such line: what there is to say of its steps stands here.
 function agentSteps(v, t, task, index) {
+  const back = earlierFor(v, task.row, agentOf(task));
+  const row = withEarlier(back, task.row);
+  const body = agentBody(v, row);
+  const line = back && !row.children?.length ? earlierLine(v, back) : null;
+  const says = line?.says ?? (body ? null : '(nothing yet)');
   return div()
     .id(`${v.key}-task-steps-${index}`)
     .w_full()
     .flex_none()
     .px(12)
     .pb(10)
-    .child(
-      agentBody(v, task.row) ??
-        div().text_size(SIZE.tiny).text_color(t.dim).child('(nothing yet)')
+    .when(Boolean(body), el => el.child(body))
+    .when(Boolean(says), el =>
+      el.child(
+        line?.ask
+          ? h_flex()
+              .when(Boolean(body), box => box.pt(4))
+              .child(textButton(`${v.key}-task-earlier-${index}`, says, t, line.ask))
+          : div()
+              .id(`${v.key}-task-earlier-${index}`)
+              .when(Boolean(body), box => box.pt(4))
+              .text_size(SIZE.tiny)
+              .text_color(t.dim)
+              .child(says)
+      )
     );
 }
 

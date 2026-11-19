@@ -219,6 +219,9 @@ now (node tests 520 → 755, python 129 → 225).
   takes 2 ms instead of 24, an idle one 1 instead of 13: a row is drawn again only when it
   changed. (A day's worth of this had a bug only a newly opened pane showed: rows stayed
   as first drawn. Found in the sandbox, fixed, tested; the Mac never had that build.)
+- **Long rows stay fast.** A row draws only so much unasked: an agent with fifteen open
+  edits, or an answer of twenty code blocks, shows the newest whole and "Show N more
+  lines" on the rest. A picture in a tool's result (a screenshot Claude read) shows.
 - **One pager.** A long command on a card and a long block in a row page the same way, in
   the same words; a card stays inside the pane, its buttons on screen.
 - **The card shows what you approve, part two.** One endless line is drawn as marked rows

@@ -632,4 +632,15 @@ The tests
   `autoCompactWindow: 600000` a 1M model answers `get_context_usage` with `maxTokens` and
   `rawMaxTokens` 600000, `autocompactSource: "settings"`, threshold 567000; without the key
   1,000,000, `"model-default"`, 967000. The pane's meter shows that number.
+- A nested view whose render takes over about 80 ms is ended with no `catch` and no
+  `finally` run; it keeps its old picture until `cx.notify(entity)`. The pane's own cut
+  render leaves a "could not be re-rendered" band over a blank body until `cx.notify()`
+  from a timer. (`rowviews.js` stamps a view after its row is described and clears what a
+  cut drawing left; a pane frame that was cut is asked for again.)
+- A row has a budget as a whole (about 6,000 kit calls): blocks past it show their head
+  and "Show N more lines".
+- A picture's read state lives on the pane, by the picture's path (`v.pictures`): the
+  objects a row's parts are made of are new at every frame.
+- A test that leaves its pane open keeps a returned message from the next pane on that
+  slot (`senders` is the app's, not a pane's): tests close their panes.
 

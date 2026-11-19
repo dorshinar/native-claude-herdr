@@ -16,7 +16,7 @@ again, until a pass comes back clean. Reviews run in subagents; so may fixes.
    `~/.claude` (one agent's probe once wrote to the real settings file).
 3. Collect the findings in `tools/reviews/findings.md` (one line each, `[ ]`), fix them
    (tests first for anything a refactor could break), mark `[x]`, or `[-]` with the reason.
-4. `tools/lint.sh`, `node --test test/`, `python3 -m unittest discover -s test -p 'test_*.py'`, the sandbox
+4. `tools/test.sh` (lint, node tests with a timeout, python tests), the sandbox
    (`tools/sandbox.sh sync`, look at the thing), then `tools/install.sh`.
 5. Next pass. Clean means: no reviewer reports a real defect.
 

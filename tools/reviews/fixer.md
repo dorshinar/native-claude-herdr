@@ -14,7 +14,7 @@ proposed. Judge the fix; where it is too narrow or wrong, do the right thing and
 X display and herdr-core session. One space is open, with a fixture tab.
 
 ```sh
-tools/lint.sh && node --test test/ && python3 -m unittest discover -s test -p 'test_*.py'
+tools/test.sh                         # lint, node tests (with a timeout), python tests
 tools/sandbox.sh sync                 # copy mod/ into your app; open panes reload
 tools/sandbox.sh app status           # "errors" must stay []
 tools/sandbox.sh shot NAME            # → shots/NAME.png ; then Read it and look

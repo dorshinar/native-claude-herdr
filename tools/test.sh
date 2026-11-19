@@ -1,0 +1,30 @@
+#!/bin/sh
+# Everything that must pass before a change goes anywhere: the lint, the node tests (a
+# test that hangs is ended after 30 s instead of staying for ever) and the python tests.
+#
+#   tools/test.sh            all three
+#   tools/test.sh node [files…]   |   tools/test.sh py   |   tools/test.sh lint
+set -eu
+cd "$(dirname "$0")/.."
+what=${1:-all}
+[ $# -gt 0 ] && shift
+node_tests() { node --test --test-timeout=30000 "${@:-test/}"; }
+py_tests() { python3 -m unittest discover -s test -p 'test_*.py'; }
+case "$what" in
+  lint) tools/lint.sh ;;
+  node) node_tests "$@" ;;
+  py) py_tests ;;
+  all)
+    tools/lint.sh
+    out=$(mktemp)
+    trap 'rm -f "$out"' EXIT
+    if node_tests > "$out" 2>&1; then
+      grep -E '^ℹ (tests|pass|fail)' "$out"
+    else
+      grep -E '^(ℹ (tests|pass|fail)|✖)' "$out"
+      exit 1
+    fi
+    if py_tests > "$out" 2>&1; then tail -3 "$out"; else tail -30 "$out"; exit 1; fi
+    ;;
+  *) sed -n '2,7p' "$0"; exit 2 ;;
+esac

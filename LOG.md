@@ -184,7 +184,8 @@ Newest at the bottom. Findings, decisions, gotchas. Dates are 2026-11-17/18 (nig
 
 - **The log grows.** A day of tests made one slot's `events.jsonl` 4.6 MB, with a cursor
   file per reader. A daemon's start is where a pane's reading begins anyway (history comes
-  from the session file), so a log over 1.5 MB starts over there; `gen` in the slot folder
+  from the session file), so the log starts over there (at first only one over 1.5 MB; since
+  the first review pass, every time); `gen` in the slot folder
   counts these, `tail.py` answers "rewound" to a reader that names another generation.
   The same start tidies: cursors of readers gone, pictures older than a week, and the logs
   (not the `meta.json`) of slots nobody used for ten days. A slot without a log is started,
@@ -608,4 +609,23 @@ The tests
   loaded again after a save of the mod took it in the reader's task too, so a check after
   `tools/sandbox.sh sync` proves nothing about a new pane: look in a tab made with
   `tab.new`. (`rowviews.js`: a refused view is left for `tend`.)
+- A scroll area scrolls only with a height of its own (`h`) and no `max_h`: a body that was
+  only capped cut its content and did not scroll (the card's body, an opened page, the plan
+  box, before the cards' third pass).
+- Keys on X11: `is_held` is never true; a held key's first repeat comes about 650 ms after
+  the press, then one every 47 ms, each a key-down like any other; now and then a key-up
+  lands 2 ms before a repeat. The box's Enter key-down does not reach the root, every
+  key-up does. So a held key is known by the key-up not heard yet (`Asks.pressed`).
+  `is_held` on macOS is not verified.
+- The app hands the pane's root the key-downs of what is typed in the box too: a digit
+  there answered a waiting card ("use v1" approved at its 1) until `rootKey` asked where
+  the keyboard is. In the Mac's build of 2026-11-18 as well: patched there by one line.
+- `herdr-app check <folder>` writes `gpui-kit.d.ts` and `jsconfig.json` into that folder.
+- A daemon stopped with SIGSTOP (a sleeping machine looks the same from inside) used to
+  be ended by the next pane's `ensure`: no `status` answer in 10 s meant SIGTERM, taken
+  when it continued. `ensure` now answers `{started: false, frozen: true}` for a stopped
+  process and signals nothing; the idle clock skips gaps over 20 s it did not run in.
+- A snapshot of the log keeps the `message_stop` that carries `abandoned_blocks`, with
+  the pieces of the blocks it names: a pane opened later drops the same blocks.
+- The daemon's last line is `bridge_exit`: `note()` writes nothing after it.
 

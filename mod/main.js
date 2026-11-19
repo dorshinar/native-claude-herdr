@@ -58,7 +58,7 @@ import {
   isBusy,
   lastOf,
   modelInUse,
-  ownBackground,
+  tasksShown,
 } from './store.js';
 import { Quote, quoteChip } from './quote.js';
 import { Opens, Rows } from './rowviews.js';
@@ -1432,7 +1432,7 @@ export default class MyClaude extends View {
     const title = s.session.title || baseName(folder) || folder || 'Claude';
     const link = this.session.link;
     const busy = isBusy(s);
-    const background = ownBackground(s).length;
+    const background = tasksShown(s).running.length;
     const dot =
       link === 'live'
         ? s.asks.length
@@ -1523,7 +1523,7 @@ export default class MyClaude extends View {
             .tooltip('Background work of this conversation')
             .on_click((_e, cx) => this.openTasks(cx, null))
             .child(icon('layers', 11))
-            .child(div().child(`${background} in background`))
+            .child(div().child(`${background} running`))
         )
       )
       .when(s.usage.cost > 0, el =>
@@ -1739,7 +1739,7 @@ export default class MyClaude extends View {
       .border_color(t.line)
             .text_size(SIZE.small)
             .child(icon('clock', 12, t.dim))
-            .child(div().flex_none().text_color(t.dim).child('Queued'))
+            .child(div().flex_none().text_color(t.dim).child('Waiting'))
             .child(
               div()
                 .flex_1()

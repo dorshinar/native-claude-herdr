@@ -17,6 +17,7 @@ import {
   span,
   stripAnsi,
   tokens,
+  unhidden,
 } from './format.js';
 import { FRESH_MS } from './asks.js';
 import { paneKey } from './commands.js';
@@ -33,6 +34,7 @@ import {
   walked,
 } from './sheet.js';
 import { limitNote } from './states.js';
+import { ownBackground, tasksShown } from './store.js';
 import { agentBody } from './transcript.js';
 import { whyNot } from './transport.js';
 import { SIZE, alpha, colors, icon, textButton, prose } from './ui.js';
@@ -191,8 +193,8 @@ function statusSheet(v, t) {
     ['MCP servers', mcp],
     [
       'Background',
-      (s.background ?? [])
-        .map(task => task.description ?? task.task_type ?? task.task_id)
+      tasksShown(s)
+        .running.map(task => task.description ?? task.kind ?? task.id)
         .join(' · '),
     ],
     ['Daemon', `mc-${v.slot} (hc read mc-${v.slot})`],
@@ -233,90 +235,7 @@ const TASK_KINDS = {
   monitor: ['eye', 'monitor'],
 };
 
-const AGENT_CALLS = new Set(['Agent', 'Task']);
-const ENDED = 20; // of what ended, so many are listed: the newest
-
-const runs = status => !status || status === 'running' || status === 'pending';
-
-// An agent of the conversation as the sheet lists it, from its call (`row`) and what
-// Claude Code said of its task. Read back from the session's file there is no task: the
-// call's own state and answer say how it ended.
-function agentEntry(row, id) {
-  const task = row.task ?? null;
-  const answer = row.result?.structured ?? null;
-  // One started in the background has its answer at once (a note for Claude): its task
-  // says whether it still runs. One that Claude waits for runs until it answers.
-  const detached = Boolean(answer?.isAsync);
-  const running = detached
-    ? Boolean(task) && runs(task.status)
-    : !row.result && (row.state === 'running' || row.state === 'pending');
-  const ended =
-    row.state === 'error' ? 'failed' : row.state === 'done' ? 'completed' : 'stopped';
-  return {
-    ...(task ?? {}),
-    id,
-    description: task?.description ?? row.input?.description ?? null,
-    kind: 'local_agent',
-    agent: row.input?.subagent_type ?? task?.type ?? null,
-    live: false,
-    running,
-    status: running ? 'running' : task && !runs(task.status) ? task.status : detached && !task ? null : ended,
-    startedAt: task?.startedAt ?? row.startedAt ?? row.at ?? null,
-    endedAt: task?.endedAt ?? row.endedAt ?? null,
-    // (Read back, one started in the background says nothing of what it used: its
-    // calls are counted.)
-    usage: task?.usage ?? {
-      tool_uses:
-        answer?.totalToolUseCount ?? (row.children ?? []).filter(x => x.kind === 'tool').length,
-      total_tokens: answer?.totalTokens ?? 0,
-    },
-    row,
-  };
-}
-
-// What "Background work" lists, running first: what runs in the background, then the
-// agents Claude waits for, then what ended, newest first (background work of this
-// session, and the conversation's agents). An agent's entry has the call that started it
-// (`row`): the sheet shows the agent's steps from it. { list, unlisted }: `unlisted`, how
-// many older ones that ended are left out.
-export function tasksShown(state) {
-  const live = (state.background ?? []).map(b => {
-    const known = state.tasks.get(b.task_id) ?? {};
-    return {
-      ...known,
-      id: b.task_id,
-      description: b.description ?? known.description,
-      kind: b.task_type ?? known.kind ?? null,
-      agent: b.subagent_type ?? null,
-      live: true,
-      row: (known.toolId && state.tools.get(known.toolId)) || null,
-    };
-  });
-  const seen = new Set(live.map(x => x.id));
-  const agents = [];
-  for (const row of state.tools.values()) {
-    if (!AGENT_CALLS.has(row.name)) continue;
-    const id = row.task?.id ?? row.result?.structured?.agentId ?? row.toolId;
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    agents.push(agentEntry(row, id));
-  }
-  const waited = agents
-    .filter(x => x.running)
-    .sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
-  const ended = [
-    ...[...state.tasks.values()]
-      .filter(x => x.id && x.background && !seen.has(x.id) && !runs(x.status))
-      .map(x => ({ ...x, live: false })),
-    ...agents.filter(x => !x.running),
-  ].sort((a, b) => (b.endedAt ?? b.startedAt ?? 0) - (a.endedAt ?? a.startedAt ?? 0));
-  return {
-    list: [...live, ...waited, ...ended.slice(0, ENDED)],
-    unlisted: Math.max(0, ended.length - ENDED),
-  };
-}
-
-export const taskList = state => tasksShown(state).list;
+// (What the sheet lists is worked out in the store, `tasksShown`: the header counts it too.)
 
 // What the tasks sheet keeps while the pane lives (its `kept`, made when it first opens):
 // the task that is unfolded, what was read of each task's output
@@ -330,7 +249,7 @@ function tasksKept(v) {
   return kept;
 }
 
-const taskLive = (v, id) => (v.session.state.background ?? []).some(b => b.task_id === id);
+const taskLive = (v, id) => ownBackground(v.session.state).some(b => b.task_id === id);
 
 // The end of a shell task's output; an agent's steps and report are already in the state.
 async function readTask(v, id, cx) {
@@ -1055,6 +974,15 @@ function rewindSheet(v, t) {
 
 // -- what fills the context ----------------------------------------------------------------------
 
+// Who set the window Claude Code counts and compacts against, where it is not the model's
+// own (`autocompactSource`; any other source is the model's default).
+const WINDOW_SET = {
+  settings: 'in your settings (autoCompactWindow)',
+  env: 'by an environment variable (CLAUDE_CODE_AUTO_COMPACT_WINDOW)',
+  clientdata: "by your organisation's settings",
+  experiment: "by an experiment of Claude Code's",
+};
+
 function contextSheet(v, t) {
   const info = v.sheet.data ?? {};
   const max = info.maxTokens || 1;
@@ -1146,10 +1074,10 @@ function contextSheet(v, t) {
                 info.isAutoCompactEnabled && info.autoCompactThreshold
                   ? `compacts by itself at ${tokens(info.autoCompactThreshold)}`
                   : null,
-                // Claude Code counts against the window its settings name, which may be
-                // smaller than the model's own (a 1M model set to 600k reads "of 600k").
-                info.autocompactSource === 'settings'
-                  ? 'window set in your settings (autoCompactWindow), not the model\'s'
+                // Claude Code counts against the window something named for it, which may
+                // be smaller than the model's own (a 1M model set to 600k reads "of 600k").
+                WINDOW_SET[info.autocompactSource]
+                  ? `window set ${WINDOW_SET[info.autocompactSource]}, not the model's`
                   : null,
               ]
                 .filter(Boolean)
@@ -1749,13 +1677,14 @@ function trustSheet(v, t) {
       div()
         .font_family(v.font)
         .text_color(t.foreground)
-        .child(ask.directory)
+        // (Written out where the name hides something: what the yes is for reads as it is.)
+        .child(unhidden(ask.directory))
     )
     .when(Boolean(ask.root), el =>
       el.child(
         div()
           .text_color(t.dim)
-          .child(`Trusting it trusts the whole repository at ${ask.root}.`)
+          .child(`Trusting it trusts the whole repository at ${unhidden(ask.root)}.`)
       )
     )
     .child(

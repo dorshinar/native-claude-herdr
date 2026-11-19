@@ -68,8 +68,8 @@ test('each waiting message has Send now beside its ×, and the line says the key
   const { v } = await working(['t2', 't3']);
   const words = texts(v.queue(theme));
   assert.deepEqual(
-    words.filter(w => w === 'Send now' || w === 'Ctrl+Enter' || w === 'Queued'),
-    ['Queued', 'Send now', 'Queued', 'Send now', 'Ctrl+Enter']
+    words.filter(w => w === 'Send now' || w === 'Ctrl+Enter' || w === 'Waiting' || w === 'Queued'),
+    ['Waiting', 'Send now', 'Waiting', 'Send now', 'Ctrl+Enter']
   );
   for (const index of [0, 1])
     assert.deepEqual(
@@ -166,7 +166,7 @@ test('a turn Claude Code stopped for the message needs no line: the conversation
   });
   logged(v, cx, 'c', { type: 'result', subtype: 'error_during_execution', is_error: true });
   const drawn = texts(v.render(cx));
-  assert.ok(drawn.includes('Stopped for the message sent now'), drawn.join(' | '));
+  assert.ok(drawn.includes('Stopped to answer your new message'), drawn.join(' | '));
   assert.ok(!drawn.includes('Interrupted') && !drawn.includes('The turn failed'));
   // (An answer that does not say what was done is not taken for a failure.)
   farSide({ control: { interrupt: {} } });

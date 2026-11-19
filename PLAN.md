@@ -122,14 +122,18 @@ until they are all clean"; subagents may be used to keep the main session's cont
 `tools/reviews/brief.md` is what every reviewer reads first; `tools/reviews/findings.md`
 is the ledger of every finding and what was done about it.
 
-Where it stands (2026-11-19, afternoon): pass 3 is done and merged (all eleven lenses,
-about 170 findings, each fix with a test that fails without it), with the four refactors of
-its thermo review (`tidy4`: one owner for the keyboard, one for "handed off", one paged
-block, render's children once) and four things Dor asked for the same day (the agents in
-"Background work", ghost text, Send now, quote-reply). Pass 4 is under way: all eleven
-lenses are out on the merged code. Fixers work in worktrees and sandboxes of their own
+Where it stands (2026-11-19, evening): pass 4 is done and merged (all eleven lenses, 88
+findings; fixers tidy4, feat3, rest4, cards5, agents5, daemon6a, daemon6b, box5, rows5a,
+rows5b, store5, tests3, daemon7, pane6, each fix with a test that fails without it), with
+what Dor asked for the same day (quote by selecting, the sheet's scrolling, "Show in
+conversation", the backup on GitHub). The Mac's live app has the build of 17:22 (commit
+78e18a5). Pass 5 is under way: all eleven lenses are out on the merged code
+(`tools/reviews/pass5.md` is what they are told besides the brief); two fixers finish
+leftovers (daemon8, tests4), and about twenty small open items wait for the lenses'
+findings to be given out together. Fixers work in worktrees and sandboxes of their own
 (`tools/newagent.sh NAME DISPLAY`, brief in `tools/reviews/fixer.md`) and are merged into
-`main` one by one; every merge is looked at in the sandbox in a pane opened fresh.
+`main` one by one; every merge is looked at in the sandbox in a pane opened fresh, and
+`tools/backup.sh` pushes the backup after each.
 
 1. Pass 4's findings are in the ledger as 4S (security), 4P (protocol), 4R (robustness),
    4A (the stand-in), 4H (thermo), 4W (words and docs), with the lenses still to report

@@ -100,11 +100,17 @@ test('written once more when the pane stands at the end, or when the person went
   c.session.snapshotAt = globalThis.__held.now;
   c.opening();
   c.pos.pinned = true;
+  // (First shown half a minute after its log was read: the twenty seconds count from
+  // the first look at a drawn pane, not from the log's end.)
+  globalThis.__held.now += 30000;
+  c.lastRender = globalThis.__held.now;
+  assert.equal(c.stood(), null, 'only now shown');
   globalThis.__held.now += 19000;
   c.lastRender = globalThis.__held.now;
   assert.equal(c.stood(), null, 'not yet given up');
   globalThis.__held.now += 1000;
   const gave = c.stood();
+  assert.equal(gave.gave - gave.shown, 20000);
   assert.ok(gave.gave && !gave.stood);
   assert.equal(gave.how.pinned, true);
   assert.equal(gave.how.settled, false);

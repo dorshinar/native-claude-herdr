@@ -800,11 +800,14 @@ export default class MyClaude extends View {
     if (!marks.end || marks.stood || marks.away || marks.gave) return null;
     // (Not of a pane no frame has drawn since: one that is not shown stands nowhere.)
     if (this.lastRender < marks.end) return null;
+    // (`shown`: the first look after such a frame. A pane first shown a minute after
+    // its log was read has not been a minute at putting its view in place.)
+    marks.shown ??= Date.now();
     const pos = this.pos;
     if (!pos.following) marks.away = Date.now();
     else if (pos.atEnd && pos.settled) marks.stood = Date.now();
     // (Still being put in place a third of a minute on: said as it is, and no more looks.)
-    else if (Date.now() - marks.end >= 20000) marks.gave = Date.now();
+    else if (Date.now() - marks.shown >= 20000) marks.gave = Date.now();
     else return null;
     marks.how = {
       atEnd: pos.atEnd,

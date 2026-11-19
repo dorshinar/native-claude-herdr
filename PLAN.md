@@ -6,8 +6,8 @@ must stay untouched. UI only: Claude Code itself stays the engine.
 
 Working copy: `~/Code/herdr-my-claude` on the cloudtop (this repo, local commits only).
 Installed to: `~/Code/dotfiles/herdr-app/mods/my-claude` on dorshinar-mac, symlinked from
-`~/.config/herdr-app/mods/my-claude` (same as the other `my-*` mods). Not activated in the live
-layout by me: activation is a morning step (see MORNING.md).
+`~/.config/herdr-app/mods/my-claude` (same as the other `my-*` mods). In the live app since
+2026-11-19 (MORNING.md says which build and what is merged since).
 
 ## Architecture
 
@@ -41,7 +41,7 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `mod/commands.js` | one table: the slash commands the pane answers (`COMMANDS`), the scripted ones for keys and `herdr-app do` (`SCRIPTED`), the pane's keys and /help's rows (`KEYS`), the names that need a terminal (`TERMINAL_ONLY`) |
 | `mod/keyboard.js` | where the keyboard is, for one pane (box, a field, a card, a sheet, the pane): the one place every key rule asks |
 | `mod/kept.js` | what the mod keeps, the one reader and writer: tab records and choices in the app's `shared()`, a pane's draft, pastes and unsent message in files of their own; never `localStorage` (each pane has a stale view of it and writes the whole file) |
-| `mod/quote.js` | quote into the box: part of a message after the person's own copy, a whole message by its icon |
+| `mod/quote.js` | quote into the box: part of a message once copied (the pane has the system press the copy key when a selection ends; else the person's own copy), a whole message by its icon |
 | `mod/bridge.py` | daemon on Claude's machine + its commands (ensure, send, sessions, files, prompts) |
 | `mod/tail.py`, `mod/send.py` | the log reader and the sender the pane runs all the time (kept tiny: python's start-up is their cost) |
 | `mod/transport.js` | bridge install, daemon start through `hc run`, the pool of waiting tails, uploads |
@@ -72,6 +72,7 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `test/stubs/`, `test/drive.mjs` | the stand-ins (kit, app, far side, pane); `drive.mjs` plays the app around a real pane |
 | `test/dump.mjs`, `test/rows.mjs`, `test/bench.mjs` | by hand: a fixture as the store has it, as its rows read, how long the pure parts take |
 | `test/views.test.mjs`, `viewpane.test.mjs`, `viewtell.test.mjs`, `frames.test.mjs`, `pages.test.mjs`, `cardview.test.mjs` | rows as views, what a frame costs, paging in rows and cards |
+| `test/<fixer>-*.test.mjs` (`rows5b-`, `pane6-`, `store5-`, `tests3-`, …), `test/keys.test.mjs` | each fixer's tests, a test per finding; MORNING's key table against /help's |
 | `test/agent*.test.mjs`, `test/test_standin_clean.py` | the stand-in agent against a fake core and app |
 | `test/test_bridge.py` and the other `test/test_*.py` | python tests: the daemon (real `Daemon` objects over stand-ins for Claude Code), the log reader |
 | `tools/test.sh` | everything: lint (`tools/lint.sh`), node tests with a timeout, python tests |

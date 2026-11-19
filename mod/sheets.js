@@ -22,6 +22,7 @@ import {
 import { FRESH_MS } from './asks.js';
 import { paneKey } from './commands.js';
 import { MODES } from './input.js';
+import { enterAlone } from './keyboard.js';
 import {
   askSheet,
   closeSheet,
@@ -1898,7 +1899,7 @@ defineSheets({
       if (e.key === 'enter') {
         cx.stop_propagation();
         const held = v.asks.repeat('enter') || Boolean(e.is_held);
-        if (!held && Date.now() - v.sheet.shownAt >= FRESH_MS)
+        if (enterAlone(e) && !held && Date.now() - v.sheet.shownAt >= FRESH_MS)
           cx.spawn(async cx => v.acceptTrust(cx));
         return;
       }

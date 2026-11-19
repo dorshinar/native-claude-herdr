@@ -270,17 +270,12 @@ test('a row that is no agent is told at every piece, as before', () => {
 test('eleven running agents, a step a second each: half the drawings', () => {
   const { d, rows } = running(11);
   const before = rows.map(row => draws(d, row));
-  let calls = 0;
-  const count = () => {
-    for (const row of rows) calls += 0 * callsOf(d, row).length;
-  };
   for (let second = 0; second < 5; second += 1) {
     for (const [i, row] of rows.entries()) {
       step(d, row, `r${i}s${second}`, 60);
       d.run(30);
     }
     d.run(10);
-    count();
   }
   d.run(1000);
   const drawn = rows.map((row, i) => draws(d, row) - before[i]);

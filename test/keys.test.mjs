@@ -12,7 +12,7 @@ import { context, realPane } from './stubs/pane.mjs';
 import { elements, texts, theme } from './stubs/tree.mjs';
 
 const { default: MyClaude } = await import('../mod/main.js');
-const { KEYS, keyRows, keysOn, paneKey, spelled } =
+const { KEYS, keyAt, keyRows, keysOn, spelled } =
   await import('../mod/commands.js');
 const { boxBindings } = await import('../mod/composer.js');
 const { sheetView } = await import('../mod/sheet.js');
@@ -165,7 +165,7 @@ test('a key pressed on the pane itself does what the table says, and no other ch
         platform: parts.includes('cmd'),
       };
       assert.equal(
-        paneKey({ key, modifiers }, platform),
+        keyAt('pane', { key, modifiers }, platform),
         k,
         `${platform} ${k.keystroke}`
       );

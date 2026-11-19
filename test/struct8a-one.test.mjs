@@ -102,3 +102,47 @@ test("how wide a scroll area's scrollbar is, is said once, and what is on it is 
     600 - 96 - SCROLLBAR - 8
   );
 });
+
+// -- fields that are made where their owner is made -------------------------------------------------------
+
+// The text of a class: from its first line to the `}` that ends it.
+function classOf(file, head) {
+  const text = sources[file];
+  const at = text.indexOf(head);
+  assert.ok(at >= 0, `${file} has ${head}`);
+  return text.slice(at, text.indexOf('\n}\n', at));
+}
+// The fields a class makes with something in them (not null, not "maybe nothing"), as its
+// constructor's lines say: `this.name = value; // what it holds`.
+const made = text =>
+  [...text.matchAll(/^ {4}this\.(\w+) = ([^;]+);/gm)]
+    .filter(([, , value]) => !/^(null|undefined)$|\?\? null$/.test(value.trim()))
+    .map(([, name]) => name);
+// The reads in `text` that give such a field a value for when it is not there.
+const defaulted = (text, names) =>
+  [
+    ...text.matchAll(
+      new RegExp(`\\(?this\\.(${names.join('|')})(\\?\\.| \\?\\?=? |\\) \\?\\? )`, 'g')
+    ),
+  ].map(match => match[0]);
+
+test('no read gives a field another value for when it is missing: the pane and its session make every one of theirs', () => {
+  const pane = classOf('main.js', 'export default class MyClaude');
+  const fields = made(pane.slice(0, pane.indexOf('\n  lookSoon(')));
+  assert.ok(fields.includes('held') && fields.includes('lean') && fields.includes('p'), fields.join());
+  assert.ok(!fields.includes('copies') && !fields.includes('trace'));
+  assert.deepEqual(defaulted(pane, fields), []);
+  const session = classOf('transport.js', 'export class Session');
+  const theirs = made(session.slice(0, session.indexOf('\n  nap(')));
+  assert.ok(theirs.includes('generation') && theirs.includes('kicks'), theirs.join());
+  assert.ok(!theirs.includes('machine') && !theirs.includes('lastPollAt'));
+  assert.deepEqual(defaulted(session, theirs), []);
+});
+
+test('a key on the pane and what "Background work" lists are asked by one name each', async () => {
+  assert.deepEqual(having(/\bpaneKey\b/), []);
+  assert.deepEqual(having(/\btaskList\b/), []);
+  const commands = await import('../mod/commands.js');
+  const key = commands.keyAt('pane', { key: 'o', modifiers: { control: true } }, 'linux');
+  assert.equal(key.action, 'my_claude_details');
+});

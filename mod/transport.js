@@ -17,8 +17,8 @@ const CATCH_UP = 4000000; // bytes asked for in one read while the log holds mor
 const CATCH_UP_LEAST = 250000; // …halved each time such a read did not arrive in time, down to this
 const FIRST_READ_MS = 30000; // what the first read of a log is given: megabytes, in one answer
 const FIRST_READ_MOST_MS = 240000; // …doubled each time it did not arrive in time, up to this
-// What a daemon that is ending answers to a command that would start Claude Code.
 const RENEW_MS = 60000; // a daemon of an earlier build: how soon the far side is asked again
+// What a daemon that is ending answers to a command that would start Claude Code.
 const GOING = /being put to sleep/;
 let tailSource = null; // tail.py, read once: copied to the far machine, and run from here where the copy is not
 let sendSource = null; // send.py, the same: one command to a daemon's socket
@@ -574,7 +574,7 @@ export class Session extends Deadlines {
   // A daemon started from here a moment ago: it may not have written its pid, or its
   // first line, yet.
   get justLaunched() {
-    return Date.now() - (this.launchedAt ?? 0) < 25000;
+    return Date.now() - this.launchedAt < 25000;
   }
 
   // Starts the daemon when it is not running. Safe to call again. `replace`: asked only
@@ -638,7 +638,7 @@ export class Session extends Deadlines {
     if (isBusy(this.state) || this.state.asks.length) return;
     const now = Date.now();
     if (now < (this.renewAt ?? 0)) return;
-    this.renewEvery = Math.min((this.renewEvery ?? 0) + RENEW_MS, 15 * RENEW_MS);
+    this.renewEvery = Math.min(this.renewEvery + RENEW_MS, 15 * RENEW_MS);
     this.renewAt = now + this.renewEvery;
     const reply = await this.ensure({ replace: true }).catch(() => null);
     if (!reply?.start) return;
@@ -727,7 +727,7 @@ export class Session extends Deadlines {
   async run(cx) {
     // Only the newest loop of a session goes on: one that was replaced (see `kick`)
     // ends the next time it wakes.
-    const mine = (this.generation = (this.generation ?? 0) + 1);
+    const mine = (this.generation += 1);
     this.lastPollAt = Date.now();
     this.starting = null; // a start the loop before this one never heard back from
     let failures = 0;

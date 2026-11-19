@@ -2889,8 +2889,6 @@ function tasksNow(state) {
   };
 }
 
-export const taskList = state => tasksShown(state).list;
-
 // True when Claude Code refused auto mode for the session as it is now: the refusal stands
 // while the model it was said under is the one in use.
 export function autoOff(state) {

@@ -16,7 +16,9 @@ holdClock();
 
 await import('../mod/main.js');
 const { sheetKey, sheetView } = await import('../mod/sheet.js');
-const { apply, applyLines, createState, taskList, tasksShown } = await import('../mod/store.js');
+const { apply, applyLines, createState, tasksShown } = await import('../mod/store.js');
+// What "Background work" lists.
+const taskList = state => tasksShown(state).list;
 const names = (await import('../mod/rowparts.js')).ids;
 
 // A recording's lines up to line `until`, and from line `from` on.

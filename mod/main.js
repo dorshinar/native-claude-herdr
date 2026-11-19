@@ -393,14 +393,14 @@ export default class MyClaude extends View {
       // each time, which nothing gave back: see where a frame's time is looked at.)
       if (this.framing) {
         this.framing = false;
-        this.cutFrames = (this.cutFrames ?? 0) + 1;
+        this.cutFrames += 1;
         if (this.cutFrames <= 3) {
-          this.lean = (this.lean ?? 0) + 1;
+          this.lean += 1;
           cx.notify();
         }
       }
-      if (this.refreshes?.length) {
-        this.refreshAt = (this.refreshAt ?? 0) + 250;
+      if (this.refreshes.length) {
+        this.refreshAt += 250;
         if (this.refreshAt >= this.refreshes[0]) {
           this.refreshes.shift();
           if (!this.refreshes.length) this.refreshAt = 0;
@@ -450,17 +450,17 @@ export default class MyClaude extends View {
   // Notifications asked for later are raised when due. One meant for a person who is
   // away ("until back") is dropped when they came back first, or are here when it is due.
   raiseHeld(looking) {
-    for (const toast of this.held ?? []) {
+    for (const toast of this.held) {
       if (toast.untilBack && !looking) toast.away = true;
       else if (toast.untilBack && (toast.away || toast.due <= Date.now())) toast.cancelled = true;
       if (toast.due <= Date.now()) this.raise(toast);
     }
-    if (this.held?.length) this.held = this.held.filter(x => !x.cancelled && x.due > Date.now());
+    if (this.held.length) this.held = this.held.filter(x => !x.cancelled && x.due > Date.now());
   }
 
   // A process that was found stopped is asked now and then whether it goes on.
   askThawed(cx) {
-    if (this.session.frozen && Date.now() - (this.thawAsked ?? 0) >= 10000) {
+    if (this.session.frozen && Date.now() - this.thawAsked >= 10000) {
       this.thawAsked = Date.now();
       cx.spawn(async cx => {
         if (await this.session.thawed()) cx.notify();
@@ -475,7 +475,7 @@ export default class MyClaude extends View {
   // drawn, which happens only where it is shown, and takes the tab at the next look
   // when that frame came and the same tab is still shown.
   learnTab(cx) {
-    if (this.p && !this.p.tab && !this.p.fixture && Date.now() - this.lastRender < 1500) {
+    if (!this.p.tab && !this.p.fixture && Date.now() - this.lastRender < 1500) {
       const shown = this.tabShown();
       if (shown && panes().some(x => x.mod === MOD && x.tab === shown)) {
         const guess = this.tabGuess;
@@ -526,14 +526,6 @@ export default class MyClaude extends View {
     if (isBusy(this.session.state) && !this.session.state.asks.length) cx.notify();
   }
 
-  // Who this pane is. Props say it best ({ slot, cwd, machine }). A pane opened with none
-  // (a plain key binding: tab.new { mod: "my-claude" }) is known by the tab it was opened
-  // in: its session is made up once, with the space's folder and machine, and remembered
-  // under that tab's id. The app keeps one store for the mod per set of props: the panes
-  // opened without props share one, so nothing else here tells two such panes apart (a
-  // second native pane in the same tab needs a slot of its own). A pane opened with props
-  // has another store: it sees none of these records, and cannot stand for the panes
-  // opened without (`recordOf`).
   // The tab a pane without props would take for its own at this moment. The pane that
   // was just made has the keyboard; one that the app brings back at its start is in the
   // tab being shown.
@@ -545,7 +537,7 @@ export default class MyClaude extends View {
   // When a pane that has not started was last drawn (`render` sets it), and with it the
   // tab it was drawn in: what `tabNow` said in that frame.
   get seen() {
-    return this.seenAt ?? 0;
+    return this.seenAt;
   }
 
   set seen(at) {
@@ -553,6 +545,12 @@ export default class MyClaude extends View {
     this.seenTab = at ? this.tabNow() : null;
   }
 
+  // Who this pane is. Props say it best ({ slot, cwd, machine }). A pane opened with none
+  // (a plain key binding: tab.new { mod: "my-claude" }) is known by the tab it was opened
+  // in: its session is made up once, with the space's folder and machine, and kept
+  // under that tab's id, where every copy of the mod reads it, whatever its props
+  // (kept.js `tabRecord`). Nothing else tells two panes opened without props apart: a
+  // second native pane in the same tab needs a slot of its own.
   identity(p) {
     if (p.slot || p.fixture || checking()) return { slot: 'check', ...p };
     const space = spaces().find(s => s.active) ?? null;
@@ -761,7 +759,7 @@ export default class MyClaude extends View {
   // The folder Claude works in: where the session says it is now, else where the pane
   // was opened.
   get cwd() {
-    return this.session?.state.session.cwd ?? this.p?.cwd ?? null;
+    return this.session?.state.session.cwd ?? this.p.cwd ?? null;
   }
 
   // Another conversation in the pane (a new one, one resumed, one rewound): nothing is
@@ -781,7 +779,7 @@ export default class MyClaude extends View {
   opening() {
     const marks = this.marks;
     const session = this.session;
-    if (marks.end || this.p?.fixture || checking()) return null;
+    if (marks.end || this.p.fixture || checking()) return null;
     // (`snapshotAt`: when the log's start arrived; `behind`: the log holds more.)
     if (!session.snapshotAt) return null;
     marks.first ??= session.snapshotAt;
@@ -921,7 +919,7 @@ export default class MyClaude extends View {
       this.toasted += 1;
       // One asked for later is kept until then (the pane's clock raises it). What a pane
       // reads as it opens is not news, unless it is still to come.
-      if (toast?.due > Date.now()) (this.held ??= []).push(toast);
+      if (toast?.due > Date.now()) this.held.push(toast);
       else if (settled) this.raise(toast);
     }
     this.asks.changed();
@@ -950,7 +948,7 @@ export default class MyClaude extends View {
   refreshStatusLine() {
     if (this.p.fixture || checking()) return;
     // Not more often than every few seconds: one that comes too soon is kept for the clock.
-    this.statusDue = Date.now() - (this.statusAsked ?? 0) < 2500;
+    this.statusDue = Date.now() - this.statusAsked < 2500;
     if (this.statusDue) return;
     this.statusAsked = Date.now();
     const s = this.session.state;
@@ -1036,13 +1034,13 @@ export default class MyClaude extends View {
   lookAgain(looking, cx) {
     const now = Date.now();
     if (this.session.link !== 'stopped') this.lookedAt = now;
-    if (now - (this.lookedAt ?? 0) < LOOK_AGAIN_MS) return;
+    if (now - this.lookedAt < LOOK_AGAIN_MS) return;
     if (looking) {
       this.lookedAt = now;
       cx.spawn(async cx => {
         if (await this.session.lookAgain()) cx.notify();
       });
-    } else if (now - (this.askedToDraw ?? 0) >= LOOK_AGAIN_MS) {
+    } else if (now - this.askedToDraw >= LOOK_AGAIN_MS) {
       this.askedToDraw = now;
       cx.notify();
     }
@@ -1412,7 +1410,7 @@ export default class MyClaude extends View {
   // the panes of the tab being shown: a command reaches only those. (It counted every
   // pane of the mod in the app, and with two open anywhere a command was ignored.)
   aloneOrFocused() {
-    const tab = this.p?.tab ?? this.tabShown();
+    const tab = this.p.tab ?? this.tabShown();
     const copies = panes().filter(x => x.mod === MOD && (!tab || x.tab === tab)).length;
     return copies <= 1 || this.hasKeyboard();
   }
@@ -1723,7 +1721,7 @@ export default class MyClaude extends View {
     if (isBusy(s)) return void cx.spawn(async cx => this.stop(cx));
     // Esc twice with nothing to stop and an empty box: back in time, as in the terminal.
     const now = Date.now();
-    if (now - (this.escAt ?? 0) < 600 && this.composer.empty()) {
+    if (now - this.escAt < 600 && this.composer.empty()) {
       this.escAt = 0;
       return this.openRewind(cx, null);
     }
@@ -2601,7 +2599,7 @@ export default class MyClaude extends View {
     const t = colors(theme());
     this.t = t;
     this.font = codeFont();
-    this.prose = proseFont(this.p?.font);
+    this.prose = proseFont(this.p.font);
     this.lastRender = Date.now();
     // (How many frames the opening took, for its record.)
     if (!this.marks.stood && !this.marks.away && !this.marks.gave)
@@ -2659,7 +2657,7 @@ export default class MyClaude extends View {
     if (!view.cut) this.cutFrom = Infinity;
     else if (from < this.cutFrom) {
       this.cutFrom = from;
-      if (!this.refreshes?.length) this.refreshSoon();
+      if (!this.refreshes.length) this.refreshSoon();
     }
     const busy = isBusy(s);
     const pending = this.session.outbox.filter(m => !m.failed && !busy);
@@ -2849,7 +2847,7 @@ export default class MyClaude extends View {
     // window, and so did every frame the kit cut short, and nothing gave them back:
     // three of them on a loaded machine and the pane showed sixteen rows until "Show
     // earlier".)
-    if (this.perf.render > 36 && view.anew && view.cut) this.lean = (this.lean ?? 0) + 1;
+    if (this.perf.render > 36 && view.anew && view.cut) this.lean += 1;
     this.perf.worst = Math.max(this.perf.worst, this.perf.render);
     this.perf.frames += 1;
     this.framing = false;

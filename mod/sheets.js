@@ -20,7 +20,7 @@ import {
   unhidden,
 } from './format.js';
 import { FRESH_MS } from './asks.js';
-import { paneKey } from './commands.js';
+import { keyAt } from './commands.js';
 import { MODES } from './input.js';
 import { enterAlone } from './keyboard.js';
 import {
@@ -444,7 +444,7 @@ function tasksTick(v, cx) {
 // Ctrl+O, as in the conversation: every thought and call unfolded, or back to their own
 // (the key the table has for it: commands.js KEYS).
 function tasksKey(v, e, cx) {
-  if (paneKey(e, appWindow()?.platform)?.action !== 'my_claude_details') return;
+  if (keyAt('pane', e, appWindow()?.platform)?.action !== 'my_claude_details') return;
   cx.stop_propagation();
   v.toggleDetails(cx);
 }

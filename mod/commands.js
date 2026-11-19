@@ -971,6 +971,3 @@ export function keyAt(place, e, platform) {
     return parts.pop() === e.key && parts.sort().join('-') === down;
   });
 }
-
-// On the pane itself.
-export const paneKey = (e, platform) => keyAt('pane', e, platform);

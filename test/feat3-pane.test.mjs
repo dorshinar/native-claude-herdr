@@ -14,7 +14,7 @@ import { click, ids, texts } from './stubs/tree.mjs';
 holdClock();
 
 const { apply } = await import('../mod/store.js');
-const { KEYS, commandNamed, keysOn, paneKey, runScripted } =
+const { KEYS, commandNamed, keyAt, keysOn, runScripted } =
   await import('../mod/commands.js');
 const { closeFind, openFind } = await import('../mod/findbar.js');
 const { NOTHING, COPY_SCRIPT, XDO_SCRIPT, sendCopyKey } = await import('../mod/quote.js');
@@ -234,7 +234,7 @@ test('quote: the button goes too, and what was copied is still quoted by the key
   assert.equal(v.quote.chip?.kind, 'offer');
   cx.elapse(1500);
   assert.equal(v.quote.chip, null);
-  const key = paneKey({ key: 'q', modifiers: { control: true } }, 'macos');
+  const key = keyAt('pane', { key: 'q', modifiers: { control: true } }, 'macos');
   assert.ok(key, 'Ctrl+Q is the key, on a Mac too');
   key.run(v, cx);
   assert.equal(v.composer.text(), '> The second one.\n\n');

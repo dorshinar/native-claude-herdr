@@ -136,8 +136,16 @@ test('frames: a pane opened without props stops looking for its tab once it has 
   cx.elapse(1000);
   assert.equal(v.ready, false);
   assert.deepEqual(cx.every().sort((a, b) => a - b), [120, 1000]);
+  // On screen, and the app does not name its tab yet (no space is listed): it goes on
+  // looking, and asks for a frame each time (5R4).
   v.render(cx);
   cx.elapse(120);
+  assert.equal(v.ready, false);
+  assert.deepEqual(cx.every().sort((a, b) => a - b), [120, 1000]);
+  globalThis.__spaces = [{ id: 'sp', active: true, folder: '/w', tabs: [{ id: 'its-own', active: true }] }];
+  v.render(cx);
+  cx.elapse(120);
+  globalThis.__spaces = undefined;
   assert.equal(v.ready, true);
   assert.equal(cx.every().includes(120), false, 'the 120 ms timer still runs');
 });

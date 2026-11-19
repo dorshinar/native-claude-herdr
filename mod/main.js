@@ -30,12 +30,13 @@ import {
   setShared,
   shared,
   spaces,
+  terminals,
   theme,
   window as appWindow,
 } from 'herdr';
 
 import { Agent, Caretaker } from './agent.js';
-import { byAge, standIns } from './agentlists.js';
+import { byAge, layoutOf, standIns } from './agentlists.js';
 import { Asks, askCard } from './asks.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
 import { Composer } from './composer.js';
@@ -99,6 +100,9 @@ const BUDGET_MS = 22; // of a frame's time for the transcript's rows
 // each time is one process started on Claude's machine (two a minute at most).
 const LOOK_AGAIN_MS = 30000;
 const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
+// How far into its life a pane opened without props still waits for the app's list of
+// terminals before it makes up a conversation for a tab nothing is kept of (`early`).
+const LISTS_MS = 5000;
 
 // Pictures pasted, dropped or fetched for drawing are copies under the app's home: the ones
 // older than two weeks go (one a conversation still shows is read again). Once per run
@@ -151,6 +155,7 @@ export default class MyClaude extends View {
     this.composer = null; // the box (composer.js)
     this.agent = null; // the pane's place among Herdr's agents (agent.js)
     this.care = null; // until it starts: what speaks for the stand-ins of panes that do not run (agent.js `Caretaker`)
+    this.madeAt = Date.now(); // when this copy was made (`early`)
     this.seenAt = 0; // when a pane that has not started was last drawn (`seen`)
     this.seenTab = null; // …and the tab it took for its own in that frame
     this.tabGuess = null; // the tab a pane with a slot of its own may be in, to be seen twice: { tab, at }
@@ -239,7 +244,13 @@ export default class MyClaude extends View {
         // started, or the app's word on the shown tab was a moment old): that one is
         // not this pane's, and its conversation not this pane's to take. It asks to be
         // drawn again, which happens only where it is shown.
-        if (this.tabNow() !== this.seenTab) {
+        // Nor does it begin in a tab the app does not name yet ("none": no space is
+        // listed in the app's first moments; the conversation made up then was kept
+        // under that, and the pane stayed with it), or before the tab's stand-in can
+        // have said which conversation the pane has (`early`): another frame, and
+        // another look, for as long as that takes.
+        const tab = this.tabNow();
+        if (tab !== this.seenTab || tab === 'none' || this.early(tab)) {
           this.seen = 0;
           return void cx.notify();
         }
@@ -489,6 +500,24 @@ export default class MyClaude extends View {
         };
     if (!kept?.slot) keepTabRecord(tab, known);
     return { ...known, ...p, slot: known.slot, tab };
+  }
+
+  // True while a conversation is not to be made up yet for a tab nothing is kept of: what
+  // its stand-in says may still come. At its start the app lists a machine's panes
+  // before its terminals (seen on 0.1.16: the layout "ready", every pane listed, and no
+  // terminal until after the first frame), and `standsFor` reads the terminals: the
+  // conversation made up in that moment was kept for good, ahead of the stand-in's word
+  // at every later start. So not while the app still reads the tab's machine, nor while
+  // a pane of that machine shows a terminal the list of terminals lacks. Not for ever
+  // (a terminal that ended, a machine that is away): LISTS_MS into this copy's life one
+  // is made up all the same. A new tab does not wait: its machine's lists are in.
+  early(tab) {
+    if (Date.now() - this.madeAt >= LISTS_MS) return false;
+    if (tabRecord(tab)?.slot || this.standsFor(tab, null)) return false;
+    const machine = machineOf(tab);
+    if (layoutOf(machine) === 'loading') return true;
+    const listed = new Set(terminals().map(t => t.address));
+    return panes().some(x => x.terminal && machineOf(x.pane) === machine && !listed.has(x.terminal));
   }
 
   // What the stand-in of the tab's pane says of its conversation, for a tab nothing is

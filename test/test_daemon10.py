@@ -267,7 +267,7 @@ class ALoopsWakeUpTheFileLeavesSet(unittest.TestCase):
         d = self.picked_up("d10v1m", self.after(kept, "assistant", "a9", now - MIN))
         self.assertEqual(read_back(d)[-4:], ["h assistant a9", "b history_end", "b loop_lost", "b spawn"])
         self.assertEqual(lost(d), [{"due": now + 20 * MIN, "prompt": "/loop check"}])
-        self.assertEqual([(uuid, line["type"]) for uuid, line, _ in d.turns], [("a9", "loop_lost")])
+        self.assertEqual([(uuid, line["type"]) for uuid, line, _ in d.each], [("a9", "loop_lost")])
         # (And as before: the wake-up holds nothing in the daemon.)
         self.assertEqual((d.wakes.until, d.wakes.scheduled), ({}, False))
         # The daemon after it reads the line from this log: behind its message, not anew.

@@ -797,7 +797,7 @@ class WhatALogThatStartsOverKeeps(unittest.TestCase):
         os.unlink(d.log.path)
         d = talk.again()
         self.assertEqual(history(tb.log_of(d)), [x for x in COURSE if x.startswith("h ")])
-        self.assertEqual(bridge.turns_in(os.path.join(d.dir, "no-such-log")), [])
+        self.assertEqual(bridge.each_in(os.path.join(d.dir, "no-such-log")), [])
 
     def test_a_turns_end_is_read_with_the_conversations_own_message_before_it(self):
         # (An agent's steps, live or read back from the agent's file, are not the
@@ -822,8 +822,8 @@ class WhatALogThatStartsOverKeeps(unittest.TestCase):
                 line(12, "c", {"type": "result", "uuid": "r1", "subtype": "success"}),  # read back once more
                 line(13, "c", {"type": "result", "subtype": "success"}),  # (one without a name of its own)
             ]))
-        self.assertEqual([(uuid, d.get("uuid"), t) for uuid, d, t in bridge.turns_in(log)], [("a1", "r1", 1005), ("u2", "r2", 1011), ("u2", None, 1013)])
-        self.assertEqual([d.get("uuid") for _, d, _ in bridge.turns_in(log, most=2)], ["r2", None])
+        self.assertEqual([(uuid, d.get("uuid"), t) for uuid, d, t in bridge.each_in(log)], [("a1", "r1", 1005), ("u2", "r2", 1011), ("u2", None, 1013)])
+        self.assertEqual([d.get("uuid") for _, d, _ in bridge.each_in(log, most=2)], ["r2", None])
 
     def test_the_box_names_the_model_that_wrote_the_last_answer(self):
         # A model the person chose, and since then an answer by another model (the

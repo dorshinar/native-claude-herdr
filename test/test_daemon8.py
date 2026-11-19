@@ -89,7 +89,7 @@ class WhatElseALogThatStartsOverKeeps(unittest.TestCase):
                    "message": {"id": "msg_2", "role": "assistant", "model": "claude-x", "content": [{"type": "text", "text": "answer 2"}]}},
                   {"type": "result", "subtype": "success", "uuid": "r2", "num_turns": 1, "duration_ms": 900, "total_cost_usd": 1.0},
                   system("session_writes_lost", "l1", talk.session, error_code="ENOSPC", lost=["transcript"], transcript_session_ids=[talk.session]))
-        self.assertEqual([line.get("saved_to") for _, line, _ in d.turns if line.get("subtype") == "session_writes_lost"], ["a1"])
+        self.assertEqual([line.get("saved_to") for _, line, _ in d.each if line.get("subtype") == "session_writes_lost"], ["a1"])
         talk.claude.end(0)
         self.assertTrue(tb.until(lambda: d.state == "exited"))
         # The next message wakes Claude Code: the conversation is read back as far as the file has it.

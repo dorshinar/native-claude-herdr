@@ -378,7 +378,7 @@ class TheLogStartsOver(unittest.TestCase):
         claude = d.started[-1]
         self.assertEqual(list(d.log.stands), ["b statusline", "b spawn", "u control_request initialize"])
         # (How the turns ended is the conversation's, whichever Claude Code ended them: test_daemon5.py.)
-        self.assertEqual(([uuid for uuid, _, _ in d.turns], d.said, d.at_rest), (["a1"], [], False))
+        self.assertEqual(([uuid for uuid, _, _ in d.each], d.topics, d.at_rest), (["a1"], [], False))
         # It has not had a turn: nothing starts over before one ended.
         with quiet():
             self.assertFalse(d.log_over())

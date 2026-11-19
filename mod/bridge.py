@@ -2506,7 +2506,7 @@ def written_as(d):
     return "b" if kind_of("b", d) in KEPT else "c"
 
 
-def turns_in(path, most=600):
+def each_in(path, most=600):
     """What a log has of the lines that are kept each one (EACH in KEPT: the turns' ends,
     the notes that no file has), each with the conversation's message it stands behind:
     [(uuid, line, when)], oldest first. How a turn ended is in no file of a headless
@@ -2878,9 +2878,10 @@ class Daemon:
                 if time.time() >= deadline:
                     raise SystemExit("slot %s already has a daemon" % slot)
                 time.sleep(0.02)
-        # How the turns ended that the daemon before this one saw: read from its log
-        # before that starts over (see turns_in).
-        self.turns = turns_in(os.path.join(self.dir, "events.jsonl"))
+        # What the log alone has of the conversation's course (EACH in KEPT: how the turns
+        # ended, the notes no file has), as the daemon before this one's log has it: read
+        # before that starts over (see each_in).
+        self.each = each_in(os.path.join(self.dir, "events.jsonl"))
         self.log = Log(os.path.join(self.dir, "events.jsonl"), os.path.join(self.dir, "blobs"))
         # What the daemon before this one says it left: looked at once, at the first start.
         self.left = read_json(os.path.join(self.dir, "meta.json"), {}) or {}
@@ -2941,7 +2942,7 @@ class Daemon:
         # turn's `init` names the folder and the folders added, and until the next one
         # a log that starts over says them anew (see log_over).
         self.since_init = set()
-        # (self.turns, above: how each turn ended and the notes no file has, as (the
+        # (self.each, above: how each turn ended and the notes no file has, as (the
         # message it came after, the line, when).)
         self.fresh_process()
 
@@ -2971,10 +2972,10 @@ class Daemon:
         self.told = []  # the messages a "!" line was told to this Claude Code with, by uuid (the last few): see handle, "interrupt"
         self.cut_for = False  # Claude Code said that it cut the turn for a message sent now: its "interrupted" line is to come
         self.tells_state = False  # this Claude Code says itself when it works and when it rests
-        # What this Claude Code said of how it stands that makes a row where it is said:
-        # the last word on each usage limit and on the goal, as (the message it came
-        # after, the line, when). A new Claude Code says its own.
-        self.said = []
+        # What this Claude Code said of how it stands that makes a row where it is said
+        # (TOPIC in KEPT): the last word on each usage limit and on the goal, as (the
+        # message it came after, the line, when). A new Claude Code says its own.
+        self.topics = []
         self.said_since_model = False  # an answer was written since the person last chose a model
 
     def loop_ended(self):
@@ -3082,10 +3083,10 @@ class Daemon:
         how, name = kept(kind, line)
         behind = stands_behind(kind, line, self.last_said) if how == EACH else None
         if behind:
-            self.turns.append(behind + (at,))
-            del self.turns[:-600]
+            self.each.append(behind + (at,))
+            del self.each[:-600]
         elif how == TOPIC:
-            self.said = [one for one in self.said if kept(kind, one[1])[1] != name] + [(self.last_said, line, at)]
+            self.topics = [one for one in self.topics if kept(kind, one[1])[1] != name] + [(self.last_said, line, at)]
 
     # -- Claude -------------------------------------------------------------------------------
 
@@ -3563,10 +3564,10 @@ class Daemon:
     def behind(self):
         """What the log alone knows of the conversation's course, by the message each
         thing came after, as it is written behind that message when the conversation is
-        read back: how each turn ended and the notes no file has (see turns_in), and
+        read back: how each turn ended and the notes no file has (see each_in), and
         what the running Claude Code last said of its limits and its goal."""
         after = {}
-        for uuid, data, t in sorted(self.turns + self.said, key=lambda one: one[2] or 0):
+        for uuid, data, t in sorted(self.each + self.topics, key=lambda one: one[2] or 0):
             after.setdefault(uuid, []).append((written_as(data), data, t))
         return after
 
@@ -3653,7 +3654,7 @@ class Daemon:
             # that loop was lost at an earlier end, which said so or is long ago.
             last = when_ms(entries[-1].get("timestamp")) if entries else None
             if (pending and (last is None or last < pending[0] + WAKE_LATE_S * 1000)
-                    and not any(line.get("type") == "loop_lost" and line.get("due") == pending[0] and uuid in has for uuid, line, _ in self.turns)):
+                    and not any(line.get("type") == "loop_lost" and line.get("due") == pending[0] and uuid in has for uuid, line, _ in self.each)):
                 self.note("loop_lost", due=pending[0], prompt=pending[1])
             # What was read back into the log as it stands is what a log that starts
             # over would hold again: not what it grew by. What the log held before it
@@ -3725,7 +3726,7 @@ class Daemon:
         # What stands and whose message was not among those read back (the file has the
         # last six hundred) is said behind them: it still holds. (A turn's end without
         # its message has no row to stand behind.)
-        for uuid, data, t in self.said:
+        for uuid, data, t in self.topics:
             if uuid in after:
                 put("c", data, t=t)
         stands = dict(self.log.stands)

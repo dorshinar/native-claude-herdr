@@ -229,7 +229,7 @@ class TheContextsSizeAtEachTurnsEnd(unittest.TestCase):
         self.assertEqual(([t4.what(e) for e in talk.lines()][-2:], len(claude.asked("get_context_usage")), tb.notes(d, "error")),
                          (["c result success", "c system session_state_changed"], asked, []))
         # (And how the turn ended is kept for a log that starts over, as ever.)
-        self.assertEqual([line.get("type") for _, line, _ in d.turns], ["result"])
+        self.assertEqual([line.get("type") for _, line, _ in d.each], ["result"])
 
     def test_a_turns_end_does_not_wait_for_another_write_that_is_in_the_way(self):
         # (It is read by the thread that reads Claude Code, which must go on reading.)
@@ -529,10 +529,10 @@ class WhatAConversationReadBackSaysAsItSaidLive(unittest.TestCase):
     def test_the_next_daemon_says_it_too(self):
         talk, done = self.a_command_of_the_persons("d6q5b")
         d = talk.d
-        kept = [(uuid, line) for uuid, line, _ in bridge.turns_in(d.log.path) if line.get("type") == "bash_done"]
+        kept = [(uuid, line) for uuid, line, _ in bridge.each_in(d.log.path) if line.get("type") == "bash_done"]
         self.assertEqual(kept, [(done["out"], {"type": "bash_done", "uuid": "sh1", "out": done["out"], "code": 3, "ms": done["ms"]})])
         # (As a daemon's start reads it back.)
-        d.turns = bridge.turns_in(d.log.path)
+        d.each = bridge.each_in(d.log.path)
         lines = []
         d.replay_history(talk.session, put=lambda kind, data, limit=None, t=None: lines.append("%s %s" % (kind, data.get("type") if kind == "b" else data.get("uuid"))),
                          after=d.behind())
@@ -564,7 +564,7 @@ class WhatAConversationReadBackSaysAsItSaidLive(unittest.TestCase):
         said = [t4.what(e) for e in talk.lines()]
         self.assertEqual(after(said, "h user int-1")[:3], ["h user int-1", "b for_message int-1", "c result error_during_execution"])
         # The next daemon reads it from this log, as it reads how the turns ended.
-        self.assertEqual([(uuid, line) for uuid, line, _ in bridge.turns_in(d.log.path) if line.get("type") == "for_message"],
+        self.assertEqual([(uuid, line) for uuid, line, _ in bridge.each_in(d.log.path) if line.get("type") == "for_message"],
                          [("int-1", {"type": "for_message", "uuid": "int-1"})])
 
     def test_a_stop_of_the_persons_says_nothing_of_a_message(self):
@@ -617,10 +617,10 @@ class WhatALogThatStartsOverKeeps(unittest.TestCase):
         talk.turn()
         limit = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "utilization": 0.9}}
         talk.says(limit, t5.GOAL)
-        self.assertEqual([line["type"] for _, line, _ in d.said], ["rate_limit_event", "active_goal"])
+        self.assertEqual([line["type"] for _, line, _ in d.topics], ["rate_limit_event", "active_goal"])
         # The last word on each takes the place of the one before, and of no other.
         talk.says(dict(limit, rate_limit_info={"status": "rejected"}), t5.LIMIT, dict(t5.GOAL, value=None))
-        self.assertEqual([(line["type"], (line.get("rate_limit_info") or {}).get("status"), line.get("value", "-")) for _, line, _ in d.said],
+        self.assertEqual([(line["type"], (line.get("rate_limit_info") or {}).get("status"), line.get("value", "-")) for _, line, _ in d.topics],
                          [("rate_limit_event", "rejected", "-"), ("rate_limit_event", "allowed_warning", "-"), ("active_goal", None, None)])
 
     def test_a_log_written_to_a_moment_ago_waits(self):
@@ -662,12 +662,12 @@ class WhatALogThatStartsOverKeeps(unittest.TestCase):
             f.write(b'{"s":1,"t":1,"k":"b","d":{"out":"half","code":1,"type":"bash_done"')  # (its end is missing)
             f.write(b'\n{"s":2,"t":2,"k":"b","d":{"uuid":"x","out":"y","code":1,"ms":2,"type":"bash_done"}}\n')
             f.write(b'{"s":3,"t":3,"k":"b","d":{"out":"half","type":"bash_done","stdout":"it printed')
-        self.assertEqual(bridge.turns_in(log), [("y", {"uuid": "x", "out": "y", "code": 1, "ms": 2, "type": "bash_done"}, 2)])
+        self.assertEqual(bridge.each_in(log), [("y", {"uuid": "x", "out": "y", "code": 1, "ms": 2, "type": "bash_done"}, 2)])
         # And a line of Claude Code's, where it is the log's first.
         with open(log, "wb") as f:
             f.write(b'{"s":1,"t":1,"k":"c","d":{"type":"result","uuid":"half\n')
             f.write(b'{"s":2,"t":2,"k":"h","d":{"type":"user","uuid":"u1"}}\n{"s":3,"t":3,"k":"c","d":{"type":"result","uuid":"r1"}}\n')
-        self.assertEqual(bridge.turns_in(log), [("u1", {"type": "result", "uuid": "r1"}, 3)])
+        self.assertEqual(bridge.each_in(log), [("u1", {"type": "result", "uuid": "r1"}, 3)])
 
     def test_what_stands_behind_a_message_comes_in_the_order_it_was_said(self):
         # (A word on the limits is kept apart from how the turns ended.)
@@ -687,11 +687,11 @@ class WhatALogThatStartsOverKeeps(unittest.TestCase):
         d, claude = tb.running("d6h4i")
         for n in range(620):
             d.on_message({"type": "result", "subtype": "success", "uuid": "r%d" % n})
-        self.assertEqual((len(d.turns), d.turns[0][1]["uuid"]), (600, "r20"))
+        self.assertEqual((len(d.each), d.each[0][1]["uuid"]), (600, "r20"))
         # A note about a message is one of them.
         d.cut_for = True
         d.on_message({"type": "user", "uuid": "int-1", "parent_tool_use_id": None, "message": {"role": "user", "content": [{"type": "text", "text": INTERRUPTED}]}})
-        self.assertEqual((len(d.turns), d.turns[0][1]["uuid"], d.turns[-1][1]["type"]), (600, "r21", "for_message"))
+        self.assertEqual((len(d.each), d.each[0][1]["uuid"], d.each[-1][1]["type"]), (600, "r21", "for_message"))
 
     def test_no_mode_is_said_where_none_is_known_and_the_slots_file_has_the_new_logs_size(self):
         talk = t4.Talk("d6h4o")

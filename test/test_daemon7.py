@@ -115,7 +115,7 @@ class TheContextIsAskedAtATurnOfClaudes(unittest.TestCase):
         talk.says({"type": "system", "subtype": "session_state_changed", "state": "idle"})
         self.assertEqual(len(claude.asked("get_context_usage")), before)
         # (The command's two results are turns' ends all the same: rows, and rest.)
-        self.assertEqual(([line.get("uuid") for _, line, _ in d.turns][-2:], d.state), (["r-sh1", "r-sh1-out"], "idle"))
+        self.assertEqual(([line.get("uuid") for _, line, _ in d.each][-2:], d.state), (["r-sh1", "r-sh1-out"], "idle"))
         talk.turn()
         self.assertEqual(len(claude.asked("get_context_usage")), before + 1)
 
@@ -488,7 +488,7 @@ class TheFolderWhenTheLogStartsOver(unittest.TestCase):
         d.moved_to(there)
         with t4.quiet():
             self.assertTrue(d.log_over())
-        kept = [(uuid, line) for uuid, line, _ in bridge.turns_in(d.log.path) if line.get("type") == "moved"]
+        kept = [(uuid, line) for uuid, line, _ in bridge.each_in(d.log.path) if line.get("type") == "moved"]
         self.assertEqual(kept, [("a1", {"type": "moved", "cwd": there})])
         again = talk.again()
         self.assertEqual(t5.history(tb.log_of(again)), ["h user u1", "h assistant a1", "c result success", "b moved"])
@@ -593,7 +593,7 @@ class TheRowsALogThatStartsOverKeeps(unittest.TestCase):
         self.assertIs(d.spawn(d.session_id), False)
         said = tb.notes(d, "error")
         self.assertEqual((len(said), "still works on this conversation" in said[0]["text"], bridge.kept("b", said[0])[0]), (1, True, bridge.OVER))
-        self.assertEqual([line for _, line, _ in bridge.turns_in(d.log.path)], [])
+        self.assertEqual([line for _, line, _ in bridge.each_in(d.log.path)], [])
         # Any other error of the daemon's is a row that stays.
         self.assertEqual(bridge.kept("b", {"type": "error", "text": "cannot read picture"})[0], bridge.EACH)
 

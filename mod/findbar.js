@@ -25,6 +25,7 @@ import { h_flex, Input, InputState } from 'gpui-base';
 import { div } from 'gpui-kit';
 import { window as appWindow } from 'herdr';
 
+import { keysOn } from './commands.js';
 import {
   createFinder,
   searchSome,
@@ -32,18 +33,13 @@ import {
   startSearch,
   stops,
 } from './find.js';
+import { plural } from './format.js';
 import { pagesOpen } from './rowparts.js';
 import { isBusy } from './store.js';
 import { changes, foldRuns, turnFooter } from './transcript.js';
 import { SIZE, alpha, icon, iconButton } from './ui.js';
 
-const BAR = 'MyClaudeFind';
-const ACTIONS = {
-  next: 'my_claude_find_next',
-  prev: 'my_claude_find_prev',
-  close: 'my_claude_find_close',
-  again: 'my_claude_find_again',
-};
+const BAR = 'MyClaudeFind'; // the key context of the bar's field
 const SLICE_MS = 8; // of reading rows at a time, so a long conversation does not hold up the pane
 const NEAR = 5; // rows below the row a window starts at: with it, the six recentRows always draws
 const AFTER = 15; // and when a frame has the time for them
@@ -52,22 +48,28 @@ const LOOKS = 12; // frames spent on bringing one row into sight at most
 const UNDER = 46; // what the bar covers at the top of the view
 let keysBound = false;
 
-// The key that opens the bar, as a binding and a key event spell it.
-export const findKeystroke = () =>
-  appWindow()?.platform === 'macos' ? 'cmd-f' : 'ctrl-f';
+// What the bar binds in its field on a platform: the keys the table has for it
+// (commands.js KEYS, "find").
+export function findBindings(platform) {
+  return keysOn('find', platform).map(k => ({
+    keystroke: k.keystroke,
+    action: k.action,
+    context: `${BAR} > Input`,
+  }));
+}
 
 function bindKeys(cx) {
   if (keysBound) return;
-  const context = `${BAR} > Input`;
-  cx.bind_keys([
-    { keystroke: 'enter', action: ACTIONS.next, context },
-    { keystroke: 'shift-enter', action: ACTIONS.prev, context },
-    { keystroke: 'down', action: ACTIONS.next, context },
-    { keystroke: 'up', action: ACTIONS.prev, context },
-    { keystroke: 'escape', action: ACTIONS.close, context },
-    { keystroke: findKeystroke(), action: ACTIONS.again, context },
-  ]);
+  cx.bind_keys(findBindings(appWindow()?.platform));
   keysBound = true;
+}
+
+// The bar's field with what the table's keys do there (each action once: two keys may
+// run one).
+function keyed(el, v) {
+  const runs = new Map(keysOn('find', appWindow()?.platform).map(k => [k.action, k.run]));
+  for (const [action, run] of runs) el = el.on_action(action, (_e, cx) => run(v, cx));
+  return el;
 }
 
 function makeInput(v) {
@@ -415,7 +417,7 @@ export function findBar(v, t) {
         ? 'No matches'
         : f.now
           ? `${f.at + 1} of ${n}`
-          : `${n} ${n === 1 ? 'match' : 'matches'}`;
+          : plural(n, 'match', 'matches');
   const button = (name, glyph, tip, onClick) =>
     iconButton(`${v.key}-find-${name}`, glyph, t, onClick, {
       size: 22,
@@ -446,12 +448,7 @@ export function findBar(v, t) {
         .min_w(0)
         .cursor_text()
         .key_context(BAR)
-        .on_action(ACTIONS.next, (_e, cx) => stepFind(v, 1, cx))
-        .on_action(ACTIONS.prev, (_e, cx) => stepFind(v, -1, cx))
-        .on_action(ACTIONS.close, (_e, cx) => closeFind(v, cx))
-        .on_action(ACTIONS.again, () =>
-          f.input.set_selected_range({ start: 0, end: f.input.value().length })
-        )
+        .when(true, el => keyed(el, v))
         // The click is the field's own: the pane around it would take the keyboard.
         .on_mouse_down('left', (_e, cx) => {
           cx.stop_propagation();

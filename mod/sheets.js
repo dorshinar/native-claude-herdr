@@ -1714,12 +1714,15 @@ defineSheets({
     title: 'Trust this folder?',
     body: trustSheet,
     // Answered only by a key meant for it, as a card is: no Enter in its first moment (one
-    // on its way was meant for what was there before), and typing goes to the box, where
-    // its Enter is the box's.
+    // on its way was meant for what was there before), none that is held down (the Enter
+    // that ended a message repeats past that moment: asks.js `repeat`), and typing goes
+    // to the box, where its Enter is the box's.
     key(v, e, cx) {
       if (e.key === 'enter') {
         cx.stop_propagation();
-        if (Date.now() - v.sheet.shownAt >= FRESH_MS) cx.spawn(async cx => v.acceptTrust(cx));
+        const held = v.asks.repeat('enter') || Boolean(e.is_held);
+        if (!held && Date.now() - v.sheet.shownAt >= FRESH_MS)
+          cx.spawn(async cx => v.acceptTrust(cx));
         return;
       }
       if (!e.key_char || e.key === 'tab' || e.modifiers?.platform || e.modifiers?.control) return;

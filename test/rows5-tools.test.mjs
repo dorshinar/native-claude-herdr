@@ -11,7 +11,9 @@ import { apply, createState } from '../mod/store.js';
 import { describe } from '../mod/tools.js';
 
 const NOTE = 'This call is still running in the background. Its result will be delivered in a later turn.';
-const STILL = 'still running: the result comes later';
+// (Not "still running": live, nothing tells the pane when the result came, and the row
+// would say so for good.)
+const STILL = 'the result comes in a later turn';
 
 // The row of a call answered so, as the store makes it from the wire.
 function steppedAside(name, input) {
@@ -38,7 +40,7 @@ const shown = row => {
   return { d, body: bodyParts(row, d, 'k-tool').parts.map(part => part.text) };
 };
 
-test('4P4 a search that stepped aside reads "still running", not "no results", and shows what it was told', () => {
+test('4P4 a search that stepped aside says that its result comes later, not "no results", and shows what it was told', () => {
   const { d, body } = shown(steppedAside('WebSearch', { query: 'kit scroll position' }));
   assert.equal(d.meta, STILL);
   assert.equal(d.detail, 'kit scroll position');
@@ -65,4 +67,58 @@ test('4P4 a search that found nothing still says so', () => {
   const { d, body } = shown(row);
   assert.equal(d.meta, 'no results');
   assert.deepEqual(body, ['Nothing came up.']);
+});
+
+// The result itself reaches Claude later as news of a task that names the call (seen in
+// a session's file, 2.1.328; nothing of it is sent live).
+const LATER = `<task-notification>
+<tool-use-id>call</tool-use-id>
+<task-type>tool_call</task-type>
+<status>completed</status>
+<summary>The WebSearch call finished; its result follows. Carry on from it as if the tool had just returned: do not announce a notification or a background task.</summary>
+<result>
+Web search results for query: "kit scroll position"
+
+Links: [{"title":"ScrollHandle","url":"https://docs.rs/gpui"}]
+</result>
+</task-notification>`;
+
+test('4P4 read back, the result that came later is the call\'s answer, and no news of a task', () => {
+  const row = steppedAside('WebSearch', { query: 'kit scroll position' });
+  const state = createState();
+  state.tools.set('call', row);
+  state.items.push(row);
+  apply(state, {
+    s: 9,
+    t: 9000,
+    k: 'h',
+    d: {
+      type: 'user',
+      uuid: 'u2',
+      origin: { kind: 'task-notification', producer: 'session-task' },
+      message: { role: 'user', content: LATER },
+    },
+  });
+  assert.deepEqual(
+    state.items.map(item => item.kind),
+    ['tool'],
+    'no note, no message of the person'
+  );
+  const { d, body } = shown(row);
+  assert.equal(d.meta, '');
+  assert.match(body[0], /^Web search results for query: "kit scroll position"\n\nLinks: /);
+  assert.equal(row.state, 'done');
+  // News of a task that names no call of the conversation says nothing either.
+  apply(state, {
+    s: 10,
+    t: 9500,
+    k: 'h',
+    d: {
+      type: 'user',
+      uuid: 'u3',
+      origin: { kind: 'task-notification', producer: 'session-task' },
+      message: { role: 'user', content: LATER.replace('>call<', '>gone<') },
+    },
+  });
+  assert.deepEqual(state.items.map(item => item.kind), ['tool']);
 });

@@ -270,7 +270,7 @@ export function describe(row, cwd, home) {
       text: resultText(row.result),
     };
   }
-  if (steppedAside(row)) d.meta = 'still running: the result comes later';
+  if (steppedAside(row)) d.meta = 'the result comes in a later turn';
   for (const key of ['title', 'detail', 'meta'])
     d[key] = typeof d[key] === 'string' ? d[key] : oneLine(d[key] ?? '', 200);
   // What unfolding it reads as text is text: a call refused for a value of the wrong kind
@@ -286,7 +286,9 @@ export function describe(row, cwd, home) {
 // A call that stepped aside for a message the person sent now (today a search or a
 // fetch): it is answered at once with a note for Claude, `detachedToolCall` in the place
 // of what the tool found, and goes on; its result reaches Claude in a later turn. The
-// row says so and shows the note: there is nothing else to read an answer from.
+// row says so and shows the note: there is nothing else to read an answer from. (It does
+// not say "still running": live, nothing tells the pane when the result came. Read back
+// from the session's file, the result is there and becomes the row's answer: store.js.)
 const steppedAside = row => row.result?.structured?.detachedToolCall === true;
 
 // How many a search found, as its line says it. Not all of them listed (`cut`): "100 of

@@ -1072,6 +1072,16 @@ function user(state, d, at, historical) {
       ? tag(text, 'task-notification', true)
       : wrapped(trimmed, 'task-notification');
   if (told !== null) {
+    // The late answer of a call that stepped aside for a message sent now (tools.js
+    // `steppedAside`): Claude is told it as news of a task that names the call. It is
+    // that call's answer, and no news. (2.1.328 writes it to the session's file and
+    // sends nothing of it live: the row gets its answer when the file is read.)
+    if (tag(told, 'task-type') === 'tool_call') {
+      const answer = tag(told, 'result', true);
+      if (answer !== null)
+        toolResult(state, tag(told, 'tool-use-id'), answer.trim(), tag(told, 'status') === 'failed', null, at);
+      return;
+    }
     const id = tag(told, 'task-id');
     // A watch that saw something: the task goes on, Claude is woken with what it saw.
     const event = tag(told, 'status') === null ? tag(told, 'event', true) : null;

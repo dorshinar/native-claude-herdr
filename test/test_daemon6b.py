@@ -120,6 +120,18 @@ class TheFamilyRule(unittest.TestCase):
         22: ["/bin/zsh", "-c", "python3 send.py"],
         30: ["python3", "-I", "/somewhere/my-claude/bridge_0123456789abcdef.py", "serve", "an-outer-pane"],
         31: ["/somewhere/bin/claude", *CLAUDE_CODE],  # the outer pane's Claude Code
+        # What no pane started (5S1): a Claude Code in a terminal with the shell and the
+        # herdr-core that hold it; Claude Code's own background host, and one it hosts
+        # (started by its file, a version's number); ssh's server; the app.
+        40: ["claude", "--resume", "a-conversation"],
+        41: ["/bin/zsh", "-l"],
+        11: ["/somewhere/bin/herdr-core", "hold", "--socket", "/run/herdr-core/x.sock"],
+        12: ["/somewhere/bin/herdr-core", "hold", "--socket", "/run/herdr-core/a-sandbox.sock"],
+        50: ["/somewhere/bin/claude", "daemon", "run", "--origin", "transient"],
+        51: ["claude", "bg-pty-host", "--bg-pty-host", "/tmp/x.sock", "200", "58", "--", "/somewhere/share/claude/versions/2.1.328"],
+        52: ["/somewhere/share/claude/versions/2.1.328", "--session-id", "a-conversation"],
+        60: ["sshd-session: someone@pts/3"],
+        70: ["/somewhere/herdr-app/herdr-app"],
     }
 
     def refused(self, callers, own, ps=False):
@@ -155,7 +167,24 @@ class TheFamilyRule(unittest.TestCase):
                 ([10, 30, 1], [10, 30, 1], False, "a sender of a Herdr that was started from inside a pane"),
                 ([22, 31, 30, 1], [10, 30, 1], True, "a command of the Claude Code of that outer pane"),
                 ([22, 20, 10, 30, 1], [10, 30, 1], True, "what another pane of that inner Herdr ran"),
-                ([22, 31, 30, 1], [22, 31, 30, 1], False, "a daemon that the outer Claude Code runs itself, asked by it")):
+                ([22, 31, 30, 1], [22, 31, 30, 1], False, "a daemon that the outer Claude Code runs itself, asked by it"),
+                # Any other Claude Code on the machine (5S1): a command that an injected
+                # instruction steers there could answer a pane's cards. Only as near as
+                # the first program the person's own commands come through (the app,
+                # herdr-core, ssh's server): what those run is the pane's senders, also
+                # in an app that a Claude Code started.
+                ([22, 40, 41, 11, 1], [11, 1], True, "a command of a Claude Code in a terminal"),
+                ([40, 41, 11, 1], [11, 1], True, "that Claude Code's own call"),
+                ([22, 52, 51, 50, 1], [11, 1], True, "a command of a Claude Code that Claude Code's background host runs"),
+                ([22, 50, 1], [11, 1], True, "a command of that host itself"),
+                ([22, 40, 60, 1], [11, 1], True, "a command of a Claude Code that was started over ssh"),
+                ([22, 10, 40, 41, 11, 1], [12, 40, 41, 11, 1], False, "a sender of an app that a Claude Code in a terminal started"),
+                ([22, 10, 40, 41, 11, 1], [11, 1], False, "what herdr-core ran, whatever started herdr-core (tools/b from a Claude Code)"),
+                ([22, 70, 40, 41, 11, 1], [11, 1], False, "a sender of a pane on the app's own machine, the app started by a Claude Code"),
+                ([22, 60, 40, 41, 11, 1], [11, 1], False, "what came over ssh"),
+                ([22, 10, 41, 40, 1], [11, 1], False, "what herdr-core ran, with a shell between herdr-core and the Claude Code above it"),
+                ([22, 40, 41, 10, 31, 30, 1], [10, 31, 30, 1], True, "a Claude Code in a terminal of an app that a pane's Claude Code started"),
+                ([23, 40, 41, 11, 1], [22, 40, 41, 11, 1], False, "a daemon that a Claude Code in a terminal runs itself (a test's), asked by it")):
             self.assertEqual(self.refused(callers, own), refused, why)
             self.assertEqual(self.refused(callers, own, ps=True), refused, why + " (ps)")
         # Where `ps` is asked for the parents, it is asked once for a caller.
@@ -530,7 +559,7 @@ class TheShellIsAskedBeforeAnythingIsLookedUp(unittest.TestCase):
         d, shell = self.asleep("d6d5b", resume="sess-d6d5b")
         asked = tb.apart(lambda: d.handle({"op": "rewind", "uuid": "u2", "conversation": True}))
         shell.go.set()
-        self.assertEqual(asked(), [{"ok": True}])
+        self.assertEqual(asked(), [{"ok": True, "text": "t"}])
         self.assertEqual((tb.notes(d, "reset")[-1]["at"], shell.times), ("a1", 1))
 
     def test_the_slots_state_is_said_at_once_all_the_same(self):

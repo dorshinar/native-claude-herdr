@@ -203,14 +203,11 @@ class ASchedulePickedUpWithItsConversation(unittest.TestCase):
 
     def test_each_until_the_time_claude_code_gave_it(self):
         now = bridge.now_ms()
-        late = bridge.WAKE_LATE_S * 1000
         for name, kept, wakes in (
                 ("one that comes again, made eight days ago", Kept().call("toolu_c1", "CronCreate", every("aa"), now - 8 * DAY), {"aa": now - DAY}),
                 ("one that comes again, made six days ago", Kept().call("toolu_c1", "CronCreate", every("aa"), now - 6 * DAY), {"aa": now + DAY}),
                 ("one for a time that is to come", Kept().call("toolu_c1", "CronCreate", once("bb", now + HOUR), now - 9 * DAY), {"bb": now + HOUR}),
-                ("one for a time that has passed", Kept().call("toolu_c1", "CronCreate", once("bb", now - HOUR), now - DAY), {"bb": now - HOUR}),
-                ("a loop's wake-up", Kept().call("toolu_w1", "ScheduleWakeup", {"scheduledFor": now + HOUR // 3, "clampedDelaySeconds": 1200}, now), {"loop": now + HOUR // 3}),
-                ("a loop's wake-up that is late", Kept().call("toolu_w1", "ScheduleWakeup", {"scheduledFor": now - late - 60000}, now - HOUR), {"loop": now - late - 60000})):
+                ("one for a time that has passed", Kept().call("toolu_c1", "CronCreate", once("bb", now - HOUR), now - DAY), {"bb": now - HOUR})):
             d = self.picked_up("d8v2b%d" % len(tb.MADE), kept)
             self.assertEqual((d.wakes, d.scheduled), (wakes, max(wakes.values()) > now), name)
 
@@ -225,11 +222,7 @@ class ASchedulePickedUpWithItsConversation(unittest.TestCase):
                            {"id": "cc", "cron": "30 14 28 2 *", "prompt": "p", "durable": False, "nextFireAt": now + 5 * HOUR}]}
         d = self.picked_up("d8v2c2", two.call("toolu_l1", "CronList", listed, now - 60000))
         self.assertEqual(d.wakes, {"bb": now - HOUR // 2 + 7 * DAY, "cc": now + 5 * HOUR})
-        # A loop's wake-up that came: the turn it began set the next one, or none.
-        loop = Kept().call("toolu_w1", "ScheduleWakeup", {"scheduledFor": now + 60000}, now - 60000)
-        self.assertEqual(self.picked_up("d8v2c3", loop).wakes, {"loop": now + 60000})
-        self.assertEqual(self.picked_up("d8v2c4", loop.woke("schedule_wakeup", now - 3000)).wakes, {"loop": now + 60000})
-        self.assertEqual(self.picked_up("d8v2c5", loop.woke("loop_wakeup", now - 2000)).wakes, {})
+        # (A loop's next wake-up is not picked up with the conversation: see test_daemon9b.py.)
         # A call that failed gave no such answer.
         self.assertEqual(self.picked_up("d8v2c6", Kept().call("toolu_c1", "CronCreate", "Error: invalid cron", now)).wakes, {})
 

@@ -376,6 +376,17 @@ function keep(map, key, session) {
   map.set(key, session);
   if (map.size > 400) map.delete(map.keys().next().value);
 }
+// The words of a long message as they were sent, by its uuid (the last few of this
+// app's panes): the log's copy of a string is cut in its middle past a length (bridge.py
+// `shrink`), and a message that waited and is given back to the box came back as that
+// copy, 60,000 characters and a line that says how many went.
+const wholes = new Map();
+const LONG = 16000; // the shortest the log cuts at (what it reads back from a session's file)
+function keepWhole(uuid, text) {
+  if (text.length <= LONG) return;
+  wholes.set(uuid, text);
+  if (wholes.size > 20) wholes.delete(wholes.keys().next().value);
+}
 
 // Calls to the far side, each under a deadline of its own. A call can be lost for good
 // (the app cancels a mod's pending calls when one of its panes closes, or the mod is
@@ -548,14 +559,17 @@ export class Session extends Deadlines {
     return Date.now() - (this.launchedAt ?? 0) < 25000;
   }
 
-  // Starts the daemon when it is not running. Safe to call again.
-  ensure() {
+  // Starts the daemon when it is not running. Safe to call again. `replace`: asked only
+  // to put this build's daemon in place of an older one that rests (`renew`): where no
+  // daemon lives the far side then starts nothing and says it is gone.
+  ensure({ replace = false } = {}) {
     if (this.starting) return this.starting;
     const args = ['ensure', this.slot];
     if (this.cwd) args.push('--cwd', this.cwd);
     if (Object.keys(this.opts).length)
       args.push('--opts', b64(JSON.stringify(this.opts)));
     if (this.resume) args.push('--resume', this.resume);
+    if (replace) args.push('--replace');
     this.starting = (async () => {
       const reply = await this.guard(
         bridgeJson(this.machine, args, 60000),
@@ -576,6 +590,7 @@ export class Session extends Deadlines {
       // knew: Send now, asked of it, would stop the turn. `renew` asks again at rest.
       this.stale = Boolean(reply.stale) && !reply.start;
       if (this.stale) this.renewAt ??= Date.now() + RENEW_MS;
+      if (reply.gone) this.daemonGone();
       this.resume = null;
       return reply;
     })().then(
@@ -607,7 +622,7 @@ export class Session extends Deadlines {
     if (now < (this.renewAt ?? 0)) return;
     this.renewEvery = Math.min((this.renewEvery ?? 0) + RENEW_MS, 15 * RENEW_MS);
     this.renewAt = now + this.renewEvery;
-    const reply = await this.ensure().catch(() => null);
+    const reply = await this.ensure({ replace: true }).catch(() => null);
     if (!reply?.start) return;
     this.renewEvery = 0;
     this.renewAt = null;
@@ -979,7 +994,7 @@ export class Session extends Deadlines {
   // every pane: in two boxes, and sent from both, it was said twice.) A pane that closes
   // gives up what it took, so the words are never only in a box that is gone.
   takeReturned() {
-    return this.state.returned.splice(0).filter(r => {
+    const mine = this.state.returned.splice(0).filter(r => {
       const by = senders.get(r.uuid);
       if (by) return by === this;
       const key = `${this.machine ?? ''}|${this.slot}|${r.uuid ?? r.text}`;
@@ -987,6 +1002,8 @@ export class Session extends Deadlines {
       if (first === this) keep(takers, key, this);
       return first === this;
     });
+    // With its words as they were sent, where they are still known here (`wholes`).
+    return mine.map(r => (wholes.has(r.uuid) ? { ...r, text: wholes.get(r.uuid) } : r));
   }
 
   settleOutbox() {
@@ -1087,6 +1104,7 @@ export class Session extends Deadlines {
     this.outbox = this.outbox.filter(m => m.uuid !== uuid);
     this.outbox.push(entry);
     keep(senders, uuid, this);
+    keepWhole(uuid, String(text ?? ''));
     entry.sent = this.hand(entry, { priority, takeBack, person });
     // (Over once the daemon answered, or did not: see `delivered`.)
     const over = () => {};

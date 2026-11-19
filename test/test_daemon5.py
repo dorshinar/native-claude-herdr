@@ -420,7 +420,7 @@ class WhereClaudeCodeKeepsItsFiles(unittest.TestCase):
         d, config, path = self.conversation("d5z1r")
         d.spawn(d.session_id)
         # Back to before the second message.
-        self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True}), {"ok": True})
+        self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True}), {"ok": True, "text": "second prompt"})
         self.assertEqual((tb.notes(d, "reset")[-1]["at"], tb.flag(d.started[-1].argv, "--resume-session-at")), ("a1", "a1"))
         # Another conversation of the folder, by its name.
         kept_in(config, "sess-d5z1r-other", d.cwd, THREE[:2])

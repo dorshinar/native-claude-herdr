@@ -272,8 +272,27 @@ export function labelsOf(files) {
   );
 }
 
-// clipboard.jxa's lines: "image<TAB>path" or "file<TAB>path".
+// What clipboard.jxa printed: a JSON list of { kind: "image" | "file", path }. (A script
+// of an earlier build printed a line each, "image<TAB>path" or "file<TAB>path", where a
+// path that holds a line break read as two files: still read, should one answer.)
 export function parseClipboard(stdout) {
+  const said = String(stdout).trim();
+  if (/^[[{]/.test(said)) {
+    let list = null;
+    try {
+      list = JSON.parse(said);
+    } catch {
+      // Cut short: it names nothing.
+    }
+    return (Array.isArray(list) ? list : [])
+      .filter(
+        item =>
+          (item?.kind === 'image' || item?.kind === 'file') &&
+          typeof item.path === 'string' &&
+          item.path
+      )
+      .map(({ kind, path }) => ({ kind, path }));
+  }
   const items = [];
   for (const line of String(stdout).split(/\r?\n/)) {
     const tab = line.indexOf('\t');

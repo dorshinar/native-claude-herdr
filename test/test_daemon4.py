@@ -851,7 +851,7 @@ class WhatClaudeCodeIsAskedForACommand(unittest.TestCase):
         # A yes: the files, and then the conversation.
         reply = self.asked(d, claude, {"op": "rewind", "uuid": "u2", "code": True, "conversation": True}, "rewind_files")
         tb.answer_to(d, claude, "rewind_files", files)
-        self.assertEqual(reply(), {"ok": True, "files": files})
+        self.assertEqual(reply(), {"ok": True, "files": files, "text": "t"})
         self.assertEqual((len(d.started), tb.notes(d, "reset")[-1]["at"]), (2, "a1"))
 
     def test_a_rewind_that_gets_no_answer_is_a_failure_whatever_was_asked(self):

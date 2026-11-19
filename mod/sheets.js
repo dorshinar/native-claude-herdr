@@ -816,17 +816,34 @@ export const REWINDS = [
   ['fork', 'Fork from here', 'Continue from before this message in a copy; this conversation stays in /resume'],
 ];
 
-// Which of the choices make sense for what the dry run found.
+// Which of the choices make sense for what the dry run found. A message that a running
+// turn took in has no file checkpoint of its own (Claude Code keeps one where a turn
+// begins): the message that began that turn has, and is offered after the others
+// (`began`: its row).
 export function rewindChoices(r) {
   const changed = (r?.files?.filesChanged ?? []).length > 0;
   const can = Boolean(r?.files?.canRewind) && changed;
-  return REWINDS.map(([key, label, hint]) => ({
+  const choices = REWINDS.map(([key, label, hint]) => ({
     key,
     label,
     hint,
     off: (key === 'both' || key === 'code') && !can,
   }));
+  if (r?.began)
+    choices.push({
+      key: 'began',
+      label: "Go back to the turn's start",
+      hint: `The message that began that turn: ${oneLine(r.began.text || '(pictures)', 120)}`,
+      off: false,
+    });
+  return choices;
 }
+
+// A choice is carried out: the sheet of the turn's first message, or a rewind.
+const choose = (v, choice, cx) =>
+  choice.key === 'began'
+    ? v.openRewind(cx, v.sheet.began)
+    : cx.spawn(async cx => v.doRewind(choice.key, cx));
 
 // With a message picked (`uuid`), what going back to it would change is asked for: of a
 // Claude Code that runs. Looking starts none: a conversation that sleeps can still go
@@ -838,6 +855,9 @@ async function loadRewind(v, _cx, sheet) {
       revive: false,
     });
     sheet.files = reply.files ?? { canRewind: false };
+    // (The daemon names the message that began the turn this one was taken into: offered
+    // where the pane has that message's row.)
+    sheet.began = (reply.began && v.session.state.byId.get(`user:${reply.began}`)) || null;
     sheet.filesError = reply.dead
       ? whyNot({ asleep: true, handedOff: v.session.handedOff })
       : (reply.files_error ?? reply.files?.error ?? null);
@@ -852,7 +872,7 @@ function rewindKey(v, e, cx) {
   cx.stop_propagation();
   if (r.uuid) {
     const choice = rewindChoices(r)[Number(e.key) - 1];
-    if (choice && !choice.off) cx.spawn(async cx => v.doRewind(choice.key, cx));
+    if (choice && !choice.off) choose(v, choice, cx);
     else if (e.key === 'backspace' || e.key === 'left') v.openRewind(cx, null);
     return;
   }
@@ -980,7 +1000,7 @@ function rewindSheet(v, t) {
             el
               .cursor_pointer()
               .hover(st => st.bg(t.hover))
-              .on_click((_e, cx) => cx.spawn(async cx => v.doRewind(c.key, cx)))
+              .on_click((_e, cx) => choose(v, c, cx))
           )
           .child(
             div()

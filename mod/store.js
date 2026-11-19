@@ -7,7 +7,7 @@
 // Envelope kinds: "c" a message from Claude Code (stream-json), "u" what the pane sent,
 // "b" a note of the bridge itself, "h" a line of the session's transcript file (history).
 
-import { plural } from './format.js';
+import { plural, unhidden } from './format.js';
 import { limitNote, retryCause } from './states.js';
 
 export function createState() {
@@ -74,6 +74,7 @@ export function createState() {
       cacheRead: 0,
       cacheWrite: 0,
       context: 0,
+      compacted: false, // compacted since a turn last counted the context: Claude Code's count stands
       window: 0,
       turns: 0,
       apiMs: 0,
@@ -255,6 +256,31 @@ function taskNote(state, at, id, nth, text, status) {
   });
 }
 
+// The log's copy of a long string is cut in its middle (bridge.py `shrink`: 60,000
+// characters live, 16,000 read back from the session's file), with a line that says how
+// much went. How many characters such a copy lacks; 0 for a text that is whole.
+const CUT = /\n… \[(\d+) characters cut\] …\n/;
+const CUTS = new RegExp(CUT, 'g');
+export function cutOut(text) {
+  if (typeof text !== 'string' || !text.includes(' characters cut] …\n')) return 0;
+  let n = 0;
+  for (const found of text.matchAll(CUTS)) n += Number(found[1]);
+  return n;
+}
+
+// What a block's text is once the block ended: its own, unless that is the log's cut
+// copy of the text the pane already holds whole from the stream (the pieces came one by
+// one, none long enough to be cut): an answer over 60,000 characters lost its middle at
+// its end. `had` is that whole text when the copy's two halves are its beginning and end.
+function wholeText(had, said) {
+  if (typeof said !== 'string') return had;
+  const cut = had.length > said.length ? CUT.exec(said) : null;
+  if (!cut) return said;
+  const whole =
+    had.startsWith(said.slice(0, cut.index)) && had.endsWith(said.slice(cut.index + cut[0].length));
+  return whole ? had : said;
+}
+
 function textOf(content) {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
@@ -431,11 +457,13 @@ function stream(state, d, at) {
       state.run.streaming = true;
       state.run.retry = null;
       const u = ev.message?.usage;
-      if (u)
+      if (u) {
         state.usage.context =
           (u.input_tokens ?? 0) +
           (u.cache_read_input_tokens ?? 0) +
           (u.cache_creation_input_tokens ?? 0);
+        state.usage.compacted = false;
+      }
     }
     return;
   }
@@ -716,7 +744,10 @@ function assistant(state, message, parent, at, wrapper) {
       (used.input_tokens ?? 0) +
       (used.cache_read_input_tokens ?? 0) +
       (used.cache_creation_input_tokens ?? 0);
-    if (total > 0) state.usage.context = total;
+    if (total > 0) {
+      state.usage.context = total;
+      state.usage.compacted = false;
+    }
   }
   for (const block of Array.isArray(message.content) ? message.content : []) {
     const index = state.blockCount.get(mid) ?? 0;
@@ -744,9 +775,9 @@ function assistant(state, message, parent, at, wrapper) {
     row.final = true;
     row.streaming = false;
     row.wire = wrapper?.uuid ?? row.wire ?? null;
-    if (row.kind === 'text') row.text = block.text ?? row.text;
+    if (row.kind === 'text') row.text = wholeText(row.text, block.text);
     else if (row.kind === 'thinking') {
-      row.text = block.thinking ?? row.text;
+      row.text = wholeText(row.text, block.thinking);
       if (!row.ms) row.ms = Math.max(0, at - (row.at ?? at));
     } else if (row.kind === 'tool') {
       row.input = block.input ?? row.input;
@@ -907,6 +938,31 @@ function wrapped(text, name) {
   return text.startsWith(`<${name}>`) ? tag(text, name, true) : null;
 }
 
+// Whether a message is one of Claude Code's accounts of a command or of a "!" line and
+// nothing else. A command's: its tags, each once, with only blanks between them, the
+// arguments (which hold anything) to the text's end (the rule Claude Code reads its own
+// by). What a "!" line or a command printed: from its opening tag to a closing one at
+// the text's end.
+const COMMAND_TAGS = new Set(['command-message', 'command-name', 'command-args', 'skill-format', 'command-contents']);
+const PRINTED_ONLY =
+  /^<(bash|local-command)-(?:input|stdout|stderr)>[\s\S]*<\/\1-(?:input|stdout|stderr|exit-code)>$/;
+function wrapperOnly(text) {
+  if (PRINTED_ONLY.test(text)) return true;
+  const part = /<([a-z-]+)>[\s\S]*?<\/\1>\s*/y;
+  const args = /<command-args>[\s\S]*<\/command-args>\s*$/y;
+  const seen = new Set();
+  let at = 0;
+  while (at < text.length) {
+    args.lastIndex = part.lastIndex = at;
+    const rest = args.test(text);
+    const name = rest ? 'command-args' : part.exec(text)?.[1];
+    if (!COMMAND_TAGS.has(name) || seen.has(name)) return false;
+    seen.add(name);
+    at = rest ? text.length : part.lastIndex;
+  }
+  return true;
+}
+
 // Whether a message that begins with a tag is the person's own words (a pasted log, a
 // question about a tag) and not something Claude Code wrote in their name.
 // - The session's file, and Claude Code live, may say who wrote it (`origin`, `isMeta`).
@@ -919,10 +975,16 @@ function wrapped(text, name) {
 //   differ in shape: Claude Code writes its own wrappers as one string, and what a client
 //   sent keeps the list of parts it was sent as. A terminal stores what was typed there
 //   as a string too: such a message is still read as Claude Code's.
+// - The mark of a person says nothing of a message that is one of those wrappers from
+//   end to end: Claude Code copies the mark a command went out with onto its own account
+//   of it (2.1.328, a command that makes a prompt: live and in the session's file), and
+//   the row read "<command-message>…" where "/name" was typed. Such a message is told
+//   as an unmarked one is.
 function ownWords(state, d, content, trimmed) {
   if (!trimmed.startsWith('<')) return false;
   if (d.isMeta || d.is_meta || d.isSynthetic || d.is_visible_in_transcript_only) return false;
-  if (d.origin) return d.origin.kind === 'human';
+  if (d.origin && !(d.origin.kind === 'human' && wrapperOnly(trimmed)))
+    return d.origin.kind === 'human';
   const sent = d.uuid
     ? (state.byId.get(`user:${d.uuid}`) ?? state.queue.find(q => q.uuid === d.uuid))
     : null;
@@ -1339,6 +1401,9 @@ function system(state, d, at) {
           : null;
       return;
     case 'compact_boundary':
+      // What the last answer counted is the context before this: until the next one
+      // counts, how full it is is what Claude Code says when asked (`context`).
+      state.usage.compacted = true;
       return void add(state, {
         id: `compact:${d.uuid ?? state.seq}`,
         kind: 'compact',
@@ -1831,10 +1896,17 @@ function task(state, id, patch) {
   }
 }
 
+// What is said of a turn that auto mode ended by itself (see `result`).
+const AUTO_ENDED =
+  'Auto mode ended this turn by itself: it got no safety verdict. Send again, or choose another mode.';
+
 function result(state, d, at) {
   const u = state.usage;
   const before = u.cost;
-  if (typeof d.total_cost_usd === 'number') u.cost = d.total_cost_usd;
+  // (Never less than it was: a Claude Code that could not start writes a zeroed result
+  // before it leaves, and the session has cost what it has cost. The daemon keeps its
+  // own number the same way.)
+  if (typeof d.total_cost_usd === 'number') u.cost = Math.max(u.cost, d.total_cost_usd);
   // What the turn cost is the daemon's word (`turn_cost_usd`, bridge.py `result`), said
   // when the turn ended and read back as it was said. Worked out here it was what the
   // session's cost grew by since the last number the pane had, which is another number
@@ -1862,18 +1934,31 @@ function result(state, d, at) {
       (plain(id) === mine || plain(id).startsWith(mine) || mine.startsWith(plain(id)))
     )
       u.window = m.contextWindow;
-  const last = state.items[state.items.length - 1];
+  let last = state.items[state.items.length - 1];
+  // A permission check ended the turn by itself, and nobody asked for the stop: today
+  // auto mode, after answers for which it got no usable safety verdict. The turn ends by
+  // an abort, so everything else reads as the person's Stop, and a host may even call
+  // it a success: this mark alone tells them apart (`stopped_by_permission_check`). Such
+  // a turn failed, and the line that says "Interrupted" of a Stop does not stand above it.
+  const checked = d.stopped_by_permission_check === true;
+  if (checked && last?.kind === 'interrupted' && !last.forMessage) {
+    takeOut(state, new Set([last]));
+    last = state.items[state.items.length - 1];
+  }
   const interrupted =
+    !checked &&
     d.subtype === 'error_during_execution' &&
     (state.run.stopping || last?.kind === 'interrupted');
   state.run.stopping = false;
   const failed =
     !interrupted &&
-    (Boolean(d.is_error) || Boolean(d.subtype && d.subtype !== 'success'));
+    (checked || Boolean(d.is_error) || Boolean(d.subtype && d.subtype !== 'success'));
   const ms = d.duration_ms ?? (state.run.since ? at - state.run.since : 0);
-  const why = failed
-    ? (typeof d.result === 'string' && d.result) || (d.errors ?? []).join('\n') || d.subtype
-    : null;
+  const why = !failed
+    ? null
+    : checked
+      ? AUTO_ENDED
+      : (typeof d.result === 'string' && d.result) || (d.errors ?? []).join('\n') || d.subtype;
   add(state, {
     id: `turn:${d.uuid ?? state.seq}`,
     kind: 'turn',
@@ -2386,11 +2471,16 @@ function fromBridge(state, d, at) {
       state.session.cwd = d.cwd ?? state.session.cwd;
       // (Said anew by a log that started over: the row is behind its message already.)
       if (d.again) return;
+      // (A folder's name is the repository's word, not the person's: a character that
+      // does not show, or turns the ones after it around, is written out, as the header
+      // and the folder question do.)
       return void note(
         state,
         at,
         'info',
-        d.worktree ? `Working in the worktree ${d.cwd}` : `Working folder is now ${d.cwd}`,
+        d.worktree
+          ? `Working in the worktree ${unhidden(d.cwd)}`
+          : `Working folder is now ${unhidden(d.cwd)}`,
         'folder'
       );
     case 'dirs':
@@ -2400,15 +2490,19 @@ function fromBridge(state, d, at) {
         state,
         at,
         'info',
-        `Added ${d.added} as a working folder`,
+        `Added ${unhidden(d.added)} as a working folder`,
         'folder'
       );
     case 'context':
       // Asked when a conversation is picked up again and at each turn's end. How full it
-      // is: a turn's own count is newer. How much fits is always Claude Code's word here,
-      // the size it compacts at: a turn's end names the model's own, which is another
-      // (the meter read "of 600k" until a turn had ended, and "of 1M" after it).
-      if (!state.usage.turns && d.totalTokens) state.usage.context = d.totalTokens;
+      // is: a turn's own count is newer, unless the conversation was compacted since (a
+      // turn compacted and then stopped or failed kept the count from before: the meter
+      // stood at the size that had set the compaction off). How much fits is always
+      // Claude Code's word here, the size it compacts at: a turn's end names the model's
+      // own, which is another (the meter read "of 600k" until a turn had ended, and "of
+      // 1M" after it).
+      if ((!state.usage.turns || state.usage.compacted) && d.totalTokens)
+        state.usage.context = d.totalTokens;
       if (d.maxTokens) state.usage.window = d.maxTokens;
       return;
     case 'bash_done': {
@@ -2635,7 +2729,37 @@ function agentEntry(row, id) {
 // the conversation's agents). An agent's entry has the call that started it (`row`): the
 // sheet shows the agent's steps from it. { list, unlisted, running }: `running`, the
 // entries of the list that run; `unlisted`, how many older ones that ended are left out.
+// Asked for at every frame (the header counts what runs), and working it out reads every
+// tool call the conversation holds and sorts every task that ended (11.5 ms a frame at
+// 100,000 calls): the answer is kept until the state changed, as transcript.js `folded`
+// keeps its own. `rev` counts every line of the log; `loose`, the rows changed with no
+// line (an ask answered in the pane). (The list of the background and the two counts:
+// a state put together by hand, as tests do, says so by them.)
+const shownOf = new WeakMap(); // a state → what was worked out last, and of what
 export function tasksShown(state) {
+  const had = shownOf.get(state);
+  if (
+    had &&
+    had.rev === state.rev &&
+    had.loose === loose &&
+    had.background === state.background &&
+    had.tools === state.tools.size &&
+    had.tasks === state.tasks.size
+  )
+    return had.shown;
+  const shown = tasksNow(state);
+  shownOf.set(state, {
+    rev: state.rev,
+    loose,
+    background: state.background,
+    tools: state.tools.size,
+    tasks: state.tasks.size,
+    shown,
+  });
+  return shown;
+}
+
+function tasksNow(state) {
   const elsewhere = (state.background ?? []).filter(task => task?.off_host && !task.ambient);
   const live = [...ownBackground(state), ...elsewhere].map(b => {
     const known = state.tasks.get(b.task_id) ?? {};

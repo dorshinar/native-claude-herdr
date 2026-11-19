@@ -20,8 +20,8 @@ import { highlight, languageOf } from './highlight.js';
 import { CAPS, ids } from './rowparts.js';
 import { dropAsk, reopenAsk } from './store.js';
 import { describe, diffLines, mcpName } from './tools.js';
-import { GOES_ON, codeLines, diffRuns, diffView, paged, pager, pagerTop } from './transcript.js';
-import { SIZE, alpha, icon, prose } from './ui.js';
+import { GOES_ON, codeLines, diffRuns, diffView, pagedBlock, sliceOf } from './transcript.js';
+import { SIZE, alpha, icon, paneHeight, prose, viewGuess } from './ui.js';
 
 // The suggestions "always allow" can say in words: only these are sent with it. One the
 // card cannot describe (a deny rule, a rule removed) is not something to agree to unseen.
@@ -559,37 +559,39 @@ function scrollBox(v, id, content, { start = 0, height = null } = {}) {
   );
 }
 
-// The box around what a card asks about: `total` lines, of which `view(from, count)`
-// draws some. Closed, the first `limit`; then a page at a time, which scrolls in the box,
-// by the transcript's own paging lines (transcript.js `paged`): the same clicks, the same
-// words, here in the warning colour while lines are not shown. (Never all of a long one
-// at once: the pane has some 50 ms to describe a frame, see LOG.md.) Either way it is no
-// taller than the pane has room for (`Asks.room`), scrolls inside that, and says so.
+// The box around what a card asks about: `total` lines, of which `view(page)` draws those
+// from `page.start` up to but not `page.shown`. Closed, the first `limit`; then a page at
+// a time, which scrolls in the box, as a block of the transcript pages (transcript.js
+// `pagedBlock`): the same clicks, the same words, here in the warning colour while lines
+// are not shown. (Never all of a long one at once: the pane has some 50 ms to describe a
+// frame, see LOG.md.) Either way it is no taller than the pane has room for (`Asks.room`),
+// scrolls inside that, and says so. It is apart from the conversation (`room: false`):
+// paging it keeps no room and leaves the conversation's end followed.
 function cardBox(v, id, total, limit, view) {
   const t = v.t;
-  const page = paged(v, id, total, limit, {
-    page: CAPS.cardPage,
-    window: CAPS.cardPage,
-    room: false,
-  });
-  const count = page.shown - page.start;
-  return v_flex()
-    .w_full()
-    .rounded(8)
-    .bg(t.background)
-    .border_1()
-    .border_color(t.line)
-    .overflow_hidden()
-    .when(true, el => pagerTop(el, v, id, page, { warn: true }))
-    .child(
-      scrollBox(v, id, div().w_full().py(6).child(view(page.start, count)), {
+  return pagedBlock(
+    v,
+    id,
+    total,
+    limit,
+    {
+      page: CAPS.cardPage,
+      window: CAPS.cardPage,
+      room: false,
+      warn: true,
+      box: () =>
+        v_flex().w_full().rounded(8).bg(t.background).border_1().border_color(t.line).overflow_hidden(),
+      foot: () => (v.asks.unshown(id) ? scrollLine(v, id, { warn: true, ruled: true }) : null),
+    },
+    page => {
+      const count = page.shown - page.start;
+      return scrollBox(v, id, div().w_full().py(6).child(view(page)), {
         start: page.start,
         // An opened page: a window of 22 lines over it.
         height: page.pages > 0 && count > limit ? Math.min(count, 22) * 19 + 12 : null,
-      })
-    )
-    .when(v.asks.unshown(id), el => el.child(scrollLine(v, id, { warn: true, ruled: true })))
-    .when(true, el => pager(el, v, id, page, 'line', { warn: true }));
+      });
+    }
+  );
 }
 
 // The rows a card draws for lines of text: a line over CAPS.cardLine characters is
@@ -653,16 +655,17 @@ function codeBox(v, text, lang, id) {
   const all = kept(v, `${id}|lines`, () => cardRows(seen(text).split('\n')));
   // Rows that go on with the line before are marked, in a column the others leave empty.
   const marked = kept(v, `${id}|marked`, () => all.some(row => row.more));
-  return cardBox(v, id, all.length, CAPS.card, (from, count) => {
-    const page = kept(v, `${id}|code|${from}|${count}`, () => {
-      const shown = all.slice(from, from + count);
+  const memo = kept(v, `${id}|code`, () => ({}));
+  return cardBox(v, id, all.length, CAPS.card, page => {
+    const drawn = sliceOf(memo, page, (from, to) => {
+      const shown = all.slice(from, to);
       return {
         // Coloured as far as it is shown, not the whole of a long file.
         runs: cardRuns(shown, highlight(shown.map(row => toColour(row).text).join('\n'), lang)),
         marks: marked ? shown.map(row => (row.more ? GOES_ON : ' ')) : null,
       };
     });
-    return div().w_full().px(10).child(codeLines(v, page.runs, { marks: page.marks }));
+    return div().w_full().px(10).child(codeLines(v, drawn.runs, { marks: drawn.marks }));
   });
 }
 
@@ -676,14 +679,13 @@ function diffBox(v, req, id, lang) {
     )
   );
   if (!all.length) return null;
-  return cardBox(v, id, all.length, CAPS.cardDiff, (from, count) => {
-    const shown = all.slice(from, from + count);
+  const memo = kept(v, `${id}|runs`, () => ({}));
+  return cardBox(v, id, all.length, CAPS.cardDiff, page => {
+    const shown = all.slice(page.start, page.shown);
     return diffView(
       v,
       shown,
-      kept(v, `${id}|diff|${from}|${count}`, () =>
-        cardRuns(shown, diffRuns(shown.map(toColour), lang))
-      )
+      sliceOf(memo, page, () => cardRuns(shown, diffRuns(shown.map(toColour), lang)))
     );
   });
 }
@@ -882,7 +884,7 @@ function permissionBody(v, ask) {
             .text_color(t.dim)
             .child(`${where}: ${seen(req.blocked_path)}`)
         : null,
-    ].filter(Boolean),
+    ],
   };
 }
 
@@ -1199,7 +1201,7 @@ function planCard(v, ask) {
   const st = v.asks.state(ask);
   // Two fifths of the pane, where the pane has that to give.
   const most = Math.min(
-    Math.max(160, Math.round((v.size.height || 700) * 0.4)),
+    Math.max(160, Math.round(paneHeight(v) * 0.4)),
     v.asks.room(`plan-${ask.id}`)
   );
   return frame(
@@ -1330,13 +1332,13 @@ const HELD_MS = 2500; // longer than any system lets a held key wait before it r
 const APART_MS = 100; // between letting a key go and pressing it again, for a person
 const LINE = 19; // a line of a card's box: what stays in sight when a key turns its page
 
-// What the open cards hold, whether one has the keyboard, and what a click or a key on one
-// does. The pane keeps one, beside its Composer and its Agent: `view` is the pane.
+// What the open cards hold, and what a click or a key on one does. The pane keeps one,
+// beside its Composer and its Agent: `view` is the pane. (Whether a card has the keyboard
+// is the pane's Keyboard's to say: keyboard.js.)
 export class Asks {
-  constructor(view, cx) {
+  constructor(view) {
     this.v = view;
     this.held = new Map(); // ask id → what its card holds (see `state`)
-    this.handle = cx.focus_handle(); // focused while a card has the keyboard
     this.met = null; // the ask whose arrival was decided on
     this.body = null; // the body of the card on show, as last drawn: { id, height, inner }
     this.card = null; // the card on show, as last drawn: { id, height }
@@ -1356,10 +1358,6 @@ export class Asks {
 
   get session() {
     return this.v.session;
-  }
-
-  get hasFocus() {
-    return this.handle.is_focused();
   }
 
   state(ask) {
@@ -1388,16 +1386,11 @@ export class Asks {
     const asks = this.session.state.asks;
     // The card on show went by itself (answered in another pane of the conversation,
     // taken back by Claude Code) while it had the keyboard, or a field of its form had.
-    let had = this.on !== null && !asks.some(a => a.id === this.on) && this.hasFocus;
+    const keyboard = this.v.keyboard;
+    let had = this.on !== null && !asks.some(a => a.id === this.on) && keyboard.where() === 'card';
     for (const [id, st] of [...this.held])
       if (!asks.some(a => a.id === id)) {
-        for (const input of st.inputs?.values() ?? []) {
-          if (this.v.fieldFocus === input) {
-            this.v.fieldFocus = null;
-            had = true;
-          }
-          input.release();
-        }
+        for (const input of st.inputs?.values() ?? []) if (keyboard.release(input)) had = true;
         this.held.delete(id);
       }
     // What had the keyboard is drawn no more: no key would reach the pane until a click.
@@ -1429,7 +1422,8 @@ export class Asks {
   // has not.
   spare() {
     const v = this.v;
-    const view = v.viewH ?? Math.max(0, (v.size.height || 700) - 150);
+    // (Not `viewHeight`: a view that got no room at all is 0 here, not a guess.)
+    const view = v.viewH ?? viewGuess(v);
     if (view >= 1) return view;
     return v.underH > 0 && v.size.height > 0
       ? Math.min(0, v.size.height - HEAD - v.underH)
@@ -1608,12 +1602,13 @@ export class Asks {
 
   // The keyboard to a card: a form's first field, else the card itself. Its first moment
   // starts again: a key on its way when the keyboard came (an agent key brings it to a
-  // card that stood there a while) was meant for where the keyboard was before.
-  focus(ask) {
+  // card that stood there a while) was meant for where the keyboard was before. Not when
+  // the person's own key brought it (`own`): the key after that one is the card's.
+  focus(ask, { own = false } = {}) {
     const st = this.state(ask);
-    st.shownAt = Date.now();
+    if (!own) st.shownAt = Date.now();
     const first = isForm(ask) ? [...st.inputs.values()][0] : null;
-    return (first ?? this.handle).focus();
+    return (first ?? this.v.keyboard.card).focus();
   }
 
   // The text fields of the forms servers ask for. The kit lets state be made anywhere but
@@ -1638,13 +1633,9 @@ export class Asks {
       input.on('submit', (_e, cx) => {
         if (!this.fresh(ask)) cx.spawn(async cx => this.submitForm(ask, cx));
       });
-      // While a field has the keyboard, the pane must not take its keys for the box.
-      input.on('focus', () => {
-        this.v.fieldFocus = input;
-      });
-      input.on('blur', () => {
-        if (this.v.fieldFocus === input) this.v.fieldFocus = null;
-      });
+      // While a field has the keyboard, the pane must not take its keys for the box. It
+      // is drawn while its card is the one on show.
+      this.v.keyboard.field(input, { drawn: () => this.session.state.asks[0]?.id === ask.id });
       input.on('change', (_e, cx) => {
         if (st.error) {
           st.error = null;
@@ -1723,7 +1714,8 @@ export class Asks {
     // Not where that card has the keyboard already: it was drawn while this answer was
     // on its way, over the same element, and its first moment began then.
     const next = this.session.state.asks[0];
-    const stays = next && !isForm(next) && this.hasFocus && this.v.composer.empty();
+    const stays =
+      next && !isForm(next) && this.v.keyboard.where() === 'card' && this.v.composer.empty();
     if (!stays) this.v.takeKeyboard();
     cx.notify();
   }
@@ -1847,17 +1839,9 @@ export class Asks {
         st.cursor = (st.cursor + by + choices.length) % choices.length;
       return cx.notify();
     }
-    if (
-      key === 'tab' ||
-      (e.key_char && !e.modifiers?.platform && !e.modifiers?.control)
-    ) {
-      // Typing goes to the box: the text becomes the answer's words.
-      this.v.composer.focus();
-      if (e.key_char && key !== 'tab') {
-        stopIt();
-        this.v.composer.input.replace(e.key_char);
-        this.v.composer.changed(cx);
-      }
-    }
+    // Typing goes to the box: the text becomes the answer's words. Tab only takes the
+    // keyboard there.
+    if (key === 'tab') return this.v.composer.focus();
+    this.v.composer.type(e, cx);
   }
 }

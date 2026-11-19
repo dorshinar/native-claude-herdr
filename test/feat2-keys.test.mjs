@@ -135,7 +135,7 @@ test("scripted: sendnow is one pane's to carry out, the one with the keyboard", 
     const mine = farSide(NOW);
     const withKeys = await working();
     withKeys.v.p.tab = 'T';
-    withKeys.v.composer.hasFocus = true;
+    withKeys.v.composer.input.focus();
     await withKeys.v.command('sendnow', withKeys.cx);
     await withKeys.cx.settle();
     assert.deepEqual(ops(mine), ['interrupt']);

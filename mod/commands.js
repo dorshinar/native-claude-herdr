@@ -179,29 +179,24 @@ export const COMMANDS = [
     name: 'terminal',
     description: 'Continue this conversation in a terminal beside the pane',
     hint: '',
-    // One process per conversation: this pane's is gone before the terminal's starts. The
-    // daemon answers once it is, and notes in its log where the conversation went on.
-    // With no conversation yet (nobody logged in, say) the terminal starts a plain one.
+    // One process per conversation: this pane's is gone before the terminal's starts
+    // (transport.js `handOff`). With no conversation yet (nobody logged in, say) the
+    // terminal starts a plain one.
     async run(v) {
       const id = v.session.state.session.id;
       if (id) {
-        let reply;
+        let gone;
         try {
-          reply = await v.session.send({ op: 'stop', wait: true, handoff: 'terminal' }, 30000, {
-            revive: false,
-          });
+          gone = await v.session.handOff();
         } catch (e) {
           v.error = `Not opened in a terminal: Claude Code could not be stopped here (${e?.message ?? e})`;
           return;
         }
-        // (A daemon that was gone already has nothing running; nor has a recorded conversation.)
-        if (!reply.dead && !reply.recorded && reply.gone !== true) {
+        if (!gone) {
           v.error =
             'Not opened in a terminal: Claude Code is still running here. Try /terminal again in a moment.';
           return;
         }
-        v.session.handedOff = true;
-        if (reply.dead) await v.session.markHandedOff();
         v.sticky();
       }
       runApp('terminal.open', {
@@ -547,7 +542,8 @@ export const SCRIPTED = {
   // focus: the keyboard into the box. Taken by whichever pane it reaches, alone in its
   // tab or not: the app sends it to the one pane it moved onto (pane.go), which is not
   // alone there and has not the keyboard yet. One sent to every pane of a tab ends in
-  // the pane the app has in front.
+  // the last pane it reaches: each takes the keyboard from the one before, and the app's
+  // own word may stay on another (keyboard.js `named`).
   focus: v => v.composer.focus(),
   // fill:<text>
   fill: one((v, text, cx) => {
@@ -660,9 +656,10 @@ const pastes = (v, cx) => {
 //          bound there only while a list is open or the box walks the earlier prompts
 //          (composer.js binds both). "find": bound while the keyboard is in the find
 //          bar's field (findbar.js binds them). "pane": pressed with the keyboard on the
-//          pane itself and in no field (main.js `rootKey` looks it up here). A key with
-//          no `on` is taken by the code of the place it is pressed in (the text field, a
-//          card, a sheet): its row only says what it does.
+//          pane itself and in no field (main.js `rootKey` looks it up here). "card":
+//          pressed with the keyboard on a card (main.js `cardKey`). A key with no `on` is
+//          taken by the code of the place it is pressed in (the text field, a card, a
+//          sheet): its row only says what it does.
 //   name:  of the action a bound key runs ("my_claude_<name>").
 //   label: the row's keys in /help, where spelling `keys` out would not say it.
 //   help:  what /help says they do.
@@ -742,6 +739,15 @@ export const KEYS = [
     label: '1 2 3, or ← → then Enter',
     keys: [],
     help: 'answer what Claude asks',
+  },
+  {
+    // A card takes the keyboard by itself only from an empty box: with a draft there
+    // this is the way to it without the mouse, and the way back to the draft.
+    keys: [
+      { key: 'ctrl-g', on: ['box', 'pane'], name: 'card', run: (v, cx) => v.toCard(cx) },
+      { key: 'ctrl-g', on: ['card'], run: v => v.composer.focus() },
+    ],
+    help: 'the keyboard to the card of what Claude asks, and back to the box: with a draft in the box the card does not take it by itself',
   },
   {
     // In the box Home and End are the text's own.
@@ -892,16 +898,20 @@ export function keyedOn(el, place, platform, v) {
   return el;
 }
 
-// The key of the table that a key event on the pane itself is, or undefined: the same
-// chord as a binding would take, no modifier more and none less.
-export function paneKey(e, platform) {
+// The key of the table that a key event is in a place where the pane reads the keys
+// itself ("pane", "card"), or undefined: the same chord as a binding would take, no
+// modifier more and none less.
+export function keyAt(place, e, platform) {
   const m = e.modifiers ?? {};
   const down = [m.control && 'ctrl', m.alt && 'alt', m.platform && 'cmd', m.shift && 'shift']
     .filter(Boolean)
     .sort()
     .join('-');
-  return keysOn('pane', platform).find(k => {
+  return keysOn(place, platform).find(k => {
     const parts = k.keystroke.split('-');
     return parts.pop() === e.key && parts.sort().join('-') === down;
   });
 }
+
+// On the pane itself.
+export const paneKey = (e, platform) => keyAt('pane', e, platform);

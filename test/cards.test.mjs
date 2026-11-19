@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { askingPane, field, holdClock, realPane } from './stubs/pane.mjs';
+import { askingPane, elsewhere, holdClock, realPane } from './stubs/pane.mjs';
 import { click, given, ids } from './stubs/tree.mjs';
 
 holdClock();
@@ -244,7 +244,8 @@ test('a card takes the keyboard only from the empty box of its own pane', async 
   // The handle the drawn card tracks: focused when the card took the keyboard.
   const took = async ({ focus = true, text = '', prepare } = {}) => {
     const { v, cx } = await askingPane({ until: ASKS_AT });
-    v.composer.hasFocus = focus;
+    if (focus) v.composer.input.focus();
+    else elsewhere();
     v.composer.input.text = text;
     await prepare?.(v, cx);
     const handle = given(v.render(cx), `${v.key}-asks`, 'track_focus')[0];
@@ -257,15 +258,15 @@ test('a card takes the keyboard only from the empty box of its own pane', async 
   // So does someone in a terminal or another pane, in the find bar, in the prompt
   // search, in a field of the pane's own.
   assert.equal(await took({ focus: false }), false);
-  const finding = (v, cx) => {
-    v.findInput = field();
-    return v.command('find', cx);
-  };
+  const finding = (v, cx) => v.command('find', cx);
   assert.equal(await took({ prepare: finding }), false);
-  const searching = (v, cx) => {
-    v.composer.searchInput = field();
-    v.composer.openSearch(cx);
-  };
+  const searching = (v, cx) => v.composer.openSearch(cx);
   assert.equal(await took({ prepare: searching }), false);
-  assert.equal(await took({ prepare: v => (v.fieldFocus = field()) }), false);
+  // (The name in /rename, once the field has the keyboard.)
+  const { openRename } = await import('../mod/screens.js');
+  const naming = (v, cx) => {
+    openRename(v, cx);
+    cx.elapse(40);
+  };
+  assert.equal(await took({ prepare: naming }), false);
 });

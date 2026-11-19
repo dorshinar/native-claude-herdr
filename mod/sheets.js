@@ -1731,7 +1731,7 @@ function btwSheet(v, t) {
 function trustSheet(v, t) {
   const ask = v.sheet;
   // Enter is its "yes" only while it has the keyboard: the button says so only then.
-  const enter = v.sheetFocus.is_focused() ? '  ⏎' : '';
+  const enter = v.keyboard.place() === 'sheet' ? '  ⏎' : '';
   return v_flex()
     .w_full()
     .p(12)
@@ -1916,11 +1916,7 @@ defineSheets({
           cx.spawn(async cx => v.acceptTrust(cx));
         return;
       }
-      if (!e.key_char || e.key === 'tab' || e.modifiers?.platform || e.modifiers?.control) return;
-      cx.stop_propagation();
-      v.composer.focus();
-      v.composer.input.replace(e.key_char);
-      v.composer.changed(cx);
+      v.composer.type(e, cx);
     },
   },
   help: { title: 'Keys and commands', body: helpSheet },

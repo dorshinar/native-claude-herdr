@@ -34,17 +34,19 @@ code: the next pass reviews it like any other.
   threads and state, what wakes a sleeping conversation or starts a second process.
 - **bugs-rows**: `mod/store.js`, `mod/tools.js`, `mod/transcript.js`, `mod/rowparts.js`,
   `mod/rowviews.js`,
-  `mod/format.js`, `mod/states.js`, `mod/notes.js`: the same conversation arriving live, as a snapshot and as history must
+  `mod/format.js`, `mod/states.js`, `mod/notes.js`, `mod/markdown.js`, `mod/highlight.js`,
+  `mod/mermaid*.js`, `mod/ui.js`, `mod/verbs.js`: the same conversation arriving live, as a snapshot and as history must
   give the same rows; rows drawn while a tool's input still streams (every `input.*` may be
   missing); notices shown twice or never; maps that only grow; cache keys.
-- **bugs-pane**: `mod/main.js`, `mod/scroll.js`, `mod/composer.js`, `mod/input.js`,
+- **bugs-pane**: `mod/main.js`, `mod/keyboard.js`, `mod/scroll.js`, `mod/composer.js`, `mod/input.js`,
   `mod/find.js`, `mod/findbar.js`, `mod/asks.js`, `mod/sheets.js`: redraw loops, rows as retained views
   (`mod/rowviews.js`: a row not drawn again when it should be, a released view mounted, views
   that pile up), the scroll state as a
   whole (stuck away from the end, yanked while reading), find and prompt search, cards and
   keys (can anything but the person's own key approve), drafts lost or sent by mistake,
   acting on the wrong pane.
-- **agent**: `mod/agent.js`, `mod/standin.js` and their lines in `main.js`: the pane as
+- **agent**: `mod/agent.js`, `mod/standin.js`, `mod/agentkeys.js`, `mod/agentswitch.js`,
+  `mod/agentlists.js`, `mod/agentabsent.js` and their lines in `main.js`: the pane as
   one of Herdr's agents through a stand-in terminal and a block written into the layout
   document. Can a write damage the person's window or layout (the whole document is
   written; another writer in between; a shape not seen before); stand-ins left behind or

@@ -316,7 +316,7 @@ test('one of a few: a number or Enter picks, and the sheet closes', async () => 
 test('a side question keeps the keyboard in the box, and a second one follows up', async () => {
   const { v, cx, far } = await OTHERS.btw();
   assert.equal(shown(v), 'btw');
-  assert.equal(v.sheetFocus.focused, false);
+  assert.equal(v.keyboard.sheet.focused, false);
   await v.runLocal('btw', 'and then?', cx);
   await cx.settle();
   const asked = far.asked.filter(a => a.request?.subtype === 'side_question');
@@ -486,7 +486,7 @@ test('the person asks: "Wake it and ask" starts Claude Code and shows the answer
 test('a conversation that went to a terminal: the sheet says so, offers nothing, starts nothing', async () => {
   const far = farSide({ daemon: 'dead', control: ANSWERS });
   const { v, cx } = await realPane();
-  v.session.handedOff = true;
+  v.session.wentToTerminal();
   for (const name of ['usage', 'mcp', 'config']) {
     await v.runLocal(name, '', cx);
     await cx.settle();

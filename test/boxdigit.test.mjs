@@ -6,7 +6,7 @@ import './stubs/register-tree.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { askingPane, holdClock } from './stubs/pane.mjs';
+import { askingPane, elsewhere, holdClock } from './stubs/pane.mjs';
 import { given } from './stubs/tree.mjs';
 
 holdClock();
@@ -26,7 +26,7 @@ async function asking() {
 test('a digit typed in the box while a card waits answers nothing: it is a letter of the message', async () => {
   for (const digit of ['1', '2', '3']) {
     const pane = await asking();
-    pane.v.composer.hasFocus = true;
+    pane.v.composer.input.focus();
     pane.v.composer.input.text = 'no, use v';
     await pane.key(digit);
     assert.deepEqual(pane.answers(), [], `"${digit}" in the box is no answer`);
@@ -37,7 +37,7 @@ test('a digit typed in the box while a card waits answers nothing: it is a lette
 
 test('the same digit on the pane itself, the keyboard not in the box, answers the card', async () => {
   const pane = await asking();
-  pane.v.composer.hasFocus = false;
+  elsewhere();
   await pane.key('1');
   assert.equal(pane.answers().length, 1);
   assert.equal(pane.answers()[0].behavior, 'allow');

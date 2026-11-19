@@ -70,13 +70,7 @@ function makeInput(v) {
     if (v.find && input.value() !== v.find.query) runFind(v, cx);
   });
   // While the field has the keyboard, the pane must not take its keys for the box.
-  input.on('focus', () => {
-    v.fieldFocus = input;
-  });
-  input.on('blur', () => {
-    if (v.fieldFocus === input) v.fieldFocus = null;
-  });
-  return input;
+  return v.keyboard.field(input, { drawn: () => Boolean(v.find) });
 }
 
 // Opens the bar, or goes back to its field; with `text`, looks for that.
@@ -127,7 +121,6 @@ export function closeFind(v, cx) {
   fold(v, v.find); // what the last stop unfolded goes back as it was
   v.find = null;
   v.pos.release();
-  if (v.fieldFocus === v.findInput) v.fieldFocus = null;
   v.composer.focus();
   cx.notify();
 }

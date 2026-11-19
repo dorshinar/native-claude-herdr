@@ -83,7 +83,7 @@ test('a mode or a model is the person asking: a sleeping conversation is woken f
   // Not one that went to a terminal.
   const gone = farSide({ daemon: 'dead' });
   const pane = await realPane();
-  pane.v.session.handedOff = true;
+  pane.v.session.wentToTerminal();
   pane.v.session.state.session.mode = 'default';
   await pane.v.setMode('plan', pane.cx);
   assert.equal(gone.started(), false);

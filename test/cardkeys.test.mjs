@@ -9,8 +9,8 @@ import fs from 'node:fs';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { askingPane, field, holdClock, realPane } from './stubs/pane.mjs';
-import { click, elements, given } from './stubs/tree.mjs';
+import { askingPane, elsewhere, holdClock, realPane } from './stubs/pane.mjs';
+import { click, given } from './stubs/tree.mjs';
 
 const { apply, applyLines } = await import('../mod/store.js');
 
@@ -34,7 +34,8 @@ async function asking({
 } = {}) {
   const pane = await askingPane({ fixture, until, request });
   const { v, cx } = pane;
-  v.composer.hasFocus = focus;
+  if (focus) v.composer.input.focus();
+  else elsewhere();
   Object.assign(pane, {
     // A key on the card, or on the pane itself (`on`: "root"). `held`: the key is down and
     // repeats.
@@ -231,14 +232,11 @@ async function form(values = {}) {
   const { v, cx } = await realPane({ fixture: 'elicitation.jsonl' });
   v.changed(cx);
   const ask = v.session.state.asks[0];
-  const drawn = v.render(cx);
-  // What Enter in a field does: the kit's own "submit" of that field.
-  const enter = elements(drawn)
-    .find(el => el.kind === 'InputState.new')
-    .calls.find(([name, args]) => name === 'on' && args[0] === 'submit')[1][1];
+  v.render(cx);
   const st = v.asks.state(ask);
-  for (const key of [...st.inputs.keys()])
-    st.inputs.set(key, field(values[key] ?? ''));
+  for (const [key, input] of st.inputs) input.set_value(values[key] ?? '');
+  // What Enter in a field does: the kit's own "submit" of that field.
+  const enter = e => [...st.inputs.values()][0].say('submit', e);
   return {
     v,
     cx,
@@ -246,7 +244,7 @@ async function form(values = {}) {
     answers: () =>
       side.asked.filter(a => a.op === 'respond').map(a => a.response),
     async enter() {
-      enter({}, cx);
+      enter({});
       await cx.settle();
     },
     async key(key) {
@@ -340,7 +338,7 @@ const FOLDER = '/w/clone';
 async function untrusted({ box = '' } = {}) {
   const side = farSide();
   const { v, cx } = await realPane();
-  v.composer.hasFocus = true;
+  v.composer.input.focus();
   v.composer.input.text = box;
   const s = v.session.state;
   apply(s, {
@@ -379,7 +377,7 @@ test('Enter held down is no "Trust and start": the repeat of the Enter that ende
   // question the keyboard, and stays down. Its repeats go on past the first moment.
   const pane = await untrusted({ box: 'fix the tests' });
   await pane.send({ down: true });
-  assert.equal(pane.v.sheetFocus.focused, true);
+  assert.equal(pane.v.keyboard.sheet.focused, true);
   pane.cx.elapse(600);
   await pane.key('enter', true);
   pane.cx.elapse(30);
@@ -394,7 +392,7 @@ test('Enter held down is no "Trust and start": the repeat of the Enter that ende
   // A question that took the keyboard by itself, from the empty box, while Enter was
   // down there: what the kit calls held is no answer.
   const alone = await untrusted();
-  assert.equal(alone.v.sheetFocus.focused, true);
+  assert.equal(alone.v.keyboard.sheet.focused, true);
   alone.cx.elapse(700);
   await alone.key('enter', true);
   assert.deepEqual(alone.trusted(), []);
@@ -454,10 +452,10 @@ test('the question was open a while without the keyboard: the Enter in the box i
   // It opened by itself while the person typed, a second ago. Enter in the box hands it
   // the keyboard: its first moment starts then, not when it opened.
   const pane = await untrusted({ box: 'fix the te' });
-  assert.equal(pane.v.sheetFocus.focused, false);
+  assert.equal(pane.v.keyboard.sheet.focused, false);
   pane.cx.elapse(1000);
   await pane.send();
-  assert.equal(pane.v.sheetFocus.focused, true);
+  assert.equal(pane.v.keyboard.sheet.focused, true);
   await pane.key('enter');
   assert.deepEqual(pane.trusted(), []);
   pane.cx.elapse(599);

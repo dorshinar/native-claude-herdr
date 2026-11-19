@@ -37,6 +37,8 @@ function farSide({ status, send, bridge = {} }) {
 }
 const session = over => new Session({ slot: 't', machine: null, cwd: '/w', ...over });
 const DEAD = { ok: false, error: 'bridge is not running', dead: true };
+// Whether the conversation sleeps, by what its slot says now (as the loop asks at a connect).
+const asleep = async s => s.sleeps(await s.status());
 
 test('asleep: a dead daemon with a log and a conversation, however it ended', async () => {
   const cases = [
@@ -53,14 +55,18 @@ test('asleep: a dead daemon with a log and a conversation, however it ended', as
     // A daemon that still runs holds the slot, whatever it wrote of a hand-over under way.
     [{ alive: true, log: true, meta: { session_id: 'S', handed_off: 'terminal' } }, false, false],
   ];
-  for (const [status, want, marked = false] of cases) {
+  for (const [status, want, inTerminal = false] of cases) {
     for (const resume of [undefined, 'R']) {
       farSide({ status });
       const s = session({ resume });
       // (A slot without a conversation is what a `resume` prop is for: started.)
       const unused = resume && !status.meta?.session_id;
-      assert.equal(await s.asleep(), unused ? false : want, JSON.stringify({ status, resume }));
-      assert.equal(s.marked, marked, JSON.stringify(status));
+      assert.equal(await asleep(s), unused ? false : want, JSON.stringify({ status, resume }));
+      // Which of these the slot calls "in a terminal": what a pane that sleeps beside it
+      // learns at its next look (the same word, read in the same place).
+      s.link = 'stopped';
+      await s.lookAgain();
+      assert.equal(s.handedOff, inTerminal, JSON.stringify(status));
     }
   }
 });
@@ -68,11 +74,11 @@ test('asleep: a dead daemon with a log and a conversation, however it ended', as
 test('asleep is asked every time, and an answer that fails is not a "no"', async () => {
   const calls = farSide({ status: { alive: false, log: true, meta: { session_id: 'S' } } });
   const s = session();
-  assert.equal(await s.asleep(), true);
-  assert.equal(await s.asleep(), true);
+  assert.equal(await asleep(s), true);
+  assert.equal(await asleep(s), true);
   assert.equal(calls.filter(c => c === 'status').length, 2);
   farSide({ status: new Error('ssh: connection lost') });
-  await assert.rejects(() => session().asleep());
+  await assert.rejects(() => asleep(session()));
 });
 
 test('a pane told to resume a conversation asks first: the prop counts only while the slot has none of its own', async () => {
@@ -80,19 +86,19 @@ test('a pane told to resume a conversation asks first: the prop counts only whil
   // is the past. Its daemon gone, the conversation sleeps like any other.
   let calls = farSide({ status: { alive: false, log: true, meta: { session_id: 'S' } } });
   const used = session({ resume: 'R' });
-  assert.equal(await used.asleep(), true);
+  assert.equal(await asleep(used), true);
   assert.deepEqual(calls.filter(c => c !== 'boot'), ['status']);
   assert.equal(used.resume, null);
   // Its daemon runs: the pane joins it, and asks for no other conversation.
   farSide({ status: { alive: true, log: true, meta: { session_id: 'S' } } });
   const running = session({ resume: 'R' });
-  assert.equal(await running.asleep(), false);
+  assert.equal(await asleep(running), false);
   assert.equal(running.resume, null);
   // A slot nobody used yet: the prop's conversation is what the pane starts.
   for (const meta of [null, {}, { session_id: null }]) {
     calls = farSide({ status: { alive: false, log: false, meta } });
     const fresh = session({ resume: 'R' });
-    assert.equal(await fresh.asleep(), false, JSON.stringify(meta));
+    assert.equal(await asleep(fresh), false, JSON.stringify(meta));
     assert.equal(fresh.resume, 'R');
     assert.deepEqual(calls.filter(c => c !== 'boot'), ['status']);
   }
@@ -116,7 +122,7 @@ test('a message wakes a dead daemon: ensure, then the message again', async () =
 test('a conversation handed to a terminal is started here only by a message', async () => {
   const calls = farSide({ status: {}, send: DEAD });
   const s = session();
-  s.handedOff = true;
+  s.wentToTerminal();
   await assert.rejects(() => s.send({ op: 'control' }, 1000), /in a terminal/);
   assert.ok(!calls.includes('ensure'));
   let n = 0;
@@ -254,7 +260,7 @@ test('ask: a sleeping conversation is left asleep, and woken only when told to',
 test('ask: a conversation handed to a terminal is never started for a question', async () => {
   const calls = farSide({ status: {}, send: DEAD });
   const s = session();
-  s.handedOff = true;
+  s.wentToTerminal();
   assert.deepEqual(await s.ask({ subtype: 'set_model' }, { wake: true }), {
     asleep: true,
     handedOff: true,

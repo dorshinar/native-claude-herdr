@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { field, holdClock, realPane } from './stubs/pane.mjs';
+import { elsewhere, holdClock, realPane } from './stubs/pane.mjs';
 import { click, given, texts } from './stubs/tree.mjs';
 
 const { apply } = await import('../mod/store.js');
@@ -28,7 +28,8 @@ const logged = (v, cx, d) => {
 async function waiting({ box = '', focus = true, prepare, ...far } = {}) {
   const side = farSide(far);
   const { v, cx } = await realPane();
-  v.composer.hasFocus = focus;
+  if (focus) v.composer.input.focus();
+  else elsewhere();
   v.composer.input.text = box;
   await prepare?.(v, cx);
   logged(v, cx, { type: 'untrusted', cwd: FOLDER });
@@ -37,7 +38,7 @@ async function waiting({ box = '', focus = true, prepare, ...far } = {}) {
     cx,
     far: side,
     shown: () => v.sheet?.what === 'trust',
-    hasKeyboard: () => v.sheetFocus.focused,
+    hasKeyboard: () => v.keyboard.where() === 'sheet',
     said: () => texts(v.render(cx)),
     // A key on the question itself.
     async key(key) {
@@ -65,14 +66,8 @@ test('the question opens by itself, and takes the keyboard only from the empty b
   assert.ok(empty.said().includes('Trust and start  ⏎'));
   // Someone typing keeps the keyboard, and so does someone in a terminal or another pane,
   // in the find bar, in the prompt search: the question is shown and waits.
-  const finding = (v, cx) => {
-    v.findInput = field();
-    return v.command('find', cx);
-  };
-  const searching = (v, cx) => {
-    v.composer.searchInput = field();
-    v.composer.openSearch(cx);
-  };
+  const finding = (v, cx) => v.command('find', cx);
+  const searching = (v, cx) => v.composer.openSearch(cx);
   for (const [why, options] of [
     ['typing', { box: 'fix the te' }],
     ['elsewhere', { focus: false }],
@@ -198,7 +193,7 @@ test('a message sent by a command opens the question without handing it the keyb
   // The pane is alone in its tab and the person types in a terminal beside it.
   const pane = await waiting({ focus: false });
   await pane.key('escape');
-  pane.v.sheetFocus.focused = false;
+  elsewhere(); // (closed, the keyboard would be in the box: they went on in the terminal)
   pane.v.composer.input.text = 'hello';
   await pane.v.command('send', pane.cx);
   await pane.cx.settle();
@@ -232,7 +227,7 @@ test('the question of a move (/cd) is the person\'s own: it has the keyboard, an
   // (The Enter of the command is let go.)
   given(v.render(cx), `${v.key}-root`, 'on_key_up')[0]({ key: 'enter', modifiers: {} }, cx);
   assert.equal(v.sheet?.what, 'trust');
-  assert.equal(v.sheetFocus.focused, true);
+  assert.equal(v.keyboard.where(), 'sheet');
   const enter = async () => {
     given(v.render(cx), `${v.key}-sheet`, 'on_key_down')[0]({ key: 'enter', modifiers: {} }, cx);
     await cx.settle();

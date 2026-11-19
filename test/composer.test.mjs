@@ -295,7 +295,7 @@ test('a file that could not be copied to Claude\'s machine holds the message bac
 test("Enter in the box is the person's own message: it brings back a conversation that went to a terminal", async () => {
   const far = farSide({ daemon: 'dead' });
   const { v, cx } = await realPane();
-  v.session.handedOff = true;
+  v.session.wentToTerminal();
   v.composer.input.text = 'back here now';
   await v.composer.submit(cx);
   await cx.settle();

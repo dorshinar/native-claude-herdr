@@ -1,7 +1,7 @@
 """Single-line breaks of mod/bridge.py that no test noticed (tools/reviews: the tests4
 table), each with the assertion that now does: a page of an agent's steps (`steps`),
-who is a pane's daemon (`pane_daemon`), Claude Code's last word of its state
-(`last_state_said`). Each test was seen to fail with its line broken.
+a file search for one letter, who is a pane's daemon (`pane_daemon`), Claude Code's last
+word of its state (`last_state_said`). Each test was seen to fail with its line broken.
 Run: python3 -m unittest discover -s test -p 'test_*.py'
 """
 import json
@@ -127,6 +127,21 @@ class APageOfAnAgentsSteps(unittest.TestCase):
         self.assertEqual(pages[size + (200 << 18)], pages[size])
         self.assertEqual(named(pages[size]), ["%s-t%d" % (AGENT, n) for n in range(25, 30)])
         self.assertLess(beyond, at_end * 1.2, "%d steps of Python from beyond the end, %d from the end" % (beyond, at_end))
+
+
+class AFileSearchForOneLetter(unittest.TestCase):
+    def test_a_letter_that_few_names_hold_costs_no_pass_over_every_name(self):
+        # (B59 of pass 3: said to change nothing. It changes the work: names that only have
+        # a query's letters in order are sought for two letters and more; for one letter
+        # there are none, and looking for them went through every name of the folder.)
+        def cost(count):
+            raw = b"\n".join([b"src/part%05d/file.txt" % n for n in range(count)] + [b"q.txt"])
+            found = []
+            work = tb.steps(lambda: found.append(bridge.search_files(raw, "q")))
+            self.assertEqual(found[0], ["q.txt"])
+            return work
+        few, many = cost(2000), cost(20000)
+        self.assertLess(many, few * 2, "%d steps of Python for 20000 names, %d for 2000" % (many, few))
 
 
 class WhoIsAPanesDaemon(unittest.TestCase):

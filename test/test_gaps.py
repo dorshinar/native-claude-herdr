@@ -641,11 +641,11 @@ class TheCleaner(unittest.TestCase):
 
     def in_this_process(self, tool, answers):
         """The tool's main, with herdr-core's answers given by `answers(method, params)`;
-        (exit code, what it said, the calls it made)."""
+        (exit code, what it said, the calls it made: "doc.set herdr-app", "terminal.kill")."""
         calls = []
 
         def rpc(method, params, session):
-            calls.append(method)
+            calls.append(" ".join([method] + ([params["name"]] if "name" in params else [])))
             return answers(method, params)
 
         out = io.StringIO()
@@ -654,11 +654,18 @@ class TheCleaner(unittest.TestCase):
         return code, out.getvalue(), calls
 
     def core(self, tool, set_answer=None, read_back=None):
-        """herdr-core over one document: `set_answer` in place of a write, `read_back`
-        in place of the document once it was written."""
-        held = {"doc": sc.document(), "written": 0}
+        """herdr-core over the machine's two documents, the layout and the mod's own (the
+        switch, which the tool sets before it takes anything out): `set_answer` in place
+        of a write of the layout, `read_back` in place of the layout once it was written."""
+        held = {"doc": sc.document(), "written": 0, "own": None}
 
         def answers(method, params):
+            layout = params.get("name") == tool.DOC
+            if method == "doc.get" and not layout:
+                return {"value": held["own"], "version": 1}
+            if method == "doc.set" and not layout:
+                held["own"] = params["value"]
+                return {"version": 2}
             if method == "doc.get":
                 return {"value": read_back if read_back is not None and held["written"] else held["doc"], "version": 7}
             if method == "terminal.list":
@@ -682,7 +689,7 @@ class TheCleaner(unittest.TestCase):
 
         held, answers = self.core(tool, set_answer=refused)
         code, out, calls = self.in_this_process(tool, answers)
-        self.assertEqual((code, calls.count("doc.set"), calls.count("terminal.kill"), held["written"]), (3, 1, 0, 0))
+        self.assertEqual((code, calls.count("doc.set " + tool.DOC), calls.count("terminal.kill"), held["written"]), (3, 1, 0, 0))
         self.assertIn("the document is locked", out)
         self.assertNotIn("read again", out)
 
@@ -690,7 +697,7 @@ class TheCleaner(unittest.TestCase):
         tool = self.tool()
         held, answers = self.core(tool, read_back={"spaces": "gone"})
         code, out, calls = self.in_this_process(tool, answers)
-        self.assertEqual((code, calls.count("terminal.kill")), (3, 0))
+        self.assertEqual((code, calls.count("doc.set " + tool.DOC), calls.count("terminal.kill")), (3, 1, 0))
         self.assertIn("read back is not as expected", out)
 
     def test_a_document_that_differs_by_more_than_the_blocks_named_is_not_written(self):
@@ -698,18 +705,19 @@ class TheCleaner(unittest.TestCase):
         plan = tool.plan
 
         def careless(doc, terminals, machine):
-            remove, leave, after = plan(doc, terminals, machine)
+            remove, leave, tabs, after = plan(doc, terminals, machine)
             after["spaces"][0]["name"] = "renamed on the way"  # of a known make all the same
-            return remove, leave, after
+            return remove, leave, tabs, after
 
         held, answers = self.core(tool)
         with mock.patch.object(tool, "plan", careless):
             code, out, calls = self.in_this_process(tool, answers)
-        self.assertEqual((code, calls.count("doc.set"), held["written"]), (3, 0, 0))
+        # (Not the switch either: nothing is taken out, so no pane is to be kept from putting it back.)
+        self.assertEqual((code, [call for call in calls if call.startswith("doc.set")], held["written"]), (3, [], 0))
         self.assertIn("nothing is written", out)
         # The check itself: the blocks named gone and nothing else.
         before = sc.document()
-        remove, _, after = plan(before, {t["address"]: t for t in sc.terminals()}, None)
+        remove, _, _, after = plan(before, {t["address"]: t for t in sc.terminals()}, None)
         self.assertTrue(tool.only_those_gone(before, after, remove))
         self.assertFalse(tool.only_those_gone(before, after, remove[1:]))
 

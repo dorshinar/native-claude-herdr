@@ -1389,10 +1389,10 @@ export default class MyClaude extends View {
   }
 
   // One of the pane's own slash commands (commands.js), by its name or an alias.
-  // `who`: { person: true } when the person ran it himself, from the box (see `say`).
-  async runLocal(name, args, cx, who = {}) {
+  // `person`: the person ran it himself, from the box (see `say`).
+  async runLocal(name, args, cx, { person = false } = {}) {
     this.error = null;
-    await commandNamed(name)?.run(this, args ?? '', cx, who);
+    await commandNamed(name)?.run(this, args ?? '', cx, { person });
     cx.notify();
   }
 
@@ -1760,8 +1760,8 @@ export default class MyClaude extends View {
   // Effort is set as Claude Code's own command, so the conversation shows the change.
   // The level under the box follows the log (store.js reads the command once it ran):
   // one that was not sent leaves it as it was.
-  async setEffort(level, cx, who = {}) {
-    await this.say(`/effort ${level}`, cx, { failed: 'Effort not changed', ...who });
+  async setEffort(level, cx, { person = false } = {}) {
+    await this.say(`/effort ${level}`, cx, { failed: 'Effort not changed', person });
   }
 
   async setModel(model, cx) {

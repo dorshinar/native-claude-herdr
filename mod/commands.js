@@ -1,9 +1,9 @@
 // The pane's commands, each in one place.
 //
 // COMMANDS: what the pane answers itself when it is typed after a "/":
-//   { name, aliases, description, hint, run(v, args, cx, who) }
-// `v` is the pane, `args` what was typed after the name, `who` says whether the person ran
-// it himself ({ person: true }: Enter in the box; main.js `say`). The "/" list and /help
+//   { name, aliases, description, hint, run(v, args, cx, { person }) }
+// `v` is the pane, `args` what was typed after the name, `person` whether the person ran
+// it himself (true: Enter in the box; main.js `say`). The "/" list and /help
 // read this table, and running one is a lookup here (`commandNamed`). Whatever else starts with "/"
 // goes to Claude Code as typed, except the names in TERMINAL_ONLY (`terminalOnly` says why).
 //
@@ -138,12 +138,12 @@ export const COMMANDS = [
     description: 'Choose how Claude writes',
     hint: '[style]',
     // Claude Code's own command takes a name; the list of names is the pane's part.
-    run(v, args, cx, who) {
+    run(v, args, cx, { person }) {
       const s = v.session.state;
       const styles = s.outputStyles ?? [];
-      const set = (name, cx, who) =>
-        v.say(`/output-style ${name}`, cx, { failed: 'Style not changed', ...who });
-      if (args.trim()) return set(args.trim(), cx, who);
+      const set = (name, cx, { person }) =>
+        v.say(`/output-style ${name}`, cx, { failed: 'Style not changed', person });
+      if (args.trim()) return set(args.trim(), cx, { person });
       if (!styles.length) {
         v.error = 'The styles are known once Claude Code has started';
         return undefined;
@@ -281,9 +281,9 @@ export const COMMANDS = [
     description: 'MCP servers: state, reconnect, turn off',
     hint: '',
     // "/mcp reconnect <server>" and the like are Claude Code's own to do.
-    run: (v, args, cx, who) =>
+    run: (v, args, cx, { person }) =>
       args.trim()
-        ? v.say(`/mcp ${args.trim()}`, cx, who)
+        ? v.say(`/mcp ${args.trim()}`, cx, { person })
         : void openSheet(v, 'mcp', {}, cx),
   },
   {
@@ -373,9 +373,9 @@ export const COMMANDS = [
     aliases: ['settings'],
     description: 'The settings in force; key=value sets one',
     hint: '[key=value]',
-    run: (v, args, cx, who) =>
+    run: (v, args, cx, { person }) =>
       args.trim()
-        ? v.say(`/config ${args.trim()}`, cx, who)
+        ? v.say(`/config ${args.trim()}`, cx, { person })
         : void openSheet(v, 'config', {}, cx),
   },
   {
@@ -407,16 +407,16 @@ export const COMMANDS = [
     name: 'color',
     description: "This conversation's color (the mark in the header)",
     hint: '[color]',
-    run: (v, args, cx, who) =>
-      args.trim() ? v.say(`/color ${args.trim()}`, cx, who) : pickColor(v, cx),
+    run: (v, args, cx, { person }) =>
+      args.trim() ? v.say(`/color ${args.trim()}`, cx, { person }) : pickColor(v, cx),
   },
   {
     name: 'rename',
     aliases: ['name'],
     description: 'Name this conversation',
     hint: '[name]',
-    run: (v, args, cx, who) =>
-      args.trim() ? v.say(`/rename ${args.trim()}`, cx, who) : openRename(v, cx),
+    run: (v, args, cx, { person }) =>
+      args.trim() ? v.say(`/rename ${args.trim()}`, cx, { person }) : openRename(v, cx),
   },
   {
     name: 'help',

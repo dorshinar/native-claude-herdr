@@ -239,3 +239,20 @@ test('who pressed crosses every layer as { person }: asked of each layer by itse
     assert.equal(Boolean(v.sheet.keyboard), keyboard, JSON.stringify(who));
   }
 });
+
+test('…and read from the code: no `who`, and no person by its place', () => {
+  const code = name =>
+    sources[name]
+      .split('\n')
+      .map(line => line.replace(/(^|\s)\/\/ .*$/, ''))
+      .join('\n');
+  for (const name of ['commands.js', 'main.js', 'composer.js', 'screens.js', 'transport.js']) {
+    assert.deepEqual(code(name).match(/\bwho\b.*/g) ?? [], [], name);
+    // (What a function takes, as its first line says it.)
+    assert.deepEqual(
+      code(name).match(/\((?:[\w.]+, )*person(?: = false)?\) (?:\{|=>)/g) ?? [],
+      [],
+      name
+    );
+  }
+});

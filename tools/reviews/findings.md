@@ -416,7 +416,7 @@ Facts: nextCommand() gives a bare string; a broadcast `focus` ends in the pane t
 
 ## Left by the views fixer (rows as retained views, merged 88fdb8a; 2F10, 2G2, 2C3, 2G5 done)
 [x] 3V1 the first frame after a reload under load can stay blank until the next event (seen in the sandbox, not reproduced in node)
-[ ] 3V2 what a click inside a row's view asks of the pane is run at the pane's next frame: a job that throws is only seen then (and its error names the frame, not the click)
+[-] 3V2 (the same as 3N1) what a click inside a row's view asks of the pane is run at the pane's next frame: a job that throws is only seen then (and its error names the frame, not the click)
 Facts: pane render on 40 diffs 24 ms -> 2 ms, idle 13 -> 1 ms; a view is made and released outside a frame; mounting a released view fails the whole frame; merged cardBox keeps tidy's room limit (max_h, on_size_change) with the shared pager and a window of 22 lines.
 
 ## Left by the agents fixer, pass 3 (merged; 3A1-3A10 done; tests in test/agent3.test.mjs, standin.test.mjs, test_standin_clean.py)
@@ -435,7 +435,7 @@ Side effect to tell Dor: test sessions of several fixers ran with his own Claude
 [x] 3K4 2K1 again: a daemon stopped about 5 s after its start leaves a red "I/O operation on closed file" row (bridge.py); and a daemon frozen with SIGSTOP exited as soon as it continued (cause not looked into)
 [x] 3K5 3T2's other half: the click on the transcript itself does not hand the keyboard to the pane (one line in render: rootFocus); two native panes in one tab not covered
 [x] 3K6 3R6's other half: tail.py ignores --max on a log's first read, so the pane cannot ask for less; it waits longer instead (30 s up to 240 s)
-[ ] 3K7 3S4's filter has no test of its own; mutation X06 still green
+[x] 3K7 3S4's filter has no test of its own; mutation X06 still green
 [x] 3K8 (to check) `/clear` through the scripted fill + send did not clear the conversation: scripted send refuses "/" text by design (3T4): does it say so anywhere?
 [-] 3K9 (by design: the daemon starts every session with --allow-dangerously-skip-permissions (bridge.py argv, opts.skip_permissions_available, default true), as a terminal started that way; only the person's own Shift+Tab or pick reaches bypass, a scripted `mode` never does (commands.js:545-559). `"opts": {"skip_permissions_available": false}` takes it out for a pane) (security, to check) Claude Code accepts set_permission_mode bypassPermissions in a session not started with it: the pane's own rule for offering that mode is then the only gate: who can ask for it (the mode list, Shift+Tab, a scripted `mode`)?
 Facts: Claude Code answers set_permission_mode in about 3 ms; results of ask() carry the request's id; panes without a slot make `p…` slots; tombstone and os_notification are gone from the store (never written locally; now "not understood"), active_goal kept (the schema has it as a plain message).
@@ -457,14 +457,14 @@ Side effect to tell Dor: each real test session with his own Claude config start
 ## P3 thermo (HEAD 5c4c288; ranked by value for effort; "by reading" = not run)
 [ ] 3H1 a paged block is built by hand five times: transcript.js:279-322, 1033-1072, 1186-1211, 1332-1359; asks.js:454-483 (paged, slice, box, pagerTop, inPages, pager; the slice memo `kept.n !== range` at 1035, 1193, 1334): a body that omits inPages or pagerTop brings back 2G2 or 2Q3 -> pagedBlock(v, id, total, cap, opts, body) owns the box, both paging lines and the group; one sliceOf(kept, page, compute). Risk low; pages, cardview, rowparts, views tests
 [ ] 3H2 "where the keyboard is" has no owner: the focus/blur pair sets v.fieldFocus at asks.js:1128-1134 (+1066), findbar.js:78-84 (+136), composer.js:502-509 (+530); the rename field (screens.js:242) registers nothing; three predicates list different things (main.js:642, 915, 1207); "a typed key goes to the box" three times (main.js:1215-1224, asks.js:1311-1321, sheets.js:1725-1729), only the first knows the Ctrl+R field: hasKeyboard() false while a name is typed in rename (unverified); a card focused while Ctrl+R is open types into the hidden draft (by reading) -> v.field(input) wires and releases; Composer.type(e, cx) the one forwarder; the predicates read one where(). Risk medium; with 3K5 (3T2), 3S6
-[ ] 3H3 the model in use is resolved four ways: composer.js:565-576, 1247-1255, 1280-1282; main.js:510-526; each treats "@" ids differently; the list (1280) marks two rows current while a switch is pending (by reading) -> modelInUse(state, asked) beside shownMode in store.js. Risk low
+[x] 3H3 the model in use is resolved four ways: composer.js:565-576, 1247-1255, 1280-1282; main.js:510-526; each treats "@" ids differently; the list (1280) marks two rows current while a switch is pending (by reading) -> modelInUse(state, asked) beside shownMode in store.js. Risk low
 [x] 3H4 agent.js 788 -> 1,111 lines with copies: oldest-stays twice (466-474, 736-748); the "live stand-in" filter four times with different tests (377, 397-403, 448-454, 854-861); the FEED call twice (896-903, 945-952); kill five times unguarded (383, 473, 741, 753, 1107) beside end() at 494; back-off three times (355, 585, 840) -> standIns({machine, pane, slot}), keepOldest(pane), feed(), backoff(); then the keyboard hand-over (keyed, from, standsFor, frame, typed) and the switch (agentSwitch, switchedOff, turn, offWords) out of the class. Risk low for helpers, medium for the move
 [ ] 3H5 "handed off" lives in three places and is written from outside the reducer: store.js:1973, 1990; session.marked (transport.js:418); the setter (transport.js:361) called at commands.js:196, main.js:1767, transport.js:665, 699, 744; "take it back" twice (main.js:1767-1769, transport.js:744-746), its sentence twice (transport.js:273, 741), the status call four times (344, 414, 444, 692) -> Session.status(), Session.takeBack(); the slot's word enters the store as an applied handed_off line; `marked` goes. Risk medium
 [x] 3H6 bridge.py: a command line is read twice (671-688, 3193-3205), /proc/<pid>/stat parsed twice (3104, 3153); in handle (2718-2897) "ask, timeout, unpack, error" three times (2806-2812, 2846-2851, 2864-2868) and the refusal while stopping in seven places (2526, 2531, 2728, 2788, 2820, 2833, 2837) -> is_daemon on arguments_of; one stat reader; self.asked(req, wait) -> (inner, error); one starting_op(work). Risk medium
 [ ] 3H7 main.js render keeps two lists by hand: the children (1859-1984) and their keys (1999-2009); top and end built twice (1859/1919, 1972/1992): a child added to one list shifts every size scroll.js hears -> push {key, row, el} once, derive both. Risk low
 [x] 3H8 a fold click is three steps written four times: transcript.js:153-159, 358-363, 2013-2017; mermaid.js:910-913 omits userScrolled (effect unverified) -> v.fold(id, value, cx)
-[ ] 3H9 test stand-ins: five hand-made panes (rowparts.test:47, bench-draw:10, ui.test:28, find.test:462, views.test:56), three builders of the card at permission.jsonl:86 (cards:37, cardview:18, tidy-fixes:16), pane() copied agent.test:19 -> agent3.test:17; mod/ carries `?.` only they need (transcript.js:110, 140, 156, 361, 2015; ui.js:28, 35) -> fakePane() and askingPane() in test/stubs; drop the `?.`
-[ ] 3H10 leftovers: ROW_VIEWS (main.js:80, 1826) is a constant; main.js:652-653 takeKeyboard's comment sits over boxLength; 128-135 says one thing twice; 1514-1515 indentation; rowparts.js:49 still says "earlier" and "later"; Session.stalled() (transport.js:634) called by tests only; MOD defined four times plus data/my-claude literals (main.js:881, 883, 1092); the view-height guess four ways (asks.js:916, 1082; main.js:1903; sheet.js:218); mermaid lines/clean/LINE copied (mermaid-layout.js:39-52, mermaid-scenes.js:10-24); PLAN.md has no rowviews.js row and its step 1 is stale
+[x] 3H9 test stand-ins: five hand-made panes (rowparts.test:47, bench-draw:10, ui.test:28, find.test:462, views.test:56), three builders of the card at permission.jsonl:86 (cards:37, cardview:18, tidy-fixes:16), pane() copied agent.test:19 -> agent3.test:17; mod/ carries `?.` only they need (transcript.js:110, 140, 156, 361, 2015; ui.js:28, 35) -> fakePane() and askingPane() in test/stubs; drop the `?.`
+[x] 3H10 (rows3 and tidy3; left: the view-height copies in asks.js:1432 (`spare`, which needs 0 to stay 0) and :1202; main.js imports MOD as MOD_NAME; the mermaid lines/clean/LINE copies) leftovers: ROW_VIEWS (main.js:80, 1826) is a constant; main.js:652-653 takeKeyboard's comment sits over boxLength; 128-135 says one thing twice; 1514-1515 indentation; rowparts.js:49 still says "earlier" and "later"; Session.stalled() (transport.js:634) called by tests only; MOD defined four times plus data/my-claude literals (main.js:881, 883, 1092); the view-height guess four ways (asks.js:916, 1082; main.js:1903; sheet.js:218); mermaid lines/clean/LINE copied (mermaid-layout.js:39-52, mermaid-scenes.js:10-24); PLAN.md has no rowviews.js row and its step 1 is stale
 [-] not now (thermo's own list): scroll's ~40 fields (one owner, 1,674 lines of tests hold it); chain.mjs and tree.mjs as one kit stand-in; composer.js into logic and drawing; Daemon; store's system() and user(); `v`
 Sound: commands.js tables; rowviews.js (every read of the pane in transcript.js and mermaid.js is noted or in around()); no dead exports, no write-only fields, no comment naming a missing identifier.
 
@@ -524,7 +524,7 @@ Facts: the old endTrimmed pattern takes 93 s on 200,000 blank lines; far.mjs rea
 [x] 3C4 the "Always allow" rule text is unbounded and can make a card taller than the pane
 [x] 3C5 no key scrolls a card's box, and the "scroll the box" line stays after its end was reached
 [x] 3C6 composer.js keeps its own copy of `keyed`
-[ ] 3C7 format.test.mjs:170 failed once under load (it measures time)
+[x] 3C7 format.test.mjs:170 failed once under load (it measures time)
 [x] 3C8 3W8's pane lines (asks.js:50 'this session', transcript.js:1498, tools.js:804 plurals, composer.js:1185/1195 verbs), 3W3 (/fork, /background args), 3W7 (TERMINAL_ONLY aliases), 3W4's pane lines (transport.js:805; "Claude" for the program at main.js:1695, 1769, sheet.js:198, transport.js:283)
 Facts: in LOG.md (scroll areas, X11 keys, herdr-app check). trusted.json (the pane's own record of trusted folders, ~/.local/state/my-claude) is shared whatever CLAUDE_CONFIG_DIR says.
 
@@ -536,21 +536,21 @@ Facts: 3K4's closed-file row was already fixed at the fixer's base (the link bra
 
 ## From Dor's hands on it (2026-11-19)
 [x] DOR-1 "the context is reported incorrectly: it says 600k but fable has 1M": not the pane's number. His ~/.claude/settings.json on the cloudtop has autoCompactWindow: 600000 (top level and under modelSettings["claude-fable-5-2"], written 2026-11-18 15:00 UTC by Claude Code's own settings, not by the pane: the pane writes no user settings). Probed with a temp config: with the key get_context_usage answers maxTokens 600000, rawMaxTokens 600000, autocompactSource "settings", threshold 567000; without it 1,000,000 / "model-default" / 967000. /context now says "window set in your settings (autoCompactWindow), not the model's" (sheets.js; golden "context, a window from the settings"). Not in the Mac's build yet.
-[ ] 3Y4 two of main's daemon tests each failed once in 12 loaded runs: test_a_large_repository_is_searched_much_faster_than_before (a speed comparison) and test_the_claude_code_a_killed_daemon_left_running_is_ended_before_the_next_starts (fresh.wait(5) timed out, cause not found)
+[x] 3Y4 two of main's daemon tests each failed once in 12 loaded runs: test_a_large_repository_is_searched_much_faster_than_before (a speed comparison) and test_the_claude_code_a_killed_daemon_left_running_is_ended_before_the_next_starts (fresh.wait(5) timed out, cause not found)
 [ ] 3Y5 asks.js:805 `.filter(Boolean)` is redundant (the card's children are filtered again at :1186): mutation Z01 has no effect
 
 ## Left by the rows fixer, pass 3 (rows3, merged: 3B2 3B5 3B6 3B7 3F1 3F4 3F8 3F3 3K1 3V1 3H8 done; tests in test/rows3-*.test.mjs; the picture in a Read row seen live in a new pane)
-[ ] 3N1 3V2's other half: what a click in a row's view asks of the pane still runs a frame later (a throw is now caught and said: "That did not work: …")
-[ ] 3N2 the row's budget (6,000 kit calls) does not count block frames and step heads
+[-] 3N1 (declined with the reason at `hand` in rowviews.js: probed in a new pane, a timer and a task made in the click's turn do not outlive the row's view; those made in `tend` do; click to job is 57-80 ms) 3V2's other half: what a click in a row's view asks of the pane still runs a frame later (a throw is now caught and said: "That did not work: …")
+[x] 3N2 the row's budget (6,000 kit calls) does not count block frames and step heads
 [ ] 3N3 3H8's rest: pagesTo (transcript.js) still writes the fold steps itself (left for the cards fixer, who edits that line)
-[ ] 3N4 clock tests that flaked under load: format.test (time of endTrimmed), find.test (3X13's CPU time)
+[x] 3N4 clock tests that flaked under load: format.test (time of endTrimmed), find.test (3X13's CPU time)
 [-] 3N5 a queued message that comes back was typed on another computer: it returns there and here (the protocol has no sender id)
 Numbers (node stand-in, kit calls): an agent with 15 Edit steps 27,631 -> 8,214; an answer with 23 fenced blocks 32,674 -> 8,065; Ctrl+O over 40 views 89,380 at once -> 3 views a pass (worst 6,870); at 24,000 rows, Map entries per idle frame 8,066 -> 66.
 For the person: a row draws about 6,000 kit calls unasked; past that a block shows its head and "Show N more lines"; an agent's newest steps come first; a block opened by hand or holding a find's hit always shows. A row cut short twice says "This row took too long to draw." and is tried again later.
 
 ## Left by the stand-in fixer, wave 2 (agents4, merged: 3H4 3G2 3G3 3G4 3X6, 23 of its 28 mutation rows; agent.js 1,111 -> 859 lines, new modules agentkeys.js, agentswitch.js, agentlists.js, agentabsent.js)
 [ ] 3J1 the app keeps one mod store per set of props, so a pane with props cannot stand for panes opened without (those share one); main.js's comment at the pane's identity says otherwise; a pane without props that was never shown gets no stand-in until shown
-[ ] 3J2 test/agent.test.mjs and agent3.test.mjs still carry copies of pane() / absent() (test/stubs/agents.mjs has the shared ones)
+[x] 3J2 test/agent.test.mjs and agent3.test.mjs still carry copies of pane() / absent() (test/stubs/agents.mjs has the shared ones)
 [ ] 3J3 documents: PLAN's file table (the four new modules), FEATURES, MORNING, LOG
 Found and fixed by it: the watch ended at once for a block that was only moved (listed before the write): it ends when the app lists the tab anew with the block.
 Facts: `hc server status` starts a stopped core; `hc machine add --via 'sh -c' --name far --session X` gives a second machine on one box.
@@ -577,4 +577,11 @@ Facts: in LOG.md.
 [ ] 3Z5 a single letter that begins no name still takes about 200 ms on 175,000 names ("@" search)
 Changed on purpose by 3H6: a restart refused because a stop arrives no longer changes the slot's options; is_daemon says no for a vanished pid when ps cannot run.
 Numbers: "@" on 175,345 names: `src` 176 -> 41 ms, `src/` 290 -> 33 ms, `s` 245 -> 78 ms; the list thrown away at each turn's end (31.5 ms) is gone. The log starts over at a turn's end past 30 MB: the pane, and one opened fresh, show the same rows, cost, model, mode and place.
+
+## Left by the tidy fixer, wave 2 (tidy3, merged: 3H3 3H9 3N2 3K7, the clock tests, 3H10's rest; node 891, python 257)
+[ ] 3T5 a row of about 165 or more fenced blocks still exceeds a frame (150 blocks: 11,254 kit calls)
+[ ] 3T6 the effort control is offered for a model that names no levels
+[ ] 3T7 bridge.py arguments_of can miss a process started milliseconds ago (/proc/<pid>/cmdline reads empty for a moment after Popen: 19 of 400 starts): end_leftover then takes a live process for gone (the test waits now; the daemon does not)
+Numbers (kit calls a redraw): an agent with 15 edits 8,214 -> 6,291; an answer of 23 blocks 8,055 -> 6,684; of 150 blocks 19,825 -> 11,254; 15 agents of 15 steps 32,731 -> 4,853. Ten full suite runs, a second copy beside each, at load 15: all green.
+Facts: in a pane task started from `tend`, cx.notify(), cx.notify(entity) and cx.new are all taken in a new pane; X06 of the mutation table is transport.js's wake after ensure (caught now).
 

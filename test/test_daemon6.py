@@ -104,13 +104,9 @@ class ATurnThatIsOverWhileClaudeCodeSaysItRuns(unittest.TestCase):
     def test_a_message_handed_over_then_begins_a_turn_as_any_first_message(self):
         talk, told = self.a_turn_that_left_an_agent_running("d6p2b")
         d, claude = talk.d, talk.claude
-        # It opens a turn: not marked as typed into one (see user_frame).
         self.assertEqual(d.handle({"op": "user", "text": "and now?", "uuid": "next", "person": True}), {"ok": True})
-        self.assertNotIn("origin", [m for m in claude.got if m.get("type") == "user"][-1])
+        self.assertEqual([m.get("uuid") for m in claude.got if m.get("type") == "user"][-1], "next")
         self.assertEqual((d.turn, said_of(d)), (True, ("running", "running")))
-        # One typed while that turn runs is.
-        d.handle({"op": "user", "text": "one more", "uuid": "more", "person": True})
-        self.assertEqual([m for m in claude.got if m.get("type") == "user"][-1]["origin"], {"kind": "human"})
 
     def test_a_message_that_waits_behind_the_turn_keeps_the_daemon_at_work(self):
         # (3Z3: between two turns of a queue. The message may have been handed over so

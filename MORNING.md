@@ -113,7 +113,9 @@ The pane's own commands (`/help` lists them): `/clear /resume /model /mode /plan
 /usage /copy /export /rewind /fork /continue /tasks /background /diff /mcp /permissions /hooks
 /memory /skills /agents /output-style /cd /add-dir /worktree /btw /terminal /status /stop
 /exit /restart /plugin /config /stats /release-notes /todos /sandbox /chrome /color /rename
-/agent`. Everything else that starts with `/` goes to Claude Code.
+/agent /quote`. Everything else that starts with `/` goes to Claude Code. `/copy 2` copies
+the answer before the last, `/export name.md` writes to that file, `/marketplace` is
+`/plugin`.
 
 Keys of your own (keys.json: `"<key>": "my-claude.<name>"`; they act on the native pane that
 has the keyboard; `focus`, `scroll`, `details` and `file` on every native pane of the tab
@@ -121,8 +123,10 @@ shown). After moving one of Herdr's agent keys in keys.json, restart the app: th
 reads them once. `focus`, `send` (words for Claude; a `/` command or a `!` line needs
 Enter in the pane), `stop`, `new`, `resume`, `mode`, `mode:<name>` (never bypass),
 `scroll:prev|next|top|bottom`, `details`, `find`, `history`, `sheet:<command>`, `paste`,
-`attach:<path>`, `file:<path>`, `fill:<text>`, `sendnow`. No command answers a card: only its own keys
-and buttons do.
+`attach:<path>`, `file:<path>`, `fill:<text>`, `sendnow`, `quote`. No command answers a card: only its
+own keys and buttons do. What a key of your own sends is not marked as typed by you: Claude
+Code treats it as a program's message (its Send now stops the running call instead of
+moving it to the background).
 
 ## New in the third round
 

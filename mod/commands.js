@@ -14,13 +14,13 @@
 import { readTextFile, run as runApp } from 'herdr';
 
 import { closeFind, findCommand, openFind, stepFind } from './findbar.js';
+import { plural } from './format.js';
 import { MODES, commandOf } from './input.js';
 import { quoteAuto, quoteCopied } from './quote.js';
 import { openRename, pickColor } from './screens.js';
 import { openSheet, toggleSheet } from './sheet.js';
 import { askAside, openChoice } from './sheets.js';
 import { rebaseUsage } from './states.js';
-import { lastOf } from './store.js';
 
 // A command that only opens its sheet.
 const sheet = what => (v, _args, cx) => void openSheet(v, what, {}, cx);
@@ -161,12 +161,21 @@ export const COMMANDS = [
   },
   {
     name: 'copy',
-    description: "Copy Claude's last answer",
-    hint: '',
-    run(v, _args, cx) {
-      const last = lastOf(v.session.state, 'text');
-      if (last) v.copy('last', last.text, cx);
-      else v.error = 'Nothing to copy yet';
+    description: "Copy Claude's last answer, or the nth from the end",
+    hint: '[n]',
+    run(v, args, cx) {
+      const said = args.trim() || '1';
+      if (!/^[1-9]\d*$/.test(said)) {
+        v.error = 'Usage: /copy [n]: the nth answer from the end';
+        return;
+      }
+      const answers = v.session.state.items.filter(row => row.kind === 'text');
+      const answer = answers.at(-Number(said));
+      if (answer) v.copy('last', answer.text, cx);
+      else
+        v.error = answers.length
+          ? `Claude has given ${plural(answers.length, 'answer')} so far`
+          : 'Nothing to copy yet';
     },
   },
   {
@@ -237,8 +246,8 @@ export const COMMANDS = [
   {
     name: 'export',
     description: 'Copy the whole conversation as text, and save it to a file',
-    hint: '',
-    run: (v, _args, cx) => v.exportConversation(cx),
+    hint: '[file name]',
+    run: (v, args, cx) => v.exportConversation(cx, args),
   },
   {
     name: 'tasks',
@@ -339,10 +348,16 @@ export const COMMANDS = [
   // goes to it as typed.
   {
     name: 'plugin',
-    aliases: ['plugins'],
+    aliases: ['plugins', 'marketplace'],
     description: 'The plugins of this conversation: what each brings, reload',
     hint: '',
-    run: sheet('plugin'),
+    // The sheet lists and reloads. Installing and the rest are `claude plugin …` in a
+    // shell (the sheet says so too): words typed after the name are not carried out.
+    run(v, args, cx) {
+      openSheet(v, 'plugin', {}, cx);
+      if (args.trim())
+        v.error = `Not done from here. In a shell on Claude's machine: claude plugin ${args.trim()}, then Reload plugins`;
+    },
   },
   {
     name: 'todos',
@@ -453,8 +468,11 @@ export function runsHere(text) {
 export const TERMINAL_ONLY = new Set([
   'android',
   'app',
+  'artifacts',
   'bug',
   'checkup',
+  'cloud-plugins',
+  'daemon',
   'desktop',
   'doctor',
   'feedback',
@@ -471,15 +489,18 @@ export const TERMINAL_ONLY = new Set([
   'rc',
   'remote-control',
   'remote-env',
+  'scroll-speed',
   'setup-bedrock',
   'setup-vertex',
   'share',
   'statusline',
   'stickers',
+  'subtask',
   'teleport',
   'terminal-setup',
   'theme',
   'tp',
+  'tui',
   'ultraplan',
   'upgrade',
   'vim',
@@ -542,6 +563,28 @@ const one = run => (v, arg, cx) =>
   v.aloneOrFocused() ? run(v, arg, cx) : undefined;
 const keyed = run => (v, arg, cx) =>
   v.hasKeyboard() ? run(v, arg, cx) : undefined;
+// The box's words, sent by a command: words for Claude only. A text the pane would carry
+// out itself (a "/" command, a "!" shell line) goes by Enter in the pane only: `fill`
+// puts any text in the box, and sent from here "/mode bypass" would set the mode no
+// command may set, and a shell line would run with no card. Nor while Claude asks
+// something: sent then the words would be the answer to its card, and no command
+// answers a card. Nobody pressed for them either: they go as nobody's own (composer.js
+// `submit`).
+// They go out in the order the commands came (main.js `inTurn`): what the box holds
+// when its turn comes is what is looked at, and sent.
+const words = send => (v, _arg, cx) =>
+  v.inTurn(() => {
+    if (!v.composer.plain())
+      v.error = 'Not sent: press Enter in the pane for a command or a shell line';
+    else if (v.session.state.asks.length && !v.composer.empty())
+      // (The line goes with the card it speaks of.)
+      v.errorWhile(
+        'Not sent: answer what Claude asks in the pane first',
+        () => v.session.state.asks.length > 0
+      );
+    else return send(v, cx);
+    return undefined;
+  });
 
 export const SCRIPTED = {
   // focus: the keyboard into the box. Taken by whichever pane it reaches, alone in its
@@ -560,22 +603,11 @@ export const SCRIPTED = {
   // which takes it only just after a jump to this pane, or in the pane that has the keyboard).
   typed: (v, text, cx) =>
     text === null ? undefined : void v.agent.keys.typed(text, cx),
-  // send: the box's words, to Claude. A text the pane would carry out itself (a "/"
-  // command, a "!" shell line) goes by Enter in the pane only: `fill` puts any text in
-  // the box, and sent from here "/mode bypass" would set the mode no command may set,
-  // and a shell line would run with no card.
-  send: one((v, _arg, cx) => {
-    if (v.composer.plain()) return v.composer.submit(cx);
-    v.error = 'Not sent: press Enter in the pane for a command or a shell line';
-    return undefined;
-  }),
-  // sendnow: Ctrl+Enter in the box (the words in it, or what waits, reach Claude now).
-  // The same words as `send` takes, and no others.
-  sendnow: one((v, _arg, cx) => {
-    if (v.composer.plain()) return v.sendNowKey(cx);
-    v.error = 'Not sent: press Enter in the pane for a command or a shell line';
-    return undefined;
-  }),
+  // send: the box's words, to Claude (`words`).
+  send: one(words((v, cx) => v.composer.submit(cx))),
+  // sendnow: as Ctrl+Enter in the box (the words in it, or what waits, reach Claude
+  // now). The same words as `send` takes, and no others.
+  sendnow: one(words((v, cx) => v.sendNowScripted(cx))),
   stop: one((v, _arg, cx) => v.stop(cx)),
   new: one((v, _arg, cx) => v.runLocal('clear', '', cx)),
   resume: one((v, _arg, cx) => v.runLocal('resume', '', cx)),
@@ -672,7 +704,7 @@ const pastes = (v, cx) => {
 //   name:  of the action a bound key runs ("my_claude_<name>").
 //   label: the row's keys in /help, where spelling `keys` out would not say it.
 //   help:  what /help says they do.
-// The keys of Herdr's agents are the person's own (keys.json; agent.js reads them): they
+// The keys of Herdr's agents are the person's own (keys.json; agentkeys.js reads them): they
 // have a row of words only.
 export const KEYS = [
   {

@@ -390,10 +390,15 @@ test('a picture whose read never answers is not "on its way" for good: it ends a
       reads += 1;
       return new Promise(() => {});
     };
+    // The read is waited for until it is asked: on a busy machine the disk alone can
+    // take longer than a moment (seen: one run in six ended here with no read yet).
+    const asked = async count => {
+      for (let waited = 0; waited < 100 && reads < count; waited += 1) await moment();
+    };
     const img = { path: '/x/slots/t/blobs/shot.png' };
     for (let tries = 1; tries <= 3; tries += 1) {
       assert.equal(v.imagePath(img), null);
-      await moment();
+      await asked(tries);
       assert.equal(reads, tries);
       // Asked again in the frames meanwhile: the same read, not another.
       v.imagePath(img);

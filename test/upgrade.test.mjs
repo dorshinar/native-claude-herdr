@@ -139,6 +139,8 @@ test('a closed pane asks nothing', async () => {
   const { v, cx } = await working();
   await v.session.ensure();
   rests(v, cx);
+  // (Past the minute after which an open pane would ask.)
+  globalThis.__held.now += 61000;
   v.session.closed = true;
   await v.session.renew();
   assert.equal(ensures(far), 1);

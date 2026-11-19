@@ -19,12 +19,14 @@ const code = (n, tag = '') =>
     (_, i) =>
       `  const value${i} = compute(${i}, "text ${tag}${i}"); // line ${i}`
   );
-// `blocks` fenced blocks, each under a line of words: twice as many parts.
+// `blocks` fenced blocks, each under a line of words: twice as many parts. (An answer
+// that was written: one that is being written shows its newest parts,
+// test/rows5b-tail.test.mjs.)
 const answerWith = (blocks, lines = 12, more = {}) => ({
   id: 'a-big',
   kind: 'text',
   rev: 1,
-  streaming: true,
+  streaming: false,
   ...more,
   text: Array.from(
     { length: blocks },
@@ -130,12 +132,17 @@ test('the next parts are one click away, a page at a time, and the ones before c
     `Show ${CAPS.partsPage} more parts (${400 - CAPS.parts - CAPS.partsPage} not shown)`
   );
   assert.equal(says(calls, `${name}:less`), 'Show less');
-  // A page further the first parts fold away, and a line over the rest brings them back.
+  // A page further they are all there still: two pages are drawn at once.
   d.clickOn(`${name}:more`);
   calls = callsOf(d, row);
-  assert.ok(calls.length < WITHIN, `${calls.length} calls two pages on`);
+  assert.ok(calls.length < A_FRAME, `${calls.length} calls two pages on`);
+  assert.equal(words(calls).length, CAPS.parts / 2 + 2 * half);
+  // One more and the first parts fold away, and a line over the rest brings them back.
+  d.clickOn(`${name}:more`);
+  calls = callsOf(d, row);
+  assert.ok(calls.length < WITHIN, `${calls.length} calls three pages on`);
   const from = CAPS.parts + CAPS.partsPage;
-  assert.equal(words(calls).length, half);
+  assert.equal(words(calls).length, 2 * half);
   assert.equal(words(calls)[0], `${d.v.key}-md-a-big-${from}`);
   assert.equal(
     says(calls, `${name}:before`),

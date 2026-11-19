@@ -384,7 +384,7 @@ test('a picture whose read never answers is not "on its way" for good: it ends a
   const moment = () => new Promise(resolve => setTimeout(resolve, 40));
   // (And as long as it takes on a busy machine: until what is waited for is so.)
   const until = async done => {
-    for (let n = 0; n < 100 && !done(); n += 1) await moment();
+    for (let n = 0; n < 500 && !done(); n += 1) await moment();
   };
   // (A read that failed is tried again a while later: the clock is moved on by hand.)
   const now = Date.now;

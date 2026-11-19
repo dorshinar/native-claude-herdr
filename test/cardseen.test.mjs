@@ -131,7 +131,8 @@ test('one endless line: the card draws its first rows and says how many it does 
   let seen = drawn().join('');
   await pane.press('more');
   seen += drawn().slice(CAPS.card).join('');
-  while (pane.can('more')) {
+  // (With an end of its own: a card that never runs out of pages would turn them for ever.)
+  for (let n = 0; pane.can('more') && n < 5000; n += 1) {
     await pane.press('more');
     seen += drawn().join('');
   }

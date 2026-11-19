@@ -35,9 +35,9 @@ import {
 } from './sheet.js';
 import { limitNote } from './states.js';
 import { ownBackground, tasksShown } from './store.js';
-import { agentBody } from './transcript.js';
+import { agentBody, holdSteps } from './transcript.js';
 import { whyNot } from './transport.js';
-import { SIZE, alpha, colors, icon, textButton, prose } from './ui.js';
+import { SIZE, alpha, colors, icon, ported, roomy, textButton, prose } from './ui.js';
 
 // The rows of a list of facts that have something to say.
 const said = facts => facts.filter(([, value]) => value);
@@ -299,14 +299,17 @@ async function loadTasks(v, cx, sheet) {
   await readTask(v, sheet.show, cx);
 }
 
-// The sheet follows the output of the task it shows, and its clocks.
+// The sheet follows the output of the task it shows, and its clocks: a frame a second
+// while an entry it lists runs (each says for how long), none otherwise. (It asked for
+// one at every tick: sixty frames in an idle minute with nothing running.) A read draws
+// what it brought by itself.
 function tasksTick(v, cx) {
   const kept = tasksKept(v);
   const id = kept.open;
   const out = id ? kept.out.get(id) : null;
   // One read after the task ended brings its last lines.
   if (id && (taskLive(v, id) || !out || out.live)) cx.spawn(async cx => readTask(v, id, cx));
-  cx.notify();
+  if (tasksShown(v.session.state).list.some(task => task.live || task.running)) cx.notify();
 }
 
 // Ctrl+O, as in the conversation: every thought and call unfolded, or back to their own
@@ -326,21 +329,36 @@ function showInConversation(v, row, cx) {
 }
 
 const FOLLOW_PX = 40; // nearer to the end than this, the view goes after the newest step
+const MOVED_PX = 4; // further than this from where it last stood, the list was moved
 
-// The wheel turned over the list: `content` is the box of what scrolls (it moves with the
-// scroll), `box` the box it scrolls in. Turned up, the view is the person's; back at the
-// end, it goes after the newest step again. (The kit has no scroll position to ask for:
-// see scroll.js.)
-function tasksWheel(kept, e, content) {
-  const dy = e?.delta?.y ?? 0;
-  const box = e?.bounds;
-  if (!dy) return;
-  if (!content || !box) {
-    if (dy > 0) kept.follow = false;
+// A pointer event over the list said where it stands (`at`: ui.js `porter`; null when it
+// did not say). Moved up by the person, the view is theirs; back at the end, it goes
+// after the newest step again. The wheel says both ways. A drag of the scrollbar says
+// nothing while it lasts: from its press (`grab`) the view is the person's (a running
+// entry's clock draws every second, and each frame took the thumb back to the end), and
+// where the button is let go says the rest: over the list, or by the next move over it
+// when it was let go elsewhere. So does a button let go after the list moved with no
+// turn of the wheel and no press that was heard. A move or a press says only that the
+// end is in view: text that grew after its frame leaves the list short of its end for a
+// moment, under a pointer that only passes.
+function tasksPointed(kept, kind, at) {
+  if (kind === 'grab') {
+    kept.grabbed = true;
+    kept.follow = false;
     return;
   }
-  const top = box.y - content.y - dy;
-  kept.follow = content.height - box.height - top < FOLLOW_PX;
+  if (!at) {
+    if (kind === 'wheel' && kept.wheeled > 0) kept.follow = false;
+    return;
+  }
+  const top = at.top - at.dy;
+  const atEnd = at.total - at.viewH - top < FOLLOW_PX;
+  const dropped = kept.grabbed && (kind === 'release' || kind === 'move');
+  if (dropped) kept.grabbed = false;
+  const moved = kind === 'release' && Math.abs(at.top - (kept.stood ?? at.top)) > MOVED_PX;
+  if (kind === 'wheel' ? at.dy : dropped || moved) kept.follow = atEnd;
+  else if (atEnd && !kept.grabbed) kept.follow = true;
+  kept.stood = top;
 }
 
 function taskHead(v, t, task, index, open) {
@@ -425,17 +443,35 @@ function agentSteps(v, t, task, index) {
 }
 
 // In the sheet's head, where it stays while the list goes after an agent's newest step:
-// the way to the open agent's row. (The sheet's body is drawn before its head: it says
-// which agent is open, `kept.shows`.)
+// the open agent's state and its Stop (its own line scrolls away with the list), and the
+// way to its row. (The sheet's body is drawn before its head: it says which agent is
+// open, `kept.shows`, and whether it runs, `kept.going`.)
 function tasksActions(v, t) {
   const sheet = v.sheet;
   const row = sheet.error || sheet.asleep || sheet.loading ? null : sheet.kept?.shows;
   if (!row) return [];
+  const going = sheet.kept.going;
   return [
+    going
+      ? div()
+          .flex_none()
+          .text_size(SIZE.tiny)
+          .text_color(t.accent)
+          .child(`running ${duration(Date.now() - (going.startedAt ?? Date.now()))}`)
+      : null,
+    going?.live
+      ? textButton(
+          `${v.key}-task-stop-open`,
+          'Stop',
+          t,
+          (_e, cx) => cx.spawn(async cx => stopTask(v, going.id, cx)),
+          { tone: t.bad }
+        )
+      : null,
     textButton(`${v.key}-task-show`, 'Show in conversation', t, (_e, cx) =>
       showInConversation(v, row, cx)
     ),
-  ];
+  ].filter(Boolean);
 }
 
 // What any other entry opens to: the end of a command's output, or a report alone (an
@@ -495,7 +531,14 @@ function taskText(v, t, task, index, out) {
 function tasksSheet(v, t) {
   const kept = tasksKept(v);
   const { list, unlisted } = tasksShown(v.session.state);
+  // The agent whose steps were held where the person reads (`holdSteps`): let go of when
+  // the view goes after the newest step again, and the other way round (a click on the
+  // line for the later steps lets go of them).
+  const held = kept.shows;
+  if (held && kept.holds && !holdSteps(v, held)) kept.follow = true;
+  kept.holds = held ? holdSteps(v, held, kept.follow === false) : false;
   kept.shows = null;
+  kept.going = null;
   if (!list.length)
     return quiet(
       t,
@@ -511,6 +554,7 @@ function tasksSheet(v, t) {
       kept.shows = task.row;
       kids.push([`steps:${task.id}`, agentSteps(v, t, task, index)]);
       if (task.live || task.running) {
+        kept.going = task;
         end = kids.length;
         kids.push(['end', div().id(`${v.key}-task-end`).w_full().h(1).flex_none()]);
       }
@@ -541,33 +585,29 @@ function tasksSheet(v, t) {
   const keys = kids.map(([key]) => key);
   const total = keys.reduce((all, key) => all + (kept.sizes.get(key) ?? 0), 0);
   const tall = total > room;
-  let content = null;
-  return div()
-    .id(`${v.key}-tasks`)
-    .w_full()
-    .on_scroll_wheel(e => tasksWheel(kept, e, content))
-    .child(
-      v_flex()
-        .id(`${v.key}-tasks-scroll`)
-        .w_full()
-        .when(tall, el => el.h(room))
-        .when(!tall, el => el.max_h(room))
-        .overflow_y_scrollbar()
-        .track_scroll(v.taskScroll)
-        .on_scroll_wheel(e => {
-          content = e?.bounds ?? null;
-        })
-        .children(
-          kids.map(([key, kid]) =>
-            kid.on_size_change((size, cx) => {
-              if (kept.sizes.get(key) === size.height) return;
-              kept.sizes.set(key, size.height);
-              const now = keys.reduce((all, k) => all + (kept.sizes.get(k) ?? 0), 0);
-              if (now > room !== tall) cx.notify();
-            })
-          )
+  // Where the list stands is said by the element around it (ui.js `ported`). A change of
+  // whether the view goes after the newest step is drawn: the steps are held or let go.
+  return ported(
+    `${v.key}-tasks`,
+    roomy(v_flex().id(`${v.key}-tasks-scroll`).w_full(), room, tall)
+      .track_scroll(v.taskScroll)
+      .children(
+        kids.map(([key, kid]) =>
+          kid.on_size_change((size, cx) => {
+            if (kept.sizes.get(key) === size.height) return;
+            kept.sizes.set(key, size.height);
+            const now = keys.reduce((all, k) => all + (kept.sizes.get(k) ?? 0), 0);
+            if (now > room !== tall) cx.notify();
+          })
         )
-    );
+      ),
+    (kind, at, e, cx) => {
+      const was = kept.follow;
+      if (kind === 'wheel') kept.wheeled = e?.delta?.y ?? 0;
+      tasksPointed(kept, kind, at);
+      if (kept.follow !== was) cx?.notify();
+    }
+  );
 }
 
 function lastLines(text, n) {

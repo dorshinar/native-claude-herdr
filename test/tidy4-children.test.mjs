@@ -167,7 +167,8 @@ test('children: the working line, and the page before the newest rows', async ()
   assert.equal(working.includes('later'), false);
   // Paged back past what a frame draws: "Show later" under the rows, and no working
   // line there (the end is not among the rows drawn).
-  while (!v.pos.skip) {
+  // (With an end of its own: a view that never leaves the end would be paged for ever.)
+  for (let n = 0; !v.pos.skip && n < 1000; n += 1) {
     v.pos.page('earlier');
     v.render(p.cx);
   }

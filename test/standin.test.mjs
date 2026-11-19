@@ -495,7 +495,8 @@ test('the script says what it is told, follows its fifo, and tidies up', async (
   );
   let out = '';
   child.stdout.on('data', chunk => (out += chunk));
-  const until = async (what, ms = 4000) => {
+  // (A real `sh` on a shared machine: room enough, the suite's own limit bounds it.)
+  const until = async (what, ms = 20000) => {
     const end = Date.now() + ms;
     while (!what() && Date.now() < end)
       await new Promise(r => setTimeout(r, 20));

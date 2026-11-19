@@ -50,7 +50,11 @@ function boxOf(v, cx, text, cursor = text.length) {
   };
   // The kit says what it has to say.
   box.settle = () => {
-    while (words.length) words.shift()();
+    // (With an end of its own: a box that changes its text at every change would never be done.)
+    for (let n = 0; words.length; n += 1) {
+      if (n >= 10000) throw new Error('the box never stops changing its own text');
+      words.shift()();
+    }
   };
   // The box's own undo (Ctrl+Z; Cmd+Z on a Mac): one step back.
   box.undo = () => {

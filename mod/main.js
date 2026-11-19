@@ -129,6 +129,14 @@ export default class MyClaude extends View {
       // the looking ends.
       const look = cx.timer.every(120, cx => {
         if (this.ready || !this.seen || Date.now() - this.seen > 400) return;
+        // Another tab is shown by now than at the frame (two quick tab keys after the app
+        // started, or the app's word on the shown tab was a moment old): that one is
+        // not this pane's, and its conversation not this pane's to take. It asks to be
+        // drawn again, which happens only where it is shown.
+        if (this.tabNow() !== this.seenTab) {
+          this.seen = 0;
+          return void cx.notify();
+        }
         this.start(this.identity(given), cx);
         look.cancel();
         cx.notify();
@@ -248,13 +256,29 @@ export default class MyClaude extends View {
   // in: its session is made up once, with the space's folder and machine, and remembered
   // under that tab's id. The mod's storage is one for all its panes, so nothing else here
   // tells two such panes apart: a second native pane in the same tab needs a slot of its own.
+  // The tab a pane without props would take for its own at this moment. The pane that
+  // was just made has the keyboard; one that the app brings back at its start is in the
+  // tab being shown.
+  tabNow() {
+    const mine = panes().find(x => x.mod === MOD_NAME && x.focused) ?? null;
+    return mine?.tab ?? spaces().find(s => s.active)?.tabs.find(t => t.active)?.id ?? 'none';
+  }
+
+  // When a pane that has not started was last drawn (`render` sets it), and with it the
+  // tab it was drawn in: what `tabNow` said in that frame.
+  get seen() {
+    return this.seenAt ?? 0;
+  }
+
+  set seen(at) {
+    this.seenAt = at;
+    this.seenTab = at ? this.tabNow() : null;
+  }
+
   identity(p) {
     if (p.slot || p.fixture || checking()) return { slot: 'check', ...p };
     const space = spaces().find(s => s.active) ?? null;
-    // The pane that was just made has the keyboard; one that the app brings back at its
-    // start is in the tab being shown.
-    const mine = panes().find(x => x.mod === MOD_NAME && x.focused) ?? null;
-    const tab = mine?.tab ?? space?.tabs.find(t => t.active)?.id ?? 'none';
+    const tab = this.tabNow();
     const key = `tab:${tab}`;
     let known = null;
     try {

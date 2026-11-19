@@ -137,6 +137,72 @@ test('frames: a pane opened without props stops looking for its tab once it has 
   assert.equal(cx.every().includes(120), false, 'the 120 ms timer still runs');
 });
 
+test('a pane opened without props takes the tab its frame was drawn in, never the one shown a moment later', () => {
+  farSide();
+  const show = tab => {
+    globalThis.__spaces = [
+      {
+        id: 'sp',
+        active: true,
+        folder: '/w',
+        tabs: ['A', 'B'].map(id => ({ id, active: id === tab })),
+      },
+    ];
+  };
+  // What the app keeps for the mod: here, the conversation tab B's own pane made earlier.
+  const kept = new Map([['tab:B', JSON.stringify({ slot: 'slot-of-b', cwd: '/b', machine: null })]]);
+  const storage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: key => kept.get(key) ?? null,
+    setItem: (key, value) => void kept.set(key, value),
+    removeItem: key => void kept.delete(key),
+  };
+  try {
+    const cx = context();
+    const v = new MyClaude();
+    v.init({}, cx);
+    // Its tab is shown for a frame, then the next tab is (two quick tab keys after the
+    // app started): the pane is not B's, and waits until it is drawn again.
+    show('A');
+    v.render(cx);
+    show('B');
+    cx.elapse(120);
+    assert.equal(v.ready, false);
+    cx.elapse(1000);
+    assert.equal(v.ready, false);
+    assert.equal(localStorage.getItem('tab:A'), null, 'nothing was made up meanwhile');
+    // Shown again, and still shown a moment later: it is tab A's pane.
+    show('A');
+    v.render(cx);
+    cx.elapse(120);
+    assert.equal(v.ready, true);
+    assert.equal(v.p.tab, 'A');
+    assert.notEqual(v.slot, 'slot-of-b');
+    v.session.close();
+
+    // What the app says of the shown tab may be a moment old at the first frame (it
+    // still names the tab before): the pane asks to be drawn again and starts then.
+    const late = new MyClaude();
+    const cx2 = context();
+    late.init({}, cx2);
+    show('B');
+    late.render(cx2);
+    show('A');
+    const asked = cx2.notified;
+    cx2.elapse(120);
+    assert.equal(late.ready, false);
+    assert.ok(cx2.notified > asked, 'it asks for another frame');
+    late.render(cx2);
+    cx2.elapse(120);
+    assert.equal(late.ready, true);
+    assert.equal(late.p.tab, 'A');
+    late.session.close();
+  } finally {
+    globalThis.__spaces = undefined;
+    globalThis.localStorage = storage;
+  }
+});
+
 test('frames: the installed fonts are read once for a font that was asked for, not at every frame', () => {
   const before = globalThis.__fontsRead ?? 0;
   for (let frame = 0; frame < 50; frame += 1) assert.equal(proseFont('Comic Neue'), 'Comic Neue');

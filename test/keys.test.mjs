@@ -15,7 +15,6 @@ const { default: MyClaude } = await import('../mod/main.js');
 const { KEYS, keyRows, keysOn, paneKey, spelled } =
   await import('../mod/commands.js');
 const { boxBindings } = await import('../mod/composer.js');
-const { findKeystroke } = await import('../mod/findbar.js');
 const { sheetView } = await import('../mod/sheet.js');
 
 // The first pane of a run binds the box's keys: what it gave the kit is kept here.
@@ -75,15 +74,7 @@ test('a Mac binds Cmd where Linux binds Ctrl, and pastes itself', () => {
     linux.filter(k => k.endsWith('my_claude_paste')),
     []
   );
-  // The find bar spells its own key (findbar.js): the same one.
-  for (const platform of ['macos', 'linux']) {
-    globalThis.__window = { platform };
-    assert.equal(
-      findKeystroke(),
-      keysOn('box', platform).find(k => k.action === 'my_claude_find').keystroke
-    );
-  }
-  globalThis.__window = undefined;
+  // (The find bar reads the same table for its own field: findbar.test.mjs.)
 });
 
 test('each key bound in the box does something there: its action is on the element of its context', async () => {

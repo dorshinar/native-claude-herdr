@@ -3,7 +3,7 @@ import { h_flex, v_flex } from 'gpui-base';
 // elements; what is open, what is cached and what a click does belong to the view (`v`).
 import { div, image } from 'gpui-kit';
 
-import { cost, duration, endTrimmed, grouped, oneLine, plural, tokens } from './format.js';
+import { baseName, cost, duration, endTrimmed, grouped, oneLine, plural, tokens } from './format.js';
 import { highlight, languageOf, tokenColor } from './highlight.js';
 import { figureRuns } from './markdown.js';
 import { mermaidBlock } from './mermaid.js';
@@ -631,7 +631,7 @@ export function userBubble(v, row, { pending, queued } = {}) {
                     .text_size(SIZE.tiny)
                     .text_color(t.muted)
                     .child(icon('clip', 11))
-                    .child(div().child(file.slice(file.lastIndexOf('/') + 1)))
+                    .child(div().child(baseName(file)))
                 )
               )
           )

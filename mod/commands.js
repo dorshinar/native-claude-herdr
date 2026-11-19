@@ -13,7 +13,7 @@
 // on it, and the rows /help draws of them.
 import { readTextFile, run as runApp } from 'herdr';
 
-import { findCommand, openFind } from './findbar.js';
+import { closeFind, findCommand, openFind, stepFind } from './findbar.js';
 import { MODES, commandOf } from './input.js';
 import { openRename, pickColor } from './screens.js';
 import { openSheet, toggleSheet } from './sheet.js';
@@ -613,10 +613,11 @@ const pastes = (v, cx) => {
 //          one of them absent it is no key of the pane there).
 //   on:    where the pane takes it. "box": bound while the keyboard is in the box; "list":
 //          bound there only while a list is open or the box walks the earlier prompts
-//          (composer.js binds both). "pane": pressed with the keyboard on the pane itself
-//          and in no field (main.js `rootKey` looks it up here). A key with no `on` is
-//          taken by the code of the place it is pressed in (the text field, a card, a
-//          sheet, the find bar): its row only says what it does.
+//          (composer.js binds both). "find": bound while the keyboard is in the find
+//          bar's field (findbar.js binds them). "pane": pressed with the keyboard on the
+//          pane itself and in no field (main.js `rootKey` looks it up here). A key with
+//          no `on` is taken by the code of the place it is pressed in (the text field, a
+//          card, a sheet): its row only says what it does.
 //   name:  of the action a bound key runs ("my_claude_<name>").
 //   label: the row's keys in /help, where spelling `keys` out would not say it.
 //   help:  what /help says they do.
@@ -639,6 +640,7 @@ export const KEYS = [
     keys: [
       { key: 'escape', on: ['box'], name: 'escape', run: (v, cx) => v.composer.escape(cx) },
       { key: 'escape', on: ['pane'], run: (v, cx) => v.escape(cx) },
+      { key: 'escape', on: ['find'], name: 'find_close', run: (v, cx) => closeFind(v, cx) },
     ],
     help: 'close what is open; else answer a prompt with no; else stop Claude. Twice on an empty box: the rewind list',
   },
@@ -717,14 +719,23 @@ export const KEYS = [
     help: 'what Claude waits for goes on in the background',
   },
   {
-    // The bar's own keys are bound where it is drawn (findbar.js).
+    // In the bar's own field the key that opens it goes back to the field, and the
+    // others step through what was found. /help names the first; the others are in its
+    // words.
+    get label() {
+      return spelled(this.keys[0].key);
+    },
     keys: [
       {
         key: { mac: 'cmd-f', other: 'ctrl-f' },
-        on: ['box', 'pane'],
+        on: ['box', 'pane', 'find'],
         name: 'find',
         run: (v, cx) => openFind(v, cx),
       },
+      { key: 'enter', on: ['find'], name: 'find_next', run: (v, cx) => stepFind(v, 1, cx) },
+      { key: 'down', on: ['find'], name: 'find_next', run: (v, cx) => stepFind(v, 1, cx) },
+      { key: 'shift-enter', on: ['find'], name: 'find_prev', run: (v, cx) => stepFind(v, -1, cx) },
+      { key: 'up', on: ['find'], name: 'find_prev', run: (v, cx) => stepFind(v, -1, cx) },
     ],
     help: 'find in the conversation: Enter or ↓ next, Shift+Enter or ↑ the one before',
   },

@@ -117,7 +117,18 @@ test('a pane too short for the card: it is drawn snug, and its body takes what i
   pane.laid({ body: 63, inner: 468, card: 185, under: 297, view: 0 });
   assert.equal(pane.body().max, 63, 'settled');
   assert.equal(pane.said().includes(HINT), false);
+  // The pane grows by 70 px. The whole card was 183 px beside its body: with three lines
+  // of body it needs 252, and the pane has 255 for it. Not enough to go back: whole, the
+  // card would stand at the edge, and the next line typed in the box would make it snug
+  // again.
+  v.size = { width: 993, height: 401 };
+  pane.laid({ body: 63, inner: 468, card: 185, under: 297, view: 70 });
+  assert.equal(pane.said().includes(HINT), false, 'still snug');
+  assert.equal(pane.body().max, 63 + 70);
+  pane.laid({ body: 133, inner: 468, card: 255, under: 367, view: 0 });
+  assert.equal(pane.said().includes(HINT), false, 'and stays so');
   // The pane grows: the card is whole again, and leaves the conversation its 40 px.
+  pane.laid({ body: 63, inner: 468, card: 185, under: 297, view: 70 });
   v.size = { width: 993, height: 460 };
   pane.laid({ body: 63, inner: 468, card: 185, under: 297, view: 129 });
   assert.equal(pane.said().includes('Write "one" to a.txt'), true);

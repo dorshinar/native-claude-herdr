@@ -12,7 +12,7 @@
 // lines from `after` on show only once `id` is open, `page` more of them for each time
 // "show more" was asked (the pane keeps that count under `id`: see `pagesOpen`), and at
 // most `window` of them at once: paging further folds the first ones away (`shownRange`).
-import { joined } from './format.js';
+import { baseName, joined } from './format.js';
 import { segments } from './markdown.js';
 import { diagram } from './mermaid-layout.js';
 import { scene } from './mermaid-scenes.js';
@@ -621,7 +621,7 @@ export function rowTexts(
         ),
         lines(
           'file',
-          (row.files ?? []).map(f => f.slice(f.lastIndexOf('/') + 1)).join('\n')
+          (row.files ?? []).map(baseName).join('\n')
         ),
       ]);
     }

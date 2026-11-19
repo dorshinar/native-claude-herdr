@@ -166,6 +166,19 @@ test('a long line is drawn plain, and the lines around it keep their colours', a
     input: { command: 'echo one\necho two' },
   });
   assert.equal(short.said().includes(CONT), false);
+  // Nor does a row of a broken line colour the lines after it: one that ends inside a
+  // string that holds "/*" would turn what follows into a comment.
+  const file = await card({
+    tool_name: 'Write',
+    input: {
+      file_path: '/w/a.js',
+      content: `const s = "${'word '.repeat(100)}/* ";\nconst b = 77;`,
+    },
+  });
+  assert.equal(file.said().includes(CONT), true);
+  assert.equal(file.colorOf('const'), 'ansi5');
+  assert.notEqual(file.colorOf('77'), null, 'a number, in its colour');
+  assert.notEqual(file.colorOf('77'), file.colorOf('const'));
 });
 
 test('a file with an endless line: its diff counts the rows, and numbers the line once', async () => {

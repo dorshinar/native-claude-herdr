@@ -797,7 +797,7 @@ class StartingOver(unittest.TestCase):
 
         def rewound_to_the_first_message(d):
             d.spawn(d.session_id)
-            self.assertEqual(d.handle({"op": "rewind", "uuid": "u1", "conversation": True}), {"ok": True})
+            self.assertEqual(d.handle({"op": "rewind", "uuid": "u1", "conversation": True}), {"ok": True, "text": "t"})
 
         def file_gone(d):
             os.unlink(bridge.find_transcript(d.session_id, d.cwd))
@@ -816,7 +816,7 @@ class StartingOver(unittest.TestCase):
         d = a_daemon("so4", cwd=cwd, resume="sess-so4")
         d.spawn(d.session_id)
         first = d.started[-1]
-        self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True, "fork": True}), {"ok": True})
+        self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True, "fork": True}), {"ok": True, "text": "t"})
         self.assertIsNotNone(first.poll())
         argv = d.started[-1].argv
         self.assertEqual(argv[argv.index("--resume") + 1], "sess-so4")
@@ -2682,7 +2682,7 @@ class ACopyThatHasNotBegun(unittest.TestCase):
                                          said_by("assistant", "a2", "u2"), said_by("user", "u3", "a2")])
         d = a_daemon(slot, cwd=cwd, resume="sess-" + slot)
         d.spawn(d.session_id)
-        self.assertEqual(d.handle({"op": "rewind", "uuid": "u3", "conversation": True, "fork": True}), {"ok": True})
+        self.assertEqual(d.handle({"op": "rewind", "uuid": "u3", "conversation": True, "fork": True}), {"ok": True, "text": "t"})
         self.is_the_copy(d, "a2")
         return d
 
@@ -2702,7 +2702,7 @@ class ACopyThatHasNotBegun(unittest.TestCase):
             self.assertTrue(d.handle({"op": "user", "text": "on we go", "uuid": "m1"})["ok"])
             self.is_the_copy(d, "a2", "woken by a message")
             # Rewound once more, it is the copy cut further up, not the conversation it was made from.
-            self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True}), {"ok": True})
+            self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True}), {"ok": True, "text": "t"})
             self.is_the_copy(d, "a1", "a rewind in the copy")
         # The conversation it was copied from is not this slot's to take from anyone.
         self.assertEqual(stopped, [])

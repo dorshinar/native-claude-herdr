@@ -59,6 +59,7 @@ import {
   applyLines,
   canSendNow,
   createState,
+  cutOut,
   isBusy,
   lastOf,
   modelInUse,
@@ -1401,7 +1402,7 @@ export default class MyClaude extends View {
     r.busy = what;
     cx.notify();
     await this.attempt('Could not rewind', async () => {
-      await this.session.send(
+      const reply = await this.session.send(
         {
           op: 'rewind',
           uuid: r.uuid,
@@ -1411,13 +1412,51 @@ export default class MyClaude extends View {
         },
         90000
       );
+      // What did not go back as asked: [the words, while they are worth saying].
+      const notes = [];
+      // The files: Claude Code leaves one as it is where a link, or anything else that is
+      // no plain file, stands in its place or on its way, and answers how many
+      // (`skippedLinks`, a count; a list of them is named). Said until the next turn
+      // begins: the start that follows a rewound conversation takes any other line away.
+      const left = reply?.files?.skippedLinks;
+      const paths = Array.isArray(left) ? left.map(String) : [];
+      const count = Array.isArray(left) ? left.length : Number(left) || 0;
+      if (count > 0) {
+        const cwd = this.cwd ? `${this.cwd}/` : '';
+        const names = paths.slice(0, 3).map(f => (cwd && f.startsWith(cwd) ? f.slice(cwd.length) : f));
+        const since = this.session.state.run.since;
+        notes.push([
+          `${count} ${count === 1 ? 'file was' : 'files were'} not restored: ${
+            names.length
+              ? `${names.join(', ')}${paths.length > names.length ? '…' : ''}`
+              : 'Claude Code leaves a file as it is where a link stands in its place or on its way.'
+          }`,
+          () => !this.session.state.run.since || this.session.state.run.since === since,
+        ]);
+      }
       if (what !== 'code') {
         // The conversation ends before that message again: its words go back to the box.
+        // Whole, as the daemon read them from the session's file (`text`). The row has the
+        // log's copy, which past a length is cut in its middle: where that is all there
+        // is, the line says so while it is in the box (16,000 characters and the line
+        // "characters cut" stood there as the message, ready to be sent).
         this.forgetDrawn();
-        if (!this.composer.text().trim()) this.composer.setText(r.text, cx);
+        const whole = typeof reply?.text === 'string';
+        const back = whole ? reply.text : r.text;
+        if (!this.composer.text().trim()) {
+          this.composer.setText(back, cx);
+          const lacks = whole ? 0 : cutOut(back);
+          if (lacks)
+            notes.push([
+              `This message was too long to bring back whole: about ${tokens(lacks)} characters are missing from its middle.`,
+              () => cutOut(this.composer.text()) > 0,
+            ]);
+        }
         this.sticky();
       }
       closeSheet(this, cx);
+      if (notes.length)
+        this.errorWhile(notes.map(([text]) => text).join(' '), () => notes.some(([, stays]) => stays()));
     }, cx);
     r.busy = null;
     cx.notify();
@@ -1928,6 +1967,15 @@ export default class MyClaude extends View {
           : 'This Claude Code has no Send now: the message waits for the turn to end';
       return void cx.notify();
     }
+    // A command waits too: asked now, Claude Code would stop the turn (`commandWaits`).
+    const command = this.commandWaits();
+    if (command) {
+      this.errorWhile(
+        `No Send now while a command waits (${command}): Claude Code would stop the turn for it. What waits goes when the turn ends.`,
+        () => Boolean(this.commandWaits())
+      );
+      return void cx.notify();
+    }
     for (const id of asked) this.nowAsked.add(id);
     cx.notify();
     const got = await this.session.sendNow(uuid);
@@ -1981,11 +2029,22 @@ export default class MyClaude extends View {
     return canSendNow(this.session.state) && !this.session.recorded && !this.session.stale;
   }
 
+  // The command that waits behind the turn, by its name ("/rename"), or null: one of the
+  // pane's own that Claude Code carries out (/rename, /effort from a control), or one
+  // typed in the box. Claude Code takes only the person's plain messages into a running
+  // turn: with a command among those that wait it answers Send now by stopping the turn,
+  // and the call the turn waited for with it (seen live). So Send now is not offered
+  // while one waits (`queue`), and its key says why (`askNow`).
+  commandWaits() {
+    const held = this.session.waiting().find(m => /^\s*\/\S/.test(m.text ?? ''));
+    return held ? held.text.trim().split(/\s/)[0] : null;
+  }
+
   // The messages waiting behind the running turn.
   queue(t) {
     const waiting = this.session.waiting();
     if (!waiting.length) return null;
-    const offered = this.sendsNow();
+    const offered = this.sendsNow() && !this.commandWaits();
     return v_flex()
       .id(`${this.key}-queue`)
       .w_full()

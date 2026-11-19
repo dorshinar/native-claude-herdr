@@ -299,7 +299,7 @@ class AMessageTheTurnTookIn(unittest.TestCase):
         d.spawn(d.session_id)
         # The row a pane has of it live, and the one it has once the file was read back.
         self.assertEqual([e["d"]["uuid"] for e in tb.log_of(d) if e["k"] == "h"][3], "sent-1")
-        self.assertEqual(d.handle({"op": "rewind", "uuid": "sent-1", "conversation": True}), {"ok": True})
+        self.assertEqual(d.handle({"op": "rewind", "uuid": "sent-1", "conversation": True}), {"ok": True, "text": "and one more thing"})
         argv = d.started[-1].argv
         self.assertEqual((len(d.started), tb.flag(argv, "--resume"), tb.flag(argv, "--resume-session-at")), (2, "sess-d6p3c", "r1"))
 

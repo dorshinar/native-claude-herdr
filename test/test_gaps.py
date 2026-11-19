@@ -59,7 +59,7 @@ class AfterARewind(unittest.TestCase):
 
     def test_a_finished_turn_forgets_where_the_conversation_was_cut(self):
         d, _ = conversation("gp1", U1, A1, U2)
-        self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True}), {"ok": True})
+        self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True}), {"ok": True, "text": "t"})
         self.assertEqual(d.opts["at"], "a1")
         # A turn ended: the file's last line is on the new branch, which is the conversation now.
         d.on_message({"type": "result", "subtype": "success", "num_turns": 1})

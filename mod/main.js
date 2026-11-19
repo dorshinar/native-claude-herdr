@@ -2442,7 +2442,10 @@ export default class MyClaude extends View {
           .w_full()
           .h(28)
           .when(way === 'earlier', el => el.mb(8))
-          .when(way === 'later', el => el.mt(10))
+          // (Room under "Show later": with the view at the bottom of the rows the line
+          // sat under the "Latest" button, which floats 10 px over the area's bottom edge
+          // and is 26 high, and the room under the end is 20.)
+          .when(way === 'later', el => el.mt(10).mb(24))
           .justify_center()
           .items_center()
           .rounded(6)

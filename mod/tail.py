@@ -59,6 +59,15 @@ def look(path):
         return 0, 0.0
 
 
+def generation(d):
+    """The number of the slot's log: it goes up each time the log starts over."""
+    try:
+        with open(os.path.join(d, "gen")) as g:
+            return int(g.read().strip() or 0)
+    except (OSError, ValueError):
+        return 0
+
+
 def snapshot_lines(path, most=MAX_SNAPSHOT):
     """The whole log without what is only needed live: output for a pane that opens, up to
     `most` bytes of it (the line that takes it over that size is the last one).
@@ -187,13 +196,10 @@ def fast_tail(argv):
         pass
     flags = []
     body = b""
-    # The log starts over each time a daemon starts: a reader that holds an offset into
-    # the one before (it says which with --gen) begins again.
-    try:
-        with open(os.path.join(d, "gen")) as g:
-            gen = int(g.read().strip() or 0)
-    except (OSError, ValueError):
-        gen = 0
+    # The log starts over each time a daemon starts, and when it has grown long under a
+    # daemon that lives: a reader that holds an offset into the one before (it says which
+    # with --gen) begins again.
+    gen = generation(d)
     stale = opts.get("gen") is not None and str(opts.get("gen")) != str(gen)
     if stale:
         offset = 0
@@ -265,6 +271,13 @@ def fast_tail(argv):
                         flags.append('"more":true')
                 except OSError:
                     pass
+                if generation(d) != gen:
+                    # The log started over while this was on its way (between the look
+                    # at its number and the read): what was read may be the new log's,
+                    # from a place in the old one. Nothing of it goes out.
+                    flags = [f for f in flags if f != '"more":true'] + ['"rewound":true']
+                    body = b""
+                    start = end = 0
             break
         now = time.time()
         if now >= deadline:

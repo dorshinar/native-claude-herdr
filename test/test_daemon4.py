@@ -205,6 +205,421 @@ class ABurstLeavesTogether(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------------------------
+# A log that starts over while its daemon lives.
+
+COMMANDS = [{"name": "compact", "description": "Compact the conversation"}, {"name": "cost", "description": "What it cost"}]
+MODELS = [{"value": "default", "displayName": "Default"}, {"value": "haiku", "displayName": "Haiku"}]
+
+
+class Talk:
+    """A conversation held the live way: a real daemon with a stand-in for Claude Code,
+    which says what Claude Code says in a turn and keeps the session's file as Claude
+    Code does."""
+
+    def __init__(self, slot, served=None, **opts):
+        self.session = "sess-" + slot
+        self.d, self.claude = (served, served.started[-1]) if served else tb.running(slot, **opts)
+        self.d.note_branch = lambda: None  # a look at git, off to the side
+        self.file = []  # the session file's entries so far
+        self.n = 0
+        d, claude = self.d, self.claude
+        assert tb.until(lambda: claude.asked("get_settings"))  # (a daemon on a thread of its own asks in its own time)
+        tb.answer_to(d, claude, "initialize", {"commands": COMMANDS, "models": MODELS, "session_state": "idle",
+                                               "account": {"email": "p@example.com"}, "current_permission_mode": "default"})
+        tb.answer_to(d, claude, "get_settings", {"effective": {"outputStyle": "terse"}, "applied": {"model": "claude-x", "effort": "high"}})
+        d.note("branch", name="main")
+
+    def says(self, *messages):
+        for message in messages:
+            self.d.on_message(message)
+
+    def begins(self, text=None):
+        """The person's message, and Claude Code beginning its turn."""
+        self.n += 1
+        n, d = self.n, self.d
+        assert d.handle({"op": "user", "text": text or "question %d" % n, "uuid": "u%d" % n}) == {"ok": True}
+        self.says({"type": "system", "subtype": "session_state_changed", "state": "running"},
+                  {"type": "system", "subtype": "init", "session_id": self.session, "model": "claude-x", "permissionMode": "default",
+                   "tools": ["Bash", "Read"], "cwd": d.cwd, "slash_commands": ["compact"]},
+                  {"type": "user", "uuid": "u%d" % n, "parent_tool_use_id": None, "isReplay": True,
+                   "message": {"role": "user", "content": [{"type": "text", "text": text or "question %d" % n}]}})
+        self.written(entry("user", "u%d" % n, "a%d" % (n - 1) if n > 1 else None, text or "question %d" % n))
+        return n
+
+    def answers(self, written=True):
+        """Claude Code's answer, piece by piece and then whole. `written`: it is in the
+        session's file as well (Claude Code writes that a moment after it speaks)."""
+        n = self.n
+        text = "answer %d " % n
+        self.says(tb_event({"type": "message_start", "message": {"id": "msg_%d" % n}}),
+                  tb_event({"type": "content_block_start", "index": 0, "content_block": {"type": "text"}}))
+        for word in (text, "in a few ", "pieces"):
+            self.says(tb_event({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": word}}))
+            self.d.flush_deltas()
+        self.says({"type": "assistant", "uuid": "a%d" % n, "parent_tool_use_id": None,
+                   "message": {"id": "msg_%d" % n, "role": "assistant", "content": [{"type": "text", "text": text + "in a few pieces"}]}},
+                  tb_event({"type": "content_block_stop", "index": 0}), tb_event({"type": "message_stop"}))
+        if written:
+            self.written(entry("assistant", "a%d" % n, "u%d" % n, text + "in a few pieces", id="msg_%d" % n))
+
+    def ends(self, rests=True):
+        """The turn's end; `rests`: and Claude Code says it is idle (it does not when a
+        message typed ahead starts the next turn)."""
+        n = self.n
+        self.says({"type": "result", "subtype": "success", "uuid": "r%d" % n, "num_turns": 1, "duration_ms": 1200 + n,
+                   "duration_api_ms": 900, "total_cost_usd": 0.5 * n, "usage": {"input_tokens": 10, "output_tokens": 7 * n}})
+        if rests:
+            self.says({"type": "system", "subtype": "session_state_changed", "state": "idle"})
+
+    def turn(self):
+        self.begins()
+        self.answers()
+        self.ends()
+
+    def written(self, entry):
+        self.file.append(entry)
+        tb.transcript(self.session, self.d.cwd, self.file)
+
+    def lines(self):
+        return tb.log_of(self.d)
+
+    def gen(self):
+        with open(os.path.join(self.d.dir, "gen")) as f:
+            return int(f.read())
+
+
+def entry(role, uuid, parent, text, **more):
+    """A message as Claude Code keeps it in a session's file."""
+    return {"type": role, "uuid": uuid, "parentUuid": parent, "sessionId": "s", "timestamp": "2026-11-19T09:00:00.000Z",
+            "message": dict({"role": role, "content": [{"type": "text", "text": text}]}, **more)}
+
+
+def tb_event(event):
+    return {"type": "stream_event", "event": event, "parent_tool_use_id": None}
+
+
+def what(e):
+    """A log line in few words."""
+    d = e["d"]
+    return " ".join(str(x) for x in (e["k"], d.get("type"), d.get("subtype") or (d.get("event") or {}).get("type")
+                                     or (d.get("request") or {}).get("subtype") or d.get("uuid") or "") if x != "")
+
+
+def quiet():
+    """As if nothing had been written for a while."""
+    return mock.patch.object(bridge, "LOG_QUIET_S", 0)
+
+
+class TheLogStartsOver(unittest.TestCase):
+    """A daemon lives for as long as its pane reads, and every pane that opens reads the
+    whole log. Grown long, it starts over when Claude Code next rests, as at a daemon's
+    start: the conversation so far from its file, then how the session stands."""
+
+    def test_the_new_log_is_what_a_daemon_started_now_would_write_and_what_only_the_log_knew(self):
+        talk = Talk("d4f2a")
+        d, claude = talk.d, talk.claude
+        talk.turn()
+        talk.says({"type": "system", "subtype": "session_title_changed", "title": "Two questions"})
+        talk.turn()
+        talk.says({"type": "prompt_suggestion", "suggestion": "ask a third"},
+                  {"type": "system", "subtype": "status", "status": None, "permissionMode": "plan"})
+        d.note("statusline", text="main | 12%")
+        before, gen, asked = talk.lines(), talk.gen(), len(claude.asked("get_context_usage"))
+        size = d.log.size
+        with quiet():
+            self.assertTrue(d.log_over())
+        after = talk.lines()
+        self.assertEqual([what(e) for e in after], [
+            "b bridge",
+            # The conversation, from its file; each turn's end behind the message it ended after.
+            "b history_begin", "h user u1", "h assistant a1", "c result success", "h user u2", "h assistant a2", "c result success",
+            "b history_end",
+            # How the session stands, in the order it was said.
+            "b spawn", "u control_request initialize", "c control_response", "b settings", "b branch",
+            "c system session_title_changed", "c system init", "c prompt_suggestion", "b statusline",
+            # The mode and the rest, as they are now.
+            "c system status", "c system session_state_changed"])
+        self.assertEqual((after[0]["d"]["again"], after[-2]["d"], after[-1]["d"]["state"]),
+                         (size, {"type": "system", "subtype": "status", "status": None, "permissionMode": "plan"}, "idle"))
+        # The lines are the old log's own, word for word and with their times.
+        old = {what(e): e for e in before}
+        for e in after[9:18]:
+            self.assertEqual((e["d"], e["t"]), (old[what(e)]["d"], old[what(e)]["t"]), what(e))
+        results = [e for e in before if e["d"].get("type") == "result"]
+        self.assertEqual([(e["d"], e["t"]) for e in after if e["d"].get("type") == "result"], [(e["d"], e["t"]) for e in results])
+        self.assertEqual(after[11]["d"]["response"]["response"]["commands"], COMMANDS)
+        # Nothing of what was only needed live is left, the numbers go on, the generation
+        # is another, and the slot's state says how long the log is now.
+        self.assertFalse([e for e in after if e["d"].get("type") == "stream_event"])
+        self.assertEqual([e["s"] for e in after], list(range(before[-1]["s"] + 1, before[-1]["s"] + 1 + len(after))))
+        self.assertEqual((talk.gen(), d.log.size, d.meta()["size"]), (gen + 2, os.path.getsize(d.log.path), os.path.getsize(d.log.path)))
+        self.assertLess(d.log.size, size)
+        self.assertEqual(oct(os.stat(d.log.path).st_mode & 0o777), "0o600")
+        self.assertEqual(os.listdir(d.dir).count("events.jsonl.again"), 0)
+        # How full the context is cannot be read from the file: asked again, and noted.
+        self.assertEqual(len(claude.asked("get_context_usage")), asked + 1)
+        tb.answer_to(d, claude, "get_context_usage", {"totalTokens": 1234, "maxTokens": 200000})
+        self.assertEqual(tb.notes(d, "context"), [{"type": "context", "totalTokens": 1234, "maxTokens": 200000}])
+        # The conversation goes on in the new log.
+        talk.turn()
+        self.assertEqual([what(e) for e in talk.lines()][len(after) + 1:len(after) + 4],
+                         ["u user u3", "c system session_state_changed", "c system init"])
+        # And it starts over again as the first time, with the third turn in it.
+        with quiet():
+            self.assertTrue(d.log_over())
+        self.assertEqual([what(e) for e in talk.lines()][:11], [
+            "b bridge", "b history_begin", "h user u1", "h assistant a1", "c result success", "h user u2", "h assistant a2",
+            "c result success", "h user u3", "h assistant a3", "c result success"])
+
+    def test_a_claude_code_started_again_says_how_it_stands_itself(self):
+        # What the process before said of itself is not carried over the next one's log.
+        talk = Talk("d4f2b")
+        d = talk.d
+        talk.turn()
+        d.note("statusline", text="kept")
+        self.assertEqual(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"], True)
+        claude = d.started[-1]
+        self.assertEqual(list(d.log.stands), ["statusline", "spawn", "initialize"])
+        self.assertEqual((d.turns, d.at_rest), ([], False))
+        # It has not had a turn: nothing starts over before one ended.
+        with quiet():
+            self.assertFalse(d.log_over())
+        tb.answer_to(d, claude, "initialize", {"commands": COMMANDS[:1], "models": MODELS})
+        talk.claude = claude
+        talk.turn()
+        with quiet():
+            self.assertTrue(d.log_over())
+        said = [what(e) for e in talk.lines()]
+        self.assertEqual(said[said.index("b history_end") + 1:], [
+            "b statusline", "b spawn", "u control_request initialize", "c control_response", "c system init",
+            "c system status", "c system session_state_changed"])
+        self.assertEqual(said.count("c result success"), 1)  # the turn this Claude Code ended
+
+    def test_only_when_claude_code_rests_and_the_file_has_all_the_log_has(self):
+        def not_now(talk, why):
+            size, gen = talk.d.log.size, talk.gen()
+            with quiet():
+                self.assertFalse(talk.d.log_over(), why)
+            self.assertEqual((talk.d.log.size, talk.gen()), (size, gen), why)
+
+        def now(talk, why):
+            with quiet():
+                self.assertTrue(talk.d.log_over(), why)
+
+        talk = Talk("d4f2c")
+        d, claude = talk.d, talk.claude
+        not_now(talk, "no turn has ended yet")
+        talk.begins()
+        not_now(talk, "a message was handed over")
+        talk.answers()
+        not_now(talk, "a turn is under way")
+        # A question that waits: its card is the log's alone.
+        talk.says({"type": "control_request", "request_id": "q1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}})
+        not_now(talk, "a question waits")
+        d.handle({"op": "respond", "request_id": "q1", "response": {"behavior": "allow"}})
+        # A message typed ahead: the turn ends and the next one starts at once, Claude
+        # Code never says that it is idle.
+        d.handle({"op": "user", "text": "typed ahead", "uuid": "ahead"})
+        talk.ends(rests=False)
+        self.assertEqual(d.state, "idle")  # (the daemon's own word for it, from the turn's end)
+        not_now(talk, "a message typed ahead is about to start a turn")
+        talk.says({"type": "system", "subtype": "session_state_changed", "state": "idle"})
+        # Written a moment ago: Claude Code's file may not have it yet.
+        size = d.log.size
+        self.assertFalse(d.log_over())
+        self.assertEqual(d.log.size, size)
+        now(talk, "at rest")
+        # Background work: its rows and its state are the log's alone.
+        talk.turn()
+        talk.says({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"id": "t1", "type": "local_bash"}]})
+        not_now(talk, "background work runs")
+        talk.says({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"id": "t9", "ambient": True}]})
+        now(talk, "what is left is part of the furniture")
+        # A "!" command of the person, while it runs: its row is the log's alone.
+        talk.turn()
+        ran, done = threading.Event(), threading.Event()
+        real = subprocess.run
+
+        def run(argv, **how):
+            if argv[-1] != "echo slow":
+                return real(argv, **how)
+            ran.set()
+            done.wait(10)
+            return subprocess.CompletedProcess(argv, 0, stdout=b"slow\n", stderr=b"")
+
+        with mock.patch.object(bridge.subprocess, "run", run):
+            d.handle({"op": "bash", "command": "echo slow", "uuid": "sh1"})
+            self.assertTrue(ran.wait(5))
+            talk.turn()  # (a turn ends meanwhile)
+            not_now(talk, 'a "!" command runs')
+            done.set()
+            self.assertTrue(tb.until(lambda: tb.notes(d, "bash_done")))
+        self.assertTrue(tb.until(lambda: not d.shells))
+        not_now(talk, "what the command printed is not in the file before the next turn")
+        talk.turn()
+        now(talk, "at rest again")
+        # A request the log has, whose answer is still to come.
+        talk.turn()
+        d.handle({"op": "control", "request": {"subtype": "set_model", "model": "haiku"}})
+        not_now(talk, "an answer the log is to have is on its way")
+        tb.answer_to(d, claude, "set_model", {"model": "claude-haiku"})
+        now(talk, "answered")
+        self.assertEqual([what(e) for e in talk.lines()][-4:-2], ["u control_request set_model", "c control_response"])
+        # A daemon that is ending, a Claude Code that is gone.
+        talk.turn()
+        d.stopping = True
+        not_now(talk, "the daemon is ending")
+        d.stopping = False
+        claude.end(0)
+        self.assertTrue(tb.until(lambda: d.state == "exited"))
+        not_now(talk, "Claude Code is gone")
+
+    def test_the_file_is_waited_for_until_it_has_the_last_message_and_not_for_ever(self):
+        talk = Talk("d4f2d")
+        d = talk.d
+        talk.turn()
+        talk.begins()
+        talk.answers(written=False)  # said, and not in the file yet
+        talk.ends()
+        size = d.log.size
+        with quiet():
+            self.assertFalse(d.log_over())
+            self.assertEqual(d.log.size, size)
+            talk.written(entry("assistant", "a2", "u2", "answer 2 in a few pieces", id="msg_2"))
+            self.assertTrue(d.log_over())
+        self.assertIn("h assistant a2", [what(e) for e in talk.lines()])
+        # A message that never gets there (it is no entry of the file) does not keep the
+        # log growing for good: after a while of quiet the file is taken as it is.
+        talk.begins()
+        talk.answers(written=False)
+        talk.ends()
+        with quiet():
+            self.assertFalse(d.log_over())
+            d.log.written -= bridge.LOG_LEVEL_S
+            self.assertTrue(d.log_over())
+        # (That turn's end goes with its message: there is no row to put it behind.)
+        self.assertEqual([what(e) for e in talk.lines()][5:10], ["h user u2", "h assistant a2", "c result success", "h user u3", "b history_end"])
+
+    def test_nothing_that_was_written_meanwhile_is_lost(self):
+        talk = Talk("d4f2e")
+        d = talk.d
+        talk.turn()
+        read = bridge.read_history
+
+        def slow(path, **how):
+            found = read(path, **how)
+            d.note("statusline", text="came while the file was read")
+            return found
+
+        size, gen = d.log.size, talk.gen()
+        with quiet(), mock.patch.object(bridge, "read_history", slow):
+            self.assertFalse(d.log_over())
+        self.assertEqual((talk.gen(), d.log.size > size, what(talk.lines()[-1])), (gen, True, "b statusline"))
+        # The next look takes it along.
+        with quiet():
+            self.assertTrue(d.log_over())
+        self.assertEqual(tb.notes(d, "statusline"), [{"type": "statusline", "text": "came while the file was read"}])
+
+    def test_a_daemon_does_it_by_itself_once_the_log_grew_long_and_a_turn_is_over(self):
+        served = tb.Served("d4f2f")
+        served.d.ending = tb_brisk()
+        with mock.patch.object(bridge, "LOG_MOST", 3000), mock.patch.object(bridge, "LOG_QUIET_S", 0.05), served as d:
+            talk = Talk("d4f2f", served=d)
+            gen = talk.gen()
+            talk.begins()
+            for _ in range(12):
+                talk.answers()
+            self.assertGreater(d.log.size, 3000)
+            looks = d.ending.looks
+            self.assertTrue(tb.until(lambda: d.ending.looks > looks + 3))
+            self.assertEqual(talk.gen(), gen)  # long, and a turn under way
+            talk.ends()
+            self.assertTrue(tb.until(lambda: talk.gen() == gen + 2))
+            first = talk.lines()
+            self.assertEqual(([what(e) for e in first][:4], first[-1]["d"].get("state")),
+                             (["b bridge", "b history_begin", "h user u1", "h assistant a1"], "idle"))
+            # Not again before it has grown by as much once more.
+            looks = d.ending.looks
+            self.assertTrue(tb.until(lambda: d.ending.looks > looks + 3))
+            self.assertEqual(talk.gen(), gen + 2)
+
+
+def tb_brisk():
+    import test_daemon3
+    return test_daemon3.Brisk()
+
+
+class AReaderWhileTheLogStartsOver(unittest.TestCase):
+    """What a pane that reads at that moment is given: never lines of the new log as if
+    they followed its place in the old one."""
+
+    def started(self, slot):
+        talk = Talk(slot)
+        talk.turn()
+        talk.turn()
+        return talk
+
+    def test_a_read_that_waits_at_the_old_logs_end_is_told_to_begin_again(self):
+        talk = self.started("d4f2r")
+        d = talk.d
+        gen, end = talk.gen(), d.log.size
+        waiting = tb.apart(lambda: read("d4f2r", str(end), "--wait", "20", "--gen", str(gen), "--client", "pane"))
+        self.assertTrue(tb.until(lambda: os.path.exists(os.path.join(d.dir, "cursor-pane"))))
+        started = time.time()
+        with quiet():
+            self.assertTrue(d.log_over())
+        head, body = waiting()[0]
+        self.assertLess(time.time() - started, 10)
+        self.assertEqual(head.get("rewound"), True)
+        # From the start it has the new log, whole, and its number.
+        head, body = read("d4f2r", "0")
+        self.assertEqual((head["g"], head["o"], head.get("rewound")), (gen + 2, d.log.size, None))
+        self.assertEqual([json.loads(line)["s"] for line in body.splitlines()], [e["s"] for e in talk.lines()])
+        # A reader that comes later with its place in the old log: the same.
+        head, _ = read("d4f2r", str(end), "--gen", str(gen))
+        self.assertEqual(head.get("rewound"), True)
+
+    def test_a_read_under_way_gives_nothing_of_the_new_log_from_a_place_in_the_old_one(self):
+        talk = self.started("d4f2s")
+        d = talk.d
+        gen = talk.gen()
+        # A reader in the middle of the old log (a pane that is still catching up).
+        place = len(open(d.log.path, "rb").readline())
+
+        def starts_over():
+            with quiet():
+                self.assertTrue(d.log_over())
+
+        naps = Naps(starts_over)  # during the wait for a burst
+        with mock.patch.object(tail, "time", naps):
+            head, body = read("d4f2s", str(place), "--wait", "5", "--gen", str(gen))
+        self.assertGreater(d.log.size, place)  # (the new log is longer than that place: a read there finds bytes)
+        self.assertEqual((head.get("rewound"), body, head["o"], head.get("more")), (True, b"", 0, None))
+
+    def test_a_reader_that_came_between_the_two_numbers_begins_again_too(self):
+        talk = self.started("d4f2t")
+        d = talk.d
+        gen, old = talk.gen(), open(d.log.path, "rb").read()
+        between = []
+        replace = os.replace
+
+        def replaced(src, dst):
+            if dst == d.log.path:
+                between.append(read("d4f2t", "0"))  # the old log still, under a number of its own
+            replace(src, dst)
+            if dst == d.log.path:
+                between.append(read("d4f2t", "0"))  # the new log, under that same number
+
+        with quiet(), mock.patch.object(bridge.os, "replace", replaced):
+            self.assertTrue(d.log_over())
+        (head, _), (head2, _) = between
+        self.assertEqual((head["g"], head["o"], head2["g"], head2["o"]), (gen + 1, len(old), gen + 1, d.log.size))
+        for place in (head["o"], head2["o"], 10):
+            again, _ = read("d4f2t", str(place), "--gen", str(gen + 1))
+            self.assertEqual(again.get("rewound"), True, place)
+
+
+# ---------------------------------------------------------------------------------------------
 # Lines of bridge.py that were written twice and are written once now: what each must
 # still answer.
 

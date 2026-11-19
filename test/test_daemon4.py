@@ -875,10 +875,16 @@ class ACommandThatWouldStartClaudeCode(unittest.TestCase):
                 {"op": "user", "text": "hello", "uuid": "m-%s" % d.slot},
                 {"op": "trust", "cwd": d.cwd})
 
+    def session(self, slot):
+        """This run's own name for the slot's conversation: the daemon looks for a holder
+        among all of this user's processes, and two runs of the suite at once (two
+        worktrees) found each other's stand-in terminals under one name."""
+        return "sess-%s-%d" % (slot, os.getpid())
+
     def a_conversation(self, slot, **opts):
         cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
-        tb.transcript("sess-" + slot, cwd, [tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1"), tb.said_by("user", "u2", "a1")])
-        return tb.a_daemon(slot, cwd=cwd, resume="sess-" + slot, **opts)
+        tb.transcript(self.session(slot), cwd, [tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1"), tb.said_by("user", "u2", "a1")])
+        return tb.a_daemon(slot, cwd=cwd, resume=self.session(slot), **opts)
 
     def test_a_daemon_that_is_being_stopped_answers_at_once_though_the_lock_is_held(self):
         # (The lock is held for seconds by whoever ends Claude Code: the answer does not wait for it.)
@@ -906,7 +912,7 @@ class ACommandThatWouldStartClaudeCode(unittest.TestCase):
         self.assertEqual((len(d.started), tb.notes(d, "reset")), (1, []))
 
     def test_a_conversation_that_is_open_elsewhere_is_said_to_each_of_them(self):
-        terminal = tb.a_process("claude", "--resume", "sess-d4h6e1")
+        terminal = tb.a_process("claude", "--resume", self.session("d4h6e1"))
         self.addCleanup(terminal.wait)
         self.addCleanup(terminal.kill)
         d = self.a_conversation("d4h6e1")
@@ -917,12 +923,12 @@ class ACommandThatWouldStartClaudeCode(unittest.TestCase):
             self.assertEqual(d.handle(cmd), {"ok": False, "error": where}, cmd["op"])
         self.assertEqual((d.started, d.written), ([], []))
         # The folder's question, answered where the conversation is in a terminal.
-        terminal2 = tb.a_process("claude", "--resume", "sess-d4h6e2")
+        terminal2 = tb.a_process("claude", "--resume", self.session("d4h6e2"))
         self.addCleanup(terminal2.wait)
         self.addCleanup(terminal2.kill)
         d = self.a_conversation("d4h6e2", trusted=False)
         self.assertTrue(d.spawn(d.session_id))  # the question is asked
-        self.assertEqual(d.wants_trust, "sess-d4h6e2")
+        self.assertEqual(d.wants_trust, self.session("d4h6e2"))
         self.assertEqual(d.handle({"op": "trust", "cwd": d.cwd}), {
             "ok": False, "error": where.replace(str(terminal.pid), str(terminal2.pid))})
         self.assertEqual((d.started, d.wants_trust), ([], None))
@@ -938,7 +944,7 @@ class ACommandThatWouldStartClaudeCode(unittest.TestCase):
         self.assertEqual(waiting(), [{"ok": False, "error": bridge.GOING}])
         # Nothing was started; the yes itself is kept, and the question still stands for
         # the daemon that comes next.
-        self.assertEqual((d.started, d.wants_trust), ([], "sess-d4h6g2"))
+        self.assertEqual((d.started, d.wants_trust), ([], self.session("d4h6g2")))
         self.assertTrue(bridge.folder_trusted(d.cwd))
 
     def test_a_restart_that_is_told_to_come_again_changed_nothing(self):
@@ -956,7 +962,7 @@ class ACommandThatWouldStartClaudeCode(unittest.TestCase):
         self.assertEqual((d.opts, d.worktree_next, len(d.started)), (before, None, 1))
 
     def test_a_stop_that_came_while_a_start_was_waited_out_is_said_before_a_terminal_found_earlier(self):
-        terminal = tb.a_process("claude", "--resume", "sess-d4h6g4")
+        terminal = tb.a_process("claude", "--resume", self.session("d4h6g4"))
         self.addCleanup(terminal.wait)
         self.addCleanup(terminal.kill)
         d = self.a_conversation("d4h6g4")

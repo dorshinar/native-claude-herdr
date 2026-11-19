@@ -1,6 +1,7 @@
 """send <slot> <base64 json | @file> [--wait-sock S]
 
 One command to a slot's daemon over its socket; prints the daemon's answer (one JSON line).
+What it says itself is shown in the pane, so in the pane's word for the daemon: its helper.
 Kept tiny on purpose, like tail.py: the pane runs it for every message and every request,
 and starting the whole bridge for that costs five times as long (so it imports next to
 nothing, and passes the JSON through without reading it). `@file` names a file that holds
@@ -58,7 +59,7 @@ def main(argv):
             s.close()  # (one is made for every try: none is left for python to collect)
             # A daemon that was just started has not made its socket yet.
             if time.time() >= deadline:
-                say("bridge is not running: %s" % e, dead=True)
+                say("the pane's helper is not running: %s" % e, dead=True)
                 return 0
             time.sleep(0.05)
     try:
@@ -74,7 +75,7 @@ def main(argv):
         else:
             say("no answer")
     except Exception as e:
-        say("the bridge did not answer: %s" % e)
+        say("the pane's helper did not answer: %s" % e)
     finally:
         s.close()
     return 0

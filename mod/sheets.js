@@ -3,7 +3,7 @@
 // entry of the sheets' registry (sheet.js): what it reads when it opens, what it shows
 // and its keys. The screens of Claude Code's terminal UI are in screens.js.
 import { h_flex, v_flex, Editor, EditorState } from 'gpui-base';
-import { div } from 'gpui-kit';
+import { View, div } from 'gpui-kit';
 import { readTextFile, theme, window as appWindow } from 'herdr';
 
 import {
@@ -35,6 +35,7 @@ import {
   walked,
 } from './sheet.js';
 import { limitNote } from './states.js';
+import { dropEarlier, earlierFor, earlierLine, readEarlier, withEarlier } from './steps.js';
 import { ownBackground, tasksShown } from './store.js';
 import { agentBody, holdSteps } from './transcript.js';
 import { whyNot } from './transport.js';
@@ -252,12 +253,32 @@ function tasksKept(v) {
 
 const taskLive = (v, id) => ownBackground(v.session.state).some(b => b.task_id === id);
 
+// The entry that is unfolded, as the list has it now (`list`: the one a drawing already
+// worked out), or null. What the sheet's body shows of it and what its head offers are
+// both read from here. (The body told the head through fields it set while it was drawn.)
+function openEntry(v, list = tasksShown(v.session.state).list) {
+  const id = tasksKept(v).open;
+  return id ? (list.find(task => task.id === id) ?? null) : null;
+}
+
+// The call of the agent whose steps an entry opens to, or null: any other entry opens to
+// text.
+const stepsOf = entry => (entry?.kind === 'local_agent' && entry.row) || null;
+
+// The kinds of task Claude Code has output for (`get_task_output`): a command it runs and
+// a Monitor's. It refuses the request for any other (a server's long task, a workflow):
+// such an entry opens to what it says of itself (`taskSays`), and nothing is asked.
+const READ = new Set(['local_bash', 'monitor']);
+const hasOutput = task => READ.has(task?.kind);
+
 // The end of a shell task's output; an agent's steps and report are already in the state.
 async function readTask(v, id, cx) {
   const kept = tasksKept(v);
-  const task = v.session.state.tasks.get(id);
-  // (An id that is no task's is an agent read back from the session's file.)
-  if (!task || task.kind === 'local_agent' || kept.reading === id) return;
+  // (As the list has it: what runs in the background is listed by Claude Code's own
+  // word, also where the log began after the task started and has no more of it.)
+  const s = v.session.state;
+  const task = tasksShown(s).list.find(entry => entry.id === id) ?? s.tasks.get(id);
+  if (!hasOutput(task) || kept.reading === id) return;
   kept.reading = id;
   const live = taskLive(v, id);
   // Read while the sheet is open, once a second: never a reason to start Claude Code.
@@ -275,11 +296,30 @@ async function readTask(v, id, cx) {
   cx.notify();
 }
 
+// The agent's id, which names its own file on Claude's machine: its task's, or what the
+// answer to its call said. An entry known by its call alone has none.
+const agentOf = entry => (entry.id === entry.row?.toolId ? null : entry.id);
+
+// The open entry is an agent's that ended with no step in the log (the log has the steps
+// of the last agents only): its last steps are read by themselves, once (steps.js). What
+// they are kept in when that is still to do, or null.
+function stepsDue(v, entry) {
+  const row = stepsOf(entry);
+  if (!row || entry.live || entry.running || row.children?.length) return null;
+  const back = earlierFor(v, row, agentOf(entry));
+  return back && back.before === undefined && !back.reading && !back.failed ? back : null;
+}
+function readSteps(v, cx) {
+  const due = stepsDue(v, openEntry(v));
+  if (due) cx.spawn(async cx => readEarlier(v, due, cx));
+}
+
 function toggleTask(v, id, cx) {
   const kept = tasksKept(v);
   kept.open = kept.open === id ? null : id;
   kept.follow = true;
   if (kept.open) cx.spawn(async cx => readTask(v, id, cx));
+  if (kept.open) readSteps(v, cx);
   cx.notify();
 }
 
@@ -294,23 +334,111 @@ export async function stopTask(v, id, cx) {
 async function loadTasks(v, cx, sheet) {
   const kept = tasksKept(v);
   kept.bring = sheet.show ?? '';
+  // (What an earlier opening read of agents' earlier steps is let go of.)
+  dropEarlier(v);
+  kept.plain = false;
   if (!sheet.show) return;
   kept.open = sheet.show;
   kept.follow = true;
+  readSteps(v, cx);
   await readTask(v, sheet.show, cx);
 }
 
-// The sheet follows the output of the task it shows, and its clocks: a frame a second
-// while an entry it lists runs (each says for how long), none otherwise. (It asked for
-// one at every tick: sixty frames in an idle minute with nothing running.) A read draws
-// what it brought by itself.
+// For how long an entry has run: the one thing in the sheet that changes by itself, each
+// second. The sheet is the pane's own drawing, made whole with every frame of the pane:
+// drawn by the pane, the clocks cost its whole frame each second while anything listed
+// ran (6,346 calls of the kit with the sheet's costliest drawing open). Each is a view of
+// its own (rowviews.js says how the kit has such views): the sheet's tick tells the
+// clocks, about ten calls each, and the pane is not drawn.
+const runningFor = since => `running ${duration(Date.now() - (since ?? Date.now()))}`;
+const clockText = (t, since) =>
+  div().flex_none().text_size(SIZE.tiny).text_color(t.accent).child(runningFor(since));
+
+// Its props, the very object: { v, since }.
+class Clock extends View {
+  init(props) {
+    this.p = props;
+  }
+
+  render() {
+    return clockText(this.p.v.t, this.p.since);
+  }
+}
+
+// The clock that stands at `key` ("list:<id>" in an entry's line, "head:<id>" in the
+// sheet's head: a view is in a frame once), or the same words drawn by the pane while it
+// has no view (until the next tick; where the kit takes none).
+const clockAt = (v, t, key, since) =>
+  tasksKept(v).clocks?.get(key)?.entity ?? clockText(t, since);
+
+// The clocks, each second, from the sheet's tick: a timer of the pane's, the call in
+// which the kit takes a view being made and being told. One is made for each entry that
+// runs and for the open agent in the head (a frame of the pane takes the new ones in),
+// each is told the time, and one whose entry no longer runs is released: taken out of
+// what a frame reads first, a released view in a frame fails the frame.
+// False where the kit refused: no view is kept then, and the pane draws the clocks.
+function tendClocks(v, cx, list) {
+  const kept = tasksKept(v);
+  const wanted = new Map();
+  for (const task of list)
+    if (task.live || task.running) wanted.set(`list:${task.id}`, task.startedAt ?? null);
+  const open = openEntry(v, list);
+  if (stepsOf(open) && (open.live || open.running))
+    wanted.set(`head:${open.id}`, open.startedAt ?? null);
+  const clocks = (kept.clocks ??= new Map());
+  let made = false;
+  try {
+    for (const [key, clock] of clocks) {
+      if (wanted.has(key)) continue;
+      clocks.delete(key);
+      clock.entity.release();
+    }
+    if (kept.plain) return wanted.size === 0;
+    for (const [key, since] of wanted) {
+      const clock = clocks.get(key);
+      if (clock) {
+        clock.props.since = since;
+        cx.notify(clock.entity);
+        continue;
+      }
+      const props = { v, since };
+      clocks.set(key, { props, entity: cx.new(Clock, props) });
+      made = true;
+    }
+  } catch {
+    // (For as long as this sheet is open: asked again each second, a view was made and
+    // released each second.)
+    kept.plain = true;
+    for (const [key, clock] of clocks) {
+      clocks.delete(key);
+      try {
+        clock.entity.release();
+      } catch {
+        // Gone already.
+      }
+    }
+    return wanted.size === 0;
+  }
+  if (made) cx.notify();
+  return true;
+}
+
+// The sheet follows the output of the task it shows, and its clocks, each second while an
+// entry it lists runs (`tendClocks`). (It asked for a frame at every tick: sixty frames in
+// an idle minute with nothing running; then for one each second while something ran.) A
+// read draws what it brought by itself.
 function tasksTick(v, cx) {
   const kept = tasksKept(v);
-  const id = kept.open;
+  const { list } = tasksShown(v.session.state);
+  const open = openEntry(v, list);
+  const id = open?.id;
   const out = id ? kept.out.get(id) : null;
   // One read after the task ended brings its last lines.
-  if (id && (taskLive(v, id) || !out || out.live)) cx.spawn(async cx => readTask(v, id, cx));
-  if (tasksShown(v.session.state).list.some(task => task.live || task.running)) cx.notify();
+  if (hasOutput(open) && (taskLive(v, id) || !out || out.live))
+    cx.spawn(async cx => readTask(v, id, cx));
+  // (An agent's entry that the sheet found open as it opened.)
+  if (stepsDue(v, open)) readSteps(v, cx);
+  if (!tendClocks(v, cx, list)) cx.notify();
 }
 
 // Ctrl+O, as in the conversation: every thought and call unfolded, or back to their own
@@ -341,15 +469,16 @@ const MOVED_PX = 4; // further than this from where it last stood, the list was 
 // when it was let go elsewhere. So does a button let go after the list moved with no
 // turn of the wheel and no press that was heard. A move or a press says only that the
 // end is in view: text that grew after its frame leaves the list short of its end for a
-// moment, under a pointer that only passes.
-function tasksPointed(kept, kind, at) {
+// moment, under a pointer that only passes. `dy`: what a wheel event turns by, also when
+// it did not say where the list stands.
+function tasksPointed(kept, kind, at, dy = 0) {
   if (kind === 'grab') {
     kept.grabbed = true;
     kept.follow = false;
     return;
   }
   if (!at) {
-    if (kind === 'wheel' && kept.wheeled > 0) kept.follow = false;
+    if (kind === 'wheel' && dy > 0) kept.follow = false;
     return;
   }
   const top = at.top - at.dy;
@@ -366,11 +495,7 @@ function taskHead(v, t, task, index, open) {
   const [glyph, kind] = TASK_KINDS[task.kind] ?? ['layers', task.kind];
   const going = task.live || task.running;
   const steps = task.kind === 'local_agent' && Boolean(task.row);
-  const state = going
-    ? `running ${duration(Date.now() - (task.startedAt ?? Date.now()))}`
-    : task.status === 'completed'
-      ? 'finished'
-      : (task.status ?? 'ended');
+  const state = task.status === 'completed' ? 'finished' : (task.status ?? 'ended');
   const tone = going ? t.accent : task.status === 'completed' ? t.ok : t.bad;
   const detail = [
     task.agent ?? kind,
@@ -407,11 +532,15 @@ function taskHead(v, t, task, index, open) {
         )
         .child(div().truncate().text_size(SIZE.tiny).text_color(t.dim).child(detail))
     )
-    .child(div().flex_none().text_size(SIZE.tiny).text_color(tone).child(state))
+    .child(
+      going
+        ? clockAt(v, t, `list:${task.id}`, task.startedAt)
+        : div().flex_none().text_size(SIZE.tiny).text_color(tone).child(state)
+    )
     .child(
       textButton(
         `${v.key}-task-out-${index}`,
-        steps ? 'Steps' : task.kind === 'local_agent' ? 'Report' : 'Output',
+        steps ? 'Steps' : task.kind === 'local_agent' ? 'Report' : hasOutput(task) ? 'Output' : 'Summary',
         t,
         (_e, cx) => toggleTask(v, task.id, cx),
         { active: open }
@@ -432,36 +561,49 @@ function taskHead(v, t, task, index, open) {
 
 // What an agent's entry opens to: its steps as its row in the conversation has them
 // (prompt, thoughts, calls with their output, what it wrote), and its report at the end.
+// With what was read of its steps before the log's own (steps.js): the line that reads
+// them stands over the first step, drawn with the steps. An agent with no step to draw
+// has no such line: what there is to say of its steps stands here.
 function agentSteps(v, t, task, index) {
+  const back = earlierFor(v, task.row, agentOf(task));
+  const row = withEarlier(back, task.row);
+  const body = agentBody(v, row);
+  const line = back && !row.children?.length ? earlierLine(v, back) : null;
+  const says = line?.says ?? (body ? null : '(nothing yet)');
   return div()
     .id(`${v.key}-task-steps-${index}`)
     .w_full()
     .flex_none()
     .px(12)
     .pb(10)
-    .child(
-      agentBody(v, task.row) ??
-        div().text_size(SIZE.tiny).text_color(t.dim).child('(nothing yet)')
+    .when(Boolean(body), el => el.child(body))
+    .when(Boolean(says), el =>
+      el.child(
+        line?.ask
+          ? h_flex()
+              .when(Boolean(body), box => box.pt(4))
+              .child(textButton(`${v.key}-task-earlier-${index}`, says, t, line.ask))
+          : div()
+              .id(`${v.key}-task-earlier-${index}`)
+              .when(Boolean(body), box => box.pt(4))
+              .text_size(SIZE.tiny)
+              .text_color(t.dim)
+              .child(says)
+      )
     );
 }
 
 // In the sheet's head, where it stays while the list goes after an agent's newest step:
 // the open agent's state and its Stop (its own line scrolls away with the list), and the
-// way to its row. (The sheet's body is drawn before its head: it says which agent is
-// open, `kept.shows`, and whether it runs, `kept.going`.)
+// way to its row.
 function tasksActions(v, t) {
   const sheet = v.sheet;
-  const row = sheet.error || sheet.asleep || sheet.loading ? null : sheet.kept?.shows;
+  const entry = sheet.error || sheet.asleep || sheet.loading ? null : openEntry(v);
+  const row = stepsOf(entry);
   if (!row) return [];
-  const going = sheet.kept.going;
+  const going = entry.live || entry.running ? entry : null;
   return [
-    going
-      ? div()
-          .flex_none()
-          .text_size(SIZE.tiny)
-          .text_color(t.accent)
-          .child(`running ${duration(Date.now() - (going.startedAt ?? Date.now()))}`)
-      : null,
+    going ? clockAt(v, t, `head:${going.id}`, going.startedAt) : null,
     going?.live
       ? textButton(
           `${v.key}-task-stop-open`,
@@ -477,17 +619,26 @@ function tasksActions(v, t) {
   ].filter(Boolean);
 }
 
-// What any other entry opens to: the end of a command's output, or a report alone (an
-// agent whose call is not among the conversation's rows).
+// What an entry with no output and no report says of itself: its description, whole (its
+// line has it cut to one), and the last summary Claude Code gave of it.
+const taskSays = task =>
+  [task.description, task.summary === task.description ? null : (task.summary ?? '(no summary yet)')]
+    .filter(Boolean)
+    .join('\n\n');
+
+// What any other entry opens to: the end of a command's output, a report alone (an agent
+// whose call is not among the conversation's rows), or what the task says of itself.
 function taskText(v, t, task, index, out) {
-  const shell = task.kind !== 'local_agent';
+  const shell = hasOutput(task);
   const body = shell
     ? out === null
       ? 'Reading…'
       : out.error
         ? out.error
         : stripAnsi(out.text ?? '').trimEnd() || '(no output yet)'
-    : (task.report ?? task.summary ?? '(no report yet)');
+    : task.kind === 'local_agent'
+      ? (task.report ?? task.summary ?? '(no report yet)')
+      : taskSays(task);
   return div()
     .id(`${v.key}-task-body-${index}`)
     .w_full()
@@ -529,19 +680,17 @@ function taskText(v, t, task, index, out) {
 // The list scrolls by itself (the sheet's own frame does not: `bare`): its entries and
 // what the open one shows are the scroll area's own children, which is what the kit can
 // bring into view. While the open entry is an agent that runs, the mark after its steps
-// is brought into view with every frame: the newest step shows, until the wheel is turned
-// up (`tasksWheel`).
+// is brought into view with every frame: the newest step shows, until the person moves
+// the list (`tasksPointed`).
 function tasksSheet(v, t) {
   const kept = tasksKept(v);
   const { list, unlisted } = tasksShown(v.session.state);
   // The agent whose steps were held where the person reads (`holdSteps`): let go of when
   // the view goes after the newest step again, and the other way round (a click on the
   // line for the later steps lets go of them).
-  const held = kept.shows;
+  const held = stepsOf(openEntry(v, list));
   if (held && kept.holds && !holdSteps(v, held)) kept.follow = true;
   kept.holds = held ? holdSteps(v, held, kept.follow === false) : false;
-  kept.shows = null;
-  kept.going = null;
   if (!list.length)
     return quiet(
       t,
@@ -553,11 +702,9 @@ function tasksSheet(v, t) {
     const open = kept.open === task.id;
     kids.push([`head:${task.id}`, taskHead(v, t, task, index, open)]);
     if (!open) return;
-    if (task.kind === 'local_agent' && task.row) {
-      kept.shows = task.row;
+    if (stepsOf(task)) {
       kids.push([`steps:${task.id}`, agentSteps(v, t, task, index)]);
       if (task.live || task.running) {
-        kept.going = task;
         end = kids.length;
         kids.push(['end', div().id(`${v.key}-task-end`).w_full().h(1).flex_none()]);
       }
@@ -606,8 +753,7 @@ function tasksSheet(v, t) {
       ),
     (kind, at, e, cx) => {
       const was = kept.follow;
-      if (kind === 'wheel') kept.wheeled = e?.delta?.y ?? 0;
-      tasksPointed(kept, kind, at);
+      tasksPointed(kept, kind, at, e?.delta?.y ?? 0);
       if (kept.follow !== was) cx?.notify();
     }
   );
@@ -816,17 +962,34 @@ export const REWINDS = [
   ['fork', 'Fork from here', 'Continue from before this message in a copy; this conversation stays in /resume'],
 ];
 
-// Which of the choices make sense for what the dry run found.
+// Which of the choices make sense for what the dry run found. A message that a running
+// turn took in has no file checkpoint of its own (Claude Code keeps one where a turn
+// begins): the message that began that turn has, and is offered after the others
+// (`began`: its row).
 export function rewindChoices(r) {
   const changed = (r?.files?.filesChanged ?? []).length > 0;
   const can = Boolean(r?.files?.canRewind) && changed;
-  return REWINDS.map(([key, label, hint]) => ({
+  const choices = REWINDS.map(([key, label, hint]) => ({
     key,
     label,
     hint,
     off: (key === 'both' || key === 'code') && !can,
   }));
+  if (r?.began)
+    choices.push({
+      key: 'began',
+      label: "Go back to the turn's start",
+      hint: `The message that began that turn: ${oneLine(r.began.text || '(pictures)', 120)}`,
+      off: false,
+    });
+  return choices;
 }
+
+// A choice is carried out: the sheet of the turn's first message, or a rewind.
+const choose = (v, choice, cx) =>
+  choice.key === 'began'
+    ? v.openRewind(cx, v.sheet.began)
+    : cx.spawn(async cx => v.doRewind(choice.key, cx));
 
 // With a message picked (`uuid`), what going back to it would change is asked for: of a
 // Claude Code that runs. Looking starts none: a conversation that sleeps can still go
@@ -838,6 +1001,9 @@ async function loadRewind(v, _cx, sheet) {
       revive: false,
     });
     sheet.files = reply.files ?? { canRewind: false };
+    // (The daemon names the message that began the turn this one was taken into: offered
+    // where the pane has that message's row.)
+    sheet.began = (reply.began && v.session.state.byId.get(`user:${reply.began}`)) || null;
     sheet.filesError = reply.dead
       ? whyNot({ asleep: true, handedOff: v.session.handedOff })
       : (reply.files_error ?? reply.files?.error ?? null);
@@ -852,7 +1018,7 @@ function rewindKey(v, e, cx) {
   cx.stop_propagation();
   if (r.uuid) {
     const choice = rewindChoices(r)[Number(e.key) - 1];
-    if (choice && !choice.off) cx.spawn(async cx => v.doRewind(choice.key, cx));
+    if (choice && !choice.off) choose(v, choice, cx);
     else if (e.key === 'backspace' || e.key === 'left') v.openRewind(cx, null);
     return;
   }
@@ -980,7 +1146,7 @@ function rewindSheet(v, t) {
             el
               .cursor_pointer()
               .hover(st => st.bg(t.hover))
-              .on_click((_e, cx) => cx.spawn(async cx => v.doRewind(c.key, cx)))
+              .on_click((_e, cx) => choose(v, c, cx))
           )
           .child(
             div()

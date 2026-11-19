@@ -129,19 +129,22 @@ test('frames: a pane opened without props stops looking for its tab once it has 
   const cx = context();
   const v = new MyClaude();
   v.init({}, cx);
-  // (Beside the look, the clock by which it speaks for other panes' stand-ins while it
-  // waits: pane6-agent-pane.test.mjs.)
-  assert.deepEqual(cx.every().sort((a, b) => a - b), [120, 1000]);
-  // Not on screen yet: it goes on looking.
+  // (No clock of its own for the look: a frame asks for it, 5P8. The one it has is the
+  // clock by which it speaks for other panes' stand-ins while it waits:
+  // pane6-agent-pane.test.mjs.)
+  assert.deepEqual(cx.every(), [1000]);
+  // Not on screen yet: nothing looks.
   cx.elapse(1000);
   assert.equal(v.ready, false);
-  assert.deepEqual(cx.every().sort((a, b) => a - b), [120, 1000]);
-  // On screen, and the app does not name its tab yet (no space is listed): it goes on
-  // looking, and asks for a frame each time (5R4).
+  assert.deepEqual(cx.every(), [1000]);
+  // On screen, and the app does not name its tab yet (no space is listed): it looks
+  // after the frame, and asks for another (5R4).
+  const asked = cx.notified;
   v.render(cx);
   cx.elapse(120);
   assert.equal(v.ready, false);
-  assert.deepEqual(cx.every().sort((a, b) => a - b), [120, 1000]);
+  assert.equal(cx.notified, asked + 1);
+  assert.deepEqual(cx.every(), [1000]);
   globalThis.__spaces = [{ id: 'sp', active: true, folder: '/w', tabs: [{ id: 'its-own', active: true }] }];
   v.render(cx);
   cx.elapse(120);

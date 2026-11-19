@@ -24,7 +24,7 @@ import {
   terminalOnly,
 } from './commands.js';
 import { promptsWith } from './find.js';
-import { keep } from './kept.js';
+import { kept } from './kept.js';
 import { types } from './keyboard.js';
 import { baseName, joined, modelName, oneLine, plural, tokens } from './format.js';
 import {
@@ -118,11 +118,14 @@ export class Composer {
     this.files = []; // attached: { id, path, name, picture, show, there: Promise, error }
     this.pastes = new Map(); // texts folded out of the box when they were pasted, by the number in their token
     this.pasteSeq = 0; // the last such number
+    this.pasting = null; // a paste whose clipboard is still being read (`paste`): a promise, over when the last one landed
+    this.landing = []; // where each such paste goes in: { start, end } in the box's text
     this.draftDirty = false; // the text changed since the draft was kept (the pane's clock keeps it)
     // -- sending
     this.sending = 0; // messages on their way to the daemon
     this.keptSeq = 0; // the number of the last message kept beside the draft while on its way
     this.unsentKept = null; // those messages, by their number (`keepUnsent`; made with the first)
+    this.aside = null; // messages a pane before this one left on their way, read too late for the start: they wait for an empty box (`late`)
     this.sent = []; // what was sent from here, newest first: the prompts to walk back through
     // The list over the box (commands, files or earlier prompts): its pick, its window
     // of rows, and which one Esc closed. One for all three: `menu` says which is on.
@@ -146,14 +149,14 @@ export class Composer {
 
   init(cx) {
     let draft =
-      (!checking() && keep.getItem(`draft:${this.v.slot}`)) || '';
+      (!checking() && this.keeps.draft.get()) || '';
     // Messages that were on their way when the pane before this one closed (`keepUnsent`):
     // their words are the draft again, above what was typed since.
     const left = this.leftUnsent();
     if (left.length) {
       draft = [...left.map(m => m.text), draft].filter(Boolean).join('\n');
-      keep.setItem(`draft:${this.v.slot}`, draft);
-      keep.removeItem(`sending:${this.v.slot}`);
+      this.keeps.draft.set(draft);
+      this.keeps.sending.remove();
     }
     this.input = TextareaState.new({
       placeholder: 'Ask Claude…',
@@ -169,7 +172,7 @@ export class Composer {
     try {
       if (!checking())
         this.pastes = new Map(
-          JSON.parse(keep.getItem(`pastes:${this.v.slot}`) ?? '[]')
+          JSON.parse(this.keeps.pastes.get() ?? '[]')
         );
     } catch {
       this.pastes = new Map();
@@ -188,7 +191,7 @@ export class Composer {
       // when something takes the keyboard from the box (a card, a question, a list): its
       // repeats are no answer there. With Shift too.
       this.v.asks.pressed('enter', false);
-      if (!e?.shift) cx.spawn(async cx => this.submit(cx, { person: true }));
+      if (!e?.shift) cx.spawn(async cx => this.submit(cx, { person: true, enter: true }));
     });
     // The box says when the keyboard is in it, and its edge shows it. While the prompt
     // search stands in for it, it is not on screen.
@@ -215,20 +218,64 @@ export class Composer {
     this.unsentKept ??= new Map();
     if (kept) this.unsentKept.set(id, kept);
     else this.unsentKept.delete(id);
-    const key = `sending:${this.v.slot}`;
-    if (this.unsentKept.size) keep.setItem(key, JSON.stringify([...this.unsentKept.values()]));
-    else keep.removeItem(key);
+    if (this.unsentKept.size) this.keeps.sending.set(JSON.stringify([...this.unsentKept.values()]));
+    else this.keeps.sending.remove();
   }
 
   // What a pane before this one left there: [{ text, uuid?, files: [{ path, there?, show? }] }].
-  leftUnsent() {
+  leftUnsent(found = this.keeps.sending.get()) {
     if (checking()) return [];
     try {
-      const left = JSON.parse(keep.getItem(`sending:${this.v.slot}`) ?? '[]');
+      const left = JSON.parse(found ?? '[]');
       return Array.isArray(left) ? left.filter(m => m && typeof m.text === 'string') : [];
     } catch {
       return [];
     }
+  }
+
+  // The pane started with nothing kept (no read of its files was answered in time:
+  // kept.js `opened`), and an answer came after all. `found`: what was kept then
+  // ({ draft, pastes, sending }). Where the box is still empty it is as at a start:
+  // the draft, and above it the messages that were on their way. Where the person has
+  // typed since, the box is theirs: the draft that was kept gives way to it, but a
+  // message that was on its way is in no other place. It stays in its file beside the
+  // pane's own (under a name no send has), a line says so, and it comes to the box
+  // when that is empty.
+  late(found, cx) {
+    const left = this.leftUnsent(found.sending);
+    const empty = !this.text();
+    if (empty && found.draft) {
+      try {
+        if (!this.pastes.size) this.pastes = new Map(JSON.parse(found.pastes ?? '[]'));
+      } catch {
+        this.pastes = new Map();
+      }
+      this.pasteSeq = Math.max(this.pasteSeq, 0, ...this.pastes.keys());
+      this.setText(found.draft, cx);
+    }
+    if (!left.length) return;
+    left.forEach((message, i) => this.keepUnsent(`late-${i}`, message));
+    this.aside = left;
+    if (empty) return this.takeAside(cx);
+    this.v.errorWhile(
+      'A message was on its way when the pane closed. It is kept, and comes back when the box is empty.',
+      () => Boolean(this.aside)
+    );
+  }
+
+  // The box is empty (or was, when the files answered): what waited aside is the draft
+  // now, above what is there, and said as at a start.
+  takeAside(cx) {
+    const left = this.aside;
+    if (!left) return;
+    this.aside = null;
+    const had = this.text();
+    this.setText([...left.map(m => m.text), had].filter(Boolean).join('\n'), cx);
+    // The draft at once, then out of the other file: never in neither.
+    this.draftDirty = true;
+    this.saveDraft();
+    left.forEach((_, i) => this.keepUnsent(`late-${i}`, null));
+    this.takeLeft(left, cx);
   }
 
   // Nobody knows whether they arrived. Their files are attached again; sent again as they
@@ -262,6 +309,12 @@ export class Composer {
 
   get session() {
     return this.v.session;
+  }
+
+  // What outlives the box: its draft, what was pasted into it, a message on its way
+  // (kept.js), by the conversation's name.
+  get keeps() {
+    return kept.of(this.v.slot);
   }
 
   focus() {
@@ -320,6 +373,13 @@ export class Composer {
       this.typed = [this.typed[1], text];
     }
     this.draftDirty = true; // saved by the pane's clock, not at every key
+    // (Not within this change: it may be the clearing of a message that is being sent.)
+    if (this.aside && !text)
+      cx.timer.after(0, cx => {
+        if (this.text()) return;
+        this.takeAside(cx);
+        cx.notify();
+      });
     const hadError = Boolean(this.error);
     this.error = null;
     this.v.errorPassed(cx); // a line over the box that spoke of a text no longer in it
@@ -363,14 +423,14 @@ export class Composer {
   saveDraft() {
     if (!this.draftDirty || checking()) return;
     this.draftDirty = false;
-    keep.setItem(`draft:${this.v.slot}`, this.input.value());
+    this.keeps.draft.set(this.input.value());
   }
 
   savePastes() {
     if (checking()) return;
     if (this.pastes.size)
-      keep.setItem(`pastes:${this.v.slot}`, JSON.stringify([...this.pastes]));
-    else keep.removeItem(`pastes:${this.v.slot}`);
+      this.keeps.pastes.set(JSON.stringify([...this.pastes]));
+    else this.keeps.pastes.remove();
   }
 
   setText(text, cx, cursor) {
@@ -810,6 +870,15 @@ export class Composer {
   attach(path, cx) {
     if (!path || this.files.some(f => f.path === path)) return;
     const picture = isPicture(path) || needsConversion(path);
+    // A name that holds a double quote cannot be written into the message as one
+    // mention (the daemon writes a name with a blank as @"…": the quote ends it, and what
+    // follows can name any other file, which Claude Code then reads with no card). So
+    // such a file is not taken where its own name would go: a picture goes as a copy the
+    // pane names, and a file for another machine under the name its upload gives it.
+    if (!picture && !this.session.machine && path.includes('"')) {
+      this.error = 'Not attached: that file has a " in its name. Rename it first.';
+      return void cx.notify?.();
+    }
     const file = {
       id: (pictures += 1),
       path,
@@ -881,34 +950,79 @@ export class Composer {
   }
 
   // Cmd+V: copied files and pictures are attached; anything else is pasted as text.
-  async paste(cx, text) {
-    let items = [];
-    if (appWindow()?.platform === 'macos' && !checking()) {
-      const picture = `${appHome()}/${DATA}/paste-${Date.now()}-${pictures + 1}.png`;
-      try {
-        await fs.mkdir(`${appHome()}/${DATA}`, { recursive: true });
-        const args = [
-          '-l',
-          'JavaScript',
-          `${appHome()}/mods/${MOD}/clipboard.jxa`,
-          picture,
-        ];
-        if (this.v.p.pasteboard) args.push(this.v.p.pasteboard);
-        items = parseClipboard(
-          (await exec('osascript', args, { timeout: 10000 })).stdout
-        );
-      } catch {
-        items = [];
-      }
+  // On a Mac a script reads the clipboard first, and takes a tenth of a second and more:
+  // until it answered, the paste is under way (`pasting`). A send waits for it ("fix
+  // this error: ⌘V ⏎" went without the paste, which then landed in the emptied box);
+  // one paste lands after the one before it; and the text goes in where the cursor was
+  // when the key was pressed (`mark`), whatever was typed since.
+  paste(cx, text) {
+    const asked = appWindow()?.platform === 'macos' && !checking();
+    // (Where no script is asked the text is in the box before this returns.)
+    if (!asked && !this.pasting) return void this.pasted([], text, null, cx);
+    const mark = this.search ? null : { ...this.input.selected_range() };
+    if (mark) this.landing.push(mark);
+    const run = async () => this.pasted(asked ? await this.copied() : [], text, mark, cx);
+    const done = (this.pasting ? this.pasting.then(run) : run())
+      .catch(() => {})
+      .then(() => {
+        this.landing = this.landing.filter(m => m !== mark);
+        if (this.pasting === done) this.pasting = null;
+      });
+    this.pasting = done;
+    return done;
+  }
+
+  // What the Mac's clipboard holds besides text (clipboard.jxa): copied files, or a
+  // picture written to a file of the app's; none where the script did not answer.
+  async copied() {
+    const picture = `${appHome()}/${DATA}/paste-${Date.now()}-${pictures + 1}.png`;
+    try {
+      await fs.mkdir(`${appHome()}/${DATA}`, { recursive: true });
+      const args = ['-l', 'JavaScript', `${appHome()}/mods/${MOD}/clipboard.jxa`, picture];
+      if (this.v.p.pasteboard) args.push(this.v.p.pasteboard);
+      return parseClipboard((await exec('osascript', args, { timeout: 10000 })).stdout);
+    } catch {
+      return [];
     }
+  }
+
+  // What a paste brought: `items` are attached; with none, `text` goes into the field
+  // that has the keyboard, at `mark` when the box had it at the key.
+  pasted(items, text, mark, cx) {
     if (items.length) for (const item of items) this.attach(item.path, cx);
     else if (text) {
-      // Into the field that has the keyboard: the search's while it is open (one line).
+      // (The search's field while it is open: one line.)
       if (this.search) this.search.input.replace(joined(text));
+      else if (mark) return this.land(text, mark, cx);
       else this.input.replace(text);
       this.changed(cx);
       if (this.search) cx.notify(); // (as in `type`)
     }
+  }
+
+  // A pasted text into the box where the key found the cursor. With nothing typed since,
+  // that is where the cursor is (or what is selected). Else the text goes in there and
+  // the cursor stays with what was typed after it; a paste that lands later moves on by
+  // as much as the text grew (a long one is folded: by its token).
+  land(text, mark, cx) {
+    const input = this.input;
+    const now = input.selected_range();
+    const before = input.value().length;
+    const same = now.start === mark.start && now.end === mark.end;
+    const start = Math.min(mark.start, before);
+    if (!same) input.set_selected_range({ start, end: start });
+    input.replace(text);
+    this.changed(cx);
+    const grew = input.value().length - before;
+    if (!same && now.start > start) {
+      const back = now.start + grew;
+      input.set_selected_range({ start: back, end: back });
+    }
+    for (const later of this.landing)
+      if (later !== mark && later.start >= start) {
+        later.start += grew;
+        later.end += grew;
+      }
   }
 
   dropped(paths, cx) {
@@ -930,14 +1044,21 @@ export class Composer {
   // `person`: the person pressed for it himself (the box's own Enter, the send button,
   // Ctrl+Enter): a command that sends the box's words does not say so, and what it sends
   // is not told to Claude Code as his own (transport.js `post`).
+  // `enter`: it is the box's own Enter, which wrote its line break into the text.
   // Answers the uuid of the message that went to Claude, null when none did: a command
   // of the pane, an answer to a card, a list's pick, a send that failed.
-  async submit(cx, { person = false } = {}) {
+  async submit(cx, { person = false, enter = false } = {}) {
     // While earlier prompts are searched, "send" picks one: the draft underneath is not
     // what the person is looking at.
     if (this.search) {
       this.acceptPrompt(cx);
       return null;
+    }
+    // A paste that is under way belongs to this message (`paste`): the Enter's own line
+    // break is taken out first, the text as it is then goes once the paste landed.
+    if (this.pasting) {
+      if (enter) this.unbroken(cx);
+      await this.pasting;
     }
     try {
       const sent = await this.submitText(cx, person);
@@ -1096,6 +1217,9 @@ export class Composer {
     this.pastes = new Map();
     this.savePastes();
     this.setText('', cx);
+    // The kept draft at once, not at the clock's next second: an app that ended within
+    // that second brought the message just sent back as a draft at its next start.
+    this.saveDraft();
   }
 
   // A queued message that was cancelled comes back to the box.
@@ -1658,6 +1782,20 @@ export class Composer {
               .child(field)
           )
       )
+      // The box's own line (why the last message did not go), whole, in a row of its
+      // own: it wraps. (In the row of the controls it was one line, cut where the mode
+      // and the model left off, and its last words are often what to do.)
+      .when(Boolean(this.error), el =>
+        el.child(
+          div()
+            .id(`${v.key}-box-error`)
+            .w_full()
+            .pt(6)
+            .text_size(SIZE.tiny)
+            .text_color(t.bad)
+            .child(this.error)
+        )
+      )
       .child(
         h_flex()
           .w_full()
@@ -1691,20 +1829,6 @@ export class Composer {
             )
           )
           .child(div().flex_1())
-          .when(Boolean(this.error), el =>
-            el.child(
-              // (One line, in the row of the controls: all of it shows over the pointer.)
-              div()
-                .id(`${v.key}-box-error`)
-                .flex_none()
-                .max_w(420)
-                .truncate()
-                .text_size(SIZE.tiny)
-                .text_color(t.bad)
-                .tooltip(this.error)
-                .child(this.error)
-            )
-          )
           .when(this.sending > 0, el =>
             el.child(
               div()

@@ -237,13 +237,10 @@ test('the error line over the box is not cut: a long one wraps, whole', async ()
     said.calls.some(([n]) => n === 'truncate'),
     false
   );
-  // The box's own line, in the row of its controls, stays one line: its words in full
-  // are a pointer away.
+  // The box's own line is whole too, in a row of its own (keys7-words.test.mjs).
   v.error = null;
   v.composer.error = `Not sent: ${long}`;
   const box = v.composer.render(v.t);
   assert.ok(texts(box).includes(v.composer.error));
-  assert.deepEqual(given(box, `${v.key}-box-error`, 'tooltip'), [
-    v.composer.error,
-  ]);
+  assert.equal(given(box, `${v.key}-box-error`, 'truncate'), null);
 });

@@ -36,11 +36,11 @@ import {
 } from 'herdr';
 
 import { Agent, Caretaker } from './agent.js';
-import { byAge, layoutOf, standIns } from './agentlists.js';
+import { byAge, daemonsSay, layoutOf, standIns } from './agentlists.js';
 import { Asks, askCard } from './asks.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
 import { Composer } from './composer.js';
-import { keepTabRecord, opened, tabRecord, takeOver } from './kept.js';
+import { keepTabRecord, leaving, opened, sweep as sweepKept, tabRecord, takeOver } from './kept.js';
 import { Keyboard, openPanes, types } from './keyboard.js';
 import {
   bringRow,
@@ -59,6 +59,7 @@ import {
   applyLines,
   canSendNow,
   createState,
+  cutOut,
   isBusy,
   lastOf,
   modelInUse,
@@ -101,9 +102,28 @@ const BUDGET_MS = 22; // of a frame's time for the transcript's rows
 // each time is one process started on Claude's machine (two a minute at most).
 const LOOK_AGAIN_MS = 30000;
 const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
+// Under a conversation whose helper and Claude Code were ended from outside in the middle
+// of a turn. "Asleep" would read as if it had come to rest by itself.
+const CUT_OFF =
+  "Claude was cut off in the middle of its work: the pane's helper was ended from outside (the machine was short of memory, or restarted). Nothing of the conversation is lost. Send a message to go on.";
 // How far into its life a pane opened without props still waits for the app's list of
 // terminals before it makes up a conversation for a tab nothing is kept of (`early`).
 const LISTS_MS = 5000;
+// A pane opened without props looks for its tab this long after a frame drew it
+// (`lookSoon`). While the app names no tab at all, it asks for its next frame at once
+// for a second (the app's first moments), then each second for half a minute, then
+// every five.
+const LOOK_MS = 120;
+// How far into a pane's life the files nobody uses any more are looked for (kept.js
+// `sweep`, once per run of the app): the app's lists of tabs and terminals are in by then.
+const SWEEP_AFTER_MS = 60000;
+// When a closing pane looks whether it is still in the app's list (`leaves`), ms into
+// the call. Several times: the app ends the copy a quarter of a second in, and its
+// timers come late meanwhile (seen: those of 20 to 100 ms at 117, those of 130 to 200
+// at 230; a pane closed by hand was out of the list after 5 ms).
+const LEFT_LOOKS = [0, 60, 120, 200];
+const UNNAMED_QUICK_MS = 1000;
+const UNNAMED_SLOW_MS = 31000;
 
 // Pictures pasted, dropped or fetched for drawing are copies under the app's home: the ones
 // older than two weeks go (one a conversation still shows is read again). Once per run
@@ -160,6 +180,10 @@ export default class MyClaude extends View {
     this.madeAt = Date.now(); // when this copy was made (`early`)
     this.seenAt = 0; // when a pane that has not started was last drawn (`seen`)
     this.seenTab = null; // …and the tab it took for its own in that frame
+    this.began = false; // it knows who it is, and what is kept for it is being read (`begin`): it looks no more
+    this.lookDue = null; // the look a frame asked for, until it comes (`lookSoon`)
+    this.askDue = null; // the frame it will ask for later, while the app names no tab (`lookNow`)
+    this.unnamedAt = 0; // since when its looks find no tab named (0: the last one found one)
     this.tabGuess = null; // the tab a pane with a slot of its own may be in, to be seen twice: { tab, at }
     this.copies = null; // how many panes of the mod the app had at the clock's last look
     // -- how the conversation is drawn
@@ -234,41 +258,74 @@ export default class MyClaude extends View {
     else {
       // A pane opened without props is known by its tab, and it can only tell which tab
       // that is while it is on screen: a copy that is not shown (another tab, or every
-      // copy after the mod's files were saved) waits for its first frame. Once it knows,
-      // the looking ends.
-      // While it waits it has its clock all the same, drawn or not: it speaks for the
+      // copy after the mod's files were saved) waits for its first frame, and looks a
+      // moment after each frame until it knows (`lookSoon`).
+      // While it waits it has a clock all the same, drawn or not: it speaks for the
       // stand-ins of panes that do not run (agent.js `Caretaker`), until it runs itself.
       this.care = new Caretaker();
       const tend = cx.timer.every(1000, () => (this.care ? this.care.tick() : tend.cancel()));
-      const look = cx.timer.every(120, cx => {
-        if (this.ready || !this.seen || Date.now() - this.seen > 400) return;
-        // Another tab is shown by now than at the frame (two quick tab keys after the app
-        // started, or the app's word on the shown tab was a moment old): that one is
-        // not this pane's, and its conversation not this pane's to take. It asks to be
-        // drawn again, which happens only where it is shown.
-        // Nor does it begin in a tab the app does not name yet ("none": no space is
-        // listed in the app's first moments; the conversation made up then was kept
-        // under that, and the pane stayed with it), or before the tab's stand-in can
-        // have said which conversation the pane has (`early`): another frame, and
-        // another look, for as long as that takes.
-        const tab = this.tabNow();
-        if (tab !== this.seenTab || tab === 'none' || this.early(tab)) {
-          this.seen = 0;
-          return void cx.notify();
-        }
-        this.begin(this.identity(given), cx);
-        look.cancel();
-      });
     }
+  }
+
+  // A frame drew a pane that does not know its tab yet: it looks a moment later. Only
+  // then: a copy that is never drawn has nothing to look at, and no clock that wakes it
+  // for it (a clock of its own ran 8 times a second in every such copy, for as long as
+  // the app did).
+  lookSoon(cx) {
+    if (this.began || this.lookDue) return;
+    this.lookDue = cx.timer.after(LOOK_MS, cx => {
+      this.lookDue = null;
+      this.lookNow(cx);
+    });
+  }
+
+  lookNow(cx) {
+    if (this.began) return;
+    // (A look that came late, under load: the frame is too old to go by. Another.)
+    if (!this.seen || Date.now() - this.seen > 400) return void cx.notify();
+    // Another tab is shown by now than at the frame (two quick tab keys after the app
+    // started, or the app's word on the shown tab was a moment old): that one is
+    // not this pane's, and its conversation not this pane's to take. It asks to be
+    // drawn again, which happens only where it is shown.
+    // Nor does it begin in a tab the app does not name yet ("none": no space is
+    // listed in the app's first moments; the conversation made up then was kept
+    // under that, and the pane stayed with it), or before the tab's stand-in can
+    // have said which conversation the pane has (`early`): another frame, and
+    // another look, for as long as that takes.
+    const tab = this.tabNow();
+    if (tab === this.seenTab && tab !== 'none' && !this.early(tab))
+      return this.begin(this.identity(this.p), cx);
+    this.seen = 0;
+    this.unnamedAt = tab === 'none' ? this.unnamedAt || Date.now() : 0;
+    const unnamed = this.unnamedAt ? Date.now() - this.unnamedAt : 0;
+    if (unnamed < UNNAMED_QUICK_MS) return void cx.notify();
+    // No tab is named for longer than the app's first moments: it asks less often (a
+    // frame every 120 ms, with no end, for nothing). A frame the app draws for reasons
+    // of its own is still looked at 120 ms later: the pane waits no longer for it.
+    if (this.askDue) return;
+    const wait = unnamed < UNNAMED_SLOW_MS ? 1000 : 5000;
+    this.askDue = cx.timer.after(wait, cx => {
+      this.askDue = null;
+      cx.notify();
+    });
   }
 
   // What is kept for the pane's conversation (its draft, what was pasted into it, a
   // message that was on its way: kept.js) is read first: the box is made with it.
   begin(p, cx) {
-    opened(slotName(p.slot), cx, cx => {
+    this.began = true;
+    const start = cx => {
       this.start(p, cx);
       cx.notify();
+    };
+    // (An answer that comes after the pane started without it: composer.js `late`.)
+    opened(slotName(p.slot), cx, start, (cx, found) => {
+      this.composer?.late(found, cx);
+      cx.notify();
     });
+    // What no conversation uses any more goes, but not the files of one whose daemon
+    // is listed among the app's terminals.
+    if (!p.fixture) cx.timer.after(SWEEP_AFTER_MS, () => void sweepKept(() => daemonsSay().keys()));
   }
 
   start(p, cx) {
@@ -555,6 +612,7 @@ export default class MyClaude extends View {
     // A closed pane says nothing: its word must not stay behind as "working".
     this.published = undefined;
     this.publish(null);
+    const left = this.leaves(cx);
     const gone = this.agent.close(cx);
     try {
       // Never wake a daemon just to tell it nobody is looking.
@@ -563,6 +621,34 @@ export default class MyClaude extends View {
       // The daemon stops itself when nobody reads its log.
     }
     await gone;
+    await left;
+  }
+
+  // What is kept for the conversation's box (kept.js) goes with a pane the person
+  // closes, and stays when it is the app that quits: the app closes its panes then too.
+  // A pane that is closed leaves the app's list a moment into the call, the panes of an
+  // app that quits stay listed (LOG.md; the stand-in goes by the same look: agent.js
+  // `close`). The pane finds itself in the list by its own name where it knows it, else
+  // by its tab: no pane of the mod is left there. One that knows neither keeps its
+  // files, as does one whose tab still has a pane of the mod. The files go at the
+  // first look that finds the pane gone: what is asked of the app late in a close does
+  // not land. (Nor does anything a pane asks while the app quits: seen.)
+  leaves(cx) {
+    const forget = leaving(this.slot);
+    const pane = this.agent.paneId ?? this.keyboard.paneId;
+    const tab = this.p.tab && this.p.tab !== 'none' ? this.p.tab : null;
+    if (!forget || (!pane && !tab)) return null;
+    return new Promise(resolve => {
+      // (Found gone at one look, it is gone at the next: removing again removes nothing.)
+      const look = last => () => {
+        const all = panes();
+        const gone = pane
+          ? !all.some(x => x.pane === pane)
+          : !all.some(x => x.mod === MOD && x.tab === tab);
+        if (gone || last) resolve(gone ? forget() : null);
+      };
+      LEFT_LOOKS.forEach((ms, i) => cx.timer.after(ms, look(i === LEFT_LOOKS.length - 1)));
+    });
   }
 
   async loadFixture(path, cx) {
@@ -1155,7 +1241,9 @@ export default class MyClaude extends View {
       queue: s.queue.length,
       error: this.error,
       linkError: this.session.error,
-      box: this.composer.text(),
+      // (How long, never the text: a draft is the person's own, and this file is read
+      // by other programs.)
+      box: this.composer.text().length,
       files: this.composer.files.map(f => ({
         name: f.name,
         error: f.error,
@@ -1402,7 +1490,7 @@ export default class MyClaude extends View {
     r.busy = what;
     cx.notify();
     await this.attempt('Could not rewind', async () => {
-      await this.session.send(
+      const reply = await this.session.send(
         {
           op: 'rewind',
           uuid: r.uuid,
@@ -1412,13 +1500,51 @@ export default class MyClaude extends View {
         },
         90000
       );
+      // What did not go back as asked: [the words, while they are worth saying].
+      const notes = [];
+      // The files: Claude Code leaves one as it is where a link, or anything else that is
+      // no plain file, stands in its place or on its way, and answers how many
+      // (`skippedLinks`, a count; a list of them is named). Said until the next turn
+      // begins: the start that follows a rewound conversation takes any other line away.
+      const left = reply?.files?.skippedLinks;
+      const paths = Array.isArray(left) ? left.map(String) : [];
+      const count = Array.isArray(left) ? left.length : Number(left) || 0;
+      if (count > 0) {
+        const cwd = this.cwd ? `${this.cwd}/` : '';
+        const names = paths.slice(0, 3).map(f => (cwd && f.startsWith(cwd) ? f.slice(cwd.length) : f));
+        const since = this.session.state.run.since;
+        notes.push([
+          `${count} ${count === 1 ? 'file was' : 'files were'} not restored: ${
+            names.length
+              ? `${names.join(', ')}${paths.length > names.length ? '…' : ''}`
+              : 'Claude Code leaves a file as it is where a link stands in its place or on its way.'
+          }`,
+          () => !this.session.state.run.since || this.session.state.run.since === since,
+        ]);
+      }
       if (what !== 'code') {
         // The conversation ends before that message again: its words go back to the box.
+        // Whole, as the daemon read them from the session's file (`text`). The row has the
+        // log's copy, which past a length is cut in its middle: where that is all there
+        // is, the line says so while it is in the box (16,000 characters and the line
+        // "characters cut" stood there as the message, ready to be sent).
         this.forgetDrawn();
-        if (!this.composer.text().trim()) this.composer.setText(r.text, cx);
+        const whole = typeof reply?.text === 'string';
+        const back = whole ? reply.text : r.text;
+        if (!this.composer.text().trim()) {
+          this.composer.setText(back, cx);
+          const lacks = whole ? 0 : cutOut(back);
+          if (lacks)
+            notes.push([
+              `This message was too long to bring back whole: about ${tokens(lacks)} characters are missing from its middle.`,
+              () => cutOut(this.composer.text()) > 0,
+            ]);
+        }
         this.sticky();
       }
       closeSheet(this, cx);
+      if (notes.length)
+        this.errorWhile(notes.map(([text]) => text).join(' '), () => notes.some(([, stays]) => stays()));
     }, cx);
     r.busy = null;
     cx.notify();
@@ -1945,6 +2071,15 @@ export default class MyClaude extends View {
           : 'This Claude Code has no Send now: the message waits for the turn to end';
       return void cx.notify();
     }
+    // A command waits too: asked now, Claude Code would stop the turn (`commandWaits`).
+    const command = this.commandWaits();
+    if (command) {
+      this.errorWhile(
+        `No Send now while a command waits (${command}): Claude Code would stop the turn for it. What waits goes when the turn ends.`,
+        () => Boolean(this.commandWaits())
+      );
+      return void cx.notify();
+    }
     for (const id of asked) this.nowAsked.add(id);
     cx.notify();
     const got = await this.session.sendNow(uuid);
@@ -1998,11 +2133,22 @@ export default class MyClaude extends View {
     return canSendNow(this.session.state) && !this.session.recorded && !this.session.stale;
   }
 
+  // The command that waits behind the turn, by its name ("/rename"), or null: one of the
+  // pane's own that Claude Code carries out (/rename, /effort from a control), or one
+  // typed in the box. Claude Code takes only the person's plain messages into a running
+  // turn: with a command among those that wait it answers Send now by stopping the turn,
+  // and the call the turn waited for with it (seen live). So Send now is not offered
+  // while one waits (`queue`), and its key says why (`askNow`).
+  commandWaits() {
+    const held = this.session.waiting().find(m => /^\s*\/\S/.test(m.text ?? ''));
+    return held ? held.text.trim().split(/\s/)[0] : null;
+  }
+
   // The messages waiting behind the running turn.
   queue(t) {
     const waiting = this.session.waiting();
     if (!waiting.length) return null;
-    const offered = this.sendsNow();
+    const offered = this.sendsNow() && !this.commandWaits();
     return v_flex()
       .id(`${this.key}-queue`)
       .w_full()
@@ -2284,7 +2430,9 @@ export default class MyClaude extends View {
         ? `Claude Code did not start: ${s.run.exit.error}`
         : handedOff
           ? `This conversation went to a terminal. ${BACK_BY_MESSAGE}`
-          : 'This conversation is asleep. Send a message to wake it.';
+          : s.run.cut
+            ? CUT_OFF
+            : 'This conversation is asleep. Send a message to wake it.';
     return v_flex()
       .id(`${this.key}-stopped`)
       .w_full()
@@ -2363,6 +2511,7 @@ export default class MyClaude extends View {
     this.lastRender = Date.now();
     if (!this.ready) {
       this.seen = Date.now();
+      this.lookSoon(cx);
       return v_flex()
         .id('mc-starting')
         .size_full()
@@ -2777,7 +2926,11 @@ export default class MyClaude extends View {
           )
       );
     // Around it, the key context of the pane's own bound keys (keyboard.js `keyed`): the
-    // root's own context is the agent keys'.
-    return this.keyboard.keyed('pane', div().size_full()).child(root);
+    // root's own context is the agent keys'. (With an id: while the pane's outermost
+    // element had none, the first frame that drew something new after a press on a
+    // message's text (the Quote hint, a card's "Ctrl+G" line) lost what the kit's text
+    // held: its selection, and the keyboard, which was nowhere until the next click. Seen
+    // in the sandbox with real keys, app 0.1.16.)
+    return this.keyboard.keyed('pane', div().id(`${this.key}-keys`).size_full()).child(root);
   }
 }

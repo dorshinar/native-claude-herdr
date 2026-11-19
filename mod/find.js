@@ -75,6 +75,9 @@ function entryOf(finder, row, depth) {
   return entry;
 }
 
+// One row of a search: what is found in it goes to `out`, and the rows inside it (an
+// agent's steps) come back to be read next, each with what must be open for it to
+// show: [[row, outer, depth]].
 function walk(finder, row, needle, outer, top, index, out, depth = 0) {
   const entry = entryOf(finder, row, depth);
   for (const p of entry.parts) {
@@ -104,23 +107,12 @@ function walk(finder, row, needle, outer, top, index, out, depth = 0) {
       pages: far,
     });
   }
-  if (!entry.nested) return;
+  if (!entry.nested) return [];
   // An agent's steps: all but the last ones are behind "earlier steps" as well.
   const { rows, open, steps, last } = entry.nested;
   const inside = [...outer, open];
   const earlier = [...inside, steps];
-  rows.forEach((kid, i) =>
-    walk(
-      finder,
-      kid,
-      needle,
-      i < rows.length - last ? earlier : inside,
-      top,
-      index,
-      out,
-      depth + 1
-    )
-  );
+  return rows.map((kid, i) => [kid, i < rows.length - last ? earlier : inside, depth + 1]);
 }
 
 // Where `query` is in the conversation, top to bottom, whatever its case:
@@ -139,6 +131,7 @@ export function search(finder, rows, query) {
 // first time would hold up the pane. Rows are read from the newest up: where the view
 // goes first is near the end. { next, back, matches }: `back` holds what was found so far,
 // one list per row, newest row first; `matches` is all of it once every row was read.
+// `todo`, `one`: the row a piece ended in, see `searchSome`.
 export function startSearch(finder, rows, query) {
   const typed = String(query ?? '');
   return {
@@ -146,21 +139,42 @@ export function startSearch(finder, rows, query) {
     rows,
     needle: typed ? { plain: lower(typed), md: shown(typed) } : null,
     next: typed ? rows.length - 1 : -1,
+    todo: null,
+    one: null,
     back: [],
     matches: null,
   };
 }
 
-// Reads rows for about `ms`; true once the search is complete.
+// Reads rows for about `ms`; true once the search is complete. The clock is looked at
+// after every row read, a row inside an agent's too: an agent's row holds every step of
+// the agent, and read in one go it was one piece (84 ms for 500 steps of 20 KB, 800 ms
+// for 5,000). So a piece may end inside a row, and the next goes on there: `todo` holds
+// the rows of it still to read (the next one last), `one` what was found in it so far,
+// which counts (`back`) once the whole row was read. (A row that is no longer the one at
+// its place when the next piece comes, the conversation having lost a row meanwhile, is
+// let go: the row that stands there now is read from its start.)
 export function searchSome(scan, ms = Infinity) {
   const until = ms === Infinity ? Infinity : Date.now() + ms;
-  while (scan.next >= 0) {
+  let late = false;
+  while (scan.next >= 0 && !late) {
     const row = scan.rows[scan.next];
-    const one = [];
-    if (row) walk(scan.finder, row, scan.needle, [], row.id, scan.next, one);
-    if (one.length) scan.back.push(one);
+    if (!scan.todo || scan.todo.of !== row) {
+      scan.todo = row ? [[row, [], 0]] : [];
+      scan.todo.of = row;
+      scan.one = [];
+    }
+    while (scan.todo.length && !late) {
+      const [at, outer, depth] = scan.todo.pop();
+      const kids = walk(scan.finder, at, scan.needle, outer, row.id, scan.next, scan.one, depth);
+      for (let i = kids.length - 1; i >= 0; i -= 1) scan.todo.push(kids[i]);
+      late = Date.now() >= until;
+    }
+    if (scan.todo.length) break;
+    if (scan.one.length) scan.back.push(scan.one);
+    scan.todo = null;
+    scan.one = null;
     scan.next -= 1;
-    if (Date.now() >= until) break;
   }
   if (scan.next < 0 && !scan.matches) {
     scan.matches = [];

@@ -57,6 +57,13 @@ proves it or you saw it drawn in a screenshot you looked at.
   clock then fail for everybody). When you are not looking at it, leave the app on the
   `zsh` tab; close the tabs you are done with; run `tools/test.sh` once per step, not in
   a loop, and never two at a time.
+- Memory is shared too, with the person's own work: on 2026-11-19 the machine's memory
+  guard (systemd-oomd, by the pressure in the user's whole service) ended one of his
+  conversations and six of his terminals while five agents ran full test runs beside his
+  type check. While working run `tools/test.sh node <the files you touch>`; the whole
+  `tools/test.sh` (six test files at a time: leave `MC_NODE_JOBS` alone) once per group
+  of items and once before you finish. Nothing that copies the repository many times or
+  runs many node processes at once; one thing at a time, in the foreground.
 - A hook reformats a JS file written with the Write or Edit tool. Patch existing files
   with a small python script that replaces exact text (`assert old in source`), so only
   your lines change and the branches merge. New files: Write is fine.

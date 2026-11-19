@@ -544,9 +544,99 @@ def sound(value):
     return value
 
 
+def blob_of(data, media_type, blobs):
+    """The file beside the log (in `blobs`) that keeps the bytes of a picture or a
+    document, written when it is not there yet; None when it cannot be. `data`: the
+    base64 text, as a string or as the bytes of a file's line. Named by how that text
+    begins and how long it is."""
+    try:
+        ext = mimetypes.guess_extension(media_type or "") or ".bin"
+        head = data[:4096]
+        name = hashlib.sha1((head.encode() if isinstance(head, str) else head) + str(len(data)).encode()).hexdigest()[:20] + ext
+        path = os.path.join(blobs, name)
+        if not os.path.exists(path):
+            os.makedirs(blobs, exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(base64.b64decode(data))
+        return path
+    except Exception:
+        return None
+
+
+MEDIA_TYPE = re.compile(rb'"media_type":"([^"\\]*)"')
+BASE64 = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="
+PICTURE_NAMES = (b'"data":"', b'"base64":"')
+
+
+def pictures_out(raw, blobs=None):
+    """A line of a session's file with the bytes of its pictures and documents taken out
+    before it is read as JSON. A screenshot is a megabyte or more of base64 in its
+    line, twice (2.1.328: in the answer as the API has it, `"source":{…"data":"…"…}`,
+    and in what the tool gave, `"file":{"base64":"…"…}`), and nothing that reads an
+    agent's file shows it from there. Found by the few bytes before it, so that the
+    megabytes are passed over and not read letter by letter: long base64 text under
+    one of the two names. In a `source` it is left as `shrink` leaves it (emptied,
+    its size noted; with `blobs`, the file that keeps its bytes named); anywhere else
+    it is emptied."""
+    found = []
+    for name in PICTURE_NAMES:
+        at = raw.find(name)
+        while at >= 0:
+            begins = at + len(name)
+            ends = raw.find(b'"', begins)
+            # (Base64 text of some length: anything else named so is left to whoever reads the line.)
+            if ends - begins >= 1000 and not raw[begins:ends].translate(None, BASE64):
+                found.append((begins, ends))
+            at = raw.find(name, max(begins, ends))
+    out = []
+    done = 0
+    for begins, ends in sorted(found):
+        noted = b'"'
+        source = raw.rfind(b'"source":{', max(0, begins - 400), begins)
+        if source >= 0 and raw.startswith(PICTURE_NAMES[0], begins - len(PICTURE_NAMES[0])) and not re.search(rb"[{}]", raw[source + 10:begins]):
+            noted += b',"bytes":%d' % ((ends - begins) * 3 // 4)
+            if blobs:
+                close = raw.find(b"}", ends)
+                media = MEDIA_TYPE.search(raw, source, begins) or MEDIA_TYPE.search(raw, ends, max(ends, close))
+                kept = blob_of(raw[begins:ends], media.group(1).decode("utf-8", "replace") if media else "", blobs)
+                if kept:
+                    noted += b',"path":' + json.dumps(kept).encode("utf-8")
+        out += [raw[done:begins], noted]
+        done = ends + 1
+    return b"".join(out + [raw[done:]]) if out else raw
+
+
+class Said(str):
+    """What the person or Claude wrote in a message, in an entry read back from the
+    session's file (see said_whole): cut where a string is cut when it is said (BIG),
+    whatever the limit of the line it is in. The rows take the log's copy for the
+    text: read back at a line's 16,000, a pasted message or an answer longer than that
+    had lost its middle after every daemon's start, for Copy, for a quote, and for the
+    box that "Go back" fills to be sent again."""
+
+
+def said_whole(e):
+    """An entry of a session's file with the words of its message marked (see Said): a
+    message of the person's or of Claude's, its text as one string or in the parts
+    that are text. Everything else in it is cut at its line's own limit: what a tool
+    was given and what it answered, which the cut was made for."""
+    message = e.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if e.get("type") not in ("user", "assistant") or not isinstance(content, (str, list)):
+        return e
+    if isinstance(content, str):
+        said = Said(content)
+    else:
+        said = [dict(part, text=Said(part["text"])) if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
+                else part for part in content]
+    return dict(e, message=dict(message, content=said))
+
+
 def shrink(value, blobs=None, limit=BIG):
     """Cuts very long strings, and moves base64 pictures out of the log into files."""
     if isinstance(value, str):
+        if isinstance(value, Said):
+            limit = max(limit, BIG)
         if len(value) > limit:
             half = limit // 2
             return value[:half] + "\n… [%d characters cut] …\n" % (len(value) - limit) + value[-half:]
@@ -555,22 +645,15 @@ def shrink(value, blobs=None, limit=BIG):
         return [shrink(v, blobs, limit) for v in value]
     if isinstance(value, dict):
         source = value.get("source") if value.get("type") in ("image", "document") else None
-        if isinstance(source, dict) and source.get("type") == "base64" and isinstance(source.get("data"), str):
+        # (One that was emptied already, its size noted, stays as it is: see pictures_out.)
+        if isinstance(source, dict) and source.get("type") == "base64" and isinstance(source.get("data"), str) \
+                and (source["data"] or "bytes" not in source):
             data = source["data"]
             out = dict(value)
             out["source"] = {"type": "base64", "media_type": source.get("media_type"), "data": "", "bytes": len(data) * 3 // 4}
-            if blobs and data:
-                try:
-                    ext = mimetypes.guess_extension(source.get("media_type") or "") or ".bin"
-                    name = hashlib.sha1(data[:4096].encode() + str(len(data)).encode()).hexdigest()[:20] + ext
-                    path = os.path.join(blobs, name)
-                    if not os.path.exists(path):
-                        os.makedirs(blobs, exist_ok=True)
-                        with open(path, "wb") as f:
-                            f.write(base64.b64decode(data))
-                    out["source"]["path"] = path
-                except Exception:
-                    pass
+            path = blob_of(data, source.get("media_type"), blobs) if blobs and data else None
+            if path:
+                out["source"]["path"] = path
             return out
         if value.get("type") in ("thinking", "redacted_thinking"):
             # Signatures and redacted payloads are for the API, never for the eye.
@@ -766,33 +849,55 @@ def beside(chain, seen, said, answers, places):
 AGENTS_READ = 40  # agents of a conversation whose steps are read back: the last ones
 AGENTS_ALL = 200  # …and with the agents those started, no more files than this at one reading
 AGENT_STEPS = 60  # of one agent's messages: the last ones
-AGENT_TAIL = 4 << 20  # …of those in the last so many bytes of its file: the rest of it is not read
+AGENT_TAIL = 4 << 20  # …of those in the last so many bytes of its file, its pictures not counted: the rest of it is not read
+AGENT_READ = 32 << 20  # …and of the file as it is, pictures and all, no more than this (see pictures_out)
+AGENTS_ROOM = 256 << 20  # …and of all the files of one reading together, so much beyond the last AGENT_TAIL of each
 AGENT_STRING = 2000  # a string of an agent's step is cut to this in the log (one of the conversation's own: 16,000)
 AGENT_DEPTH = 3  # agents started by agents, so deep
 # What the log does not have of an agent is read when the pane asks for it, a page at a time (see steps_page):
 STEPS_MOST = 200  # messages in one page, at most (AGENT_STEPS when no number is asked for)
 STEPS_BYTES = 2 << 20  # …and about so much of them: a page of large messages is a shorter one
-STEPS_READ = 16 << 20  # of the agent's file, so much is read for one page
+STEPS_READ = 16 << 20  # of the agent's file, so much is read for one page, its pictures not counted (AGENT_READ with them)
 STEPS_PEEK = 1 << 16  # …and so much more, to say whether anything is before a page that is full
 STEP_STRING = 16000  # a string of such a step is cut where one of the conversation's own is in the log
 
 
-def lines_back(f, step, most=None):
-    """The whole lines of an open file from its last one back, read `step` bytes at a
-    time: a file's end is found without reading what is before it. `most`: only the
-    lines within its last so many bytes (one that begins before them is left out)."""
-    f.seek(0, os.SEEK_END)
-    end = f.tell()
-    floor = max(0, end - most) if most else 0
-    rest = b""
+def lines_before(f, end, step, floor=0):
+    """The whole lines of an open file that lie before the place `end`, from the last
+    one back, each with the place it begins at: (place, line). Read `step` bytes at a
+    time, so that a page of a long file costs what the page holds. `floor`: only the
+    lines that begin after that place (one that begins there or before it is left out).
+    The one loop that reads a file from its end (there were two, the same but for the
+    places). A line of many reads is put together once, when its first byte is found:
+    joined anew and searched anew at every read, one of 16 MB cost a second."""
+    later = []  # of the line that is being read, the pieces found so far: the last one first
     while end > floor:
         size = min(step, end - floor)
         end -= size
         f.seek(end)
-        lines = (f.read(size) + rest).split(b"\n")
+        pieces = f.read(size).split(b"\n")
+        if len(pieces) > 1:
+            # The line that was being read begins in this read, and the lines before it are whole.
+            place = end + size - len(pieces[-1])
+            found = [(place, b"".join([pieces[-1]] + later[::-1]))]
+            for line in pieces[-2:0:-1]:
+                place -= len(line) + 1
+                found.append((place, line))
+            yield from found
+            later = []
         # The first is whole only at the file's start: it waits for the read before.
-        rest = lines.pop(0) if end > 0 else b""
-        yield from reversed(lines)
+        later.append(pieces[0])
+    if end == 0 and later:
+        yield 0, b"".join(later[::-1])
+
+
+def lines_back(f, step, most=None):
+    """The whole lines of an open file from its last one back (see lines_before): a
+    file's end is found without reading what is before it. `most`: only the lines
+    within its last so many bytes (one that begins before them is left out)."""
+    end = f.seek(0, os.SEEK_END)
+    for _place, line in lines_before(f, end, step, max(0, end - most) if most else 0):
+        yield line
 
 
 def calls_in(entries):
@@ -860,23 +965,42 @@ def as_logged(e, tool_id=None):
     return out
 
 
-def agent_history(folder, agent_id, tool_id, depth=0, seen=None):
+def agent_history(folder, agent_id, tool_id, depth=0, seen=None, blobs=None, room=None):
     """What an agent did, as history entries that name the call that started it
     (`parent_tool_use_id`), the way a running agent's messages are forwarded. Claude Code
     keeps each agent's messages in a file of its own (see agent_file). Its last messages
     (see AGENT_STEPS), sought from the file's end; the prompt it began with is not among
     them (the call's row has it). `seen`: the agents read so far at this reading. Each
     file is read once, whoever names it (one that names itself was read three hundred
-    times, and each of those as often again), and no more files than AGENTS_ALL."""
+    times, and each of those as often again), and no more files than AGENTS_ALL.
+
+    Of the file's end, AGENT_TAIL bytes with the pictures not counted: the log has
+    none of their bytes, and counted, an agent that took sixty screenshots was read
+    back with four of its last sixty steps (with larger ones, none). They are taken out
+    before a line is read (see pictures_out), and of the file as it is no more than
+    AGENT_READ is read; of all the files of one reading, AGENTS_ROOM beyond what was
+    always read of each (`room`: what is left of that, in a list of its own; forty
+    agents full of pictures would be more than a gigabyte read at every start).
+    `blobs`: where the log keeps pictures; those in the file's last AGENT_TAIL bytes as
+    it is are kept there, as they always were, and of those before them the size alone
+    is said."""
     seen = set() if seen is None else seen
+    room = [AGENTS_ROOM] if room is None else room
     path = agent_file(folder, agent_id)
     if not path or agent_id in seen or len(seen) >= AGENTS_ALL:
         return []
     seen.add(agent_id)
     kept = []
+    read = held = 0
     try:
         with open(path, "rb") as f:
-            for raw in lines_back(f, 1 << 18, AGENT_TAIL):
+            end = f.seek(0, os.SEEK_END)
+            for _place, raw in lines_before(f, end, 1 << 18, max(0, end - max(AGENT_TAIL, min(AGENT_READ, room[0])))):
+                read += len(raw) + 1
+                raw = pictures_out(raw, blobs if read <= AGENT_TAIL else None)
+                held += len(raw) + 1
+                if held > AGENT_TAIL:
+                    break
                 e = agent_step(raw)
                 if e is None:
                     continue
@@ -885,6 +1009,7 @@ def agent_history(folder, agent_id, tool_id, depth=0, seen=None):
                     break
     except OSError:
         return []
+    room[0] -= max(0, read - AGENT_TAIL)
     kept.reverse()
     out = []
     inner = []
@@ -898,28 +1023,8 @@ def agent_history(folder, agent_id, tool_id, depth=0, seen=None):
             inner.append(started)
     # An agent's own agents: after it, so that the call each belongs to is there first.
     for inner_tool, inner_agent in inner:
-        out.extend(agent_history(folder, inner_agent, inner_tool, depth + 1, seen))
+        out.extend(agent_history(folder, inner_agent, inner_tool, depth + 1, seen, blobs, room))
     return out
-
-
-def lines_before(f, end, step):
-    """The whole lines of an open file that lie before the place `end`, from the last
-    one back, each with the place it begins at: (place, line). Read `step` bytes at a
-    time, so that a page of a long file costs what the page holds."""
-    rest = b""
-    while end > 0:
-        size = min(step, end)
-        end -= size
-        f.seek(end)
-        lines = (f.read(size) + rest).split(b"\n")
-        # The first is whole only at the file's start: it waits for the read before.
-        rest = lines.pop(0) if end > 0 else b""
-        place = end + len(rest) + 1 if end > 0 else 0
-        found = []
-        for line in lines:
-            found.append((place, line))
-            place += len(line) + 1
-        yield from reversed(found)
 
 
 def steps_page(folder, agent_id, before=None, limit=None, tool_id=None):
@@ -936,8 +1041,13 @@ def steps_page(folder, agent_id, before=None, limit=None, tool_id=None):
     it does not know), and {"unknown": True} when the file has no such step. `limit`:
     how many steps, AGENT_STEPS when it is not said and never more than STEPS_MOST; a
     page also ends when it holds STEPS_BYTES, or when STEPS_READ of the file were read
-    for it: it may hold fewer steps, or none, and its `before` is where the next page
-    goes on. {"missing": True}: the agent has no file here (see agent_file)."""
+    for it (AGENT_READ with its pictures, which are taken out before a line is read:
+    see pictures_out): it may hold fewer steps, or none, its `before` is where the
+    next page goes on, and "unread": True says that it ended there with steps still
+    before it or a stretch of the file not looked at (it ended by the steps kept
+    alone: sixty steps of 4 MB were 240 MB read, thirty of 16 MB most of the half
+    minute the pane gives a call). {"missing": True}: the agent has no file here (see
+    agent_file)."""
     path = agent_file(folder, agent_id)
     try:
         limit = int(limit or 0)
@@ -946,6 +1056,8 @@ def steps_page(folder, agent_id, before=None, limit=None, tool_id=None):
     limit = min(limit, STEPS_MOST) if limit > 0 else AGENT_STEPS
     sought = None if before is None or re.fullmatch(r"\d+", str(before)) else str(before).encode("utf-8", "replace")
     steps, held, read, first, full = [], 0, 0, None, False
+    whole = 0  # what was read of the file as it is, where `read` leaves the pictures out
+    short = False  # the page ended by what was read for it, not by what it holds
     try:
         if not path:
             raise OSError("no such agent")
@@ -953,14 +1065,17 @@ def steps_page(folder, agent_id, before=None, limit=None, tool_id=None):
             f.seek(0, os.SEEK_END)
             end = f.tell() if before is None or sought is not None else min(int(before), f.tell())
             for place, raw in lines_before(f, end, 1 << 18):
-                read += len(raw) + 1
                 if sought is not None:
                     # Before the step the pane has: found by its number, from the file's end.
-                    if sought in raw and (history_line(raw) or {}).get("uuid") == sought.decode("utf-8", "replace"):
+                    read += len(raw) + 1
+                    if sought in raw and (history_line(pictures_out(raw)) or {}).get("uuid") == sought.decode("utf-8", "replace"):
                         sought, read = None, 0
                     elif read > STEPS_READ * 4:
                         break
                     continue
+                whole += len(raw) + 1
+                raw = pictures_out(raw)
+                read += len(raw) + 1
                 e = agent_step(raw)
                 if full:
                     # Whether anything is before a page that is full: a step is, and
@@ -974,8 +1089,11 @@ def steps_page(folder, agent_id, before=None, limit=None, tool_id=None):
                     first = place
                     if len(steps) >= limit or held >= STEPS_BYTES:
                         full, read = True, 0
-                elif read > STEPS_READ:
+                    elif read > STEPS_READ or whole > AGENT_READ:
+                        short, full, read = True, True, 0
+                elif read > STEPS_READ or whole > AGENT_READ:
                     first = place  # the next page goes on before this line
+                    short = True
                     break
             else:
                 first = None  # the file's first line was reached: nothing is before this page
@@ -984,7 +1102,7 @@ def steps_page(folder, agent_id, before=None, limit=None, tool_id=None):
     if sought is not None:
         return {"steps": [], "before": None, "unknown": True}
     steps.reverse()
-    return {"steps": steps, "before": first}
+    return dict({"steps": steps, "before": first}, **({"unread": True} if short and first is not None else {}))
 
 
 def history_line(raw):
@@ -1019,11 +1137,31 @@ def shown_entry(e):
     return None
 
 
-def parent_of(path, uuid):
+# How Claude Code's own account of what the person ran begins in a session's file: a "!"
+# line as the daemon tells it, a slash command.
+WRAPPED = ("<bash-input>", "<command-name>", "<command-message>")
+
+
+def words_of(e):
+    """What the person wrote in an entry of a session's file, whole, as the pane's row of
+    it reads (the parts that are text, a line each), or None where it has no words of
+    theirs: none at all, or Claude Code's account of a command (the row then reads
+    what was typed, which is not what the file has). For the box, when the
+    conversation goes back to before the message: the log's copy is cut in its middle
+    beyond 60,000 characters."""
+    content = ((shown_entry(e) or {}).get("message") or {}).get("content")
+    if isinstance(content, list):
+        content = "\n".join(part["text"] for part in content if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str))
+    if not isinstance(content, str) or not content or content.lstrip().startswith(WRAPPED):
+        return None
+    return content
+
+
+def parent_of(path, uuid, found=None):
     """The chain entry before the one with this uuid: None when it is the first, False when
     the file does not have it. A message that a turn took in while it ran is in the file
     under a number of Claude Code's, with the one it was sent under beside it (see
-    shown_entry): found by either."""
+    shown_entry): found by either. `found`: a list that takes the entry itself."""
     if not path or not uuid:
         return False
     try:
@@ -1038,6 +1176,8 @@ def parent_of(path, uuid):
                     continue
                 att = e.get("attachment") if e.get("type") == "attachment" else None
                 if e.get("uuid") == uuid or (isinstance(att, dict) and att.get("type") == "queued_command" and att.get("source_uuid") == uuid):
+                    if found is not None:
+                        found.append(e)
                     return e.get("parentUuid") or e.get("logicalParentUuid") or None
     except OSError:
         pass
@@ -2601,6 +2741,7 @@ class Daemon:
         self.serving = set()  # the threads that are answering a command right now
         self.reported = None
         self.shells = set()  # the threads that run a "!" command of the person right now
+        self.listing = threading.Lock()  # held while the folder's files are listed anew after a turn (see renew_files)
         self.last_said = None  # the uuid of the conversation's last message that the log has
         # What changed about the folder since a turn last began ("moved", "dirs"): the
         # turn's `init` names the folder and the folders added, and until the next one
@@ -2636,6 +2777,7 @@ class Daemon:
         self.at_rest = False  # Claude Code said that it is idle, and nothing began since
         self.turn = False  # a turn is under way, or a message waits to begin one (see state_said)
         self.ahead = set()  # the person's messages handed to Claude Code that no turn has begun with, by uuid
+        self.told = []  # the messages a "!" line was told to this Claude Code with, by uuid (the last few): see handle, "interrupt"
         self.cut_for = False  # Claude Code said that it cut the turn for a message sent now: its "interrupted" line is to come
         self.tells_state = False  # this Claude Code says itself when it works and when it rests
         # What this Claude Code said of how it stands that makes a row where it is said:
@@ -2665,7 +2807,18 @@ class Daemon:
         conversation takes them from where Claude Code does: the answers to the same
         calls in the session's file, each with the time the answer was given (see
         replay_history). The daemon knew none of them until the first wake-up, and was
-        put to sleep or replaced as if nothing stood."""
+        put to sleep or replaced as if nothing stood.
+
+        Not a loop's next wake-up (ScheduleWakeup): that one is over with the Claude
+        Code that set it. Claude Code arms it again after a restart only from a note of
+        its own that its terminal's screen keeps, and a Claude Code without a terminal
+        (as the daemon runs it) keeps none: seen with 2.1.328, a wake-up set for
+        17:46:00 and a restart on the same conversation at 17:43:31, and nothing came.
+        Taken from the file, it held the daemon until ten minutes after its time for a
+        wake-up that was not coming. (Nor does such a Claude Code set a wake-up by
+        itself where a loop's turn set none, the "keepalive" of its terminal: seen
+        with CLAUDE_CODE_LOOP_KEEPALIVE=1, nothing was armed and nothing came twenty
+        minutes later. A loop whose turn sets no next wake-up is over.)"""
         now = now_ms()
         return any(now < until + WAKE_LATE_S * 1000 for until in list(self.wakes.values()))
 
@@ -3324,7 +3477,7 @@ class Daemon:
                 if not after[None]:
                     del after[None]
         for e in entries:
-            put("h", e, limit=16000)
+            put("h", said_whole(e), limit=16000)
             for kind, data, t in (after or {}).pop(e.get("uuid"), ()):
                 # (A note the file has itself, as a terminal's conversation does, was
                 # read back with it: the stream says it by the file's own name. One of
@@ -3356,9 +3509,8 @@ class Daemon:
             # What Claude Code picks up with the conversation (see `scheduled`), as its
             # file says it in order: made, cancelled, listed, a loop's wake-up come.
             for tool, result, stamp in extras.get("schedules") or ():
-                if tool == "woke":
-                    self.wakes.pop("loop", None)
-                else:
+                # (Not a loop's next wake-up: no Claude Code started here has it. See `scheduled`.)
+                if tool not in ("woke", "ScheduleWakeup"):
                     self.schedule_said(tool, result, when_ms(stamp))
             self.cost = cost or 0.0
         elif self.cost > (cost or 0):
@@ -3490,9 +3642,10 @@ class Daemon:
         calls = calls_in(entries)
         started = [found for found in (agent_started(e) for e in entries) if found and found[0] in calls]
         seen = set()
+        room = [AGENTS_ROOM]
         for tool_id, agent_id in reversed(started[-AGENTS_READ:]):
             try:
-                steps = agent_history(folder, agent_id, tool_id, seen=seen)
+                steps = agent_history(folder, agent_id, tool_id, seen=seen, blobs=self.log.blobs, room=room)
             except Exception:
                 steps = []
             for e in steps:
@@ -3796,13 +3949,22 @@ class Daemon:
             # of it had. (A crashed turn's end may name no cost: it counts for nothing.)
             total = msg.get("total_cost_usd")
             if isinstance(total, (int, float)) and not isinstance(total, bool):
+                # A total below the last one is a new count: this Claude Code did not go
+                # on from what the daemon took for the session's cost. (It goes on from
+                # the cost its file says for the session of the conversation's last
+                # message, when it takes that word for sound; a copy made with
+                # --fork-session goes on from the cost of what it was copied from: seen
+                # with 2.1.328. The daemon takes the file's last such word, whoever
+                # wrote it.) Its turns cost what its own count grows by: counted from
+                # the old one, each cost $0 until the new count had passed it. (No total
+                # at all is no count: a crashed turn's zeros.)
+                if 0 < total < self.cost:
+                    self.cost = 0.0
                 msg = dict(msg, turn_cost_usd=round(max(0.0, total - self.cost), 8))
                 self.cost = max(self.cost, total)
             threading.Thread(target=self.note_branch, daemon=True).start()
-            # A turn may have made or removed files: the "@" list is renewed, off to the side
-            # (as the bytes it is kept as: nobody reads the names here).
-            # (Claude Code runs here: the person said yes to the folder.)
-            threading.Thread(target=files_raw, args=(self.cwd, 30, True), daemon=True).start()
+            # A turn may have made or removed files: the "@" list is renewed, off to the side.
+            threading.Thread(target=self.renew_files, daemon=True).start()
             changed = True
         at = self.log.append("c", msg)
         if t == "user" and self.cut_for and msg.get("uuid") and first_text(msg.get("message")).startswith("[Request interrupted by user"):
@@ -4117,6 +4279,20 @@ class Daemon:
             self.branch = name
             self.note("branch", name=name)
 
+    def renew_files(self):
+        """The "@" list, listed anew after a turn's end (as the bytes it is kept as: nobody
+        reads the names here; Claude Code runs here, so the person said yes to the
+        folder). One listing at a time: a "!" line is two messages to Claude Code and so
+        two ends at once, and each started its own `git ls-files` beside the other's
+        (1.2 s each in a large repository). The one under way began after what both are
+        the ends of."""
+        if not self.listing.acquire(False):
+            return
+        try:
+            files_raw(self.cwd, 30, True)
+        finally:
+            self.listing.release()
+
     def run_status_line(self, data):
         """The person's status line: their command, fed what Claude Code feeds it, its first
         lines noted for the pane whenever they change."""
@@ -4206,6 +4382,8 @@ class Daemon:
         stdout = shrink(stdout, None, 30000)
         stderr = shrink(stderr, None, 30000)
         self.note("bash_done", uuid=uid, out=out_uuid, stdout=stdout, stderr=stderr, code=code, ms=int((time.time() - started) * 1000))
+        self.told += [uid, out_uuid]
+        del self.told[:-40]
         try:
             for mid, text in ((uid, "<bash-input>%s</bash-input>" % command),
                               (out_uuid, "<bash-stdout>%s</bash-stdout><bash-stderr>%s</bash-stderr>" % (stdout, stderr))):
@@ -4293,6 +4471,14 @@ class Daemon:
                 # does not know it is not asked (it would stop the turn, as for a Stop).
                 if SENDS_NOW not in self.capabilities:
                     return {"ok": False, "error": "this Claude Code has no Send now"}
+                # A "!" line run while Claude works waits in Claude Code's queue as the
+                # person's messages do, and is none of them for Claude Code (the daemon
+                # tells it, with no word of who typed): with one among those that wait,
+                # Send now of any message stops the turn and the call it waits for
+                # (2.1.328: `stopped`, where it says `delivering` without the line). The
+                # pane's list of what waits has no such line. Not asked, and said why.
+                if any(uuid in self.ahead for uuid in list(self.told)):
+                    return {"ok": False, "error": "a command you ran is still waiting: Send now would stop Claude instead"}
                 req.update({"send_now": True}, **({"message_uuid": cmd["message_uuid"]} if cmd.get("message_uuid") else {}))
             elif cmd.get("cancel_queued"):
                 req["cancel_queued"] = True
@@ -4325,10 +4511,11 @@ class Daemon:
             uuid = cmd.get("uuid")
             out = {"ok": True}
             parent = None
+            found = []
             if cmd.get("conversation"):
                 # Looked up before anything changes: files rewound and then "that message
                 # is not in the file" would be half a rewind.
-                parent = parent_of(self.transcript(self.session_id), uuid)
+                parent = parent_of(self.transcript(self.session_id), uuid, found)
                 if parent is False:
                     return {"ok": False, "error": "that message is not in the conversation's file yet"}
             if cmd.get("dry") or cmd.get("code"):
@@ -4361,6 +4548,11 @@ class Daemon:
                                                               fork=cmd.get("fork") or None))
                 if refused:
                     return refused
+                # The message's own words as the file has them, for the box: the pane's
+                # row of it has the log's copy (see words_of).
+                text = words_of(found[0]) if found else None
+                if text is not None:
+                    out["text"] = text
             return out
         if op == "trust":
             # The person's answer to "work in this folder?": remembered, and Claude starts.
@@ -4923,6 +5115,16 @@ def parse_flags(argv):
 
 
 STATE_READ = 1 << 20
+QUIET_S = 120  # a log not written for this long: its daemon is at no work that shows
+
+
+def wrote_lately(slot, within=QUIET_S):
+    """Whether the slot's log grew in the last while. A daemon that hangs writes nothing;
+    one that only takes long to answer goes on writing."""
+    try:
+        return time.time() - os.path.getmtime(os.path.join(slot_dir(slot), "events.jsonl")) < within
+    except OSError:
+        return False
 
 
 def last_state_said(slot):
@@ -5015,8 +5217,27 @@ def cmd_ensure(slot, args):
                 return
             # (Not for the clock: whether it rests is not known, and whoever opens the
             # pane or sends a message asks plainly.)
+            left = read_json(os.path.join(d, "meta.json"), {}) or {}
             if replace:
-                print(json.dumps({"started": False, "silent": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
+                print(json.dumps({"started": False, "silent": True, "meta": left}))
+                return
+            # Nor is no answer the same as hung: on a loaded machine a daemon in the
+            # middle of a turn can take longer than the question waits, and told to end
+            # it takes the turn with it (one was, on 2026-11-19: a pane that connected
+            # again asked, ten seconds passed, and the command Claude Code was running
+            # for the person was gone). One that is at a turn, holds something, or
+            # wrote its log a moment ago is left as it is: the pane reads on, and the
+            # person has Stop and /restart. The rest is asked once more, for longer.
+            at_work = (left.get("state") in ("running", "requires_action") or left.get("pending") or left.get("background")
+                       or left.get("shells") or wrote_lately(slot))
+            if not at_work:
+                try:
+                    talk(slot, {"op": "status"}, timeout=30)
+                    at_work = True
+                except Exception:
+                    pass
+            if at_work:
+                print(json.dumps({"started": False, "silent": True, "meta": left}))
                 return
             try:
                 os.kill(pid, signal.SIGTERM)

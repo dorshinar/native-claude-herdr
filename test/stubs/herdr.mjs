@@ -5,7 +5,8 @@
 // toasts in __notified (['sound', name] | ['notify', toast]). Shared state is kept by its
 // key, as the app keeps it (__shared holds all of it).
 export const appHome = () => globalThis.__appHome ?? '/app',
-  checking = () => false,
+  // (True while a test says the app only checks the mod: __checking.)
+  checking = () => globalThis.__checking ?? false,
   window = () => ({ active: true, platform: 'linux', ...globalThis.__window }),
   // (None ever comes, unless a test hands them over: __nextCommand.)
   nextCommand = () => globalThis.__nextCommand?.() ?? new Promise(() => {}),

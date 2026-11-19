@@ -535,7 +535,10 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
       return one([{ type: 'images', images }]);
     }
     case 'text': {
-      const said = err || d.text || resultText(row.result);
+      // What the description made of the answer, where it made anything, be it nothing: a
+      // search that found no link and said no word unfolded to the words Claude Code
+      // wrote for the model ("REMINDER: You MUST include the sources…").
+      const said = err || (d.text ?? resultText(row.result));
       if (!said || !said.trim()) return one([]);
       return one(err ? failed() : [box('output', `${id}-text`, said)]);
     }

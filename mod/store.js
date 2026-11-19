@@ -1136,7 +1136,13 @@ function user(state, d, at, historical) {
       text: `${command.startsWith('/') ? command : `/${command}`}${args ? ` ${args}` : ''}`,
       images: [],
       at,
-      slash: true,
+      // A command Claude Code carried out itself (/compact, /color) is none to go back to.
+      // One that sent Claude a prompt (a skill, a project command) began a turn as a
+      // message does, with a checkpoint of the files: Claude Code's account of it carries
+      // the mark its message went out with (2.1.328, live and in the session's file), and
+      // "Go back" offers it as it offers a message (seen with 2.1.328: the files went
+      // back, the conversation ended before it, "/name …" stood in the box again).
+      slash: d.origin?.kind !== 'human',
     });
   }
   const bashIn = wrapped(trimmed, 'bash-input');
@@ -1288,6 +1294,12 @@ function placeUser(state, m) {
     bash: Boolean(m.bash),
   });
   shownCut(state, row, m.at);
+  // Claude Code's file keeps "/compact" behind the compaction it asked for, with the time
+  // it was typed: read back, the command stood under "Conversation compacted", and live
+  // above it (the pane has the command's row from the moment it is sent).
+  const above = state.items[state.items.length - 2];
+  if (m.slash && above?.kind === 'compact' && m.at < above.at)
+    state.items.splice(-2, 2, row, above);
   return row;
 }
 

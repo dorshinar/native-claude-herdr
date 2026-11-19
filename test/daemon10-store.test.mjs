@@ -225,3 +225,72 @@ test("what a tool answered cut, a thought, and an agent's own words say nothing:
   put(s, 'c', answered('m3', 'the log says "… [12 characters cut] …" in its middle'));
   assert.deepEqual(notes(s), []);
 });
+
+// -- 5B7 ------------------------------------------------------------------------------------------
+
+// A compaction the person asked for, as Claude Code 2.1.328 says it and as its file keeps
+// it: the file has the command behind the compaction it asked for, with the time it was typed.
+const SUMMARY_SAID =
+  'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.';
+const COMPACT = '<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>';
+const stamp = ms => new Date(1795119480000 + ms).toISOString();
+const typedBack = (uuid, content, ms, more = {}) => ({
+  type: 'user',
+  uuid,
+  timestamp: stamp(ms),
+  message: { role: 'user', content },
+  ...more,
+});
+const boundary = { type: 'system', subtype: 'compact_boundary', uuid: 'b1', content: 'Conversation compacted' };
+function compactedLive() {
+  const s = createState();
+  put(s, 'u', sent('c1', '/compact'));
+  put(s, 'c', { ...boundary, compact_metadata: { trigger: 'manual', pre_tokens: 52350 } });
+  put(s, 'c', { ...typedBack('s1', SUMMARY_SAID, 12000), isSynthetic: true });
+  put(s, 'c', typedBack('o1', '<local-command-stdout>Compacted </local-command-stdout>', 12300, { isReplay: true }));
+  put(s, 'c', typedBack('c1', COMPACT, 0, { isReplay: true }));
+  return s;
+}
+function compactedBack(typedAt = 0) {
+  const s = createState();
+  put(s, 'b', { type: 'history_begin', session_id: 'S', count: 5 });
+  put(s, 'h', { ...boundary, timestamp: stamp(12200), compactMetadata: { trigger: 'manual', preTokens: 52350 } });
+  put(s, 'h', typedBack('s1', SUMMARY_SAID, 12000, { isCompactSummary: true, isVisibleInTranscriptOnly: true }));
+  put(s, 'h', typedBack('m1', '<local-command-caveat>The command below was run directly</local-command-caveat>', typedAt, { isMeta: true }));
+  put(s, 'h', typedBack('c1', COMPACT, typedAt));
+  put(s, 'h', typedBack('o1', '<local-command-stdout>Compacted </local-command-stdout>', 12300));
+  put(s, 'b', { type: 'history_end', session_id: 'S' });
+  return s;
+}
+const shown = state => state.items.map(row => (row.kind === 'user' ? row.text : row.kind));
+
+test('"/compact" stands above "Conversation compacted" read back from the file, as it does live', () => {
+  assert.deepEqual(shown(compactedLive()), ['/compact', 'compact']);
+  const back = compactedBack();
+  assert.deepEqual(shown(back), ['/compact', 'compact']);
+  // The same rows as live: the command as a command, the summary in the compaction's row.
+  const [command, compact] = back.items;
+  assert.deepEqual([command.slash, command.uuid, compact.summary], [true, 'c1', SUMMARY_SAID]);
+  assert.deepEqual(notes(back), []);
+});
+
+test('only a command typed before the compaction that stands right above it moves', () => {
+  // A command typed after a compaction (one Claude Code made by itself): under it.
+  assert.deepEqual(shown(compactedBack(60000)), ['compact', '/compact']);
+  // Typed before, with something between the two rows: where the file has it.
+  const s = createState();
+  put(s, 'h', { ...boundary, timestamp: stamp(12200) });
+  put(s, 'h', {
+    type: 'assistant',
+    uuid: 'a1',
+    timestamp: stamp(13000),
+    message: { id: 'm1', role: 'assistant', content: [{ type: 'text', text: 'went on' }] },
+  });
+  put(s, 'h', typedBack('c1', COMPACT, 0));
+  assert.deepEqual(shown(s), ['compact', 'text', '/compact']);
+  // Words of the person's that are no command stay where they are.
+  const words = createState();
+  put(words, 'h', { ...boundary, timestamp: stamp(12200) });
+  put(words, 'h', typedBack('u9', [{ type: 'text', text: 'and now?' }], 0));
+  assert.deepEqual(shown(words), ['compact', 'and now?']);
+});

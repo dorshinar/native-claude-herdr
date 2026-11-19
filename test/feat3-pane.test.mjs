@@ -120,16 +120,31 @@ const heard = (root, id, name) =>
         .map(([, a]) => a[a.length - 1])
     );
 
-// A pointer event as the kit hands it over: to the row's box first, then to the view,
-// then to the pane's root. `row`: the row it is over, null for none.
+// The boxes around the texts of a row that the kit draws from markdown.
+const textBoxes = (root, row) =>
+  elements(root).filter(el =>
+    el.calls.some(([n, a]) => {
+      const inside = n === 'child' ? elements(a[0])[0] : null;
+      return (
+        inside?.kind === 'TextView.markdown' && String(inside.args[0]).includes(`-md-${row}-`)
+      );
+    })
+  );
+
+// A pointer event as the kit hands it over: to the text it is on, then to the row's
+// box, then to the view, then to the pane's root. `row`: the row it is over, null for
+// none; `beside`: over the row, but on none of its texts (a fenced block, the margin).
 function pointer(
   t,
   name,
   row,
   at,
-  { count = 1, shift = false, view = true } = {}
+  { count = 1, shift = false, view = true, beside = false } = {}
 ) {
   const root = t.draw();
+  if (row && !beside)
+    for (const box of textBoxes(root, row))
+      for (const [n, a] of box.calls) if (n === name && a[0] === 'left') a[1]({}, t.cx);
   const e = {
     button: 'left',
     click_count: count,
@@ -263,48 +278,93 @@ test('quote: a plain click selects nothing; a double click does, and a click wit
   press(t, null, { x: 790, y: 200 });
   release(t, 'msg_1:0', { x: 790, y: 400 });
   assert.equal(v.quote.chip, null);
-  // His own message is the pane's drawing: the kit selects nothing in it... the pane
-  // cannot know that, and the copy that never comes leaves the hint a hint.
+  // His own message is the pane's drawing, not the kit's text: nothing can be selected
+  // in it, and no hint says otherwise. (Its whole is quoted by the control under it.)
   drag(t, 'user:u1');
+  assert.equal(v.quote.chip, null);
   t.cx.clipboard = 'Tell me.';
   t.cx.elapse(500);
+  assert.equal(v.quote.chip, null);
+  // A drag that began there, or beside the lines of Claude's answer (on a fenced
+  // block), and ran into its text: the kit draws a selection, and its copy key then
+  // copies nothing (the keyboard is not on the text). No hint asks for that key.
+  const before = v.quote.known.sel;
+  drag(t, 'user:u1', 'msg_1:0');
+  assert.equal(v.quote.chip, null);
+  press(t, 'msg_1:0', { x: 100, y: 200 }, { beside: true });
+  release(t, 'msg_1:0', { x: 300, y: 260 });
+  assert.equal(v.quote.chip, null);
+  assert.equal(v.quote.known.sel, before, 'and nothing is taken for a selection');
+  // The same drag begun on the text.
+  drag(t);
   assert.equal(v.quote.chip?.kind, 'hint');
 });
 
 test('quote: the hint goes with a press, a scroll, Esc, a key typed in the box, and by itself', async () => {
   const t = await talked();
   const { v, cx } = t;
+  const clocks = cx.every().length; // the pane's own
   const up = () => {
+    cx.clipboard = 'old';
     drag(t);
     assert.equal(v.quote.chip?.kind, 'hint');
+    assert.equal(cx.every().length, clocks + 1, 'one clock looks at the clipboard');
+  };
+  // With each of these the person went on to something else: a copy made afterwards
+  // brings no button, and nothing looks at the clipboard any more.
+  const gone = how => {
+    assert.equal(v.quote.chip, null, how);
+    cx.clipboard = 'The second one.';
+    cx.elapse(500);
+    assert.equal(v.quote.chip, null, `${how}: a copy afterwards`);
+    assert.equal(cx.every().length, clocks, `${how}: the clock`);
   };
   up();
   press(t, null, { x: 400, y: 300 });
-  assert.equal(v.quote.chip, null);
+  gone('a press');
   up();
   for (const wheel of heard(t.draw(), `${v.key}-view`, 'on_scroll_wheel'))
     wheel({ delta: { y: -30 } }, cx);
-  assert.equal(v.quote.chip, null);
+  gone('a scroll');
   up();
   v.escape(cx);
-  assert.equal(v.quote.chip, null);
+  gone('Esc');
   up();
   v.composer.input.replace('x');
   v.composer.changed(cx);
   cx.elapse(250);
-  assert.equal(v.quote.chip, null);
-  up();
+  gone('a key typed in the box');
+});
+
+test('quote: the hint goes by itself, and a copy made later still brings the button', async () => {
+  const t = await talked();
+  const { v, cx } = t;
+  const clocks = cx.every().length;
+  drag(t);
   cx.elapse(7900);
   assert.equal(v.quote.chip?.kind, 'hint');
   cx.elapse(400);
   assert.equal(v.quote.chip, null);
-  // And its clock stops with it: the pane's own clocks are all that is left.
-  const clocks = cx.every().length;
-  up();
-  assert.equal(cx.every().length, clocks + 1);
-  press(t, null, { x: 400, y: 300 });
+  assert.equal(chipWords(t), null);
+  // Half a minute after the selection the person copies it.
+  cx.elapse(30000);
+  cx.clipboard = 'The second one.';
   cx.elapse(250);
+  assert.equal(v.quote.chip?.kind, 'offer');
+  assert.deepEqual(chipWords(t), ['Quote']);
+  // Not for ever: a minute after a selection nothing looks at the clipboard any more.
+  cx.clipboard = 'old';
+  drag(t);
+  cx.elapse(61000);
   assert.equal(cx.every().length, clocks);
+  cx.clipboard = 'The second one.';
+  cx.elapse(1000);
+  assert.equal(v.quote.chip, null);
+  // The key still quotes it: it was copied after the selection, from the message.
+  keysOn('pane', 'linux')
+    .find(k => k.keystroke === 'ctrl-q')
+    .run(v, cx);
+  assert.equal(v.composer.text(), '> The second one.\n\n');
 });
 
 test('quote: the button goes too, and what was copied is still quoted by the key', async () => {
@@ -474,6 +534,10 @@ test('quote: the button stands by the pointer, inside the view', async () => {
   assert.ok(right.left + 190 <= 800 - 16, `inside the view: ${right.left}`);
   const top = placed({ x: 5, y: 101 });
   assert.ok(top.left >= 8 && top.top >= 6);
+  // A drag that went up selected what is under the pointer: the button goes over it.
+  press(t, 'msg_1:0', { x: 300, y: 400 });
+  release(t, 'msg_1:0', { x: 200, y: 300 });
+  assert.deepEqual(v.quote.chip.at, { left: 208, top: 164 });
   // With no word yet on where the view is, it stands over the end.
   v.viewBox = null;
   assert.equal(placed({ x: 300, y: 260 }), null);

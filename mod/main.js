@@ -923,6 +923,7 @@ export default class MyClaude extends View {
         show: f.show,
       })),
       sheet: this.sheet?.what ?? null,
+      quote: this.quote.report(),
       keyboard: this.hasKeyboard(),
       // Which of the pane's own places has it: the box, a card, a sheet, the pane itself.
       focus: {

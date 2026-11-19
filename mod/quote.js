@@ -20,7 +20,11 @@
 //   root, and the selection stays drawn;
 // - what the pane draws itself (a fenced block, the person's own message, a tool's
 //   output) takes no selection at all. A selection drawn across a fenced block leaves
-//   the block out of what is copied.
+//   the block out of what is copied;
+// - a drag that begins outside the kit's text (on a fenced block, beside the lines)
+//   still draws a selection in the text it passes, but the copy key copies nothing
+//   then: the keyboard went to the pane, not to the text. Only a press on the text
+//   itself begins a selection that can be copied.
 //
 // So the pane cannot read a selection and cannot make the copy. What it can do: see
 // that a drag (or a double click) ended in a message, and read the clipboard. The
@@ -166,8 +170,9 @@ export class Known {
 export const NOTHING =
   'Nothing was copied from the conversation. Select text in a message and copy it first.';
 const DRAG = 4; // px between press and release that make a drag
-const TICK = 250; // ms between two looks at the clipboard while the hint is up
+const TICK = 250; // ms between two looks at the clipboard after a selection
 const LASTS = { hint: 8000, offer: 30000, said: 2500 }; // ms each stays by itself
+const WAITS = 60000; // ms a selection's copy is waited for: the button comes after the hint went, too
 const LONG = 12; // a quote of more lines says how many it has: the box shows 14
 const SPAN = 60; // rows a selection is looked for in, at most
 const CHIP_H = 26;
@@ -179,14 +184,17 @@ export const copyKey = () =>
   appWindow()?.platform === 'macos' ? 'Cmd+C' : 'Ctrl+C';
 
 // Where the chip goes for a release at `point` (the window's px), in a view whose box
-// is `box`: under the pointer and a little right, over it near the bottom, inside the
-// view at the right edge. Null without a box: the chip then stands over the end.
-export function chipAt(point, box, wide) {
+// is `box`: a little right of the pointer and under it, or over it (`above`: the drag
+// went up, and what it selected is under the pointer; and at the view's bottom), inside
+// the view at every edge. Null without a box: the chip then stands over the end.
+export function chipAt(point, box, wide, above = false) {
   if (!point || !box) return null;
   const x = point.x - box.x;
   const y = point.y - box.y;
   const under = y + 14;
-  const top = under + CHIP_H + 6 <= box.height ? under : y - CHIP_H - 10;
+  const over = y - CHIP_H - 10;
+  const fits = top => top >= 6 && top + CHIP_H + 6 <= box.height;
+  const top = above ? (fits(over) ? over : under) : fits(under) ? under : over;
   return {
     left: Math.round(
       Math.max(8, Math.min(x + 8, box.width - wide - SCROLLBAR - 8))
@@ -200,8 +208,10 @@ export class Quote {
     this.v = v;
     this.known = new Known();
     this.row = null; // the row a press or a release was over, until the pane heard the event
+    this.text = false; // and whether the press was on the kit's own text
     this.down = null; // the press a selection may begin with: { row, x, y, count }
     this.chip = null; // what floats over the rows: { kind, at, since, draft, lines, text }
+    this.wait = null; // the selection whose copy is waited for: { at, since, draft }
     this.clock = null;
   }
 
@@ -210,10 +220,17 @@ export class Quote {
     this.row = row ?? null;
   }
 
+  // A press on a text drawn from markdown (the kit's, which takes the keyboard for its
+  // selection): heard before the row's box.
+  onText() {
+    this.text = true;
+  }
+
   // A press in the transcript: what floats there goes, and a selection may begin.
   pressed(e, cx) {
-    const row = this.row;
+    const row = this.text ? this.row : null;
     this.row = null;
+    this.text = false;
     this.away(cx);
     const at = e?.position;
     this.down =
@@ -233,11 +250,15 @@ export class Quote {
     const moved = Math.hypot(at.x - down.x, at.y - down.y);
     if (moved < DRAG && down.count < 2 && !e.modifiers?.shift) return;
     const forward = at.y >= down.y;
-    this.known.selected({
-      source: () => this.prose(down.row, to, forward),
-      clip: cx.read_from_clipboard?.(),
-    });
-    this.show({ kind: 'hint', at: chipAt(at, this.v.viewBox, WIDE.hint) }, cx);
+    // (Read now: what is written later was not there to select. Rows with no text of
+    // the kit's (the person's own message, a tool's output) take no selection, and the
+    // pane says nothing of one.)
+    const source = this.prose(down.row, to, forward);
+    if (!source.trim()) return;
+    this.known.selected({ source: () => source, clip: cx.read_from_clipboard?.() });
+    const place = chipAt(at, this.v.viewBox, WIDE.hint, !forward);
+    this.wait = { at: place, since: Date.now(), draft: this.v.composer.text() };
+    this.show({ kind: 'hint', at: place }, cx);
   }
 
   // What the kit can select in the rows from one to another, as it was written: the
@@ -279,6 +300,18 @@ export class Quote {
     return out.join('\n\n');
   }
 
+  // For the `stats` command: what floats, and what is known of the clipboard.
+  report() {
+    const { sel, copy } = this.known;
+    return {
+      chip: this.chip && { ...this.chip, draft: undefined },
+      selected: sel && { base: sel.base.slice(0, 80), refused: sel.refused?.slice(0, 80) ?? null },
+      copy: copy?.slice(0, 80) ?? null,
+      waiting: Boolean(this.wait),
+      watching: Boolean(this.clock),
+    };
+  }
+
   // One of the pane's own Copy buttons (main.js `copy`).
   copied(text) {
     this.known.copied(text);
@@ -292,12 +325,15 @@ export class Quote {
 
   // A word over the end of the transcript, for a moment.
   say(text, cx) {
+    this.wait = null;
     this.show({ kind: 'said', text, at: null }, cx);
   }
 
-  // What floats goes: a press or a scroll in the transcript, Esc, a key typed in the
-  // box, its own time. True when something went. Its clock goes with it.
+  // The person went on to something else (a press or a scroll in the transcript, Esc,
+  // a quote): what floats goes, and no copy is waited for any more. True when
+  // something went.
   away(cx) {
+    this.wait = null;
     this.clock?.cancel();
     this.clock = null;
     if (!this.chip) return false;
@@ -306,24 +342,31 @@ export class Quote {
     return true;
   }
 
-  // While the hint is up: has the person copied the selection? (The pane is drawn
-  // again only when what floats changes.)
+  // After a selection: has the person copied it? Then the button comes, where the
+  // hint was (the hint itself goes after a moment; the copy may come later). A key
+  // typed in the box ends both. The pane is drawn again only when what floats changes.
   tick(cx) {
+    const now = Date.now();
+    const draft = this.v.composer.text();
     const chip = this.chip;
-    if (!chip) return void this.away(cx);
-    const typed = chip.kind !== 'said' && this.v.composer.text() !== chip.draft;
-    if (typed || Date.now() - chip.since > LASTS[chip.kind])
-      return void this.away(cx);
-    if (chip.kind !== 'hint') return;
-    const text = this.known.offer(cx.read_from_clipboard?.());
-    if (!text) return;
-    this.chip = {
-      ...chip,
-      kind: 'offer',
-      lines: quoteLines(text),
-      since: Date.now(),
-    };
-    cx.notify();
+    if (chip && ((chip.kind !== 'said' && draft !== chip.draft) || now - chip.since > LASTS[chip.kind])) {
+      this.chip = null;
+      cx.notify();
+    }
+    const wait = this.wait;
+    if (wait && (draft !== wait.draft || now - wait.since > WAITS)) this.wait = null;
+    else if (wait) {
+      const text = this.known.offer(cx.read_from_clipboard?.());
+      if (text) {
+        this.wait = null;
+        this.chip = { kind: 'offer', at: wait.at, lines: quoteLines(text), since: now, draft };
+        cx.notify();
+      }
+    }
+    if (!this.chip && !this.wait) {
+      this.clock?.cancel();
+      this.clock = null;
+    }
   }
 }
 

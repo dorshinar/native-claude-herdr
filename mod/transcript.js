@@ -230,6 +230,9 @@ function markdown(v, id, text, color) {
     .text_size(SIZE.text)
     .text_color(color ?? v.t.foreground)
     .when(Boolean(v.prose), el => el.font_family(v.prose))
+    // A press on the kit's own text is where a selection that can be copied begins
+    // (quote.js): said here, before the row's box and the pane hear the press.
+    .on_mouse_down('left', () => v.quote.onText())
     .child(
       prose(v, id, text)
     );

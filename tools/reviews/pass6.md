@@ -39,8 +39,8 @@
   2026-11-19 the machine's memory guard ended one of his conversations and six of his
   terminals while five agents ran full test runs. So: ONE thing at a time, in the
   foreground. Do not run the whole `tools/test.sh` unless your lens is the tests lens
-  (and then once); `tools/test.sh node <files>` or `python3 -m unittest test.<module>`
-  for what you need. To try a break of the code, copy the whole repo ONCE to a folder of
+  (and then once); `tools/test.sh node <files>` or
+  `python3 -m unittest discover -s test -p 'test_x.py'` for what you need. To try a break of the code, copy the whole repo ONCE to a folder of
   your own under `/tmp` (`cp -a`, the whole tree: one test reads `MORNING.md`), make one
   break at a time there, run the one test file that should catch it, undo it. No harness
   that runs breaks side by side, no background jobs, no loops that wait on a pid, no

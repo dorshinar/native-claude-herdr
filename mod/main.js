@@ -35,6 +35,7 @@ import {
 } from 'herdr';
 
 import { Agent } from './agent.js';
+import { byAge, standIns } from './agentlists.js';
 import { Asks, askCard } from './asks.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
 import { Composer } from './composer.js';
@@ -66,6 +67,7 @@ import { Quote, quoteChip } from './quote.js';
 import { Opens, Rows } from './rowviews.js';
 import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
+import { bare, machineOf } from './standin.js';
 import { closeSheet, openSheet, sheetTick, sheetVeil } from './sheet.js';
 import { frameCalls, recentRows, userBubble } from './transcript.js';
 import {
@@ -379,7 +381,8 @@ export default class MyClaude extends View {
     // took a newer tab out of it, and after the app's next start that tab's pane made
     // up a new conversation). One is made up only where nothing is kept, and kept at
     // once.
-    const told = tabRecord(tab);
+    const kept = tabRecord(tab);
+    const told = kept?.slot ? kept : this.standsFor(tab, space);
     const known = told?.slot
       ? {
           slot: told.slot,
@@ -391,8 +394,29 @@ export default class MyClaude extends View {
           cwd: p.cwd ?? startFolder(space, tab, panes()),
           machine: p.machine ?? space?.machine ?? null,
         };
-    if (!told?.slot) keepTabRecord(tab, known);
+    if (!kept?.slot) keepTabRecord(tab, known);
     return { ...known, ...p, slot: known.slot, tab };
+  }
+
+  // What the stand-in of the tab's pane says of its conversation, for a tab nothing is
+  // kept of (the app's own storage lost records: see kept.js). The stand-in is a terminal
+  // that outlives the app: it carries its pane's id and the conversation's name
+  // (agentlists.js), and it was started in the conversation's folder. Only a name of
+  // identity's own make is taken: a pane with props goes by its own.
+  standsFor(tab, space) {
+    const all = panes();
+    const mine = new Set(
+      all.filter(x => x.mod === MOD && x.tab === tab).map(x => bare(x.pane))
+    );
+    const found = standIns({ machine: machineOf(tab) })
+      .filter(s => mine.has(s.pane) && /^p[0-9a-f]{12}$/.test(s.slot ?? ''))
+      .sort(byAge)[0];
+    if (!found) return null;
+    return {
+      slot: found.slot,
+      cwd: all.find(x => x.terminal === found.address)?.cwd ?? null,
+      machine: space?.machine ?? null,
+    };
   }
 
   async close(cx) {

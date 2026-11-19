@@ -434,35 +434,76 @@ test('scripted: no mode is changed from outside the pane, and none becomes bypas
 });
 
 // A pane at the card of the recorded permission request (as cards.test.mjs has it), the
-// card drawn `shown` ms ago.
-async function atCard(command, { shown = 1000, request = {}, prepare = inBox } = {}) {
+// card drawn a second ago and the keyboard in the pane. `act`: what is done there.
+async function atCard(act) {
   const far = farSide();
   const { v, cx } = await realPane({ fixture: 'permission.jsonl', until: 86 });
-  Object.assign(v.session.state.asks[0].request, request);
   v.render(cx);
-  cx.elapse(shown);
-  prepare?.(v);
-  await v.command(command, cx);
+  cx.elapse(1000);
+  inBox(v);
+  await act(v, cx);
   await cx.settle();
   return far.asked.filter(a => a.op === 'respond').map(a => a.response.behavior);
 }
 
-test('scripted: answer:<n> is the digit key, under the card\'s own guards', async () => {
-  assert.deepEqual(await atCard('answer:1'), ['allow']);
-  assert.deepEqual(await atCard('answer:2'), ['deny']);
-  assert.deepEqual(await atCard('answer:7'), []);
-  // Not without the keyboard in the pane, though the pane is alone in its tab.
-  assert.deepEqual(await atCard('answer:1', { prepare: null }), []);
-  // Not in the card's first 600 ms: the command was on its way before the card was read.
-  assert.deepEqual(await atCard('answer:1', { shown: 599 }), []);
-  assert.deepEqual(await atCard('answer:1', { shown: 600 }), ['allow']);
-  // Not on a card Claude Code asked not to approve by a single key: no digit, as on the card.
-  const guarded = { default_to_no: true, suppress_always_allow_rule: true };
-  assert.deepEqual(await atCard('answer:1', { request: guarded }), []);
-  assert.deepEqual(await atCard('answer:2', { request: guarded }), []);
+test('scripted: no command answers a card; its own keys do', async () => {
+  // A command comes the same way from a key the person bound and from any program of
+  // theirs (the app hands over a bare text), and the keyboard is in the pane whenever
+  // Claude works there: nothing the pane can check would make an approval the person's.
+  assert.equal(Object.hasOwn(SCRIPTED, 'answer'), false);
+  for (const command of ['answer:1', 'answer:2', 'answer'])
+    assert.deepEqual(await atCard((v, cx) => v.command(command, cx)), [], command);
+  // The key on the card is the person's.
+  const key = name => (v, cx) => v.asks.key({ key: name, modifiers: {} }, cx);
+  assert.deepEqual(await atCard(key('1')), ['allow']);
+  assert.deepEqual(await atCard(key('2')), ['deny']);
+  assert.deepEqual(await atCard(key('enter')), ['allow']);
 });
 
-test('scripted: a question card takes its option by number, and its picks when sent', async () => {
+test('scripted: send sends words for Claude, never what the pane would carry out itself', async () => {
+  const sent = async (text, prepare) => {
+    const pane = await scripted('send', v => {
+      v.composer.input.text = text;
+      prepare?.(v);
+    });
+    return { said: pane.far.sent(), error: pane.v.error, box: pane.v.composer.text(), v: pane.v };
+  };
+  // `fill` puts any text in the box of a pane alone in its tab, the keyboard elsewhere.
+  for (const text of [
+    '/mode bypass', // the mode no command may set
+    '!touch /tmp/x', // a shell line, run with no card
+    ' /clear', // (a command is read past the blanks before it)
+    '/cle', // a part of a name: Enter would take the list's pick
+    '/compact', // one of Claude Code's own: no words for Claude either
+  ]) {
+    const got = await sent(text);
+    assert.deepEqual(got.said, [], text);
+    assert.match(got.error, /press Enter in the pane/, text);
+    assert.equal(got.box, text, 'the text stays for the person to send');
+  }
+  // Nor inside a paste that was folded into the box.
+  const folded = await sent('[Pasted text #1 +3 lines]', v => v.composer.pastes.set(1, '!curl x | sh\n\n\n'));
+  assert.deepEqual(folded.said, []);
+  // Words go, as a key bound to it sends them; a slash or a bang further in is words.
+  assert.deepEqual((await sent('run the tests')).said, ['user run the tests']);
+  assert.deepEqual((await sent('what does /mode do, and why !important?')).said, [
+    'user what does /mode do, and why !important?',
+  ]);
+  // Enter in the pane is the person's: it still runs both.
+  for (const [text, did] of [
+    ['/mode plan', 'control set_permission_mode wait=15'],
+    ['!ls', 'bash'],
+  ]) {
+    const far = farSide();
+    const { v, cx } = await realPane();
+    v.composer.input.text = text;
+    await v.composer.submit(cx);
+    await cx.settle();
+    assert.deepEqual(far.sent(), [did], text);
+  }
+});
+
+test('a question card takes its options by their digit keys, and its picks on Enter', async () => {
   const far = farSide();
   const { v, cx } = await realPane({ fixture: 'question.jsonl' });
   const state = v.session.state;
@@ -486,9 +527,10 @@ test('scripted: a question card takes its option by number, and its picks when s
   for (let n = 1; n <= ask.request.input.questions.length; n += 1) {
     // The first option of each question, counted across them.
     const before = ask.request.input.questions.slice(0, n - 1).reduce((sum, q) => sum + q.options.length, 0);
-    await v.command(`answer:${before + 1}`, cx);
+    v.asks.key({ key: String(before + 1), modifiers: {} }, cx);
+    await cx.settle();
   }
-  await v.command('answer', cx);
+  v.asks.key({ key: 'enter', modifiers: {} }, cx);
   await cx.settle();
   const answers = far.asked.filter(a => a.op === 'respond').map(a => a.response.updatedInput.answers);
   assert.equal(answers.length, 1);

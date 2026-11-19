@@ -498,12 +498,17 @@ export function terminalOnly(name, account) {
 
 // run(v, arg, cx): `arg` is what follows the colon, null without one. A command reaches
 // every native pane of the tab being shown, and a key the person bound in keys.json comes
-// the same way as one sent with `herdr-app do`: the pane cannot tell them apart. So:
+// the same way as one sent with `herdr-app do`: the app hands a mod the bare text
+// (`nextCommand()`), and nothing tells the two apart. So:
 //   one(…)    what changes, sends or ends something is carried out by one pane: the one
 //             alone in its tab, or the one with the keyboard (`aloneOrFocused`);
-//   keyed(…)  what only the person's own key may do (an answer to a card, another mode) is
-//             carried out only with the keyboard in this pane (`hasKeyboard`), as a key
-//             pressed there would be, and under the same guards as that key.
+//   keyed(…)  another mode is set only with the keyboard in this pane (`hasKeyboard`),
+//             as a key pressed there would be.
+// Both are against accidents: a key that was meant for another pane. Neither is a wall
+// against a program of the same person, which can send any command here and can start
+// anything without this pane (`herdr-app do tab.new --argv …`). What a program must not do
+// through the pane is therefore not in the table at all: no command answers a card (a card
+// is answered by its own keys and buttons), and `send` sends words for Claude only.
 const one = run => (v, arg, cx) =>
   v.aloneOrFocused() ? run(v, arg, cx) : undefined;
 const keyed = run => (v, arg, cx) =>
@@ -521,7 +526,15 @@ export const SCRIPTED = {
   // which takes it only just after a jump to this pane, or in the pane that has the keyboard).
   typed: (v, text, cx) =>
     text === null ? undefined : void v.agent.typed(text, cx),
-  send: one((v, _arg, cx) => v.composer.submit(cx)),
+  // send: the box's words, to Claude. A text the pane would carry out itself (a "/"
+  // command, a "!" shell line) goes by Enter in the pane only: `fill` puts any text in
+  // the box, and sent from here "/mode bypass" would set the mode no command may set,
+  // and a shell line would run with no card.
+  send: one((v, _arg, cx) => {
+    if (v.composer.plain()) return v.composer.submit(cx);
+    v.error = 'Not sent: press Enter in the pane for a command or a shell line';
+    return undefined;
+  }),
   stop: one((v, _arg, cx) => v.stop(cx)),
   new: one((v, _arg, cx) => v.runLocal('clear', '', cx)),
   resume: one((v, _arg, cx) => v.runLocal('resume', '', cx)),
@@ -540,15 +553,6 @@ export const SCRIPTED = {
   attach: one((v, path, cx) =>
     path === null ? undefined : v.composer.attach(path, cx)
   ),
-  // answer:<n>: the nth choice of the card (a question's nth option), as its digit key;
-  // answer: send a question card's picks.
-  answer: keyed((v, n, cx) => {
-    const ask = v.session.state.asks[0];
-    if (!ask) return undefined;
-    if (n === null)
-      return ask.kind === 'question' ? v.asks.submitQuestions(ask, cx) : undefined;
-    return v.asks.digit(ask, Number(n), cx);
-  }),
   // open:<id>: a row unfolded.
   open: (v, id) => (id === null ? undefined : void v.open.set(id, true)),
   // sheet:<name>: one of the pane's commands, by name.

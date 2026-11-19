@@ -1222,7 +1222,7 @@ export class Asks {
       cx.spawn(async cx => this.submitQuestions(ask, cx));
   }
 
-  // The digit of a choice: the key on the card, or a scripted `answer:<n>`. Not in the
+  // The digit of a choice, pressed on the card (no command answers one). Not in the
   // card's first moment, not on a form (its fields are its answer), and no approval where
   // Claude Code asked that a single key does not give one.
   digit(ask, n, cx) {

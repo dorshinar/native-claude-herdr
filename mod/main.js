@@ -12,7 +12,7 @@ import { h_flex, v_flex, ScrollHandle } from 'gpui-base';
 //
 // Commands (keys.json: "<key>": "my-claude.<command>"; they reach the shown panes) are the
 // SCRIPTED table of commands.js: focus, send, stop, new, resume, mode, bottom, paste,
-// fill:<text>, attach:<path>, answer:<n>, open:<id>, sheet:<name>, scroll:…, details,
+// fill:<text>, attach:<path>, open:<id>, sheet:<name>, scroll:…, details,
 // file:<path>, stats, usage:<path>, find, find:<text>, history, history:<text>.
 // The slash commands the pane answers itself are the COMMANDS table there.
 import { View, div } from 'gpui-kit';

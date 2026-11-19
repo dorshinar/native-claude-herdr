@@ -704,6 +704,14 @@ export class Composer {
 
   // -- sending --------------------------------------------------------------------------------
 
+  // Whether the box holds words for Claude, and nothing the pane would carry out itself
+  // on Enter: no "/" command (a part of a name is completed from the list), no "!" shell
+  // line, in what is typed or in a paste folded into it.
+  plain() {
+    const said = expandPastes(this.text(), this.pastes).trimStart();
+    return !said.startsWith('/') && !said.startsWith('!');
+  }
+
   // Enter. Whatever goes wrong here is said in the box's own line, never lost.
   async submit(cx) {
     // While earlier prompts are searched, "send" picks one: the draft underneath is not

@@ -98,6 +98,16 @@ class ALoopsWakeUpThatWentWithItsClaudeCode(unittest.TestCase):
         back = read_back(d)
         self.assertEqual((back.count("b loop_lost"), back.index("b loop_lost") < back.index("b history_end")), (1, True))
 
+    def test_a_daemon_that_is_stopped_says_it_before_its_own_last_word(self):
+        # (/exit, a day unread, a newer build once the loop's time has passed: the
+        # conversation sleeps, and its pane says why the loop will not wake it.)
+        with tb.Served("d10v1s") as d:
+            due = bridge.now_ms() + 20 * MIN
+            d.on_message(t7.call("ScheduleWakeup", "toolu_w1", delaySeconds=1200, prompt="/loop check"))
+            d.on_message(t7.answered("toolu_w1", {"scheduledFor": due, "clampedDelaySeconds": 1200}))
+            self.assertEqual(bridge.talk("d10v1s", {"op": "stop", "wait": True}, timeout=20)["ok"], True)
+        self.assertEqual((tb.kinds(d)[-3:], lost(d)), (["exit", "loop_lost", "bridge_exit"], [{"due": due, "prompt": "/loop check"}]))
+
     def test_the_daemon_that_comes_next_reads_it_from_the_log_and_does_not_say_it_anew(self):
         talk, due = self.looping("d10v1c")
         self.restart(talk.d)

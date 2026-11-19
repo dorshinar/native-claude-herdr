@@ -1636,6 +1636,7 @@ class Daemon:
         self.status_text = None
         self.status_lock = threading.Lock()
         self.branch = None
+        self.said_last = False  # "bridge_exit" is written: nothing is noted after it
         self.status_waiting = None  # asked for before the settings were known
         self.settings_known = False
         self.up = threading.Event()  # set once claude was started, or could not be
@@ -1698,6 +1699,10 @@ class Daemon:
             pass
 
     def note(self, kind, **data):
+        # The daemon's last word is its last line: a thread that ends late (the branch
+        # asked of git, a status line) adds nothing after it.
+        if self.said_last:
+            return
         data["type"] = kind
         self.log.append("b", data)
 
@@ -3067,6 +3072,7 @@ class Daemon:
         self.put_down()
         self.state = "stopped"
         self.note("bridge_exit")
+        self.said_last = True
         self.save()
         try:
             server.close()

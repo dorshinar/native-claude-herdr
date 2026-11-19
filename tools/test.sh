@@ -1,6 +1,8 @@
 #!/bin/sh
 # Everything that must pass before a change goes anywhere: the lint, the node tests (a
-# test that hangs is ended after 30 s instead of staying for ever) and the python tests.
+# test that hangs is ended after 30 s instead of staying for ever) and the python tests
+# (a run that hangs ends itself after five minutes, or MC_TEST_LIMIT_S seconds, and says
+# where each thread stood: see the top of test/test_bridge.py).
 #
 #   tools/test.sh            all three
 #   tools/test.sh node [files…]   |   tools/test.sh py   |   tools/test.sh lint
@@ -26,5 +28,5 @@ case "$what" in
     fi
     if py_tests > "$out" 2>&1; then tail -3 "$out"; else tail -30 "$out"; exit 1; fi
     ;;
-  *) sed -n '2,7p' "$0"; exit 2 ;;
+  *) sed -n '2,8p' "$0"; exit 2 ;;
 esac

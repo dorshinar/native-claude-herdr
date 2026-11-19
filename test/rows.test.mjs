@@ -1,4 +1,4 @@
-// node --test test/
+// tools/test.sh node  (node --test with a time limit: a test that hangs is ended)
 // What each kind of row says, against calls recorded from real sessions (fixtures/rows,
 // todos, denied, logged-out-turn) and against states built from the protocol's schemas
 // (fixtures/plugin-ui, auth, logged-out, limits: tools/mkstates.py).

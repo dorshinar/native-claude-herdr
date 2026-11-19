@@ -212,14 +212,26 @@ fixed with a test that fails without the fix (node tests 264 → 520, python 19 
 
 Eleven reviewers again, on the merged second-pass fixes; about 110 findings so far, fixed
 as before (a test that fails without the fix). One of them broke 531 single lines of the
-code in a copy to see which the tests would not notice (167 then; tests are being added).
+code in a copy to see which the tests would not notice: 167 then, 126 of those caught
+now (node tests 520 → 755, python 129 → 225).
 
 - **Each row is a view of its own.** A frame of the pane on a conversation of 40 diffs
   takes 2 ms instead of 24, an idle one 1 instead of 13: a row is drawn again only when it
   changed. (A day's worth of this had a bug only a newly opened pane showed: rows stayed
   as first drawn. Found in the sandbox, fixed, tested; the Mac never had that build.)
+- **Long rows stay fast.** A row draws only so much unasked: an agent with fifteen open
+  edits, or an answer of twenty code blocks, shows the newest whole and "Show N more
+  lines" on the rest. A picture in a tool's result (a screenshot Claude read) shows.
 - **One pager.** A long command on a card and a long block in a row page the same way, in
   the same words; a card stays inside the pane, its buttons on screen.
+- **The card shows what you approve, part two.** One endless line is drawn as marked rows
+  with its end in reach; a call that runs outside the sandbox, in the background, or
+  replaces every occurrence says so on the card; a file's whole path is named. A plain
+  yes sends the call back as Claude Code asked it (no copy of its input). A card and its
+  box scroll in a short pane, the buttons stay on screen.
+- **Keys.** A digit typed in the box is a letter, not an answer (see the top of this
+  file). A key held down answers nothing: not the Enter that sent a message and is still
+  down when a card or the trust question appears, not a digit that repeats.
 - **Trust.** "Trust and start" tells Claude Code in a short start of its own, so the
   project's servers and plugins are there in the first conversation; that start runs none
   of the project's servers or hooks itself.
@@ -228,6 +240,8 @@ code in a copy to see which the tests would not notice (167 then; tests are bein
   with its attachments; mode and model no longer flicker on quick presses; a pane told to
   resume asks first and starts nothing by itself; nothing starts beside a terminal's
   Claude Code.
+- **Sleep.** A daemon that was frozen (the machine slept, or SIGSTOP) is no longer ended by
+  the next pane that opens: it goes on where it was, a question still waiting.
 - **The daemon.** Claude's own commands cannot reach it even through a child left running
   (Linux); git is run with hooks, fsmonitor and fetching off, and not at all in a folder
   nobody trusted; a conversation copied with /fork stays the copy across a restart.

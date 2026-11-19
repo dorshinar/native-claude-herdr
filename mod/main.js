@@ -76,9 +76,6 @@ import { VERBS, verbFor } from './verbs.js';
 
 const MOD_NAME = 'my-claude';
 const BUDGET_MS = 22; // of a frame's time for the transcript's rows
-// Each row is drawn by a view of its own, which the kit asks again only when the row
-// changed (rowviews.js). Off: the pane describes every row at every frame, as it did.
-const ROW_VIEWS = true;
 const SCROLLBAR = 16; // px at the right edge of the scroll area that are its scrollbar
 // How often a sleeping pane in view asks whether its conversation was woken elsewhere:
 // each time is one process started on Claude's machine (two a minute at most).
@@ -113,6 +110,7 @@ export default class MyClaude extends View {
     this.rows = new Rows(this, BUDGET_MS); // the rows' own views
     this.cache = new Map();
     this.tall = new Map(); // how tall the layout made a page of a long block (transcript.js `inPages`)
+    this.pictures = new Map(); // what is known of each picture on Claude's machine, by its path (`imagePath`)
     this.copied = null;
     this.pos = new Scroll(); // which rows are drawn and whether the view follows the end
     this.scroll = ScrollHandle.new();
@@ -185,6 +183,19 @@ export default class MyClaude extends View {
     if (p.fixture) cx.spawn(async cx => this.loadFixture(p.fixture, cx));
     else cx.spawn(async cx => this.session.run(cx));
     cx.timer.every(250, cx => {
+      // A frame that began and did not come to its end: the kit cut it short (a view has
+      // about 50 ms, and the first frame under load can take longer; no `finally` of it
+      // runs). The app then says "This view could not be re-rendered" over a pane that
+      // may be blank, and nothing in the frame asked for another: it stayed so until
+      // something else drew it. It is drawn again, with fewer rows, three times at most.
+      if (this.framing) {
+        this.framing = false;
+        this.cutFrames = (this.cutFrames ?? 0) + 1;
+        if (this.cutFrames <= 3) {
+          this.pos.tighten();
+          cx.notify();
+        }
+      }
       if (this.refreshes?.length) {
         this.refreshAt = (this.refreshAt ?? 0) + 250;
         if (this.refreshAt >= this.refreshes[0]) {
@@ -1315,29 +1326,40 @@ export default class MyClaude extends View {
     openSheet(this, 'file', { path: abs, line: line ?? null }, cx);
   }
 
-  // Where a message's picture can be drawn from: its copy in the app's home.
+  // Where a picture can be drawn from: its copy in the app's home.
+  // What is known of one (its copy, a read on its way, how often that failed) is kept
+  // here by its path, not on `img`: a tool's result names its pictures anew at every
+  // frame (tools.js `resultImages`), and each frame then started a read of its own,
+  // whose answer asked for the next frame, without end and without ever drawing it.
   imagePath(img) {
     if (!img) return null;
     if (img.local) return img.local;
-    if (!img.path || img.failed || this.p.fixture) return null;
+    if (!img.path || this.p.fixture) return null;
+    let known = this.pictures.get(img.path);
+    if (!known) this.pictures.set(img.path, (known = { local: null, fetching: false, tries: 0, after: 0 }));
+    if (known.local) return known.local;
     // (Never from a row's own view: what its call starts ends with the view.)
-    if (!img.fetching && !this.rows.inView) {
-      // Under the session's deadline: a read the app dropped would leave the picture
-      // "on its way" for good. One that failed is tried again at a later frame, twice.
-      img.fetching = this.session
-        .guard(fetchBlob(this.session.machine, img.path), 70000, 'reading a picture')
-        .then(
-          local => {
-            img.local = local;
-            this.refreshSoon();
-          },
-          () => {
-            img.tries = (img.tries ?? 0) + 1;
-            if (img.tries >= 3) img.failed = true;
-            else img.fetching = null;
-          }
-        );
-    }
+    if (known.fetching || known.tries >= 3 || Date.now() < known.after || this.rows.inView)
+      return null;
+    // Under the session's deadline: a read the app dropped would leave the picture
+    // "on its way" for good. One that failed is tried again at a frame a while later,
+    // twice: three reads of a picture that is gone, however many frames are drawn.
+    known.fetching = true;
+    this.session
+      .guard(fetchBlob(this.session.machine, img.path), 70000, 'reading a picture')
+      .then(
+        local => {
+          known.local = local;
+          this.refreshSoon();
+        },
+        () => {
+          known.tries += 1;
+          known.after = Date.now() + 5000 * known.tries;
+        }
+      )
+      .then(() => {
+        known.fetching = false;
+      });
     return null;
   }
 
@@ -1861,6 +1883,7 @@ export default class MyClaude extends View {
   }
 
   render(cx) {
+    this.framing = this.ready; // until this frame's last line (see the pane's clock)
     const t = colors(theme());
     this.t = t;
     this.font = codeFont();
@@ -1891,15 +1914,17 @@ export default class MyClaude extends View {
     const all = s.items;
     const pos = this.pos;
     const { limit, floor, until } = pos.window(all.length);
-    const views = ROW_VIEWS ? this.rows : null;
-    views?.begin(JSON.stringify(theme()));
+    // Each row is drawn by a view of its own, which the kit asks again only when the row
+    // changed (rowviews.js).
+    const views = this.rows;
+    views.begin(JSON.stringify(theme()));
     const view = recentRows(this, until < all.length ? all.slice(0, until) : all, {
       limit,
       budget: BUDGET_MS,
       floor,
       views,
     });
-    views?.end(cx);
+    views.end(cx);
     const rows = view.elements;
     const from = view.from;
     // A frame its time cut short is given a few more: what the rows derive is kept, so the
@@ -2103,6 +2128,8 @@ export default class MyClaude extends View {
     if (this.perf.render > 36) pos.tighten();
     this.perf.worst = Math.max(this.perf.worst, this.perf.render);
     this.perf.frames += 1;
+    this.framing = false;
+    this.cutFrames = 0;
     return v_flex()
       .id(`${this.key}-root`)
       .size_full()

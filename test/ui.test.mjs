@@ -166,7 +166,7 @@ test('every sheet draws, empty and with a conversation', async () => {
   await mod('sheets');
   await mod('screens');
   const { SHEETS, sheetView, sheetVeil, sheetKey } = await mod('sheet');
-  const { STATES } = await import('./stubs/sheet-data.mjs');
+  const { OPENED, STATES } = await import('./stubs/sheet-data.mjs');
   assert.ok(Object.keys(SHEETS).length >= 25, Object.keys(SHEETS).join(' '));
   const empty = createState();
   const full = createState();
@@ -177,7 +177,7 @@ test('every sheet draws, empty and with a conversation', async () => {
       assert.ok(STATES[what]?.length, `no state with data for the sheet ${what}`);
       for (const own of [...every, ...STATES[what]]) {
         const kept = own.kept ?? {};
-        const v = pane(state, { kept: { [what]: kept }, sheet: { what, pick: 0, ...own, kept } });
+        const v = pane(state, { kept: { [what]: kept }, sheet: { what, pick: 0, ...OPENED[what], ...own, kept } });
         sheetView(v, chain());
         sheetVeil(v, chain());
         // A key the sheet does not know is nothing to it (asked of a sheet as it is opened).

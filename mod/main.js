@@ -430,6 +430,7 @@ export default class MyClaude extends View {
     if (!this.p.fixture) this.lookAgain(looking, cx);
     if (this.sheet) sheetTick(this, cx);
     this.countSeconds(cx);
+    this.stood();
   }
 
   // Whoever is to be rung for had a moment to look first (`changed` notes the alert).
@@ -776,7 +777,24 @@ export default class MyClaude extends View {
     marks.first ??= session.snapshotAt;
     if (session.behind || (session.link !== 'live' && session.link !== 'stopped')) return null;
     marks.end = Date.now();
-    const said = { ...marks, phases: session.phases, bytes: session.offset, lines: session.state.seq };
+    return this.sayOpening();
+  }
+
+  // …and once more when the pane first stands at the conversation's end with nothing
+  // still being put in place (`stood`), or when the person went elsewhere before that
+  // (`away`). Looked at by the pane's clock: to the second.
+  stood() {
+    const marks = this.marks;
+    if (!marks.end || marks.stood || marks.away) return null;
+    if (!this.pos.following) marks.away = Date.now();
+    else if (this.pos.atEnd && this.pos.settled) marks.stood = Date.now();
+    else return null;
+    return this.sayOpening();
+  }
+
+  sayOpening() {
+    const session = this.session;
+    const said = { ...this.marks, phases: session.phases, bytes: session.offset, lines: session.state.seq };
     const folder = `${appHome()}/data/${MOD}`;
     fs.mkdir(folder, { recursive: true })
       .then(() => fs.writeFile(`${folder}/opening-${this.slot}.json`, JSON.stringify(said)))
@@ -2542,6 +2560,8 @@ export default class MyClaude extends View {
     this.font = codeFont();
     this.prose = proseFont(this.p?.font);
     this.lastRender = Date.now();
+    // (How many frames the opening took, for its record.)
+    if (!this.marks.stood && !this.marks.away) this.marks.frames = (this.marks.frames ?? 0) + 1;
     if (!this.ready) {
       this.seen = Date.now();
       this.marks.frame ??= this.seen;

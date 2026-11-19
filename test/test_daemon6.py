@@ -559,5 +559,52 @@ class WhatAConversationReadBackSaysAsItSaidLive(unittest.TestCase):
         self.assertEqual([note["uuid"] for note in tb.notes(talk.d, "for_message")], ["int-1"])
 
 
+class WhatALogThatStartsOverKeeps(unittest.TestCase):
+    """What becomes of each kind of line when the log starts over, where breaking the
+    daemon's code a line at a time left every test passing (found before the lists of
+    what is kept became one table, 4H4)."""
+
+    def test_of_the_panes_requests_only_those_that_say_how_the_session_stands(self):
+        # The model it chose stands (the box names it); a mode asked for, or a Stop,
+        # is over once it was answered (the mode is said anew, as it is).
+        talk = t4.Talk("d6h4a")
+        d, claude = talk.d, talk.claude
+        talk.turn()
+        d.handle({"op": "control", "request": {"subtype": "set_permission_mode", "mode": "plan"}})
+        tb.answer_to(d, claude, "set_permission_mode", {"mode": "plan"})
+        d.handle({"op": "control", "request": {"subtype": "set_model", "model": "haiku"}})
+        tb.answer_to(d, claude, "set_model", {"model": "claude-haiku"})
+        claude.deaf = True
+        d.handle({"op": "interrupt"})
+        tb.answer_to(d, claude, "interrupt", {})
+        talk.says({"type": "system", "subtype": "session_state_changed", "state": "idle"})
+        with t4.quiet():
+            self.assertTrue(d.log_over())
+        asked = [e["d"]["request"]["subtype"] for e in talk.lines() if e["k"] == "u" and e["d"].get("type") == "control_request"]
+        self.assertEqual(asked, ["initialize", "set_model"])
+        answers = [e["d"]["response"]["request_id"] for e in talk.lines() if e["d"].get("type") == "control_response"]
+        self.assertEqual(len(answers), 2)
+
+    def test_the_goal_and_a_limit_that_names_no_window_are_two_subjects(self):
+        talk = t4.Talk("d6h4b")
+        d = talk.d
+        talk.turn()
+        limit = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "utilization": 0.9}}
+        talk.says(limit, t5.GOAL)
+        self.assertEqual([line["type"] for _, line, _ in d.said], ["rate_limit_event", "active_goal"])
+        # The last word on each takes the place of the one before, and of no other.
+        talk.says(dict(limit, rate_limit_info={"status": "rejected"}), t5.LIMIT, dict(t5.GOAL, value=None))
+        self.assertEqual([(line["type"], (line.get("rate_limit_info") or {}).get("status"), line.get("value", "-")) for _, line, _ in d.said],
+                         [("rate_limit_event", "rejected", "-"), ("rate_limit_event", "allowed_warning", "-"), ("active_goal", None, None)])
+
+    def test_a_note_of_the_daemons_that_a_crash_left_half_written_is_passed_over(self):
+        log = os.path.join(tempfile.mkdtemp(prefix="mc-test-log-"), "events.jsonl")
+        with open(log, "wb") as f:
+            f.write(b'{"s":1,"t":1,"k":"b","d":{"out":"half","code":1,"type":"bash_done"')  # (its end is missing)
+            f.write(b'\n{"s":2,"t":2,"k":"b","d":{"uuid":"x","out":"y","code":1,"ms":2,"type":"bash_done"}}\n')
+            f.write(b'{"s":3,"t":3,"k":"b","d":{"out":"half","type":"bash_done","stdout":"it printed')
+        self.assertEqual(bridge.turns_in(log), [("y", {"uuid": "x", "out": "y", "code": 1, "ms": 2, "type": "bash_done"}, 2)])
+
+
 if __name__ == "__main__":
     unittest.main()

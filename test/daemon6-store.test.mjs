@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { apply, applyLines, createState, lastOf } from '../mod/store.js';
+import { apply, applyLines, createState, isBusy, lastOf } from '../mod/store.js';
 
 let seq = 0;
 const put = (state, k, d) =>
@@ -269,4 +269,75 @@ test('a turn that was cut for a message sent now says so when it is read back fr
   put(live, 'c', { ...INTERRUPTED, uuid: 'int2' });
   put(live, 'b', { type: 'for_message', uuid: 'int2' });
   assert.equal(shows(live, 'int:int2'), 'Stopped for the message sent now');
+});
+
+// -- 4P2 (the pane's side) ------------------------------------------------------------------------
+
+const state = word => ({ type: 'system', subtype: 'session_state_changed', state: word });
+const asksFor = id => ({
+  type: 'control_request',
+  request_id: id,
+  request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'make' } },
+});
+const allowed = id => ({
+  type: 'control_response',
+  response: { subtype: 'success', request_id: id, response: { behavior: 'allow' } },
+});
+const DONE = { type: 'result', subtype: 'success', num_turns: 1, duration_api_ms: 10 };
+const stands = s => [s.run.state, isBusy(s)];
+
+// A turn that left an agent running in the background: its `result`, and no `idle`.
+const leftAnAgent = () => {
+  const s = started();
+  put(s, 'u', { type: 'user', uuid: 'u1', text: 'start an agent', images: [], files: [] });
+  put(s, 'c', state('running'));
+  put(s, 'c', stream({ type: 'message_start', message: { id: 'm1' } }));
+  put(s, 'c', DONE);
+  return s;
+};
+
+test("a question of a background agent's, answered after the turn, starts no turn", () => {
+  // Claude Code says `requires_action` for the agent's question and `running` once it is
+  // answered: the agent runs on, the conversation's turn stays over. (The pane said
+  // "Working", with its clock, for as long as the agent took.)
+  const s = leftAnAgent();
+  assert.deepEqual(stands(s), ['idle', false]);
+  put(s, 'c', state('requires_action'));
+  put(s, 'c', asksFor('q1'));
+  assert.deepEqual(stands(s), ['requires_action', true]);
+  put(s, 'u', allowed('q1'));
+  assert.deepEqual(stands(s), ['idle', false]);
+  put(s, 'c', state('running'));
+  assert.deepEqual([...stands(s), s.run.since], ['idle', false, 0]);
+  // The agent is done: Claude Code begins a turn by itself to say so, and then rests.
+  put(s, 'c', { type: 'system', subtype: 'status', status: 'requesting' });
+  assert.deepEqual(stands(s), ['running', true]);
+  put(s, 'c', DONE);
+  put(s, 'c', state('idle'));
+  assert.deepEqual(stands(s), ['idle', false]);
+});
+
+test('a question answered while a turn runs leaves the turn running, as ever', () => {
+  const s = started();
+  put(s, 'u', { type: 'user', uuid: 'u1', text: 'run make', images: [], files: [] });
+  put(s, 'c', state('running'));
+  put(s, 'c', stream({ type: 'message_start', message: { id: 'm1' } }));
+  put(s, 'c', state('requires_action'));
+  put(s, 'c', asksFor('q1'));
+  put(s, 'u', allowed('q1'));
+  assert.deepEqual(stands(s), ['running', true]);
+  put(s, 'c', state('running'));
+  assert.deepEqual(stands(s), ['running', true]);
+});
+
+test('Claude Code that rested and says that it runs has begun a turn, as ever', () => {
+  // (A turn nobody typed: a schedule, a watch that saw something.)
+  const s = leftAnAgent();
+  put(s, 'c', state('idle'));
+  put(s, 'c', state('running'));
+  assert.deepEqual(stands(s), ['running', true]);
+  // And one that has said nothing of its state yet (a log that begins in a turn).
+  const fresh = started();
+  put(fresh, 'c', state('running'));
+  assert.deepEqual(stands(fresh), ['running', true]);
 });

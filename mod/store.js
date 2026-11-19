@@ -60,6 +60,7 @@ export function createState() {
       hook: null, // the hook running now, by name
       exit: null,
       streaming: false,
+      said: null, // Claude Code's own last word of its state (session_state_changed)
       handedOff: null, // where the conversation went on ("terminal"), until it is started here again
       daemonEnded: false, // the daemon wrote its last line: nothing follows in this log
     },
@@ -1210,11 +1211,22 @@ function system(state, d, at) {
           'compact'
         );
       return;
-    case 'session_state_changed':
+    case 'session_state_changed': {
+      // Claude Code's own word of its state. It says `running` again once a question was
+      // answered: with no turn under way that question was an agent's in the background
+      // (asked after the turn's end), the agent goes on, and no turn begins: the pane
+      // said "Working" for as long as the agent took.
+      const was = run.said;
+      run.said = d.state ?? was;
+      if (d.state === 'running' && was === 'requires_action' && !run.since) {
+        if (!state.asks.length) run.state = 'idle';
+        return;
+      }
       run.state = d.state ?? run.state;
       if (d.state === 'idle') end(state);
       else if (d.state === 'running') begin(state, at);
       return;
+    }
     case 'session_title_changed':
       s.title = d.title ?? s.title;
       return;
@@ -1848,8 +1860,10 @@ export function dropAsk(state, id, why, at) {
     touch(tool);
     inLine(state, tool, at);
   }
+  // (With no turn under way the question was an agent's in the background, asked after
+  // the turn: the agent goes on, and the conversation rests.)
   if (!state.asks.length && state.run.state === 'requires_action')
-    state.run.state = 'running';
+    state.run.state = state.run.since ? 'running' : 'idle';
 }
 
 // The log itself closed an ask: its answer was echoed, or Claude Code took it back.
@@ -2165,6 +2179,7 @@ function fromBridge(state, d, at) {
       return;
     case 'spawn':
       run.state = 'starting';
+      run.said = null; // (another Claude Code: it has said nothing of its state yet)
       run.spawnedAt = at; // a sheet that waited for a running Claude Code asks again
       state.settled = {}; // (its daemon may count its requests from the start again)
       run.untrusted = null;

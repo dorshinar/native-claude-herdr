@@ -959,10 +959,11 @@ test('a session that waits for the person is at work until the answer, whatever 
   assert.equal(state.run.state, 'requires_action');
   assert.equal(state.run.since, 0);
   assert.equal(isBusy(state), true);
-  // The answer does: Claude goes on.
+  // The answer ends the waiting. The turn is over by then: the question was one of an
+  // agent in the background, which goes on, and the conversation rests (daemon6-store.test.mjs).
   feed(state, { type: 'control_response', response: { subtype: 'success', request_id: 'a', response: { behavior: 'allow' } } }, 'u');
   assert.deepEqual(state.asks, []);
-  assert.equal(state.run.state, 'running');
+  assert.equal(state.run.state, 'idle');
 });
 
 test('a folder nobody trusted yet: Claude Code was not started, and the state says which folder', () => {

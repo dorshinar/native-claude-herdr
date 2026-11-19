@@ -63,6 +63,27 @@ export function folderArgAt(text, cursor) {
   return found ? { start: cursor - found[1].length, query: found[1], dir: true } : null;
 }
 
+// A folder path being typed, in two: the folder it is in (`head`, as typed, "" for none)
+// and the start of a name there (`last`). `ask`: what lists that folder on the far side
+// (`dirs --prefix`): the folder alone, or with a dot for a name that starts with one
+// (hidden folders are listed only then).
+export function folderParts(typed) {
+  const cut = typed.lastIndexOf('/') + 1;
+  const [head, last] = [typed.slice(0, cut), typed.slice(cut)];
+  return { head, last, ask: last.startsWith('.') ? `${head}.` : head };
+}
+
+// Of such a listing (`items`: "head/name/"), the folders the typed path names: what the
+// far side answers when asked for the typed text itself (bridge.py `cmd_dirs`).
+export function foldersNamed(items, typed, limit = 40) {
+  const { head, last } = folderParts(typed);
+  const low = last.toLowerCase();
+  const found = items
+    .filter(item => item.slice(head.length).toLowerCase().startsWith(low))
+    .slice(0, limit);
+  return typed === '~' || typed === '..' ? [`${typed}/`, ...found] : found;
+}
+
 // The text with that mention completed to `path`, and where the cursor goes. A name with
 // a blank in it is written @"name", the form Claude Code reads as one mention: written
 // bare, a file named `README.md @~/.aws/credentials` would be two, the second read with

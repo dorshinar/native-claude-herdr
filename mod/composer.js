@@ -41,6 +41,8 @@ import {
   foldable,
   insertedChunk,
   folderArgAt,
+  folderParts,
+  foldersNamed,
   ghostFor,
   mentionAt,
   messageOnEnter,
@@ -60,6 +62,8 @@ import { MOD, SIZE, alpha, icon } from './ui.js';
 const ROWS = 8; // rows of a list before it scrolls
 const MAX_ROWS = 14; // rows the box grows to
 const SEARCH_MS = 90; // typing pauses this long before a file search goes out
+const FOLDERS = 1000; // the folders one listing of a folder brings; with that many it may hold more
+const FOLDERS_MS = 60000; // how long such a listing is believed
 const DATA = `data/${MOD}`; // in the app's home: pictures pasted or dropped
 // The key contexts of the box, by where the table of keys says a key is taken (commands.js).
 const CONTEXTS = { box: 'MyClaudeBox', list: 'MyClaudeList' };
@@ -112,6 +116,7 @@ export class Composer {
     this.fileKey = null;
     this.fileItems = [];
     this.fileLists = new Map();
+    this.folderLists = new Map(); // a folder's folders, by the folder (`folderListing`)
     this.fileSeq = 0;
     this.past = null; // walking the prompts typed before: { at, text }
     this.prompts = null;
@@ -425,11 +430,56 @@ export class Composer {
     return this.mode === 'slash' ? this.slash(this.text()) : null;
   }
 
+  // The listing of the folder a typed path is in (after /cd or /add-dir): asked for once,
+  // by one process on Claude's machine, and every key typed after the path's last "/"
+  // looks in the answer here (`foldersNamed`). Asked per key, a path typed at an ordinary
+  // pace started a process for nearly every key.
+  //   { at, items, there }: when it was asked, the folders (null until they come, and
+  //   when they did not), a promise that is over once it is known which.
+  folderListing(typed) {
+    const { ask } = folderParts(typed);
+    const id = `${this.v.cwd ?? ''}|${ask}`;
+    const had = this.folderLists.get(id);
+    if (had && Date.now() - had.at < FOLDERS_MS) return had;
+    const args = ['dirs', '--prefix', ask, '--limit', String(FOLDERS)];
+    if (this.v.cwd) args.push('--cwd', this.v.cwd);
+    const listing = { at: Date.now(), items: null };
+    listing.there = this.session.far(args, 15000).then(got => {
+      listing.items = got.data?.items ?? null;
+      // (No answer: asked again at the next key.)
+      if (!listing.items && this.folderLists.get(id) === listing) this.folderLists.delete(id);
+    });
+    if (this.folderLists.size > 50) this.folderLists.clear();
+    this.folderLists.set(id, listing);
+    return listing;
+  }
+
+  // The folders a typed path names, where a listing that is here says so: null without
+  // one, and for a folder with more folders than a listing brings.
+  foldersKnown(typed) {
+    const { ask } = folderParts(typed);
+    const had = this.folderLists.get(`${this.v.cwd ?? ''}|${ask}`);
+    const whole = had?.items && had.items.length < FOLDERS && Date.now() - had.at < FOLDERS_MS;
+    return whole ? foldersNamed(had.items, typed) : null;
+  }
+
+  // The same once the listing came; a folder too large for one is asked for the typed
+  // text itself, as every folder once was. Null when nothing answered.
+  async folders(typed) {
+    const listing = this.folderListing(typed);
+    await listing.there;
+    if (!listing.items || listing.items.length < FOLDERS)
+      return listing.items && foldersNamed(listing.items, typed);
+    const args = ['dirs', '--prefix', typed, '--limit', '40'];
+    if (this.v.cwd) args.push('--cwd', this.v.cwd);
+    return (await this.session.far(args, 15000)).data?.items ?? null;
+  }
+
   searchFiles(cx) {
     const key = this.fileKey;
     const query = this.mention.query;
     const dir = Boolean(this.mention.dir);
-    const had = this.fileLists.get(key);
+    const had = dir ? this.foldersKnown(query) : this.fileLists.get(key);
     if (had) {
       this.fileItems = had;
       this.listIsDirs = dir;
@@ -444,11 +494,11 @@ export class Composer {
     cx.timer.after(SEARCH_MS, cx => {
       if (seq !== this.fileSeq) return;
       cx.spawn(async cx => {
-        const args = dir
-          ? ['dirs', '--prefix', query, '--limit', '40']
-          : ['files', '--query', query, '--limit', '40'];
+        const args = ['files', '--query', query, '--limit', '40'];
         if (this.v.cwd) args.push('--cwd', this.v.cwd);
-        let items = (await this.session.far(args, 15000)).data?.items ?? null;
+        let items = dir
+          ? await this.folders(query)
+          : ((await this.session.far(args, 15000)).data?.items ?? null);
         if (!items) return;
         // A name that holds a double quote cannot be written as one mention (`applyMention`
         // quotes a name with a blank): it is not offered. (A folder after /cd is no mention.)
@@ -463,7 +513,8 @@ export class Composer {
         if (agents.length)
           items = q.startsWith('ag') ? [...agents, ...items] : [...items.slice(0, 30), ...agents];
         if (this.fileLists.size > 300) this.fileLists.clear();
-        this.fileLists.set(key, items);
+        // (A folder's list is kept by its folder: `folderListing`.)
+        if (!dir) this.fileLists.set(key, items);
         if (this.fileKey !== key) return;
         this.fileItems = items;
         cx.notify();

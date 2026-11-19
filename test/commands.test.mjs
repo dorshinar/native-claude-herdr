@@ -597,6 +597,43 @@ test('scripted: a command for one pane of a tab is not carried out by the others
   }
 });
 
+test('scripted: find and the prompt search open in one pane of a tab, not in each', async () => {
+  const { field } = await import('./stubs/pane.mjs');
+  globalThis.__panes = [
+    { mod: 'my-claude', tab: 'T' },
+    { mod: 'my-claude', tab: 'T' },
+  ];
+  const inTab = v => {
+    v.p.tab = 'T';
+    v.composer.searchInput = field();
+  };
+  const withKeys = v => {
+    inTab(v);
+    v.composer.hasFocus = true;
+  };
+  const did = {
+    find: ({ v }) => (v.find ? 'the bar' : ''),
+    'find:done': ({ v }) => v.find?.query ?? '',
+    history: ({ v }) => (v.composer.search ? 'the search' : ''),
+    'history:deploy': ({ v }) => v.composer.search?.input.text ?? '',
+  };
+  try {
+    for (const [command, read] of Object.entries(did)) {
+      assert.equal(read(await scripted(command, inTab)), '', `${command}: without the keyboard`);
+      assert.notEqual(read(await scripted(command, withKeys)), '', `${command}: with the keyboard`);
+    }
+    // The keyboard itself is another matter: the app sends `focus` to the one pane it
+    // moved onto (pane.go), which is not alone in its tab and has not the keyboard yet.
+    assert.equal((await scripted('focus', inTab)).v.composer.input.focused, true);
+  } finally {
+    globalThis.__panes = [];
+  }
+  // Alone in its tab a pane does both wherever the keyboard is.
+  assert.ok((await scripted('find')).v.find);
+  const alone = await scripted('history', v => (v.composer.searchInput = field()));
+  assert.ok(alone.v.composer.search);
+});
+
 // -- the table itself ------------------------------------------------------------------------------
 
 const { SCRIPTED, TERMINAL_ONLY, commandNamed } = await import('../mod/commands.js');

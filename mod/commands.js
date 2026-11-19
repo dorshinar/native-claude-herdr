@@ -515,6 +515,10 @@ const keyed = run => (v, arg, cx) =>
   v.hasKeyboard() ? run(v, arg, cx) : undefined;
 
 export const SCRIPTED = {
+  // focus: the keyboard into the box. Taken by whichever pane it reaches, alone in its
+  // tab or not: the app sends it to the one pane it moved onto (pane.go), which is not
+  // alone there and has not the keyboard yet. One sent to every pane of a tab ends in
+  // the pane the app has in front.
   focus: v => v.composer.focus(),
   // fill:<text>
   fill: one((v, text, cx) => {
@@ -583,9 +587,9 @@ export const SCRIPTED = {
     openSheet(v, 'usage', state, cx);
   },
   // find, find:<text>, find:next|prev|close
-  find: (v, text, cx) => findCommand(v, text ?? '', cx),
+  find: one((v, text, cx) => findCommand(v, text ?? '', cx)),
   // history, history:<text>: the prompts typed before.
-  history: (v, text, cx) => v.composer.openSearch(cx, text ?? ''),
+  history: one((v, text, cx) => v.composer.openSearch(cx, text ?? '')),
 };
 
 export function runScripted(v, command, cx) {

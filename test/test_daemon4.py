@@ -417,7 +417,7 @@ class TheLogStartsOver(unittest.TestCase):
         # Code never says that it is idle.
         d.handle({"op": "user", "text": "typed ahead", "uuid": "ahead"})
         talk.ends(rests=False)
-        self.assertEqual(d.state, "idle")  # (the daemon's own word for it, from the turn's end)
+        self.assertEqual(d.state, "running")  # (the daemon does not say so either: test_daemon5.py)
         not_now(talk, "a message typed ahead is about to start a turn")
         talk.says({"type": "system", "subtype": "session_state_changed", "state": "idle"})
         # Written a moment ago: Claude Code's file may not have it yet.

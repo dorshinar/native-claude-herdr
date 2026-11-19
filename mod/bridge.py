@@ -1830,6 +1830,7 @@ class Daemon:
         self.reported = None
         self.shells = set()  # the threads that run a "!" command of the person right now
         self.at_rest = False  # Claude Code said that it is idle, and nothing began since
+        self.tells_state = False  # this Claude Code says itself when it works and when it rests
         self.last_said = None  # the uuid of the conversation's last message that the log has
         self.turns = []  # the turns this Claude Code ended well: (the message each ended after, its `result`, when)
 
@@ -1957,6 +1958,7 @@ class Daemon:
         self.elsewhere = None
         self.fresh = not resume  # its file, once there, holds nothing the pane has seen
         self.at_rest = False
+        self.tells_state = False
         self.turns = []  # (the history that is replayed now has no word of them)
         if self.env is None:
             self.env, self.env_from = login_env()
@@ -2630,6 +2632,7 @@ class Daemon:
                         self.opts["mode"] = self.mode
                     changed = True
             elif sub == "session_state_changed":
+                self.tells_state = True
                 self.state = msg.get("state") or self.state
                 if self.state == "idle":
                     self.rested.set()
@@ -2669,7 +2672,12 @@ class Daemon:
             if not sent or not sent.shown:
                 return
         elif t == "result":
-            if self.state != "requires_action":
+            # A turn's end is not rest: a message typed ahead starts the next turn at
+            # once, and Claude Code says `idle` only after the last of them (a daemon that
+            # took itself for idle in between was replaced or put to sleep under the
+            # queued turn, and `hc wait` returned). Claude Code's own word is waited for;
+            # one that says nothing of its state is taken to rest here, as before.
+            if self.state != "requires_action" and not self.tells_state:
                 self.state = "idle"
             self.rested.set()
             # A turn after a rewind: the session's file now ends on the new branch.
@@ -2688,7 +2696,7 @@ class Daemon:
         if t == "control_request":
             name = (msg.get("request") or {}).get("tool_name")
             self.report("blocked", "question" if name == "AskUserQuestion" else "permission")
-        elif t == "result" and not self.pending:
+        elif t == "result" and self.state == "idle":
             self.report("idle")
         elif t == "stream_event" or (t == "system" and msg.get("subtype") == "status" and msg.get("status")):
             if not self.pending:

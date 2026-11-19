@@ -8,10 +8,12 @@ import io
 import json
 import os
 import random
+import re
 import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import warnings
 from contextlib import redirect_stdout
@@ -232,6 +234,99 @@ class ALetterThatMostNamesHold(unittest.TestCase):
                         for limit in (1, 3, 12, 40, 500):
                             self.assertEqual(bridge.search_files(kept, query, limit), tb.ranked_as_before(listed, query, limit),
                                              (order, query, limit))
+
+
+def told_to_herdr(d):
+    """Makes a test's daemon tell herdr-core how it stands, as a real one does (what
+    `hc ls` shows and `hc wait` waits on); answers the list of what it was told."""
+    told = []
+    out = types.SimpleNamespace(write=lambda text: told.extend(re.findall(r"state=(\w+)", text)), flush=lambda: None)
+
+    def report(state, kind=None):
+        with mock.patch.object(bridge.sys, "stdout", out):
+            bridge.Daemon.report(d, state, kind)
+
+    d.report = report
+    return told
+
+
+class BetweenTwoTurnsOfAQueue(unittest.TestCase):
+    """A message typed ahead starts the next turn the moment a turn ends. Claude Code does
+    not rest in between and does not say that it does: after the turn's `result` come the
+    queued message's `started` and the next turn, and `idle` only after the last one
+    (seen with 2.1.328). The daemon does not say so either: taken for idle, it would be
+    replaced or put to sleep in the middle of the queued turn, and `hc wait` would
+    return."""
+
+    def a_turn_with_a_message_typed_ahead(self, slot):
+        talk = t4.Talk(slot)
+        d = talk.d
+        told = told_to_herdr(d)
+        talk.begins()
+        talk.says(t4.tb_event({"type": "message_start", "message": {"id": "msg_0"}}))
+        talk.answers()
+        self.assertEqual(d.handle({"op": "user", "text": "typed ahead", "uuid": "ahead"}), {"ok": True})
+        talk.says({"type": "command_lifecycle", "command_uuid": "ahead", "state": "queued"})
+        talk.ends(rests=False)
+        talk.says({"type": "command_lifecycle", "command_uuid": "u1", "state": "completed"})
+        return talk, told
+
+    def test_the_daemon_is_at_work_until_claude_code_says_that_it_rests(self):
+        talk, told = self.a_turn_with_a_message_typed_ahead("d5z3a")
+        d = talk.d
+        # What a pane's stand-in asks (the daemon's status), what herdr-core was told.
+        self.assertEqual((d.state, d.handle({"op": "status"})["meta"]["state"], told), ("running", "running", ["working"]))
+        self.assertEqual(bridge.read_json(os.path.join(d.dir, "meta.json"))["state"], "running")
+        # Nobody reads for an hour, the pane said it closed: it is not put to sleep.
+        self.assertFalse(bridge.should_reap(3600, d.state, d.pending, d.background, d.scheduled, time.time()))
+        # A newer bridge file does not replace it under the queued turn.
+        reply, asked = tb.Replace().ensure("d5z3a-e", dict(d.meta(), file="/somewhere/bridge_0123.py"))
+        self.assertEqual((asked, reply["started"], reply["stale"]), (["status"], False, True))
+        # The queued turn, as Claude Code says it: no word of its state before it has ended.
+        talk.says({"type": "command_lifecycle", "command_uuid": "ahead", "state": "started"},
+                  {"type": "system", "subtype": "init", "session_id": talk.session, "model": "claude-x", "permissionMode": "default"},
+                  {"type": "system", "subtype": "status", "status": "requesting"})
+        self.assertEqual((d.state, told), ("running", ["working"]))
+        talk.n += 1
+        talk.answers()
+        talk.ends(rests=False)
+        self.assertEqual((d.state, told), ("running", ["working"]))
+        talk.says({"type": "command_lifecycle", "command_uuid": "ahead", "state": "completed"},
+                  {"type": "system", "subtype": "session_state_changed", "state": "idle"})
+        self.assertEqual((d.state, d.at_rest, told), ("idle", True, ["working", "idle"]))
+        self.assertTrue(bridge.should_reap(3600, d.state, d.pending, d.background, d.scheduled, time.time()))
+
+    def test_ended_between_them_the_turn_that_may_have_begun_is_waited_for(self):
+        # (A daemon that took itself for idle gave an ending turn half a second.)
+        talk, _ = self.a_turn_with_a_message_typed_ahead("d5z3b")
+        d, claude = talk.d, talk.claude
+        claude.turn_ends = threading.Event()
+        waited = []
+        with mock.patch.object(bridge, "HEARD_S", 0.05), mock.patch.object(bridge, "TURN_END_S", 2.0):
+            ending = tb.apart(lambda: d.handle({"op": "stop", "wait": True}))
+            self.assertTrue(tb.until(lambda: claude.asked("interrupt")))
+            time.sleep(0.3)  # longer than a Claude Code at rest is given to say that it heard
+            waited.append(claude.closed.is_set())
+            claude.turn_ends.set()
+            self.assertEqual(ending()[0]["gone"], True)
+        self.assertEqual(waited, [False])
+
+    def test_a_claude_code_that_does_not_say_how_it_stands_is_taken_to_rest_at_a_turns_end(self):
+        # (One from before it said so, or told not to: CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS.)
+        d, claude = tb.running("d5z3c")
+        told = told_to_herdr(d)
+        d.note_branch = lambda: None
+        self.assertEqual(d.handle({"op": "user", "text": "one", "uuid": "u1"}), {"ok": True})
+        self.assertEqual(d.state, "running")
+        d.on_message({"type": "stream_event", "event": {"type": "message_start", "message": {"id": "m1"}}, "parent_tool_use_id": None})
+        d.on_message({"type": "result", "subtype": "success", "num_turns": 1})
+        self.assertEqual((d.state, told), ("idle", ["working", "idle"]))
+        # The next Claude Code of the same daemon is asked anew.
+        talk = t4.Talk("d5z3d")
+        talk.turn()
+        self.assertTrue(talk.d.tells_state)
+        self.assertEqual(talk.d.handle({"op": "restart", "resume": True})["ok"], True)
+        self.assertFalse(talk.d.tells_state)
 
 
 if __name__ == "__main__":

@@ -180,7 +180,8 @@ test('parts: each kind of body, and its error in its place', () => {
     [['box', 'T-text', 'quiet']]
   );
   assert.equal(said[0].texts()[0].md, true);
-  assert.deepEqual(types(ok, { body: 'text', text: '' }).length, 1); // the result's own words
+  assert.deepEqual(types(ok, { body: 'text' }).length, 1); // the result's own words
+  assert.deepEqual(types(ok, { body: 'text', text: '' }), []); // told there is nothing to say
   assert.deepEqual(types(tool('X'), { body: 'text', text: ' ' }), []);
   errorOnly({ body: 'text', text: 'yes' });
   // A plan.

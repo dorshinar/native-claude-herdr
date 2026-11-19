@@ -49,7 +49,7 @@ const values = new Map(); // key → its text as it stands now
 const disk = new Map(); // key → what its file held when this run last read or wrote it (null: no file)
 const taken = new Set(); // keys of the conversations that were opened (see `want`)
 const read = new Set(); // slots whose files were read
-const reading = new Set(); // the reads on their way
+const reading = new Set(); // the reads on their way: { since, work, end, over } (`open`)
 const writing = new Map(); // key → the write on its way: { work, since }
 let keeps = true;
 // A call that has not come back by then never will: the app drops the calls of a pane
@@ -66,10 +66,25 @@ export function keptAnew(on = true) {
   for (const all of [values, disk, taken, reading, read, writing]) all.clear();
 }
 
-// Every read and write that is on its way has come to its end.
+// A read or a write that has been out for LOST_MS is over: nothing waits for it.
+function dropLost() {
+  const now = Date.now();
+  for (const mine of [...reading]) if (now - mine.since >= LOST_MS) mine.over();
+  for (const [key, mine] of [...writing])
+    if (now - mine.since >= LOST_MS) writing.delete(key);
+}
+
+// Every read and write that is on its way has come to its end: it answered, or the pane
+// that asked gave up on it (`opened`), or it has been out for LOST_MS.
 export async function settled() {
-  while (reading.size || writing.size)
-    await Promise.all([...reading, ...[...writing.values()].map(w => w.work)]);
+  for (;;) {
+    dropLost();
+    if (!reading.size && !writing.size) return;
+    await Promise.all([
+      ...[...reading].map(mine => mine.end),
+      ...[...writing.values()].map(mine => mine.work),
+    ]);
+  }
 }
 
 // What the app's own storage holds under a key, as this copy has it. Asked in a copy's
@@ -227,24 +242,46 @@ function save(key) {
 // storage holds for it, as this copy sees it (the pane's own view has its own writes),
 // and a file from then on, text or none. Every caller reads for itself: a read on its way belongs to
 // the pane that asked, and goes with it.
+// What comes back: { work, over }. `work` answers what was kept when the read came in,
+// by its kind ({ draft, pastes, sending }: a text or null), whatever was written
+// meanwhile. `over()` ends the read for whoever waits on it (`settled`): the pane that
+// asked gave up on it. One that answers after that is still taken.
 function open(slot) {
+  dropLost();
   const keys = KINDS.map(kind => `${kind}:${slot}`);
   const was = new Map(keys.map(key => [key, old(key)]));
-  const work = Promise.all(
+  const mine = { since: Date.now(), work: null, end: null, over: null };
+  mine.end = new Promise(resolve => {
+    mine.over = () => {
+      reading.delete(mine);
+      resolve();
+    };
+  });
+  mine.work = Promise.all(
     keys.map(async key => {
       const text = await onDisk(fileOf(key));
+      const found = text ?? (was.get(key) || null);
+      // (Another read of it answered first: what that one brought stands, and what was
+      // written or taken out since. This one is as old as when the app read the file.)
+      if (read.has(slot)) return found;
       if (!disk.has(key)) disk.set(key, text);
       taken.add(key);
-      if (values.has(key)) return void save(key); // written meanwhile: newer than both
-      if (text !== null) return void values.set(key, text);
-      if (was.get(key)) values.set(key, was.get(key));
-      save(key); // (an empty file where the pane's own view has nothing)
+      if (values.has(key)) save(key); // written meanwhile: newer than both
+      else if (text !== null) values.set(key, text);
+      else {
+        if (found) values.set(key, found);
+        save(key); // (an empty file where the pane's own view has nothing)
+      }
+      return found;
     })
   )
-    .then(() => void read.add(slot))
-    .finally(() => reading.delete(work));
-  reading.add(work);
-  return work;
+    .then(found => {
+      read.add(slot);
+      return Object.fromEntries(KINDS.map((kind, i) => [kind, found[i]]));
+    })
+    .finally(mine.over);
+  reading.add(mine);
+  return mine;
 }
 
 // A pane starts (`then`) when what is kept for its conversation was read: the box is
@@ -255,12 +292,18 @@ function open(slot) {
 // After the last try has had its time the pane starts with nothing kept rather than
 // not at all. `then` runs once, whichever read answers; one that answers later still
 // leaves what was written meanwhile as it is (`open`).
+// A pane that started with nothing kept is told when a read answers after all
+// (`late(cx, found)`, once; `found` as `open` answers): a message that was on its way
+// when the pane before it closed is in no other place, and the pane's next send would
+// write its own over it.
 const READ_MS = 2000;
 const READS = 3;
-export function opened(slot, cx, then) {
+export function opened(slot, cx, then, late = null) {
   if (!on() || read.has(slot)) return then(cx);
   let asked = 0;
   let begun = false;
+  let without = false; // it began with nothing kept: no read had answered
+  let last = null; // the read asked last
   const begin = cx => {
     if (begun) return;
     begun = true;
@@ -269,15 +312,23 @@ export function opened(slot, cx, then) {
   };
   const ask = cx => {
     asked += 1;
-    const work = open(slot);
+    last?.over(); // (the one before has had its time)
+    const mine = open(slot);
+    last = mine;
     cx.spawn(async cx => {
-      await work;
-      begin(cx);
+      const found = await mine.work;
+      if (!begun) return begin(cx);
+      if (!without) return;
+      without = false;
+      late?.(cx, found);
     });
   };
-  const again = cx.timer.every(READ_MS, cx =>
-    asked >= READS ? begin(cx) : ask(cx)
-  );
+  const again = cx.timer.every(READ_MS, cx => {
+    if (asked < READS) return ask(cx);
+    last?.over();
+    without = true;
+    begin(cx);
+  });
   ask(cx);
 }
 

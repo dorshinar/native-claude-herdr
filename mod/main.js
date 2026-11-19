@@ -265,8 +265,13 @@ export default class MyClaude extends View {
   // What is kept for the pane's conversation (its draft, what was pasted into it, a
   // message that was on its way: kept.js) is read first: the box is made with it.
   begin(p, cx) {
-    opened(slotName(p.slot), cx, cx => {
+    const start = cx => {
       this.start(p, cx);
+      cx.notify();
+    };
+    // (An answer that comes after the pane started without it: composer.js `late`.)
+    opened(slotName(p.slot), cx, start, (cx, found) => {
+      this.composer?.late(found, cx);
       cx.notify();
     });
   }

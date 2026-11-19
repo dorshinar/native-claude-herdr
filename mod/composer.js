@@ -125,6 +125,7 @@ export class Composer {
     this.sending = 0; // messages on their way to the daemon
     this.keptSeq = 0; // the number of the last message kept beside the draft while on its way
     this.unsentKept = null; // those messages, by their number (`keepUnsent`; made with the first)
+    this.aside = null; // messages a pane before this one left on their way, read too late for the start: they wait for an empty box (`late`)
     this.sent = []; // what was sent from here, newest first: the prompts to walk back through
     // The list over the box (commands, files or earlier prompts): its pick, its window
     // of rows, and which one Esc closed. One for all three: `menu` says which is on.
@@ -223,14 +224,59 @@ export class Composer {
   }
 
   // What a pane before this one left there: [{ text, uuid?, files: [{ path, there?, show? }] }].
-  leftUnsent() {
+  leftUnsent(kept = keep.getItem(`sending:${this.v.slot}`)) {
     if (checking()) return [];
     try {
-      const left = JSON.parse(keep.getItem(`sending:${this.v.slot}`) ?? '[]');
+      const left = JSON.parse(kept ?? '[]');
       return Array.isArray(left) ? left.filter(m => m && typeof m.text === 'string') : [];
     } catch {
       return [];
     }
+  }
+
+  // The pane started with nothing kept (no read of its files was answered in time:
+  // kept.js `opened`), and an answer came after all. `found`: what was kept then
+  // ({ draft, pastes, sending }). Where the box is still empty it is as at a start:
+  // the draft, and above it the messages that were on their way. Where the person has
+  // typed since, the box is theirs: the draft that was kept gives way to it, but a
+  // message that was on its way is in no other place. It stays in its file beside the
+  // pane's own (under a name no send has), a line says so, and it comes to the box
+  // when that is empty.
+  late(found, cx) {
+    const left = this.leftUnsent(found.sending);
+    const empty = !this.text();
+    if (empty && found.draft) {
+      try {
+        if (!this.pastes.size) this.pastes = new Map(JSON.parse(found.pastes ?? '[]'));
+      } catch {
+        this.pastes = new Map();
+      }
+      this.pasteSeq = Math.max(this.pasteSeq, 0, ...this.pastes.keys());
+      this.setText(found.draft, cx);
+    }
+    if (!left.length) return;
+    left.forEach((message, i) => this.keepUnsent(`late-${i}`, message));
+    this.aside = left;
+    if (empty) return this.takeAside(cx);
+    this.v.errorWhile(
+      'A message was on its way when the pane closed. It is kept, and comes back when the box is empty.',
+      () => Boolean(this.aside)
+    );
+  }
+
+  // The box is empty (or was, when the files answered): what waited aside is the draft
+  // now, above what is there, and said as at a start.
+  takeAside(cx) {
+    const left = this.aside;
+    if (!left) return;
+    this.aside = null;
+    const had = this.text();
+    this.setText([...left.map(m => m.text), had].filter(Boolean).join('\n'), cx);
+    // The draft at once, then out of the other file: never in neither.
+    this.draftDirty = true;
+    this.saveDraft();
+    left.forEach((_, i) => this.keepUnsent(`late-${i}`, null));
+    this.takeLeft(left, cx);
   }
 
   // Nobody knows whether they arrived. Their files are attached again; sent again as they
@@ -322,6 +368,13 @@ export class Composer {
       this.typed = [this.typed[1], text];
     }
     this.draftDirty = true; // saved by the pane's clock, not at every key
+    // (Not within this change: it may be the clearing of a message that is being sent.)
+    if (this.aside && !text)
+      cx.timer.after(0, cx => {
+        if (this.text()) return;
+        this.takeAside(cx);
+        cx.notify();
+      });
     const hadError = Boolean(this.error);
     this.error = null;
     this.v.errorPassed(cx); // a line over the box that spoke of a text no longer in it

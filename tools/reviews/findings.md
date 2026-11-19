@@ -1065,4 +1065,5 @@ About 55 single-line breaks tried by the fixer, each caught by name. 5B1: (1) go
 [ ] 5B7 (low) after a restart "Conversation compacted" stands before `/compact`; live it is after
 [ ] 5B8 (low) a prompt command has a file checkpoint but is not offered in "Go back"
 [ ] 5B9 (tests) the tests' far side cannot take a command sent by file
+Given out (18:0x UTC): kept8 ae138cf08560a9782 (display 146): 5X2, 5X3, 5X1 with 5P8, 5R7, 5S7, 5H6. Out now: daemon9b, tests4, quote7, rows7, sheet7, kept8, and the tests lens. Parked until those land: 5H1 with 4U4, 5H2, 5H5's JS half, 5H8, 5H9, 4U1, 4U5, 4U7, 4Y2, 4Z7, 5K2-5K4, 5Y1, 5Y2, 5Z1-5Z3, 5B6-5B9.
 

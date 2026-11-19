@@ -25,7 +25,6 @@ import {
   hardBreaks,
   linkPaths,
   pictureLinks,
-  plain,
   segments,
 } from '../mod/markdown.js';
 import { bodyParts, inColumns, rowTexts } from '../mod/rowparts.js';
@@ -188,9 +187,6 @@ const FOUND = [
     mcpName,
   ],
   ['a link: "#" and a line break', n => `${times('#', n)}\n`, fileTarget],
-  ['plain words: blank lines', n => times('\n', n), plain],
-  ['plain words: "[" with no "]"', n => times('[', n), plain],
-  ['plain words: links that never close', n => times('[a](', n), plain],
 ];
 
 for (const [what, make, run] of FOUND)
@@ -215,7 +211,6 @@ const READERS = {
   linkPaths,
   figureRuns,
   fileTarget,
-  plain,
   oneLine,
   joined,
   stripAnsi,

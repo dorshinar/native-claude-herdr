@@ -250,7 +250,8 @@ test("4P6 /context says who set a window that is not the model's own, whoever it
     settings:
       "window set in your settings (autoCompactWindow), not the model's",
     env: "window set by an environment variable (CLAUDE_CODE_AUTO_COMPACT_WINDOW), not the model's",
-    clientdata: "window set by your organisation's settings, not the model's",
+    // (Claude Code's own name for where that one comes from is "server": 2.1.x.)
+    clientdata: "window set by Claude Code's server, not the model's",
     experiment: "window set by an experiment of Claude Code's, not the model's",
   };
   for (const [source, words] of Object.entries(SAID)) {

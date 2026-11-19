@@ -104,9 +104,10 @@ test('4P4 read back, the result that came later is the call\'s answer, and no ne
     ['tool'],
     'no note, no message of the person'
   );
-  const { d, body } = shown(row);
-  assert.equal(d.meta, '');
-  assert.match(body[0], /^Web search results for query: "kit scroll position"\n\nLinks: /);
+  // (The answer is words alone here: its links are read from them, pane6-tools.test.mjs.)
+  const { d } = shown(row);
+  assert.equal(d.meta, '1 result');
+  assert.deepEqual(d.links, [{ title: 'ScrollHandle', url: 'https://docs.rs/gpui' }]);
   assert.equal(row.state, 'done');
   // News of a task that names no call of the conversation says nothing either.
   apply(state, {

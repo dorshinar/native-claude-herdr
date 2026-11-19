@@ -222,8 +222,9 @@ function typeInBox(t, text) {
 }
 // A key typed with the keyboard on the pane (on the text that was just selected, which
 // is none of the pane's places): the pane's root hears it.
-function typeOnPane(t, ch) {
-  elsewhere();
+// `go`: where the keyboard is instead (the pane's own handle: a click on the background).
+function typeOnPane(t, ch, go = elsewhere) {
+  go();
   const e = { key: ch, key_char: ch, keystroke: ch, modifiers: {} };
   for (const handler of heard(t.draw(), `${t.v.key}-root`, 'on_key_down')) handler(e, t.cx);
   t.v.composer.input.settle();
@@ -562,11 +563,8 @@ test('quote: after Esc, a scroll, a press in the conversation or half a minute, 
   }
 });
 
-test('quote: a digit that answers a waiting card answers the card and quotes nothing', async () => {
-  const t = await talked();
-  const { v, cx } = t;
-  const box = v.composer.input;
-  offered(t);
+// A card comes to wait while the Quote button is offered.
+function asked(t) {
   t.say('c', {
     type: 'control_request',
     request_id: 'r1',
@@ -579,13 +577,35 @@ test('quote: a digit that answers a waiting card answers the card and quotes not
       tool_use_id: 'toolu_1',
     },
   });
-  v.changed(cx);
+  t.v.changed(t.cx);
   t.draw();
-  cx.elapse(1000);
-  assert.equal(v.session.state.asks.length, 1, 'a card waits');
-  assert.equal(v.quote.chip?.kind, 'offer');
-  // On the pane the digit is the card's.
-  typeOnPane(t, '1');
+  t.cx.elapse(1000);
+  assert.equal(t.v.session.state.asks.length, 1, 'a card waits');
+  assert.equal(t.v.quote.chip?.kind, 'offer');
+}
+
+// The selection left the keyboard on the kit's text: the card shows no digit there, and
+// "2 things…" is the start of the reply (it answered the card: "Always allow").
+test('quote: a digit typed after the selection while a card waits is the first letter of the reply, after the quote', async () => {
+  const t = await talked();
+  const { v, cx } = t;
+  offered(t);
+  asked(t);
+  typeOnPane(t, '2');
+  await cx.settle();
+  assert.equal(t.far.asked.filter(a => a.op === 'respond').length, 0, 'no card was answered');
+  assert.equal(v.session.state.asks.length, 1, 'the card still waits');
+  assert.equal(v.composer.input.text, '> The second one.\n\n2');
+});
+
+test('quote: a digit that answers a waiting card answers the card and quotes nothing', async () => {
+  const t = await talked();
+  const { v, cx } = t;
+  const box = v.composer.input;
+  offered(t);
+  asked(t);
+  // On the pane itself (a click on the conversation's background) the digit is the card's.
+  typeOnPane(t, '1', () => v.keyboard.pane.focus());
   await cx.settle();
   assert.equal(t.far.asked.filter(a => a.op === 'respond').length, 1, 'the card was answered');
   assert.equal(box.text, '');

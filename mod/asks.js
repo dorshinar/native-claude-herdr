@@ -1673,10 +1673,11 @@ export class Asks {
   }
 
   // Whether the keyboard is where the key that brings it to the card is taken (the box,
-  // the pane itself) and the card's digits would not answer from there.
+  // the pane itself, a text of the conversation that was pressed: none of the pane's
+  // places then) and the card's digits would not answer from there.
   away(ask) {
     const at = this.v.keyboard.place();
-    return (at === 'box' || at === 'pane') && !this.digits(ask);
+    return (at === 'box' || at === 'pane' || at === null) && !this.digits(ask);
   }
 
   // The keyboard to a card: a form's first field, else the card itself. Its first moment
@@ -1708,8 +1709,12 @@ export class Asks {
         placeholder: field.format ?? (field.type === 'string' ? '' : field.type),
         value: field.def === undefined || field.def === null ? '' : String(field.def),
       });
-      // Enter in a field sends the form, but not in the form's first moment.
+      // Enter in a field sends the form, but not in the form's first moment, and not as
+      // the repeat of an Enter that is still down (the one that answered the card before
+      // this form, or one pressed in that first moment): see `repeat`.
       input.on('submit', (_e, cx) => {
+        if (this.repeat('enter')) return;
+        this.pressed('enter');
         if (!this.fresh(ask)) cx.spawn(async cx => this.submitForm(ask, cx));
       });
       // While a field has the keyboard, the pane must not take its keys for the box. It

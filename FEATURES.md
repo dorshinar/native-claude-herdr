@@ -22,7 +22,7 @@ the TUI's own behaviour, and my-composer.
 | A9 | Hand-off: open this session in a terminal (`claude --resume`), and the reverse | P1 | done |
 | A10 | Claude process died / bridge died: clear message, one-click restart | P0 | done |
 | A11 | Auth: `auth_status` (a login command running, its failure), nobody logged in (one card that points at `/terminal`) | P1 | done |
-| A12 | Rewind to before a message: code (file checkpoints), conversation, or both; message picker | P2 | done |
+| A12 | Rewind to before a message: code (file checkpoints), conversation, or both; message picker; a message sent while Claude worked has no checkpoint: the sheet says so and offers the conversation only | P2 | done |
 | A13 | Export the conversation (`/export [file name]`: clipboard and a file), copy the last answer (`/copy`, `/copy n` the nth-last), copy your own messages and any code block | P2 | done |
 | A14 | Extra working directories (`/add-dir`), move session (`/cd`, with the trust question for a folder never used) | P3 | done |
 | A15 | Worktree sessions (`EnterWorktree`/`ExitWorktree` shown; `/worktree [name]` or `opts.worktree` starts one) | P3 | done |
@@ -33,7 +33,7 @@ the TUI's own behaviour, and my-composer.
 | # | Feature | P | Status |
 |---|---|---|---|
 | B1 | Local typing, multiline (Shift+Enter), auto-grow, wraps | P0 | done |
-| B2 | Enter sends; draft kept per pane across reloads | P0 | done |
+| B2 | Enter sends; the draft, long pasted texts and a message on its way are kept per pane across reloads and restarts of the app (`mod/kept.js`) | P0 | done |
 | B3 | Send while Claude works: message is queued, shown as queued, cancellable | P0 | done |
 | B4 | Stop (Esc / button): interrupt; queued messages are cancelled and come back to the box; background work goes on | P0 | done |
 | B5 | `/` menu: commands and skills from the live session (name, hint, description, source) | P0 | done |
@@ -130,12 +130,12 @@ the TUI's own behaviour, and my-composer.
 | F3 | Cost and token usage of the session (`get_session_cost`, `result`) | P1 | done |
 | F4 | Session usage per model (`/usage`); plan rate limits (drawn from a recorded reply: none on Vertex) | P2 | done |
 | F5 | MCP servers (`/mcp`): state, tools, reconnect, turn off and on | P2 | done |
-| F6 | Background tasks (`/tasks`, header chip): list, live output, stop; move a running call to the background | P1 | done |
+| F6 | Background tasks (`/tasks`, header chip): list, live output, stop; move a running call to the background; a server's long task is listed ("works outside Claude Code") | P1 | done |
 | F7 | Connection state: connecting, live, offline (with the last error, and a note in the transcript), asleep | P0 | done |
 | F8 | Session info: id, version, tools, plugins, skills, agents, memory paths | P2 | done |
 | F9 | Status line (the user's `statusLine` command, run on Claude's machine, in its colours) | P3 | done |
 | F10 | Git branch in the header, refreshed after each turn | P2 | done |
-| F11 | "Background work" lists the conversation's agents, running first; Steps shows what each does, thinking included, live; Show in conversation; also in a conversation opened again later | P1 | done |
+| F11 | "Background work" lists the conversation's agents, running first; Steps shows what each does, thinking included, live; Show in conversation; also in a conversation opened again later; a call cut before it ran reads "interrupted", one that ran "stopped" | P1 | done |
 
 ## G. Slash commands
 

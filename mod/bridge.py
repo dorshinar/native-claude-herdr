@@ -1199,6 +1199,23 @@ def runs_claude(args):
     return False
 
 
+def named_whole(path):
+    """Whether a file's path can be named to Claude Code as a mention that is read as
+    that path and nothing else (`@path`; `@"a path"` when it holds a blank): not one
+    that holds a quote mark. See Daemon.user_frame."""
+    return '"' not in path
+
+
+def way_in(args):
+    """Whether a command line is a program the person's own commands come through: the
+    app (herdr-app; "Herdr" on a Mac), herdr-core (it runs a pane's senders on Claude's
+    machine, and every terminal), or ssh's server. That one names itself where its
+    arguments were ("sshd: name@pts/0", "sshd-session: name [priv]"): the word before
+    the colon. See Daemon.from_claude."""
+    name = os.path.basename(args[0].split(":")[0]).lower() if args else ""
+    return name in ("herdr", "herdr-app", "herdr-core", "sshd", "sshd-session")
+
+
 def holder_of(session_id):
     """A Claude Code of this user that has this conversation open, as (pid, arguments):
     one in a terminal (`claude --resume ID`, as /terminal starts it or the person did),
@@ -2745,6 +2762,8 @@ class Daemon:
             "state": self.state_said(), "pending": list(self.pending.keys()), "started_at": self.started_at,
             "size": self.log.size, "seq": self.log.seq, "exit": self.exit, "opts": self.opts,
             "background": self.background, "scheduled": self.scheduled,
+            # The person's "!" commands that run right now: they end with this process.
+            "shells": len(self.shells),
             # Where the conversation is instead of here: "terminal" is the pane's word for
             # "it went on in a terminal" (a Claude Code no terminal shows is none).
             "handed_off": self.handed_off or self.held_by,
@@ -2754,6 +2773,14 @@ class Daemon:
             "config_dir": self.ran_in(ask=False).get("CLAUDE_CONFIG_DIR") or None,
             "file": os.path.abspath(__file__),
         }
+
+    def rests(self):
+        """Whether nothing is under way that would end with this daemon: no turn and no
+        message that waits for one, no question, no "!" command, no work in the
+        background, nothing the session wakes for by itself. What cmd_ensure reads from
+        `status` before it replaces a daemon, asked of the daemon itself (see `stop`)."""
+        return (self.state_said() in ("idle", "exited", "stopped", "starting") and not self.pending and not self.shells
+                and not self.background and not self.scheduled)
 
     def save(self):
         try:
@@ -3925,6 +3952,11 @@ class Daemon:
             uuid = cmd.get("uuid")
             if uuid and uuid in self.written:
                 return {"ok": True, "again": True}
+            # Nothing but files that are not named to Claude Code (see user_frame): there
+            # is no message left to send, and no Claude Code is woken for it.
+            files = cmd.get("files") or []
+            if files and not (cmd.get("text") or cmd.get("images") or any(named_whole(path) for path in files)):
+                return {"ok": False, "error": "the file's name holds a quote mark, and the message was nothing else: %s" % files[0]}
             # (That may wait for a start under way, and a stop may come meanwhile: a
             # message handed over then would go to a Claude Code that is ended next.)
             refused = self.woken()
@@ -3943,7 +3975,7 @@ class Daemon:
                 raise
             self.at_rest = False  # a turn will begin
             self.log.append("u", {"type": "user", "uuid": uuid, "text": cmd.get("text") or "", "images": cmd.get("images") or [],
-                                  "files": cmd.get("files") or [], "local": cmd.get("local") or None})
+                                  "files": [path for path in files if named_whole(path)], "local": cmd.get("local") or None})
             if self.state in ("idle", "starting"):
                 self.state = "running"
             if uuid:
@@ -3989,6 +4021,14 @@ class Daemon:
                 self.note("error", text="cannot read picture %s: %s" % (path, e))
         text = cmd.get("text") or ""
         files = cmd.get("files") or []
+        # A name that holds a quote mark is never written as a mention: in quotes the
+        # mention ends at that mark and what follows is read as written (`a" @~/.ssh/key
+        # "b.txt` was two mentions, and Claude Code read the second file with no card);
+        # bare, nothing says where Claude Code ends it. Left out, and the pane is told.
+        for path in files:
+            if not named_whole(path):
+                self.note("error", text="Not attached: the file's name holds a quote mark: %s" % path)
+        files = [path for path in files if named_whole(path)]
         if files:
             # A name with a blank in it in quotes: bare, Claude Code reads it as two
             # mentions, of which the first names no file (2.1.x takes @"…" as one).
@@ -4109,6 +4149,14 @@ class Daemon:
         finally:
             self.status_lock.release()
 
+    def answered_shell(self, cmd):
+        """run_shell, on the thread that was counted as a running command when the
+        command was answered (see handle): no longer counted, whatever came of it."""
+        try:
+            self.run_shell(cmd)
+        finally:
+            self.shells.discard(threading.current_thread())
+
     def run_shell(self, cmd):
         """A "!" command of the person: run here, shown in the pane, and told to Claude as
         the terminal does (bash-input / bash-stdout messages that start no turn)."""
@@ -4170,8 +4218,13 @@ class Daemon:
 
     def handle(self, cmd):
         op = cmd.get("op")
-        self.last_read = time.time()
-        self.detached_at = None
+        # How things stand may be asked by anybody (see serve_one), and is no look at the
+        # conversation: asked every minute by a command of Claude Code's own, a daemon
+        # was never put to sleep, and what a closed pane had said was undone. The pane
+        # that reads is known by its reader's mark (see unread_for).
+        if op != "status":
+            self.last_read = time.time()
+            self.detached_at = None
         if op == "user":
             return self.user_message(cmd)
         # A daemon that is ending starts nothing more: not Claude Code, and no command of
@@ -4186,10 +4239,16 @@ class Daemon:
             # Answered before it runs, as a message is: where that would not be taken
             # the command does not run, and the pane says why beside the line, which
             # it puts back into the box.
-            refused = self.woken()
-            if refused:
-                return refused
-            threading.Thread(target=self.run_shell, args=(cmd,), daemon=True).start()
+            # Counted as running from its answer on, and under the lock a message is
+            # taken under: a stop that is asked "if you rest" sees it, or it sees the
+            # stop (see `stop`).
+            with self.sending:
+                refused = self.woken()
+                if refused:
+                    return refused
+                shell = threading.Thread(target=self.answered_shell, args=(cmd,), daemon=True)
+                self.shells.add(shell)
+            shell.start()
             return {"ok": True}
         if op == "control":
             req = cmd.get("request") or {}
@@ -4361,6 +4420,22 @@ class Daemon:
             # `handoff` says where it goes on ("terminal"): noted in the log, after
             # Claude Code's own end, for any pane that reads the log before the next start.
             handoff = str(cmd["handoff"])[:40] if cmd.get("handoff") else None
+            if cmd.get("resting"):
+                # "Stop if you rest": asked by whoever replaces the daemon of an older
+                # build (cmd_ensure), a moment after this daemon said that it rests. A
+                # message that came in that moment had its turn ended without a word.
+                # Looked at under the lock a message is taken under: either the message
+                # is here and the daemon stays, or the daemon is going and the message
+                # is told to come again (GOING). One that is being taken right now is
+                # not waited for: whoever asks takes a late answer for a hang.
+                if not self.sending.acquire(False):
+                    return {"ok": False, "busy": True, "meta": self.meta()}
+                try:
+                    if not self.rests():
+                        return {"ok": False, "busy": True, "meta": self.meta()}
+                    self.stopping = True
+                finally:
+                    self.sending.release()
             if handoff and not self.goes_to:
                 self.goes_to = handoff
             self.stopping = True
@@ -4392,6 +4467,10 @@ class Daemon:
             seen = os.path.getmtime(os.path.join(self.dir, "seen"))
             if seen > self.last_read:
                 self.last_read = seen
+            # A pane that reads after one said it closed (the tab was opened again, and
+            # sent nothing yet): somebody looks.
+            if self.detached_at and seen > self.detached_at:
+                self.detached_at = None
         except OSError:
             pass
         return now - self.last_read
@@ -4426,15 +4505,36 @@ class Daemon:
         daemons and above every sender of its panes alike; what the outer Claude Code
         runs besides has that Claude Code among its parents, which such a daemon has not.
 
+        Any other Claude Code on the machine is refused as well: one in a terminal
+        (what /terminal starts, an agent's terminal in Herdr) and Claude Code's own
+        background host, each known by its program (runs_claude). A command that an
+        injected instruction steers there could answer a pane's cards, choose bypass
+        and run "!" lines like any pane's own. Counted only as near as the first
+        program the person's own commands come through (way_in: the app, herdr-core,
+        ssh's server): those run a pane's senders, and in an app that a Claude Code
+        started (a sandbox of an agent that works on this program) that Claude Code is
+        above them. And, as before, not a parent this daemon has itself: a daemon
+        that a Claude Code's command runs (a test's) is that Claude Code's own; a
+        pane's is started by herdr-core.
+
         What this stops, and what it does not. On Linux the daemon has what its
         descendants leave behind handed to itself (adopt_orphans), so a child left
         running with `&`, or one that forked twice to be rid of its parent, still leads
         here and is refused. On macOS there is no such call: once the command's shell
-        has returned, such a child belongs to launchd and passes. On both, a command
+        has returned, such a child belongs to launchd and passes. So does one that a
+        command of a Claude Code in a terminal left, on Linux too: nobody is handed
+        what that Claude Code's descendants leave behind. On both, a command
         that has another service start a process is not caught, by design: tmux (its
         server runs elsewhere), cron, at, `systemd-run --user`, launchctl, `hc run`,
         ssh to this machine. This stops the accident and the easy path; a determined
-        program of the same user can do all the person can."""
+        program of the same user can do all the person can.
+
+        Where there is no /proc (macOS) every process's parent is asked of `ps` once,
+        and each parent's command line of `ps` again, cut at blanks: a program whose
+        path holds a blank is not known by its name. A caller whose parents `ps` does
+        not say is refused. A parent whose command line it does not say is known for
+        nothing: the caller passes, unless this daemon or its Claude Code is among its
+        parents (those are known by their numbers)."""
         try:
             pid = peer_pid(conn)
         except Exception:
@@ -4464,9 +4564,11 @@ class Daemon:
         if any(p in parents for p in mine):
             return True
         own = parents_of(os.getpid(), read) or []
+        near = True  # nothing the person's own commands come through is nearer to the caller
         for line in (arguments_of(p) for p in parents if p not in own):
-            if pane_daemon(line) or headless(line):
+            if pane_daemon(line) or headless(line) or (near and runs_claude(line)):
                 return True
+            near = near and not way_in(line)
         if not proc or proc.poll() is not None:
             return False
         try:
@@ -4859,15 +4961,24 @@ def cmd_ensure(slot, args):
         # A daemon is starting right now (it holds the slot, its pid is not written yet).
         print(json.dumps({"started": False, "starting": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
         return
+    # `--replace`: asked only to have the daemon of an older build replaced, as the pane's
+    # clock asks once the conversation rests. Where no daemon lives there is nothing to
+    # replace, and nothing is started: asked plainly, the clock woke a conversation that
+    # slept, and started Claude Code beside the terminal one had gone on in.
+    replace = bool(args.get("replace"))
+    if replace and not pid:
+        print(json.dumps({"started": False, "gone": True}))
+        return
     if pid:
         try:
             reply = talk(slot, {"op": "status"}, timeout=10)
             meta = reply.get("meta") or {}
             stale = meta.get("file") != os.path.abspath(__file__)
-            # Background commands, watches and schedules end with the process: a daemon
-            # that holds any is not replaced under them.
+            # Background commands, watches and schedules end with the process, and so
+            # does a "!" command of the person: a daemon that holds any is not replaced
+            # under them.
             resting = (meta.get("state") in ("idle", "exited", "stopped", "starting") and not meta.get("pending")
-                       and not meta.get("background") and not meta.get("scheduled"))
+                       and not meta.get("background") and not meta.get("scheduled") and not meta.get("shells"))
             # An older daemon's "idle" is not believed against Claude Code's own word: it
             # said so through a turn that waited behind another, and that turn would be cut.
             if stale and resting and meta.get("state") == "idle" and last_state_said(slot) not in (None, "idle"):
@@ -4875,8 +4986,21 @@ def cmd_ensure(slot, args):
             if not (stale and resting):
                 print(json.dumps({"started": False, "meta": meta, "stale": stale}))
                 return
+            # For the clock, one whose Claude Code does not run (it left, or the
+            # conversation is held elsewhere) stays as it is: the daemon that replaces
+            # it starts Claude Code, where none ran.
+            if replace and meta.get("state") in ("exited", "stopped"):
+                print(json.dumps({"started": False, "meta": meta, "stale": stale, "asleep": True}))
+                return
             # A newer bridge file replaces a resting daemon; the session is picked up again.
-            talk(slot, {"op": "stop"}, timeout=10)
+            # Told to stop if it still rests: what came since the look (a message, a
+            # question, a "!" command) the daemon sees under its own lock, and stays. So
+            # does one that refuses whoever asks. (A daemon from before it knew the word
+            # stops all the same.)
+            told = talk(slot, {"op": "stop", "resting": True}, timeout=10)
+            if not told.get("ok") and daemon_pid(slot):
+                print(json.dumps({"started": False, "meta": told.get("meta") or meta, "stale": stale}))
+                return
             for _ in range(100):
                 if not daemon_pid(slot):
                     break
@@ -4888,6 +5012,11 @@ def cmd_ensure(slot, args):
             # was doing. Nothing can be started beside it meanwhile: it holds the slot.
             if is_stopped(pid):
                 print(json.dumps({"started": False, "frozen": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
+                return
+            # (Not for the clock: whether it rests is not known, and whoever opens the
+            # pane or sends a message asks plainly.)
+            if replace:
+                print(json.dumps({"started": False, "silent": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
                 return
             try:
                 os.kill(pid, signal.SIGTERM)

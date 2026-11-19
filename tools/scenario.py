@@ -8,6 +8,11 @@ Fixtures land in fixtures/<name>.jsonl. Uses haiku to keep it cheap.
 A trial that must leave the checked-in fixtures and the live slots alone names its own
 places: --work the folder Claude Code works in, --out where the logs are saved, --prefix
 what the slots' names begin with instead of "fx-" (and XDG_STATE_HOME for the slots).
+
+Run by a Claude Code (an agent's Bash tool) it is refused: a daemon's socket answers
+only `status` to what a Claude Code ran (bridge.py, from_claude). Have herdr-core run it,
+as tools/b does: tools/sandbox.sh hc exec --timeout 600 -- python3 tools/scenario.py …
+(or `hc run` for more than ten minutes).
 """
 import json
 import os

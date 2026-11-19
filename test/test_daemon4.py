@@ -188,11 +188,12 @@ class ABurstLeavesTogether(unittest.TestCase):
         with mock.patch.object(tail, "time", naps):
             head, body = read("d4f6b", str(offset), "--wait", "5")
         self.assertEqual((body, head["from"], head["o"]), (first + b"".join(more), offset, offset + len(first + b"".join(more))))
-        # One wait, long enough for the two pieces a daemon writes next (one every 35 ms)
-        # and no longer than a person would see.
+        # One wait, and a short one: what the person reads comes in pieces no further apart
+        # than a daemon writes them twice over (one every 35 ms). A longer wait saves a
+        # third of the reads and shows as text that stutters (tail.py BURST_S).
         self.assertEqual(naps.slept, [tail.BURST_S])
-        self.assertGreaterEqual(naps.slept[0], 0.06)
-        self.assertLessEqual(naps.slept[0], 0.1)
+        self.assertGreaterEqual(naps.slept[0], 0.02)
+        self.assertLessEqual(naps.slept[0], 0.05)
 
     def test_a_read_that_does_not_wait_and_a_logs_first_read_leave_at_once(self):
         slot = tb.a_slot("d4f6c", [b'{"s":0,"t":1,"k":"b","d":{"type":"bridge"}}\n', b'{"s":1,"t":1,"k":"c","d":{"type":"x"}}\n'])

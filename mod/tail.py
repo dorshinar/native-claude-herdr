@@ -38,8 +38,11 @@ IDLE_NAP = 0.1  # the same for a quiet one: an idle pane's poll costs next to no
 FRESH_S = 2.0  # written this long ago or less, a log counts as being written
 # A read that found news waits this long for what comes right behind it. A daemon writes
 # a piece every 35 ms while output streams, and every read is a start of python here: at
-# 0.03 the pane started 17 reads a second (half a core), at 0.07 it starts 10.
-BURST_S = 0.07
+# 0.03 the pane starts 17 reads a second (half a core of Claude's machine while output
+# streams), at 0.07 it starts 10 (a third less), and the pieces then reach the person 106 ms
+# apart instead of 61 (p90 154 instead of 96): text that comes smoothly over ssh is what
+# the pane is for, so the short wait stays.
+BURST_S = 0.03
 
 
 def nap(written, now):

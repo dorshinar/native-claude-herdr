@@ -18,9 +18,10 @@
 //   `cx.notify()` there draws that view, not the pane. Only the context a timer of the
 //   pane hands its callback draws the pane from wherever it is used;
 // - each view has its own 50 ms to describe itself; one that takes longer keeps what it
-//   showed, alone. (Whether the kit runs a `finally` of a call it ends that way was not
-//   seen; the engines that end a call from outside run none. Nothing here counts on it:
-//   see `draw` and `cut`.);
+//   showed, alone. The kit ends that call from outside: nothing more of it runs, no
+//   `catch` and no `finally` (a view that took 80 ms: seen). It is not asked again when
+//   the pane is drawn, only when it is told (`cx.notify(entity)`), and then draws as any
+//   other;
 // - long markdown that moves between the pane's drawing and a view's is blank for some
 //   frames (80 ms seen), and the rows under it jump.
 //

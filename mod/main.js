@@ -184,8 +184,9 @@ export default class MyClaude extends View {
     else cx.spawn(async cx => this.session.run(cx));
     cx.timer.every(250, cx => {
       // A frame that began and did not come to its end: the kit cut it short (a view has
-      // about 50 ms, and the first frame under load can take longer). Nothing of it was
-      // drawn and nothing in it asked for another: the pane stayed as it was until
+      // about 50 ms, and the first frame under load can take longer; no `finally` of it
+      // runs). The app then says "This view could not be re-rendered" over a pane that
+      // may be blank, and nothing in the frame asked for another: it stayed so until
       // something else drew it. It is drawn again, with fewer rows, three times at most.
       if (this.framing) {
         this.framing = false;

@@ -543,6 +543,8 @@ function begin(state, at) {
     run.verb = (state.seq * 7 + 3) % 1000;
     // A Stop that landed as the turn before ended is not asked of this one.
     run.stopping = false;
+    // Nor is the prompt Claude Code suggested after the turn before this one's to offer.
+    state.suggestion = null;
   }
   if (run.state !== 'requires_action') run.state = 'running';
 }

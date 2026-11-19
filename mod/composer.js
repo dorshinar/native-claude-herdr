@@ -140,6 +140,9 @@ export class Composer {
       value: draft,
     });
     this.input.set_auto_grow(1, MAX_ROWS);
+    // (A field made with a text has its cursor at the text's start: a key typed on the
+    // pane, or a quote, would go in before the draft.)
+    if (draft) this.input.set_selected_range({ start: draft.length, end: draft.length });
     this.typed = [draft, draft];
     // Texts folded out of the box when they were pasted, by the number in their token.
     this.pastes = new Map();
@@ -249,6 +252,9 @@ export class Composer {
     this.focus();
     (this.search?.input ?? this.input).replace(e.key_char);
     this.changed(cx);
+    // (The search's field need not say that a call put a text there: its list is drawn
+    // again for it from here.)
+    if (this.search) cx.notify();
     return true;
   }
 
@@ -444,6 +450,9 @@ export class Composer {
         if (this.v.cwd) args.push('--cwd', this.v.cwd);
         let items = (await this.session.far(args, 15000)).data?.items ?? null;
         if (!items) return;
+        // A name that holds a double quote cannot be written as one mention (`applyMention`
+        // quotes a name with a blank): it is not offered. (A folder after /cd is no mention.)
+        if (!dir) items = items.filter(name => !name.includes('"'));
         // The session's agents can be named the same way: @agent-<name>.
         const q = query.toLowerCase();
         const agents = dir
@@ -539,9 +548,18 @@ export class Composer {
     return /^\s*\/|(^|[\s(\["'])@\S/.test(text) ? null : text;
   }
 
+  // The suggested prompt where the box offers it: in an empty box, with Claude at rest
+  // and no card. The drawing and Tab ask this one question: a prompt that is hidden
+  // while Claude works or asks would be taken unseen, and at a card be the words of its
+  // "no" or the answer to its question.
+  offered() {
+    const s = this.session.state;
+    return !this.text() && !isBusy(s) && !s.asks.length ? this.suggestion : null;
+  }
+
   acceptSuggestion(cx) {
-    const s = this.suggestion;
-    if (s && !this.text()) this.setText(s, cx);
+    const s = this.offered();
+    if (s) this.setText(s, cx);
   }
 
   // The folder's prompts from Claude Code's history file, read once; `then` when the
@@ -801,6 +819,7 @@ export class Composer {
       if (this.search) this.search.input.replace(joined(text));
       else this.input.replace(text);
       this.changed(cx);
+      if (this.search) cx.notify(); // (as in `type`)
     }
   }
 
@@ -1586,12 +1605,15 @@ export class Composer {
           .child(div().flex_1())
           .when(Boolean(this.error), el =>
             el.child(
+              // (One line, in the row of the controls: all of it shows over the pointer.)
               div()
+                .id(`${v.key}-box-error`)
                 .flex_none()
                 .max_w(420)
                 .truncate()
                 .text_size(SIZE.tiny)
                 .text_color(t.bad)
+                .tooltip(this.error)
                 .child(this.error)
             )
           )
@@ -1640,7 +1662,7 @@ export class Composer {
           .child(send)
       );
 
-    const suggestion = !this.text() && !busy && !asking ? this.suggestion : null;
+    const suggestion = this.offered();
     const notes = [...(s.pluginStatus?.entries?.() ?? [])];
     // The person's own status line: their command's words, in their colours.
     const status = s.statusLine

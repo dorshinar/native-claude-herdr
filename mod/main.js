@@ -11,9 +11,10 @@ import { h_flex, v_flex, ScrollHandle } from 'gpui-base';
 //   agent: false keeps the pane out of Herdr's agents (see agent.js).
 //
 // Commands (keys.json: "<key>": "my-claude.<command>"; they reach the shown panes) are the
-// SCRIPTED table of commands.js: focus, send, stop, new, resume, mode, bottom, paste,
-// fill:<text>, attach:<path>, open:<id>, sheet:<name>, scroll:…, details,
-// file:<path>, stats, usage:<path>, find, find:<text>, history, history:<text>, quote.
+// SCRIPTED table of commands.js: focus, send, sendnow, stop, new, resume, mode, bottom,
+// paste, fill:<text>, typed:<text>, attach:<path>, open:<id>, sheet:<name>, scroll:…,
+// details, file:<path>, stats, usage:<path>, find, find:<text>, history, history:<text>,
+// quote.
 // The slash commands the pane answers itself are the COMMANDS table there.
 import { View, div } from 'gpui-kit';
 import {
@@ -191,7 +192,11 @@ export default class MyClaude extends View {
     cx.spawn(async cx => {
       for (;;) {
         const command = await nextCommand();
-        await this.attempt(null, () => this.command(command, cx), cx);
+        // Not waited for: a `send` over a link that hangs is out for most of a minute,
+        // and what comes behind it (a Stop, the text of an agent jump, the keyboard) is
+        // not its to hold back. Each begins in the order it came; what commands send
+        // from the box also arrives in that order (`inTurn`).
+        this.attempt(null, () => this.command(command, cx), cx);
       }
     });
     if (checking()) return;
@@ -896,6 +901,14 @@ export default class MyClaude extends View {
     await runScripted(this, command, cx);
   }
 
+  // What commands send from the box goes out in the order the commands came: each such
+  // send waits for the one before it, and for nothing else.
+  inTurn(send) {
+    const mine = (this.sends ?? Promise.resolve()).then(send);
+    this.sends = mine.catch(() => {});
+    return mine;
+  }
+
   // How the stream arrived, for looking at smoothness: data/my-claude/stats-<slot>.json.
   async writeStats() {
     const at = this.session.arrivals;
@@ -1190,8 +1203,9 @@ export default class MyClaude extends View {
   }
 
   // The conversation as text, the way /export writes it: to the clipboard and to a file
-  // in the app's folder on this computer.
-  async exportConversation(cx) {
+  // in the app's folder on this computer. `wanted`: the file's name, when one was typed
+  // (of a path only its last part: the pane writes into that one folder).
+  async exportConversation(cx, wanted = '') {
     await this.attempt('Could not export', async () => {
       // The person asked for the text: a sleeping conversation is woken to give it.
       const got = await this.session.ask(
@@ -1201,8 +1215,9 @@ export default class MyClaude extends View {
       if (!got.ok) throw new Error(whyNot(got));
       const text = got.data.text ?? '';
       if (!text.trim()) throw new Error('the conversation is empty');
+      const named = baseName(wanted.trim());
       const name = String(
-        got.data.default_filename ?? `conversation-${Date.now()}.txt`
+        named || (got.data.default_filename ?? `conversation-${Date.now()}.txt`)
       ).replace(/[^\w.-]/g, '-');
       const folder = `${appHome()}/data/${MOD}/exports`;
       await fs.mkdir(folder, { recursive: true });
@@ -1210,7 +1225,7 @@ export default class MyClaude extends View {
       cx.write_to_clipboard(text);
       notify({
         title: 'Conversation exported',
-        body: `Copied to the clipboard. Saved in ${shortPath(folder)}`,
+        body: `Copied to the clipboard. Saved ${named ? `as ${name} ` : ''}in ${shortPath(folder)}`,
         level: 'success',
         timeout: 8000,
       });
@@ -2481,13 +2496,8 @@ export default class MyClaude extends View {
                     .text_size(SIZE.tiny)
                     .text_color(t.bad)
                     .child(icon('alert', 11))
-                    .child(
-                      div()
-                        .flex_1()
-                        .min_w(0)
-                        .truncate()
-                        .child(String(this.error))
-                    )
+                    // (Not cut: a long line wraps, its last words are often what to do.)
+                    .child(div().flex_1().min_w(0).child(String(this.error)))
                     .child(
                       div()
                         .id(`${this.key}-error-x`)

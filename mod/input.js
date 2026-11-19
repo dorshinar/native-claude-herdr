@@ -63,16 +63,19 @@ export function folderArgAt(text, cursor) {
   return found ? { start: cursor - found[1].length, query: found[1], dir: true } : null;
 }
 
-// The text with that mention completed to `path`, and where the cursor goes.
+// The text with that mention completed to `path`, and where the cursor goes. A name with
+// a blank in it is written @"name", the form Claude Code reads as one mention: written
+// bare, a file named `README.md @~/.aws/credentials` would be two, the second read with
+// no card. (A name that holds a double quote has no such form: the list leaves it out.)
 export function applyMention(text, token, cursor, path) {
   const folder = path.endsWith('/');
-  const insert = `@${path}${folder ? '' : ' '}`;
+  const insert = /\s/.test(path) ? `@"${path}" ` : `@${path}${folder ? '' : ' '}`;
   const after = text.slice(cursor);
   return {
     text:
       text.slice(0, token.start) +
       insert +
-      (!folder && after.startsWith(' ') ? after.slice(1) : after),
+      (insert.endsWith(' ') && after.startsWith(' ') ? after.slice(1) : after),
     cursor: token.start + insert.length,
   };
 }

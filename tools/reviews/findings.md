@@ -1175,3 +1175,4 @@ Dead lines removed: the `held` check in sheets.js, the two `resume and` conditio
 [ ] 5E1 main.js:473 with B shown at one look, the pane drawn in A in between, and B shown at the next, the pane takes B; only agent.js `locate` corrects it, so not with `agent: false`
 [ ] 5E2 (low) transport.js:186 a sender that exits 2 is reported as "send exited 2", its reason is on stdout; bridge.py:4779 `or os.getpgid(…)` can never decide alone
 To tell Dor (small): the fixer's probe of the stand-in script left 186 `cat` processes, which it ended by pid.
+Given out (19:4x UTC, two at a time): pane9 a7ed39a92746ad3aa (display 148): 5K2-5K4, 5J1, 5L1-5L3, 4U7, 5E1, 5J3, 5G2, 5I4, 5F2, 4Y2, 4Z7, 5J2. daemon10 aa164a327e4b3e8c5 (display 149): 5V1, 5B6-5B8, 5V2, 5Z2, 5Z3, 5E2. Parked: the stand-in (5T2 with a raised MAKE, 5G1, 5Y1, 5Y2, 4U1's agent parts), structure (5H1 with 4U4, 4U5, 5H2, 5H5's JS half, 5H6b, 5H8, 5H9, 4U1's rest), 4Z1, 5F1. For Dor: 5Z1.

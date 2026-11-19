@@ -418,6 +418,9 @@ export default class MyClaude extends View {
     // frame comes it is handed on here: with a pane zoomed, a jump to the agent zooms
     // the stand-in in this pane's place, and what is typed would go to its terminal.
     this.agent.keys.frame(cx);
+    // (The keyboard may leave a text of the conversation with no word to the pane: a card
+    // that named the key to it is drawn again.)
+    if (this.keyboard.text && !this.keyboard.onText()) cx.notify();
     this.session.renew();
     this.composer.saveDraft();
     this.learnTab(cx);
@@ -1295,6 +1298,7 @@ export default class MyClaude extends View {
             this.keyboard.place() === place,
           ])
         ),
+        text: this.keyboard.onText(), // …or a text of the conversation that was pressed
         // The app's word: its focused pane, and which pane this one takes itself for.
         app: focused()?.pane ?? null,
         mine: this.keyboard.paneId ?? null,

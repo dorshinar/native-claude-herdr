@@ -356,6 +356,11 @@ export class Composer {
   changed(cx) {
     const text = this.input.value();
     if (text !== this.typed[1]) {
+      // The repeat of a digit that is still down since it answered a card writes nothing
+      // (asks.js `heldDigit`): the box is as it was before it.
+      const one = insertedChunk(this.typed[1], text);
+      if (one?.text.length === 1 && this.v.asks?.heldDigit(one.text))
+        return this.setText(this.typed[1], cx, one.at);
       // While the Quote button is offered, the first text typed comes after the quote.
       if (this.v.quote?.typing(this.typed[1], text, cx)) return;
       // A long text that arrived in one step (a paste) is folded into a token.

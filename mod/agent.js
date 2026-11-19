@@ -80,6 +80,36 @@ const MOVE_EVERY = 60000; // how often a stand-in's block may be moved to the ta
 const byAge = (a, b) =>
   a.created - b.created || (a.address < b.address ? -1 : 1);
 
+// When something that did not work is tried again: `first` ms after the first time,
+// `factor` times as long after each one more, five minutes at most.
+const backoff = (first, tries, factor = 2) =>
+  Date.now() + Math.min(300000, first * factor ** tries);
+
+// The live stand-ins in the app's list of terminals: [{ address, machine, pane, slot,
+// created, status }]; those of one machine, of one pane (its id as that machine has
+// it), of one conversation, where asked. `pane` is the label as it stands. A terminal
+// that carries the label is a stand-in whatever the label says: counted as one, and
+// ended when nothing is there for it. A name is made of the label (of a fifo, of a pane)
+// only where isPaneId takes it for a pane's id: that is the caller's to ask.
+function standIns({ machine, pane, slot } = {}) {
+  return terminals()
+    .filter(t => t.state === 'live' && t.labels?.[LABEL])
+    .map(t => ({
+      address: t.address,
+      machine: machineOf(t.address),
+      pane: t.labels[LABEL],
+      slot: t.labels[SLOT] ?? null,
+      created: t.created_ms ?? 0,
+      status: t.status ?? null,
+    }))
+    .filter(
+      s =>
+        (machine === undefined || s.machine === machine) &&
+        (pane === undefined || s.pane === pane) &&
+        (slot === undefined || s.slot === slot)
+    );
+}
+
 // The switch as it is stored, or null when it is not off for this version of the app.
 export function agentSwitch() {
   const off = shared(SWITCH);
@@ -351,8 +381,7 @@ export class Agent {
         this.failures += 1;
         this.error = String(error?.message ?? error);
         // Tried again, ever more rarely: a machine that is away comes back.
-        this.retryAt =
-          Date.now() + Math.min(300000, 4000 * 2 ** Math.min(this.failures, 7));
+        this.retryAt = backoff(4000, this.failures);
       }
     );
   }
@@ -373,14 +402,13 @@ export class Agent {
     const off = agentSwitch();
     if (off && endedFor?.at !== off.at) {
       endedFor = { at: off.at, done: new Set() };
-      for (const t of terminals())
-        if (t.state === 'live' && t.labels?.[LABEL]) left.push(t.address);
+      left.push(...standIns().map(s => s.address));
     }
     for (const address of new Set([this.address, ...left])) {
       // Not twice for the same switch: another copy may have ended this one already.
       if (!address || (off && endedFor.done.has(address))) continue;
       if (off) endedFor.done.add(address);
-      hc(['kill', '--json', address]).catch(() => {});
+      void this.end(address);
     }
     this.address = null;
     this.seen = false;
@@ -394,17 +422,9 @@ export class Agent {
   leftovers() {
     const slot = this.view.slot;
     if (!slot) return [];
-    return terminals()
-      .filter(
-        t =>
-          t.state === 'live' &&
-          isPaneId(t.labels?.[LABEL]) &&
-          t.labels[SLOT] === slot
-      )
-      .map(t => ({
-        address: t.address,
-        pane: named(machineOf(t.address), t.labels[LABEL]),
-      }));
+    return standIns({ slot })
+      .filter(s => isPaneId(s.pane))
+      .map(s => ({ address: s.address, pane: named(s.machine, s.pane) }));
   }
 
   // Finds the pane in a machine's document. A pane opened without props is the mod's pane
@@ -443,20 +463,14 @@ export class Agent {
     return null;
   }
 
-  // The live stand-ins of a machine, from the app's list: [{ address, pane, created }].
-  standIns(machine) {
-    return terminals()
-      .filter(
-        t =>
-          t.state === 'live' &&
-          t.labels?.[LABEL] &&
-          machineOf(t.address) === machine
-      )
-      .map(t => ({
-        address: t.address,
-        pane: t.labels[LABEL],
-        created: t.created_ms ?? 0,
-      }));
+  // One stand-in for the pane: where the app lists more (two screens started one each,
+  // two copies of the pane attached in the same moment) the oldest stays and the others
+  // end. Answers them all as they were listed, the oldest first.
+  keepOldest() {
+    const { machine, pane } = this.at;
+    const listed = standIns({ machine, pane }).sort(byAge);
+    for (const extra of listed.slice(1)) void this.end(extra.address);
+    return listed;
   }
 
   // The pane's stand-in that lives, or null: a terminal that carries the pane's id as
@@ -465,13 +479,8 @@ export class Agent {
   // block in the pane's tab.
   async standIn(doc) {
     const { machine, pane, tab } = this.at;
-    const listed = this.standIns(machine)
-      .filter(s => s.pane === pane)
-      .sort(byAge);
-    // One too many (two screens started one each): the oldest stays.
-    for (const extra of listed.slice(1))
-      hc(['kill', '--json', extra.address]).catch(() => {});
-    if (listed[0]) return listed[0].address;
+    const [listed] = this.keepOldest();
+    if (listed) return listed.address;
     for (const terminal of terminalsOf(doc, tab)) {
       const address = named(machine, terminal);
       const result = await this.guard(
@@ -491,6 +500,8 @@ export class Agent {
     return null;
   }
 
+  // Ends a stand-in. Never fails: one that is gone already, or cannot be reached now, is
+  // looked after by whoever looks next.
   end(address) {
     return this.guard(hc(['kill', '--json', address]), 15000, 'hc kill').catch(
       () => null
@@ -582,7 +593,7 @@ export class Agent {
     // The app shows what was written a moment later. While it does not, or not for long
     // (a stand-in that ends at once, a block something keeps taking out), that is looked
     // into ever more rarely: only a stand-in that stays starts the count again (tick).
-    this.lookAt = Date.now() + Math.min(300000, 3000 * 2 ** this.looks);
+    this.lookAt = backoff(3000, this.looks);
     this.looks += 1;
   }
 
@@ -733,24 +744,18 @@ export class Agent {
     if (!all.some(p => p.pane === this.paneId)) return;
     // Two stand-ins for this pane (two copies of it attached in the same moment, each
     // past the look for one): the oldest stays, and is this copy's from now on.
-    const own = this.standIns(machine)
-      .filter(s => s.pane === this.at.pane)
-      .sort(byAge);
-    if (own.length > 1) {
-      for (const extra of own.slice(1))
-        hc(['kill', '--json', extra.address]).catch(() => {});
-      if (this.address !== own[0].address) {
-        this.address = own[0].address;
-        this.told = null;
-        this.toldStatus = null;
-        this.order = null;
-      }
+    const own = this.keepOldest();
+    if (own.length > 1 && this.address !== own[0].address) {
+      this.address = own[0].address;
+      this.told = null;
+      this.toldStatus = null;
+      this.order = null;
     }
     const mine = all
       .filter(p => p.mod === MOD && machineOf(p.pane) === machine)
       .map(p => p.pane);
-    for (const left of orphans(mine, this.standIns(machine)))
-      if (left !== this.address) hc(['kill', '--json', left]).catch(() => {});
+    for (const left of orphans(mine, standIns({ machine })))
+      if (left !== this.address) void this.end(left);
   }
 
   // True when the order of the tab's panes is to be looked into: something moved. A pane
@@ -771,10 +776,10 @@ export class Agent {
     this.order = order;
     this.settles = 0;
     this.settleAt = 0;
-    const standIns = new Set(
-      this.standIns(this.at.machine).map(s => s.address)
+    const theirs = new Set(
+      standIns({ machine: this.at.machine }).map(s => s.address)
     );
-    const isStandIn = p => Boolean(p.terminal) && standIns.has(p.terminal);
+    const isStandIn = p => Boolean(p.terminal) && theirs.has(p.terminal);
     const at = inTab.findIndex(p => p.terminal === this.address);
     const first = inTab.find(p => !isStandIn(p))?.pane === this.paneId;
     const beyond = this.front ? inTab.slice(0, Math.max(at, 0)) : inTab.slice(at + 1);
@@ -795,8 +800,8 @@ export class Agent {
       this.order = null;
       throw error;
     }
-    const standIns = this.standIns(machine).map(s => bare(s.address));
-    const back = traded(doc.value, tab, bare(this.address), standIns);
+    const theirs = standIns({ machine }).map(s => bare(s.address));
+    const back = traded(doc.value, tab, bare(this.address), theirs);
     this.settles += 1;
     const moved = back
       ? null
@@ -836,8 +841,7 @@ export class Agent {
     });
     // Carried out, the order changes and all is well. Where the app does not carry it
     // out (a layout it cannot change now) it is asked again, ever more rarely.
-    this.settleAt =
-      Date.now() + Math.min(300000, 2000 * 4 ** (this.settles - 1));
+    this.settleAt = backoff(2000, this.settles - 1, 4);
   }
 
   // Stand-ins of panes that do not run (their tab was not shown since the app started)
@@ -851,20 +855,17 @@ export class Agent {
     const running = new Set(
       [...copies].filter(c => !c.closed).map(c => c.view.slot)
     );
-    const absent = terminals().filter(
-      t =>
-        t.state === 'live' &&
-        t.status === 'working' &&
-        isPaneId(t.labels?.[LABEL]) &&
-        t.labels[SLOT] &&
-        !running.has(t.labels[SLOT])
+    const absent = standIns().filter(
+      s =>
+        s.status === 'working' &&
+        isPaneId(s.pane) &&
+        s.slot &&
+        !running.has(s.slot)
     );
     if (!absent.length) return;
     absentBusy = true;
     const docs = new Map();
-    const one = async t => {
-      const machine = machineOf(t.address);
-      const pane = t.labels[LABEL];
+    const one = async ({ machine, pane, slot }) => {
       if (!docs.has(machine))
         docs.set(machine, this.core('doc.get', { name: DOC, on: machine }));
       const doc = (await docs.get(machine)).value;
@@ -874,7 +875,7 @@ export class Agent {
       const claude = opened.machine ?? null;
       const got = JSON.parse(
         await this.guard(
-          bridge(claude, ['status', t.labels[SLOT]], 20000),
+          bridge(claude, ['status', slot], 20000),
           24000,
           'asking the daemon'
         )
@@ -893,18 +894,11 @@ export class Agent {
         title: meta.title ?? null,
         cwd: claude === machine ? (meta.cwd ?? null) : null,
       });
-      await this.guard(
-        exec('sh', ['-c', FEED, 'sh', pane, ...lines], {
-          on: machine,
-          timeout: 8000,
-        }),
-        12000,
-        'telling a stand-in'
-      );
+      await this.feed(machine, pane, lines);
     };
     // One after the other, and what fails waits for the next round.
     (async () => {
-      for (const t of absent.slice(0, 12)) await one(t).catch(() => {});
+      for (const s of absent.slice(0, 12)) await one(s).catch(() => {});
     })().finally(() => {
       absentBusy = false;
     });
@@ -941,15 +935,21 @@ export class Agent {
     return named(machine, address);
   }
 
-  async tell(said) {
-    const result = await this.guard(
-      exec('sh', ['-c', FEED, 'sh', this.at.pane, ...said.lines], {
-        on: this.at.machine,
+  // Lines for a stand-in, through its fifo on its machine (`pane`: its name there).
+  // Answers what the shell said: code 3 where no fifo of that name is.
+  feed(machine, pane, lines) {
+    return this.guard(
+      exec('sh', ['-c', FEED, 'sh', pane, ...lines], {
+        on: machine,
         timeout: 8000,
       }),
       12000,
       'telling the stand-in'
     );
+  }
+
+  async tell(said) {
+    const result = await this.feed(this.at.machine, this.at.pane, said.lines);
     if (result.code !== 0) {
       if (result.code === 3) {
         // Its fifo is gone: nothing can be told to this one ever again. It may live on
@@ -1104,7 +1104,7 @@ export class Agent {
       Promise.all(
         mine
           .filter(s => !listed.has(s.pane))
-          .map(s => hc(['kill', '--json', s.address]).catch(() => null))
+          .map(s => this.end(s.address))
       )
     );
   }

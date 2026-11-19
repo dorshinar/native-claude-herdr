@@ -379,6 +379,10 @@ test('a picture whose read never answers is not "on its way" for good: it ends a
   globalThis.__appHome = mkdtempSync(`${tmpdir()}/mc-pane-`);
   // (The copy is looked for on the disk first: a real moment, not a turn of the loop.)
   const moment = () => new Promise(resolve => setTimeout(resolve, 40));
+  // (A read that failed is tried again a while later: the clock is moved on by hand.)
+  const now = Date.now;
+  let later = 0;
+  Date.now = () => now() + later;
   try {
     farSide();
     const { v } = await realPane();
@@ -401,12 +405,18 @@ test('a picture whose read never answers is not "on its way" for good: it ends a
       assert.equal(reads, tries);
       v.session.tick(Date.now() + 71000);
       await moment();
-      assert.equal(Boolean(img.failed), tries === 3, `after ${tries}`);
+      assert.equal(v.pictures.get(img.path).tries, tries, `after ${tries}`);
+      // Not at the very next frame: a while after it failed.
+      v.imagePath(img);
+      await moment();
+      assert.equal(reads, tries);
+      later += 60_000;
     }
     v.imagePath(img);
     await moment();
     assert.equal(reads, 3, 'given up');
   } finally {
+    Date.now = now;
     rmSync(globalThis.__appHome, { recursive: true, force: true });
     globalThis.__appHome = undefined;
   }

@@ -343,6 +343,11 @@ export function whyNot(got) {
     : 'the conversation is asleep';
 }
 
+// A command that starts something else in the pane and leaves the conversation it has
+// alone: a new one (/clear, /worktree), another one (/resume), a copy (/fork). With no
+// word on `resume` the daemon goes on with the conversation it has.
+const startsAnother = cmd => cmd.op === 'restart' && ((cmd.resume ?? true) !== true || cmd.fork === true);
+
 // What a slot says of itself when its conversation went on in a terminal (`Session.status`):
 // no daemon, and the note of where it went (the daemon's own at its end, or `handed`'s
 // where none was there).
@@ -467,10 +472,15 @@ export class Session {
     const reply = await this.send({ op: 'stop', wait: true, handoff: 'terminal' }, 30000, {
       revive: false,
     });
+    // A daemon of an earlier build only says that it will stop (no `gone`), and ends
+    // within seconds: the slot is asked until it has. It noted nothing of a terminal.
+    const old = !reply.dead && !reply.recorded && reply.gone === undefined;
+    if (old && !(await this.untilGone())) return false;
+    const dead = reply.dead || old;
     // (A daemon that was gone already has nothing running; nor has a recorded conversation.)
-    if (!reply.dead && !reply.recorded && reply.gone !== true) return false;
+    if (!dead && !reply.recorded && reply.gone !== true) return false;
     this.wentToTerminal();
-    if (reply.dead) await this.far(['handed', this.slot], 10000);
+    if (dead) await this.far(['handed', this.slot], 10000);
     return true;
   }
 
@@ -941,7 +951,9 @@ export class Session {
     if (reply.dead && !revive) return reply;
     // (`ended`: sent before the hand-over was known here, so not meant to take the
     // conversation back, whatever it was sent as. The next message is.)
-    if (reply.dead && this.handedOff && (!takeBack || ended))
+    // What leaves that conversation alone starts here all the same: the daemon itself
+    // starts nothing beside a terminal's Claude Code on the same conversation.
+    if (reply.dead && this.handedOff && !startsAnother(cmd) && (!takeBack || ended))
       throw new Error(
         // (The person's own message, which met the hand-over: the same one does it.)
         takeBack

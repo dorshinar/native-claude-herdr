@@ -1790,7 +1790,7 @@ const FILE_LANG = {
 // v.sheet: { path, line, state (the code view's) }. The file is read on Claude's machine.
 // The code view before this one is let go here: one lives at a time, kept by the sheet.
 async function loadFile(v, _cx, sheet) {
-  sheet.kept.editor?.release();
+  if (sheet.kept.editor) v.keyboard.release(sheet.kept.editor);
   sheet.kept.editor = null;
   let text;
   try {
@@ -1819,6 +1819,9 @@ async function loadFile(v, _cx, sheet) {
       constant: t.ansi6,
     },
   });
+  // A field of the pane like any other, though nothing is typed in it: clicked into, it
+  // has the keyboard (for its selection), and the pane must know the keyboard is here.
+  v.keyboard.field(state, { drawn: () => v.sheet?.state === state });
   sheet.kept.editor = state;
   // Another file was opened meanwhile: this view is not shown (the next one lets it go).
   if (v.sheet !== sheet) return;

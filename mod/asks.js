@@ -1786,11 +1786,14 @@ export class Asks {
     // To the box; with the box empty, to the next card that waits, as if it arrived now
     // (several calls asked at once: each card is answered from the keyboard in its turn).
     // Not where that card has the keyboard already: it was drawn while this answer was
-    // on its way, over the same element, and its first moment began then.
+    // on its way, over the same element, and its first moment began then. And only from
+    // where the answer left the keyboard (the box, a card, the pane itself): the person
+    // who went on meanwhile, to a terminal or another pane, the find bar, a sheet, a
+    // field of the next form, keeps it there, as when a card arrives.
     const next = this.session.state.asks[0];
-    const stays =
-      next && !isForm(next) && this.v.keyboard.where() === 'card' && this.v.composer.empty();
-    if (!stays) this.v.takeKeyboard();
+    const at = this.v.keyboard.where();
+    const stays = next && !isForm(next) && at === 'card' && this.v.composer.empty();
+    if ((at === 'box' || at === 'card' || at === 'pane') && !stays) this.v.takeKeyboard();
     cx.notify();
   }
 

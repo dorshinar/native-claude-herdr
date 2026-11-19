@@ -174,10 +174,13 @@ export function farSide({
               ? `restart ${JSON.stringify({ ...a, to: undefined, op: undefined })}`
               : a.op
       );
+  // (In short: without the conversation each short command is told it is for, which
+  // ends every one of them: `--slot <slot>`. `far.asked` has the arguments whole.)
+  const short = args => (args.at(-2) === '--slot' ? args.slice(0, -2) : args);
   far.ran = () =>
     far.asked
       .filter(a => a.to === 'bridge')
-      .map(a => [a.verb, ...a.args].join(' '));
+      .map(a => [a.verb, ...short(a.args)].join(' '));
   far.started = () =>
     far.asked.some(a => a.to === 'bridge' && a.verb === 'ensure');
   return far;

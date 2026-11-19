@@ -986,9 +986,14 @@ export class Session {
   // One of the bridge's one-shot commands on Claude's machine (sessions, files, prompts,
   // plugins): { ok: true, data } | { error }. Nothing is thrown, and a call the app
   // dropped ends at its deadline like any other (see `guard`).
+  // It is told which conversation it is for (one that is about the slot names it
+  // already): that conversation's Claude Code may keep its files in a folder of its own
+  // (`opts.env.CLAUDE_CONFIG_DIR`, or the person's shell says so), and the command would
+  // list another folder's conversations, prompts and plugins.
   async far(args, ms = 30000) {
+    const told = args[1] === this.slot ? args : [...args, '--slot', this.slot];
     try {
-      const data = await this.guard(bridgeJson(this.machine, args, ms), ms + 6000, args[0]);
+      const data = await this.guard(bridgeJson(this.machine, told, ms), ms + 6000, args[0]);
       return { ok: true, data };
     } catch (e) {
       return { error: String(e?.message ?? e) };

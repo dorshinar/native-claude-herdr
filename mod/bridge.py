@@ -101,15 +101,51 @@ def project_slug(cwd):
     return re.sub(r"[^A-Za-z0-9]", "-", cwd)
 
 
-def projects_root():
-    return os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects")
+def claude_keeps(env, *path):
+    """Where Claude Code keeps one of its files: the conversations of each project, its
+    history, plugins, tasks, its own record of the person and of each folder. `env` is
+    the environment that Claude Code runs in, which is not this process's own: the
+    person's shell or a pane's options may name another folder (CLAUDE_CONFIG_DIR). A
+    daemon that looked where its own environment said found no conversation to pick up
+    when it started, and never one whose log could start over. Whatever reads a file of
+    Claude Code's asks here. No `env`: this process's own, for a short command that was
+    told of no conversation (see slot_env)."""
+    named = (env or os.environ).get("CLAUDE_CONFIG_DIR")
+    if path == (".claude.json",) and not named:
+        return os.path.expanduser("~/.claude.json")  # its own record lies beside the usual folder, not in it
+    return os.path.join(named or os.path.expanduser("~/.claude"), *path)
 
 
-def find_transcript(session_id, cwd=None):
+def slot_env(slot, env=None):
+    """`env` (this process's own when none is given) as far as it says where the Claude
+    Code of a slot's conversation keeps its files: the pane runs short commands for a
+    conversation (its folder's sessions, the prompts typed before, plugins, tasks), and
+    those start with herdr-core's environment, as a daemon does. The slot's daemon wrote
+    where that is into the slot's state; of a slot from before it did, the pane's options
+    say it. Told of no slot, or of one that never ran, a command reads its own."""
+    env = dict(os.environ if env is None else env)
+    if isinstance(slot, str) and re.match(r"^[a-z0-9_-]{1,28}$", slot):
+        meta = read_json(os.path.join(STATE, "slots", slot, "meta.json"), None)
+        if isinstance(meta, dict):
+            opts = meta.get("opts") if isinstance(meta.get("opts"), dict) else {}
+            asked = opts.get("env") if isinstance(opts.get("env"), dict) else {}
+            named = meta["config_dir"] if "config_dir" in meta else asked.get("CLAUDE_CONFIG_DIR") or env.get("CLAUDE_CONFIG_DIR")
+            if named:
+                env["CLAUDE_CONFIG_DIR"] = str(named)
+            else:
+                env.pop("CLAUDE_CONFIG_DIR", None)
+    return env
+
+
+def projects_root(env=None):
+    return claude_keeps(env, "projects")
+
+
+def find_transcript(session_id, cwd=None, env=None):
     # An id is letters, digits and dashes: nothing that could name another folder.
     if not session_id or not re.fullmatch(r"[A-Za-z0-9-]{1,80}", str(session_id)):
         return None
-    root = projects_root()
+    root = projects_root(env)
     if cwd:
         path = os.path.join(root, project_slug(cwd), session_id + ".jsonl")
         if os.path.exists(path):
@@ -136,8 +172,7 @@ def is_private(request):
 
 
 def config_file(env=None):
-    home = (env or os.environ).get("CLAUDE_CONFIG_DIR")
-    return os.path.join(home, ".claude.json") if home else os.path.expanduser("~/.claude.json")
+    return claude_keeps(env, ".claude.json")
 
 
 def home_folder():
@@ -944,7 +979,7 @@ def session_summary(path):
 def cmd_sessions(args):
     cwd = os.path.abspath(os.path.expanduser(args.get("cwd") or os.getcwd()))
     limit = int(args.get("limit") or 60)
-    folder = os.path.join(projects_root(), project_slug(cwd))
+    folder = os.path.join(projects_root(slot_env(args.get("slot"))), project_slug(cwd))
     out = []
     try:
         names = [n for n in os.listdir(folder) if n.endswith(".jsonl")]
@@ -962,7 +997,7 @@ def cmd_prompts(args):
     """Prompts typed before in a folder, newest first: Claude Code's own history file."""
     cwd = os.path.abspath(os.path.expanduser(args.get("cwd") or os.getcwd()))
     limit = int(args.get("limit") or 100)
-    path = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "history.jsonl")
+    path = claude_keeps(slot_env(args.get("slot")), "history.jsonl")
     prompts = []
     seen = set()
     try:
@@ -1022,12 +1057,12 @@ def git_env(env=None):
     return dict(os.environ if env is None else env, GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
 
 
-def files_raw(cwd, max_age=120, trusted=None):
+def files_raw(cwd, max_age=120, trusted=None, env=None):
     """The folder's files, one a line (git's view of them when it is a repository), as the
     bytes of the list kept for two minutes: listing a large monorepo takes over a second,
     and an "@" asks on every pause in typing. `trusted`: the person said that the folder
-    may be worked in (looked up when not given). Anywhere else git is not run: the
-    folder's files are walked."""
+    may be worked in (looked up when not given, in the record of the Claude Code that
+    runs in `env`). Anywhere else git is not run: the folder's files are walked."""
     cache_dir = os.path.join(STATE, "cache")
     cache = os.path.join(cache_dir, "files-%s.txt" % hashlib.sha1(cwd.encode("utf-8", "replace")).hexdigest()[:16])
     try:
@@ -1038,7 +1073,7 @@ def files_raw(cwd, max_age=120, trusted=None):
         pass
     names = []
     if trusted is None:
-        trusted = folder_trusted(cwd)
+        trusted = folder_trusted(cwd, env)
     try:
         # -z: every name as it is spelled. Without it git writes a name with a letter
         # beyond ASCII, a quote or a tab in octal between quotes, which no "@" finds.
@@ -1313,7 +1348,7 @@ def cmd_files(args):
     limit = int(args.get("limit") or 40)
     # From the list as it is, up to a day old: the daemon renews it after every turn, so an
     # "@" never waits for a large repository to be listed again.
-    raw = files_raw(cwd, max_age=86400 if not args.get("warm") else 120)
+    raw = files_raw(cwd, max_age=86400 if not args.get("warm") else 120, env=slot_env(args.get("slot")))
     if args.get("warm"):
         print(json.dumps({"count": sum(part.count(b"\n") + 1 for part in two_parts(raw) if part)}))
         return
@@ -1324,10 +1359,6 @@ def cmd_files(args):
 # What Claude Code keeps on this machine, for the sheets that stand in for its terminal screens
 
 NOTES_URL = "https://raw.githubusercontent.com/anthropics/claude-code/refs/heads/main/CHANGELOG.md"
-
-
-def config_root():
-    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
 
 
 def plugin_about(path):
@@ -1389,8 +1420,10 @@ def cmd_plugins(args):
     if not os.path.isdir(cwd):
         cwd = os.path.expanduser("~")
     # As the daemon runs Claude Code: with the person's shell environment (an nvm or npm
-    # install is on no other PATH).
+    # install is on no other PATH), and where the conversation's Claude Code keeps its
+    # files (another folder has other plugins).
     env, _ = login_env()
+    env = slot_env(args.get("slot"), env)
     claude = find_claude_in(env)
     cwd = os.path.realpath(cwd)
     # The command reads the settings of the folder it runs in (the plugins and marketplaces
@@ -1448,7 +1481,7 @@ def cmd_plugins(args):
             about = plugin_about(path)
             if about:
                 out["about"][path] = about
-    known = read_json(os.path.join(config_root(), "plugins", "known_marketplaces.json"), {})
+    known = read_json(claude_keeps(env, "plugins", "known_marketplaces.json"), {})
     for name, market in (known.items() if isinstance(known, dict) else []):
         source = market.get("source") if isinstance(market, dict) else None
         if isinstance(source, dict):
@@ -1496,7 +1529,7 @@ def cmd_notes(args):
         except Exception as e:
             out["fetch_error"] = str(e)[:200]
     best = None
-    for path, where in ((os.path.join(config_root(), "cache", "changelog.md"), "claude"), (mine, "fetched")):
+    for path, where in ((claude_keeps(slot_env(args.get("slot")), "cache", "changelog.md"), "claude"), (mine, "fetched")):
         found = note_sections(path)
         if not found or not found["sections"]:
             continue
@@ -1510,10 +1543,10 @@ def cmd_notes(args):
                           at=best["at"], where=best["where"])))
 
 
-def cmd_stats(_args):
+def cmd_stats(args):
     """The activity counts Claude Code keeps for its own stats screen (stats-cache.json):
     it brings them up to date only when that screen is opened in a terminal."""
-    path = os.path.join(config_root(), "stats-cache.json")
+    path = claude_keeps(slot_env(args.get("slot")), "stats-cache.json")
     stats = read_json(path, None)
     if not isinstance(stats, dict):
         print(json.dumps({"missing": True}))
@@ -1530,7 +1563,7 @@ def cmd_todos(args):
     session = args.get("session") if isinstance(args.get("session"), str) else ""
     tasks = []
     if re.fullmatch(r"[\w-]{1,80}", session):
-        folder = os.path.join(config_root(), "tasks", session)
+        folder = claude_keeps(slot_env(args.get("slot")), "tasks", session)
         try:
             names = [n for n in os.listdir(folder) if n.endswith(".json")]
         except OSError:
@@ -1866,6 +1899,9 @@ class Daemon:
             "background": self.background, "scheduled": self.scheduled,
             "handed_off": self.handed_off or ("terminal" if self.elsewhere else None),
             "stopping": self.stopping,
+            # Where this conversation's Claude Code keeps its files, when its environment
+            # names a folder: for the short commands the pane runs (see slot_env).
+            "config_dir": self.ran_in().get("CLAUDE_CONFIG_DIR") or None,
             "file": os.path.abspath(__file__),
         }
 
@@ -1975,7 +2011,7 @@ class Daemon:
             self.save()
             self.up.set()
             return True
-        if resume and not find_transcript(resume, self.cwd):
+        if resume and not self.transcript(resume):
             # Its file is gone: Claude Code would refuse to resume it, at every try.
             self.note("history", session_id=resume, found=False, count=0)
             resume = None
@@ -2217,9 +2253,14 @@ class Daemon:
             one.answered.set()
 
     def ran_in(self):
-        """The environment Claude Code runs in: the person's shell's, and what the pane's
-        options add to it."""
-        return dict(self.env or {}, **{str(k): str(v) for k, v in (self.opts.get("env") or {}).items()})
+        """The environment Claude Code runs in: the person's shell's (the daemon's own
+        until the shell was asked), and what the pane's options add to it."""
+        return dict(os.environ if self.env is None else self.env, **{str(k): str(v) for k, v in (self.opts.get("env") or {}).items()})
+
+    def transcript(self, session_id):
+        """The file of a conversation of this folder, where this conversation's Claude
+        Code keeps its files (see claude_keeps), or None."""
+        return find_transcript(session_id, self.cwd, self.ran_in())
 
     # -- answers to the daemon's own requests (each named where its request is sent) ----------
 
@@ -2335,7 +2376,7 @@ class Daemon:
             note = self.note
         else:
             note = lambda kind, **data: put("b", dict(data, type=kind))  # noqa: E731
-        path = find_transcript(session_id, self.cwd)
+        path = self.transcript(session_id)
         if not path:
             note("history", session_id=session_id, found=False, count=0)
             return
@@ -2407,7 +2448,7 @@ class Daemon:
                 and not any(sent.shown for sent in list(self.sent.values()))):
             return False
         since = self.log.seq
-        path = find_transcript(self.session_id, self.cwd)
+        path = self.transcript(self.session_id)
         if not path or (self.last_said and quiet < LOG_LEVEL_S and not ends_with(path, self.last_said)):
             return False
         lines = []
@@ -2887,7 +2928,7 @@ class Daemon:
                 if not self.session_id or not (self.proc and self.proc.poll() is None):
                     continue
                 if sid != self.session_id or not path or not os.path.exists(path):
-                    found = find_transcript(self.session_id, self.cwd)
+                    found = self.transcript(self.session_id)
                     if not found:
                         nap = 2.0  # a conversation has no file before its first turn
                         continue
@@ -2951,11 +2992,13 @@ class Daemon:
             data.setdefault("cwd", self.cwd)
             data.setdefault("workspace", {"current_dir": self.cwd, "project_dir": self.cwd})
             if self.session_id and "transcript_path" not in data:
-                data["transcript_path"] = find_transcript(self.session_id, self.cwd) or ""
+                data["transcript_path"] = self.transcript(self.session_id) or ""
             if self.env is None:
                 self.env, self.env_from = login_env()
+            # (As Claude Code runs it: a status line that reads Claude Code's files looks
+            # where its environment says they are.)
             done = subprocess.run(command, shell=True, input=json.dumps(data).encode("utf-8"), stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, cwd=self.cwd, env=self.env, timeout=10)
+                                  stderr=subprocess.DEVNULL, cwd=self.cwd, env=self.ran_in(), timeout=10)
             text = "\n".join(done.stdout.decode("utf-8", "replace").split("\n")[:4]).rstrip()[:4000]
             if text != self.status_text:
                 self.status_text = text
@@ -3069,7 +3112,7 @@ class Daemon:
             resume = cmd.get("resume", True)
             # Looked up before anything ends: a name that is no conversation would end
             # the running turn and leave an empty conversation behind.
-            if isinstance(resume, str) and not find_transcript(resume, self.cwd):
+            if isinstance(resume, str) and not self.transcript(resume):
                 return {"ok": False, "error": "there is no conversation %s on Claude's machine: nothing was changed" % resume}
 
             def restart():
@@ -3096,7 +3139,7 @@ class Daemon:
             if cmd.get("conversation"):
                 # Looked up before anything changes: files rewound and then "that message
                 # is not in the file" would be half a rewind.
-                parent = parent_of(find_transcript(self.session_id, self.cwd), uuid)
+                parent = parent_of(self.transcript(self.session_id), uuid)
                 if parent is False:
                     return {"ok": False, "error": "that message is not in the conversation's file yet"}
             if cmd.get("dry") or cmd.get("code"):

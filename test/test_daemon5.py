@@ -329,5 +329,236 @@ class BetweenTwoTurnsOfAQueue(unittest.TestCase):
         self.assertFalse(talk.d.tells_state)
 
 
+# ---------------------------------------------------------------------------------------------
+# Where Claude Code keeps its files.
+
+
+def kept_in(config, session_id, cwd, entries):
+    """A session file in the folder `config`, where a Claude Code that is told to keep its
+    files there (CLAUDE_CONFIG_DIR) has it."""
+    folder = os.path.join(config, "projects", bridge.project_slug(cwd))
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, session_id + ".jsonl")
+    with open(path, "w") as f:
+        for e in entries:
+            f.write(json.dumps(e) + "\n")
+    return path
+
+
+THREE = (tb.said_by("user", "u1", None, "first prompt"), tb.said_by("assistant", "a1", "u1"), tb.said_by("user", "u2", "a1", "second prompt"))
+
+
+class TalkElsewhere(t4.Talk):
+    """A conversation held the live way by a Claude Code that keeps its files in a folder
+    of the pane's own."""
+
+    def written(self, entry):
+        self.file.append(entry)
+        kept_in(self.d.opts["env"]["CLAUDE_CONFIG_DIR"], self.session, self.d.cwd, self.file)
+
+
+def ran(*argv):
+    """What `bridge.py <argv>` prints, as the pane runs it."""
+    out = io.StringIO()
+    with mock.patch.object(sys, "argv", ["bridge.py", *argv]), redirect_stdout(out):
+        bridge.main()
+    return json.loads(out.getvalue())
+
+
+class WhereClaudeCodeKeepsItsFiles(unittest.TestCase):
+    """Claude Code keeps its files in the folder its environment names (CLAUDE_CONFIG_DIR),
+    and that environment is not the daemon's own: a pane's options or the person's shell
+    may name another folder. The daemon reads Claude Code's files where the conversation's
+    Claude Code keeps them. (This run's own environment names a folder too: every test
+    here has a second one, which only the conversation's Claude Code is told of.)"""
+
+    def conversation(self, slot, by="pane", **opts):
+        config = tempfile.mkdtemp(prefix="mc-test-claude2-")
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        path = kept_in(config, "sess-" + slot, cwd, THREE)
+        if by == "pane":
+            d = tb.a_daemon(slot, cwd=cwd, resume="sess-" + slot, env={"CLAUDE_CONFIG_DIR": config}, **opts)
+        else:
+            # The person's shell names it (herdr-core's own environment knows nothing of it).
+            d = tb.a_daemon(slot, cwd=cwd, resume="sess-" + slot, **opts)
+            d.env = dict(d.env, CLAUDE_CONFIG_DIR=config)
+        d.note_branch = lambda: None
+        return d, config, path
+
+    def test_a_conversation_is_picked_up_again_from_where_its_claude_code_keeps_it(self):
+        for by in ("pane", "shell"):
+            slot = "d5z1-" + by
+            d, config, path = self.conversation(slot, by)
+            self.assertTrue(d.spawn(d.session_id))
+            self.assertEqual(tb.notes(d, "history"), [], by)
+            self.assertEqual([(n["count"], n["path"]) for n in tb.notes(d, "history_begin")], [(3, path)], by)
+            self.assertEqual((d.session_id, tb.flag(d.started[-1].argv, "--resume")), ("sess-" + slot, "sess-" + slot), by)
+            # The slot's state says where that is, for the short commands the pane runs.
+            self.assertEqual((d.meta()["config_dir"], bridge.read_json(os.path.join(d.dir, "meta.json"))["config_dir"]), (config, config), by)
+
+    def test_a_file_that_only_the_daemons_own_environment_has_is_not_this_conversations(self):
+        # (Claude Code, told to resume what it does not have, ends at once, at every start.)
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        tb.transcript("sess-d5z1x", cwd, THREE)
+        d = tb.a_daemon("d5z1x", cwd=cwd, resume="sess-d5z1x", env={"CLAUDE_CONFIG_DIR": tempfile.mkdtemp(prefix="mc-test-claude2-")})
+        self.assertTrue(d.spawn(d.session_id))
+        self.assertEqual(tb.notes(d, "history"), [{"type": "history", "session_id": "sess-d5z1x", "found": False, "count": 0}])
+        self.assertEqual((d.session_id, "--resume" in d.started[-1].argv), (None, False))
+
+    def test_its_log_starts_over(self):
+        talk = TalkElsewhere("d5z1o", env={"CLAUDE_CONFIG_DIR": tempfile.mkdtemp(prefix="mc-test-claude2-")})
+        talk.turn()
+        talk.turn()
+        with t4.quiet():
+            self.assertTrue(talk.d.log_over())
+        self.assertEqual([t4.what(e) for e in talk.lines()][:8], [
+            "b bridge", "b history_begin", "h user u1", "h assistant a1", "c result success", "h user u2", "h assistant a2", "c result success"])
+
+    def test_a_conversation_to_go_on_with_and_a_rewind_are_looked_up_there(self):
+        d, config, path = self.conversation("d5z1r")
+        d.spawn(d.session_id)
+        # Back to before the second message.
+        self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True}), {"ok": True})
+        self.assertEqual((tb.notes(d, "reset")[-1]["at"], tb.flag(d.started[-1].argv, "--resume-session-at")), ("a1", "a1"))
+        # Another conversation of the folder, by its name.
+        kept_in(config, "sess-d5z1r-other", d.cwd, THREE[:2])
+        self.assertEqual(d.handle({"op": "restart", "resume": "sess-d5z1r-other"})["ok"], True)
+        self.assertEqual((d.session_id, tb.notes(d, "history_begin")[-1]["count"]), ("sess-d5z1r-other", 2))
+        # One that only the daemon's own environment has is none here: nothing is changed.
+        tb.transcript("sess-d5z1r-own", d.cwd, THREE)
+        reply = d.handle({"op": "restart", "resume": "sess-d5z1r-own"})
+        self.assertEqual((reply["ok"], "there is no conversation" in reply["error"], d.session_id, len(d.started)), (False, True, "sess-d5z1r-other", 3))
+
+    def test_the_persons_status_line_is_told_that_file_and_runs_as_claude_code_does(self):
+        d, config, path = self.conversation("d5z1s")
+        d.spawn(d.session_id)
+        d.settings_known = True
+        show = "import json, os, sys; print(json.load(sys.stdin)['transcript_path']); print(os.environ.get('CLAUDE_CONFIG_DIR'))"
+        d.status_line = {"type": "command", "command": '%s -c "%s"' % (sys.executable, show)}
+        d.run_status_line({})
+        self.assertEqual([n["text"] for n in tb.notes(d, "statusline")], [path + "\n" + config])
+
+    def test_what_a_task_tells_claude_is_read_from_that_file(self):
+        d, config, path = self.conversation("d5z1w")
+        d.spawn(d.session_id)
+        nap, looks = bridge.time.sleep, []
+
+        def short(seconds):
+            if seconds >= 1:
+                looks.append(seconds)
+            nap(min(seconds, 0.005))
+
+        with mock.patch.object(bridge.time, "sleep", short):
+            watcher = threading.Thread(target=d.watch_file, daemon=True)
+            watcher.start()
+            try:
+                self.assertTrue(tb.until(lambda: len(looks) >= 3))
+                told = {"type": "user", "uuid": "t1", "origin": {"kind": "task-notification"},
+                        "message": {"role": "user", "content": "<task-notification><event>built</event></task-notification>"}}
+                with open(path, "a") as f:
+                    f.write(json.dumps(told) + "\n")
+                self.assertTrue(tb.until(lambda: [e for e in tb.log_of(d) if e["d"].get("from_file")], 3))
+            finally:
+                d.stopping = True
+                watcher.join(5)
+                d.stopping = False
+
+    def a_slot(self, slot):
+        """A slot whose daemon ran with a config folder of the pane's own (it has stopped:
+        the pane's short commands are run for a conversation that sleeps, too)."""
+        d, config, path = self.conversation(slot)
+        d.spawn(d.session_id)
+        d.save()
+        return d, config
+
+    def test_the_folders_conversations_and_the_prompts_typed_before_are_that_folders(self):
+        d, config = self.a_slot("d5z1c")
+        with open(os.path.join(config, "history.jsonl"), "w") as f:
+            f.write(json.dumps({"display": "typed there", "project": d.cwd}) + "\n")
+        with open(os.path.join(tb.CLAUDE_HOME, "history.jsonl"), "a") as f:
+            f.write(json.dumps({"display": "typed in the other folder", "project": d.cwd}) + "\n")
+        tb.transcript("sess-d5z1c-own", d.cwd, THREE)
+        listed = ran("sessions", "--cwd", d.cwd, "--slot", "d5z1c")["sessions"]
+        self.assertEqual([(x["id"], x["first"]) for x in listed], [("sess-d5z1c", "first prompt")])
+        self.assertEqual(ran("prompts", "--cwd", d.cwd, "--slot", "d5z1c"), {"prompts": ["typed there"]})
+        # Told of no conversation (a person at a shell), the command reads its own environment's.
+        self.assertEqual([x["id"] for x in ran("sessions", "--cwd", d.cwd)["sessions"]], ["sess-d5z1c-own"])
+        self.assertEqual(ran("prompts", "--cwd", d.cwd), {"prompts": ["typed in the other folder"]})
+        # A slot that never ran, a name that is none: the same.
+        for slot in ("d5z1-never", "../x", "Not A Slot"):
+            self.assertEqual([x["id"] for x in ran("sessions", "--cwd", d.cwd, "--slot", slot)["sessions"]], ["sess-d5z1c-own"], slot)
+
+    def test_tasks_activity_and_release_notes_are_that_folders(self):
+        d, config = self.a_slot("d5z1t")
+        os.makedirs(os.path.join(config, "tasks", "sess-d5z1t"))
+        with open(os.path.join(config, "tasks", "sess-d5z1t", "1.json"), "w") as f:
+            json.dump({"id": "1", "subject": "kept there", "status": "pending"}, f)
+        with open(os.path.join(config, "stats-cache.json"), "w") as f:
+            json.dump({"totalSessions": 7, "dailyActivity": []}, f)
+        os.makedirs(os.path.join(config, "cache"))
+        with open(os.path.join(config, "cache", "changelog.md"), "w") as f:
+            f.write("# Changelog\n\n## 9.9.9\n\n- kept there\n")
+        self.assertEqual([t["subject"] for t in ran("todos", "--session", "sess-d5z1t", "--slot", "d5z1t")["tasks"]], ["kept there"])
+        self.assertEqual(ran("stats", "--slot", "d5z1t")["stats"]["totalSessions"], 7)
+        notes = ran("notes", "--slot", "d5z1t")
+        self.assertEqual((notes["where"], "kept there" in notes["text"]), ("claude", True))
+        self.assertEqual(ran("todos", "--session", "sess-d5z1t"), {"tasks": []})
+
+    def test_a_folder_is_trusted_by_that_folders_record_for_the_file_search(self):
+        d, config = self.a_slot("d5z1f")
+        cwd = os.path.realpath(tempfile.mkdtemp(prefix="mc-test-repo-"))
+        with open(os.path.join(config, ".claude.json"), "w") as f:
+            json.dump({"projects": {cwd: {"hasTrustDialogAccepted": True}}}, f)
+        open(os.path.join(cwd, "a.py"), "w").close()
+        asked = []
+        real = bridge.subprocess.run
+
+        def run(argv, **how):
+            asked.append(argv[0])
+            return real(argv, **how)
+
+        with mock.patch.object(bridge.subprocess, "run", run):
+            self.assertEqual(ran("files", "--cwd", cwd, "--query", "a", "--slot", "d5z1f"), {"items": ["a.py"]})
+        self.assertEqual(asked, ["git"])  # Claude Code's own record there says yes: git may be asked
+        # Without the conversation's word it is a folder nobody trusted: its files are walked.
+        other = os.path.realpath(tempfile.mkdtemp(prefix="mc-test-repo-"))
+        with open(os.path.join(config, ".claude.json"), "w") as f:
+            json.dump({"projects": {other: {"hasTrustDialogAccepted": True}}}, f)
+        del asked[:]
+        with mock.patch.object(bridge.subprocess, "run", run):
+            ran("files", "--cwd", other, "--query", "a")
+        self.assertEqual(asked, [])
+
+    def test_the_plugins_are_listed_as_that_claude_code_has_them(self):
+        d, config = self.a_slot("d5z1g")
+        os.makedirs(os.path.join(config, "plugins"))
+        with open(os.path.join(config, "plugins", "known_marketplaces.json"), "w") as f:
+            json.dump({"there": {"source": {"source": "github", "repo": "o/there"}}}, f)
+        with open(os.path.join(config, ".claude.json"), "w") as f:
+            json.dump({"projects": {os.path.realpath(d.cwd): {"hasTrustDialogAccepted": True}}}, f)
+        ran_with = []
+
+        def run(argv, **how):
+            ran_with.append((how["env"].get("CLAUDE_CONFIG_DIR"), how.get("cwd")))
+            return bridge.subprocess.CompletedProcess(argv, 0, stdout="[]", stderr="")
+
+        # (The person's shell names a folder too, with another market in it: the pane's
+        # options count over it, as they do for Claude Code.)
+        shell = tempfile.mkdtemp(prefix="mc-test-claude3-")
+        os.makedirs(os.path.join(shell, "plugins"))
+        with open(os.path.join(shell, "plugins", "known_marketplaces.json"), "w") as f:
+            json.dump({"the-shells": {"source": {"source": "directory", "path": "/x"}}}, f)
+        asked = {"PATH": "/nowhere", "CLAUDE_CONFIG_DIR": shell}
+        with mock.patch.object(bridge, "login_env", lambda: (dict(asked), "test")), mock.patch.object(bridge.subprocess, "run", run):
+            out = ran("plugins", "--cwd", d.cwd, "--slot", "d5z1g")
+            self.assertEqual((ran_with, out["trusted"], out["markets"]),
+                             ([(config, os.path.realpath(d.cwd))], True, {"there": {"kind": "github", "where": "o/there"}}))
+            # The shell's own word is taken where the command is told of no conversation:
+            # for what Claude Code is run with, and for the markets read beside it.
+            del ran_with[:]
+            out = ran("plugins", "--cwd", d.cwd)
+            self.assertEqual((ran_with[0][0], out["markets"]), (shell, {"the-shells": {"kind": "directory", "where": "/x"}}))
+
+
 if __name__ == "__main__":
     unittest.main()

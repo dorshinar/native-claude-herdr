@@ -1709,8 +1709,12 @@ export class Asks {
         placeholder: field.format ?? (field.type === 'string' ? '' : field.type),
         value: field.def === undefined || field.def === null ? '' : String(field.def),
       });
-      // Enter in a field sends the form, but not in the form's first moment.
+      // Enter in a field sends the form, but not in the form's first moment, and not as
+      // the repeat of an Enter that is still down (the one that answered the card before
+      // this form, or one pressed in that first moment): see `repeat`.
       input.on('submit', (_e, cx) => {
+        if (this.repeat('enter')) return;
+        this.pressed('enter');
         if (!this.fresh(ask)) cx.spawn(async cx => this.submitForm(ask, cx));
       });
       // While a field has the keyboard, the pane must not take its keys for the box. It

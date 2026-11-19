@@ -8,6 +8,9 @@ registerHooks({
   resolve(specifier, context, next) {
     if (STUBS.has(specifier))
       return { url: new URL(`./${specifier}.mjs`, here).href, shortCircuit: true };
+    // (The app's `fs/promises` has `exists`: see fs-promises.mjs.)
+    if (specifier === 'fs/promises')
+      return { url: new URL('./fs-promises.mjs', here).href, shortCircuit: true };
     return next(specifier, context);
   },
 });

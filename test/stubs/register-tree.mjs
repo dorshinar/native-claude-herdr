@@ -7,6 +7,8 @@ const STUBS = {
   'gpui-base': './gpui-tree.mjs',
   'gpui-kit': './gpui-tree.mjs',
   herdr: './herdr.mjs',
+  // (The app's `fs/promises` has `exists`: see fs-promises.mjs.)
+  'fs/promises': './fs-promises.mjs',
 };
 registerHooks({
   resolve(specifier, context, next) {

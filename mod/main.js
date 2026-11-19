@@ -1273,15 +1273,21 @@ export default class MyClaude extends View {
     if (img.local) return img.local;
     if (!img.path || img.failed || this.p.fixture) return null;
     if (!img.fetching) {
-      img.fetching = fetchBlob(this.session.machine, img.path).then(
-        local => {
-          img.local = local;
-          this.refreshSoon();
-        },
-        () => {
-          img.failed = true;
-        }
-      );
+      // Under the session's deadline: a read the app dropped would leave the picture
+      // "on its way" for good. One that failed is tried again at a later frame, twice.
+      img.fetching = this.session
+        .guard(fetchBlob(this.session.machine, img.path), 70000, 'reading a picture')
+        .then(
+          local => {
+            img.local = local;
+            this.refreshSoon();
+          },
+          () => {
+            img.tries = (img.tries ?? 0) + 1;
+            if (img.tries >= 3) img.failed = true;
+            else img.fetching = null;
+          }
+        );
     }
     return null;
   }

@@ -225,12 +225,13 @@ export async function upload(machine, localPath, name) {
 
 // A picture kept on Claude's machine (a tool result, an old message), copied under the
 // app's home so `image()` can draw it. Answers its path there, relative to that home.
-const blobs = new Map();
 const READ_B64 =
   "import base64,sys;sys.stdout.write(base64.b64encode(open(sys.argv[1],'rb').read()).decode())";
-// Only from where the daemon keeps pictures (a slot's blobs, the uploads): the path is text
-// from the stream, and "show the picture at /any/file" must not read any file.
-const PICTURES = /\/my-claude\/(slots\/[a-z0-9_-]+\/blobs|uploads)\/[^/]+$/;
+// Only from where the daemon keeps pictures: a slot's blobs and the uploads, in its state
+// folder on that machine, which is where the pane's helper was put (`bridgePath`). The
+// path is text from the stream: "show the picture at /any/file" must not read any file,
+// nor one in a folder that only looks the part (/tmp/x/my-claude/uploads/…).
+const PICTURES = /^(slots\/[a-z0-9_-]+\/blobs|uploads)\/[^/]+$/;
 
 // A slot's name as the daemon takes it, from whatever a pane's props call it.
 export const slotName = text =>
@@ -239,38 +240,40 @@ export const slotName = text =>
     .replace(/[^a-z0-9_-]/g, '-')
     .slice(0, 28);
 
-export function fetchBlob(machine, remotePath) {
+// Every caller reads for itself, and what they share is the copy once it is made: a read
+// on its way belongs to the pane that asked (the app drops a pane's calls when it
+// closes, and nobody else may be left waiting on one of them).
+export async function fetchBlob(machine, remotePath) {
   const path = String(remotePath);
   // (On this computer the pane's own copies of pasted pictures count too.)
-  const own = !machine && path.startsWith(`${appHome()}/data/${MOD}/`);
-  if ((!PICTURES.test(path) && !own) || path.includes('/../'))
-    return Promise.reject(new Error('not a picture of this conversation'));
+  const own =
+    !machine && path.startsWith(`${appHome()}/data/${MOD}/`) && !path.includes('/../');
+  if (!own) {
+    const state = (await bridgePath(machine)).replace(/\/[^/]*$/, '');
+    if (!path.startsWith(`${state}/`) || !PICTURES.test(path.slice(state.length + 1)))
+      throw new Error('not a picture of this conversation');
+  }
   const key = `${machine ?? ''}|${remotePath}`;
-  if (blobs.has(key)) return blobs.get(key);
-  const work = (async () => {
-    // The ending is taken only when it is one: the path is text from a tool's result.
-    const ending = /\.[A-Za-z0-9]{1,5}$/.exec(remotePath)?.[0] ?? '';
-    const name = `blob-${createHash('sha256').update(key).digest('hex').slice(0, 20)}${ending}`;
-    const relative = `data/${MOD}/${name}`;
-    const target = `${appHome()}/${relative}`;
-    if (await fs.exists(target)) return relative;
+  // The ending is taken only when it is one: the path is text from a tool's result.
+  const ending = /\.[A-Za-z0-9]{1,5}$/.exec(remotePath)?.[0] ?? '';
+  const name = `blob-${createHash('sha256').update(key).digest('hex').slice(0, 20)}${ending}`;
+  const relative = `data/${MOD}/${name}`;
+  const target = `${appHome()}/${relative}`;
+  if (!(await fs.exists(target))) {
     await fs.mkdir(`${appHome()}/data/${MOD}`, { recursive: true });
     if (!machine) {
       const copied = await exec('cp', [remotePath, target], { timeout: 20000 });
       if (copied.code !== 0) throw new Error(copied.stderr.trim() || 'cp failed');
-      return relative;
+    } else {
+      const read = await exec('python3', ['-I', '-S', '-c', READ_B64, remotePath], {
+        on: machine,
+        timeout: 60000,
+      });
+      if (read.code !== 0) throw new Error(read.stderr.trim() || 'cannot read the picture');
+      await fs.writeFile(target, Buffer.from(read.stdout, 'base64'));
     }
-    const read = await exec('python3', ['-I', '-S', '-c', READ_B64, remotePath], {
-      on: machine,
-      timeout: 60000,
-    });
-    if (read.code !== 0) throw new Error(read.stderr.trim() || 'cannot read the picture');
-    await fs.writeFile(target, Buffer.from(read.stdout, 'base64'));
-    return relative;
-  })();
-  blobs.set(key, work);
-  work.catch(() => blobs.delete(key));
-  return work;
+  }
+  return relative;
 }
 
 // What to say when a question got no answer (see Session.ask).
@@ -287,6 +290,11 @@ export function newUuid() {
     .digest('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
+
+// Who sent which message, by its uuid: the sessions of this app's panes (the last few
+// hundred messages). Several panes may show one conversation, and each reads the same
+// log: what the log gives back to "the box" belongs in the box it was typed in.
+const senders = new Map();
 
 // One pane's session: the daemon's slot on a machine, its log offset, and the state read from it.
 export class Session {
@@ -745,6 +753,17 @@ export class Session {
     }
   }
 
+  // The messages the log gave back since this was last asked that are this pane's to put
+  // in its box: those it sent. One whose sender is not known here (sent before the mod
+  // was saved, or from another computer) or whose pane has closed is every pane's:
+  // better in two boxes than in none.
+  takeReturned() {
+    return this.state.returned.splice(0).filter(r => {
+      const by = senders.get(r.uuid);
+      return !by || by === this || by.closed;
+    });
+  }
+
   settleOutbox() {
     if (!this.outbox.length) return;
     const s = this.state;
@@ -819,6 +838,8 @@ export class Session {
       failed: null,
     };
     this.outbox.push(entry);
+    senders.set(uuid, this);
+    if (senders.size > 400) senders.delete(senders.keys().next().value);
     try {
       await this.send(
         {

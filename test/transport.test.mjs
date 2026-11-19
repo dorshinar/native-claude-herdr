@@ -316,3 +316,76 @@ test('far: a call the app dropped ends at its deadline', async () => {
   assert.deepEqual(await pending, { error: 'no answer (prompts)' });
   assert.equal(s.calls.size, 0);
 });
+
+// -- pictures ---------------------------------------------------------------------------------------
+
+const { fetchBlob } = await import('../mod/transport.js');
+const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+const { tmpdir } = await import('node:os');
+
+// A far side that only keeps pictures: the helper's copy is at /state/bridge_x.py (so the
+// daemon's state folder there is /state), and a read answers `read(path)`.
+function picturesAt(read) {
+  const asked = [];
+  globalThis.__exec = async (cmd, args, options) => {
+    if (cmd === 'python3' && !args.includes('-S'))
+      return { code: 0, stdout: '/state/bridge_x.py', stderr: '' };
+    asked.push({ cmd, path: cmd === 'cp' ? args[0] : args.at(-1), on: options?.on ?? null });
+    return read(asked.length);
+  };
+  return asked;
+}
+const PNG = { code: 0, stdout: Buffer.from('a picture').toString('base64'), stderr: '' };
+
+test('a picture is read only from the daemon\'s own folders on that machine, wherever else a path may point', async () => {
+  const asked = picturesAt(() => PNG);
+  const no = /not a picture of this conversation/;
+  for (const path of [
+    '/etc/passwd',
+    '/home/u/.ssh/id_rsa',
+    // A folder that only looks like the daemon's.
+    '/tmp/x/my-claude/uploads/id_rsa',
+    '/home/u/project/my-claude/slots/a/blobs/secret.png',
+    '/state/uploads/../../etc/passwd',
+    '/state/slots/a/blobs/../../../secret',
+    '/state/slots/a/other/x.png',
+    '/state/uploads/deep/er.png',
+    '/state/uploadsx/a.png',
+    '/statex/uploads/a.png',
+    '/other/uploads/a.png',
+  ])
+    await assert.rejects(() => fetchBlob('far-a', path), no, path);
+  assert.deepEqual(asked, []);
+  // On this computer the pane's own copies of pasted pictures count too: not what a
+  // path climbs to from there.
+  await assert.rejects(() => fetchBlob(null, '/app/data/my-claude/../../secret.png'), no);
+  assert.deepEqual(asked, []);
+});
+
+test('each pane reads a picture for itself: a read the app dropped holds up nobody else, and a copy made once is not read again', async () => {
+  globalThis.__appHome = mkdtempSync(`${tmpdir()}/mc-blob-`);
+  try {
+    // The first read never answers (the app drops a mod's calls when one of its panes closes).
+    const asked = picturesAt(n => (n === 1 ? new Promise(() => {}) : PNG));
+    const path = '/state/slots/s/blobs/shot.png';
+    fetchBlob('far-b', path);
+    const soon = new Promise(resolve => setTimeout(() => resolve('still waiting'), 500));
+    const copy = await Promise.race([fetchBlob('far-b', path), soon]);
+    assert.match(String(copy), /^data\/my-claude\/blob-[0-9a-f]{20}\.png$/);
+    assert.equal(readFileSync(`${globalThis.__appHome}/${copy}`, 'utf8'), 'a picture');
+    assert.deepEqual(asked, [
+      { cmd: 'python3', path, on: 'far-b' },
+      { cmd: 'python3', path, on: 'far-b' },
+    ]);
+    assert.equal(await fetchBlob('far-b', path), copy);
+    assert.equal(asked.length, 2, 'the copy is there: nothing was read again');
+    // One that failed is tried again by whoever asks next, and an upload counts as well.
+    const flaky = picturesAt(n => (n === 1 ? { code: 1, stdout: '', stderr: 'ssh: connection lost' } : PNG));
+    await assert.rejects(() => fetchBlob('far-b', '/state/uploads/photo.jpg'), /connection lost/);
+    assert.match(await fetchBlob('far-b', '/state/uploads/photo.jpg'), /\.jpg$/);
+    assert.equal(flaky.length, 2);
+  } finally {
+    rmSync(globalThis.__appHome, { recursive: true, force: true });
+    globalThis.__appHome = undefined;
+  }
+});

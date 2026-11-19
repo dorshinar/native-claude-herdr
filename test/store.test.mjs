@@ -631,6 +631,24 @@ test('a message given back when the daemon ended without a word of Claude Code m
   assert.deepEqual(seen.returned.map(r => [r.text, r.maybeRan]), [['and then this', false]]);
 });
 
+test('what is given back names the message (its uuid), and only the last twenty are kept', () => {
+  const state = createState();
+  feed(state, { type: 'spawn', cwd: '/w' }, 'b');
+  feed(state, { type: 'system', subtype: 'session_state_changed', state: 'running' });
+  for (let n = 1; n <= 21; n += 1) {
+    feed(state, { type: 'user', uuid: `u${n}`, text: `message ${n}`, images: [], files: [] }, 'u');
+    feed(state, { type: 'command_lifecycle', command_uuid: `u${n}`, state: 'cancelled' });
+  }
+  assert.equal(state.returned.length, 20);
+  assert.deepEqual(
+    [state.returned[0], state.returned[19]].map(r => [r.uuid, r.text, r.reason]),
+    [
+      ['u2', 'message 2', 'cancelled'],
+      ['u21', 'message 21', 'cancelled'],
+    ]
+  );
+});
+
 test('a `!` command outlives Claude Code, not the daemon that runs it', () => {
   const state = createState();
   feed(state, { type: 'bash', uuid: 'b1', out: 'o1', command: 'sleep 60' }, 'u');

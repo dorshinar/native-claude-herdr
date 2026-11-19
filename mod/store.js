@@ -1480,6 +1480,7 @@ function system(state, d, at) {
 // `maybeRan`: nobody saw whether Claude Code took it after all (see `gone`).
 function giveBack(state, q, reason, maybeRan = false) {
   state.returned.push({
+    uuid: q.uuid ?? null, // whose it is: the pane that sent it takes it (see the session)
     text: q.text,
     images: q.images ?? [],
     files: q.files ?? [],

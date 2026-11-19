@@ -3,7 +3,7 @@
 // __terminals, __focused, __props, __readTextFile, __window); what the mod runs as a command of the
 // app is noted in __ran when a test made that list. Shared state is kept by its key, as
 // the app keeps it (__shared holds all of it).
-export const appHome = () => '/app',
+export const appHome = () => globalThis.__appHome ?? '/app',
   checking = () => false,
   window = () => ({ active: true, platform: 'linux', ...globalThis.__window }),
   nextCommand = () => new Promise(() => {}),

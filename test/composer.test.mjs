@@ -57,6 +57,117 @@ test('a message that was not sent comes back to the box, with its files', async 
   assert.deepEqual(sent.far.asked.at(-1).files, ['/w/notes.txt']);
 });
 
+// -- what a queued message comes back with, and to whom ----------------------------------------------
+
+// Two panes of one conversation: each reads the same log.
+async function twoPanes() {
+  const far = farSide();
+  const a = await realPane({ fixture: 'interrupt.jsonl', until: 174 });
+  const b = await realPane({ fixture: 'interrupt.jsonl', until: 174 });
+  const both = (k, d) => {
+    logged(a.v, k, d);
+    logged(b.v, k, d);
+  };
+  // The message of the recording that waited when the panes opened is neither's: gone.
+  both('c', { type: 'command_lifecycle', command_uuid: a.v.session.state.queue[0].uuid, state: 'completed' });
+  for (const p of [a, b]) p.v.session.state.queue = [];
+  return { far, a, b, both };
+}
+// Typed in one pane while Claude works: sent, and logged by the daemon for every reader.
+async function queuedFrom(pane, both, far, text) {
+  pane.v.composer.input.text = text;
+  await pane.v.composer.submit(pane.cx);
+  await pane.cx.settle();
+  const sent = far.asked.findLast(a => a.op === 'user');
+  both('u', { type: 'user', uuid: sent.uuid, text, images: [], files: [] });
+  return sent.uuid;
+}
+
+test('a queued message that is cancelled comes back to the pane that sent it, not to every pane of the conversation', async () => {
+  const { far, a, b, both } = await twoPanes();
+  const uuid = await queuedFrom(a, both, far, 'from the first pane');
+  assert.deepEqual([a, b].map(p => p.v.session.state.queue.length), [1, 1]);
+  both('c', { type: 'command_lifecycle', command_uuid: uuid, state: 'cancelled' });
+  for (const p of [a, b]) frame(p.v, p.cx);
+  assert.equal(a.v.composer.text(), 'from the first pane');
+  assert.equal(b.v.composer.text(), '');
+  // Nor does it wait in the other pane for a later frame.
+  frame(b.v, b.cx);
+  assert.equal(b.v.composer.text(), '');
+  assert.deepEqual(b.v.session.state.returned, []);
+
+  // Its pane closed meanwhile: the words go to the pane that is left.
+  a.v.composer.input.text = '';
+  const orphan = await queuedFrom(a, both, far, 'typed, then the tab was closed');
+  a.v.session.close();
+  logged(b.v, 'c', { type: 'command_lifecycle', command_uuid: orphan, state: 'cancelled' });
+  frame(b.v, b.cx);
+  assert.equal(b.v.composer.text(), 'typed, then the tab was closed');
+  b.v.session.close();
+});
+
+test('a message nobody here is known to have sent (before the mod was saved, from another computer) comes back to every pane: better twice than lost', async () => {
+  const { a, b, both } = await twoPanes();
+  both('u', { type: 'user', uuid: 'sent-before-a-reload', text: 'whose is this', images: [], files: [] });
+  both('c', { type: 'command_lifecycle', command_uuid: 'sent-before-a-reload', state: 'discarded' });
+  for (const p of [a, b]) frame(p.v, p.cx);
+  assert.deepEqual([a, b].map(p => p.v.composer.text()), ['whose is this', 'whose is this']);
+  for (const p of [a, b]) p.v.session.close();
+});
+
+test('a queued message comes back with what was attached to it: a picture-only message does not vanish', async () => {
+  farSide();
+  const { v, cx } = await realPane({ fixture: 'interrupt.jsonl', until: 174 });
+  const c = v.composer;
+  v.session.state.queue = [];
+  const queued = (uuid, more) => logged(v, 'u', { type: 'user', uuid, text: '', images: [], files: [], ...more });
+  const cancelled = uuid => logged(v, 'c', { type: 'command_lifecycle', command_uuid: uuid, state: 'cancelled' });
+  // Words, a screenshot and a file.
+  queued('with-all', {
+    text: 'what is wrong here',
+    images: ['/x/uploads/shot.png'],
+    files: ['/x/uploads/trace.log'],
+    local: { images: ['data/my-claude/pic-1.png'] },
+  });
+  cancelled('with-all');
+  frame(v, cx);
+  assert.equal(c.text(), 'what is wrong here');
+  assert.deepEqual(
+    c.files.map(f => [f.name, f.picture, f.show]),
+    [
+      ['shot.png', true, 'data/my-claude/pic-1.png'],
+      ['trace.log', false, null],
+    ]
+  );
+  // Sent again, the files go as they are: they are on Claude's machine already.
+  const far = farSide();
+  await c.submit(cx);
+  await cx.settle();
+  const again = far.asked.find(a => a.op === 'user');
+  assert.deepEqual([again.text, again.images, again.files], ['what is wrong here', ['/x/uploads/shot.png'], ['/x/uploads/trace.log']]);
+  // Only a picture: it comes back as the attachment it was, the box's words untouched.
+  logged(v, 'c', { type: 'stream_event', event: { type: 'message_start', message: { id: 'm9' } } });
+  c.input.text = 'half a thought';
+  queued('only-a-picture', { images: ['/x/uploads/photo.jpg'], local: { images: [null] } });
+  cancelled('only-a-picture');
+  frame(v, cx);
+  assert.equal(c.text(), 'half a thought');
+  assert.deepEqual(c.files.map(f => f.name), ['photo.jpg']);
+});
+
+test('of several messages given back, one that may have run is enough for the pane to say so', async () => {
+  farSide();
+  const { v, cx } = await realPane({ fixture: 'interrupt.jsonl', until: 174 });
+  v.session.state.queue = [];
+  logged(v, 'u', { type: 'user', uuid: 'first', text: 'cancelled by hand', images: [], files: [] });
+  logged(v, 'u', { type: 'user', uuid: 'second', text: 'still waiting when it died', images: [], files: [] });
+  logged(v, 'c', { type: 'command_lifecycle', command_uuid: 'first', state: 'cancelled' });
+  logged(v, 'b', { type: 'bridge_exit' });
+  frame(v, cx);
+  assert.equal(v.composer.text(), 'cancelled by hand\nstill waiting when it died');
+  assert.match(v.error, /may have run already/);
+});
+
 // -- a message on its way when the pane closes -------------------------------------------------------
 
 // Enter over a link that hangs: the send has no answer yet. Then the app quits or the mod

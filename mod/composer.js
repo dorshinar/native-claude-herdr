@@ -941,10 +941,9 @@ export class Composer {
     // Every message a Stop gave back, in the order they were typed, above what is there.
     // Taken out of the list as they are taken: "newer than the last one" would have to
     // go by the log's numbers, and those start over with every daemon.
-    const back = (this.session.state.returned ?? []).splice(0);
+    const back = this.session.takeReturned();
     if (!back.length) return;
     const texts = back.map(r => r.text).filter(Boolean);
-    if (!texts.length) return;
     // Given back because the daemon died without a word: Claude Code may have carried
     // the message out before it ended. Waking the conversation shows what it did, and the
     // line that says so stays while the message is in the box: woken or not, sending it
@@ -952,7 +951,13 @@ export class Composer {
     const risky = back.filter(r => r.maybeRan && r.text).map(r => r.text);
     const had = this.text();
     cx.timer.after(0, cx => {
-      this.setText([...texts, ...(had ? [had] : [])].join('\n'), cx);
+      // With what was attached to them: it is on Claude's machine already.
+      for (const r of back) {
+        for (const img of r.images ?? [])
+          this.reattach({ there: img.path, picture: true, show: img.local ?? null });
+        for (const there of r.files ?? []) this.reattach({ there, picture: false });
+      }
+      if (texts.length) this.setText([...texts, ...(had ? [had] : [])].join('\n'), cx);
       if (risky.length)
         this.v.errorWhile(
           'Back in the box, but it may have run already: Claude Code was cut off. Wake the conversation to see.',

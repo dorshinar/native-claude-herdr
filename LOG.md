@@ -628,4 +628,8 @@ The tests
 - A snapshot of the log keeps the `message_stop` that carries `abandoned_blocks`, with
   the pieces of the blocks it names: a pane opened later drops the same blocks.
 - The daemon's last line is `bridge_exit`: `note()` writes nothing after it.
+- The context window Claude Code reports is the one its settings name: with
+  `autoCompactWindow: 600000` a 1M model answers `get_context_usage` with `maxTokens` and
+  `rawMaxTokens` 600000, `autocompactSource: "settings"`, threshold 567000; without the key
+  1,000,000, `"model-default"`, 967000. The pane's meter shows that number.
 

@@ -758,6 +758,25 @@
   "Trust and move  ⏎",
   "Cancel"
  ],
+ "context, a window from the settings": [
+  "Context",
+  "esc",
+  "50k of 600k tokens (8%)",
+  "claude-test · compacts by itself at 567k · window set in your settings (autoCompactWindow), not the model's",
+  "Messages",
+  "30k",
+  "5.0%",
+  "System prompt",
+  "4.0k",
+  "0.7%",
+  "Loaded only when needed (not counted)",
+  "MCP tools",
+  "5.0k",
+  "",
+  "Memory files",
+  "/w/CLAUDE.md",
+  "project · 900"
+ ],
  "output style": [
   "Output style",
   "esc",

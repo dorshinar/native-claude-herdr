@@ -88,6 +88,17 @@ const OTHERS = {
     await pane.v.changeFolder('/x', pane.cx);
     return pane;
   },
+  // A 1M model whose window the person's settings set to 600k: the sheet says whose number it is.
+  async 'context, a window from the settings'() {
+    return opened('context', {
+      far: {
+        control: {
+          ...ANSWERS,
+          get_context_usage: STATES.context[1].data,
+        },
+      },
+    });
+  },
   async 'output style'() {
     return opened('output-style', { fixture: 'background.jsonl' });
   },

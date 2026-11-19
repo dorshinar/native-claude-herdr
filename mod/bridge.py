@@ -598,9 +598,37 @@ def pictures_out(raw, blobs=None):
     return b"".join(out + [raw[done:]]) if out else raw
 
 
+class Said(str):
+    """What the person or Claude wrote in a message, in an entry read back from the
+    session's file (see said_whole): cut where a string is cut when it is said (BIG),
+    whatever the limit of the line it is in. The rows take the log's copy for the
+    text: read back at a line's 16,000, a pasted message or an answer longer than that
+    had lost its middle after every daemon's start, for Copy, for a quote, and for the
+    box that "Go back" fills to be sent again."""
+
+
+def said_whole(e):
+    """An entry of a session's file with the words of its message marked (see Said): a
+    message of the person's or of Claude's, its text as one string or in the parts
+    that are text. Everything else in it is cut at its line's own limit: what a tool
+    was given and what it answered, which the cut was made for."""
+    message = e.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if e.get("type") not in ("user", "assistant") or not isinstance(content, (str, list)):
+        return e
+    if isinstance(content, str):
+        said = Said(content)
+    else:
+        said = [dict(part, text=Said(part["text"])) if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
+                else part for part in content]
+    return dict(e, message=dict(message, content=said))
+
+
 def shrink(value, blobs=None, limit=BIG):
     """Cuts very long strings, and moves base64 pictures out of the log into files."""
     if isinstance(value, str):
+        if isinstance(value, Said):
+            limit = max(limit, BIG)
         if len(value) > limit:
             half = limit // 2
             return value[:half] + "\n… [%d characters cut] …\n" % (len(value) - limit) + value[-half:]
@@ -1101,11 +1129,31 @@ def shown_entry(e):
     return None
 
 
-def parent_of(path, uuid):
+# How Claude Code's own account of what the person ran begins in a session's file: a "!"
+# line as the daemon tells it, a slash command.
+WRAPPED = ("<bash-input>", "<command-name>", "<command-message>")
+
+
+def words_of(e):
+    """What the person wrote in an entry of a session's file, whole, as the pane's row of
+    it reads (the parts that are text, a line each), or None where it has no words of
+    theirs: none at all, or Claude Code's account of a command (the row then reads
+    what was typed, which is not what the file has). For the box, when the
+    conversation goes back to before the message: the log's copy is cut in its middle
+    beyond 60,000 characters."""
+    content = ((shown_entry(e) or {}).get("message") or {}).get("content")
+    if isinstance(content, list):
+        content = "\n".join(part["text"] for part in content if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str))
+    if not isinstance(content, str) or not content or content.lstrip().startswith(WRAPPED):
+        return None
+    return content
+
+
+def parent_of(path, uuid, found=None):
     """The chain entry before the one with this uuid: None when it is the first, False when
     the file does not have it. A message that a turn took in while it ran is in the file
     under a number of Claude Code's, with the one it was sent under beside it (see
-    shown_entry): found by either."""
+    shown_entry): found by either. `found`: a list that takes the entry itself."""
     if not path or not uuid:
         return False
     try:
@@ -1120,6 +1168,8 @@ def parent_of(path, uuid):
                     continue
                 att = e.get("attachment") if e.get("type") == "attachment" else None
                 if e.get("uuid") == uuid or (isinstance(att, dict) and att.get("type") == "queued_command" and att.get("source_uuid") == uuid):
+                    if found is not None:
+                        found.append(e)
                     return e.get("parentUuid") or e.get("logicalParentUuid") or None
     except OSError:
         pass
@@ -3379,7 +3429,7 @@ class Daemon:
                 if not after[None]:
                     del after[None]
         for e in entries:
-            put("h", e, limit=16000)
+            put("h", said_whole(e), limit=16000)
             for kind, data, t in (after or {}).pop(e.get("uuid"), ()):
                 # (A note the file has itself, as a terminal's conversation does, was
                 # read back with it: the stream says it by the file's own name. One of
@@ -4349,10 +4399,11 @@ class Daemon:
             uuid = cmd.get("uuid")
             out = {"ok": True}
             parent = None
+            found = []
             if cmd.get("conversation"):
                 # Looked up before anything changes: files rewound and then "that message
                 # is not in the file" would be half a rewind.
-                parent = parent_of(self.transcript(self.session_id), uuid)
+                parent = parent_of(self.transcript(self.session_id), uuid, found)
                 if parent is False:
                     return {"ok": False, "error": "that message is not in the conversation's file yet"}
             if cmd.get("dry") or cmd.get("code"):
@@ -4385,6 +4436,11 @@ class Daemon:
                                                               fork=cmd.get("fork") or None))
                 if refused:
                     return refused
+                # The message's own words as the file has them, for the box: the pane's
+                # row of it has the log's copy (see words_of).
+                text = words_of(found[0]) if found else None
+                if text is not None:
+                    out["text"] = text
             return out
         if op == "trust":
             # The person's answer to "work in this folder?": remembered, and Claude starts.

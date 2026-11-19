@@ -797,7 +797,7 @@ class StartingOver(unittest.TestCase):
 
         def rewound_to_the_first_message(d):
             d.spawn(d.session_id)
-            self.assertEqual(d.handle({"op": "rewind", "uuid": "u1", "conversation": True}), {"ok": True})
+            self.assertEqual(d.handle({"op": "rewind", "uuid": "u1", "conversation": True}), {"ok": True, "text": "t"})
 
         def file_gone(d):
             os.unlink(bridge.find_transcript(d.session_id, d.cwd))
@@ -816,7 +816,7 @@ class StartingOver(unittest.TestCase):
         d = a_daemon("so4", cwd=cwd, resume="sess-so4")
         d.spawn(d.session_id)
         first = d.started[-1]
-        self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True, "fork": True}), {"ok": True})
+        self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True, "fork": True}), {"ok": True, "text": "t"})
         self.assertIsNotNone(first.poll())
         argv = d.started[-1].argv
         self.assertEqual(argv[argv.index("--resume") + 1], "sess-so4")

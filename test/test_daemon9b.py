@@ -256,5 +256,126 @@ class AnAgentFullOfPictures(unittest.TestCase):
         self.assertEqual(([e["uuid"] for e in page["steps"]], max(read) < 2000), (["aa11bb-t3", "aa11bb-t4", "aa11bb-t5"], True))
 
 
+def marked(size, mark="MIDDLE"):
+    """Words of that many characters with a mark in their middle."""
+    half = (size - len(mark)) // 2
+    return "a" * half + mark + "z" * (size - len(mark) - half)
+
+
+def typed(uuid, parent, text):
+    """A message as a terminal's Claude Code keeps what was typed there: one string."""
+    return {"type": "user", "uuid": uuid, "parentUuid": parent, "sessionId": "s", "message": {"role": "user", "content": text}}
+
+
+class TheWordsOfALongMessage(unittest.TestCase):
+    """Every string that goes into the log is cut in its middle beyond a length ("…
+    [N characters cut] …"): 60,000 characters when it is said, 16,000 when the
+    conversation is read back from its file. The cut was made for what tools are given
+    and answer, and it took the words too: after any daemon's start a pasted message or
+    an answer of more than 16,000 characters had lost its middle, the rows take the
+    log's copy for the text, and "Go back to before this message" put that copy into
+    the box to be sent again (a message of 24,698 characters came back as 16,027 with
+    the note in it). The words of the person's and of Claude's messages are read back
+    as long as they are when said, and the answer to a rewind of the conversation has
+    the message's words from the file, whole (5B1)."""
+
+    LONG = marked(24698)
+
+    def read_back(self, slot, entries, files=None):
+        _d, _path, logged = f1.picked_up(slot, entries, files or {})
+        return {e["uuid"]: e for e in logged}
+
+    def test_a_message_and_an_answer_read_back_have_their_middle(self):
+        answer = marked(50000, "ANSWER")
+        got = self.read_back("d9b1a", [tb.said_by("user", "u1", None, self.LONG), tb.said_by("assistant", "a1", "u1", answer),
+                                         typed("u2", "a1", self.LONG), tb.said_by("assistant", "a2", "u2", "ok")])
+        self.assertEqual(got["u1"]["message"]["content"], [{"type": "text", "text": self.LONG}])
+        self.assertEqual(got["a1"]["message"]["content"], [{"type": "text", "text": answer}])
+        self.assertEqual(got["u2"]["message"]["content"], self.LONG)
+
+    def test_they_are_cut_where_they_are_when_they_are_said(self):
+        huge = marked(bridge.BIG + 5000)
+        got = self.read_back("d9b1b", [tb.said_by("user", "u1", None, huge), tb.said_by("assistant", "a1", "u1", "ok")])
+        self.assertEqual(got["u1"]["message"]["content"][0]["text"], bridge.shrink(huge))
+        self.assertEqual(len(bridge.shrink(huge)), bridge.BIG + len("\n… [5000 characters cut] …\n"))
+
+    def test_what_a_tool_was_given_and_what_it_answered_are_cut_as_before(self):
+        entries = [tb.said_by("user", "u1", None, "write it"),
+                   f1.call("a1", "u1", "toolu_w", "Write", file_path="/x/a.txt", content="c" * 40000),
+                   f1.answer("u2", "a1", "toolu_w", "r" * 40000, stdout="o" * 40000),
+                   {"type": "user", "uuid": "u3", "parentUuid": "u2", "sessionId": "s",
+                    "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_x", "content": [{"type": "text", "text": "t" * 40000}]}]}},
+                   {"type": "assistant", "uuid": "a2", "parentUuid": "u3", "sessionId": "s",
+                    "message": {"id": "msg-a2", "role": "assistant", "content": [{"type": "thinking", "thinking": "h" * 40000, "signature": "s"}]}},
+                   {"type": "system", "uuid": "s1", "parentUuid": "a2", "subtype": "local_command", "content": "l" * 40000}]
+        got = self.read_back("d9b1c", entries)
+        cut = 16000 + len("\n… [24000 characters cut] …\n")
+        self.assertEqual([len(got["a1"]["message"]["content"][0]["input"]["content"]), len(got["u2"]["message"]["content"][0]["content"]),
+                          len(got["u2"]["toolUseResult"]["stdout"]), len(got["u3"]["message"]["content"][0]["content"][0]["text"]),
+                          len(got["a2"]["message"]["content"][0]["thinking"]), len(got["s1"]["content"])], [cut] * 6)
+
+    def test_an_agents_steps_are_cut_as_short_as_before(self):
+        said = dict(tb.said_by("assistant", "aa11bb-t1", None, "w" * 30000), isSidechain=True)
+        _d, _path, logged = f1.picked_up("d9b1d", f1.CONVERSATION, {"aa11bb": [said]})
+        step = [e for e in logged if e.get("parent_tool_use_id")][0]
+        self.assertEqual(len(step["message"]["content"][0]["text"]), bridge.AGENT_STRING + len("\n… [28000 characters cut] …\n"))
+
+    def test_a_log_that_starts_over_reads_them_back_the_same(self):
+        talk = t5.Course("d9b1e")
+        talk.turn()
+        talk.file[0] = dict(talk.file[0], message={"role": "user", "content": [{"type": "text", "text": self.LONG}]})
+        tb.transcript(talk.session, talk.d.cwd, talk.file)
+        with t4.quiet():
+            self.assertTrue(talk.d.log_over())
+        first = [e["d"] for e in talk.lines() if e["k"] == "h"][0]
+        self.assertEqual(first["message"]["content"], [{"type": "text", "text": self.LONG}])
+
+    def test_a_message_the_turn_took_in_too(self):
+        took = {"type": "attachment", "uuid": "minted-1", "parentUuid": "a1", "sessionId": "s",
+                "attachment": {"type": "queued_command", "prompt": self.LONG, "source_uuid": "sent-1", "origin": {"kind": "human"}}}
+        got = self.read_back("d9b1f", [tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1"), took, tb.said_by("assistant", "a2", "minted-1")])
+        self.assertEqual(got["sent-1"]["message"]["content"], self.LONG)
+
+    def rewound(self, slot, entries, uuid, **how):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        tb.transcript("sess-" + slot, cwd, entries)
+        d = tb.a_daemon(slot, cwd=cwd, resume="sess-" + slot)
+        d.spawn(d.session_id)
+        return d, d.handle(dict({"op": "rewind", "uuid": uuid, "conversation": True}, **how))
+
+    def test_a_rewind_answers_with_the_messages_words_from_the_file(self):
+        # Longer than the log keeps of any string: the row has it cut, the answer whole.
+        huge = marked(bridge.BIG + 20000)
+        entries = [tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1"), tb.said_by("user", "u2", "a1", huge), tb.said_by("assistant", "a2", "u2")]
+        d, reply = self.rewound("d9b1g", entries, "u2")
+        self.assertEqual(reply, {"ok": True, "text": huge})
+        self.assertNotEqual([e["d"] for e in tb.log_of(d) if e["k"] == "h" and e["d"]["uuid"] == "u2"][0]["message"]["content"][0]["text"], huge)
+        self.assertEqual(tb.flag(d.started[-1].argv, "--resume-session-at"), "a1")
+        # For a copy too, and for the conversation's first message (a new conversation begins).
+        self.assertEqual(self.rewound("d9b1g2", entries, "u2", fork=True)[1], {"ok": True, "text": huge})
+        self.assertEqual(self.rewound("d9b1g3", [tb.said_by("user", "u1", None, huge), tb.said_by("assistant", "a1", "u1")], "u1")[1], {"ok": True, "text": huge})
+
+    def test_the_words_are_what_the_row_reads(self):
+        parts = {"type": "user", "uuid": "u2", "parentUuid": "a1", "sessionId": "s",
+                 "message": {"role": "user", "content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aGVsbG8="}},
+                                                         {"type": "text", "text": "look at this"}, {"type": "text", "text": "@/x/notes.md"}]}}
+        took = {"type": "attachment", "uuid": "minted-1", "parentUuid": "a1", "sessionId": "s",
+                "attachment": {"type": "queued_command", "prompt": [{"type": "text", "text": self.LONG}], "source_uuid": "sent-1"}}
+        self.assertEqual([bridge.words_of(e) for e in (parts, typed("u3", "a1", " typed in a terminal\n"), took)],
+                         ["look at this\n@/x/notes.md", " typed in a terminal\n", self.LONG])
+        # No words of the person's: a picture alone, a command as Claude Code tells it, an answer of a tool, an entry that is no message.
+        picture_alone = dict(parts, message={"role": "user", "content": parts["message"]["content"][:1]})
+        for e in (picture_alone, typed("u4", "a1", "<bash-input>ls -la</bash-input>"),
+                  typed("u5", "a1", "<command-message>loop</command-message>\n<command-name>/loop</command-name>"), typed("u6", "a1", "<command-name>/context</command-name>"),
+                  f1.answer("u7", "a1", "toolu_1", "ok"), {"type": "progress", "uuid": "p1"}, typed("u8", "a1", "")):
+            self.assertIsNone(bridge.words_of(e), e)
+
+    def test_a_rewind_to_before_a_command_of_the_persons_answers_as_before(self):
+        # (Its row reads "!ls -la"; the file has Claude Code's account of it, which is nothing to put into the box.)
+        entries = [tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1"), typed("sh1", "a1", "<bash-input>ls -la</bash-input>"),
+                   typed("sh1-out", "sh1", "<bash-stdout>a.txt</bash-stdout><bash-stderr></bash-stderr>")]
+        self.assertEqual(self.rewound("d9b1h", entries, "sh1")[1], {"ok": True})
+
+
 if __name__ == "__main__":
     unittest.main()

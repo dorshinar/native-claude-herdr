@@ -45,7 +45,10 @@
 //   the window, the conversation started over, the row shows nothing any more): never
 //   more views than a frame has rows;
 // - a view whose drawing did not come to its end is told again a moment later (`cut`,
-//   `lookSoon`), without waiting for something else to draw the pane.
+//   `lookSoon`), without waiting for something else to draw the pane;
+// - the view of a row with steps (an agent) is told once for what the log brings within
+//   a moment (`gather`): its steps change in bursts, and each drawing is all of its last
+//   steps.
 import { View, div } from 'gpui-kit';
 
 import { isBusy } from './store.js';
@@ -83,6 +86,11 @@ const NOW = {
 // the clock is in whole ms, and says 0 of most rows.
 const UNKNOWN_MS = 8;
 const LOOK_MS = 120; // after views were told, until they are looked at (`lookSoon`)
+// How long the view of a row with steps waits for more news before it is told. (A
+// running agent's row is a few thousand calls of the kit to draw, and was drawn at every
+// change of its steps: at a call, and again at its answer a moment later. Eleven agents
+// at a step a second each were 110 such drawings in five seconds; they are 55.)
+const GATHER_MS = 300;
 const AGAIN_MS = 5000; // before a row that was cut short twice is tried once more
 
 // A row's count of changes with those of its steps: an agent's steps change without a
@@ -116,10 +124,11 @@ export class Rows {
     this.pane = pane;
     this.budget = budget;
     // row → { rows, row, entity, told, stamp, around, reads, ms, began, cutAt, cuts, again,
-    // none, shown }. `told`: it draws again when a frame next holds it; what it last
-    // read is not looked at until then. `began`: a drawing of it is under way (see
+    // none, shown, since }. `told`: it draws again when a frame next holds it; what it
+    // last read is not looked at until then. `began`: a drawing of it is under way (see
     // `cut`). `none`: its last drawing was of nothing. `shown`: the row's count of
-    // changes when it was last drawn with something to show.
+    // changes when it was last drawn with something to show. `since`: when news of the
+    // row was first held back for more (`gather`).
     this.views = new Map();
     this.cx = null; // the context `tend` was last given: the pane's, from wherever
     this.jobs = []; // what clicks in rows' views asked of the pane
@@ -133,10 +142,13 @@ export class Rows {
     this.armed = false; // `tend` is on its way
     this.looking = false; // and so is a look at the views that were told (`lookSoon`)
     this.left = false; // views are behind that `tell` did not get to
+    this.due = null; // when the first view that waits for more news is to be told
+    this.gathering = false; // the timer for that runs (`gatherSoon`)
     this.lost = new WeakSet(); // rows whose view could not be told even by `tend`: the pane's
     this.look = ''; // the theme, in a word
     this.globals = ''; // what every row's drawing reads of the pane
-    this.count = { made: 0, released: 0, draws: 0, ms: 0, worst: 0, lost: 0, cut: 0 };
+    // (`gathers`: how often views that waited for more news were told, `gatherSoon`.)
+    this.count = { made: 0, released: 0, draws: 0, ms: 0, worst: 0, lost: 0, cut: 0, gathers: 0 };
     this.took = 0; // ms the views drew since `spent` was last asked
     this.note = (kind, what, value) => {
       this.reading?.set(`${kind} ${what}`, [kind, what, value]);
@@ -260,6 +272,7 @@ export class Rows {
         again: null,
         none: false,
         shown: revOf(row), // (the pane drew it in the frame before this)
+        since: null,
       };
       rec.entity = cx.new(RowView, rec);
       this.views.set(row, rec);
@@ -268,9 +281,41 @@ export class Rows {
     }
     this.globals = this.around();
     if (this.tell(true)) this.lookSoon(cx);
+    this.gatherSoon(cx);
     // A frame of the pane holds the new views; the views `tell` left are behind in it,
     // which brings this back.
     if (made || this.left) cx.notify();
+  }
+
+  // Whether the view waits for more news before it is told: a row with steps that only
+  // the log changed (`why`: of `stale`), for GATHER_MS from the first change not drawn
+  // yet. What the person did in it (a fold, a find) is drawn at once.
+  gather(rec, why, now = Date.now()) {
+    if (why !== 1 || !rec.row.children?.length) return false;
+    rec.since ??= now;
+    const due = rec.since + GATHER_MS;
+    if (now >= due) return false;
+    this.due = Math.min(this.due ?? Infinity, due);
+    return true;
+  }
+
+  // The views that wait for more news are told when the wait of the first is over: one
+  // timer at a time, from `tend` (the timer is the pane's) and then from itself while
+  // views still wait.
+  gatherSoon(cx) {
+    if (this.gathering || this.due === null) return;
+    this.gathering = true;
+    cx.timer.after(Math.max(0, this.due - Date.now()), own => {
+      this.gathering = false;
+      this.due = null;
+      this.count.gathers += 1;
+      this.cx = own;
+      this.rest();
+      if (this.tell(true)) this.lookSoon(own);
+      // (As after `tend`: a frame of the pane brings it back for the views this left.)
+      if (this.left) own.notify();
+      this.gatherSoon(own);
+    });
   }
 
   // Views were told to draw: a moment later each has, or its drawing was cut short, and
@@ -306,12 +351,17 @@ export class Rows {
 
   // -- between frames ------------------------------------------------------------------------
 
-  // Whether a view's last drawing still holds.
+  // Whether a view's last drawing still holds: 0 when it does, 1 when only the row itself
+  // changed (the log's news), 2 when what the drawing read of the pane is no longer so
+  // (a fold, the theme, a find) or it was never drawn.
   stale(rec, rev = revOf(rec.row)) {
-    if (rec.stamp !== `${rev}|${this.globals}`) return true;
-    for (const [kind, what, was] of rec.reads.values())
-      if (NOW[kind](this.pane, what) !== was) return true;
-    return false;
+    const read = () => {
+      for (const [kind, what, was] of rec.reads.values())
+        if (NOW[kind](this.pane, what) !== was) return true;
+      return false;
+    };
+    if (rec.stamp === `${rev}|${this.globals}`) return read() ? 2 : 0;
+    return rec.around === this.globals && !read() ? 1 : 2;
   }
 
   // The views that are behind are told to draw again, the newest rows first, until that
@@ -327,7 +377,8 @@ export class Rows {
     this.left = false;
     for (const rec of this.held) {
       this.cut(rec);
-      if (rec.told || !this.stale(rec) || this.lost.has(rec.row)) continue;
+      const why = rec.told ? 0 : this.stale(rec);
+      if (!why || this.lost.has(rec.row) || this.gather(rec, why)) continue;
       if (spent > this.budget) {
         this.left = true;
         break;
@@ -355,7 +406,10 @@ export class Rows {
   refresh() {
     if (!this.cx || this.holding || !this.views.size) return;
     this.globals = this.around();
-    if (this.tell() || this.left) this.cx.notify();
+    // (A view that waits for more news has its timer from `tend`, after the frame this
+    // asks for: `gatherSoon`.)
+    const waits = () => this.due !== null && !this.gathering;
+    if (this.tell() || this.left || waits()) this.cx.notify();
   }
 
   // A click in a row's own view asks something of the pane: `job(cx)` is run by `tend`,
@@ -419,6 +473,7 @@ export class Rows {
     rec.none = el === null || el === undefined;
     rec.shown = rec.none ? null : rev;
     rec.told = false;
+    rec.since = null;
     rec.began = null;
     rec.ms = Date.now() - began;
     this.took += rec.ms;

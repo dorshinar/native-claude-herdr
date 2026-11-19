@@ -249,13 +249,36 @@ function open(slot) {
 
 // A pane starts (`then`) when what is kept for its conversation was read: the box is
 // made with it. At once where this run has read it already.
+// A read that has not answered after READ_MS is asked again by the pane's clock, and
+// once more after as long: the app drops a pane's first calls now and then (LOG.md,
+// "Lost calls": nothing resolves, nothing rejects), and the pane stayed on its spinner.
+// After the last try has had its time the pane starts with nothing kept rather than
+// not at all. `then` runs once, whichever read answers; one that answers later still
+// leaves what was written meanwhile as it is (`open`).
+const READ_MS = 2000;
+const READS = 3;
 export function opened(slot, cx, then) {
   if (!on() || read.has(slot)) return then(cx);
-  const work = open(slot);
-  cx.spawn(async cx => {
-    await work;
+  let asked = 0;
+  let begun = false;
+  const begin = cx => {
+    if (begun) return;
+    begun = true;
+    again.cancel();
     then(cx);
-  });
+  };
+  const ask = cx => {
+    asked += 1;
+    const work = open(slot);
+    cx.spawn(async cx => {
+      await work;
+      begin(cx);
+    });
+  };
+  const again = cx.timer.every(READ_MS, cx =>
+    asked >= READS ? begin(cx) : ask(cx)
+  );
+  ask(cx);
 }
 
 // Read and written by key, as the app's own storage was: a conversation's keys in its

@@ -230,6 +230,13 @@ export function paysFor(v, cost, asked = false) {
   return budget.lines(1, cost, { asked, free }) === 1;
 }
 export const heldWhole = v => v.budget?.policy.whole ?? '';
+// What is left for what shows by itself (inside a call the person unfolded, with what is
+// left of what they asked for).
+export function leftFor(v) {
+  const budget = v.budget;
+  if (!budget) return Infinity;
+  return Math.min(budget.own + (budget.hand ? Math.max(0, budget.asked) : 0), budget.all);
+}
 
 // The box a line of a block is drawn in: the lines that show folded are the first, each
 // page after them the next.

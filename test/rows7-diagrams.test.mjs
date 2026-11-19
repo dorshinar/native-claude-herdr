@@ -170,12 +170,63 @@ test("a large diagram asked for all the same is never the pane's own to draw: a 
   // The rows' views go, and the pane draws its rows itself for a frame (as it does when
   // a row comes back into the window): all its rows in the one frame the kit gives it.
   d.v.rows.drop();
+  // (And what was laid out is gone with them, as when the pane is new.)
+  const known = d.v.cache.get(`${block(0)}:diagram`);
+  known.value = undefined;
   frames.clear();
+  d.v.render(d.cx);
+  assert.equal(known.value, undefined, "the pane's own frame lays nothing out");
   d.draw();
   d.run(500);
   // (It drew the diagram too: 16,000 calls and more in the pane's own frame.)
   assert.ok(Math.max(...frames.calls) < 8000, `${Math.max(...frames.calls)} calls for a frame of the pane`);
   assert.deepEqual(pictures(callsOf(d, row)), [0], "the row's own view has drawn it again");
+  assert.equal(known.value.kind, 'graph');
+});
+
+test('a long source is not even laid out until its picture is asked for: the layout of a few hundred nodes is more than a frame has', () => {
+  const row = answer(1, 300);
+  const { d, block } = shown(row);
+  const known = () => d.v.cache.get(`${block(0)}:diagram`);
+  // (It was laid out by the first frame that drew the row, the pane's own: in the app
+  // that frame was cut short, kept nothing of it, and the next one began it again.)
+  assert.equal(known().value, undefined, 'drawn as its source, and not laid out');
+  assert.equal(known().large, true);
+  d.clickOn(`${block(0)}:source`);
+  d.run(300);
+  assert.equal(known().value.kind, 'graph', 'asked for: laid out, by the row\'s own view');
+  // One of ordinary length is laid out as it is drawn.
+  const small = answer(1, 13);
+  const other = shown(small);
+  const laid = other.d.v.cache.get(`${other.block(0)}:diagram`);
+  assert.equal(laid.large, false);
+  assert.equal(laid.value.kind, 'graph');
+});
+
+test('a diagram the row cannot pay for at all is not laid out either', () => {
+  const row = answer(20, 13);
+  const { d, block } = shown(row);
+  const laid = Array.from({ length: 20 }, (_, i) => d.v.cache.get(`${block(i)}:diagram`).value !== undefined);
+  const drawn = pictures(callsOf(d, row)).length;
+  // The ones drawn, and at most the one the rest of the sum was held against.
+  const count = laid.filter(Boolean).length;
+  assert.ok(count >= drawn && count <= drawn + 1, `${count} laid out for ${drawn} drawn`);
+});
+
+test('a source of few lines and very many words is long too: shown as its source, and read by a find as that', () => {
+  // Five nodes, each with words of 1,500 characters: little to draw, much to lay out.
+  const wordy = [
+    'flowchart TD',
+    ...Array.from({ length: 5 }, (_, i) => `  W${i}[${`word${i} `.repeat(250)}]`),
+    ...Array.from({ length: 4 }, (_, i) => `  W${i} --> W${i + 1}`),
+  ].join('\n');
+  const row = { id: 'mm', kind: 'text', rev: 1, text: `Look:\n\n\`\`\`mermaid\n${wordy}\n\`\`\`\n` };
+  const { d, block } = shown(row);
+  const words = wordsOf(callsOf(d, row));
+  assert.ok(words.includes(LARGE), `${words.filter(w => /diagram/i.test(w))}`);
+  assert.equal(d.v.cache.get(`${block(0)}:diagram`).value, undefined, 'not laid out');
+  const [, text] = rowTexts(row, { key: 'k' }).texts;
+  assert.equal(text.name, 'block');
 });
 
 test('three large diagrams: none is drawn by itself, however much the row has left', () => {
@@ -270,6 +321,8 @@ test('what a diagram is counted as is close to what drawing it takes, for every 
       const v = fakePane({
         t: new Proxy({}, { get: () => '#102030' }),
         open: new Map([[`d${i}:source`, false]]),
+        // (As a row's own view draws it: nowhere else is a long one laid out.)
+        rows: { inView: true, note() {} },
       });
       mermaidBlock(v, `d${i}`, text, false);
       const took = kit.calls.length;

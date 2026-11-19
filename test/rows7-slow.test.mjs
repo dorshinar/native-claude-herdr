@@ -13,6 +13,7 @@ import { conversation, drive } from './drive.mjs';
 import { stateOf } from './stubs/views.mjs';
 
 const { ids } = await import('../mod/rowparts.js');
+const { diagram, diagramCost } = await import('../mod/mermaid-layout.js');
 
 const SAID = 'This row took too long to draw.';
 const callsOf = (d, row) => stateOf(d.v.rows.views.get(row).entity).calls;
@@ -87,7 +88,11 @@ function withRow(slow, where = 'text') {
 function withSlowPicture(slow) {
   const made = withRow(() => slow(), 'picture');
   const { d, block } = made;
-  const laid = d.v.cache.get(`${block}:diagram`).value;
+  // (A source this long is laid out when its picture is asked for: it is here already.)
+  const known = d.v.cache.get(`${block}:diagram`);
+  const laid = diagram(known.text);
+  known.value = laid;
+  known.cost = diagramCost(laid);
   const groups = laid.groups;
   Object.defineProperty(laid, 'groups', {
     get() {

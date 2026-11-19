@@ -63,7 +63,20 @@ export function kindOf(source) {
   return null;
 }
 
-// The picture of a mermaid source, or null when its kind is not drawn here (or it does not parse).
+// How long a diagram's source is: { lines, large }. `large`: longer than is laid out
+// while a row is drawn. (The layout of a few hundred nodes takes longer than a frame
+// has: a chain of 300 is 27 ms in node, and several times that in the app; a frame the
+// kit cuts short keeps nothing of it, and the next one begins the layout again: a pane
+// with such a diagram never drew.) Most sources that long take more calls than a row
+// draws by itself anyway (`diagramCost`).
+const LARGE = { lines: 120, chars: 6000 };
+export function sourceSize(source) {
+  const text = String(source);
+  let count = 1;
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) count += 1;
+  return { lines: count, large: count > LARGE.lines || text.length > LARGE.chars };
+}
+
 // About what a laid-out diagram (of here or of mermaid-scenes.js) takes to draw, in calls
 // of the kit: so many for each thing its layout lists (a node, an edge, a message, a
 // slice, a bar), by its kind, and its frame. Counted with the tests' stand-in kit
@@ -81,7 +94,10 @@ export function diagramCost(d) {
   walk(d, false);
   return 40 + things * (CALLS[d.kind] ?? 28);
 }
+// And the least one of so many lines of source takes, before it is laid out.
+export const leastCost = lines => 40 + lines * CALLS.scene;
 
+// The picture of a mermaid source, or null when its kind is not drawn here (or it does not parse).
 export function diagram(source) {
   try {
     switch (kindOf(source)) {

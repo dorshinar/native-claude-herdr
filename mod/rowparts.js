@@ -12,7 +12,7 @@
 // lines from `after` on show only once `id` is open, `page` more of them for each time
 // "show more" was asked (the pane keeps that count under `id`: see `pagesOpen`), and at
 // most `window` of them at once: paging further folds the first ones away (`shownRange`).
-import { joined } from './format.js';
+import { joined, stripAnsi } from './format.js';
 import { segments } from './markdown.js';
 import { diagram } from './mermaid-layout.js';
 import { scene } from './mermaid-scenes.js';
@@ -556,7 +556,10 @@ export const noticeLines = row =>
 
 // What a `!` command printed.
 export const bashOutput = row =>
-  [row.stdout, row.stderr].filter(x => x && x.trim()).join('\n');
+  [row.stdout, row.stderr]
+    .map(x => stripAnsi(x ?? ''))
+    .filter(x => x.trim())
+    .join('\n');
 
 // What a fenced block of a text figure shows: its lines without the {tone:…} marks.
 const figureText = text => text.replace(/\{[a-z]+:([^{}]*)\}/g, '$1');

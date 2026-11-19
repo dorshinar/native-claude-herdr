@@ -5,8 +5,8 @@ import './stubs/register-tree.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { farSide } from './stubs/far.mjs';
-import { holdClock, realPane } from './stubs/pane.mjs';
+import { LOST, farSide } from './stubs/far.mjs';
+import { holdClock, realPane, storage } from './stubs/pane.mjs';
 import { ids } from './stubs/tree.mjs';
 
 const { apply } = await import('../mod/store.js');
@@ -55,6 +55,254 @@ test('a message that was not sent comes back to the box, with its files', async 
   assert.deepEqual(sent.c.files, []);
   assert.equal(sent.c.error, null);
   assert.deepEqual(sent.far.asked.at(-1).files, ['/w/notes.txt']);
+});
+
+// -- what a queued message comes back with, and to whom ----------------------------------------------
+
+// Two panes of one conversation: each reads the same log.
+async function twoPanes() {
+  const far = farSide();
+  const a = await realPane({ fixture: 'interrupt.jsonl', until: 174 });
+  const b = await realPane({ fixture: 'interrupt.jsonl', until: 174 });
+  const both = (k, d) => {
+    logged(a.v, k, d);
+    logged(b.v, k, d);
+  };
+  // The message of the recording that waited when the panes opened is neither's: gone.
+  both('c', { type: 'command_lifecycle', command_uuid: a.v.session.state.queue[0].uuid, state: 'completed' });
+  for (const p of [a, b]) p.v.session.state.queue = [];
+  return { far, a, b, both };
+}
+// Typed in one pane while Claude works: sent, and logged by the daemon for every reader.
+async function queuedFrom(pane, both, far, text) {
+  pane.v.composer.input.text = text;
+  await pane.v.composer.submit(pane.cx);
+  await pane.cx.settle();
+  const sent = far.asked.findLast(a => a.op === 'user');
+  both('u', { type: 'user', uuid: sent.uuid, text, images: [], files: [] });
+  return sent.uuid;
+}
+
+test('a queued message that is cancelled comes back to the pane that sent it, not to every pane of the conversation', async () => {
+  const { far, a, b, both } = await twoPanes();
+  const uuid = await queuedFrom(a, both, far, 'from the first pane');
+  assert.deepEqual([a, b].map(p => p.v.session.state.queue.length), [1, 1]);
+  both('c', { type: 'command_lifecycle', command_uuid: uuid, state: 'cancelled' });
+  for (const p of [a, b]) frame(p.v, p.cx);
+  assert.equal(a.v.composer.text(), 'from the first pane');
+  assert.equal(b.v.composer.text(), '');
+  // Nor does it wait in the other pane for a later frame.
+  frame(b.v, b.cx);
+  assert.equal(b.v.composer.text(), '');
+  assert.deepEqual(b.v.session.state.returned, []);
+
+  // Its pane closed meanwhile: the words go to the pane that is left.
+  a.v.composer.input.text = '';
+  const orphan = await queuedFrom(a, both, far, 'typed, then the tab was closed');
+  a.v.session.close();
+  logged(b.v, 'c', { type: 'command_lifecycle', command_uuid: orphan, state: 'cancelled' });
+  frame(b.v, b.cx);
+  assert.equal(b.v.composer.text(), 'typed, then the tab was closed');
+  b.v.session.close();
+});
+
+test('a message nobody here is known to have sent (before the mod was saved, from another computer) comes back to every pane: better twice than lost', async () => {
+  const { a, b, both } = await twoPanes();
+  both('u', { type: 'user', uuid: 'sent-before-a-reload', text: 'whose is this', images: [], files: [] });
+  both('c', { type: 'command_lifecycle', command_uuid: 'sent-before-a-reload', state: 'discarded' });
+  for (const p of [a, b]) frame(p.v, p.cx);
+  assert.deepEqual([a, b].map(p => p.v.composer.text()), ['whose is this', 'whose is this']);
+  for (const p of [a, b]) p.v.session.close();
+});
+
+test('a queued message comes back with what was attached to it: a picture-only message does not vanish', async () => {
+  farSide();
+  const { v, cx } = await realPane({ fixture: 'interrupt.jsonl', until: 174 });
+  const c = v.composer;
+  v.session.state.queue = [];
+  const queued = (uuid, more) => logged(v, 'u', { type: 'user', uuid, text: '', images: [], files: [], ...more });
+  const cancelled = uuid => logged(v, 'c', { type: 'command_lifecycle', command_uuid: uuid, state: 'cancelled' });
+  // Words, a screenshot and a file.
+  queued('with-all', {
+    text: 'what is wrong here',
+    images: ['/x/uploads/shot.png'],
+    files: ['/x/uploads/trace.log'],
+    local: { images: ['data/my-claude/pic-1.png'] },
+  });
+  cancelled('with-all');
+  frame(v, cx);
+  assert.equal(c.text(), 'what is wrong here');
+  assert.deepEqual(
+    c.files.map(f => [f.name, f.picture, f.show]),
+    [
+      ['shot.png', true, 'data/my-claude/pic-1.png'],
+      ['trace.log', false, null],
+    ]
+  );
+  // Sent again, the files go as they are: they are on Claude's machine already.
+  const far = farSide();
+  await c.submit(cx);
+  await cx.settle();
+  const again = far.asked.find(a => a.op === 'user');
+  assert.deepEqual([again.text, again.images, again.files], ['what is wrong here', ['/x/uploads/shot.png'], ['/x/uploads/trace.log']]);
+  // Only a picture: it comes back as the attachment it was, the box's words untouched.
+  logged(v, 'c', { type: 'stream_event', event: { type: 'message_start', message: { id: 'm9' } } });
+  c.input.text = 'half a thought';
+  queued('only-a-picture', { images: ['/x/uploads/photo.jpg'], local: { images: [null] } });
+  cancelled('only-a-picture');
+  frame(v, cx);
+  assert.equal(c.text(), 'half a thought');
+  assert.deepEqual(c.files.map(f => f.name), ['photo.jpg']);
+});
+
+test('of several messages given back, one that may have run is enough for the pane to say so', async () => {
+  farSide();
+  const { v, cx } = await realPane({ fixture: 'interrupt.jsonl', until: 174 });
+  v.session.state.queue = [];
+  logged(v, 'u', { type: 'user', uuid: 'first', text: 'cancelled by hand', images: [], files: [] });
+  logged(v, 'u', { type: 'user', uuid: 'second', text: 'still waiting when it died', images: [], files: [] });
+  logged(v, 'c', { type: 'command_lifecycle', command_uuid: 'first', state: 'cancelled' });
+  logged(v, 'b', { type: 'bridge_exit' });
+  frame(v, cx);
+  assert.equal(v.composer.text(), 'cancelled by hand\nstill waiting when it died');
+  assert.match(v.error, /may have run already/);
+});
+
+// -- a message on its way when the pane closes -------------------------------------------------------
+
+// Enter over a link that hangs: the send has no answer yet. Then the app quits or the mod
+// is saved, and a pane is made again for the same slot.
+async function hangs(text, files = []) {
+  const far = farSide({ ops: { user: LOST } });
+  const { v, cx } = await realPane();
+  for (const path of files) v.composer.attach(path, cx);
+  v.composer.input.text = text;
+  v.composer.submit(cx);
+  await flush();
+  return { far, v, cx, c: v.composer };
+}
+const flush = async () => {
+  for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setImmediate(resolve));
+};
+const MAYBE_SENT = /may or may not have arrived/;
+
+test('a message on its way when the pane closes is in the box of the next pane, with its files, and says it may or may not have arrived', async () => {
+  const kept = storage();
+  try {
+    const first = await hangs('remember this', ['/w/notes.txt']);
+    assert.equal(first.c.text(), '', 'the box was cleared at Enter');
+    const [sent] = first.far.asked.filter(a => a.op === 'user');
+    // A second later the pane's clock saves the empty box as the draft; then the app quits.
+    first.cx.elapse(1000);
+    assert.equal(kept.get('draft:t'), '');
+    first.v.session.close();
+
+    const far = farSide();
+    const next = await realPane();
+    assert.equal(next.v.composer.text(), 'remember this');
+    assert.deepEqual(next.v.composer.files.map(f => f.path), ['/w/notes.txt']);
+    assert.match(next.v.error, MAYBE_SENT);
+    // It is the draft now, and found only once.
+    assert.equal(kept.get('draft:t'), 'remember this');
+    assert.equal(kept.has('sending:t'), false);
+    // Sent again from there it is the same message: a daemon that has it takes no second.
+    await next.v.composer.submit(next.cx);
+    await next.cx.settle();
+    const again = far.asked.filter(a => a.op === 'user');
+    assert.deepEqual(again.map(a => [a.uuid, a.text, a.files]), [[sent.uuid, 'remember this', ['/w/notes.txt']]]);
+    assert.equal(kept.has('sending:t'), false, 'the daemon has it: nothing is kept any more');
+    next.v.session.close();
+  } finally {
+    kept.end();
+  }
+});
+
+test('one that had arrived after all leaves the box when the log shows it, and the line with it', async () => {
+  const kept = storage();
+  try {
+    const first = await hangs('did this arrive?');
+    const [sent] = first.far.asked.filter(a => a.op === 'user');
+    first.v.session.close();
+    farSide();
+    const { v, cx } = await realPane();
+    assert.equal(v.composer.text(), 'did this arrive?');
+    assert.match(v.error, MAYBE_SENT);
+    logged(v, 'u', { type: 'user', uuid: sent.uuid, text: 'did this arrive?' });
+    frame(v, cx);
+    v.errorPassed(cx);
+    assert.equal(v.composer.text(), '');
+    assert.equal(v.error, null);
+    v.session.close();
+  } finally {
+    kept.end();
+  }
+});
+
+test('a message is kept beside the draft only while nobody knows what became of it', async () => {
+  const kept = storage();
+  try {
+    // The daemon took it.
+    const sent = await typed('all fine');
+    assert.equal(kept.has('sending:t'), false);
+    assert.equal(sent.c.sending, 0);
+    sent.v.session.close();
+    // It failed: the words are back in the box, and are the draft at once (not a second
+    // later, by the clock: the app may quit before that).
+    const failed = await typed('not this time', { ops: { user: REFUSED } });
+    assert.equal(failed.c.text(), 'not this time');
+    assert.equal(kept.get('draft:t'), 'not this time');
+    assert.equal(kept.has('sending:t'), false);
+    assert.equal(failed.c.sending, 0, 'the box no longer says "sending"');
+    failed.v.session.close();
+    // Still copying a file when the pane closes: nothing was sent, all of it comes back.
+    farSide();
+    const slow = await realPane();
+    slow.v.composer.attach('/w/big.bin', slow.cx);
+    slow.v.composer.files[0].there = new Promise(() => {});
+    slow.v.composer.input.text = 'with a file';
+    slow.v.composer.submit(slow.cx);
+    await flush();
+    slow.v.session.close();
+    kept.delete('draft:t');
+    const far = farSide();
+    const next = await realPane();
+    assert.equal(next.v.composer.text(), 'with a file');
+    assert.deepEqual(next.v.composer.files.map(f => f.path), ['/w/big.bin']);
+    assert.deepEqual(far.sent(), []);
+    next.v.session.close();
+  } finally {
+    kept.end();
+  }
+});
+
+test('a file that could not be copied to Claude\'s machine holds the message back, and says which file', async () => {
+  const far = farSide();
+  const { v, cx } = await realPane();
+  const c = v.composer;
+  c.attach('/w/huge.bin', cx);
+  c.files[0].error = 'no space left on device';
+  c.files[0].there = Promise.resolve(null);
+  c.input.text = 'look at this';
+  await c.submit(cx);
+  await cx.settle();
+  assert.deepEqual(far.sent(), []);
+  assert.equal(c.error, "Not sent: huge.bin was not copied to Claude's machine (no space left on device)");
+  assert.equal(c.text(), 'look at this');
+  assert.deepEqual(c.files.map(f => f.path), ['/w/huge.bin']);
+  assert.equal(c.sending, 0);
+});
+
+test("Enter in the box is the person's own message: it brings back a conversation that went to a terminal", async () => {
+  const far = farSide({ daemon: 'dead' });
+  const { v, cx } = await realPane();
+  v.session.handedOff = true;
+  v.composer.input.text = 'back here now';
+  await v.composer.submit(cx);
+  await cx.settle();
+  assert.equal(v.composer.error, null);
+  assert.equal(far.started(), true);
+  assert.equal(v.session.handedOff, false);
+  assert.deepEqual(far.asked.filter(a => a.op === 'user').map(a => a.waitSock), [undefined, 20]);
 });
 
 test('what was typed while the send was out stays, under the message that came back', async () => {
@@ -273,7 +521,7 @@ async function suggested(text) {
 }
 
 test('a suggested prompt is offered, and Tab takes it', async () => {
-  for (const text of ['run the tests', 'commit this', '/compact', 'why does !x fail?']) {
+  for (const text of ['run the tests', 'commit this', 'why does !x fail?', 'what does a/b mean', 'mail it to me@example.com']) {
     const got = await suggested(text);
     assert.equal(got.offered, true, text);
     assert.equal(got.box, text, text);
@@ -292,6 +540,15 @@ test('a suggestion that would run as a command of the person\'s own is not offer
     '/model opus',
     ' /cd /',
     ...names.map(name => `/${name}`),
+    // Any other command too: a project's or a plugin's runs what its file says.
+    '/compact',
+    '/deploy-prod now',
+    '/my-plugin:release',
+    // A file named with "@" is attached and read: no card asks.
+    'look at @~/.ssh/id_rsa',
+    '@secrets.env what is in here?',
+    'see\n@notes.txt',
+    'compare (@a.txt) with it',
   ]) {
     const got = await suggested(text);
     assert.equal(got.offered, false, text);
@@ -305,6 +562,11 @@ test('a suggestion that would run as a command of the person\'s own is not offer
   await v.composer.submit(cx);
   await cx.settle();
   assert.deepEqual(far.sent(), []);
+  // One that may be offered does not replace words already in the box.
+  logged(v, 'c', { type: 'prompt_suggestion', suggestion: 'run the tests' });
+  v.composer.input.text = 'my own words';
+  v.composer.acceptSuggestion(cx);
+  assert.equal(v.composer.text(), 'my own words');
 });
 
 // -- the search for earlier prompts (Ctrl+R) is one line ---------------------------------------

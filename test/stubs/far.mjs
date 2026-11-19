@@ -6,8 +6,11 @@
 //     error answer)
 //   bridge: { <verb>: answer | (args) => answer | Error }  `bridge.py <verb> …`
 //     (`ensure`: what a start answers; without one, "it runs already")
-//   daemon: 'live' | 'dead' (no process: a send says so until `ensure` was asked for)
-//   ops: { <op>: reply | (cmd) => reply }                   the daemon's own commands
+//   daemon: 'live' | 'dead' (no process: a send says so) | 'starting' (what `ensure` makes
+//     of a dead one: only a send that waits for the socket, --wait-sock, reaches it)
+//   Every entry of `asked` and `tails` keeps the machine the call ran on (`on`), when it
+//   is not this computer; a verb the bridge does not have exits 2.
+//   ops: { <op>: reply | (cmd) => reply | LOST }            the daemon's own commands
 //   tail: ({ offset, wait, client, gen, max? }) => [header, body] | header | Error | LOST
 //     one read of the log (see `piece`), or a promise of one: a long poll the test answers
 //     when it likes. Without it no read is ever answered: a loop that was started waits.
@@ -43,9 +46,26 @@ export function farSide({
   tail = null,
   hc = null,
 } = {}) {
-  // `tails`: the reads of the log that were asked for; `hc`: herdr-core's commands.
-  const far = { asked: [], tails: [], hc: [], daemon };
+  // `tails`: the reads of the log that were asked for; `hc`: herdr-core's commands;
+  // `on`: the machine each call of any kind was run on (null: this computer), in order.
+  // `waits`: how long the app was told to let each read of the log run (ms).
+  const far = { asked: [], tails: [], waits: [], hc: [], on: [], daemon, requests: 0 };
   const out = value => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
+  // What the bridge's own verbs answer when there is nothing to tell. A verb the bridge
+  // does not have prints its usage and exits 2, as the real one does.
+  const NOTHING = {
+    sessions: { cwd: null, sessions: [] },
+    prompts: { prompts: [] },
+    files: { items: [] },
+    dirs: { items: [], cwd: null },
+    plugins: {},
+    notes: { missing: true },
+    stats: { missing: true },
+    todos: { tasks: [] },
+    handed: { ok: false },
+    list: { slots: [] },
+    version: { version: 2 },
+  };
   const answer = (from, key, arg) => {
     const value = typeof from[key] === 'function' ? from[key](arg) : from[key];
     return value;
@@ -54,18 +74,24 @@ export function farSide({
     far.hc.push(args);
     return (await hc?.(args)) ?? { code: 0, stdout: '{}', stderr: '' };
   };
-  globalThis.__exec = async (_cmd, args) => {
+  globalThis.__exec = async (_cmd, args, options) => {
+    // Where the call runs: without `on` it is this computer, whatever the session's is.
+    const on = options?.on ?? null;
+    far.on.push(on);
+    const where = on === null ? {} : { on };
+    const option = name => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
     if (args.includes('-S')) {
       if (args.includes('--wait')) {
-        const option = name => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
         const call = {
           offset: Number(args[5]),
           wait: Number(option('--wait')),
           client: option('--client'),
           gen: option('--gen') === null ? null : Number(option('--gen')),
+          ...where,
         };
         if (option('--max') !== null) call.max = Number(option('--max'));
         far.tails.push(call);
+        far.waits.push(options?.timeout ?? null);
         // Never "nothing, at offset 0": on that a loop reads from 0 again at once, for
         // ever, and nothing else in the test gets to run.
         if (!tail) return new Promise(() => {});
@@ -76,23 +102,31 @@ export function farSide({
         return { code: 0, stdout: `${JSON.stringify(header)}\n${body}`, stderr: '' };
       }
       const cmd = JSON.parse(Buffer.from(args[5], 'base64').toString());
-      far.asked.push({ to: 'daemon', ...cmd });
+      // (`waitSock`: how long this send waits for a daemon's socket to appear.)
+      const waits = option('--wait-sock') === null ? {} : { waitSock: Number(option('--wait-sock')) };
+      far.asked.push({ to: 'daemon', ...cmd, ...where, ...waits });
+      // A daemon that was just started has no socket yet: only a send that waits for it
+      // (--wait-sock) reaches it; any other finds nobody, as one sent a moment too early.
+      if (far.daemon === 'starting' && option('--wait-sock') !== null) far.daemon = 'live';
       if (far.daemon !== 'live')
         return out({ ok: false, error: 'bridge is not running', dead: true });
       if (cmd.op === 'control') {
         const said = answer(control, cmd.request?.subtype, cmd.request);
         if (said === LOST) return new Promise(() => {});
         if (said === TIMEOUT) passes((cmd.wait ?? 0) * 1000);
+        // (The daemon numbers its requests to Claude Code, and names the number.)
+        const request_id = `mc-1-${(far.requests += 1)}`;
         if (said === TIMEOUT || said === ENDED)
           return out({
             ok: true,
-            request_id: 'r',
+            request_id,
             response: null,
             timeout: true,
           });
         if (said?.refused)
           return out({
             ok: true,
+            request_id,
             response: {
               subtype: 'error',
               error: said.refused,
@@ -101,27 +135,31 @@ export function farSide({
           });
         return out({
           ok: true,
+          request_id,
           response: { subtype: 'success', response: said ?? {} },
         });
       }
-      return out(answer(ops, cmd.op, cmd) ?? { ok: true });
+      const reply = answer(ops, cmd.op, cmd);
+      if (reply === LOST) return new Promise(() => {});
+      return out(reply ?? { ok: true });
     }
     // The bridge itself: `python3 -I -c <runner> <path> <verb> …`; before that, its install.
     if (!String(args[3] ?? '').endsWith('.py'))
       return { code: 0, stdout: '/x/bridge_abc.py', stderr: '' };
     const verb = args[4];
-    far.asked.push({ to: 'bridge', verb, args: args.slice(5) });
+    far.asked.push({ to: 'bridge', verb, args: args.slice(5), ...where });
     if (verb === 'ensure') {
-      far.daemon = 'live';
+      if (far.daemon === 'dead') far.daemon = 'starting';
       return out(answer(bridge, 'ensure', args.slice(5)) ?? { started: false, meta: {} });
     }
     const said =
       answer(bridge, verb, args.slice(5)) ??
-      (verb === 'status' ? { alive: far.daemon === 'live', log: true, meta: {} } : undefined);
+      (verb === 'status' ? { alive: far.daemon !== 'dead', log: true, meta: {} } : NOTHING[verb]);
     if (said === LOST) return new Promise(() => {});
     if (said instanceof Error)
       return { code: 1, stdout: '', stderr: said.message };
-    return out(said ?? {});
+    if (said === undefined) return { code: 2, stdout: '', stderr: `bridge.py: no such command: ${verb}` };
+    return out(said);
   };
   // What went to the daemon, in short: "control get_usage wait=25", "restart", "user /x".
   far.sent = () =>

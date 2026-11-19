@@ -46,10 +46,22 @@ test('asleep: a dead daemon with a log and a conversation, however it ended', as
     [{ alive: false, log: false, meta: { state: 'stopped', session_id: 'S' } }, false],
     [{ alive: false, log: true, meta: { state: 'stopped', session_id: null } }, false],
     [{ alive: false, log: true, meta: null }, false],
+    // It went on in a terminal: never started beside that one, with its log gone too
+    // (old logs are tidied away) and whatever conversation the pane was made to resume.
+    [{ alive: false, log: false, meta: { session_id: 'S', handed_off: 'terminal' } }, true, true],
+    [{ alive: false, log: true, meta: { session_id: 'S', handed_off: 'terminal' } }, true, true],
+    // A daemon that still runs holds the slot, whatever it wrote of a hand-over under way.
+    [{ alive: true, log: true, meta: { session_id: 'S', handed_off: 'terminal' } }, false, false],
   ];
-  for (const [status, want] of cases) {
-    farSide({ status });
-    assert.equal(await session().asleep(), want, JSON.stringify(status));
+  for (const [status, want, marked = false] of cases) {
+    for (const resume of [undefined, 'R']) {
+      farSide({ status });
+      const s = session({ resume });
+      // (A slot without a conversation is what a `resume` prop is for: started.)
+      const unused = resume && !status.meta?.session_id;
+      assert.equal(await s.asleep(), unused ? false : want, JSON.stringify({ status, resume }));
+      assert.equal(s.marked, marked, JSON.stringify(status));
+    }
   }
 });
 
@@ -63,10 +75,27 @@ test('asleep is asked every time, and an answer that fails is not a "no"', async
   await assert.rejects(() => session().asleep());
 });
 
-test('a pane told to resume a conversation does not ask whether it sleeps', async () => {
-  const calls = farSide({ status: { alive: false, log: true, meta: { session_id: 'S' } } });
-  assert.equal(await session({ resume: 'R' }).asleep(), false);
-  assert.deepEqual(calls, []);
+test('a pane told to resume a conversation asks first: the prop counts only while the slot has none of its own', async () => {
+  // The slot has one (a first turn, /clear, /resume since the pane was made): the prop
+  // is the past. Its daemon gone, the conversation sleeps like any other.
+  let calls = farSide({ status: { alive: false, log: true, meta: { session_id: 'S' } } });
+  const used = session({ resume: 'R' });
+  assert.equal(await used.asleep(), true);
+  assert.deepEqual(calls.filter(c => c !== 'boot'), ['status']);
+  assert.equal(used.resume, null);
+  // Its daemon runs: the pane joins it, and asks for no other conversation.
+  farSide({ status: { alive: true, log: true, meta: { session_id: 'S' } } });
+  const running = session({ resume: 'R' });
+  assert.equal(await running.asleep(), false);
+  assert.equal(running.resume, null);
+  // A slot nobody used yet: the prop's conversation is what the pane starts.
+  for (const meta of [null, {}, { session_id: null }]) {
+    calls = farSide({ status: { alive: false, log: false, meta } });
+    const fresh = session({ resume: 'R' });
+    assert.equal(await fresh.asleep(), false, JSON.stringify(meta));
+    assert.equal(fresh.resume, 'R');
+    assert.deepEqual(calls.filter(c => c !== 'boot'), ['status']);
+  }
 });
 
 test('revive: false leaves a dead daemon dead', async () => {
@@ -138,7 +167,8 @@ const answer = response => ({ ok: true, request_id: 'r', response: { subtype: 's
 
 test('ask: an answer is { ok, data }', async () => {
   const calls = farSide({ status: {}, send: answer({ mode: 'plan' }) });
-  assert.deepEqual(await session().ask({ subtype: 'get_status' }), { ok: true, data: { mode: 'plan' } });
+  // (`id`: the daemon's name for the request, as its reply gives it.)
+  assert.deepEqual(await session().ask({ subtype: 'get_status' }), { ok: true, data: { mode: 'plan' }, id: 'r' });
   assert.deepEqual(calls.filter(c => c !== 'boot'), ['send']);
   // An answer with nothing in it is still an answer.
   farSide({ status: {}, send: { ok: true, response: { subtype: 'success' } } });
@@ -216,6 +246,7 @@ test('ask: a sleeping conversation is left asleep, and woken only when told to',
   assert.deepEqual(await session().ask({ subtype: 'set_model' }, { wake: true }), {
     ok: true,
     data: { fine: true },
+    id: 'r',
   });
   assert.deepEqual(woken.filter(c => c !== 'boot'), ['send', 'ensure', 'send']);
 });
@@ -286,4 +317,77 @@ test('far: a call the app dropped ends at its deadline', async () => {
   s.tick(Date.now() + 22000);
   assert.deepEqual(await pending, { error: 'no answer (prompts)' });
   assert.equal(s.calls.size, 0);
+});
+
+// -- pictures ---------------------------------------------------------------------------------------
+
+const { fetchBlob } = await import('../mod/transport.js');
+const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+const { tmpdir } = await import('node:os');
+
+// A far side that only keeps pictures: the helper's copy is at /state/bridge_x.py (so the
+// daemon's state folder there is /state), and a read answers `read(path)`.
+function picturesAt(read) {
+  const asked = [];
+  globalThis.__exec = async (cmd, args, options) => {
+    if (cmd === 'python3' && !args.includes('-S'))
+      return { code: 0, stdout: '/state/bridge_x.py', stderr: '' };
+    asked.push({ cmd, path: cmd === 'cp' ? args[0] : args.at(-1), on: options?.on ?? null });
+    return read(asked.length);
+  };
+  return asked;
+}
+const PNG = { code: 0, stdout: Buffer.from('a picture').toString('base64'), stderr: '' };
+
+test('a picture is read only from the daemon\'s own folders on that machine, wherever else a path may point', async () => {
+  const asked = picturesAt(() => PNG);
+  const no = /not a picture of this conversation/;
+  for (const path of [
+    '/etc/passwd',
+    '/home/u/.ssh/id_rsa',
+    // A folder that only looks like the daemon's.
+    '/tmp/x/my-claude/uploads/id_rsa',
+    '/home/u/project/my-claude/slots/a/blobs/secret.png',
+    '/state/uploads/../../etc/passwd',
+    '/state/slots/a/blobs/../../../secret',
+    '/state/slots/a/other/x.png',
+    '/state/uploads/deep/er.png',
+    '/state/uploadsx/a.png',
+    '/statex/uploads/a.png',
+    '/other/uploads/a.png',
+  ])
+    await assert.rejects(() => fetchBlob('far-a', path), no, path);
+  assert.deepEqual(asked, []);
+  // On this computer the pane's own copies of pasted pictures count too: not what a
+  // path climbs to from there.
+  await assert.rejects(() => fetchBlob(null, '/app/data/my-claude/../../secret.png'), no);
+  assert.deepEqual(asked, []);
+});
+
+test('each pane reads a picture for itself: a read the app dropped holds up nobody else, and a copy made once is not read again', async () => {
+  globalThis.__appHome = mkdtempSync(`${tmpdir()}/mc-blob-`);
+  try {
+    // The first read never answers (the app drops a mod's calls when one of its panes closes).
+    const asked = picturesAt(n => (n === 1 ? new Promise(() => {}) : PNG));
+    const path = '/state/slots/s/blobs/shot.png';
+    fetchBlob('far-b', path);
+    const soon = new Promise(resolve => setTimeout(() => resolve('still waiting'), 500));
+    const copy = await Promise.race([fetchBlob('far-b', path), soon]);
+    assert.match(String(copy), /^data\/my-claude\/blob-[0-9a-f]{20}\.png$/);
+    assert.equal(readFileSync(`${globalThis.__appHome}/${copy}`, 'utf8'), 'a picture');
+    assert.deepEqual(asked, [
+      { cmd: 'python3', path, on: 'far-b' },
+      { cmd: 'python3', path, on: 'far-b' },
+    ]);
+    assert.equal(await fetchBlob('far-b', path), copy);
+    assert.equal(asked.length, 2, 'the copy is there: nothing was read again');
+    // One that failed is tried again by whoever asks next, and an upload counts as well.
+    const flaky = picturesAt(n => (n === 1 ? { code: 1, stdout: '', stderr: 'ssh: connection lost' } : PNG));
+    await assert.rejects(() => fetchBlob('far-b', '/state/uploads/photo.jpg'), /connection lost/);
+    assert.match(await fetchBlob('far-b', '/state/uploads/photo.jpg'), /\.jpg$/);
+    assert.equal(flaky.length, 2);
+  } finally {
+    rmSync(globalThis.__appHome, { recursive: true, force: true });
+    globalThis.__appHome = undefined;
+  }
 });

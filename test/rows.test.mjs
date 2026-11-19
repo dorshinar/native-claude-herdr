@@ -459,6 +459,35 @@ test('rows: a search inside an agent says what its text says', () => {
   assert.deepEqual([failed.meta, failed.list], ['', []]);
 });
 
+test('rows: a search inside an agent that ran out of time, or lists one page: what it says around its results is not counted as one', () => {
+  const OUT_OF_TIME =
+    'The search stopped before it finished, most likely at its time limit, so these results are incomplete: more matches may exist. Search a more specific path or pattern.';
+  const PAGE = '[Showing results with pagination = limit: 2, offset: 0]';
+  const glob = content => describe(inAgent('Glob', { pattern: '**/*.js' }, content), '/w');
+  const grep = (content, mode) => describe(inAgent('Grep', { pattern: 'TODO', output_mode: mode }, content), '/w');
+  // Nothing found before the time was up: no file, and the line says why that may be wrong.
+  const none = glob(`${OUT_OF_TIME}\nNo files found`);
+  assert.deepEqual([line(none), none.list], ['Glob | **/*.js | 0 files · timed out', []]);
+  const some = glob(`${OUT_OF_TIME}\n/w/src/a.js\n/w/src/b.js`);
+  assert.deepEqual([line(some), some.list], ['Glob | **/*.js | 2 files · timed out', ['src/a.js', 'src/b.js']]);
+  // Matching lines: two, not four.
+  const lines = grep(`${OUT_OF_TIME}\na.js:3:// TODO one\nb.js:9:// TODO two\n\n${PAGE}`, 'content');
+  assert.equal(line(lines), 'Grep | TODO | first 2 lines · timed out');
+  assert.equal(lines.output, 'a.js:3:// TODO one\nb.js:9:// TODO two');
+  const page = grep(`a.js:3:// TODO one\nb.js:9:// TODO two\n\n${PAGE}`, 'content');
+  assert.equal(line(page), 'Grep | TODO | first 2 lines');
+  // Files, and counts: the same sentence before them.
+  const files = grep(`${OUT_OF_TIME}\nFound 2 files\n/w/a.js\n/w/b.js`);
+  assert.deepEqual([line(files), files.list], ['Grep | TODO | 2 files · timed out', ['a.js', 'b.js']]);
+  const nothing = grep(`${OUT_OF_TIME}\nNo files found`);
+  assert.equal(line(nothing), 'Grep | TODO | 0 files · timed out');
+  const beyond = grep(`No entries at this offset. ${PAGE}`, 'content');
+  assert.equal(line(beyond), 'Grep | TODO | first 0 lines');
+  // Words that only look alike are results like any other.
+  const plain = grep('notes.md:1:The search stopped before it finished, said the log', 'content');
+  assert.equal(line(plain), 'Grep | TODO | 1 line');
+});
+
 test('rows: other calls inside an agent do not count what they cannot see', () => {
   // Scheduled jobs are in the text: the line does not say there are none.
   const jobs = describe(inAgent('CronList', {}, 'abc123 — every 5 minutes: check the build'));

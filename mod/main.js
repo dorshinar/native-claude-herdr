@@ -1997,7 +1997,10 @@ export default class MyClaude extends View {
   emptyState(t) {
     const link = this.session.link;
     const s = this.session.state;
-    const starting = link === 'connecting' || s.run.state === 'starting';
+    // (A conversation that is in a terminal is not being started, whatever its daemon's
+    // first line left the state at: see `stoppedNote`.)
+    const starting =
+      link === 'connecting' || (s.run.state === 'starting' && !this.session.handedOff);
     const text =
       link === 'offline'
         ? 'Cannot reach Claude Code'
@@ -2085,7 +2088,12 @@ export default class MyClaude extends View {
               : "This conversation's process is stopped on Claude's machine: nothing reaches it until it is continued."
           )
         );
-    if (!exited && link !== 'stopped') return null;
+    // In a terminal: said for as long as the log says so, whatever the link is. A
+    // take-back while the terminal's Claude Code still runs leaves a daemon that starts
+    // none beside it and lives on: its log is read, nothing in it ended, and the line
+    // over the box was all that said why no message went.
+    const handedOff = this.session.handedOff;
+    if (!exited && link !== 'stopped' && !handedOff) return null;
     const code = s.run.exit?.code;
     const failed = exited && code !== 0 && code !== null && code !== undefined;
     const lines = failed ? (s.run.exit?.stderr ?? []).slice(-6) : [];
@@ -2097,7 +2105,7 @@ export default class MyClaude extends View {
         ? `Claude Code stopped (exit ${code})`
         : s.run.exit?.error
         ? `Claude Code did not start: ${s.run.exit.error}`
-        : this.session.handedOff
+        : handedOff
           ? `This conversation went to a terminal. ${BACK_BY_MESSAGE}`
           : 'This conversation is asleep. Send a message to wake it.';
     return v_flex()
@@ -2138,7 +2146,10 @@ export default class MyClaude extends View {
               .on_click((_e, cx) =>
                 cx.spawn(async cx =>
                   this.attempt('Could not start', async () => {
-                    if (exited && this.session.link === 'live')
+                    // A daemon that reads on is asked to start Claude Code: after its
+                    // end, or beside a terminal's (it says whether that one still
+                    // runs). With no daemon, one is started.
+                    if ((exited || handedOff) && this.session.link === 'live')
                       await this.session.restart({
                         resume: true,
                         reason: 'wake',
@@ -2148,9 +2159,7 @@ export default class MyClaude extends View {
                 )
               )
               .child(
-                div().child(
-                  failed ? 'Restart' : this.session.handedOff ? 'Continue here' : 'Wake'
-                )
+                div().child(failed ? 'Restart' : handedOff ? 'Continue here' : 'Wake')
               )
           )
       )

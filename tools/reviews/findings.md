@@ -1186,3 +1186,4 @@ About 75 single-line breaks tried by the fixer, each named by a test but one equ
 [ ] 5C4 (limits left) 5K2: a press on text, then away and back within a second, keeps the line; 5E1: a stale word from the app plus a double switch within a second can still take the wrong tab
 Kit fact: after a tab is shown again the app names the pane focused, but typing goes nowhere until a click. Scripted commands reach only the panes of the tab being shown.
 To tell Dor (small): slot folder `pane9-live`, `/tmp/mc-pane9-claude` (trusts `/tmp/mc-pane9`), scratch files in `/tmp/mc-pane9`.
+Given out (20:3x UTC): agents7 a87c36d03311a8d74 (display 150): 5T2 with a raised MAKE, 5G1, 5Y1, 5Y2, 4U1's agent parts. Out now: daemon10, agents7. Parked: structure (5H1 with 4U4, 4U5, 5H2, 5H5's JS half, 5H6b, 5H8, 5H9, 4U1's rest), 4Z1, 5F1, 5C1-5C4. For Dor: 5Z1.

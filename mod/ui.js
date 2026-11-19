@@ -31,7 +31,7 @@ export const viewHeight = v => v.viewH || Math.max(0, (v.size.height || 700) - 1
 // row and not the pane. There the pane does the job itself, a frame later. Asked while
 // the element is built; then `tell(cx, job)` in the click.
 export function toPane(v) {
-  const rows = v.rows?.inView === true ? v.rows : null;
+  const rows = v.rows.inView === true ? v.rows : null;
   return (cx, job) => (rows ? rows.hand(job) : job(cx));
 }
 
@@ -39,14 +39,14 @@ export function toPane(v) {
 // stays where it is (the pane's `userScrolled`), and what the click belongs to draws again.
 export function fold(v, id, value, cx) {
   v.open.set(id, value);
-  v.userScrolled?.();
+  v.userScrolled();
   cx.notify();
 }
 
 // What a row's drawing reads besides the row itself (what was copied, the clock) is said
 // to the row's own view, which draws again when it is no longer so (rowviews.js `NOW`).
 export function noted(v, kind, what, value) {
-  if (v.rows?.inView === true) v.rows.note(kind, what, value);
+  if (v.rows.inView === true) v.rows.note(kind, what, value);
   return value;
 }
 

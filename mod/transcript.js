@@ -154,7 +154,7 @@ function inPages(v, id, { folds, start }, els) {
       v_flex()
         .id(key)
         .w_full()
-        .on_size_change(size => v.tall?.set(key, size.height))
+        .on_size_change(size => v.tall.set(key, size.height))
         .children(els.slice(from, upTo))
     );
     from = upTo;
@@ -184,7 +184,7 @@ function keepRoom(v, name, more, to) {
     return;
   }
   const tall = index => {
-    const px = v.tall?.get(`${name}:page:${index}`);
+    const px = v.tall.get(`${name}:page:${index}`);
     return typeof px === 'number' ? px : 0;
   };
   let px = from ? roomOver(v, name, pages) : 0;

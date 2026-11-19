@@ -472,7 +472,7 @@ export default class MyClaude extends View {
   // when that frame came and the same tab is still shown.
   learnTab(cx) {
     if (this.p && !this.p.tab && !this.p.fixture && Date.now() - this.lastRender < 1500) {
-      const shown = spaces().find(x => x.active)?.tabs.find(t => t.active)?.id ?? null;
+      const shown = this.tabShown();
       if (shown && panes().some(x => x.mod === MOD && x.tab === shown)) {
         const guess = this.tabGuess;
         const now = Date.now();
@@ -483,6 +483,22 @@ export default class MyClaude extends View {
         }
       }
     }
+  }
+
+  // The tab the app shows now, or null.
+  tabShown() {
+    return spaces().find(x => x.active)?.tabs.find(t => t.active)?.id ?? null;
+  }
+
+  // A frame of a pane that guessed its tab and has not taken it yet: drawn while another
+  // tab is shown, the pane is not in the one it guessed. (Guessed with another pane's
+  // tab shown, drawn in its own for a moment, and the other tab shown again at the next
+  // look: the frame came after the guess, and the pane took the other pane's tab; only
+  // the agent's own look into the layout put that right, and a pane kept out of Herdr's
+  // agents has none.)
+  drawnWhile() {
+    // (Once the tab is taken the guess is let go of, and no frame asks the app again.)
+    if (this.tabGuess && (this.p.tab || this.tabGuess.tab !== this.tabShown())) this.tabGuess = null;
   }
 
   // Looked at again: what finished unseen is not news any more.
@@ -1883,8 +1899,13 @@ export default class MyClaude extends View {
     const link = this.session.link;
     const busy = isBusy(s);
     const background = tasksShown(s).running.length;
-    const dot =
-      link === 'live'
+    // A conversation that went on in a terminal does not run here, whatever its helper
+    // does (one that reads on beside the terminal's Claude Code is "live": the dot was
+    // green, which says "running here").
+    const away = this.session.handedOff && (link === 'live' || link === 'stopped');
+    const dot = away
+      ? t.dim
+      : link === 'live'
         ? s.asks.length
           ? (t.blocked ?? t.warn)
           : busy
@@ -1895,8 +1916,9 @@ export default class MyClaude extends View {
           : link === 'stopped'
             ? t.dim
             : t.bad;
-    const state =
-      link === 'offline'
+    const state = away
+      ? 'in a terminal'
+      : link === 'offline'
         ? 'offline'
         : link === 'connecting'
           ? 'connecting'
@@ -1952,7 +1974,7 @@ export default class MyClaude extends View {
           .flex_none()
           .rounded(4)
           .bg(dot)
-          .when(busy && link === 'live' && !s.asks.length, el =>
+          .when(busy && link === 'live' && !s.asks.length && !away, el =>
             el.loop('opacity', { from: 0.35, to: 1, period: 1300 })
           )
       )
@@ -2566,6 +2588,7 @@ export default class MyClaude extends View {
         .bg(t.background)
         .child(div().text_color(t.spark).text_size(24).frames(FRAMES, 130));
     }
+    this.drawnWhile();
     const began = Date.now();
     const s = this.session.state;
     const folderNow = this.cwd;

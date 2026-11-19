@@ -688,11 +688,12 @@ export class Composer {
   // and Tab then Enter sends it: never one that would do more than say words to Claude.
   // Not a shell line or one of the pane's own commands (another mode, model or folder,
   // with no card); not any other "/" command (a project's or a plugin's runs what its
-  // file says); and none that names a file with "@", which is attached and read.
+  // file says); and none that names a file with "@", which is attached and read: where a
+  // word begins, and after one of 。、？！ (Claude Code attaches there too: quote.js).
   get suggestion() {
     const text = this.session.state.suggestion;
     if (!text || runsHere(text)) return null;
-    return /^\s*\/|(^|[\s(\["'])@\S/.test(text) ? null : text;
+    return /^\s*\/|(^|[\s(\["'。、？！])@\S/.test(text) ? null : text;
   }
 
   // The suggested prompt where the box offers it: in an empty box, with Claude at rest

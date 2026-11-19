@@ -38,6 +38,17 @@ export const CAPS = {
   // app), and plain ones (1,000 take 7 ms).
   window: 200,
   windowPlain: 1000,
+  // What a row draws without being asked, all its blocks together, in calls of the kit
+  // (a frame can take about 12,000, and a row being written is drawn again at every
+  // piece): a block past it shows no line, only how many there are to show. And what a
+  // line costs of that, counted for a line of a dozen words: a plain one, a coloured
+  // one, one with its number, one of a diff; and a search result.
+  row: 6000,
+  plainLine: 3,
+  codeLine: 45,
+  numberedLine: 55,
+  diffLine: 60,
+  link: 12,
   links: 10, // search results before "show more"
   linksPage: 50, // and what each "show more" adds
   steps: 15, // steps of an agent shown before "N earlier steps"
@@ -47,7 +58,7 @@ export const CAPS = {
   card: 24, // lines of what a permission card asks about, before "show more"
   cardLine: 240, // characters of one line on a card: a longer line counts as several
   cardDiff: 18, // and of a diff on one
-  cardPage: 100, // lines an opened card draws at a time: the others by "earlier" and "later"
+  cardPage: 100, // lines an opened card draws at a time: the others by its paging lines
   cardPieces: 1500, // coloured pieces a card draws in a frame: a page with more is plain
 };
 

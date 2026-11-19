@@ -6,7 +6,7 @@ import { div, PathBuilder } from 'gpui-kit';
 import { diagram } from './mermaid-layout.js';
 import { scene } from './mermaid-scenes.js';
 import { codeBlock } from './transcript.js';
-import { SIZE, alpha, icon } from './ui.js';
+import { SIZE, alpha, fold, icon } from './ui.js';
 
 const LINE = 17;
 
@@ -907,9 +907,6 @@ function toggle(v, id, showing) {
     .text_size(SIZE.tiny)
     .text_color(t.dim)
     .hover(s => s.bg(t.hover).text_color(t.foreground))
-    .on_click((_e, cx) => {
-      v.open.set(`${id}:source`, !showing);
-      cx.notify();
-    })
+    .on_click((_e, cx) => fold(v, `${id}:source`, !showing, cx))
     .child(div().child(showing ? 'Show diagram' : 'Source'));
 }

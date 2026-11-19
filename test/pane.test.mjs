@@ -377,11 +377,16 @@ test('a picture whose read never answers is not "on its way" for good: it ends a
   const { mkdtempSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   globalThis.__appHome = mkdtempSync(`${tmpdir()}/mc-pane-`);
-  // (The copy is looked for on the disk first: a real moment, not a turn of the loop. Each
-  // step waits for what it expects, for as long as a busy machine takes: no clock.)
-  const until = async holds => {
-    while (!holds()) await flush();
+  // (The copy is looked for on the disk first: a real moment, not a turn of the loop.)
+  const moment = () => new Promise(resolve => setTimeout(resolve, 40));
+  // (And as long as it takes on a busy machine: until what is waited for is so.)
+  const until = async done => {
+    for (let n = 0; n < 100 && !done(); n += 1) await moment();
   };
+  // (A read that failed is tried again a while later: the clock is moved on by hand.)
+  const now = Date.now;
+  let later = 0;
+  Date.now = () => now() + later;
   try {
     farSide();
     const { v } = await realPane();
@@ -397,21 +402,25 @@ test('a picture whose read never answers is not "on its way" for good: it ends a
     for (let tries = 1; tries <= 3; tries += 1) {
       assert.equal(v.imagePath(img), null);
       await until(() => reads === tries);
-      // Asked again in the frames meanwhile: the same read, not another.
-      const read = img.fetching;
-      v.imagePath(img);
-      assert.equal(img.fetching, read);
-      v.session.tick(Date.now() + 71000);
-      await until(() => img.tries === tries);
-      assert.equal(Boolean(img.failed), tries === 3, `after ${tries}`);
       assert.equal(reads, tries);
+      // Asked again in the frames meanwhile: the same read, not another.
+      v.imagePath(img);
+      await moment();
+      assert.equal(reads, tries);
+      v.session.tick(Date.now() + 71000);
+      await until(() => v.pictures.get(img.path).tries === tries);
+      assert.equal(v.pictures.get(img.path).tries, tries, `after ${tries}`);
+      // Not at the very next frame: a while after it failed.
+      v.imagePath(img);
+      await moment();
+      assert.equal(reads, tries);
+      later += 60_000;
     }
-    const last = img.fetching;
     v.imagePath(img);
-    assert.equal(img.fetching, last, 'given up');
-    await flush();
+    await moment();
     assert.equal(reads, 3, 'given up');
   } finally {
+    Date.now = now;
     rmSync(globalThis.__appHome, { recursive: true, force: true });
     globalThis.__appHome = undefined;
   }

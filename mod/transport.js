@@ -298,6 +298,14 @@ export function newUuid() {
 // hundred messages). Several panes may show one conversation, and each reads the same
 // log: what the log gives back to "the box" belongs in the box it was typed in.
 const senders = new Map();
+// A message given back that nobody here is known to have sent, by its conversation and
+// uuid: the session that took it, so that the other panes of the conversation leave it.
+const takers = new Map();
+// What is kept under a key in one of these, the oldest out past a few hundred.
+function keep(map, key, session) {
+  map.set(key, session);
+  if (map.size > 400) map.delete(map.keys().next().value);
+}
 
 // One pane's session: the daemon's slot on a machine, its log offset, and the state read from it.
 export class Session {
@@ -758,12 +766,18 @@ export class Session {
 
   // The messages the log gave back since this was last asked that are this pane's to put
   // in its box: those it sent. One whose sender is not known here (sent before the mod
-  // was saved, or from another computer) or whose pane has closed is every pane's:
-  // better in two boxes than in none.
+  // was saved, or from another computer) or whose pane has closed goes to one pane of
+  // the conversation: the first that asks, which is one that is being drawn. (It went to
+  // every pane: in two boxes, and sent from both, it was said twice.) A pane that closes
+  // gives up what it took, so the words are never only in a box that is gone.
   takeReturned() {
     return this.state.returned.splice(0).filter(r => {
       const by = senders.get(r.uuid);
-      return !by || by === this || by.closed;
+      if (by) return by === this;
+      const key = `${this.machine ?? ''}|${this.slot}|${r.uuid ?? r.text}`;
+      const first = takers.get(key) ?? this;
+      if (first === this) keep(takers, key, this);
+      return first === this;
     });
   }
 
@@ -841,8 +855,7 @@ export class Session {
       failed: null,
     };
     this.outbox.push(entry);
-    senders.set(uuid, this);
-    if (senders.size > 400) senders.delete(senders.keys().next().value);
+    keep(senders, uuid, this);
     try {
       await this.send(
         {
@@ -942,6 +955,10 @@ export class Session {
 
   close() {
     this.closed = true;
+    // Nothing keeps a closed pane's session (with every row it read) for what it sent
+    // or took: a message of its own that comes back later is then nobody's here.
+    for (const map of [senders, takers])
+      for (const [key, session] of map) if (session === this) map.delete(key);
     this.wake?.();
   }
 }

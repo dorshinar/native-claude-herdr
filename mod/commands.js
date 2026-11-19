@@ -26,6 +26,40 @@ import { rebaseUsage } from './states.js';
 // A command that only opens its sheet.
 const sheet = what => (v, _args, cx) => void openSheet(v, what, {}, cx);
 
+// What a terminal runs to go on with the conversation `id` (none: a new one), for a slot
+// whose own Claude Code is started with `opts` (bridge.py `argv`, `ran_in`): the same
+// environment over the shell's, the same program, model, mode, effort, name, folders and
+// further arguments. Without them a conversation of a pane with a config folder of its
+// own went on under the person's own config: its file was not found there, or his hooks
+// and MCP servers ran for it.
+// Words of an argv, never a command line: the app runs each word as one word, whatever
+// is in it (a quote, a space, a line break), and `env` takes "NAME=value" whole. Only a
+// name can break that (`-S…` is a switch of env's, "A=B" sets A): one that is no name
+// throws, and nothing is opened under an environment the pane did not give.
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+export function terminalArgv(opts, id) {
+  const o = opts ?? {};
+  const env = Object.entries(o.env ?? {}).map(([name, value]) => [name, String(value)]);
+  const odd = env.find(([name, value]) => !ENV_NAME.test(name) || value.includes('\0'));
+  if (odd)
+    throw new Error(
+      `the pane's options set an environment variable a terminal cannot be given (${JSON.stringify(odd[0])})`
+    );
+  const argv = [env.find(([name]) => name === 'MY_CLAUDE_BIN')?.[1] || 'claude'];
+  if (id) argv.push('--resume', id);
+  for (const [flag, key] of [
+    ['--model', 'model'],
+    ['--permission-mode', 'mode'],
+    ['--effort', 'effort'],
+    ['--name', 'name'],
+  ])
+    if (o[key]) argv.push(flag, String(o[key]));
+  for (const folder of o.add_dirs ?? []) argv.push('--add-dir', String(folder));
+  argv.push(...(o.args ?? []).map(String));
+  // (With nothing to add the shell itself finds `claude`, a function of the person's too.)
+  return env.length ? ['env', ...env.map(([name, value]) => `${name}=${value}`), ...argv] : argv;
+}
+
 export const COMMANDS = [
   {
     name: 'clear',
@@ -198,9 +232,17 @@ export const COMMANDS = [
     hint: '',
     // One process per conversation: this pane's is gone before the terminal's starts
     // (transport.js `handOff`). With no conversation yet (nobody logged in, say) the
-    // terminal starts a plain one.
+    // terminal starts a plain one. Either is started as this pane's own Claude Code is
+    // (`terminalArgv`): asked of the slot before anything ends here.
     async run(v) {
       const id = v.session.state.session.id;
+      let argv;
+      try {
+        argv = terminalArgv(await v.session.startedWith(), id);
+      } catch (e) {
+        v.error = `Not opened in a terminal: ${e?.message ?? e}`;
+        return;
+      }
       if (id) {
         let gone;
         try {
@@ -217,7 +259,7 @@ export const COMMANDS = [
         v.sticky();
       }
       runApp('terminal.open', {
-        argv: id ? ['claude', '--resume', id] : ['claude'],
+        argv,
         folder: v.cwd ?? undefined,
         place: 'right',
       });

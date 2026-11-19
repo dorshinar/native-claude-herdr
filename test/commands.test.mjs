@@ -107,7 +107,8 @@ const DOES = [
     'Nothing was copied from the conversation. Select text in a message: that copies it.',
     null,
   ],
-  ['/terminal', [], [], null, null, null],
+  // (The slot is asked what its Claude Code is started with: the terminal's gets the same.)
+  ['/terminal', [], ['status t'], null, null, null],
   ['/rewind', [], [], 'rewind', null, null],
   ['/fork', [], [], null, 'The conversation has not started yet', null],
   [

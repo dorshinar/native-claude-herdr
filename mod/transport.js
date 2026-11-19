@@ -502,6 +502,17 @@ export class Session extends Deadlines {
     return status;
   }
 
+  // What this conversation's Claude Code is started with: the slot's own kept options
+  // (the model and mode chosen since, the environment), which win over a pane's props
+  // once the slot has a conversation, and are all a pane opened without props has
+  // (bridge.py `cmd_ensure`). The pane's own where the slot keeps none yet. Throws where
+  // the slot could not be asked: nobody guesses under which config a conversation runs.
+  async startedWith() {
+    if (this.recorded) return this.opts;
+    const kept = (await this.status())?.meta?.opts;
+    return kept && typeof kept === 'object' ? kept : this.opts;
+  }
+
   // No daemon is there any more (it ended by itself, its machine restarted, the
   // conversation went to a terminal): none of an earlier build is left to replace.
   // Said where the pane learns it: the slot's own word (`status`), the log read to its

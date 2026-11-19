@@ -1281,7 +1281,8 @@ export default class MyClaude extends View {
     return mine;
   }
 
-  // How the stream arrived, for looking at smoothness: data/my-claude/stats-<slot>.json.
+  // How the stream arrived, for looking at smoothness: data/my-claude/stats-<slot>.json
+  // (stats-fixture-<its file's name>.json for a recorded log).
   async writeStats() {
     const at = this.session.arrivals;
     const gaps = [];
@@ -1376,9 +1377,13 @@ export default class MyClaude extends View {
       },
       floor: this.pos.floor,
     };
+    // (Every pane that shows a recorded log without a slot of its own is "check": named
+    // by the log, two of them no longer write one file, the last over the others.)
+    const recorded = this.p.fixture && this.slot === 'check';
+    const name = recorded ? slotName(`fixture-${baseName(this.p.fixture).replace(/\.jsonl$/, '')}`) : this.slot;
     await fs.mkdir(`${appHome()}/data/${MOD}`, { recursive: true });
     await fs.writeFile(
-      `${appHome()}/data/${MOD}/stats-${this.slot}.json`,
+      `${appHome()}/data/${MOD}/stats-${name}.json`,
       JSON.stringify(stats)
     );
   }
@@ -1920,7 +1925,10 @@ export default class MyClaude extends View {
     // does (one that reads on beside the terminal's Claude Code is "live": the dot was
     // green, which says "running here").
     const away = this.session.handedOff && (link === 'live' || link === 'stopped');
-    const dot = away
+    // Claude Code was not started: the folder waits for the person's word. Nothing runs
+    // here either, though the helper lives and is read (the dot was green, with no word).
+    const unstarted = link === 'live' && Boolean(s.run.untrusted);
+    const dot = away || unstarted
       ? t.dim
       : link === 'live'
         ? s.asks.length
@@ -1941,11 +1949,13 @@ export default class MyClaude extends View {
           ? 'connecting'
           : link === 'stopped'
             ? 'asleep'
-            : s.asks.length
-              ? 'needs you'
-              : busy
-                ? 'working'
-                : '';
+            : unstarted
+              ? 'not started'
+              : s.asks.length
+                ? 'needs you'
+                : busy
+                  ? 'working'
+                  : '';
     return h_flex()
       .id(`${this.key}-head`)
       .w_full()
@@ -1991,7 +2001,7 @@ export default class MyClaude extends View {
           .flex_none()
           .rounded(4)
           .bg(dot)
-          .when(busy && link === 'live' && !s.asks.length && !away, el =>
+          .when(busy && link === 'live' && !s.asks.length && !away && !unstarted, el =>
             el.loop('opacity', { from: 0.35, to: 1, period: 1300 })
           )
       )

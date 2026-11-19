@@ -71,10 +71,10 @@ test("a pane gets a stand-in on its space's machine and a block of no room at th
     assert.deepEqual(block.content, { terminal: 't1' });
     assert.equal(block.size.px, 0);
     assert.match(block.id, /^p[0-9a-f]{32}$/);
-    // The native pane is the tab's first pane: the block goes in front of it.
+    // The native pane is the tab's only pane: the block goes last (3G4).
     assert.deepEqual(places(p), [
-      ['stand-in', { px: 0 }],
       ['native', null],
+      ['stand-in', { px: 0 }],
     ]);
     assert.deepEqual(terminal.heard.slice(0, 2), [
       's state=idle:app=claude-code',
@@ -808,8 +808,8 @@ test('a pane that traded places with the stand-in gets its place back', async ()
   // pane.swap toward the edge: the native pane sits in the place of no room.
   world.swap(p.pane, block.id);
   assert.deepEqual(places(p), [
-    ['native', { px: 0 }],
     ['stand-in', null],
+    ['native', { px: 0 }],
   ]);
   await world.advance(2000);
   assert.deepEqual(world.ran.at(-1), [
@@ -817,8 +817,8 @@ test('a pane that traded places with the stand-in gets its place back', async ()
     { pane: block.id, target: p.pane },
   ]);
   assert.deepEqual(places(p), [
-    ['stand-in', { px: 0 }],
     ['native', null],
+    ['stand-in', { px: 0 }],
   ]);
   // And it stays so: the document is not asked for again and again.
   const reads = world.count('doc.get');
@@ -890,13 +890,13 @@ test('after a drag gave the stand-in\'s place a size, a pane that trades places 
   assert.equal(world.ran.filter(([name]) => name === 'pane.swap').length, 0);
   world.swap(p.pane, block.id);
   assert.deepEqual(places(p), [
-    ['native', { px: 364 }],
     ['stand-in', null],
+    ['native', { px: 364 }],
   ]);
   await world.advance(2000);
   assert.deepEqual(places(p), [
-    ['stand-in', { px: 364 }],
     ['native', null],
+    ['stand-in', { px: 364 }],
   ]);
 });
 

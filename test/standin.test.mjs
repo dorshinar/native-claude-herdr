@@ -11,8 +11,8 @@ import {
   SCRIPT,
   atItsEnd,
   bare,
+  belongsFirst,
   findPane,
-  firstPane,
   isFirst,
   isPaneId,
   linesFor,
@@ -240,16 +240,17 @@ test('the block goes first where the native pane is the first pane of its tab, a
   const ids = d => tabOf(d, TB[1]).root.children.map(c => c.id);
   const split = `s${hex(9)}`;
   // P[1], a native pane, is the first pane of its tab; P[3] is not.
-  assert.equal(firstPane(doc(), TB[1]), P[1]);
-  assert.equal(firstPane(doc(), `far/${TB[1]}`), P[1]);
-  assert.equal(firstPane(doc(), 'tb-none'), null);
+  assert.equal(belongsFirst(doc(), TB[1], P[1]), true);
+  assert.equal(belongsFirst(doc(), `far/${TB[1]}`, `far/${P[1]}`), true);
+  assert.equal(belongsFirst(doc(), TB[1], P[3]), false);
+  assert.equal(belongsFirst(doc(), 'tb-none', P[1]), false);
   const front = withStandIn(doc(), TB[1], 't9', NEW, true);
   assert.deepEqual(ids(front), [NEW, P[1], split]);
   tabOf(front, TB[1]).root.children.shift();
   assert.equal(JSON.stringify(front), JSON.stringify(doc()), 'to the byte');
   // A stand-in's block is no pane: the first pane is still the one behind it.
   const made = withStandIn(doc(), TB[1], 't9', NEW, true);
-  assert.equal(firstPane(made, TB[1]), P[1]);
+  assert.equal(belongsFirst(made, TB[1], P[1]), true);
   assert.equal(isFirst(made, TB[1], NEW), true);
   assert.equal(isFirst(made, TB[1], P[1]), false);
   // Where it belongs, nothing moves: for the first pane's stand-in in front, for

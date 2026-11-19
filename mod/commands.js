@@ -236,7 +236,7 @@ export const COMMANDS = [
   {
     name: 'tasks',
     aliases: ['bashes'],
-    description: 'Background commands and agents: output, stop',
+    description: "Background work and the conversation's agents: output, steps, stop",
     hint: '',
     run: (v, _args, cx) => v.openTasks(cx, null),
   },

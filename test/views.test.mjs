@@ -10,7 +10,7 @@ import test from 'node:test';
 import fs from 'node:fs';
 
 import { farSide } from './stubs/far.mjs';
-import { context, holdClock, realPane } from './stubs/pane.mjs';
+import { context, fakePane, holdClock, realPane } from './stubs/pane.mjs';
 import {
   click,
   element,
@@ -53,17 +53,10 @@ const bash = (id, output) => ({
 function pane(rows, { budget = Infinity, limit = 40 } = {}) {
   const cx = context();
   cx.started = true;
-  const v = {
+  const v = fakePane({
     key: KEY,
     t: theme,
-    font: 'mono',
-    prose: null,
-    cwd: '/w',
-    home: null,
-    allOpen: false,
-    copied: null,
     open: new Opens(),
-    cache: new Map(),
     session: { state: createState() },
     did: [],
     userScrolled: () => v.rows.refresh(),
@@ -80,8 +73,7 @@ function pane(rows, { budget = Infinity, limit = 40 } = {}) {
       v.did.push(['file', path, cx.kit.running]);
       cx.notify();
     },
-    imagePath: () => null,
-  };
+  });
   v.rows = new Rows(v, budget);
   const p = {
     v,

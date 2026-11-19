@@ -4,7 +4,7 @@ import { machines, panes, terminals } from 'herdr';
 
 import { LABEL, machineOf } from './standin.js';
 
-export const MOD = 'my-claude';
+export { MOD } from './transport.js';
 export const DOC = 'herdr-app'; // a machine's layout, in its core
 export const SLOT = 'my-claude.slot'; // on the stand-in's terminal too: its pane's conversation
 

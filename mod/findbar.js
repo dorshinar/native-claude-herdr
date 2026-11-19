@@ -34,7 +34,7 @@ import {
   stops,
 } from './find.js';
 import { plural } from './format.js';
-import { pagesOpen } from './rowparts.js';
+import { CAPS, ids as names, pagesOpen } from './rowparts.js';
 import { isBusy } from './store.js';
 import { changes, foldRuns, turnFooter } from './transcript.js';
 import { SIZE, alpha, icon, iconButton } from './ui.js';
@@ -308,10 +308,53 @@ function goTo(v, cx, stop) {
   cx.notify();
 }
 
+// A call of the conversation is brought to the top of the view with no bar open ("Show
+// in conversation" in "Background work"), unfolded: by the same frames as a find's row
+// (`findProbe`), wherever in the conversation it is. A call inside an agent is a step of
+// that agent: the agent's row is what comes into view, with what hides the step unfolded.
+// `v.goal` holds what a find holds for its row (`want`) until it is there.
+export function bringRow(v, cx, row) {
+  const state = v.session.state;
+  const opens = [names.tool(v.key, row)];
+  let top = row;
+  for (let n = 0; top.parent && n < 8; n += 1) {
+    const outer = state.tools.get(top.parent);
+    if (!outer) break;
+    const id = names.tool(v.key, outer);
+    opens.push(id);
+    const steps = outer.children ?? [];
+    if (steps.indexOf(top) < steps.length - CAPS.steps) opens.push(names.steps(id));
+    top = outer;
+  }
+  const rows = state.items;
+  const index = rows.indexOf(top);
+  if (index < 0) return false;
+  if (v.find) closeFind(v, cx);
+  for (const id of opens) v.open.set(id, true);
+  const run = foldRuns(rows, changes(v)).find(r => r.start <= index && index <= r.end);
+  if (run) v.open.set(run.id, true);
+  v.userScrolled?.();
+  v.goal = {
+    want: {
+      row: top.id,
+      index,
+      since: v.pos.goTo(index),
+      twice: true, // rows were unfolded: see `goTo`
+      step: null,
+      looks: 0,
+      next: 0,
+    },
+  };
+  cx.notify();
+  return true;
+}
+
 // Called while the pane draws: which of this frame's rows to give the view's height, so
 // that it comes to the top edge, or -1. `view` is what recentRows drew.
 export function findProbe(v, view, cx) {
-  const f = v.find;
+  // (A row asked for with no bar open is brought the same way: `bringRow`.)
+  if (v.goal && !v.goal.want) v.goal = null;
+  const f = v.goal ?? v.find;
   const want = f?.want;
   if (!want) return -1;
   // The person moved the view since (the wheel, a key, a button): it is theirs.

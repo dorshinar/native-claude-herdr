@@ -6,15 +6,13 @@ import './stubs/register-tree.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { farSide } from './stubs/far.mjs';
-import { holdClock, realPane } from './stubs/pane.mjs';
+import { askingPane, holdClock } from './stubs/pane.mjs';
 import { given } from './stubs/tree.mjs';
 
 holdClock();
 
 async function asking() {
-  const side = farSide();
-  const { v, cx } = await realPane({ fixture: 'permission.jsonl', until: 86 });
+  const { v, cx, answers } = await askingPane();
   v.render(cx);
   cx.elapse(1000);
   const key = async char => {
@@ -22,7 +20,6 @@ async function asking() {
     given(v.render(cx), `${v.key}-root`, 'on_key_down')[0](e, cx);
     await cx.settle();
   };
-  const answers = () => side.asked.filter(a => a.op === 'respond').map(a => a.response);
   return { v, cx, key, answers };
 }
 

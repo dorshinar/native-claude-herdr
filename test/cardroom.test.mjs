@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, realPane } from './stubs/pane.mjs';
+import { askingPane, holdClock, realPane } from './stubs/pane.mjs';
 import { click, elements, given, ids, texts } from './stubs/tree.mjs';
 
 holdClock();
@@ -25,17 +25,14 @@ async function shortPane({
   lines = 0,
   height = 331,
 } = {}) {
-  const side = farSide();
-  const { v, cx } = await realPane({ fixture, until });
+  const { v, cx, ask, side, id: card } = await askingPane({ fixture, until });
   v.changed(cx);
-  const ask = v.session.state.asks[0];
   if (lines)
     ask.request.input.command = Array.from(
       { length: lines },
       (_, i) => `echo ${i}`
     ).join('\n');
   v.size = { width: 993, height };
-  const card = `${v.key}-ask-${ask.id}`;
   const pane = {
     v,
     cx,

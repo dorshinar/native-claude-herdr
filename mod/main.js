@@ -38,6 +38,7 @@ import { Asks, askCard } from './asks.js';
 import { commandNamed, keySpelled, paneKey, runScripted } from './commands.js';
 import { Composer } from './composer.js';
 import {
+  bringRow,
   closeFind,
   findBar,
   findMark,
@@ -55,6 +56,7 @@ import {
   createState,
   isBusy,
   lastOf,
+  modelInUse,
   ownBackground,
 } from './store.js';
 import { Opens, Rows } from './rowviews.js';
@@ -62,7 +64,7 @@ import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
 import { closeSheet, openSheet, sheetTick, sheetVeil } from './sheet.js';
 import { recentRows, userBubble } from './transcript.js';
-import { Session, fetchBlob, newUuid, slotName, whyNot } from './transport.js';
+import { MOD as MOD_NAME, Session, fetchBlob, newUuid, slotName, whyNot } from './transport.js';
 import {
   COLUMN,
   SIZE,
@@ -72,10 +74,10 @@ import {
   colors,
   icon,
   iconButton,
+  viewHeight,
 } from './ui.js';
 import { VERBS, verbFor } from './verbs.js';
 
-const MOD_NAME = 'my-claude';
 const BUDGET_MS = 22; // of a frame's time for the transcript's rows
 const SCROLLBAR = 16; // px at the right edge of the scroll area that are its scrollbar
 // How often a sleeping pane in view asks whether its conversation was woken elsewhere:
@@ -128,6 +130,7 @@ export default class MyClaude extends View {
     this.copied = null;
     this.pos = new Scroll(); // which rows are drawn and whether the view follows the end
     this.scroll = ScrollHandle.new();
+    this.taskScroll = ScrollHandle.new(); // of the list in "Background work" (sheets.js)
     this.size = { width: 0, height: 0 };
     this.error = null;
     this.nowAsked = new Set(); // the waiting messages Send now was asked for, until the turn takes them
@@ -568,19 +571,8 @@ export default class MyClaude extends View {
     this.statusAsked = Date.now();
     const s = this.session.state;
     const u = s.usage;
-    // Before the first turn the session has not said its model: the one asked for stands in.
-    const wanted = this.p.opts?.model ?? null;
-    const alias = (s.models ?? []).find(m => m.value === (wanted ?? 'default'));
-    const id =
-      s.session.modelUsed ??
-      s.session.model ??
-      s.settings?.model ??
-      alias?.resolvedModel ??
-      wanted ??
-      '';
-    const known = (s.models ?? []).find(
-      m => m.resolvedModel && id.replace(/@/, '-').startsWith(m.resolvedModel)
-    );
+    // (Before the first turn the session has not said its model: the one asked for stands in.)
+    const { id, entry: known } = modelInUse(s, this.p.opts?.model);
     const display =
       known?.displayName && known.displayName !== 'Default'
         ? known.displayName
@@ -978,9 +970,9 @@ export default class MyClaude extends View {
       },
       floor: this.pos.floor,
     };
-    await fs.mkdir(`${appHome()}/data/my-claude`, { recursive: true });
+    await fs.mkdir(`${appHome()}/data/${MOD_NAME}`, { recursive: true });
     await fs.writeFile(
-      `${appHome()}/data/my-claude/stats-${this.slot}.json`,
+      `${appHome()}/data/${MOD_NAME}/stats-${this.slot}.json`,
       JSON.stringify(stats)
     );
   }
@@ -1165,6 +1157,12 @@ export default class MyClaude extends View {
     openSheet(this, 'tasks', id ? { show: id } : {}, cx);
   }
 
+  // A call of the conversation (an agent's, from "Background work") comes into view,
+  // unfolded.
+  showRow(cx, row) {
+    bringRow(this, cx, row);
+  }
+
   // What Ctrl+B does in the terminal: a command or agent Claude waits for goes on in the
   // background and the turn continues.
   async toBackground(toolId, cx) {
@@ -1231,7 +1229,7 @@ export default class MyClaude extends View {
       const name = String(
         got.data.default_filename ?? `conversation-${Date.now()}.txt`
       ).replace(/[^\w.-]/g, '-');
-      const folder = `${appHome()}/data/my-claude/exports`;
+      const folder = `${appHome()}/data/${MOD_NAME}/exports`;
       await fs.mkdir(folder, { recursive: true });
       await fs.writeFile(`${folder}/${name}`, text);
       cx.write_to_clipboard(text);
@@ -2194,7 +2192,7 @@ export default class MyClaude extends View {
     // rows that hold its text, by the box's own style: an element more around a row would
     // change the shape of what the scroll area holds (see findbar.js).
     const stretch = keyed >= 0 ? keyed : findProbe(this, view, cx);
-    const tall = Math.max(120, Math.round(this.viewH || (this.size.height || 700) - 150));
+    const tall = Math.max(120, Math.round(viewHeight(this)));
     const names = []; // the row each child draws
     rows.forEach((row, index) => {
       const box = this.find

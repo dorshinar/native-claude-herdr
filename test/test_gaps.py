@@ -228,11 +228,8 @@ class TheLogReader(unittest.TestCase):
         head, body = self.call("gpt5", str(len(a + b)), "--client", "one", "--gen", "4")
         self.assertEqual((head["rewound"], head["from"], body), (True, 0, b"".join(new)))
 
-    # A defect, left for whoever owns tail.py (mod/tail.py:147): a letter beyond ASCII is
-    # lower case too, so the reader takes a slot name that the sender (send.py) and the
-    # daemon (slot_dir) refuse. It cannot leave the state folder (no "/" or "."), but the
-    # three do not agree on what a slot's name is.
-    @unittest.expectedFailure
+    # A letter beyond ASCII is lower case too: the reader took a slot name that the sender
+    # (send.py) and the daemon (slot_dir) refuse.
     def test_a_slot_name_is_plain_ascii_for_the_reader_as_for_the_sender(self):
         head, body = self.call("café", "0")
         self.assertEqual((head, body), ({"error": "bad slot name"}, b""))

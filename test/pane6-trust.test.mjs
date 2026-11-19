@@ -187,3 +187,36 @@ test('a "trust" that did not reach the daemon puts the question back, with the k
     assert.equal(side.asked.filter(a => a.op === 'trust').length, 1);
   }
 });
+
+test('the folder question closed with Esc stays closed when the log goes on: the next line neither opens it again nor takes the keyboard', async () => {
+  const side = farSide();
+  const { v, cx } = await realPane();
+  v.composer.input.focus();
+  logged(v, cx, { type: 'untrusted', cwd: FOLDER });
+  assert.equal(v.sheet?.what, 'trust');
+  assert.equal(v.keyboard.where(), 'sheet');
+  cx.elapse(1000);
+  given(v.render(cx), `${v.key}-sheet`, 'on_key_down')[0](
+    { key: 'escape', modifiers: {} },
+    cx
+  );
+  await cx.settle();
+  assert.equal(v.sheet, null);
+  assert.equal(v.keyboard.where(), 'box');
+  // Any line of the log (here the branch's name) while the folder still waits.
+  logged(v, cx, { type: 'branch', name: 'main' });
+  await cx.settle();
+  assert.equal(v.session.state.run.untrusted, FOLDER, 'the folder still waits');
+  assert.equal(v.sheet, null, 'asked by itself once, not at every line');
+  assert.equal(v.keyboard.where(), 'box');
+  assert.equal(keyboardAt(), v.composer.input);
+  assert.deepEqual(side.asked.map(a => a.op).filter(op => op === 'trust'), []);
+  // The daemon naming another folder is a new question; so is the same folder named
+  // again after it was trusted.
+  logged(v, cx, { type: 'untrusted', cwd: '/w/other' });
+  assert.equal(v.sheet?.directory, '/w/other');
+  logged(v, cx, { type: 'spawn', cwd: '/w/other' });
+  assert.equal(v.sheet, null, 'answered elsewhere');
+  logged(v, cx, { type: 'untrusted', cwd: '/w/other' });
+  assert.equal(v.sheet?.directory, '/w/other');
+});

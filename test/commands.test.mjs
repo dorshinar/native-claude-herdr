@@ -166,6 +166,9 @@ const DOES = [
   ['/help', [], [], 'help', null, null],
   ['/stop', ['interrupt'], [], null, null, null],
   ['/exit', ['stop'], [], null, null, null],
+  ['/agent', [], [], null, 'Usage: /agent on|off', null],
+  ['/agent off', ['control get_status wait=15'], [], 'status', null, null],
+  ['/agent on', ['control get_status wait=15'], [], 'status', null, null],
   [
     '/restart',
     [restart({ resume: true, reason: 'restart' })],

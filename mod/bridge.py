@@ -3971,9 +3971,16 @@ class Daemon:
             # (What an agent in the background writes after the turn is no work of the turn's.)
             if not self.pending and (self.turn or not msg.get("parent_tool_use_id")):
                 self.report("working")
-        elif t == "system" and msg.get("subtype") == "session_state_changed":
-            state = msg.get("state") and self.state_said()
-            self.report("idle" if state == "idle" else "working" if state == "running" else "blocked", None if state != "requires_action" else "permission")
+        elif t == "system" and msg.get("subtype") == "session_state_changed" and not self.pending:
+            # Its word as the daemon holds it now (one that named no state changed
+            # nothing), in herdr-core's words; a state the daemon has no word for tells
+            # nothing: both were told as "blocked". And not while a question waits for
+            # the person: "blocked" stands then, as the question's arrival said it,
+            # whatever Claude Code says beside it (`running`, once another question was
+            # answered, was told as "working" with the card still up in the pane).
+            told = {"idle": "idle", "running": "working", "requires_action": "blocked"}.get(self.state_said())
+            if told:
+                self.report(told, "permission" if told == "blocked" else None)
         if t == "result" and (msg.get("num_turns") or self.compacted):
             # How much fits into the context, as Claude Code counts it: the size it
             # compacts at, which is not the model's own that this `result` names (the

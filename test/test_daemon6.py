@@ -444,6 +444,16 @@ class AgentsStepsWithinBounds(unittest.TestCase):
         self.assertGreaterEqual(d.log.size - d.log.began, size)
         self.assertLess(d.log.size - d.log.began, size + 1500)  # (and the new start's own lines)
 
+    def test_a_start_over_that_was_given_up_leaves_what_the_log_began_with(self):
+        # (Something was written while the conversation was read: the log stays as it is.)
+        talk = t4.Talk("d6t2h")
+        d = talk.d
+        talk.turn()
+        d.log.began = 777
+        with t4.quiet(), mock.patch.object(d.log, "again", return_value=False):
+            self.assertFalse(d.log_over())
+        self.assertEqual(d.log.began, 777)
+
 
 class AnAgentWhoseCallWasNotReadBack(unittest.TestCase):
     """Of a long conversation the last six hundred entries are read back, of an agent its
@@ -685,6 +695,49 @@ class WhatALogThatStartsOverKeeps(unittest.TestCase):
         lines = []
         d.replay_history("sess-nowhere", put=lambda kind, data, limit=None, t=None: lines.append((kind, data)))
         self.assertEqual(lines, [("b", {"type": "history", "session_id": "sess-nowhere", "found": False, "count": 0})])
+
+
+class WhatIsReadBackBesideTheMessages(unittest.TestCase):
+    """The conversation's title, and a workflow's run from the file beside the
+    session's: read back with the messages, and no test read either."""
+
+    def read_back(self, slot, more):
+        d, claude = tb.running(slot)
+        asked = t4.entry("user", "u1", None, "review it")
+        path = tb.transcript("sess-" + slot, d.cwd, [asked] + more)
+        lines = []
+        d.replay_history("sess-" + slot, put=lambda kind, data, limit=None, t=None: lines.append((kind, data)))
+        return d, path, lines
+
+    def test_the_title_the_person_gave_comes_before_the_one_claude_code_made(self):
+        d, _, lines = self.read_back("d6h4k", [{"type": "ai-title", "aiTitle": "Made up"}])
+        self.assertEqual((d.title, lines[-1][1]["title"]), ("Made up", "Made up"))
+        d, _, lines = self.read_back("d6h4l", [{"type": "custom-title", "customTitle": "Mine"}, {"type": "ai-title", "aiTitle": "Made up"}])
+        self.assertEqual((d.title, lines[-1][1]["type"], lines[-1][1]["title"]), ("Mine", "history_end", "Mine"))
+        # A file that has none leaves the title as it is.
+        d, _, lines = self.read_back("d6h4m", [])
+        self.assertEqual((d.title, lines[-1][1]["title"]), (None, None))
+        d.title = "As it was"
+        d.replay_history("sess-d6h4m", put=lambda *a, **k: None)
+        self.assertEqual(d.title, "As it was")
+
+    def test_a_workflows_run_is_told_from_the_file_beside_the_sessions(self):
+        ran = dict(t4.entry("user", "w-out", "u1", ""), toolUseResult={"taskType": "local_workflow", "taskId": "wf1", "runId": "run-1"})
+        ran["message"]["content"] = [{"type": "tool_result", "tool_use_id": "toolu_w", "content": "started"}]
+        d, path, lines = self.read_back("d6h4n", [ran])
+        self.assertEqual([data.get("subtype") for kind, data in lines if kind == "c"], [])  # (no file of the run: nothing)
+        folder = os.path.join(os.path.splitext(path)[0], "workflows")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "run-1.json"), "w") as f:
+            json.dump({"workflowName": "review", "summary": "Reviews the diff", "status": "completed",
+                       "workflowProgress": [{"type": "phase", "title": "Read"}]}, f)
+        lines.clear()
+        d.replay_history("sess-d6h4n", put=lambda kind, data, limit=None, t=None: lines.append((kind, data)))
+        told = [data for kind, data in lines if kind == "c"]
+        self.assertEqual([(one["subtype"], one["task_id"], one["tool_use_id"]) for one in told],
+                         [("task_started", "wf1", "toolu_w"), ("task_progress", "wf1", "toolu_w"), ("task_updated", "wf1", "toolu_w")])
+        self.assertEqual((told[0]["workflow_name"], told[1]["workflow_progress"], told[2]["patch"]),
+                         ("review", [{"type": "phase", "title": "Read"}], {"status": "completed"}))
 
 
 PROTOCOL =os.path.join(tb.HERE, "..", "ref", "protocol")

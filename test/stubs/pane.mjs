@@ -1,6 +1,7 @@
 // A real pane for a test: the view class itself, started without the app, over a scripted
 // far side (far.mjs). What the app would call later (`cx.spawn`) starts at once and is
 // remembered: `settle()` waits for all of it. Import a register module first.
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 import { attend, handle } from './focus.mjs';
@@ -247,3 +248,35 @@ export function fakePane(over = {}, rest = undefined) {
 
 // An object whose missing members are all `rest`.
 export const loose = (real, rest) => new Proxy(real, { get: (o, k) => (k in o ? o[k] : rest) });
+
+// -- what a test of a pane says again and again -------------------------------------------
+// Import these; do not declare them again in a test file. (`logged` stood in twenty-one
+// files in four shapes: a test copied from a file with the other shape feeds the store a
+// line it ignores, and an assertion that something is absent stays green.)
+const { apply } = await import('../../mod/store.js');
+
+// A line arrives in the pane's log: `k` is whose it is ('b' the daemon's, 'c' Claude
+// Code's, 'u' the person's), `d` what it says.
+export function logged(v, cx, k, d) {
+  const s = v.session.state;
+  apply(s, { s: s.seq + 1, t: Date.now(), k, d });
+  v.changed(cx);
+}
+
+// Claude Code's word on a message it was sent: queued, started, completed.
+export const lifecycle = (uuid, state) => ({ type: 'command_lifecycle', command_uuid: uuid, state });
+
+// One turn of the event loop; `settled`: thirty of them, enough for a chain of promises.
+export const flush = () => new Promise(resolve => setImmediate(resolve));
+export async function settled(turns = 30) {
+  for (let turn = 0; turn < turns; turn += 1) await flush();
+}
+
+// Turns of the event loop until `holds()`; fails, naming `what`, when it never does.
+export async function until(what, holds) {
+  for (let turn = 0; turn < 300; turn += 1) {
+    if (holds()) return;
+    await flush();
+  }
+  assert.fail(`it never came: ${what}`);
+}

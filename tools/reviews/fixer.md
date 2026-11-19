@@ -73,6 +73,10 @@ proves it or you saw it drawn in a screenshot you looked at.
 - The tests' stand-ins for the UI kit throw on a method name the kit does not have
   (`test/stubs/`); `test/drive.mjs`, `test/stubs/pane.mjs` (`realPane`) and
   `test/stubs/far.mjs` drive the real view and the real `Session` in node.
+  `test/stubs/pane.mjs` also exports `logged(v, cx, k, d)`, `lifecycle`, `flush`,
+  `settled` and `until(what, holds)`: import them, do not declare them again in your
+  test file (a copy with another order of arguments feeds the store a line it ignores,
+  and an "absent" assertion stays green).
 
 ## Rules
 

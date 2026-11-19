@@ -7,10 +7,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, realPane } from './stubs/pane.mjs';
+import { holdClock, lifecycle, logged, realPane } from './stubs/pane.mjs';
 import { ids, texts, theme } from './stubs/tree.mjs';
-
-const { apply } = await import('../mod/store.js');
 
 holdClock();
 
@@ -26,16 +24,6 @@ const START = {
   cwd: '/w',
   meta: {},
 };
-const logged = (v, cx, k, d) => {
-  const s = v.session.state;
-  apply(s, { s: s.seq + 1, t: Date.now(), k, d });
-  v.changed(cx);
-};
-const lifecycle = (uuid, state) => ({
-  type: 'command_lifecycle',
-  command_uuid: uuid,
-  state,
-});
 const toDaemon = far => far.asked.filter(a => a.to === 'daemon');
 const ensures = far =>
   far.asked.filter(a => a.to === 'bridge' && a.verb === 'ensure').length;

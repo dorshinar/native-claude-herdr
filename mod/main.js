@@ -774,7 +774,6 @@ export default class MyClaude extends View {
     this.pos.rows();
   }
 
-  // Called when the log brought something new.
   // How this copy's opening went, written once, when the log has been read to its end:
   // data/my-claude/opening-<slot>.json. A pane that is slow to show a long conversation
   // says there where the time went (the wait for its tab, the kept files, each phase of
@@ -836,6 +835,7 @@ export default class MyClaude extends View {
     return said;
   }
 
+  // Called when the log brought something new.
   changed(cx) {
     const s = this.session.state;
     this.opening();

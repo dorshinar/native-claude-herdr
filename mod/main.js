@@ -1238,7 +1238,9 @@ export default class MyClaude extends View {
       queue: s.queue.length,
       error: this.error,
       linkError: this.session.error,
-      box: this.composer.text(),
+      // (How long, never the text: a draft is the person's own, and this file is read
+      // by other programs.)
+      box: this.composer.text().length,
       files: this.composer.files.map(f => ({
         name: f.name,
         error: f.error,

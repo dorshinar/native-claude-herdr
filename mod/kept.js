@@ -56,6 +56,7 @@ const reading = new Set(); // the reads on their way: { since, work, end, over }
 const writing = new Map(); // key → the write on its way: { work, since }
 const held = new Map(); // slot → how many panes that started have it now (`opened`, `leaving`)
 let swept = false; // the files nobody uses any more were looked for (`sweep`)
+let own = false; // the mod's folder was made the person's own, or that is asked (`ownOnly`)
 let keeps = true;
 // A call that has not come back by then never will: the app drops the calls of a pane
 // that closes, and what another pane's call was holding must not stay held.
@@ -69,6 +70,7 @@ const on = () => keeps && !checking();
 export function keptAnew(on = true) {
   keeps = on;
   swept = false;
+  own = false;
   for (const all of [values, disk, taken, reading, read, writing, held]) all.clear();
 }
 
@@ -186,6 +188,26 @@ export function takeOver() {
   }
   if (Object.keys(choices).length)
     setShared(CHOICES, { ...shared(CHOICES), ...choices });
+}
+
+// The mod's folder under the app's data is the person's own: drafts, pasted texts, a
+// message on its way, exports, pictures and the stats file are in it. The app's fs
+// makes folders and files as the umask says (seen on Linux under 027: 750 and 640; under
+// the usual 022 every account of the machine reads them) and has no chmod: `chmod` is
+// run for the folder, which closes what is under it, when the first pane of a run
+// begins. Where that did not work the next pane asks again.
+function ownOnly() {
+  if (own) return;
+  own = true;
+  const data = `${appHome()}/data/${MOD}`;
+  fs.mkdir(data, { recursive: true })
+    .then(() => exec('chmod', ['700', data]))
+    .then(done => {
+      if (done?.code !== 0) own = false;
+    })
+    .catch(() => {
+      own = false;
+    });
 }
 
 // -- what belongs to one conversation ----------------------------------------------------------
@@ -316,6 +338,7 @@ const READ_MS = 2000;
 const READS = 3;
 export function opened(slot, cx, then, late = null) {
   if (!on()) return then(cx);
+  ownOnly();
   const start = cx => {
     held.set(slot, (held.get(slot) ?? 0) + 1);
     then(cx);

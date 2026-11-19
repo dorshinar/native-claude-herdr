@@ -2911,9 +2911,18 @@ class Daemon:
             # All that stands, a loop's wake-up among it. One that comes again keeps the
             # time it had: the list does not say when it was made, and one that the
             # daemon first hears of here was made seven days before at the most.
+            # The loop's wake-up is listed as a schedule for one time, under a number of
+            # its own and with the time it is set for (2.1.328): it stays the loop's.
+            # Under its number the daemon no longer knew it for a loop's, held on after
+            # the loop was ended, and said nothing when it went with Claude Code.
+            loop = self.wakes.get("loop")
+            listed = [job for job in result["jobs"] if isinstance(job, dict) and job.get("id")]
+            its = next((job["id"] for job in listed if loop and not job.get("recurring") and job.get("nextFireAt") == loop), None)
             self.wakes = {job["id"]: (self.wakes.get(job["id"]) or now + SCHEDULE_AGE_S * 1000) if job.get("recurring")
                           else job.get("nextFireAt") or now + FORGOTTEN_S * 1000
-                          for job in result["jobs"] if isinstance(job, dict) and job.get("id")}
+                          for job in listed if job["id"] != its}
+            if its:
+                self.wakes["loop"] = loop
 
     def woke(self, msg):
         """Claude Code began a turn by itself (`command_lifecycle` with `wakeup_source`)."""

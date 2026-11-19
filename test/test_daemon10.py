@@ -162,6 +162,45 @@ class ALoopsWakeUpThatWentWithItsClaudeCode(unittest.TestCase):
         self.assertTrue(tb.until(lambda: d.state == "exited"))
         self.assertEqual(lost(d)[-1], {"due": later, "prompt": None})
 
+    def test_the_wake_up_listed_among_the_schedules_is_still_the_loops(self):
+        # (2.1.328: the answer to CronList has the loop's next wake-up as a job under a
+        # number of its own, with the time it is set for. The list is all that stands, and
+        # the daemon took it for that: it no longer knew the wake-up for a loop's, and its
+        # end with Claude Code said nothing.)
+        talk, due = self.looping("d10v1j")
+        d = talk.d
+        mine = {"id": "047932ed", "cron": "2 21 * * *", "humanSchedule": "Every day at 9:02 PM", "prompt": "/loop check the deploy", "durable": False, "nextFireAt": due}
+        other = {"id": "0a0a0a0a", "cron": "30 14 28 2 *", "humanSchedule": "Feb 28 at 2:30pm", "prompt": "remind me", "durable": False, "nextFireAt": due + 5 * MIN}
+        talk.says(t7.call("CronList", "toolu_l1"), t7.answered("toolu_l1", {"jobs": [other, mine]}))
+        self.assertEqual((d.wakes, d.scheduled), ({"loop": due, "0a0a0a0a": due + 5 * MIN}, True))
+        # Its wake-up comes: nothing of it holds the daemon after that.
+        talk.says(t7.woke("loop_wakeup", scheduled_for=due))
+        self.assertEqual(d.wakes, {"0a0a0a0a": due + 5 * MIN})
+        # Set again, listed again, and Claude Code ends: the loop's end is said.
+        talk.says(t7.call("ScheduleWakeup", "toolu_w7", delaySeconds=1200, prompt="/loop check the deploy"),
+                  t7.answered("toolu_w7", {"scheduledFor": due + 20 * MIN}),
+                  t7.call("CronList", "toolu_l2"), t7.answered("toolu_l2", {"jobs": [dict(mine, nextFireAt=due + 20 * MIN)]}))
+        self.assertEqual(d.wakes, {"loop": due + 20 * MIN})
+        d.started[-1].end(0)
+        self.assertTrue(tb.until(lambda: d.state == "exited"))
+        self.assertEqual(lost(d), [{"due": due + 20 * MIN, "prompt": "/loop check the deploy"}])
+
+    def test_a_list_without_the_loops_wake_up_or_with_a_schedule_at_the_same_time_leaves_no_loop(self):
+        for name, jobs, left in (("not listed: it is gone", [], {}),
+                                 ("another time", [{"id": "aa", "nextFireAt": 5}], {"aa": 5}),
+                                 ("one that comes again at that time", None, None)):
+            talk, due = self.looping("d10v1k%d" % len(tb.MADE))
+            d = talk.d
+            if jobs is None:
+                jobs, left = [{"id": "bb", "recurring": True, "nextFireAt": due}], ["bb"]
+            talk.says(t7.call("CronList", "toolu_l1"), t7.answered("toolu_l1", {"jobs": jobs}))
+            self.assertEqual(d.wakes if isinstance(left, dict) else sorted(d.wakes), left, name)
+        # With no loop at all, a schedule that names no time is a schedule; what is no schedule is passed over.
+        d, _ = tb.running("d10v1l")
+        d.on_message(t7.call("CronList", "toolu_l1"))
+        d.on_message(t7.answered("toolu_l1", {"jobs": [{"id": "cc", "cron": "0 9 * * *"}, {"cron": "no number"}, "no job", {"id": "dd", "nextFireAt": 7}]}))
+        self.assertEqual((sorted(d.wakes), d.wakes["dd"]), (["cc", "dd"], 7))
+
     def test_a_log_that_starts_over_under_the_claude_code_that_runs_says_nothing(self):
         talk, due = self.looping("d10v1g")
         d = talk.d

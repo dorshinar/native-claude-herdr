@@ -1003,8 +1003,9 @@ export class Session {
   // outbox at once: `uuid` is the message's name from here on, and `sent` is over with
   // that name once the daemon has the message, or throws why it has not.
   // `person`: the person himself pressed for it (Enter in the box, the send button,
-  // Ctrl+Enter), as against what a command sends from the box or the pane sends in his
-  // name. Whoever heard the press says so, never the text's shape: Claude Code takes
+  // Ctrl+Enter; a command of the pane he ran that Claude Code carries out: main.js
+  // `say`), as against what a command sends from the box or the pane sends by itself.
+  // Whoever heard the press says so, never the text's shape: Claude Code takes
   // such a message for his own word (his consent in auto mode, the skills it names), and
   // lets it into a running turn on "Send now" where any other cuts the turn.
   post({ text, images, files, local, priority, takeBack = false, person = false }) {

@@ -181,3 +181,61 @@ test('which text may have dim words after it is said once (input.js), and the bo
   assert.equal(ghost('/cd '), '<folder>');
   assert.equal(listed, 1);
 });
+
+// -- who pressed ------------------------------------------------------------------------------------------
+
+// Whether the person himself pressed for something goes from the box to the daemon in
+// one shape, the named option `{ person }`: no layer takes it by its place among the
+// arguments, and none hands it on under another name.
+test('who pressed crosses every layer as { person }: asked of each layer by itself', async () => {
+  const { farSide } = await import('./stubs/far.mjs');
+  const { holdClock, realPane } = await import('./stubs/pane.mjs');
+  const { apply } = await import('../mod/store.js');
+  holdClock();
+  const said = far =>
+    far.asked.filter(a => a.to === 'daemon' && a.op === 'user').map(cmd => [cmd.text, cmd.person]);
+  const pane = async () => {
+    const far = farSide();
+    const { v, cx } = await realPane();
+    return { far, v, cx };
+  };
+  // The box's words, sent for Send now's key and for its command.
+  for (const person of [true, false]) {
+    const { far, v, cx } = await pane();
+    v.composer.input.text = 'go on';
+    await v.sendThenNow(cx, { person });
+    await cx.settle();
+    assert.deepEqual(said(far), [['go on', person]]);
+  }
+  // A command of the pane that Claude Code carries out, and the effort level.
+  for (const [run, text] of [
+    [(v, cx, who) => v.runLocal('rename', 'the box', cx, who), '/rename the box'],
+    [(v, cx, who) => v.runLocal('output-style', 'terse', cx, who), '/output-style terse'],
+    [(v, cx, who) => v.setEffort('high', cx, who), '/effort high'],
+    [(v, cx, who) => v.say('/color red', cx, who), '/color red'],
+  ]) {
+    for (const [who, person] of [
+      [{ person: true }, true],
+      [{ person: false }, false],
+      [undefined, false],
+    ]) {
+      const { far, v, cx } = await pane();
+      await run(v, cx, who);
+      await cx.settle();
+      assert.deepEqual(said(far), [[text, person]], `${text} ${JSON.stringify(who)}`);
+    }
+  }
+  // The folder question takes the keyboard for his own press, and for no other.
+  for (const [who, keyboard] of [
+    [{ person: true }, true],
+    [{ person: false }, false],
+    [undefined, false],
+  ]) {
+    const { v, cx } = await pane();
+    const s = v.session.state;
+    apply(s, { s: s.seq + 1, t: Date.now(), k: 'b', d: { type: 'untrusted', cwd: '/w/clone' } });
+    assert.equal(v.askTrust(cx, who), true);
+    assert.equal(v.sheet.what, 'trust');
+    assert.equal(Boolean(v.sheet.keyboard), keyboard, JSON.stringify(who));
+  }
+});

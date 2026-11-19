@@ -1492,7 +1492,7 @@ export default class MyClaude extends View {
   // takes the keyboard for that press, as a card would. A `send` that came as a command
   // only shows it, wherever the keyboard is: with it in this pane's box, the Enter he
   // was about to press for his own words would have been the question's "yes".
-  askTrust(cx, person = false) {
+  askTrust(cx, { person = false } = {}) {
     const folder = this.session.state.run.untrusted;
     if (!folder || this.p.fixture) return false;
     this.trustQuestion(folder, cx, person);
@@ -2197,7 +2197,7 @@ export default class MyClaude extends View {
       if (isBusy(this.session.state)) await this.sendNow(null, cx);
       return;
     }
-    await this.sendThenNow(cx, true);
+    await this.sendThenNow(cx, { person: true });
   }
 
   // The same asked by a command (`my-claude.sendnow`): nobody pressed. Its words go as
@@ -2205,12 +2205,12 @@ export default class MyClaude extends View {
   // where it lets the person's in: a command's words must not count as his.
   async sendNowScripted(cx) {
     if (this.composer.empty()) return this.sendNowKey(cx);
-    return this.sendThenNow(cx, false);
+    return this.sendThenNow(cx, { person: false });
   }
 
   // The box's words are sent, and asked for by name when they then wait behind a turn.
   // `person`: he pressed for it himself.
-  async sendThenNow(cx, person) {
+  async sendThenNow(cx, { person }) {
     const uuid = await this.composer.submit(cx, { person });
     // (None: nothing went to Claude: a command of the pane, an answer to a card, a send
     // that failed. Not waiting: it opened a turn. Nothing to do.)

@@ -1086,7 +1086,7 @@ export class Composer {
       await this.pasting;
     }
     try {
-      const sent = await this.submitText(cx, person);
+      const sent = await this.submitText(cx, { person });
       return typeof sent === 'string' ? sent : null;
     } catch (e) {
       this.error = `Not sent: ${e?.message ?? e}`;
@@ -1095,7 +1095,7 @@ export class Composer {
     }
   }
 
-  async submitText(cx, person) {
+  async submitText(cx, { person }) {
     // Enter on an open "@" list completes the path and sends nothing.
     const now = this.text();
     const before = now === this.typed[1] ? this.typed[0] : this.typed[1];
@@ -1175,7 +1175,7 @@ export class Composer {
     }
     // A folder nobody trusted yet takes no message: its question comes back instead, and
     // the words stay in the box for after it.
-    if (this.v.askTrust(cx, person)) return void this.setText(typed, cx);
+    if (this.v.askTrust(cx, { person })) return void this.setText(typed, cx);
     this.clear(cx);
     this.sending += 1;
     this.v.sticky();

@@ -3936,10 +3936,11 @@ class Daemon:
         """One message of Claude Code's, on the thread that reads them. First what a message
         of its type leaves with the daemon (see ON: each gives the line as it goes into the
         log, or None for one that does not, and whether the slot's file is to be written
-        again). Then, for all alike, the line and what is kept of it; and what comes
-        after a line is written, in the order it always had: what herdr-core is told
-        (four ways, each by a word of its own: no one rule says them all), and at a
-        turn's end how full the context is."""
+        again). Then, for all alike, the line and what is kept of it. Then what follows
+        a written line, in the order it always had: what herdr-core is told (by a
+        question, by a turn's end, by something said, by Claude Code's own word on its
+        state: each goes by what its message knows, and no one rule gives all four),
+        and at a turn's end how full the context is."""
         t = msg.get("type")
         if t in ("stream_event", "assistant", "user", "control_request"):
             self.at_rest = False  # something is under way

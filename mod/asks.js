@@ -22,7 +22,16 @@ import { CAPS, ids } from './rowparts.js';
 import { dropAsk, reopenAsk } from './store.js';
 import { describe, diffLines, mcpName } from './tools.js';
 import { GOES_ON, codeLines, diffRuns, diffView, pagedBlock, sliceOf } from './transcript.js';
-import { SIZE, alpha, icon, paneHeight, prose, viewGuess } from './ui.js';
+import {
+  SIZE,
+  alpha,
+  icon,
+  paneHeight,
+  ported as inPort,
+  prose,
+  roomy,
+  viewGuess,
+} from './ui.js';
 
 // The suggestions "always allow" can say in words: only these are sent with it. One the
 // card cannot describe (a deny rule, a rule removed) is not something to agree to unseen.
@@ -523,39 +532,31 @@ function scrollLine(v, id, { warn = false, ruled = false } = {}) {
 }
 
 // A scroll area of a card as the keys move it (`Asks.page`): `area` is the element that
-// scrolls, `name` its own. Around it an element of its own: a pointer event over the
-// area names the box of what it scrolls, one over this element the box it scrolls in,
-// and the two say how far down it stands (as the pane's own scroll area: main.js
-// `place`). The kit has no "scroll to": it brings a child of the area into sight, so the
-// place the keys ask for is a child of it, as tall as the area (`Asks.sends`): its first
-// one, before `content`.
+// scrolls, `name` its own. Around it an element of its own, which says how far down the
+// area stands at every pointer event over it (ui.js `ported`, as for the pane's own
+// scroll area). The kit has no "scroll to": it brings a child of the area into sight, so
+// the place the keys ask for is a child of it, as tall as the area (`Asks.sends`): its
+// first one, before `content`.
 function ported(v, name, area, content) {
   const to = v.asks.sends(name);
-  return div()
-    .id(`${name}:port`)
-    .w_full()
-    .on_scroll_wheel((e, cx) => v.asks.looked(name, e, cx))
-    .on_mouse_move((e, cx) => v.asks.looked(name, e, cx))
-    .child(
-      area
-        .track_scroll(v.asks.scroller)
-        .on_scroll_wheel(e => v.asks.holds(e))
-        .on_mouse_move(e => v.asks.holds(e))
-        .when(to !== null, el =>
-          el.child(div().id(`${name}:to`).absolute().top(to.top).left(0).w(1).h(to.height))
-        )
-        .child(content)
-    );
+  return inPort(
+    `${name}:port`,
+    area
+      .track_scroll(v.asks.scroller)
+      .when(to !== null, el =>
+        el.child(div().id(`${name}:to`).absolute().top(to.top).left(0).w(1).h(to.height))
+      )
+      .child(content),
+    (kind, at, _e, cx) => kind === 'grab' || v.asks.looked(name, at, cx)
+  );
 }
 
 // The part of a card that may be taller than the pane has room for (what a call would
 // run, the questions, a form's fields): as tall as what is in it, up to that room
 // (`Asks.room`), and it scrolls in it. The kit says how tall it and what is in it were
 // drawn (`Asks.sized`, `Asks.filled`): by that the room is known, and whether all of it
-// shows. The kit's scroll area scrolls only when its height is given and not capped as
-// well (one that is merely capped, or both, cuts what is below, and the wheel does
-// nothing: LOG.md), so one whose inside is taller than the room gets the room as its
-// height, and no other gets one.
+// shows. One whose inside is taller than the room gets the room as its height, and no
+// other gets one (ui.js `roomy`).
 // `start`: a new page starts at its top (the scroll area is another one).
 // `height`: of a page that is taller than the box is meant to be.
 function scrollBox(v, id, content, { start = 0, height = null } = {}) {
@@ -565,12 +566,7 @@ function scrollBox(v, id, content, { start = 0, height = null } = {}) {
   return ported(
     v,
     name,
-    div()
-      .id(name)
-      .w_full()
-      .when(tall !== null, el => el.h(Math.min(tall, room)))
-      .when(tall === null, el => el.max_h(room))
-      .overflow_y_scrollbar()
+    roomy(div().id(name).w_full(), tall === null ? room : Math.min(tall, room), tall !== null)
       .on_size_change((size, cx) => v.asks.sized(id, size.height, cx)),
     div()
       .id(`${ids.all(id)}:text:${start}`)
@@ -1263,13 +1259,12 @@ function planCard(v, ask) {
       ported(
         v,
         `${v.key}-plan-${ask.id}`,
-        div()
-          .id(`${v.key}-plan-${ask.id}`)
-          .w_full()
-          // (A height of its own where the plan is taller: only then it scrolls, see `scrollBox`.)
-          .when(v.asks.over(`plan-${ask.id}`, most), el => el.h(most))
-          .when(!v.asks.over(`plan-${ask.id}`, most), el => el.max_h(most))
-          .overflow_y_scrollbar()
+        // (A height of its own where the plan is taller: only then it scrolls.)
+        roomy(
+          div().id(`${v.key}-plan-${ask.id}`).w_full(),
+          most,
+          v.asks.over(`plan-${ask.id}`, most)
+        )
           .on_size_change((size, cx) => v.asks.sized(`plan-${ask.id}`, size.height, cx))
           .px(10)
           .rounded(8)
@@ -1400,7 +1395,6 @@ export class Asks {
     this.shown = null;
     this.port = null;
     this.sent = null;
-    this.inside = null; // the box of what the area scrolls, as a pointer event just named it
   }
 
   get session() {
@@ -1567,23 +1561,15 @@ export class Asks {
     return { top: sent.top, height: sent.height };
   }
 
-  // A pointer event over the scroll area: the box of what it scrolls, as last painted,
-  holds(e) {
-    this.inside = e?.bounds ?? null;
-  }
-
-  // and over the element around it: the box it scrolls in. Together: how far down it
-  // stands. (A turn of the wheel is not painted yet: counted as the px it names, which is
-  // less than it scrolls, so nothing counts as shown that was not.)
-  looked(name, e, cx) {
-    const content = this.inside;
-    this.inside = null;
-    const box = e?.bounds;
-    if (!content || !box || this.shown !== name) return;
-    const most = Math.max(0, content.height - box.height);
-    const top = Math.max(0, Math.min(most, box.y - content.y - (e.delta?.y ?? 0)));
+  // A pointer event over the scroll area `name` said how far down it stands (`at`: ui.js
+  // `porter`). (A turn of the wheel is not painted yet: counted as the px it names, which
+  // is less than it scrolls, so nothing counts as shown that was not.)
+  looked(name, at, cx) {
+    if (!at || this.shown !== name) return;
+    const most = Math.max(0, at.total - at.viewH);
+    const top = Math.max(0, Math.min(most, at.top - at.dy));
     const was = this.ended();
-    const low = Math.max(this.port?.name === name ? this.port.low : 0, top + box.height);
+    const low = Math.max(this.port?.name === name ? this.port.low : 0, top + at.viewH);
     this.port = { name, top, low };
     if (this.ended() !== was) cx.notify();
   }

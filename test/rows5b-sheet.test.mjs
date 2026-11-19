@@ -76,3 +76,68 @@ test('a find that stands in a block lifts nothing in the sheet', async () => {
   );
   assert.ok(calls.length < 8000, `${calls.length} calls with a find standing (${before} without)`);
 });
+
+// -- the conversation under the sheet -------------------------------------------------------------
+
+// Rows arrive in the conversation, as from the log.
+const more = (d, n, tag) => d.news(conversation(n, { tag }));
+
+// The agent's row in the conversation is unfolded too (what is unfolded is the pane's,
+// one for the sheet and the row): a click in the sheet changes the row's shape under it.
+function unfolded(d, agent) {
+  d.v.open.set(`${d.v.key}-tool-${agent.id}`, true);
+  d.heights.set(agent.id, 700);
+  d.draw();
+  d.run(1500);
+}
+
+test('a fold or a paging click in "Background work" leaves the conversation following its end', () => {
+  const { d, agent } = watching(drive, conversation, edits(15));
+  unfolded(d, agent);
+  assert.equal(d.atEnd(), true);
+  assert.equal(d.seen.latest, false);
+  // A step's diff is paged in the sheet: the agent's row under the sheet grows by as
+  // much. The person's hand is on the sheet, not on the conversation.
+  d.heights.set(agent.id, 1400);
+  d.clickOn(`${d.v.key}-tool-tool:e14:all:more`);
+  d.run(1500);
+  assert.equal(d.v.pos.following, true, 'still following');
+  assert.equal(d.atEnd(), true, 'the end is in view');
+  assert.equal(d.seen.latest, false, 'no "Latest" button');
+  // A step is folded: the row shrinks. The same.
+  d.heights.set(agent.id, 500);
+  d.clickOn(`${d.v.key}-tool-tool:e13`);
+  d.run(1500);
+  assert.equal(d.atEnd(), true);
+  // The conversation goes on under the sheet: its end stays in view.
+  more(d, 6, 'x');
+  d.run(1500);
+  assert.equal(d.atEnd(), true);
+  assert.equal(d.seen.latest, false);
+});
+
+test('everything unfolded (Ctrl+O) while the sheet is open does not stop it either', () => {
+  const { d, agent } = watching(drive, conversation, edits(15));
+  unfolded(d, agent);
+  d.heights.set(agent.id, 2400);
+  d.v.toggleDetails(d.cx);
+  d.draw();
+  d.run(1500);
+  assert.equal(d.atEnd(), true);
+  assert.equal(d.seen.latest, false);
+});
+
+test('with no sheet open a fold in the conversation still leaves the view where the person reads', () => {
+  const { d } = watching(drive, conversation, edits(15));
+  d.v.sheet = null;
+  d.draw();
+  d.run(1500);
+  assert.equal(d.atEnd(), true);
+  // The agent's row is unfolded by a click on its line: it grows by its steps, under the
+  // person's hand. The view stays on what it showed; the end is no longer in view.
+  d.heights.set('tool:ag', 900);
+  d.clickOn(`${d.v.key}-tool-tool:ag`);
+  d.run(1500);
+  assert.equal(d.atEnd(), false);
+  assert.equal(d.seen.latest, true);
+});

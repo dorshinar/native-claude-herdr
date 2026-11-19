@@ -84,12 +84,13 @@ import {
   colors,
   icon,
   iconButton,
+  porter,
+  SCROLLBAR,
   viewHeight,
 } from './ui.js';
 import { VERBS, verbFor } from './verbs.js';
 
 const BUDGET_MS = 22; // of a frame's time for the transcript's rows
-const SCROLLBAR = 16; // px at the right edge of the scroll area that are its scrollbar
 // How often a sleeping pane in view asks whether its conversation was woken elsewhere:
 // each time is one process started on Claude's machine (two a minute at most).
 const LOOK_AGAIN_MS = 30000;
@@ -827,20 +828,24 @@ export default class MyClaude extends View {
     cx.timer.after(130, tick);
   }
 
-  // A pointer event reached the box around the scroll area. Over the rows the area heard
-  // it first and noted the box of what it scrolls: with this box, that says how far down
-  // the view is (scroll.js `look`). Null for an event over what floats above the rows.
-  place(e) {
-    const content = this.content;
-    this.content = null;
-    const box = e?.bounds;
-    if (!content || !box) return null;
-    this.viewBox = box;
-    return { top: box.y - content.y, total: content.height, viewH: box.height };
+  // A pointer event reached the box around the scroll area, and with what the area heard
+  // of it first, said how far down the view is (`at`: ui.js `porter`, for scroll.js
+  // `look`; null for an event over what floats above the rows). The "Latest" button
+  // comes and goes with it.
+  pointed(kind, at, e, cx) {
+    const pos = this.pos;
+    if (at) this.viewBox = e.bounds;
+    if (kind === 'wheel') {
+      this.quote.away(cx);
+      if (at && pos.wheel(at.dy, at)) cx.notify();
+      return;
+    }
+    if (kind === 'press') this.quote.pressed(e, cx);
+    if (kind === 'release' ? pos.dropped(at) : pos.saw(at)) cx.notify();
   }
 
   // A press anywhere outside the room under the end says where that room is, and with
-  // it how far down the view is: as `place`, without the scroll area's part.
+  // it how far down the view is: as ui.js `porter`, without the scroll area's part.
   endAt(e) {
     const box = this.viewBox;
     const end = e?.bounds;
@@ -878,9 +883,11 @@ export default class MyClaude extends View {
   }
 
   // What is drawn changed shape under the person's hand (a fold opened or closed): the
-  // view stays where it is.
+  // view stays where it is. Not while a sheet covers the conversation: the hand is on
+  // the sheet then, and the conversation under it goes on following its end. (A fold or
+  // a paging click in "Background work", or Ctrl+O there, left "Latest" behind it.)
   userScrolled() {
-    this.pos.reshaped();
+    if (!this.sheet) this.pos.reshaped();
     this.rows.refresh();
   }
 
@@ -2342,6 +2349,7 @@ export default class MyClaude extends View {
     this.perf.frames += 1;
     this.framing = false;
     this.cutFrames = 0;
+    const port = porter((kind, at, e, cx) => this.pointed(kind, at, e, cx));
     const root = v_flex()
       .id(`${this.key}-root`)
       .size_full()
@@ -2375,22 +2383,11 @@ export default class MyClaude extends View {
             this.viewH = size.height;
             if (pos.view(size.height)) this.laidSoon(cx);
           })
-          // Where the view is (`place`). The "Latest" button comes and goes with it.
-          .on_scroll_wheel((e, cx) => {
-            this.quote.away(cx);
-            const at = this.place(e);
-            if (at && pos.wheel(e?.delta?.y ?? 0, at)) cx.notify();
-          })
-          .on_mouse_move((e, cx) => {
-            if (pos.saw(this.place(e))) cx.notify();
-          })
-          .on_mouse_down('left', (e, cx) => {
-            this.quote.pressed(e, cx);
-            if (pos.saw(this.place(e))) cx.notify();
-          })
-          .on_mouse_up('left', (e, cx) => {
-            if (pos.dropped(this.place(e))) cx.notify();
-          })
+          // Where the view is (`pointed`).
+          .on_scroll_wheel(port.says('wheel'))
+          .on_mouse_move(port.says('move'))
+          .on_mouse_down('left', port.says('press'))
+          .on_mouse_up('left', port.says('release'))
           .child(
             v_flex()
               .id(`${this.key}-scroll`)
@@ -2398,17 +2395,11 @@ export default class MyClaude extends View {
               .items_center()
               .overflow_y_scrollbar()
               .track_scroll(this.scroll)
-              .on_scroll_wheel(e => {
-                this.content = e?.bounds ?? null;
-              })
-              .on_mouse_move(e => {
-                this.content = e?.bounds ?? null;
-              })
-              .on_mouse_up('left', e => {
-                this.content = e?.bounds ?? null;
-              })
+              .on_scroll_wheel(port.holds)
+              .on_mouse_move(port.holds)
+              .on_mouse_up('left', port.holds)
               .on_mouse_down('left', (e, cx) => {
-                this.content = e?.bounds ?? null;
+                port.holds(e);
                 if (this.composer.picker) {
                   this.composer.picker = null;
                   cx.notify();

@@ -1720,8 +1720,17 @@ function stepsLast(v, part, depth) {
 function stepsPaged(v, part, depth) {
   const every = part.rows;
   const name = ids.stepsBack(part.id);
-  const { pages, from, to } = stepsBack(every.length, isOpen(v, name, 0));
-  const turn = by => (_e, cx) => fold(v, name, Math.max(0, pages + by), cx);
+  // While the person reads further up, the steps count as many as there were then
+  // (`holdSteps`): what came since is behind the line for the later ones, and the steps
+  // being read do not move on under the eye. A click on that line lets go of it.
+  const hold = `${name}:held`;
+  const held = isOpen(v, hold, null);
+  const count = typeof held === 'number' ? Math.min(held, every.length) : every.length;
+  const { pages, from, to } = stepsBack(count, isOpen(v, name, 0));
+  const turn = by => (_e, cx) => {
+    if (by < 0 && !pages) v.open.delete(hold);
+    fold(v, name, Math.max(0, pages + by), cx);
+  };
   const earlier = Math.min(CAPS.steps, from);
   return v_flex()
     .w_full()
@@ -1872,6 +1881,17 @@ const SHEET = {
   held: ' in the conversation',
   steps: stepsPaged,
 };
+
+// The steps of the agent `row`, as "Background work" shows them, stay as many as they are
+// now while `on` (the person scrolled up among them: see `stepsPaged`); true when they
+// are held. Without `on`, only whether they are. Where the folds are kept, under a name
+// that says so.
+export function holdSteps(v, row, on = null) {
+  const name = `${ids.stepsBack(ids.steps(ids.tool(v.key, row)))}:held`;
+  if (on === true && !v.open.has(name)) v.open.set(name, row.children?.length ?? 0);
+  if (on === false) v.open.delete(name);
+  return v.open.has(name);
+}
 
 // A row's budget. `all`: what it may take at most, where that is less (`Budget`).
 export const rowBudget = (all = Infinity) => new Budget(ROW, all);

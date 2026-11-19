@@ -182,12 +182,17 @@ export function drive(
   let held = []; // the nested views the pane's last frame holds
   const sizeWas = new Map(); // the height each child last said, by its id
 
+  // (A sheet over the conversation has a scroll area of its own, "Background work" its
+  // list: where that is sent is not the conversation's. The sheet is described after
+  // its veil is named.)
   const noteSent = calls => {
-    for (const [name, args] of calls)
+    for (const [name, args] of calls) {
+      if (name === 'id' && args[0] === `${key}-veil`) break;
       if (name === 'scroll_to_item') {
         sent.push(args[0]);
         asked.push(args[0]);
       }
+    }
   };
 
   // One frame, then the layout's part: the view goes where it was sent, and every child

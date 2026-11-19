@@ -2,9 +2,10 @@
 // Whose a command is that the pane hands to Claude Code as typed (/rename, /color,
 // /config, /mcp, /output-style, the effort level): the person's own when HE ran it
 // (Enter in the box, the send button, a pick in the pane's own list or control), and
-// nobody's when a command ran it. Claude Code cuts the running turn at Send now when any
-// waiting message is not a person's own: an unmarked "/rename" waiting behind the turn
-// made the Send now of another message a Stop.
+// nobody's when a command ran it. (What the mark does not change: while such a command
+// waits behind a turn, the Send now of another message stops the turn. Claude Code takes
+// only a person's plain messages into a running turn, no command, whoever sent it: seen
+// live, "/rename" from the box waiting behind a ping.)
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';

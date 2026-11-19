@@ -141,28 +141,83 @@ export async function sweepCopies(folder, now = Date.now()) {
 export default class MyClaude extends View {
   init(_props, cx) {
     const given = props() ?? {};
-    this.ready = false;
-    this.perf = { apply: 0, render: 0, worst: 0, frames: 0 };
-    this.p = given;
-    this.key = 'mc-new';
-    this.open = new Opens();
+    // Every field of the pane is made here, with what it holds: none appears later.
+    // -- who it is, and what it is made of
+    this.ready = false; // started: it has its session, its box and its place among Herdr's agents (`start`)
+    this.p = given; // who it is: { slot, cwd, machine, opts, resume, tab, fixture, shown, font } (`identity`)
+    this.slot = null; // its conversation's name on Claude's machine (from `start` on)
+    this.key = 'mc-new'; // what the ids of its elements begin with: "mc-<slot>"
+    this.session = null; // the conversation: its daemon, its log and the state read from it (transport.js)
+    this.composer = null; // the box (composer.js)
+    this.agent = null; // the pane's place among Herdr's agents (agent.js)
+    this.care = null; // until it starts: what speaks for the stand-ins of panes that do not run (agent.js `Caretaker`)
+    this.seenAt = 0; // when a pane that has not started was last drawn (`seen`)
+    this.seenTab = null; // …and the tab it took for its own in that frame
+    this.tabGuess = null; // the tab a pane with a slot of its own may be in, to be seen twice: { tab, at }
+    this.copies = null; // how many panes of the mod the app had at the clock's last look
+    // -- how the conversation is drawn
+    this.perf = { apply: 0, render: 0, worst: 0, frames: 0 }; // ms the last change and the last frame took; the slowest frame; frames
+    this.open = new Opens(); // what is unfolded or folded by hand, and how far a block is paged, by its id
+    this.allOpen = false; // every call and thought unfolded (Ctrl+O)
     this.rows = new Rows(this, BUDGET_MS); // the rows' own views
-    this.cache = new Map();
+    this.cache = new Map(); // what a row worked out to draw itself, until the folder or the home changes
     this.tall = new Map(); // how tall the layout made a page of a long block (transcript.js `inPages`)
     this.pictures = new Map(); // what is known of each picture on Claude's machine, by its path (`imagePath`)
-    this.copied = null;
+    this.pictured = null; // the last message with pictures that later frames were asked for (`refreshSoon`)
+    this.budget = null; // while rows are worked out: what they may still draw (transcript.js `Budget`)
+    this.copied = null; // the copy button that says "Copied" for a moment, by its id
     this.quote = new Quote(this); // what was copied from a message, and the button for it (quote.js)
+    this.find = null; // the find bar while it is open: { query, stops, at, now, busy, … } (findbar.js)
+    this.findInput = null; // its field, made when it first opens
+    this.goal = null; // a row being brought into view with no find bar open, until it is there (findbar.js `bringRow`)
     this.pos = new Scroll(); // which rows are drawn and whether the view follows the end
-    this.scroll = ScrollHandle.new();
+    this.scroll = ScrollHandle.new(); // the kit's handle on the list of rows
     this.taskScroll = ScrollHandle.new(); // of the list in "Background work" (sheets.js)
-    this.size = { width: 0, height: 0 };
-    this.error = null;
+    this.size = { width: 0, height: 0 }; // of the pane, as the layout last said
+    this.viewH = null; // how tall the room for the rows is
+    this.underH = null; // how tall the card, the lists and the box are together (asks.js `spare`)
+    this.viewBox = null; // where on screen the room for the rows is (`pointed`)
+    this.t = null; // the theme's colours, as of the last frame
+    this.font = null; // the font for code, as of the last frame
+    this.prose = null; // the font for prose when the person chose one, as of the last frame
+    this.drawnCwd = undefined; // the folder the rows were last drawn for (undefined: no frame yet)
+    this.home = null; // …and the home on Claude's machine they were drawn for
+    this.lastRender = 0; // when the last frame began
+    this.framing = false; // a frame began and has not come to its last line (the 250 ms clock)
+    this.cutFrames = 0; // how many frames in a row the kit cut short
+    this.lean = 0; // how many times over a frame draws half as much of rows that have no view yet
+    this.cutSpan = null; // which rows the frames that ran out of time were to draw…
+    this.cutFrom = Infinity; // …and the earliest row one of them reached
+    this.refreshes = []; // when frames are still to come by themselves, ms from the first (`refreshSoon`)
+    this.refreshAt = 0; // …and how far along those the 250 ms clock is
+    this.trace = null; // the last frames, once the `stats` command asked for them
+    // -- what stands over the conversation
+    this.failed = null; // the line above the box: { text, spawnedAt, since, stays } (`error`)
     this.nowAsked = new Set(); // the waiting messages Send now was asked for, until the turn takes them
+    this.nowGoing = false; // Send now is being asked of Claude Code
+    this.sends = null; // the last send a command made from the box: the next waits for it (`inTurn`)
     this.sheet = null; // what covers the transcript: { what, …its own state } (sheet.js)
     this.kept = {}; // what each sheet keeps from one opening to the next, by its name
-    this.lastRender = 0;
-    this.alert = null;
-    this.was = { busy: false, ask: null };
+    this.escAt = 0; // when Esc was last pressed with nothing to stop (twice: back in time)
+    this.letGo = null; // when each key was last let go, by the key (asks.js `repeat`)
+    this.trustAsked = null; // the folder the trust question was last asked for by itself
+    // -- what it tells the person and Herdr
+    this.alert = null; // what to ring for unless somebody looks within a moment: { kind, at }
+    this.was = { busy: false, ask: null }; // how the conversation stood at the last change
+    this.unseenDone = false; // a turn ended while nobody looked
+    this.published = undefined; // the word last said of the pane to Herdr (undefined: none, say it again)
+    this.held = []; // notifications asked for later, until they are due
+    this.toasted = 0; // how many of the conversation's notifications were dealt with
+    this.statusDue = false; // the status line is to be asked for again by the clock
+    this.statusAsked = 0; // when the person's status line was last asked for
+    this.statusContext = null; // …and for which fill of the context
+    this.statusPlace = null; // …folder, branch and model
+    this.warmed = false; // the folder's file list was read ahead of the first "@"
+    // -- what its clock keeps
+    this.thawAsked = 0; // when a daemon found stopped was last asked whether it goes on
+    this.kicks = []; // the read loops that were replaced: { at, why, polls }
+    this.lookedAt = 0; // when a conversation that sleeps was last asked about, or was last awake
+    this.askedToDraw = 0; // when a sleeping pane last asked for a frame, to learn whether it is in view
     this.keyboard = new Keyboard(this, cx); // where the keyboard is (keyboard.js)
     this.asks = new Asks(this); // the cards of what Claude waits on (asks.js)
     takeOver(); // what this copy's view of the old storage has (kept.js)
@@ -526,8 +581,9 @@ export default class MyClaude extends View {
   // A command that is Claude Code's own to do, sent as typed. `failed`: how the line
   // begins when it did not get there. `person`: he ran it himself (Enter in the box on
   // the command, a pick in the pane's own list or control): it goes as his own, as his
-  // messages do (transport.js `post`). One that waited behind a turn unmarked made the
-  // Send now of any other message a Stop. What a command ran is nobody's.
+  // messages do (transport.js `post`). What a command ran is nobody's. (Marked or not, one
+  // that waits behind a turn makes the Send now of any other message a Stop: Claude Code
+  // takes only a person's plain messages into a running turn, no command. Seen live.)
   say(text, cx, { failed = 'Not sent', person = false } = {}) {
     return this.attempt(failed, () => this.session.user({ text, person }), cx);
   }

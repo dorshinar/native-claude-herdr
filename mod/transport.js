@@ -417,22 +417,46 @@ export class Deadlines {
 export class Session extends Deadlines {
   constructor({ slot, machine, cwd, opts, resume }) {
     super();
-    this.slot = slot;
-    this.machine = machine ?? null;
-    this.cwd = cwd ?? null;
-    this.opts = opts ?? {};
-    this.resume = resume ?? null;
-    this.state = createState();
-    this.offset = 0;
+    // Every field of a session is made here, with what it holds: none appears later.
+    this.slot = slot; // the conversation's name on Claude's machine
+    this.machine = machine ?? null; // which machine that is (null: this computer)
+    this.cwd = cwd ?? null; // the folder a daemon is started in
+    this.opts = opts ?? {}; // what a start is given: the model, the permission mode, the environment…
+    this.resume = resume ?? null; // the Claude Code session the next start resumes, until it started
+    this.recorded = false; // a recorded log is shown (a fixture): nothing is sent anywhere
+    this.state = createState(); // what was read from the log (store.js)
+    this.offset = 0; // how far into the log, in bytes
+    this.gen = null; // the log's generation, as its start said
     this.link = 'connecting'; // connecting | live | offline | stopped
-    this.error = null;
-    this.outbox = []; // messages typed here that the log has not echoed yet
-    this.closed = false;
-    this.polls = 0;
-    this.arrivals = []; // when pieces of the log arrived: how smooth the stream is
+    this.error = null; // why the link is not live, in words
+    this.closed = false; // the pane closed: every loop ends
+    this.onChange = null; // told when the log brought something: cx => …
+    // -- the loop that reads the log (`run`, `stream`)
+    this.generation = 0; // the newest loop's number: an older one ends when it wakes
+    this.phase = null; // where the loop is, in words: for the stats and "/status", not for the code (`at`)
+    this.firstRead = false; // the log's start is on its way: megabytes, which `stall` gives their time
+    this.patience = null; // how long the read of the log's start may take (null: FIRST_READ_MS)
+    this.catchUp = null; // how large a piece of the past is asked for (null: nothing ran out of time yet)
+    this.behind = false; // the log holds more of the past than was read so far
+    this.deadLog = false; // nobody writes the log: no daemon is there
+    this.opening = false; // what is read is still the past: nothing of it is news
+    this.polls = 0; // reads that were answered
+    this.lastPollAt = null; // when a read was last answered, or a loop began or woke (null: no loop yet)
+    this.snapshotAt = 0; // when the past was last read: the log's start, a piece of it
     this.heardAt = 0; // when the log last brought something (its start, a piece of it)
-    this.onChange = null;
-    this.starting = null;
+    this.arrivals = []; // when pieces of the log arrived: how smooth the stream is
+    this.wake = null; // while the conversation sleeps: what ends the sleep (`untilWoken`)
+    this.asking = false; // a conversation that sleeps is being asked about (`lookAgain`)
+    // -- the daemon
+    this.starting = null; // a start that is under way: its promise (`ensure`)
+    this.launchedAt = 0; // when a daemon was last started from here (`justLaunched`)
+    this.frozen = null; // the daemon's process was found stopped: { pid }
+    this.stale = false; // the daemon is of an earlier build of the pane, left running (`renew`)
+    this.renewAt = null; // when the far side is next asked to replace such a daemon
+    this.renewEvery = 0; // …and how long that was after the asking before it, ms
+    // -- what was typed here
+    this.outbox = []; // messages typed here that the log has not echoed yet
+    this.unsent = null; // the last message that came back "Not sent": sent again as typed, it is the same one
   }
 
   // A pause. Ended by the pane's clock like every deadline here: a mod has no timer
@@ -635,6 +659,15 @@ export class Session extends Deadlines {
     }
   }
 
+  // Where the loop is: in words (`phase`, for the stats and "/status"), and beside them
+  // the one thing of it the code goes by, whether the log's start is being read
+  // (`firstRead`: `stall` gives that read its time). Said together wherever the loop
+  // moves on, so that the two never differ.
+  at(phase, firstRead = false) {
+    this.phase = phase;
+    this.firstRead = firstRead;
+  }
+
   // The loop: lives in one cx.spawn task for as long as the pane does. It brings the daemon
   // up, takes a snapshot of the log, then streams what is added.
   async run(cx) {
@@ -652,7 +685,7 @@ export class Session extends Deadlines {
       if (this.closed || mine !== this.generation) return;
       try {
         if (this.link !== 'live') {
-          this.phase = 'ensure';
+          this.at('ensure');
           // A daemon started from here a moment ago (by a message, the Wake button) may
           // not have written its pid yet: asked now, the far side would start a second
           // one, and the first, with the message in it, would be killed for its name.
@@ -665,7 +698,7 @@ export class Session extends Deadlines {
         if (this.offset === 0) {
           // A daemon that was just started may not have written its first line yet.
           const fresh = this.justLaunched;
-          this.phase = 'snapshot';
+          this.at('snapshot', true);
           // The log's start comes in one answer of up to 4 MB. Over a slow link that takes
           // as long as it takes: a try that ran out of time is given twice as long at the
           // next and asks for half as much (the rest is read on in pieces of that size,
@@ -713,16 +746,16 @@ export class Session extends Deadlines {
           if (this.offset === 0) continue;
         }
         failures = 0;
-        this.phase = 'stream';
+        this.at('stream');
         await this.stream(cx, mine, slot);
         // (It slept and was woken, or the log started over: a daemon is there, and what
         // the slot said before is the past.)
         slot = null;
-        this.phase = 'stream ended';
+        this.at('stream ended');
       } catch (e) {
         if (this.closed || mine !== this.generation) return;
         failures += 1;
-        this.phase = `failed: ${e?.message ?? e}`;
+        this.at(`failed: ${e?.message ?? e}`);
         this.link = 'offline';
         this.error = String(e?.message ?? e);
         cx.notify();
@@ -782,9 +815,9 @@ export class Session extends Deadlines {
       const want =
         isBusy(this.state) && flowing && !this.deadLog && !this.behind ? BUSY_POLLS : 1;
       while (inflight.size < want) launch();
-      this.phase = `stream: ${inflight.size} waiting`;
+      this.at(`stream: ${inflight.size} waiting`);
       const done = await Promise.race(inflight.values());
-      this.phase = 'stream: applying';
+      this.at('stream: applying');
       inflight.delete(done.id);
       if (this.closed || mine !== this.generation) return;
       this.lastPollAt = Date.now();
@@ -853,7 +886,7 @@ export class Session extends Deadlines {
     // one answer): megabytes over a link that may be slow. It has until its own deadline,
     // which ends it if the link hangs. Replaced here, its answer would be dropped and the
     // same bytes asked for again, and the log would never open.
-    if (this.phase === 'snapshot' || this.behind) return null;
+    if (this.firstRead || this.behind) return null;
     const quiet = Date.now() - (this.lastPollAt ?? Date.now());
     if (quiet > (POLL_S + 12) * 1000) return 'silent';
     // A message not echoed within seconds: the loop may be deaf. Not for ever: one that

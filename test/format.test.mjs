@@ -178,11 +178,43 @@ test('a text loses the line breaks at its end, and takes no time over blank line
   assert.equal(endTrimmed('a  \n'), 'a  '); // spaces are the text's own
   assert.equal(endTrimmed('a\n\n\nb\n'), 'a\n\n\nb');
   // The pattern this replaced looked at every blank line once for each one before it:
-  // seconds of work on such a text. Measured as the work this process did, not by the
-  // clock: on a busy machine a call waits its turn, and is no slower for it.
+  // seconds of work on such a text. Counted, not timed (a clock, the processor's too,
+  // said "slow" of a busy machine): what the function asks of the text while it runs.
+  // No pattern is run over it, and its middle is not read at all: 40,000 blank lines
+  // before an "x" cost what the "x" costs.
+  const short = asked(() => endTrimmed('x'));
+  assert.deepEqual(short.patterns, [], 'a pattern is run over the text');
   const long = `${'\n'.repeat(40000)}x`;
-  const began = process.cpuUsage();
   assert.equal(endTrimmed(long), long);
-  const spent = process.cpuUsage(began);
-  assert.ok((spent.user + spent.system) / 1000 < 500, 'linear in the text');
+  assert.deepEqual(asked(() => endTrimmed(long)), short);
+  // The line breaks at its end are each looked at once.
+  const ends = asked(() => endTrimmed(`a${'\n'.repeat(1000)}`));
+  assert.deepEqual(ends.patterns, []);
+  assert.ok(ends.calls >= 1000 && ends.calls <= 1010, `${ends.calls} calls for 1,000 line breaks`);
 });
+
+// What a call asks of text while it runs: how many calls of a string's own methods, and
+// which of them (and of a pattern's) are a pattern at work.
+function asked(run) {
+  const seen = { calls: 0, patterns: [] };
+  const put = [];
+  const counted = (proto, name, pattern) => {
+    const real = proto[name];
+    if (typeof real !== 'function' || name === 'constructor') return;
+    put.push(() => (proto[name] = real));
+    proto[name] = function (...args) {
+      seen.calls += 1;
+      if (pattern) seen.patterns.push(String(name));
+      return real.apply(this, args);
+    };
+  };
+  const BY_PATTERN = new Set(['replace', 'replaceAll', 'match', 'matchAll', 'search', 'split']);
+  for (const name of Reflect.ownKeys(String.prototype)) counted(String.prototype, name, BY_PATTERN.has(name));
+  for (const name of Reflect.ownKeys(RegExp.prototype)) counted(RegExp.prototype, name, true);
+  try {
+    run();
+  } finally {
+    for (const back of put) back();
+  }
+  return seen;
+}

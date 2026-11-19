@@ -248,6 +248,26 @@ def until(test, seconds=5):
     return bool(test())
 
 
+def steps(work):
+    """How many lines of Python a call runs in this thread: its work, counted. The same at
+    every run, whatever else the machine does meanwhile (a clock is not: it called a
+    quick search slow on a busy machine)."""
+    count = [0]
+
+    def trace(frame, event, arg):
+        if event == "line":
+            count[0] += 1
+        return trace
+
+    before = sys.gettrace()
+    sys.settrace(trace)
+    try:
+        work()
+    finally:
+        sys.settrace(before)
+    return count[0]
+
+
 def transcript(session_id, cwd, entries):
     """A session file where Claude Code keeps them, so that the session can be resumed."""
     folder = os.path.join(bridge.projects_root(), bridge.project_slug(cwd))
@@ -1633,29 +1653,26 @@ class FileSearch(unittest.TestCase):
         self.assertFalse(all(n.isascii() for n in names))
         raw = bridge.laid_out([n.encode() for n in names])
 
-        def best(work, runs):
-            times = []
-            for _ in range(runs):
-                started = time.perf_counter()
-                work()
-                times.append(time.perf_counter() - started)
-            return min(times)
-
+        # How much quicker is counted, not timed: the lines of Python each way runs for
+        # a query (`steps`). What made the search quick is that it no longer goes through
+        # the names one by one in Python: the bytes are searched whole, which costs the
+        # same few milliseconds whatever is typed. (Timed, best of five against best of
+        # two, this failed on a busy machine.)
         def both(query):
             self.assertEqual(bridge.search_files(raw, query, 40), ranked_as_before(names, query, 40), query)
-            return best(lambda: bridge.search_files(raw, query, 40), 5), best(lambda: ranked_as_before(names, query, 40), 2)
+            return steps(lambda: bridge.search_files(raw, query, 40)), steps(lambda: ranked_as_before(names, query, 40))
 
         # What is typed most: a name, the beginning of one, a piece of a path (each held
         # by more names than a screenful, as in a real repository).
         for query in ("index.ts", "Button", "src/co"):
             now, before = both(query)
-            self.assertLess(now * 2, before, "%s: %.1f ms now, %.1f ms before" % (query, now * 1000, before * 1000))
+            self.assertLess(now * 2, before, "%s: %d steps now, %d before" % (query, now, before))
         # And nothing got slower by much: one letter that nearly every name holds; a word
         # that fewer than a screenful of names hold, so that every name is still tried
         # for its letters in order.
         for query in ("x", "bridgetail"):
             now, before = both(query)
-            self.assertLess(now, before * 2.5, "%s: %.1f ms now, %.1f ms before" % (query, now * 1000, before * 1000))
+            self.assertLess(now, before * 2.5, "%s: %d steps now, %d before" % (query, now, before))
 
     def test_the_command_answers_from_the_folders_list(self):
         cwd = tempfile.mkdtemp(prefix="mc-test-files-")
@@ -2670,8 +2687,17 @@ class ACopyThatHasNotBegun(unittest.TestCase):
 
 
 def a_process(*argv):
-    """A real process whose arguments are these, that does nothing for a minute."""
-    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", *argv], start_new_session=True)
+    """A real process whose arguments are these, that does nothing for a minute. It is
+    handed over once its arguments can be read. For a moment after a start they read as
+    none (the kernel has closed the files of the program before, which is when Popen comes
+    back, and has not laid out the new one's arguments yet: 19 of 400 starts here, for up
+    to 5 ms), and the daemon takes a process without arguments for one that is gone: it
+    left such a "Claude Code" running, and the test that waits for its end timed out."""
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", *argv], start_new_session=True)
+    if not until(lambda: bridge.arguments_of(proc.pid), 60):
+        proc.kill()
+        raise AssertionError("the arguments of a process that was just started never showed")
+    return proc
 
 
 CLAUDES = ("claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--permission-prompt-tool", "stdio")

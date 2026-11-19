@@ -198,6 +198,19 @@ test('a stand-in on this computer whose Claude runs on another machine: the term
   assert.equal(world.log.find(e => e.what === 'status').machine, 'far');
 });
 
+// Not seen on a second machine (the sandbox has one): the app puts the machine in front
+// of another machine's addresses, and may do so with a terminal's name.
+test("a daemon's terminal that the app names with its machine in front counts all the same", async () => {
+  const a = absent('far', 2, 'slot-2', { said: 'idle', props: {} });
+  const daemon = daemonOf('far', 'slot-2', 'idle');
+  daemon.terminal.name = 'far/mc-slot-2';
+  waiting();
+  await world.advance(60000);
+  daemon.says('requires_action');
+  await world.advance(7000);
+  assert.equal(lastState(a.terminal), said('blocked'));
+});
+
 // 5A2
 test("a round lists two stand-ins and the second one's pane starts while the first is asked about: the pane's own word stays, its daemon is not asked", async () => {
   absent(null, 2, 'slot-2', { said: 'working' });

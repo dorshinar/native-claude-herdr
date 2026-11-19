@@ -830,7 +830,7 @@ class StartingOver(unittest.TestCase):
         real = d.write
 
         def broken(obj):
-            raise RuntimeError("claude is not running")
+            raise RuntimeError("Claude Code is not running")
 
         d.write = broken
         with self.assertRaises(RuntimeError):
@@ -2536,7 +2536,7 @@ class EndingClaudeCode(unittest.TestCase):
                 claude.says({"type": "control_response", "response": {"subtype": "success", "request_id": rid, "response": {"effective": {}}}})
                 self.assertTrue(until(lambda: notes(d, "settings")))
             # And one from the pane is told what is so.
-            with self.assertRaisesRegex(RuntimeError, "claude is not running"):
+            with self.assertRaisesRegex(RuntimeError, "Claude Code is not running"):
                 d.handle({"op": "control", "request": {"subtype": "mcp_status"}})
         finally:
             claude.end(0)
@@ -2554,7 +2554,7 @@ class EndingClaudeCode(unittest.TestCase):
         claude.closed.set()
         claude.hold.set()
         failed = late()[0]
-        self.assertEqual((type(failed).__name__, str(failed)), ("Shut", "claude is not running"))
+        self.assertEqual((type(failed).__name__, str(failed)), ("Shut", "Claude Code is not running"))
 
     def test_a_command_that_waited_out_a_start_while_a_stop_came_is_told_to_come_again(self):
         cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")

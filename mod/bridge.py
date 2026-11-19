@@ -41,7 +41,6 @@ import threading
 BIG = 60000  # longer strings in the log are cut (tool output, file contents)
 DELTA_MS = 35  # stream deltas are merged for this long before they are written
 IDLE_REAP_S = 30 * 60  # nobody read the log for this long and Claude is idle: stop
-LOG_START_OVER = 1500000  # bytes of log a daemon's start does not carry on from
 OLD_SLOT_S = 10 * 24 * 3600  # a slot nobody used for this long loses its log (not its session)
 OLD_UPLOAD_S = 7 * 24 * 3600
 DETACHED_REAP_S = 5 * 60  # the same, after the pane said it closed
@@ -1814,7 +1813,7 @@ class Daemon:
                     self.elsewhere = "another Claude Code (pid %d) still works on this conversation: end it first" % pid
                     self.note("error", text=self.elsewhere)
                 else:
-                    self.elsewhere = "this conversation is open in a terminal (claude, pid %d): leave it there first" % pid
+                    self.elsewhere = "this conversation is open in a terminal (claude, pid %d): quit Claude Code there, then send that again" % pid
                     self.note("handed_off", to="terminal", session_id=resume, pid=pid)
                 self.say(self.elsewhere)
                 self.state = "stopped"
@@ -1854,8 +1853,8 @@ class Daemon:
             self.proc = None
             self.state = "exited"
             self.exit = {"error": str(e)}
-            self.note("exit", error="cannot start claude: %s" % e)
-            self.say("cannot start claude: %s" % e)
+            self.note("exit", error=str(e))  # the pane writes "Claude Code did not start: " before it
+            self.say("Claude Code did not start: %s" % e)
             self.save()
             self.up.set()
             return True
@@ -2203,7 +2202,7 @@ class Daemon:
             self.up.wait(45)
         proc = self.proc
         if not proc or proc.poll() is not None or proc is self.shut:
-            raise Shut("claude is not running")
+            raise Shut("Claude Code is not running")
         raw = (json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8")
         if not self.stdin_lock.acquire(timeout=-1 if patience is None else patience):
             raise Stuck("Claude Code does not take what is written to it")
@@ -2213,7 +2212,7 @@ class Daemon:
         except (ValueError, OSError):
             # Closed under this write, or the pipe broke: Claude Code is on its way out.
             if proc is self.shut or proc.poll() is not None:
-                raise Shut("claude is not running")
+                raise Shut("Claude Code is not running")
             raise
         finally:
             self.stdin_lock.release()
@@ -2774,7 +2773,7 @@ class Daemon:
             # Looked up before anything ends: a name that is no conversation would end
             # the running turn and leave an empty conversation behind.
             if isinstance(resume, str) and not find_transcript(resume, self.cwd):
-                return {"ok": False, "error": "there is no conversation %s on this machine: nothing was changed" % resume}
+                return {"ok": False, "error": "there is no conversation %s on Claude's machine: nothing was changed" % resume}
             with self.starting:
                 self.worktree_next = cmd.get("worktree") or None
                 for key in ("model", "mode", "effort", "name", "continue", "args", "add_dirs"):

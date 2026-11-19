@@ -315,7 +315,7 @@ test('/terminal on a conversation that sleeps: nothing runs here, the terminal o
 });
 
 test('/resume of a conversation that is not there: said, and nothing of the pane is reset', async () => {
-  const none = 'there is no conversation nope on this machine: nothing was changed';
+  const none = "there is no conversation nope on Claude's machine: nothing was changed";
   const far = farSide({ ops: { restart: cmd => (cmd.resume === 'nope' ? { ok: false, error: none } : { ok: true }) } });
   const { v, cx } = await realPane({ fixture: 'tools.jsonl' });
   const kept = () => [v.open.size, v.cache.size, v.pos.limit];

@@ -186,7 +186,7 @@ class StoppedWhileItStarts(unittest.TestCase):
             claude.end(0)
             self.assertEqual(stop()[0]["gone"], True)
         self.assertEqual(tb.notes(d, "error"), [])
-        self.assertEqual(tb.kinds(d)[-2:], ["exit", "bridge_exit"])
+        self.assertEqual((len(tb.notes(d, "exit")), tb.kinds(d)[-1]), (1, "bridge_exit"))
 
 
 class Clock:
@@ -288,6 +288,47 @@ class ADaemonThatDoesNotAnswer(unittest.TestCase):
         child.kill()
         child.wait(5)
         self.assertFalse(bridge.is_stopped(child.pid))
+
+
+class WhatTheDaemonSays(unittest.TestCase):
+    """The daemon's own words that the person reads in the pane."""
+
+    def test_a_conversation_open_in_a_terminal_says_what_to_do_about_it(self):
+        terminal = tb.a_process("claude", "--resume", "sess-d3w4")
+        self.addCleanup(terminal.wait)
+        self.addCleanup(terminal.kill)
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        tb.transcript("sess-d3w4", cwd, [tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1")])
+        d = tb.a_daemon("d3w4", cwd=cwd, resume="sess-d3w4")
+        self.assertFalse(d.spawn(d.session_id))
+        self.assertEqual(d.handle({"op": "user", "text": "hello", "uuid": "m1"}), {
+            "ok": False,
+            "error": "this conversation is open in a terminal (claude, pid %d): quit Claude Code there, then send that again" % terminal.pid})
+
+    def test_a_conversation_that_is_not_there_is_missing_on_claudes_machine(self):
+        d, _ = tb.running("d3w8a")
+        self.assertEqual(d.handle({"op": "restart", "resume": "no-such-one"}), {
+            "ok": False, "error": "there is no conversation no-such-one on Claude's machine: nothing was changed"})
+        self.assertEqual(len(d.started), 1)
+
+    def test_a_claude_code_that_could_not_be_started_gives_the_reason_once(self):
+        d = tb.a_daemon("d3w8b")
+
+        def launch(argv, env):
+            raise FileNotFoundError(2, "No such file or directory", "claude")
+
+        d.launch = launch
+        self.assertTrue(d.spawn(None))
+        # (The pane writes "Claude Code did not start: " before it.)
+        why = "[Errno 2] No such file or directory: 'claude'"
+        self.assertEqual((tb.notes(d, "exit"), d.meta()["exit"]), ([{"type": "exit", "error": why}], {"error": why}))
+
+    def test_a_request_with_no_claude_code_to_take_it_names_the_program(self):
+        with tb.Served("d3w8c") as d:
+            d.started[-1].end(0)
+            self.assertTrue(tb.until(lambda: d.state == "exited"))
+            reply = bridge.talk("d3w8c", {"op": "control", "request": {"subtype": "mcp_status"}}, timeout=10)
+        self.assertEqual(reply, {"ok": False, "error": "Claude Code is not running"})
 
 
 if __name__ == "__main__":

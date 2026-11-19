@@ -2330,7 +2330,14 @@ export default class MyClaude extends View {
     const queue = this.queue(t);
     const todos = this.todos(t);
     this.perf.render = Date.now() - began;
-    if (this.perf.render > 36) pos.tighten();
+    // A frame that came close to the kit's limit: the next ones draw half as much of
+    // rows that have no view yet, while there are such rows (`lean`); one that drew none
+    // was slow for the rows it holds, and gets fewer. (Every slow frame took rows out of
+    // the window, for good: after a slow start a conversation of 25 rows showed 16.)
+    if (this.perf.render > 36) {
+      if (view.anew && view.cut) this.lean = (this.lean ?? 0) + 1;
+      else if (!view.anew) pos.tighten();
+    }
     this.perf.worst = Math.max(this.perf.worst, this.perf.render);
     this.perf.frames += 1;
     this.framing = false;

@@ -2448,7 +2448,8 @@ const LEAST = CAPS.row / 8; // what a row is drawn with at the least
 // Runs of quiet steps in finished turns are folded into one line.
 // No row before `floor` is drawn: a run that begins before it is not folded, its steps
 // from `floor` on are drawn one by one. Returns { elements (oldest first), from: the index
-// of the first row drawn, cut: the budget ended it }.
+// of the first row drawn, cut: the budget ended it, anew: how many rows it drew that have
+// a view from the next frame on }.
 // `views`: the rows' own views (rowviews.js). A row that has one is that view in this
 // frame, and costs it nothing; one the pane draws itself here has its view from the next.
 export function recentRows(v, rows, { limit, budget, floor = 0, views = null, calls = Infinity }) {
@@ -2509,6 +2510,7 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
     elements,
     from,
     cut,
+    anew,
     users,
     ids: built.map(b => b.row.id ?? null),
     names: built.map(b => b.row.id ?? b.name),

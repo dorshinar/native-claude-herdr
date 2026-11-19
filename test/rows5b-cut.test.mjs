@@ -153,3 +153,66 @@ test("a try's share holds what a row pays before any line: its steps' own lines,
   );
   assert.ok(nested < 1200, `${nested} calls for the rows of the third try`);
 });
+
+test('a frame that came close to the limit drawing rows anew gives the next ones half; the window of rows stays', async () => {
+  const { v, cx } = await heavyPane();
+  // The newest row takes 40 ms of the clock to read, once: the first frame ends, late.
+  const slow = { ms: 40 };
+  const newest = v.session.state.items.at(-1);
+  const text = newest.text;
+  Object.defineProperty(newest, 'text', {
+    get() {
+      globalThis.__held.now += slow.ms;
+      slow.ms = 0;
+      return text;
+    },
+  });
+  const limit = v.pos.limit;
+  const first = frame(v, cx);
+  assert.ok(first.length > CAPS.row, `${first.length} calls: all a frame has`);
+  assert.ok(v.perf.render > 36, `${v.perf.render} ms for it`);
+  assert.equal(v.lean, 1);
+  // (It used to take rows out of the window instead, for good: a conversation of 25 rows
+  // showed 16 after a slow start, with "Show earlier" over them.)
+  assert.equal(v.pos.limit, limit, 'no row is taken out of the window for it');
+  cx.elapse(20);
+  const second = cutShort(v, cx);
+  assert.ok(second.length < (CAPS.row >> 1) * 1.15 + OWN, `${second.length} calls for the rows of the next`);
+  v.framing = false;
+  // A frame that is slow with no row to draw anew still gets a smaller window.
+  settle(v, cx);
+  assert.equal(v.lean, 0);
+  assert.equal(v.pos.limit, limit);
+  v.perf.render = 0;
+  const one = v.session.state.items[0];
+  Object.defineProperty(one, 'rev', {
+    get() {
+      globalThis.__held.now += 40;
+      return 1;
+    },
+  });
+  frame(v, cx);
+  assert.ok(v.perf.render > 36, `${v.perf.render} ms for a frame of views alone`);
+  assert.ok(v.pos.limit < limit, 'fewer rows next time');
+  v.session.close();
+});
+
+test('a slow frame that drew the last row there was to draw leaves the next one all a frame has', async () => {
+  farSide();
+  const { v, cx } = await realPane();
+  const row = answer('only');
+  const text = row.text;
+  let ms = 40;
+  Object.defineProperty(row, 'text', {
+    get() {
+      globalThis.__held.now += ms;
+      ms = 0;
+      return text;
+    },
+  });
+  v.session.state.items.push(row);
+  frame(v, cx);
+  assert.ok(v.perf.render > 36);
+  assert.equal(v.lean ?? 0, 0);
+  v.session.close();
+});

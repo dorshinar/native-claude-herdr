@@ -264,5 +264,83 @@ class ALoopsWakeUpTheFileLeavesSet(unittest.TestCase):
                          [(7, "/loop b"), (7, None), None, None, had, None, None, had, had, had, had])
 
 
+def marked(n, mark="MIDDLE"):
+    """A text of n characters with a word in its middle that a cut there would take out."""
+    half = (n - len(mark)) // 2
+    return "a" * half + mark + "z" * (n - half - len(mark))
+
+
+class TheWordsOfAMessageAreWholeInTheLog(unittest.TestCase):
+    """Every string of a log line is cut in its middle past a length (60,000 characters as
+    it is said, 16,000 read back), for what tools are given and answer. It took the
+    words of messages too, and the rows take the log's copy for the text. After 5B1 a
+    message read back kept 60,000, and three things were still cut where the person
+    looks (5B6): his own message's row past 60,000 characters as he sent it; an
+    answer past 60,000 in any pane that had not seen it written piece by piece; a
+    message a Stop gave back, in a pane that had not sent it. All three are the log's
+    copy of what the person or Claude wrote in a message: that is kept whole now, as
+    it is said and as it is read back, up to half a million characters (more than
+    Claude writes in one answer; a line of the log stays far below what one read of it
+    carries). What a tool was given and what it answered are cut as before."""
+
+    HUGE = marked(bridge.BIG + 25000)
+
+    def logged(self, d, kind, uuid):
+        return [e["d"] for e in tb.log_of(d) if e["k"] == kind and e["d"].get("uuid") == uuid][-1]
+
+    def test_the_persons_message_is_whole_in_the_line_that_says_it_was_sent(self):
+        # (The row of a message is made from this line, and so is what waits behind a
+        # turn and goes back to the box when a Stop gives it back.)
+        d, claude = tb.running("d10b6a")
+        self.assertEqual(d.handle({"op": "user", "text": self.HUGE, "uuid": "u1"}), {"ok": True})
+        self.assertEqual(self.logged(d, "u", "u1")["text"], self.HUGE)
+        # (Claude Code was given all of it before, too.)
+        self.assertEqual([m["message"]["content"][-1]["text"] for m in claude.got if m.get("type") == "user"], [self.HUGE])
+
+    def test_what_claude_code_says_of_it_and_claudes_answer_are_whole_as_they_are_said(self):
+        d, _ = tb.running("d10b6b")
+        d.on_message({"type": "user", "uuid": "u1", "parent_tool_use_id": None, "isReplay": True,
+                      "message": {"role": "user", "content": [{"type": "text", "text": self.HUGE}]}})
+        d.on_message({"type": "user", "uuid": "u2", "parent_tool_use_id": None, "isReplay": True, "message": {"role": "user", "content": self.HUGE}})
+        d.on_message({"type": "assistant", "uuid": "a1", "parent_tool_use_id": None,
+                      "message": {"id": "msg_1", "role": "assistant", "model": "claude-x", "content": [{"type": "text", "text": self.HUGE}]}})
+        self.assertEqual([self.logged(d, "c", "u1")["message"]["content"][0]["text"], self.logged(d, "c", "u2")["message"]["content"],
+                          self.logged(d, "c", "a1")["message"]["content"][0]["text"]], [self.HUGE] * 3)
+
+    def test_what_a_tool_was_given_and_answered_and_what_claude_thought_are_cut_as_they_were(self):
+        d, _ = tb.running("d10b6c")
+        d.on_message({"type": "assistant", "uuid": "a1", "parent_tool_use_id": None,
+                      "message": {"id": "msg_1", "role": "assistant", "model": "claude-x",
+                                  "content": [{"type": "thinking", "thinking": self.HUGE, "signature": "s"},
+                                              {"type": "tool_use", "id": "toolu_1", "name": "Write", "input": {"file_path": "/x/a", "content": self.HUGE}}]}})
+        d.on_message({"type": "user", "uuid": "r1", "parent_tool_use_id": None, "tool_use_result": {"stdout": self.HUGE},
+                      "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": self.HUGE},
+                                                              {"type": "tool_result", "tool_use_id": "toolu_2", "content": [{"type": "text", "text": self.HUGE}]}]}})
+        d.on_message({"type": "result", "subtype": "success", "uuid": "res1", "num_turns": 1, "result": self.HUGE})
+        # A part of a message that is no text of its own, and a line that is no message of theirs.
+        d.on_message({"type": "user", "uuid": "u9", "parent_tool_use_id": None,
+                      "message": {"role": "user", "content": [{"type": "search_result", "text": self.HUGE}]}})
+        d.on_message({"type": "tool_progress", "uuid": "p1", "message": {"content": self.HUGE}})
+        cut = bridge.shrink(self.HUGE)
+        self.assertEqual(len(cut), bridge.BIG + len("\n… [25000 characters cut] …\n"))
+        said, answered = self.logged(d, "c", "a1")["message"]["content"], self.logged(d, "c", "r1")
+        self.assertEqual([said[0]["thinking"], said[1]["input"]["content"], answered["message"]["content"][0]["content"],
+                          answered["message"]["content"][1]["content"][0]["text"], answered["tool_use_result"]["stdout"],
+                          self.logged(d, "c", "res1")["result"], self.logged(d, "c", "u9")["message"]["content"][0]["text"],
+                          self.logged(d, "c", "p1")["message"]["content"]], [cut] * 8)
+
+    def test_past_half_a_million_characters_the_words_are_cut_and_the_line_in_them_says_how_many_went(self):
+        self.assertEqual(bridge.WORDS, 500000)
+        whole, more = bridge.Said(marked(bridge.WORDS)), bridge.Said(marked(bridge.WORDS + 4000))
+        self.assertEqual((bridge.shrink(whole), bridge.shrink(whole, None, 16000)), (whole, whole))
+        for limit in (bridge.BIG, 16000):
+            cut = bridge.shrink(more, None, limit)
+            self.assertEqual((len(cut), "MIDDLE" in cut, "\n… [4000 characters cut] …\n" in cut), (bridge.WORDS + len("\n… [4000 characters cut] …\n"), False, True))
+        # A line of the log with such a message in it, written in letters of three bytes
+        # each, is under what one read of the log brings (tail.py: 4 MiB and one line, of 8 MiB).
+        line = bridge.Log.line(t4.Talk("d10b6d").d.log, "u", {"type": "user", "uuid": "u1", "text": bridge.Said("\u4e2d" * (bridge.WORDS + 4000))})
+        self.assertLess(len(line), 2 * 1024 * 1024)
+
+
 if __name__ == "__main__":
     unittest.main()

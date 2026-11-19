@@ -7,7 +7,7 @@
 // Envelope kinds: "c" a message from Claude Code (stream-json), "u" what the pane sent,
 // "b" a note of the bridge itself, "h" a line of the session's transcript file (history).
 
-import { plural, unhidden } from './format.js';
+import { plural, tokens, unhidden } from './format.js';
 import { limitNote, retryCause } from './states.js';
 
 export function createState() {
@@ -267,6 +267,33 @@ export function cutOut(text) {
   let n = 0;
   for (const found of text.matchAll(CUTS)) n += Number(found[1]);
   return n;
+}
+
+// The words of a message are whole in the log (bridge.py `Said`), up to half a million
+// characters. Where a row's words still come cut (a longer message; a log an older helper
+// wrote, until a newer one reads the conversation back), a line under the row says so,
+// once: how much went, and where all of it is. The row's text is what Copy, a quote and
+// find take, and the line "characters cut" stands deep in a row that shows folded. (Not
+// for an agent's own words under its call: those are cut short on purpose.)
+function shownCut(state, row, at) {
+  const lacks = row && !row.parent ? cutOut(row.text) : 0;
+  if (!lacks) return;
+  add(state, {
+    id: `cut:${row.id}`,
+    kind: 'notice',
+    level: 'warning',
+    text: `This ${
+      row.kind === 'user'
+        ? 'message is shown cut'
+        : 'answer is shown cut'
+    }: about ${tokens(lacks)} characters are missing from its middle. ${
+      row.kind === 'user'
+        ? 'Claude has all of it, and "Go back" brings it back whole.'
+        : "The conversation's file on Claude's machine has all of it."
+    }`,
+    subtype: 'cut',
+    at,
+  });
 }
 
 // What a block's text is once the block ended: its own, unless that is the log's cut
@@ -760,6 +787,7 @@ function assistant(state, message, parent, at, wrapper) {
       row = blockRow(state, id, block, parent, at, false);
       if (row) row.wire = wrapper?.uuid ?? null;
       if (row) row.final = true;
+      if (row?.kind === 'text') shownCut(state, row, at);
       // Claude Code's own answer to a slash command, not the model's words.
       if (row && message.model === '<synthetic>') {
         row.synthetic = true;
@@ -776,8 +804,10 @@ function assistant(state, message, parent, at, wrapper) {
     row.final = true;
     row.streaming = false;
     row.wire = wrapper?.uuid ?? row.wire ?? null;
-    if (row.kind === 'text') row.text = wholeText(row.text, block.text);
-    else if (row.kind === 'thinking') {
+    if (row.kind === 'text') {
+      row.text = wholeText(row.text, block.text);
+      shownCut(state, row, at);
+    } else if (row.kind === 'thinking') {
       row.text = wholeText(row.text, block.thinking);
       if (!row.ms) row.ms = Math.max(0, at - (row.at ?? at));
     } else if (row.kind === 'tool') {
@@ -1245,7 +1275,7 @@ function placeUser(state, m) {
     touch(had);
     return had;
   }
-  return add(state, {
+  const row = add(state, {
     id,
     kind: 'user',
     uuid: m.uuid ?? null,
@@ -1257,6 +1287,8 @@ function placeUser(state, m) {
     slash: Boolean(m.slash),
     bash: Boolean(m.bash),
   });
+  shownCut(state, row, m.at);
+  return row;
 }
 
 // What is said of a turn nobody typed, by what woke it.
@@ -2247,7 +2279,7 @@ function fromPane(state, d, at) {
       state.run.state === 'requires_action';
     if (busy) state.queue.push(entry);
     else {
-      add(state, {
+      const row = add(state, {
         id: `user:${d.uuid}`,
         kind: 'user',
         uuid: d.uuid,
@@ -2257,6 +2289,7 @@ function fromPane(state, d, at) {
         at,
         delivery: 'sending',
       });
+      shownCut(state, row, at);
       begin(state, at);
     }
     return;

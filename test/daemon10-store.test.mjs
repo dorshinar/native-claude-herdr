@@ -83,3 +83,145 @@ test("a command that is not the loop's own line, or too long to read in a row, i
   // Characters that do not show are written out, as everywhere a row names what Claude wrote.
   assert.equal(said('/loop a‮b'), `${LOST}: /loop a\\u{202E}b`);
 });
+
+// -- 5B6 ------------------------------------------------------------------------------------------
+
+// What the daemon writes of a string longer than `limit` (bridge.py `shrink`).
+const shrunk = (text, limit = 60000) =>
+  text.length > limit
+    ? `${text.slice(0, limit / 2)}\n… [${text.length - limit} characters cut] …\n${text.slice(-limit / 2)}`
+    : text;
+const LONG = Array.from({ length: 4000 }, (_, i) => `line ${i} of a pasted log`).join('\n');
+const MESSAGE_CUT =
+  'This message is shown cut: about 43k characters are missing from its middle. Claude has all of it, and "Go back" brings it back whole.';
+const ANSWER_CUT =
+  "This answer is shown cut: about 43k characters are missing from its middle. The conversation's file on Claude's machine has all of it.";
+const kinds = state => state.items.map(row => row.kind);
+const sent = (uuid, text) => ({ type: 'user', uuid, text, images: [], files: [] });
+const echoed = (uuid, text) => ({
+  type: 'user',
+  uuid,
+  isReplay: true,
+  message: { role: 'user', content: [{ type: 'text', text }] },
+});
+const answered = (id, text) => ({
+  type: 'assistant',
+  uuid: `a-${id}`,
+  message: { id, role: 'assistant', model: 'claude-x', content: [{ type: 'text', text }] },
+});
+
+test('the words of a message the log has whole make a whole row, live and waiting, and go back to the box whole', () => {
+  // (As the daemon writes them now: bridge.py `Said`. 102,889 characters here.)
+  assert.equal(LONG.length > 90000, true);
+  const s = createState();
+  put(s, 'u', sent('u1', LONG));
+  put(s, 'c', echoed('u1', LONG));
+  put(s, 'c', answered('m1', LONG));
+  assert.deepEqual(kinds(s), ['user', 'text']);
+  assert.deepEqual(
+    s.items.map(row => row.text.length),
+    [LONG.length, LONG.length]
+  );
+  // One that waits behind the turn, and a Stop gives it back: in any pane's box, whole.
+  put(s, 'u', sent('u2', LONG));
+  assert.equal(s.queue.length, 1);
+  put(s, 'b', { type: 'exit', code: 0 });
+  assert.deepEqual(
+    s.returned.map(r => [r.uuid, r.text.length]),
+    [['u2', LONG.length]]
+  );
+  assert.deepEqual(notes(s), []);
+});
+
+test("a person's message that still comes cut says so under its row, once", () => {
+  // (A log an older helper wrote, or a message of more than half a million characters.)
+  const cut = shrunk(LONG);
+  const live = createState();
+  put(live, 'u', sent('u1', cut));
+  assert.deepEqual(kinds(live), ['user', 'notice']);
+  assert.deepEqual(notes(live), [MESSAGE_CUT]);
+  // (Its line is the row's own, by name: one for a row, whatever is said of the row again.)
+  assert.deepEqual(
+    [notices(live)[0].id, notices(live)[0].level, notices(live)[0].subtype],
+    ['cut:user:u1', 'warning', 'cut']
+  );
+  // Claude Code says the message again as a turn takes it in: the same row, no second line.
+  put(live, 'c', echoed('u1', cut));
+  assert.deepEqual(kinds(live), ['user', 'notice']);
+  // Read back from the session's file (16,000 characters of it, by an older helper).
+  const back = createState();
+  put(back, 'h', { type: 'user', uuid: 'u1', message: { role: 'user', content: shrunk(LONG, 16000) } });
+  assert.deepEqual(kinds(back), ['user', 'notice']);
+  assert.match(notes(back)[0], /^This message is shown cut: about 87k characters are missing/);
+  // One that waited: said where its row comes to stand, not while it waits.
+  const waited = createState();
+  put(waited, 'c', { type: 'system', subtype: 'session_state_changed', state: 'running' });
+  put(waited, 'u', sent('u1', 'first'));
+  put(waited, 'u', sent('u2', cut));
+  assert.deepEqual(notes(waited), []);
+  put(waited, 'c', echoed('u2', cut));
+  assert.deepEqual(notes(waited), [MESSAGE_CUT]);
+});
+
+test("an answer that still comes cut says so under its words; one the pane saw written whole does not", () => {
+  const cut = shrunk(LONG);
+  const s = createState();
+  put(s, 'c', answered('m1', cut));
+  put(s, 'c', answered('m2', 'short'));
+  assert.deepEqual(kinds(s), ['text', 'notice', 'text']);
+  assert.deepEqual(notes(s), [ANSWER_CUT]);
+  // Read back: the same.
+  const back = createState();
+  put(back, 'h', { ...answered('m1', cut), type: 'assistant' });
+  assert.deepEqual(notes(back), [ANSWER_CUT]);
+  // Written piece by piece in this pane: the row holds all of it, whatever the finished
+  // block's copy lacks (5B1), and says nothing.
+  const seen = createState();
+  const stream = event => put(seen, 'c', { type: 'stream_event', event });
+  stream({ type: 'message_start', message: { id: 'm1' } });
+  stream({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+  for (let at = 0; at < LONG.length; at += 9000)
+    stream({
+      type: 'content_block_delta',
+      index: 0,
+      delta: { type: 'text_delta', text: LONG.slice(at, at + 9000) },
+    });
+  stream({ type: 'content_block_stop', index: 0 });
+  put(seen, 'c', answered('m1', cut));
+  assert.deepEqual([kinds(seen), seen.items[0].text.length], [['text'], LONG.length]);
+  // …and one that was not seen whole (the pane opened in its middle) does.
+  const late = createState();
+  const more = event => put(late, 'c', { type: 'stream_event', event });
+  more({ type: 'message_start', message: { id: 'm1' } });
+  more({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+  more({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'only its end' } });
+  put(late, 'c', answered('m1', cut));
+  assert.deepEqual(notes(late), [ANSWER_CUT]);
+});
+
+test("what a tool answered cut, a thought, and an agent's own words say nothing: the cut was made for them", () => {
+  const cut = shrunk(LONG);
+  const s = createState();
+  put(s, 'c', {
+    type: 'assistant',
+    message: {
+      id: 'm1',
+      role: 'assistant',
+      model: 'claude-x',
+      content: [
+        { type: 'thinking', thinking: cut },
+        { type: 'tool_use', id: 'toolu_1', name: 'Task', input: { prompt: cut } },
+      ],
+    },
+  });
+  // An agent's words, under its call.
+  put(s, 'c', { ...answered('m2', cut), parent_tool_use_id: 'toolu_1' });
+  put(s, 'c', {
+    type: 'user',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: cut }] },
+  });
+  assert.deepEqual(notes(s), []);
+  // A text that only speaks of a cut is none.
+  put(s, 'c', answered('m3', 'the log says "… [12 characters cut] …" in its middle'));
+  assert.deepEqual(notes(s), []);
+});

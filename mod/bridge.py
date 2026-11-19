@@ -43,6 +43,7 @@ import socket
 import subprocess
 import threading
 BIG = 60000  # longer strings in the log are cut (tool output, file contents)
+WORDS = 500000  # …but what the person or Claude wrote in a message only past this (see Said)
 DELTA_MS = 35  # stream deltas are merged for this long before they are written
 IDLE_REAP_S = 30 * 60  # nobody read the log for this long and Claude is idle: stop
 OLD_SLOT_S = 10 * 24 * 3600  # a slot nobody used for this long loses its log (not its session)
@@ -607,19 +608,25 @@ def pictures_out(raw, blobs=None):
 
 
 class Said(str):
-    """What the person or Claude wrote in a message, in an entry read back from the
-    session's file (see said_whole): cut where a string is cut when it is said (BIG),
+    """What the person or Claude wrote in a message, as it is said and in an entry read
+    back from the session's file (see said_whole): whole in the log up to WORDS,
     whatever the limit of the line it is in. The rows take the log's copy for the
     text: read back at a line's 16,000, a pasted message or an answer longer than that
     had lost its middle after every daemon's start, for Copy, for a quote, and for the
-    box that "Go back" fills to be sent again."""
+    box that "Go back" fills to be sent again. And cut at 60,000 as any string is when
+    it is said, the person's own message stood cut in its row from the moment it was
+    sent, an answer in every pane that had not seen it written piece by piece, and a
+    message a Stop gave back in every box but its sender's. (Half a million characters
+    is more than Claude writes in one answer, and a line that holds as much is still
+    far below what one read of the log carries: see tail.py, MAX_SNAPSHOT.)"""
 
 
 def said_whole(e):
-    """An entry of a session's file with the words of its message marked (see Said): a
-    message of the person's or of Claude's, its text as one string or in the parts
-    that are text. Everything else in it is cut at its line's own limit: what a tool
-    was given and what it answered, which the cut was made for."""
+    """An entry of a session's file, or a message as Claude Code says it, with the words
+    of its message marked (see Said): a message of the person's or of Claude's, its
+    text as one string or in the parts that are text. Everything else in it is cut at
+    its line's own limit: what a tool was given and what it answered, which the cut
+    was made for."""
     message = e.get("message")
     content = message.get("content") if isinstance(message, dict) else None
     if e.get("type") not in ("user", "assistant") or not isinstance(content, (str, list)):
@@ -636,7 +643,7 @@ def shrink(value, blobs=None, limit=BIG):
     """Cuts very long strings, and moves base64 pictures out of the log into files."""
     if isinstance(value, str):
         if isinstance(value, Said):
-            limit = max(limit, BIG)
+            limit = WORDS
         if len(value) > limit:
             half = limit // 2
             return value[:half] + "\n… [%d characters cut] …\n" % (len(value) - limit) + value[-half:]
@@ -4034,7 +4041,7 @@ class Daemon:
             # A turn may have made or removed files: the "@" list is renewed, off to the side.
             threading.Thread(target=self.renew_files, daemon=True).start()
             changed = True
-        at = self.log.append("c", msg)
+        at = self.log.append("c", said_whole(msg))
         if t == "user" and self.cut_for and msg.get("uuid") and first_text(msg.get("message")).startswith("[Request interrupted by user"):
             # No Stop of the person's: said behind the line, for when the file is read back.
             self.cut_for = False
@@ -4204,7 +4211,7 @@ class Daemon:
                     self.written.remove(uuid)
                 raise
             self.at_rest = False  # a turn will begin
-            self.log.append("u", {"type": "user", "uuid": uuid, "text": cmd.get("text") or "", "images": cmd.get("images") or [],
+            self.log.append("u", {"type": "user", "uuid": uuid, "text": Said(cmd.get("text") or ""), "images": cmd.get("images") or [],
                                   "files": [path for path in files if named_whole(path)], "local": cmd.get("local") or None})
             if self.state in ("idle", "starting"):
                 self.state = "running"

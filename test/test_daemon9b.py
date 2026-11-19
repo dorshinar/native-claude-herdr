@@ -312,10 +312,11 @@ class TheWordsOfALongMessage(unittest.TestCase):
         self.assertEqual(got["u2"]["message"]["content"], self.LONG)
 
     def test_they_are_cut_where_they_are_when_they_are_said(self):
-        huge = marked(bridge.BIG + 5000)
+        # (Past half a million characters since 5B6: see test_daemon10.)
+        huge = marked(bridge.WORDS + 5000)
         got = self.read_back("d9b1b", [tb.said_by("user", "u1", None, huge), tb.said_by("assistant", "a1", "u1", "ok")])
-        self.assertEqual(got["u1"]["message"]["content"][0]["text"], bridge.shrink(huge))
-        self.assertEqual(len(bridge.shrink(huge)), bridge.BIG + len("\n… [5000 characters cut] …\n"))
+        self.assertEqual(got["u1"]["message"]["content"][0]["text"], bridge.shrink(bridge.Said(huge)))
+        self.assertEqual(len(bridge.shrink(bridge.Said(huge))), bridge.WORDS + len("\n… [5000 characters cut] …\n"))
 
     def test_what_a_tool_was_given_and_what_it_answered_are_cut_as_before(self):
         entries = [tb.said_by("user", "u1", None, "write it"),
@@ -363,7 +364,7 @@ class TheWordsOfALongMessage(unittest.TestCase):
 
     def test_a_rewind_answers_with_the_messages_words_from_the_file(self):
         # Longer than the log keeps of any string: the row has it cut, the answer whole.
-        huge = marked(bridge.BIG + 20000)
+        huge = marked(bridge.WORDS + 20000)
         entries = [tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1"), tb.said_by("user", "u2", "a1", huge), tb.said_by("assistant", "a2", "u2")]
         d, reply = self.rewound("d9b1g", entries, "u2")
         self.assertEqual(reply, {"ok": True, "text": huge})

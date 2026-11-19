@@ -53,6 +53,8 @@ the TUI's own behaviour, and my-composer.
 | B19 | Side question (`/btw`) without touching the conversation, also while Claude works; follow-ups | P3 | done |
 | B20 | Vim mode, custom keybindings: not wanted (Dor, 2026-11-18) | P3 | n/a |
 | B21 | Voice dictation | P3 | n/a |
+| B23 | Send now: a waiting message reaches Claude at once (click, Ctrl+Enter, `my-claude.sendnow`); shown as Claude Code answers | P1 | done |
+| B22 | Ghost text: the box shows what a command takes, dim, after its name (`/cd <folder>`), and the rest of the list's pick; never part of the text | P2 | done |
 
 ## C. Transcript
 
@@ -133,6 +135,7 @@ the TUI's own behaviour, and my-composer.
 | F8 | Session info: id, version, tools, plugins, skills, agents, memory paths | P2 | done |
 | F9 | Status line (the user's `statusLine` command, run on Claude's machine, in its colours) | P3 | done |
 | F10 | Git branch in the header, refreshed after each turn | P2 | done |
+| F11 | "Background work" lists the conversation's agents, running first; Steps shows what each does, thinking included, live; Show in conversation; also in a conversation opened again later | P1 | done |
 
 ## G. Slash commands
 

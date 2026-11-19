@@ -509,6 +509,7 @@ function end(state) {
   run.hook = null;
   run.thinkingTokens = 0;
   run.stopping = false;
+  run.forMessage = false;
 }
 
 function blockRow(state, id, block, parent, at, streaming) {
@@ -896,6 +897,8 @@ function user(state, d, at, historical) {
       kind: 'interrupted',
       text: trimmed.replace(/^\[|\]$/g, ''),
       at,
+      // Claude Code cut the turn for a message sent now: no Stop of the person's.
+      ...(state.run.forMessage ? { forMessage: true } : {}),
     });
   }
   if (ownWords(state, d, content, trimmed))
@@ -1850,6 +1853,10 @@ function controlResponse(state, resp) {
     state.requests.get(resp.request_id) ??
     (answered && Array.isArray(r.commands) && r.models ? 'initialize' : null);
   state.requests.delete(resp.request_id);
+  // Send now's answer says what Claude Code did (read by what it says: the daemon logs
+  // its request after it is sent, and the answer can be first). `stopped`: it cut the
+  // running turn for the message, and the turn's end follows.
+  if (answered && r.send_now === 'stopped') state.run.stopping = state.run.forMessage = true;
   // "Asked, then confirmed", here and nowhere else: a mode or a model asked for is pending
   // (and shown as such) until its answer. Then it is the session's, as Claude Code named
   // it (or as it was asked for, when the answer names none); a refusal takes it back and
@@ -2018,7 +2025,9 @@ function fromPane(state, d, at) {
     // (The default model is asked for as no model at all.)
     if (req.subtype === 'set_model') asks(state, 'model', d, req.model ?? 'default');
     if (req.subtype === 'set_permission_mode') asks(state, 'mode', d, req.mode ?? null);
-    if (req.subtype === 'interrupt') state.run.stopping = true;
+    // (Send now is no Stop: what it did to the turn is in its answer.)
+    if (req.subtype === 'interrupt' && (req.send_now !== true || req.cancel_queued === true))
+      state.run.stopping = true;
   }
 }
 
@@ -2243,7 +2252,9 @@ function fromBridge(state, d, at) {
 
 function fromHistory(state, e, at) {
   const when = e.timestamp ? Date.parse(e.timestamp) || at : at;
-  if (e.type === 'assistant') return assistant(state, e.message, null, when, e);
+  // (An agent's steps, read back from the agent's own file, name the call that started it.)
+  if (e.type === 'assistant')
+    return assistant(state, e.message, e.parent_tool_use_id || null, when, e);
   if (e.type === 'user')
     return user(
       state,
@@ -2333,6 +2344,12 @@ export function autoOff(state) {
 // the one Claude Code confirmed.
 export function shownMode(state) {
   return state.session.pendingMode ?? state.session.mode ?? 'default';
+}
+
+// Whether a waiting message can be sent now: only by a Claude Code that says it knows
+// the request. Any other would read it as a plain interrupt and stop the turn.
+export function canSendNow(state) {
+  return (state.session.capabilities ?? []).includes('interrupt_send_now_v1');
 }
 
 // A model's id in parts, to tell whether two ids are one model: it is written

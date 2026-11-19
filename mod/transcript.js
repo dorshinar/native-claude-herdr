@@ -21,6 +21,7 @@ import {
   pagesOpen,
   shownRange,
   shownSteps,
+  stepsBack,
   textParts,
   textShows,
   thinkingShows,
@@ -83,7 +84,17 @@ export function paged(
   const pages = pagesOpen(isOpen(v, name, false));
   const { start, end } = shownRange(more, pages);
   const whole = Math.min(total, end);
-  const shown = pages ? whole : afforded(v, name, whole, cost, bare);
+  const strict = v.budget?.strict === true;
+  let shown = whole;
+  if (!pages) shown = afforded(v, name, whole, cost, bare);
+  else if (strict) {
+    // In a sheet what the person paged is held to a budget too (`afforded`): as many
+    // lines as show folded are paid as any block's, as far as that goes, and the rest
+    // from the sum for what was asked for.
+    const first = Math.min(start, whole);
+    const paid = afforded(v, name, Math.min(whole - first, cap), cost);
+    shown = first + paid + afforded(v, name, whole - first - paid, cost, false, true);
+  }
   const from = Math.min(start, shown);
   const back = from - Math.min(from, shownRange(more, pages - 1).start);
   const folds =
@@ -103,6 +114,9 @@ export function paged(
     room,
     apart: !keeps,
     bare: bare && !pages && shown === 0 && total > 0,
+    // The budget, not the paging, is what holds the next lines back: paging on would
+    // show no more of them here (`pager` says where they show).
+    held: strict && pages > 0 && shown < whole,
   };
 }
 
@@ -116,18 +130,22 @@ export function paged(
 // What shows whatever is left is paid before any line (`spend`): each block's frame and
 // each step's own line, where their number is known; the lines get the rest. (Counted in
 // lines alone, those two rows still took 8,000 calls of the 6,000.)
-function afforded(v, name, want, cost, bare = false) {
+// A `strict` budget (what "Background work" draws of an agent, with every frame of the
+// pane: `agentBody`) holds those too: what the person paged (`asked`) is paid from a
+// second sum, `budget.asked`, so that it shows whatever the newer steps took.
+function afforded(v, name, want, cost, bare = false, asked = false) {
   const budget = v.budget;
   if (!budget) return want;
-  const found = Boolean(v.find?.now?.pages?.[name]);
+  const found = budget.strict !== true && Boolean(v.find?.now?.pages?.[name]);
+  const sum = asked ? 'asked' : 'left';
   const lines = found
     ? want
     : bare
       ? 0
-      : Math.min(want, Math.max(0, Math.floor(budget.left / cost)));
+      : Math.min(want, Math.max(0, Math.floor(budget[sum] / cost)));
   // (The row's own view draws again when a find comes to the block or leaves it.)
   if (found || lines < want) noted(v, 'found', name, found);
-  budget.left -= lines * cost;
+  budget[sum] -= lines * cost;
   return lines;
 }
 const spend = (v, cost) => {
@@ -465,14 +483,29 @@ export function pager(
   el,
   v,
   id,
-  { pages, total, cap, page, shown, folds, apart },
+  { pages, total, cap, page, shown, folds, apart, held = false },
   word = 'line',
   { warn = false } = {}
 ) {
   const name = ids.all(id);
   const set = to => pagesTo(v, name, to, folds, apart);
   let out = el;
-  if (total > shown) {
+  if (total > shown && held) {
+    // A sheet draws so much and no more: the rest is in the row of the conversation.
+    out = out.child(
+      div()
+        .w_full()
+        .h(24)
+        .px(10)
+        .flex()
+        .items_center()
+        .border_t(1)
+        .border_color(v.t.line)
+        .text_size(SIZE.tiny)
+        .text_color(v.t.dim)
+        .child(`${plural(total - shown, `more ${word}`)} in the conversation`)
+    );
+  } else if (total > shown) {
     const hidden = total - shown;
     const next = Math.min(page, hidden);
     const says = hidden > next ? ` (${grouped(hidden)} not shown)` : '';
@@ -1562,6 +1595,7 @@ function promptFold(v, part, id) {
 // hundred steps is open while it works and drawn again at every piece of its output.
 function stepsBody(v, part, depth) {
   const every = part.rows;
+  if (v.budget?.strict === true) return stepsPaged(v, part, depth);
   const showAll = isOpen(v, part.id, false);
   const steps = shownSteps(every, showAll);
   // Each call among them has its own line, and the frame of what it shows, whatever is
@@ -1584,6 +1618,51 @@ function stepsBody(v, part, depth) {
       )
     )
     .children(rowsOf(v, steps, depth + 1));
+}
+
+// The same in "Background work", which is drawn with every frame of the pane: never all
+// the steps of a long agent, but the last ones and a page of the earlier ones at a time
+// (rowparts.js `stepsBack`).
+function stepsPaged(v, part, depth) {
+  const every = part.rows;
+  const name = ids.stepsBack(part.id);
+  const { pages, from, to } = stepsBack(every.length, isOpen(v, name, 0));
+  const turn = by => (_e, cx) => fold(v, name, Math.max(0, pages + by), cx);
+  const earlier = Math.min(CAPS.steps, from);
+  return v_flex()
+    .w_full()
+    .pl(10)
+    .border_l(2)
+    .border_color(v.t.line)
+    .gap(2)
+    .when(from > 0, el =>
+      el.child(
+        more(
+          v,
+          name,
+          `Show ${plural(earlier, 'earlier step')}${from > earlier ? ` (${grouped(from)} not shown)` : ''}`,
+          true,
+          { name: `${name}:earlier`, onClick: turn(1), under: true }
+        )
+      )
+    )
+    .children(rowsOf(v, every.slice(from, to), depth + 1))
+    .when(to < every.length, el =>
+      el.child(
+        more(v, name, `Show ${plural(every.length - to, 'later step')}`, false, {
+          name: `${name}:later`,
+          onClick: turn(-1),
+        })
+      )
+    )
+    .when(pages > 0, el =>
+      el.child(
+        more(v, name, 'Show only the last steps', true, {
+          name: `${name}:last`,
+          onClick: (_e, cx) => fold(v, name, 0, cx),
+        })
+      )
+    );
 }
 
 // How each kind of part is drawn; rowparts.js says which parts a call's body has.
@@ -1667,7 +1746,7 @@ function toolBody(v, row, d, id, depth) {
   // A call the person unfolded (or a find did) shows its own parts as it would alone,
   // outside the row's budget (`afforded`). An agent's steps are rows of their own.
   const budget = v.budget;
-  const free = Boolean(budget) && v.open.has(id);
+  const free = Boolean(budget) && budget.strict !== true && v.open.has(id);
   for (const part of parts) {
     if (free) v.budget = part.type === 'steps' ? budget : null;
     const el = DRAW[part.type](v, row, d, part, id, depth);
@@ -1676,6 +1755,25 @@ function toolBody(v, row, d, id, depth) {
   if (free) v.budget = budget;
   if (!drawn.length) return null;
   return stacked ? v_flex().w_full().gap(4).children(drawn) : drawn[0];
+}
+
+// What "Background work" shows of an agent: what unfolding its row shows (its prompt, its
+// steps, what failed, its report), the steps a page at a time. The sheet is the pane's own
+// drawing, made again with every frame, so all of it is held to one budget, whatever is
+// unfolded or paged in it (`strict`: see `afforded`). Null for an agent with nothing to show.
+export function agentBody(v, row) {
+  v.budget = { left: CAPS.sheet, asked: CAPS.sheetAsked, strict: true };
+  try {
+    const d = cached(v, row, 'describe', () => describe(row, v.cwd, v.home));
+    return toolBody(v, row, d, ids.tool(v.key, row), 0);
+  } catch (e) {
+    return div()
+      .text_size(SIZE.tiny)
+      .text_color(v.t.bad)
+      .child(`This agent could not be drawn: ${e?.message ?? e}`);
+  } finally {
+    v.budget = null;
+  }
 }
 
 // -- the small rows -----------------------------------------------------------------------------
@@ -2001,7 +2099,8 @@ export function rowElement(v, row, depth = 0) {
         .text_size(SIZE.small)
         .text_color(v.t.muted)
         .child(icon('minus', 12, v.t.muted))
-        .child(div().italic().child('Interrupted'));
+        // (`forMessage`: Claude Code cut the turn for a message sent now, no Stop.)
+        .child(div().italic().child(row.forMessage ? 'Stopped for the message sent now' : 'Interrupted'));
     case 'cut':
       return rule(
         v,

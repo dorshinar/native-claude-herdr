@@ -26,6 +26,7 @@ VERSION = 2
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "my-claude")
 
 import base64
+import collections
 import fcntl
 import hashlib
 import heapq
@@ -656,6 +657,71 @@ def read_history(path, limit=600, leaf=None):
             if e is not None and e.get("uuid") == uuid:
                 out.append({k: e[k] for k in KEEP_HISTORY_KEYS if k in e})
     return out, extras
+
+
+AGENTS_READ = 40  # agents of a conversation whose steps are read back: the last ones
+AGENT_STEPS = 300  # of one agent's messages: the last ones
+AGENT_DEPTH = 3  # agents started by agents, so deep
+
+
+def agent_started(e):
+    """The call that started an agent and the agent's id, from the entry that answers the
+    call: (tool_use_id, agent id), or None for any other entry."""
+    res = e.get("toolUseResult")
+    if not isinstance(res, dict) or not isinstance(res.get("agentId"), str):
+        return None
+    content = (e.get("message") or {}).get("content")
+    if not isinstance(content, list):
+        return None
+    tool_id = next((b.get("tool_use_id") for b in content if isinstance(b, dict) and b.get("type") == "tool_result"), None)
+    return (tool_id, res["agentId"]) if isinstance(tool_id, str) and tool_id else None
+
+
+def agent_history(folder, agent_id, tool_id, depth=0):
+    """What an agent did, as history entries that name the call that started it
+    (`parent_tool_use_id`), the way a running agent's messages are forwarded. Claude Code
+    keeps each agent's messages in a file of its own in the session's folder
+    (<session>/subagents/agent-<id>.jsonl). The file is named by the id alone: letters,
+    digits, "-" and "_", so nothing that names another folder; and neither it nor its
+    folder is followed where a link leads out of the session's own. Its last messages;
+    the prompt it began with is not among them (the call's row has it)."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", str(agent_id)):
+        return []
+    path = os.path.join(folder, "subagents", "agent-%s.jsonl" % agent_id)
+    if os.path.realpath(path) != os.path.join(os.path.realpath(folder), "subagents", "agent-%s.jsonl" % agent_id):
+        return []
+    skip = tuple(('"type":"%s"' % t).encode() for t in SKIP_HISTORY)
+    kept = collections.deque(maxlen=AGENT_STEPS)
+    try:
+        with open(path, "rb") as f:
+            for raw in f:
+                # The bulky bookkeeping lines are dropped before they are parsed, and so
+                # is whatever cannot be a message.
+                if any(t in raw[:60] for t in skip):
+                    continue
+                if b'"user"' not in raw and b'"assistant"' not in raw:
+                    continue
+                e = history_line(raw)
+                if e is None or e.get("type") not in ("user", "assistant"):
+                    continue
+                content = (e.get("message") or {}).get("content")
+                if e["type"] == "user" and not (isinstance(content, list) and any(
+                        isinstance(b, dict) and b.get("type") == "tool_result" for b in content)):
+                    continue
+                kept.append(e)
+    except OSError:
+        return []
+    out = []
+    inner = []
+    for e in kept:
+        out.append(dict({k: e[k] for k in KEEP_HISTORY_KEYS if k in e and k != "isSidechain"}, parent_tool_use_id=tool_id))
+        started = agent_started(e)
+        if started and depth + 1 < AGENT_DEPTH:
+            inner.append(started)
+    # An agent's own agents: after it, so that the call each belongs to is there first.
+    for inner_tool, inner_agent in inner:
+        out.extend(agent_history(folder, inner_agent, inner_tool, depth + 1))
+    return out
 
 
 def history_line(raw):
@@ -1774,6 +1840,7 @@ LEAVE_S = 6.0  # Claude Code, its input closed, is given this long to leave by i
 
 # What is answered to a command that would start Claude Code while its daemon is ending.
 GOING = "this conversation is being put to sleep: send that again"
+SENDS_NOW = "interrupt_send_now_v1"  # system/init's word for: this Claude Code takes `interrupt` with send_now
 # What is answered when Claude Code was asked for a command and said nothing in time.
 NO_ANSWER = "no answer from Claude Code"
 
@@ -1897,6 +1964,7 @@ class Daemon:
         self.env_from = None
         self.defaulted = None  # a mode the daemon itself asked for, until Claude Code confirms it
         self.written = []  # uuids of the person's messages handed to Claude Code (the last 200)
+        self.capabilities = ()  # what this Claude Code said it can do (system/init), once a turn began
         self.asked = {}  # request id -> the whole input of a permission request
         self.scheduled = False  # the session has a schedule or a loop: it wakes by itself
         self.wants_trust = None  # what to start once the folder is trusted (a session id, or True)
@@ -2032,6 +2100,7 @@ class Daemon:
         nothing was started and whoever asked must be told: the daemon is being stopped,
         or the conversation is open somewhere else (`elsewhere` then says where)."""
         self.spawns += 1
+        self.capabilities = ()
         self.pending.clear()
         self.unanswered()
         self.defaulted = None
@@ -2451,6 +2520,7 @@ class Daemon:
             for kind, data, t in (after or {}).pop(e.get("uuid"), ()):
                 put(kind, data, t=t)
         self.replay_workflows(path, entries, put)
+        self.replay_agents(path, entries, put)
         title = None
         for key in ("custom-title", "ai-title", "summary"):
             e = extras.get(key)
@@ -2558,6 +2628,20 @@ class Daemon:
         except Exception:
             pass
         return True
+
+    def replay_agents(self, path, entries, put):
+        """An agent's steps are not in the session's file either (only its call and its
+        report are): read from the agent's own file beside it and logged after the
+        conversation, so the rows of past agents show what they did, as they did live."""
+        folder = os.path.splitext(path)[0]
+        started = [found for found in (agent_started(e) for e in entries) if found]
+        for tool_id, agent_id in started[-AGENTS_READ:]:
+            try:
+                steps = agent_history(folder, agent_id, tool_id)
+            except Exception:
+                steps = []
+            for e in steps:
+                put("h", e, limit=16000)
 
     def write(self, obj, patience=None):
         """The one place where Claude Code is written to. It knows when there is nobody to
@@ -2743,6 +2827,7 @@ class Daemon:
                 self.session_id = msg.get("session_id") or self.session_id
                 self.model = msg.get("model") or self.model
                 self.mode = msg.get("permissionMode") or self.mode
+                self.capabilities = msg.get("capabilities") or ()
                 self.at_rest = False  # a turn begins
                 changed = True
             elif sub == "status":
@@ -2998,6 +3083,13 @@ class Daemon:
             msg["uuid"] = cmd["uuid"]
         if cmd.get("priority"):
             msg["priority"] = cmd["priority"]
+        # What the person typed while a turn runs is said to be a person's own. Only such
+        # a message does Claude Code let into the turn on "Send now" (the call the turn
+        # waits for goes on in the background): for any other it stops the turn, and the
+        # call with it (2.1.328: `delivering` against `stopped`). The message that opens
+        # a turn goes as it always did.
+        if cmd.get("person") and self.state in ("running", "requires_action"):
+            msg["origin"] = {"kind": "human"}
         return msg
 
     def watch_file(self):
@@ -3191,7 +3283,13 @@ class Daemon:
             return {"ok": True}
         if op == "interrupt":
             req = {"subtype": "interrupt"}
-            if cmd.get("cancel_queued"):
+            if cmd.get("send_now"):
+                # Send now is no Stop: nothing is cancelled with it, and a Claude Code that
+                # does not know it is not asked (it would stop the turn, as for a Stop).
+                if SENDS_NOW not in self.capabilities:
+                    return {"ok": False, "error": "this Claude Code has no Send now"}
+                req.update({"send_now": True}, **({"message_uuid": cmd["message_uuid"]} if cmd.get("message_uuid") else {}))
+            elif cmd.get("cancel_queued"):
                 req["cancel_queued"] = True
             return dict(self.control(req, wait=float(cmd.get("wait") or 0)), ok=True)
         if op == "restart":

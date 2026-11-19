@@ -11,6 +11,9 @@
 //   Every entry of `asked` and `tails` keeps the machine the call ran on (`on`), when it
 //   is not this computer; a verb the bridge does not have exits 2.
 //   ops: { <op>: reply | (cmd) => reply | LOST }            the daemon's own commands
+//     (a reply may be a promise: the command is answered when the test lets it be).
+//     Send now is the daemon's `interrupt` with send_now, asked of Claude Code and
+//     answered by it: `control.interrupt`, unless `ops.interrupt` answers for the daemon.
 //   tail: ({ offset, wait, client, gen, max? }) => [header, body] | header | Error | LOST
 //     one read of the log (see `piece`), or a promise of one: a long poll the test answers
 //     when it likes. Without it no read is ever answered: a loop that was started waits.
@@ -110,8 +113,17 @@ export function farSide({
       if (far.daemon === 'starting' && option('--wait-sock') !== null) far.daemon = 'live';
       if (far.daemon !== 'live')
         return out({ ok: false, error: 'bridge is not running', dead: true });
-      if (cmd.op === 'control') {
-        const said = answer(control, cmd.request?.subtype, cmd.request);
+      // What the daemon passes on to Claude Code: a request as it is, or its own Send now.
+      const sendNow = cmd.op === 'interrupt' && cmd.send_now === true && !Object.hasOwn(ops, 'interrupt');
+      const request = sendNow
+        ? {
+            subtype: 'interrupt',
+            send_now: true,
+            ...(cmd.message_uuid ? { message_uuid: cmd.message_uuid } : {}),
+          }
+        : cmd.request;
+      if (cmd.op === 'control' || sendNow) {
+        const said = answer(control, request?.subtype, request);
         if (said === LOST) return new Promise(() => {});
         if (said === TIMEOUT) passes((cmd.wait ?? 0) * 1000);
         // (The daemon numbers its requests to Claude Code, and names the number.)
@@ -139,7 +151,7 @@ export function farSide({
           response: { subtype: 'success', response: said ?? {} },
         });
       }
-      const reply = answer(ops, cmd.op, cmd);
+      const reply = await answer(ops, cmd.op, cmd);
       if (reply === LOST) return new Promise(() => {});
       return out(reply ?? { ok: true });
     }

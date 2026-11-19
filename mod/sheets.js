@@ -4,7 +4,7 @@
 // and its keys. The screens of Claude Code's terminal UI are in screens.js.
 import { h_flex, v_flex, Editor, EditorState } from 'gpui-base';
 import { div } from 'gpui-kit';
-import { readTextFile, theme } from 'herdr';
+import { readTextFile, theme, window as appWindow } from 'herdr';
 
 import {
   ago,
@@ -19,6 +19,7 @@ import {
   tokens,
 } from './format.js';
 import { FRESH_MS } from './asks.js';
+import { paneKey } from './commands.js';
 import { MODES } from './input.js';
 import {
   askSheet,
@@ -32,6 +33,7 @@ import {
   walked,
 } from './sheet.js';
 import { limitNote } from './states.js';
+import { agentBody } from './transcript.js';
 import { whyNot } from './transport.js';
 import { SIZE, alpha, colors, icon, textButton, prose } from './ui.js';
 
@@ -230,50 +232,111 @@ const TASK_KINDS = {
   monitor: ['eye', 'monitor'],
 };
 
-// Live background tasks first, then the ones that ended in this session, newest first.
-export function taskList(state) {
-  const live = (state.background ?? []).map(b => ({
-    ...(state.tasks.get(b.task_id) ?? {}),
-    id: b.task_id,
-    description: b.description ?? state.tasks.get(b.task_id)?.description,
-    kind: b.task_type ?? state.tasks.get(b.task_id)?.kind ?? null,
-    agent: b.subagent_type ?? null,
-    live: true,
-  }));
-  const seen = new Set(live.map(x => x.id));
-  const ended = [...state.tasks.values()]
-    .filter(
-      x =>
-        x.id &&
-        x.background &&
-        !seen.has(x.id) &&
-        x.status &&
-        x.status !== 'running' &&
-        x.status !== 'pending'
-    )
-    .sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0))
-    .slice(0, 12)
-    .map(x => ({ ...x, live: false }));
-  return [...live, ...ended];
+const AGENT_CALLS = new Set(['Agent', 'Task']);
+const ENDED = 20; // of what ended, so many are listed: the newest
+
+const runs = status => !status || status === 'running' || status === 'pending';
+
+// An agent of the conversation as the sheet lists it, from its call (`row`) and what
+// Claude Code said of its task. Read back from the session's file there is no task: the
+// call's own state and answer say how it ended.
+function agentEntry(row, id) {
+  const task = row.task ?? null;
+  const answer = row.result?.structured ?? null;
+  // One started in the background has its answer at once (a note for Claude): its task
+  // says whether it still runs. One that Claude waits for runs until it answers.
+  const detached = Boolean(answer?.isAsync);
+  const running = detached
+    ? Boolean(task) && runs(task.status)
+    : !row.result && (row.state === 'running' || row.state === 'pending');
+  const ended =
+    row.state === 'error' ? 'failed' : row.state === 'done' ? 'completed' : 'stopped';
+  return {
+    ...(task ?? {}),
+    id,
+    description: task?.description ?? row.input?.description ?? null,
+    kind: 'local_agent',
+    agent: row.input?.subagent_type ?? task?.type ?? null,
+    live: false,
+    running,
+    status: running ? 'running' : task && !runs(task.status) ? task.status : detached && !task ? null : ended,
+    startedAt: task?.startedAt ?? row.startedAt ?? row.at ?? null,
+    endedAt: task?.endedAt ?? row.endedAt ?? null,
+    // (Read back, one started in the background says nothing of what it used: its
+    // calls are counted.)
+    usage: task?.usage ?? {
+      tool_uses:
+        answer?.totalToolUseCount ?? (row.children ?? []).filter(x => x.kind === 'tool').length,
+      total_tokens: answer?.totalTokens ?? 0,
+    },
+    row,
+  };
 }
 
+// What "Background work" lists, running first: what runs in the background, then the
+// agents Claude waits for, then what ended, newest first (background work of this
+// session, and the conversation's agents). An agent's entry has the call that started it
+// (`row`): the sheet shows the agent's steps from it. { list, unlisted }: `unlisted`, how
+// many older ones that ended are left out.
+export function tasksShown(state) {
+  const live = (state.background ?? []).map(b => {
+    const known = state.tasks.get(b.task_id) ?? {};
+    return {
+      ...known,
+      id: b.task_id,
+      description: b.description ?? known.description,
+      kind: b.task_type ?? known.kind ?? null,
+      agent: b.subagent_type ?? null,
+      live: true,
+      row: (known.toolId && state.tools.get(known.toolId)) || null,
+    };
+  });
+  const seen = new Set(live.map(x => x.id));
+  const agents = [];
+  for (const row of state.tools.values()) {
+    if (!AGENT_CALLS.has(row.name)) continue;
+    const id = row.task?.id ?? row.result?.structured?.agentId ?? row.toolId;
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    agents.push(agentEntry(row, id));
+  }
+  const waited = agents
+    .filter(x => x.running)
+    .sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
+  const ended = [
+    ...[...state.tasks.values()]
+      .filter(x => x.id && x.background && !seen.has(x.id) && !runs(x.status))
+      .map(x => ({ ...x, live: false })),
+    ...agents.filter(x => !x.running),
+  ].sort((a, b) => (b.endedAt ?? b.startedAt ?? 0) - (a.endedAt ?? a.startedAt ?? 0));
+  return {
+    list: [...live, ...waited, ...ended.slice(0, ENDED)],
+    unlisted: Math.max(0, ended.length - ENDED),
+  };
+}
+
+export const taskList = state => tasksShown(state).list;
+
 // What the tasks sheet keeps while the pane lives (its `kept`, made when it first opens):
-// the task that is unfolded, and what was read of each task's output
-// ({ text, total, truncated, live, error, at }). By the pane, not by the open sheet: a
-// read may come back after the sheet closed.
+// the task that is unfolded, what was read of each task's output
+// ({ text, total, truncated, live, error, at }), and whether the view goes after the
+// newest step of a running agent (`follow`). By the pane, not by the open sheet: a read
+// may come back after the sheet closed.
 function tasksKept(v) {
   const kept = v.kept.tasks;
   kept.out ??= new Map();
+  kept.sizes ??= new Map();
   return kept;
 }
 
 const taskLive = (v, id) => (v.session.state.background ?? []).some(b => b.task_id === id);
 
-// The end of a shell task's output; an agent's report is already in the state.
+// The end of a shell task's output; an agent's steps and report are already in the state.
 async function readTask(v, id, cx) {
   const kept = tasksKept(v);
   const task = v.session.state.tasks.get(id);
-  if (task?.kind === 'local_agent' || kept.reading === id) return;
+  // (An id that is no task's is an agent read back from the session's file.)
+  if (!task || task.kind === 'local_agent' || kept.reading === id) return;
   kept.reading = id;
   const live = taskLive(v, id);
   // Read while the sheet is open, once a second: never a reason to start Claude Code.
@@ -294,6 +357,7 @@ async function readTask(v, id, cx) {
 function toggleTask(v, id, cx) {
   const kept = tasksKept(v);
   kept.open = kept.open === id ? null : id;
+  kept.follow = true;
   if (kept.open) cx.spawn(async cx => readTask(v, id, cx));
   cx.notify();
 }
@@ -304,10 +368,14 @@ export async function stopTask(v, id, cx) {
   cx.notify();
 }
 
-// `show`: the task to unfold as the sheet opens.
+// `show`: the task to unfold as the sheet opens. The list begins at that task, or at its
+// top (what runs is first there): the kit keeps a scroll area where it was left.
 async function loadTasks(v, cx, sheet) {
+  const kept = tasksKept(v);
+  kept.bring = sheet.show ?? '';
   if (!sheet.show) return;
-  tasksKept(v).open = sheet.show;
+  kept.open = sheet.show;
+  kept.follow = true;
   await readTask(v, sheet.show, cx);
 }
 
@@ -321,159 +389,263 @@ function tasksTick(v, cx) {
   cx.notify();
 }
 
+// Ctrl+O, as in the conversation: every thought and call unfolded, or back to their own
+// (the key the table has for it: commands.js KEYS).
+function tasksKey(v, e, cx) {
+  if (paneKey(e, appWindow()?.platform)?.action !== 'my_claude_details') return;
+  cx.stop_propagation();
+  v.toggleDetails(cx);
+}
+
+// From an agent's entry to its call in the conversation: the sheet closes, the row comes
+// into view, unfolded. What is open in the sheet stays so for the next time.
+function showInConversation(v, row, cx) {
+  closeSheet(v, cx);
+  v.showRow(cx, row);
+}
+
+const FOLLOW_PX = 40; // nearer to the end than this, the view goes after the newest step
+
+// The wheel turned over the list: `content` is the box of what scrolls (it moves with the
+// scroll), `box` the box it scrolls in. Turned up, the view is the person's; back at the
+// end, it goes after the newest step again. (The kit has no scroll position to ask for:
+// see scroll.js.)
+function tasksWheel(kept, e, content) {
+  const dy = e?.delta?.y ?? 0;
+  const box = e?.bounds;
+  if (!dy) return;
+  if (!content || !box) {
+    if (dy > 0) kept.follow = false;
+    return;
+  }
+  const top = box.y - content.y - dy;
+  kept.follow = content.height - box.height - top < FOLLOW_PX;
+}
+
+function taskHead(v, t, task, index, open) {
+  const [glyph, kind] = TASK_KINDS[task.kind] ?? ['layers', task.kind];
+  const going = task.live || task.running;
+  const steps = task.kind === 'local_agent' && Boolean(task.row);
+  const state = going
+    ? `running ${duration(Date.now() - (task.startedAt ?? Date.now()))}`
+    : task.status === 'completed'
+      ? 'finished'
+      : (task.status ?? 'ended');
+  const tone = going ? t.accent : task.status === 'completed' ? t.ok : t.bad;
+  const detail = [
+    task.agent ?? kind,
+    task.usage?.tool_uses ? plural(task.usage.tool_uses, 'tool use') : null,
+    task.usage?.total_tokens ? `${tokens(task.usage.total_tokens)} tokens` : null,
+    going && task.last ? `now: ${task.last}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return h_flex()
+    .id(`${v.key}-task-${index}`)
+    .w_full()
+    .flex_none()
+    .min_h(44)
+    .px(12)
+    .py(6)
+    .gap(10)
+    .items_center()
+    .when(index > 0, el => el.border_t(1).border_color(alpha(t.line, 0.5)))
+    .child(icon(glyph, 14, tone))
+    .child(
+      v_flex()
+        .flex_1()
+        .min_w(0)
+        .gap(1)
+        .child(
+          div()
+            .truncate()
+            .text_size(SIZE.small)
+            .text_color(t.foreground)
+            .child(oneLine(task.description ?? task.id, 140))
+        )
+        .child(div().truncate().text_size(SIZE.tiny).text_color(t.dim).child(detail))
+    )
+    .child(div().flex_none().text_size(SIZE.tiny).text_color(tone).child(state))
+    .child(
+      textButton(
+        `${v.key}-task-out-${index}`,
+        steps ? 'Steps' : task.kind === 'local_agent' ? 'Report' : 'Output',
+        t,
+        (_e, cx) => toggleTask(v, task.id, cx),
+        { active: open }
+      )
+    )
+    .when(Boolean(task.live), el =>
+      el.child(
+        textButton(
+          `${v.key}-task-stop-${index}`,
+          'Stop',
+          t,
+          (_e, cx) => cx.spawn(async cx => stopTask(v, task.id, cx)),
+          { tone: t.bad }
+        )
+      )
+    );
+}
+
+// What an agent's entry opens to: its steps as its row in the conversation has them
+// (prompt, thoughts, calls with their output, what it wrote), and its report at the end.
+function agentSteps(v, t, task, index) {
+  return div()
+    .id(`${v.key}-task-steps-${index}`)
+    .w_full()
+    .flex_none()
+    .px(12)
+    .pb(10)
+    .child(
+      agentBody(v, task.row) ??
+        div().text_size(SIZE.tiny).text_color(t.dim).child('(nothing yet)')
+    );
+}
+
+// In the sheet's head, where it stays while the list goes after an agent's newest step:
+// the way to the open agent's row. (The sheet's body is drawn before its head: it says
+// which agent is open, `kept.shows`.)
+function tasksActions(v, t) {
+  const sheet = v.sheet;
+  const row = sheet.error || sheet.asleep || sheet.loading ? null : sheet.kept?.shows;
+  if (!row) return [];
+  return [
+    textButton(`${v.key}-task-show`, 'Show in conversation', t, (_e, cx) =>
+      showInConversation(v, row, cx)
+    ),
+  ];
+}
+
+// What any other entry opens to: the end of a command's output, or a report alone (an
+// agent whose call is not among the conversation's rows).
+function taskText(v, t, task, index, out) {
+  const shell = task.kind !== 'local_agent';
+  const body = shell
+    ? out === null
+      ? 'Reading…'
+      : out.error
+        ? out.error
+        : stripAnsi(out.text ?? '').trimEnd() || '(no output yet)'
+    : (task.report ?? task.summary ?? '(no report yet)');
+  return div()
+    .id(`${v.key}-task-body-${index}`)
+    .w_full()
+    .flex_none()
+    .px(12)
+    .pb(10)
+    .child(
+      div()
+        .id(`${v.key}-task-text-${index}`)
+        .w_full()
+        .rounded(6)
+        .border_1()
+        .border_color(t.line)
+        .bg(t.codeBg)
+        .px(10)
+        .py(8)
+        .child(
+          shell
+            ? div()
+                .font_family(v.font)
+                .text_size(SIZE.code - 0.5)
+                .line_height('17px')
+                .text_color(out?.error ? t.bad : t.muted)
+                .child(lastLines(body, task.live ? 14 : 200))
+            : div().text_size(SIZE.small).child(prose(v, `${v.key}-task-md-${index}`, body))
+        )
+    )
+    .when(Boolean(shell && out?.truncated), el2 =>
+      el2.child(
+        div()
+          .pt(4)
+          .text_size(SIZE.tiny)
+          .text_color(t.dim)
+          .child(`The end of ${bytes(out.total)} of output is shown.`)
+      )
+    );
+}
+
+// The list scrolls by itself (the sheet's own frame does not: `bare`): its entries and
+// what the open one shows are the scroll area's own children, which is what the kit can
+// bring into view. While the open entry is an agent that runs, the mark after its steps
+// is brought into view with every frame: the newest step shows, until the wheel is turned
+// up (`tasksWheel`).
 function tasksSheet(v, t) {
   const kept = tasksKept(v);
-  const list = taskList(v.session.state);
+  const { list, unlisted } = tasksShown(v.session.state);
+  kept.shows = null;
   if (!list.length)
     return quiet(
       t,
-      'Nothing runs in the background. Commands and agents Claude starts in the background show here.'
+      "Nothing runs in the background. Commands Claude starts in the background and the conversation's agents show here."
     );
-  return v_flex()
+  const kids = [];
+  let end = -1;
+  list.forEach((task, index) => {
+    const open = kept.open === task.id;
+    kids.push([`head:${task.id}`, taskHead(v, t, task, index, open)]);
+    if (!open) return;
+    if (task.kind === 'local_agent' && task.row) {
+      kept.shows = task.row;
+      kids.push([`steps:${task.id}`, agentSteps(v, t, task, index)]);
+      if (task.live || task.running) {
+        end = kids.length;
+        kids.push(['end', div().id(`${v.key}-task-end`).w_full().h(1).flex_none()]);
+      }
+    } else kids.push([`body:${task.id}`, taskText(v, t, task, index, kept.out.get(task.id) ?? null)]);
+  });
+  if (unlisted)
+    kids.push([
+      'unlisted',
+      div()
+        .id(`${v.key}-task-unlisted`)
+        .w_full()
+        .flex_none()
+        .px(12)
+        .py(8)
+        .text_size(SIZE.tiny)
+        .text_color(t.dim)
+        .child(`${plural(unlisted, 'earlier one')} that ended ${unlisted === 1 ? 'is' : 'are'} not listed.`),
+    ]);
+  if (kept.bring !== undefined) {
+    const at = kids.findIndex(([key]) => key === `head:${kept.bring}`);
+    v.taskScroll.scroll_to_item(Math.max(0, at));
+    kept.bring = undefined;
+  } else if (end >= 0 && kept.follow !== false) v.taskScroll.scroll_to_item(end);
+  // The kit's scroll area scrolls only with a height of its own: each child says how
+  // tall it is, and a list taller than the room gets the room as its height (sheet.js
+  // `scrolled` does the same for the other sheets, around one child).
+  const room = roomFor(v);
+  const keys = kids.map(([key]) => key);
+  const total = keys.reduce((all, key) => all + (kept.sizes.get(key) ?? 0), 0);
+  const tall = total > room;
+  let content = null;
+  return div()
+    .id(`${v.key}-tasks`)
     .w_full()
-    .children(
-      list.map((task, index) => {
-        const [glyph, kind] = TASK_KINDS[task.kind] ?? ['layers', task.kind];
-        const open = kept.open === task.id;
-        const out = kept.out.get(task.id) ?? null;
-        const shell = task.kind !== 'local_agent';
-        const state = task.live
-          ? `running ${duration(Date.now() - (task.startedAt ?? Date.now()))}`
-          : task.status === 'completed'
-            ? 'finished'
-            : (task.status ?? 'ended');
-        const tone = task.live
-          ? t.accent
-          : task.status === 'completed'
-            ? t.ok
-            : t.bad;
-        const detail = [
-          task.agent ?? kind,
-          task.usage?.tool_uses ? plural(task.usage.tool_uses, 'tool use') : null,
-          task.usage?.total_tokens
-            ? `${tokens(task.usage.total_tokens)} tokens`
-            : null,
-          task.live && task.last ? `now: ${task.last}` : null,
-        ]
-          .filter(Boolean)
-          .join(' · ');
-        const body = shell
-          ? out === null
-            ? 'Reading…'
-            : out.error
-              ? out.error
-              : stripAnsi(out.text ?? '').trimEnd() || '(no output yet)'
-          : (task.report ?? task.summary ?? '(no report yet)');
-        return v_flex()
-          .id(`${v.key}-task-${index}`)
-          .w_full()
-          .border_b(1)
-          .border_color(alpha(t.line, 0.5))
-          .child(
-            h_flex()
-              .w_full()
-              .min_h(44)
-              .px(12)
-              .py(6)
-              .gap(10)
-              .items_center()
-              .child(icon(glyph, 14, tone))
-              .child(
-                v_flex()
-                  .flex_1()
-                  .min_w(0)
-                  .gap(1)
-                  .child(
-                    div()
-                      .truncate()
-                      .text_size(SIZE.small)
-                      .text_color(t.foreground)
-                      .child(oneLine(task.description ?? task.id, 140))
-                  )
-                  .child(
-                    div()
-                      .truncate()
-                      .text_size(SIZE.tiny)
-                      .text_color(t.dim)
-                      .child(detail)
-                  )
-              )
-              .child(
-                div()
-                  .flex_none()
-                  .text_size(SIZE.tiny)
-                  .text_color(tone)
-                  .child(state)
-              )
-              .child(
-                textButton(
-                  `${v.key}-task-out-${index}`,
-                  shell ? 'Output' : 'Report',
-                  t,
-                  (_e, cx) => toggleTask(v, task.id, cx),
-                  { active: open }
-                )
-              )
-              .when(task.live, el =>
-                el.child(
-                  textButton(
-                    `${v.key}-task-stop-${index}`,
-                    'Stop',
-                    t,
-                    (_e, cx) => cx.spawn(async cx => stopTask(v, task.id, cx)),
-                    { tone: t.bad }
-                  )
-                )
-              )
+    .on_scroll_wheel(e => tasksWheel(kept, e, content))
+    .child(
+      v_flex()
+        .id(`${v.key}-tasks-scroll`)
+        .w_full()
+        .when(tall, el => el.h(room))
+        .when(!tall, el => el.max_h(room))
+        .overflow_y_scrollbar()
+        .track_scroll(v.taskScroll)
+        .on_scroll_wheel(e => {
+          content = e?.bounds ?? null;
+        })
+        .children(
+          kids.map(([key, kid]) =>
+            kid.on_size_change((size, cx) => {
+              if (kept.sizes.get(key) === size.height) return;
+              kept.sizes.set(key, size.height);
+              const now = keys.reduce((all, k) => all + (kept.sizes.get(k) ?? 0), 0);
+              if (now > room !== tall) cx.notify();
+            })
           )
-          .when(open, el =>
-            el.child(
-              div()
-                .w_full()
-                .px(12)
-                .pb(10)
-                .child(
-                  div()
-                    .id(`${v.key}-task-text-${index}`)
-                    .w_full()
-                    .max_h(260)
-                    .overflow_y_scrollbar()
-                    .rounded(6)
-                    .border_1()
-                    .border_color(t.line)
-                    .bg(t.codeBg)
-                    .px(10)
-                    .py(8)
-                    .child(
-                      shell
-                        ? div()
-                            .font_family(v.font)
-                            .text_size(SIZE.code - 0.5)
-                            .line_height('17px')
-                            .text_color(out?.error ? t.bad : t.muted)
-                            .child(lastLines(body, task.live ? 14 : 200))
-                        : div()
-                            .text_size(SIZE.small)
-                            .child(
-                              prose(v, `${v.key}-task-md-${index}`,
-                                body)
-                            )
-                    )
-                )
-                .when(Boolean(shell && out?.truncated), el2 =>
-                  el2.child(
-                    div()
-                      .pt(4)
-                      .text_size(SIZE.tiny)
-                      .text_color(t.dim)
-                      .child(
-                        `The end of ${bytes(out.total)} of output is shown.`
-                      )
-                  )
-                )
-            )
-          );
-      })
+        )
     );
 }
 
@@ -1675,7 +1847,15 @@ defineSheets({
     key: resumeKey,
   },
   status: { title: 'Conversation', load: loadStatus, body: statusSheet },
-  tasks: { title: 'Background work', load: loadTasks, tick: tasksTick, body: tasksSheet },
+  tasks: {
+    title: 'Background work',
+    load: loadTasks,
+    tick: tasksTick,
+    key: tasksKey,
+    actions: tasksActions,
+    bare: () => true,
+    body: tasksSheet,
+  },
   usage: {
     title: 'Usage',
     ask: { subtype: 'get_usage', skip_behaviors: true },

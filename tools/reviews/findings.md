@@ -1213,3 +1213,4 @@ The record is a list of the pane's last copies of this load (up to six, the newe
 [ ] 5D10 (tests' names) test/rest4-log.test.mjs:1 and test/daemon5-log.test.mjs:1 still name `turns_in`
 Fact for whoever breaks bridge.py on purpose: python's bytecode cache knows a source by its size and the second it was written; two same-length breaks within one second ran the first one's code. Earlier mutation tables made that way may hold wrong rows (pass6.md says how to run).
 To tell Dor (small): `/tmp/mc-struct8b-claude`, slot folder `struct8b-live`, `/tmp/mc-struct8b/patch` are left.
+Given out (22:0x UTC): struct8a a68643add5a8eedb1 (display 152): 5H1 with 4U4, 4U5, 5H5's JS half, 5H9's JS leftovers, 5H8, 4U1's composer part, 5D10; behaviour unchanged but 4U4. Out now: agents7, struct8a. Parked for one last fixer after agents7 lands: 5H6b, 5C1-5C4, 5D6-5D9, 5H2b, 4Z1, 5F1. For Dor: 5Z1.

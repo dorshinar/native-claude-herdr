@@ -40,6 +40,7 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `mod/main.js` | the pane: wiring, render |
 | `mod/commands.js` | one table: the slash commands the pane answers (`COMMANDS`), the scripted ones for keys and `herdr-app do` (`SCRIPTED`), the pane's keys and /help's rows (`KEYS`), the names that need a terminal (`TERMINAL_ONLY`) |
 | `mod/keyboard.js` | where the keyboard is, for one pane (box, a field, a card, a sheet, the pane): the one place every key rule asks |
+| `mod/kept.js` | what the mod keeps, the one reader and writer: tab records and choices in the app's `shared()`, a pane's draft, pastes and unsent message in files of their own; never `localStorage` (each pane has a stale view of it and writes the whole file) |
 | `mod/quote.js` | quote into the box: part of a message after the person's own copy, a whole message by its icon |
 | `mod/bridge.py` | daemon on Claude's machine + its commands (ensure, send, sessions, files, prompts) |
 | `mod/tail.py`, `mod/send.py` | the log reader and the sender the pane runs all the time (kept tiny: python's start-up is their cost) |

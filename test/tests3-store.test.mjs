@@ -59,12 +59,14 @@ const TABLE = [
     false,
     'completed',
   ],
-  // (The turn was stopped before it answered: store.js marks the call, nothing answers.)
+  // (The turn was stopped before it answered: store.js marks the call, nothing answers.
+  // With no task and no step of its own nothing shows that it ran: "interrupted", the
+  // word its row has, not "stopped" (4G5: pane6-tasks.test.mjs has the ones that ran).)
   [
     'its turn was stopped, no answer',
     call('t5', { state: 'interrupted' }),
     false,
-    'stopped',
+    'interrupted',
   ],
   [
     'its turn was stopped, and the answer says so',
@@ -73,7 +75,7 @@ const TABLE = [
       result: answer('[Request interrupted by user for tool use]', null, true),
     }),
     false,
-    'stopped',
+    'interrupted',
   ],
   // Read back from the file: started in the background, and nothing says how it ended.
   [

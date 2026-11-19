@@ -45,6 +45,7 @@ export function createState() {
       account: null,
     },
     commands: [],
+    commandsOld: false, // the list is of a Claude Code before the one that runs (`spawn`)
     models: [],
     statusLine: '', // the person's status line command's last words (with their colours)
     agentsInfo: [], // the session's agents with what each is for
@@ -1302,6 +1303,7 @@ function system(state, d, at) {
       return;
     case 'commands_changed':
       state.commands = d.commands ?? state.commands;
+      if (d.commands) state.commandsOld = false;
       return;
     case 'thinking_tokens':
       run.thinkingTokens = d.estimated_tokens ?? run.thinkingTokens;
@@ -2086,8 +2088,13 @@ function controlResponse(state, resp) {
   const reloaded = asked === 'reload_plugins';
   if (reloaded && Array.isArray(r.plugins)) state.session.plugins = r.plugins;
   if (Array.isArray(r.models)) state.models = r.models;
-  if (Array.isArray(r.commands) && (reloaded || !state.commands.length))
+  // A hello's list is taken where none is known, or the one known is another Claude
+  // Code's (`commandsOld`): not over what this one said later (`commands_changed`; a log
+  // that starts over has both lines, each once).
+  if (Array.isArray(r.commands) && (reloaded || !state.commands.length || state.commandsOld)) {
     state.commands = r.commands;
+    state.commandsOld = false;
+  }
   if (Array.isArray(r.available_output_styles))
     state.outputStyles = r.available_output_styles;
   if (r.account) state.session.account = r.account;
@@ -2282,6 +2289,9 @@ function fromBridge(state, d, at) {
       run.state = 'starting';
       run.said = null; // (another Claude Code: it has said nothing of its state yet)
       run.spawnedAt = at; // a sheet that waited for a running Claude Code asks again
+      // The "/" list is the Claude Code's before this one until this one names its own
+      // (/restart: skills and plugins are read anew).
+      state.commandsOld = true;
       state.settled = {}; // (its daemon may count its requests from the start again)
       run.untrusted = null;
       run.untrustedRoot = null;
@@ -2560,10 +2570,12 @@ const ENDED = 20; // of what ended, so many are listed: the newest
 const runs = status => !status || status === 'running' || status === 'pending';
 
 // Whether an agent's call has begun. One still being written, one that waits (for its
-// turn, or for the person's word on its card) and one that was refused did nothing yet:
-// no work to list.
+// turn, or for the person's word on its card), one that was refused and one that Claude
+// Code says was not run (`denied`: cancelled, or interrupted before it began) did
+// nothing yet: no work to list.
 const begun = row =>
   row.state !== 'denied' &&
+  !row.denied &&
   (Boolean(row.result) ||
     Boolean(row.task) ||
     !(row.state === 'streaming' || row.state === 'asking' || waiting(row)));
@@ -2580,8 +2592,18 @@ function agentEntry(row, id) {
   const running = detached
     ? Boolean(task) && runs(task.status)
     : !row.result && (row.state === 'running' || row.state === 'pending');
+  // Cut short (its turn was stopped, or its process ended): "stopped" where something
+  // shows that it ran, a task or a step of its own. With neither there is no telling
+  // (the call may have been cut while it was written or waited): the word its row has.
+  const ran = Boolean(task) || (row.children ?? []).length > 0;
   const ended =
-    row.state === 'error' ? 'failed' : row.state === 'done' ? 'completed' : 'stopped';
+    row.state === 'error'
+      ? 'failed'
+      : row.state === 'done'
+        ? 'completed'
+        : ran
+          ? 'stopped'
+          : 'interrupted';
   return {
     ...(task ?? {}),
     id,
@@ -2606,13 +2628,16 @@ function agentEntry(row, id) {
 
 // What is background work, for everything that shows it: the list of "Background work",
 // the count in the pane's header, the line of the Conversation sheet. Running first: what
-// runs in the background (the conversation's own: `ownBackground`), then the agents
+// runs in the background (the conversation's own: `ownBackground`; then what works
+// outside Claude Code, `elsewhere`: shown as running, as Claude Code asks of an
+// `off_host` task, though nothing waits for it), then the agents
 // Claude waits for; then what ended, newest first (background work of this session, and
 // the conversation's agents). An agent's entry has the call that started it (`row`): the
 // sheet shows the agent's steps from it. { list, unlisted, running }: `running`, the
 // entries of the list that run; `unlisted`, how many older ones that ended are left out.
 export function tasksShown(state) {
-  const live = ownBackground(state).map(b => {
+  const elsewhere = (state.background ?? []).filter(task => task?.off_host && !task.ambient);
+  const live = [...ownBackground(state), ...elsewhere].map(b => {
     const known = state.tasks.get(b.task_id) ?? {};
     return {
       ...known,
@@ -2621,6 +2646,7 @@ export function tasksShown(state) {
       kind: b.task_type ?? known.kind ?? null,
       agent: b.subagent_type ?? null,
       live: true,
+      ...(b.off_host ? { elsewhere: true } : {}),
       row: (known.toolId && state.tools.get(known.toolId)) || null,
     };
   });

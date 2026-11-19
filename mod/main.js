@@ -34,7 +34,7 @@ import {
   window as appWindow,
 } from 'herdr';
 
-import { Agent } from './agent.js';
+import { Agent, Caretaker } from './agent.js';
 import { byAge, standIns } from './agentlists.js';
 import { Asks, askCard } from './asks.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
@@ -48,7 +48,7 @@ import {
   findMark,
   findProbe,
 } from './findbar.js';
-import { baseName, cost, duration, homeOf, modelName, oneLine, shortPath, tokens } from './format.js';
+import { baseName, cost, duration, homeOf, modelName, oneLine, shortPath, tokens, unhidden } from './format.js';
 import { startFolder } from './input.js';
 import { fileTarget } from './markdown.js';
 import { authCard } from './notes.js';
@@ -141,28 +141,83 @@ export async function sweepCopies(folder, now = Date.now()) {
 export default class MyClaude extends View {
   init(_props, cx) {
     const given = props() ?? {};
-    this.ready = false;
-    this.perf = { apply: 0, render: 0, worst: 0, frames: 0 };
-    this.p = given;
-    this.key = 'mc-new';
-    this.open = new Opens();
+    // Every field of the pane is made here, with what it holds: none appears later.
+    // -- who it is, and what it is made of
+    this.ready = false; // started: it has its session, its box and its place among Herdr's agents (`start`)
+    this.p = given; // who it is: { slot, cwd, machine, opts, resume, tab, fixture, shown, font } (`identity`)
+    this.slot = null; // its conversation's name on Claude's machine (from `start` on)
+    this.key = 'mc-new'; // what the ids of its elements begin with: "mc-<slot>"
+    this.session = null; // the conversation: its daemon, its log and the state read from it (transport.js)
+    this.composer = null; // the box (composer.js)
+    this.agent = null; // the pane's place among Herdr's agents (agent.js)
+    this.care = null; // until it starts: what speaks for the stand-ins of panes that do not run (agent.js `Caretaker`)
+    this.seenAt = 0; // when a pane that has not started was last drawn (`seen`)
+    this.seenTab = null; // …and the tab it took for its own in that frame
+    this.tabGuess = null; // the tab a pane with a slot of its own may be in, to be seen twice: { tab, at }
+    this.copies = null; // how many panes of the mod the app had at the clock's last look
+    // -- how the conversation is drawn
+    this.perf = { apply: 0, render: 0, worst: 0, frames: 0 }; // ms the last change and the last frame took; the slowest frame; frames
+    this.open = new Opens(); // what is unfolded or folded by hand, and how far a block is paged, by its id
+    this.allOpen = false; // every call and thought unfolded (Ctrl+O)
     this.rows = new Rows(this, BUDGET_MS); // the rows' own views
-    this.cache = new Map();
+    this.cache = new Map(); // what a row worked out to draw itself, until the folder or the home changes
     this.tall = new Map(); // how tall the layout made a page of a long block (transcript.js `inPages`)
     this.pictures = new Map(); // what is known of each picture on Claude's machine, by its path (`imagePath`)
-    this.copied = null;
+    this.pictured = null; // the last message with pictures that later frames were asked for (`refreshSoon`)
+    this.budget = null; // while rows are worked out: what they may still draw (transcript.js `Budget`)
+    this.copied = null; // the copy button that says "Copied" for a moment, by its id
     this.quote = new Quote(this); // what was copied from a message, and the button for it (quote.js)
+    this.find = null; // the find bar while it is open: { query, stops, at, now, busy, … } (findbar.js)
+    this.findInput = null; // its field, made when it first opens
+    this.goal = null; // a row being brought into view with no find bar open, until it is there (findbar.js `bringRow`)
     this.pos = new Scroll(); // which rows are drawn and whether the view follows the end
-    this.scroll = ScrollHandle.new();
+    this.scroll = ScrollHandle.new(); // the kit's handle on the list of rows
     this.taskScroll = ScrollHandle.new(); // of the list in "Background work" (sheets.js)
-    this.size = { width: 0, height: 0 };
-    this.error = null;
+    this.size = { width: 0, height: 0 }; // of the pane, as the layout last said
+    this.viewH = null; // how tall the room for the rows is
+    this.underH = null; // how tall the card, the lists and the box are together (asks.js `spare`)
+    this.viewBox = null; // where on screen the room for the rows is (`pointed`)
+    this.t = null; // the theme's colours, as of the last frame
+    this.font = null; // the font for code, as of the last frame
+    this.prose = null; // the font for prose when the person chose one, as of the last frame
+    this.drawnCwd = undefined; // the folder the rows were last drawn for (undefined: no frame yet)
+    this.home = null; // …and the home on Claude's machine they were drawn for
+    this.lastRender = 0; // when the last frame began
+    this.framing = false; // a frame began and has not come to its last line (the 250 ms clock)
+    this.cutFrames = 0; // how many frames in a row the kit cut short
+    this.lean = 0; // how many times over a frame draws half as much of rows that have no view yet
+    this.cutSpan = null; // which rows the frames that ran out of time were to draw…
+    this.cutFrom = Infinity; // …and the earliest row one of them reached
+    this.refreshes = []; // when frames are still to come by themselves, ms from the first (`refreshSoon`)
+    this.refreshAt = 0; // …and how far along those the 250 ms clock is
+    this.trace = null; // the last frames, once the `stats` command asked for them
+    // -- what stands over the conversation
+    this.failed = null; // the line above the box: { text, spawnedAt, since, stays } (`error`)
     this.nowAsked = new Set(); // the waiting messages Send now was asked for, until the turn takes them
+    this.nowGoing = false; // Send now is being asked of Claude Code
+    this.sends = null; // the last send a command made from the box: the next waits for it (`inTurn`)
     this.sheet = null; // what covers the transcript: { what, …its own state } (sheet.js)
     this.kept = {}; // what each sheet keeps from one opening to the next, by its name
-    this.lastRender = 0;
-    this.alert = null;
-    this.was = { busy: false, ask: null };
+    this.escAt = 0; // when Esc was last pressed with nothing to stop (twice: back in time)
+    this.letGo = null; // when each key was last let go, by the key (asks.js `repeat`)
+    this.trustAsked = null; // the folder the trust question was last asked for by itself
+    // -- what it tells the person and Herdr
+    this.alert = null; // what to ring for unless somebody looks within a moment: { kind, at }
+    this.was = { busy: false, ask: null }; // how the conversation stood at the last change
+    this.unseenDone = false; // a turn ended while nobody looked
+    this.published = undefined; // the word last said of the pane to Herdr (undefined: none, say it again)
+    this.held = []; // notifications asked for later, until they are due
+    this.toasted = 0; // how many of the conversation's notifications were dealt with
+    this.statusDue = false; // the status line is to be asked for again by the clock
+    this.statusAsked = 0; // when the person's status line was last asked for
+    this.statusContext = null; // …and for which fill of the context
+    this.statusPlace = null; // …folder, branch and model
+    this.warmed = false; // the folder's file list was read ahead of the first "@"
+    // -- what its clock keeps
+    this.thawAsked = 0; // when a daemon found stopped was last asked whether it goes on
+    this.kicks = []; // the read loops that were replaced: { at, why, polls }
+    this.lookedAt = 0; // when a conversation that sleeps was last asked about, or was last awake
+    this.askedToDraw = 0; // when a sleeping pane last asked for a frame, to learn whether it is in view
     this.keyboard = new Keyboard(this, cx); // where the keyboard is (keyboard.js)
     this.asks = new Asks(this); // the cards of what Claude waits on (asks.js)
     takeOver(); // what this copy's view of the old storage has (kept.js)
@@ -174,6 +229,10 @@ export default class MyClaude extends View {
       // that is while it is on screen: a copy that is not shown (another tab, or every
       // copy after the mod's files were saved) waits for its first frame. Once it knows,
       // the looking ends.
+      // While it waits it has its clock all the same, drawn or not: it speaks for the
+      // stand-ins of panes that do not run (agent.js `Caretaker`), until it runs itself.
+      this.care = new Caretaker();
+      const tend = cx.timer.every(1000, () => (this.care ? this.care.tick() : tend.cancel()));
       const look = cx.timer.every(120, cx => {
         if (this.ready || !this.seen || Date.now() - this.seen > 400) return;
         // Another tab is shown by now than at the frame (two quick tab keys after the app
@@ -200,6 +259,8 @@ export default class MyClaude extends View {
   }
 
   start(p, cx) {
+    this.care?.close(); // (an Agent of its own from here on)
+    this.care = null;
     this.p = p;
     sweepPictures();
     if (p.shown) this.pos.rows(p.shown);
@@ -261,88 +322,120 @@ export default class MyClaude extends View {
         }
       }
     });
-    // The working line's clock, and alerts for a pane nobody is looking at.
-    cx.timer.every(1000, cx => {
-      if (this.alert && Date.now() - this.alert.at > 900) this.fireAlert();
-      // Notifications asked for later are raised when due. One meant for a person who is
-      // away ("until back") is dropped when they came back first, or are here when it is due.
-      const looking = this.looking();
-      for (const toast of this.held ?? []) {
-        if (toast.untilBack && !looking) toast.away = true;
-        else if (toast.untilBack && (toast.away || toast.due <= Date.now())) toast.cancelled = true;
-        if (toast.due <= Date.now()) this.raise(toast);
-      }
-      if (this.held?.length) this.held = this.held.filter(x => !x.cancelled && x.due > Date.now());
-      this.session.tick();
-      // A process that was found stopped is asked now and then whether it goes on.
-      if (this.session.frozen && Date.now() - (this.thawAsked ?? 0) >= 10000) {
-        this.thawAsked = Date.now();
-        cx.spawn(async cx => {
-          if (await this.session.thawed()) cx.notify();
-        });
-      }
-      this.agent.tick(true);
-      // The keyboard is handed on from the stand-in in every frame of the pane. Where no
-      // frame comes it is handed on here: with a pane zoomed, a jump to the agent zooms
-      // the stand-in in this pane's place, and what is typed would go to its terminal.
-      this.agent.keys.frame(cx);
-      this.session.renew();
-      this.composer.saveDraft();
-      // A pane opened with a slot of its own learns its tab the first time it is on
-      // screen: the tab being shown is the one it is drawn in. Not at the first look:
-      // drawn up to a second and a half ago, the pane may be in the tab that was shown
-      // before this one (and would hold another pane's tab for good). It asks to be
-      // drawn, which happens only where it is shown, and takes the tab at the next look
-      // when that frame came and the same tab is still shown.
-      if (this.p && !this.p.tab && !this.p.fixture && Date.now() - this.lastRender < 1500) {
-        const shown = spaces().find(x => x.active)?.tabs.find(t => t.active)?.id ?? null;
-        if (shown && panes().some(x => x.mod === MOD && x.tab === shown)) {
-          const guess = this.tabGuess;
-          const now = Date.now();
-          if (guess?.tab === shown && this.lastRender >= guess.at && now - guess.at < 1500) this.tabIs(shown);
-          else {
-            this.tabGuess = { tab: shown, at: now };
-            cx.notify();
-          }
-        }
-      }
-      // Looked at again: what finished unseen is not news any more.
-      if (this.unseenDone && looking) this.unseenDone = false;
-      // (Said every second: who speaks for the pane, itself or its stand-in, changes
-      // without a word from the log.)
-      this.publish(this.standing());
-      if (this.statusDue) this.refreshStatusLine();
-      // A read loop that went silent is replaced by a new one, from where it stopped. So
-      // is one whose calls the app just cancelled: it does that to every copy of a mod
-      // when one of them closes.
-      const copies = panes().filter(x => x.mod === MOD).length;
-      const fewer = copies < (this.copies ?? copies);
-      this.copies = copies;
-      const why = fewer ? 'a copy closed' : this.session.stall();
-      // (A sleeping conversation has no loop to lose: it waits for a message.)
-      if (!this.p.fixture && why && this.session.link !== 'stopped') {
-        const polls = this.session.polls;
-        const before = this.kicks?.[this.kicks.length - 1];
-        // Replaced for silence, and again with not one read answered in between: no call
-        // was lost, the far side stopped answering without failing (an ssh that hangs).
-        // The hung call fails at its own deadline, later than this and in a loop nobody
-        // listens to any more: it is said here. The new loop finds out when the link is back.
-        if (why === 'silent' && before?.why === 'silent' && before.polls === polls) {
-          this.session.link = 'offline';
-          this.session.error = `no answer from ${this.p.machine ?? "Claude's machine"}`;
+    cx.timer.every(1000, cx => this.everySecond(cx));
+  }
+
+  // What the pane's clock does each second, drawn or not: one thing after the other,
+  // each under its name.
+  everySecond(cx) {
+    this.ringDue();
+    const looking = this.looking();
+    this.raiseHeld(looking);
+    this.session.tick();
+    this.askThawed(cx);
+    this.agent.tick(true);
+    // The keyboard is handed on from the stand-in in every frame of the pane. Where no
+    // frame comes it is handed on here: with a pane zoomed, a jump to the agent zooms
+    // the stand-in in this pane's place, and what is typed would go to its terminal.
+    this.agent.keys.frame(cx);
+    this.session.renew();
+    this.composer.saveDraft();
+    this.learnTab(cx);
+    this.seenAgain(looking);
+    // (Said every second: who speaks for the pane, itself or its stand-in, changes
+    // without a word from the log.)
+    this.publish(this.standing());
+    if (this.statusDue) this.refreshStatusLine();
+    this.watchLoop(cx);
+    if (!this.p.fixture) this.lookAgain(looking, cx);
+    if (this.sheet) sheetTick(this, cx);
+    this.countSeconds(cx);
+  }
+
+  // Whoever is to be rung for had a moment to look first (`changed` notes the alert).
+  ringDue() {
+    if (this.alert && Date.now() - this.alert.at > 900) this.fireAlert();
+  }
+
+  // Notifications asked for later are raised when due. One meant for a person who is
+  // away ("until back") is dropped when they came back first, or are here when it is due.
+  raiseHeld(looking) {
+    for (const toast of this.held ?? []) {
+      if (toast.untilBack && !looking) toast.away = true;
+      else if (toast.untilBack && (toast.away || toast.due <= Date.now())) toast.cancelled = true;
+      if (toast.due <= Date.now()) this.raise(toast);
+    }
+    if (this.held?.length) this.held = this.held.filter(x => !x.cancelled && x.due > Date.now());
+  }
+
+  // A process that was found stopped is asked now and then whether it goes on.
+  askThawed(cx) {
+    if (this.session.frozen && Date.now() - (this.thawAsked ?? 0) >= 10000) {
+      this.thawAsked = Date.now();
+      cx.spawn(async cx => {
+        if (await this.session.thawed()) cx.notify();
+      });
+    }
+  }
+
+  // A pane opened with a slot of its own learns its tab the first time it is on
+  // screen: the tab being shown is the one it is drawn in. Not at the first look:
+  // drawn up to a second and a half ago, the pane may be in the tab that was shown
+  // before this one (and would hold another pane's tab for good). It asks to be
+  // drawn, which happens only where it is shown, and takes the tab at the next look
+  // when that frame came and the same tab is still shown.
+  learnTab(cx) {
+    if (this.p && !this.p.tab && !this.p.fixture && Date.now() - this.lastRender < 1500) {
+      const shown = spaces().find(x => x.active)?.tabs.find(t => t.active)?.id ?? null;
+      if (shown && panes().some(x => x.mod === MOD && x.tab === shown)) {
+        const guess = this.tabGuess;
+        const now = Date.now();
+        if (guess?.tab === shown && this.lastRender >= guess.at && now - guess.at < 1500) this.tabIs(shown);
+        else {
+          this.tabGuess = { tab: shown, at: now };
           cx.notify();
         }
-        (this.kicks ??= []).push({ at: Date.now(), why, polls });
-        if (this.kicks.length > 20) this.kicks.shift();
-        this.session.lastPollAt = Date.now();
-        cx.spawn(async cx => this.session.run(cx));
       }
-      if (!this.p.fixture) this.lookAgain(looking, cx);
-      if (this.sheet) sheetTick(this, cx);
-      // The working line counts the seconds. While a card waits it is not drawn (a card
-      // left overnight redrew the pane 3,600 times an hour).
-      if (isBusy(this.session.state) && !this.session.state.asks.length) cx.notify();
-    });
+    }
+  }
+
+  // Looked at again: what finished unseen is not news any more.
+  seenAgain(looking) {
+    if (this.unseenDone && looking) this.unseenDone = false;
+  }
+
+  // A read loop that went silent is replaced by a new one, from where it stopped. So
+  // is one whose calls the app just cancelled: it does that to every copy of a mod
+  // when one of them closes.
+  watchLoop(cx) {
+    const copies = panes().filter(x => x.mod === MOD).length;
+    const fewer = copies < (this.copies ?? copies);
+    this.copies = copies;
+    const why = fewer ? 'a copy closed' : this.session.stall();
+    // (A sleeping conversation has no loop to lose: it waits for a message.)
+    if (!this.p.fixture && why && this.session.link !== 'stopped') {
+      const polls = this.session.polls;
+      const before = this.kicks?.[this.kicks.length - 1];
+      // Replaced for silence, and again with not one read answered in between: no call
+      // was lost, the far side stopped answering without failing (an ssh that hangs).
+      // The hung call fails at its own deadline, later than this and in a loop nobody
+      // listens to any more: it is said here. The new loop finds out when the link is back.
+      if (why === 'silent' && before?.why === 'silent' && before.polls === polls) {
+        this.session.link = 'offline';
+        this.session.error = `no answer from ${this.p.machine ?? "Claude's machine"}`;
+        cx.notify();
+      }
+      (this.kicks ??= []).push({ at: Date.now(), why, polls });
+      if (this.kicks.length > 20) this.kicks.shift();
+      this.session.lastPollAt = Date.now();
+      cx.spawn(async cx => this.session.run(cx));
+    }
+  }
+
+  // The working line counts the seconds. While a card waits it is not drawn (a card
+  // left overnight redrew the pane 3,600 times an hour).
+  countSeconds(cx) {
+    if (isBusy(this.session.state) && !this.session.state.asks.length) cx.notify();
   }
 
   // Who this pane is. Props say it best ({ slot, cwd, machine }). A pane opened with none
@@ -422,6 +515,8 @@ export default class MyClaude extends View {
   async close(cx) {
     this.rows.drop();
     this.keyboard.close();
+    this.care?.close();
+    this.care = null;
     if (!this.session) return;
     this.composer?.saveDraft();
     this.session.close();
@@ -516,9 +611,13 @@ export default class MyClaude extends View {
   }
 
   // A command that is Claude Code's own to do, sent as typed. `failed`: how the line
-  // begins when it did not get there.
-  say(text, cx, failed = 'Not sent') {
-    return this.attempt(failed, () => this.session.user({ text }), cx);
+  // begins when it did not get there. `person`: he ran it himself (Enter in the box on
+  // the command, a pick in the pane's own list or control): it goes as his own, as his
+  // messages do (transport.js `post`). What a command ran is nobody's. (Marked or not, one
+  // that waits behind a turn makes the Send now of any other message a Stop: Claude Code
+  // takes only a person's plain messages into a running turn, no command. Seen live.)
+  say(text, cx, { failed = 'Not sent', person = false } = {}) {
+    return this.attempt(failed, () => this.session.user({ text, person }), cx);
   }
 
   // The folder Claude works in: where the session says it is now, else where the pane
@@ -1093,9 +1192,10 @@ export default class MyClaude extends View {
   }
 
   // One of the pane's own slash commands (commands.js), by its name or an alias.
-  async runLocal(name, args, cx) {
+  // `who`: { person: true } when the person ran it himself, from the box (see `say`).
+  async runLocal(name, args, cx, who = {}) {
     this.error = null;
-    await commandNamed(name)?.run(this, args ?? '', cx);
+    await commandNamed(name)?.run(this, args ?? '', cx, who);
     cx.notify();
   }
 
@@ -1146,16 +1246,20 @@ export default class MyClaude extends View {
       );
       const r = reply.result ?? {};
       if (r.status === 'needs_trust') {
-        openSheet(this, 'trust', { path, directory: r.directory, root: r.trust_root ?? null }, cx);
+        // The answer took its time: the question takes the keyboard only while it is
+        // still in this pane (the person may be in a terminal by now).
+        const state = { path, directory: r.directory, root: r.trust_root ?? null };
+        openSheet(this, 'trust', { ...state, keyboard: this.hasKeyboard() }, cx);
         // (Asked for with an Enter in the box, which may still be down: as in `askTrust`.)
         this.asks.pressed('enter', false);
       } else if (r.status !== 'ok' && !reply.recorded)
         this.error = r.message ?? `Not moved: ${r.reason ?? r.status ?? 'no answer'}`;
       else {
-        // Paths on tool rows are shown relative to the folder.
+        // Paths on tool rows are shown relative to the folder. (The keyboard is in the
+        // box since the command's Enter, or since the question closed: after the answer
+        // it is taken from nowhere, as after /resume.)
         this.cache.clear();
         this.sticky();
-        this.composer.focus();
       }
     }, cx);
   }
@@ -1184,15 +1288,16 @@ export default class MyClaude extends View {
 
   // A message is on its way to Claude: true when the folder still waits for the person's
   // word (the daemon takes no message until then), and the question is on screen again.
-  // An Enter in the box is the person's own, so the question takes the keyboard from it;
-  // a `send` that came as a command while they type elsewhere only shows it.
-  askTrust(cx) {
+  // `person`: he pressed for the message himself (composer.js `submit`): the question
+  // takes the keyboard for that press, as a card would. A `send` that came as a command
+  // only shows it, wherever the keyboard is: with it in this pane's box, the Enter he
+  // was about to press for his own words would have been the question's "yes".
+  askTrust(cx, person = false) {
     const folder = this.session.state.run.untrusted;
     if (!folder || this.p.fixture) return false;
-    const typed = this.keyboard.where() === 'box';
-    this.trustQuestion(folder, cx, typed);
-    // That Enter may still be down: its repeats are not the answer (asks.js `repeat`).
-    if (typed) this.asks.pressed('enter', false);
+    this.trustQuestion(folder, cx, person);
+    // His Enter may still be down: its repeats are not the answer (asks.js `repeat`).
+    if (person) this.asks.pressed('enter', false);
     return true;
   }
 
@@ -1208,9 +1313,10 @@ export default class MyClaude extends View {
       () => this.session.send({ op: 'trust', cwd: ask.root ?? ask.directory }, 60000),
       cx
     );
-    // Not answered after all: the question is back, under the line that says why.
+    // Not answered after all: the question is back, under the line that says why. (With
+    // the keyboard while that is still in this pane: the answer took its time.)
     if (!sent && this.session.state.run.untrusted === ask.directory)
-      this.trustQuestion(ask.directory, cx, true);
+      this.trustQuestion(ask.directory, cx, this.hasKeyboard());
   }
 
   async addFolder(path, cx) {
@@ -1416,8 +1522,8 @@ export default class MyClaude extends View {
   // Effort is set as Claude Code's own command, so the conversation shows the change.
   // The level under the box follows the log (store.js reads the command once it ran):
   // one that was not sent leaves it as it was.
-  async setEffort(level, cx) {
-    await this.say(`/effort ${level}`, cx, 'Effort not changed');
+  async setEffort(level, cx, who = {}) {
+    await this.say(`/effort ${level}`, cx, { failed: 'Effort not changed', ...who });
   }
 
   async setModel(model, cx) {
@@ -1558,7 +1664,10 @@ export default class MyClaude extends View {
 
   header(t) {
     const s = this.session.state;
-    const folder = shortPath(this.cwd ?? '', null, s.session.home);
+    // (A folder's name and a branch's are the repository's words, not the person's: a
+    // character that does not show, or turns the ones after it around, is written out,
+    // as the folder question does.)
+    const folder = unhidden(shortPath(this.cwd ?? '', null, s.session.home));
     const title = s.session.title || baseName(folder) || folder || 'Claude';
     const link = this.session.link;
     const busy = isBusy(s);
@@ -1616,7 +1725,7 @@ export default class MyClaude extends View {
           .truncate()
           .text_color(t.dim)
           .child(
-            [this.p.machine, folder, s.session.branch ? `⎇ ${s.session.branch}` : null]
+            [this.p.machine, folder, s.session.branch ? `⎇ ${unhidden(s.session.branch)}` : null]
               .filter(Boolean)
               .join(' · ')
           )
@@ -2020,7 +2129,10 @@ export default class MyClaude extends View {
   emptyState(t) {
     const link = this.session.link;
     const s = this.session.state;
-    const starting = link === 'connecting' || s.run.state === 'starting';
+    // (A conversation that is in a terminal is not being started, whatever its daemon's
+    // first line left the state at: see `stoppedNote`.)
+    const starting =
+      link === 'connecting' || (s.run.state === 'starting' && !this.session.handedOff);
     const text =
       link === 'offline'
         ? 'Cannot reach Claude Code'
@@ -2033,7 +2145,7 @@ export default class MyClaude extends View {
         : s.history.loading
           ? 'Reading the conversation…'
           : this.cwd
-            ? shortPath(this.cwd, null, s.session.home)
+            ? unhidden(shortPath(this.cwd, null, s.session.home))
             : '';
     return v_flex()
       .w_full()
@@ -2108,7 +2220,12 @@ export default class MyClaude extends View {
               : "This conversation's process is stopped on Claude's machine: nothing reaches it until it is continued."
           )
         );
-    if (!exited && link !== 'stopped') return null;
+    // In a terminal: said for as long as the log says so, whatever the link is. A
+    // take-back while the terminal's Claude Code still runs leaves a daemon that starts
+    // none beside it and lives on: its log is read, nothing in it ended, and the line
+    // over the box was all that said why no message went.
+    const handedOff = this.session.handedOff;
+    if (!exited && link !== 'stopped' && !handedOff) return null;
     const code = s.run.exit?.code;
     const failed = exited && code !== 0 && code !== null && code !== undefined;
     const lines = failed ? (s.run.exit?.stderr ?? []).slice(-6) : [];
@@ -2120,7 +2237,7 @@ export default class MyClaude extends View {
         ? `Claude Code stopped (exit ${code})`
         : s.run.exit?.error
         ? `Claude Code did not start: ${s.run.exit.error}`
-        : this.session.handedOff
+        : handedOff
           ? `This conversation went to a terminal. ${BACK_BY_MESSAGE}`
           : 'This conversation is asleep. Send a message to wake it.';
     return v_flex()
@@ -2161,7 +2278,10 @@ export default class MyClaude extends View {
               .on_click((_e, cx) =>
                 cx.spawn(async cx =>
                   this.attempt('Could not start', async () => {
-                    if (exited && this.session.link === 'live')
+                    // A daemon that reads on is asked to start Claude Code: after its
+                    // end, or beside a terminal's (it says whether that one still
+                    // runs). With no daemon, one is started.
+                    if ((exited || handedOff) && this.session.link === 'live')
                       await this.session.restart({
                         resume: true,
                         reason: 'wake',
@@ -2171,9 +2291,7 @@ export default class MyClaude extends View {
                 )
               )
               .child(
-                div().child(
-                  failed ? 'Restart' : this.session.handedOff ? 'Continue here' : 'Wake'
-                )
+                div().child(failed ? 'Restart' : handedOff ? 'Continue here' : 'Wake')
               )
           )
       )

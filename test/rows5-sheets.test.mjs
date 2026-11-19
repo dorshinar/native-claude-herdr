@@ -159,11 +159,13 @@ test("4H6 what runs is one list: the background work that is the conversation's 
     },
   ]);
   const { list, running } = tasksShown(s.state);
-  assert.deepEqual(described(running), ['npm test', 'Look around']);
+  // (What works outside Claude Code is shown as running too, after the conversation's
+  // own: pane6-tasks.test.mjs. The session's furniture is not.)
+  assert.deepEqual(described(running), ['npm test', 'elsewhere', 'Look around']);
   assert.deepEqual(list, running);
   // The same rule as for what ends with the process.
   assert.deepEqual(
-    running.filter(x => x.live).map(x => x.id),
+    running.filter(x => x.live && !x.elsewhere).map(x => x.id),
     ownBackground(s.state).map(x => x.task_id)
   );
 });
@@ -248,7 +250,8 @@ test("4P6 /context says who set a window that is not the model's own, whoever it
     settings:
       "window set in your settings (autoCompactWindow), not the model's",
     env: "window set by an environment variable (CLAUDE_CODE_AUTO_COMPACT_WINDOW), not the model's",
-    clientdata: "window set by your organisation's settings, not the model's",
+    // (Claude Code's own name for where that one comes from is "server": 2.1.x.)
+    clientdata: "window set by Claude Code's server, not the model's",
     experiment: "window set by an experiment of Claude Code's, not the model's",
   };
   for (const [source, words] of Object.entries(SAID)) {

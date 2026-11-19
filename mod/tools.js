@@ -316,6 +316,46 @@ function searchSaid(text) {
   return { text: note < 0 ? rest : rest.slice(0, note), timedOut: rest !== text, paged: note >= 0 };
 }
 
+// What a web search answers Claude in words, where that is all there is of it (read back:
+// the result that came in a later turn, an agent's step): a first line with the query;
+// then, for each search the model made, its hits on one line as JSON ("Links: [{title,
+// url}, …]") or "No links found.", with what it wrote about them between; a reminder for
+// Claude at the end. { links, text, unread }: the hits, and the words between them; null
+// for any other text. A line that is not such a list (cut in its middle by the log, say)
+// stays in the words as it is written (`unread`: there was one). Read line by line: no
+// pattern runs over the text.
+const SEARCH_HEAD = 'Web search results for query: ';
+const SEARCH_LINKS = 'Links: ';
+const SEARCH_NONE = 'No links found.';
+const SEARCH_REMINDER = 'REMINDER: You MUST include the sources above';
+function searchAnswer(text) {
+  if (typeof text !== 'string' || !text.startsWith(SEARCH_HEAD)) return null;
+  const links = [];
+  const kept = [];
+  let unread = false;
+  for (const line of text.split('\n').slice(1)) {
+    if (line.startsWith(SEARCH_LINKS)) {
+      let hits = null;
+      try {
+        hits = JSON.parse(line.slice(SEARCH_LINKS.length));
+      } catch {
+        hits = null;
+      }
+      if (Array.isArray(hits) && hits.every(hit => typeof hit?.url === 'string' && hit.url)) {
+        for (const hit of hits)
+          links.push({ title: typeof hit.title === 'string' && hit.title ? hit.title : hit.url, url: hit.url });
+        continue;
+      }
+      unread = true;
+    }
+    if (line === SEARCH_NONE || line.startsWith(SEARCH_REMINDER)) continue;
+    // (One empty line between what is left, as there was between the parts.)
+    if (!line.trim() && !(kept.at(-1) ?? '').trim()) continue;
+    kept.push(line);
+  }
+  return { links, text: kept.join('\n').trim(), unread };
+}
+
 function foundCount(count, word, many, { cut, total, over, timedOut } = {}) {
   const all = plural(count, word, many);
   const said = !cut
@@ -665,14 +705,21 @@ function describeCall(row, cwd, home) {
           for (const hit of objects(r?.content))
             if (hit.url) hits.push({ title: hit.title || hit.url, url: hit.url });
       }
+      // With no such answer, the words Claude was given say the same: read from them.
+      const heard = s ? null : searchAnswer(text);
+      if (heard) hits.push(...heard.links);
       return {
         ...base,
         title: 'Search',
         detail: input.query ?? s?.query ?? '',
-        meta: hits.length ? plural(hits.length, 'result') : row.result && s ? 'no results' : '',
+        meta: hits.length
+          ? plural(hits.length, 'result')
+          : row.result && (s || (heard && !heard.unread))
+            ? 'no results'
+            : '',
         body: hits.length ? 'links' : 'text',
         links: hits,
-        text: s ? said.join('\n\n') : text,
+        text: s ? said.join('\n\n') : heard ? heard.text : text,
       };
     }
     case 'Task':

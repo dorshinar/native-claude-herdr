@@ -612,7 +612,7 @@ test("the pane's clock replaces a loop that went silent, once", async () => {
   await until('it reads on', () => open.length === 1);
   cx.elapse(24000);
   await settled();
-  assert.equal(v.kicks, undefined);
+  assert.deepEqual(v.kicks, []);
   assert.equal(open.length, 1);
   // The read never comes back (the app dropped the call): at the next second a new loop.
   cx.elapse(1000);
@@ -668,7 +668,7 @@ test('a copy of the mod that closes takes the pending calls with it: the loop st
     await until('it reads on', () => open.length === 1);
     cx.elapse(3000);
     await settled();
-    assert.equal(v.kicks, undefined);
+    assert.deepEqual(v.kicks, []);
     copies(1);
     cx.elapse(1000);
     await until('a new loop reads', () => open.length === 2);
@@ -705,7 +705,7 @@ test('a copy closing, or silence, starts no sleeping conversation', async () => 
     cx.elapse(120000);
     await settled();
     assert.deepEqual(asked(), before);
-    assert.equal(v.kicks, undefined);
+    assert.deepEqual(v.kicks, []);
     assert.equal(v.session.link, 'stopped');
     assert.deepEqual(open, []);
     v.session.close();
@@ -1408,7 +1408,7 @@ test('a read of the past is not taken for silence: it has until its own deadline
   v.session.run(cx);
   await until('the first read is asked', () => far.tails.length === 1);
   await pass(cx, 30000);
-  assert.equal(v.kicks, undefined, 'no loop was replaced');
+  assert.deepEqual(v.kicks, [], 'no loop was replaced');
   assert.equal(far.tails.length, 1);
   assert.equal(v.session.link, 'live');
   first(piece(0, [INIT, WORKING, said('one')], { more: true }));
@@ -1417,7 +1417,7 @@ test('a read of the past is not taken for silence: it has until its own deadline
   // typed meanwhile shows only when the reading is level, and is no sign of deafness.
   v.session.outbox.push({ uuid: 'typed-meanwhile', text: 'hello', at: Date.now() });
   await pass(cx, 40000);
-  assert.equal(v.kicks, undefined, 'no loop was replaced');
+  assert.deepEqual(v.kicks, [], 'no loop was replaced');
   assert.equal(later.length, 1);
   assert.equal(v.session.link, 'live');
   later[0].answer(piece(later[0].offset, [said('two')]));

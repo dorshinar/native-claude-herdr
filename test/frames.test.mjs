@@ -129,11 +129,13 @@ test('frames: a pane opened without props stops looking for its tab once it has 
   const cx = context();
   const v = new MyClaude();
   v.init({}, cx);
-  assert.deepEqual(cx.every(), [120]);
+  // (Beside the look, the clock by which it speaks for other panes' stand-ins while it
+  // waits: pane6-agent-pane.test.mjs.)
+  assert.deepEqual(cx.every().sort((a, b) => a - b), [120, 1000]);
   // Not on screen yet: it goes on looking.
   cx.elapse(1000);
   assert.equal(v.ready, false);
-  assert.deepEqual(cx.every(), [120]);
+  assert.deepEqual(cx.every().sort((a, b) => a - b), [120, 1000]);
   v.render(cx);
   cx.elapse(120);
   assert.equal(v.ready, true);

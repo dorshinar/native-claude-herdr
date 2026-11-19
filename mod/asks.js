@@ -52,6 +52,15 @@ const SCOPES = {
   localSettings: 'in this project (local)',
   session: 'this conversation',
 };
+// A place the pane has no words for (Claude Code's own list is longer than these four)
+// is said by the name Claude Code gave it, written out as any text of a card and cut:
+// it was said as "in this project (local)", whatever it was. One with no name is said so.
+const PLACE = 40;
+function placeNamed(destination) {
+  if (typeof destination !== 'string' || !destination) return 'in a place Claude Code did not name';
+  const name = unhidden(destination).replace(/\r?\n/g, '\\n');
+  return name.length > PLACE ? `${name.slice(0, PLACE)}…` : name;
+}
 
 // What "don't ask again" would do, in words: [{ scope, what }], one for each place its
 // parts go to, the widest first. (The first part's place was said for all: a rule for
@@ -72,10 +81,14 @@ function suggestionLabel(suggestions) {
     else if (s.type === 'setMode')
       parts.push(s.mode === 'acceptEdits' ? 'all edits' : `mode ${s.mode}`);
     else for (const dir of s.directories ?? []) parts.push(`files in ${dir}`);
-    const scope = SCOPES[s.destination] ?? SCOPES.localSettings;
+    const scope = Object.hasOwn(SCOPES, s.destination)
+      ? SCOPES[s.destination]
+      : placeNamed(s.destination);
     said.set(scope, [...(said.get(scope) ?? []), ...parts]);
   }
-  return Object.values(SCOPES)
+  // (A place without words comes first: nothing says it is not the widest.)
+  const known = Object.values(SCOPES);
+  return [...[...said.keys()].filter(scope => !known.includes(scope)), ...known]
     .filter(scope => said.get(scope)?.length)
     .map(scope => ({
       scope,
@@ -461,7 +474,8 @@ function formCard(v, ask) {
             .text_right()
             .text_size(SIZE.tiny)
             .text_color(t.dim)
-            .child('enter sends · esc cancels')
+            // (Enter sends the form from one of its fields, and from nowhere else.)
+            .child(v.asks.inField(ask) ? 'enter sends · esc cancels' : 'esc cancels')
         ),
     ].filter(Boolean)
   );
@@ -1639,8 +1653,12 @@ export class Asks {
   // Whether the card has the keyboard: the card itself, or a field of its form. By what
   // the pane draws by (keyboard.js `place`).
   has(ask) {
+    return this.v.keyboard.place() === 'card' || this.inField(ask);
+  }
+
+  // Whether a field of the card's form has the keyboard.
+  inField(ask) {
     const keyboard = this.v.keyboard;
-    if (keyboard.place() === 'card') return true;
     return [...(this.held.get(ask.id)?.inputs.values() ?? [])].some(input => keyboard.holds(input));
   }
 
@@ -1694,8 +1712,13 @@ export class Asks {
         if (!this.fresh(ask)) cx.spawn(async cx => this.submitForm(ask, cx));
       });
       // While a field has the keyboard, the pane must not take its keys for the box. It
-      // is drawn while its card is the one on show.
-      this.v.keyboard.field(input, { drawn: () => this.session.state.asks[0]?.id === ask.id });
+      // is drawn while its card is the one on show. (The card says "enter sends" while
+      // the keyboard is in a field: drawn again when it comes and goes.)
+      this.v.keyboard.field(input, {
+        drawn: () => this.session.state.asks[0]?.id === ask.id,
+        took: cx => cx.notify(),
+        lost: cx => cx.notify(),
+      });
       input.on('change', (_e, cx) => {
         if (st.error) {
           st.error = null;

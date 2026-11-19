@@ -617,8 +617,8 @@ Upgrade from his build, tried in the sandbox before the install (daemons started
 The install itself waits for the agent and robustness reviewers of pass 4 (both asked about this install), then for his conversations to rest.
 
 ## Left by the tidy fixer, wave 3 (tidy4, merged: 3H1 3N3 3H2 3P2b 3H5 3H7 3Y5 3J1 3P1, 3H10's rest; new mod/keyboard.js; node 1006, python 307; seen by me in new panes: a digit in the box is text, Ctrl+G takes the keyboard to the card, 1 answers it; a typed prompt streamed to its end)
-[ ] 4L1 after a take-back refused because the terminal's Claude Code still runs, the "went to a terminal" note is not drawn; only the error line says it
-[ ] 4L2 the Background work steps and the links list are not pagedBlocks (their paging is still by hand)
+[x] 4L1 (pane6) after a take-back refused because the terminal's Claude Code still runs, the "went to a terminal" note is not drawn; only the error line says it
+[x] 4L2 (pane6: the links list; the steps are 4U2) the Background work steps and the links list are not pagedBlocks (their paging is still by hand)
 [x] 4L3 the read-only file viewer is not a registered field (keyboard.js does not know it has the keyboard)
 [x] 4L4 an answer arriving while the person is in a terminal still pulls the keyboard to the next card
 Facts: a live `/terminal` starts Claude Code with the app's environment (start a sandbox with CLAUDE_CONFIG_DIR set before trying it); fixture panes share the slot `check` (drafts carry across fixture tabs) and never learn their tab (scripted `find:<text>` does nothing there); the pane's root hears a card's keys after the card, so a key taken on the card must stop propagation.
@@ -660,9 +660,9 @@ Sound: an old daemon truly at rest is replaced and the conversation read back; t
 [x] 4H5 self.env has three lazy inits and raw reads: bridge.py:2120, 3174, 3210; 2046, 3149, 3213; ran_in() (2376) is the stated owner and initialises nothing (3Q8 is the symptom) -> ran_in() initialises under a lock and is the only reader. Risk low
 [x] 4H6 "what is background work" is derived in the view: sheets.js:239-318 (taskList exported for tests only), unfiltered at 193, 282, 332; filtered in store.js:2337 for the chip (3E3 is the symptom) -> tasksShown beside ownBackground; the chip counts that list. Risk low
 [x] 4H7 (rows5b) a second budget mode forks the paging path: `strict` at transcript.js:88-98, 120, 140, 499, 1609, 1760, set as an ambient field on the pane (1776, 2076, rowviews.js:177); "budget" also names milliseconds (main.js:90) -> a Budget object with two policies; no third mode for 3E1. Risk medium
-[ ] 4H8 fields appear at first write: the view 43 of 67, Session 16 of 32, Composer 10; Session.phase is a stats string that stall() reads as state (transport.js:794); the Daemon lists its per-process fields twice (bridge.py:1932-1987, 2102-2119), busy_since (1961) is never read -> declare every field in the constructor; one fresh_process(); a flag beside phase. Risk low
+[x] 4H8 (pane6) fields appear at first write: the view 43 of 67, Session 16 of 32, Composer 10; Session.phase is a stats string that stall() reads as state (transport.js:794); the Daemon lists its per-process fields twice (bridge.py:1932-1987, 2102-2119), busy_since (1961) is never read -> declare every field in the constructor; one fresh_process(); a flag beside phase. Risk low
 [x] 4H9 a stand-in's block is written twice: agent.js:477-481, 505-520; agentabsent.js:206-222 (standFor checks the layout three awaits before its write) -> one placeBlock() with the check inside. Risk low to medium
-[ ] 4H10 (rows5b did: the paging lines and the end line built once, `focusSoon` at six of the seven places; screens.js:261 only focuses later) leftovers: bridge.py:3246 beside starts(); main.js:2238 and 2265 (`end` built twice), 2124-2146 and 2212-2234; agentkeys.js:103-109, 115-121 (one timer twice); agent.js:810-824 (pass-throughs); "focus now and in 40 ms" seven times (asks.js:330, findbar.js:112, 483, composer.js:617, 627, screens.js:259, 980); composer.js:369 repeats input.js:110; main.js:222-289 twelve concerns in one callback
+[x] 4H10 (pane6 did the clock: each thing it does has its name, in one order; what is left is 4U1) (rows5b did: the paging lines and the end line built once, `focusSoon` at six of the seven places; screens.js:261 only focuses later) leftovers: bridge.py:3246 beside starts(); main.js:2238 and 2265 (`end` built twice), 2124-2146 and 2212-2234; agentkeys.js:103-109, 115-121 (one timer twice); agent.js:810-824 (pass-throughs); "focus now and in 40 ms" seven times (asks.js:330, findbar.js:112, 483, composer.js:617, 627, screens.js:259, 980); composer.js:369 repeats input.js:110; main.js:222-289 twelve concerns in one callback
 [-] not now (the reviewer's own list): the Daemon split into a Claude-process object (vouch() is a second client by hand because none exists: the right next big one, after the install); handle() as an op table (with that split); "Background work" as a retained view; submitText as a pure router; splitting `v`
 Sound: keyboard.js, agentswitch.js, agentlists.js, pagedBlock / sliceOf, Session.status / wentToTerminal / takeBack, ask() / starts(), fold, modelInUse, the one kids list; no old pattern left beside the new owner for 3H1-3H8, 3N3.
 
@@ -774,9 +774,9 @@ Typing quotes first while the button shows (30 s after the copy); a click into t
 
 ## Left by the cards fixer, pass 4 (cards5, merged: 4S1 4B2 4S6 4W3 4W9 4W1 4B3 4B9 4B6 4L3 4L4, 4W10's card words, 4S7's sheet part; node 1108, python 339; seen by me in a new pane with real keys: no keycaps while a draft holds the keyboard, "Ctrl+G brings the keyboard here" in the card's head, Shift+Tab from the pane changes the mode, keycaps back with the keyboard on the card)
 Also guarded against a click in the first 600 ms: question options, "Answer", a form's "Send". Claude Code really sends rules for mixed places ("in this project (local): …" / "this conversation: …"): each place has its own line now, widest first.
-[ ] 4C1 changeFolder still focuses the box after its wait, so it can pull the keyboard from a terminal
-[ ] 4C2 a form says "enter sends" when no field has the keyboard
-[ ] 4C3 an unknown rule destination is still said as "in this project (local)"
+[x] 4C1 (pane6) changeFolder still focuses the box after its wait, so it can pull the keyboard from a terminal
+[x] 4C2 (pane6) a form says "enter sends" when no field has the keyboard
+[x] 4C3 (pane6) an unknown rule destination is still said as "in this project (local)"
 [ ] 4C4 not checked on the Mac: Cmd+V from the pane; Option+digit
 Kit facts: a chord the app binds and handles (Tab, Shift+Tab: tab stops) never reaches on_key_down; a binding in the pane's own key context beats it, and cx.propagate() in on_action lets it go on; after the app's Shift+Tab the keyboard was in none of the pane's places and no key reached the pane until a click; the root's key context is the agent keys', so the pane's own sits on a wrapper around the root. Sandbox: `xsel --clipboard --input` feeds the app's clipboard (xclip does not survive); a key held with XTest repeats.
 
@@ -802,7 +802,7 @@ To tell Dor: the owner's name (dorshinar, not dors718; a transfer is his to make
 ## Left by the stand-in fixer, pass 4 (agents5, merged: 4A1-4A9, 4H9, 4H10's and 4W7's agent parts; node 1133, python 342; seen by me in a new pane: Working, then Idle in Herdr's list, the turn drawn to its end; 4A3 and 4A8 were seen on Linux only)
 4A4: `hc interrupt` presses a key, never a signal (esc for app=claude-code, ctrl+c otherwise); the script runs `stty -isig -ixon`, ignores INT/QUIT/TSTP and sets its traps before the fifo. 4A5: a pid file and `kill -0`, answer 3 in about a second after a kill -9. 4A3: reproduced (the zoom moves to the stand-in and typing went into its terminal); the pane's clock hands the keyboard on. 4A8: at app.quit the stand-in stays, with its labels, and is taken up again after the restart. 4A9: each copy of the mod has its own view of localStorage, as it was when the copy was made, so the running pane could not read a later tab's record; panes now tell their record through shared(), and "runs" means a copy that found that pane. Also fixed: speakForAbsent asked this computer's daemon for propless panes in remote spaces and would tell a working stand-in "idle".
 [x] 4A10 (high) the mod's storage: every write rewrites the whole storage file from that copy's own view (as it was when the copy was made), so an older pane's write (a draft) erases a newer tab's record; after an app restart that pane would start a new conversation. agents5 put a fallback in identity() (main.js) with a test; drafts and pastes are lost the same way (composer.js). The storage needs one owner that never writes a stale view (shared(), which is live across copies; or a file of its own per key)
-[ ] 4A11 after a reload with no native pane shown, nobody speaks or stands for the others; stand-ins already running keep the old script until remade; panes that have not yet run this build have no shared record
+[x] 4A11 (pane6) after a reload with no native pane shown, nobody speaks or stands for the others; stand-ins already running keep the old script until remade; panes that have not yet run this build have no shared record
 Kit facts: `hc kill` sends HUP, then TERM; a save re-inits every copy of a mod, and only the shown one is drawn; shared() is live across copies; localStorage is not (each copy keeps its view from when it was made and writes the whole file).
 To tell Dor (small): this fixer ran `bridge.py list` once, which printed all his slots (read only).
 
@@ -816,22 +816,22 @@ Facts: a test Daemon must have `env` set, or the first look-up asks the real she
 ## Left by the box fixer, pass 4 (box5, merged: 4S2 4P5 4S3 4S5 4H2 4B4 4B7 4B8 4W4 4W6 4T6 4H3 3T6 4N1 4F4 3E4, 4W11's code parts; node 1176, python 373; seen by me in a new pane: a typed message and its turn, a digit typed with no card waiting is text, no effort control for haiku)
 4S2 / 4P5: Enter, the send button and Ctrl+Enter send as the person (every message he sent, the opening one too); a scripted send / sendnow is nobody's press, never answers a card, and its Send now stops the running call (where the two reviewers pulled apart the security rule won). New for the person: `/copy [n]`, `/export [file name]`, `/marketplace`; long error lines wrap; picture copies older than two weeks go.
 [x] 4E1 (daemon7) bridge.py user_frame writes attached files as bare `@path`: a blank in the name makes two mentions (4S5's other half)
-[ ] 4E2 store.js: after /restart, new commands miss the "/" list
+[x] 4E2 (pane6) store.js: after /restart, new commands miss the "/" list
 [x] 4E3 (daemon7) a "!" line that wakes a conversation is logged before the replayed history
-[ ] 4E4 pane commands sent through v.say (/rename, /effort…) go unmarked: a Send now of another message then cuts the turn
-[ ] 4E5 askTrust still judges the person's Enter by keyboard focus
+[x] 4E4 (pane6) pane commands sent through v.say (/rename, /effort…) go unmarked: a Send now of another message then cuts the turn
+[x] 4E5 (pane6) askTrust still judges the person's Enter by keyboard focus
 [x] 4E6 docs: FEATURES and MORNING for /copy [n], /export [file name], /marketplace, the scripted send's rule
 Facts: the Textarea has no background; set_selected_range works on a fresh state; a pane restored at app start uses a different localStorage store than a tab.new pane with the same props; Claude Code 2.1.x reads `@"name with blank"` as one mention; sandbox sessions still load Dor's quote-selection plugin (CLAUDE_CODE_PLUGIN_DIRS from his settings); `git stash` is shared across worktrees.
 To tell Dor (small): /tmp/mc-daemon6b and /tmp/mc-box5 are in the pane's shared trusted.json; slots box5-live, box5-hint remain under ~/.local/state/my-claude.
 
 ## Left by the rows fixer, pass 4 (rows5a, merged: 4Q3 4Q4 4Q6 4P4 4P6 4P7 4H6 3E3 4N3 4N4, 4W10's rows words; node 1232, python 375; seen by me: the recorded conversation of every row kind in a new pane, errors [])
 4Q3's hunt found more than the two named: FENCE (cubic: 16 s for 3,000 tildes and a backtick), ALERT, the picture patterns, joined, baseName, mcpName, searchSaid, Skill loaded, deniedReason; 27 tests compare the time at n and 4n. 4P4 with other words ("the result comes in a later turn": live nothing tells the pane that it came; read back, the late result becomes the row's answer). 4N4 needed permissionDecision kept by the daemon. tasksShown in store.js feeds the chip, the sheet and /status.
-[ ] 4G1 the header and the welcome line draw a folder's hidden characters raw
+[x] 4G1 (pane6) the header and the welcome line draw a folder's hidden characters raw
 [x] 4G2 (daemon7) live, a detached call's late result never reaches the pane: it is only in the session file
 [x] 4G3 (daemon7) the daemon's `scheduled` flag is only ever set: after "End loop" it stays true and the daemon is never replaced on a bridge.py change (4R2 said the same of an old daemon)
 [x] 4G4 (daemon7) read back, the cost comes out as $0.204 against $0.198 live
-[ ] 4G5 `off_host` tasks are not listed in the sheet; an interrupted agent call with no result is listed "stopped" though it may never have run
-[ ] 4G6 WebSearch's text answers ("Links: […]" JSON) are shown raw; markdown.js `plain` is an unused export; highlighting is linear but slow (about 0.3 s per 200k characters); "your organisation's settings" for `clientdata` is unverified (the binary calls its origin "server")
+[x] 4G5 (pane6) `off_host` tasks are not listed in the sheet; an interrupted agent call with no result is listed "stopped" though it may never have run
+[x] 4G6 (pane6) WebSearch's text answers ("Links: […]" JSON) are shown raw; markdown.js `plain` is an unused export; highlighting is linear but slow (about 0.3 s per 200k characters); "your organisation's settings" for `clientdata` is unverified (the binary calls its origin "server")
 Facts (2.1.328): session-file tool results carry permissionDecision (source "user_temporary" when a person was asked, "config" when the mode decided); a wake-up's prompt entry and its isMeta skill text carry wakeupSource "loop_wakeup"; Send now during a WebSearch gives tool_use_result {detachedToolCall: true}, and the late result is a task notification of type tool_call written to the file and never sent on the wire; autocompactSource "env" is CLAUDE_CODE_AUTO_COMPACT_WINDOW; --test-timeout cannot cut a synchronous regex; process.cpuUsage() counts JIT and GC threads (wall-clock best-of-k ratios held under load); a scripted send while a card asks is taken as a refusal with those words.
 To tell Dor (small): slot folders rows5a-{live,trust,trust2,env} remain under ~/.local/state/my-claude; folders with a hidden character in their names under /tmp/mc-rows5a.
 
@@ -887,4 +887,19 @@ Facts (2.1.328): nothing on the wire says "no schedule left": the schedule calls
 
 ## Round after pass 4 (2026-11-19, evening): who has what
 daemon8 (display 135): 4V1, 4V2, 4V4. tests4 (display 136): 3Y2 and breaks of its own in the newest code. pane6 (display 134) still has: 4E2, 4E4, 4E5, 4C1-4C3, 4L1, 4L2, 4G1, 4G5, 4G6, 4A11, 4H8, 4H10's clock. Not given yet (after pane6 lands, its files): 4K1's pane half, 4V3, 4V5, 4F1, 4Y2, 4Z1-4Z7. Dor's: FOR-DOR-1, FOR-DOR-3, 4F2, 4F3, 4C4, 4M2's restart half. 4M1 stays as a known limit.
+
+## Left by the pane fixer (pane6, merged: 4E2, 4E4, 4E5, 4C1-4C3, 4L1, 4L2's links, 4G1, 4G5, 4G6, 4A11, 4H8, 4H10's clock; node 1436, python 485; seen by me in a new pane: a turn with a Read row and an answer of 30 lines, "Latest" after the wheel, the "/" list with the pane's and Claude Code's commands)
+4A11 was not seen live (node tests and an earlier probe). 4H8: `Session.firstRead` beside `phase`, both written by `at()`; five assertions that pinned an absent `kicks` expect `[]`. Two tests of other fixers were changed to the new behaviour: tests3's table (a cut-short agent call says "interrupted") and daemon7's late search result (links).
+[ ] 4U1 what is left of 4H10: bridge.py beside starts(); agentkeys.js one timer twice; agent.js pass-throughs; composer.js repeats input.js:110
+[ ] 4U2 the Background work steps are still paged by hand (rows5b's `stepsPaged`), not a pagedBlock
+[ ] 4U3 4E4's mark does not spare the turn: with a pane command (`/rename`) waiting behind a message, Send now of another message answers `stopped` (Claude Code takes only a person's plain messages into a running turn; a waiting slash command makes Send now a Stop) -> not offered then, or said
+[ ] 4U4 transport.js: a replaced loop that wakes writes `phase` and the flag before it checks its generation, lifting a newer loop's snapshot guard
+[ ] 4U5 `this.at('stream')` is never observable
+[ ] 4U6 `taskLive` reads an open off-host entry's output once
+[ ] 4U7 the header dot is green for a conversation handed off to a terminal
+To tell Dor (small): pane6 ran `pkill -f "node --test --test-timeout"` once (it matches every such run on the machine: tests4 was told); its sandbox trusted `/tmp/mc-pane6` in a config of its own (`/tmp/mc-pane6-claude`); slot folders `pane6-live`, `pane6-trust` are left under `~/.local/state/my-claude`.
+Facts: Claude Code takes only a person's plain messages into a running turn; copies of the mod that are not drawn still have timers, `exec`, fs and `cx.spawn` (only a propless pane waits for a frame); `off_host` marks a polled `mcp_task`; a mutation copy needs the whole worktree (one test reads MORNING.md, else every break looks caught); a test under mutation can fail from load alone.
+
+# Pass 5 (started 2026-11-19 16:30 UTC on main at db6395a + the pass's notes, node 1436, python 485)
+All eleven lenses out at once, each told `tools/reviews/brief.md` then `tools/reviews/pass5.md`. Agents (for this session's own tracking): bugs-daemon a77f8f1b64b106abc, bugs-rows af294001bc50f8682, bugs-pane a2c11fadac752b0c0, agent a14f89a1889f371a9, thermo a2dcd985fceaf9312, security a82b6484b58681c88, performance ae5709397395bb375, robustness ab2269c4c138bb370, protocol adf799062a182832f, tests a84e44b3974503712, words-and-docs a62bf7991d8bf67d1. Fixers still out: daemon8 aafed1d4f6838e0d5 (4V1, 4V2, 4V4), tests4 af5fddd8b35d536b6 (3Y2). Held until the lenses report (the machine is loaded, and their files overlap): the pane's open items 4K1's pane half, 4U1-4U7, 4V3, 4V5, 4F1, 4Y2, 4Z1-4Z7.
 

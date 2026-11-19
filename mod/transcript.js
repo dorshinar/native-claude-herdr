@@ -1575,68 +1575,67 @@ function codeBody(v, row, part) {
   );
 }
 
-// What a search found, and under it what the search itself answered. (A list that only
-// grows, `window: Infinity`: none of its rows ever folds away above, so it has `paged` and
-// the line under it, and is no `pagedBlock`.)
+// What a search found, and under it what the search itself answered. Put together as
+// every block that pages (`pagedBlock`); a list that only grows (`window: Infinity`): none
+// of its rows ever folds away above.
 function linksBody(v, part) {
   const t = v.t;
   const tell = toPane(v);
   const id = part.id;
-  const page = paged(v, id, part.count, CAPS.links, {
-    page: CAPS.linksPage,
-    window: Infinity,
-    cost: CAPS.link,
-  });
-  const shown = part.links.slice(0, page.shown);
-  return v_flex()
-    .w_full()
-    .gap(2)
-    .children(
-      shown.map((link, index) =>
-        h_flex()
-          .id(`${id}-link-${index}`)
-          .gap(8)
-          .min_h(22)
-          .items_center()
-          .cursor_pointer()
-          .text_size(SIZE.small)
-          .hover(s => s.text_color(t.accent))
-          .on_click((_e, cx) => tell(cx, cx => v.openLink(link.url, cx)))
-          .child(icon('external', 11, t.dim))
-          .child(
-            div()
-              .flex_none()
-              .max_w(420)
-              .truncate()
-              .text_color(t.foreground)
-              .child(link.title)
-          )
-          .child(
-            div()
-              .flex_1()
-              .min_w(0)
-              .truncate()
-              .text_color(t.dim)
-              .text_size(SIZE.tiny)
-              .child(link.url)
-          )
+  const list = () => v_flex().w_full().gap(2);
+  return pagedBlock(
+    v,
+    id,
+    part.count,
+    CAPS.links,
+    { page: CAPS.linksPage, window: Infinity, cost: CAPS.link, word: 'result', box: list },
+    page =>
+      list().children(
+        part.links.slice(page.start, page.shown).map((link, at) => {
+          const index = page.start + at;
+          return h_flex()
+            .id(`${id}-link-${index}`)
+            .gap(8)
+            .min_h(22)
+            .items_center()
+            .cursor_pointer()
+            .text_size(SIZE.small)
+            .hover(s => s.text_color(t.accent))
+            .on_click((_e, cx) => tell(cx, cx => v.openLink(link.url, cx)))
+            .child(icon('external', 11, t.dim))
+            .child(
+              div()
+                .flex_none()
+                .max_w(420)
+                .truncate()
+                .text_color(t.foreground)
+                .child(link.title)
+            )
+            .child(
+              div()
+                .flex_1()
+                .min_w(0)
+                .truncate()
+                .text_color(t.dim)
+                .text_size(SIZE.tiny)
+                .child(link.url)
+            );
+        })
       )
+  ).when(Boolean(part.said), el =>
+    el.child(
+      div()
+        .w_full()
+        .mt(4)
+        .px(10)
+        .py(6)
+        .rounded(6)
+        .bg(t.codeBg)
+        .border_1()
+        .border_color(t.line)
+        .child(markdown(v, part.saidId, part.said, t.muted))
     )
-    .when(true, el => pager(el, v, id, page, 'result'))
-    .when(Boolean(part.said), el =>
-      el.child(
-        div()
-          .w_full()
-          .mt(4)
-          .px(10)
-          .py(6)
-          .rounded(6)
-          .bg(t.codeBg)
-          .border_1()
-          .border_color(t.line)
-          .child(markdown(v, part.saidId, part.said, t.muted))
-      )
-    );
+  );
 }
 
 function questionBody(v, part) {

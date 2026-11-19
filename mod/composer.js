@@ -107,27 +107,41 @@ function cachedRuns(composer, text) {
 
 export class Composer {
   constructor(view) {
-    this.v = view;
+    // Every field of the box is made here, with what it holds: none appears later.
+    this.v = view; // the pane
+    this.input = null; // the field itself (made in `init`, with the draft)
+    this.typed = ['', '']; // the box's text before the last change, and after it
+    this.mode = null; // what the text is: "slash" (a command's name is being typed), "bash" (a "!" line) or null
+    this.sign = null; // what of the text the frame shows beside the field: a change of it is a frame
+    this.tall = null; // how tall the box was drawn: a card over it is drawn again when that changes
+    this.error = null; // the line under the box: why the last message did not go
     this.files = []; // attached: { id, path, name, picture, show, there: Promise, error }
-    this.typed = ['', ''];
+    this.pastes = new Map(); // texts folded out of the box when they were pasted, by the number in their token
+    this.pasteSeq = 0; // the last such number
+    this.draftDirty = false; // the text changed since the draft was kept (the pane's clock keeps it)
+    // -- sending
+    this.sending = 0; // messages on their way to the daemon
+    this.keptSeq = 0; // the number of the last message kept beside the draft while on its way
+    this.unsentKept = null; // those messages, by their number (`keepUnsent`; made with the first)
+    this.sent = []; // what was sent from here, newest first: the prompts to walk back through
     // The list over the box (commands, files or earlier prompts): its pick, its window
     // of rows, and which one Esc closed. One for all three: `menu` says which is on.
     this.picks = new Picks(ROWS);
-    this.mention = null;
-    this.fileKey = null;
-    this.fileItems = [];
-    this.fileLists = new Map();
+    this.mention = null; // the "@" (or a command's folder) the cursor is in: { start, query, dir }
+    this.fileKey = null; // the folder and what is typed after "@": which list is wanted
+    this.fileItems = []; // the files or folders to pick from for it
+    this.listIsDirs = null; // …and whether they are folders
+    this.fileLists = new Map(); // the lists that were read, by such a key
     this.folderLists = new Map(); // a folder's folders, by the folder (`folderListing`)
-    this.fileSeq = 0;
+    this.fileSeq = 0; // the number of the last list asked for: an older answer is dropped
     this.past = null; // walking the prompts typed before: { at, text }
-    this.prompts = null;
-    this.loadingPrompts = null;
-    this.sent = [];
+    this.prompts = null; // the folder's earlier prompts, once read from Claude's machine
+    this.loadingPrompts = null; // the read of them while it is under way
     this.picker = null; // "mode" | "model": the open control
     this.search = null; // looking through earlier prompts (Ctrl+R): { input }
-    this.error = null;
-    this.mode = null;
-    this.sending = 0;
+    this.searchInput = null; // its field, made when it first opens
+    this.statusFor = null; // the status line's text that was last cut into coloured runs…
+    this.statusRuns = null; // …and those runs, by line (`cachedRuns`)
   }
 
   init(cx) {
@@ -977,7 +991,7 @@ export class Composer {
     if (command && !files.length) {
       if (commandNamed(command.name)) {
         this.clear(cx);
-        return this.v.runLocal(command.name, command.args, cx);
+        return this.v.runLocal(command.name, command.args, cx, { person });
       }
       // A command that only draws a screen in the terminal has nothing to answer with
       // here: say so, and how to get to it.
@@ -991,7 +1005,7 @@ export class Composer {
     }
     // A folder nobody trusted yet takes no message: its question comes back instead, and
     // the words stay in the box for after it.
-    if (this.v.askTrust(cx)) return void this.setText(typed, cx);
+    if (this.v.askTrust(cx, person)) return void this.setText(typed, cx);
     this.clear(cx);
     this.sending += 1;
     this.v.sticky();
@@ -1639,7 +1653,7 @@ export class Composer {
           .when(levels.length > 0, el =>
             el.child(
               this.control(t, 'effort', effort ?? 'effort', 'zap', t.muted, effortRows, (row, cx) =>
-                v.setEffort(row.key, cx)
+                v.setEffort(row.key, cx, { person: true })
               )
             )
           )

@@ -122,28 +122,33 @@ until they are all clean"; subagents may be used to keep the main session's cont
 `tools/reviews/brief.md` is what every reviewer reads first; `tools/reviews/findings.md`
 is the ledger of every finding and what was done about it.
 
-Where it stands (2026-11-19, afternoon): pass 3 is done and merged (all eleven lenses,
-about 170 findings, each fix with a test that fails without it), with the four refactors of
-its thermo review (`tidy4`: one owner for the keyboard, one for "handed off", one paged
-block, render's children once) and four things Dor asked for the same day (the agents in
-"Background work", ghost text, Send now, quote-reply). Pass 4 is under way: all eleven
-lenses are out on the merged code. Fixers work in worktrees and sandboxes of their own
+Where it stands (2026-11-19, evening): pass 4 is done and merged (all eleven lenses, 88
+findings; fixers tidy4, feat3, rest4, cards5, agents5, daemon6a, daemon6b, box5, rows5a,
+rows5b, store5, tests3, daemon7, pane6, each fix with a test that fails without it), with
+what Dor asked for the same day (quote by selecting, the sheet's scrolling, "Show in
+conversation", the backup on GitHub). The Mac's live app has the build of 17:22 (commit
+78e18a5). Pass 5 is under way: all eleven lenses are out on the merged code
+(`tools/reviews/pass5.md` is what they are told besides the brief); two fixers finish
+leftovers (daemon8, tests4), and about twenty small open items wait for the lenses'
+findings to be given out together. Fixers work in worktrees and sandboxes of their own
 (`tools/newagent.sh NAME DISPLAY`, brief in `tools/reviews/fixer.md`) and are merged into
-`main` one by one; every merge is looked at in the sandbox in a pane opened fresh.
+`main` one by one; every merge is looked at in the sandbox in a pane opened fresh, and
+`tools/backup.sh` pushes the backup after each.
 
-1. Pass 4's findings are in the ledger as 4S (security), 4P (protocol), 4R (robustness),
-   4A (the stand-in), 4H (thermo), 4W (words and docs), with the lenses still to report
-   (bugs-daemon, bugs-rows, bugs-pane, performance, tests). Fix by area: the stand-in
-   (`agents5`), cards and keys, the box, the daemon, rows and sheets, the docs.
-2. Leftovers of earlier fixers still open: 3E, 3T6, 3U2, 3Y2, 4L, 4F
-   (`grep '^\[ \]' tools/reviews/findings.md`).
-3. Pass 5 on what pass 4's fixes changed; again, until a pass is clean.
-4. The Mac: the build goes to the live app with `tools/install.sh` once his running
-   conversations rest (4R1-4R3, the upgrade's own defects, were fixed and tried first: a
-   daemon of the earlier build under a queued turn is not replaced, and is asked for
-   again at rest). Backups: `~/.cache/my-claude-backups/` here (layout documents) and on
-   the Mac (`before-install-1119.*`: the mod folder, layouts, keys). `tools/mac.sh down`
-   closes the second window when it is no longer needed.
+1. Pass 5's findings go into the ledger as they arrive (`# Pass 5` at its end), are
+   grouped by area with the open leftovers (`grep '^\[ \]' tools/reviews/findings.md`)
+   so that no two fixers edit the same part of a file, fixed, merged, looked at.
+2. Pass 6 on what pass 5's fixes changed; again, until a pass is clean.
+3. The Mac: the next build goes to the live app with `tools/install.sh` once his running
+   conversations rest by Claude Code's own word (never while a fixer's branch is half
+   merged: the install takes whatever `mod/` holds). After his next restart of the app:
+   read `shared.json` (`my-claude.tabs`: the four tabs, the same slots) and the slots'
+   list (no new `p…` slot). Backups: `~/.cache/my-claude-backups/` here (layout documents)
+   and on the Mac (`before-install-1119*`: the mod folder, the app's files for the mod,
+   `shared.json`). `tools/mac.sh down` closes the second window when it is no longer
+   needed.
+4. The pane's half of 4K1 (an agent's older steps asked of the daemon: the call is in the
+   ledger under "Left by the daemon fixer (daemon7…)") is not built yet.
 5. For Dor, all at once when the loop is done (he asked to keep questions for the end):
    the ledger's "For Dor" and "to tell Dor" entries.
 

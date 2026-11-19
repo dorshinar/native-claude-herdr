@@ -375,6 +375,8 @@ function taskHead(v, t, task, index, open) {
     task.agent ?? kind,
     task.usage?.tool_uses ? plural(task.usage.tool_uses, 'tool use') : null,
     task.usage?.total_tokens ? `${tokens(task.usage.total_tokens)} tokens` : null,
+    // (Its work goes on somewhere else, a server's long task: nothing here waits for it.)
+    task.elsewhere ? 'works outside Claude Code' : null,
     going && task.last ? `now: ${task.last}` : null,
   ]
     .filter(Boolean)
@@ -1016,11 +1018,13 @@ function rewindSheet(v, t) {
 // -- what fills the context ----------------------------------------------------------------------
 
 // Who set the window Claude Code counts and compacts against, where it is not the model's
-// own (`autocompactSource`; any other source is the model's default).
+// own (`autocompactSource`; any other source is the model's default). `clientdata` is
+// what Claude Code is handed by the service it runs against: its own word for where
+// that window comes from is "server" (2.1.x), and nothing says whose setting it is.
 const WINDOW_SET = {
   settings: 'in your settings (autoCompactWindow)',
   env: 'by an environment variable (CLAUDE_CODE_AUTO_COMPACT_WINDOW)',
-  clientdata: "by your organisation's settings",
+  clientdata: "by Claude Code's server",
   experiment: "by an experiment of Claude Code's",
 };
 

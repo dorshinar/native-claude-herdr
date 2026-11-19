@@ -77,7 +77,7 @@ import {
   withStandIn,
   withoutBlock,
 } from './standin.js';
-import { newUuid, slotName } from './transport.js';
+import { Deadlines, newUuid, slotName } from './transport.js';
 
 const BIG_REQUEST = 30000; // longer than this goes to `hc connect` as a file (an argument holds 128 KiB)
 // After a block was written (see watch):
@@ -142,6 +142,59 @@ async function core(guard, method, params) {
     throw error;
   }
   return reply.result;
+}
+
+// Lines for a stand-in, through its fifo on its machine (`pane`: its name there). Answers
+// what the shell said: code 3 where no fifo of that name is.
+const feed = (guard, machine, pane, lines) =>
+  guard(
+    exec('sh', ['-c', FEED, 'sh', pane, ...lines], {
+      on: machine,
+      timeout: 8000,
+    }),
+    12000,
+    `telling ${ITS_TERMINAL}`
+  );
+
+// What a copy of the mod does for the others while it does not run itself. A pane
+// opened without props learns its tab, and with it its conversation, when it is first
+// drawn; and after the mod's files were saved (an install) every copy is made anew.
+// With no native pane on screen none of them ran, for hours perhaps: a stand-in that
+// said "working" said so until a native tab was shown. But a copy that is not drawn has
+// its clock and can call out (seen in the sandbox app, 0.1.16: timers, exec and fs from
+// copies that were never drawn). So while it waits it speaks for the stand-ins of panes
+// that do not run, as a pane that runs does (agentabsent.js `speakForAbsent`: what it
+// asks of an Agent is here). It makes no stand-in and writes no layout: that takes a
+// pane whose own block the app shows, and a watch of what was written.
+export class Caretaker extends Deadlines {
+  constructor() {
+    super();
+    this.closed = false; // its pane runs now, or closed: an Agent does this from here on
+  }
+
+  core(method, params) {
+    return core((p, ms, what) => this.guard(p, ms, what), method, params);
+  }
+
+  feed(machine, pane, lines) {
+    return feed((p, ms, what) => this.guard(p, ms, what), machine, pane, lines);
+  }
+
+  // The copy's clock, once a second: its calls' deadlines, and the others' stand-ins
+  // (one round a minute for all the copies there are, as for the panes that run).
+  tick() {
+    if (this.closed || checking()) return;
+    const now = Date.now();
+    super.tick(now);
+    // (The app's own switch: where it is off nobody has a stand-in.)
+    if (!agentSwitch(undefined)) speakForAbsent(this, now);
+  }
+
+  // What it held for all the others is let go, as a pane that closes lets it go.
+  close() {
+    this.closed = true;
+    absentLetGo(this);
+  }
 }
 
 export class Agent {
@@ -832,17 +885,8 @@ export class Agent {
     return named(machine, address);
   }
 
-  // Lines for a stand-in, through its fifo on its machine (`pane`: its name there).
-  // Answers what the shell said: code 3 where no fifo of that name is.
   feed(machine, pane, lines) {
-    return this.guard(
-      exec('sh', ['-c', FEED, 'sh', pane, ...lines], {
-        on: machine,
-        timeout: 8000,
-      }),
-      12000,
-      `telling ${ITS_TERMINAL}`
-    );
+    return feed((p, ms, what) => this.guard(p, ms, what), machine, pane, lines);
   }
 
   async tell(said) {

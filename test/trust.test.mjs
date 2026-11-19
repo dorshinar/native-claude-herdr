@@ -50,7 +50,7 @@ async function waiting({ box = '', focus = true, prepare, ...far } = {}) {
     // keyboard is; one that stays down: cardkeys.test.mjs).
     async send(text) {
       if (text !== undefined) v.composer.input.text = text;
-      await v.composer.submit(cx);
+      await v.composer.submit(cx, { person: true });
       await cx.settle();
       given(v.render(cx), `${v.key}-root`, 'on_key_up')[0]({ key: 'enter', modifiers: {} }, cx);
     },
@@ -221,6 +221,7 @@ test('the question of a move (/cd) is the person\'s own: it has the keyboard, an
     },
   });
   const { v, cx } = await realPane();
+  v.composer.input.focus();
   v.composer.input.text = '/cd /x';
   await v.composer.submit(cx);
   await cx.settle();

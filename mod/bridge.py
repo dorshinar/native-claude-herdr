@@ -1895,9 +1895,13 @@ class Daemon:
         and start" would run without them, and say nothing. So the conversation's own
         process is started after this one, in a folder Claude Code already trusts. This
         one gets none of the conversation's options (no session to resume, no worktree)
-        and no message; it is over in a second or two, once per folder."""
+        and no message; it is over in a second or two, once per folder. Told of the trust
+        it would at once start the project's MCP servers and run its SessionStart hooks,
+        as the conversation's own process does a moment later: it is started without
+        both (seen with 2.1.327: the record is kept all the same)."""
         argv = [find_claude_in(env or os.environ), "-p", "--input-format", "stream-json", "--output-format", "stream-json",
-                "--verbose", "--permission-prompt-tool", "stdio"]
+                "--verbose", "--permission-prompt-tool", "stdio",
+                "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--settings", '{"disableAllHooks":true}']
         try:
             proc = self.launch(argv, env)
         except Exception:

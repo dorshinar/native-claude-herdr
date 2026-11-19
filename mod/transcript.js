@@ -30,7 +30,7 @@ import {
   userLines,
 } from './rowparts.js';
 import { errorHelp } from './states.js';
-import { isBusy, looseChanges } from './store.js';
+import { isBusy, looseChanges, waiting } from './store.js';
 import { describe, diffLines, errorText } from './tools.js';
 import { alpha, fold, icon, noted, SIZE, textButton, prose, toPane } from './ui.js';
 import { pastFor } from './verbs.js';
@@ -980,6 +980,8 @@ function statusGlyph(v, row, d) {
   if (row.state === 'denied') return icon('x', 14, t.muted);
   if (row.state === 'interrupted') return icon('minus', 14, t.muted);
   if (row.state === 'done' && !d.running) return icon(d.icon, 14, t.muted);
+  // (Not started yet: a call before it in the message still asks or runs.)
+  if (waiting(row)) return icon('clock', 14, t.muted);
   return icon('spinner', 14, t.working ?? t.accent).spin(900);
 }
 
@@ -1016,7 +1018,9 @@ export function toolRow(v, row, depth = 0) {
           ? 'needs you'
           : row.checking
             ? 'checking…'
-            : '';
+            : waiting(row)
+              ? 'waiting'
+              : '';
   const head = h_flex()
     .id(id)
     .w_full()
@@ -1103,10 +1107,13 @@ export function toolRow(v, row, depth = 0) {
     )
     // What Ctrl+B is in the terminal, for a command or agent that takes its time. A call
     // allowed on its card is "running"; one that needed no card stays "pending" until it
-    // answers. Only while the turn that waits for it runs.
+    // answers. Only while the turn that waits for it runs, and not for a call that was
+    // not started: one that waits for its turn, one that is still being checked.
     .when(
       depth === 0 &&
         (row.state === 'running' || row.state === 'pending') &&
+        !waiting(row) &&
+        !row.checking &&
         Boolean(v.session?.state) &&
         !d.background &&
         (row.name === 'Bash' || d.body === 'agent') &&

@@ -2726,6 +2726,7 @@ class Daemon:
         self.status_lock = threading.Lock()
         self.said_last = False  # "bridge_exit" is written: nothing is noted after it
         self.last_word = threading.RLock()  # held to look at that and write, and to say the last word
+        self.saving = threading.Lock()  # one picture of the state at a time, taken and written (see save)
         self.status_waiting = None  # asked for before the settings were known
         self.settings_known = False
         self.up = threading.Event()  # set once claude was started, or could not be
@@ -2937,8 +2938,14 @@ class Daemon:
                 and not self.background and not self.scheduled)
 
     def save(self):
+        # The picture is taken and written in one step. Two threads save at the same
+        # moment (a command's and the one that reads Claude Code), and the one that had
+        # taken its picture first could write last: the file then said the older state
+        # until the next save (not "stopping" after a stop was answered, which `handed`
+        # goes by; the state, the mode and the conversation a start reads).
         try:
-            write_json(os.path.join(self.dir, "meta.json"), self.meta())
+            with self.saving:
+                write_json(os.path.join(self.dir, "meta.json"), self.meta())
         except Exception:
             pass
 

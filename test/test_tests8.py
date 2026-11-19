@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import unittest
+from unittest import mock
 
 # The run's temporary state folder and Claude config, and the helpers, are test_bridge's.
 import test_bridge as tb
@@ -128,6 +129,41 @@ class ANoteThatLookedBeforeTheLastWord(unittest.TestCase):
         # And what comes after it is not written at all (test_lastword.py).
         d.note("status_line", text="late")
         self.assertEqual(tb.kinds(d)[-1], "bridge_exit")
+
+
+class TwoThatSaveTheSlotsStateAtOnce(unittest.TestCase):
+    """The slot's file is the daemon's state as it was last saved, and each save wrote
+    the picture it had taken a moment before, with nothing between two that saved at
+    once: the older picture could be written last, and stayed until the next save. Seen
+    as test_bridge.py reading "stopping": false after `stop` was answered, once, on a
+    busy machine (5M8)."""
+
+    def test_the_older_picture_is_not_the_one_that_stays(self):
+        d, _ = tb.running("t8m8b")
+        path = os.path.join(d.dir, "meta.json")
+        real = bridge.write_json
+        taken, go = threading.Event(), threading.Event()
+
+        def write(to, value):
+            if to == path and not value["stopping"] and not taken.is_set():
+                taken.set()  # the older picture is taken, and slow on its way to the file
+                go.wait(10)
+            return real(to, value)
+
+        with mock.patch.object(bridge, "write_json", write):
+            older = threading.Thread(target=d.save)
+            older.start()
+            self.assertTrue(taken.wait(10))
+            # A stop arrives meanwhile, and saves that the daemon is ending.
+            d.stopping = True
+            newer = threading.Thread(target=d.save)
+            newer.start()
+            tb.until(lambda: (bridge.read_json(path) or {}).get("stopping"), 0.3)
+            go.set()
+            older.join(10)
+            newer.join(10)
+        self.assertEqual(bridge.read_json(path)["stopping"], True)
+        self.assertEqual([name for name in os.listdir(d.dir) if name.endswith(".tmp")], [])
 
 
 def end(pid):

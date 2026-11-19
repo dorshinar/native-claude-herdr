@@ -119,30 +119,28 @@ until they are all clean"; subagents may be used to keep the main session's cont
 `tools/reviews/brief.md` is what every reviewer reads first; `tools/reviews/findings.md`
 is the ledger of every finding and what was done about it.
 
-Where it stands (2026-11-19): pass 2 (about 95 findings) is fixed and merged. Pass 3 ran
-with all eleven lenses (about 110 findings); the daemon, tidy, views, agents and link
-fixers are merged, each fix with a test that fails without it. Fixers work in worktrees
-and sandboxes of their own (`tools/newagent.sh NAME DISPLAY`, brief in
-`tools/reviews/fixer.md`) and are merged into `main` one by one.
+Where it stands (2026-11-19, evening): pass 3 ran with all eleven lenses (about 170
+findings with what the fixers found on the way). Merged, each fix with a test that fails
+without it: the daemon (three waves), tidy, views, the stand-in (two waves), the link,
+cards and keys (two waves), rows, the missing tests (126 of 174 unnoticed line breaks now
+caught), and three things Dor asked for the same day (the agents in "Background work",
+ghost text, Send now). Fixers work in worktrees and sandboxes of their own
+(`tools/newagent.sh NAME DISPLAY`, brief in `tools/reviews/fixer.md`) and are merged into
+`main` one by one; every merge is looked at in the sandbox in a pane opened fresh.
 
-1. Still out: `cards3` (cards: 3S2, 3S3, 3S6, 3P5, 3T1, 3X8, 3T3) and `tests2` (the tests
-   the mutation table asks for: 3X2–3X13). Merge each, run `tools/test.sh`, look in the
-   sandbox in a pane opened fresh (`tab.new`), not one reloaded by `sync`.
-2. Then the ledger's open pass-3 items (`grep '^\[ \]' tools/reviews/findings.md`): what
-   the fixers left (3K, 3G, 3V, 3M), words and docs (3W), thermo (3H), and what the
-   bugs-pane and performance reviewers report.
+1. Still out: `tidy4` (the four refactors of pass 3's thermo review: one owner for the
+   keyboard, one for "handed off", one paged block, render's children once). Merge, run
+   `tools/test.sh`, look in a new pane with real keys.
+2. Then the ledger's open items (`grep '^\[ \]' tools/reviews/findings.md`): small
+   leftovers of the fixers (3E, 3P, 3Q, 3T, 3U).
 3. Pass 4: all eleven lenses of `tools/reviews/lenses.md` on the merged code; fix; again,
    until a pass is clean.
-4. The Mac: the stand-in was proven there in a second Herdr over the real hop (ledger:
-   FOR-DOR-2). The live app still has the build of 2026-11-18. Install with
-   `tools/install.sh` when the Mac is reachable (back up the layout documents first, as in
-   `~/.cache/my-claude-backups/`), run the python suite there (3L3), then `tools/mac.sh
-   down` to close the second window.
+4. The Mac: the live app has the build of 2026-11-18 plus one line (the digit hotfix,
+   `tools/hotfix_digit.py`). Install with `tools/install.sh` when a pass is clean and the
+   Mac is reachable (back up the layout documents first, as in
+   `~/.cache/my-claude-backups/`), then `tools/mac.sh down` to close the second window.
 5. For Dor, all at once when the loop is done (he asked to keep questions for the end):
-   FOR-DOR-1 (a patch to my-composer so no typed letter is lost at an agent jump:
-   `tools/my-composer-standin.patch`), FOR-DOR-3 (the my-spaces status patch is doubled by
-   the stand-in and can be reverted), and the side effects listed in the ledger ("to tell
-   Dor").
+   the ledger's "For Dor" and "to tell Dor" entries.
 
 Also from Dor's hands on it (2026-11-18): the key `cmd-shift-j` opens a native tab; a pane
 starts in the folder of the terminal he was in, in auto mode, on his settings' model;

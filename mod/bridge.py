@@ -55,7 +55,7 @@ def now_ms():
 
 
 def slot_dir(slot):
-    if not re.match(r"^[a-z0-9_-]{1,28}$", slot):
+    if not re.fullmatch(r"[a-z0-9_-]{1,28}", slot):
         raise SystemExit("bad slot name")
     return os.path.join(STATE, "slots", slot)
 
@@ -125,7 +125,7 @@ def slot_env(slot, env=None):
     where that is into the slot's state; of a slot from before it did, the pane's options
     say it. Told of no slot, or of one that never ran, a command reads its own."""
     env = dict(os.environ if env is None else env)
-    if isinstance(slot, str) and re.match(r"^[a-z0-9_-]{1,28}$", slot):
+    if isinstance(slot, str) and re.fullmatch(r"[a-z0-9_-]{1,28}", slot):
         meta = read_json(os.path.join(STATE, "slots", slot, "meta.json"), None)
         if isinstance(meta, dict):
             opts = meta.get("opts") if isinstance(meta.get("opts"), dict) else {}
@@ -2138,6 +2138,8 @@ class Daemon:
         self.reported = None
         self.shells = set()  # the threads that run a "!" command of the person right now
         self.at_rest = False  # Claude Code said that it is idle, and nothing began since
+        self.turn = False  # a turn is under way, or a message waits to begin one (see state_said)
+        self.ahead = set()  # the person's messages handed to Claude Code that no turn has begun with, by uuid
         self.tells_state = False  # this Claude Code says itself when it works and when it rests
         self.last_said = None  # the uuid of the conversation's last message that the log has
         # (self.turns, above: how each turn ended and the notes no file has, as (the
@@ -2170,12 +2172,23 @@ class Daemon:
 
     # -- state file ---------------------------------------------------------------------------
 
+    def state_said(self):
+        """How the conversation stands for whoever asks the daemon (`status`, the slot's
+        file, herdr-core): Claude Code's own word, but at work only while a turn is
+        under way. Claude Code says `idle` when nothing of the session runs any more,
+        and so not while an agent or a workflow that a turn left in the background runs
+        on: the answer stood there, and a pane that was not shown said "working" for as
+        long as the agent took. `state` stays Claude Code's word: by that alone the
+        daemon is put to sleep and its log starts over (and such work is counted in
+        `background`, which keeps a newer build from replacing the daemon under it)."""
+        return "idle" if self.state == "running" and not self.turn else self.state
+
     def meta(self):
         return {
             "version": VERSION, "slot": self.slot, "cwd": self.cwd, "pid": os.getpid(),
             "claude_pid": self.proc.pid if self.proc and self.proc.poll() is None else None,
             "session_id": self.session_id, "model": self.model, "mode": self.mode, "title": self.title,
-            "state": self.state, "pending": list(self.pending.keys()), "started_at": self.started_at,
+            "state": self.state_said(), "pending": list(self.pending.keys()), "started_at": self.started_at,
             "size": self.log.size, "seq": self.log.seq, "exit": self.exit, "opts": self.opts,
             "background": self.background, "scheduled": self.scheduled,
             "handed_off": self.handed_off or ("terminal" if self.elsewhere else None),
@@ -2276,6 +2289,7 @@ class Daemon:
         self.elsewhere = None
         self.fresh = not resume  # its file, once there, holds nothing the pane has seen
         self.at_rest = False
+        self.turn, self.ahead = False, set()
         self.tells_state = False
         self.said = []
         self.said_since_model = False
@@ -2995,6 +3009,15 @@ class Daemon:
             return
         self.flush_deltas()
         changed = False
+        if t == "command_lifecycle":
+            # A message waits to begin a turn from `queued` until Claude Code says anything
+            # else of it (started, given back): see `ahead`.
+            if msg.get("state") == "queued":
+                self.ahead.add(msg.get("command_uuid"))
+            else:
+                self.ahead.discard(msg.get("command_uuid"))
+        elif t == "user" and not msg.get("parent_tool_use_id"):
+            self.ahead.discard(msg.get("uuid"))  # (said again as a turn takes it in)
         if t == "command_lifecycle" and msg.get("wakeup_source"):
             self.scheduled = True
         elif t == "assistant":
@@ -3013,6 +3036,7 @@ class Daemon:
                 self.mode = msg.get("permissionMode") or self.mode
                 self.capabilities = msg.get("capabilities") or ()
                 self.at_rest = False  # a turn begins
+                self.turn = True  # (whoever began it: the person, a schedule, an agent that is done)
                 changed = True
             elif sub == "status":
                 if msg.get("permissionMode"):
@@ -3025,9 +3049,13 @@ class Daemon:
                     changed = True
             elif sub == "session_state_changed":
                 self.tells_state = True
-                self.state = msg.get("state") or self.state
+                was, self.state = self.state, msg.get("state") or self.state
                 if self.state == "idle":
                     self.rested.set()
+                    self.turn = False  # nothing is under way, and nothing waits
+                    self.ahead.clear()
+                elif self.state == "running" and was in ("idle", "starting"):
+                    self.turn = True  # it rested, and runs: a turn begins (its `init` follows)
                 self.at_rest = self.state == "idle"
                 changed = True
             elif sub == "session_title_changed":
@@ -3071,6 +3099,12 @@ class Daemon:
             # one that says nothing of its state is taken to rest here, as before.
             if self.state != "requires_action" and not self.tells_state:
                 self.state = "idle"
+            # The turn is over all the same, unless a message waits behind it: said to
+            # whoever asks (see state_said), and nothing more of it is waited for when
+            # Claude Code is ended. (Claude Code withholds `idle` while an agent or a
+            # workflow runs in the background, for as long as that takes.)
+            if not (self.ahead and self.tells_state):
+                self.turn = False
             self.rested.set()
             # A turn after a rewind: the session's file now ends on the new branch.
             if msg.get("num_turns"):
@@ -3093,13 +3127,14 @@ class Daemon:
         if t == "control_request":
             name = (msg.get("request") or {}).get("tool_name")
             self.report("blocked", "question" if name == "AskUserQuestion" else "permission")
-        elif t == "result" and self.state == "idle":
+        elif t == "result" and self.state_said() == "idle":
             self.report("idle")
         elif t == "stream_event" or (t == "system" and msg.get("subtype") == "status" and msg.get("status")):
-            if not self.pending:
+            # (What an agent in the background writes after the turn is no work of the turn's.)
+            if not self.pending and (self.turn or not msg.get("parent_tool_use_id")):
                 self.report("working")
         elif t == "system" and msg.get("subtype") == "session_state_changed":
-            state = msg.get("state")
+            state = msg.get("state") and self.state_said()
             self.report("idle" if state == "idle" else "working" if state == "running" else "blocked", None if state != "requires_action" else "permission")
         if changed:
             self.save()
@@ -3176,11 +3211,14 @@ class Daemon:
         suggestion for the next prompt (three seconds, and more than six were seen). So
         it is told to stop before, as Stop does: a turn ends and is written into the
         session's file, a suggestion is dropped. Each step is over as soon as what it
-        waits for happened; only a process that does not leave is signalled."""
-        busy = self.state in ("running", "requires_action")
+        waits for happened; only a process that does not leave is signalled. A turn's
+        end is waited for only when a turn is under way (`turn`): Claude Code says
+        `running` after it too while an agent works in the background, and told to stop
+        then it ends no turn (/clear took five seconds more, each time)."""
+        busy = self.turn
         stuck = False
         # (Not from the thread that reads Claude Code: no answer could arrive.)
-        if (busy or self.state == "idle") and threading.current_thread() is not self.reader:
+        if self.state in ("running", "requires_action", "idle") and threading.current_thread() is not self.reader:
             heard = threading.Event()
             self.rested.clear()
             try:
@@ -3235,6 +3273,13 @@ class Daemon:
                                   "files": cmd.get("files") or [], "local": cmd.get("local") or None})
             if self.state in ("idle", "starting"):
                 self.state = "running"
+            if uuid:
+                self.ahead.add(uuid)  # until Claude Code says that a turn began with it
+            if not self.turn:
+                # (Claude Code may still say `running` for an agent in the background:
+                # the slot's file said that the turn was over, and says so no more.)
+                self.turn = True
+                self.save()
             return {"ok": True}
 
     def wake(self):
@@ -3272,8 +3317,9 @@ class Daemon:
         # a message does Claude Code let into the turn on "Send now" (the call the turn
         # waits for goes on in the background): for any other it stops the turn, and the
         # call with it (2.1.328: `delivering` against `stopped`). The message that opens
-        # a turn goes as it always did.
-        if cmd.get("person") and self.state in ("running", "requires_action"):
+        # a turn goes as it always did: by `turn`, not by Claude Code's word, which
+        # stays `running` after a turn for as long as an agent works in the background.
+        if cmd.get("person") and self.turn:
             msg["origin"] = {"kind": "human"}
         return msg
 
@@ -3463,7 +3509,7 @@ class Daemon:
             self.write({"type": "control_response", "response": resp})
             self.settled(rid)
             if not self.pending:
-                self.report("working")
+                self.report("working" if self.turn else "idle")  # (a question of an agent's, after the turn)
             self.log.append("u", {"type": "control_response", "response": resp})
             self.save()
             return {"ok": True}

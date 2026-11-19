@@ -109,7 +109,9 @@ export function createState() {
   };
 }
 
-// What a new conversation in the same pane keeps.
+// What a new conversation in the same pane keeps. `returned`: a message typed ahead that
+// the conversation before gave back as it ended (/clear, /resume, a rewind) is for the
+// box, which takes it at its next frame: both may come in one read, with no frame between.
 const KEPT = new Set([
   'rev',
   'seq',
@@ -118,6 +120,7 @@ const KEPT = new Set([
   'outputStyles',
   'settings',
   'agentsInfo',
+  'returned',
 ]);
 
 export function reset(state) {
@@ -2277,21 +2280,32 @@ function fromBridge(state, d, at) {
       }
       return;
     }
-    case 'reaped':
-      // Background commands, watches and schedules live in the process: they ended with it.
-      if (d.background || d.scheduled)
+    case 'reaped': {
+      // Said whenever something ended with it. After a day nobody looked the daemon stops
+      // whatever Claude Code is at (a question that waited, a turn), and background
+      // commands, watches and schedules live in the process. A conversation at rest that
+      // was put to sleep says nothing: the next message wakes it.
+      const quiet = d.quiet_s ?? 0;
+      const day = quiet >= 86400;
+      const lost = d.background
+        ? ` ${plural(d.background, 'background task')} ended with it.`
+        : d.scheduled
+          ? ' Its schedule ended with it.'
+          : '';
+      if (day || lost)
         note(
           state,
           at,
           'warning',
-          `Claude Code was stopped: nobody had looked for ${Math.round((d.quiet_s ?? 0) / 60)} minutes. ${
-            d.background ? plural(d.background, 'background task') : 'Its schedule'
-          } ended with it.`,
+          `Claude Code was stopped: nobody had looked for ${
+            day ? 'a day' : plural(Math.round(quiet / 60), 'minute')
+          }.${lost}`,
           'asleep'
         );
       end(state);
       run.state = 'stopped';
       return;
+    }
     case 'bridge_exit':
       // The daemon is over, Claude Code with it (said or not: a machine that restarted
       // says nothing), and so is a `!` command, which the daemon runs itself.

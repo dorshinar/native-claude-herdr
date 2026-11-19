@@ -290,7 +290,9 @@ class BetweenTwoTurnsOfAQueue(unittest.TestCase):
         talk.n += 1
         talk.answers()
         talk.ends(rests=False)
-        self.assertEqual((d.state, told), ("running", ["working"]))
+        # (No message waits behind this one: the turn is over for whoever asks, and
+        # Claude Code's own word is still to come. See test_daemon6.py.)
+        self.assertEqual((d.state, told), ("running", ["working", "idle"]))
         talk.says({"type": "command_lifecycle", "command_uuid": "ahead", "state": "completed"},
                   {"type": "system", "subtype": "session_state_changed", "state": "idle"})
         self.assertEqual((d.state, d.at_rest, told), ("idle", True, ["working", "idle"]))

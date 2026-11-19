@@ -1,8 +1,10 @@
 """my-claude tail: new bytes of a session's log, for the pane's long polls.
 
-The pane runs this source with `python3 -I -S -c <source> <slot> <offset> ...` on Claude's
-machine many times a second while output streams, so it imports almost nothing and is
-kept small: python's start-up is most of what a poll costs there. bridge.py has the rest.
+The pane runs this on Claude's machine many times a second while output streams, so it
+imports almost nothing and is kept small: python's start-up is most of what a poll costs
+there. bridge.py has the rest. It is run from the copy the pane keeps beside the bridge's
+(tail_<hash>.py, imported: `python3 -I -S -c "…import fast_tail…" <slot> <offset> ...`),
+or, where that copy is not there yet, as its whole source (`-c <source>`).
 """
 import os
 import sys
@@ -34,6 +36,10 @@ MAX_SNAPSHOT = 4 * 1024 * 1024  # bytes of one answer: the caller's exec returns
 BUSY_NAP = 0.015  # between two looks at a log that is being written
 IDLE_NAP = 0.1  # the same for a quiet one: an idle pane's poll costs next to nothing
 FRESH_S = 2.0  # written this long ago or less, a log counts as being written
+# A read that found news waits this long for what comes right behind it. A daemon writes
+# a piece every 35 ms while output streams, and every read is a start of python here: at
+# 0.03 the pane started 17 reads a second (half a core), at 0.07 it starts 10.
+BURST_S = 0.07
 
 
 def nap(written, now):
@@ -51,6 +57,15 @@ def look(path):
         return st.st_size, st.st_mtime
     except OSError:
         return 0, 0.0
+
+
+def generation(d):
+    """The number of the slot's log: it goes up each time the log starts over."""
+    try:
+        with open(os.path.join(d, "gen")) as g:
+            return int(g.read().strip() or 0)
+    except (OSError, ValueError):
+        return 0
 
 
 def snapshot_lines(path, most=MAX_SNAPSHOT):
@@ -160,7 +175,8 @@ def fast_tail(argv):
             else:
                 opts[argv[i][2:]] = True
         i += 1
-    ok = slot and all(c.islower() or c.isdigit() or c in "-_" for c in slot) and len(slot) <= 28
+    # (Plain ASCII, as send.py and the daemon have it: "é" is a small letter too.)
+    ok = slot and slot.isascii() and all(c.islower() or c.isdigit() or c in "-_" for c in slot) and len(slot) <= 28
     if not ok:
         sys.stdout.write('{"error":"bad slot name"}\n')
         return
@@ -180,13 +196,10 @@ def fast_tail(argv):
         pass
     flags = []
     body = b""
-    # The log starts over each time a daemon starts: a reader that holds an offset into
-    # the one before (it says which with --gen) begins again.
-    try:
-        with open(os.path.join(d, "gen")) as g:
-            gen = int(g.read().strip() or 0)
-    except (OSError, ValueError):
-        gen = 0
+    # The log starts over each time a daemon starts, and when it has grown long under a
+    # daemon that lives: a reader that holds an offset into the one before (it says which
+    # with --gen) begins again.
+    gen = generation(d)
     stale = opts.get("gen") is not None and str(opts.get("gen")) != str(gen)
     if stale:
         offset = 0
@@ -242,7 +255,7 @@ def fast_tail(argv):
                     flags.append('"more":true')
             else:
                 if wait:
-                    time.sleep(0.03)  # a burst arrives together
+                    time.sleep(BURST_S)  # a burst arrives together
                 with open(path, "rb") as f:
                     f.seek(offset)
                     chunk = f.read(limit)
@@ -258,6 +271,13 @@ def fast_tail(argv):
                         flags.append('"more":true')
                 except OSError:
                     pass
+                if generation(d) != gen:
+                    # The log started over while this was on its way (between the look
+                    # at its number and the read): what was read may be the new log's,
+                    # from a place in the old one. Nothing of it goes out.
+                    flags = [f for f in flags if f != '"more":true'] + ['"rewound":true']
+                    body = b""
+                    start = end = 0
             break
         now = time.time()
         if now >= deadline:

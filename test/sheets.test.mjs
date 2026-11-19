@@ -292,6 +292,8 @@ test('one of a few: a number or Enter picks, and the sheet closes', async () => 
     fixture: 'background.jsonl',
   });
   assert.equal(shown(v), 'choice');
+  // (Opened a second ago: a list takes no pick in its first moment, cards4-keys.test.mjs.)
+  v.sheet.shownAt -= 1000;
   key(v, cx, '4');
   await cx.settle();
   assert.deepEqual(far.sent(), ['user /output-style Explanatory']);
@@ -301,6 +303,7 @@ test('one of a few: a number or Enter picks, and the sheet closes', async () => 
   const styles = again.v.session.state.outputStyles;
   const current = Math.max(0, styles.indexOf(again.v.session.state.session.outputStyle ?? 'default'));
   assert.equal(pickOf(again.v), current);
+  again.v.sheet.shownAt -= 1000;
   key(again.v, again.cx, 'down');
   key(again.v, again.cx, 'enter');
   await again.cx.settle();

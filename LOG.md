@@ -643,4 +643,15 @@ The tests
   objects a row's parts are made of are new at every frame.
 - A test that leaves its pane open keeps a returned message from the next pane on that
   slot (`senders` is the app's, not a pane's): tests close their panes.
+- Keyboard, more: a focused element that is no longer drawn leaves the keyboard nowhere
+  (the pane's root hears neither key-down nor key-up): a card that goes by itself hands
+  the keyboard to the box. Bindings run before key-down listeners; Enter held in the empty
+  box fires `submit` at every repeat. The kit's text takes the keyboard on a click, so a
+  pane learns from a click that it is the one in use.
+- Module state is shared by all panes of the mod, and the app keeps one mod store per set
+  of props (panes opened without props share one).
+- An absolute first child plus `scroll_to_item(0)` scrolls an area to an exact offset.
+- Claude Code asks for the next of parallel calls about 75 ms after an answer.
+- Only `ensure` says `frozen` (a daemon stopped with SIGSTOP); the pane says so, with the
+  `kill -CONT` that wakes it.
 

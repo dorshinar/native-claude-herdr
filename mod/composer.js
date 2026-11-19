@@ -18,6 +18,7 @@ import {
   COMMANDS,
   TERMINAL_ONLY,
   commandNamed,
+  keyedOn,
   keysOn,
   runsHere,
   terminalOnly,
@@ -78,14 +79,6 @@ function bindKeys(cx) {
   if (keysBound) return;
   cx.bind_keys(boxBindings(appWindow()?.platform));
   keysBound = true;
-}
-
-// An element of the box with what the table's keys of that place do (each action once: two
-// keys may run one).
-function keyed(el, place, v) {
-  const runs = new Map(keysOn(place, appWindow()?.platform).map(k => [k.action, k.run]));
-  for (const [action, run] of runs) el = el.on_action(action, (_e, cx) => run(v, cx));
-  return el;
 }
 
 // A status line's text as lines of coloured runs, worked out once per text.
@@ -160,6 +153,10 @@ export class Composer {
     this.pasteSeq = Math.max(0, ...this.pastes.keys());
     this.input.on('change', (_e, cx) => this.changed(cx));
     this.input.on('submit', (e, cx) => {
+      // The pane hears no other word of the box's Enter going down. It may still be down
+      // when something takes the keyboard from the box (a card, a question, a list): its
+      // repeats are no answer there (asks.js `repeat`). With Shift too.
+      this.v.asks.pressed('enter', false);
       if (!e?.shift) cx.spawn(async cx => this.submit(cx));
     });
     this.input.on('focus', (_e, cx) => {
@@ -242,6 +239,11 @@ export class Composer {
 
   text() {
     return this.input.value();
+  }
+
+  // The words in the box as they go out: what was folded away when it was pasted, in full.
+  said() {
+    return expandPastes(this.text(), this.pastes);
   }
 
   empty() {
@@ -827,13 +829,14 @@ export class Composer {
     const typed = text;
     // What was folded away when it was pasted goes out in full.
     text = expandPastes(text, this.pastes);
-    // A prompt Claude waits on takes the text as its answer.
+    // A prompt Claude waits on takes the text as its answer. The box is as it was typed
+    // until the card took the words (a form takes none); what is attached stays.
     if (
       this.session.state.asks.length &&
       text.trim() &&
       !text.startsWith('/')
     ) {
-      this.clear(cx);
+      this.setText(typed, cx);
       return this.v.asks.answerWithText(text, cx);
     }
     // "!" first: a shell command, run in the session's folder and told to Claude.
@@ -920,8 +923,14 @@ export class Composer {
   }
 
   clear(cx) {
-    this.picks.closed = null;
     this.files = [];
+    this.clearText(cx);
+  }
+
+  // The words went somewhere that takes words only (the answer to a card): the box is
+  // empty, and what is attached stays for the next message.
+  clearText(cx) {
+    this.picks.closed = null;
     this.past = null;
     this.pastes = new Map();
     this.savePastes();
@@ -1172,7 +1181,7 @@ export class Composer {
     const hint =
       m.kind === 'history'
         ? m.items.length
-          ? '↵ puts it in the box · esc close'
+          ? '↵ puts it in the box · esc closes'
           : this.loadingPrompts
             ? 'Reading the prompts typed before…'
             : this.search.input.value()
@@ -1182,7 +1191,7 @@ export class Composer {
         ? 'tab completes · ↵ runs the command'
         : m.kind === 'file'
         ? '↵ or tab to pick'
-        : '↵ run · tab complete · esc close';
+        : '↵ runs · tab completes · esc closes';
     return v_flex()
       .id(`${v.key}-menu`)
       .w_full()
@@ -1393,14 +1402,21 @@ export class Composer {
       ? Math.min(1, s.usage.context / s.usage.window)
       : 0;
 
-    const field = keyed(div().id(`${v.key}-field`).w_full().key_context(CONTEXTS.box), 'box', v)
+    const platform = appWindow()?.platform;
+    const field = keyedOn(
+      div().id(`${v.key}-field`).w_full().key_context(CONTEXTS.box),
+      'box',
+      platform,
+      v
+    )
       .child(
-        keyed(
+        keyedOn(
           div()
             .id(`${v.key}-field-list`)
             .w_full()
             .when(listContext, el => el.key_context(CONTEXTS.list)),
           'list',
+          platform,
           v
         )
           .child(

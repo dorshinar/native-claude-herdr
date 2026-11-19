@@ -903,7 +903,7 @@ test('a message sent while the daemon ends for a terminal starts nothing beside 
   await settled();
   s.tick(Date.now() + 2000); // the pane's clock
   await until('it was refused', () => failed !== null);
-  assert.match(failed.message, /in a terminal/);
+  assert.match(failed.message, /went to a terminal/);
   assert.equal(far.started(), false);
   assert.deepEqual(far.hc, []);
   assert.equal(s.handedOff, true);

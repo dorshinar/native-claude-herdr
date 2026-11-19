@@ -2173,10 +2173,10 @@ function fromBridge(state, d, at) {
       );
     case 'context':
       // Asked once when a conversation is picked up again; a turn's own count is newer.
-      if (!state.usage.turns) {
-        if (d.totalTokens) state.usage.context = d.totalTokens;
-        if (d.maxTokens) state.usage.window = d.maxTokens;
-      }
+      // How much fits is taken wherever no turn's end has said it: in a log that started
+      // over, the turns' ends are read before the session's model is known.
+      if (!state.usage.turns && d.totalTokens) state.usage.context = d.totalTokens;
+      if (d.maxTokens && !(state.usage.turns && state.usage.window)) state.usage.window = d.maxTokens;
       return;
     case 'bash_done': {
       const row = state.byId.get(`bash:${d.out}`);

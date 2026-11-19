@@ -64,7 +64,8 @@ const isOpen = (v, id, fallback) =>
 // `back`: how many lines the page before brings back.
 // `folds`: paged far enough, the block's first lines fold away: its lines are drawn a
 // page to a box (`inPages`), and `room` px are kept over the first one drawn (`keepRoom`).
-// Not where the lines scroll in a box of their own (`room: false`: a permission card).
+// Not where the lines scroll in a box of their own (`room: false`: a permission card):
+// such a block is `apart` from the conversation, and paging it moves nothing there.
 // The paging lines are `pagerTop` and `pager`: the transcript's rows and the cards page
 // with these, in the same words.
 // `cost`: what a line of the block takes of the row's budget (`afforded`).
@@ -100,6 +101,7 @@ export function paged(
     back,
     folds,
     room,
+    apart: !keeps,
     bare: bare && !pages && shown === 0 && total > 0,
   };
 }
@@ -401,18 +403,26 @@ function cachedText(v, id, text, compute) {
 }
 
 // What a click on one of a block's paging lines does: so many pages open from then on.
-// `folds`: of `paged`.
-const pagesTo = (v, name, to, folds = null) => (_e, cx) => {
+// `folds`, `apart`: of `paged`. A block of the conversation changes shape under the
+// person's hand, and the view stays on what it shows; a card's box is no part of the
+// conversation, whose end goes on being followed.
+const pagesTo = (v, name, to, folds = null, apart = false) => (_e, cx) => {
   if (folds) keepRoom(v, name, folds, pagesOpen(to));
   v.open.set(name, to);
-  v.userScrolled?.();
+  if (!apart) v.userScrolled?.();
   cx.notify();
 };
 
 // Over a block whose first lines have folded away (it was paged past what is drawn at
 // once): a line that brings the page before back. `warn`: what says that lines are not
 // shown is in the warning colour (a card asks about those lines too).
-export function pagerTop(el, v, id, { pages, start, back, folds, room }, { warn = false } = {}) {
+export function pagerTop(
+  el,
+  v,
+  id,
+  { pages, start, back, folds, room, apart },
+  { warn = false } = {}
+) {
   if (!start) return el;
   const name = ids.all(id);
   // The room kept for what folded away (`keepRoom`), less this line's own height.
@@ -440,7 +450,7 @@ export function pagerTop(el, v, id, { pages, start, back, folds, room }, { warn 
         true,
         {
           name: `${name}:before`,
-          onClick: pagesTo(v, name, pages - 1, folds),
+          onClick: pagesTo(v, name, pages - 1, folds, apart),
           under: true,
           tone: warn ? v.t.warn : null,
         }
@@ -455,12 +465,12 @@ export function pager(
   el,
   v,
   id,
-  { pages, total, cap, page, shown, folds },
+  { pages, total, cap, page, shown, folds, apart },
   word = 'line',
   { warn = false } = {}
 ) {
   const name = ids.all(id);
-  const set = to => pagesTo(v, name, to, folds);
+  const set = to => pagesTo(v, name, to, folds, apart);
   let out = el;
   if (total > shown) {
     const hidden = total - shown;
@@ -1568,7 +1578,7 @@ function stepsBody(v, part, depth) {
         more(
           v,
           part.id,
-          showAll ? 'Show only the last steps' : `${every.length - CAPS.steps} earlier steps`,
+          showAll ? 'Show only the last steps' : plural(every.length - CAPS.steps, 'earlier step'),
           showAll
         )
       )

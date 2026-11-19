@@ -149,3 +149,59 @@ export function shortPath(path, cwd, home) {
     ? `~${path.slice(under.length)}`
     : path;
 }
+
+// Characters that do not show, or that change the order the others are drawn in: the
+// controls, the marks of text direction (after a right-to-left override "txt.exe" reads
+// "exe.txt"), joiners and spaces of no width, soft hyphens, fillers, the invisible "tag"
+// letters, a carriage return that ends no line. (Not the selector that makes a sign an
+// emoji: it hides nothing, and every check mark would be written out.)
+const HIDDEN =
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF9-\uFFFB]|\r(?!\n)|\uDB40[\uDC00-\uDFFF]/g;
+
+// A text with each of those written out as what it is ("\u{202E}"): what a card asks a
+// yes for reads as it would run.
+export function unhidden(text) {
+  return String(text ?? '').replace(
+    HIDDEN,
+    found => `\\u{${found.codePointAt(0).toString(16).toUpperCase()}}`
+  );
+}
+
+// The first such character in any string of a value, however deep, written out; null
+// when there is none.
+export function hiddenIn(value) {
+  if (typeof value === 'string') {
+    HIDDEN.lastIndex = 0;
+    const found = HIDDEN.exec(value);
+    HIDDEN.lastIndex = 0;
+    return found ? unhidden(found[0]) : null;
+  }
+  if (!value || typeof value !== 'object') return null;
+  for (const [key, inner] of Object.entries(value)) {
+    const found = hiddenIn(key) ?? hiddenIn(inner);
+    if (found) return found;
+  }
+  return null;
+}
+
+// A path with its "." and ".." taken out, by the names alone (no link is followed).
+function resolved(path) {
+  const out = [];
+  for (const part of String(path).split('/')) {
+    if (part === '..') out.pop();
+    else if (part && part !== '.') out.push(part);
+  }
+  return `/${out.join('/')}`;
+}
+
+// Whether a path is one of the folders or lies in one: true, false, or null where that
+// cannot be told (the path is not a whole one, no folder is known).
+export function inFolders(path, folders) {
+  const known = (folders ?? []).filter(dir => typeof dir === 'string' && dir.startsWith('/'));
+  if (typeof path !== 'string' || !path.startsWith('/') || !known.length) return null;
+  const at = resolved(path);
+  return known.some(dir => {
+    const folder = resolved(dir);
+    return at === folder || folder === '/' || at.startsWith(`${folder}/`);
+  });
+}

@@ -84,6 +84,19 @@ const SCROLLBAR = 16; // px at the right edge of the scroll area that are its sc
 // each time is one process started on Claude's machine (two a minute at most).
 const LOOK_AGAIN_MS = 30000;
 const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
+// The panes of this mod that are open, and the one the mouse was last pressed in: what a
+// pane cannot know alone about where the keyboard is (see `focusedHere`).
+const PANES = new Set();
+let pressedIn = null;
+// Whether a pane holds the keyboard; one whose handles are gone is no pane any more.
+function holds(pane) {
+  try {
+    return pane.holdsKeyboard();
+  } catch {
+    PANES.delete(pane);
+    return false;
+  }
+}
 
 // Pictures pasted, dropped or fetched for drawing are copies under the app's home: the ones
 // no conversation has shown for two weeks go. Once per run of the app.
@@ -168,6 +181,7 @@ export default class MyClaude extends View {
     this.session.recorded = Boolean(p.fixture);
     this.composer = new Composer(this);
     this.composer.init(cx);
+    PANES.add(this);
     this.agent = new Agent(this, cx); // the pane's place among Herdr's agents
     this.ready = true;
     // A pane that was just opened has the keyboard: it belongs in the box.
@@ -306,6 +320,7 @@ export default class MyClaude extends View {
 
   async close(cx) {
     this.rows.drop();
+    PANES.delete(this);
     if (!this.session) return;
     this.composer?.saveDraft();
     this.session.close();
@@ -883,6 +898,18 @@ export default class MyClaude extends View {
       })),
       sheet: this.sheet?.what ?? null,
       keyboard: this.hasKeyboard(),
+      // Which of the pane's own places has it: the box, a card, a sheet, the pane itself.
+      focus: {
+        box: this.composer.hasFocus,
+        card: this.asks.hasFocus,
+        sheet: this.sheetFocus.is_focused(),
+        pane: this.rootFocus.is_focused(),
+        field: Boolean(this.fieldFocus),
+        // The app's word: its focused pane, and which pane this one takes itself for.
+        app: focused()?.pane ?? null,
+        mine: this.paneId ?? null,
+        open: PANES.size,
+      },
       size: { ...this.size, view: this.viewH ?? null, under: this.underH ?? null },
       card: { ...this.asks.card, body: this.asks.body, snug: this.asks.snug },
       perf: this.perf,
@@ -939,28 +966,51 @@ export default class MyClaude extends View {
   // own key may do (an answer to a card, another mode) is done for a command only then: a
   // key the person bound finds the keyboard here, a command sent from elsewhere need not.
   hasKeyboard() {
+    return appWindow()?.active !== false && (this.holdsKeyboard() || this.focusedHere());
+  }
+
+  // One of the pane's own places has the keyboard: the box, a card, a field, a sheet, the
+  // pane itself.
+  holdsKeyboard() {
     return (
-      appWindow()?.active !== false &&
-      (this.composer.hasFocus ||
-        this.asks.hasFocus ||
-        Boolean(this.fieldFocus) ||
-        this.sheetFocus.is_focused() ||
-        this.rootFocus.is_focused() ||
-        this.focusedHere())
+      this.composer.hasFocus ||
+      this.asks.hasFocus ||
+      Boolean(this.fieldFocus) ||
+      this.sheetFocus.is_focused() ||
+      this.rootFocus.is_focused()
     );
   }
 
   // The app's own word that the keyboard is in this pane: it is the focused pane (with a
-  // terminal focused the app names no pane). After a click on the transcript none of the
-  // pane's fields has the keyboard, and it is nowhere else either: a key the person bound
-  // to one of the pane's commands is still pressed here. (Where two native panes share a
-  // tab the app's word does not say which is this one: there only a field's focus counts.)
+  // terminal focused the app names no pane). After a click on a text of the transcript
+  // none of the pane's places has the keyboard (the kit's text takes it, for its
+  // selection), and it is nowhere else either: a key the person bound to one of the
+  // pane's commands is still pressed here.
+  // Which pane the app means: the one this pane knows itself to be (`pressed`); until
+  // then, the only native pane of its tab. Not while a place of another pane of the mod
+  // holds the keyboard: a `focus` sent to every pane of a tab ends in the last one, with
+  // the app's word still on the pane before.
   focusedHere() {
     const at = focused();
+    if (!at?.pane) return false;
+    if (this.paneId) return at.pane === this.paneId && ![...PANES].some(p => p !== this && holds(p));
     const tab = this.p?.tab;
-    if (!at || !tab || at.tab !== tab) return false;
+    if (!tab || at.tab !== tab) return false;
     const native = panes().filter(x => x.mod === MOD_NAME && x.tab === tab);
     return native.length === 1 && native[0].pane === at.pane;
+  }
+
+  // The mouse was pressed in the pane: the app has this pane in front from then on, so
+  // the pane it names as focused a moment later is this one. (A pane is told its own name
+  // no other way, and two native panes in one tab are told apart by nothing else.) Not
+  // when another pane of the mod was pressed meanwhile.
+  pressed(cx) {
+    pressedIn = this;
+    cx.timer.after(120, () => {
+      const at = focused();
+      if (pressedIn !== this || !at?.pane) return;
+      if (panes().some(x => x.pane === at.pane && x.mod === MOD_NAME)) this.paneId = at.pane;
+    });
   }
 
   // -- folders ----------------------------------------------------------------------------------
@@ -2105,6 +2155,7 @@ export default class MyClaude extends View {
       .on_key_up(e => {
         (this.letGo ??= {})[e.key] = Date.now();
       })
+      .on_mouse_down('left', (_e, cx) => this.pressed(cx))
       .on_size_change((size, cx) => {
         this.size = size;
         cx.notify();

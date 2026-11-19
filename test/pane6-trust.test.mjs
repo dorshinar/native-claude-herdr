@@ -220,3 +220,52 @@ test('the folder question closed with Esc stays closed when the log goes on: the
   logged(v, cx, { type: 'untrusted', cwd: '/w/other' });
   assert.equal(v.sheet?.directory, '/w/other');
 });
+
+// (The minor rows F11 and F14 of mutations-pass5.tsv.)
+test('a "trust" that did not reach the daemon puts no question back when the folder waits no more: it was answered elsewhere meanwhile', async () => {
+  let answer;
+  farSide({
+    ops: { trust: () => new Promise(resolve => (answer = resolve)) },
+  });
+  const { v, cx } = await realPane();
+  v.composer.input.focus();
+  logged(v, cx, { type: 'untrusted', cwd: FOLDER });
+  cx.elapse(1000);
+  given(v.render(cx), `${v.key}-sheet`, 'on_key_down')[0](
+    { key: 'enter', modifiers: {} },
+    cx
+  );
+  for (let i = 0; i < 5 && !answer; i += 1) await flush();
+  assert.ok(answer);
+  assert.equal(v.sheet, null);
+  // Another pane of the conversation said yes: Claude Code starts.
+  logged(v, cx, { type: 'spawn', cwd: FOLDER });
+  answer({ ok: false, error: 'the socket closed' });
+  await cx.settle();
+  assert.equal(v.sheet, null);
+  assert.equal(v.error, 'Not started: the socket closed');
+});
+
+test('the same folder named with another repository around it is a new question: its yes is for the repository named last', async () => {
+  const side = farSide();
+  const { v, cx } = await realPane();
+  v.composer.input.focus();
+  logged(v, cx, { type: 'untrusted', cwd: FOLDER, root: '/w' });
+  assert.deepEqual([v.sheet?.directory, v.sheet?.root], [FOLDER, '/w']);
+  // (Not asked again by itself for the same folder: the question open is the old one.)
+  logged(v, cx, { type: 'untrusted', cwd: FOLDER, root: '/w/clone/..' });
+  assert.equal(v.sheet?.root, '/w');
+  // His next message brings the question as it stands now.
+  v.composer.input.focus();
+  v.composer.input.text = 'go on';
+  v.composer.input.say('submit', {});
+  await cx.settle();
+  assert.deepEqual([v.sheet?.directory, v.sheet?.root], [FOLDER, '/w/clone/..']);
+  keyUp(v, cx, 'enter');
+  cx.elapse(1000);
+  await sheetEnter(v, cx);
+  assert.deepEqual(
+    side.asked.filter(a => a.op === 'trust').map(a => a.cwd),
+    ['/w/clone/..']
+  );
+});

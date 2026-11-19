@@ -544,6 +544,60 @@ def sound(value):
     return value
 
 
+def blob_of(data, media_type, blobs):
+    """The file beside the log (in `blobs`) that keeps the bytes of a picture or a
+    document, written when it is not there yet; None when it cannot be. `data`: the
+    base64 text, as a string or as the bytes of a file's line. Named by how that text
+    begins and how long it is."""
+    try:
+        ext = mimetypes.guess_extension(media_type or "") or ".bin"
+        head = data[:4096]
+        name = hashlib.sha1((head.encode() if isinstance(head, str) else head) + str(len(data)).encode()).hexdigest()[:20] + ext
+        path = os.path.join(blobs, name)
+        if not os.path.exists(path):
+            os.makedirs(blobs, exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(base64.b64decode(data))
+        return path
+    except Exception:
+        return None
+
+
+MEDIA_TYPE = re.compile(rb'"media_type":"([^"\\]*)"')
+BASE64 = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="
+
+
+def pictures_out(raw, blobs=None):
+    """A line of a session's file with the bytes of its pictures and documents taken out
+    before it is read as JSON: each as `shrink` leaves it (emptied, its size noted;
+    with `blobs`, the file that keeps its bytes named). A screenshot is a megabyte or
+    more of base64 in its line, and nothing that reads an agent's file shows it from
+    there. Found as Claude Code writes one (`"source":{…"data":"…"…}`, its parts in
+    any order, no object inside it), by looking for those few bytes: the megabytes
+    between them are passed over, not read letter by letter."""
+    at = raw.find(b'"source":{')
+    if at < 0:
+        return raw
+    out = []
+    done = 0
+    while at >= 0:
+        end = raw.find(b"}", at)
+        data = raw.find(b'"data":"', at, end) + 8 if end > 0 else 7
+        close = raw.find(b'"', data, end) if data > 7 else -1
+        # (Base64 text of some length: anything else named so is left to whoever reads the line.)
+        if close - data >= 1000 and not raw[data:close].translate(None, BASE64):
+            noted = b'","bytes":%d' % ((close - data) * 3 // 4)
+            if blobs:
+                media = MEDIA_TYPE.search(raw, at, data) or MEDIA_TYPE.search(raw, close, end)
+                kept = blob_of(raw[data:close], media.group(1).decode("utf-8", "replace") if media else "", blobs)
+                if kept:
+                    noted += b',"path":' + json.dumps(kept).encode("utf-8")
+            out += [raw[done:data], noted]
+            done = close + 1
+        at = raw.find(b'"source":{', max(at + 10, close))
+    return b"".join(out + [raw[done:]]) if out else raw
+
+
 def shrink(value, blobs=None, limit=BIG):
     """Cuts very long strings, and moves base64 pictures out of the log into files."""
     if isinstance(value, str):
@@ -555,22 +609,15 @@ def shrink(value, blobs=None, limit=BIG):
         return [shrink(v, blobs, limit) for v in value]
     if isinstance(value, dict):
         source = value.get("source") if value.get("type") in ("image", "document") else None
-        if isinstance(source, dict) and source.get("type") == "base64" and isinstance(source.get("data"), str):
+        # (One that was emptied already, its size noted, stays as it is: see pictures_out.)
+        if isinstance(source, dict) and source.get("type") == "base64" and isinstance(source.get("data"), str) \
+                and (source["data"] or "bytes" not in source):
             data = source["data"]
             out = dict(value)
             out["source"] = {"type": "base64", "media_type": source.get("media_type"), "data": "", "bytes": len(data) * 3 // 4}
-            if blobs and data:
-                try:
-                    ext = mimetypes.guess_extension(source.get("media_type") or "") or ".bin"
-                    name = hashlib.sha1(data[:4096].encode() + str(len(data)).encode()).hexdigest()[:20] + ext
-                    path = os.path.join(blobs, name)
-                    if not os.path.exists(path):
-                        os.makedirs(blobs, exist_ok=True)
-                        with open(path, "wb") as f:
-                            f.write(base64.b64decode(data))
-                    out["source"]["path"] = path
-                except Exception:
-                    pass
+            path = blob_of(data, source.get("media_type"), blobs) if blobs and data else None
+            if path:
+                out["source"]["path"] = path
             return out
         if value.get("type") in ("thinking", "redacted_thinking"):
             # Signatures and redacted payloads are for the API, never for the eye.
@@ -766,33 +813,55 @@ def beside(chain, seen, said, answers, places):
 AGENTS_READ = 40  # agents of a conversation whose steps are read back: the last ones
 AGENTS_ALL = 200  # …and with the agents those started, no more files than this at one reading
 AGENT_STEPS = 60  # of one agent's messages: the last ones
-AGENT_TAIL = 4 << 20  # …of those in the last so many bytes of its file: the rest of it is not read
+AGENT_TAIL = 4 << 20  # …of those in the last so many bytes of its file, its pictures not counted: the rest of it is not read
+AGENT_READ = 32 << 20  # …and of the file as it is, pictures and all, no more than this (see pictures_out)
+AGENTS_ROOM = 256 << 20  # …and of all the files of one reading together, so much beyond the last AGENT_TAIL of each
 AGENT_STRING = 2000  # a string of an agent's step is cut to this in the log (one of the conversation's own: 16,000)
 AGENT_DEPTH = 3  # agents started by agents, so deep
 # What the log does not have of an agent is read when the pane asks for it, a page at a time (see steps_page):
 STEPS_MOST = 200  # messages in one page, at most (AGENT_STEPS when no number is asked for)
 STEPS_BYTES = 2 << 20  # …and about so much of them: a page of large messages is a shorter one
-STEPS_READ = 16 << 20  # of the agent's file, so much is read for one page
+STEPS_READ = 16 << 20  # of the agent's file, so much is read for one page, its pictures not counted (AGENT_READ with them)
 STEPS_PEEK = 1 << 16  # …and so much more, to say whether anything is before a page that is full
 STEP_STRING = 16000  # a string of such a step is cut where one of the conversation's own is in the log
 
 
-def lines_back(f, step, most=None):
-    """The whole lines of an open file from its last one back, read `step` bytes at a
-    time: a file's end is found without reading what is before it. `most`: only the
-    lines within its last so many bytes (one that begins before them is left out)."""
-    f.seek(0, os.SEEK_END)
-    end = f.tell()
-    floor = max(0, end - most) if most else 0
-    rest = b""
+def lines_before(f, end, step, floor=0):
+    """The whole lines of an open file that lie before the place `end`, from the last
+    one back, each with the place it begins at: (place, line). Read `step` bytes at a
+    time, so that a page of a long file costs what the page holds. `floor`: only the
+    lines that begin after that place (one that begins there or before it is left out).
+    The one loop that reads a file from its end (there were two, the same but for the
+    places). A line of many reads is put together once, when its first byte is found:
+    joined anew and searched anew at every read, one of 16 MB cost a second."""
+    later = []  # of the line that is being read, the pieces found so far: the last one first
     while end > floor:
         size = min(step, end - floor)
         end -= size
         f.seek(end)
-        lines = (f.read(size) + rest).split(b"\n")
+        pieces = f.read(size).split(b"\n")
+        if len(pieces) > 1:
+            # The line that was being read begins in this read, and the lines before it are whole.
+            place = end + size - len(pieces[-1])
+            found = [(place, b"".join([pieces[-1]] + later[::-1]))]
+            for line in pieces[-2:0:-1]:
+                place -= len(line) + 1
+                found.append((place, line))
+            yield from found
+            later = []
         # The first is whole only at the file's start: it waits for the read before.
-        rest = lines.pop(0) if end > 0 else b""
-        yield from reversed(lines)
+        later.append(pieces[0])
+    if end == 0 and later:
+        yield 0, b"".join(later[::-1])
+
+
+def lines_back(f, step, most=None):
+    """The whole lines of an open file from its last one back (see lines_before): a
+    file's end is found without reading what is before it. `most`: only the lines
+    within its last so many bytes (one that begins before them is left out)."""
+    end = f.seek(0, os.SEEK_END)
+    for _place, line in lines_before(f, end, step, max(0, end - most) if most else 0):
+        yield line
 
 
 def calls_in(entries):
@@ -860,23 +929,42 @@ def as_logged(e, tool_id=None):
     return out
 
 
-def agent_history(folder, agent_id, tool_id, depth=0, seen=None):
+def agent_history(folder, agent_id, tool_id, depth=0, seen=None, blobs=None, room=None):
     """What an agent did, as history entries that name the call that started it
     (`parent_tool_use_id`), the way a running agent's messages are forwarded. Claude Code
     keeps each agent's messages in a file of its own (see agent_file). Its last messages
     (see AGENT_STEPS), sought from the file's end; the prompt it began with is not among
     them (the call's row has it). `seen`: the agents read so far at this reading. Each
     file is read once, whoever names it (one that names itself was read three hundred
-    times, and each of those as often again), and no more files than AGENTS_ALL."""
+    times, and each of those as often again), and no more files than AGENTS_ALL.
+
+    Of the file's end, AGENT_TAIL bytes with the pictures not counted: the log has
+    none of their bytes, and counted, an agent that took sixty screenshots was read
+    back with four of its last sixty steps (with larger ones, none). They are taken out
+    before a line is read (see pictures_out), and of the file as it is no more than
+    AGENT_READ is read; of all the files of one reading, AGENTS_ROOM beyond what was
+    always read of each (`room`: what is left of that, in a list of its own; forty
+    agents full of pictures would be more than a gigabyte read at every start).
+    `blobs`: where the log keeps pictures; those in the file's last AGENT_TAIL bytes as
+    it is are kept there, as they always were, and of those before them the size alone
+    is said."""
     seen = set() if seen is None else seen
+    room = [AGENTS_ROOM] if room is None else room
     path = agent_file(folder, agent_id)
     if not path or agent_id in seen or len(seen) >= AGENTS_ALL:
         return []
     seen.add(agent_id)
     kept = []
+    read = held = 0
     try:
         with open(path, "rb") as f:
-            for raw in lines_back(f, 1 << 18, AGENT_TAIL):
+            end = f.seek(0, os.SEEK_END)
+            for _place, raw in lines_before(f, end, 1 << 18, max(0, end - max(AGENT_TAIL, min(AGENT_READ, room[0])))):
+                read += len(raw) + 1
+                raw = pictures_out(raw, blobs if read <= AGENT_TAIL else None)
+                held += len(raw) + 1
+                if held > AGENT_TAIL:
+                    break
                 e = agent_step(raw)
                 if e is None:
                     continue
@@ -885,6 +973,7 @@ def agent_history(folder, agent_id, tool_id, depth=0, seen=None):
                     break
     except OSError:
         return []
+    room[0] -= max(0, read - AGENT_TAIL)
     kept.reverse()
     out = []
     inner = []
@@ -898,28 +987,8 @@ def agent_history(folder, agent_id, tool_id, depth=0, seen=None):
             inner.append(started)
     # An agent's own agents: after it, so that the call each belongs to is there first.
     for inner_tool, inner_agent in inner:
-        out.extend(agent_history(folder, inner_agent, inner_tool, depth + 1, seen))
+        out.extend(agent_history(folder, inner_agent, inner_tool, depth + 1, seen, blobs, room))
     return out
-
-
-def lines_before(f, end, step):
-    """The whole lines of an open file that lie before the place `end`, from the last
-    one back, each with the place it begins at: (place, line). Read `step` bytes at a
-    time, so that a page of a long file costs what the page holds."""
-    rest = b""
-    while end > 0:
-        size = min(step, end)
-        end -= size
-        f.seek(end)
-        lines = (f.read(size) + rest).split(b"\n")
-        # The first is whole only at the file's start: it waits for the read before.
-        rest = lines.pop(0) if end > 0 else b""
-        place = end + len(rest) + 1 if end > 0 else 0
-        found = []
-        for line in lines:
-            found.append((place, line))
-            place += len(line) + 1
-        yield from reversed(found)
 
 
 def steps_page(folder, agent_id, before=None, limit=None, tool_id=None):
@@ -936,8 +1005,13 @@ def steps_page(folder, agent_id, before=None, limit=None, tool_id=None):
     it does not know), and {"unknown": True} when the file has no such step. `limit`:
     how many steps, AGENT_STEPS when it is not said and never more than STEPS_MOST; a
     page also ends when it holds STEPS_BYTES, or when STEPS_READ of the file were read
-    for it: it may hold fewer steps, or none, and its `before` is where the next page
-    goes on. {"missing": True}: the agent has no file here (see agent_file)."""
+    for it (AGENT_READ with its pictures, which are taken out before a line is read:
+    see pictures_out): it may hold fewer steps, or none, its `before` is where the
+    next page goes on, and "unread": True says that it ended there with steps still
+    before it or a stretch of the file not looked at (it ended by the steps kept
+    alone: sixty steps of 4 MB were 240 MB read, thirty of 16 MB most of the half
+    minute the pane gives a call). {"missing": True}: the agent has no file here (see
+    agent_file)."""
     path = agent_file(folder, agent_id)
     try:
         limit = int(limit or 0)
@@ -946,6 +1020,8 @@ def steps_page(folder, agent_id, before=None, limit=None, tool_id=None):
     limit = min(limit, STEPS_MOST) if limit > 0 else AGENT_STEPS
     sought = None if before is None or re.fullmatch(r"\d+", str(before)) else str(before).encode("utf-8", "replace")
     steps, held, read, first, full = [], 0, 0, None, False
+    whole = 0  # what was read of the file as it is, where `read` leaves the pictures out
+    short = False  # the page ended by what was read for it, not by what it holds
     try:
         if not path:
             raise OSError("no such agent")
@@ -953,14 +1029,17 @@ def steps_page(folder, agent_id, before=None, limit=None, tool_id=None):
             f.seek(0, os.SEEK_END)
             end = f.tell() if before is None or sought is not None else min(int(before), f.tell())
             for place, raw in lines_before(f, end, 1 << 18):
-                read += len(raw) + 1
                 if sought is not None:
                     # Before the step the pane has: found by its number, from the file's end.
-                    if sought in raw and (history_line(raw) or {}).get("uuid") == sought.decode("utf-8", "replace"):
+                    read += len(raw) + 1
+                    if sought in raw and (history_line(pictures_out(raw)) or {}).get("uuid") == sought.decode("utf-8", "replace"):
                         sought, read = None, 0
                     elif read > STEPS_READ * 4:
                         break
                     continue
+                whole += len(raw) + 1
+                raw = pictures_out(raw)
+                read += len(raw) + 1
                 e = agent_step(raw)
                 if full:
                     # Whether anything is before a page that is full: a step is, and
@@ -974,8 +1053,11 @@ def steps_page(folder, agent_id, before=None, limit=None, tool_id=None):
                     first = place
                     if len(steps) >= limit or held >= STEPS_BYTES:
                         full, read = True, 0
-                elif read > STEPS_READ:
+                    elif read > STEPS_READ or whole > AGENT_READ:
+                        short, full, read = True, True, 0
+                elif read > STEPS_READ or whole > AGENT_READ:
                     first = place  # the next page goes on before this line
+                    short = True
                     break
             else:
                 first = None  # the file's first line was reached: nothing is before this page
@@ -984,7 +1066,7 @@ def steps_page(folder, agent_id, before=None, limit=None, tool_id=None):
     if sought is not None:
         return {"steps": [], "before": None, "unknown": True}
     steps.reverse()
-    return {"steps": steps, "before": first}
+    return dict({"steps": steps, "before": first}, **({"unread": True} if short and first is not None else {}))
 
 
 def history_line(raw):
@@ -3463,9 +3545,10 @@ class Daemon:
         calls = calls_in(entries)
         started = [found for found in (agent_started(e) for e in entries) if found and found[0] in calls]
         seen = set()
+        room = [AGENTS_ROOM]
         for tool_id, agent_id in reversed(started[-AGENTS_READ:]):
             try:
-                steps = agent_history(folder, agent_id, tool_id, seen=seen)
+                steps = agent_history(folder, agent_id, tool_id, seen=seen, blobs=self.log.blobs, room=room)
             except Exception:
                 steps = []
             for e in steps:

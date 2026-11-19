@@ -9,6 +9,10 @@
 // - one is made with `cx.new(Class, props)`, never while a view describes itself, and
 //   `props` is the very object given; `cx.notify(entity)` tells it to describe itself
 //   again; `entity.release()` ends it. A released one in a frame fails the whole frame;
+// - `cx.notify(entity)` is not taken in every call: in a pane opened fresh, the task that
+//   reads the log (started in `init`) is refused ("expects a live Entity from the current
+//   application"), with any context it holds; a timer of the pane is not. (A pane the app
+//   loaded again after a save took it in both: the difference was not found.);
 // - what is made while a view's own call runs (a click on one of its elements) is that
 //   view's and ends with it: views, timers, tasks, whichever context made them. And
 //   `cx.notify()` there draws that view, not the pane. Only the context a timer of the
@@ -104,9 +108,10 @@ export class Rows {
     this.behind = false; // a view the frame holds is behind and has not been told
     this.armed = false; // `tend` is on its way
     this.left = false; // views are behind that `tell` did not get to
+    this.lost = new WeakSet(); // rows whose view could not be told even by `tend`: the pane's
     this.look = ''; // the theme, in a word
     this.globals = ''; // what every row's drawing reads of the pane
-    this.count = { made: 0, released: 0, draws: 0, ms: 0, worst: 0 };
+    this.count = { made: 0, released: 0, draws: 0, ms: 0, worst: 0, lost: 0 };
     this.took = 0; // ms the views drew since `spent` was last asked
     this.note = (kind, what, value) => {
       this.reading?.set(`${kind} ${what}`, [kind, what, value]);
@@ -121,7 +126,7 @@ export class Rows {
   // A row with pictures is the pane's to draw: a picture is fetched by the call that
   // first draws it, and a fetch a view started would end with the view.
   plain(row) {
-    return pictured(row);
+    return pictured(row) || this.lost.has(row);
   }
 
   // -- a frame of the pane -------------------------------------------------------------------
@@ -195,7 +200,7 @@ export class Rows {
       made = true;
     }
     this.globals = this.around();
-    this.tell();
+    this.tell(true);
     // A frame of the pane holds the new views; the views `tell` left are behind in it,
     // which brings this back.
     if (made || this.left) cx.notify();
@@ -214,18 +219,30 @@ export class Rows {
   // The views that are behind are told to draw again, the newest rows first, until that
   // is a frame's worth of drawing (by what each took the last time): the others are
   // `left` for after the frame. Returns how many were told.
-  tell() {
+  // Where the kit does not take that in the call this runs in (see the head), the views
+  // are `left` too: the pane's next frame finds them behind, and `tend` after it is a
+  // call the kit takes it in. `own`: this is `tend`. A view it cannot tell either is
+  // given up: the pane draws that row itself from now on.
+  tell(own = false) {
     let spent = 0;
     let told = 0;
     this.left = false;
     for (const rec of this.held) {
-      if (rec.told || !this.stale(rec)) continue;
+      if (rec.told || !this.stale(rec) || this.lost.has(rec.row)) continue;
       if (spent > this.budget) {
         this.left = true;
         break;
       }
+      try {
+        this.cx.notify(rec.entity);
+      } catch {
+        this.left = true;
+        if (!own) break;
+        this.lost.add(rec.row);
+        this.count.lost += 1;
+        continue;
+      }
       rec.told = true;
-      this.cx.notify(rec.entity);
       spent += rec.ms;
       told += 1;
     }

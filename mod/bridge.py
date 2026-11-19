@@ -2907,7 +2907,7 @@ class Daemon:
         away = now - self.looked_at
         self.looked_at = now
         if away > FROZEN_S:
-            self.last_read += away
+            self.last_read = min(now, self.last_read + away)
         try:
             seen = os.path.getmtime(os.path.join(self.dir, "seen"))
             if seen > self.last_read:

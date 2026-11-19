@@ -38,9 +38,11 @@ of the tab being shown. Live sessions: model `haiku` only, named in the pane's p
 (`opts.model`): a pane opened without props starts the person's default model.
 A pane opened WITHOUT props must never be started in a sandbox: it runs the person's own Claude config (his hooks, his MCP servers), whatever the sandbox app's environment says (the daemon does not get it; it happened on 2026-11-19). To exercise a propless pane, give its tab's record a slot that already ran with props and a config of its own, or a machine that does not exist.
 Live sessions also run with a Claude config of their own, never the person's: add
-`"env": {"CLAUDE_CONFIG_DIR": "/tmp/mc-NAME-claude"}` to `opts` (his own config starts his
-MCP servers, which open authorization pages in his browser, and runs his hooks and
-plugins). Sign-in comes from the environment, so sessions still work. A thing is verified when a test
+`"env": {"CLAUDE_CONFIG_DIR": "/tmp/mc-NAME-claude", "CLAUDE_CODE_PLUGIN_DIRS": ""}` to
+`opts` (his own config starts his MCP servers, which open authorization pages in his
+browser, and runs his hooks and plugins; the second name is how his own plugins reach a
+session past its config folder: the sandbox's core has it in its environment, and
+"/status" in a sandbox session listed his `quote-selection` among the plugins). Sign-in comes from the environment, so sessions still work. A thing is verified when a test
 proves it or you saw it drawn in a screenshot you looked at.
 
 ## Facts that save time

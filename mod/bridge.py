@@ -1379,10 +1379,19 @@ class Log:
 LOCK_WAIT_S = 1.0  # a daemon tries this long for its slot's lock: readers hold it for a moment to ask
 TURN_END_S = 5.0  # a turn told to stop is given this long to end and be written
 HEARD_S = 0.5  # Claude Code at rest is given this long to say that it heard (it takes a hundredth of a second)
+STUCK_S = 1.0  # a write to Claude Code that another write is in the way of waits this long, when ending it
 LEAVE_S = 6.0  # Claude Code, its input closed, is given this long to leave by itself
 
 # What is answered to a command that would start Claude Code while its daemon is ending.
 GOING = "this conversation is being put to sleep: send that again"
+
+
+class Shut(RuntimeError):
+    """Nothing can be written to Claude Code: it is gone, or its input was closed to end it."""
+
+
+class Stuck(RuntimeError):
+    """Another write to Claude Code is in the way, and has been for too long."""
 
 
 class Sent:
@@ -1426,6 +1435,7 @@ class Daemon:
         self.starting = threading.RLock()  # held by whoever ends or starts Claude Code
         self.sending = threading.Lock()  # one message of the person at a time
         self.stdin_lock = threading.Lock()
+        self.shut = None  # the Claude Code whose input the daemon closed, to end it
         self.session_id = opts.get("resume") or None
         self.model = None
         self.mode = None
@@ -1561,14 +1571,17 @@ class Daemon:
                                 stderr=subprocess.PIPE, bufsize=0, start_new_session=True)
 
     def spawn(self, resume):
-        """Starts Claude Code, on the conversation `resume` or on a new one. One start at a
-        time, whoever asks for it: see start_over."""
+        """Starts Claude Code, on the conversation `resume` or on a new one, and says
+        whether it did (see start). One start at a time, whoever asks for it: see
+        start_over."""
         with self.starting:
             # A daemon that is being stopped starts nothing more.
-            if not self.stopping:
-                self.start(resume)
+            return not self.stopping and self.start(resume)
 
     def start(self, resume):
+        """True once the start is where it can get: Claude Code runs, or could not be
+        started (the log says why), or the folder's question is asked. False when the
+        daemon is being stopped and nothing was started."""
         self.spawns += 1
         self.pending.clear()
         self.unanswered()
@@ -1595,7 +1608,7 @@ class Daemon:
             self.say("waiting for the folder to be trusted: %s" % self.cwd)
             self.save()
             self.up.set()
-            return
+            return True
         if resume and not find_transcript(resume, self.cwd):
             # Its file is gone: Claude Code would refuse to resume it, at every try.
             self.note("history", session_id=resume, found=False, count=0)
@@ -1621,7 +1634,7 @@ class Daemon:
         if self.stopping:
             # Told to end while this start was under way (asking the shell takes seconds).
             self.up.set()
-            return
+            return False
         self.note("spawn", argv=argv[1:], cwd=self.cwd, resume=resume, claude=argv[0], env_from=self.env_from,
                   model=self.opts.get("model"), home=os.path.expanduser("~"))
         self.say("starting claude%s in %s" % (" (resume %s)" % resume if resume else "", self.cwd))
@@ -1635,7 +1648,7 @@ class Daemon:
             self.say("cannot start claude: %s" % e)
             self.save()
             self.up.set()
-            return
+            return True
         self.up.set()
         proc = self.proc
         self.reader = threading.Thread(target=self.read_stdout, args=(proc,), daemon=True)
@@ -1662,6 +1675,7 @@ class Daemon:
         elif self.ask_where:
             self.ask_where = False
             self.control({"subtype": "get_status"}, then=self.where_read, shown=False)
+        return True
 
     def start_over(self, resume, reason=None, at=None, fork=False):
         """Ends the Claude Code that runs and starts one: on the conversation `resume`
@@ -1669,10 +1683,12 @@ class Daemon:
         one place where a process is replaced, and under the one lock every start takes:
         a command that comes while another start is still under way (the daemon's first
         one takes seconds) waits for it, and then ends what that one started. Without
-        this a sleeping pane woken by /clear ran two Claude Codes."""
+        this a sleeping pane woken by /clear ran two Claude Codes. Says whether it
+        started (see start): a stop may have come while it waited, and then nothing is
+        done; the one who asked is told to ask again (GOING)."""
         with self.starting:
             if self.stopping:
-                return
+                return False
             self.kill_claude()
             self.fork_next = bool(fork) and bool(resume)
             if resume and at:
@@ -1684,7 +1700,7 @@ class Daemon:
                 self.session_id = resume
             else:
                 self.forget()
-            self.spawn(resume or None)
+            return self.spawn(resume or None)
 
     def forget(self):
         """The slot holds no conversation any more: a new one begins. A daemon started
@@ -1850,32 +1866,51 @@ class Daemon:
                                       workflow_progress=run["workflowProgress"]))
             self.log.append("c", dict(base, subtype="task_updated", patch={"status": run.get("status") or "completed"}))
 
-    def write(self, obj):
+    def write(self, obj, patience=None):
+        """The one place where Claude Code is written to. It knows when there is nobody to
+        write to (Shut: Claude Code is gone, or the daemon closed its input to end it),
+        so that a write that crosses with an ending is not taken for a failure. One
+        writer at a time; `patience` is how long this one waits for the one before it
+        (Stuck after that: a Claude Code that hangs lets a large message fill its pipe,
+        and the writer of that one never comes back)."""
         # A message that arrives while Claude is being started (the history is read and
         # the shell's environment asked for first) waits for it.
         if self.state == "starting" and not self.up.is_set():
             self.up.wait(45)
         proc = self.proc
-        if not proc or proc.poll() is not None:
-            raise RuntimeError("claude is not running")
+        if not proc or proc.poll() is not None or proc is self.shut:
+            raise Shut("claude is not running")
         raw = (json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8")
-        with self.stdin_lock:
+        if not self.stdin_lock.acquire(timeout=-1 if patience is None else patience):
+            raise Stuck("Claude Code does not take what is written to it")
+        try:
             proc.stdin.write(raw)
             proc.stdin.flush()
+        except (ValueError, OSError):
+            # Closed under this write, or the pipe broke: Claude Code is on its way out.
+            if proc is self.shut or proc.poll() is not None:
+                raise Shut("claude is not running")
+            raise
+        finally:
+            self.stdin_lock.release()
 
-    def control(self, request, wait=0, then=None, shown=None):
+    def control(self, request, wait=0, then=None, shown=None, patience=None):
         """One request for Claude Code. `then` takes its answer here in the daemon. `shown`:
         request and answer go into the log for the pane; not what the daemon asks for
         itself, and not a question asked for a sheet, which is answered to the one who
         asked and nowhere else (see is_private). With `wait`, the answer is waited for
-        that many seconds."""
+        that many seconds. `patience`: see write."""
         self.rid += 1
         rid = "mc-%d-%d" % (self.spawns, self.rid)
         if shown is None:
             shown = not is_private(request)
         sent = self.sent[rid] = Sent(then, shown)
         try:
-            self.write({"type": "control_request", "request_id": rid, "request": request})
+            frame = {"type": "control_request", "request_id": rid, "request": request}
+            if patience is None:
+                self.write(frame)
+            else:
+                self.write(frame, patience)
         except Exception:
             self.sent.pop(rid, None)
             raise
@@ -1924,6 +1959,8 @@ class Daemon:
                 continue
             try:
                 self.on_message(msg)
+            except Shut:
+                pass  # what it made the daemon ask next has nowhere to go: Claude Code is being ended
             except Exception as e:
                 self.note("error", text="bridge failed on a message: %r" % (e,))
         code = proc.wait()
@@ -2016,7 +2053,10 @@ class Daemon:
             sent = self.sent.pop(resp.get("request_id"), None)
             if sent:
                 if sent.then:
-                    sent.then(resp)
+                    try:
+                        sent.then(resp)
+                    except Shut:
+                        pass  # it asked for more, and Claude Code is being ended
                 sent.answer = resp
                 sent.answered.set()
             # Not for the log: an answer nobody here asked for or still waits for (it may
@@ -2107,23 +2147,33 @@ class Daemon:
         session's file, a suggestion is dropped. Each step is over as soon as what it
         waits for happened; only a process that does not leave is signalled."""
         busy = self.state in ("running", "requires_action")
+        stuck = False
         # (Not from the thread that reads Claude Code: no answer could arrive.)
         if (busy or self.state == "idle") and threading.current_thread() is not self.reader:
             heard = threading.Event()
             self.rested.clear()
             try:
-                self.control({"subtype": "interrupt"}, then=lambda _answer: heard.set(), shown=False)
+                # cancel_queued: what the person typed ahead must not start a turn in a
+                # conversation that is being ended. Claude Code gives each such message
+                # back (`cancelled`), and the pane puts it into the box again.
+                self.control({"subtype": "interrupt", "cancel_queued": True}, then=lambda _answer: heard.set(), shown=False,
+                             patience=STUCK_S)
                 deadline = time.time() + (TURN_END_S if busy else HEARD_S)
                 while proc.poll() is None and time.time() < deadline:
                     if heard.wait(0.02) and (not busy or self.rested.wait(0.02)):
                         break
+            except Stuck:
+                # Claude Code does not read what is written to it: it will not see its
+                # input close either. Signalled at once.
+                stuck = True
             except Exception:
                 pass
+        self.shut = proc
         try:
             proc.stdin.close()
         except Exception:
             pass
-        for sig, patience in ((signal.SIGTERM, LEAVE_S), (signal.SIGKILL, 2), (None, 2)):
+        for sig, patience in ((signal.SIGTERM, 0 if stuck else LEAVE_S), (signal.SIGKILL, 2), (None, 2)):
             try:
                 proc.wait(patience)
                 return
@@ -2152,6 +2202,10 @@ class Daemon:
             if self.stopping:
                 return {"ok": False, "error": GOING}
             self.wake()
+            # That waited for a start under way: a stop may have come meanwhile, and a
+            # message handed over now would go to a Claude Code that is ended next.
+            if self.stopping:
+                return {"ok": False, "error": GOING}
             if self.wants_trust:
                 return {"ok": False, "error": "this folder is not trusted yet: answer the question in the pane first"}
             # Noted before the write, taken back when the write fails: the message can
@@ -2177,7 +2231,8 @@ class Daemon:
         start is under way there is nothing to wake."""
         with self.starting:
             if not self.stopping and not self.running():
-                self.start_over(self.session_id, reason="wake", at=self.opts.get("at"))
+                return self.start_over(self.session_id, reason="wake", at=self.opts.get("at"))
+        return not self.stopping
 
     def user_frame(self, cmd):
         """A message of the person as Claude Code takes it: words, pictures, files named."""
@@ -2398,9 +2453,11 @@ class Daemon:
                         self.opts[key] = cmd[key]
                 if resume is True:
                     # The same conversation, cut where a rewind left it.
-                    self.start_over(self.session_id, cmd.get("reason"), at=self.opts.get("at"), fork=cmd.get("fork"))
+                    started = self.start_over(self.session_id, cmd.get("reason"), at=self.opts.get("at"), fork=cmd.get("fork"))
                 else:
-                    self.start_over(resume or None, cmd.get("reason"), fork=cmd.get("fork"))
+                    started = self.start_over(resume or None, cmd.get("reason"), fork=cmd.get("fork"))
+            if not started:
+                return {"ok": False, "error": GOING}
             return {"ok": True, "meta": self.meta()}
         if op == "statusline":
             threading.Thread(target=self.run_status_line, args=(cmd.get("input") or {},), daemon=True).start()
@@ -2431,7 +2488,8 @@ class Daemon:
                     return out
             if cmd.get("conversation"):
                 # Before the first message there is no conversation: a new one, as /clear.
-                self.start_over(self.session_id if parent else None, "rewind", at=parent, fork=cmd.get("fork"))
+                if not self.start_over(self.session_id if parent else None, "rewind", at=parent, fork=cmd.get("fork")):
+                    return {"ok": False, "error": GOING}
             return out
         if op == "trust":
             # The person's answer to "work in this folder?": remembered, and Claude starts.
@@ -2443,6 +2501,8 @@ class Daemon:
             if not trust_folder(named):
                 self.trust_held = named
             with self.starting:
+                if self.stopping:
+                    return {"ok": False, "error": GOING}
                 # Taken by one answer: the same answer come twice starts nothing more.
                 waiting, self.wants_trust = self.wants_trust, None
                 if waiting:

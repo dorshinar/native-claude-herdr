@@ -2409,5 +2409,151 @@ class DaemonOps(unittest.TestCase):
         self.assertEqual(self.settings(d, {}), AUTO)
 
 
+# ---------------------------------------------------------------------------------------------
+# Pass 3 of the reviews: the daemon
+
+
+class Queues(StandIn):
+    """A stand-in that keeps what is typed ahead as Claude Code does: a message that comes
+    while a turn runs waits; a turn told to stop ends, and what waits then starts a turn
+    of its own, unless the stop said to give it back. Written to after its input was
+    closed it fails as a file does."""
+
+    def __init__(self, argv=()):
+        super().__init__(argv)
+        self.waits = []  # the uuids typed ahead
+        self.ran = []  # the uuids whose turn began
+
+    def write(self, raw):
+        if self.closed.is_set():
+            raise ValueError("I/O operation on closed file")
+        for message in [json.loads(line) for line in raw.split(b"\n") if line]:
+            if message.get("type") == "user":
+                (self.waits if self.working else self.ran).append(message.get("uuid"))
+        super().write(raw)
+
+    def stops(self, message):
+        given_back = self.waits if message["request"].get("cancel_queued") else []
+        if given_back:
+            self.waits = []
+        self.says({"type": "control_response", "response": {"subtype": "success", "request_id": message["request_id"],
+                                                             "response": {"cancelled": given_back, "still_queued": list(self.waits)}}})
+        for uuid in given_back:
+            self.says({"type": "command_lifecycle", "command_uuid": uuid, "state": "cancelled"})
+        if self.working:
+            self.says({"type": "result", "subtype": "error_during_execution", "is_error": True})
+            self.working = bool(self.waits)
+            if self.waits:
+                self.ran.append(self.waits.pop(0))
+                self.says({"type": "command_lifecycle", "command_uuid": self.ran[-1], "state": "started"})
+
+
+def started_as(d, kind):
+    """The daemon's next stand-ins are of this kind."""
+    def launch(argv, env):
+        d.started.append(kind(argv))
+        return d.started[-1]
+
+    d.launch = launch
+    return d
+
+
+class EndingClaudeCode(unittest.TestCase):
+    """What the daemon writes to Claude Code while it ends it, and what it does when
+    nothing can be written."""
+
+    def test_what_was_typed_ahead_is_given_back_and_starts_no_turn_in_a_conversation_that_ends(self):
+        d = started_as(a_daemon("p3e1"), Queues)
+        d.spawn(None)
+        claude = d.started[-1]
+        d.handle({"op": "user", "text": "a long one", "uuid": "t1"})
+        d.handle({"op": "user", "text": "typed ahead", "uuid": "t2"})
+        self.assertEqual((claude.ran, claude.waits), (["t1"], ["t2"]))
+        d.handle({"op": "restart", "resume": False, "reason": "clear"})
+        self.assertEqual(claude.asked("interrupt")[-1]["request"], {"subtype": "interrupt", "cancel_queued": True})
+        self.assertEqual(claude.ran, ["t1"])
+        # Given back in the log before Claude Code's end: the pane puts it back in the box.
+        said = [(e["k"], e["d"].get("type"), e["d"].get("state") or e["d"].get("command_uuid")) for e in log_of(d)]
+        self.assertLess(said.index(("c", "command_lifecycle", "cancelled")), said.index(("b", "exit", None)))
+        # At rest the same is said: nothing waits there, and nothing must start.
+        d.state = "idle"
+        d.kill_claude()
+        self.assertEqual(d.started[-1].asked("interrupt")[-1]["request"], {"subtype": "interrupt", "cancel_queued": True})
+
+    def test_ending_does_not_wait_for_a_write_that_is_stuck(self):
+        # Claude Code hung, and a message larger than its pipe holds: the writer keeps
+        # the pipe for ever. Ending must not wait for it (it holds the start lock).
+        d, claude = running("p3e2")
+        d.state = "idle"
+        reads, writes = os.pipe()
+        claude.stdin = os.fdopen(writes, "wb", buffering=0)
+        failed = []
+
+        def big():
+            try:
+                d.write({"type": "user", "text": "x" * 400000})
+            except Exception as e:
+                failed.append(e)
+
+        writer = threading.Thread(target=big)
+        writer.start()
+        try:
+            self.assertTrue(until(d.stdin_lock.locked))
+            with mock.patch.object(bridge, "STUCK_S", 0.05):
+                ending = threading.Thread(target=d.kill_claude)
+                ending.start()
+                ending.join(3)
+            self.assertFalse(ending.is_alive())
+            # Not told to stop, and not waited for: signalled at once.
+            self.assertEqual((claude.poll(), len(claude.got)), (-bridge.signal.SIGTERM, 2))
+        finally:
+            os.close(reads)  # as when Claude Code is gone: the writer's pipe breaks
+            writer.join(5)
+        self.assertFalse(writer.is_alive())
+        self.assertEqual(len(failed), 1)
+
+    def test_a_request_made_while_claude_code_is_being_ended_leaves_no_red_row(self):
+        d = started_as(a_daemon("p3e3"), Queues)
+        d.spawn(None)
+        claude = d.started[-1]
+        d.state = "idle"
+        claude.stays = True
+        ending = threading.Thread(target=d.kill_claude)
+        ending.start()
+        try:
+            self.assertTrue(claude.closed.wait(5))
+            # A late answer that makes the daemon ask for more (to start in auto mode).
+            rid = claude.asked("get_settings")[0]["request_id"]
+            with mock.patch.object(bridge, "auto_is_default", lambda env=None: True):
+                claude.says({"type": "control_response", "response": {"subtype": "success", "request_id": rid, "response": {"effective": {}}}})
+                self.assertTrue(until(lambda: notes(d, "settings")))
+            # And one from the pane is told what is so.
+            with self.assertRaisesRegex(RuntimeError, "claude is not running"):
+                d.handle({"op": "control", "request": {"subtype": "mcp_status"}})
+        finally:
+            claude.end(0)
+            ending.join(5)
+        self.assertEqual(notes(d, "error"), [])
+        self.assertEqual(d.sent, {})
+
+    def test_a_command_that_waited_out_a_start_while_a_stop_came_is_told_to_come_again(self):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        transcript("sess-p3e4", cwd, [said_by("user", "u1", None), said_by("assistant", "a1", "u1"), said_by("user", "u2", "a1")])
+        d = a_daemon("p3e4", cwd=cwd, resume="sess-p3e4")
+        d.spawn(d.session_id)
+        lock = Watched(d)
+        going = {"ok": False, "error": bridge.GOING}
+        with lock:  # a start is under way
+            waiting = apart(lambda: d.handle({"op": "restart", "resume": False, "reason": "clear"}),
+                            lambda: d.handle({"op": "rewind", "uuid": "u2", "conversation": True}),
+                            lambda: d.handle({"op": "user", "text": "hello", "uuid": "m1"}))
+            self.assertTrue(lock.waiters(3))
+            d.stopping = True  # a stop arrived meanwhile
+        self.assertEqual(waiting(), [going, going, going])
+        # Nothing was done, and the message was not handed to a Claude Code about to end.
+        self.assertEqual((len(d.started), notes(d, "reset"), [m for m in d.started[0].got if m.get("type") == "user"]), (1, [], []))
+        self.assertNotIn("m1", d.written)
+
+
 if __name__ == "__main__":
     unittest.main()

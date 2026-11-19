@@ -594,7 +594,7 @@ The tests
   front; printable key-downs reach the root's `on_key_down` even with focus in the
   textarea; `set_value` fires no change event.
 - The stand-in: `/agent off` (and `on`) is a switch for the whole app, kept in
-  `localStorage` (`my-claude.agent`) and, per machine, in the core document `my-claude`
+  the app's shared state (`my-claude.agent`) and, per machine, in the core document `my-claude`
   (`tools/standin-clean.py` writes it before it takes blocks out, so no pane puts them
   back). The zero-size block is first in a tab whose first pane is a native one (an agent
   jump then lands in the pressed pane) and last otherwise; it follows a swap of panes at

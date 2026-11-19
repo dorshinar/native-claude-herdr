@@ -650,7 +650,7 @@ export const KEYS = [
       { key: 'escape', on: ['box'], name: 'escape', run: (v, cx) => v.composer.escape(cx) },
       { key: 'escape', on: ['pane'], run: (v, cx) => v.escape(cx) },
     ],
-    help: 'close what is open; else answer a prompt with no; else stop Claude. Twice on an empty box: the rewind list',
+    help: 'close what is open; else say no to what Claude asks; else stop Claude. Twice on an empty box: the rewind list',
   },
   {
     keys: [
@@ -692,7 +692,7 @@ export const KEYS = [
     // On a card (asks.js `key`).
     label: '1 2 3, or ← → then Enter',
     keys: [],
-    help: 'answer a prompt',
+    help: 'answer what Claude asks',
   },
   {
     // In the box Home and End are the text's own.

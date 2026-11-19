@@ -1325,9 +1325,16 @@ export default class MyClaude extends View {
       return key.run(this, cx);
     }
     if (this.sheet || !types(e)) return;
-    // A digit answers what Claude asks only while the keyboard is not in the box: the app
-    // hands the pane the keys typed there too, and "use v1" is not a yes.
-    if (this.session.state.asks.length && /^[1-9]$/.test(e.key) && at !== 'box')
+    // A digit answers what Claude asks only while the keyboard is not in the box and the
+    // box holds no draft: the app hands the pane the keys typed there too, letters typed
+    // on the pane go on into the box, and "use v1" is not a yes. (Nor is Option+1.)
+    if (
+      this.session.state.asks.length &&
+      /^[1-9]$/.test(e.key) &&
+      !e.modifiers?.alt &&
+      at !== 'box' &&
+      this.composer.empty()
+    )
       return this.asks.key(e, cx);
     this.composer.type(e, cx);
   }

@@ -551,3 +551,25 @@ The tests
   (`test/stubs/kit-names.txt`, compared with `ref/gpui-kit.d.ts` when that file is there).
 - Every test added in this pass was seen to fail with its guarded line broken.
 - A python run keeps all its temp folders under one folder removed at exit.
+
+### Pass 3, the daemon (2026-11-19)
+
+- The daemon's own interrupt before it closes stdin carries `cancel_queued: true`: a message
+  typed ahead used to start a turn in a conversation being ended. The queued text comes
+  back to the box through the `cancelled` lifecycle.
+- A fork stays in `opts.fork` until `init` names another session id: a second start before
+  the copy's first turn used to resume the original.
+- Before a resuming start the daemon ends a Claude Code an earlier daemon left behind
+  (same session, stream-json in its arguments), and does not start beside a terminal's
+  `claude --resume <id>`: it answers with an error naming the terminal.
+- The daemon is a child subreaper on Linux (`prctl(PR_SET_CHILD_SUBREAPER)`): a child that
+  Claude's command left running with `&` is adopted by the daemon and refused by the
+  socket. macOS has no such call. tmux, cron, at, `systemd-run --user` and `hc run` pass
+  the peer check by design: it stops the accident and the easy path.
+- Trust given on the card is told to Claude Code in a short start of its own before the
+  conversation's, so project servers and plugins are there in the first conversation.
+- Git in a folder nobody trusted: no git at all ("@" walks the files); elsewhere every
+  call has fsmonitor, hooks, pager, lazy fetch and every protocol off.
+- A pane's `resume` prop is used once per slot (`opts.resume_prop`).
+- Each real test session with the person's own Claude config starts his MCP servers (Slack
+  opened authorization pages): agents' live sessions now use a temp `CLAUDE_CONFIG_DIR`.

@@ -32,7 +32,11 @@ NAME is your agent name (given in your task). Prefix every slot you make with it
 work in `/tmp/mc-NAME` (a small git repo, yours). Scripted commands of the pane are the
 `SCRIPTED` table in `mod/commands.js`; `herdr-app do my-claude.<command>` reaches the panes
 of the tab being shown. Live sessions: model `haiku` only, named in the pane's props
-(`opts.model`): a pane opened without props starts the person's default model. A thing is verified when a test
+(`opts.model`): a pane opened without props starts the person's default model.
+Live sessions also run with a Claude config of their own, never the person's: add
+`"env": {"CLAUDE_CONFIG_DIR": "/tmp/mc-NAME-claude"}` to `opts` (his own config starts his
+MCP servers, which open authorization pages in his browser, and runs his hooks and
+plugins). Sign-in comes from the environment, so sessions still work. A thing is verified when a test
 proves it or you saw it drawn in a screenshot you looked at.
 
 ## Facts that save time

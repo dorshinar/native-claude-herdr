@@ -104,6 +104,13 @@ const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
 // How far into its life a pane opened without props still waits for the app's list of
 // terminals before it makes up a conversation for a tab nothing is kept of (`early`).
 const LISTS_MS = 5000;
+// A pane opened without props looks for its tab this long after a frame drew it
+// (`lookSoon`). While the app names no tab at all, it asks for its next frame at once
+// for a second (the app's first moments), then each second for half a minute, then
+// every five.
+const LOOK_MS = 120;
+const UNNAMED_QUICK_MS = 1000;
+const UNNAMED_SLOW_MS = 31000;
 
 // Pictures pasted, dropped or fetched for drawing are copies under the app's home: the ones
 // older than two weeks go (one a conversation still shows is read again). Once per run
@@ -160,6 +167,10 @@ export default class MyClaude extends View {
     this.madeAt = Date.now(); // when this copy was made (`early`)
     this.seenAt = 0; // when a pane that has not started was last drawn (`seen`)
     this.seenTab = null; // …and the tab it took for its own in that frame
+    this.began = false; // it knows who it is, and what is kept for it is being read (`begin`): it looks no more
+    this.lookDue = null; // the look a frame asked for, until it comes (`lookSoon`)
+    this.askDue = null; // the frame it will ask for later, while the app names no tab (`lookNow`)
+    this.unnamedAt = 0; // since when its looks find no tab named (0: the last one found one)
     this.tabGuess = null; // the tab a pane with a slot of its own may be in, to be seen twice: { tab, at }
     this.copies = null; // how many panes of the mod the app had at the clock's last look
     // -- how the conversation is drawn
@@ -234,37 +245,62 @@ export default class MyClaude extends View {
     else {
       // A pane opened without props is known by its tab, and it can only tell which tab
       // that is while it is on screen: a copy that is not shown (another tab, or every
-      // copy after the mod's files were saved) waits for its first frame. Once it knows,
-      // the looking ends.
-      // While it waits it has its clock all the same, drawn or not: it speaks for the
+      // copy after the mod's files were saved) waits for its first frame, and looks a
+      // moment after each frame until it knows (`lookSoon`).
+      // While it waits it has a clock all the same, drawn or not: it speaks for the
       // stand-ins of panes that do not run (agent.js `Caretaker`), until it runs itself.
       this.care = new Caretaker();
       const tend = cx.timer.every(1000, () => (this.care ? this.care.tick() : tend.cancel()));
-      const look = cx.timer.every(120, cx => {
-        if (this.ready || !this.seen || Date.now() - this.seen > 400) return;
-        // Another tab is shown by now than at the frame (two quick tab keys after the app
-        // started, or the app's word on the shown tab was a moment old): that one is
-        // not this pane's, and its conversation not this pane's to take. It asks to be
-        // drawn again, which happens only where it is shown.
-        // Nor does it begin in a tab the app does not name yet ("none": no space is
-        // listed in the app's first moments; the conversation made up then was kept
-        // under that, and the pane stayed with it), or before the tab's stand-in can
-        // have said which conversation the pane has (`early`): another frame, and
-        // another look, for as long as that takes.
-        const tab = this.tabNow();
-        if (tab !== this.seenTab || tab === 'none' || this.early(tab)) {
-          this.seen = 0;
-          return void cx.notify();
-        }
-        this.begin(this.identity(given), cx);
-        look.cancel();
-      });
     }
+  }
+
+  // A frame drew a pane that does not know its tab yet: it looks a moment later. Only
+  // then: a copy that is never drawn has nothing to look at, and no clock that wakes it
+  // for it (a clock of its own ran 8 times a second in every such copy, for as long as
+  // the app did).
+  lookSoon(cx) {
+    if (this.began || this.lookDue) return;
+    this.lookDue = cx.timer.after(LOOK_MS, cx => {
+      this.lookDue = null;
+      this.lookNow(cx);
+    });
+  }
+
+  lookNow(cx) {
+    if (this.began) return;
+    // (A look that came late, under load: the frame is too old to go by. Another.)
+    if (!this.seen || Date.now() - this.seen > 400) return void cx.notify();
+    // Another tab is shown by now than at the frame (two quick tab keys after the app
+    // started, or the app's word on the shown tab was a moment old): that one is
+    // not this pane's, and its conversation not this pane's to take. It asks to be
+    // drawn again, which happens only where it is shown.
+    // Nor does it begin in a tab the app does not name yet ("none": no space is
+    // listed in the app's first moments; the conversation made up then was kept
+    // under that, and the pane stayed with it), or before the tab's stand-in can
+    // have said which conversation the pane has (`early`): another frame, and
+    // another look, for as long as that takes.
+    const tab = this.tabNow();
+    if (tab === this.seenTab && tab !== 'none' && !this.early(tab))
+      return this.begin(this.identity(this.p), cx);
+    this.seen = 0;
+    this.unnamedAt = tab === 'none' ? this.unnamedAt || Date.now() : 0;
+    const unnamed = this.unnamedAt ? Date.now() - this.unnamedAt : 0;
+    if (unnamed < UNNAMED_QUICK_MS) return void cx.notify();
+    // No tab is named for longer than the app's first moments: it asks less often (a
+    // frame every 120 ms, with no end, for nothing). A frame the app draws for reasons
+    // of its own is still looked at 120 ms later: the pane waits no longer for it.
+    if (this.askDue) return;
+    const wait = unnamed < UNNAMED_SLOW_MS ? 1000 : 5000;
+    this.askDue = cx.timer.after(wait, cx => {
+      this.askDue = null;
+      cx.notify();
+    });
   }
 
   // What is kept for the pane's conversation (its draft, what was pasted into it, a
   // message that was on its way: kept.js) is read first: the box is made with it.
   begin(p, cx) {
+    this.began = true;
     const start = cx => {
       this.start(p, cx);
       cx.notify();
@@ -2410,6 +2446,7 @@ export default class MyClaude extends View {
     this.lastRender = Date.now();
     if (!this.ready) {
       this.seen = Date.now();
+      this.lookSoon(cx);
       return v_flex()
         .id('mc-starting')
         .size_full()

@@ -244,13 +244,21 @@ export default class MyClaude extends View {
       this.session.renew();
       this.composer.saveDraft();
       // A pane opened with a slot of its own learns its tab the first time it is on
-      // screen: the tab being shown is the one it is drawn in.
+      // screen: the tab being shown is the one it is drawn in. Not at the first look:
+      // drawn up to a second and a half ago, the pane may be in the tab that was shown
+      // before this one (and would hold another pane's tab for good). It asks to be
+      // drawn, which happens only where it is shown, and takes the tab at the next look
+      // when that frame came and the same tab is still shown.
       if (this.p && !this.p.tab && !this.p.fixture && Date.now() - this.lastRender < 1500) {
         const shown = spaces().find(x => x.active)?.tabs.find(t => t.active)?.id ?? null;
         if (shown && panes().some(x => x.mod === MOD && x.tab === shown)) {
-          this.p.tab = shown;
-          this.published = undefined;
-          this.publish(this.standing());
+          const guess = this.tabGuess;
+          const now = Date.now();
+          if (guess?.tab === shown && this.lastRender >= guess.at && now - guess.at < 1500) this.tabIs(shown);
+          else {
+            this.tabGuess = { tab: shown, at: now };
+            cx.notify();
+          }
         }
       }
       // Looked at again: what finished unseen is not news any more.
@@ -686,6 +694,15 @@ export default class MyClaude extends View {
       title: s.session.title ?? null,
       cwd: this.cwd,
     };
+  }
+
+  // The tab of a pane opened with a slot of its own, once it is known: by the pane's
+  // clock (drawn in the tab being shown), or by the agent, which finds the pane in the
+  // layout by its slot.
+  tabIs(tab) {
+    this.p.tab = tab;
+    this.published = undefined;
+    this.publish(this.standing());
   }
 
   // What a pane opened without props in that tab goes by, as that pane wrote it down

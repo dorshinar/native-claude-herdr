@@ -382,6 +382,23 @@ export class Agent {
     const v = this.view;
     const tab = v.p.tab && v.p.tab !== 'none' ? v.p.tab : null;
     if (!this.ownSlot && !tab) return null;
+    const match = this.ownSlot
+      ? p => Boolean(p.slot) && slotName(p.slot) === v.slot
+      : p => !p.slot;
+    const found = await this.findIn(tab, match);
+    if (found || !tab || !this.ownSlot) return found;
+    // Not in the tab it goes by: a pane with a slot of its own takes the tab it is
+    // drawn in from the app's word on the tab being shown (main.js), and may have got
+    // another pane's. Its slot says where it is, and its tab is put right.
+    const there = await this.findIn(null, match);
+    if (there) v.tabIs(named(there.at.machine, there.at.tab));
+    return there;
+  }
+
+  // The first of the mod's panes that `match` takes, in that tab, or with no tab given
+  // on any machine: { at, doc }, or null.
+  async findIn(tab, match) {
+    const v = this.view;
     const names = tab
       ? [machineOf(tab)]
       : [
@@ -391,9 +408,6 @@ export class Agent {
             ...machines().map(m => m.name ?? null),
           ]),
         ];
-    const match = this.ownSlot
-      ? p => Boolean(p.slot) && slotName(p.slot) === v.slot
-      : p => !p.slot;
     for (const machine of names) {
       let doc;
       try {

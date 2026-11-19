@@ -176,3 +176,31 @@ test('the pane that was making a stand-in for another closes in the middle of it
   }
   assert.equal(b.agent.speaks, true);
 });
+
+// 4A7
+test("a pane with a slot of its own that took another pane's tab for its own finds itself by its slot, and puts its tab right", async () => {
+  const other = pane(null, 1);
+  // Opened with a slot, in a space of another machine; the tab it believes it is in is
+  // the one that was shown a moment after its last frame.
+  world.paneProps = { slot: 'mine' };
+  const p = pane('far', 2, {
+    open: { props: { slot: 'mine' } },
+    view: { slot: 'mine', tab: other.tab },
+  });
+  world.paneProps = {};
+  let told = null;
+  p.view.tabIs = tab => {
+    told = tab;
+    p.view.p.tab = tab;
+  };
+  await world.advance(20000);
+  assert.equal(p.agent.paneId, p.pane);
+  assert.equal(told, p.tab);
+  assert.equal(standIns(p).length, 1);
+  assert.ok(blockOf(p, standIn(p)));
+  assert.equal(p.agent.speaks, true);
+  // The pane whose tab it had taken has its own, and each block is in its own tab.
+  assert.equal(standIns(other).length, 1);
+  assert.equal(world.children(other.tab).length, 2);
+  assert.equal(world.children(p.tab).length, 2);
+});

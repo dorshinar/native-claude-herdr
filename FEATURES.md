@@ -23,7 +23,7 @@ the TUI's own behaviour, and my-composer.
 | A10 | Claude process died / bridge died: clear message, one-click restart | P0 | done |
 | A11 | Auth: `auth_status` (a login command running, its failure), nobody logged in (one card that points at `/terminal`) | P1 | done |
 | A12 | Rewind to before a message: code (file checkpoints), conversation, or both; message picker | P2 | done |
-| A13 | Export the conversation (`/export`: clipboard and a file), copy the last answer (`/copy`), copy your own messages and any code block | P2 | done |
+| A13 | Export the conversation (`/export [file name]`: clipboard and a file), copy the last answer (`/copy`, `/copy n` the nth-last), copy your own messages and any code block | P2 | done |
 | A14 | Extra working directories (`/add-dir`), move session (`/cd`, with the trust question for a folder never used) | P3 | done |
 | A15 | Worktree sessions (`EnterWorktree`/`ExitWorktree` shown; `/worktree [name]` or `opts.worktree` starts one) | P3 | done |
 | A16 | A folder Claude Code never worked in is asked about before the first start ("Trust and start"); the yes reaches Claude Code before the conversation starts, the home folder is asked each time | P1 | done |

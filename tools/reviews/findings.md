@@ -820,6 +820,6 @@ Facts: a test Daemon must have `env` set, or the first look-up asks the real she
 [ ] 4E3 a "!" line that wakes a conversation is logged before the replayed history
 [ ] 4E4 pane commands sent through v.say (/rename, /effort…) go unmarked: a Send now of another message then cuts the turn
 [ ] 4E5 askTrust still judges the person's Enter by keyboard focus
-[ ] 4E6 docs: FEATURES and MORNING for /copy [n], /export [file name], /marketplace, the scripted send's rule
+[x] 4E6 docs: FEATURES and MORNING for /copy [n], /export [file name], /marketplace, the scripted send's rule
 Facts: the Textarea has no background; set_selected_range works on a fresh state; a pane restored at app start uses a different localStorage store than a tab.new pane with the same props; Claude Code 2.1.x reads `@"name with blank"` as one mention; sandbox sessions still load Dor's quote-selection plugin (CLAUDE_CODE_PLUGIN_DIRS from his settings); `git stash` is shared across worktrees.
 To tell Dor (small): /tmp/mc-daemon6b and /tmp/mc-box5 are in the pane's shared trusted.json; slots box5-live, box5-hint remain under ~/.local/state/my-claude.

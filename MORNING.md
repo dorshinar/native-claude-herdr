@@ -1,15 +1,15 @@
 # Where it stands
 
-Last written 2026-11-19, after the second review pass. PLAN.md has the phases and what is
+Last written 2026-11-19, during the third review pass. PLAN.md has the phases and what is
 next, FEATURES.md the full list with status (105 done, 6 partly, 3 n/a),
 LOG.md every finding.
 
 ## The Mac has yesterday's build
 
 Installed 2026-11-18 after the first review pass's fixes. Everything since (the pane as one
-of Herdr's agents, the second pass's fixes) is in `main` on the cloudtop, tested there and
-in a second Herdr on the Mac, and goes in with `tools/install.sh` the next time the Mac is
-reachable. Open native panes reload by themselves; a daemon is replaced the next time its
+of Herdr's agents, the second and third passes' fixes, rows as views of their own) is in
+`main` on the cloudtop, tested there and, up to the second pass, in a second Herdr on the
+Mac. It goes in with `tools/install.sh` the next time the Mac is reachable. Open native panes reload by themselves; a daemon is replaced the next time its
 pane connects while Claude is idle.
 
 ## How to try it
@@ -59,13 +59,13 @@ herdr-app do tab.new --name claude --mod my-claude \
 |---|---|
 | Enter | send; in a list, take its pick |
 | Shift+Enter, Ctrl+J | new line |
-| Esc | close what is open; else answer a prompt with no; else stop Claude. Twice on an empty box: the rewind list |
+| Esc | close what is open; else say no to what Claude asks; else stop Claude. Twice on an empty box: the rewind list |
 | Shift+Tab | next permission mode |
 | ↑ ↓ | earlier prompts (empty box), or move in a list |
 | Tab | complete the list's pick; take the suggested prompt (empty box) |
 | / @ ! | commands and skills; files of the folder; (first character) a shell command |
 | Cmd+V or Ctrl+V, drop | attach pictures and files; a long pasted text folds |
-| 1 2 3, or ← → then Enter | answer a prompt |
+| 1 2 3, or ← → then Enter | answer what Claude asks |
 | PgUp PgDn (Mac: fn+↑ fn+↓) | your message before, after; with Shift: the top, the end. Home, End too, while the keyboard is not in the box |
 | Ctrl+O | unfold every tool call and thought, or fold them back |
 | Ctrl+B | what Claude waits for goes on in the background |
@@ -76,8 +76,15 @@ herdr-app do tab.new --name claude --mod my-claude \
 The pane's own commands (`/help` lists them): `/clear /resume /model /mode /plan /context
 /usage /copy /export /rewind /fork /continue /tasks /background /diff /mcp /permissions /hooks
 /memory /skills /agents /output-style /cd /add-dir /worktree /btw /terminal /status /stop
-/exit /restart /plugin /config /stats /release-notes /todos /sandbox /chrome /color /rename`.
-Everything else that starts with `/` goes to Claude Code.
+/exit /restart /plugin /config /stats /release-notes /todos /sandbox /chrome /color /rename
+/agent`. Everything else that starts with `/` goes to Claude Code.
+
+Keys of your own (keys.json: `"<key>": "my-claude.<name>"`; they act on the native pane that
+has the keyboard): `focus`, `send` (words for Claude; a `/` command or a `!` line needs
+Enter in the pane), `stop`, `new`, `resume`, `mode`, `mode:<name>` (never bypass),
+`scroll:prev|next|top|bottom`, `details`, `find`, `history`, `sheet:<command>`, `paste`,
+`attach:<path>`, `file:<path>`, `fill:<text>`. No command answers a card: only its own keys
+and buttons do.
 
 ## New in the third round
 
@@ -128,7 +135,7 @@ Everything else that starts with `/` goes to Claude Code.
 - **Sturdier link.** Every call to the far side has a deadline; the reader restarts when
   another native pane closes (the app cancels a mod's pending calls then). Tried: a tab
   closed during a long stream, the stream went on.
-- **Housekeeping.** A slot's log starts over when its daemon starts with a large one; old
+- **Housekeeping.** A slot's log starts over each time its daemon starts; old
   cursors, pictures and the logs of slots unused for ten days are removed.
 
 ## New in the fourth round
@@ -167,9 +174,9 @@ Eleven reviewers went through the merged code, each with one lens; about 95 find
 fixed with a test that fails without the fix (node tests 264 → 520, python 19 → 129).
 
 - **Only your own key approves, trusts or changes the mode.** The trust question no longer
-  takes the Enter that ends a message being typed, and comes back if it was closed. A
-  command sent from outside (`herdr-app do my-claude.answer:1`, `mode`) needs the keyboard
-  in the pane; bypass cannot be bound to a key. Claude's own Bash command can no longer
+  takes the Enter that ends a message being typed, and comes back if it was closed. No
+  command answers a card; a `mode` sent from outside (`herdr-app do my-claude.mode`) needs
+  the keyboard in the pane; bypass cannot be bound to a key. Claude's own Bash command can no longer
   talk to the pane's daemon.
 - **The card shows what you approve.** A long command or diff opens 100 lines at a time
   with line numbers and colours, and always says how much it does not show.
@@ -192,6 +199,35 @@ fixed with a test that fails without the fix (node tests 264 → 520, python 19 
   and "Claude's machine" throughout.
 - **If the layout ever goes wrong** because of the agent stand-in: `tools/standin-clean.py`
   takes every stand-in block out (`--dry-run` first).
+
+## New in the seventh round (the third review pass, under way)
+
+Eleven reviewers again, on the merged second-pass fixes; about 110 findings so far, fixed
+as before (a test that fails without the fix). One of them broke 531 single lines of the
+code in a copy to see which the tests would not notice (167 then; tests are being added).
+
+- **Each row is a view of its own.** A frame of the pane on a conversation of 40 diffs
+  takes 2 ms instead of 24, an idle one 1 instead of 13: a row is drawn again only when it
+  changed. (A day's worth of this had a bug only a newly opened pane showed: rows stayed
+  as first drawn. Found in the sandbox, fixed, tested; the Mac never had that build.)
+- **One pager.** A long command on a card and a long block in a row page the same way, in
+  the same words; a card stays inside the pane, its buttons on screen.
+- **Trust.** "Trust and start" tells Claude Code in a short start of its own, so the
+  project's servers and plugins are there in the first conversation; that start runs none
+  of the project's servers or hooks itself.
+- **The link.** A message on its way when the pane closes comes back to the box with a line
+  saying it may have arrived; a cancelled queued message returns to the pane that sent it,
+  with its attachments; mode and model no longer flicker on quick presses; a pane told to
+  resume asks first and starts nothing by itself; nothing starts beside a terminal's
+  Claude Code.
+- **The daemon.** Claude's own commands cannot reach it even through a child left running
+  (Linux); git is run with hooks, fsmonitor and fetching off, and not at all in a folder
+  nobody trusted; a conversation copied with /fork stays the copy across a restart.
+- **The agent stand-in.** `/agent off` (and `on`) turns the stand-ins off for every pane
+  and `/status` says since when and why; `tools/standin-clean.py` turns them off before it
+  cleans, so nothing puts a block back. In a tab whose first pane is a native one the
+  block is first, so an agent jump lands in the pane you pressed for. A pane whose tab is
+  not shown turns Done within about a minute of its turn's end.
 
 ## What was checked, and where
 
@@ -226,31 +262,34 @@ Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 piece
 
 ## Known gaps
 
-- Sidebar status: the pane publishes `shared("my-claude.status")[slot] = { status, space,
-  tab, … }` in Herdr's own words (working, blocked, done until looked at, idle) and takes it
-  back when it closes. Your `my-spaces` reads it since 2026-11-18 (`statusOf(w)`, 13 lines,
+- Sidebar status: Herdr itself knows a pane that is one of its agents; only a pane that is
+  not (`"agent": false`, or `/agent off`) publishes `shared("my-claude.status")[slot] =
+  { status, space, tab, … }` in Herdr's own words (working, blocked, done until looked at,
+  idle) and takes it back when it closes. Your `my-spaces` reads it since 2026-11-18 (`statusOf(w)`, 13 lines,
   applied to the working tree of `~/Code/dotfiles` on your word, not committed; your own
   uncommitted changes in that file are untouched). To take it out:
   `git apply -R /tmp/my-spaces-status.patch` there (the patch is also in `tools/` here);
   not `git checkout`, which would drop your changes too.
 - Vim mode: not wanted. No list of MCP resources in `@` (the protocol gives a host none;
-  `@server:uri` typed by hand works, Claude reads it with its tool). WebSearch rows could not
-  be tried (no web search on Vertex here), plan rate limits neither (they show in `/usage`
-  when the account has them).
+  `@server:uri` typed by hand works, Claude reads it with its tool). Plan rate limits could
+  not be tried (they show in `/usage` when the account has them).
 - Scroll keys go by your messages, not by screenfuls: the UI kit can only bring an element
   into view.
 - The agent: its stand-in is a real terminal (`hc ls` shows it); `pane.go` stops on it for a
   moment; 8 px gap at the tab's edge; after an app restart the status is stale until the tab
-  is shown; not tried on the Mac.
+  is shown (a working one asks once a minute). Tried on the Mac in a second Herdr
+  (2026-11-19), not yet in your window. Herdr drops what is typed in the first 50 ms or so
+  after an agent jump (one to three characters at a script's speed).
 - In your layout the pane frame is my-composer, which draws its head line ("my-claude") in a
   60 px band under the pane.
 
 ## Where things are
 
-- Source and tests: `~/Code/herdr-my-claude` on the cloudtop (`tools/lint.sh`; `node --test test/`, 520 pass; `python3 -m unittest discover -s test -p 'test_*.py'`, 129 pass, also on the Mac's Python 3.9).
+- Source and tests: `~/Code/herdr-my-claude` on the cloudtop (`tools/test.sh`: lint, node tests with a timeout, python tests; all pass, the python ones also on the Mac's Python 3.9).
   `tools/install.sh` copies `mod/` to the Mac and touches the link so open panes reload.
 - Sandbox Herdr on the cloudtop: `tools/sandbox.sh up|shot|sync|down`, keys with `tools/x`.
   It is still running (display :97, core session `mc-sandbox`) with a live test session in
   `/tmp/mc-fx` and fixture tabs; `tools/sandbox.sh down` stops it.
-- The Mac test window is closed and its core session stopped. `/tmp/herdr-my-claude-test`
-  on the Mac is its leftover home, safe to delete.
+- A second Herdr window for tests is still open on the Mac (`tools/mac.sh down` closes it;
+  its home is `~/.cache/herdr-my-claude-test` there). `/tmp/herdr-my-claude-test` on the
+  Mac is an older leftover, safe to delete.

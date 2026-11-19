@@ -46,6 +46,7 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `mod/transcript.js` | transcript rows: markdown, code, thinking, tools, diffs, notices |
 | `mod/tools.js` | what each tool call says on its row (pure) |
 | `mod/rowparts.js` | what each row shows, part by part, and what unfolds it (pure): the transcript draws from it, find reads it |
+| `mod/rowviews.js` | each row as a view of its own, drawn again only when its row changed; made and released by a timer after a frame, never inside one |
 | `mod/scroll.js` | where the view stands: the window of rows, following the end, the scroll keys (pure; the kit has no scroll position) |
 | `mod/format.js` | how numbers, times, paths and text are said (pure) |
 | `mod/markdown.js`, `mod/highlight.js` | text segmenting and syntax colours (pure) |
@@ -66,7 +67,10 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `test/pane.test.mjs`, `commands.test.mjs`, `sheets.test.mjs`, `scroll.test.mjs` | the real pane over a scripted far side; each sheet's words are in `test/golden/sheets.json` |
 | `test/stubs/`, `test/drive.mjs` | the stand-ins (kit, app, far side, pane); `drive.mjs` plays the app around a real pane |
 | `test/dump.mjs`, `test/rows.mjs`, `test/bench.mjs` | by hand: a fixture as the store has it, as its rows read, how long the pure parts take |
-| `test/test_bridge.py` | python tests for the daemon's pure parts and the log reader |
+| `test/views.test.mjs`, `viewpane.test.mjs`, `viewtell.test.mjs`, `frames.test.mjs`, `pages.test.mjs`, `cardview.test.mjs` | rows as views, what a frame costs, paging in rows and cards |
+| `test/agent*.test.mjs`, `test/test_standin_clean.py` | the stand-in agent against a fake core and app |
+| `test/test_bridge.py` and the other `test/test_*.py` | python tests: the daemon (real `Daemon` objects over stand-ins for Claude Code), the log reader |
+| `tools/test.sh` | everything: lint (`tools/lint.sh`), node tests with a timeout, python tests |
 | `tools/reviews/` | the review loop: the reviewers' brief, the lenses, the ledger of findings |
 | `tools/sandbox.sh`, `tools/x` | sandbox Herdr on the cloudtop, fake keyboard and mouse |
 | `tools/mac.sh`, `tools/install.sh` | sandbox Herdr on the Mac, install next to my-composer |
@@ -114,23 +118,30 @@ until they are all clean"; subagents may be used to keep the main session's cont
 `tools/reviews/brief.md` is what every reviewer reads first; `tools/reviews/findings.md`
 is the ledger of every finding and what was done about it.
 
-Where it stands (2026-11-19): the second pass (eleven lenses, about 95 findings) is fixed
-and merged, each fix with a test that fails without it. Fixers work in worktrees and
-sandboxes of their own (`tools/newagent.sh NAME DISPLAY`, brief in `tools/reviews/fixer.md`)
-and are merged into `main` one by one.
+Where it stands (2026-11-19): pass 2 (about 95 findings) is fixed and merged. Pass 3 ran
+with all eleven lenses (about 110 findings); the daemon, tidy, views, agents and link
+fixers are merged, each fix with a test that fails without it. Fixers work in worktrees
+and sandboxes of their own (`tools/newagent.sh NAME DISPLAY`, brief in
+`tools/reviews/fixer.md`) and are merged into `main` one by one.
 
-1. Two fixers are still out: `tidy` (one `KEYS` table, small copies, leftovers 2C1–2C5,
-   2G1, 2G3, 2K1, 2K2) and `views` (finished rows as retained views: 2F10; 2G2, 2C3, 2G5).
-   Merge each, run `tools/lint.sh` and both suites, look in the sandbox.
-2. The Mac: the stand-in was proven there in a second Herdr over the real hop (ledger:
+1. Still out: `cards3` (cards: 3S2, 3S3, 3S6, 3P5, 3T1, 3X8, 3T3) and `tests2` (the tests
+   the mutation table asks for: 3X2–3X13). Merge each, run `tools/test.sh`, look in the
+   sandbox in a pane opened fresh (`tab.new`), not one reloaded by `sync`.
+2. Then the ledger's open pass-3 items (`grep '^\[ \]' tools/reviews/findings.md`): what
+   the fixers left (3K, 3G, 3V, 3M), words and docs (3W), thermo (3H), and what the
+   bugs-pane and performance reviewers report.
+3. Pass 4: all eleven lenses of `tools/reviews/lenses.md` on the merged code; fix; again,
+   until a pass is clean.
+4. The Mac: the stand-in was proven there in a second Herdr over the real hop (ledger:
    FOR-DOR-2). The live app still has the build of 2026-11-18. Install with
    `tools/install.sh` when the Mac is reachable (back up the layout documents first, as in
-   `~/.cache/my-claude-backups/`), then `tools/mac.sh down` to close the second window.
-3. Pass 3: all eleven lenses of `tools/reviews/lenses.md` on the merged code; fix; again,
-   until a pass is clean.
-4. For Dor to decide: FOR-DOR-1 (a patch to my-composer so no typed letter is lost at an
-   agent jump: `tools/my-composer-standin.patch`), FOR-DOR-3 (the my-spaces status patch is
-   doubled by the stand-in and can be reverted).
+   `~/.cache/my-claude-backups/`), run the python suite there (3L3), then `tools/mac.sh
+   down` to close the second window.
+5. For Dor, all at once when the loop is done (he asked to keep questions for the end):
+   FOR-DOR-1 (a patch to my-composer so no typed letter is lost at an agent jump:
+   `tools/my-composer-standin.patch`), FOR-DOR-3 (the my-spaces status patch is doubled by
+   the stand-in and can be reverted), and the side effects listed in the ledger ("to tell
+   Dor").
 
 Also from Dor's hands on it (2026-11-18): the key `cmd-shift-j` opens a native tab; a pane
 starts in the folder of the terminal he was in, in auto mode, on his settings' model;

@@ -124,7 +124,7 @@ herdr-app do tab.new --name claude --mod my-claude \
 | Cmd+V or Ctrl+V, drop | attach pictures and files; a long pasted text folds |
 | 1 2 3, or ← → then Enter | answer what Claude asks |
 | Ctrl+G | the keyboard to the card of what Claude asks, and back to the box: with a draft in the box the card does not take it by itself |
-| PgUp PgDn (Mac: fn+↑ fn+↓) | your message before, after; with Shift: the top, the end. Home, End too, while the keyboard is not in the box. While a card waits with more than it shows: PgUp PgDn read the card |
+| PgUp PgDn (Mac: fn+↑ fn+↓) | your message before, after; with Shift: the top, the end. Home, End (Mac: fn+← fn+→) too, while the keyboard is not in the box. While a card waits with more than it shows: PgUp PgDn read the card |
 | Ctrl+O | unfold every tool call and thought, or fold them back |
 | Ctrl+B | what Claude waits for goes on in the background |
 | Cmd+F (Ctrl+F on Linux) | find in the conversation: Enter or ↓ next, Shift+Enter or ↑ the one before |

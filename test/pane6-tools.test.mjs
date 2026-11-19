@@ -77,6 +77,18 @@ test('…a line that is not the list it claims to be stays as it is written, and
   const odd = shown(row(answer('Links: {"title":"x"}', 'Links: [1, "two", null]')));
   assert.deepEqual(odd.d.links, []);
   assert.equal(odd.d.text, 'Links: {"title":"x"}\n\nLinks: [1, "two", null]');
+  // One entry that is no hit among those that are (5M5): the same. The line is kept
+  // whole: its hits are not drawn without the one that could not be read.
+  const mixed = links([HITS[0], null, HITS[1]]);
+  const some = shown(row(answer(mixed, 'Summary.')));
+  assert.deepEqual(some.d.links, []);
+  assert.equal(some.d.body, 'text');
+  assert.equal(some.d.text, `${mixed}\n\nSummary.`);
+  assert.equal(some.d.meta, '');
+  // …and beside a line that is a list, that one's hits are drawn and the other stays.
+  const both = shown(row(answer(links([HITS[0]]), links([{ title: 'no address' }, HITS[1]]))));
+  assert.deepEqual(both.d.links, [HITS[0]]);
+  assert.equal(both.d.text, links([{ title: 'no address' }, HITS[1]]));
   // Any other text of a search (an error, a note) is shown whole.
   const other = shown(row('Web search error: rate limited'));
   assert.equal(other.d.text, 'Web search error: rate limited');
@@ -93,18 +105,25 @@ test('…an answer that has its hits as data is read from there, as before', () 
 
 test('…and it is read in a time that grows with its length, whatever is in it', () => {
   const big = n => answer(`${'Links: ['.repeat(n)}`, links(HITS), '\n'.repeat(n), 'x '.repeat(n));
+  // The processor's time for this process, not the wall clock's: other work on the
+  // machine does not count. The best of five.
   const time = n => {
     const text = big(n);
     let best = Infinity;
-    for (let k = 0; k < 3; k += 1) {
-      const began = performance.now();
+    for (let k = 0; k < 5; k += 1) {
+      const began = process.cpuUsage();
       describe(row(text), '/w', '/home/u');
-      best = Math.min(best, performance.now() - began);
+      const took = process.cpuUsage(began);
+      best = Math.min(best, (took.user + took.system) / 1000);
     }
     return best;
   };
   time(2000);
+  time(20000);
   const small = time(20000);
   const large = time(80000);
-  assert.ok(large < Math.max(40, small * 16), `${small.toFixed(1)} ms → ${large.toFixed(1)} ms`);
+  // Four times the length: four times the time when it grows with the length, sixteen
+  // when it grows with the square. (The bound was 16, the square's own, with 40 ms always
+  // allowed: a reading that grew with the square passed.)
+  assert.ok(large < small * 10, `${small.toFixed(1)} ms → ${large.toFixed(1)} ms`);
 });

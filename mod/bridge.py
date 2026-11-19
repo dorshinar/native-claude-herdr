@@ -2725,6 +2725,8 @@ class Daemon:
         self.status_text = None
         self.status_lock = threading.Lock()
         self.said_last = False  # "bridge_exit" is written: nothing is noted after it
+        self.last_word = threading.RLock()  # held to look at that and write, and to say the last word
+        self.saving = threading.Lock()  # one picture of the state at a time, taken and written (see save)
         self.status_waiting = None  # asked for before the settings were known
         self.settings_known = False
         self.up = threading.Event()  # set once claude was started, or could not be
@@ -2936,18 +2938,27 @@ class Daemon:
                 and not self.background and not self.scheduled)
 
     def save(self):
+        # The picture is taken and written in one step. Two threads save at the same
+        # moment (a command's and the one that reads Claude Code), and the one that had
+        # taken its picture first could write last: the file then said the older state
+        # until the next save (not "stopping" after a stop was answered, which `handed`
+        # goes by; the state, the mode and the conversation a start reads).
         try:
-            write_json(os.path.join(self.dir, "meta.json"), self.meta())
+            with self.saving:
+                write_json(os.path.join(self.dir, "meta.json"), self.meta())
         except Exception:
             pass
 
     def note(self, kind, **data):
         # The daemon's last word is its last line: a thread that ends late (the branch
-        # asked of git, a status line) adds nothing after it.
-        if self.said_last:
-            return None
-        data["type"] = kind
-        at = self.log.append("b", data)
+        # asked of git, a status line) adds nothing after it. Looked at and written in
+        # one step: a thread that looked a moment before the last word was said wrote
+        # its line behind it (the look and the writing were two steps).
+        with self.last_word:
+            if self.said_last:
+                return None
+            data["type"] = kind
+            at = self.log.append("b", data)
         self.keep("b", data, at)
         return at
 
@@ -3258,11 +3269,12 @@ class Daemon:
             self.kill_claude()
             if fork is None:
                 fork = bool(self.opts.get("fork")) and resume == self.session_id
-            if fork and resume:
+            # (With no conversation to go on, `forget` below takes both out again.)
+            if fork:
                 self.opts["fork"] = True
             else:
                 self.opts.pop("fork", None)
-            if resume and at:
+            if at:
                 self.opts["at"] = at
             else:
                 self.opts.pop("at", None)
@@ -4862,8 +4874,9 @@ class Daemon:
         self.save()
         self.put_down()
         self.state = "stopped"
-        self.note("bridge_exit")
-        self.said_last = True
+        with self.last_word:
+            self.note("bridge_exit")
+            self.said_last = True
         self.save()
         try:
             server.close()

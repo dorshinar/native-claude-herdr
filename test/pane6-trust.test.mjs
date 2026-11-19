@@ -187,3 +187,85 @@ test('a "trust" that did not reach the daemon puts the question back, with the k
     assert.equal(side.asked.filter(a => a.op === 'trust').length, 1);
   }
 });
+
+test('the folder question closed with Esc stays closed when the log goes on: the next line neither opens it again nor takes the keyboard', async () => {
+  const side = farSide();
+  const { v, cx } = await realPane();
+  v.composer.input.focus();
+  logged(v, cx, { type: 'untrusted', cwd: FOLDER });
+  assert.equal(v.sheet?.what, 'trust');
+  assert.equal(v.keyboard.where(), 'sheet');
+  cx.elapse(1000);
+  given(v.render(cx), `${v.key}-sheet`, 'on_key_down')[0](
+    { key: 'escape', modifiers: {} },
+    cx
+  );
+  await cx.settle();
+  assert.equal(v.sheet, null);
+  assert.equal(v.keyboard.where(), 'box');
+  // Any line of the log (here the branch's name) while the folder still waits.
+  logged(v, cx, { type: 'branch', name: 'main' });
+  await cx.settle();
+  assert.equal(v.session.state.run.untrusted, FOLDER, 'the folder still waits');
+  assert.equal(v.sheet, null, 'asked by itself once, not at every line');
+  assert.equal(v.keyboard.where(), 'box');
+  assert.equal(keyboardAt(), v.composer.input);
+  assert.deepEqual(side.asked.map(a => a.op).filter(op => op === 'trust'), []);
+  // The daemon naming another folder is a new question; so is the same folder named
+  // again after it was trusted.
+  logged(v, cx, { type: 'untrusted', cwd: '/w/other' });
+  assert.equal(v.sheet?.directory, '/w/other');
+  logged(v, cx, { type: 'spawn', cwd: '/w/other' });
+  assert.equal(v.sheet, null, 'answered elsewhere');
+  logged(v, cx, { type: 'untrusted', cwd: '/w/other' });
+  assert.equal(v.sheet?.directory, '/w/other');
+});
+
+// (The minor rows F11 and F14 of mutations-pass5.tsv.)
+test('a "trust" that did not reach the daemon puts no question back when the folder waits no more: it was answered elsewhere meanwhile', async () => {
+  let answer;
+  farSide({
+    ops: { trust: () => new Promise(resolve => (answer = resolve)) },
+  });
+  const { v, cx } = await realPane();
+  v.composer.input.focus();
+  logged(v, cx, { type: 'untrusted', cwd: FOLDER });
+  cx.elapse(1000);
+  given(v.render(cx), `${v.key}-sheet`, 'on_key_down')[0](
+    { key: 'enter', modifiers: {} },
+    cx
+  );
+  for (let i = 0; i < 5 && !answer; i += 1) await flush();
+  assert.ok(answer);
+  assert.equal(v.sheet, null);
+  // Another pane of the conversation said yes: Claude Code starts.
+  logged(v, cx, { type: 'spawn', cwd: FOLDER });
+  answer({ ok: false, error: 'the socket closed' });
+  await cx.settle();
+  assert.equal(v.sheet, null);
+  assert.equal(v.error, 'Not started: the socket closed');
+});
+
+test('the same folder named with another repository around it is a new question: its yes is for the repository named last', async () => {
+  const side = farSide();
+  const { v, cx } = await realPane();
+  v.composer.input.focus();
+  logged(v, cx, { type: 'untrusted', cwd: FOLDER, root: '/w' });
+  assert.deepEqual([v.sheet?.directory, v.sheet?.root], [FOLDER, '/w']);
+  // (Not asked again by itself for the same folder: the question open is the old one.)
+  logged(v, cx, { type: 'untrusted', cwd: FOLDER, root: '/w/clone/..' });
+  assert.equal(v.sheet?.root, '/w');
+  // His next message brings the question as it stands now.
+  v.composer.input.focus();
+  v.composer.input.text = 'go on';
+  v.composer.input.say('submit', {});
+  await cx.settle();
+  assert.deepEqual([v.sheet?.directory, v.sheet?.root], [FOLDER, '/w/clone/..']);
+  keyUp(v, cx, 'enter');
+  cx.elapse(1000);
+  await sheetEnter(v, cx);
+  assert.deepEqual(
+    side.asked.filter(a => a.op === 'trust').map(a => a.cwd),
+    ['/w/clone/..']
+  );
+});

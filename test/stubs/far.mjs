@@ -14,10 +14,16 @@
 //     (a reply may be a promise: the command is answered when the test lets it be).
 //     Send now is the daemon's `interrupt` with send_now, asked of Claude Code and
 //     answered by it: `control.interrupt`, unless `ops.interrupt` answers for the daemon.
+//   A command too long for one argument comes as a file's name, as send.py takes it
+//     ("@path"): read where the pane wrote it, or on Claude's machine where herdr-core
+//     copied it (`files`: that machine's files, by their path there), and removed once
+//     read. `byFile` lists the paths such commands came by.
 //   tail: ({ offset, wait, client, gen, max? }) => [header, body] | header | Error | LOST
 //     one read of the log (see `piece`), or a promise of one: a long poll the test answers
 //     when it likes. Without it no read is ever answered: a loop that was started waits.
 //   hc: (args) => { code, stdout, stderr }                   herdr-core's own commands
+import * as fs from './fs-promises.mjs';
+
 export const TIMEOUT = Symbol('timeout');
 export const ENDED = Symbol('ended');
 export const REFUSED = (error, code) => ({ refused: error, code });
@@ -52,7 +58,17 @@ export function farSide({
   // `tails`: the reads of the log that were asked for; `hc`: herdr-core's commands;
   // `on`: the machine each call of any kind was run on (null: this computer), in order.
   // `waits`: how long the app was told to let each read of the log run (ms).
-  const far = { asked: [], tails: [], waits: [], hc: [], on: [], daemon, requests: 0 };
+  const far = {
+    asked: [],
+    tails: [],
+    waits: [],
+    hc: [],
+    on: [],
+    daemon,
+    requests: 0,
+    files: new Map(),
+    byFile: [],
+  };
   const out = value => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
   // What the bridge's own verbs answer when there is nothing to tell. A verb the bridge
   // does not have prints its usage and exits 2, as the real one does.
@@ -77,12 +93,20 @@ export function farSide({
     far.hc.push(args);
     return (await hc?.(args)) ?? { code: 0, stdout: '{}', stderr: '' };
   };
-  globalThis.__exec = async (_cmd, args, options) => {
+  globalThis.__exec = async (program, args, options) => {
     // Where the call runs: without `on` it is this computer, whatever the session's is.
     const on = options?.on ?? null;
     far.on.push(on);
     const where = on === null ? {} : { on };
     const option = name => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
+    // herdr-core copies a file of this computer to Claude's machine (transport.js
+    // `upload`: `hc file write --on <machine> <path there> < <file here>`): what the file
+    // holds at this moment is that machine's file from here on. (Answered below, as
+    // before: no word of a path, so the pane goes by the one it asked for.)
+    if (program === 'sh' && String(args[1]).includes('hc file write')) {
+      const held = await fs.readFile(args[5], 'utf8').catch(() => null);
+      if (held !== null) far.files.set(args[4], held);
+    }
     if (args.includes('-S')) {
       if (args.includes('--wait')) {
         const call = {
@@ -104,7 +128,24 @@ export function farSide({
         const [header, body = ''] = Array.isArray(said) ? said : [said];
         return { code: 0, stdout: `${JSON.stringify(header)}\n${body}`, stderr: '' };
       }
-      const cmd = JSON.parse(Buffer.from(args[5], 'base64').toString());
+      let cmd = null;
+      if (String(args[5]).startsWith('@')) {
+        const path = args[5].slice(1);
+        const text =
+          on === null
+            ? await fs.readFile(path, 'utf8').catch(() => null)
+            : (far.files.get(path) ?? null);
+        if (text === null)
+          return {
+            code: 2,
+            stdout: '{"ok": false, "error": "the command could not be read: no such file"}',
+            stderr: '',
+          };
+        if (on === null) await fs.unlink(path).catch(() => {});
+        else far.files.delete(path);
+        far.byFile.push(path);
+        cmd = JSON.parse(text);
+      } else cmd = JSON.parse(Buffer.from(args[5], 'base64').toString());
       // (`waitSock`: how long this send waits for a daemon's socket to appear.)
       const waits = option('--wait-sock') === null ? {} : { waitSock: Number(option('--wait-sock')) };
       far.asked.push({ to: 'daemon', ...cmd, ...where, ...waits });

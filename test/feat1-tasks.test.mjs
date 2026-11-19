@@ -455,6 +455,28 @@ test('tasks: the newest step is kept in view while the agent runs, until the whe
   assert.equal(v.kept.tasks.follow, false);
 });
 
+// (The minor row P03 of mutations-pass5.tsv, in today's shape.)
+test('tasks: a wheel turned down that does not say where the list stands leaves the view with the newest step; turned up, it is the person\'s', async () => {
+  const { v } = await watching(1139);
+  sentTo(v);
+  const wheel = e =>
+    elements(sheetView(v, theme))
+      .find(el =>
+        el.calls.some(([n, a]) => n === 'id' && a[0] === `${v.key}-tasks`)
+      )
+      .calls.filter(([n]) => n === 'on_scroll_wheel')
+      .pop()[1][0](e);
+  // (Over what floats above the list: no bounds come with the event.)
+  wheel({ delta: { y: -30 } });
+  assert.notEqual(v.kept.tasks.follow, false);
+  const count = sentTo(v).length;
+  assert.equal(sentTo(v).length, count + 1, 'each frame still goes after the newest step');
+  wheel({ delta: { y: 30 } });
+  assert.equal(v.kept.tasks.follow, false);
+  const left = sentTo(v).length;
+  assert.equal(sentTo(v).length, left);
+});
+
 test('tasks: opened on an agent that ended, the list begins at its line and stays where the person puts it', async () => {
   const { v } = await watching(Infinity);
   // (The agent is the list's second entry: a command ended after it.)

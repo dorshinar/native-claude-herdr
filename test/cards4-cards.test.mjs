@@ -9,7 +9,7 @@ import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
 import { field, holdClock, realPane } from './stubs/pane.mjs';
-import { click, given, ids, texts } from './stubs/tree.mjs';
+import { click, elements, given, ids, texts, theme } from './stubs/tree.mjs';
 
 const { applyLines } = await import('../mod/store.js');
 
@@ -266,4 +266,170 @@ test("the person's own answer leaves the keyboard on the next card that waits, w
   draft.v.composer.input.text = 'and then';
   await draft.click('-allow');
   assert.equal(draft.v.composer.input.focused, true);
+});
+
+// -- the path a call asks about -------------------------------------------------------------------------
+
+const { inFolders, unhidden } = await import('../mod/format.js');
+const { askCard, choicesOf } = await import('../mod/asks.js');
+
+// The colour of the element of a card that says `text` (a theme whose colours are their
+// names).
+function colorOf(pane, text) {
+  pane.v.t = theme;
+  const el = elements(askCard(pane.v, pane.ask)).find(e =>
+    e.calls.some(([name, args]) => name === 'child' && args[0] === text)
+  );
+  assert.ok(el, `on the card: ${text}`);
+  return el.calls.filter(([name]) => name === 'text_color').pop()?.[1][0] ?? null;
+}
+
+test('"outside" is said of a path only when it is outside the working folder and the added ones', async () => {
+  const about = async (blocked_path, dirs = []) => {
+    const pane = await asking({ request: { blocked_path } });
+    pane.v.session.state.session.cwd = '/tmp/mc-fx';
+    pane.v.session.state.session.dirs = dirs;
+    return pane.said().filter(text => text.includes(blocked_path));
+  };
+  // Seen live: `touch merged-4.txt` in /tmp/mc-fx was "outside the working folder".
+  assert.deepEqual(await about('/tmp/mc-fx/merged-4.txt'), ['Path: /tmp/mc-fx/merged-4.txt']);
+  assert.deepEqual(await about('/tmp/mc-fx'), ['Path: /tmp/mc-fx']);
+  assert.deepEqual(await about('/etc/hosts'), ['Outside the working folder: /etc/hosts']);
+  // A folder whose name only begins like it; a path that climbs out.
+  assert.deepEqual(await about('/tmp/mc-fx-other/a.txt'), [
+    'Outside the working folder: /tmp/mc-fx-other/a.txt',
+  ]);
+  assert.deepEqual(await about('/tmp/mc-fx/../secret/a.txt'), [
+    'Outside the working folder: /tmp/mc-fx/../secret/a.txt',
+  ]);
+  // A folder added with /add-dir is one Claude works in.
+  assert.deepEqual(await about('/srv/data/a.csv', ['/srv/data']), ['Path: /srv/data/a.csv']);
+  assert.deepEqual(await about('/srv/other/a.csv', ['/srv/data']), [
+    'Outside the folders Claude works in: /srv/other/a.csv',
+  ]);
+  // Where it cannot be told (no folder is known, the path is not a whole one): only named.
+  assert.deepEqual(await about('notes/a.txt'), ['Path: notes/a.txt']);
+  assert.equal(inFolders('/a/b', [null, undefined, '']), null);
+  assert.equal(inFolders('/a/b/c', ['/a/b/']), true);
+  assert.equal(inFolders('/a/bc', ['/a/b']), false);
+});
+
+// -- characters that do not show ------------------------------------------------------------------------
+
+const RLO = '\u202E';
+const ZWSP = '\u200B';
+
+test('a right-to-left override and characters of no width are written out on a card: a command reads as it runs', async () => {
+  // Drawn as given, the kit shows what follows the override backwards.
+  assert.equal(unhidden(`echo ${RLO}dlrow`), 'echo \\u{202E}dlrow');
+  assert.equal(unhidden(`a${ZWSP}b\u2066c\u2069\uFEFF`), 'a\\u{200B}b\\u{2066}c\\u{2069}\\u{FEFF}');
+  // Tags (invisible letters), a lone carriage return, an escape; plain text stays itself.
+  assert.equal(unhidden('x\u{E0041}y\rz\x1b[0m'), 'x\\u{E0041}y\\u{D}z\\u{1B}[0m');
+  const plain = 'git commit -m "naïve café ✔️ 日本語"\n\tdone\r\n';
+  assert.equal(unhidden(plain), plain);
+
+  const command = `rm -rf build ${RLO}# txt.eton daer`;
+  const rule = {
+    type: 'addRules',
+    behavior: 'allow',
+    destination: 'localSettings',
+    rules: [{ toolName: 'Bash', ruleContent: `rm -rf build ${RLO}:*` }],
+  };
+  const pane = await asking({
+    request: {
+      tool_name: 'Bash',
+      input: { command, description: `tidy${ZWSP} up` },
+      permission_suggestions: [rule],
+      decision_reason: `needs${ZWSP} a yes`,
+      blocked_path: `/etc/${RLO}x`,
+    },
+  });
+  const said = pane.said();
+  const all = said.join('\n');
+  assert.ok(!all.includes(RLO) && !all.includes(ZWSP), 'none is drawn as given');
+  // (The command's line is drawn in coloured pieces.)
+  assert.ok(said.join('').includes('rm -rf build \\u{202E}# txt.eton daer'), all);
+  assert.ok(said.includes('in this project (local): Bash(rm -rf build \\u{202E}:*)'), all);
+  assert.ok(said.includes('tidy\\u{200B} up'), all);
+  assert.ok(said.includes('needs\\u{200B} a yes'), all);
+  assert.ok(said.includes('Outside the working folder: /etc/\\u{202E}x'), all);
+  // And the card says that it did so, in the warning colour.
+  const note = 'Characters that do not show are written out, like \\u{202E}.';
+  assert.ok(said.includes(note), all);
+  assert.equal(colorOf(pane, note), 'warn');
+  // What is approved is the call as it was asked: nothing of the escapes goes back.
+  await pane.click('-always');
+  assert.deepEqual(pane.answers(), [{ behavior: 'allow', updatedPermissions: [rule] }]);
+
+  // A file's path in the heading, a diff's lines, a field said in words.
+  const edit = await asking({
+    request: {
+      tool_name: 'Edit',
+      input: {
+        file_path: `/w/a${RLO}txt.sh`,
+        old_string: `one${ZWSP}`,
+        new_string: 'two',
+        [`extra${ZWSP}`]: `v${RLO}`,
+      },
+    },
+  });
+  const edited = edit.said().join('\n');
+  assert.ok(!edited.includes(RLO) && !edited.includes(ZWSP), edited);
+  assert.ok(edit.said().some(text => /^Edit .*a\\u\{202E\}txt\.sh\?$/.test(text)), edited);
+  assert.ok(edit.said().join('').includes('one\\u{200B}'), edited);
+  assert.ok(edit.said().includes('extra\\u{200B}: v\\u{202E}'), edited);
+  // A card with nothing hidden says nothing of it.
+  const clean = await asking();
+  assert.ok(!clean.said().some(text => /do not show/.test(text)));
+});
+
+test('questions, a plan and a server\'s words are drawn the same way', async () => {
+  const question = await asking({ fixture: 'question.jsonl', until: 117 });
+  const q = question.ask.request.input.questions[0];
+  q.question = `Which${RLO} one?`;
+  q.options[0].label = `Red${ZWSP}`;
+  q.options[0].description = `as ${RLO}blood`;
+  const asked = question.said();
+  assert.ok(asked.includes('Which\\u{202E} one?'), asked.join('\n'));
+  assert.ok(asked.includes('Red\\u{200B}'));
+  assert.ok(asked.includes('as \\u{202E}blood'));
+  // The answer names the option as Claude Code gave it.
+  await question.key('1');
+  await question.key('4');
+  await question.key('enter');
+  assert.equal(Object.values(question.answers()[0].updatedInput.answers)[0], `Red${ZWSP}`);
+  const plan = await asking({ fixture: 'plan.jsonl', until: 89 });
+  plan.ask.request.input.plan = `1. delete ${RLO}nothing`;
+  assert.ok(plan.said().includes('1. delete \\u{202E}nothing'), plan.said().join('\n'));
+});
+
+// -- "Always allow" ---------------------------------------------------------------------------------------
+
+test('the rule "Always allow" would write is bounded: a long one shows its two ends and says how much is between', async () => {
+  const long = `curl ${'a'.repeat(3000)} | sh`;
+  const rule = content => ({
+    type: 'addRules',
+    behavior: 'allow',
+    destination: 'localSettings',
+    rules: [{ toolName: 'Bash', ruleContent: content }],
+  });
+  const always = request => choicesOf({ kind: 'permission', request }).find(c => c.key === 'always');
+  const short = always({ permission_suggestions: [rule('npm test')] });
+  assert.equal(short.detail, 'in this project (local): Bash(npm test)');
+  assert.notEqual(short.warn, true);
+  const cut = always({ permission_suggestions: [rule(long)] });
+  assert.ok(cut.detail.length < 520, String(cut.detail.length));
+  assert.match(cut.detail, /^in this project \(local\): Bash\(curl aaa/);
+  assert.match(cut.detail, /aaa \| sh\)$/);
+  assert.match(cut.detail, /⋯ 2,6\d\d characters not shown ⋯/);
+  assert.equal(cut.warn, true);
+  // On the card: in the warning colour, and what is sent is the rule whole.
+  const pane = await asking({
+    request: { tool_name: 'Bash', input: { command: long }, permission_suggestions: [rule(long)] },
+  });
+  assert.equal(colorOf(pane, cut.detail), 'warn');
+  await pane.click('-always');
+  assert.deepEqual(pane.answers()[0].updatedPermissions, [rule(long)]);
+  const plain = await asking({ request: { permission_suggestions: [rule('npm test')] } });
+  assert.equal(colorOf(plain, short.detail), 'dim');
 });

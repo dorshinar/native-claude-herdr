@@ -6,7 +6,16 @@ import { h_flex, v_flex, Input, InputState } from 'gpui-base';
 import { div } from 'gpui-kit';
 import { checking } from 'herdr';
 
-import { duration, grouped, oneLine, shortPath, stripAnsi } from './format.js';
+import {
+  duration,
+  grouped,
+  hiddenIn,
+  inFolders,
+  oneLine,
+  shortPath,
+  stripAnsi,
+  unhidden,
+} from './format.js';
 import { highlight, languageOf } from './highlight.js';
 import { CAPS, ids } from './rowparts.js';
 import { dropAsk, reopenAsk } from './store.js';
@@ -56,6 +65,8 @@ function suggestionLabel(suggestions) {
   return { what: parts.join(', '), scope };
 }
 
+const RULE = 400; // characters of the rule "Always allow" would write, on its button
+
 // The choices of an ask, in order: [{ key, label, detail, tone }].
 // Whether the request asks not to be approved by a stray key: no digit shortcuts, and the
 // cursor starts on "no".
@@ -70,15 +81,21 @@ export function choicesOf(ask) {
     const always = req.suppress_always_allow_rule
       ? null
       : suggestionLabel(req.permission_suggestions);
-    if (always)
+    if (always) {
+      // A rule can be as long as the command it allows, and the card must fit the pane:
+      // past RULE characters, its two ends and how much is between them (`warn`: the
+      // card says so in the warning colour). What is sent is the rule itself.
+      const what = unhidden(always.what);
       out.push({
         key: 'always',
         label: 'Always allow',
         // Where the rule goes first: it is what gets cut when the line is long.
-        detail: `${always.scope}: ${always.what}`,
+        detail: `${always.scope}: ${headed(what, RULE)}`,
         wrap: true,
+        warn: what.length > RULE,
         tone: 'ok',
       });
+    }
     out.push({ key: 'deny', label: 'Deny', detail: 'esc', tone: 'bad' });
     return out;
   }
@@ -292,7 +309,7 @@ function formCard(v, ask) {
         .flex_wrap()
         .children(
           options.map((o, i) =>
-            chip(v, `${v.key}-el-${ask.id}-${f.key}-${i}`, o.label, now === o.value, (_e, cx) => {
+            chip(v, `${v.key}-el-${ask.id}-${f.key}-${i}`, seen(o.label), now === o.value, (_e, cx) => {
               st.values.set(f.key, now === o.value && !f.required ? undefined : o.value);
               st.error = null;
               cx.notify();
@@ -336,13 +353,13 @@ function formCard(v, ask) {
           .gap(6)
           .items_center()
           .text_size(SIZE.small)
-          .child(div().font_medium().text_color(t.foreground).child(f.title))
+          .child(div().font_medium().text_color(t.foreground).child(seen(f.title)))
           .when(!f.required, el =>
             el.child(div().text_size(SIZE.tiny).text_color(t.dim).child('optional'))
           )
       )
       .when(Boolean(f.description), el =>
-        el.child(div().text_size(SIZE.tiny).text_color(t.dim).child(f.description))
+        el.child(div().text_size(SIZE.tiny).text_color(t.dim).child(seen(f.description)))
       )
       .child(control);
   });
@@ -367,7 +384,7 @@ function formCard(v, ask) {
     v,
     ask,
     {
-      title: req.title ?? `${req.display_name ?? req.mcp_server_name ?? 'A server'} asks`,
+      title: seen(req.title ?? `${req.display_name ?? req.mcp_server_name ?? 'A server'} asks`),
       glyph: 'plug',
       color: t.accent,
     },
@@ -384,7 +401,7 @@ function formCard(v, ask) {
                 ? div()
                     .text_size(SIZE.small)
                     .text_color(t.muted)
-                    .child(prose(v, `${v.key}-el-msg-${ask.id}`, String(req.message)))
+                    .child(prose(v, `${v.key}-el-msg-${ask.id}`, seen(req.message)))
                 : null,
               v_flex().w_full().gap(10).children(rows),
             ].filter(Boolean)
@@ -599,7 +616,7 @@ function cardRuns(rows, colored) {
 const toColour = row => (row.long ? { ...row, text: '' } : row);
 
 function codeBox(v, text, lang, id) {
-  const all = kept(v, `${id}|lines`, () => cardRows(String(text ?? '').split('\n')));
+  const all = kept(v, `${id}|lines`, () => cardRows(seen(text).split('\n')));
   // Rows that go on with the line before are marked, in a column the others leave empty.
   const marked = kept(v, `${id}|marked`, () => all.some(row => row.more));
   return cardBox(v, id, all.length, CAPS.card, (from, count) => {
@@ -617,7 +634,12 @@ function codeBox(v, text, lang, id) {
 
 function diffBox(v, req, id, lang) {
   const all = kept(v, `${id}|diff`, () =>
-    diffRows(diffLines({ name: req.tool_name, input: req.input ?? {}, result: null }))
+    diffRows(
+      diffLines({ name: req.tool_name, input: req.input ?? {}, result: null }).map(line => ({
+        ...line,
+        text: seen(line.text),
+      }))
+    )
   );
   if (!all.length) return null;
   return cardBox(v, id, all.length, CAPS.cardDiff, (from, count) => {
@@ -665,8 +687,9 @@ const SAID = {
 
 const VALUE = 200; // characters of a value that is said as it is
 
-function asItIs(key, value) {
-  const text = String((typeof value === 'string' ? value : JSON.stringify(value)) ?? '')
+function asItIs(name, value) {
+  const key = seen(name);
+  const text = seen((typeof value === 'string' ? value : JSON.stringify(value)) ?? '')
     .replace(/\s+/g, ' ')
     .trim();
   return text.length > VALUE
@@ -702,11 +725,24 @@ export function unseen(name, input) {
 // A card's heading names what it asks about whole (a file, however deep its folder), up
 // to a length no path has: past that, its two ends and how much is between them.
 const HEADING = 300;
-function headed(text) {
-  if (text.length <= HEADING) return text;
-  const head = Math.floor(HEADING * 0.4);
-  const left = `⋯ ${grouped(text.length - HEADING)} characters not shown ⋯`;
-  return `${text.slice(0, head)}${left}${text.slice(head - HEADING)}`;
+function headed(text, most = HEADING) {
+  if (text.length <= most) return text;
+  const head = Math.floor(most * 0.4);
+  const left = `⋯ ${grouped(text.length - most)} characters not shown ⋯`;
+  return `${text.slice(0, head)}${left}${text.slice(head - most)}`;
+}
+
+// What Claude Code or a server wrote, as a card draws it: a character that does not
+// show, or that turns the ones after it around, is written out (format.js `unhidden`).
+// A command then reads as it would run, a path as it is.
+const seen = text => unhidden(text);
+
+// Under a card's heading when its request holds such characters: `found` is the first.
+function hiddenLine(v, found) {
+  return div()
+    .text_size(SIZE.tiny)
+    .text_color(v.t.warn)
+    .child(`Characters that do not show are written out, like ${found}.`);
 }
 
 function permissionBody(v, ask) {
@@ -752,12 +788,23 @@ function permissionBody(v, ask) {
       ? codeBox(v, JSON.stringify(input, null, 2), 'json', boxId)
       : null;
   }
-  const why = stripAnsi(req.decision_reason);
+  const why = seen(stripAnsi(req.decision_reason));
   const described = name === 'Bash' ? input.description : null;
+  // The path the call asks about. "Outside" only where that is known: it is not in the
+  // folder Claude works in nor in one added to it (for a command, Claude Code names the
+  // path it would write, which is often inside).
+  const added = v.session.state.session.dirs ?? [];
+  const inside = req.blocked_path ? inFolders(req.blocked_path, [v.cwd, ...added]) : null;
+  const where =
+    inside !== false
+      ? 'Path'
+      : added.length
+        ? 'Outside the folders Claude works in'
+        : 'Outside the working folder';
   const cut = kept(v, `${boxId}|cut`, () => cutChars(input));
   const fields = kept(v, `${boxId}|unseen`, () => unseen(name, input));
   return {
-    title: headed(title),
+    title: headed(seen(title)),
     wrap: true,
     glyph: 'shield',
     color: t.blocked ?? t.warn,
@@ -770,7 +817,7 @@ function permissionBody(v, ask) {
             .truncate()
             .text_size(SIZE.small)
             .text_color(t.muted)
-            .child(oneLine(described, 200))
+            .child(oneLine(seen(described), 200))
         : null,
       body,
       fields.length
@@ -799,7 +846,7 @@ function permissionBody(v, ask) {
         ? div()
             .text_size(SIZE.tiny)
             .text_color(t.dim)
-            .child(`Outside the working folder: ${req.blocked_path}`)
+            .child(`${where}: ${seen(req.blocked_path)}`)
         : null,
     ].filter(Boolean),
   };
@@ -849,8 +896,13 @@ function choiceButton(v, ask, choice, index, picked) {
     .when(Boolean(choice.detail), el =>
       el.child(
         choice.wrap
-          ? // What a standing rule would allow is read whole, however long.
-            div().flex_1().min_w(0).text_color(t.dim).text_size(SIZE.tiny).child(choice.detail)
+          ? // What a standing rule would allow is read over as many lines as it takes.
+            div()
+              .flex_1()
+              .min_w(0)
+              .text_color(choice.warn ? t.warn : t.dim)
+              .text_size(SIZE.tiny)
+              .child(choice.detail)
           : div()
               .flex_none()
               .max_w(360)
@@ -868,6 +920,13 @@ function choiceButton(v, ask, choice, index, picked) {
 function frame(v, ask, { title, glyph, color, wrap = false }, children) {
   const t = v.t;
   const snug = v.asks.snug;
+  // (Not the reason's colour codes: those are taken out, not drawn.)
+  const hidden = kept(
+    v,
+    `${v.key}-ask-${ask.id}|hidden`,
+    () =>
+      hiddenIn({ ...ask.request, decision_reason: stripAnsi(ask.request?.decision_reason) }) ?? ''
+  );
   return v_flex()
     .id(`${v.key}-ask-${ask.id}`)
     .w_full()
@@ -907,6 +966,7 @@ function frame(v, ask, { title, glyph, color, wrap = false }, children) {
           )
         )
     )
+    .when(Boolean(hidden), el => el.child(hiddenLine(v, hidden)))
     .children(children);
 }
 
@@ -938,7 +998,7 @@ function questionCard(v, ask) {
                 .bg(t.selected)
                 .text_size(SIZE.tiny)
                 .text_color(t.muted)
-                .child(q.header)
+                .child(seen(q.header))
             )
           )
           .child(
@@ -948,7 +1008,7 @@ function questionCard(v, ask) {
               .text_size(SIZE.small)
               .font_medium()
               .text_color(t.foreground)
-              .child(q.question)
+              .child(seen(q.question))
           )
           .when(Boolean(q.multiSelect), el =>
             el.child(
@@ -1016,7 +1076,7 @@ function questionCard(v, ask) {
                 .truncate()
                 .font_medium()
                 .text_color(t.foreground)
-                .child(option.label)
+                .child(seen(option.label))
             )
             .child(
               div()
@@ -1024,7 +1084,7 @@ function questionCard(v, ask) {
                 .min_w(0)
                 .truncate()
                 .text_color(t.muted)
-                .child(option.description ?? '')
+                .child(seen(option.description))
             );
         })
       )
@@ -1138,7 +1198,7 @@ function planCard(v, ask) {
             .text_size(SIZE.text)
             .when(Boolean(v.prose), el => el.font_family(v.prose))
             .child(
-              prose(v, `${v.key}-plan-md-${ask.id}`, plan)
+              prose(v, `${v.key}-plan-md-${ask.id}`, seen(plan))
             )
         ),
       v.asks.scrolls(`plan-${ask.id}`) ? scrollLine(v, `plan-${ask.id}`) : null,
@@ -1193,12 +1253,12 @@ export function askCard(v, ask) {
   return frame(
     v,
     ask,
-    { title, glyph: 'plug', color: t.accent },
+    { title: seen(title), glyph: 'plug', color: t.accent },
     [
       div()
         .text_size(SIZE.small)
         .text_color(t.muted)
-        .child(oneLine(req.message ?? req.prompt ?? JSON.stringify(req), 600)),
+        .child(oneLine(seen(req.message ?? req.prompt ?? JSON.stringify(req)), 600)),
       req.url
         ? div()
             .id(`${v.key}-ask-url-${ask.id}`)
@@ -1206,7 +1266,7 @@ export function askCard(v, ask) {
             .text_color(t.accent)
             .cursor_pointer()
             .on_click((_e, cx) => v.openLink(req.url, cx))
-            .child(req.url)
+            .child(seen(req.url))
         : null,
       h_flex()
         .w_full()

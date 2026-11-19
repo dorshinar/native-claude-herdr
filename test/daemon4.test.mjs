@@ -28,8 +28,8 @@ d.note("statusline", text="main | 12%")
 old = open(d.log.path, encoding="utf-8").read()
 with t.quiet():
     assert d.log_over()
-new = open(d.log.path, encoding="utf-8").read()
 tb.answer_to(d, claude, "get_context_usage", {"totalTokens": 1234, "maxTokens": 200000})
+new = open(d.log.path, encoding="utf-8").read()
 talk.turn()
 later = open(d.log.path, encoding="utf-8").read()
 print(json.dumps({"old": old, "new": new, "later": later}))
@@ -65,8 +65,10 @@ const stands = state => ({
   suggestion: state.suggestion,
   background: state.background,
   run: [state.run.state, state.run.status, state.run.spawnedAt, state.run.since, state.run.streaming],
-  session: state.session,
-  usage: { cost: state.usage.cost, turns: state.usage.turns, output: state.usage.output, input: state.usage.input },
+  // (The model the box names: the last message's, else the session's. A model that was
+  // set stands in the new log behind the messages, and leaves it to the session's.)
+  session: { ...state.session, modelUsed: state.session.modelUsed ?? state.session.model },
+  usage: state.usage,
   asks: state.asks,
   queue: state.queue,
 });
@@ -87,6 +89,9 @@ test('a pane that opens on the new log shows the rows and the session the old lo
   assert.equal(after.session.mode, 'plan');
   assert.equal(after.session.title, 'Two questions');
   assert.equal(after.usage.cost, 1);
+  // The meter: how full the context is from the last message, how much fits as Claude Code
+  // says it now (the turns' ends are read before the session's model is known).
+  assert.deepEqual([after.usage.context, after.usage.window], [2015, 200000]);
   assert.equal(after.run.state, 'idle');
   // The new log is the shorter one, and has nothing of a turn under way in it.
   assert.ok(logs.new.length < logs.old.length);

@@ -256,18 +256,21 @@ class Talk:
         for word in (text, "in a few ", "pieces"):
             self.says(tb_event({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": word}}))
             self.d.flush_deltas()
+        used = {"input_tokens": 10, "cache_read_input_tokens": 1000 * n, "cache_creation_input_tokens": 5, "output_tokens": 7}
         self.says({"type": "assistant", "uuid": "a%d" % n, "parent_tool_use_id": None,
-                   "message": {"id": "msg_%d" % n, "role": "assistant", "content": [{"type": "text", "text": text + "in a few pieces"}]}},
+                   "message": {"id": "msg_%d" % n, "role": "assistant", "model": "claude-x", "usage": used,
+                               "content": [{"type": "text", "text": text + "in a few pieces"}]}},
                   tb_event({"type": "content_block_stop", "index": 0}), tb_event({"type": "message_stop"}))
         if written:
-            self.written(entry("assistant", "a%d" % n, "u%d" % n, text + "in a few pieces", id="msg_%d" % n))
+            self.written(entry("assistant", "a%d" % n, "u%d" % n, text + "in a few pieces", id="msg_%d" % n, model="claude-x", usage=used))
 
     def ends(self, rests=True):
         """The turn's end; `rests`: and Claude Code says it is idle (it does not when a
         message typed ahead starts the next turn)."""
         n = self.n
         self.says({"type": "result", "subtype": "success", "uuid": "r%d" % n, "num_turns": 1, "duration_ms": 1200 + n,
-                   "duration_api_ms": 900, "total_cost_usd": 0.5 * n, "usage": {"input_tokens": 10, "output_tokens": 7 * n}})
+                   "duration_api_ms": 900, "total_cost_usd": 0.5 * n, "usage": {"input_tokens": 10, "output_tokens": 7 * n},
+                   "modelUsage": {"claude-x": {"contextWindow": 200000}}})
         if rests:
             self.says({"type": "system", "subtype": "session_state_changed", "state": "idle"})
 

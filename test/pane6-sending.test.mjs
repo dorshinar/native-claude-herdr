@@ -118,24 +118,28 @@ test("who pressed: a pick in the pane's own lists and controls is his press too"
 });
 
 test('who pressed: the same command run by nobody (a script, the pane itself) carries no mark', async () => {
-  for (const run of [
-    (v, cx) => v.runLocal('rename', 'the box', cx),
-    (v, cx) => v.say('/rename the box', cx),
-    // (What a script can reach: a command by its name, with nothing after it; and the
-    // box's words, which are never a command: commands.js `words`.)
-    async (v, cx) => {
-      await v.command('fill:/rename the box', cx);
-      await v.command('send', cx);
-    },
+  for (const [how, run] of [
+    ['the pane itself', (v, cx) => v.runLocal('rename', 'the box', cx)],
+    ['said by the pane', (v, cx) => v.say('/rename the box', cx)],
   ]) {
     const far = farSide();
     const { v, cx } = await realPane();
     await run(v, cx);
     await cx.settle();
-    for (const [text, person] of said(far)) {
-      assert.equal(text, '/rename the box');
-      assert.equal(person, false);
-    }
+    assert.deepEqual(said(far), [['/rename the box', false]], how);
+  }
+  // What a script can reach: a command by its name, with nothing after it; and the
+  // box's words, which are never a command (commands.js `words`): nothing is sent, the
+  // words stay in the box and one line says why.
+  {
+    const far = farSide();
+    const { v, cx } = await realPane();
+    await v.command('fill:/rename the box', cx);
+    await v.command('send', cx);
+    await cx.settle();
+    assert.deepEqual(far.asked, [], 'a script: nothing goes to the far side');
+    assert.equal(v.composer.text(), '/rename the box');
+    assert.equal(v.error, 'Not sent: press Enter in the pane for a command or a shell line');
   }
   const far = farSide();
   const { v, cx } = await realPane();

@@ -254,14 +254,17 @@ test('keyboard: a letter typed on a card goes to the box, with the keyboard; Tab
   assert.equal(keyboardAt(), card.v.composer.input);
   assert.deepEqual(card.answers(), [], 'a letter is no answer');
 
-  farSide();
-  const tab = await askingPane();
-  tab.draw();
-  tab.cx.elapse(1000);
-  handleOf(tab, 'asks').focus();
-  await press(tab, 'asks', 'tab', { key_char: '\t' });
-  assert.equal(tab.v.composer.text(), '');
-  assert.equal(keyboardAt(), tab.v.composer.input);
+  // (Whether or not the kit calls Tab a character.)
+  for (const more of [{}, { key_char: '\t' }]) {
+    farSide();
+    const tab = await askingPane();
+    tab.draw();
+    tab.cx.elapse(1000);
+    handleOf(tab, 'asks').focus();
+    await press(tab, 'asks', 'tab', more);
+    assert.equal(tab.v.composer.text(), '');
+    assert.equal(keyboardAt(), tab.v.composer.input);
+  }
   // A key with Ctrl is neither.
   farSide();
   const ctrl = await askingPane();

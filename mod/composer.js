@@ -175,6 +175,10 @@ export class Composer {
       this.pastes = new Map();
     }
     this.pasteSeq = Math.max(0, ...this.pastes.keys());
+    // A paste whose clipboard is still being read (`paste`): a promise, over when the
+    // last one landed; and where each of them goes in ({ start, end } in the box's text).
+    this.pasting = null;
+    this.landing = [];
     this.input.on('change', (_e, cx) => this.changed(cx));
     this.input.on('submit', (e, cx) => {
       // Not the repeat of an Enter that is still down: one that went down elsewhere and
@@ -188,7 +192,7 @@ export class Composer {
       // when something takes the keyboard from the box (a card, a question, a list): its
       // repeats are no answer there. With Shift too.
       this.v.asks.pressed('enter', false);
-      if (!e?.shift) cx.spawn(async cx => this.submit(cx, { person: true }));
+      if (!e?.shift) cx.spawn(async cx => this.submit(cx, { person: true, enter: true }));
     });
     // The box says when the keyboard is in it, and its edge shows it. While the prompt
     // search stands in for it, it is not on screen.
@@ -881,34 +885,78 @@ export class Composer {
   }
 
   // Cmd+V: copied files and pictures are attached; anything else is pasted as text.
-  async paste(cx, text) {
-    let items = [];
-    if (appWindow()?.platform === 'macos' && !checking()) {
-      const picture = `${appHome()}/${DATA}/paste-${Date.now()}-${pictures + 1}.png`;
-      try {
-        await fs.mkdir(`${appHome()}/${DATA}`, { recursive: true });
-        const args = [
-          '-l',
-          'JavaScript',
-          `${appHome()}/mods/${MOD}/clipboard.jxa`,
-          picture,
-        ];
-        if (this.v.p.pasteboard) args.push(this.v.p.pasteboard);
-        items = parseClipboard(
-          (await exec('osascript', args, { timeout: 10000 })).stdout
-        );
-      } catch {
-        items = [];
-      }
+  // On a Mac a script reads the clipboard first, and takes a tenth of a second and more:
+  // until it answered, the paste is under way (`pasting`). A send waits for it ("fix
+  // this error: ⌘V ⏎" went without the paste, which then landed in the emptied box);
+  // one paste lands after the one before it; and the text goes in where the cursor was
+  // when the key was pressed (`mark`), whatever was typed since.
+  paste(cx, text) {
+    const asked = appWindow()?.platform === 'macos' && !checking();
+    // (Where no script is asked the text is in the box before this returns.)
+    if (!asked && !this.pasting) return void this.pasted([], text, null, cx);
+    const mark = this.search ? null : { ...this.input.selected_range() };
+    if (mark) this.landing.push(mark);
+    const run = async () => this.pasted(asked ? await this.copied() : [], text, mark, cx);
+    const done = (this.pasting ? this.pasting.then(run) : run())
+      .catch(() => {})
+      .then(() => {
+        this.landing = this.landing.filter(m => m !== mark);
+        if (this.pasting === done) this.pasting = null;
+      });
+    this.pasting = done;
+  }
+
+  // What the Mac's clipboard holds besides text (clipboard.jxa): copied files, or a
+  // picture written to a file of the app's; none where the script did not answer.
+  async copied() {
+    const picture = `${appHome()}/${DATA}/paste-${Date.now()}-${pictures + 1}.png`;
+    try {
+      await fs.mkdir(`${appHome()}/${DATA}`, { recursive: true });
+      const args = ['-l', 'JavaScript', `${appHome()}/mods/${MOD}/clipboard.jxa`, picture];
+      if (this.v.p.pasteboard) args.push(this.v.p.pasteboard);
+      return parseClipboard((await exec('osascript', args, { timeout: 10000 })).stdout);
+    } catch {
+      return [];
     }
+  }
+
+  // What a paste brought: `items` are attached; with none, `text` goes into the field
+  // that has the keyboard, at `mark` when the box had it at the key.
+  pasted(items, text, mark, cx) {
     if (items.length) for (const item of items) this.attach(item.path, cx);
     else if (text) {
-      // Into the field that has the keyboard: the search's while it is open (one line).
+      // (The search's field while it is open: one line.)
       if (this.search) this.search.input.replace(joined(text));
+      else if (mark) return this.land(text, mark, cx);
       else this.input.replace(text);
       this.changed(cx);
       if (this.search) cx.notify(); // (as in `type`)
     }
+  }
+
+  // A pasted text into the box where the key found the cursor. With nothing typed since,
+  // that is where the cursor is (or what is selected). Else the text goes in there and
+  // the cursor stays with what was typed after it; a paste that lands later moves on by
+  // as much as the text grew (a long one is folded: by its token).
+  land(text, mark, cx) {
+    const input = this.input;
+    const now = input.selected_range();
+    const before = input.value().length;
+    const same = now.start === mark.start && now.end === mark.end;
+    const start = Math.min(mark.start, before);
+    if (!same) input.set_selected_range({ start, end: start });
+    input.replace(text);
+    this.changed(cx);
+    const grew = input.value().length - before;
+    if (!same && now.start > start) {
+      const back = now.start + grew;
+      input.set_selected_range({ start: back, end: back });
+    }
+    for (const later of this.landing)
+      if (later !== mark && later.start >= start) {
+        later.start += grew;
+        later.end += grew;
+      }
   }
 
   dropped(paths, cx) {
@@ -930,14 +978,21 @@ export class Composer {
   // `person`: the person pressed for it himself (the box's own Enter, the send button,
   // Ctrl+Enter): a command that sends the box's words does not say so, and what it sends
   // is not told to Claude Code as his own (transport.js `post`).
+  // `enter`: it is the box's own Enter, which wrote its line break into the text.
   // Answers the uuid of the message that went to Claude, null when none did: a command
   // of the pane, an answer to a card, a list's pick, a send that failed.
-  async submit(cx, { person = false } = {}) {
+  async submit(cx, { person = false, enter = false } = {}) {
     // While earlier prompts are searched, "send" picks one: the draft underneath is not
     // what the person is looking at.
     if (this.search) {
       this.acceptPrompt(cx);
       return null;
+    }
+    // A paste that is under way belongs to this message (`paste`): the Enter's own line
+    // break is taken out first, the text as it is then goes once the paste landed.
+    if (this.pasting) {
+      if (enter) this.unbroken(cx);
+      await this.pasting;
     }
     try {
       const sent = await this.submitText(cx, person);

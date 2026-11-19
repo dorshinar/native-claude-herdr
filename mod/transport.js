@@ -377,31 +377,16 @@ function keep(map, key, session) {
   if (map.size > 400) map.delete(map.keys().next().value);
 }
 
-// One pane's session: the daemon's slot on a machine, its log offset, and the state read from it.
-export class Session {
-  constructor({ slot, machine, cwd, opts, resume }) {
-    this.slot = slot;
-    this.machine = machine ?? null;
-    this.cwd = cwd ?? null;
-    this.opts = opts ?? {};
-    this.resume = resume ?? null;
-    this.state = createState();
-    this.offset = 0;
-    this.link = 'connecting'; // connecting | live | offline | stopped
-    this.error = null;
-    this.outbox = []; // messages typed here that the log has not echoed yet
-    this.closed = false;
-    this.polls = 0;
-    this.arrivals = []; // when pieces of the log arrived: how smooth the stream is
-    this.heardAt = 0; // when the log last brought something (its start, a piece of it)
-    this.onChange = null;
-    this.starting = null;
+// Calls to the far side, each under a deadline of its own. A call can be lost for good
+// (the app cancels a mod's pending calls when one of its panes closes, or the mod is
+// saved): nothing resolves, nothing rejects. `guard` gives every call its deadline, kept
+// by `tick` (a clock: the pane's). A session is one; so is what a copy of the mod that
+// does not run yet calls out with (agent.js `Caretaker`).
+export class Deadlines {
+  constructor() {
     this.calls = new Set(); // calls to the far side that are still out, each with a deadline
   }
 
-  // A call to the far side can be lost for good (the app cancels a mod's pending calls
-  // when one of its panes closes, or the mod is saved): nothing resolves, nothing rejects.
-  // `guard` gives every call a deadline of its own, kept by `tick` (the pane's clock).
   guard(promise, ms, what) {
     return new Promise((resolve, reject) => {
       const call = { due: Date.now() + ms, reject, what };
@@ -425,6 +410,29 @@ export class Session {
       this.calls.delete(call);
       call.reject(new Error(`no answer (${call.what})`));
     }
+  }
+}
+
+// One pane's session: the daemon's slot on a machine, its log offset, and the state read from it.
+export class Session extends Deadlines {
+  constructor({ slot, machine, cwd, opts, resume }) {
+    super();
+    this.slot = slot;
+    this.machine = machine ?? null;
+    this.cwd = cwd ?? null;
+    this.opts = opts ?? {};
+    this.resume = resume ?? null;
+    this.state = createState();
+    this.offset = 0;
+    this.link = 'connecting'; // connecting | live | offline | stopped
+    this.error = null;
+    this.outbox = []; // messages typed here that the log has not echoed yet
+    this.closed = false;
+    this.polls = 0;
+    this.arrivals = []; // when pieces of the log arrived: how smooth the stream is
+    this.heardAt = 0; // when the log last brought something (its start, a piece of it)
+    this.onChange = null;
+    this.starting = null;
   }
 
   // A pause. Ended by the pane's clock like every deadline here: a mod has no timer

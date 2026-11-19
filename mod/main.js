@@ -34,7 +34,7 @@ import {
   window as appWindow,
 } from 'herdr';
 
-import { Agent } from './agent.js';
+import { Agent, Caretaker } from './agent.js';
 import { byAge, standIns } from './agentlists.js';
 import { Asks, askCard } from './asks.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
@@ -173,6 +173,10 @@ export default class MyClaude extends View {
       // that is while it is on screen: a copy that is not shown (another tab, or every
       // copy after the mod's files were saved) waits for its first frame. Once it knows,
       // the looking ends.
+      // While it waits it has its clock all the same, drawn or not: it speaks for the
+      // stand-ins of panes that do not run (agent.js `Caretaker`), until it runs itself.
+      this.care = new Caretaker();
+      const tend = cx.timer.every(1000, () => (this.care ? this.care.tick() : tend.cancel()));
       const look = cx.timer.every(120, cx => {
         if (this.ready || !this.seen || Date.now() - this.seen > 400) return;
         // Another tab is shown by now than at the frame (two quick tab keys after the app
@@ -199,6 +203,8 @@ export default class MyClaude extends View {
   }
 
   start(p, cx) {
+    this.care?.close(); // (an Agent of its own from here on)
+    this.care = null;
     this.p = p;
     sweepPictures();
     if (p.shown) this.pos.rows(p.shown);
@@ -419,6 +425,8 @@ export default class MyClaude extends View {
   async close(cx) {
     this.rows.drop();
     this.keyboard.close();
+    this.care?.close();
+    this.care = null;
     if (!this.session) return;
     this.composer?.saveDraft();
     this.session.close();

@@ -2090,6 +2090,17 @@ def a_word_on_the_folder(d):
     return NOW if d.get("again") else EACH
 
 
+def a_word_on_a_plugin(d):
+    """Whether a plugin installed: the last word on each plugin, where it was said, and a
+    row when that word is "failed". Two things go on purpose. The bracket around a whole
+    install (`started`, `completed`) names no plugin and is no row: of the moment. And
+    what a Claude Code that is gone said of its plugins: the next one installs them
+    again and says its own, so a failure kept from the one before would stand beside
+    the new one's word, or beside a plugin that has installed since (TOPIC is one Claude
+    Code's: see Daemon.fresh_process)."""
+    return TOPIC if d.get("name") else OVER
+
+
 KEPT = {kind: how for how, kinds in (
     # What a pane cannot read back from the conversation's file, and what Claude Code
     # says once in its life: the commands and models it answers `initialize` with, its
@@ -2118,6 +2129,17 @@ KEPT = {kind: how for how, kinds in (
         "c result", "c system model_fallback", "c system model_refusal_fallback", "c system model_refusal_no_fallback",
         "c system model_consent_fallback", "b bash_done", "b for_message",
         "c system informational", "c system agents_killed", "c system permission_retry",
+    )),
+    # By the same rule: what Claude Code wrote to memory and what it gave Claude from it
+    # (the file keeps the second as an attachment that is no row), its summary of what
+    # happened while the person was away, and that it cut a turn itself for a follow-up
+    # message (the file has "interrupted", as for a message sent now). And its word that
+    # it could not save the conversation: the message that one came after is among those
+    # the file is short of, so the daemon marks it with the last message the file has,
+    # and it stands behind that one (see Daemon.saved_to, NAMES_ITS_MESSAGE).
+    (EACH, (
+        "c system memory_saved", "c system memory_recall", "c system away_summary", "c system turn_preempted",
+        "c system session_writes_lost",
     )),
     # The last word on each usage limit (the five hours', the week's) and on the goal,
     # and the warning that the instruction files are large (said once in a Claude
@@ -2156,33 +2178,36 @@ KEPT = {kind: how for how, kinds in (
         "c hint_clears", "c open_message_selector", "c os_notification", "c queued_notification",
         "c refusal_continuation", "c response_length", "c session_notice", "c set_expanded_view",
         "c set_in_progress_tool_use_ids", "c stream_mode",
-        "c system api_error", "c system api_retry", "c system away_summary",
+        "c system api_error", "c system api_retry",
         "c system cloud_session_delta", "c system code_change_published", "c system control_request_progress",
         "c system dev_intent", "c system elicitation_complete", "c system feedback_draft_queued",
         "c system file_attachments_missing", "c system file_snapshot", "c system files_persisted",
         "c system hook_progress", "c system hook_started", "c system inherited_asks_settled",
-        "c system late_allow_not_run", "c system memory_recall",
-        "c system memory_saved", "c system mirror_error", "c system notification", "c system peer_message_hold",
+        "c system late_allow_not_run",
+        "c system mirror_error", "c system notification", "c system peer_message_hold",
         "c system permission_check_status", "c system permission_denied",
-        "c system per_turn_effort_changed", "c system plugin_install", "c system post_turn_summary",
-        "c system scheduled_task_fire", "c system session_metadata", "c system session_writes_lost",
+        "c system per_turn_effort_changed", "c system post_turn_summary",
+        "c system scheduled_task_fire", "c system session_metadata",
         "c system task_summary", "c system thinking", "c system thinking_tokens", "c system turn_duration",
-        "c system turn_handoff_available", "c system turn_preempted", "c system ui_focus", "c system ui_invalidate",
+        "c system turn_handoff_available", "c system ui_focus", "c system ui_invalidate",
         "c system ui_log", "c system ui_notify", "c system ui_notify_cancel", "c system ui_placed", "c system ui_scroll",
         "c system ui_toast", "c system upgrade_relay_marker", "c system vcs_state_changed", "c system worker_shutting_down",
     )),
 ) for kind in kinds}
 KEPT.update({"c system hook_response": hook_that_failed, "c system stop_hook_summary": stop_hook_that_spoke,
-             "b error": an_error_of_the_daemons, "b moved": a_word_on_the_folder, "b dirs": a_word_on_the_folder})
+             "b error": an_error_of_the_daemons, "b moved": a_word_on_the_folder, "b dirs": a_word_on_the_folder,
+             "c system plugin_install": a_word_on_a_plugin})
 
 # Lines of one kind that are about different things: each has a last word of its own.
 SUBJECT = {
     "c system ui_status": lambda d: d.get("plugin"),
     "c rate_limit_event": lambda d: (d.get("rate_limit_info") or d).get("rateLimitType"),
+    "c system plugin_install": lambda d: d.get("name"),
 }
 # A note of the daemon's about one message names the message under this key: it stands
 # behind that one, wherever it was said. What the file has itself is left out of it.
-NAMES_ITS_MESSAGE = {"b bash_done": "out", "b for_message": "uuid"}
+# (So does Claude Code's word that the conversation was not saved, under the daemon's mark.)
+NAMES_ITS_MESSAGE = {"b bash_done": "out", "b for_message": "uuid", "c system session_writes_lost": "saved_to"}
 IN_THE_FILE = ("stdout", "stderr")
 
 
@@ -3063,6 +3088,14 @@ class Daemon:
         Code keeps its files (see claude_keeps), or None."""
         return find_transcript(session_id, self.cwd, self.ran_in())
 
+    def saved_to(self):
+        """The last message of the conversation that its file has, by its uuid; None where
+        it has none. Asked when Claude Code says that it could not save all of the
+        conversation, which it says as it leaves: the file is as it stays."""
+        path = self.transcript(self.session_id) if self.session_id else None
+        entries = read_history(path, limit=1, leaf=self.opts.get("at"))[0] if path else []
+        return entries[-1].get("uuid") if entries else None
+
     # -- answers to the daemon's own requests (each named where its request is sent) ----------
 
     def initialized(self, resp):
@@ -3609,6 +3642,11 @@ class Daemon:
                 changed = True
             elif sub == "compact_boundary":
                 self.compacted = True
+            elif sub == "session_writes_lost":
+                # The message this came after may be one that was not saved: marked with
+                # the last one the file has, behind which it stands when the conversation
+                # is read back (see NAMES_ITS_MESSAGE).
+                msg = dict(msg, saved_to=self.saved_to())
             elif sub == "background_tasks_changed":
                 # Only what ends with this process counts: an `ambient` task is part of the
                 # session's furniture and an `off_host` one works somewhere else, so neither

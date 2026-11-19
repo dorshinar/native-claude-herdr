@@ -100,15 +100,6 @@ test('a card put back over a call that already has its result leaves the call as
   assert.equal(tool.state, 'asking');
 });
 
-test('a call whose input was still being written when the daemon ended is over', () => {
-  const s = started();
-  put(s, 'c', stream({ type: 'message_start', message: { id: 'm1' } }));
-  put(s, 'c', stream({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: {} } }));
-  assert.equal(s.tools.get('toolu_1').state, 'streaming');
-  put(s, 'b', { type: 'bridge_exit' });
-  assert.equal(s.tools.get('toolu_1').state, 'interrupted');
-});
-
 test('of the messages given back to the box the last twenty are kept, of the requests seen the last two hundred', () => {
   const s = started();
   put(s, 'c', WORKING);

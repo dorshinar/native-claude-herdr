@@ -1,4 +1,4 @@
-// node --test test/
+// tools/test.sh node  (node --test with a time limit: a test that hangs is ended)
 // What asks the pane for a frame, and what a frame reads: a pane nobody touches draws
 // nothing, whatever it shows.
 import './stubs/register-tree.mjs';

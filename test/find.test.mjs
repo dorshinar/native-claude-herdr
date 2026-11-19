@@ -1,4 +1,4 @@
-// node --test test/
+// tools/test.sh node  (node --test with a time limit: a test that hangs is ended)
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';

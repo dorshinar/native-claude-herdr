@@ -159,6 +159,12 @@ export const OPS = {
 };
 
 
+// What a sheet is never opened without (its one opener gives it): drawn in the states
+// every sheet has, it has that too.
+export const OPENED = {
+  trust: { path: '/x', directory: '/x' },
+};
+
 // For each sheet, states of its own with something in them (besides the empty one, and
 // the ones every sheet has: reading, asleep, failed).
 export const STATES = {

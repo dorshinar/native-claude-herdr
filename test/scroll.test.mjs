@@ -1,4 +1,4 @@
-// node --test test/
+// tools/test.sh node  (node --test with a time limit: a test that hangs is ended)
 // Scrolling. First the pane as it is wired (mod/main.js and mod/findbar.js run against the
 // kit's stand-ins, see drive.mjs): what a person would see, and where the kit was sent.
 // Then the decisions alone (mod/scroll.js).

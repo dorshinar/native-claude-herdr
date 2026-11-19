@@ -1,4 +1,4 @@
-// node --test test/
+// tools/test.sh node  (node --test with a time limit: a test that hangs is ended)
 // What the sheets for Claude Code's terminal screens say (mod/screens-text.js), and the
 // session's colour in the store.
 import assert from 'node:assert/strict';

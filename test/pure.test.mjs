@@ -1,4 +1,4 @@
-// node --test test/
+// tools/test.sh node  (node --test with a time limit: a test that hangs is ended)
 // The kit's stand-ins first: asks.js and transcript.js draw, and load only with them.
 import './stubs/register.mjs';
 

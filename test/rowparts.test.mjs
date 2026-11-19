@@ -1,4 +1,4 @@
-// node --test test/
+// tools/test.sh node  (node --test with a time limit: a test that hangs is ended)
 // What a row shows, part by part (mod/rowparts.js), and that the two readers of it agree:
 // the transcript, drawn here against the kit's stand-ins, and the find.
 import './stubs/register.mjs';

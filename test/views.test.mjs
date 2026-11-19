@@ -1,4 +1,4 @@
-// node --test test/
+// tools/test.sh node  (node --test with a time limit: a test that hangs is ended)
 // The rows' own views (mod/rowviews.js) against the kit's nested views as the stand-ins
 // have them (stubs/views.mjs): what a frame of the pane draws again, when a row's view is
 // told, when it is released, and whose call does what a click in a row asks for.

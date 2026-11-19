@@ -1,10 +1,11 @@
 // A stand-in for the app's kit that remembers what was built, for tests that read a
 // drawing back: every call on an element is kept, `when(true, fn)` runs fn as the kit
 // does, and `texts`, `ids`, `click` look into the result. A call by a name the kit does
-// not have throws, as in the app (kit-names.mjs). A nested view in a drawing (views.mjs) is
+// not have throws, as in the app, and so does a child that is nothing, an id that is no
+// name, a `when` whose branch gives nothing back (kit-names.mjs). A nested view in a drawing (views.mjs) is
 // looked into as what it last described; one that was told to draw again describes itself
 // first.
-import { mustExist } from './kit-names.mjs';
+import { mustExist, mustReturn, mustTake } from './kit-names.mjs';
 import { stateOf } from './views.mjs';
 
 const ELEMENT = Symbol('element');
@@ -19,9 +20,10 @@ export function element(kind, args = []) {
       return (...a) => {
         mustExist(k);
         if (k === 'when') {
-          if (a[0]) a[1](el);
+          if (a[0]) mustReturn(el, a[1](el));
           return el;
         }
+        mustTake(k, a);
         calls.push([k, a]);
         return el;
       };

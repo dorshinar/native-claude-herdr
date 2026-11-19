@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 
 import { LOST, REFUSED, farSide } from './stubs/far.mjs';
-import { ANSWERS, BRIDGE, OPS, STATES } from './stubs/sheet-data.mjs';
+import { ANSWERS, BRIDGE, OPENED, OPS, STATES } from './stubs/sheet-data.mjs';
 import { realPane } from './stubs/pane.mjs';
 import { click, elements, given, ids, texts, theme } from './stubs/tree.mjs';
 
@@ -153,6 +153,9 @@ test('every sheet says what it said', async () => {
   if (process.env.UPDATE_GOLDEN) {
     fs.mkdirSync(new URL('./golden/', import.meta.url), { recursive: true });
     fs.writeFileSync(GOLDEN, `${JSON.stringify(now, null, 1)}\n`);
+    // Written, not compared: against the file it just wrote this would pass whatever the
+    // sheets say, and a run with the variable left set would never fail again.
+    assert.fail('golden/sheets.json was written anew: look at its diff, then run without UPDATE_GOLDEN');
   }
   const before = JSON.parse(fs.readFileSync(GOLDEN, 'utf8'));
   for (const name of Object.keys(before))
@@ -392,7 +395,7 @@ test('every entry of the registry draws in every state, on an empty pane and a f
     for (const [what, entry] of Object.entries(SHEETS))
       for (const own of [...EVERY, { data: {} }, ...STATES[what]]) {
         const kept = (v.kept[what] = own.kept ?? {});
-        v.sheet = { what, pick: 0, ...own, kept };
+        v.sheet = { what, pick: 0, ...OPENED[what], ...own, kept };
         const drawn = sheetView(v, theme);
         const words = texts(drawn);
         const title = typeof entry.title === 'function' ? entry.title(v) : entry.title;

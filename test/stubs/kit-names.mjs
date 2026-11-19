@@ -68,6 +68,26 @@ export function mustExist(name) {
     throw new TypeError(`.${name}(…) is not in the kit (ref/gpui-kit.d.ts)`);
 }
 
+// What the kit takes for the calls a drawing is made of, as its declarations say it: a
+// child is an element, a view or a text, never nothing; an id is a name. Called by the
+// stand-ins with each call's arguments: the app throws there, in the middle of a frame.
+const nothing = value => value === null || value === undefined;
+export function mustTake(name, args) {
+  if (name === 'child' && nothing(args[0]))
+    throw new TypeError(`.child(${args[0]}): the kit takes an element, a view or a text`);
+  if (name === 'children' && [...(args[0] ?? [null])].some(nothing))
+    throw new TypeError('.children(…) with nothing among them: the kit takes elements, views and texts');
+  if (name === 'id' && (typeof args[0] !== 'string' || !args[0]))
+    throw new TypeError(`.id(${JSON.stringify(args[0])}): the kit takes a name`);
+}
+
+// `when`'s branch must give back the element it was given: the kit goes on with what it
+// returns.
+export function mustReturn(given, returned) {
+  if (returned !== given)
+    throw new TypeError('.when(…): its branch must return the element it was given');
+}
+
 if (
   process.argv[1] &&
   import.meta.url === new URL(`file://${process.argv[1]}`).href

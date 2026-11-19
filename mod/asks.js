@@ -547,8 +547,7 @@ function codeBox(v, text, lang, id) {
             const shown = all.slice(from, from + count);
             // Coloured as far as it is shown, not the whole of a long file.
             return cardRuns(shown, highlight(shown.join('\n'), lang));
-          }),
-          { wrap: true }
+          })
         )
       )
   );
@@ -569,8 +568,7 @@ function diffBox(v, req, id, lang) {
           shown.map(l => l.text),
           diffRuns(shown, lang)
         )
-      ),
-      { wrap: true }
+      )
     );
   });
 }

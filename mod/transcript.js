@@ -15,6 +15,7 @@ import {
   failureWords,
   headNotes,
   ids,
+  inColumns,
   noticeLines,
   pagesFor,
   pagesOpen,
@@ -170,19 +171,22 @@ export function gutterWidth(numbers, start = 1) {
 
 // Lines of code as coloured runs, in the code font. (A permission card draws what it asks
 // about with this and `diffView`: what is approved looks as it will in the transcript.)
-// `wrap`: a piece longer than the line breaks inside itself (a card must show every
-// character of what it asks about; a row may cut a long line at its edge).
+// A piece longer than the line breaks inside itself: every character of what a card asks
+// about shows, and a row shows it the same way. (A row used to cut it at its edge.)
+// `keep`: the lines stand in columns (rowparts.js `inColumns`) and are kept whole: the
+// box around them scrolls sideways (`sideways`).
 // `group`: what the lines are put in, given one element for each (`inPages`).
 export function codeLines(
   v,
   lines,
-  { numbers, start = 1, marks, tones, wrap = false, group = null } = {}
+  { numbers, start = 1, marks, tones, keep = false, group = null } = {}
 ) {
   const t = v.t;
   const width = numbers ? gutterWidth(numbers, start) : 0;
   const inGroups = group ?? (els => els);
   return v_flex()
-    .w_full()
+    .when(!keep, el => el.w_full())
+    .when(keep, el => el.flex_none().min_w_full())
     .font_family(v.font)
     .text_size(SIZE.code)
     .line_height("19px")
@@ -214,12 +218,12 @@ export function codeLines(
               .child(marks[index] ?? ' ')
           );
         }
-        const body = h_flex().flex_1().min_w(0).flex_wrap();
+        const body = keep ? h_flex().flex_none() : h_flex().flex_1().min_w(0).flex_wrap();
         if (!runs.length) return row.child(body.child(div().child(' ')));
         return row.child(
           body.children(
             runs.map(([text, kind]) => {
-              const el = (wrap ? div().min_w(0) : div().whitespace_nowrap()).child(
+              const el = (keep ? div().whitespace_nowrap() : div().min_w(0)).child(
                 text.replace(/\t/g, '  ')
               );
               return kind ? el.text_color(tokenColor(kind, t)) : el;
@@ -251,6 +255,10 @@ function copyButton(v, id, text) {
 }
 
 // A fenced code block: language, copy, coloured lines.
+// What scrolls sideways around lines that are kept whole (a table): `lines` is as wide
+// as its longest line, and at least as the box, with room under it for the scrollbar.
+const sideways = (id, lines) => h_flex().id(id).w_full().overflow_x_scrollbar().child(lines);
+
 export function codeBlock(v, id, code, lang, { open } = {}) {
   const t = v.t;
   // Coloured as far as it is shown: a long block that is still being written changes at
@@ -260,6 +268,9 @@ export function codeBlock(v, id, code, lang, { open } = {}) {
   const shown =
     count > page.shown || page.start ? lineRange(code, page.start, page.shown) : code;
   const lines = cachedText(v, `${id}|lines`, shown, () => highlight(shown, lang));
+  // Without a language it may be a table: its columns are kept.
+  const keep = !lang && cachedText(v, `${id}|columns`, code, () => inColumns(code));
+  const drawn = codeLines(v, lines, { keep, group: els => inPages(v, id, page, els) });
   return v_flex()
     .w_full()
     .my(4)
@@ -292,11 +303,9 @@ export function codeBlock(v, id, code, lang, { open } = {}) {
     )
     .when(true, el => pagerTop(el, v, id, page))
     .child(
-      div()
-        .w_full()
-        .px(10)
-        .py(8)
-        .child(codeLines(v, lines, { group: els => inPages(v, id, page, els) }))
+      keep
+        ? sideways(`${id}:wide`, div().flex_none().min_w_full().px(10).pt(8).pb(16).child(drawn))
+        : div().w_full().px(10).py(8).child(drawn)
     )
     .when(true, el => pager(el, v, id, page));
 }
@@ -973,11 +982,19 @@ export function toolRow(v, row, depth = 0) {
 // Plain lines in the code font. An output can run to thousands of lines and is drawn at
 // every frame: its lines are counted once for the row, and only the ones that show are cut
 // out of it (splitting the whole text each frame cost more than drawing it).
-function pre(v, row, id, text, { tone, limit = CAPS.output } = {}) {
+// `columns`: it is what a command printed, and may be a table: then its lines are kept
+// whole and scroll sideways. Anything else wraps at the edge.
+function pre(v, row, id, text, { tone, limit = CAPS.output, columns = false } = {}) {
   const t = v.t;
   const whole = () => {
     const trimmed = endTrimmed(text);
-    return { text: trimmed, count: lineCount(trimmed), n: -1, lines: [] };
+    return {
+      text: trimmed,
+      count: lineCount(trimmed),
+      n: -1,
+      lines: [],
+      keep: columns && inColumns(trimmed),
+    };
   };
   const kept = row ? cached(v, row, `pre:${id}`, whole) : whole();
   const page = paged(v, id, kept.count, limit, { window: CAPS.windowPlain });
@@ -987,6 +1004,25 @@ function pre(v, row, id, text, { tone, limit = CAPS.output } = {}) {
     kept.n = range;
   }
   const shown = kept.lines;
+  const lines = v_flex()
+    .px(10)
+    .py(6)
+    .font_family(v.font)
+    .text_size(SIZE.code - 0.5)
+    .line_height("18px")
+    .text_color(tone ?? t.muted)
+    .children(
+      inPages(
+        v,
+        id,
+        page,
+        shown.map(line =>
+          div()
+            .min_h(18)
+            .child(line.replace(/\t/g, '  ') || ' ')
+        )
+      )
+    );
   return v_flex()
     .w_full()
     .rounded(6)
@@ -996,26 +1032,9 @@ function pre(v, row, id, text, { tone, limit = CAPS.output } = {}) {
     .overflow_hidden()
     .when(true, el => pagerTop(el, v, id, page))
     .child(
-      v_flex()
-        .w_full()
-        .px(10)
-        .py(6)
-        .font_family(v.font)
-        .text_size(SIZE.code - 0.5)
-        .line_height("18px")
-        .text_color(tone ?? t.muted)
-        .children(
-          inPages(
-            v,
-            id,
-            page,
-            shown.map(line =>
-              div()
-                .min_h(18)
-                .child(line.replace(/\t/g, '  ') || ' ')
-            )
-          )
-        )
+      kept.keep
+        ? sideways(`${id}:wide`, lines.flex_none().min_w_full().whitespace_nowrap().pb(14))
+        : lines.w_full()
     )
     .when(true, el => pager(el, v, id, page));
 }
@@ -1108,7 +1127,7 @@ export function diffRuns(shown, lang) {
 
 // Lines of a diff (`shown`, of `diffLines`, with their `runs`): the numbers the diff has,
 // a mark and a tint on what is added and removed.
-export function diffView(v, shown, runs, { wrap = false, group = null } = {}) {
+export function diffView(v, shown, runs, { group = null } = {}) {
   const numbers = shown.map(l =>
     l.type === 'gap' ? '' : String(l.new ?? l.old ?? '')
   );
@@ -1123,7 +1142,6 @@ export function diffView(v, shown, runs, { wrap = false, group = null } = {}) {
     numbers: hasNumbers ? numbers : null,
     marks,
     tones,
-    wrap,
     group,
   });
 }
@@ -1455,7 +1473,11 @@ function stepsBody(v, part, depth) {
 // How each kind of part is drawn; rowparts.js says which parts a call's body has.
 const DRAW = {
   pre: (v, row, _d, part) =>
-    pre(v, row, part.id, part.text, { tone: v.t[part.tone], limit: part.cap }),
+    pre(v, row, part.id, part.text, {
+      tone: v.t[part.tone],
+      limit: part.cap,
+      columns: part.name === 'output',
+    }),
   note: (v, _row, _d, part) =>
     div().text_size(SIZE.tiny).text_color(v.t.dim).child(part.text),
   background: (v, _row, _d, part) =>
@@ -1737,7 +1759,7 @@ function bashRow(v, row) {
   const out = bashOutput(row);
   const failed = Boolean(row.code);
   const body = out
-    ? pre(v, row, ids.row(v.key, row), out, { tone: failed ? t.bad : t.muted })
+    ? pre(v, row, ids.row(v.key, row), out, { tone: failed ? t.bad : t.muted, columns: true })
     : div().text_size(SIZE.tiny).text_color(t.dim).child('(no output)');
   if (!failed) return body;
   return v_flex()

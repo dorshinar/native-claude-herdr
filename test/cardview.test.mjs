@@ -218,8 +218,8 @@ test('a long file: the diff on a card has its own cap, and says what is left out
 });
 
 test('a long line is shown to its end: it breaks on the card, it is not cut at the edge', async () => {
-  // The transcript's rows keep a piece of code on one line (what does not fit is cut at
-  // the row's edge); a card must show every character of what it asks about.
+  // A card must show every character of what it asks about. (The transcript's rows show
+  // it the same way: rowparts.test.mjs "long lines".)
   const kept = (pane, text) =>
     elements(pane.draw())
       .filter(el =>

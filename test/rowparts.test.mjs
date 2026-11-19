@@ -13,6 +13,7 @@ const {
   CAPS,
   bodyParts,
   ids,
+  inColumns,
   linesShown,
   pagesFor,
   pagesOpen,
@@ -1204,4 +1205,95 @@ test('line: a search that was cut short, or stopped at its time limit, says so',
     '/w'
   );
   assert.equal(inAgent.meta, 'first 2 files');
+});
+
+// -- long lines ---------------------------------------------------------------------------------
+
+const dockerPs = [
+  'CONTAINER ID   IMAGE                 COMMAND                  CREATED        STATUS        PORTS                    NAMES',
+  '4c01db0b339c   postgres:16           "docker-entrypoint.s…"   2 hours ago    Up 2 hours    0.0.0.0:5432->5432/tcp   db',
+  'd7886598dbe2   redis:7               "docker-entrypoint.s…"   2 hours ago    Up 2 hours    0.0.0.0:6379->6379/tcp   cache',
+  '9f2a1c0e77aa   my/app:latest         "node server.js"         3 minutes ago  Up 3 minutes  0.0.0.0:3000->3000/tcp   app',
+].join('\n');
+
+test('columns: lines that begin their fields at the same places are a table; other text is not', () => {
+  assert.equal(inColumns(dockerPs), true);
+  assert.equal(
+    inColumns(['| name | lines | words |', '|------|-------|-------|', '| a.js |   120 |   900 |', '| b.js |    14 |    80 |'].join('\n')),
+    true
+  );
+  assert.equal(inColumns('NAME\tREADY\tAGE\nweb-1\t1/1\t2d\nweb-2\t0/1\t5m'), false, 'tabs alone say nothing of where a field begins');
+  // Two lines are not yet a table; prose, code and JSON are not one.
+  assert.equal(inColumns(dockerPs.split('\n').slice(0, 2).join('\n')), false);
+  assert.equal(
+    inColumns('The build failed.  It could not find the module.\nTry again after installing it.  Or ask.\nNothing else was wrong.'),
+    false
+  );
+  assert.equal(
+    inColumns(['function add(a, b) {', '  const sum = a + b;  // the sum', '  return sum;', '}', 'export default add;'].join('\n')),
+    false
+  );
+  assert.equal(inColumns(JSON.stringify({ a: [1, 2, 3], b: { c: 'text  with  gaps' } }, null, 2)), false);
+  assert.equal(inColumns(''), false);
+  // One row that reads otherwise (a title, a total) does not undo the table.
+  assert.equal(inColumns(`Containers:\n${dockerPs}\n4 in all`), true);
+});
+
+// How the piece of a row's drawing that holds `text` is laid out: [the call made on it
+// before the text was put in, whether a box around it scrolls sideways].
+function laidOut(d, text) {
+  const at = d.calls.findIndex(([n, a]) => n === 'child' && typeof a[0] === 'string' && a[0].includes(text));
+  assert.ok(at > 0, `"${text.slice(0, 20)}…" is not drawn`);
+  return [d.calls[at - 1][0], d.calls.some(([n]) => n === 'overflow_x_scrollbar')];
+}
+
+test('long lines: a row breaks a long piece of code inside itself, as the card that asked about it did', () => {
+  // (A row used to keep each piece on one line and cut it at its edge: what Claude wrote
+  // there could not be read, while the card had shown all of it.)
+  const long = `'${'x'.repeat(300)}'`;
+  const edit = tool('Edit', {
+    input: { file_path: '/w/a.js', old_string: 'const a = 1;', new_string: `const a = ${long};` },
+    result: { content: 'ok' },
+  });
+  const read = tool('Read', {
+    input: { file_path: '/w/a.js' },
+    result: { content: 'x', structured: { file: { content: `const a = ${long};`, startLine: 1, numLines: 1 } } },
+  });
+  const answer = { id: 'msg:code', kind: 'text', rev: 1, text: `Here:\n\n\`\`\`js\nconst a = ${long};\n\`\`\`` };
+  for (const [name, row] of [['a diff', edit], ['a file read', read], ['a fenced block', answer]]) {
+    const d = drawing(pane(null, new Map([[ids.tool('k', row), true]])), row);
+    const [before, sideways] = laidOut(d, 'x'.repeat(300));
+    assert.notEqual(before, 'whitespace_nowrap', `${name}: the long piece is cut at the edge`);
+    assert.equal(sideways, false, name);
+  }
+});
+
+test('long lines: a table a command printed keeps its columns and scrolls sideways; other output wraps', () => {
+  const draw = row => drawing(pane(null, new Map([[ids.tool('k', row), true]])), row);
+  const table = tool('Bash', { input: { command: 'docker ps' }, result: { content: dockerPs } });
+  let d = draw(table);
+  assert.equal(d.calls.some(([n]) => n === 'whitespace_nowrap'), true, 'the lines of a table are kept whole');
+  assert.equal(laidOut(d, '4c01db0b339c')[1], true, 'and their box scrolls sideways');
+  // Anything else a command printed wraps, as it did: nothing is cut, nothing is to scroll.
+  const words = tool('Bash', {
+    input: { command: 'make' },
+    result: { content: `error: ${'a long line of words '.repeat(30)}\nand one more\nand the last` },
+  });
+  d = draw(words);
+  assert.equal(laidOut(d, 'a long line of words')[1], false);
+  assert.equal(d.calls.some(([n]) => n === 'whitespace_nowrap'), false);
+  // A long command is not output: it wraps as on the card, columns or not.
+  const command = tool('Bash', {
+    input: { command: dockerPs.replace(/^/gm, 'echo ') },
+    result: { content: 'done' },
+  });
+  d = draw(command);
+  assert.equal(laidOut(d, 'echo 4c01db0b339c')[1], false);
+  // A table in a fenced block without a language is kept whole too; with a language it is code.
+  const fenced = lang => ({ id: `msg:${lang}`, kind: 'text', rev: 1, text: `Here:\n\n\`\`\`${lang}\n${dockerPs}\n\`\`\`` });
+  d = draw(fenced(''));
+  assert.equal(laidOut(d, '4c01db0b339c')[1], true);
+  assert.equal(laidOut(d, '4c01db0b339c')[0], 'whitespace_nowrap');
+  d = draw(fenced('js'));
+  assert.equal(d.calls.some(([n]) => n === 'overflow_x_scrollbar'), false);
 });

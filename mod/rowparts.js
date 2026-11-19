@@ -119,11 +119,39 @@ export const pagesFor = (more, line) =>
 // And how many at most: with more than that, the line has folded away above.
 export const pagesUpTo = (more, line) => Math.max(pagesFor(more, line), 1) + pagesKept(more) - 1;
 
+// Whether the lines of a text stand in columns (what `docker ps` prints, a table drawn
+// with bars): most of them begin a field at the same two places or more, after a gap of
+// two spaces or at a bar. Such lines are kept whole and scroll sideways (wrapped, their
+// columns are lost); any other text wraps at the edge. Told by its first 200 lines.
+const GAP = /(?<=\S) {2,}(?=\S)|[|│┃]/g;
+export function inColumns(text) {
+  const places = new Map();
+  let lines = 0;
+  let from = 0;
+  for (let n = 0; n < 200 && from <= text.length; n += 1) {
+    const end = text.indexOf('\n', from);
+    const line = end < 0 ? text.slice(from) : text.slice(from, end);
+    from = end < 0 ? text.length + 1 : end + 1;
+    if (!line.trim()) continue;
+    lines += 1;
+    for (const gap of line.matchAll(GAP)) {
+      // Where the field after the gap begins; a bar, where it stands.
+      const at = gap.index + (gap[0].length > 1 ? gap[0].length : 0);
+      places.set(at, (places.get(at) ?? 0) + 1);
+    }
+  }
+  if (lines < 3) return false;
+  let shared = 0;
+  for (const count of places.values()) if (count * 5 >= lines * 3) shared += 1;
+  return shared >= 2;
+}
+
 // -- the parts of a tool call's body -----------------------------------------------------------
 
 // Plain lines in the code font, folded after `cap` lines.
 const pre = (name, id, text, { tone = 'muted', cap = CAPS.output } = {}) => ({
   type: 'pre',
+  name,
   id,
   text,
   tone,

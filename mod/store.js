@@ -259,11 +259,12 @@ function taskNote(state, at, id, nth, text, status) {
 // The log's copy of a long string is cut in its middle (bridge.py `shrink`: 60,000
 // characters live, 16,000 read back from the session's file), with a line that says how
 // much went. How many characters such a copy lacks; 0 for a text that is whole.
-const CUT = /\n… \[(\d+) characters cut\] …\n/g;
+const CUT = /\n… \[(\d+) characters cut\] …\n/;
+const CUTS = new RegExp(CUT, 'g');
 export function cutOut(text) {
   if (typeof text !== 'string' || !text.includes(' characters cut] …\n')) return 0;
   let n = 0;
-  for (const found of text.matchAll(CUT)) n += Number(found[1]);
+  for (const found of text.matchAll(CUTS)) n += Number(found[1]);
   return n;
 }
 
@@ -273,10 +274,8 @@ export function cutOut(text) {
 // its end. `had` is that whole text when the copy's two halves are its beginning and end.
 function wholeText(had, said) {
   if (typeof said !== 'string') return had;
-  if (had.length <= said.length || !cutOut(said)) return said;
-  CUT.lastIndex = 0;
-  const cut = CUT.exec(said);
-  CUT.lastIndex = 0;
+  const cut = had.length > said.length ? CUT.exec(said) : null;
+  if (!cut) return said;
   const whole =
     had.startsWith(said.slice(0, cut.index)) && had.endsWith(said.slice(cut.index + cut[0].length));
   return whole ? had : said;
@@ -1898,7 +1897,7 @@ function task(state, id, patch) {
 }
 
 // What is said of a turn that auto mode ended by itself (see `result`).
-export const AUTO_ENDED =
+const AUTO_ENDED =
   'Auto mode ended this turn by itself: it got no safety verdict. Send again, or choose another mode.';
 
 function result(state, d, at) {

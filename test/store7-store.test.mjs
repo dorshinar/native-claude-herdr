@@ -97,6 +97,10 @@ test("a finished block's text still takes the place of the streamed one wherever
     },
   });
   assert.equal(rows(late, 'text')[0].text, shrunk(whole));
+  // Nor is a part of the stream that begins and ends as the copy does (a text that
+  // repeats itself) and is shorter than it.
+  const same = 'a'.repeat(70000);
+  assert.equal(written('text', same.slice(0, 40000), shrunk(same)).text, shrunk(same));
   // A streamed text that is longer and is not what the copy was cut from (another
   // beginning) does not stand in for it either.
   const other = `${'x'.repeat(70000)}${whole.slice(-30000)}`;

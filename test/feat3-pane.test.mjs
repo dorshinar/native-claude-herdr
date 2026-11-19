@@ -18,7 +18,7 @@ const { apply } = await import('../mod/store.js');
 const { KEYS, commandNamed, keysOn, paneKey, runScripted } =
   await import('../mod/commands.js');
 const { closeFind, openFind } = await import('../mod/findbar.js');
-const { NOTHING, COPY_SCRIPT, sendCopyKey } = await import('../mod/quote.js');
+const { NOTHING, COPY_SCRIPT, XDO_SCRIPT, sendCopyKey } = await import('../mod/quote.js');
 
 const ANSWER =
   'The **first** paragraph, with a [link](https://example.com/a).\n\nThe second one.';
@@ -1028,7 +1028,8 @@ test('quote: when the key cannot be sent, the drag goes on as before, the pane s
   const again = copier(t);
   await v.runLocal('quote', 'auto', cx);
   assert.equal(again.length, 1);
-  assert.match(v.error, /^Selecting text in a message copies it/);
+  // (Said as a success, not on the line for errors: test/quote7-pane.test.mjs.)
+  assert.equal(v.error, null);
   cx.clipboard = 'old';
   v.keyboard.pane.focus();
   drag(t);
@@ -1046,7 +1047,7 @@ test('quote: /quote auto off: nothing is sent, the hint as before; the choice is
     const keys = copier(t);
     await v.runLocal('quote', 'auto off', cx);
     assert.equal(kept.get('quote:auto'), 'off');
-    assert.match(v.error, /no longer copies/);
+    assert.equal(v.error, null);
     assert.equal(keys.length, 0, 'no key for turning it off');
     v.keyboard.pane.focus();
     drag(t);
@@ -1143,13 +1144,11 @@ test('quote: the copy key is one program run with its arguments apart, on a Mac 
     globalThis.__exec = before;
     delete globalThis.__window;
   }
-  assert.equal(COPY_SCRIPT, 'tell application "System Events" to keystroke "c" using command down');
+  // (What each script does before the key: test/quote7-quote.test.mjs.)
+  assert.equal(COPY_SCRIPT.at(-2), 'keystroke "c" using command down');
+  const mac = ['osascript', COPY_SCRIPT.flatMap(line => ['-e', line])];
   assert.deepEqual(
     runs.map(([program, args]) => [program, args]),
-    [
-      ['xdotool', ['key', '--clearmodifiers', 'ctrl+c']],
-      ['osascript', ['-e', COPY_SCRIPT]],
-      ['osascript', ['-e', COPY_SCRIPT]],
-    ]
+    [['sh', ['-c', XDO_SCRIPT]], mac, mac]
   );
 });

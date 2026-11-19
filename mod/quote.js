@@ -47,7 +47,7 @@
 // offered a second time (the pane sees the clipboard, never the copy).
 import { h_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
-import { exec, window as appWindow } from 'herdr';
+import { exec, notify, window as appWindow } from 'herdr';
 
 import { modeOf } from './input.js';
 import { keep } from './kept.js';
@@ -56,8 +56,50 @@ import { SIZE, alpha, icon } from './ui.js';
 
 // -- the block (as his terminal mod has it) ----------------------------------------------------
 
+// A word that begins with "@" names a file to Claude Code, which reads the file into the
+// message with no card: a message that quoted "… are in @/tmp/…/secret.txt as …" was
+// answered with the file's words and no call of a tool (seen with a live session, Claude
+// Code 2.1.328). What is quoted is Claude's text, not the person's own word for a file
+// (the box has the same rule for a prompt Claude Code suggests: composer.js
+// `suggestion`). So in a quote such a word stands in backticks. Seen the same way: in
+// backticks nothing is attached, which is how Claude Code reads a message: an "@" names
+// a file where a word begins, after a blank or after one of 。、？！ (after one of those
+// four it did attach), and after no other character. (A zero-width character after the
+// "@", the "@" doubled and a backslash before it attached nothing either: the first
+// hides a character in what the person sends, the others change what the quote says.)
+// A bracket or a quotation mark before the "@" counts as a word's start here, as for the
+// suggested prompt; a mail address and a name inside a path stay as they are.
+const AT = /@"[^"@\n]*"|@+[^\s@]*/g; // a name in quotation marks (it may hold blanks), or a word
+const BEFORE = /[\s(["'\u3002\u3001\uFF1F\uFF01]/;
+const CLOSES = { ')': '(', ']': '[', '}': '{', '"': '"', "'": "'" };
+
+// Where the name ends in a word that begins with "@": what ends a sentence after it, and
+// a bracket or a mark that was opened before it, are none of it.
+function nameEnd(word) {
+  let end = word.length;
+  for (; end > 1; end -= 1) {
+    const last = word[end - 1];
+    if ('.,;:!?'.includes(last)) continue;
+    const opens = CLOSES[last];
+    if (!opens || word.slice(0, end - 1).includes(opens)) break;
+  }
+  return end;
+}
+
+export const unmention = text =>
+  String(text ?? '').replace(AT, (word, at, all) => {
+    if (at > 0 && !BEFORE.test(all[at - 1])) return word;
+    const end = nameEnd(word);
+    return end > 1 ? `\`${word.slice(0, end)}\`${word.slice(end)}` : word;
+  });
+
+// Whether a text to quote names a file that way: the pane says that none is attached.
+export const namesFile = text => unmention(text) !== String(text ?? '');
+export const UNNAMED =
+  'The quote names a file with "@": it is in backticks, and not attached';
+
 export const toBlockquote = text =>
-  `${text
+  `${unmention(text)
     .trim()
     .split('\n')
     .map(line => `> ${line}`.trimEnd())
@@ -188,6 +230,11 @@ export class Known {
 export const NOTHING = 'Nothing was copied from the conversation.';
 const isNothing = line => typeof line === 'string' && line.startsWith(NOTHING);
 const DRAG = 4; // px between press and release that make a drag
+// px of a drag that selects a word at least. A shorter one (a click that slipped) may
+// have selected nothing: the pane's own copy key then copies nothing, and a clipboard it
+// left as it was is not the selection (it held an earlier selection of the row, the
+// button came, and the next text typed went after that old quote).
+const WORD = 12;
 const TICK = 250; // ms between two looks at the clipboard after a selection
 // ms each stays by itself. The button's is also how long after the copy a typed key
 // still quotes: a copy made for another window must not quote into a message begun
@@ -196,6 +243,7 @@ const LASTS = { hint: 8000, offer: 30000, said: 2500 };
 const WAITS = 60000; // ms a selection's copy is waited for: the button comes after the hint went, too
 const LONG = 12; // a quote of more lines says how many it has: the box shows 14
 const SPAN = 60; // rows a selection is looked for in, at most
+const STEPS = 120; // and steps of agents behind "earlier steps", all the agents' together
 const CHIP_H = 26;
 const WIDE = { hint: 240, offer: 96 }; // px, about: what keeps the chip inside the view
 const SCROLLBAR = 16;
@@ -214,31 +262,86 @@ const SETTLE = 150; // ms after the key before a clipboard that did not change i
 // Why the key could not be sent. It is not tried at every selection after that: only
 // after /quote auto, or when the app starts again.
 let cannot = null;
-let sending = false; // one key at a time, whichever pane asks
+// When the key was sent that has not come back, 0 for none: one at a time, whichever
+// pane asks. A pane that closes while its key is out hears no more of it (the script is
+// given half a minute, for macOS's first question), and the flag stood for good: copy on
+// select was off in every pane until the app started again. Past OUT a key is over.
+let sending = 0;
+const OUT = 35000;
+const keyOut = () => sending > 0 && Date.now() - sending < OUT;
 
-export const COPY_SCRIPT =
-  'tell application "System Events" to keystroke "c" using command down';
+// The key goes to whatever has the keyboard when the system gets to it: tenths of a
+// second after the release, and up to half a minute while macOS shows its first
+// question. In another program's window Cmd+C would put that window's selection in the
+// clipboard, and Ctrl+C in a terminal ends what runs there. So each script looks, right
+// before the key and in the same run, at which program is in front, and presses only
+// when that is the app that started it: the script's parent (a program `exec` runs is
+// the app's own child: seen on Linux). Both lists are the same at every run, with
+// nothing of the conversation in them.
+const AWAY = 'another app is in front'; // the Mac's script, when it pressed nothing for that
+const FRONT = 'cannot tell which app is in front';
 
-// The copy key, pressed by the system for the program in front. On a Mac that is
-// System Events' work, which macOS allows a program only when the person said so
-// (Accessibility; and Automation, for System Events); on Linux `xdotool`, where there is
-// one. Throws what the system said when the key was not sent.
+// On a Mac, each line an argument of its own (`osascript -e … -e …`). (The shell's
+// parent is the script, the script's parent is the app.)
+export const COPY_SCRIPT = [
+  'set appPid to (do shell script "echo $(( $(ps -o ppid= -p $PPID) ))") as integer',
+  'tell application "System Events"',
+  `if (unix id of first process whose frontmost is true) is not appPid then error "${AWAY}" number 9001`,
+  'keystroke "c" using command down',
+  'end tell',
+];
+
+// With xdotool, for `sh -c`: 127 without xdotool, 8 when it cannot say which window is
+// active, 9 when that is another program's.
+export const XDO_SCRIPT = [
+  'command -v xdotool >/dev/null || exit 127',
+  'front=$(xdotool getactivewindow getwindowpid) || exit 8',
+  '[ "$front" = "$PPID" ] || exit 9',
+  'exec xdotool key --clearmodifiers ctrl+c',
+].join('; ');
+
+// The copy key, pressed by the system for this app while it is the program in front:
+// true when it was pressed, false when another program was in front (nothing is pressed
+// then). On a Mac that is System Events' work, which macOS allows a program only when
+// the person said so (Accessibility; and Automation, for System Events); on Linux
+// `xdotool`, where there is one. Throws what the system said when the key was not sent,
+// or that the script could not tell which program is in front.
 export async function sendCopyKey() {
-  const done =
-    appWindow()?.platform === 'macos'
-      ? // (macOS may be asking the person meanwhile: it is given the time.)
-        await exec('osascript', ['-e', COPY_SCRIPT], { timeout: 30000 })
-      : await exec('xdotool', ['key', '--clearmodifiers', 'ctrl+c'], { timeout: 5000 });
-  if (done?.code !== 0)
-    throw new Error(
-      String(done?.stderr || done?.stdout || '').trim() || `exit ${done?.code}`
-    );
+  const mac = appWindow()?.platform === 'macos';
+  const done = mac
+    ? // (macOS may be asking the person meanwhile: it is given the time.)
+      await exec(
+        'osascript',
+        COPY_SCRIPT.flatMap(line => ['-e', line]),
+        { timeout: 30000 }
+      )
+    : await exec('sh', ['-c', XDO_SCRIPT], { timeout: 5000 });
+  if (done?.code === 0) return true;
+  const said = String(done?.stderr || done?.stdout || '').trim();
+  if (mac ? said.includes(AWAY) : done?.code === 9) return false;
+  if (!mac && done?.code === 127) throw new Error('xdotool is not installed');
+  if (!mac && done?.code === 8) throw new Error(said ? `${FRONT}: ${said}` : FRONT);
+  throw new Error(said || `exit ${done?.code}`);
+}
+
+// The script found another program in front and pressed nothing. When it said so at
+// once and the app says of itself that it is the one in front, it is the script's look
+// that is wrong (it goes by the script's parent being the app, and by what the system
+// says of the window in front): counted as a key that cannot be sent, so that the pane
+// says so once and selecting is not without effect in silence. (Not after a script that
+// was long in coming back, `since` it was sent: macOS was asking the person then, and
+// its question stood in front.)
+const QUICK = 2000;
+function away(since) {
+  if (appWindow()?.active === true && Date.now() - since < QUICK) cannot = FRONT;
 }
 
 const selectCopies = () => keep.getItem(AUTO) !== 'off';
 
 // What to allow, and where, after the key could not be sent.
 function allowLine() {
+  if ((cannot ?? '').startsWith(FRONT))
+    return `Selecting does not copy here: the pane cannot tell which app is in front. To quote: ${copyKey()}, then type or press Quote.`;
   const start = `To quote without ${copyKey()}:`;
   if (appWindow()?.platform !== 'macos') return `${start} install xdotool, then /quote auto`;
   const where = /-1743|Not authori[sz]ed to send Apple events/i.test(cannot ?? '')
@@ -257,27 +360,36 @@ const nothingLine = () =>
 
 // /quote auto, /quote auto off. Turning it on presses the key once (in the box, where
 // nothing is selected): macOS asks then what it asks, and the pane says what came of it.
+// What was done is said as /export says it (a success on the line for errors read as a
+// failure); a key that could not be sent is one, and stays on that line.
 export async function quoteAuto(v, on, cx) {
+  const done = (title, body) => {
+    v.error = null;
+    notify({ title, body, level: 'success', timeout: 8000 });
+    cx.notify();
+  };
   if (!on) {
     keep.setItem(AUTO, 'off');
-    v.error = `Selecting text no longer copies it. To quote: ${copyKey()}, then type or press Quote.`;
-    return cx.notify();
+    return done(
+      'Selecting text no longer copies it',
+      `To quote: ${copyKey()}, then type or press Quote.`
+    );
   }
   keep.removeItem(AUTO);
   cannot = null;
-  if (appWindow()?.active === true && !sending) {
-    sending = true;
+  if (appWindow()?.active === true && !keyOut()) {
+    const mine = (sending = Date.now());
     try {
-      await v.quote.copier();
+      if ((await v.quote.copier()) === false) away(mine);
     } catch (e) {
       cannot = String(e?.message ?? e);
     } finally {
-      sending = false;
+      if (sending === mine) sending = 0;
     }
   }
-  v.error = cannot
-    ? allowLine()
-    : 'Selecting text in a message copies it: then type, or press Quote.';
+  if (!cannot)
+    return done('Selecting text in a message copies it', 'Then type, or press Quote.');
+  v.error = allowLine();
   cx.notify();
 }
 
@@ -378,13 +490,20 @@ export class Quote {
     this.known.selected({ source: () => source, clip: cx.read_from_clipboard?.() });
     if (isNothing(this.v.error)) this.v.error = null;
     const place = chipAt(at, this.v.viewBox, WIDE.hint, !forward);
-    const wait = { at: place, since: Date.now(), draft: this.v.composer.text() };
+    const wait = {
+      at: place,
+      since: Date.now(),
+      draft: this.v.composer.text(),
+      // (Whether something was surely selected: a word by a double click, or a drag of
+      // a word's width.)
+      sure: down.count >= 2 || moved >= WORD,
+    };
     this.wait = wait;
     if (!this.mayPress(e)) return this.show({ kind: 'hint', at: place }, cx);
     // Copy on select: no hint, the button comes when the clipboard has the selection.
-    sending = true;
+    const mine = (sending = Date.now());
     this.clock ??= cx.timer.every(TICK, cx => this.tick(cx));
-    cx.spawn(async cx => this.press(wait, cx));
+    cx.spawn(async cx => this.press(wait, mine, cx));
   }
 
   // Whether the pane may have the copy key pressed for the selection just made. The key
@@ -397,7 +516,7 @@ export class Quote {
     return (
       selectCopies() &&
       !cannot &&
-      !sending &&
+      !keyOut() &&
       !(held.shift || held.control || held.alt || held.platform || held.function) &&
       appWindow()?.active === true &&
       this.v.keyboard.where() === 'pane'
@@ -405,18 +524,23 @@ export class Quote {
   }
 
   // The key is pressed; from then the clipboard is looked at as after the person's own
-  // copy (`tick`). When it could not be sent, this selection goes on as without it (the
-  // hint, his own copy), and the pane says once what to allow.
-  async press(wait, cx) {
+  // copy (`tick`). When it was not (another program was in front by then, or it could
+  // not be sent), this selection goes on as without it (the hint, his own copy); when
+  // it could not be sent, the pane says once what to allow.
+  async press(wait, mine, cx) {
+    let pressed = false;
     try {
-      await this.copier();
+      pressed = (await this.copier()) !== false;
+      if (!pressed) away(mine);
     } catch (e) {
       cannot = String(e?.message ?? e);
-      this.v.error = allowLine();
+    } finally {
+      if (sending === mine) sending = 0;
+    }
+    if (!pressed) {
+      if (cannot) this.v.error = allowLine();
       if (this.wait === wait) this.show({ kind: 'hint', at: wait.at }, cx);
       return cx.notify();
-    } finally {
-      sending = false;
     }
     if (this.wait !== wait) return;
     wait.made = Date.now();
@@ -441,6 +565,11 @@ export class Quote {
     const lo = Math.max(Math.min(a, b), a - SPAN);
     const hi = Math.min(Math.max(a, b), a + SPAN);
     const out = [];
+    // Of an agent's steps: the last ones, which show with the agent's row (`nested.last`),
+    // and of the ones behind "earlier steps" the latest, STEPS for the whole selection.
+    // (Every step was read at each selection: 800 ms for an agent of 5,000. A selection
+    // in a step further back than that is not known as the conversation's.)
+    let more = STEPS;
     const read = (row, depth) => {
       const { texts, nested } = rowTexts(row, {
         key: v.key,
@@ -448,13 +577,20 @@ export class Quote {
         home: v.home,
         depth,
       });
+      const said = [];
       for (const text of texts)
-        if (text.md && text.text.trim()) out.push(text.text);
-      for (const kid of nested?.rows ?? []) read(kid, depth + 1);
+        if (text.md && text.text.trim()) said.push(text.text);
+      const kids = nested?.rows ?? [];
+      const inside = [];
+      for (let i = kids.length - 1; i >= 0; i -= 1) {
+        if (i < kids.length - nested.last && (more -= 1) < 0) break;
+        inside.unshift(read(kids[i], depth + 1));
+      }
+      return said.concat(...inside);
     };
     for (let i = lo; i <= hi; i += 1) {
       try {
-        read(items[i], 0);
+        out.push(...read(items[i], 0));
       } catch {
         // A row that cannot be read has nothing to select.
       }
@@ -523,12 +659,16 @@ export class Quote {
     return true;
   }
 
-  // A quote went into the box: what floats goes, and a long one says how many lines
-  // it has.
+  // A quote went into the box: what floats goes; a long one says how many lines it
+  // has, and one that named a file with "@" that the file is not attached (for as long
+  // as a hint stays: it is about what will be sent).
   done(text, cx) {
     if (isNothing(this.v.error)) this.v.error = null;
     const lines = quoteLines(text);
-    if (lines > LONG) this.say(`Quoted ${lines} lines`, cx);
+    const named = namesFile(text);
+    const words = [lines > LONG && `Quoted ${lines} lines`, named && UNNAMED];
+    if (lines > LONG || named)
+      this.say(words.filter(Boolean).join(' · '), cx, named ? LASTS.hint : undefined);
     else this.away(cx);
     cx.notify();
   }
@@ -539,10 +679,10 @@ export class Quote {
     cx.notify();
   }
 
-  // A word over the end of the transcript, for a moment.
-  say(text, cx) {
+  // A word over the end of the transcript, for a moment (`lasts` ms: its own time).
+  say(text, cx, lasts) {
     this.wait = null;
-    this.show({ kind: 'said', text, at: null }, cx);
+    this.show({ kind: 'said', text, at: null, lasts }, cx);
   }
 
   // The person went on to something else (a press or a scroll in the transcript, Esc,
@@ -565,7 +705,7 @@ export class Quote {
     const now = Date.now();
     const draft = this.v.composer.text();
     const chip = this.chip;
-    if (chip && ((chip.kind !== 'said' && draft !== chip.draft) || now - chip.since > LASTS[chip.kind])) {
+    if (chip && ((chip.kind !== 'said' && draft !== chip.draft) || now - chip.since > (chip.lasts ?? LASTS[chip.kind]))) {
       this.chip = null;
       cx.notify();
     }
@@ -574,7 +714,7 @@ export class Quote {
     else if (wait) {
       const text = this.known.offer(
         cx.read_from_clipboard?.(),
-        wait.made != null && now - wait.made >= SETTLE
+        wait.made != null && wait.sure && now - wait.made >= SETTLE
       );
       if (text) {
         this.wait = null;

@@ -58,6 +58,7 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `mod/asks.js` | permission, question, plan approval cards |
 | `mod/sheet.js` | the registry of sheets: one way to open, close, draw, size and key what covers the transcript |
 | `mod/sheets.js` | what covers the transcript: resume, session, tasks, usage, context, rewind, file, help |
+| `mod/steps.js` | an agent's earlier steps in "Background work": read by pages from the daemon, drawn like the log's own |
 | `mod/screens.js`, `mod/screens-text.js` | sheets for Claude Code's terminal screens (plugins, settings, release notes, activity, …): drawing, and the pure text behind it |
 | `mod/find.js`, `mod/findbar.js` | find in the conversation: matching (pure), the bar and going to a row |
 | `mod/states.js`, `mod/notes.js` | limits, logins and what a stopped session says (pure), the login card |
@@ -123,23 +124,26 @@ until they are all clean"; subagents may be used to keep the main session's cont
 `tools/reviews/brief.md` is what every reviewer reads first; `tools/reviews/findings.md`
 is the ledger of every finding and what was done about it.
 
-Where it stands (2026-11-19, evening): pass 4 is done and merged (all eleven lenses, 88
-findings; fixers tidy4, feat3, rest4, cards5, agents5, daemon6a, daemon6b, box5, rows5a,
-rows5b, store5, tests3, daemon7, pane6, each fix with a test that fails without it), with
-what Dor asked for the same day (quote by selecting, the sheet's scrolling, "Show in
-conversation", the backup on GitHub). The Mac's live app has the build of 17:22 (commit
-78e18a5). Pass 5 is under way: all eleven lenses are out on the merged code
-(`tools/reviews/pass5.md` is what they are told besides the brief); two fixers finish
-leftovers (daemon8, tests4), and about twenty small open items wait for the lenses'
-findings to be given out together. Fixers work in worktrees and sandboxes of their own
-(`tools/newagent.sh NAME DISPLAY`, brief in `tools/reviews/fixer.md`) and are merged into
-`main` one by one; every merge is looked at in the sandbox in a pane opened fresh, and
-`tools/backup.sh` pushes the backup after each.
+Where it stands (2026-11-20, 01:00 by the Mac's clock): pass 5 is done (all eleven
+lenses, about 60 findings, 8 of them high) and its fixes are merged: fixers robust5,
+keys7, agents6, daemon9a, daemon9b, store7, tests4, quote7, rows7, sheet7, kept8, tests8,
+pane9, daemon10, agents7, struct8a, struct8b, small9, small10, each fix with a test that
+fails without it; what the main session fixed itself is in the ledger under its ids
+(5W1, 5I1, 5I3, the pane's record of its opening). The Mac's live app has the build of
+22:59 (commit e282bf2, the eleventh install of the day); what is merged since waits for
+the Mac to be reachable again (MORNING.md). Fixers work in worktrees and sandboxes of
+their own (`tools/newagent.sh NAME DISPLAY`, brief in `tools/reviews/fixer.md`), **two at
+a time at most** since the machine's memory guard ended one of Dor's conversations
+(the ledger: "What ended Dor's wz-141213 turn", "The machine's memory comes and goes by
+itself"), and are merged into `main` one by one; every merge is looked at in the sandbox
+in a pane opened fresh, and `tools/backup.sh` pushes the backup after each.
 
-1. Pass 5's findings go into the ledger as they arrive (`# Pass 5` at its end), are
-   grouped by area with the open leftovers (`grep '^\[ \]' tools/reviews/findings.md`)
-   so that no two fixers edit the same part of a file, fixed, merged, looked at.
-2. Pass 6 on what pass 5's fixes changed; again, until a pass is clean.
+1. Pass 6 on what pass 5's fixes changed (`tools/reviews/pass6.md` is what its reviewers
+   are told besides the brief; `db6395a..HEAD`), a few lenses at a time; its findings go
+   into the ledger (`# Pass 6`), are grouped by area with the open leftovers
+   (`grep '^\[ \]' tools/reviews/findings.md`) so that no two fixers edit the same part
+   of a file, fixed, merged, looked at.
+2. Pass 7 on what pass 6's fixes changed; again, until a pass is clean.
 3. The Mac: the next build goes to the live app with `tools/install.sh` once his running
    conversations rest by Claude Code's own word (never while a fixer's branch is half
    merged: the install takes whatever `mod/` holds). After his next restart of the app:
@@ -148,8 +152,10 @@ findings to be given out together. Fixers work in worktrees and sandboxes of the
    and on the Mac (`before-install-1119*`: the mod folder, the app's files for the mod,
    `shared.json`). `tools/mac.sh down` closes the second window when it is no longer
    needed.
-4. The pane's half of 4K1 (an agent's older steps asked of the daemon: the call is in the
-   ledger under "Left by the daemon fixer (daemon7…)") is not built yet.
+4. The slow opening of a pane without props on his window (5I2): each pane writes how
+   its opening went (`~/.config/herdr-app/data/my-claude/opening-<slot>.json` on the
+   Mac); read it after the next time one of his claude tabs was shown following an
+   install or a start of the app, and fix what it shows.
 5. For Dor, all at once when the loop is done (he asked to keep questions for the end):
    the ledger's "For Dor" and "to tell Dor" entries.
 

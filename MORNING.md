@@ -1,6 +1,6 @@
 # Where it stands
 
-Last written 2026-11-19, late evening, during the fixes of the fifth review pass. PLAN.md has the phases
+Last written 2026-11-20, 01:00, between the fifth review pass and the sixth. PLAN.md has the phases
 and what is next, FEATURES.md the full list with status (110 done, 6 partly, 3 n/a),
 LOG.md every finding, `tools/reviews/findings.md` every review finding and what was done.
 
@@ -26,6 +26,15 @@ never attaches a file through an "@" in it (the word goes in backticks, and a li
 so); "Show earlier steps" in an agent's steps; closing a pane removes its draft's files
 (a quit and a reload keep them).
 
+Merged since the last install and waiting for the Mac to be reachable again (it went
+to sleep around midnight): the stand-in's script loses no signal any more (each native
+pane replaces its stand-in once more when its tab is next shown: two layout writes);
+`/terminal` hands the pane's own config, model and mode to the terminal's Claude Code;
+the header says "not started" while the folder question is open; a reading loop that
+was replaced writes nothing any more (it could make a long conversation be read from
+its start a second time); the daemon's and the pane's structure work of the fifth pass
+(no behaviour changed).
+
 **At 20:27 your wz-141213 turn was cut, and not by the pane.** The machine's memory guard
 (`systemd-oomd`: "memory pressure … 69.30% > 50.00% for > 20s") killed the herdr-core
 holder unit that held every terminal made since the 17th: the pane's helper with its
@@ -36,6 +45,13 @@ t55, t5s, t5v, t5w), and three zero-size stand-ins (remade by themselves). That 
 conversation sleeps with its log whole: a message wakes it, the cut check has to run
 again. Since then at most two agents work at a time and a test run uses six processes,
 not twenty-three. The ledger has the journal lines ("What ended Dor's wz-141213 turn").
+Later that night the third part showed: the cloudtop is a virtual machine with a memory
+balloon, which takes about 50 GB of what is free for some seconds, in bursts, many
+times a day (caught live: 72 GB "used" with 8 GB of programs, 13 GB twenty seconds
+later; the day's `sar` has the same spikes at 16:30, 17:10 and 18:30 UTC). The guard
+goes by the pressure that taking makes. So it can happen with your type check alone;
+what to do about it is the machine's (the guard's limit for your user service, or
+herdr-core's holder units marked to be avoided): yours to decide.
 What the pane did with it was wrong in two ways, both fixed in the 21:15 build after I
 did the same to a sandbox conversation: the note under the conversation said "asleep" as
 if it had come to rest (it now says that Claude was cut off in the middle of its work,

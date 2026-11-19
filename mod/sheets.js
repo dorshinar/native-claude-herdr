@@ -264,12 +264,20 @@ function openEntry(v, list = tasksShown(v.session.state).list) {
 // text.
 const stepsOf = entry => (entry?.kind === 'local_agent' && entry.row) || null;
 
+// The kinds of task Claude Code has output for (`get_task_output`): a command it runs and
+// a Monitor's. It refuses the request for any other (a server's long task, a workflow):
+// such an entry opens to what it says of itself (`taskSays`), and nothing is asked.
+const READ = new Set(['local_bash', 'monitor']);
+const hasOutput = task => READ.has(task?.kind);
+
 // The end of a shell task's output; an agent's steps and report are already in the state.
 async function readTask(v, id, cx) {
   const kept = tasksKept(v);
-  const task = v.session.state.tasks.get(id);
-  // (An id that is no task's is an agent read back from the session's file.)
-  if (!task || task.kind === 'local_agent' || kept.reading === id) return;
+  // (As the list has it: what runs in the background is listed by Claude Code's own
+  // word, also where the log began after the task started and has no more of it.)
+  const s = v.session.state;
+  const task = tasksShown(s).list.find(entry => entry.id === id) ?? s.tasks.get(id);
+  if (!hasOutput(task) || kept.reading === id) return;
   kept.reading = id;
   const live = taskLive(v, id);
   // Read while the sheet is open, once a second: never a reason to start Claude Code.
@@ -318,11 +326,14 @@ async function loadTasks(v, cx, sheet) {
 // what it brought by itself.
 function tasksTick(v, cx) {
   const kept = tasksKept(v);
-  const id = kept.open;
+  const { list } = tasksShown(v.session.state);
+  const open = openEntry(v, list);
+  const id = open?.id;
   const out = id ? kept.out.get(id) : null;
   // One read after the task ended brings its last lines.
-  if (id && (taskLive(v, id) || !out || out.live)) cx.spawn(async cx => readTask(v, id, cx));
-  if (tasksShown(v.session.state).list.some(task => task.live || task.running)) cx.notify();
+  if (hasOutput(open) && (taskLive(v, id) || !out || out.live))
+    cx.spawn(async cx => readTask(v, id, cx));
+  if (list.some(task => task.live || task.running)) cx.notify();
 }
 
 // Ctrl+O, as in the conversation: every thought and call unfolded, or back to their own
@@ -424,7 +435,7 @@ function taskHead(v, t, task, index, open) {
     .child(
       textButton(
         `${v.key}-task-out-${index}`,
-        steps ? 'Steps' : task.kind === 'local_agent' ? 'Report' : 'Output',
+        steps ? 'Steps' : task.kind === 'local_agent' ? 'Report' : hasOutput(task) ? 'Output' : 'Summary',
         t,
         (_e, cx) => toggleTask(v, task.id, cx),
         { active: open }
@@ -490,17 +501,26 @@ function tasksActions(v, t) {
   ].filter(Boolean);
 }
 
-// What any other entry opens to: the end of a command's output, or a report alone (an
-// agent whose call is not among the conversation's rows).
+// What an entry with no output and no report says of itself: its description, whole (its
+// line has it cut to one), and the last summary Claude Code gave of it.
+const taskSays = task =>
+  [task.description, task.summary === task.description ? null : (task.summary ?? '(no summary yet)')]
+    .filter(Boolean)
+    .join('\n\n');
+
+// What any other entry opens to: the end of a command's output, a report alone (an agent
+// whose call is not among the conversation's rows), or what the task says of itself.
 function taskText(v, t, task, index, out) {
-  const shell = task.kind !== 'local_agent';
+  const shell = hasOutput(task);
   const body = shell
     ? out === null
       ? 'Reading…'
       : out.error
         ? out.error
         : stripAnsi(out.text ?? '').trimEnd() || '(no output yet)'
-    : (task.report ?? task.summary ?? '(no report yet)');
+    : task.kind === 'local_agent'
+      ? (task.report ?? task.summary ?? '(no report yet)')
+      : taskSays(task);
   return div()
     .id(`${v.key}-task-body-${index}`)
     .w_full()

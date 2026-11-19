@@ -364,15 +364,17 @@ test('a picture is read only from the daemon\'s own folders on that machine, whe
   assert.deepEqual(asked, []);
 });
 
-test('each pane reads a picture for itself: a read the app dropped holds up nobody else, and a copy made once is not read again', async () => {
+test('each pane reads a picture for itself: a read the app dropped holds up nobody else, and a copy made once is not read again', { timeout: 20000 }, async () => {
   globalThis.__appHome = mkdtempSync(`${tmpdir()}/mc-blob-`);
   try {
     // The first read never answers (the app drops a mod's calls when one of its panes closes).
     const asked = picturesAt(n => (n === 1 ? new Promise(() => {}) : PNG));
     const path = '/state/slots/s/blobs/shot.png';
     fetchBlob('far-b', path);
-    const soon = new Promise(resolve => setTimeout(() => resolve('still waiting'), 500));
-    const copy = await Promise.race([fetchBlob('far-b', path), soon]);
+    // The next one reads for itself. No clock is set against it: a busy machine takes as
+    // long as it takes, and one that waited on the first read would never be answered
+    // (the test's own time limit ends it).
+    const copy = await fetchBlob('far-b', path);
     assert.match(String(copy), /^data\/my-claude\/blob-[0-9a-f]{20}\.png$/);
     assert.equal(readFileSync(`${globalThis.__appHome}/${copy}`, 'utf8'), 'a picture');
     assert.deepEqual(asked, [

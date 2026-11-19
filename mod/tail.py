@@ -53,14 +53,22 @@ def look(path):
         return 0, 0.0
 
 
-def snapshot_lines(path):
-    """The whole log without what is only needed live: output for a pane that opens.
+def snapshot_lines(path, most=MAX_SNAPSHOT):
+    """The whole log without what is only needed live: output for a pane that opens, up to
+    `most` bytes of it (the line that takes it over that size is the last one).
 
     Of a finished message the pieces are left out (its blocks follow whole), but not the
     lines that say where the message and each of its blocks began: a row stands where it
     first appeared, above what arrived while it was being written, and a thought took
     as long as it took from there. The pieces of a block that never ended stay: a
-    message stopped half-way has nothing else, and its row would open empty."""
+    message stopped half-way has nothing else, and its row would open empty.
+
+    A response Claude Code stopped reading (its stream stalled or failed) is closed by
+    Claude Code itself, with a line that names the blocks that will get no message. That
+    line stays, and those blocks' pieces with it: the pane takes such blocks out, or
+    keeps them as they stood after the person's own Stop. Without the line, what the
+    response had begun would stay as rows that nothing ends (the same request tried
+    again without streaming brings whole messages and no new beginning)."""
     import re
     with open(path, "rb") as f:
         raw = f.read()
@@ -86,10 +94,13 @@ def snapshot_lines(path):
     lines = lines[start:]
     parent = re.compile(rb'"parent_tool_use_id":("(?:[^"\\]|\\.)*"|null)')
     index = re.compile(rb'"index":(\d+)')
+    no_message_from = re.compile(rb'"abandoned_blocks":\{[^{}]*"from_block_index":(\d+)')
     last_stop = {}
     message = {}  # for each parent, the line its message under way began at
     block = {}  # for each piece's line, the block it belongs to: (parent, message, index)
     ended = set()  # the blocks that got their end, and the messages that got theirs
+    given_up = {}  # for a message Claude Code stopped reading: the first of its blocks that get no message
+    says_so = set()  # the lines that say that
     for i, line in enumerate(lines):
         if b'"type":"stream_event"' not in line:
             continue
@@ -98,6 +109,10 @@ def snapshot_lines(path):
         if b'"message_stop"' in line:
             last_stop[who] = i
             ended.add((who, message.get(who)))
+            n = no_message_from.search(line)
+            if n:
+                given_up[(who, message.get(who))] = int(n.group(1))
+                says_so.add(i)
         elif b'"type":"message_start"' in line:
             message[who] = i
         elif b'"type":"content_block_stop"' in line or b'"type":"content_block_delta"' in line:
@@ -113,14 +128,15 @@ def snapshot_lines(path):
         if b'"type":"stream_event"' in line:
             m = parent.search(line)
             began = b'"type":"message_start"' in line or b'"type":"content_block_start"' in line
-            if i <= last_stop.get(m.group(1) if m else b"null", -1) and not began and (
-                    i not in block or block[i] in ended or block[i][:2] in ended):
+            if i <= last_stop.get(m.group(1) if m else b"null", -1) and not began and i not in says_so and (
+                    i not in block or ((block[i] in ended or block[i][:2] in ended)
+                                       and int(block[i][2] or 0) < given_up.get(block[i][:2], 1 << 62))):
                 continue
         elif b'"subtype":"thinking_tokens"' in line and last_stop and i <= max(last_stop.values()):
             continue
         out.append(line)
         size += len(line) + 1
-        if size > MAX_SNAPSHOT:
+        if size > most:
             return out, ends[start + i]
     return out, end
 
@@ -152,8 +168,9 @@ def fast_tail(argv):
     path = os.path.join(d, "events.jsonl")
     wait = float(opts.get("wait") or 0)
     # A reader that catches up on a long log may ask for more in one answer, up to what
-    # one answer may hold.
+    # one answer may hold. A log's start is that much unless less was asked for.
     limit = min(int(opts.get("max") or 900000), MAX_SNAPSHOT)
+    first = min(int(opts.get("max") or MAX_SNAPSHOT), MAX_SNAPSHOT)
     client = opts.get("client")
     deadline = time.time() + wait
     try:
@@ -163,8 +180,8 @@ def fast_tail(argv):
         pass
     flags = []
     body = b""
-    # The log starts over when a daemon starts with a large one: a reader that holds an
-    # offset into the one before (it says which with --gen) begins again.
+    # The log starts over each time a daemon starts: a reader that holds an offset into
+    # the one before (it says which with --gen) begins again.
     try:
         with open(os.path.join(d, "gen")) as g:
             gen = int(g.read().strip() or 0)
@@ -218,7 +235,7 @@ def fast_tail(argv):
             offset = start = 0
         if size > offset:
             if offset == 0 and not opts.get("raw"):
-                lines, end = snapshot_lines(path)
+                lines, end = snapshot_lines(path, first)
                 body = b"\n".join(lines) + (b"\n" if lines else b"")
                 flags.append('"snapshot":true')
                 if end < size:

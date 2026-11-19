@@ -377,8 +377,11 @@ test('a picture whose read never answers is not "on its way" for good: it ends a
   const { mkdtempSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   globalThis.__appHome = mkdtempSync(`${tmpdir()}/mc-pane-`);
-  // (The copy is looked for on the disk first: a real moment, not a turn of the loop.)
-  const moment = () => new Promise(resolve => setTimeout(resolve, 40));
+  // (The copy is looked for on the disk first: a real moment, not a turn of the loop. Each
+  // step waits for what it expects, for as long as a busy machine takes: no clock.)
+  const until = async holds => {
+    while (!holds()) await flush();
+  };
   try {
     farSide();
     const { v } = await realPane();
@@ -393,18 +396,20 @@ test('a picture whose read never answers is not "on its way" for good: it ends a
     const img = { path: '/x/slots/t/blobs/shot.png' };
     for (let tries = 1; tries <= 3; tries += 1) {
       assert.equal(v.imagePath(img), null);
-      await moment();
-      assert.equal(reads, tries);
+      await until(() => reads === tries);
       // Asked again in the frames meanwhile: the same read, not another.
+      const read = img.fetching;
       v.imagePath(img);
-      await moment();
-      assert.equal(reads, tries);
+      assert.equal(img.fetching, read);
       v.session.tick(Date.now() + 71000);
-      await moment();
+      await until(() => img.tries === tries);
       assert.equal(Boolean(img.failed), tries === 3, `after ${tries}`);
+      assert.equal(reads, tries);
     }
+    const last = img.fetching;
     v.imagePath(img);
-    await moment();
+    assert.equal(img.fetching, last, 'given up');
+    await flush();
     assert.equal(reads, 3, 'given up');
   } finally {
     rmSync(globalThis.__appHome, { recursive: true, force: true });

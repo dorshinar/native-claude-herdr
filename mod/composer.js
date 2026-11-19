@@ -56,7 +56,7 @@ import {
   slashQuery,
   stepHistory,
 } from './input.js';
-import { autoOff, isBusy, modelInUse, shownMode } from './store.js';
+import { autoOff, cutOut, isBusy, modelInUse, shownMode } from './store.js';
 import { ansiRuns } from './tools.js';
 import { upload } from './transport.js';
 import { MOD, SIZE, alpha, focusSoon, icon } from './ui.js';
@@ -105,6 +105,12 @@ function cachedRuns(composer, text) {
   }
   return composer.statusRuns;
 }
+
+// What the line above the box says of a message that is in the box as the log's cut copy
+// (bridge.py `shrink`), where nobody has it whole: brought back by "Go back" (main.js
+// `doRewind`), or given back by a Stop (`takeReturned`). `lacks`: store.js `cutOut`.
+export const notWhole = lacks =>
+  `This message was too long to bring back whole: about ${tokens(lacks)} characters are missing from its middle.`;
 
 export class Composer {
   constructor(view) {
@@ -1270,11 +1276,21 @@ export class Composer {
         for (const there of r.files ?? []) this.reattach({ there, picture: false });
       }
       if (texts.length) this.setText([...texts, ...(had ? [had] : [])].join('\n'), cx);
+      // What is said of them, each line for as long as what it speaks of is in the box.
+      const notes = [];
       if (risky.length)
-        this.v.errorWhile(
+        notes.push([
           'Back in the box, but it may have run already: Claude Code was cut off. Wake the conversation to see.',
-          () => risky.some(text => this.text().includes(text))
-        );
+          () => risky.some(text => this.text().includes(text)),
+        ]);
+      // Still the log's cut copy: a message this pane did not send (its own it has whole,
+      // transport.js `wholes`) that is over half a million characters, or that an older
+      // helper logged. It stood in the box with "characters cut" in its middle, ready to
+      // be sent so: said as "Go back" says it.
+      const lacks = texts.reduce((n, text) => n + cutOut(text), 0);
+      if (lacks) notes.push([notWhole(lacks), () => cutOut(this.text()) > 0]);
+      if (notes.length)
+        this.v.errorWhile(notes.map(([text]) => text).join(' '), () => notes.some(([, stays]) => stays()));
       cx.notify();
     });
   }

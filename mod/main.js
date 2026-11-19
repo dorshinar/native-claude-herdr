@@ -39,7 +39,7 @@ import { Agent, Caretaker } from './agent.js';
 import { byAge, daemonsSay, layoutOf, leftLooks, standIns } from './agentlists.js';
 import { Asks, askCard } from './asks.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
-import { Composer } from './composer.js';
+import { Composer, notWhole } from './composer.js';
 import { keepTabRecord, leaving, opened, sweep as sweepKept, tabRecord, takeOver } from './kept.js';
 import { Keyboard, openPanes, types } from './keyboard.js';
 import {
@@ -1611,10 +1611,7 @@ export default class MyClaude extends View {
           this.composer.setText(back, cx);
           const lacks = whole ? 0 : cutOut(back);
           if (lacks)
-            notes.push([
-              `This message was too long to bring back whole: about ${tokens(lacks)} characters are missing from its middle.`,
-              () => cutOut(this.composer.text()) > 0,
-            ]);
+            notes.push([notWhole(lacks), () => cutOut(this.composer.text()) > 0]);
         }
         this.sticky();
       }

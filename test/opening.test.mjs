@@ -75,7 +75,10 @@ test('written once more when the pane stands at the end, or when the person went
   line(a, { type: 'spawn', argv: [] });
   a.session.snapshotAt = globalThis.__held.now;
   a.opening();
-  globalThis.__held.now += 2000;
+  globalThis.__held.now += 1000;
+  assert.equal(a.stood(), null, 'no frame has drawn it since: it stands nowhere');
+  globalThis.__held.now += 1000;
+  a.lastRender = globalThis.__held.now;
   const said = a.stood();
   assert.equal(said.stood - said.end, 2000);
   assert.equal(a.stood(), null, 'once');
@@ -85,6 +88,7 @@ test('written once more when the pane stands at the end, or when the person went
   line(b, { type: 'spawn', argv: [] });
   b.session.snapshotAt = globalThis.__held.now;
   b.opening();
+  b.lastRender = globalThis.__held.now;
   b.pos.leave();
   const left = b.stood();
   assert.ok(left.away && !left.stood);

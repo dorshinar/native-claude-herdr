@@ -810,6 +810,8 @@ export default class MyClaude extends View {
   stood() {
     const marks = this.marks;
     if (!marks.end || marks.stood || marks.away) return null;
+    // (Not of a pane no frame has drawn since: one that is not shown stands nowhere.)
+    if (this.lastRender < marks.end) return null;
     if (!this.pos.following) marks.away = Date.now();
     else if (this.pos.atEnd && this.pos.settled) marks.stood = Date.now();
     else return null;

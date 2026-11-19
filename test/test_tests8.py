@@ -213,6 +213,18 @@ class ANewConversationTakesNothingOfTheOldOne(unittest.TestCase):
         self.assertTrue(d.start_over("sess-t8t1c", "resume"))
         self.assertEqual((d.opts.get("fork"), d.opts.get("at"), d.session_id), (None, None, "sess-t8t1c"))
 
+    def test_nor_where_the_folder_still_waits_to_be_trusted(self):
+        # (No Claude Code is started there: what the slot's file says is what the next
+        # start goes by.)
+        d = tb.a_daemon("t8t1d", trusted=False)
+        d.session_id = "an-old-conversation"
+        d.opts.update(fork=True, at="entry-of-the-old-one")
+        self.assertTrue(d.start_over(None, "clear", at="entry-of-the-old-one", fork=True))
+        self.assertEqual((d.started, [note["type"] for note in tb.notes(d, "untrusted")]), ([], ["untrusted"]))
+        self.assertEqual((d.opts.get("fork"), d.opts.get("at"), d.session_id), (None, None, None))
+        kept = bridge.read_json(os.path.join(d.dir, "meta.json"))
+        self.assertEqual((kept["opts"].get("fork"), kept["opts"].get("at"), kept["session_id"]), (None, None, None))
+
 
 def end(pid):
     try:

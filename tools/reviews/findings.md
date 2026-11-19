@@ -1048,4 +1048,5 @@ The `ensure --replace` answers: `{"started": false, "gone": true}` no daemon, no
 [ ] 5Z3 (low) `tools/b show` ignores XDG_STATE_HOME; a daemon older than this build ignores `resting`
 To tell Dor (small): `/tmp/mc-daemon9a` is in the shared trusted.json; slot folder `daemon9a-live` is left.
 Facts: senders of a pane on the app's own machine are children of `herdr-app`, remote ones of `herdr-core serve`; a daemon is a child of `herdr-core hold`; Linux sshd's command line is one argument ("sshd-session: name@pts/3").
+Given out (17:5x UTC): rows7 adbb5e86d71f00b2d (display 144): 5B2 with 4Z6, 5B3 with 5P2, 5P3, 4Z1-4Z4, 5N6, 5S6. sheet7 aebb27c5ef70bb72f (display 145): 4K1's pane half, 4U2, 4U6 with 5Q5, 4Z5, 5H4. Out now: keys7 (rest), daemon9b, store7, tests4, quote7, rows7, sheet7, and the tests lens (waiting on a permission question in his terminal). Parked: the structure list.
 

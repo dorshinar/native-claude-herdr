@@ -200,7 +200,8 @@ test('find: in pieces gives what one go gives, newest rows first', () => {
   const scan = startSearch(finder(), s.items, 'hello');
   let rounds = 0;
   // A piece of no time still reads one row.
-  while (!searchSome(scan, 0)) {
+  // (With an end of its own: a search that never finishes would be read on for ever.)
+  while (!searchSome(scan, 0) && rounds < 100000) {
     rounds += 1;
     if (scan.back.length)
       assert.equal(

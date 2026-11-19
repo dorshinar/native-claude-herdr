@@ -873,7 +873,8 @@ test('pages: lines that fold away above leave their height behind, and what is o
     assert.ok(folded > 2, `${name}: ${folded} clicks folded lines away`);
     assert.ok(room(d) > 1900, `${name}: ${room(d)} px of room`);
     // And back: a page that returns takes its own place, the first one drawn stays.
-    while (d.click(`${all}:before`)) {
+    // (With an end of its own: a block that never gets back to its top would page for ever.)
+    for (let back = 0; d.click(`${all}:before`) && back < 1000; back += 1) {
       const first = boxes(d)[0];
       const at = top(d, first);
       d.click(`${all}:before`)({}, cx);

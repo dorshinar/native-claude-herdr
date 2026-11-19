@@ -370,3 +370,44 @@ test('a Question row says it waits for an answer only while Claude Code does', a
   logged('b', { type: 'exit', code: 143 });
   assert.deepEqual(row(), ['interrupted', '(no answer)']);
 });
+
+// -- a picture of the conversation -------------------------------------------------------------------
+
+test('a picture whose read never answers is not "on its way" for good: it ends at a deadline and is tried again, three times in all', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  globalThis.__appHome = mkdtempSync(`${tmpdir()}/mc-pane-`);
+  // (The copy is looked for on the disk first: a real moment, not a turn of the loop.)
+  const moment = () => new Promise(resolve => setTimeout(resolve, 40));
+  try {
+    farSide();
+    const { v } = await realPane();
+    // Every read of a picture is dropped by the app (it does that when a pane closes).
+    const exec = globalThis.__exec;
+    let reads = 0;
+    globalThis.__exec = (cmd, args, options) => {
+      if (cmd !== 'cp') return exec(cmd, args, options);
+      reads += 1;
+      return new Promise(() => {});
+    };
+    const img = { path: '/x/slots/t/blobs/shot.png' };
+    for (let tries = 1; tries <= 3; tries += 1) {
+      assert.equal(v.imagePath(img), null);
+      await moment();
+      assert.equal(reads, tries);
+      // Asked again in the frames meanwhile: the same read, not another.
+      v.imagePath(img);
+      await moment();
+      assert.equal(reads, tries);
+      v.session.tick(Date.now() + 71000);
+      await moment();
+      assert.equal(Boolean(img.failed), tries === 3, `after ${tries}`);
+    }
+    v.imagePath(img);
+    await moment();
+    assert.equal(reads, 3, 'given up');
+  } finally {
+    rmSync(globalThis.__appHome, { recursive: true, force: true });
+    globalThis.__appHome = undefined;
+  }
+});

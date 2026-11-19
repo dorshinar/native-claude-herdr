@@ -1,4 +1,4 @@
-"""tools/standin-clean.py against a fake `hc connect` that keeps one machine's document and
+"""tools/standin-clean.py against a fake `hc connect` that keeps one machine's documents and
 terminals in a file. Run: python3 -m unittest discover -s test -p 'test_*.py'
 """
 import json
@@ -19,7 +19,10 @@ path = os.environ["FAKE_HC_STATE"]
 state = json.load(open(path))
 request = json.loads(sys.stdin.readline())
 method, params = request["method"], request["params"]
-state["calls"].append({"method": method, "on": params.get("on"), "session": os.environ.get("HC_SESSION"), "argv": sys.argv[1:]})
+state["calls"].append({"method": method, "name": params.get("name"), "on": params.get("on"), "session": os.environ.get("HC_SESSION"), "argv": sys.argv[1:]})
+# The layout is state["doc"]; any other document is kept by its name.
+name = params.get("name")
+kept = state if name == "herdr-app" else state["docs"].setdefault(name, {"doc": None, "version": 0})
 def answer(result=None, error=None, kind=None):
     reply = {"jsonrpc": "2.0", "id": 1}
     if error: reply["error"] = {"message": error, "data": {"kind": kind}}
@@ -28,16 +31,19 @@ def answer(result=None, error=None, kind=None):
     print(json.dumps(reply))
     sys.exit(0)
 if method == "doc.get":
-    if state.get("moves"):  # someone else writes between this read and the next write
+    if name == "herdr-app" and state.get("moves"):  # someone else writes between this read and the next write
         state["moves"] -= 1
         state["version"] += 1
         answer({"value": state["doc"], "version": state["version"] - 1})
-    answer({"value": state["doc"], "version": state["version"]})
+    answer({"value": kept["doc"], "version": kept["version"]})
 if method == "doc.set":
-    if params["version"] != state["version"]: answer(error="the document changed", kind="conflict")
-    state["doc"] = params["value"]; state["version"] += 1; state["written"] += 1
-    answer({"version": state["version"]})
+    if params["version"] != kept["version"]: answer(error="the document changed", kind="conflict")
+    kept["doc"] = params["value"]; kept["version"] += 1
+    if name == "herdr-app": state["written"] += 1
+    answer({"version": kept["version"]})
 if method == "terminal.list":
+    if state["written"] and state.get("late"):  # started after the layout was written
+        state["terminals"] += state.pop("late")
     answer({"terminals": state["terminals"]})
 if method == "terminal.kill":
     state["terminals"] = [t for t in state["terminals"] if t["address"] != params["terminal"]]
@@ -100,7 +106,7 @@ class Clean(unittest.TestCase):
         self.state = os.path.join(self.dir, "state.json")
 
     def world(self, doc=None, prefix="", **more):
-        state = {"doc": doc or document(), "version": 7, "terminals": terminals(prefix), "calls": [], "killed": [], "written": 0}
+        state = {"doc": doc or document(), "version": 7, "terminals": terminals(prefix), "calls": [], "killed": [], "written": 0, "docs": {}}
         state.update(more)
         with open(self.state, "w") as f:
             json.dump(state, f)
@@ -126,18 +132,24 @@ class Clean(unittest.TestCase):
         self.assertIn("left: block %s" % P[6], out)
         self.assertIn("ended t5", out)
         self.assertNotIn("could not end", out)
-        self.assertEqual([c["on"] for c in state["calls"] if c["method"].startswith("doc.")], [None, None, None])
+        self.assertEqual([(c["method"], c["on"]) for c in state["calls"] if c["name"] == "herdr-app"],
+                         [("doc.get", None), ("doc.set", None), ("doc.get", None)])
         self.assertTrue(all(c["argv"] == ["connect"] and c["session"] is None for c in state["calls"]))
         # Again: nothing left to do, nothing written.
         code, out, state = self.run_tool()
         self.assertEqual((code, state["written"]), (0, 1))
         self.assertIn("No stand-in block", out)
+        # The switch stays as the first run left it, and the last line still names the way back.
+        self.assertEqual(state["docs"]["my-claude"]["version"], 1)
+        self.assertIn("/agent on", out.strip().splitlines()[-1])
 
     def test_dry_run_says_and_writes_nothing(self):
         self.world()
         code, out, state = self.run_tool("--dry-run")
         self.assertEqual(code, 0, out)
         self.assertEqual((state["doc"], state["written"], state["killed"]), (document(), 0, []))
+        self.assertEqual([c for c in state["calls"] if c["method"] == "doc.set"], [])
+        self.assertIn("Would first switch", out)
         for block in (P[1], P[4], P[5]):
             self.assertIn("block %s" % block, out)
         self.assertIn("Would take 3 block(s)", out)
@@ -194,14 +206,85 @@ class Clean(unittest.TestCase):
         self.assertIn("read again", out)
         self.assertEqual(len(state["doc"]["spaces"][0]["tabs"][0]["root"]["children"]), 1)
 
-    def test_a_tab_left_without_a_pane_is_named(self):
+    def test_a_tab_left_without_a_pane_is_taken_out_too(self):
+        # The pane's own code (mod/standin.js) refuses a document with a tab of no pane:
+        # written so, no pane of that machine would have a stand-in again.
         doc = document()
         doc["spaces"][0]["tabs"][0]["root"]["children"].pop(0)
+        # One found so (an earlier make of this tool left such tabs): out as well.
+        doc["spaces"][0]["tabs"].append({"id": TB[2], "name": "bare", "root": {"type": "row", "id": TB[2], "children": []}})
         self.world(doc=doc)
+        code, out, state = self.run_tool("--dry-run")
+        self.assertEqual((code, state["written"]), (0, 0), out)
+        self.assertIn("tab %s claude" % TB[0], out)
+        self.assertIn("2 tab(s)", out)
         code, out, state = self.run_tool()
         self.assertEqual(code, 0, out)
-        self.assertEqual(state["doc"]["spaces"][0]["tabs"][0]["root"]["children"], [])
-        self.assertIn("tab %s claude is left without a pane" % TB[0], out)
+        self.assertEqual([t["id"] for t in state["doc"]["spaces"][0]["tabs"]], [TB[1]])
+        self.assertTrue(all(t["root"]["children"] for s in state["doc"]["spaces"] for t in s["tabs"]))
+        self.assertIn("tab %s claude" % TB[0], out)
+        self.assertIn("tab %s bare" % TB[2], out)
+        self.assertIn("taken out too", out)
+
+    def test_a_tab_of_no_pane_alone_is_taken_out_without_the_switch(self):
+        doc = document()
+        for tab in doc["spaces"][0]["tabs"]:
+            tab["root"]["children"] = [c for c in tab["root"]["children"] if c["id"] in (P[0], P[2], P[3], P[6])]
+        doc["spaces"][0]["tabs"].append({"id": TB[2], "name": "bare", "root": {"type": "row", "id": TB[2], "children": []}})
+        self.world(doc=doc)
+        with open(self.state) as f:
+            state = json.load(f)
+        state["terminals"] = [t for t in state["terminals"] if "my-claude.agent" not in t["labels"] or t["address"].startswith("other/")]
+        with open(self.state, "w") as f:
+            json.dump(state, f)
+        code, out, state = self.run_tool()
+        self.assertEqual(code, 0, out)
+        self.assertEqual([t["id"] for t in state["doc"]["spaces"][0]["tabs"]], TB[:2])
+        self.assertEqual((state["killed"], state["docs"].get("my-claude", {}).get("doc")), ([], None))
+        self.assertNotIn("/agent", out)
+
+    def test_the_switch_is_set_before_anything_is_taken_out(self):
+        self.world()
+        code, out, state = self.run_tool()
+        self.assertEqual(code, 0, out)
+        changes = [(c["method"], c["name"]) for c in state["calls"] if c["method"] in ("doc.set", "terminal.kill")]
+        self.assertEqual(changes[:2], [("doc.set", "my-claude"), ("doc.set", "herdr-app")])
+        self.assertEqual({m for m, _ in changes[2:]}, {"terminal.kill"})
+        switch = state["docs"]["my-claude"]["doc"]["agent"]
+        self.assertEqual((switch["off"], switch["why"]), (True, "stand-in blocks taken out with tools/standin-clean.py"))
+        self.assertGreater(switch["at"], 1.7e12)  # milliseconds, as the panes show it
+        last = out.strip().splitlines()[-1]
+        self.assertIn("/agent on", last)
+        self.assertIn("switched off", last)
+
+    def test_the_switch_keeps_what_else_the_document_holds(self):
+        self.world(docs={"my-claude": {"doc": {"else": [1, 2]}, "version": 4}})
+        code, out, state = self.run_tool("--on", "far")
+        self.assertEqual(code, 0, out)
+        kept = state["docs"]["my-claude"]
+        self.assertEqual((kept["doc"]["else"], kept["doc"]["agent"]["off"], kept["version"]), ([1, 2], True, 5))
+        self.assertEqual({c["on"] for c in state["calls"] if c["name"] == "my-claude"}, {"far"})
+        # One that is off already keeps its reason and its time.
+        before = {"agent": {"off": True, "why": "mine", "at": 5}}
+        self.world(docs={"my-claude": {"doc": before, "version": 4}})
+        code, out, state = self.run_tool()
+        self.assertEqual((code, state["docs"]["my-claude"]), (0, {"doc": before, "version": 4}), out)
+        self.assertEqual(state["written"], 1)
+
+    def test_a_switch_document_of_an_unknown_make_stops_it(self):
+        for value in ("off", {"agent": "off"}, [1]):
+            self.world(docs={"my-claude": {"doc": value, "version": 4}})
+            code, out, state = self.run_tool()
+            self.assertEqual(code, 3, out)
+            self.assertEqual((state["doc"], state["written"], state["killed"]), (document(), 0, []))
+            self.assertEqual(state["docs"]["my-claude"], {"doc": value, "version": 4})
+
+    def test_a_stand_in_started_meanwhile_ends_too(self):
+        # A pane that was past its look at the switch starts one more while the layout is written.
+        self.world(late=[{"address": "t8", "state": "live", "labels": {"my-claude.agent": P[3]}}])
+        code, out, state = self.run_tool()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sorted(state["killed"]), ["t5", "t6", "t7", "t8"])
 
 
 if __name__ == "__main__":

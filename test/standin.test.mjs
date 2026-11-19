@@ -9,8 +9,11 @@ import { test } from 'node:test';
 import {
   FEED,
   SCRIPT,
+  atItsEnd,
   bare,
   findPane,
+  firstPane,
+  isFirst,
   isPaneId,
   linesFor,
   machineOf,
@@ -231,6 +234,67 @@ test('a stand-in is one block more in one tab, and nothing else in the document 
   }
   assert.equal(placeOf(withStandIn(doc(), TB[1], 't9', NEW), 't9').tab, TB[1]);
   assert.equal(placeOf(doc(), 't9'), null);
+});
+
+test('the block goes first where the native pane is the first pane of its tab, and follows it', () => {
+  const ids = d => tabOf(d, TB[1]).root.children.map(c => c.id);
+  const split = `s${hex(9)}`;
+  // P[1], a native pane, is the first pane of its tab; P[3] is not.
+  assert.equal(firstPane(doc(), TB[1]), P[1]);
+  assert.equal(firstPane(doc(), `far/${TB[1]}`), P[1]);
+  assert.equal(firstPane(doc(), 'tb-none'), null);
+  const front = withStandIn(doc(), TB[1], 't9', NEW, true);
+  assert.deepEqual(ids(front), [NEW, P[1], split]);
+  tabOf(front, TB[1]).root.children.shift();
+  assert.equal(JSON.stringify(front), JSON.stringify(doc()), 'to the byte');
+  // A stand-in's block is no pane: the first pane is still the one behind it.
+  const made = withStandIn(doc(), TB[1], 't9', NEW, true);
+  assert.equal(firstPane(made, TB[1]), P[1]);
+  assert.equal(isFirst(made, TB[1], NEW), true);
+  assert.equal(isFirst(made, TB[1], P[1]), false);
+  // Where it belongs, nothing moves: for the first pane's stand-in in front, for
+  // another pane's at the end, and with only other stand-ins' blocks beyond it.
+  assert.equal(atItsEnd(made, TB[1], 't9', P[1]), null);
+  const last = withStandIn(doc(), TB[1], 't9', NEW);
+  assert.equal(atItsEnd(last, TB[1], 't9', P[3]), null);
+  const two = withStandIn(last, TB[1], 't8', `p${hex(0xed)}`);
+  assert.equal(atItsEnd(two, TB[1], 't9', P[3]), null);
+  assert.equal(atItsEnd(two, TB[1], 't8', P[3]), null);
+  assert.equal(atItsEnd(doc(), TB[1], 't9', P[1]), null, 'no block of it');
+  assert.equal(atItsEnd(last, TB[0], 't9', P[1]), null, 'not in that tab');
+  // At the other end from its pane: moved, and nothing else in the document differs.
+  for (const [from, pane, want] of [
+    [last, P[1], [NEW, P[1], split]],
+    [made, P[3], [P[1], split, NEW]],
+  ]) {
+    const before = JSON.stringify(from);
+    const moved = atItsEnd(from, `far/${TB[1]}`, 't9', `far/${pane}`);
+    assert.equal(JSON.stringify(from), before, 'the document given is not changed');
+    assert.deepEqual(ids(moved.doc), want);
+    assert.equal(moved.block, NEW);
+    assert.equal(moved.first, pane === P[1]);
+    assert.equal(
+      JSON.stringify(withoutBlock(moved.doc, NEW)),
+      JSON.stringify(doc())
+    );
+  }
+  // A pane put beyond the block: the block goes to the end again, a block of no room.
+  const beyond = withStandIn(doc(), TB[1], 't9', NEW);
+  const kids = tabOf(beyond, TB[1]).root.children;
+  kids.at(-1).size = { px: 14 };
+  kids.push({ type: 'block', id: P[5], content: { terminal: 't7' } });
+  const again = atItsEnd(beyond, TB[1], 't9', P[3]);
+  assert.deepEqual(ids(again.doc), [P[1], split, P[5], NEW]);
+  assert.deepEqual(tabOf(again.doc, TB[1]).root.children.at(-1).size, { px: 0 });
+  // One that traded places with a pane has that pane's place: trading back comes first
+  // (see traded), and a block is never moved out of a place that is not its own.
+  const traded = withStandIn(doc(), TB[1], 't9', NEW);
+  tabOf(traded, TB[1]).root.children.at(-1).size = { weight: 0.5 };
+  assert.equal(atItsEnd(traded, TB[1], 't9', P[1]), null);
+  // And never in a tab of an unknown make.
+  const odd = withStandIn(doc(), TB[1], 't9', NEW);
+  tabOf(odd, TB[1]).root.children[1].type = 'stack';
+  assert.equal(atItsEnd(odd, TB[1], 't9', P[1]), null);
 });
 
 test('nothing is written to a document or a tab of an unknown make', () => {

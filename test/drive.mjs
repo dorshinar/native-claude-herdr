@@ -124,7 +124,10 @@ export function conversation(n, { every = 10, words = {}, tag = '' } = {}) {
 // `rowH`: how tall every row is; `d.heights` names the ones that differ, by row id.
 // `scale`: px the area scrolls per px a wheel event names. `collapse`: long rows have
 // their short pass.
-export function drive(rows, { viewH = 500, rowH = 100, scale, collapse = false } = {}) {
+export function drive(
+  rows,
+  { viewH = 500, rowH = 100, scale, collapse = false, strict = false } = {}
+) {
   const timers = [];
   const sent = []; // the children the kit was asked to bring into sight, in order
   const heights = new Map();
@@ -150,6 +153,9 @@ export function drive(rows, { viewH = 500, rowH = 100, scale, collapse = false }
   };
   let repaint = false; // a nested view was told to draw again
   const nested = nest(cx);
+  // `strict`: a view is told to draw again only from a timer's call, as a pane opened
+  // fresh has it for the task that reads the log.
+  nested.fromTimersOnly = strict;
   nested.woke = () => {
     repaint = true;
   };
@@ -365,6 +371,7 @@ export function drive(rows, { viewH = 500, rowH = 100, scale, collapse = false }
   const d = {
     v,
     cx,
+    kit: nested,
     state,
     tall,
     area,

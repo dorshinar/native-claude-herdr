@@ -8,7 +8,7 @@ import { beforeEach, test } from 'node:test';
 
 import { ids, setShared, shared, world } from './stubs/core.mjs';
 
-const { Agent } = await import('../mod/agent.js');
+const { Agent, forgetAll } = await import('../mod/agent.js');
 const { LABEL, placeOf } = await import('../mod/standin.js');
 
 const SWITCH = 'my-claude.agent';
@@ -37,13 +37,28 @@ const blockOf = (p, terminal) =>
     .children(p.tab)
     .find(b => b.content.terminal === bare(terminal.address)) ?? null;
 const hasNoRoom = doc => JSON.stringify(doc).includes('"px":0');
+// The tab's blocks as words: the native pane, the stand-in (its `max` goes with it), a
+// terminal by its address; each with the size of its place.
+const places = p =>
+  world
+    .children(p.tab)
+    .map(b => [
+      b.content.mod ? 'native' : b.max === 0 ? 'stand-in' : b.content.terminal,
+      b.size ?? null,
+    ]);
+const takeOut = (p, block) => {
+  const kids = world.children(p.tab);
+  kids.splice(kids.indexOf(block), 1);
+  world.changed(world.machine(p.machine), true);
+};
 
 beforeEach(() => {
+  forgetAll();
   world.reset();
   world.machine('far');
 });
 
-test("a pane gets a stand-in on its space's machine and a block of no room, last in its tab", async () => {
+test("a pane gets a stand-in on its space's machine and a block of no room at the end of its tab", async () => {
   for (const machine of [null, 'far']) {
     world.reset();
     world.machine('far');
@@ -51,12 +66,16 @@ test("a pane gets a stand-in on its space's machine and a block of no room, last
     await world.advance(3000);
     const terminal = standIn(p);
     assert.equal(terminal.address, machine ? 'far/t1' : 't1');
-    const last = world.children(p.tab).at(-1);
+    const block = blockOf(p, terminal);
     // In the machine's own document the ids are bare.
-    assert.deepEqual(last.content, { terminal: 't1' });
-    assert.equal(last.size.px, 0);
-    assert.match(last.id, /^p[0-9a-f]{32}$/);
-    assert.equal(world.children(p.tab).length, 2);
+    assert.deepEqual(block.content, { terminal: 't1' });
+    assert.equal(block.size.px, 0);
+    assert.match(block.id, /^p[0-9a-f]{32}$/);
+    // The native pane is the tab's first pane: the block goes in front of it.
+    assert.deepEqual(places(p), [
+      ['stand-in', { px: 0 }],
+      ['native', null],
+    ]);
     assert.deepEqual(terminal.heard.slice(0, 2), [
       's state=idle:app=claude-code',
       't Claude Code',
@@ -168,7 +187,9 @@ test('any other failure of a write is not tried again on the spot', async () => 
   };
   await world.advance(1000);
   assert.deepEqual(
-    world.log.filter(e => e.what.startsWith('doc.')).map(e => e.what),
+    world.log
+      .filter(e => e.what.startsWith('doc.') && e.name === 'herdr-app')
+      .map(e => e.what),
     ['doc.get', 'doc.set']
   );
   assert.equal(p.agent.error, 'the core is busy');
@@ -218,7 +239,7 @@ test('two stand-ins for one pane (two screens made one each): the oldest stays',
   );
   assert.equal(world.count('hc run'), 0);
   assert.equal(p.agent.address, 't30');
-  assert.equal(world.children(p.tab).at(-1).content.terminal, 't30');
+  assert.equal(blockOf(p, world.terms.get('t30')).size.px, 0);
   assert.equal(p.agent.speaks, true);
 });
 
@@ -437,10 +458,8 @@ test('a block that keeps being taken out is written ever more rarely, and often 
   let takenOut = true;
   world.agents.push({
     tick() {
-      const kids = world.children(p.tab);
-      if (!takenOut || kids.length < 2) return;
-      kids.pop();
-      world.changed(world.machine(null), true);
+      const block = takenOut && standIn(p) && blockOf(p, standIn(p));
+      if (block) takeOut(p, block);
     },
   });
   await world.advance(600000);
@@ -451,8 +470,7 @@ test('a block that keeps being taken out is written ever more rarely, and often 
   await world.advance(300000);
   assert.equal(p.agent.speaks, true);
   // Seen once, the count starts again: the next loss is looked into within seconds.
-  world.children(p.tab).pop();
-  world.changed(world.machine(null), true);
+  takeOut(p, blockOf(p, standIn(p)));
   await world.advance(5000);
   assert.equal(world.count('doc.set'), writes + 2);
 });
@@ -522,27 +540,24 @@ test("before the pane has found its stand-in, the keyboard is handed over by the
 
 test('what was typed on the way to the pane goes in front of what was typed since', async () => {
   const p = pane(null, 1);
-  const other = pane(null, 2);
   await world.advance(3000);
   const at = world.panes().find(x => x.terminal === standIn(p).address);
+  const to = (n, text) =>
+    p.agent.typed(`${standIn(p).address} ${n} ${text}`, p.cx);
   p.view.box = 'draft ';
   world.focus = { pane: at.pane, terminal: at.terminal };
   p.agent.frame(p.cx);
   await world.advance(200, 10);
   // The box has the keyboard and got "cd"; "a" and "b" were typed before that, into
-  // whatever had the keyboard then, and are passed on one by one. A command reaches
-  // every native pane of the tab: the one that was not jumped to takes none of it.
-  other.view.alone = false;
+  // whatever had the keyboard then. It passes on all it got so far, under one number.
   p.view.box += 'cd';
-  for (const agent of [p.agent, other.agent]) agent.typed('a', p.cx);
+  to(7, 'a');
   p.view.box += 'e';
-  for (const agent of [p.agent, other.agent]) agent.typed('b', p.cx);
+  to(7, 'ab');
   assert.equal(p.view.box, 'draft abcde');
-  assert.equal(other.agent.typed('x', other.cx), false);
-  assert.equal(other.view.box, '');
-  // Long after a jump it is simply more text, where a pane is the only one or has the keyboard.
+  // Long after a jump it is simply more text.
   await world.advance(5000);
-  p.agent.typed('!', p.cx);
+  to(8, '!');
   assert.equal(p.view.box, 'draft abcde!');
 });
 
@@ -792,17 +807,19 @@ test('a pane that traded places with the stand-in gets its place back', async ()
   const block = blockOf(p, terminal);
   // pane.swap toward the edge: the native pane sits in the place of no room.
   world.swap(p.pane, block.id);
-  assert.equal(world.children(p.tab)[1].content.mod, 'my-claude');
-  assert.equal(world.children(p.tab)[1].size.px, 0);
+  assert.deepEqual(places(p), [
+    ['native', { px: 0 }],
+    ['stand-in', null],
+  ]);
   await world.advance(2000);
   assert.deepEqual(world.ran.at(-1), [
     'pane.swap',
     { pane: block.id, target: p.pane },
   ]);
-  const kids = world.children(p.tab);
-  assert.equal(kids[0].content.mod, 'my-claude');
-  assert.equal(kids[0].size, undefined);
-  assert.equal(kids[1].size.px, 0);
+  assert.deepEqual(places(p), [
+    ['stand-in', { px: 0 }],
+    ['native', null],
+  ]);
   // And it stays so: the document is not asked for again and again.
   const reads = world.count('doc.get');
   await world.advance(60000);
@@ -810,7 +827,7 @@ test('a pane that traded places with the stand-in gets its place back', async ()
   assert.equal(world.ran.filter(([name]) => name === 'pane.swap').length, 1);
 });
 
-test('a shell that traded places with the stand-in gets its place back; a pane put after it is left', async () => {
+test('a shell that traded places with the stand-in gets its place back; one moved past it by its grip trades with nobody', async () => {
   const p = pane(null, 1);
   const shell = {
     type: 'block',
@@ -825,26 +842,25 @@ test('a shell that traded places with the stand-in gets its place back; a pane p
     labels: {},
     heard: [],
   });
-  world.children(p.tab).push(shell);
+  // The shell is the tab's first pane: the stand-in goes last, beside the native pane.
+  world.children(p.tab).unshift(shell);
   world.changed(world.machine(null), true);
   await world.advance(3000);
   const block = blockOf(p, standIn(p));
-  assert.equal(world.children(p.tab).at(-1).id, block.id);
+  const asMade = [
+    ['t60', { weight: 0.5 }],
+    ['native', null],
+    ['stand-in', { px: 0 }],
+  ];
+  assert.deepEqual(places(p), asMade);
   world.swap(shell.id, block.id);
+  assert.deepEqual(places(p)[2], ['t60', { px: 0 }]);
   await world.advance(2000);
-  assert.deepEqual(
-    world
-      .children(p.tab)
-      .map(b => [b.content.terminal ?? 'native', b.size ?? null]),
-    [
-      ['native', null],
-      ['t60', { weight: 0.5 }],
-      [bare(standIn(p).address), { px: 0 }],
-    ]
-  );
-  // Moved to the edge by its grip: the stand-in keeps its place of no room, nothing to do.
+  assert.deepEqual(places(p), asMade);
+  // Moved to the edge by its grip: the stand-in keeps its place of no room, and nobody
+  // trades. The native pane is the tab's first now, so the block goes to that end.
   const kids = world.children(p.tab);
-  kids.push(kids.splice(1, 1)[0]);
+  kids.push(kids.shift());
   world.changed(world.machine(null), true);
   const swaps = world.ran.filter(([name]) => name === 'pane.swap').length;
   await world.advance(60000);
@@ -852,7 +868,15 @@ test('a shell that traded places with the stand-in gets its place back; a pane p
     world.ran.filter(([name]) => name === 'pane.swap').length,
     swaps
   );
-  assert.equal(world.count('doc.get', e => e.machine === null) <= 4, true);
+  assert.deepEqual(places(p), [
+    ['stand-in', { px: 0 }],
+    ['native', null],
+    ['t60', { weight: 0.5 }],
+  ]);
+  // That order was looked into, and once more a moment later: no more.
+  const reads = world.count('doc.get');
+  await world.advance(600000);
+  assert.equal(world.count('doc.get'), reads);
 });
 
 test('after a drag gave the stand-in\'s place a size, a pane that trades places with it still gets its place back', async () => {
@@ -865,18 +889,53 @@ test('after a drag gave the stand-in\'s place a size, a pane that trades places 
   await world.advance(5000);
   assert.equal(world.ran.filter(([name]) => name === 'pane.swap').length, 0);
   world.swap(p.pane, block.id);
-  assert.deepEqual(world.children(p.tab)[1].size, { px: 364 });
-  assert.equal(world.children(p.tab)[1].content.mod, 'my-claude');
+  assert.deepEqual(places(p), [
+    ['native', { px: 364 }],
+    ['stand-in', null],
+  ]);
   await world.advance(2000);
-  const kids = world.children(p.tab);
-  assert.deepEqual(
-    kids.map(b => [b.content.mod ?? 'stand-in', b.size ?? null]),
-    [
-      ['my-claude', null],
-      ['stand-in', { px: 364 }],
-    ]
-  );
-  assert.equal(kids[1].max, 0);
+  assert.deepEqual(places(p), [
+    ['stand-in', { px: 364 }],
+    ['native', null],
+  ]);
+});
+
+// 3A10 (AG1)
+test('the block goes first where the native pane is the first pane of its tab, and last otherwise', async () => {
+  const term = (n, terminal) => {
+    world.terms.set(terminal, { address: terminal, machine: null, state: 'live', labels: {}, heard: [] });
+    return { type: 'block', id: ids.pane(n), content: { terminal } };
+  };
+  const native = n => ({ type: 'block', id: ids.pane(n), content: { mod: 'my-claude', props: {} } });
+  const beside = pane(null, 1, { open: { blocks: [native(1), term(41, 't41')] } });
+  const after = pane(null, 2, { open: { blocks: [term(42, 't42'), native(2)] } });
+  const between = pane(null, 3, { open: { blocks: [term(43, 't43'), native(3), term(44, 't44')] } });
+  const under = pane(null, 4, {
+    open: {
+      blocks: [
+        { type: 'column', id: `s${'4'.repeat(32)}`, children: [native(4), term(45, 't45')] },
+        term(46, 't46'),
+      ],
+    },
+  });
+  await world.advance(5000);
+  // pane.go walks onto the block and the keyboard goes back to the native pane: next to
+  // the native pane that step ends where it began.
+  assert.deepEqual(places(beside).map(([what]) => what), ['stand-in', 'native', 't41']);
+  assert.deepEqual(places(after).map(([what]) => what), ['t42', 'native', 'stand-in']);
+  assert.deepEqual(places(between).map(([what]) => what), ['t43', 'native', 't44', 'stand-in']);
+  assert.equal(world.children(under.tab)[0].max, 0);
+  for (const p of [beside, after, between, under]) assert.equal(p.agent.speaks, true);
+  // Either way a pane that takes the stand-in's place gets its own back.
+  const block = blockOf(beside, standIn(beside));
+  world.swap(beside.pane, block.id);
+  assert.deepEqual(places(beside)[0], ['native', { px: 0 }]);
+  await world.advance(2000);
+  assert.deepEqual(places(beside).map(([what]) => what), ['stand-in', 'native', 't41']);
+  // And nothing is read again while the panes stay as they are.
+  const reads = world.count('doc.get');
+  await world.advance(600000);
+  assert.equal(world.count('doc.get'), reads);
 });
 
 test('the block is made so that no drag gives it room', async () => {

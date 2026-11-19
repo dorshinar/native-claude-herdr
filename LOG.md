@@ -573,3 +573,39 @@ The tests
 - A pane's `resume` prop is used once per slot (`opts.resume_prop`).
 - Each real test session with the person's own Claude config starts his MCP servers (Slack
   opened authorization pages): agents' live sessions now use a temp `CLAUDE_CONFIG_DIR`.
+- That short start gets `--strict-mcp-config`, an empty `--mcp-config` and
+  `--settings '{"disableAllHooks":true}'`: told of the trust, Claude Code at once starts
+  the project's `.mcp.json` servers and runs its SessionStart hooks (probed with 2.1.327,
+  a temp config, a server and a hook that write a file), so both ran twice per "Trust and
+  start". With the flags neither runs and `workspace_trust_recorded` is still true. A
+  start in another (empty) folder with `workspaceTrust.directory` naming the real one
+  answers `workspace_trust_recorded: false` and writes nothing: no way round the start in
+  the folder itself.
+
+### Pass 3, rows as views, cards, the stand-in (2026-11-19)
+
+- Rows of the transcript are retained views (`mod/rowviews.js`; the kit's rules for such
+  views are in that file's head). A frame of the pane on 40 diffs went from 24 ms to 2 ms
+  in node, an idle one from 13 ms to 1 ms.
+- One pager for cards and rows (`paged` / `pagerTop` / `pager` in `transcript.js`): a
+  card's body is also bound to the room the pane has left (`Asks.room`, measured by
+  `on_size_change`), with a window of 22 lines when opened.
+- `nextCommand()` gives a bare string; a broadcast `focus` ends in the pane the app has in
+  front; printable key-downs reach the root's `on_key_down` even with focus in the
+  textarea; `set_value` fires no change event.
+- The stand-in: `/agent off` (and `on`) is a switch for the whole app, kept in
+  the app's shared state (`my-claude.agent`) and, per machine, in the core document `my-claude`
+  (`tools/standin-clean.py` writes it before it takes blocks out, so no pane puts them
+  back). The zero-size block is first in a tab whose first pane is a native one (an agent
+  jump then lands in the pressed pane) and last otherwise; it follows a swap of panes at
+  most once a minute. A stand-in whose pane is not shown asks the daemon's status once a
+  minute while working, so its row turns Done without the tab being opened.
+- Herdr drops keys typed during a tab's first frame after an agent jump (about 50 ms).
+- `cx.notify(entity)` is not taken in every call. In a pane opened fresh the task that
+  reads the log (spawned in `init`) gets "TypeError: cx.notify(entity) expects a live Entity
+  from the current application", with its own context and with one a timer left behind
+  alike; inside a timer's callback of the pane the same call is taken. A pane the app
+  loaded again after a save of the mod took it in the reader's task too, so a check after
+  `tools/sandbox.sh sync` proves nothing about a new pane: look in a tab made with
+  `tab.new`. (`rowviews.js`: a refused view is left for `tend`.)
+

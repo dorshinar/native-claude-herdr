@@ -283,6 +283,16 @@ export function describe(row, cwd, home) {
 // How many a search found, as its line says it. Not all of them listed (`cut`): "100 of
 // 342 files" when the whole count is known (`over`: it is at least that), else "first 100
 // files". `timedOut`: the search stopped at its time limit, there may be more.
+// What a search says to Claude around its results (all an agent's call shows of them): a
+// sentence on a line of its own before them when it ran out of time, a note in brackets
+// after them when only a page is listed. Neither is a result: { text, timedOut, paged }.
+const OUT_OF_TIME = /^The search stopped before it finished[^\n]*(?:\n+|$)/;
+const PAGE_NOTE = /\s*\[Showing results with pagination = [^\]\n]*\]\s*$/;
+function searchSaid(text) {
+  const rest = text.replace(OUT_OF_TIME, '');
+  return { text: rest.replace(PAGE_NOTE, ''), timedOut: rest !== text, paged: PAGE_NOTE.test(rest) };
+}
+
 function foundCount(count, word, many, { cut, total, over, timedOut } = {}) {
   const all = plural(count, word, many);
   const said = !cut
@@ -509,7 +519,8 @@ function describeCall(row, cwd, home) {
     case 'Glob': {
       // Inside a subagent the answer is only what Claude reads: the paths, or a sentence in
       // their place, and a note in brackets when not all are listed.
-      const lines = !s && ran && text !== NO_FILES ? text.split('\n').filter(Boolean) : [];
+      const heard = searchSaid(text);
+      const lines = !s && ran && heard.text !== NO_FILES ? heard.text.split('\n').filter(Boolean) : [];
       const files = s?.filenames ?? lines;
       const notes = lines.filter(l => /^\((?:Results are truncated\.|Showing) .*\)$/.test(l));
       // The note may say how many there are in all, or at least.
@@ -527,7 +538,7 @@ function describeCall(row, cwd, home) {
                 cut: s ? s.truncated === true : notes.length > 0,
                 total: s ? s.totalMatches : Number((inAll ?? atLeast)?.[1]),
                 over: s ? s.countIsComplete === false : Boolean(atLeast),
-                timedOut: s?.timedOut === true,
+                timedOut: s ? s.timedOut === true : heard.timedOut,
               })
             : '',
         body: 'list',
@@ -539,7 +550,8 @@ function describeCall(row, cwd, home) {
       // Inside a subagent the answer is only what Claude reads: "Found 2 files" and their
       // paths, the matching lines, the counts and their total, or a sentence saying there
       // is nothing. Words of another shape are shown as they are, and nothing is counted.
-      const said = !s && ran ? text : null;
+      const heard = searchSaid(text);
+      const said = !s && ran ? heard.text : null;
       const found = said === null ? null : /^Found (\d+) files?[^\n]*\n([\s\S]*)$/.exec(said);
       const total =
         said === null ? null : /\nFound (\d+) total occurrences? across \d+ files?\.[^\n]*$/.exec(said);
@@ -574,9 +586,9 @@ function describeCall(row, cwd, home) {
         .join(' ');
       // Not all listed when a limit was applied; the whole count is said for lines and files.
       const part = {
-        cut: Number.isFinite(s?.appliedLimit),
+        cut: s ? Number.isFinite(s.appliedLimit) : heard.paged,
         total: mode === 'content' ? s?.totalLines : mode === 'count' ? undefined : s?.totalFiles,
-        timedOut: s?.timedOut === true,
+        timedOut: s ? s.timedOut === true : heard.timedOut,
       };
       const meta =
         count === null
@@ -594,7 +606,7 @@ function describeCall(row, cwd, home) {
         meta,
         // The files that match are a list; lines, and counts by file, are the answer's text.
         body: mode === 'files_with_matches' && (said === null || count !== null) ? 'list' : 'output',
-        output: s?.content ?? text,
+        output: s?.content ?? said ?? text,
         list: files.map(f => short(f)),
       };
     }

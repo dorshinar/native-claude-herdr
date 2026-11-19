@@ -2867,6 +2867,10 @@ class TheYesIsToldBeforeTheConversationStarts(unittest.TestCase):
         self.assertEqual((len(told.got), told.poll()), (1, 0))  # told that, and gone before the next one started
         # It is not the conversation: nothing of the conversation's options is used up on it.
         self.assertTrue(all(word not in told.argv for word in ("--worktree", "--resume", "--model", "--continue")))
+        # Nor does it start the project's servers or run its hooks: the conversation does.
+        self.assertEqual(told.argv[told.argv.index("--strict-mcp-config") + 1:][:2], ["--mcp-config", '{"mcpServers":{}}'])
+        self.assertEqual(json.loads(told.argv[told.argv.index("--settings") + 1]), {"disableAllHooks": True})
+        self.assertTrue(all(word not in conversation.argv for word in ("--strict-mcp-config", "--settings")))
         self.assertEqual((told.argv[1:5], "--verbose" in told.argv), (["-p", "--input-format", "stream-json", "--output-format"], True))
         self.assertEqual((flag(conversation.argv, "--worktree"), conversation.poll()), ("w1", None))
         self.assertNotIn("workspaceTrust", hello(conversation))

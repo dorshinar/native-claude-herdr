@@ -84,6 +84,9 @@ export function createState() {
     returned: [], // queued messages that were cancelled, in order: the box takes them out
     background: [], // the process's background work (whole set each time it changes)
     requests: new Map(), // request id → subtype of what was asked (answers are read by it)
+    wanted: new Map(), // request id → the mode or model that request asked for
+    published: new Set(), // changes Claude published that were said already (their address)
+    settled: {}, // { mode, model }: the daemon's id of the newest request whose answer was read
     limitsSaid: {}, // rate limit window → the status last announced for it
     toastsCut: 0, // toasts dropped from the front of `toasts` (a reader counts from here)
     skillCall: null, // the Skill call whose result came last: its words follow
@@ -317,17 +320,8 @@ function fromClaude(state, d, at) {
     }
     case 'keep_alive':
       return;
-    case 'tombstone': {
-      // Claude Code takes a message back (what was streamed of an answer that is then
-      // asked for again, whole): its rows leave the transcript.
-      const taken = d.message ?? {};
-      return withdraw(state, taken.uuid ?? null, taken.message?.id ?? null);
-    }
-    case 'os_notification':
-      // What a terminal hands to the system's notifications (a tool that tells the person
-      // something): one of Herdr's here, like Claude Code's own.
-      toast(state, { key: `os${state.seq}`, text: d.message, at, timeout: 8000 });
-      return;
+    // (Its schema is a message like any other, with this shape. Claude Code writes it
+    // only in a remote session today: a local one says nothing of /goal's checks.)
     case 'active_goal':
       return goal(state, d.value ?? null, at);
     case 'conversation_reset':
@@ -421,6 +415,20 @@ function stream(state, d, at) {
     return;
   }
   if (ev.type === 'message_stop') {
+    // Claude Code closed a response it stopped reading (its stream failed, stalled or
+    // ended early) and says which blocks will get no message: what was drawn of them
+    // leaves the transcript, or it would stand above the next try, which says it again.
+    // Not after the person's own Stop: there no other try follows, and what was written
+    // until then is what they were reading.
+    const cut = d.abandoned_blocks;
+    if (cut && !state.run.stopping) {
+      const gone = new Set();
+      for (const [index, row] of live.blocks)
+        if (index >= (cut.from_block_index ?? 0) && !row.final) gone.add(row);
+      takeOut(state, gone);
+    }
+    // (What stays of a response cut short is closed where it stands: no message follows.)
+    if (cut) settle(state, parent, at);
     if (!parent) {
       state.run.streaming = false;
       state.run.tokensBefore = state.run.tokens;
@@ -437,16 +445,22 @@ function stream(state, d, at) {
 function settle(state, parent, at) {
   const live = state.live.get(parent || '');
   if (!live) return;
+  const empty = new Set();
   for (const row of live.blocks.values()) {
     if (!row.streaming) continue;
     row.streaming = false;
     if (row.kind === 'thinking' && !row.ms) row.ms = Math.max(0, at - (row.at ?? at));
     // A call whose input never came whole was never made.
     if (row.kind === 'tool' && row.state === 'streaming') row.state = 'interrupted';
+    // An answer that began and of which no word came (the stream broke off at once; or
+    // a pane that opened later was given only where the block began): nothing to show.
+    // (A thought is something without its words: they may be withheld.)
+    if (row.kind === 'text' && !row.final && !row.text) empty.add(row);
     touch(row);
     if (parent) touch(state.tools.get(parent) ?? row);
   }
   live.blocks = new Map();
+  takeOut(state, empty);
 }
 
 // A turn begins: the clock for the working line.
@@ -782,6 +796,24 @@ function ownWords(state, d, content, trimmed) {
   if (sent) return String(sent.text ?? '').trimStart().startsWith('<');
   return Array.isArray(content);
 }
+// The same question for the other first words Claude Code uses when it writes in the
+// person's name (a summary after compaction, "[Request interrupted…", what a skill or a
+// local command tells Claude, a pasted picture's note): pasted into the box they are the
+// person's. Asked before any of them is read as Claude Code's:
+// - what this pane sent is theirs when the echo begins with the words it sent;
+// - a summary read back from the session's file is theirs when it has the parts a
+//   client sent (Claude Code writes its own as one string, and marks it).
+const SUMMARY = /^This session is being continued from a previous conversation/;
+function ownPaste(state, d, content, trimmed, historical) {
+  if (d.isCompactSummary || d.is_compact_summary || d.isMeta || d.is_meta || d.isSynthetic) return false;
+  if (d.is_visible_in_transcript_only) return false;
+  const sent = d.uuid
+    ? (state.byId.get(`user:${d.uuid}`) ?? state.queue.find(q => q.uuid === d.uuid))
+    : null;
+  const said = String(sent?.text ?? '').trim();
+  if (said) return trimmed.startsWith(said.slice(0, 200));
+  return Boolean(historical) && SUMMARY.test(trimmed) && Array.isArray(content);
+}
 // A slash command: its name, after its message in some versions.
 const COMMAND = /^<command-(?:name|message)>/;
 
@@ -819,13 +851,9 @@ function user(state, d, at, historical) {
     return;
   }
   const trimmed = text.trim();
-  if (
-    d.isCompactSummary ||
-    d.is_compact_summary ||
-    trimmed.startsWith(
-      'This session is being continued from a previous conversation'
-    )
-  ) {
+  if (ownPaste(state, d, content, trimmed, historical))
+    return void placeUser(state, { uuid, text, images, at, historical });
+  if (d.isCompactSummary || d.is_compact_summary || SUMMARY.test(trimmed)) {
     const boundary = state.items[state.items.length - 1];
     if (boundary?.kind === 'compact' && !boundary.summary) {
       boundary.summary = text;
@@ -1105,6 +1133,20 @@ function system(state, d, at) {
       run.thinkingTokens = d.estimated_tokens ?? run.thinkingTokens;
       return;
     case 'thinking':
+      return;
+    case 'code_change_published': {
+      // A pull request (or its like) Claude made, pushed to or merged, by `gh` or a push:
+      // said once for each, with its address. That is text from a command's output:
+      // shown as an address only when it is a web one.
+      const url = /^https?:\/\/\S+$/.test(d.url ?? '') ? d.url : null;
+      const what = [d.repo, d.identifier ? `#${d.identifier}` : null].filter(Boolean).join(' ');
+      const key = url ?? what;
+      if (!key || state.published.has(key)) return;
+      state.published.add(key);
+      return void note(state, at, 'info', `Published${what ? ` ${what}` : ''}${url ? `: ${url}` : ''}`, 'published');
+    }
+    case 'elicitation_complete':
+      // An MCP server's form in the browser was filled in: its card is gone by then.
       return;
     case 'control_request_progress':
       // A request that takes long, which today is a question on the side (/btw): the API
@@ -1480,6 +1522,7 @@ function system(state, d, at) {
 // `maybeRan`: nobody saw whether Claude Code took it after all (see `gone`).
 function giveBack(state, q, reason, maybeRan = false) {
   state.returned.push({
+    uuid: q.uuid ?? null, // whose it is: the pane that sent it takes it (see the session)
     text: q.text,
     images: q.images ?? [],
     files: q.files ?? [],
@@ -1510,20 +1553,9 @@ function retract(state, uuid) {
   }
 }
 
-// Takes a message's rows out of the transcript, wherever they are: the blocks that came
-// whole are known by the message's uuid, what was only streamed so far by the API's id.
-function withdraw(state, uuid, mid) {
-  const gone = new Set();
-  for (const row of state.byId.values())
-    if ((uuid && row.wire === uuid) || (mid && row.id.startsWith(`${mid}:`))) gone.add(row);
-  for (const live of state.live.values()) {
-    if (!mid || live.messageId !== mid) continue;
-    for (const row of live.blocks.values()) gone.add(row);
-    live.messageId = null;
-    live.blocks = new Map();
-  }
-  // What comes in its place under the same id starts at its first block again.
-  if (mid) state.blockCount.delete(mid);
+// Takes rows out of the transcript, wherever they are (Claude's own, or inside an agent's
+// call).
+function takeOut(state, gone) {
   if (!gone.size) return;
   state.items = state.items.filter(row => !gone.has(row));
   for (const row of gone) {
@@ -1729,6 +1761,47 @@ export function reopenAsk(state, ask) {
   return true;
 }
 
+// A mode or a model, asked for and then confirmed, when several requests are out at once
+// (three quick presses of Shift+Tab) and each is read here twice: as the pane says it at
+// once (`mine`: its own request; its answer names the daemon's id for the same request
+// in `same_as`) and as the log brings the daemon's copy. What is shown is the last pick,
+// until that pick's own answer: so the pending value is set by the pane's own request
+// always, by another's (a second pane, the log read back) only when nothing is pending
+// and nothing newer was answered; and it is cleared by the answer to the request that set
+// it, no other. What is confirmed is the answer Claude Code gave last: the daemon numbers
+// its requests in the order it wrote them ("mc-<start>-<n>"), and an answer read after a
+// newer one, or a second time, changes nothing.
+const PENDING = { mode: 'pendingMode', model: 'pendingModel' };
+const numbered = id => {
+  const m = /^mc-(\d+)-(\d+)$/.exec(id ?? '');
+  return m ? [Number(m[1]), Number(m[2])] : null;
+};
+// (An id of another make says nothing of the order: taken as newer, as it always was.)
+function newer(id, than) {
+  const a = numbered(id);
+  const b = numbered(than);
+  return !a || !b || a[0] > b[0] || (a[0] === b[0] && a[1] > b[1]);
+}
+
+function asks(state, what, d, value) {
+  const s = state.session;
+  state.wanted.set(d.request_id, value);
+  if (!d.mine && (s[PENDING[what]] != null || !newer(d.request_id, state.settled[what]))) return;
+  s[PENDING[what]] = value;
+  s[`${PENDING[what]}By`] = d.request_id;
+}
+
+// True when this answer is to be read: the first copy of the newest answer so far.
+function answers(state, what, resp) {
+  const s = state.session;
+  state.wanted.delete(resp.request_id);
+  if (s[`${PENDING[what]}By`] === resp.request_id) s[PENDING[what]] = s[`${PENDING[what]}By`] = null;
+  const id = resp.same_as ?? resp.request_id;
+  if (!newer(id, state.settled[what])) return false;
+  if (numbered(id)) state.settled[what] = id;
+  return true;
+}
+
 function controlResponse(state, resp) {
   const r = resp.response;
   const answered = resp.subtype === 'success' && r && typeof r === 'object';
@@ -1745,8 +1818,8 @@ function controlResponse(state, resp) {
   // the one before stands. The pane says its own request and what came of it through
   // `apply`, in the log's words, so this holds before the log's copy arrives too.
   if (asked === 'set_model') {
-    const wanted = state.session.pendingModel;
-    state.session.pendingModel = null;
+    const wanted = state.wanted.get(resp.request_id);
+    if (!answers(state, 'model', resp)) return;
     // An answer that names no model leaves the one asked for; a failure can name the model
     // in force too ("set_model failed" can follow a switch that was applied).
     const model =
@@ -1764,8 +1837,8 @@ function controlResponse(state, resp) {
     return;
   }
   if (asked === 'set_permission_mode') {
-    const wanted = state.session.pendingMode;
-    state.session.pendingMode = null;
+    const wanted = state.wanted.get(resp.request_id);
+    if (!answers(state, 'mode', resp)) return;
     if (resp.subtype !== 'success') {
       // Auto mode refused for what the session is (its model, its account, its settings):
       // kept with the model it was refused under, so that it is not offered again (`autoOff`).
@@ -1896,11 +1969,15 @@ function fromPane(state, d, at) {
     // What was asked, so the answer is read for what it is.
     if (d.request_id && req.subtype) {
       state.requests.set(d.request_id, req.subtype);
-      if (state.requests.size > 200) state.requests.delete(state.requests.keys().next().value);
+      if (state.requests.size > 200) {
+        const oldest = state.requests.keys().next().value;
+        state.requests.delete(oldest);
+        state.wanted.delete(oldest);
+      }
     }
     // (The default model is asked for as no model at all.)
-    if (req.subtype === 'set_model') state.session.pendingModel = req.model ?? 'default';
-    if (req.subtype === 'set_permission_mode') state.session.pendingMode = req.mode ?? null;
+    if (req.subtype === 'set_model') asks(state, 'model', d, req.model ?? 'default');
+    if (req.subtype === 'set_permission_mode') asks(state, 'mode', d, req.mode ?? null);
     if (req.subtype === 'interrupt') state.run.stopping = true;
   }
 }
@@ -1926,8 +2003,8 @@ function gone(state, at, unseen = false) {
   state.asks = [];
   state.waiting.clear();
   // Nothing is pending for a process that is gone, and what it refused the next may take.
-  state.session.pendingMode = null;
-  state.session.pendingModel = null;
+  state.session.pendingMode = state.session.pendingModeBy = null;
+  state.session.pendingModel = state.session.pendingModelBy = null;
   state.session.autoRefused = null;
   for (const tool of state.tools.values()) {
     if (
@@ -1968,6 +2045,7 @@ function fromBridge(state, d, at) {
     case 'spawn':
       run.state = 'starting';
       run.spawnedAt = at; // a sheet that waited for a running Claude Code asks again
+      state.settled = {}; // (its daemon may count its requests from the start again)
       run.untrusted = null;
       run.untrustedRoot = null;
       run.handedOff = null;

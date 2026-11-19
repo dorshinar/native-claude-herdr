@@ -26,6 +26,7 @@ the TUI's own behaviour, and my-composer.
 | A13 | Export the conversation (`/export`: clipboard and a file), copy the last answer (`/copy`), copy your own messages and any code block | P2 | done |
 | A14 | Extra working directories (`/add-dir`), move session (`/cd`, with the trust question for a folder never used) | P3 | done |
 | A15 | Worktree sessions (`EnterWorktree`/`ExitWorktree` shown; `/worktree [name]` or `opts.worktree` starts one) | P3 | done |
+| A16 | A folder Claude Code never worked in is asked about before the first start ("Trust and start"); the yes reaches Claude Code before the conversation starts, the home folder is asked each time | P1 | done |
 
 ## B. Composer
 
@@ -152,13 +153,13 @@ built-ins `/clear /compact /config /context /effort /fast /model /mcp /rename /u
 | # | Feature | P | Status |
 |---|---|---|---|
 | H1 | Mod pane: split, zoom, close, focus like any pane; state saved with the tab | P0 | done |
-| H2 | Commands for keys: open in a new tab, focus the box, send, stop, mode (`mode:<name>`), new, resume, scroll, find | P1 | done |
+| H2 | Commands for keys (`my-claude.<name>`): open in a new tab, `focus`, `send`, `stop`, `mode` and `mode:<name>` (never bypass), `new`, `resume`, `scroll:…`, `details`, `find`, `history`, `sheet:<command>`, `paste`, `attach:<path>`, `file:<path>`, `fill:<text>`; none answers a card | P1 | done |
 | H3 | Needs-you and finished: notification + sound when not looked at | P1 | done |
 | H4 | Agent status visible to the sidebar: the pane publishes it, `my-spaces` reads it (space row and folded group) | P2 | done |
 | H5 | Theme-following colours, the user's fonts, zoom | P0 | done |
 | H6 | Works local (Claude on the Mac) and remote (any hc machine) | P0 | done |
 | H7 | Does not touch my-composer or the layout files (an open pane adds one zero-size block to its tab: H8) | P0 | done |
-| H8 | The pane is one of Herdr's agents (lists, agent keys, Herdr's toasts and sounds) through a stand-in terminal; `agent: false` opts out | P1 | part |
+| H8 | The pane is one of Herdr's agents (lists, agent keys, Herdr's toasts and sounds) through a stand-in terminal; `agent: false` opts a pane out, `/agent off` every pane (`/status` says since when) | P1 | part |
 
 ## I. Keyboard
 

@@ -15,7 +15,11 @@
 //   from wherever it is called;
 // - a released view in a frame fails the whole frame ("this Entity has been released and
 //   can no longer be mounted"), and so does one view twice;
-// - an entity has `set_props` and `release`, nothing else; props pass by reference.
+// - an entity has `set_props` and `release`, nothing else; props pass by reference;
+// - `cx.notify(entity)` is refused in some calls ("expects a live Entity from the current
+//   application": the task that reads the log, in a pane opened fresh) and taken in a
+//   timer's. `fromTimersOnly` makes the stand-in that strict: only while a timer's
+//   callback runs.
 const STATE = Symbol('entity');
 
 // What the stand-in keeps of an entity, or null for anything else:
@@ -45,6 +49,9 @@ export function nest(cx) {
     made: new Set(), // every view made and not released
     mounted: [], // the views the last frame holds
     woke: null, // called when a nested view was told to draw again
+    fromTimersOnly: false, // `cx.notify(entity)` throws outside a timer's callback
+    fromNobody: false, // … and everywhere
+    inTimer: 0,
   };
   const drawPane = cx.notify.bind(cx);
   const after = cx.timer.after.bind(cx.timer);
@@ -73,7 +80,13 @@ export function nest(cx) {
   };
   const notifier = who => target => {
     refuse('cx.notify()');
-    if (target !== undefined) return told(target);
+    if (target !== undefined) {
+      if (k.fromNobody || (k.fromTimersOnly && !k.inTimer))
+        throw new TypeError(
+          'cx.notify(entity) expects a live Entity from the current application'
+        );
+      return told(target);
+    }
     const owner = who === RUNNING ? k.running : who;
     if (!owner) return drawPane();
     // A view that is gone is not drawn; nothing is said of it.
@@ -96,8 +109,16 @@ export function nest(cx) {
   };
 
   cx.notify = notifier(RUNNING);
-  cx.timer.after = (ms, run) => after(ms, owned(run));
-  cx.timer.every = (ms, run) => every(ms, owned(run));
+  const timed = run => () => {
+    k.inTimer += 1;
+    try {
+      return run();
+    } finally {
+      k.inTimer -= 1;
+    }
+  };
+  cx.timer.after = (ms, run) => after(ms, timed(owned(run)));
+  cx.timer.every = (ms, run) => every(ms, timed(owned(run)));
   cx.spawn = run => spawn(owned(run));
   cx.new = (Class, props) => {
     refuse('cx.new(…)');

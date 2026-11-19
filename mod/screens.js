@@ -135,6 +135,14 @@ async function reloadPlugins(v, cx, screen, force) {
       : screen.loaded;
     if (Array.isArray(data.plugins))
       v.session.state.session.plugins = data.plugins;
+    // The commands and agents of the plugins as they are now: for the box's "/" list
+    // and wherever agents are named. (This answer is not in the log, where the store
+    // would read it: it carries the servers' configurations, which stay on that machine.)
+    if (Array.isArray(data.commands)) s.commands = data.commands;
+    if (Array.isArray(data.agents)) {
+      s.agentsInfo = data.agents;
+      s.session.agents = data.agents.map(a => a?.name ?? a).filter(Boolean);
+    }
     screen.live = {
       commands: data.commands,
       agents: data.agents,

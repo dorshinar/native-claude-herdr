@@ -13,7 +13,18 @@ watch) has nothing to say.
 It talks to herdr-core through `hc connect`. The document is written only if every node of
 every tab in it is of a make this knows (the same makes mod/standin.js writes to): else it
 says what it did not recognise and stops. What it writes differs from what it read by the
-blocks it names and nothing else, and after writing it reads the document again to see.
+blocks it names, and the tabs it names where no pane is left, and nothing else; after
+writing it reads the document again to see.
+
+The switch first, then the clean: a pane that still runs would put its block back within
+seconds. So before anything is taken out, the machine's own switch is set: the document
+`my-claude` in its core, { agent: { off, why, at } }. Every pane reads it before it starts
+a stand-in or writes a block there, and turns the app's switch off with it (`/status`
+then says so). `/agent on` in a Claude pane takes it away again.
+
+A tab left without a pane is taken out too (the app reads a space without tabs): the
+panes' own code refuses a document with such a tab, so written that way no pane of the
+machine could have a stand-in again.
 
 A stand-in block is a terminal block whose terminal carries the label `my-claude.agent`,
 or one of the stand-in's make (no room: `max` 0 or a size of 0 px) whose terminal is gone.
@@ -27,9 +38,12 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 DOC = "herdr-app"
+OWN = "my-claude"
 LABEL = "my-claude.agent"
+WHY = "stand-in blocks taken out with tools/standin-clean.py"
 
 
 class Failed(Exception):
@@ -111,8 +125,9 @@ def no_room(block):
 
 
 def plan(doc, terminals, machine):
-    """What to take out of a document of a known make: (remove, leave, new document).
-    remove and leave: [{tab, name, block, terminal, why}]."""
+    """What to take out of a document of a known make: (remove, leave, tabs, new document).
+    remove and leave: [{tab, name, block, terminal, why}]; tabs: [{tab, name}], those
+    without a pane once the blocks are out."""
     def address(terminal):
         return "%s/%s" % (machine, terminal) if machine else terminal
 
@@ -142,14 +157,19 @@ def plan(doc, terminals, machine):
                 kept.append(child)
         n["children"] = kept
 
+    tabs = []
     for space in after["spaces"]:
         for tab in space["tabs"]:
             walk(tab["root"], tab, True)
-    return remove, leave, after
+            if not tab["root"]["children"]:
+                tabs.append({"tab": tab["id"], "name": tab.get("name") or ""})
+        space["tabs"] = [tab for tab in space["tabs"] if tab["root"]["children"]]
+    return remove, leave, tabs, after
 
 
 def only_those_gone(before, after, remove):
-    """True when `after` is `before` without the blocks named, and nothing else differs."""
+    """True when `after` is `before` without the blocks named and without the tabs that
+    leaves with no pane, and nothing else differs."""
     gone = {entry["block"] for entry in remove}
     back = copy.deepcopy(before)
 
@@ -162,6 +182,7 @@ def only_those_gone(before, after, remove):
     for space in back["spaces"]:
         for tab in space["tabs"]:
             strip(tab["root"])
+        space["tabs"] = [tab for tab in space["tabs"] if tab["root"]["children"]]
     return json.dumps(back, sort_keys=True) == json.dumps(after, sort_keys=True)
 
 
@@ -183,6 +204,32 @@ def main(argv):
         return sorted(a for a, t in terminals.items()
                       if t.get("labels", {}).get(LABEL) and (a.startswith(prefix) if prefix else "/" not in a))
 
+    def switch():
+        """The machine's own switch as it stands: (the document's value, its version)."""
+        got = rpc("doc.get", {"name": OWN, "on": args.on}, args.session)
+        value = got["value"]
+        if value is not None and not (isinstance(value, dict) and isinstance(value.get("agent", {}), dict)):
+            raise Failed("the document %s of %s is not of a make this knows; nothing is written" % (OWN, where))
+        return value or {}, got["version"]
+
+    def switch_off():
+        for attempt in range(5):
+            value, version = switch()
+            if value.get("agent", {}).get("off"):
+                return
+            value = dict(value, agent={"off": True, "why": WHY, "at": int(time.time() * 1000)})
+            try:
+                rpc("doc.set", {"name": OWN, "on": args.on, "value": value, "version": version}, args.session)
+                return say("Claude panes are switched off as agents on %s (document %s)." % (where, OWN))
+            except Failed as error:
+                if error.kind != "conflict" or attempt == 4:
+                    raise
+
+    def way_back():
+        if switch()[0].get("agent", {}).get("off"):
+            say("Claude panes stay switched off as agents on %s, so none puts a block back: /agent on in a Claude pane turns them on again."
+                % where)
+
     try:
         for attempt in range(5):
             got = rpc("doc.get", {"name": DOC, "on": args.on}, args.session)
@@ -194,23 +241,27 @@ def main(argv):
                     say("  " + line)
                 return 2
             terminals = listed()
-            remove, leave, after = plan(doc, terminals, args.on)
+            remove, leave, tabs, after = plan(doc, terminals, args.on)
             if unknown(after) or not only_those_gone(doc, after, remove):
                 raise Failed("the document without the blocks is not what it should be; nothing is written")
             for entry in remove:
                 say("block %s (terminal %s) in tab %s %s: %s" % (entry["block"], entry["terminal"], entry["tab"], entry["name"], entry["why"]))
             for entry in leave:
                 say("left: block %s (terminal %s) in tab %s %s: %s" % (entry["block"], entry["terminal"], entry["tab"], entry["name"], entry["why"]))
-            for space in after["spaces"]:
-                for tab in space["tabs"]:
-                    if remove and not tab["root"]["children"]:
-                        say("tab %s %s is left without a pane: close it" % (tab["id"], tab.get("name") or ""))
+            for entry in tabs:
+                say("tab %s %s: no pane is left in it: taken out too" % (entry["tab"], entry["name"]))
             ending = mine(terminals)
             if args.dry_run:
-                say("Would take %d block(s) out of the layout of %s (version %s) and end %d stand-in terminal(s)%s. Nothing was written."
-                    % (len(remove), where, version, len(ending), ": " + " ".join(ending) if ending else ""))
+                if remove or ending:
+                    say("Would first switch Claude panes off as agents on %s (document %s), so that none puts a block back; /agent on in a Claude pane turns them on again."
+                        % (where, OWN))
+                say("Would take %d block(s) and %d tab(s) out of the layout of %s (version %s) and end %d stand-in terminal(s)%s. Nothing was written."
+                    % (len(remove), len(tabs), where, version, len(ending), ": " + " ".join(ending) if ending else ""))
                 return 0
-            if remove:
+            # The switch first: a pane that runs looks at it before it starts or writes.
+            if remove or ending:
+                switch_off()
+            if remove or tabs:
                 try:
                     rpc("doc.set", {"name": DOC, "on": args.on, "value": after, "version": version}, args.session)
                 except Failed as error:
@@ -220,10 +271,12 @@ def main(argv):
                     raise
                 # Read again: what is there now has no stand-in block, and is of a known make.
                 now = rpc("doc.get", {"name": DOC, "on": args.on}, args.session)["value"]
-                still = plan(now, terminals, args.on)[0] if not unknown(now) else None
-                if still is None or still:
+                still = plan(now, terminals, args.on)[:3:2] if not unknown(now) else None
+                if still is None or still[0] or still[1]:
                     raise Failed("written, but the layout read back is not as expected: look at it (hc connect, doc.get %s)" % DOC)
-                say("Took %d block(s) out of the layout of %s." % (len(remove), where))
+                say("Took %d block(s) and %d tab(s) out of the layout of %s." % (len(remove), len(tabs), where))
+                # One more look: a pane that was past the switch may have started a stand-in since.
+                ending = mine(listed())
             else:
                 say("No stand-in block in the layout of %s." % where)
             for address in ending:
@@ -237,10 +290,15 @@ def main(argv):
                         say("ended %s" % address)
                     else:
                         say("could not end %s: %s" % (address, error))
+            way_back()
             return 0
-        raise Failed("the layout kept changing; nothing is written")
+        raise Failed("the layout kept changing; it is not written")
     except Failed as error:
         say("standin-clean: %s" % error)
+        try:
+            way_back()
+        except Failed:
+            pass
         return 3
 
 

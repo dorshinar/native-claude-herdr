@@ -20,6 +20,7 @@ import {
   appHome,
   checking,
   nextCommand,
+  focused,
   notify,
   playSound,
   panes,
@@ -135,6 +136,14 @@ export default class MyClaude extends View {
       // the looking ends.
       const look = cx.timer.every(120, cx => {
         if (this.ready || !this.seen || Date.now() - this.seen > 400) return;
+        // Another tab is shown by now than at the frame (two quick tab keys after the app
+        // started, or the app's word on the shown tab was a moment old): that one is
+        // not this pane's, and its conversation not this pane's to take. It asks to be
+        // drawn again, which happens only where it is shown.
+        if (this.tabNow() !== this.seenTab) {
+          this.seen = 0;
+          return void cx.notify();
+        }
         this.start(this.identity(given), cx);
         look.cancel();
         cx.notify();
@@ -254,13 +263,29 @@ export default class MyClaude extends View {
   // in: its session is made up once, with the space's folder and machine, and remembered
   // under that tab's id. The mod's storage is one for all its panes, so nothing else here
   // tells two such panes apart: a second native pane in the same tab needs a slot of its own.
+  // The tab a pane without props would take for its own at this moment. The pane that
+  // was just made has the keyboard; one that the app brings back at its start is in the
+  // tab being shown.
+  tabNow() {
+    const mine = panes().find(x => x.mod === MOD_NAME && x.focused) ?? null;
+    return mine?.tab ?? spaces().find(s => s.active)?.tabs.find(t => t.active)?.id ?? 'none';
+  }
+
+  // When a pane that has not started was last drawn (`render` sets it), and with it the
+  // tab it was drawn in: what `tabNow` said in that frame.
+  get seen() {
+    return this.seenAt ?? 0;
+  }
+
+  set seen(at) {
+    this.seenAt = at;
+    this.seenTab = at ? this.tabNow() : null;
+  }
+
   identity(p) {
     if (p.slot || p.fixture || checking()) return { slot: 'check', ...p };
     const space = spaces().find(s => s.active) ?? null;
-    // The pane that was just made has the keyboard; one that the app brings back at its
-    // start is in the tab being shown.
-    const mine = panes().find(x => x.mod === MOD_NAME && x.focused) ?? null;
-    const tab = mine?.tab ?? space?.tabs.find(t => t.active)?.id ?? 'none';
+    const tab = this.tabNow();
     const key = `tab:${tab}`;
     let known = null;
     try {
@@ -919,8 +944,22 @@ export default class MyClaude extends View {
         this.asks.hasFocus ||
         Boolean(this.fieldFocus) ||
         this.sheetFocus.is_focused() ||
-        this.rootFocus.is_focused())
+        this.rootFocus.is_focused() ||
+        this.focusedHere())
     );
+  }
+
+  // The app's own word that the keyboard is in this pane: it is the focused pane (with a
+  // terminal focused the app names no pane). After a click on the transcript none of the
+  // pane's fields has the keyboard, and it is nowhere else either: a key the person bound
+  // to one of the pane's commands is still pressed here. (Where two native panes share a
+  // tab the app's word does not say which is this one: there only a field's focus counts.)
+  focusedHere() {
+    const at = focused();
+    const tab = this.p?.tab;
+    if (!at || !tab || at.tab !== tab) return false;
+    const native = panes().filter(x => x.mod === MOD_NAME && x.tab === tab);
+    return native.length === 1 && native[0].pane === at.pane;
   }
 
   // -- folders ----------------------------------------------------------------------------------
@@ -1150,7 +1189,8 @@ export default class MyClaude extends View {
     const state = this.session.state;
     const id = `pane-${newUuid()}`;
     this.error = null; // (what an earlier try said is not left above this one's answer)
-    apply(state, { k: 'u', d: { type: 'control_request', request_id: id, request } });
+    // (`mine`: the person's pick in this pane, as against the log's copy of a request.)
+    apply(state, { k: 'u', d: { type: 'control_request', request_id: id, request, mine: true } });
     cx.notify();
     const got = await this.session.ask(request, { wait, wake: true });
     const response =
@@ -1161,6 +1201,8 @@ export default class MyClaude extends View {
     // in a word: the store keeps both.)
     if (got.model) response.model = got.model;
     if (got.code) response.error_code = got.code;
+    // (The daemon's name for this request: the log's copy of the answer is the same one.)
+    if (got.id) response.same_as = got.id;
     apply(state, { k: 'c', d: { type: 'control_response', response } });
     return got;
   }
@@ -1213,7 +1255,10 @@ export default class MyClaude extends View {
     }
     if (this.sheet) return;
     if (!e.key_char || e.modifiers?.platform || e.modifiers?.control || e.key === 'enter' || e.key === 'tab') return;
-    if (this.session.state.asks.length && /^[1-9]$/.test(e.key)) return this.asks.key(e, cx);
+    // A digit answers what Claude asks only while the keyboard is not in the box: the app
+    // hands the pane the keys typed there too, and "use v1" is not a yes.
+    if (this.session.state.asks.length && /^[1-9]$/.test(e.key) && !this.composer.hasFocus)
+      return this.asks.key(e, cx);
     cx.stop_propagation();
     // A key typed on the pane goes to the field in use: the prompt search's while it is
     // open (the draft under it is not what the person sees).
@@ -1260,15 +1305,21 @@ export default class MyClaude extends View {
     if (!img.path || img.failed || this.p.fixture) return null;
     // (Never from a row's own view: what its call starts ends with the view.)
     if (!img.fetching && !this.rows.inView) {
-      img.fetching = fetchBlob(this.session.machine, img.path).then(
-        local => {
-          img.local = local;
-          this.refreshSoon();
-        },
-        () => {
-          img.failed = true;
-        }
-      );
+      // Under the session's deadline: a read the app dropped would leave the picture
+      // "on its way" for good. One that failed is tried again at a later frame, twice.
+      img.fetching = this.session
+        .guard(fetchBlob(this.session.machine, img.path), 70000, 'reading a picture')
+        .then(
+          local => {
+            img.local = local;
+            this.refreshSoon();
+          },
+          () => {
+            img.tries = (img.tries ?? 0) + 1;
+            if (img.tries >= 3) img.failed = true;
+            else img.fetching = null;
+          }
+        );
     }
     return null;
   }

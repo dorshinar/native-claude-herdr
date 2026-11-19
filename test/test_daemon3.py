@@ -204,9 +204,15 @@ class Clock:
 
 
 class Brisk(threading.Event):
-    """A daemon's main loop looks around once a second: with this one, a hundred times."""
+    """A daemon's main loop looks around once a second: with this one a hundred times,
+    and the looks are counted."""
+
+    def __init__(self):
+        super().__init__()
+        self.looks = 0
 
     def wait(self, timeout=None):
+        self.looks += 1
         return super().wait(0.01)
 
 
@@ -214,33 +220,42 @@ class ADaemonThatDidNotRun(unittest.TestCase):
     """A daemon stops itself when nobody has read its log for a while. While the machine
     slept, or the daemon was stopped (kill -STOP, a debugger), nobody could."""
 
+    def later(self, d, seconds):
+        """The clock is that much further, and the daemon's main loop has looked around since."""
+        self.clock.ahead += seconds
+        looks = d.ending.looks
+        self.assertTrue(tb.until(lambda: d.ending.looks >= looks + 2 or d.stopping))
+
     def test_the_time_it_did_not_run_is_not_time_in_which_nobody_looked(self):
         served = tb.Served("d3k4c")
         served.d.ending = Brisk()
-        clock = Clock()
-        gone = lambda d: d.stopping or tb.notes(d, "reaped")  # noqa: E731
-        with mock.patch.object(bridge, "time", clock), served as d:
+        self.clock = Clock()
+        gone = lambda d: bool(d.stopping or tb.notes(d, "reaped"))  # noqa: E731
+        # (A resting daemon goes after a minute here, so that the test need not count thirty.)
+        with mock.patch.object(bridge, "time", self.clock), mock.patch.object(bridge, "IDLE_REAP_S", 60), served as d:
             # Two hours later by the clock, a moment later for the daemon.
-            clock.ahead += 2 * 3600
-            self.assertFalse(tb.until(lambda: gone(d), 0.3))
+            self.later(d, 2 * 3600)
+            self.assertFalse(gone(d))
             # Two days, with a question waiting: whoever opens the machine again finds it.
             d.pending["r1"], d.state = "can_use_tool", "requires_action"
-            clock.ahead += 2 * 24 * 3600
-            self.assertFalse(tb.until(lambda: gone(d), 0.3))
+            self.later(d, 2 * 24 * 3600)
+            self.assertFalse(gone(d))
             d.pending.clear()
             d.state = "idle"
-            # A reader's mark counts as it did: nothing the daemon heard for an hour, but
-            # the log was read a moment ago.
+            # While it runs the seconds count as they did. A minute and a half in which the
+            # log is read: it stays.
             seen = os.path.join(d.dir, "seen")
-            open(seen, "w").close()
-            os.utime(seen, (clock.time(), clock.time()))
-            d.last_read = clock.time() - 3600
-            self.assertFalse(tb.until(lambda: gone(d), 0.3))
-            # Unread for an hour while it ran, it stops itself as before.
-            os.utime(seen, (clock.time() - 3600, clock.time() - 3600))
-            d.last_read = clock.time() - 3600
-            self.assertTrue(tb.until(lambda: tb.notes(d, "reaped"), 5))
-            self.assertGreaterEqual(tb.notes(d, "reaped")[0]["quiet_s"], 3600)
+            for _ in range(6):
+                open(seen, "w").close()
+                os.utime(seen, (self.clock.time() + 15,) * 2)
+                self.later(d, 15)
+            self.assertFalse(gone(d))
+            # As long with nobody reading: it stops itself.
+            for _ in range(40):
+                if gone(d):
+                    break
+                self.later(d, 15)
+            self.assertEqual([note["quiet_s"] >= 60 for note in tb.notes(d, "reaped")], [True])
 
 
 class ADaemonThatDoesNotAnswer(unittest.TestCase):

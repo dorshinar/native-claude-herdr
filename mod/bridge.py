@@ -1717,8 +1717,8 @@ def turns_in(path, most=600):
                     continue  # a line a crash left half written
                 if kind == "result":
                     found.setdefault(d.get("uuid") or e.get("t"), (last, d, e.get("t")))
-                elif e.get("k") == "h" or (kind in ("assistant", "user") and not d.get("parent_tool_use_id")):
-                    last = d.get("uuid") or last
+                elif (e.get("k") == "h" or kind in ("assistant", "user")) and not d.get("parent_tool_use_id"):
+                    last = d.get("uuid") or last  # (an agent's steps are not the conversation's messages)
     except OSError:
         pass
     return list(found.values())[-most:]

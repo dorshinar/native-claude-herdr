@@ -796,6 +796,32 @@ class WhatALogThatStartsOverKeeps(unittest.TestCase):
         self.assertEqual(history(tb.log_of(d)), [x for x in COURSE if x.startswith("h ")])
         self.assertEqual(bridge.turns_in(os.path.join(d.dir, "no-such-log")), [])
 
+    def test_a_turns_end_is_read_with_the_conversations_own_message_before_it(self):
+        # (An agent's steps, live or read back from the agent's file, are not the
+        # conversation's messages; the person's message is, as Claude Code says it back.)
+        def line(n, kind, d):
+            return (json.dumps({"s": n, "t": 1000 + n, "k": kind, "d": d}, separators=(",", ":")) + "\n").encode()  # as the daemon writes them
+
+        log = os.path.join(tempfile.mkdtemp(prefix="mc-test-log-"), "events.jsonl")
+        with open(log, "wb") as f:
+            f.write(b"".join([
+                line(1, "b", {"type": "bridge"}),
+                line(2, "h", {"type": "user", "uuid": "u1"}),
+                line(3, "h", {"type": "assistant", "uuid": "a1"}),
+                line(4, "h", {"type": "assistant", "uuid": "step1", "parent_tool_use_id": "tool1"}),
+                line(5, "c", {"type": "result", "uuid": "r1", "subtype": "success"}),
+                line(6, "u", {"type": "user", "uuid": "u2", "text": "typed"}),
+                line(7, "c", {"type": "user", "uuid": "u2", "parent_tool_use_id": None, "message": {"role": "user", "content": "typed"}}),
+                line(8, "c", {"type": "stream_event", "event": {"type": "message_start"}, "uuid": "ev"}),
+                line(9, "c", {"type": "assistant", "uuid": "step2", "parent_tool_use_id": "tool2", "message": {}}),
+                line(10, "c", {"type": "system", "subtype": "status", "uuid": "st"}),
+                line(11, "c", {"type": "result", "uuid": "r2", "subtype": "error_during_execution", "is_error": True}),
+                line(12, "c", {"type": "result", "uuid": "r1", "subtype": "success"}),  # read back once more
+                line(13, "c", {"type": "result", "subtype": "success"}),  # (one without a name of its own)
+            ]))
+        self.assertEqual([(uuid, d.get("uuid"), t) for uuid, d, t in bridge.turns_in(log)], [("a1", "r1", 1005), ("u2", "r2", 1011), ("u2", None, 1013)])
+        self.assertEqual([d.get("uuid") for _, d, _ in bridge.turns_in(log, most=2)], ["r2", None])
+
     def test_the_box_names_the_model_that_wrote_the_last_answer(self):
         # A model the person chose, and since then an answer by another model (the
         # session's was overloaded for a turn): behind the history the choice read as

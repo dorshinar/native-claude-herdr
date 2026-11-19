@@ -135,6 +135,9 @@ export function drive(rows, { viewH = 500, rowH = 100, scale, collapse = false }
     bind_keys() {},
     spawn() {},
     stop_propagation() {},
+    write_to_clipboard(text) {
+      cx.clipboard = text;
+    },
     notify() {
       dirty = true;
     },

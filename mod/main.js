@@ -57,6 +57,7 @@ import {
   lastOf,
   ownBackground,
 } from './store.js';
+import { Opens, Rows } from './rowviews.js';
 import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
 import { closeSheet, openSheet, sheetTick, sheetVeil } from './sheet.js';
@@ -76,6 +77,9 @@ import { VERBS, verbFor } from './verbs.js';
 
 const MOD_NAME = 'my-claude';
 const BUDGET_MS = 22; // of a frame's time for the transcript's rows
+// Each row is drawn by a view of its own, which the kit asks again only when the row
+// changed (rowviews.js). Off: the pane describes every row at every frame, as it did.
+const ROW_VIEWS = true;
 const SCROLLBAR = 16; // px at the right edge of the scroll area that are its scrollbar
 // How often a sleeping pane in view asks whether its conversation was woken elsewhere:
 // each time is one process started on Claude's machine (two a minute at most).
@@ -106,7 +110,8 @@ export default class MyClaude extends View {
     this.perf = { apply: 0, render: 0, worst: 0, frames: 0 };
     this.p = given;
     this.key = 'mc-new';
-    this.open = new Map();
+    this.open = new Opens();
+    this.rows = new Rows(this, BUDGET_MS); // the rows' own views
     this.cache = new Map();
     this.copied = null;
     this.pos = new Scroll(); // which rows are drawn and whether the view follows the end
@@ -284,6 +289,7 @@ export default class MyClaude extends View {
   }
 
   async close(cx) {
+    this.rows.drop();
     if (!this.session) return;
     this.composer?.saveDraft();
     this.session.close();
@@ -354,6 +360,7 @@ export default class MyClaude extends View {
   changed(cx) {
     const s = this.session.state;
     this.pos.news();
+    this.rows.refresh();
     // A turn that began after the error line was said, or Claude Code started again: what
     // the line spoke of is over, and it would only be read as news of now.
     const failed = this.failed;
@@ -760,6 +767,7 @@ export default class MyClaude extends View {
   // view stays where it is.
   userScrolled() {
     this.pos.reshaped();
+    this.rows.refresh();
   }
 
   // -- commands --------------------------------------------------------------------------------
@@ -809,6 +817,7 @@ export default class MyClaude extends View {
       })),
       sheet: this.sheet?.what ?? null,
       perf: this.perf,
+      views: this.rows.report(),
       prose: this.prose,
       phase: this.session.phase,
       shown: this.pos.limit,
@@ -1243,7 +1252,8 @@ export default class MyClaude extends View {
     if (!img) return null;
     if (img.local) return img.local;
     if (!img.path || img.failed || this.p.fixture) return null;
-    if (!img.fetching) {
+    // (Never from a row's own view: what its call starts ends with the view.)
+    if (!img.fetching && !this.rows.inView) {
       img.fetching = fetchBlob(this.session.machine, img.path).then(
         local => {
           img.local = local;
@@ -1812,11 +1822,15 @@ export default class MyClaude extends View {
     const all = s.items;
     const pos = this.pos;
     const { limit, floor, until } = pos.window(all.length);
+    const views = ROW_VIEWS ? this.rows : null;
+    views?.begin(JSON.stringify(theme()));
     const view = recentRows(this, until < all.length ? all.slice(0, until) : all, {
       limit,
       budget: BUDGET_MS,
       floor,
+      views,
     });
+    views?.end(cx);
     const rows = view.elements;
     const from = view.from;
     // A frame its time cut short is given a few more: what the rows derive is kept, so the
@@ -2003,7 +2017,15 @@ export default class MyClaude extends View {
     if (end.check) this.restSoon(cx);
     // Frames are noted once the `stats` command asked for them (how the end was followed).
     if (this.trace) {
-      this.trace.push([Date.now() % 100000, drawn, end.ask ? 1 : 0, endIndex, Date.now() - began]);
+      // (The last field: ms the rows' own views drew since the frame before.)
+      this.trace.push([
+        Date.now() % 100000,
+        drawn,
+        end.ask ? 1 : 0,
+        endIndex,
+        Date.now() - began,
+        this.rows.spent(),
+      ]);
       if (this.trace.length > 60) this.trace.shift();
     }
     const queue = this.queue(t);

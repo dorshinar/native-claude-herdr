@@ -44,8 +44,12 @@ export const maker = kind =>
           },
   });
 
-const inner = value =>
-  typeof value === 'function' ? (value[ELEMENT] ?? null) : null;
+// (Not the other stand-in: a diagram draws with the app's `window`, which is a chain here
+// and gives itself back for whatever is read of it.)
+const inner = value => {
+  const el = typeof value === 'function' ? value[ELEMENT] : null;
+  return Array.isArray(el?.calls) ? el : null;
+};
 
 // The nested views a drawing holds itself (not the ones those hold), in order.
 export function entities(root) {

@@ -7,7 +7,10 @@ import './stubs/register-tree.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { context, holdClock } from './stubs/pane.mjs';
+import fs from 'node:fs';
+
+import { farSide } from './stubs/far.mjs';
+import { context, holdClock, realPane } from './stubs/pane.mjs';
 import {
   click,
   element,
@@ -550,4 +553,41 @@ test("views: what is unfolded says what was asked of it only while a row's view 
     ['open', 'a', true],
     ['open', 'b', undefined],
   ]);
+});
+
+test("views: every recorded conversation is the same drawing by the pane and by its rows' own views", async () => {
+  farSide();
+  const folder = new URL('../fixtures/', import.meta.url);
+  let rows = 0;
+  let views = 0;
+  for (const name of fs.readdirSync(folder).filter(n => n.endsWith('.jsonl'))) {
+    const { v, cx } = await realPane({ fixture: name });
+    // The pane's own drawing of every row, then the frame in which each is its view.
+    const first = cx.frame(v);
+    assert.equal(v.rows.views.size, 0, name);
+    const before = shape(first);
+    cx.elapse(0);
+    const second = cx.frame(v);
+    const held = entities(second).length;
+    assert.equal(held, v.rows.views.size, name);
+    assert.deepEqual(shape(second), before, name);
+    assert.deepEqual(texts(second), texts(first), name);
+    // Everything unfolded (Ctrl+O), in the views.
+    v.toggleDetails(cx);
+    for (let n = 0; n < 8; n += 1) {
+      cx.frame(v);
+      cx.elapse(0);
+    }
+    const open = cx.frame(v);
+    rows += v.session.state.items.length;
+    views += held;
+    // The same, drawn by a pane that has no views at all.
+    const plain = await realPane({ fixture: name });
+    plain.v.allOpen = true;
+    plain.v.rows.begin = () => {};
+    plain.v.rows.mount = () => null;
+    plain.v.rows.want = () => {};
+    assert.deepEqual(shape(open), shape(plain.cx.frame(plain.v)), `${name}, unfolded`);
+  }
+  assert.ok(rows > 300 && views > 200, `${views} views for ${rows} rows`);
 });

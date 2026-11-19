@@ -61,8 +61,11 @@ test('frames: rows that do not fit a frame get a few more frames, not four for e
   // The frame was cut short by its time: "Show earlier" stands above what it drew.
   const minute = framesIn(v, cx, 60_000);
   // (It was 96 a minute and more: every cut frame asked for four more. What is left are
-  // the frames that settle the view, and one round for the cut.)
-  assert.equal(minute <= 12, true, `${minute} frames in an idle minute`);
+  // the frames that settle the view, one round for the cut, and one frame for each step
+  // further back: the rows a frame drew are their own views in the next one and cost it
+  // nothing, so it draws the rows before them, until the window is whole.)
+  assert.equal(minute <= 24, true, `${minute} frames in an idle minute`);
+  assert.equal(v.rows.views.size, v.pos.limit, 'every row of the window was drawn');
   assert.equal(minute >= 1, true, 'a cut frame is given another go');
   // And none at all in the minute after.
   assert.equal(framesIn(v, cx, 60_000), 0, `first row drawn: ${first}`);

@@ -195,7 +195,7 @@ function statusSheet(v, t) {
         .map(task => task.description ?? task.task_type ?? task.task_id)
         .join(' · '),
     ],
-    ['Daemon', `mc-${v.slot} (hc read mc-${v.slot})`],
+    ['Helper', `mc-${v.slot} (hc read mc-${v.slot})`],
     [
       'Herdr agent',
       !v.agent.wanted

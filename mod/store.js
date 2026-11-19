@@ -2299,7 +2299,7 @@ function fromBridge(state, d, at) {
       for (const row of state.items) {
         if (row.kind !== 'bash' || !row.running) continue;
         row.running = false;
-        row.stderr = 'The daemon stopped before this command ended: what it printed is not known.';
+        row.stderr = "The pane's helper stopped before this command ended: what it printed is not known.";
         touch(row);
       }
       run.state = 'stopped';

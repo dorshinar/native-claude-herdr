@@ -2260,6 +2260,7 @@ class DaemonOps(unittest.TestCase):
         d.proc = FakeClaude()
         d.wrote = []
         d.write = d.wrote.append
+        d.env, d.env_from = dict(os.environ), "test"  # (not asked of the person's shell: nothing is started here)
         d.note_branch = lambda: None  # a look at git, off to the side
         d.state = "idle"
         d.up.set()

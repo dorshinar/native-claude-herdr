@@ -303,5 +303,336 @@ class WhoHoldsAConversation(unittest.TestCase):
             self.assertEqual(bridge.runs_claude(line), known, line)
 
 
+class TheYesIsToldOncePerDaemon(unittest.TestCase):
+    """The folder's trust is told to Claude Code in a start of its own (see vouch). Where
+    Claude Code does not keep it, or does not answer, that start is not made again by
+    the same daemon: it was one more Claude Code, and up to twenty seconds, at every
+    wake and every /clear. The conversation's own start is told, as before."""
+
+    def told(self, d):
+        """The starts that were for the trust alone."""
+        return [c for c in d.started if "--strict-mcp-config" in c.argv]
+
+    def test_a_record_that_was_not_kept_is_not_tried_again(self):
+        class Forgets(tb.Records):
+            keeps = False
+
+        d = tb.asked_first("d6d6a", Forgets)
+        here = os.path.realpath(d.cwd)
+        d.spawn(None)
+        d.handle({"op": "trust", "cwd": d.cwd})
+        self.assertEqual((len(self.told(d)), len(d.started)), (1, 2))
+        for _ in range(2):  # /clear, twice
+            self.assertTrue(d.handle({"op": "restart", "resume": False})["ok"])
+        self.assertEqual((len(self.told(d)), len(d.started)), (1, 4))
+        self.assertEqual(tb.hello(d.started[-1]).get("workspaceTrust"), {"accepted": True, "directory": here})
+        self.assertEqual(len(tb.notes(d, "error")), 1)  # "did not keep", once
+
+    def test_no_answer_is_not_waited_for_again(self):
+        class Silent(tb.Records):
+            answers = False
+
+        d = tb.asked_first("d6d6b", Silent)
+        here = os.path.realpath(d.cwd)
+        d.spawn(None)
+        with mock.patch.object(bridge, "VOUCH_S", 0.05):
+            d.handle({"op": "trust", "cwd": d.cwd})
+            self.assertTrue(d.handle({"op": "restart", "resume": False})["ok"])
+        self.assertEqual((len(self.told(d)), len(d.started)), (1, 3))
+        self.assertEqual(tb.hello(d.started[-1]).get("workspaceTrust"), {"accepted": True, "directory": here})
+
+    def test_the_daemon_that_comes_next_tries_once_more(self):
+        class Forgets(tb.Records):
+            keeps = False
+
+        d = tb.asked_first("d6d6c", Forgets)
+        d.spawn(None)
+        d.handle({"op": "trust", "cwd": d.cwd})
+        d.lock.close()
+        again = tb.asked_first(tb.a_daemon("d6d6c", cwd=d.cwd, trusted=False), Forgets)
+        again.env = dict(again.env, CLAUDE_CONFIG_DIR=d.env["CLAUDE_CONFIG_DIR"])
+        again.spawn(None)
+        self.assertEqual((len(self.told(again)), len(again.started)), (1, 2))
+
+
+class WhatElseHasTheConversation(unittest.TestCase):
+    """A conversation that a Claude Code no terminal shows still works on (another slot's
+    daemon did not end it, or was killed over it): nothing is started beside it, and
+    the person is told what to do about it. It did not go to a terminal."""
+
+    def test_the_words_say_how_to_end_it_and_the_slot_does_not_say_terminal(self):
+        session = "sess-d6w10-%d" % os.getpid()
+        other = tb.a_process(*tb.CLAUDES, "--resume", session)
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        tb.transcript(session, cwd, [tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1")])
+        d = tb.a_daemon("d6w10", cwd=cwd, resume=session)
+        self.assertIs(d.spawn(d.session_id), False)
+        words = ("another Claude Code (pid %d on Claude's machine) still works on this conversation: "
+                 "`kill %d` there, then send that again" % (other.pid, other.pid))
+        self.assertEqual((d.started, d.elsewhere, [n["text"] for n in tb.notes(d, "error")]), ([], words, [words]))
+        self.assertEqual(d.handle({"op": "user", "text": "hello", "uuid": "m1"}), {"ok": False, "error": words})
+        # The pane takes "terminal" for "went on in a terminal", and says so.
+        self.assertEqual((d.meta()["handed_off"], tb.notes(d, "handed_off")), ("another Claude Code", []))
+        # A terminal's is said as before.
+        other.kill()
+        other.wait()
+        terminal = tb.a_process("claude", "--resume", session)
+        self.addCleanup(terminal.wait)
+        self.addCleanup(terminal.kill)
+        self.assertFalse(d.handle({"op": "user", "text": "hello", "uuid": "m1"})["ok"])
+        self.assertEqual((d.meta()["handed_off"], len(tb.notes(d, "handed_off"))), ("terminal", 1))
+        # Once nobody has it, the slot says nothing of the kind.
+        terminal.kill()
+        terminal.wait()
+        self.assertTrue(d.handle({"op": "user", "text": "hello", "uuid": "m1"})["ok"])
+        self.assertIsNone(d.meta()["handed_off"])
+
+
+class AMessageTheDaemonCouldNotRead(unittest.TestCase):
+    def test_it_is_said_in_plain_words_and_the_next_one_is_read(self):
+        d, claude = tb.running("d6w7")
+        real, seen = d.on_message, []
+
+        def reads(message):
+            if message.get("type") == "odd":
+                raise ValueError("no such thing")
+            seen.append(message)
+            return real(message)
+
+        d.on_message = reads
+        claude.says({"type": "odd"})
+        claude.says({"type": "system", "subtype": "status", "status": None})
+        self.assertTrue(tb.until(lambda: seen))
+        self.assertEqual([n["text"] for n in tb.notes(d, "error")],
+                         ["a message from Claude Code could not be read (ValueError('no such thing')); the rest goes on"])
+
+
+class ShellThatNamesAFolder(tb.Shell):
+    """The person's shell, whose start-up says where Claude Code keeps its files
+    (CLAUDE_CONFIG_DIR is set nowhere else): it answers when the test lets it."""
+
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+        self.times = 0
+
+    def login_env(self, timeout=15):
+        self.times += 1
+        self.asked.set()
+        self.go.wait(20)
+        return {"PATH": os.environ.get("PATH", ""), "CLAUDE_CONFIG_DIR": self.config, "MC_SHELL_SAYS": "the shell's"}, "a test's shell"
+
+
+def kept_in(config, session, cwd):
+    """A conversation of that folder where a Claude Code with that config folder keeps it."""
+    folder = os.path.join(bridge.projects_root({"CLAUDE_CONFIG_DIR": config}), bridge.project_slug(cwd))
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, session + ".jsonl"), "w") as f:
+        for e in (tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1"), tb.said_by("user", "u2", "a1")):
+            f.write(json.dumps(e) + "\n")
+
+
+def starting(case, slot, **opts):
+    """A daemon whose first start is under way: the shell has been asked, and has not
+    answered. A conversation "sess-<slot>" is kept where that shell says."""
+    config = tempfile.mkdtemp(prefix="mc-test-config-")
+    cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+    kept_in(config, "sess-" + slot, cwd)
+    d = tb.a_daemon(slot, cwd=cwd, **opts)
+    d.env = None
+    shell = ShellThatNamesAFolder(config)
+    case.addCleanup(shell.__exit__)
+    shell.__enter__()
+    first = tb.apart(lambda: d.spawn(d.session_id))
+    case.addCleanup(first)
+    case.assertTrue(shell.asked.wait(10))
+    return d, shell
+
+
+class TheShellIsAskedBeforeAnythingIsLookedUp(unittest.TestCase):
+    """Where Claude Code keeps its conversations is the shell's to say, and the first
+    start asks the shell, which takes seconds. A command that came meanwhile looked the
+    conversation up in the daemon's own environment: "/resume" in a pane that slept said
+    "there is no conversation…", a rewind "that message is not in the file yet"."""
+
+    def asleep(self, slot, **opts):
+        return starting(self, slot, **opts)
+
+    def test_a_conversation_to_go_on_with_is_found_once_the_shell_has_answered(self):
+        d, shell = self.asleep("d6d5a")
+        asked = tb.apart(lambda: d.handle({"op": "restart", "resume": "sess-d6d5a", "reason": "resume"}),
+                         lambda: d.handle({"op": "restart", "resume": "sess-nowhere", "reason": "resume"}))
+        shell.go.set()
+        found, missing = asked()
+        self.assertEqual((found["ok"], d.session_id, shell.times), (True, "sess-d6d5a", 1))
+        self.assertEqual(missing, {"ok": False, "error": "there is no conversation sess-nowhere on Claude's machine: nothing was changed"})
+        self.assertEqual(tb.flag(d.started[-1].argv, "--resume"), "sess-d6d5a")
+
+    def test_a_rewind_finds_the_message_once_the_shell_has_answered(self):
+        d, shell = self.asleep("d6d5b", resume="sess-d6d5b")
+        asked = tb.apart(lambda: d.handle({"op": "rewind", "uuid": "u2", "conversation": True}))
+        shell.go.set()
+        self.assertEqual(asked(), [{"ok": True}])
+        self.assertEqual((tb.notes(d, "reset")[-1]["at"], shell.times), ("a1", 1))
+
+    def test_the_slots_state_is_said_at_once_all_the_same(self):
+        # (`status` is asked by every pane that connects, and by `ensure`, which takes a
+        # daemon that does not answer for hung.)
+        d, shell = self.asleep("d6d5c", env={"MC_PANE_SAYS": "the pane's"})
+        meta = d.handle({"op": "status"})["meta"]
+        self.assertEqual((meta["slot"], shell.go.is_set(), shell.times), ("d6d5c", False, 1))
+        shell.go.set()
+        self.assertTrue(d.up.wait(10))
+        self.assertEqual(d.meta()["config_dir"], shell.config)
+
+
+def shell_says(**more):
+    """bridge.login_env as a shell that answers at once, with these besides."""
+    env = dict({"PATH": os.environ.get("PATH", ""), "CLAUDE_CONFIG_DIR": tb.CLAUDE_HOME, "MC_SHELL_SAYS": "the shell's"}, **more)
+    return mock.patch.object(bridge, "login_env", lambda timeout=15: (dict(env), "a test's shell"))
+
+
+class TheEnvironmentClaudeCodeRunsIn(unittest.TestCase):
+    """The person's shell's, asked once by whoever needs it first; what the daemon runs
+    for the conversation runs in it (test_rest4.py: WhatRunsBesideClaudeCode)."""
+
+    def test_claude_code_is_looked_for_where_the_shell_would_find_it(self):
+        folder = tempfile.mkdtemp(prefix="mc-test-bin-")
+        claude = os.path.join(folder, "claude")
+        with open(claude, "w") as f:
+            f.write("#!/bin/sh\n")
+        os.chmod(claude, 0o755)
+        d = tb.asked_first("d6h5a")
+        d.env = dict(d.env, PATH=folder)
+        with mock.patch.dict(os.environ, {"PATH": "/nowhere"}):
+            os.environ.pop("MY_CLAUDE_BIN", None)
+            self.assertEqual(d.argv(None)[0], claude)
+            d.spawn(None)
+            d.handle({"op": "trust", "cwd": d.cwd})
+        # The start that tells of the folder's trust, and the conversation's own.
+        told, conversation = d.started
+        self.assertEqual((told.argv[0], conversation.argv[0], tb.notes(d, "spawn")[-1]["claude"]), (claude, claude, claude))
+
+    def test_a_path_the_panes_options_name_is_where_claude_code_is_looked_for(self):
+        # (It runs with that PATH: found as a shell with that environment would find it.)
+        folder = tempfile.mkdtemp(prefix="mc-test-bin-")
+        claude = os.path.join(folder, "claude")
+        with open(claude, "w") as f:
+            f.write("#!/bin/sh\n")
+        os.chmod(claude, 0o755)
+        d = tb.a_daemon("d6h5g", env={"PATH": folder})
+        with mock.patch.dict(os.environ):
+            os.environ.pop("MY_CLAUDE_BIN", None)
+            self.assertEqual(d.argv(None)[0], claude)
+
+    def test_claude_code_itself_gets_what_the_shell_says_and_what_the_panes_options_name(self):
+        d = tb.a_daemon("d6h5e", env={"MC_PANE_SAYS": "the pane's"})
+        d.env = dict(d.env, MC_SHELL_SAYS="the shell's")
+        given, launch = [], d.launch
+        d.launch = lambda argv, env: given.append(env) or launch(argv, env)
+        d.spawn(None)
+        self.assertEqual([given[-1].get(k) for k in ("MC_PANE_SAYS", "MC_SHELL_SAYS")], ["the pane's", "the shell's"])
+
+    def test_the_log_says_where_the_environment_came_from(self):
+        d = tb.a_daemon("d6h5b")
+        d.env = None
+        with shell_says():
+            d.spawn(None)
+        self.assertEqual((tb.notes(d, "spawn")[-1]["env_from"], d.env_from, d.env["MC_SHELL_SAYS"]), ("a test's shell",) * 2 + ("the shell's",))
+
+    def test_what_comes_while_the_first_start_asks_the_shell_runs_in_the_shells_environment_too(self):
+        # A "!" command and the status line, sent the moment the socket is there.
+        d, shell = starting(self, "d6h5c")
+        d.settings_known, d.status_line = True, {"type": "command", "command": 'printf %s "$MC_SHELL_SAYS"'}
+        early = tb.apart(lambda: d.run_shell({"command": 'printf %s "$MC_SHELL_SAYS"', "uuid": "sh1"}), lambda: d.run_status_line({}))
+        self.assertFalse(tb.until(lambda: tb.notes(d, "bash_done") or tb.notes(d, "statusline"), 0.2))  # they wait for it
+        shell.go.set()
+        early()
+        self.assertEqual((tb.notes(d, "bash_done")[-1]["stdout"], tb.notes(d, "statusline")[-1]["text"]), ("the shell's", "the shell's"))
+        self.assertEqual(shell.times, 1)  # asked once, for all three
+
+    def test_the_status_line_before_any_start_asks_the_shell_itself(self):
+        d = tb.a_daemon("d6h5d")
+        d.env = None
+        d.settings_known, d.status_line = True, {"type": "command", "command": 'printf %s "$MC_SHELL_SAYS"'}
+        with shell_says():
+            d.run_status_line({})
+        self.assertEqual(tb.notes(d, "statusline")[-1]["text"], "the shell's")
+
+
+class WhatTheDaemonKnowsOfOneProcess(unittest.TestCase):
+    """What the daemon knows of a Claude Code process is as new at every start: nothing
+    of the process before is taken for the next one's."""
+
+    # Each with something a process before could have left in it.
+    LEFT = {"capabilities": ("interrupt_send_now_v1",), "pending": {"q1": "can_use_tool"}, "defaulted": "auto", "exit": {"code": 1},
+            "branch": "main", "background": 2, "scheduled": True, "asked": {"q1": {"command": "ls"}}, "elsewhere": "in a terminal",
+            "held_by": "terminal", "at_rest": True, "tells_state": True, "said": [("u1", {"type": "x"}, 1)], "said_since_model": True,
+            "state": "requires_action"}
+
+    def started(self, d, resume=None):
+        """What the daemon held at the moment it started the next Claude Code."""
+        held, launch = {}, d.launch
+
+        def at_launch(argv, env):
+            held.update({name: getattr(d, name) for name in self.LEFT}, sent=dict(d.sent), up=d.up.is_set(), fresh=d.fresh)
+            return launch(argv, env)
+
+        d.launch = at_launch
+        d.spawn(resume)
+        d.launch = launch
+        return held
+
+    def test_a_daemon_that_was_just_made_knows_nothing_of_any(self):
+        d = tb.a_daemon("d6h8a")
+        self.assertEqual({name: getattr(d, name) for name in self.LEFT},
+                         dict({name: None for name in ("defaulted", "exit", "branch", "elsewhere", "held_by")}, capabilities=(), pending={},
+                              background=0, scheduled=False, asked={}, at_rest=False, tells_state=False, said=[], said_since_model=False,
+                              state="starting"))
+        self.assertEqual((d.spawns, d.sent, d.up.is_set(), d.fresh), (0, {}, False, False))
+
+    def test_every_start_begins_as_a_daemon_that_was_just_made(self):
+        new = tb.a_daemon("d6h8b")
+        d = tb.a_daemon("d6h8c")
+        for name, value in self.LEFT.items():
+            setattr(d, name, value)
+        d.up.set()
+        waiting = bridge.Sent(None, False)  # a request the process before never answered, and somebody waits for
+        d.sent = {"mc-0-1": waiting}
+        held = self.started(d)
+        self.assertEqual({name: held[name] for name in self.LEFT}, {name: getattr(new, name) for name in self.LEFT})
+        self.assertEqual((held["sent"], waiting.answered.is_set(), held["up"], held["fresh"]), ({}, True, False, True))
+        # The requests it is sent are named for it: the second Claude Code's, mc-2-….
+        self.assertEqual((d.spawns, d.started[-1].asked("initialize")[0]["request_id"][:5]), (1, "mc-1-"))
+        d.handle({"op": "restart", "resume": False})
+        self.assertEqual((d.spawns, d.started[-1].asked("initialize")[0]["request_id"][:5]), (2, "mc-2-"))
+
+    def test_a_conversation_picked_up_again_is_not_new_to_the_pane(self):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        tb.transcript("sess-d6h8d", cwd, [tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1")])
+        d = tb.a_daemon("d6h8d", cwd=cwd, resume="sess-d6h8d")
+        self.assertEqual(self.started(d, "sess-d6h8d")["fresh"], False)
+
+
+class ACommandOfThePersonWhileClaudeCodeStarts(unittest.TestCase):
+    """A "!" line sent to a pane that sleeps wakes its daemon and reaches it while Claude
+    Code is being started. (Seen in the sandbox: "!echo" typed right after /exit stood
+    above the conversation, which the new daemon read back after it.)"""
+
+    def test_its_row_stands_after_the_conversation_that_is_read_back(self):
+        d, shell = starting(self, "d6sh", resume="sess-d6sh")
+        early = tb.apart(lambda: d.run_shell({"command": "echo now", "uuid": "sh1"}))
+        self.assertFalse(tb.until(lambda: [e for e in tb.log_of(d) if e["d"].get("type") == "bash"], 0.2))
+        shell.go.set()
+        early()
+        order = [e["d"]["type"] for e in tb.log_of(d) if e["d"].get("type") in ("history_end", "spawn", "bash", "bash_done")]
+        self.assertEqual(order, ["history_end", "spawn", "bash", "bash_done"])
+        # Claude Code, which runs by then, is told of it.
+        self.assertTrue(tb.until(lambda: [m for m in d.started[-1].got if "<bash-stdout>now" in str(m)]))
+        self.assertEqual(tb.notes(d, "error"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

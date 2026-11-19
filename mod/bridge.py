@@ -2103,8 +2103,8 @@ class Daemon:
         self.log = Log(os.path.join(self.dir, "events.jsonl"), os.path.join(self.dir, "blobs"))
         # What the daemon before this one says it left: looked at once, at the first start.
         self.left = read_json(os.path.join(self.dir, "meta.json"), {}) or {}
-        self.elsewhere = None  # why Claude Code was not started: the conversation is open in a terminal
         self.said_unkept = False  # the pane was told that Claude Code did not keep the folder's trust
+        self.vouched = set()  # the folders whose trust this daemon told Claude Code in a start for that alone (see vouch)
         self.adopts = False  # what this daemon's descendants leave behind is handed to it (see adopt_orphans)
         self.ended_before = set()  # children that were over at the last look, and not collected
         self.proc = None
@@ -2117,8 +2117,6 @@ class Daemon:
         self.model = None
         self.mode = None
         self.title = None
-        self.state = "starting"
-        self.pending = {}  # request_id -> subtype, for requests Claude is waiting on
         self.sent = {}  # request_id -> Sent, for requests of the daemon that Claude has not answered
         self.rid = 0
         self.deltas = {}  # (parent, index, kind) -> [template, text]
@@ -2130,7 +2128,6 @@ class Daemon:
         self.detached_at = None
         self.started_at = now_ms()
         self.stopping = False
-        self.exit = None
         self.spawns = 0
         self.worktree_next = opts.pop("worktree", None)  # one new conversation in a worktree
         self.ask_where = False
@@ -2138,20 +2135,14 @@ class Daemon:
         self.status_line = None  # the person's statusLine setting, once the settings were read
         self.status_text = None
         self.status_lock = threading.Lock()
-        self.branch = None
         self.said_last = False  # "bridge_exit" is written: nothing is noted after it
         self.status_waiting = None  # asked for before the settings were known
         self.settings_known = False
         self.up = threading.Event()  # set once claude was started, or could not be
-        self.busy_since = None
-        self.background = 0
-        self.env = None
+        self.env = None  # the person's shell's environment, once it was asked: ran_in asks, and nothing else reads it
         self.env_from = None
-        self.defaulted = None  # a mode the daemon itself asked for, until Claude Code confirms it
+        self.env_lock = threading.Lock()  # one asks the shell, and whoever needs its answer meanwhile waits for it
         self.written = []  # uuids of the person's messages handed to Claude Code (the last 200)
-        self.capabilities = ()  # what this Claude Code said it can do (system/init), once a turn began
-        self.asked = {}  # request id -> the whole input of a permission request
-        self.scheduled = False  # the session has a schedule or a loop: it wakes by itself
         self.wants_trust = None  # what to start once the folder is trusted (a session id, or True)
         self.trust_held = None  # a folder the person said yes to that is not kept beyond this daemon (home)
         self.goes_to = None  # where the conversation is to go on, said by the command that stops this daemon ("terminal")
@@ -2161,11 +2152,29 @@ class Daemon:
         self.serving = set()  # the threads that are answering a command right now
         self.reported = None
         self.shells = set()  # the threads that run a "!" command of the person right now
-        self.at_rest = False  # Claude Code said that it is idle, and nothing began since
-        self.tells_state = False  # this Claude Code says itself when it works and when it rests
         self.last_said = None  # the uuid of the conversation's last message that the log has
         # (self.turns, above: how each turn ended and the notes no file has, as (the
         # message it came after, the line, when).)
+        self.fresh_process()
+
+    def fresh_process(self):
+        """What the daemon knows of one Claude Code process, as it stands before that
+        process has said a word: so when the daemon is made, and again at every start.
+        (The one list of these: there were two, and a field in one only is how a new
+        Claude Code is taken to know what the one before said.)"""
+        self.state = "starting"
+        self.exit = None
+        self.pending = {}  # request_id -> subtype, for requests Claude is waiting on
+        self.asked = {}  # request id -> the whole input of a permission request
+        self.capabilities = ()  # what this Claude Code said it can do (system/init), once a turn began
+        self.defaulted = None  # a mode the daemon itself asked for, until Claude Code confirms it
+        self.branch = None  # noted again: the pane starts over with each start
+        self.background = 0  # background work is one process's: a new one has none
+        self.scheduled = False  # the session has a schedule or a loop: it wakes by itself
+        self.elsewhere = None  # why Claude Code was not started: the conversation is open in a terminal
+        self.held_by = None  # …and what has it open there: "terminal", or "another Claude Code" (one no terminal shows)
+        self.at_rest = False  # Claude Code said that it is idle, and nothing began since
+        self.tells_state = False  # this Claude Code says itself when it works and when it rests
         # What this Claude Code said of how it stands that makes a row where it is said:
         # the last word on each usage limit and on the goal, as (the message it came
         # after, the line, when). A new Claude Code says its own.
@@ -2202,11 +2211,13 @@ class Daemon:
             "state": self.state, "pending": list(self.pending.keys()), "started_at": self.started_at,
             "size": self.log.size, "seq": self.log.seq, "exit": self.exit, "opts": self.opts,
             "background": self.background, "scheduled": self.scheduled,
-            "handed_off": self.handed_off or ("terminal" if self.elsewhere else None),
+            # Where the conversation is instead of here: "terminal" is the pane's word for
+            # "it went on in a terminal" (a Claude Code no terminal shows is none).
+            "handed_off": self.handed_off or self.held_by,
             "stopping": self.stopping,
             # Where this conversation's Claude Code keeps its files, when its environment
             # names a folder: for the short commands the pane runs (see slot_env).
-            "config_dir": self.ran_in().get("CLAUDE_CONFIG_DIR") or None,
+            "config_dir": self.ran_in(ask=False).get("CLAUDE_CONFIG_DIR") or None,
             "file": os.path.abspath(__file__),
         }
 
@@ -2229,7 +2240,7 @@ class Daemon:
     def argv(self, resume):
         o = self.opts
         argv = [
-            find_claude_in(self.env or os.environ), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+            find_claude_in(self.ran_in()), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--include-partial-messages", "--replay-user-messages", "--include-hook-events",
             "--forward-subagent-text", "--permission-prompt-tool", "stdio", "--enable-auth-status",
         ]
@@ -2286,26 +2297,10 @@ class Daemon:
         nothing was started and whoever asked must be told: the daemon is being stopped,
         or the conversation is open somewhere else (`elsewhere` then says where)."""
         self.spawns += 1
-        self.capabilities = ()
-        self.pending.clear()
         self.unanswered()
-        self.defaulted = None
-        self.state = "starting"
+        self.fresh_process()
         self.up.clear()
-        self.exit = None
-        self.branch = None  # noted again: the pane starts over with each start
-        self.background = 0  # background work is one process's: a new one has none
-        self.scheduled = False
-        self.asked = {}
-        self.elsewhere = None
         self.fresh = not resume  # its file, once there, holds nothing the pane has seen
-        self.at_rest = False
-        self.tells_state = False
-        self.said = []
-        self.said_since_model = False
-        if self.env is None:
-            self.env, self.env_from = login_env()
-            self.say("environment from %s, PATH has %d entries" % (self.env_from, len(self.env.get("PATH", "").split(":"))))
         # A folder nobody has trusted yet: Claude Code is not started in it (it would read
         # and may run the project's hooks and status line) until the person says so.
         # `root`: the repository the folder is in, for the question to name.
@@ -2338,10 +2333,13 @@ class Daemon:
                 # own `claude --resume`): said as a hand-over, which the pane knows.
                 pid, args = held
                 if headless(args):
-                    self.elsewhere = "another Claude Code (pid %d) still works on this conversation: end it first" % pid
+                    self.elsewhere = ("another Claude Code (pid %d on Claude's machine) still works on this conversation: "
+                                      "`kill %d` there, then send that again" % (pid, pid))
+                    self.held_by = "another Claude Code"
                     self.note("error", text=self.elsewhere)
                 else:
                     self.elsewhere = "this conversation is open in a terminal (claude, pid %d): quit Claude Code there, then send that again" % pid
+                    self.held_by = "terminal"
                     self.note("handed_off", to="terminal", session_id=resume, pid=pid)
                 self.say(self.elsewhere)
                 self.state = "stopped"
@@ -2360,10 +2358,14 @@ class Daemon:
         # Claude Code says when a turn starts and ends, whoever started it (a schedule, a
         # watch, a task that finished): the daemon must not take such a turn for idleness.
         env.setdefault("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1")
-        if trusted != "claude" and not above_home(os.path.realpath(self.cwd)) and not self.stopping:
+        if trusted != "claude" and trusted not in self.vouched and not above_home(os.path.realpath(self.cwd)) and not self.stopping:
             # The yes was given at the pane's question and Claude Code's own record does
             # not have it: told first, in a start for that alone (see vouch). Its record
-            # then has it, and the conversation's own start is told nothing.
+            # then has it, and the conversation's own start is told nothing. Once for a
+            # daemon, whatever came of it: where Claude Code does not keep the yes, or
+            # does not answer, that was one more Claude Code and up to VOUCH_S at every
+            # wake and every /clear. (The conversation's own start is told below.)
+            self.vouched.add(trusted)
             kept = self.vouch(trusted, env)
             if kept:
                 trusted = trusted_by(self.cwd, self.ran_in(), self.trust_held) or trusted
@@ -2560,15 +2562,29 @@ class Daemon:
         for one in sent.values():
             one.answered.set()
 
-    def ran_in(self):
-        """The environment Claude Code runs in: the person's shell's (the daemon's own
-        until the shell was asked), and what the pane's options add to it. Whatever the
-        daemon runs beside Claude Code for the conversation runs in it too (a "!"
-        command, the status line, git asked for the branch): a command that saw the
-        shell's alone read another config folder and another PATH than Claude Code's
-        own tools do. A copy each time: what one of them is given besides (Claude Code
-        its own switches, see start; git its guards, see git_env) stays with that one,
-        and the pane's options are never written into the shell's environment."""
+    def ran_in(self, ask=True):
+        """The environment Claude Code runs in: the person's shell's, and what the pane's
+        options add to it. Whatever the daemon runs beside Claude Code for the
+        conversation runs in it too (a "!" command, the status line, git asked for the
+        branch): a command that saw the shell's alone read another config folder and
+        another PATH than Claude Code's own tools do. A copy each time: what one of them
+        is given besides (Claude Code its own switches, see start; git its guards, see
+        git_env) stays with that one, and the pane's options are never written into the
+        shell's environment.
+
+        The shell is asked here, once, by whoever needs its environment first: a start,
+        or what comes while the first start is under way (a conversation to look up, a
+        "!" command, the status line). Whoever comes meanwhile waits for the answer.
+        Looked up in the daemon's own environment, a conversation was "not there" where
+        only the shell's start-up says in which folder Claude Code keeps them.
+        `ask=False`: as far as it is known, the daemon's own until then: for the slot's
+        state, which every `status` reads and which must be said at once."""
+        if ask and self.env is None:
+            with self.env_lock:
+                if self.env is None:
+                    env, self.env_from = login_env()
+                    self.env = env
+                    self.say("environment from %s, PATH has %d entries" % (self.env_from, len(env.get("PATH", "").split(":"))))
         return dict(os.environ if self.env is None else self.env, **{str(k): str(v) for k, v in (self.opts.get("env") or {}).items()})
 
     def transcript(self, session_id):
@@ -2974,7 +2990,7 @@ class Daemon:
             except Shut:
                 pass  # what it made the daemon ask next has nowhere to go: Claude Code is being ended
             except Exception as e:
-                self.note("error", text="bridge failed on a message: %r" % (e,))
+                self.note("error", text="a message from Claude Code could not be read (%r); the rest goes on" % (e,))
         code = proc.wait()
         self.flush_deltas()
         if proc is self.proc:
@@ -3380,8 +3396,6 @@ class Daemon:
             data.setdefault("workspace", {"current_dir": self.cwd, "project_dir": self.cwd})
             if self.session_id and "transcript_path" not in data:
                 data["transcript_path"] = self.transcript(self.session_id) or ""
-            if self.env is None:
-                self.env, self.env_from = login_env()
             # (As Claude Code runs it: a status line that reads Claude Code's files looks
             # where its environment says they are.)
             done = subprocess.run(command, shell=True, input=json.dumps(data).encode("utf-8"), stdout=subprocess.PIPE,
@@ -3401,6 +3415,12 @@ class Daemon:
         """A "!" command of the person: run here, shown in the pane, and told to Claude as
         the terminal does (bash-input / bash-stdout messages that start no turn)."""
         command = cmd.get("command") or ""
+        # One that comes while Claude Code is being started (sent to a pane that slept,
+        # it wakes the daemon and is the first thing to reach it) waits for the start, as
+        # a message does (see write): its row stood before the conversation, which is
+        # read back first.
+        if self.state == "starting" and not self.up.is_set():
+            self.up.wait(45)
         uid = cmd.get("uuid") or hashlib.sha1(("%s%s" % (command, time.time())).encode()).hexdigest()[:32]
         out_id = hashlib.sha1((uid + ":out").encode()).hexdigest()
         out_uuid = "%s-%s-4%s-8%s-%s" % (out_id[:8], out_id[8:12], out_id[13:16], out_id[17:20], out_id[20:32])
@@ -3416,8 +3436,6 @@ class Daemon:
     def shell(self, cmd, command, uid, out_uuid):
         self.log.append("u", {"type": "bash", "uuid": uid, "out": out_uuid, "command": command})
         started = time.time()
-        if self.env is None:
-            self.env, self.env_from = login_env()
         env = self.ran_in()
         try:
             res = subprocess.run([env.get("SHELL") or user_shell(), "-c", command], cwd=self.cwd, env=env, stdin=subprocess.DEVNULL,
@@ -3452,7 +3470,10 @@ class Daemon:
             return self.user_message(cmd)
         # A daemon that is ending starts nothing more: not Claude Code, and no command of
         # the person either (its end would be written behind the daemon's last word, or
-        # the daemon would end under it).
+        # the daemon would end under it). Said here, at once, before anything is looked
+        # up (a look-up may wait for the shell's answer, a rewind asks Claude Code for
+        # the files first); `starts` says the same to a message, and to whatever waited
+        # out a start while the stop came.
         if self.stopping and op in ("bash", "restart", "rewind", "trust"):
             return {"ok": False, "error": GOING}
         if op == "bash":

@@ -151,6 +151,15 @@ test('…one that does not end is still running here: no terminal beside it', as
   assert.equal(far.ran().filter(call => call === 'status t').length, 8);
 });
 
+test("an answer of the sender's that cannot be read is said in the pane's words", async () => {
+  farSide();
+  globalThis.__exec = async () => ({ code: 0, stdout: 'Traceback (most recent call last)', stderr: '' });
+  const s = new Session({ slot: 't', machine: null, cwd: '/w' });
+  await assert.rejects(() => s.send({ op: 'status' }, 1000, { revive: false }), {
+    message: "the pane's helper answered something unexpected: Traceback (most recent call last)",
+  });
+});
+
 test('a daemon of this build that says Claude Code still runs is believed at once', async () => {
   const far = farSide({ ops: { stop: { ok: true, gone: false, session_id: 'S' } } });
   const s = new Session({ slot: 't', machine: null, cwd: '/w' });

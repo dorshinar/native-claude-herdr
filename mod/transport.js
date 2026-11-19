@@ -186,7 +186,7 @@ export async function sendTo(machine, slot, cmd, { timeout = 30000, waitSock = 0
   try {
     return JSON.parse(result.stdout);
   } catch {
-    throw new Error(`the daemon answered something else: ${result.stdout.slice(0, 200)}`);
+    throw new Error(`the pane's helper answered something unexpected: ${result.stdout.slice(0, 200)}`);
   }
 }
 

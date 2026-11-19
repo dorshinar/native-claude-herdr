@@ -3078,7 +3078,7 @@ class WhatTheLogKeeps(unittest.TestCase):
 # connects to the daemon's socket a moment later. Then the left one ends, and the
 # daemon collects it. Arguments: the mod folder, "adopt" or "plain", the socket's path.
 LEFT_BEHIND = ("import os,socket,sys,time\n"
-               "time.sleep(0.3)\n"  # the shell that started it returned at once
+               "time.sleep(0.15)\n"  # the shell that started it returned at once
                "s=socket.socket(socket.AF_UNIX)\ns.connect(sys.argv[-1])\ns.sendall(b'x')\ns.recv(1)\n")
 RUNS_AND_RETURNS = ("import subprocess,sys,time\n"
                     "subprocess.Popen(['sh','-c','(\"$0\" -I -S -c \"$1\" \"$2\") & exit 0',sys.executable,%r,sys.argv[-1]],start_new_session=True).wait()\n"

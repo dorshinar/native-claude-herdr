@@ -171,6 +171,9 @@ class ALoopsWakeUpThatWentWithItsClaudeCode(unittest.TestCase):
         d.started[-1].end(0)
         self.assertTrue(tb.until(lambda: d.state == "exited"))
         self.assertEqual(lost(d)[-1], {"due": later, "prompt": None})
+        # (Whatever a call's block holds, on the wire or in a file: none is no error.)
+        self.assertEqual([bridge.loop_command(block) for block in ({}, {"input": None}, {"input": ["/loop x"]}, {"input": {}}, {"input": {"prompt": ""}},
+                                                                    {"input": {"prompt": 5}}, {"input": {"prompt": "/loop x"}})], [None] * 6 + ["/loop x"])
 
     def test_the_wake_up_listed_among_the_schedules_is_still_the_loops(self):
         # (2.1.328: the answer to CronList has the loop's next wake-up as a job under a
@@ -300,8 +303,13 @@ class ALoopsWakeUpTheFileLeavesSet(unittest.TestCase):
             d = self.picked_up("d10v1o%d" % len(tb.MADE), self.after(kept, "assistant", "a9", written))
             self.assertEqual(len(lost(d)), said, name)
 
-    def test_a_new_conversation_and_a_copy_of_the_moment(self):
-        # A start on no conversation reads no file.
+    def test_a_last_message_that_names_no_time_is_not_taken_for_a_later_one(self):
+        # (Nothing says that the conversation went on past the wake-up: the loop's end is said.)
+        now = bridge.now_ms()
+        kept = t8.Kept().call("toolu_w1", "ScheduleWakeup", {"scheduledFor": now - 60 * MIN}, now - 80 * MIN, prompt="/loop check").said(1)
+        self.assertEqual([one["due"] for one in lost(self.picked_up("d10v1q", kept))], [now - 60 * MIN])
+
+    def test_a_start_on_no_conversation_reads_no_file(self):
         d, _ = tb.running("d10v1p")
         self.assertEqual(lost(d), [])
 

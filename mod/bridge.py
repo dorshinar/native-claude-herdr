@@ -742,7 +742,7 @@ def schedule_word(e, content, calls):
 def loop_command(block):
     """The command a loop comes again with, as its ScheduleWakeup call names it (`prompt`:
     the person's "/loop …" line, by the loop's own instructions), or None."""
-    prompt = (block.get("input") or {}).get("prompt") if isinstance(block.get("input"), dict) else None
+    prompt = block["input"].get("prompt") if isinstance(block.get("input"), dict) else None
     return prompt if isinstance(prompt, str) and prompt else None
 
 
@@ -751,7 +751,8 @@ def loop_left(pending, tool, result, prompt):
     schedule_word): (the time it is set for, the loop's command), or None. `pending`:
     how it stood before. The rules are Daemon.schedule_said's and Daemon.woke's, for a
     file read in order: a wake-up that came is over, and so is the loop unless its turn
-    set another; an answer that is no such thing (the call failed) changes nothing."""
+    set another; an answer that is no such thing (the call failed) changes nothing.
+    (Nor does a list of the schedules: the wake-up is in it under a number of its own.)"""
     if tool == "woke":
         return None
     if not isinstance(result, dict):

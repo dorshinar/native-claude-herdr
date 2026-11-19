@@ -119,6 +119,20 @@ class TheContextIsAskedAtATurnOfClaudes(unittest.TestCase):
         talk.turn()
         self.assertEqual(len(claude.asked("get_context_usage")), before + 1)
 
+    def test_a_compaction_is_no_turn_of_claudes_and_asks_all_the_same(self):
+        # (/compact ends with a `result` of no turn, and the context is another after it.)
+        talk = t4.Talk("d7k5b")
+        d, claude = talk.d, talk.claude
+        talk.turn()
+        before = len(claude.asked("get_context_usage"))
+        talk.says({"type": "system", "subtype": "status", "status": "compacting"},
+                  {"type": "system", "subtype": "compact_boundary", "uuid": "cb1", "compact_metadata": {"trigger": "manual", "pre_tokens": 24000}},
+                  {"type": "result", "subtype": "success", "uuid": "r-compact", "num_turns": 0, "duration_api_ms": 0, "total_cost_usd": 0.6})
+        self.assertEqual(len(claude.asked("get_context_usage")), before + 1)
+        # Once: a command of the person's after it asks nothing again.
+        talk.says({"type": "result", "subtype": "success", "uuid": "r-sh", "num_turns": 0, "duration_api_ms": 0, "total_cost_usd": 0.6})
+        self.assertEqual(len(claude.asked("get_context_usage")), before + 1)
+
 
 def checkpoint(message):
     """The file checkpoint Claude Code keeps where a turn begins, as it is in the session's file."""

@@ -2545,6 +2545,7 @@ class Daemon:
         # wake-up of a loop, or a schedule's id; each with the time (ms) it is waited for until.
         self.wakes = {}
         self.wake_calls = {}  # the calls that make a schedule or end one and are not answered yet: id -> tool
+        self.compacted = False  # the conversation was compacted since the context's size was last asked
         # What the session had cost when the daemon last heard: as its file says when it is
         # picked up (Claude Code goes on from that), then at each turn's end (see `result`).
         self.cost = 0.0
@@ -3606,6 +3607,8 @@ class Daemon:
             elif sub == "session_title_changed":
                 self.title = msg.get("title") or self.title
                 changed = True
+            elif sub == "compact_boundary":
+                self.compacted = True
             elif sub == "background_tasks_changed":
                 # Only what ends with this process counts: an `ambient` task is part of the
                 # session's furniture and an `off_host` one works somewhere else, so neither
@@ -3695,15 +3698,17 @@ class Daemon:
         elif t == "system" and msg.get("subtype") == "session_state_changed":
             state = msg.get("state") and self.state_said()
             self.report("idle" if state == "idle" else "working" if state == "running" else "blocked", None if state != "requires_action" else "permission")
-        if t == "result" and msg.get("num_turns"):
+        if t == "result" and (msg.get("num_turns") or self.compacted):
             # How much fits into the context, as Claude Code counts it: the size it
             # compacts at, which is not the model's own that this `result` names (the
             # meter read "of 600k", and "of 1M" once a turn had ended). Asked at each
             # turn's end, and noted behind it (see context_read). (From the thread that
-            # reads Claude Code: it does not wait long for another writer.) At a turn of
-            # Claude's: a "!" line of the person's is two messages to Claude Code, each
-            # with a `result` of its own and no turn in it (num_turns 0), and nothing
-            # in the context changed that the next turn's end does not say.
+            # reads Claude Code: it does not wait long for another writer.) At the end
+            # of a turn of Claude's, or of a compaction: a "!" line of the person's is
+            # two messages to Claude Code, each with a `result` of its own and no turn
+            # in it (num_turns 0), and so is a command Claude Code answers itself;
+            # nothing in the context changed that the next turn's end does not say.
+            self.compacted = False
             try:
                 self.control({"subtype": "get_context_usage", "detail": "summary"}, then=self.context_read, shown=False, patience=STUCK_S)
             except Exception:

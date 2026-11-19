@@ -30,6 +30,7 @@ import {
   absentAnew,
   absentLetGo,
   copies,
+  madeElsewhere,
   speakForAbsent,
   standForAbsent,
 } from './agentabsent.js';
@@ -167,6 +168,7 @@ export class Agent {
     this.closed = false;
     this.gone = null; // once closing: resolves true when it is the pane that closes, not the app
     this.ownSlot = Boolean(props()?.slot); // else the pane is known by its tab
+    this.since = Date.now(); // when this copy of the pane was made
     copies.add(this);
   }
 
@@ -475,6 +477,12 @@ export class Agent {
     if (!address) {
       if (!takesBlock(doc.value, tab)) throw new Error(UNEXPECTED);
       if (layoutOf(machine) !== 'ready') throw new Error(NOT_READY);
+      // Another pane is making this one's stand-in at this moment (it took the pane
+      // for one with no copy of its own): not made twice. It is found here when done.
+      if (madeElsewhere(this.paneId)) {
+        this.lookAt = Date.now() + 2000;
+        return;
+      }
     }
     // Before anything is started or written there: the machine may be switched off.
     if (!address || placeOf(doc.value, bare(address))?.tab !== tab) {

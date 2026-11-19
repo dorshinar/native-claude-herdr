@@ -35,7 +35,7 @@ import { STOPPED_FOR_MESSAGE, isBusy, looseChanges, waiting } from './store.js';
 import { describe, diffLines, errorText } from './tools.js';
 import { answerOf, quoteAction } from './quote.js';
 import { earlierSteps } from './steps.js';
-import { alpha, fold, icon, noted, SIZE, textButton, prose, toPane } from './ui.js';
+import { alpha, bubbleAction, fold, icon, noted, SIZE, textButton, prose, toPane } from './ui.js';
 import { pastFor } from './verbs.js';
 
 // What a row derives from its data is kept until the row changes.
@@ -1039,23 +1039,6 @@ function userPaged(v, id, every) {
     (page, group) =>
       v_flex().w_full().children(group(every.slice(page.start, page.shown).map(userLine)))
   );
-}
-
-function bubbleAction(v, id, name, tip, onClick) {
-  const t = v.t;
-  return div()
-    .id(id)
-    .size(18)
-    .flex()
-    .items_center()
-    .justify_center()
-    .rounded(4)
-    .cursor_pointer()
-    .text_color(alpha(t.dim, 0.55))
-    .hover(s => s.bg(t.hover).text_color(t.foreground))
-    .tooltip(tip)
-    .on_click(onClick)
-    .child(icon(name, 11));
 }
 
 function thumb(v, img, id) {

@@ -92,7 +92,7 @@ import {
   iconButton,
   noted,
   porter,
-  SCROLLBAR,
+  overScrollbar,
   viewHeight,
 } from './ui.js';
 import { VERBS, verbFor } from './verbs.js';
@@ -1242,11 +1242,7 @@ export default class MyClaude extends View {
 
   // A press outside the scroll area's children that is on its scrollbar.
   onScrollbar(e) {
-    const box = this.viewBox;
-    const p = e?.position;
-    if (!box || !p) return false;
-    const right = box.x + box.width;
-    return p.x > right - SCROLLBAR && p.x <= right && p.y >= box.y && p.y <= box.y + box.height;
+    return overScrollbar(this.viewBox, e?.position);
   }
 
   // To the conversation's end, to stay (scroll.js says what that lets go of).

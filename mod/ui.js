@@ -58,16 +58,17 @@ export function toPane(v) {
 // element around it, `grabs` for the one along the edge (`ported` puts them on all three;
 // the conversation, whose elements hear more than this, puts them there itself).
 export const SCROLLBAR = 16; // px at the right edge of a scroll area that are its scrollbar
+// Whether the point `p` is on the scrollbar of the scroll area whose box is `box`.
+export function overScrollbar(box, p) {
+  if (!box || !p) return false;
+  const right = box.x + box.width;
+  return p.x > right - SCROLLBAR && p.x <= right && p.y >= box.y && p.y <= box.y + box.height;
+}
 export function porter(heard) {
   let content = null;
   return {
     grabs: (e, cx) => {
-      const edge = e?.bounds;
-      const p = e?.position;
-      if (!edge || !p) return;
-      const right = edge.x + edge.width;
-      if (p.x <= right - SCROLLBAR || p.x > right) return;
-      if (p.y >= edge.y && p.y <= edge.y + edge.height) heard('grab', null, e, cx);
+      if (overScrollbar(e?.bounds, e?.position)) heard('grab', null, e, cx);
     },
     holds: e => {
       content = e?.bounds ?? null;
@@ -239,6 +240,25 @@ export function iconButton(
     .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
     .on_click(onClick)
     .child(icon(name, glyph));
+}
+
+// The small control under a message (copy it, quote it, go back to before it): quiet
+// until pointed at.
+export function bubbleAction(v, id, name, tip, onClick) {
+  const t = v.t;
+  return div()
+    .id(id)
+    .size(18)
+    .flex()
+    .items_center()
+    .justify_center()
+    .rounded(4)
+    .cursor_pointer()
+    .text_color(alpha(t.dim, 0.55))
+    .hover(s => s.bg(t.hover).text_color(t.foreground))
+    .tooltip(tip)
+    .on_click(onClick)
+    .child(icon(name, 11));
 }
 
 // A small button with a word on it.

@@ -52,7 +52,7 @@ import { exec, notify, window as appWindow } from 'herdr';
 import { modeOf } from './input.js';
 import { keep } from './kept.js';
 import { rowTexts } from './rowparts.js';
-import { SIZE, alpha, icon } from './ui.js';
+import { SCROLLBAR, SIZE, bubbleAction, icon } from './ui.js';
 
 // -- the block (as his terminal mod has it) ----------------------------------------------------
 
@@ -255,7 +255,6 @@ const written = row =>
     : (row.children ?? []).flatMap(written);
 const CHIP_H = 26;
 const WIDE = { hint: 240, offer: 96 }; // px, about: what keeps the chip inside the view
-const SCROLLBAR = 16;
 
 // The system's copy key, as the person reads it.
 export const copyKey = () =>
@@ -789,24 +788,13 @@ export function answerOf(items, turn) {
   return null;
 }
 
-// The small control under a message that quotes the whole of it: the look of the ones
-// beside it (transcript.js `bubbleAction`), given here so that both rows draw the same.
+// The small control under a message that quotes the whole of it: one of the ones
+// beside it (ui.js `bubbleAction`), so that both rows draw the same. (It keeps its
+// width beside the line that ends a turn.)
 export function quoteAction(v, id, tip, text, tell) {
-  const t = v.t;
-  return div()
-    .id(id)
-    .size(18)
-    .flex()
-    .flex_none()
-    .items_center()
-    .justify_center()
-    .rounded(4)
-    .cursor_pointer()
-    .text_color(alpha(t.dim, 0.55))
-    .hover(s => s.bg(t.hover).text_color(t.foreground))
-    .tooltip(tip)
-    .on_click((_e, cx) => tell(cx, cx => quoteText(v, text(), cx)))
-    .child(icon('quote', 11));
+  return bubbleAction(v, id, 'quote', tip, (_e, cx) =>
+    tell(cx, cx => quoteText(v, text(), cx))
+  ).flex_none();
 }
 
 // What floats over the rows, drawn as the "Latest" button is: the hint after a

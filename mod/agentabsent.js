@@ -31,15 +31,18 @@ const MAKE_EVERY = 5000; // how often a pane without a stand-in is looked for, w
 export const copies = new Set();
 let speakAt = 0; // when stand-ins of panes that do not run are next spoken for
 let speaking = false;
-let makeAt = 0; // when a pane without a stand-in is next looked for
-const tried = new Map(); // such a pane's name → { n: how often one was tried for it, at: not again before }
+let making = false; // a stand-in is being made for a pane that does not run: one at a time
+// Such a pane, by its name → { n: how often one was tried for it, at: not again before,
+// not: the Agents that cannot know its conversation }.
+const tried = new Map();
 
 // Everything from the start: at once after the switch came on again; and for tests, a new app.
 export function absentAnew() {
   speakAt = 0;
   speaking = false;
-  makeAt = 0;
+  making = false;
   tried.clear();
+  for (const copy of copies) copy.absentAt = 0;
 }
 
 // The conversations of the panes that run.
@@ -115,9 +118,10 @@ export function speakForAbsent(agent, now) {
 // watched (the block written here is watched by it like its own), and with its own turn
 // held (`aside`), so that nothing of its own is written beside it. A pane that cannot be
 // stood for (a tab of another make, a daemon that does not answer) is tried again ever
-// more rarely.
+// more rarely. Each pane that runs looks for itself (`absentAt`): not every one can know
+// the conversation of every other (see standFor).
 export function standForAbsent(agent, now) {
-  if (now < makeAt || agent.written || agent.busy) return;
+  if (now < agent.absentAt || making || agent.written || agent.busy) return;
   // What the app shows a stand-in's block for has one; one that is not shown yet is
   // looked into in the document (standFor).
   const shown = new Set(
@@ -140,17 +144,23 @@ export function standForAbsent(agent, now) {
       !own.has(p.pane) &&
       !agentSwitch(machineOf(p.pane)) &&
       layoutOf(machineOf(p.pane)) === 'ready' &&
-      when(p) !== Infinity
+      when(p) !== Infinity &&
+      !tried.get(p.pane)?.not.has(agent)
   );
   // While one is still to be made the look is short (it reads the app's lists alone).
-  makeAt = now + (lacking.length ? MAKE_EVERY : SPEAK_EVERY);
+  agent.absentAt = now + (lacking.length ? MAKE_EVERY : SPEAK_EVERY);
   const without = lacking.find(p => when(p) <= now);
   if (!without) return;
   // What a pane opened without props goes by is in the mod's storage: read now, before
   // anything is awaited (after that the storage read is not surely this mod's).
   const record = agent.view.recordOf(without.tab);
   const runs = running();
-  agent.aside(() => standFor(agent, without.pane, record, runs));
+  making = true;
+  agent.aside(() =>
+    standFor(agent, without.pane, record, runs).finally(() => {
+      making = false;
+    })
+  );
 }
 
 // `name`: the pane as the app names it; `record`: what a pane without props goes by in
@@ -158,17 +168,28 @@ export function standForAbsent(agent, now) {
 async function standFor(agent, name, record, runs) {
   const machine = machineOf(name);
   const pane = bare(name);
-  const n = tried.get(name)?.n ?? 0;
-  tried.set(name, { n: n + 1, at: backoff(15000, n) });
+  const was = tried.get(name) ?? { n: 0, at: 0, not: new Set() };
+  const now = { n: was.n + 1, at: backoff(15000, was.n), not: was.not };
+  tried.set(name, now);
   // Not this one, as long as the app runs: it is to have none (a recording, `agent:
-  // false`), has no conversation yet (a pane known by its tab that was never shown), or
-  // runs and makes its own.
-  const never = () => void tried.set(name, { n, at: Infinity });
+  // false`), or it runs and makes its own.
+  const never = () => {
+    now.at = Infinity;
+  };
   const doc = await agent.core('doc.get', { name: DOC, on: machine });
   const at = paneAt(doc.value, MOD, pane);
   if (!at || at.props.fixture || at.props.agent === false) return never();
   const slot = slotName(at.props.slot ?? record?.slot ?? '');
-  if (!slot || runs.has(slot)) return never();
+  if (!slot) {
+    // A pane opened without a slot is known by its tab, and what it goes by is written
+    // in the storage the app keeps for panes opened with the same props (seen: a store
+    // per set of props). This pane does not read it there: another that runs may (not
+    // counted as a try); none does for a pane that was never shown.
+    was.not.add(agent);
+    tried.set(name, was);
+    return;
+  }
+  if (runs.has(slot)) return never();
   // One that lives without a block is taken (an earlier try met a newer document); one
   // with a block, here or elsewhere, is for its own pane to look into.
   let address = standIns({ machine, pane }).sort(byAge)[0]?.address ?? null;

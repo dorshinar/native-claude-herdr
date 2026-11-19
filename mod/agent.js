@@ -157,6 +157,7 @@ export class Agent {
     this.movedAt = 0; // when its block was last moved to the tab's other end (see settle)
     this.settles = 0; // looks into the order it has now (see settle)
     this.settleAt = 0; // when that order is looked into once more
+    this.absentAt = 0; // when panes that do not run are next looked for (agentabsent.js)
     this.retired = false; // not wanted, and what stood for it was ended
     this.closed = false;
     this.gone = null; // once closing: resolves true when it is the pane that closes, not the app

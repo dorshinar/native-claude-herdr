@@ -242,6 +242,24 @@ test('one at a time: the next pane is stood for when the app shows the block of 
   assert.equal(layoutWrites(), 3);
 });
 
+test('two panes that run make one stand-in at a time between them', async () => {
+  pane(null, 1);
+  pane(null, 2);
+  const c = unshown(null, 3, { slot: 'slot-3' });
+  const d = unshown(null, 4, { slot: 'slot-4' });
+  await world.advance(1000);
+  assert.equal(runs().length, 2, 'their own');
+  const own = layoutWrites();
+  const release = world.hold('hc run');
+  await world.advance(20000);
+  assert.equal(runs().length, 3, 'one is being started, the other waits its turn');
+  release();
+  await world.advance(60000);
+  assert.equal(runs().length, 4);
+  assert.equal(standIns(c).length + standIns(d).length, 2);
+  assert.equal(layoutWrites(), own + 2, 'and neither write met the other');
+});
+
 test('a write that meets a newer document is not made again on the spot: the stand-in that was started is placed at the next look', async () => {
   pane(null, 1);
   const c = unshown(null, 3, { slot: 'slot-3' });
@@ -285,6 +303,27 @@ test('the pane that stood for another closes while its write is out: a pane that
   assert.equal(b.agent.written?.block, block.id);
   await world.advance(5000);
   assert.equal(b.agent.written, null, 'which ends when the app shows the block');
+});
+
+test('a pane known by its tab is stood for by a pane that can read what it goes by: the others leave it to that one', async () => {
+  // The app keeps a store for each set of props: this pane, opened with props of its
+  // own, does not read what panes without props wrote down.
+  const a = pane(null, 1);
+  a.view.recordOf = () => null;
+  const c = unshown(null, 3, {});
+  world.tabRecords.set(c.tab, { slot: 'slot-3', machine: null });
+  await world.advance(300000);
+  assert.equal(runs().length, 1, 'not by guessing a name');
+  const reads = world.count('doc.get');
+  await world.advance(600000);
+  assert.equal(world.count('doc.get'), reads, 'and it does not ask again');
+  // A pane opened like the absent one runs: it knows.
+  const b = pane(null, 2);
+  await world.advance(90000);
+  assert.equal(standIns(c).length, 1);
+  assert.equal(standIn(c).labels[SLOT], 'slot-3');
+  assert.ok(blockOf(c, standIn(c)));
+  assert.equal(b.agent.speaks, true);
 });
 
 test("only the pane's clock stands for another pane: the mod's storage is read there, never from a task that waited", async () => {

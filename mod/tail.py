@@ -1,8 +1,10 @@
 """my-claude tail: new bytes of a session's log, for the pane's long polls.
 
-The pane runs this source with `python3 -I -S -c <source> <slot> <offset> ...` on Claude's
-machine many times a second while output streams, so it imports almost nothing and is
-kept small: python's start-up is most of what a poll costs there. bridge.py has the rest.
+The pane runs this on Claude's machine many times a second while output streams, so it
+imports almost nothing and is kept small: python's start-up is most of what a poll costs
+there. bridge.py has the rest. It is run from the copy the pane keeps beside the bridge's
+(tail_<hash>.py, imported: `python3 -I -S -c "…import fast_tail…" <slot> <offset> ...`),
+or, where that copy is not there yet, as its whole source (`-c <source>`).
 """
 import os
 import sys
@@ -34,6 +36,10 @@ MAX_SNAPSHOT = 4 * 1024 * 1024  # bytes of one answer: the caller's exec returns
 BUSY_NAP = 0.015  # between two looks at a log that is being written
 IDLE_NAP = 0.1  # the same for a quiet one: an idle pane's poll costs next to nothing
 FRESH_S = 2.0  # written this long ago or less, a log counts as being written
+# A read that found news waits this long for what comes right behind it. A daemon writes
+# a piece every 35 ms while output streams, and every read is a start of python here: at
+# 0.03 the pane started 17 reads a second (half a core), at 0.07 it starts 10.
+BURST_S = 0.07
 
 
 def nap(written, now):
@@ -243,7 +249,7 @@ def fast_tail(argv):
                     flags.append('"more":true')
             else:
                 if wait:
-                    time.sleep(0.03)  # a burst arrives together
+                    time.sleep(BURST_S)  # a burst arrives together
                 with open(path, "rb") as f:
                     f.seek(offset)
                     chunk = f.read(limit)

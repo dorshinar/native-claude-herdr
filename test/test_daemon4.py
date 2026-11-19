@@ -151,6 +151,59 @@ class TheListOfFilesAfterATurn(unittest.TestCase):
         self.assertEqual(sorted(bridge.list_files(d.cwd, 86400)), ["one.py", "sub/two.py"])
 
 
+class Naps:
+    """The reader's clock: every sleep is noted and takes no time, and during the first
+    one something happens. Everything else is `time` as it is."""
+
+    def __init__(self, during):
+        self.slept = []
+        self.during = during
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        if len(self.slept) == 1:
+            self.during()
+
+
+class ABurstLeavesTogether(unittest.TestCase):
+    """While output streams a daemon writes a piece every few hundredths of a second, and
+    every read is a start of python on Claude's machine: a read that found news waits a
+    moment for what comes right behind it."""
+
+    def test_what_is_written_during_the_burst_wait_leaves_with_the_same_read(self):
+        first = b'{"s":1,"t":1,"k":"c","d":{"type":"x","n":1}}\n'
+        more = [b'{"s":%d,"t":1,"k":"c","d":{"type":"x","n":%d}}\n' % (n, n) for n in (2, 3)]
+        slot = tb.a_slot("d4f6b", [b'{"s":0,"t":1,"k":"b","d":{"type":"bridge"}}\n', first])
+        log = os.path.join(slot, "events.jsonl")
+        offset = os.path.getsize(log) - len(first)
+
+        def two_more_pieces():
+            with open(log, "ab") as f:
+                f.write(b"".join(more))
+
+        naps = Naps(two_more_pieces)
+        with mock.patch.object(tail, "time", naps):
+            head, body = read("d4f6b", str(offset), "--wait", "5")
+        self.assertEqual((body, head["from"], head["o"]), (first + b"".join(more), offset, offset + len(first + b"".join(more))))
+        # One wait, long enough for the two pieces a daemon writes next (one every 35 ms)
+        # and no longer than a person would see.
+        self.assertEqual(naps.slept, [tail.BURST_S])
+        self.assertGreaterEqual(naps.slept[0], 0.06)
+        self.assertLessEqual(naps.slept[0], 0.1)
+
+    def test_a_read_that_does_not_wait_and_a_logs_first_read_leave_at_once(self):
+        slot = tb.a_slot("d4f6c", [b'{"s":0,"t":1,"k":"b","d":{"type":"bridge"}}\n', b'{"s":1,"t":1,"k":"c","d":{"type":"x"}}\n'])
+        size = os.path.getsize(os.path.join(slot, "events.jsonl"))
+        for argv in (("d4f6c", "44"), ("d4f6c", "0", "--wait", "5"), ("d4f6c", "44", "--wait", "0")):
+            naps = Naps(lambda: None)
+            with mock.patch.object(tail, "time", naps):
+                head, _ = read(*argv)
+            self.assertEqual((head["o"], naps.slept), (size, []), argv)
+
+
 # ---------------------------------------------------------------------------------------------
 # Lines of bridge.py that were written twice and are written once now: what each must
 # still answer.

@@ -18,38 +18,57 @@ const FIRST_READ_MS = 30000; // what the first read of a log is given: megabytes
 const FIRST_READ_MOST_MS = 240000; // …doubled each time it did not arrive in time, up to this
 // What a daemon that is ending answers to a command that would start Claude Code.
 const GOING = /being put to sleep/;
-let tailSource = null; // tail.py, read once: its source is what runs on the far machine
+let tailSource = null; // tail.py, read once: copied to the far machine, and run from here where the copy is not
 let sendSource = null; // send.py, the same: one command to a daemon's socket
 const BIG_ARG = 60000; // a command longer than this goes as a file (one argument holds 128 KiB)
-const installed = new Map(); // machine → { path } once bridge.py is known to be there
+// machine → { path, tail } once bridge.py is known to be there (`tail`: the reader's copy
+// beside it, when that is there too)
+const installed = new Map();
 
-// Writes its second argument to the state folder as bridge_<hash>.py, or only says where it is.
-// (A module's name: the bridge is run by importing it, so its compiled form is kept and a
-// command does not pay for compiling 100 KB of python every time.)
+// Says where the files named in its first argument are in the state folder (bridge_<hash>,
+// tail_<hash>: one line each, empty for one that is not there), after writing those that
+// are missing and whose content came along (the arguments behind the names, in their order).
+// (A module's name: the bridge and the reader are run by importing them, so their compiled
+// form is kept and a command does not pay for compiling 100 KB of python every time.)
 // Older copies go once they are a day old: a second app with another version of the mod
 // (a sandbox beside the real one) still runs its own until then.
 const BOOT = [
   'import sys,os,base64,zlib,time',
   "d=os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),'my-claude')",
-  "p=os.path.join(d,'bridge_%s.py'%sys.argv[1])",
-  'if len(sys.argv)>2:',
-  '    os.makedirs(d,mode=0o700,exist_ok=True)',
-  '    os.chmod(d,0o700)',
-  "    t=p+'.tmp%d'%os.getpid()",
-  "    open(t,'wb').write(zlib.decompress(base64.b64decode(sys.argv[2])))",
-  '    os.replace(t,p)',
+  "ns=sys.argv[1].split(',')",
+  "ps=[os.path.join(d,n+'.py') for n in ns]",
+  'w=0',
+  'for p,z in zip(ps,sys.argv[2:]):',
+  '    if z and not os.path.exists(p):',
+  '        os.makedirs(d,mode=0o700,exist_ok=True)',
+  '        os.chmod(d,0o700)',
+  "        t=p+'.tmp%d'%os.getpid()",
+  "        open(t,'wb').write(zlib.decompress(base64.b64decode(z)))",
+  '        os.replace(t,p)',
+  '        w=1',
+  'if w:',
   "    c=os.path.join(d,'__pycache__')",
   '    for f in [d,c]:',
   '        for n in (os.listdir(f) if os.path.isdir(f) else []):',
-  "            if n.startswith(('bridge-','bridge_')) and n.split('.')[0]!=os.path.basename(p)[:-3]:",
+  "            if n.startswith(('bridge-','bridge_','tail_')) and n.split('.')[0] not in ns:",
   '                try:',
   '                    if time.time()-os.path.getmtime(os.path.join(f,n))>86400: os.unlink(os.path.join(f,n))',
   '                except OSError: pass',
-  'if os.path.exists(p):',
-  '    try: os.utime(p,None)',
-  '    except OSError: pass',
-  "print(p if os.path.exists(p) else '')",
+  'for p in ps:',
+  '    if os.path.exists(p):',
+  '        try: os.utime(p,None)',
+  '        except OSError: pass',
+  "    print(p if os.path.exists(p) else '')",
 ].join('\n');
+
+const hashOf = source => createHash('sha256').update(source).digest('hex').slice(0, 16);
+const packed = source => Buffer.from(deflateSync(source)).toString('base64');
+// What BOOT answered: bridge.py's place and the reader's, each '' when it is not there.
+// (The reader's only as BOOT names it: the name becomes a line of python, see `viaCopy`.)
+function placed(result) {
+  const [path = '', tail = ''] = result.code === 0 ? result.stdout.split('\n').map(line => line.trim()) : [];
+  return { path, tail: /\/tail_[0-9a-f]{16}\.py$/.test(tail) ? tail : '' };
+}
 
 const key = machine => machine ?? '';
 
@@ -57,7 +76,10 @@ export function b64(text) {
   return Buffer.from(text, 'utf8').toString('base64');
 }
 
-// bridge.py's path on a machine, copied there first when it is missing or older.
+// bridge.py's path on a machine, copied there first when it is missing or older. The
+// reader (tail.py) is put beside it by the same call: it is small, so its content goes
+// along every time this is asked (once per machine and start of the app) and is written
+// where it is missing.
 export function bridgePath(machine) {
   const had = installed.get(key(machine));
   if (had) return Promise.resolve(had.path);
@@ -66,24 +88,25 @@ export function bridgePath(machine) {
   return (async () => {
     const source = await readTextFile(`${appHome()}/mods/${MOD}/bridge.py`);
     if (!source) throw new Error("bridge.py is missing from the mod's folder");
-    const hash = createHash('sha256').update(source).digest('hex').slice(0, 16);
-    let result = await exec('python3', ['-I', '-c', BOOT, hash], {
+    tailSource ??= await readTextFile(`${appHome()}/mods/${MOD}/tail.py`);
+    const names = `bridge_${hashOf(source)},tail_${hashOf(tailSource ?? '')}`;
+    const reader = tailSource ? packed(tailSource) : '';
+    let result = await exec('python3', ['-I', '-c', BOOT, names, '', reader], {
       on: machine,
       timeout: 20000,
     });
-    let path = result.code === 0 ? result.stdout.trim() : '';
-    if (!path) {
-      const packed = Buffer.from(deflateSync(source)).toString('base64');
-      result = await exec('python3', ['-I', '-c', BOOT, hash, packed], {
+    let there = placed(result);
+    if (!there.path) {
+      result = await exec('python3', ['-I', '-c', BOOT, names, packed(source), reader], {
         on: machine,
         timeout: 30000,
       });
-      path = result.code === 0 ? result.stdout.trim() : '';
-      if (!path)
+      there = placed(result);
+      if (!there.path)
         throw new Error(startTrouble(result, machine));
     }
-    installed.set(key(machine), { path });
-    return path;
+    installed.set(key(machine), there);
+    return there.path;
   })();
 }
 
@@ -166,19 +189,39 @@ export async function sendTo(machine, slot, cmd, { timeout = 30000, waitSock = 0
   }
 }
 
+// The reader run from its copy on that machine (see `bridgePath`), as a module: python
+// keeps its compiled form, and a read carries this line instead of the reader's whole
+// source (10 KB, some ten times a second while output streams). Behind what python has
+// itself: nothing in the state folder stands in for a module of python's.
+function viaCopy(path) {
+  const cut = path.lastIndexOf('/');
+  const folder = JSON.stringify(path.slice(0, cut));
+  return `import sys\nsys.path.append(${folder})\nfrom ${path.slice(cut + 1, -3)} import fast_tail\nfast_tail(sys.argv[1:])`;
+}
+
 // One read of a slot's log: { header, body }. See tail.py for the header's fields.
 // `timeout`: how long the read may take, where the default (its wait and 30 s) is not it.
 export async function tail(machine, slot, offset, { wait = 0, client, gen, max, timeout } = {}) {
   tailSource ??= await readTextFile(`${appHome()}/mods/${MOD}/tail.py`);
   if (!tailSource) throw new Error("tail.py is missing from the mod's folder");
-  const args = ['-I', '-S', '-c', tailSource, slot, String(offset), '--wait', String(wait)];
+  // From the copy where one is known to be there; with the source itself until then (a
+  // read before the first command of the bridge, a machine where it could not be written).
+  const copy = installed.get(key(machine))?.tail;
+  const args = ['-I', '-S', '-c', copy ? viaCopy(copy) : tailSource, slot, String(offset), '--wait', String(wait)];
   if (client) args.push('--client', client);
   if (gen !== null && gen !== undefined && offset > 0) args.push('--gen', String(gen));
   if (max) args.push('--max', String(max));
-  const result = await exec('python3', args, {
-    on: machine,
-    timeout: timeout ?? (wait + 30) * 1000,
-  });
+  const options = { on: machine, timeout: timeout ?? (wait + 30) * 1000 };
+  let result = await exec('python3', args, options);
+  if (copy && result.code !== 0 && /No module named/.test(result.stderr)) {
+    // The copy was there and is gone (the state folder was tidied, another app put its
+    // own version there): this read goes with the source, and the copy is put back for
+    // the ones that follow (nobody waits for that: a pane that closes takes its calls
+    // with it).
+    installed.delete(key(machine));
+    bridgePath(machine).catch(() => {});
+    result = await exec('python3', [...args.slice(0, 3), tailSource, ...args.slice(4)], options);
+  }
   if (result.code !== 0)
     throw new Error(result.stderr.trim().split('\n').pop() || `tail exited ${result.code}`);
   const out = result.stdout;

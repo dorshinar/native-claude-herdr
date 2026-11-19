@@ -4,6 +4,7 @@ took in while it ran, agents' steps read back within bounds, what a conversation
 from its file says as it said live.
 Run: python3 -m unittest discover -s test -p 'test_*.py'
 """
+import json
 import os
 import tempfile
 import threading
@@ -15,6 +16,7 @@ from unittest import mock
 import test_bridge as tb
 import test_daemon4 as t4
 import test_daemon5 as t5
+import test_feat1 as f1
 
 bridge = tb.bridge
 
@@ -301,6 +303,160 @@ class AMessageTheTurnTookIn(unittest.TestCase):
         d.replay_history("sess-d6p3d", put=lambda kind, data, limit=None, t=None: lines.append((kind, data.get("uuid") or data.get("type"))),
                          after={"sent-1": [("c", {"type": "result", "uuid": "res-1"}, 5)]})
         self.assertEqual(lines[4:6], [("h", "sent-1"), ("c", "res-1")])
+
+
+def wrote(n, agent="aa11bb", size=0):
+    """The nth message of an agent: a few words, or a call's long answer."""
+    if not size:
+        return f1.thought("%s-t%d" % (agent, n), "%s-t%d" % (agent, n - 1) if n else None, "thought %d" % n)
+    return dict(f1.answer("%s-t%d" % (agent, n), "%s-t%d" % (agent, n - 1) if n else None, "toolu_%s_%d" % (agent, n), "x" * size), isSidechain=True)
+
+
+def agent_lines(logged):
+    return [e for e in logged if e.get("parent_tool_use_id")]
+
+
+class AgentsStepsWithinBounds(unittest.TestCase):
+    """What the agents of a conversation did is read back from their own files at every
+    daemon's start and each time the log starts over, and it was most of the log: 11
+    agents wrote 29.8 MB for a conversation of 0.09 MB (300 messages an agent, 16,000
+    characters a string, every line of every file parsed). Now an agent's last sixty
+    messages, cut short, from its file's end; each file once (4T2, 4S7)."""
+
+    def test_an_agents_last_messages_are_logged_and_their_long_strings_cut_short(self):
+        many = [wrote(n, size=20000 if n % 2 else 0) for n in range(300)]
+        d, _path, logged = f1.picked_up("d6t2a", f1.CONVERSATION, {"aa11bb": many})
+        steps = agent_lines(logged)
+        self.assertEqual(([e["uuid"] for e in steps][0], [e["uuid"] for e in steps][-1], len(steps)),
+                         ("aa11bb-t%d" % (300 - bridge.AGENT_STEPS), "aa11bb-t299", bridge.AGENT_STEPS))
+        longest = max(len(e["message"]["content"][0].get("content") or "") for e in steps)
+        self.assertLess(longest, bridge.AGENT_STRING + 60)
+        self.assertGreater(longest, bridge.AGENT_STRING)  # (cut, and saying by how much)
+        self.assertLess(sum(len(json.dumps(e)) for e in steps), 100000)
+        # The conversation's own messages are cut where they always were.
+        entries = list(f1.CONVERSATION)
+        entries[3] = tb.said_by("assistant", "a2", "u2", "y" * 30000)
+        _d, _path, logged = f1.picked_up("d6t2b", entries, {})
+        self.assertGreater(len(logged[3]["message"]["content"][0]["text"]), 16000)
+
+    def test_only_the_end_of_a_long_file_is_read(self):
+        # (Counted in lines of Python run, not timed: test_bridge.py `steps`.)
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        path = tb.transcript("sess-d6t2c", cwd, f1.CONVERSATION)
+        folder = os.path.splitext(path)[0]
+        f1.agent_file(path, "short", [wrote(n, "short") for n in range(100)])
+        f1.agent_file(path, "long", [wrote(n, "long") for n in range(6000)])
+        short = tb.steps(lambda: bridge.agent_history(folder, "short", "toolu_1"))
+        long = tb.steps(lambda: bridge.agent_history(folder, "long", "toolu_1"))
+        self.assertLess(long, short * 1.5, "%d steps for 6000 lines, %d for 100" % (long, short))
+        self.assertEqual([e["uuid"] for e in bridge.agent_history(folder, "long", "toolu_1")][-1], "long-t5999")
+        # Of a file whose messages are large, no more than its end: fewer messages then.
+        f1.agent_file(path, "large", [wrote(n, "large", size=3000) for n in range(100)])
+        with mock.patch.object(bridge, "AGENT_TAIL", 20000):
+            got = [e["uuid"] for e in bridge.agent_history(folder, "large", "toolu_1")]
+        self.assertEqual((got[-1], 4 <= len(got) <= 6), ("large-t99", True), got)
+
+    def test_what_is_not_a_message_does_not_count_among_the_last_ones(self):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        path = tb.transcript("sess-d6t2d", cwd, f1.CONVERSATION)
+        lines = []
+        for n in range(bridge.AGENT_STEPS + 5):
+            lines += [wrote(n), {"type": "progress", "uuid": "p%d" % n}, {"type": "attachment", "uuid": "x%d" % n, "attachment": {"type": "note"}}]
+        f1.agent_file(path, "aa11bb", lines)
+        got = bridge.agent_history(os.path.splitext(path)[0], "aa11bb", "toolu_1")
+        self.assertEqual(([e["uuid"] for e in got][0], len(got)), ("aa11bb-t5", bridge.AGENT_STEPS))
+
+    def test_a_file_is_read_once_however_often_it_is_named(self):
+        # An agent's file that says it started itself (each of its messages could): it
+        # was read once, three hundred times and ninety thousand times, three deep.
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        path = tb.transcript("sess-d6s7b", cwd, f1.CONVERSATION)
+        loop = f1.steps_of("aa11bb")
+        for n in range(3):
+            loop += [dict(f1.call("aa11bb-ic%d" % n, "aa11bb-a", "toolu_again%d" % n, description="Again", prompt="Again"), isSidechain=True),
+                     dict(f1.answer("aa11bb-ir%d" % n, "aa11bb-ic%d" % n, "toolu_again%d" % n, "Again.", agentId="aa11bb"), isSidechain=True)]
+        f1.agent_file(path, "aa11bb", loop)
+        reads = []
+        real = open
+
+        def opened(file, *how, **more):
+            if str(file).endswith("agent-aa11bb.jsonl"):
+                reads.append(file)
+            return real(file, *how, **more)
+
+        with mock.patch("builtins.open", opened):
+            got = bridge.agent_history(os.path.splitext(path)[0], "aa11bb", "toolu_agent")
+        self.assertEqual((len(reads), len(got)), (1, 10))
+
+    def test_agents_that_start_agents_are_read_so_deep_and_no_deeper(self):
+        def starting(agent, inner):
+            return f1.steps_of(agent) + [
+                dict(f1.call(agent + "-ic", agent + "-a", "toolu_in_" + inner, description="Dig", prompt="Dig"), isSidechain=True),
+                dict(f1.answer(agent + "-ir", agent + "-ic", "toolu_in_" + inner, "Dug.", agentId=inner), isSidechain=True)]
+
+        files = {"aa11bb": starting("aa11bb", "bb"), "bb": starting("bb", "cc"), "cc": starting("cc", "dd"), "dd": f1.steps_of("dd")}
+        _d, _path, logged = f1.picked_up("d6t2e", f1.CONVERSATION, files)
+        parents = [e["parent_tool_use_id"] for e in agent_lines(logged)]
+        self.assertEqual(parents, ["toolu_agent"] * 6 + ["toolu_in_bb"] * 6 + ["toolu_in_cc"] * 6)
+        self.assertEqual(bridge.AGENT_DEPTH, 3)
+
+    def test_of_very_many_agents_the_last_ones_are_read_and_no_more_files_than_the_bound(self):
+        entries = [tb.said_by("user", "u1", None, "Use agents")]
+        files = {}
+        for n in range(8):
+            entries += [f1.call("c%d" % n, entries[-1]["uuid"], "toolu_%d" % n, description="Look", prompt="Look"),
+                        f1.answer("r%d" % n, "c%d" % n, "toolu_%d" % n, "ok", agentId="ag%d" % n)]
+            files["ag%d" % n] = f1.steps_of("ag%d" % n)
+        with mock.patch.object(bridge, "AGENTS_READ", 5), mock.patch.object(bridge, "AGENTS_ALL", 3):
+            _d, _path, logged = f1.picked_up("d6t2f", entries, files)
+        # The newest first: when there are too many files, the oldest go unread.
+        self.assertEqual(sorted({e["parent_tool_use_id"] for e in agent_lines(logged)}), ["toolu_5", "toolu_6", "toolu_7"])
+
+    def test_the_log_does_not_start_over_for_what_was_read_back(self):
+        # What a daemon reads back as it starts is what a log that starts over would
+        # hold again: it is not what the log grew by. (The log began at nothing, so a
+        # long conversation read back made it start over at the first rest, and every
+        # pane read all of it twice.)
+        d, _path, logged = f1.picked_up("d6t2g", f1.CONVERSATION, {"aa11bb": f1.steps_of("aa11bb")})
+        read_back = sum(len(json.dumps(e)) for e in logged)
+        self.assertGreater(read_back, 500)
+        grown = d.log.size - d.log.began
+        self.assertLess(grown, 1200)  # the daemon's few own lines around it
+        self.assertGreater(d.log.began, read_back)
+        # A conversation picked up later in the same daemon: what the log held before
+        # it is what a start-over would drop, and counts.
+        size = d.log.size
+        d.started[-1].working = False
+        self.assertEqual(d.handle({"op": "restart", "resume": True})["ok"], True)
+        self.assertGreaterEqual(d.log.size - d.log.began, size)
+        self.assertLess(d.log.size - d.log.began, size + 1500)  # (and the new start's own lines)
+
+
+class AnAgentWhoseCallWasNotReadBack(unittest.TestCase):
+    """Of a long conversation the last six hundred entries are read back, of an agent its
+    last sixty messages. Where the cut falls between a call that started an agent and
+    the call's answer, the agent is known by the answer alone and its call has no row:
+    its steps stood under the conversation's last answer, as if Claude had written
+    them (4Q1). Such an agent's steps are not logged."""
+
+    def test_an_agent_whose_call_fell_out_of_the_conversation_read_back(self):
+        entries = [tb.said_by("user", "u1", None, "Use an agent"),
+                   f1.call("a1", "u1", "toolu_agent", description="Look around", prompt="Look around")]
+        for n in range(610):
+            entries.append(tb.said_by("assistant", "f%d" % n, entries[-1]["uuid"], "filler"))
+        entries += [f1.answer("u2", entries[-1]["uuid"], "toolu_agent", "Two files.", agentId="aa11bb", status="completed"),
+                    f1.call("a2", "u2", "toolu_later", description="Again", prompt="Again"),
+                    f1.answer("u3", "a2", "toolu_later", "Three.", agentId="cc22dd", status="completed")]
+        _d, _path, logged = f1.picked_up("d6q1a", entries, {"aa11bb": f1.steps_of("aa11bb"), "cc22dd": f1.steps_of("cc22dd")})
+        self.assertEqual((logged[0]["uuid"], len([e for e in logged if not e.get("parent_tool_use_id")])), ("history-cut", 601))
+        self.assertEqual({e["parent_tool_use_id"] for e in agent_lines(logged)}, {"toolu_later"})
+
+    def test_an_agents_own_agent_whose_call_is_not_among_its_last_messages(self):
+        outer = [dict(f1.call("aa11bb-ic", None, "toolu_inner", description="Dig", prompt="Dig"), isSidechain=True)]
+        outer += [wrote(n) for n in range(bridge.AGENT_STEPS)]
+        outer += [dict(f1.answer("aa11bb-ir", outer[-1]["uuid"], "toolu_inner", "Dug.", agentId="cc22dd"), isSidechain=True)]
+        _d, _path, logged = f1.picked_up("d6q1b", f1.CONVERSATION, {"aa11bb": outer, "cc22dd": f1.steps_of("cc22dd")})
+        self.assertEqual({e["parent_tool_use_id"] for e in agent_lines(logged)}, {"toolu_agent"})
 
 
 if __name__ == "__main__":

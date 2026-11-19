@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { apply, applyLines, createState } from '../mod/store.js';
+import { apply, applyLines, createState, lastOf } from '../mod/store.js';
 
 let seq = 0;
 const put = (state, k, d) =>
@@ -156,4 +156,64 @@ test("a turn's end names the size only where Claude Code has said none", () => {
   });
   put(s, 'b', context(41000, 600000));
   assert.equal(s.usage.context, 50000);
+});
+
+// -- 4Q1 ------------------------------------------------------------------------------------------
+
+const said = (id, content, parent = null) => ({
+  type: 'assistant',
+  parent_tool_use_id: parent,
+  message: { id, role: 'assistant', model: 'claude-x', content },
+});
+const STEP = [
+  { type: 'thinking', thinking: 'Where to look?' },
+  { type: 'text', text: 'An agent wrote this.' },
+  { type: 'tool_use', id: 'toolu_in', name: 'Bash', input: { command: 'ls' } },
+];
+
+test("an agent's step whose call has no row is not put among the conversation's own rows", () => {
+  // Of a long conversation the last six hundred entries are read back: an agent whose call
+  // is before them is known by its steps alone. They stood under the last answer as if
+  // Claude had written them: find and "copy last answer" read them.
+  const s = started();
+  put(s, 'c', said('m1', [{ type: 'text', text: 'The answer.' }]));
+  const rows = s.items.length;
+  // Read back from the agent's own file, and as a running agent's are forwarded.
+  put(s, 'h', said('ag1', STEP, 'toolu_gone'));
+  put(s, 'c', said('ag2', STEP, 'toolu_gone'));
+  put(s, 'c', stream({ type: 'message_start', message: { id: 'ag3' } }, 'toolu_gone'));
+  put(s, 'c', stream({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }, 'toolu_gone'));
+  put(s, 'c', stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'more' } }, 'toolu_gone'));
+  put(s, 'c', stream({ type: 'content_block_stop', index: 0 }, 'toolu_gone'));
+  put(s, 'c', stream({ type: 'message_stop' }, 'toolu_gone'));
+  assert.equal(s.items.length, rows);
+  assert.equal(lastOf(s, 'text').text, 'The answer.');
+  assert.equal(s.tools.has('toolu_in'), false);
+  assert.equal(s.live.has('toolu_gone'), false);
+});
+
+test("an agent's steps under a call that has a row stand under it, as ever", () => {
+  const s = started();
+  put(s, 'c', said('m1', [{ type: 'tool_use', id: 'toolu_agent', name: 'Agent', input: { prompt: 'Look' } }]));
+  const rows = s.items.length;
+  put(s, 'h', said('ag1', STEP, 'toolu_agent'));
+  put(s, 'c', stream({ type: 'message_start', message: { id: 'ag3' } }, 'toolu_agent'));
+  put(s, 'c', stream({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }, 'toolu_agent'));
+  put(s, 'c', stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'more' } }, 'toolu_agent'));
+  assert.equal(s.items.length, rows);
+  assert.deepEqual(
+    s.tools.get('toolu_agent').children.map(row => [row.kind, row.text ?? row.name]),
+    [
+      ['thinking', 'Where to look?'],
+      ['text', 'An agent wrote this.'],
+      ['tool', 'Bash'],
+      ['text', 'more'],
+    ]
+  );
+  // (An agent's own agent: under the inner call's row.)
+  put(s, 'h', said('ag4', [{ type: 'text', text: 'deeper' }], 'toolu_in'));
+  assert.deepEqual(
+    s.tools.get('toolu_in').children.map(row => row.text),
+    ['deeper']
+  );
 });

@@ -26,7 +26,6 @@ VERSION = 2
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "my-claude")
 
 import base64
-import collections
 import fcntl
 import hashlib
 import heapq
@@ -712,9 +711,40 @@ def beside(chain, seen, said, answers, places):
     return out
 
 
+# What agents did is most of what a long conversation's log held (11 agents: 29.8 MB of
+# steps for a conversation of 0.09 MB), written at every daemon's start and each time the
+# log starts over, and read by every pane that opens. Read back within these bounds:
 AGENTS_READ = 40  # agents of a conversation whose steps are read back: the last ones
-AGENT_STEPS = 300  # of one agent's messages: the last ones
+AGENTS_ALL = 200  # …and with the agents those started, no more files than this at one reading
+AGENT_STEPS = 60  # of one agent's messages: the last ones
+AGENT_TAIL = 4 << 20  # …of those in the last so many bytes of its file: the rest of it is not read
+AGENT_STRING = 2000  # a string of an agent's step is cut to this in the log (one of the conversation's own: 16,000)
 AGENT_DEPTH = 3  # agents started by agents, so deep
+
+
+def lines_back(f, step, most=None):
+    """The whole lines of an open file from its last one back, read `step` bytes at a
+    time: a file's end is found without reading what is before it. `most`: only the
+    lines within its last so many bytes (one that begins before them is left out)."""
+    f.seek(0, os.SEEK_END)
+    end = f.tell()
+    floor = max(0, end - most) if most else 0
+    rest = b""
+    while end > floor:
+        size = min(step, end - floor)
+        end -= size
+        f.seek(end)
+        lines = (f.read(size) + rest).split(b"\n")
+        # The first is whole only at the file's start: it waits for the read before.
+        rest = lines.pop(0) if end > 0 else b""
+        yield from reversed(lines)
+
+
+def calls_in(entries):
+    """The ids of the calls Claude made in these entries."""
+    return {block.get("id") for e in entries if e.get("type") == "assistant"
+            for block in [b for b in ((e.get("message") or {}).get("content") or ()) if isinstance(b, dict)]
+            if block.get("type") == "tool_use"}
 
 
 def agent_started(e):
@@ -730,24 +760,29 @@ def agent_started(e):
     return (tool_id, res["agentId"]) if isinstance(tool_id, str) and tool_id else None
 
 
-def agent_history(folder, agent_id, tool_id, depth=0):
+def agent_history(folder, agent_id, tool_id, depth=0, seen=None):
     """What an agent did, as history entries that name the call that started it
     (`parent_tool_use_id`), the way a running agent's messages are forwarded. Claude Code
     keeps each agent's messages in a file of its own in the session's folder
     (<session>/subagents/agent-<id>.jsonl). The file is named by the id alone: letters,
     digits, "-" and "_", so nothing that names another folder; and neither it nor its
-    folder is followed where a link leads out of the session's own. Its last messages;
-    the prompt it began with is not among them (the call's row has it)."""
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", str(agent_id)):
+    folder is followed where a link leads out of the session's own. Its last messages
+    (see AGENT_STEPS), sought from the file's end; the prompt it began with is not among
+    them (the call's row has it). `seen`: the agents read so far at this reading. Each
+    file is read once, whoever names it (one that names itself was read three hundred
+    times, and each of those as often again), and no more files than AGENTS_ALL."""
+    seen = set() if seen is None else seen
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", str(agent_id)) or agent_id in seen or len(seen) >= AGENTS_ALL:
         return []
+    seen.add(agent_id)
     path = os.path.join(folder, "subagents", "agent-%s.jsonl" % agent_id)
     if os.path.realpath(path) != os.path.join(os.path.realpath(folder), "subagents", "agent-%s.jsonl" % agent_id):
         return []
     skip = tuple(('"type":"%s"' % t).encode() for t in SKIP_HISTORY)
-    kept = collections.deque(maxlen=AGENT_STEPS)
+    kept = []
     try:
         with open(path, "rb") as f:
-            for raw in f:
+            for raw in lines_back(f, 1 << 18, AGENT_TAIL):
                 # The bulky bookkeeping lines are dropped before they are parsed, and so
                 # is whatever cannot be a message.
                 if any(t in raw[:60] for t in skip):
@@ -762,18 +797,24 @@ def agent_history(folder, agent_id, tool_id, depth=0):
                         isinstance(b, dict) and b.get("type") == "tool_result" for b in content)):
                     continue
                 kept.append(e)
+                if len(kept) >= AGENT_STEPS:
+                    break
     except OSError:
         return []
+    kept.reverse()
     out = []
     inner = []
+    # An agent it started is read when the call that started it is among these messages:
+    # known by the call's answer alone, its steps would have no row to stand under.
+    calls = calls_in(kept)
     for e in kept:
         out.append(dict({k: e[k] for k in KEEP_HISTORY_KEYS if k in e and k != "isSidechain"}, parent_tool_use_id=tool_id))
         started = agent_started(e)
-        if started and depth + 1 < AGENT_DEPTH:
+        if started and started[0] in calls and depth + 1 < AGENT_DEPTH:
             inner.append(started)
     # An agent's own agents: after it, so that the call each belongs to is there first.
     for inner_tool, inner_agent in inner:
-        out.extend(agent_history(folder, inner_agent, inner_tool, depth + 1))
+        out.extend(agent_history(folder, inner_agent, inner_tool, depth + 1, seen))
     return out
 
 
@@ -1922,7 +1963,10 @@ class Log:
         except OSError:
             pass
         self.size = self.f.tell()
-        self.began = self.size  # how long it was when it last started over
+        # How much of it a log that starts over now would hold again: its length when it
+        # last did, or what was read back into it since (see Daemon.replay_history).
+        # What it grew by beyond that is what a start-over is for.
+        self.began = self.size
         self.written = time.time()  # when the last line was
 
     def next_gen(self):
@@ -2709,6 +2753,7 @@ class Daemon:
         if not path:
             note("history", session_id=session_id, found=False, count=0)
             return
+        before = self.log.size
         entries, extras = read_history(path, leaf=leaf)
         note("history_begin", session_id=session_id, count=len(entries), path=path)
         has = {e.get("uuid") for e in entries}
@@ -2744,6 +2789,13 @@ class Daemon:
         # The colour /color gave the session: its file keeps the last one.
         note("history_end", session_id=session_id, title=title, cost=(extras.get("cost-state") or {}).get("totalCostUSD"),
              color=(extras.get("agent-color") or {}).get("agentColor"))
+        if note == self.note:
+            # What was read back into the log as it stands is what a log that starts
+            # over would hold again: not what it grew by. What the log held before it
+            # is. (The log began at nothing: a long conversation read back at a
+            # daemon's start made it start over at the first rest, and every pane
+            # read all of it twice.)
+            self.log.began = self.log.size - before
 
     def replay_workflows(self, path, entries, put):
         """A workflow's phases and agents are not in the session's file. Its run keeps them
@@ -2843,16 +2895,23 @@ class Daemon:
     def replay_agents(self, path, entries, put):
         """An agent's steps are not in the session's file either (only its call and its
         report are): read from the agent's own file beside it and logged after the
-        conversation, so the rows of past agents show what they did, as they did live."""
+        conversation, so the rows of past agents show what they did, as they did live:
+        the last steps of each, cut short (see AGENTS_READ). Not of an agent whose call
+        is not among the entries read back (of a long conversation the last six
+        hundred are): its steps would have no row to stand under, and stood under the
+        conversation's last answer. The newest agents first: where there are more
+        files than are read at once, the oldest go without."""
         folder = os.path.splitext(path)[0]
-        started = [found for found in (agent_started(e) for e in entries) if found]
-        for tool_id, agent_id in started[-AGENTS_READ:]:
+        calls = calls_in(entries)
+        started = [found for found in (agent_started(e) for e in entries) if found and found[0] in calls]
+        seen = set()
+        for tool_id, agent_id in reversed(started[-AGENTS_READ:]):
             try:
-                steps = agent_history(folder, agent_id, tool_id)
+                steps = agent_history(folder, agent_id, tool_id, seen=seen)
             except Exception:
                 steps = []
             for e in steps:
-                put("h", e, limit=16000)
+                put("h", e, limit=AGENT_STRING)
 
     def write(self, obj, patience=None):
         """The one place where Claude Code is written to. It knows when there is nobody to

@@ -416,6 +416,7 @@ function liveOf(state, parent) {
 function stream(state, d, at) {
   const ev = d.event ?? {};
   const parent = d.parent_tool_use_id || null;
+  if (orphan(state, parent)) return;
   const live = liveOf(state, parent);
   if (ev.type === 'message_start') {
     settle(state, parent, at);
@@ -640,9 +641,14 @@ function blockRow(state, id, block, parent, at, streaming) {
 
 const COLOR_SAID = /^Session color (?:set to: (\w+)|reset to default)/;
 
+// An agent's step whose call has no row: of a long conversation the last entries are read
+// back, and the call that started the agent may be before them. Such a step is no row
+// (it stood among the conversation's own, under the last answer, as if Claude wrote it).
+const orphan = (state, parent) => Boolean(parent) && !state.tools.has(parent);
+
 // One finished block of an assistant message (live), or a whole message (history).
 function assistant(state, message, parent, at, wrapper) {
-  if (!message) return;
+  if (!message || orphan(state, parent)) return;
   // After a refusal fallback, or a tool call that could not be read: this message stands
   // in for the ones it names.
   for (const uuid of wrapper?.supersedes ?? []) retract(state, uuid);

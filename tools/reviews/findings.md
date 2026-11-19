@@ -511,3 +511,9 @@ Sound: scroll.js under 14 random walks of 500 steps; every pane member the row d
 [ ] 3F8 transcript.js:2036-2038: two Maps of every folded run are built each frame, and findRuns (:1970) reads every row at each change: 0.3 ms a frame at 6,000 rows; a changed frame 3.4 ms at 24,000 (~12 ms in the app) -> keep the maps with the cached runs
 Sound: the pane's frame is 848 kit calls and 0.5 ms at 80 or 5,000 rows (2F10 holds); over 20,000 arriving rows views stay at 40, cache at or under 3,667; an idle pane and a waiting card ask for no frame; one long block stays at 1,888 calls; plain typing asks for no frame; the stand-in's tick makes no remote call; a 21 MB message takes the daemon 80 ms; F1-F10, 2F1-2F7, 2F9 hold.
 
+## Left by the tests fixer, pass 3 (tests2: 3X2-3X5, 3X7, 3X9-3X13 done on its branch; 126 of the 174 green mutation rows now caught; merge pending its own merge of main)
+[ ] 3Y1 mod/tail.py:147: the slot-name check lacks isascii(): the reader accepts "café", which send.py and slot_dir refuse (test marked expectedFailure: test_a_slot_name_is_plain_ascii_for_the_reader_as_for_the_sender)
+[ ] 3Y2 still green in the mutation table and others' to catch: 28 rows in agent.js / standin.js; A19, A30, Z02, M29, R02 (cards); X06, X07, X50, X51, X56, X61, X13 (link); S15 (lint only: needs real wire shapes); no observable difference: B05, B06, B59, B62, L02, S09
+[x] 3Y3 brief.md gives `node --test test/` without the time limit -> tools/test.sh
+Facts: the old endTrimmed pattern takes 93 s on 200,000 blank lines; far.mjs reads a send's payload as base64, so a file-borne command needs its own exec stand-in; two python runs at once found each other's stand-in processes (now per run); a python run that hangs ends itself (MC_TEST_LIMIT_S, 300 s); the strict kit stand-ins fail a test that draws a null child, a non-string id, or a `when` branch that returns nothing.
+

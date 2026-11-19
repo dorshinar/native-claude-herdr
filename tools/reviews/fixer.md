@@ -48,6 +48,11 @@ proves it or you saw it drawn in a screenshot you looked at.
 - A pane the app loaded again after `sync` is not a new pane: the kit refused calls in a
   pane opened fresh that it took in a reloaded one (rows' views were never drawn again,
   and nobody saw it). A live check counts in a tab you made with `tab.new` after the sync.
+- The sandbox draws in software: a tab with a spinner or a waiting card takes a core for
+  as long as it is shown, and several agents share this machine (tests that wait on a real
+  clock then fail for everybody). When you are not looking at it, leave the app on the
+  `zsh` tab; close the tabs you are done with; run `tools/test.sh` once per step, not in
+  a loop, and never two at a time.
 - A hook reformats a JS file written with the Write or Edit tool. Patch existing files
   with a small python script that replaces exact text (`assert old in source`), so only
   your lines change and the branches merge. New files: Write is fine.

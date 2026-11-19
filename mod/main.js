@@ -141,6 +141,10 @@ function sweepPictures() {
 const COPIES = /^(blob-|paste-|pic-|drop-|command-)|\.(png|jpe?g|gif|webp)$/i;
 const KEPT_MS = 14 * 24 * 3600 * 1000;
 const SEEN = 'copies.json';
+// How the last copies of each pane opened, the newest last (`opening`): after a save of
+// the mod's files the app may make a pane's copy more than once, and the one that wrote
+// last is not always the one that is drawn.
+const OPENINGS = new Map();
 
 // The app's fs says nothing of a file's age (it has no `stat`). A copy the pane named
 // itself carries the time it was made in its name (`pic-<ms>-…`, `paste-<ms>-…`). The
@@ -636,6 +640,7 @@ export default class MyClaude extends View {
   }
 
   async close(cx) {
+    this.marks.closed = Date.now();
     this.rows.drop();
     this.keyboard.close();
     this.care?.close();
@@ -832,10 +837,18 @@ export default class MyClaude extends View {
 
   sayOpening() {
     const session = this.session;
-    const said = { ...this.marks, phases: session.phases, bytes: session.offset, lines: session.state.seq };
+    const said = Object.assign(this.marks, {
+      phases: session.phases,
+      bytes: session.offset,
+      lines: session.state.seq,
+    });
+    const copies = OPENINGS.get(this.slot) ?? [];
+    if (!copies.includes(said)) copies.push(said);
+    while (copies.length > 6) copies.shift();
+    OPENINGS.set(this.slot, copies);
     const folder = `${appHome()}/data/${MOD}`;
     fs.mkdir(folder, { recursive: true })
-      .then(() => fs.writeFile(`${folder}/opening-${this.slot}.json`, JSON.stringify(said)))
+      .then(() => fs.writeFile(`${folder}/opening-${this.slot}.json`, JSON.stringify(copies)))
       .catch(() => {});
     return said;
   }

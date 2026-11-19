@@ -116,7 +116,7 @@ function ownCopy(name, tab, slot) {
 }
 
 // How a conversation stands by its daemon's own word, as a stand-in on `machine` is told
-// it: { status, lines, cwd }. `claude`: the machine its Claude runs on.
+// it: { status, kind, lines, cwd }. `claude`: the machine its Claude runs on.
 async function daemonSays(agent, claude, slot, machine) {
   const got = JSON.parse(
     await agent.guard(
@@ -134,27 +134,49 @@ async function daemonSays(agent, claude, slot, machine) {
         ? 'working'
         : 'idle';
   const cwd = meta.cwd ?? null;
+  // What it waits for, where it does (Herdr shows that word): the daemon's answer has
+  // no word for it, its own terminal says it in the app's list.
+  const kind =
+    status === 'blocked'
+      ? ((daemonsSay().get(slot) ?? []).find(
+          d => d.machine === claude && d.kind
+        )?.kind ?? null)
+      : null;
   const lines = linesFor({
     status,
+    kind,
     title: meta.title ?? null,
     // Its folder means something only where Claude's folders are.
     cwd: claude === machine ? cwd : null,
   });
-  return { status, lines, cwd };
+  return { status, kind, lines, cwd };
 }
 
 // The two states that differ, in one word, where a stand-in says another state than its
 // conversation's daemon reports in its own terminal (`daemons`: daemonsSay); else null.
+// Two that are both "blocked" differ where the daemon waits for another thing than the
+// stand-in says (a question after a permission; a stand-in told no such word).
 // By the app's lists alone. Until a layout said where the stand-in's Claude runs, a
 // daemon of that name on any machine counts.
 function differing(s, name, daemons) {
   const mine = stateOf(s.status);
   const claude = heard.get(name)?.claude;
   const other = (daemons.get(s.slot) ?? []).find(
-    d => (claude === undefined || d.machine === claude) && d.state !== mine
+    d =>
+      (claude === undefined || d.machine === claude) &&
+      (d.state !== mine || (d.kind !== null && d.kind !== s.kind))
   );
-  return other ? `${mine} ${other.state}` : null;
+  return other ? `${mine} ${s.kind} ${other.state} ${other.kind}` : null;
 }
+
+// True where a stand-in that says "working" needs no asking about by the minute: its
+// daemon's own terminal is in the app's list, and what that says is read there every few
+// seconds (asked about only where the two differ). Only once a layout said where its
+// Claude runs (the first time it is asked about, in a run of the app): a daemon of that
+// name on another machine does not speak for it.
+const heardOf = (s, known, daemons) =>
+  known?.claude !== undefined &&
+  (daemons.get(s.slot) ?? []).some(d => d.machine === known.claude);
 
 // Stand-ins of panes that do not run hear nothing: one that said "working" when the app
 // ended says so for good, and the end of its turn, or its question, never reaches the
@@ -162,7 +184,8 @@ function differing(s, name, daemons) {
 // wake-up, the end of work in the background) and through that turn's question. A pane
 // that runs speaks for them, by what each conversation's daemon says of itself:
 // - once when the app has started, then every minute for as long as one still says
-//   working;
+//   working and its daemon has no terminal of its own in the app's list (its daemon
+//   ended, its machine is away);
 // - every few seconds the app's lists alone are read: a stand-in that says another
 //   state than its daemon's own terminal is asked about at once, and after that once a
 //   minute for as long as the same two states differ (a stand-in that cannot be told).
@@ -190,13 +213,15 @@ export function speakForAbsent(agent, now) {
       const due =
         s.pair !== null &&
         (known?.pair !== s.pair || now - known.at >= SPEAK_EVERY);
-      if (!due && !(round && s.status === 'working')) return false;
+      const asked =
+        round && s.status === 'working' && !heardOf(s, known, daemons);
+      if (!due && !asked) return false;
       return !ownCopy(s.name, tabs.get(s.name) ?? null, s.slot);
     });
   if (!absent.length) return;
   speaking = agent;
   const docs = new Map();
-  const one = async ({ machine, pane, slot, status, name, pair }) => {
+  const one = async ({ machine, pane, slot, status, kind, name, pair }) => {
     // Its pane has started since the round's list was made (its tab was shown): the
     // pane tells its stand-in itself from then on, and what the daemon said a moment
     // ago must not be told over the pane's newer word (the pane would not say it again).
@@ -219,7 +244,7 @@ export function speakForAbsent(agent, now) {
     if (started()) return;
     const says = await daemonSays(agent, claude, slot, machine);
     if (started()) return;
-    if (says.status !== stateOf(status))
+    if (says.status !== stateOf(status) || (says.kind && says.kind !== kind))
       await agent.feed(machine, pane, says.lines);
   };
   // One after the other, and what fails waits for the next round.

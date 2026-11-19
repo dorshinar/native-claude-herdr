@@ -549,6 +549,16 @@ class World {
   }
 }
 
+// A terminal's last report as the core keeps it: { state, app, kind }, each where said.
+const reported = t => {
+  const line = (t.heard ?? []).findLast(l => l.startsWith('s state='));
+  if (!line) return null;
+  const [state, app, kind] = ['state', 'app', 'kind'].map(
+    key => new RegExp(`(?:^|:)${key}=([^:]*)`).exec(line.slice(2))?.[1]
+  );
+  return { state, ...(app ? { app } : {}), ...(kind ? { kind } : {}) };
+};
+
 export const world = new World();
 
 export const appHome = () => '/tmp/mc-test-app',
@@ -589,6 +599,8 @@ export const appHome = () => '/tmp/mc-test-app',
         (t.heard ?? [])
           .findLast(line => line.startsWith('s state='))
           ?.match(/state=(\w+)/)?.[1] ?? null,
+      // And that report whole, as the app has it beside the word (seen on 0.1.16).
+      report: reported(t),
     })),
   keys = () => world.keyList,
   updates = () => ({ app: { version: world.version } }),

@@ -22,9 +22,18 @@ export const backoff = (first, tries, factor = 2) =>
 // MAKE): 0 where none is told, or nothing that reads as one.
 export const makeOf = labels => Number(labels?.[MADE]) || 0;
 
+// What a terminal that reports "blocked" says it waits for: "permission", "question" (the
+// words Herdr shows), or null. The app's list has a terminal's report whole (`report`,
+// which names that only while it waits) beside its state in one word (`status`).
+const waitsFor = t => {
+  const kind = t.report?.kind;
+  return kind === 'permission' || kind === 'question' ? kind : null;
+};
+
 // The live stand-ins in the app's list of terminals: [{ address, machine, pane, slot,
-// make, created, status }]; those of one machine, of one pane (its id as that machine has
-// it), of one conversation, where asked. `pane` is the label as it stands. A terminal
+// make, created, status, kind }]; those of one machine, of one pane (its id as that
+// machine has it), of one conversation, where asked. `pane` is the label as it stands
+// (`kind`: see waitsFor). A terminal
 // that carries the label is a stand-in whatever the label says: counted as one, and
 // ended when nothing is there for it. A name is made of the label (of a fifo, of a pane)
 // only where isPaneId takes it for a pane's id: that is the caller's to ask.
@@ -39,6 +48,7 @@ export function standIns({ machine, pane, slot } = {}, listed = terminals()) {
       make: makeOf(t.labels),
       created: t.created_ms ?? 0,
       status: t.status ?? null,
+      kind: waitsFor(t),
     }))
     .filter(
       s =>
@@ -53,8 +63,8 @@ export function standIns({ machine, pane, slot } = {}, listed = terminals()) {
 // `launch`), and reports its state there as an agent does (bridge.py, `report`). No tab
 // shows that terminal, and the app lists it all the same: with its `name`, and with
 // `status` null until it first reports (seen on 0.1.16). A conversation's name →
-// [{ machine, state }]: the same name may be in use on more than one machine. The state
-// is one of the stand-in's three (stateOf).
+// [{ machine, state, kind }]: the same name may be in use on more than one machine. The
+// state is one of the stand-in's three (stateOf); `kind`: see waitsFor.
 const DAEMON = 'mc-';
 export function daemonsSay(listed = terminals()) {
   const said = new Map();
@@ -65,7 +75,7 @@ export function daemonsSay(listed = terminals()) {
     const state = stateOf(t.status);
     said.set(slot, [
       ...(said.get(slot) ?? []),
-      { machine: machineOf(t.address), state },
+      { machine: machineOf(t.address), state, kind: waitsFor(t) },
     ]);
   }
   return said;

@@ -85,6 +85,7 @@ export function createState() {
     background: [], // the process's background work (whole set each time it changes)
     requests: new Map(), // request id → subtype of what was asked (answers are read by it)
     wanted: new Map(), // request id → the mode or model that request asked for
+    published: new Set(), // changes Claude published that were said already (their address)
     settled: {}, // { mode, model }: the daemon's id of the newest request whose answer was read
     limitsSaid: {}, // rate limit window → the status last announced for it
     toastsCut: 0, // toasts dropped from the front of `toasts` (a reader counts from here)
@@ -1132,6 +1133,20 @@ function system(state, d, at) {
       run.thinkingTokens = d.estimated_tokens ?? run.thinkingTokens;
       return;
     case 'thinking':
+      return;
+    case 'code_change_published': {
+      // A pull request (or its like) Claude made, pushed to or merged, by `gh` or a push:
+      // said once for each, with its address. That is text from a command's output:
+      // shown as an address only when it is a web one.
+      const url = /^https?:\/\/\S+$/.test(d.url ?? '') ? d.url : null;
+      const what = [d.repo, d.identifier ? `#${d.identifier}` : null].filter(Boolean).join(' ');
+      const key = url ?? what;
+      if (!key || state.published.has(key)) return;
+      state.published.add(key);
+      return void note(state, at, 'info', `Published${what ? ` ${what}` : ''}${url ? `: ${url}` : ''}`, 'published');
+    }
+    case 'elicitation_complete':
+      // An MCP server's form in the browser was filled in: its card is gone by then.
       return;
     case 'control_request_progress':
       // A request that takes long, which today is a question on the side (/btw): the API

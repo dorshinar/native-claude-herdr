@@ -1400,3 +1400,30 @@ test('the kinds of the last two hundred requests are kept, no more: an answer to
   feed(state, { type: 'control_response', response: { subtype: 'success', request_id: 'old', response: { mode: 'plan' } } });
   assert.equal(state.session.mode, 'default');
 });
+
+// -- system messages that have nothing to do with the turn -----------------------------------------------
+
+test('a change Claude published (a pull request made, pushed to, merged) is a note with its link, once; an elicitation that ended is nothing to show', () => {
+  const state = createState();
+  const published = more =>
+    feed(state, { type: 'system', subtype: 'code_change_published', provider: 'github', repo: 'acme/site', identifier: '412', url: 'https://github.com/acme/site/pull/412', ...more });
+  published({});
+  assert.deepEqual(held(state), ['note info/published: Published acme/site #412: https://github.com/acme/site/pull/412']);
+  // Every push to its branch says it again: one note is enough.
+  published({});
+  assert.equal(state.items.length, 1);
+  published({ identifier: '413', url: 'https://github.com/acme/site/pull/413' });
+  assert.equal(state.items.length, 2);
+  // The address is text from a command's output: only a web address is shown as one.
+  published({ repo: 'x/y', identifier: '1', url: 'javascript:alert(1)' });
+  published({ repo: 'x/z', identifier: '2', url: 'file:///etc/passwd' });
+  assert.deepEqual(held(state).slice(2), ['note info/published: Published x/y #1', 'note info/published: Published x/z #2']);
+  published({ repo: undefined, identifier: undefined, url: 'https://review.example.com/c/7' });
+  assert.equal(held(state).at(-1), 'note info/published: Published: https://review.example.com/c/7');
+  feed(state, { type: 'system', subtype: 'elicitation_complete', mcp_server_name: 'docs', elicitation_id: 'e1' });
+  assert.equal(state.items.length, 5);
+  // Neither counts as a kind of message the pane does not know.
+  assert.deepEqual([...state.unknown], []);
+  feed(state, { type: 'system', subtype: 'something_new' });
+  assert.deepEqual([...state.unknown], [['system/something_new', 1]]);
+});

@@ -32,7 +32,9 @@
 // So:
 // - a row is drawn by the pane in the first frame that draws it, and by its own view from
 //   the next one on, still being written or done: it never moves again while it is among
-//   the rows drawn. (A row with pictures stays the pane's: `plain`.);
+//   the rows drawn. A row with pictures too: the kit paints a picture in a view of its
+//   own as anywhere (one first drawn by a row's view showed after that one drawing). Only
+//   the read of a picture's copy must not start there (`later`);
 // - views are made and released in one place, `tend`: a timer that a frame of the pane
 //   starts, which makes it the pane's own call. What a click in a row's view asks of the
 //   pane (a sheet, the clipboard) is handed to it too (`hand`);
@@ -48,12 +50,14 @@
 //   `lookSoon`), without waiting for something else to draw the pane;
 // - the view of a row with steps (an agent) is told once for what the log brings within
 //   a moment (`gather`): its steps change in bursts, and each drawing is all of its last
-//   steps.
+//   steps. So is, for a shorter moment, the view of any row whose last drawing was a
+//   heavy one: a long answer that is being written.
+import { h_flex } from 'gpui-base';
 import { View, div } from 'gpui-kit';
 
 import { isBusy } from './store.js';
-import { pictured, rowOrError, shows } from './transcript.js';
-import { SIZE } from './ui.js';
+import { rowBudget, rowOrError, shows } from './transcript.js';
+import { SIZE, textButton } from './ui.js';
 
 // What is unfolded (the pane's `open`): a Map that says what was asked of it while a
 // row's own view draws (`watch`), so that the view knows what it read.
@@ -70,6 +74,10 @@ export class Opens extends Map {
   }
 }
 
+// What a row's drawing reads of a picture (the pane's `pictures`, by its path): its copy
+// once that is there, until then how often reading it failed.
+export const pictureSeen = known => (known ? (known.local ?? known.tries) : null);
+
 // What a row's drawing reads besides the row (ui.js `noted`, and `Opens`), and how each
 // is asked again: [kind](pane, what) is what the drawing was given then.
 const NOW = {
@@ -78,6 +86,7 @@ const NOW = {
   busy: v => isBusy(v.session.state),
   past: (_v, at) => Date.now() > Number(at),
   found: (v, name) => Boolean(v.find?.now?.pages?.[name]),
+  picture: (v, path) => pictureSeen(v.pictures.get(path)),
 };
 
 // What a view that is behind counts as, in ms of a frame's drawing, when what every row
@@ -91,6 +100,12 @@ const LOOK_MS = 120; // after views were told, until they are looked at (`lookSo
 // change of its steps: at a call, and again at its answer a moment later. Eleven agents
 // at a step a second each were 110 such drawings in five seconds; they are 55.)
 const GATHER_MS = 300;
+// And the view of a row without steps whose last drawing took more than HEAVY calls of
+// the kit, by the row's own count (transcript.js `Budget`). (An answer that is being
+// written was drawn whole at every piece: 3,000 to 4,000 calls at 10 KB, ten to nineteen
+// times a second. Its newest words now show a tenth of a second late at most.)
+const GATHER_HEAVY_MS = 100;
+const HEAVY = 2000;
 const AGAIN_MS = 5000; // before a row that was cut short twice is tried once more
 
 // A row's count of changes with those of its steps: an agent's steps change without a
@@ -124,14 +139,17 @@ export class Rows {
     this.pane = pane;
     this.budget = budget;
     // row → { rows, row, entity, told, stamp, around, reads, ms, began, cutAt, cuts, again,
-    // none, shown, since }. `told`: it draws again when a frame next holds it; what it
+    // none, shown, since, cost }. `told`: it draws again when a frame next holds it; what it
     // last read is not looked at until then. `began`: a drawing of it is under way (see
     // `cut`). `none`: its last drawing was of nothing. `shown`: the row's count of
     // changes when it was last drawn with something to show. `since`: when news of the
-    // row was first held back for more (`gather`).
+    // row was first held back for more (`gather`). `cost`: what its last drawing took,
+    // in calls of the kit by the row's own count. `begun`: what its last drawing read,
+    // as far as it came. `opened`: what the line of a row cut short folds (`tooSlow`).
     this.views = new Map();
     this.cx = null; // the context `tend` was last given: the pane's, from wherever
     this.jobs = []; // what clicks in rows' views asked of the pane
+    this.soon = false; // one of them is from a view's drawing and wants a frame for it (`later`)
     this.inView = false; // a row's own view is drawing
     this.reading = null; // what that drawing reads
     this.holding = null; // the views this frame holds, while it is being described
@@ -160,10 +178,12 @@ export class Rows {
     return `${this.look}|${v.font}|${v.prose}|${v.cwd}|${v.home}|${v.allOpen ? 1 : 0}`;
   }
 
-  // A row with pictures is the pane's to draw: a picture is fetched by the call that
-  // first draws it, and a fetch a view started would end with the view.
+  // A row the pane draws itself at every frame: one whose view could not be told. (A
+  // row with pictures was one too, for the read of a picture's copy, which a view must
+  // not start: with the frame's sum as all it had at every frame, a block paged in it
+  // was held back with no other block paged. See `later`.)
   plain(row) {
-    return pictured(row) || this.lost.has(row);
+    return this.lost.has(row);
   }
 
   // -- a frame of the pane -------------------------------------------------------------------
@@ -238,6 +258,7 @@ export class Rows {
     this.armed = false;
     this.cx = cx;
     this.rest();
+    this.soon = false;
     for (const job of this.jobs.splice(0)) {
       // One that fails says so where the pane says such things. (Thrown at this timer,
       // it took the jobs after it and the views' turn with it, and named no click.)
@@ -273,6 +294,9 @@ export class Rows {
         none: false,
         shown: revOf(row), // (the pane drew it in the frame before this)
         since: null,
+        cost: 0,
+        begun: null,
+        opened: null,
       };
       rec.entity = cx.new(RowView, rec);
       this.views.set(row, rec);
@@ -287,13 +311,15 @@ export class Rows {
     if (made || this.left) cx.notify();
   }
 
-  // Whether the view waits for more news before it is told: a row with steps that only
-  // the log changed (`why`: of `stale`), for GATHER_MS from the first change not drawn
-  // yet. What the person did in it (a fold, a find) is drawn at once.
+  // Whether the view waits for more news before it is told: a row that only the log
+  // changed (`why`: of `stale`), with steps for GATHER_MS from the first change not drawn
+  // yet, one whose last drawing was heavy for GATHER_HEAVY_MS. What the person did in it
+  // (a fold, a find) is drawn at once.
   gather(rec, why, now = Date.now()) {
-    if (why !== 1 || !rec.row.children?.length) return false;
+    const wait = rec.row.children?.length ? GATHER_MS : rec.cost > HEAVY ? GATHER_HEAVY_MS : 0;
+    if (why !== 1 || !wait) return false;
     rec.since ??= now;
-    const due = rec.since + GATHER_MS;
+    const due = rec.since + wait;
     if (now >= due) return false;
     this.due = Math.min(this.due ?? Infinity, due);
     return true;
@@ -332,7 +358,8 @@ export class Rows {
       this.rest();
       let short = false;
       for (const rec of this.held) if (this.cut(rec)) short = true;
-      if (short) own.notify();
+      // (And for what a drawing left for the pane to do: `later`.)
+      if (short || this.soon) own.notify();
     });
   }
 
@@ -424,6 +451,16 @@ export class Rows {
     this.cx.notify();
   }
 
+  // A row's own view found something missing that only the pane may fetch (a picture's
+  // copy: what a view's call starts ends with the view): `job(cx)` is run by `tend`, as
+  // a click's is (`hand`). Said while the view describes itself, when nothing can be
+  // asked of the kit: with `soon`, the look that follows every drawing of a view asks
+  // for the frame (`lookSoon`); without, it waits for the pane's next one.
+  later(job, soon = true) {
+    this.jobs.push(job);
+    if (soon) this.soon = true;
+  }
+
   // The pane closes: every view goes.
   drop() {
     for (const rec of this.views.values()) rec.entity.release();
@@ -459,10 +496,14 @@ export class Rows {
     if (rec.cuts >= 2 && rec.cutAt === stamp && (rec.again === null || began < rec.again)) {
       rec.again ??= began + AGAIN_MS * (rec.cuts - 1);
       this.note('past', rec.again, false);
-      el = div().text_size(SIZE.tiny).text_color(v.t.dim).child('This row took too long to draw.');
+      el = this.tooSlow(rec);
     } else {
       rec.again = null;
-      el = rowOrError(v, rec.row);
+      rec.opened = null;
+      rec.begun = reads;
+      const budget = rowBudget();
+      el = rowOrError(v, rec.row, budget);
+      rec.cost = budget.cost;
       rec.cuts = 0;
       rec.cutAt = null;
     }
@@ -481,6 +522,55 @@ export class Rows {
     this.count.ms = rec.ms;
     this.count.worst = Math.max(this.count.worst, rec.ms);
     return el ?? div();
+  }
+
+  // What is unfolded or paged in a row, by the person or by a find: the folds its
+  // drawings read that are set, in the last one that came to its end and in the one
+  // that was cut short. (Not the mark an answer keeps of how it was written.)
+  openedIn(rec) {
+    const keys = new Set();
+    for (const reads of [rec.reads, rec.begun])
+      for (const [kind, what] of reads?.values() ?? [])
+        if (
+          kind === 'open' &&
+          Map.prototype.has.call(this.pane.open, what) &&
+          !String(what).endsWith(':newest')
+        )
+          keys.add(what);
+    return [...keys];
+  }
+
+  // In place of a row whose drawing the kit cut short twice: a line that says so, and the
+  // way back. What is open in the row folds, and the row is drawn as it shows by itself,
+  // which a view has time for; with nothing open, it is tried again now. (The line was
+  // all there was: a block paged too far, a large diagram asked for all the same, and
+  // the row stayed that line, with nothing left to fold it by, until the pane was loaded
+  // again.)
+  tooSlow(rec) {
+    const v = this.pane;
+    const opened = (rec.opened ??= this.openedIn(rec));
+    return h_flex()
+      .gap(8)
+      .items_center()
+      .text_size(SIZE.tiny)
+      .text_color(v.t.dim)
+      .child(div().child('This row took too long to draw.'))
+      .child(
+        textButton(
+          `${v.key}-slow-${rec.row.id}`,
+          opened.length ? 'Fold it' : 'Try again',
+          v.t,
+          (_e, cx) => {
+            for (const key of opened) v.open.delete(key);
+            rec.cuts = 0;
+            rec.cutAt = null;
+            rec.again = null;
+            rec.opened = null;
+            v.userScrolled();
+            cx.notify();
+          }
+        )
+      );
   }
 
   // ms the views took to draw since this was last asked.

@@ -179,7 +179,9 @@ test('a frame that came close to the limit drawing rows anew gives the next ones
   const second = cutShort(v, cx);
   assert.ok(second.length < (CAPS.row >> 1) * 1.15 + OWN, `${second.length} calls for the rows of the next`);
   v.framing = false;
-  // A frame that is slow with no row to draw anew still gets a smaller window.
+  // A frame that is slow with no row to draw anew keeps the window as well: its rows are
+  // their views', and fewer of them make no frame faster (rows7-window.test.mjs). (It
+  // took eight rows out, and nothing gave them back.)
   settle(v, cx);
   assert.equal(v.lean, 0);
   assert.equal(v.pos.limit, limit);
@@ -193,7 +195,7 @@ test('a frame that came close to the limit drawing rows anew gives the next ones
   });
   frame(v, cx);
   assert.ok(v.perf.render > 36, `${v.perf.render} ms for a frame of views alone`);
-  assert.ok(v.pos.limit < limit, 'fewer rows next time');
+  assert.equal(v.pos.limit, limit, 'as many rows next time');
   v.session.close();
 });
 

@@ -66,7 +66,7 @@ import {
   tasksShown,
 } from './store.js';
 import { Quote, quoteChip } from './quote.js';
-import { Opens, Rows } from './rowviews.js';
+import { Opens, Rows, pictureSeen } from './rowviews.js';
 import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
 import { bare, machineOf } from './standin.js';
@@ -90,6 +90,7 @@ import {
   colors,
   icon,
   iconButton,
+  noted,
   porter,
   SCROLLBAR,
   viewHeight,
@@ -371,13 +372,13 @@ export default class MyClaude extends View {
       // about 50 ms, and the first frame under load can take longer; no `finally` of it
       // runs). The app then says "This view could not be re-rendered" over a pane that
       // may be blank, and nothing in the frame asked for another: it stayed so until
-      // something else drew it. It is drawn again, with fewer rows and half of what it
-      // may draw of rows that have no view yet (`lean`), three times at most.
+      // something else drew it. It is drawn again, with half of what it may draw of rows
+      // that have no view yet (`lean`), three times at most. (And with eight rows fewer
+      // each time, which nothing gave back: see where a frame's time is looked at.)
       if (this.framing) {
         this.framing = false;
         this.cutFrames = (this.cutFrames ?? 0) + 1;
         if (this.cutFrames <= 3) {
-          this.pos.tighten();
           this.lean = (this.lean ?? 0) + 1;
           cx.notify();
         }
@@ -1779,10 +1780,26 @@ export default class MyClaude extends View {
     if (!img.path || this.p.fixture) return null;
     let known = this.pictures.get(img.path);
     if (!known) this.pictures.set(img.path, (known = { local: null, fetching: false, tries: 0, after: 0 }));
+    // (A row's own view draws again when the copy is there, or a read of it failed.)
+    noted(this, 'picture', img.path, pictureSeen(known));
     if (known.local) return known.local;
-    // (Never from a row's own view: what its call starts ends with the view.)
-    if (known.fetching || known.tries >= 3 || Date.now() < known.after || this.rows.inView)
+    if (known.fetching || known.tries >= 3) return null;
+    // (After a read that failed: the view draws again when the next one is due.)
+    if (known.after && !noted(this, 'past', known.after, Date.now() > known.after)) return null;
+    // Never from a row's own view: what its call starts ends with the view. The pane
+    // starts the read after a frame (rowviews.js `later`): one asked for now, for a
+    // first read; whichever comes, for one that failed (as ever: no frame is asked
+    // for to read a picture that is gone again).
+    if (this.rows.inView) {
+      if (!known.wanted) {
+        known.wanted = true;
+        this.rows.later(() => {
+          known.wanted = false;
+          this.imagePath(img);
+        }, known.tries === 0);
+      }
       return null;
+    }
     // Under the session's deadline: a read the app dropped would leave the picture
     // "on its way" for good. One that failed is tried again at a frame a while later,
     // twice: three reads of a picture that is gone, however many frames are drawn.
@@ -2574,7 +2591,10 @@ export default class MyClaude extends View {
           .w_full()
           .h(28)
           .when(way === 'earlier', el => el.mb(8))
-          .when(way === 'later', el => el.mt(10))
+          // (Room under "Show later": with the view at the bottom of the rows the line
+          // sat under the "Latest" button, which floats 10 px over the area's bottom edge
+          // and is 26 high, and the room under the end is 20.)
+          .when(way === 'later', el => el.mt(10).mb(24))
           .justify_center()
           .items_center()
           .rounded(6)
@@ -2724,13 +2744,13 @@ export default class MyClaude extends View {
     const todos = this.todos(t);
     this.perf.render = Date.now() - began;
     // A frame that came close to the kit's limit: the next ones draw half as much of
-    // rows that have no view yet, while there are such rows (`lean`); one that drew none
-    // was slow for the rows it holds, and gets fewer. (Every slow frame took rows out of
-    // the window, for good: after a slow start a conversation of 25 rows showed 16.)
-    if (this.perf.render > 36) {
-      if (view.anew && view.cut) this.lean = (this.lean ?? 0) + 1;
-      else if (!view.anew) pos.tighten();
-    }
+    // rows that have no view yet, while there are such rows (`lean`). One that drew none
+    // anew is left as it is: its rows are their views', a box each in the frame, and
+    // fewer of them make no frame faster. (Such a frame took eight rows out of the
+    // window, and so did every frame the kit cut short, and nothing gave them back:
+    // three of them on a loaded machine and the pane showed sixteen rows until "Show
+    // earlier".)
+    if (this.perf.render > 36 && view.anew && view.cut) this.lean = (this.lean ?? 0) + 1;
     this.perf.worst = Math.max(this.perf.worst, this.perf.render);
     this.perf.frames += 1;
     this.framing = false;

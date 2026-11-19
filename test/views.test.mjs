@@ -429,23 +429,24 @@ test("views: a call of a row's view makes no view: the ones it would make would 
   );
 });
 
-test("views: a row with pictures stays the pane's to draw", () => {
+test('views: a row with pictures has its view as any other row', () => {
+  // (It was the pane's to draw at every frame: test/rows7-pictures.test.mjs.)
   const shot = user('u2', 'look at this');
   shot.images = [{ path: '/tmp/a.png' }];
   const read = bash('r1', 'reading');
   const p = pane([user('u1', 'hello'), shot, read]);
   p.settle();
-  assert.deepEqual(p.draws(), [1, null, 1]);
-  assert.equal(entities(p.root).length, 2);
-  // A call that answers with a picture: its row leaves its view.
+  assert.deepEqual(p.draws(), [1, 1, 1]);
+  assert.equal(entities(p.root).length, 3);
+  // A call that answers with a picture: its row keeps its view, which draws it.
   read.result = {
     content: [{ type: 'image', source: { path: '/tmp/b.png' } }],
   };
   read.rev += 1;
   p.v.rows.refresh();
   p.settle();
-  assert.deepEqual(p.draws(), [1, null, null]);
-  assert.equal(p.cx.kit.made.size, 1);
+  assert.deepEqual(p.draws(), [1, 1, 2]);
+  assert.equal(p.cx.kit.made.size, 3);
 });
 
 test("views: many views behind are told a frame's worth at a time, the newest rows first", () => {

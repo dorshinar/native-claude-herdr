@@ -588,6 +588,9 @@ KEEP_HISTORY_KEYS = (
     "isVisibleInTranscriptOnly", "interruptedMessageId", "error", "customTitle", "aiTitle", "summary", "title",
     "totalCostUSD", "modelUsage", "permissionMode", "origin", "thinkingDurationMs", "sourceToolUseID", "commandRun",
     "messageCount", "hookCount", "hookErrors", "preventedContinuation", "stopReason",
+    # Who decided that a call may run (on the answer's entry): the pane reads from it
+    # whether the person was asked, and so how much of the wait was the call's own.
+    "permissionDecision",
 )
 
 

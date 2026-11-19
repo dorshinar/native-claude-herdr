@@ -151,14 +151,19 @@ export function startSearch(finder, rows, query) {
 // the agent, and read in one go it was one piece (84 ms for 500 steps of 20 KB, 800 ms
 // for 5,000). So a piece may end inside a row, and the next goes on there: `todo` holds
 // the rows of it still to read (the next one last), `one` what was found in it so far,
-// which counts (`back`) once the whole row was read.
+// which counts (`back`) once the whole row was read. (A row that is no longer the one at
+// its place when the next piece comes, the conversation having lost a row meanwhile, is
+// let go: the row that stands there now is read from its start.)
 export function searchSome(scan, ms = Infinity) {
   const until = ms === Infinity ? Infinity : Date.now() + ms;
   let late = false;
   while (scan.next >= 0 && !late) {
     const row = scan.rows[scan.next];
-    scan.todo ??= row ? [[row, [], 0]] : [];
-    scan.one ??= [];
+    if (!scan.todo || scan.todo.of !== row) {
+      scan.todo = row ? [[row, [], 0]] : [];
+      scan.todo.of = row;
+      scan.one = [];
+    }
     while (scan.todo.length && !late) {
       const [at, outer, depth] = scan.todo.pop();
       const kids = walk(scan.finder, at, scan.needle, outer, row.id, scan.next, scan.one, depth);

@@ -316,6 +316,17 @@ test("5P5: a find's slice stops inside an agent's row and goes on there: one row
     whole.slice(0, 3).map(m => m.in),
     ['msg:0', 'step:0', 'step:1']
   );
+  // A row that left the conversation while a search stood inside it: the row that stands
+  // at its place now is read from its start, and nothing of the one that left is found.
+  const live = [agentOf(6)];
+  const half = startSearch(finder(), live, 'needle');
+  for (let i = 0; i < 3; i += 1) assert.equal(searchSome(half, 0), false);
+  live[0] = { id: 'msg:2', kind: 'text', rev: 1, text: 'another needle' };
+  assert.equal(searchSome(half, 0), true);
+  assert.deepEqual(
+    half.matches.map(m => [m.row, m.in]),
+    [['msg:2', 'msg:2']]
+  );
   // An agent inside an agent, the same way.
   const nest = agentOf(3);
   nest.children[1] = { ...agentOf(4), id: 'tool:inner' };

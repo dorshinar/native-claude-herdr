@@ -30,14 +30,16 @@ function lineOf(text, at) {
 
 // One text of a row (see rowparts.js) as what is looked through: { part, hay, md, open,
 // more }. Nothing to read, null.
-function searchable({ name, text, md, open, more }) {
+// `within`: the text is one of a long answer's parts, which page as a block's lines do
+// ({ more, at }: how they page, and the part's place among them).
+function searchable({ name, text, md, open, more, within = null }) {
   if (md) {
     const said = shown(text);
-    return said.trim() ? { part: name, hay: said, md, open, more: null } : null;
+    return said.trim() ? { part: name, hay: said, md, open, more: null, within } : null;
   }
   const said = endTrimmed(text);
   if (!said.trim()) return null;
-  return { part: name, hay: lower(said), md, open, more };
+  return { part: name, hay: lower(said), md, open, more, within };
 }
 
 // What can be found in one row: { parts, nested }. `nested`: the rows inside it (an
@@ -86,13 +88,20 @@ function walk(finder, row, needle, outer, top, index, out, depth = 0) {
     const pages = p.more ? pagesFor(p.more, line) : 0;
     const most = p.more ? pagesUpTo(p.more, line) : Infinity;
     if (pages) open.push(p.more.id);
+    const far = pages || Number.isFinite(most) ? { [p.more.id]: [pages, most] } : {};
+    // One of a long answer's parts: the page of the answer it is on, the same way.
+    if (p.within) {
+      const least = pagesFor(p.within.more, p.within.at);
+      if (least) open.push(p.within.more.id);
+      far[p.within.more.id] = [least, pagesUpTo(p.within.more, p.within.at)];
+    }
     out.push({
       row: top,
       index,
       in: row.id,
       part: p.part,
       open,
-      pages: pages || Number.isFinite(most) ? { [p.more.id]: [pages, most] } : {},
+      pages: far,
     });
   }
   if (!entry.nested) return;

@@ -19,6 +19,7 @@ import {
   noticeLines,
   pagesFor,
   pagesOpen,
+  partsFold,
   shownRange,
   shownSteps,
   stepsBack,
@@ -30,7 +31,7 @@ import {
   userLines,
 } from './rowparts.js';
 import { errorHelp } from './states.js';
-import { isBusy, looseChanges } from './store.js';
+import { isBusy, looseChanges, waiting } from './store.js';
 import { describe, diffLines, errorText } from './tools.js';
 import { answerOf, quoteAction } from './quote.js';
 import { alpha, fold, icon, noted, SIZE, textButton, prose, toPane } from './ui.js';
@@ -449,9 +450,10 @@ function pagerTop(
   v,
   id,
   { pages, start, back, folds, room, apart },
-  { warn = false } = {}
+  { warn = false, word = 'line' } = {}
 ) {
   if (!start) return el;
+  const words = `${word}s`;
   const name = ids.all(id);
   // The room kept for what folded away (`keepRoom`), less this line's own height.
   const gap = room - 24;
@@ -467,14 +469,14 @@ function pagerTop(
           .pt(5)
           .text_size(SIZE.tiny)
           .text_color(v.t.dim)
-          .child(`Lines 1–${grouped(start)} are not shown.`)
+          .child(`${words[0].toUpperCase()}${words.slice(1)} 1–${grouped(start)} are not shown.`)
       )
     )
     .child(
       more(
         v,
         name,
-        `Show ${plural(back, 'line')} before (lines 1–${grouped(start)} not shown)`,
+        `Show ${plural(back, word)} before (${words} 1–${grouped(start)} not shown)`,
         true,
         {
           name: `${name}:before`,
@@ -543,12 +545,13 @@ function pager(
 //     foot   () => what stands under them, over the paging line, or null (a card's box
 //            says that it scrolls); asked after the lines are drawn
 //     warn   the paging lines in the warning colour (a card asks about those lines too)
+//     word   what is paged, when it is not lines (a long answer's "part")
 //   body(page, group): the lines from `page.start` up to but not `page.shown` (`page` is
 //     what `paged` says) as one element; `group` puts the lines' own elements a page to
 //     a box, and is what `codeLines` and `diffView` take by that name.
 // A block whose frame the row could not pay for (`bare`) is only the line that shows it.
 export function pagedBlock(v, id, total, cap, opts, body) {
-  const { box = null, head = null, foot = null, warn = false, ...how } = opts;
+  const { box = null, head = null, foot = null, warn = false, word = 'line', ...how } = opts;
   const page = paged(v, id, total, cap, how);
   if (page.bare) return pager(div().w_full(), v, id, page);
   const t = v.t;
@@ -556,10 +559,10 @@ export function pagedBlock(v, id, total, cap, opts, body) {
     ? box()
     : v_flex().w_full().rounded(6).bg(t.codeBg).border_1().border_color(t.line).overflow_hidden();
   if (head) el = el.child(head());
-  el = pagerTop(el, v, id, page, { warn }).child(body(page, els => inPages(v, id, page, els)));
+  el = pagerTop(el, v, id, page, { warn, word }).child(body(page, els => inPages(v, id, page, els)));
   const under = foot ? foot() : null;
   if (under) el = el.child(under);
-  return pager(el, v, id, page, 'line', { warn });
+  return pager(el, v, id, page, word, { warn });
 }
 
 // What a block works out for the lines that show (cut out of its text, coloured) is kept
@@ -691,32 +694,44 @@ function alert(v, id, level, text) {
 
 // An assistant's text: prose through the native markdown view, the rest by hand.
 function textRow(v, row) {
-  const parts = cached(v, row, 'segments', () => textParts(row, v.key));
+  const all = cached(v, row, 'segments', () => textParts(row, v.key));
   const t = v.t;
   let col = v_flex().id(`${v.key}-text-${row.id}`).w_full().gap(2);
-  // The frames of its fenced blocks come out of the row's budget before any line of
-  // them, up to half of it: an answer with more blocks than that pays for draws the later
-  // ones as the line that shows them. (150 blocks were 20,000 calls: no frame takes that.)
-  let framed = Math.floor(CAPS.row / 2 / CAPS.frame);
-  spend(v, Math.min(framed, parts.filter(part => part.type === 'code').length) * CAPS.frame);
-  parts.forEach(part => {
-    const id = part.id;
-    if (part.type === 'md') col = col.child(markdown(v, id, part.text));
-    else if (part.type === 'code')
-      col = col.child(
-        codeBlock(v, id, part.text, part.lang, {
+  const drawn = parts => {
+    // The frames of its fenced blocks come out of the row's budget before any line of
+    // them, up to half of it: an answer with more blocks than that pays for draws the later
+    // ones as the line that shows them. (150 blocks were 20,000 calls: no frame takes that.)
+    let framed = Math.floor(CAPS.row / 2 / CAPS.frame);
+    spend(v, Math.min(framed, parts.filter(part => part.type === 'code').length) * CAPS.frame);
+    return parts.map(part => {
+      const id = part.id;
+      if (part.type === 'md') return markdown(v, id, part.text);
+      if (part.type === 'code')
+        return codeBlock(v, id, part.text, part.lang, {
           open: part.open && row.streaming,
           bare: (framed -= 1) < 0,
-        })
-      );
-    else if (part.type === 'mermaid')
-      col = col.child(
-        mermaidBlock(v, id, part.text, part.open && row.streaming)
-      );
-    else if (part.type === 'figure') col = col.child(figure(v, id, part.text));
-    else if (part.type === 'alert')
-      col = col.child(alert(v, id, part.level, part.text));
-  });
+        });
+      if (part.type === 'mermaid') return mermaidBlock(v, id, part.text, part.open && row.streaming);
+      if (part.type === 'figure') return figure(v, id, part.text);
+      return alert(v, id, part.level, part.text);
+    });
+  };
+  // An answer of more parts than show at once pages them as a block pages its lines
+  // (`pagedBlock`): each part has a line of its own whatever the budget, and 165 blocks
+  // were more calls than a frame takes. The row is the block's box; each part's own
+  // line is paid from the row's budget here, its blocks' frames and lines as ever.
+  const more = partsFold(v.key, row, all.length);
+  if (more) {
+    const box = col;
+    col = pagedBlock(
+      v,
+      ids.parts(v.key, row),
+      all.length,
+      more.after,
+      { box: () => box, page: more.page, window: more.window, cost: CAPS.part, word: 'part' },
+      (page, group) => v_flex().w_full().gap(2).children(group(drawn(all.slice(page.start, page.shown))))
+    );
+  } else for (const el of drawn(all)) col = col.child(el);
   if (row.synthetic) {
     // Claude Code's own answer to a slash command: set apart from the model's words.
     return div().w_full().pl(10).border_l(2).border_color(t.line).child(col);
@@ -987,6 +1002,8 @@ function statusGlyph(v, row, d) {
   if (row.state === 'denied') return icon('x', 14, t.muted);
   if (row.state === 'interrupted') return icon('minus', 14, t.muted);
   if (row.state === 'done' && !d.running) return icon(d.icon, 14, t.muted);
+  // (Not started yet: a call before it in the message still asks or runs.)
+  if (waiting(row)) return icon('clock', 14, t.muted);
   return icon('spinner', 14, t.working ?? t.accent).spin(900);
 }
 
@@ -1023,7 +1040,9 @@ export function toolRow(v, row, depth = 0) {
           ? 'needs you'
           : row.checking
             ? 'checking…'
-            : '';
+            : waiting(row)
+              ? 'waiting'
+              : '';
   const head = h_flex()
     .id(id)
     .w_full()
@@ -1110,10 +1129,13 @@ export function toolRow(v, row, depth = 0) {
     )
     // What Ctrl+B is in the terminal, for a command or agent that takes its time. A call
     // allowed on its card is "running"; one that needed no card stays "pending" until it
-    // answers. Only while the turn that waits for it runs.
+    // answers. Only while the turn that waits for it runs, and not for a call that was
+    // not started: one that waits for its turn, one that is still being checked.
     .when(
       depth === 0 &&
         (row.state === 'running' || row.state === 'pending') &&
+        !waiting(row) &&
+        !row.checking &&
         Boolean(v.session?.state) &&
         !d.background &&
         (row.name === 'Bash' || d.body === 'agent') &&

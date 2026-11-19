@@ -598,6 +598,8 @@ def read_history(path, limit=600, leaf=None):
     who follows whom and where each line begins, the second reads the lines that are shown."""
     places = {}  # uuid -> where the line of a shown entry begins
     links = {}  # uuid -> parent, for every line of the chain, shown or not
+    said = {}  # uuid -> the message of Claude's that an entry is a part of, by its id
+    answers = {}  # uuid of a call's entry -> the entries that answer it
     last = None
     extras = {}
     skip = tuple(('"type":"%s"' % t).encode() for t in SKIP_HISTORY)
@@ -628,6 +630,14 @@ def read_history(path, limit=600, leaf=None):
                 last = uuid
                 if shown_entry(e) is not None:
                     places[uuid] = at
+                # (For the calls of one message, see beside.)
+                message = e.get("message") if isinstance(e.get("message"), dict) else {}
+                content = message.get("content")
+                if t == "assistant" and isinstance(message.get("id"), str):
+                    said[uuid] = message["id"]
+                    answers.setdefault(links[uuid], []).append(uuid)
+                elif t == "user" and isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+                    answers.setdefault(links[uuid], []).append(uuid)
         except OSError:
             return [], extras
         if last is None:
@@ -642,6 +652,7 @@ def read_history(path, limit=600, leaf=None):
                 chain.append(at)
             at = links[at]
         chain.reverse()
+        chain = beside(chain, seen, said, answers, places)
         cut = max(0, len(chain) - limit)
         out = []
         if cut:
@@ -657,6 +668,46 @@ def read_history(path, limit=600, leaf=None):
             if e is not None and e.get("uuid") == uuid:
                 out.append({k: e[k] for k in KEEP_HISTORY_KEYS if k in e})
     return out, extras
+
+
+def beside(chain, seen, said, answers, places):
+    """A conversation's entries (`chain`, by who follows whom from its last one) with
+    those that hang beside them put in: Claude makes several calls in one message, and
+    the file hangs each call on the one before, each answer on its own call, and what
+    comes next on the answer that was written last. Followed back from the end, the
+    other answers are on no path, nor is a call whose answer came before the first
+    one's (seen with 2.1.328: read back, one call of two read "interrupted" and the
+    other was not there). So behind the last entry of each message of Claude's come the
+    message's calls that are not on the path, and the answers to its calls that are
+    not, as the file has them. `said`: the message each of Claude's entries is a part
+    of; `answers`: what hangs on an entry, of those two kinds. Nothing else is taken in:
+    what a rewind left behind is a message of the person's, or another message of
+    Claude's."""
+    out = []
+    for at, uuid in enumerate(chain):
+        out.append(uuid)
+        message = said.get(uuid)
+        if not message or (at + 1 < len(chain) and said.get(chain[at + 1]) == message):
+            continue
+        # From the message's entries on the path, back to its first.
+        found = []
+        look = []
+        back = at
+        while back >= 0 and said.get(chain[back]) == message:
+            look.append(chain[back])
+            back -= 1
+        while look:
+            for hung in answers.get(look.pop(), ()):
+                if hung in seen or hung not in places:
+                    continue
+                if hung in said:
+                    if said[hung] != message:
+                        continue
+                    look.append(hung)  # a call of the message: its answer hangs on it
+                seen.add(hung)
+                found.append(hung)
+        out.extend(sorted(found, key=places.get))
+    return out
 
 
 AGENTS_READ = 40  # agents of a conversation whose steps are read back: the last ones
@@ -976,8 +1027,74 @@ def is_noise_prompt(text):
     return (not t) or t.startswith("<") or t.startswith("Caveat:") or t.startswith("[Request interrupted")
 
 
+COUNT_MOST = 32 << 20  # of one conversation's file, so much is read for its prompts at one listing
+COUNT_ALL = 128 << 20  # …and so much of a folder's files together: the next listing goes on
+
+
+def prompt_in(raw):
+    """Whether a line of a conversation's file is a prompt of the person. An answer to a
+    tool call is a user line too, and most of a long file: passed over before it is
+    parsed (as JSON's own structure the words cannot stand inside a text, where a quote
+    is written with a backslash)."""
+    if b'"type":"user"' not in raw[:400] and b'"type": "user"' not in raw[:400]:
+        return False
+    if b'"type":"tool_result"' in raw or b'"type": "tool_result"' in raw:
+        return False
+    try:
+        e = json.loads(raw)
+    except Exception:
+        return False
+    if not isinstance(e, dict) or e.get("type") != "user" or e.get("isMeta") or e.get("isSidechain"):
+        return False
+    return not is_noise_prompt(first_text(e.get("message")))
+
+
+def marked(f, place):
+    """A mark of what a file holds just before a place: a count that got there goes on
+    from it only while those bytes are the ones it read."""
+    f.seek(max(0, place - 64))
+    return hashlib.sha1(f.read(min(64, place))).hexdigest()[:16]
+
+
+def count_prompts(path, kept=None, most=COUNT_MOST):
+    """How many prompts of the person a conversation's file has, as far as the count
+    got: ([count, place, mark], whether that is the file's end, the bytes read for it).
+    A long conversation's file runs to hundreds of megabytes and a folder has dozens:
+    at most `most` bytes are read here (and a line's rest), and what was counted is
+    kept with its place (`kept`, from the listing before), so that a file is read once
+    and after that only where it grew. A file written anew (shorter, or other bytes at
+    the place) is counted from its start; a last line still being written, once it is
+    whole."""
+    count, place, mark, read = 0, 0, "", 0
+    try:
+        with open(path, "rb") as f:
+            try:
+                n, at, was = kept
+                if isinstance(n, int) and isinstance(at, int) and 0 < at <= os.fstat(f.fileno()).st_size and marked(f, at) == was:
+                    count, place, mark = n, at, was
+            except (TypeError, ValueError):
+                pass
+            f.seek(place)
+            ended = False
+            while read < most:
+                raw = f.readline()
+                if not raw.endswith(b"\n"):
+                    ended = True
+                    break
+                read += len(raw)
+                if prompt_in(raw):
+                    count += 1
+            if read:
+                place += read
+                mark = marked(f, place)
+            return [count, place, mark], ended or place >= os.fstat(f.fileno()).st_size, read
+    except OSError:
+        return [count, place, mark], True, read
+
+
 def session_summary(path):
-    """Title, first prompt, last prompt, age and size of one transcript, from its two ends."""
+    """Title, first prompt, last prompt, age and size of one transcript, from its two
+    ends (`turns`: the prompts its beginning has; see count_prompts for all of them)."""
     try:
         st = os.stat(path)
     except OSError:
@@ -1052,10 +1169,28 @@ def cmd_sessions(args):
     except OSError:
         names = []
     paths = sorted((os.path.join(folder, n) for n in names), key=lambda p: -os.path.getmtime(p))[:limit]
+    # How far each file's prompts were counted, kept between listings (see count_prompts).
+    record = os.path.join(private_folder(os.path.join(STATE, "cache")), "prompts-%s.json" % hashlib.sha1(folder.encode("utf-8", "replace")).hexdigest()[:16])
+    was = read_json(record, None)
+    kept = {n: v for n, v in was.items() if n in names} if isinstance(was, dict) else {}
+    left = COUNT_ALL
     for path in paths:
         info = session_summary(path)
         if info and (info.get("first") or info.get("last") or info.get("title")):
+            # A count that has not reached the file's end says so (`more`), with what
+            # the beginning has when that is further than the count got.
+            name = os.path.basename(path)
+            kept[name], whole, read = count_prompts(path, kept.get(name), max(0, min(COUNT_MOST, left)))
+            left -= read
+            info["turns"] = max(info.get("turns") or 0, kept[name][0])
+            if not whole:
+                info["more"] = True
             out.append(info)
+    if kept != was:
+        try:
+            write_json(record, kept)
+        except OSError:
+            pass
     print(json.dumps({"cwd": cwd, "sessions": out}))
 
 
@@ -1693,19 +1828,45 @@ def about(line):
     return line.get("type"), None
 
 
+FALLBACKS = ("model_fallback", "model_refusal_fallback", "model_refusal_no_fallback", "model_consent_fallback")
+
+
+def noted(d):
+    """Whether a line of Claude Code is a note that makes a row where it is said and
+    that a headless session's file has no word of: another model answered the turn
+    ("Model changed: …"), a hook failed, a Stop hook stopped Claude or had an error to
+    say. The pane's row for it was gone when the log started over; such lines are kept
+    as the turns' ends are (see turns_in). Only those the pane makes a row of: a hook
+    that ran well says nothing."""
+    if d.get("type") != "system":
+        return False
+    sub = d.get("subtype")
+    if sub == "hook_response":
+        return d.get("outcome") not in (None, "success") or bool(d.get("exit_code"))
+    if sub == "stop_hook_summary":
+        return bool(d.get("prevented_continuation") or d.get("preventedContinuation") or d.get("hook_errors") or d.get("hookErrors"))
+    return sub in FALLBACKS
+
+
 def turns_in(path, most=600):
-    """The turns' ends a log has, each with the conversation's message it came after:
-    [(uuid, result, when)], oldest first. How a turn ended (how long it took, what it
-    cost, that it failed and why, that it was stopped) is in no file of a headless
-    Claude Code: the log alone has it, and the log starts over with each daemon. So a
-    daemon reads them from the log the one before left, before it starts that over, and
-    writes each again behind its message (Daemon.replay_history). One that the log has
-    twice (as it was said, and as it was read back) is taken once."""
+    """The turns' ends a log has, and its notes that no file has (see noted), each with
+    the conversation's message it came after: [(uuid, line, when)], oldest first. How a
+    turn ended (how long it took, what it cost, that it failed and why, that it was
+    stopped) is in no file of a headless Claude Code: the log alone has it, and the log
+    starts over with each daemon. So a daemon reads them from the log the one before
+    left, before it starts that over, and writes each again behind its message
+    (Daemon.replay_history). One that the log has twice (as it was said, and as it was
+    read back) is taken once. A note said before a conversation's first message has no
+    message (None): it stands before them all (see Daemon.replay_history)."""
     found = {}
     last = None
     try:
         with open(path, "rb") as f:
             for raw in f:
+                if b'"k":"b"' in raw[:48]:
+                    if b'"type":"reset"' in raw and b'"resume":null' in raw:
+                        last = None  # a new conversation: nothing so far is a message of it
+                    continue
                 # (Most lines are pieces of answers: passed over before they are parsed.)
                 if not (b'"k":"c"' in raw[:48] or b'"k":"h"' in raw[:48]) or b'"type":"stream_event"' in raw[:120]:
                     continue
@@ -1715,7 +1876,7 @@ def turns_in(path, most=600):
                     kind = d.get("type")
                 except (ValueError, KeyError, TypeError, AttributeError):
                     continue  # a line a crash left half written
-                if kind == "result":
+                if kind == "result" or (e.get("k") == "c" and noted(d)):
                     found.setdefault(d.get("uuid") or e.get("t"), (last, d, e.get("t")))
                 elif (e.get("k") == "h" or kind in ("assistant", "user")) and not d.get("parent_tool_use_id"):
                     last = d.get("uuid") or last  # (an agent's steps are not the conversation's messages)
@@ -1979,7 +2140,8 @@ class Daemon:
         self.at_rest = False  # Claude Code said that it is idle, and nothing began since
         self.tells_state = False  # this Claude Code says itself when it works and when it rests
         self.last_said = None  # the uuid of the conversation's last message that the log has
-        # (self.turns, above: how each turn ended, (the message it ended after, its `result`, when).)
+        # (self.turns, above: how each turn ended and the notes no file has, as (the
+        # message it came after, the line, when).)
         # What this Claude Code said of how it stands that makes a row where it is said:
         # the last word on each usage limit and on the goal, as (the message it came
         # after, the line, when). A new Claude Code says its own.
@@ -2165,6 +2327,7 @@ class Daemon:
         else:
             self.opts.pop("at", None)
             self.opts.pop("fork", None)
+            self.last_said = None  # a conversation that begins: nothing the log has is a message of it
         argv = self.argv(resume)
         env = self.ran_in()
         # File checkpoints, so that code can be rewound to before a message (off by default
@@ -2375,7 +2538,13 @@ class Daemon:
 
     def ran_in(self):
         """The environment Claude Code runs in: the person's shell's (the daemon's own
-        until the shell was asked), and what the pane's options add to it."""
+        until the shell was asked), and what the pane's options add to it. Whatever the
+        daemon runs beside Claude Code for the conversation runs in it too (a "!"
+        command, the status line, git asked for the branch): a command that saw the
+        shell's alone read another config folder and another PATH than Claude Code's
+        own tools do. A copy each time: what one of them is given besides (Claude Code
+        its own switches, see start; git its guards, see git_env) stays with that one,
+        and the pane's options are never written into the shell's environment."""
         return dict(os.environ if self.env is None else self.env, **{str(k): str(v) for k, v in (self.opts.get("env") or {}).items()})
 
     def transcript(self, session_id):
@@ -2492,8 +2661,8 @@ class Daemon:
     def behind(self):
         """What the log alone knows of the conversation's course, by the message each
         thing came after, as it is written behind that message when the conversation is
-        read back: how each turn ended (see turns_in), and what the running Claude Code
-        last said of its limits and its goal."""
+        read back: how each turn ended and the notes no file has (see turns_in), and
+        what the running Claude Code last said of its limits and its goal."""
         after = {}
         for uuid, data, t in sorted(self.turns + self.said, key=lambda one: one[2] or 0):
             after.setdefault(uuid, []).append(("c", data, t))
@@ -2515,10 +2684,25 @@ class Daemon:
             return
         entries, extras = read_history(path, leaf=leaf)
         note("history_begin", session_id=session_id, count=len(entries), path=path)
+        has = {e.get("uuid") for e in entries}
+        if after and has and "history-cut" not in has:
+            # A note of before this conversation's first message (a hook that failed
+            # as it started), when that message is among those read back: before them
+            # all. (The log may have had other conversations: a note names its own.)
+            for kind, data, t in after.get(None, ()):
+                if noted(data) and data.get("session_id") == session_id:
+                    put(kind, data, t=t)
         for e in entries:
             put("h", e, limit=16000)
             for kind, data, t in (after or {}).pop(e.get("uuid"), ()):
-                put(kind, data, t=t)
+                # (A note the file has itself, as a terminal's conversation does, was
+                # read back with it: the stream says it by the file's own name.)
+                if not data.get("uuid") or data["uuid"] not in has:
+                    put(kind, data, t=t)
+        if note == self.note and entries:
+            # A daemon's start: what Claude Code says before the next message stands
+            # behind the conversation's last one.
+            self.last_said = entries[-1].get("uuid") or self.last_said
         self.replay_workflows(path, entries, put)
         self.replay_agents(path, entries, put)
         title = None
@@ -2898,8 +3082,9 @@ class Daemon:
             threading.Thread(target=files_raw, args=(self.cwd, 30, True), daemon=True).start()
             changed = True
         at = self.log.append("c", msg)
-        if t == "result":
-            # However it ended: a turn that failed or was stopped has a row too.
+        if t == "result" or noted(msg):
+            # However it ended: a turn that failed or was stopped has a row too. And a
+            # note that no file has (another model answered, a hook failed).
             self.turns.append((self.last_said, msg, at))
             del self.turns[:-600]
         elif t in ("rate_limit_event", "active_goal"):
@@ -3146,7 +3331,7 @@ class Daemon:
         """The git branch of the session's folder, noted when it changes."""
         try:
             done = subprocess.run([*GIT, "-C", self.cwd, "branch", "--show-current"], stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, timeout=4, env=git_env(self.env or None))
+                                  stderr=subprocess.DEVNULL, timeout=4, env=git_env(self.ran_in()))
             name = done.stdout.decode("utf-8", "replace").strip() if done.returncode == 0 else ""
         except Exception:
             name = ""
@@ -3209,8 +3394,9 @@ class Daemon:
         started = time.time()
         if self.env is None:
             self.env, self.env_from = login_env()
+        env = self.ran_in()
         try:
-            res = subprocess.run([self.env.get("SHELL") or user_shell(), "-c", command], cwd=self.cwd, env=self.env, stdin=subprocess.DEVNULL,
+            res = subprocess.run([env.get("SHELL") or user_shell(), "-c", command], cwd=self.cwd, env=env, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=float(cmd.get("timeout") or 120))
             stdout = res.stdout.decode("utf-8", "replace")
             stderr = res.stderr.decode("utf-8", "replace")

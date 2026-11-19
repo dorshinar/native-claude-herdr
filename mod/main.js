@@ -1054,7 +1054,8 @@ export default class MyClaude extends View {
       this.error = 'Claude is working: /cd when the turn has ended';
       return cx.notify();
     }
-    if (this.sheet?.what === 'trust') this.sheet = null;
+    // (Closed, not only dropped: after "Trust and move" by Enter the keyboard is on it.)
+    if (this.sheet?.what === 'trust') closeSheet(this, cx);
     await this.attempt('Not moved', async () => {
       const reply = await this.session.send(
         { op: 'cd', path, trusted: trusted ?? null },
@@ -1232,13 +1233,16 @@ export default class MyClaude extends View {
   }
 
   async resumeSession(id, cx) {
-    this.sheet = null;
+    // The list is closed and the keyboard is in the box from here on, not when the
+    // answer has come: picked by Enter, the list had the keyboard, and no key reached
+    // the pane for as long as the daemon took. (After the answer it is taken from
+    // nowhere: the person may be in a terminal by then.)
+    closeSheet(this, cx);
     // (A conversation the daemon does not find is refused, and this one goes on as it
     // was: nothing of how it is drawn is forgotten before the answer.)
     const restart = () => this.session.restart({ resume: id, reason: 'resume' });
     if (await this.attempt('Could not resume', restart, cx)) this.forgetDrawn();
     this.sticky();
-    this.composer.focus();
     cx.notify();
   }
 
@@ -1714,6 +1718,9 @@ export default class MyClaude extends View {
   // with priority "now" they would wait for a running call to end, and a turn cut for
   // them would look like one that ended by itself). While Claude rests it is Enter.
   async sendNowKey(cx) {
+    // While earlier prompts are looked through it is the search's Enter: the draft under
+    // it is not what the person sees, and neither it nor what waits is sent.
+    if (this.composer.search) return this.composer.submit(cx);
     if (this.composer.empty()) {
       if (isBusy(this.session.state)) await this.sendNow(null, cx);
       return;
@@ -2344,7 +2351,7 @@ export default class MyClaude extends View {
     this.perf.frames += 1;
     this.framing = false;
     this.cutFrames = 0;
-    return v_flex()
+    const root = v_flex()
       .id(`${this.key}-root`)
       .size_full()
       .bg(t.background)
@@ -2525,6 +2532,7 @@ export default class MyClaude extends View {
                     .w_full()
                     .pb(6)
                     .track_focus(this.keyboard.card)
+                    .when(true, el => this.keyboard.keyed('card', el))
                     .on_key_down((e, cx) => this.cardKey(e, cx))
                     .child(askCard(this, ask))
                 )
@@ -2534,5 +2542,8 @@ export default class MyClaude extends View {
               .child(this.composer.render(t))
           )
       );
+    // Around it, the key context of the pane's own bound keys (keyboard.js `keyed`): the
+    // root's own context is the agent keys'.
+    return this.keyboard.keyed('pane', div().size_full()).child(root);
   }
 }

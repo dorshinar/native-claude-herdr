@@ -269,6 +269,53 @@ function imagesOf(content) {
     }));
 }
 
+// -- calls that wait for their turn --------------------------------------------------------------
+
+// Claude Code runs the calls of one message one after another, unless it can run them
+// side by side, and asks about each when its turn comes: a call behind one that still
+// asks or runs has not been started. The wire has no word for that (2.1.328: the second
+// call's request comes after the first one's result), so it is read from the calls
+// before it: one that asks, one allowed on its card that still runs, one that is still
+// being checked, one whose command is said to run (its task began, a few seconds in)
+// while this one's is not. Reads and searches, which run side by side and have no task,
+// hold up no row.
+const inTheWay = row =>
+  row.state === 'asking' ||
+  row.state === 'running' ||
+  (row.state === 'pending' &&
+    (row.checking || (row.task?.status === 'running' && !row.task.background)));
+
+// A call that waits: its row says so, with no spinner and nothing to move to the background.
+export const waiting = row => row.state === 'pending' && Boolean(row.waits);
+
+// Something changed for `row`: which of the calls around it wait is worked out again, and
+// each row is told when that changed (its own view draws it again). `at`: when, for the
+// call whose turn has come (how long it took is counted from there). Not told by a task
+// that began: a command that ran beside the first all along is said to run a moment
+// after it, and has run since it was written.
+function inLine(state, row, at) {
+  const rows = row.parent ? state.tools.get(row.parent)?.children : state.items;
+  const here = rows?.lastIndexOf(row) ?? -1;
+  if (here < 0) return;
+  // The calls of its message, and what Claude said between them (a turn's earlier
+  // messages are among them, all answered: fifty rows back is further than a message goes).
+  const ours = r => r.kind === 'tool' || r.kind === 'text' || r.kind === 'thinking';
+  let from = here;
+  while (from > 0 && here - from < 50 && ours(rows[from - 1])) from -= 1;
+  let ahead = false;
+  for (let i = from; i < rows.length && ours(rows[i]); i += 1) {
+    const r = rows[i];
+    if (r.kind !== 'tool') continue;
+    const waits = ahead && r.state === 'pending' && !r.task && !r.checking;
+    if (waits !== Boolean(r.waits)) {
+      r.waits = waits;
+      if (!waits && r.state === 'pending' && at) r.startedAt = at;
+      touch(r);
+    }
+    ahead ||= inTheWay(r);
+  }
+}
+
 // -- messages of Claude Code --------------------------------------------------------------------
 
 function fromClaude(state, d, at) {
@@ -426,6 +473,7 @@ function stream(state, d, at) {
       if (row.kind === 'tool' && row.state === 'streaming')
         row.state = 'pending';
       touch(row);
+      if (row.kind === 'tool') inLine(state, row, at);
     }
     return;
   }
@@ -655,6 +703,7 @@ function assistant(state, message, parent, at, wrapper) {
         if (said) state.session.color = said[1] && said[1] !== 'default' ? said[1] : null;
       }
       if (row?.kind === 'tool') afterToolUse(state, row);
+      if (row?.kind === 'tool') inLine(state, row, at);
       if (row?.kind === 'thinking' && wrapper?.thinkingDurationMs)
         row.ms = wrapper.thinkingDurationMs;
       continue;
@@ -670,6 +719,7 @@ function assistant(state, message, parent, at, wrapper) {
       row.input = block.input ?? row.input;
       if (row.state === 'streaming') row.state = 'pending';
       afterToolUse(state, row);
+      inLine(state, row, at);
     }
     touch(row);
   }
@@ -734,6 +784,7 @@ function toolResult(state, toolId, content, isError, structured, at, meta) {
   row.streaming = false;
   row.endedAt = at;
   touch(row);
+  inLine(state, row, at);
   if (row.parent) touch(state.tools.get(row.parent) ?? row);
   taskListFrom(state, row);
 }
@@ -1381,6 +1432,7 @@ function system(state, d, at) {
       if (tool) {
         tool.checking = d.status !== 'done';
         touch(tool);
+        inLine(state, tool, at);
       }
       return;
     }
@@ -1667,6 +1719,7 @@ function task(state, id, patch) {
   if (tool) {
     tool.task = had;
     touch(tool);
+    inLine(state, tool);
   }
 }
 
@@ -1762,6 +1815,7 @@ function ask(state, d, at) {
   if (tool) {
     tool.state = 'asking';
     touch(tool);
+    inLine(state, tool, at);
   }
   state.run.state = 'requires_action';
 }
@@ -1776,6 +1830,7 @@ export function dropAsk(state, id, why, at) {
     tool.state = why === 'allow' ? 'running' : 'pending';
     if (why === 'allow') tool.startedAt = at || tool.startedAt || null;
     touch(tool);
+    inLine(state, tool, at);
   }
   if (!state.asks.length && state.run.state === 'requires_action')
     state.run.state = 'running';
@@ -1797,6 +1852,7 @@ export function reopenAsk(state, ask) {
   if (tool && !tool.result) {
     tool.state = 'asking';
     touch(tool);
+    inLine(state, tool);
   }
   state.run.state = 'requires_action';
   return true;

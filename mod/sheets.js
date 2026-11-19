@@ -17,6 +17,7 @@ import {
   span,
   stripAnsi,
   tokens,
+  unhidden,
 } from './format.js';
 import { FRESH_MS } from './asks.js';
 import { paneKey } from './commands.js';
@@ -103,7 +104,8 @@ function resumeSheet(v, t) {
                       item.branch && item.branch !== 'HEAD'
                         ? item.branch
                         : null,
-                      plural(item.turns ?? 0, 'prompt'),
+                      // ("4+": the count has not reached the file's end yet.)
+                      plural(item.more ? `${item.turns ?? 0}+` : (item.turns ?? 0), 'prompt'),
                       bytes(item.size),
                     ]
                       .filter(Boolean)
@@ -398,7 +400,8 @@ function tasksKey(v, e, cx) {
 }
 
 // From an agent's entry to its call in the conversation: the sheet closes, the row comes
-// into view, unfolded. What is open in the sheet stays so for the next time.
+// into view as it is (folded, unless the person unfolded it). What is open in the sheet
+// stays so for the next time.
 function showInConversation(v, row, cx) {
   closeSheet(v, cx);
   v.showRow(cx, row);
@@ -1745,16 +1748,18 @@ function trustSheet(v, t) {
         )
     )
     .child(
+      // (As a card draws what it asks a yes for: a character that does not show, or that
+      // turns the ones after it around, is written out.)
       div()
         .font_family(v.font)
         .text_color(t.foreground)
-        .child(ask.directory)
+        .child(unhidden(ask.directory))
     )
     .when(Boolean(ask.root), el =>
       el.child(
         div()
           .text_color(t.dim)
-          .child(`Trusting it trusts the whole repository at ${ask.root}.`)
+          .child(`Trusting it trusts the whole repository at ${unhidden(ask.root)}.`)
       )
     )
     .child(
@@ -1765,7 +1770,11 @@ function trustSheet(v, t) {
             `${v.key}-trust-yes`,
             `${ask.start ? 'Trust and start' : 'Trust and move'}${enter}`,
             t,
-            (_e, cx) => cx.spawn(async cx => v.acceptTrust(cx)),
+            // (Not in the question's first moment, as its Enter: a click on its way was
+            // aimed at what was there before.)
+            (_e, cx) => {
+              if (Date.now() - ask.shownAt >= FRESH_MS) cx.spawn(async cx => v.acceptTrust(cx));
+            },
             { active: true }
           )
         )
@@ -1786,7 +1795,7 @@ const FILE_LANG = {
 // v.sheet: { path, line, state (the code view's) }. The file is read on Claude's machine.
 // The code view before this one is let go here: one lives at a time, kept by the sheet.
 async function loadFile(v, _cx, sheet) {
-  sheet.kept.editor?.release();
+  if (sheet.kept.editor) v.keyboard.release(sheet.kept.editor);
   sheet.kept.editor = null;
   let text;
   try {
@@ -1815,6 +1824,9 @@ async function loadFile(v, _cx, sheet) {
       constant: t.ansi6,
     },
   });
+  // A field of the pane like any other, though nothing is typed in it: clicked into, it
+  // has the keyboard (for its selection), and the pane must know the keyboard is here.
+  v.keyboard.field(state, { drawn: () => v.sheet?.state === state });
   sheet.kept.editor = state;
   // Another file was opened meanwhile: this view is not shown (the next one lets it go).
   if (v.sheet !== sheet) return;

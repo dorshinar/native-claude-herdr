@@ -4,7 +4,7 @@
 import './stubs/register.mjs';
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
 
@@ -33,6 +33,11 @@ test('a file copied to a machine whose state folder was moved lands in that fold
         stdout: JSON.stringify({ bytes: 9, path }),
         stderr: '',
       };
+    }
+    // (A copy is moved into place once it is whole: see fetchBlob.)
+    if (cmd === 'mv') {
+      renameSync(args.at(-2), args.at(-1));
+      return { code: 0, stdout: '', stderr: '' };
     }
     read.push({ path: args.at(-1), on: options?.on ?? null });
     return {

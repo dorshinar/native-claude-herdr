@@ -82,7 +82,9 @@ herdr-app do tab.new --name claude --mod my-claude \
   props is known by its tab, so only one prop-less native pane per tab.
 - Other props: `opts` (`{"model": "...", "mode": "plan", "effort": "high"}`), `font` (a font
   family for Claude's prose), `agent` (`false` keeps the pane out of Herdr's agents). What
-  you choose in the pane later (mode, model) outlives them.
+  you choose in the pane later (mode, model) outlives them. `opts.env` is added to Claude
+  Code's environment: its `PATH`, or `MY_CLAUDE_BIN` (a full path), decides which `claude`
+  is started, and `CLAUDE_CONFIG_DIR` which settings, hooks and MCP servers it runs with.
 - It is an ordinary Claude Code session: `claude --resume <id>` in a terminal continues it,
   `/resume` in the pane lists the folder's sessions (terminal ones too), `/terminal` moves
   the conversation to a terminal beside the pane.

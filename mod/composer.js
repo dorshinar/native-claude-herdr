@@ -206,6 +206,7 @@ export class Composer {
     this.draftDirty = true; // saved by the pane's clock, not at every key
     const hadError = Boolean(this.error);
     this.error = null;
+    this.v.errorPassed(cx); // a line over the box that spoke of a text no longer in it
     if (this.past && text !== this.past.text) this.past = null;
     const mode = modeOf(text);
     if (mode === 'slash') this.picks.turn(`slash|${text}`);
@@ -868,13 +869,18 @@ export class Composer {
     const texts = back.map(r => r.text).filter(Boolean);
     if (!texts.length) return;
     // Given back because the daemon died without a word: Claude Code may have carried
-    // the message out before it ended. Waking the conversation shows what it did.
-    if (back.some(r => r.maybeRan))
-      this.v.error =
-        'Back in the box, but it may have run already: Claude Code was cut off. Wake the conversation to see.';
+    // the message out before it ended. Waking the conversation shows what it did, and the
+    // line that says so stays while the message is in the box: woken or not, sending it
+    // again is still the person's to decide.
+    const risky = back.filter(r => r.maybeRan && r.text).map(r => r.text);
     const had = this.text();
     cx.timer.after(0, cx => {
       this.setText([...texts, ...(had ? [had] : [])].join('\n'), cx);
+      if (risky.length)
+        this.v.errorWhile(
+          'Back in the box, but it may have run already: Claude Code was cut off. Wake the conversation to see.',
+          () => risky.some(text => this.text().includes(text))
+        );
       cx.notify();
     });
   }

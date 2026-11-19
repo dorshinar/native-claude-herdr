@@ -337,6 +337,21 @@ export default class MyClaude extends View {
     this.failed = text ? { text, spawnedAt: run?.spawnedAt, since: run?.since } : null;
   }
 
+  // The same line, said of something that is still on screen (a message given back to
+  // the box): it stays as long as `stays()` holds, whatever the conversation does
+  // meanwhile, and goes when that is gone (`errorPassed`).
+  errorWhile(text, stays) {
+    this.error = text;
+    this.failed.stays = stays;
+  }
+
+  // What such a line spoke of may be gone: then so is the line.
+  errorPassed(cx) {
+    if (!this.failed?.stays || this.failed.stays()) return;
+    this.error = null;
+    cx.notify();
+  }
+
   // Something that may fail: what went wrong is said in the line above the box, after
   // `label` ("Not moved"). True when it worked. The pane is drawn again either way.
   async attempt(label, work, cx) {
@@ -378,8 +393,13 @@ export default class MyClaude extends View {
     this.pos.news();
     // A turn that began after the error line was said, or Claude Code started again: what
     // the line spoke of is over, and it would only be read as news of now.
+    // (A line about something still on screen stays with it: see `errorWhile`.)
     const failed = this.failed;
-    if (failed && (s.run.spawnedAt !== failed.spawnedAt || (s.run.since && s.run.since !== failed.since)))
+    if (
+      failed &&
+      !failed.stays?.() &&
+      (s.run.spawnedAt !== failed.spawnedAt || (s.run.since && s.run.since !== failed.since))
+    )
       this.error = null;
     const lastRow = s.items[s.items.length - 1];
     if (lastRow?.kind === 'user' && lastRow.images?.length && lastRow.id !== this.pictured) {

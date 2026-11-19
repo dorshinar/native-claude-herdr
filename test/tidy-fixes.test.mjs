@@ -347,3 +347,55 @@ test('/color answered in words still colours the header, and the words are a not
     [['notice', 'command_output', 'Session color set to: blue']]
   );
 });
+
+// -- the line over a message that may have run already ----------------------------------------------
+
+test('"it may have run already" stays over the box as long as the message it speaks of is in it', async () => {
+  const MAYBE = /may have run already/;
+  const logged = (v, k, d) => {
+    const s = v.session.state;
+    apply(s, { s: s.seq + 1, t: Date.now(), k, d });
+    v.changed();
+  };
+  const frame = (v, cx) => {
+    v.render(cx);
+    cx.elapse(0);
+  };
+  // A queued message, and the daemon dies without a word: back in the box, with the line.
+  const killed = async () => {
+    farSide();
+    const { v, cx } = await realPane({ fixture: 'interrupt.jsonl', until: 174 });
+    logged(v, 'b', { type: 'bridge_exit' });
+    frame(v, cx);
+    assert.equal(v.composer.text(), 'queued while busy: say hi after you finish');
+    assert.match(v.error, MAYBE);
+    return { v, cx, c: v.composer };
+  };
+  // The conversation is woken to see what Claude Code did: the message is still in the
+  // box, and so is what was said of it (it is what the person has to decide about).
+  const woken = await killed();
+  logged(woken.v, 'b', { type: 'spawn', pid: 7, session_id: 's', argv: [] });
+  frame(woken.v, woken.cx);
+  assert.match(woken.v.error, MAYBE, 'Claude Code was started again');
+  logged(woken.v, 'c', { type: 'system', subtype: 'session_state_changed', state: 'running' });
+  logged(woken.v, 'c', { type: 'system', subtype: 'status', status: 'requesting' });
+  frame(woken.v, woken.cx);
+  assert.match(woken.v.error, MAYBE, 'a turn began');
+  // More typed after it: still there. The message taken out of the box: the line goes.
+  woken.c.input.text += '\nand one more thing';
+  woken.c.changed(woken.cx);
+  assert.match(woken.v.error, MAYBE);
+  woken.c.setText('something else', woken.cx);
+  assert.equal(woken.v.error, null, 'the text it spoke of is gone');
+  // Sent again: the line goes with the message.
+  const sent = await killed();
+  await sent.c.submit(sent.cx);
+  await sent.cx.settle();
+  assert.equal(sent.v.error, null);
+  // Any other line still goes when Claude Code is started again.
+  const other = await killed();
+  other.c.setText('', other.cx);
+  other.v.error = 'Could not stop: no answer';
+  logged(other.v, 'b', { type: 'spawn', pid: 8, session_id: 's', argv: [] });
+  assert.equal(other.v.error, null);
+});

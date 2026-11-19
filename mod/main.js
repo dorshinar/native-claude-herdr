@@ -1668,6 +1668,18 @@ export default class MyClaude extends View {
   // said here, the conversation shows it. Nothing is taken off the rows over the box by
   // the press: a message leaves them when the log says the turn took it in.
   async sendNow(uuid, cx) {
+    // One request at a time: a press while Claude Code is being asked adds nothing (the
+    // key repeats while it is held, and what is asked takes along all that waits).
+    if (this.nowGoing) return;
+    this.nowGoing = true;
+    try {
+      await this.askNow(uuid, cx);
+    } finally {
+      this.nowGoing = false;
+    }
+  }
+
+  async askNow(uuid, cx) {
     // One still on its way to Claude's machine is delivered first: Claude Code acts only
     // on a message it has.
     await this.session.delivered();

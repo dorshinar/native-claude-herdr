@@ -254,6 +254,31 @@ test('the key with words in the box: they are sent, and while Claude works they 
   assert.equal(rest.v.error, null);
 });
 
+test('a press while Claude Code is still being asked asks nothing more', async () => {
+  // (The key repeats while it is held down.)
+  const said = {
+    ok: true,
+    request_id: 'mc-1-1',
+    response: { subtype: 'success', response: { still_queued: ['t2', 't3'], send_now: 'delivering' } },
+  };
+  let answer;
+  const far = farSide({
+    // The first is answered when the test says so, a later one at once.
+    ops: { interrupt: () => (answer ? said : new Promise(resolve => (answer = () => resolve(said)))) },
+  });
+  const { v, cx } = await working(['t2', 't3']);
+  const first = v.sendNowKey(cx);
+  await flush();
+  await v.sendNowKey(cx);
+  await v.sendNow('t3', cx);
+  assert.equal(toDaemon(far).length, 1);
+  answer();
+  await first;
+  // Once it has answered, a press asks again.
+  await v.sendNow('t3', cx);
+  assert.equal(toDaemon(far).length, 2);
+});
+
 test('a message still on its way to the daemon is delivered first, and never sent twice', async () => {
   let arrive;
   const far = farSide({

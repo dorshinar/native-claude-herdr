@@ -3867,13 +3867,20 @@ class Daemon:
         at once (the lock may be held for seconds by whoever ends Claude Code), and
         again once the lock is had, before anything is done (a stop may have come while
         a slow start was waited out). It is told to send that again (GOING), which the
-        pane does once this daemon is gone. A start that came to nothing otherwise
-        found the conversation open elsewhere, and says where."""
+        pane does once this daemon is gone (see going). A start that came to nothing
+        otherwise found the conversation open elsewhere, and says where."""
         if not self.stopping:
             with self.starting:
                 if not self.stopping and work():
                     return None
-        return {"ok": False, "error": GOING if self.stopping else self.elsewhere or GOING}
+        return self.going() or {"ok": False, "error": self.elsewhere or GOING}
+
+    def going(self):
+        """What a daemon that is being stopped answers to a command that would end or
+        start Claude Code, or run a command of the person's: send that again (GOING).
+        None while it is not being stopped. The one place that says it: `starts`, and
+        `handle` before it looks anything up."""
+        return {"ok": False, "error": GOING} if self.stopping else None
 
     def withdraw(self, rid):
         try:
@@ -4606,8 +4613,9 @@ class Daemon:
         # up (a look-up may wait for the shell's answer, a rewind asks Claude Code for
         # the files first); `starts` says the same to a message, and to whatever waited
         # out a start while the stop came.
-        if self.stopping and op in ("bash", "restart", "rewind", "trust"):
-            return {"ok": False, "error": GOING}
+        going = self.going() if op in ("bash", "restart", "rewind", "trust") else None
+        if going:
+            return going
         if op == "bash":
             # Answered before it runs, as a message is: where that would not be taken
             # the command does not run, and the pane says why beside the line, which

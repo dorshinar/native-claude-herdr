@@ -5,6 +5,7 @@ as it was before.
 Run: python3 -m unittest discover -s test -p 'test_struct8b.py'
 """
 import os
+import threading
 import unittest
 
 # The run's temporary state folder and Claude config, and the helpers, are test_bridge's.
@@ -126,3 +127,44 @@ class WhatWaitsAndWhatWakes(unittest.TestCase):
         self.assertEqual(d.ahead, {"u1"})
         d.on_message({"type": "user", "uuid": "u1", "parent_tool_use_id": None, "message": {"role": "user", "content": "hello"}})
         self.assertEqual(d.ahead, set())
+
+
+class ADaemonThatIsEndingAnswersAtOnce(unittest.TestCase):
+    """A daemon that is being stopped tells a command that would start Claude Code, or
+    run a command of the person's, to come again (`going`), and says so before it looks
+    anything up or changes anything. What starts nothing is answered as ever."""
+
+    def test_a_restart_on_a_name_that_is_no_conversation_is_told_to_come_again_all_the_same(self):
+        d, _ = tb.running("s8g1")
+        no_such = {"op": "restart", "resume": "no-such-conversation"}
+        self.assertIn("there is no conversation", d.handle(dict(no_such))["error"])
+        d.stopping = True
+        self.assertEqual(d.handle(dict(no_such)), {"ok": False, "error": bridge.GOING})
+
+    def test_a_yes_to_the_folder_is_not_kept(self):
+        d = tb.a_daemon("s8g2", trusted=False)
+        d.spawn(None)
+        here = os.path.realpath(d.cwd)
+        self.assertEqual((d.wants_trust, here in tb.pane_list()), (True, False))
+        d.stopping = True
+        self.assertEqual(d.handle({"op": "trust", "cwd": d.cwd}), {"ok": False, "error": bridge.GOING})
+        self.assertEqual((d.wants_trust, here in tb.pane_list(), d.started), (True, False, []))
+
+    def test_a_command_of_the_persons_does_not_wait_for_a_message_that_is_being_taken(self):
+        d, _ = tb.running("s8g3")
+        d.stopping = True
+        said = []
+        asking = threading.Thread(target=lambda: said.append(d.handle({"op": "bash", "command": "echo x", "uuid": "sh1"})))
+        with d.sending:
+            asking.start()
+            asking.join(2)
+            self.assertEqual(said, [{"ok": False, "error": bridge.GOING}])
+        asking.join(5)
+
+    def test_what_starts_nothing_is_answered_as_ever(self):
+        d, claude = tb.running("s8g4")
+        d.stopping = True
+        self.assertEqual(d.handle({"op": "status"})["meta"]["stopping"], True)
+        self.assertEqual(d.handle({"op": "detach"}), {"ok": True})
+        self.assertEqual(d.handle({"op": "interrupt"})["ok"], True)
+        self.assertEqual(len(claude.asked("interrupt")), 1)

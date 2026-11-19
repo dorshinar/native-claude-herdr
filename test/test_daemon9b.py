@@ -377,5 +377,93 @@ class TheWordsOfALongMessage(unittest.TestCase):
         self.assertEqual(self.rewound("d9b1h", entries, "sh1")[1], {"ok": True})
 
 
+class WhatACopyCosts(unittest.TestCase):
+    """The daemon stamps each turn's end with what the turn cost: what the session's cost
+    grew by since the daemon last heard it, counted on from the cost the session's file
+    says when the conversation is picked up (4G4). The count only ever rose: a Claude
+    Code that counted anew from nothing (it goes on from the cost the file says for the
+    session of the conversation's last message, and only from a word it takes for
+    sound: the daemon takes the file's last, whoever wrote it) had every turn stamped $0
+    until it had spent more than the conversation before it. A total below the last one
+    is a new count (5D3). (A copy made with --fork-session goes on from the cost of
+    what it was copied from, as a conversation picked up again does: seen with
+    2.1.328, where the copy's first turn's end said $0.0889 after the original's
+    $0.0859. Both are counted on, as before.)"""
+
+    def picked_up(self, slot, cost):
+        """A daemon started on a conversation whose file says what it has cost."""
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        tb.transcript("sess-" + slot, cwd, [tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1"),
+                                            {"type": "cost-state", "sessionId": "sess-" + slot, "totalCostUSD": cost}])
+        d = tb.a_daemon(slot, cwd=cwd, resume="sess-" + slot)
+        d.spawn(d.session_id)
+        d.note_branch = lambda: None
+        self.assertEqual(d.cost, cost)
+        return d
+
+    def end(self, d, uuid, total, **more):
+        d.on_message(dict({"type": "result", "subtype": "success", "uuid": uuid, "num_turns": 1, "total_cost_usd": total}, **more))
+        return t7.results(tb.log_of(d))[-1]
+
+    def test_a_claude_code_that_counts_anew_has_its_turns_stamped_with_what_they_cost(self):
+        d = self.picked_up("d9d3a", 5.0)
+        self.assertEqual(self.end(d, "r1", 0.02), ("r1", 0.02, 0.02))
+        self.assertEqual(self.end(d, "r2", 0.05), ("r2", 0.05, 0.03))
+        self.assertEqual(d.cost, 0.05)
+        # A command of the person's between two turns still costs nothing.
+        self.assertEqual(self.end(d, "r-sh", 0.05, num_turns=0), ("r-sh", 0.05, 0.0))
+
+    def test_one_that_goes_on_from_the_files_word_is_counted_on_as_before(self):
+        # A conversation picked up again, and a copy of one: the first turn's end says more than the file did.
+        d = self.picked_up("d9d3b", 0.0859331)
+        self.assertEqual(self.end(d, "r1", 0.0889131), ("r1", 0.0889131, 0.00298))
+        # A crashed turn's zeros are no count: the next turn counts from the last real word.
+        self.assertEqual(self.end(d, "r2", 0, subtype="error_during_execution"), ("r2", 0, 0.0))
+        self.assertEqual(self.end(d, "r3", 0.0989131), ("r3", 0.0989131, 0.01))
+
+
+class OneListingOfTheFolderAtATime(unittest.TestCase):
+    """Every turn's end lists the folder's files anew for the "@" list, off to the side
+    (a turn may have made or removed files). A "!" line of the person's is two messages
+    to Claude Code and so two ends at once, and each started its own `git ls-files`
+    beside the other's: 1.2 s each in a large repository, twice the work for one list
+    (5P7). One listing at a time: an end that comes while one is under way starts none."""
+
+    def test_two_ends_at_once_list_the_folder_once(self):
+        d, _ = tb.running("d9p7a")
+        d.note_branch = lambda: None
+        asked, go = [], threading.Event()
+
+        def files(*args):
+            asked.append(args)
+            go.wait(5)
+
+        with mock.patch.object(bridge, "files_raw", files):
+            d.on_message({"type": "result", "subtype": "success", "num_turns": 0})
+            d.on_message({"type": "result", "subtype": "success", "num_turns": 0})
+            self.assertTrue(tb.until(lambda: asked))
+            self.assertFalse(tb.until(lambda: len(asked) > 1, 0.3))
+            go.set()
+            self.assertTrue(tb.until(lambda: not d.listing.locked()))
+            # The next end lists again: where Claude Code runs, which the person said yes to.
+            d.on_message({"type": "result", "subtype": "success", "num_turns": 1})
+            self.assertTrue(tb.until(lambda: len(asked) == 2))
+        self.assertEqual(asked, [(d.cwd, 30, True)] * 2)
+
+    def test_a_listing_that_fails_does_not_hold_the_next_one(self):
+        d, _ = tb.running("d9p7b")
+        d.note_branch = lambda: None
+        asked = []
+
+        def files(*args):
+            asked.append(args)
+            raise OSError("no such folder")
+
+        with mock.patch.object(bridge, "files_raw", files), mock.patch.object(threading, "excepthook", lambda *a: None):
+            for n in (1, 2):
+                d.on_message({"type": "result", "subtype": "success", "num_turns": 1})
+                self.assertTrue(tb.until(lambda: len(asked) == n and not d.listing.locked()), n)
+
+
 if __name__ == "__main__":
     unittest.main()

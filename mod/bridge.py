@@ -2716,6 +2716,7 @@ class Daemon:
         self.serving = set()  # the threads that are answering a command right now
         self.reported = None
         self.shells = set()  # the threads that run a "!" command of the person right now
+        self.listing = threading.Lock()  # held while the folder's files are listed anew after a turn (see renew_files)
         self.last_said = None  # the uuid of the conversation's last message that the log has
         # What changed about the folder since a turn last began ("moved", "dirs"): the
         # turn's `init` names the folder and the folders added, and until the next one
@@ -3902,13 +3903,22 @@ class Daemon:
             # of it had. (A crashed turn's end may name no cost: it counts for nothing.)
             total = msg.get("total_cost_usd")
             if isinstance(total, (int, float)) and not isinstance(total, bool):
+                # A total below the last one is a new count: this Claude Code did not go
+                # on from what the daemon took for the session's cost. (It goes on from
+                # the cost its file says for the session of the conversation's last
+                # message, when it takes that word for sound; a copy made with
+                # --fork-session goes on from the cost of what it was copied from: seen
+                # with 2.1.328. The daemon takes the file's last such word, whoever
+                # wrote it.) Its turns cost what its own count grows by: counted from
+                # the old one, each cost $0 until the new count had passed it. (No total
+                # at all is no count: a crashed turn's zeros.)
+                if 0 < total < self.cost:
+                    self.cost = 0.0
                 msg = dict(msg, turn_cost_usd=round(max(0.0, total - self.cost), 8))
                 self.cost = max(self.cost, total)
             threading.Thread(target=self.note_branch, daemon=True).start()
-            # A turn may have made or removed files: the "@" list is renewed, off to the side
-            # (as the bytes it is kept as: nobody reads the names here).
-            # (Claude Code runs here: the person said yes to the folder.)
-            threading.Thread(target=files_raw, args=(self.cwd, 30, True), daemon=True).start()
+            # A turn may have made or removed files: the "@" list is renewed, off to the side.
+            threading.Thread(target=self.renew_files, daemon=True).start()
             changed = True
         at = self.log.append("c", msg)
         if t == "user" and self.cut_for and msg.get("uuid") and first_text(msg.get("message")).startswith("[Request interrupted by user"):
@@ -4209,6 +4219,20 @@ class Daemon:
         if name != self.branch:
             self.branch = name
             self.note("branch", name=name)
+
+    def renew_files(self):
+        """The "@" list, listed anew after a turn's end (as the bytes it is kept as: nobody
+        reads the names here; Claude Code runs here, so the person said yes to the
+        folder). One listing at a time: a "!" line is two messages to Claude Code and so
+        two ends at once, and each started its own `git ls-files` beside the other's
+        (1.2 s each in a large repository). The one under way began after what both are
+        the ends of."""
+        if not self.listing.acquire(False):
+            return
+        try:
+            files_raw(self.cwd, 30, True)
+        finally:
+            self.listing.release()
 
     def run_status_line(self, data):
         """The person's status line: their command, fed what Claude Code feeds it, its first

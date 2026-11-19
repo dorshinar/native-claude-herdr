@@ -623,7 +623,12 @@ export function runScripted(v, command, cx) {
 
 // -- keys ------------------------------------------------------------------------------------------
 
-const scrolls = what => (v, cx) => v.scrollKey(what, cx);
+// PgUp and PgDn first move what a card holds, while not all of it shows (asks.js `page`);
+// with no such card, or at its end, the conversation.
+const scrolls = what => (v, cx) => {
+  const by = what === 'next' ? 1 : what === 'prev' ? -1 : 0;
+  if (!by || !v.asks.page(by, cx)) v.scrollKey(what, cx);
+};
 // The pane reads the clipboard itself: copied files and pictures are attached.
 const pastes = (v, cx) => {
   const text = cx.read_from_clipboard?.();

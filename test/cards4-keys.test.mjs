@@ -32,7 +32,11 @@ test("a place's keys do what the table says, each action once, through one funct
     assert.deepEqual(taken, named, place);
   }
   // What a key's action then does is the table's `run`, given the pane.
-  const pane = { scrolled: [], scrollKey: what => pane.scrolled.push(what) };
+  const pane = {
+    scrolled: [],
+    scrollKey: what => pane.scrolled.push(what),
+    asks: { page: () => false }, // (no card holds anything for the key to move)
+  };
   const box = keyedOn(element('div'), 'box', 'linux', pane);
   const [, [, prev]] = elements(box)[0].calls.find(
     ([name, args]) =>

@@ -918,7 +918,14 @@ export default class MyClaude extends View {
         open: PANES.size,
       },
       size: { ...this.size, view: this.viewH ?? null, under: this.underH ?? null },
-      card: { ...this.asks.card, body: this.asks.body, snug: this.asks.snug },
+      card: {
+        ...this.asks.card,
+        body: this.asks.body,
+        snug: this.asks.snug,
+        // Where its scroll area stands, and where the keys last sent it.
+        port: this.asks.port,
+        sent: this.asks.sent,
+      },
       perf: this.perf,
       views: this.rows.report(),
       prose: this.prose,

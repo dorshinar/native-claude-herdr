@@ -433,3 +433,171 @@ test('the rule "Always allow" would write is bounded: a long one shows its two e
   const plain = await asking({ request: { permission_suggestions: [rule('npm test')] } });
   assert.equal(colorOf(plain, short.detail), 'dim');
 });
+
+// -- a card's box and the keys ----------------------------------------------------------------------------
+
+// The kit after a layout: how tall the card's scrolling part and what is in it were drawn.
+function laid(pane, { body, inner }, name = pane.id) {
+  const { v, cx } = pane;
+  v.asks.sized(name, body, cx);
+  v.asks.filled(name, inner, cx);
+}
+
+// PgDn or PgUp where the keyboard is: on the card (it has no use for the key itself, and
+// the pane takes it), or in the box (the box's own key).
+async function pageKey(pane, key, where = 'card') {
+  const { v, cx } = pane;
+  if (where === 'box') {
+    const action = `my_claude_scroll_${key === 'pagedown' ? 'next' : 'prev'}`;
+    const field = elements(pane.draw()).find(el =>
+      el.calls.some(([name, args]) => name === 'id' && args[0] === `${v.key}-field`)
+    );
+    field.calls.find(([name, args]) => name === 'on_action' && args[0] === action)[1][1]({}, cx);
+  } else {
+    let stopped = false;
+    const own = Object.create(cx, { stop_propagation: { value: () => (stopped = true) } });
+    const e = { key, modifiers: {} };
+    given(pane.draw(), `${v.key}-asks`, 'on_key_down')[0](e, own);
+    if (!stopped) given(pane.draw(), `${v.key}-root`, 'on_key_down')[0](e, own);
+  }
+  await cx.settle();
+}
+
+// Where the keys sent the card's scroll area in the frame drawn now: the place of the
+// mark the kit is told to bring into sight (px from the top, and how tall), or null.
+function sentTo(pane, box) {
+  const drawn = pane.draw();
+  const mark = `${box}:to`;
+  if (!ids(drawn).includes(mark)) return null;
+  return { top: given(drawn, mark, 'top')[0], height: given(drawn, mark, 'h')[0] };
+}
+
+// How often the kit was told to bring that mark into sight.
+const sends = pane =>
+  elements(pane.v.asks.scroller)[0].calls.filter(([name]) => name === 'scroll_to_item').length;
+
+const SCROLL_LINE = 'Not all of it shows: scroll the box (PgDn).';
+
+test('PgDn and PgUp move what a card holds while not all of it shows; at its end they are the conversation\'s keys again', async () => {
+  for (const where of ['card', 'box']) {
+    const pane = await asking({ request: { tool_name: 'Bash', input: { command: numbered(20) } } });
+    const { v } = pane;
+    const box = `${pane.id}:all:box:0`;
+    const moved = [];
+    v.scrollKey = what => moved.push(what);
+    // All of it shows: the keys are the conversation's.
+    laid(pane, { body: 392, inner: 392 });
+    await pageKey(pane, 'pagedown', where);
+    assert.deepEqual(moved, ['next'], where);
+    // The box is 150 px tall, what is in it 392.
+    laid(pane, { body: 150, inner: 392 });
+    assert.ok(pane.said().includes(SCROLL_LINE), pane.said().join(' | '));
+    const before = sends(pane);
+    await pageKey(pane, 'pagedown', where);
+    // A page less one line down: the kit is sent to a mark as tall as the box, there.
+    assert.deepEqual(sentTo(pane, box), { top: 131, height: 150 }, where);
+    assert.equal(sends(pane), before + 1);
+    assert.ok(pane.said().includes(SCROLL_LINE), 'its end was not shown yet');
+    await pageKey(pane, 'pagedown', where);
+    assert.deepEqual(sentTo(pane, box), { top: 242, height: 150 }, 'to its end, not past it');
+    assert.equal(sends(pane), before + 2);
+    // All of it was shown now: the line that asked for it goes.
+    assert.ok(!pane.said().includes(SCROLL_LINE));
+    assert.deepEqual(moved, ['next'], 'the conversation did not move meanwhile');
+    // At its end, the key is the conversation's.
+    await pageKey(pane, 'pagedown', where);
+    assert.deepEqual(moved, ['next', 'next']);
+    assert.equal(sends(pane), before + 2);
+    // And back up.
+    await pageKey(pane, 'pageup', where);
+    assert.deepEqual(sentTo(pane, box), { top: 111, height: 150 });
+    await pageKey(pane, 'pageup', where);
+    assert.deepEqual(sentTo(pane, box), { top: 0, height: 150 });
+    await pageKey(pane, 'pageup', where);
+    assert.deepEqual(moved, ['next', 'next', 'prev']);
+    assert.ok(!pane.said().includes(SCROLL_LINE), 'it was shown to its end: the line stays away');
+  }
+});
+
+test('the wheel says where the box stands: the keys go on from there, and its end reached by the wheel counts', async () => {
+  const pane = await asking({ request: { tool_name: 'Bash', input: { command: numbered(20) } } });
+  const { cx } = pane;
+  const box = `${pane.id}:all:box:0`;
+  laid(pane, { body: 150, inner: 392 });
+  // A pointer event over the box: the scroll area names the box of what it scrolls (as
+  // of the last paint), the element around it its own.
+  const wheel = top => {
+    const drawn = pane.draw();
+    given(drawn, box, 'on_scroll_wheel')[0]({ bounds: { x: 0, y: 400 - top, width: 600, height: 392 } }, cx);
+    given(drawn, `${box}:port`, 'on_scroll_wheel')[0](
+      { bounds: { x: 0, y: 400, width: 600, height: 150 } },
+      cx
+    );
+  };
+  wheel(60);
+  assert.ok(pane.said().includes(SCROLL_LINE));
+  await pageKey(pane, 'pagedown');
+  assert.deepEqual(sentTo(pane, box), { top: 191, height: 150 });
+  // Scrolled to its end by the wheel: all of it was shown.
+  wheel(242);
+  assert.ok(!pane.said().includes(SCROLL_LINE));
+  // An event over something else of the card says nothing of this box.
+  const other = await asking({ request: { tool_name: 'Bash', input: { command: numbered(20) } } });
+  laid(other, { body: 150, inner: 392 });
+  given(other.draw(), `${other.id}:all:box:0:port`, 'on_scroll_wheel')[0](
+    { bounds: { x: 0, y: 400, width: 600, height: 150 } },
+    other.cx
+  );
+  assert.ok(other.said().includes(SCROLL_LINE));
+});
+
+test('another page of a card, and another card, start at their top', async () => {
+  const pane = await asking({ request: { tool_name: 'Bash', input: { command: numbered(400) } } });
+  const first = `${pane.id}:all:box:0`;
+  laid(pane, { body: 150, inner: 468 });
+  await pageKey(pane, 'pagedown');
+  assert.deepEqual(sentTo(pane, first), { top: 131, height: 150 });
+  // "Show more" once: the same box holds a page more, and stands where it stood.
+  let before = sends(pane);
+  await pane.click(':all:more');
+  assert.deepEqual(sentTo(pane, first), { top: 131, height: 150 });
+  assert.equal(sends(pane), before);
+  // Again: the first lines fold away, and what is drawn is another scroll area on the
+  // same scroll state. It is sent to its top, and was not shown to its end.
+  await pane.click(':all:more');
+  const second = `${pane.id}:all:box:124`;
+  assert.deepEqual(sentTo(pane, second), { top: 0, height: 1 }, 'sent to its top');
+  assert.equal(sends(pane), before + 1);
+  laid(pane, { body: 430, inner: 1912 });
+  assert.ok(pane.said().includes(SCROLL_LINE));
+  await pageKey(pane, 'pagedown');
+  assert.deepEqual(sentTo(pane, second), { top: 411, height: 430 });
+  // The next card: its own box, from its top (the recording's next request).
+  before = sends(pane);
+  await pane.click('-allow');
+  applyLines(pane.v.session.state, lines('permission.jsonl', 87, 104));
+  pane.v.changed(pane.cx);
+  const next = pane.v.session.state.asks[0];
+  assert.notEqual(next.id, pane.ask.id);
+  const box = `${pane.v.key}-ask-${next.id}:all:box:0`;
+  assert.deepEqual(sentTo(pane, box), { top: 0, height: 1 });
+  assert.equal(sends(pane), before + 1);
+});
+
+test('a plan is read with the same keys', async () => {
+  const pane = await asking({ fixture: 'plan.jsonl', until: 89 });
+  const { v } = pane;
+  const name = `plan-${pane.ask.id}`;
+  const box = `${v.key}-${name}`;
+  const moved = [];
+  v.scrollKey = what => moved.push(what);
+  laid(pane, { body: 280, inner: 900 }, name);
+  assert.ok(pane.said().includes(SCROLL_LINE));
+  await pageKey(pane, 'pagedown');
+  assert.deepEqual(sentTo(pane, box), { top: 261, height: 280 });
+  await pageKey(pane, 'pagedown');
+  await pageKey(pane, 'pagedown');
+  assert.deepEqual(sentTo(pane, box), { top: 620, height: 280 });
+  assert.ok(!pane.said().includes(SCROLL_LINE));
+  assert.deepEqual(moved, []);
+});

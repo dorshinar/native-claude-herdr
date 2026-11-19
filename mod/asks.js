@@ -1,10 +1,10 @@
-import { h_flex, v_flex, Input, InputState } from 'gpui-base';
+import { h_flex, v_flex, Input, InputState, ScrollHandle } from 'gpui-base';
 // The prompts Claude is blocked on, drawn above the box: a permission request, questions
 // (AskUserQuestion), a plan to approve (ExitPlanMode), an MCP server asking for input.
 // Each has numbered choices; the keys work while the card has the keyboard, and whatever
 // is typed in the box below goes with the answer (a reason for a "no", a free answer).
 import { div } from 'gpui-kit';
-import { checking } from 'herdr';
+import { checking, window as appWindow } from 'herdr';
 
 import {
   duration,
@@ -407,7 +407,7 @@ function formCard(v, ask) {
             ].filter(Boolean)
           )
       ),
-      v.asks.scrolls(`${v.key}-ask-${ask.id}`) ? scrollLine(v, `${v.key}-ask-${ask.id}`) : null,
+      v.asks.unshown(`${v.key}-ask-${ask.id}`) ? scrollLine(v, `${v.key}-ask-${ask.id}`) : null,
       st.error
         ? div().text_size(SIZE.tiny).text_color(t.bad).child(st.error)
         : null,
@@ -493,7 +493,38 @@ function scrollLine(v, id, { warn = false, ruled = false } = {}) {
     .text_color(warn ? t.warn : t.muted)
     .when(ruled, el => el.border_t(1).border_color(t.line))
     .child(icon('arrow-down', 11))
-    .child(div().child('Not all of it shows: scroll the box.'));
+    // (A Mac's keyboard has no PgDn key.)
+    .child(
+      div().child(
+        `Not all of it shows: scroll the box (${appWindow()?.platform === 'macos' ? 'fn+↓' : 'PgDn'}).`
+      )
+    );
+}
+
+// A scroll area of a card as the keys move it (`Asks.page`): `area` is the element that
+// scrolls, `name` its own. Around it an element of its own: a pointer event over the
+// area names the box of what it scrolls, one over this element the box it scrolls in,
+// and the two say how far down it stands (as the pane's own scroll area: main.js
+// `place`). The kit has no "scroll to": it brings a child of the area into sight, so the
+// place the keys ask for is a child of it, as tall as the area (`Asks.sends`): its first
+// one, before `content`.
+function ported(v, name, area, content) {
+  const to = v.asks.sends(name);
+  return div()
+    .id(`${name}:port`)
+    .w_full()
+    .on_scroll_wheel((e, cx) => v.asks.looked(name, e, cx))
+    .on_mouse_move((e, cx) => v.asks.looked(name, e, cx))
+    .child(
+      area
+        .track_scroll(v.asks.scroller)
+        .on_scroll_wheel(e => v.asks.holds(e))
+        .on_mouse_move(e => v.asks.holds(e))
+        .when(to !== null, el =>
+          el.child(div().id(`${name}:to`).absolute().top(to.top).left(0).w(1).h(to.height))
+        )
+        .child(content)
+    );
 }
 
 // The part of a card that may be taller than the pane has room for (what a call would
@@ -509,20 +540,23 @@ function scrollLine(v, id, { warn = false, ruled = false } = {}) {
 function scrollBox(v, id, content, { start = 0, height = null } = {}) {
   const room = v.asks.room(id);
   const tall = height ?? (v.asks.over(id, room) ? room : null);
-  return div()
-    .id(`${ids.all(id)}:box:${start}`)
-    .w_full()
-    .when(tall !== null, el => el.h(Math.min(tall, room)))
-    .when(tall === null, el => el.max_h(room))
-    .overflow_y_scrollbar()
-    .on_size_change((size, cx) => v.asks.sized(id, size.height, cx))
-    .child(
-      div()
-        .id(`${ids.all(id)}:text:${start}`)
-        .w_full()
-        .on_size_change((size, cx) => v.asks.filled(id, size.height, cx))
-        .child(content)
-    );
+  const name = `${ids.all(id)}:box:${start}`;
+  return ported(
+    v,
+    name,
+    div()
+      .id(name)
+      .w_full()
+      .when(tall !== null, el => el.h(Math.min(tall, room)))
+      .when(tall === null, el => el.max_h(room))
+      .overflow_y_scrollbar()
+      .on_size_change((size, cx) => v.asks.sized(id, size.height, cx)),
+    div()
+      .id(`${ids.all(id)}:text:${start}`)
+      .w_full()
+      .on_size_change((size, cx) => v.asks.filled(id, size.height, cx))
+      .child(content)
+  );
 }
 
 // The box around what a card asks about: `total` lines, of which `view(from, count)`
@@ -554,7 +588,7 @@ function cardBox(v, id, total, limit, view) {
         height: page.pages > 0 && count > limit ? Math.min(count, 22) * 19 + 12 : null,
       })
     )
-    .when(v.asks.scrolls(id), el => el.child(scrollLine(v, id, { warn: true, ruled: true })))
+    .when(v.asks.unshown(id), el => el.child(scrollLine(v, id, { warn: true, ruled: true })))
     .when(true, el => pager(el, v, id, page, 'line', { warn: true }));
 }
 
@@ -1138,7 +1172,7 @@ function questionCard(v, ask) {
     },
     [
       scrollBox(v, `${v.key}-ask-${ask.id}`, v_flex().w_full().gap(8).children(blocks)),
-      v.asks.scrolls(`${v.key}-ask-${ask.id}`) ? scrollLine(v, `${v.key}-ask-${ask.id}`) : null,
+      v.asks.unshown(`${v.key}-ask-${ask.id}`) ? scrollLine(v, `${v.key}-ask-${ask.id}`) : null,
       h_flex()
         .w_full()
         .gap(8)
@@ -1177,31 +1211,31 @@ function planCard(v, ask) {
       color: t.cyan ?? t.accent,
     },
     [
-      div()
-        .id(`${v.key}-plan-${ask.id}`)
-        .w_full()
-        // (A height of its own where the plan is taller: only then it scrolls, see `scrollBox`.)
-        .when(v.asks.over(`plan-${ask.id}`, most), el => el.h(most))
-        .when(!v.asks.over(`plan-${ask.id}`, most), el => el.max_h(most))
-        .overflow_y_scrollbar()
-        .on_size_change((size, cx) => v.asks.sized(`plan-${ask.id}`, size.height, cx))
-        .px(10)
-        .rounded(8)
-        .bg(t.background)
-        .border_1()
-        .border_color(t.line)
-        .child(
-          div()
-            .id(`${v.key}-plan-${ask.id}-text`)
-            .py(6)
-            .on_size_change((size, cx) => v.asks.filled(`plan-${ask.id}`, size.height, cx))
-            .text_size(SIZE.text)
-            .when(Boolean(v.prose), el => el.font_family(v.prose))
-            .child(
-              prose(v, `${v.key}-plan-md-${ask.id}`, seen(plan))
-            )
-        ),
-      v.asks.scrolls(`plan-${ask.id}`) ? scrollLine(v, `plan-${ask.id}`) : null,
+      ported(
+        v,
+        `${v.key}-plan-${ask.id}`,
+        div()
+          .id(`${v.key}-plan-${ask.id}`)
+          .w_full()
+          // (A height of its own where the plan is taller: only then it scrolls, see `scrollBox`.)
+          .when(v.asks.over(`plan-${ask.id}`, most), el => el.h(most))
+          .when(!v.asks.over(`plan-${ask.id}`, most), el => el.max_h(most))
+          .overflow_y_scrollbar()
+          .on_size_change((size, cx) => v.asks.sized(`plan-${ask.id}`, size.height, cx))
+          .px(10)
+          .rounded(8)
+          .bg(t.background)
+          .border_1()
+          .border_color(t.line),
+        div()
+          .id(`${v.key}-plan-${ask.id}-text`)
+          .py(6)
+          .on_size_change((size, cx) => v.asks.filled(`plan-${ask.id}`, size.height, cx))
+          .text_size(SIZE.text)
+          .when(Boolean(v.prose), el => el.font_family(v.prose))
+          .child(prose(v, `${v.key}-plan-md-${ask.id}`, seen(plan)))
+      ),
+      v.asks.unshown(`plan-${ask.id}`) ? scrollLine(v, `plan-${ask.id}`) : null,
       h_flex()
         .w_full()
         .gap(8)
@@ -1294,6 +1328,7 @@ const HEAD = 34; // the pane's header (main.js `header`)
 const STAYS = 8; // px more than a whole card needs before a snug one is drawn whole again
 const HELD_MS = 2500; // longer than any system lets a held key wait before it repeats
 const APART_MS = 100; // between letting a key go and pressing it again, for a person
+const LINE = 19; // a line of a card's box: what stays in sight when a key turns its page
 
 // What the open cards hold, whether one has the keyboard, and what a click or a key on one
 // does. The pane keeps one, beside its Composer and its Agent: `view` is the pane.
@@ -1309,6 +1344,14 @@ export class Asks {
     this.snug = false; // the pane is too short for it as it is: see `fit`
     this.whole = null; // what the card on show is tall beside its body, when not snug
     this.down = null; // a key that may still be down: { key, at, sure } (see `pressed`)
+    // The scroll area of the card on show (`ported`): one scroll state for whichever is
+    // drawn, the name of the one that is, how far down it stands and was shown
+    // ({ name, top, low }), and where the keys last sent it ({ name, top, height, told }).
+    this.scroller = ScrollHandle.new();
+    this.shown = null;
+    this.port = null;
+    this.sent = null;
+    this.inside = null; // the box of what the area scrolls, as a pointer event just named it
   }
 
   get session() {
@@ -1402,6 +1445,7 @@ export class Asks {
     if (this.on !== ask.id) {
       // Another card: what the kit said of the one before is not its size.
       Object.assign(this, { on: ask.id, body: null, card: null, snug: false, whole: null });
+      Object.assign(this, { shown: null, port: null, sent: null });
     }
     const spare = this.spare();
     if (this.card?.id !== ask.id || spare === null) return this.snug;
@@ -1445,6 +1489,77 @@ export class Asks {
   scrolls(id) {
     const body = this.body;
     return body?.id === id && body.inner !== null && body.height !== null && body.inner > body.height + 1;
+  }
+
+  // Whether the body holds more than was shown of it yet: the card says so until its end
+  // was in sight (scrolled there by the wheel or by the keys).
+  unshown(id) {
+    return this.scrolls(id) && !this.ended();
+  }
+
+  ended() {
+    const { port, body } = this;
+    return Boolean(
+      port && port.name === this.shown && typeof body?.inner === 'number' && port.low >= body.inner - 1
+    );
+  }
+
+  // Called when the scroll area `name` is drawn: where the keys send it in this frame
+  // ({ top, height }, px), or null. The kit is told once to bring that place into sight.
+  // An area drawn for the first time is sent to its top: the scroll state is one for
+  // every area, and would keep the place of the one before (another page, another card).
+  sends(name) {
+    if (this.shown !== name) {
+      this.shown = name;
+      this.port = null;
+      this.sent = { name, top: 0, height: 1, told: false };
+    }
+    const sent = this.sent;
+    if (sent?.name !== name) return null;
+    if (!sent.told) {
+      sent.told = true;
+      this.scroller.scroll_to_item(0);
+    }
+    return { top: sent.top, height: sent.height };
+  }
+
+  // A pointer event over the scroll area: the box of what it scrolls, as last painted,
+  holds(e) {
+    this.inside = e?.bounds ?? null;
+  }
+
+  // and over the element around it: the box it scrolls in. Together: how far down it
+  // stands. (A turn of the wheel is not painted yet: counted as the px it names, which is
+  // less than it scrolls, so nothing counts as shown that was not.)
+  looked(name, e, cx) {
+    const content = this.inside;
+    this.inside = null;
+    const box = e?.bounds;
+    if (!content || !box || this.shown !== name) return;
+    const most = Math.max(0, content.height - box.height);
+    const top = Math.max(0, Math.min(most, box.y - content.y - (e.delta?.y ?? 0)));
+    const was = this.ended();
+    const low = Math.max(this.port?.name === name ? this.port.low : 0, top + box.height);
+    this.port = { name, top, low };
+    if (this.ended() !== was) cx.notify();
+  }
+
+  // PgDn (`by` 1) or PgUp (-1) while a card is on show: what it holds moves by a page
+  // less a line, where not all of it shows, and true. False where there is nothing to
+  // move or it stands at that end already: the key is the conversation's then.
+  page(by, cx) {
+    const body = this.body;
+    const name = this.shown;
+    if (!name || !this.session.state.asks.length || !this.scrolls(body?.id)) return false;
+    const most = body.inner - body.height;
+    const here = this.port?.name === name ? this.port : { top: 0, low: 0 };
+    const top = Math.min(most, here.top);
+    const to = Math.max(0, Math.min(most, top + by * Math.max(LINE, body.height - LINE)));
+    if (Math.abs(to - top) < 1) return false;
+    this.sent = { name, top: to, height: body.height, told: false };
+    this.port = { name, top: to, low: Math.max(here.low, to + body.height) };
+    cx.notify();
+    return true;
   }
 
   // Decided once, when the card arrives: it takes the keyboard only where the pane lets

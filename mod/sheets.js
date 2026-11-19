@@ -26,6 +26,7 @@ import {
   defineSheets,
   factRows,
   openSheet,
+  picks,
   quiet,
   roomFor,
   walked,
@@ -972,6 +973,11 @@ function contextSheet(v, t) {
                 info.isAutoCompactEnabled && info.autoCompactThreshold
                   ? `compacts by itself at ${tokens(info.autoCompactThreshold)}`
                   : null,
+                // Claude Code counts against the window its settings name, which may be
+                // smaller than the model's own (a 1M model set to 600k reads "of 600k").
+                info.autocompactSource === 'settings'
+                  ? 'window set in your settings (autoCompactWindow), not the model\'s'
+                  : null,
               ]
                 .filter(Boolean)
                 .join(' · ')
@@ -1417,12 +1423,17 @@ function pickChoice(v, index, cx) {
   onPick(rows[index], cx);
 }
 
+// Picked by a key meant for it, as a card is answered: none in the list's first moment
+// (one on its way was meant for what was there before), and none that is held (`sheetKey`).
+// The key that picked may still be down when the next thing takes the keyboard.
 function choiceKey(v, e, cx) {
   const n = v.sheet.rows.length;
   cx.stop_propagation();
   if (walked(v, e, n, cx)) return;
+  if (!picks(e) || Date.now() - v.sheet.shownAt < FRESH_MS) return;
+  v.asks.pressed(e.key);
   if (e.key === 'enter') pickChoice(v, v.sheet.pick, cx);
-  else if (/^[1-9]$/.test(e.key) && Number(e.key) <= n) pickChoice(v, Number(e.key) - 1, cx);
+  else if (Number(e.key) <= n) pickChoice(v, Number(e.key) - 1, cx);
 }
 
 function choiceSheet(v, t) {

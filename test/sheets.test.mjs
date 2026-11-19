@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 
 import { LOST, REFUSED, farSide } from './stubs/far.mjs';
-import { ANSWERS, BRIDGE, OPS, STATES } from './stubs/sheet-data.mjs';
+import { ANSWERS, BRIDGE, OPENED, OPS, STATES } from './stubs/sheet-data.mjs';
 import { realPane } from './stubs/pane.mjs';
 import { click, elements, given, ids, texts, theme } from './stubs/tree.mjs';
 
@@ -88,6 +88,17 @@ const OTHERS = {
     await pane.v.changeFolder('/x', pane.cx);
     return pane;
   },
+  // A 1M model whose window the person's settings set to 600k: the sheet says whose number it is.
+  async 'context, a window from the settings'() {
+    return opened('context', {
+      far: {
+        control: {
+          ...ANSWERS,
+          get_context_usage: STATES.context[1].data,
+        },
+      },
+    });
+  },
   async 'output style'() {
     return opened('output-style', { fixture: 'background.jsonl' });
   },
@@ -153,6 +164,9 @@ test('every sheet says what it said', async () => {
   if (process.env.UPDATE_GOLDEN) {
     fs.mkdirSync(new URL('./golden/', import.meta.url), { recursive: true });
     fs.writeFileSync(GOLDEN, `${JSON.stringify(now, null, 1)}\n`);
+    // Written, not compared: against the file it just wrote this would pass whatever the
+    // sheets say, and a run with the variable left set would never fail again.
+    assert.fail('golden/sheets.json was written anew: look at its diff, then run without UPDATE_GOLDEN');
   }
   const before = JSON.parse(fs.readFileSync(GOLDEN, 'utf8'));
   for (const name of Object.keys(before))
@@ -278,6 +292,8 @@ test('one of a few: a number or Enter picks, and the sheet closes', async () => 
     fixture: 'background.jsonl',
   });
   assert.equal(shown(v), 'choice');
+  // (Opened a second ago: a list takes no pick in its first moment, cards4-keys.test.mjs.)
+  v.sheet.shownAt -= 1000;
   key(v, cx, '4');
   await cx.settle();
   assert.deepEqual(far.sent(), ['user /output-style Explanatory']);
@@ -287,6 +303,7 @@ test('one of a few: a number or Enter picks, and the sheet closes', async () => 
   const styles = again.v.session.state.outputStyles;
   const current = Math.max(0, styles.indexOf(again.v.session.state.session.outputStyle ?? 'default'));
   assert.equal(pickOf(again.v), current);
+  again.v.sheet.shownAt -= 1000;
   key(again.v, again.cx, 'down');
   key(again.v, again.cx, 'enter');
   await again.cx.settle();
@@ -392,7 +409,7 @@ test('every entry of the registry draws in every state, on an empty pane and a f
     for (const [what, entry] of Object.entries(SHEETS))
       for (const own of [...EVERY, { data: {} }, ...STATES[what]]) {
         const kept = (v.kept[what] = own.kept ?? {});
-        v.sheet = { what, pick: 0, ...own, kept };
+        v.sheet = { what, pick: 0, ...OPENED[what], ...own, kept };
         const drawn = sheetView(v, theme);
         const words = texts(drawn);
         const title = typeof entry.title === 'function' ? entry.title(v) : entry.title;

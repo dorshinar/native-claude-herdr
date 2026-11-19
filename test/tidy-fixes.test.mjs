@@ -388,15 +388,19 @@ test('"it may have run already" stays over the box as long as the message it spe
   assert.match(woken.v.error, MAYBE);
   woken.c.setText('something else', woken.cx);
   assert.equal(woken.v.error, null, 'the text it spoke of is gone');
+  // (A pane left open keeps what came back to it: the next one would leave it alone.)
+  woken.v.session.close();
   // Sent again: the line goes with the message.
   const sent = await killed();
   await sent.c.submit(sent.cx);
   await sent.cx.settle();
   assert.equal(sent.v.error, null);
+  sent.v.session.close();
   // Any other line still goes when Claude Code is started again.
   const other = await killed();
   other.c.setText('', other.cx);
   other.v.error = 'Could not stop: no answer';
   logged(other.v, 'b', { type: 'spawn', pid: 8, session_id: 's', argv: [] });
   assert.equal(other.v.error, null);
+  other.v.session.close();
 });

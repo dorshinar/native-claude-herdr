@@ -628,4 +628,30 @@ The tests
 - A snapshot of the log keeps the `message_stop` that carries `abandoned_blocks`, with
   the pieces of the blocks it names: a pane opened later drops the same blocks.
 - The daemon's last line is `bridge_exit`: `note()` writes nothing after it.
+- The context window Claude Code reports is the one its settings name: with
+  `autoCompactWindow: 600000` a 1M model answers `get_context_usage` with `maxTokens` and
+  `rawMaxTokens` 600000, `autocompactSource: "settings"`, threshold 567000; without the key
+  1,000,000, `"model-default"`, 967000. The pane's meter shows that number.
+- A nested view whose render takes over about 80 ms is ended with no `catch` and no
+  `finally` run; it keeps its old picture until `cx.notify(entity)`. The pane's own cut
+  render leaves a "could not be re-rendered" band over a blank body until `cx.notify()`
+  from a timer. (`rowviews.js` stamps a view after its row is described and clears what a
+  cut drawing left; a pane frame that was cut is asked for again.)
+- A row has a budget as a whole (about 6,000 kit calls): blocks past it show their head
+  and "Show N more lines".
+- A picture's read state lives on the pane, by the picture's path (`v.pictures`): the
+  objects a row's parts are made of are new at every frame.
+- A test that leaves its pane open keeps a returned message from the next pane on that
+  slot (`senders` is the app's, not a pane's): tests close their panes.
+- Keyboard, more: a focused element that is no longer drawn leaves the keyboard nowhere
+  (the pane's root hears neither key-down nor key-up): a card that goes by itself hands
+  the keyboard to the box. Bindings run before key-down listeners; Enter held in the empty
+  box fires `submit` at every repeat. The kit's text takes the keyboard on a click, so a
+  pane learns from a click that it is the one in use.
+- Module state is shared by all panes of the mod, and the app keeps one mod store per set
+  of props (panes opened without props share one).
+- An absolute first child plus `scroll_to_item(0)` scrolls an area to an exact offset.
+- Claude Code asks for the next of parallel calls about 75 ms after an answer.
+- Only `ensure` says `frozen` (a daemon stopped with SIGSTOP); the pane says so, with the
+  `kill -CONT` that wakes it.
 

@@ -1,0 +1,175 @@
+// The keyboard between a native pane and its stand-in (agent.js makes the stand-in and
+// says why there is one). Herdr gives the keyboard to the stand-in whenever the person
+// goes to the agent; from there it is handed to the pane. And the keys that go by the
+// agent in front are run from the stand-in.
+import { checking, focused, keys, panes, run } from 'herdr';
+
+const MOMENT = 300; // after the pane ran a command from its stand-in: the command's own time to act
+
+// Commands that go by the agent in front. Herdr takes that agent from the focused pane,
+// and a native pane is no terminal: from one, agent.next and agent.prev count from the
+// first agent of the list, and a mod that skips the agent in front (attention: the jump
+// to whoever needs the person most) does not skip this one. So a native pane takes the
+// keys bound to these commands itself: its stand-in gets the focus first, the command
+// runs after, and Herdr goes on from the stand-in. (A binding in a pane's own key context
+// comes before the app's.) Keys are read once in a run of the app: after these commands
+// move to other keys, the app is started again.
+const FROM_AGENT = [
+  { action: 'agent.next', run: ['agent.next'] },
+  { action: 'agent.prev', run: ['agent.prev'] },
+  { action: 'mod.open:attention', run: ['mod.open', { name: 'attention' }] },
+];
+const KEYS = 'MyClaudeAgent';
+let keysBound = false;
+
+function bindKeys(cx) {
+  if (keysBound || checking()) return;
+  keysBound = true;
+  for (const key of keys()) {
+    const index = FROM_AGENT.findIndex(c => c.action === key.action);
+    if (index < 0 || key.section !== 'global') continue;
+    try {
+      cx.bind_keys([
+        {
+          keystroke: key.keys,
+          action: `my_claude_agent_${index}`,
+          context: KEYS,
+        },
+      ]);
+    } catch {
+      // A key the kit spells another way stays the app's alone.
+    }
+  }
+}
+
+// `agent`: the pane's Agent. Read here: where its stand-in is (address, paneId,
+// leftovers()), whether it has one at all (wanted, closed), and its pane (view: boxLength,
+// typeAt, takeKeyboard).
+export class Handover {
+  constructor(agent, cx) {
+    bindKeys(cx);
+    this.agent = agent;
+    this.fromAt = 0; // when the pane last ran a command from its stand-in (see from)
+    this.handed = []; // when the keyboard was last handed to the pane
+    this.came = null; // the last time it was: { at, mark: how much the box held then, pane, terminal }
+    this.took = new Map(); // texts passed on to it (see typed): how much of each is in the box
+    this.again = false; // a redraw is on its way (see frame)
+  }
+
+  // The pane's root element with the keys of FROM_AGENT on it.
+  keyed(root) {
+    return FROM_AGENT.reduce(
+      (el, command, index) =>
+        el.on_action(`my_claude_agent_${index}`, () => this.from(command.run)),
+      root.key_context(KEYS)
+    );
+  }
+
+  // Runs a command that goes by the agent in front, with the stand-in in front.
+  from([name, args]) {
+    const address = this.agent.address;
+    const standIn = address ? panes().find(p => p.terminal === address) : null;
+    if (standIn) {
+      run('pane.focus', { pane: standIn.pane });
+      this.fromAt = Date.now();
+    }
+    run(name, args ?? {});
+  }
+
+  // The pane a focused terminal stands for, when that is this one: by its address, and
+  // before the pane has found its stand-in (it looks only once its log is read: a tab
+  // first shown since the app started, by a jump to its agent) by the labels on it.
+  standsFor(terminal) {
+    const agent = this.agent;
+    if (!terminal) return null;
+    if (agent.address) return terminal === agent.address ? agent.paneId : null;
+    if (!agent.wanted) return null;
+    return agent.leftovers().find(s => s.address === terminal)?.pane ?? null;
+  }
+
+  // Every frame of the pane. Herdr gives the keyboard to the stand-in when the person
+  // goes to the agent (agent.focus, agent.next, a row of an agent list, the toast), and
+  // when a command run from it (see `from`) went nowhere: it is meant for the pane.
+  frame(cx) {
+    if (this.agent.closed) return;
+    const terminal = focused()?.terminal;
+    const pane = this.standsFor(terminal);
+    if (!pane) return;
+    const now = Date.now();
+    // The pane itself has just put the stand-in in front (see from), and the command it
+    // ran may act a moment later (a mod acts when it starts): not taken back before
+    // that. Should the command have gone nowhere, the pane is drawn again then.
+    if (now - this.fromAt < MOMENT) {
+      if (this.again) return;
+      this.again = true;
+      cx.timer.after(MOMENT - (now - this.fromAt), cx => {
+        this.again = false;
+        cx.notify();
+      });
+      return;
+    }
+    this.handed = this.handed.filter(at => now - at < 1000);
+    if (this.handed.length >= 5) {
+      // Not without end, should the pane ever fail to take the focus. A pane at rest is
+      // not drawn again by itself: it is, when the second is over, and tries once more.
+      if (this.again) return;
+      this.again = true;
+      cx.timer.after(1000, cx => {
+        this.again = false;
+        cx.notify();
+      });
+      return;
+    }
+    this.handed.push(now);
+    this.came = {
+      at: now,
+      mark: this.agent.view.boxLength(),
+      pane,
+      terminal,
+    };
+    run('pane.focus', { pane });
+    // The app focuses the pane as a whole a moment after the command: the keyboard goes
+    // to its place inside the pane after that. Only while the person is still here:
+    // after another quick jump the keyboard is somewhere else by then, and stays there.
+    for (const ms of [40, 160])
+      cx.timer.after(ms, () => {
+        const at = focused();
+        if (
+          this.agent.closed ||
+          (at?.terminal !== terminal && at?.pane !== pane)
+        )
+          return;
+        this.agent.view.takeKeyboard();
+      });
+  }
+
+  // What was typed while the keyboard was on its way to the pane, passed on by whoever
+  // had it then (`my-claude.typed:<the stand-in's address> <a number> <text>`; a pane
+  // frame that puts a text box under every Claude terminal has one under the stand-in
+  // too, and the first keys after a jump land there). Only the pane that terminal stands
+  // for takes it. Whoever passes it on cannot know that it arrived (a pane just made is
+  // not listening yet): it offers all it got so far under one number, again and again,
+  // and only what is new of that is taken. It was typed before all the box got since the
+  // keyboard came, and goes in front of that while the person is still here; later it
+  // is simply more text. Answers false when this pane is not the one meant.
+  typed(said, cx) {
+    const [, terminal, n, whole] = /^(\S+) (\S+) ([^]+)$/.exec(said) ?? [];
+    if (!whole || !this.standsFor(terminal)) return false;
+    const key = `${terminal} ${n}`;
+    const text = whole.slice(this.took.get(key) ?? 0);
+    if (!text) return true;
+    // The last few numbers are remembered: an offer of an earlier text may come after a
+    // later one began.
+    this.took.delete(key);
+    this.took.set(key, whole.length);
+    if (this.took.size > 8) this.took.delete(this.took.keys().next().value);
+    const at = focused();
+    const fresh =
+      this.came?.terminal === terminal &&
+      Date.now() - this.came.at < 3000 &&
+      (at?.terminal === terminal || at?.pane === this.came.pane);
+    this.agent.view.typeAt(fresh ? this.came.mark : Infinity, text, cx);
+    if (fresh) this.came.mark += text.length;
+    return true;
+  }
+}

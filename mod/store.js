@@ -82,6 +82,12 @@ export function createState() {
     pluginStatus: new Map(), // plugin → pinned status line
     toasts: [],
     returned: [], // queued messages that were cancelled, in order: the box takes them out
+    // The rows the last lines of the log changed, for a reader that keeps something it
+    // worked out from every row (transcript.js `foldRuns`) and would otherwise read them
+    // all at each line. `rows` is a ring, `n` counts every row ever put in it, `at` is
+    // `rev` after the last line applied: `rev` moved on any other way leaves `at` behind,
+    // and says that this list does not tell everything.
+    touched: { n: 0, rows: new Array(256), at: 0 },
     background: [], // the process's background work (whole set each time it changes)
     requests: new Map(), // request id → subtype of what was asked (answers are read by it)
     wanted: new Map(), // request id → the mode or model that request asked for
@@ -151,6 +157,7 @@ export function apply(state, env) {
   if (typeof env.s === 'number') state.seq = env.s;
   const d = env.d ?? {};
   const at = env.t ?? 0;
+  applying = state.touched;
   try {
     if (env.k === 'c') fromClaude(state, d, at);
     else if (env.k === 'u') fromPane(state, d, at);
@@ -164,14 +171,28 @@ export function apply(state, env) {
       `my-claude could not read an event: ${e?.message ?? e}`,
       'store'
     );
+  } finally {
+    applying = null;
   }
   state.rev += 1;
+  state.touched.at = state.rev;
 }
 
 // -- rows ---------------------------------------------------------------------------------------
 
+// Where `touch` notes the rows it changes: the `touched` of the state a line is being
+// applied to. A row changed at any other time (an ask answered in the pane) is counted
+// in `loose`, for every state: whoever reads `touched` reads every row again after that.
+let applying = null;
+let loose = 0;
+export const looseChanges = () => loose;
+
 function touch(row) {
   row.rev = (row.rev ?? 0) + 1;
+  if (applying) {
+    applying.rows[applying.n % applying.rows.length] = row;
+    applying.n += 1;
+  } else loose += 1;
   return row;
 }
 

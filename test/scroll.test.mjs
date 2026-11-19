@@ -1,4 +1,4 @@
-// node --test test/
+// tools/test.sh node  (node --test with a time limit: a test that hangs is ended)
 // Scrolling. First the pane as it is wired (mod/main.js and mod/findbar.js run against the
 // kit's stand-ins, see drive.mjs): what a person would see, and where the kit was sent.
 // Then the decisions alone (mod/scroll.js).
@@ -1671,4 +1671,135 @@ test('wired: a click on "Latest" is not heard by the line under it', async () =>
   const [button, press] = d.seen.after(`${key}-latest`, 'on_mouse_down') ?? [];
   press?.({}, cx);
   assert.deepEqual([button, stopped], ['left', true]);
+});
+
+// -- what one broken line left green (tools/reviews/mutations-pass3.tsv) --------------------
+
+test('scroll: "Show earlier" has the row that was read at the top edge in the very next frame', () => {
+  const w = world(300);
+  const { s } = w;
+  w.scroll(337);
+  const read = w.place();
+  assert.deepEqual(read, { id: 'r291', into: 83 });
+  s.page('earlier');
+  // One frame and its layout: forty rows came above, and the view is not left on the
+  // row that now lies where the one read was.
+  w.frame();
+  assert.equal(w.first(), read.id);
+  assert.equal(w.from, 220);
+  w.draw();
+  assert.deepEqual(w.place(), read);
+  holds(w, 'earlier, read in the middle of a row');
+});
+
+test('scroll: rows that come while a find keeps the view are drawn under the others, and past a frame they are left out', () => {
+  const s = new Scroll();
+  s.window(200);
+  s.holdHere(); // a find's row among the rows drawn: the end in view still, and kept
+  assert.deepEqual([s.following, s.kept], [true, true]);
+  // No row leaves the top of what is drawn, though the view follows.
+  assert.deepEqual(s.window(203), { limit: WINDOW + 3, skip: 0, floor: 0, until: 203 });
+  // More than a frame can draw: the newest are left out, and that is not following.
+  assert.deepEqual(s.window(250), { limit: MAX_ROWS, skip: 10, floor: 0, until: 240 });
+  assert.deepEqual([s.following, s.latest], [false, true]);
+  // Following with nothing in the way, the window moves on with the end.
+  const free = new Scroll();
+  free.window(200);
+  assert.deepEqual(free.window(203), { limit: WINDOW, skip: 0, floor: 0, until: 203 });
+  assert.equal(free.following, true);
+});
+
+test('scroll: a page turned back past what a frame draws leaves the newest rows out, and the end with them', () => {
+  const s = new Scroll();
+  s.rows(MAX_ROWS);
+  s.window(300);
+  assert.equal(s.following, true);
+  s.turn('earlier');
+  assert.deepEqual([s.skip, s.following, s.latest], [WINDOW, false, true]);
+});
+
+// A view at the end of 5000 px of rows, as a pointer event says it; `room`: with a view's
+// height of room under the end (a find's row, the keys), which is not counted.
+const atTheEnd = (room = 0) => ({ top: 4500, total: 5000 + room, viewH: VIEW });
+
+test('scroll: at the end, the wheel turned down lets go of what a find kept; turned up it does not', () => {
+  const kept = () => {
+    const s = new Scroll();
+    s.window(100);
+    s.holdHere();
+    s.endHeight(VIEW);
+    return s;
+  };
+  const down = kept();
+  down.wheel(-10, atTheEnd(down.extra));
+  assert.deepEqual([down.room, down.following, down.kept], [false, true, false]);
+  // Up by less than counts as leaving the end: the room stays, the view is the find's.
+  const up = kept();
+  up.wheel(1, atTheEnd(up.extra));
+  assert.deepEqual([up.room, up.following, up.kept], [true, true, true]);
+});
+
+test('scroll: a view that will not stay where the person reads is put back four times, then left', () => {
+  const s = new Scroll();
+  s.window(100);
+  s.leave();
+  // Four rows of 100 px in a view of 100: the person reads the third, the view is at the first.
+  s.names = ['a', 'b', 'c', 'd'];
+  s.heights = [100, 100, 100, 100];
+  s.total = 400;
+  s.viewH = 100;
+  s.spot = { id: 'c', into: 0 };
+  let put = 0;
+  while (s.keep() && put < 20) {
+    assert.deepEqual(s.bring, { id: 'c', into: 0 });
+    s.bring = null; // the frame took it there, and the layout pulled the view back
+    put += 1;
+  }
+  assert.equal(put, 4);
+  // Where the view is now is the place.
+  assert.deepEqual(s.spot, { id: 'a', into: 0 });
+  assert.equal(s.keep(), false);
+});
+
+test('scroll: the find bar closed during a walk by keys leaves the walk its message and its room', () => {
+  // The last row is the person's: at the top edge it has the end right under it.
+  const w = world(191);
+  const { s } = w;
+  w.key('prev');
+  assert.deepEqual([s.keyId, w.first()], ['r190', 'r190']);
+  s.release();
+  w.draw();
+  assert.deepEqual([s.keyId, s.endRoom, w.first()], ['r190', true, 'r190']);
+});
+
+test('scroll: a move of the mouse at the end follows again only once the layout is done', () => {
+  const s = new Scroll();
+  s.window(100);
+  s.leave();
+  s.reshaped(); // a fold was clicked: where that leaves the view is not known yet
+  assert.equal(s.saw(atTheEnd()), false);
+  assert.equal(s.following, false);
+  s.rest(1e9);
+  // (`rest` saw the end itself; away again, a move says it.)
+  s.leave();
+  assert.equal(s.saw(atTheEnd()), true);
+  assert.equal(s.following, true);
+});
+
+test('scroll: a button let go over the rows says where the view is, as a move does', () => {
+  const s = new Scroll();
+  s.window(100);
+  s.leave();
+  s.look(atTheEnd());
+  assert.equal(s.dropped(atTheEnd()), true);
+  assert.equal(s.following, true);
+});
+
+test('scroll: a press on the scrollbar says that "Latest" came only when it did', () => {
+  const s = new Scroll();
+  s.window(100);
+  assert.equal(s.grab(atTheEnd()), true);
+  assert.deepEqual([s.following, s.grabbed], [false, true]);
+  s.dropped(null);
+  assert.equal(s.grab(atTheEnd()), false); // it was there already
 });

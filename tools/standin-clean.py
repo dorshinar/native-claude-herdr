@@ -19,8 +19,9 @@ writing it reads the document again to see.
 The switch first, then the clean: a pane that still runs would put its block back within
 seconds. So before anything is taken out, the machine's own switch is set: the document
 `my-claude` in its core, { agent: { off, why, at } }. Every pane reads it before it starts
-a stand-in or writes a block there, and turns the app's switch off with it (`/status`
-then says so). `/agent on` in a Claude pane takes it away again.
+a stand-in or writes a block there: the Claude panes of this machine are then no agents
+(`/status` in one says so), those of other machines stay. `/agent on` in a Claude pane
+takes it away again.
 
 A tab left without a pane is taken out too (the app reads a space without tabs): the
 panes' own code refuses a document with such a tab, so written that way no pane of the

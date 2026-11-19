@@ -1,4 +1,4 @@
-// node --test test/
+// tools/test.sh node  (node --test with a time limit: a test that hangs is ended)
 // The rows' own views (mod/rowviews.js) against the kit's nested views as the stand-ins
 // have them (stubs/views.mjs): what a frame of the pane draws again, when a row's view is
 // told, when it is released, and whose call does what a click in a row asks for.
@@ -480,10 +480,11 @@ test("views: many views behind are told a frame's worth at a time, the newest ro
     p.draws(),
     rows.map(() => 2)
   );
-  // 22 ms at 5 ms a row: five rows are told before the sum is past it.
-  assert.ok(Math.max(...rounds) <= 5, `rows drawn per frame: ${rounds}`);
+  // The theme changed: what a row took the last time says little of what it takes now,
+  // and each counts as 8 ms at least. Three rows are told before 22 ms are past.
+  assert.ok(Math.max(...rounds) <= 3, `rows drawn per frame: ${rounds}`);
   assert.ok(
-    rounds.filter(n => n > 0).length >= 4,
+    rounds.filter(n => n > 0).length >= 6,
     `rows drawn per frame: ${rounds}`
   );
   // The newest first: after the first round the last rows are the ones drawn twice.
@@ -491,8 +492,15 @@ test("views: many views behind are told a frame's worth at a time, the newest ro
   p.cx.notify();
   p.step();
   p.step();
-  assert.deepEqual(p.draws().slice(-5), [3, 3, 3, 3, 3]);
+  assert.deepEqual(p.draws().slice(-3), [3, 3, 3]);
   assert.equal(p.draws()[0], 2);
+  p.settle();
+  // Rows that changed themselves count as what they took: five at 5 ms each.
+  for (const row of rows) row.rev += 1;
+  p.v.rows.refresh();
+  const before = p.v.rows.count.draws;
+  p.step();
+  assert.equal(p.v.rows.count.draws - before, 5);
   p.settle();
 });
 
@@ -572,9 +580,9 @@ test("views: every recorded conversation is the same drawing by the pane and by 
     assert.equal(held, v.rows.views.size, name);
     assert.deepEqual(shape(second), before, name);
     assert.deepEqual(texts(second), texts(first), name);
-    // Everything unfolded (Ctrl+O), in the views.
+    // Everything unfolded (Ctrl+O), in the views: a few of them at each frame.
     v.toggleDetails(cx);
-    for (let n = 0; n < 8; n += 1) {
+    for (let n = 0; n < 40; n += 1) {
       cx.frame(v);
       cx.elapse(0);
     }

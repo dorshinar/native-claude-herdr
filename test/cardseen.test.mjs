@@ -222,7 +222,7 @@ test('the words Claude gave a command are one line of the card, however long the
 // -- a box that scrolls says so ---------------------------------------------------------------------
 
 test('a box that holds more than shows of it scrolls, and says so in the warning colour', async () => {
-  const SAYS = 'Not all of it shows: scroll the box.';
+  const SAYS = 'Not all of it shows: scroll the box (PgDn).';
   farSide();
   const { v, cx } = await realPane({ fixture: 'permission.jsonl', until: 86 });
   const ask = v.session.state.asks[0];

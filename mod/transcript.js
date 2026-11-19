@@ -29,9 +29,9 @@ import {
   userLines,
 } from './rowparts.js';
 import { errorHelp } from './states.js';
-import { isBusy } from './store.js';
+import { isBusy, looseChanges } from './store.js';
 import { describe, diffLines, errorText } from './tools.js';
-import { alpha, icon, noted, SIZE, textButton, prose, toPane } from './ui.js';
+import { alpha, fold, icon, noted, SIZE, textButton, prose, toPane } from './ui.js';
 import { pastFor } from './verbs.js';
 
 // What a row derives from its data is kept until the row changes.
@@ -64,27 +64,61 @@ const isOpen = (v, id, fallback) =>
 // `back`: how many lines the page before brings back.
 // `folds`: paged far enough, the block's first lines fold away: its lines are drawn a
 // page to a box (`inPages`), and `room` px are kept over the first one drawn (`keepRoom`).
-// Not where the lines scroll in a box of their own (`room: false`: a permission card).
+// Not where the lines scroll in a box of their own (`room: false`: a permission card):
+// such a block is `apart` from the conversation, and paging it moves nothing there.
 // The paging lines are `pagerTop` and `pager`: the transcript's rows and the cards page
 // with these, in the same words.
+// `cost`: what a line of the block takes of the row's budget (`afforded`).
 export function paged(
   v,
   id,
   total,
   cap,
-  { page = CAPS.page, window = CAPS.window, room: keeps = true } = {}
+  { page = CAPS.page, window = CAPS.window, room: keeps = true, cost = CAPS.codeLine } = {}
 ) {
   const name = ids.all(id);
   const more = { after: cap, page, window };
   const pages = pagesOpen(isOpen(v, name, false));
   const { start, end } = shownRange(more, pages);
-  const shown = Math.min(total, end);
+  const whole = Math.min(total, end);
+  const shown = pages ? whole : afforded(v, name, whole, cost);
   const from = Math.min(start, shown);
   const back = from - Math.min(from, shownRange(more, pages - 1).start);
   const folds =
     keeps && total > 0 && shownRange(more, pagesFor(more, total - 1)).start > 0 ? more : null;
   const room = folds && from ? roomOver(v, name, pages) : 0;
-  return { pages, total, cap, page, shown, start: from, back, folds, room };
+  // (The first "show more" brings the lines the budget held back with its page: the
+  // line that offers it counts them in.)
+  return {
+    pages,
+    total,
+    cap,
+    page: page + whole - shown,
+    shown,
+    start: from,
+    back,
+    folds,
+    room,
+    apart: !keeps,
+  };
+}
+
+// A row draws so much without being asked, whatever the number of its blocks (CAPS.row,
+// counted from `rowOrError` on): a folded block shows the lines that are still paid for,
+// and its "show more" line says how many there are besides. (Each block had its own cap
+// and the row none: an answer with twenty fenced blocks, or an agent whose last fifteen
+// steps are edits, was drawn whole at every piece that arrived, at twice what a frame can
+// take.) Not held to it: a block the person paged, which shows what they asked for, and
+// the block a find stands in, which shows as it would alone: what was found is in it.
+function afforded(v, name, want, cost) {
+  const budget = v.budget;
+  if (!budget) return want;
+  const found = Boolean(v.find?.now?.pages?.[name]);
+  const lines = found ? want : Math.min(want, Math.max(0, Math.floor(budget.left / cost)));
+  // (The row's own view draws again when a find comes to the block or leaves it.)
+  if (found || lines < want) noted(v, 'found', name, found);
+  budget.left -= lines * cost;
+  return lines;
 }
 
 // The box a line of a block is drawn in: the lines that show folded are the first, each
@@ -151,11 +185,7 @@ function keepRoom(v, name, more, to) {
 const rowOpen = (v, id, fallback) => isOpen(v, id, v.allOpen ? true : fallback);
 
 function toggle(v, id, fallback) {
-  return (_e, cx) => {
-    v.open.set(id, !isOpen(v, id, fallback));
-    v.userScrolled?.();
-    cx.notify();
-  };
+  return (_e, cx) => fold(v, id, !isOpen(v, id, fallback), cx);
 }
 
 // -- text ---------------------------------------------------------------------------------------
@@ -279,7 +309,8 @@ export function codeBlock(v, id, code, lang, { open } = {}) {
   const page = paged(v, id, count, CAPS.code);
   const shown =
     count > page.shown || page.start ? lineRange(code, page.start, page.shown) : code;
-  const lines = cachedText(v, `${id}|lines`, shown, () => highlight(shown, lang));
+  const lines =
+    page.shown > page.start ? cachedText(v, `${id}|lines`, shown, () => highlight(shown, lang)) : [];
   // Without a language it may be a table: its columns are kept.
   const keep = !lang && cachedText(v, `${id}|columns`, code, () => inColumns(code));
   const drawn = codeLines(v, lines, { keep, group: els => inPages(v, id, page, els) });
@@ -331,6 +362,7 @@ function lineCount(text) {
 
 // The lines of a text from line `from` (0 is the first) up to but not line `to`.
 function lineRange(text, from, to) {
+  if (to <= from) return '';
   let start = 0;
   for (let i = 0; i < from; i += 1) {
     const at = text.indexOf('\n', start);
@@ -354,18 +386,26 @@ function cachedText(v, id, text, compute) {
 }
 
 // What a click on one of a block's paging lines does: so many pages open from then on.
-// `folds`: of `paged`.
-const pagesTo = (v, name, to, folds = null) => (_e, cx) => {
+// `folds`, `apart`: of `paged`. A block of the conversation changes shape under the
+// person's hand, and the view stays on what it shows; a card's box is no part of the
+// conversation, whose end goes on being followed.
+const pagesTo = (v, name, to, folds = null, apart = false) => (_e, cx) => {
   if (folds) keepRoom(v, name, folds, pagesOpen(to));
   v.open.set(name, to);
-  v.userScrolled?.();
+  if (!apart) v.userScrolled?.();
   cx.notify();
 };
 
 // Over a block whose first lines have folded away (it was paged past what is drawn at
 // once): a line that brings the page before back. `warn`: what says that lines are not
 // shown is in the warning colour (a card asks about those lines too).
-export function pagerTop(el, v, id, { pages, start, back, folds, room }, { warn = false } = {}) {
+export function pagerTop(
+  el,
+  v,
+  id,
+  { pages, start, back, folds, room, apart },
+  { warn = false } = {}
+) {
   if (!start) return el;
   const name = ids.all(id);
   // The room kept for what folded away (`keepRoom`), less this line's own height.
@@ -393,7 +433,7 @@ export function pagerTop(el, v, id, { pages, start, back, folds, room }, { warn 
         true,
         {
           name: `${name}:before`,
-          onClick: pagesTo(v, name, pages - 1, folds),
+          onClick: pagesTo(v, name, pages - 1, folds, apart),
           under: true,
           tone: warn ? v.t.warn : null,
         }
@@ -408,12 +448,12 @@ export function pager(
   el,
   v,
   id,
-  { pages, total, cap, page, shown, folds },
+  { pages, total, cap, page, shown, folds, apart },
   word = 'line',
   { warn = false } = {}
 ) {
   const name = ids.all(id);
-  const set = to => pagesTo(v, name, to, folds);
+  const set = to => pagesTo(v, name, to, folds, apart);
   let out = el;
   if (total > shown) {
     const hidden = total - shown;
@@ -1030,10 +1070,11 @@ function pre(v, row, id, text, { tone, limit = CAPS.output, columns = false } = 
     };
   };
   const kept = row ? cached(v, row, `pre:${id}`, whole) : whole();
-  const page = paged(v, id, kept.count, limit, { window: CAPS.windowPlain });
+  const page = paged(v, id, kept.count, limit, { window: CAPS.windowPlain, cost: CAPS.plainLine });
   const range = `${page.start}-${page.shown}`;
   if (kept.n !== range) {
-    kept.lines = lineRange(kept.text, page.start, page.shown).split('\n');
+    kept.lines =
+      page.shown > page.start ? lineRange(kept.text, page.start, page.shown).split('\n') : [];
     kept.n = range;
   }
   const shown = kept.lines;
@@ -1187,7 +1228,7 @@ function diffBody(v, row, d, id) {
   const t = v.t;
   const lines = cached(v, row, 'diff', () => diffLines(row));
   if (!lines.length) return null;
-  const page = paged(v, id, lines.length, CAPS.diff);
+  const page = paged(v, id, lines.length, CAPS.diff, { cost: CAPS.diffLine });
   const shown =
     lines.length > page.shown || page.start ? lines.slice(page.start, page.shown) : lines;
   const lang = languageOf(d.langPath ?? d.path);
@@ -1333,10 +1374,13 @@ function codeBody(v, row, part) {
   // what shows changes. (Paged so far that its first lines fold away, it is coloured from
   // the first line drawn: a comment or string that began above may lose its colour.)
   const kept = cached(v, row, 'code', () => ({ count: lineCount(part.code), n: '', lines: [] }));
-  const page = paged(v, id, kept.count, CAPS.code);
+  const page = paged(v, id, kept.count, CAPS.code, { cost: CAPS.numberedLine });
   const range = `${page.start}-${page.shown}`;
   if (kept.n !== range) {
-    kept.lines = highlight(lineRange(part.code, page.start, page.shown), languageOf(part.path));
+    kept.lines =
+      page.shown > page.start
+        ? highlight(lineRange(part.code, page.start, page.shown), languageOf(part.path))
+        : [];
     kept.n = range;
   }
   const shown = kept.lines;
@@ -1368,7 +1412,11 @@ function linksBody(v, part) {
   const t = v.t;
   const tell = toPane(v);
   const id = part.id;
-  const page = paged(v, id, part.count, CAPS.links, { page: CAPS.linksPage, window: Infinity });
+  const page = paged(v, id, part.count, CAPS.links, {
+    page: CAPS.linksPage,
+    window: Infinity,
+    cost: CAPS.link,
+  });
   const shown = part.links.slice(0, page.shown);
   return v_flex()
     .w_full()
@@ -1499,7 +1547,7 @@ function stepsBody(v, part, depth) {
         more(
           v,
           part.id,
-          showAll ? 'Show only the last steps' : `${every.length - CAPS.steps} earlier steps`,
+          showAll ? 'Show only the last steps' : plural(every.length - CAPS.steps, 'earlier step'),
           showAll
         )
       )
@@ -1517,8 +1565,11 @@ const DRAW = {
     }),
   note: (v, _row, _d, part) =>
     div().text_size(SIZE.tiny).text_color(v.t.dim).child(part.text),
-  background: (v, _row, _d, part) =>
-    h_flex()
+  background: (v, _row, _d, part) => {
+    // (Asked now, not in the click: by then no row is being drawn, and the sheet would
+    // be opened by the row's own view, which draws the row and not the pane.)
+    const tell = toPane(v);
+    return h_flex()
       .gap(8)
       .items_center()
       .text_size(SIZE.tiny)
@@ -1532,9 +1583,10 @@ const DRAW = {
       )
       .child(
         textButton(part.id, 'Output', v.t, (_e, cx) =>
-          toPane(v)(cx, cx => v.openTasks(cx, part.taskId))
+          tell(cx, cx => v.openTasks(cx, part.taskId))
         )
-      ),
+      );
+  },
   diff: (v, row, d, part) => diffBody(v, row, d, part.id),
   code: (v, row, _d, part) => codeBody(v, row, part),
   workflow: (v, _row, _d, part) => workflowBody(v, part.groups, part.id),
@@ -1581,10 +1633,16 @@ function toolBody(v, row, d, id, depth) {
     allSteps: isOpen(v, ids.steps(id), false),
   });
   const drawn = [];
+  // A call the person unfolded (or a find did) shows its own parts as it would alone,
+  // outside the row's budget (`afforded`). An agent's steps are rows of their own.
+  const budget = v.budget;
+  const free = Boolean(budget) && v.open.has(id);
   for (const part of parts) {
+    if (free) v.budget = part.type === 'steps' ? budget : null;
     const el = DRAW[part.type](v, row, d, part, id, depth);
     if (el) drawn.push(el);
   }
+  if (free) v.budget = budget;
   if (!drawn.length) return null;
   return stacked ? v_flex().w_full().gap(4).children(drawn) : drawn[0];
 }
@@ -1859,9 +1917,23 @@ export function pictured(row) {
   return Boolean(row.children?.some(pictured));
 }
 
+// Whether a row shows anything at all. One that does not has no place among the rows:
+// no box, no gap over it, no view of its own. (One that cannot be read shows why:
+// `rowOrError`.)
+export function shows(row) {
+  try {
+    if (row.kind === 'text') return textShows(row);
+    if (row.kind === 'thinking') return thinkingShows(row);
+    return row.kind !== 'turn' || turnShows(row) !== null;
+  } catch {
+    return true;
+  }
+}
+
 // A row as the pane or the row's own view draws it: one that cannot be drawn says so in
-// its place.
+// its place. The row's budget starts here (`afforded`).
 export function rowOrError(v, row) {
+  v.budget = { left: CAPS.row };
   try {
     return rowElement(v, row, 0);
   } catch (e) {
@@ -1869,6 +1941,8 @@ export function rowOrError(v, row) {
       .text_size(SIZE.tiny)
       .text_color(v.t.bad)
       .child(`This row could not be drawn: ${e?.message ?? e}`);
+  } finally {
+    v.budget = null;
   }
 }
 
@@ -1913,11 +1987,15 @@ export function rowElement(v, row, depth = 0) {
 }
 
 // The elements of some rows, each wrapped with its distance from the one above.
+// Drawn from the last one up: what the row may draw without being asked (`afforded`)
+// goes to an agent's newest steps first.
 export function rowsOf(v, rows, depth = 0) {
   const out = [];
   let prev = null;
-  for (const row of rows) {
-    const el = rowElement(v, row, depth);
+  const els = new Array(rows.length);
+  for (let i = rows.length - 1; i >= 0; i -= 1) els[i] = rowElement(v, rows[i], depth);
+  for (const [i, row] of rows.entries()) {
+    const el = els[i];
     if (!el) continue;
     const gap =
       depth > 0 ? Math.min(6, gapBefore(prev, row)) : gapBefore(prev, row);
@@ -1950,38 +2028,109 @@ function quiet(row) {
 // Runs of quiet steps in the turns before the last message of the person: [{ start, end, id }].
 // Asked for at every frame, and reading every row each time is the one cost that grows
 // with the whole conversation: the answer is kept under the last row until something
-// changed. `rev` is the store's count of changes (`state.rev`: every line of the log
-// bumps it, so a late answer to an earlier call is seen at once); a frame that follows
-// no change reads no row. Without it, the last row and the number of rows tell.
-const runsOf = new WeakMap();
-export function foldRuns(rows, rev = null) {
-  const tail = rows[rows.length - 1];
-  if (!tail) return [];
-  const had = runsOf.get(tail);
-  if (had && had.count === rows.length && had.rev === tail.rev && had.at === rev)
-    return had.runs;
-  const runs = findRuns(rows);
-  runsOf.set(tail, { count: rows.length, rev: tail.rev, at: rev, runs });
-  return runs;
+// changed. `at` says what did: the session's state (`changes`). Its `rev` counts every
+// line of the log, so a frame that follows no change reads no row; its `touched` names
+// the rows the last lines changed, so a frame that follows one reads those and the new
+// rows, not all of them (`broughtUp`: 24,000 rows were read at every piece of an answer),
+// and a late answer to an earlier call is still seen at once. A bare count for `at` says
+// only that something changed, and every row is read; without one, the last row and the
+// number of rows tell.
+const runsOf = new WeakMap(); // the last row → what was found among the rows up to it
+const lately = new WeakMap(); // the first row → what was found last in its conversation
+export function foldRuns(rows, at = null) {
+  return folded(rows, at).runs;
 }
 
-// The store's count of changes, for `foldRuns`.
+// The runs with where each ends and starts, by row: { runs, endsAt, startsAt }. (The two
+// maps were made at every frame.)
+const NO_RUNS = { runs: [], endsAt: new Map(), startsAt: new Map() };
+function folded(rows, at) {
+  const tail = rows[rows.length - 1];
+  if (!tail) return NO_RUNS;
+  const state = at !== null && typeof at === 'object' ? at : null;
+  const rev = state ? state.rev : at;
+  const had = runsOf.get(tail);
+  if (had && had.count === rows.length && had.rev === tail.rev && had.at === rev) return had;
+  const log = state?.touched ?? null;
+  const found = broughtUp(rows, state, log, lately.get(rows[0])) ?? {
+    last: lastUser(rows, 0, -1),
+    runs: null,
+  };
+  const runs = found.runs ?? runsIn(rows, 0, found.last);
+  const same = found.runs !== null && found.runs === found.from?.runs;
+  const entry = {
+    count: rows.length,
+    rev: tail.rev,
+    at: rev,
+    tail,
+    last: found.last,
+    runs,
+    endsAt: same ? found.from.endsAt : new Map(runs.map(run => [run.end, run])),
+    startsAt: same ? found.from.startsAt : new Map(runs.map(run => [run.start, run])),
+    log,
+    n: log?.n ?? 0,
+    loose: looseChanges(),
+  };
+  runsOf.set(tail, entry);
+  lately.set(rows[0], entry);
+  return entry;
+}
+
+// What says that the session changed, for `foldRuns`: its state.
 export const changes = v => {
-  const rev = v.session?.state?.rev;
-  return typeof rev === 'number' ? rev : null;
+  const state = v.session?.state;
+  return typeof state?.rev === 'number' ? state : null;
 };
 
-function findRuns(rows) {
-  let last = -1;
-  for (let i = rows.length - 1; i >= 0; i -= 1) {
-    if (rows[i].kind === 'user') {
-      last = i;
-      break;
-    }
+// What was found the last time (`had`), brought up to now by reading the rows the log
+// changed since and the ones it added: { last, runs, from }. Null when that cannot be
+// told: rows were taken out, more rows changed than the state names, something changed
+// rows that the state did not hear of (`touched.at` behind `rev`, `looseChanges`).
+function broughtUp(rows, state, log, had) {
+  if (!had || !log || had.log !== log) return null;
+  if (log.at !== state.rev || had.at === state.rev || had.loose !== looseChanges()) return null;
+  if (had.count > rows.length || rows[had.count - 1] !== had.tail) return null;
+  if (log.n - had.n > log.rows.length) return null;
+  for (let n = had.n; n < log.n; n += 1) {
+    // A step of an agent is no row of the list. One at or after the last message read
+    // then was in no run, and is read below if a later message put it before the last.
+    const row = log.rows[n % log.rows.length];
+    if (row.parent) continue;
+    const i = rows.lastIndexOf(row);
+    if (i < 0 || i >= had.last) continue;
+    // An earlier row changed (a late answer to a call): the runs stand as long as it is
+    // in one exactly when it is quiet.
+    if (quiet(row) !== inRun(had.runs, i)) return null;
   }
+  const last = lastUser(rows, had.count, had.last);
+  if (last === had.last) return { last, runs: had.runs, from: had };
+  return { last, runs: [...had.runs, ...runsIn(rows, Math.max(had.last, 0), last)], from: had };
+}
+
+// Whether the row at `i` is in one of the runs (they are in order).
+function inRun(runs, i) {
+  let low = 0;
+  let high = runs.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (runs[mid].end < i) low = mid + 1;
+    else if (runs[mid].start > i) high = mid - 1;
+    else return true;
+  }
+  return false;
+}
+
+// Where the last message of the person is among the rows from `from` on, else `none`.
+function lastUser(rows, from, none) {
+  for (let i = rows.length - 1; i >= from; i -= 1) if (rows[i].kind === 'user') return i;
+  return none;
+}
+
+// The runs among the rows from `from` up to the message at `last`.
+function runsIn(rows, from, last) {
   const runs = [];
   let start = -1;
-  for (let i = 0; i <= last; i += 1) {
+  for (let i = from; i <= last; i += 1) {
     if (i < last && quiet(rows[i])) {
       if (start < 0) start = i;
     } else {
@@ -2014,11 +2163,7 @@ function foldLine(v, rows, run, open) {
     .text_size(SIZE.small)
     .text_color(t.dim)
     .hover(st => st.bg(t.hover).text_color(t.muted))
-    .on_click((_e, cx) => {
-      v.open.set(run.id, !open);
-      v.userScrolled?.();
-      cx.notify();
-    })
+    .on_click((_e, cx) => fold(v, run.id, !open, cx))
     .child(icon(open ? 'chevron-down' : 'chevron-right', 11))
     .child(div().flex_none().child(`${run.end - run.start + 1} steps`))
     .child(div().flex_1().min_w(0).truncate().child(what));
@@ -2037,9 +2182,7 @@ const ALWAYS = 6; // rows drawn whatever they cost
 export function recentRows(v, rows, { limit, budget, floor = 0, views = null }) {
   const began = Date.now();
   const built = [];
-  const runs = foldRuns(rows, changes(v));
-  const endsAt = new Map(runs.map(run => [run.end, run]));
-  const startsAt = new Map(runs.map(run => [run.start, run]));
+  const { endsAt, startsAt } = folded(rows, changes(v));
   let from = rows.length;
   let cut = false;
   for (let i = rows.length - 1; i >= floor && built.length < limit; i -= 1) {

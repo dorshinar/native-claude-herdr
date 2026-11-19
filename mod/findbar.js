@@ -25,7 +25,7 @@ import { h_flex, Input, InputState } from 'gpui-base';
 import { div } from 'gpui-kit';
 import { window as appWindow } from 'herdr';
 
-import { keysOn } from './commands.js';
+import { keyedOn, keysOn } from './commands.js';
 import {
   createFinder,
   searchSome,
@@ -62,14 +62,6 @@ function bindKeys(cx) {
   if (keysBound) return;
   cx.bind_keys(findBindings(appWindow()?.platform));
   keysBound = true;
-}
-
-// The bar's field with what the table's keys do there (each action once: two keys may
-// run one).
-function keyed(el, v) {
-  const runs = new Map(keysOn('find', appWindow()?.platform).map(k => [k.action, k.run]));
-  for (const [action, run] of runs) el = el.on_action(action, (_e, cx) => run(v, cx));
-  return el;
 }
 
 function makeInput(v) {
@@ -448,7 +440,7 @@ export function findBar(v, t) {
         .min_w(0)
         .cursor_text()
         .key_context(BAR)
-        .when(true, el => keyed(el, v))
+        .when(true, el => keyedOn(el, 'find', appWindow()?.platform, v))
         // The click is the field's own: the pane around it would take the keyboard.
         .on_mouse_down('left', (_e, cx) => {
           cx.stop_propagation();

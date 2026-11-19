@@ -326,7 +326,7 @@ export async function fetchBlob(machine, remotePath) {
 export function whyNot(got) {
   if (got.error) return got.error;
   return got.handedOff
-    ? 'this conversation is in a terminal: a message here brings it back (quit Claude there first)'
+    ? 'this conversation is in a terminal: a message here brings it back (quit Claude Code there first)'
     : 'the conversation is asleep';
 }
 
@@ -341,6 +341,14 @@ export function newUuid() {
 // hundred messages). Several panes may show one conversation, and each reads the same
 // log: what the log gives back to "the box" belongs in the box it was typed in.
 const senders = new Map();
+// A message given back that nobody here is known to have sent, by its conversation and
+// uuid: the session that took it, so that the other panes of the conversation leave it.
+const takers = new Map();
+// What is kept under a key in one of these, the oldest out past a few hundred.
+function keep(map, key, session) {
+  map.set(key, session);
+  if (map.size > 400) map.delete(map.keys().next().value);
+}
 
 // One pane's session: the daemon's slot on a machine, its log offset, and the state read from it.
 export class Session {
@@ -450,6 +458,10 @@ export class Session {
         await this.launch(reply);
         this.launchedAt = Date.now();
       }
+      // The daemon's process is stopped (kill -STOP, a debugger): it holds the slot, its
+      // log can be read, and it takes nothing until it is continued. The pane says so
+      // until something comes from it again (`thawed`, a new line of the log).
+      this.frozen = reply.frozen ? { pid: reply.meta?.pid ?? null } : null;
       this.resume = null;
       return reply;
     })().then(
@@ -463,6 +475,15 @@ export class Session {
       }
     );
     return this.starting;
+  }
+
+  // Whether the daemon that was found stopped answers again, or is gone: asked of the
+  // daemon itself, which starts nothing.
+  async thawed() {
+    const reply = await this.send({ op: 'status' }, 4000, { revive: false }).catch(() => null);
+    if (!reply?.ok && !reply?.dead) return false;
+    this.frozen = null;
+    return true;
   }
 
   // A conversation that was put to sleep (nobody looked for a while, or it went on in a
@@ -559,18 +580,25 @@ export class Session {
           // A daemon that was just started may not have written its first line yet.
           const fresh = this.justLaunched;
           this.phase = 'snapshot';
-          // The log's start comes in one answer of up to 4 MB (tail.py decides its size).
-          // Over a slow link that takes as long as it takes: a try that ran out of time
-          // is given twice as long at the next, so the log opens in the end.
+          // The log's start comes in one answer of up to 4 MB. Over a slow link that takes
+          // as long as it takes: a try that ran out of time is given twice as long at the
+          // next and asks for half as much (the rest is read on in pieces of that size,
+          // see `stream`), so the log opens in the end.
           const patience = this.patience ?? FIRST_READ_MS;
           const began = Date.now();
           const first = await this.guard(
-            tail(this.machine, this.slot, 0, { wait: fresh ? 3 : 0, timeout: patience }),
+            tail(this.machine, this.slot, 0, {
+              wait: fresh ? 3 : 0,
+              max: this.catchUp, // (none said: a whole answer)
+              timeout: patience,
+            }),
             patience + 8000,
             'reading the log'
           ).catch(e => {
-            if (Date.now() - began >= patience)
+            if (Date.now() - began >= patience) {
               this.patience = Math.min(FIRST_READ_MOST_MS, patience * 2);
+              this.catchUp = Math.max(CATCH_UP_LEAST, (this.catchUp ?? CATCH_UP) / 2);
+            }
             throw e;
           });
           if (this.closed || mine !== this.generation) return;
@@ -695,6 +723,7 @@ export class Session {
         this.opening = this.behind || this.deadLog;
       }
       if (took) {
+        this.frozen = null; // (it writes: it runs)
         this.arrivals.push(Date.now());
         if (this.arrivals.length > 400) this.arrivals.splice(0, 200);
         this.settleOutbox();
@@ -801,12 +830,18 @@ export class Session {
 
   // The messages the log gave back since this was last asked that are this pane's to put
   // in its box: those it sent. One whose sender is not known here (sent before the mod
-  // was saved, or from another computer) or whose pane has closed is every pane's:
-  // better in two boxes than in none.
+  // was saved, or from another computer) or whose pane has closed goes to one pane of
+  // the conversation: the first that asks, which is one that is being drawn. (It went to
+  // every pane: in two boxes, and sent from both, it was said twice.) A pane that closes
+  // gives up what it took, so the words are never only in a box that is gone.
   takeReturned() {
     return this.state.returned.splice(0).filter(r => {
       const by = senders.get(r.uuid);
-      return !by || by === this || by.closed;
+      if (by) return by === this;
+      const key = `${this.machine ?? ''}|${this.slot}|${r.uuid ?? r.text}`;
+      const first = takers.get(key) ?? this;
+      if (first === this) keep(takers, key, this);
+      return first === this;
     });
   }
 
@@ -848,7 +883,10 @@ export class Session {
     // conversation back, whatever it was sent as. The next message is.)
     if (reply.dead && this.handedOff && (!takeBack || ended))
       throw new Error(
-        'this conversation is in a terminal: a message here brings it back (quit Claude there first)'
+        // (The person's own message, which met the hand-over: the same one does it.)
+        takeBack
+          ? 'this conversation just went to a terminal: send that again to bring it back (quit Claude Code there first)'
+          : whyNot({ handedOff: true })
       );
     if (reply.dead) {
       this.handedOff = false;
@@ -884,8 +922,7 @@ export class Session {
       failed: null,
     };
     this.outbox.push(entry);
-    senders.set(uuid, this);
-    if (senders.size > 400) senders.delete(senders.keys().next().value);
+    keep(senders, uuid, this);
     try {
       await this.send(
         {
@@ -985,6 +1022,10 @@ export class Session {
 
   close() {
     this.closed = true;
+    // Nothing keeps a closed pane's session (with every row it read) for what it sent
+    // or took: a message of its own that comes back later is then nobody's here.
+    for (const map of [senders, takers])
+      for (const [key, session] of map) if (session === this) map.delete(key);
     this.wake?.();
   }
 }

@@ -76,14 +76,24 @@ import { VERBS, verbFor } from './verbs.js';
 
 const MOD_NAME = 'my-claude';
 const BUDGET_MS = 22; // of a frame's time for the transcript's rows
-// Each row is drawn by a view of its own, which the kit asks again only when the row
-// changed (rowviews.js). Off: the pane describes every row at every frame, as it did.
-const ROW_VIEWS = true;
 const SCROLLBAR = 16; // px at the right edge of the scroll area that are its scrollbar
 // How often a sleeping pane in view asks whether its conversation was woken elsewhere:
 // each time is one process started on Claude's machine (two a minute at most).
 const LOOK_AGAIN_MS = 30000;
 const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
+// The panes of this mod that are open, and the one the mouse was last pressed in: what a
+// pane cannot know alone about where the keyboard is (see `focusedHere`).
+const PANES = new Set();
+let pressedIn = null;
+// Whether a pane holds the keyboard; one whose handles are gone is no pane any more.
+function holds(pane) {
+  try {
+    return pane.holdsKeyboard();
+  } catch {
+    PANES.delete(pane);
+    return false;
+  }
+}
 
 // Pictures pasted, dropped or fetched for drawing are copies under the app's home: the ones
 // no conversation has shown for two weeks go. Once per run of the app.
@@ -113,6 +123,7 @@ export default class MyClaude extends View {
     this.rows = new Rows(this, BUDGET_MS); // the rows' own views
     this.cache = new Map();
     this.tall = new Map(); // how tall the layout made a page of a long block (transcript.js `inPages`)
+    this.pictures = new Map(); // what is known of each picture on Claude's machine, by its path (`imagePath`)
     this.copied = null;
     this.pos = new Scroll(); // which rows are drawn and whether the view follows the end
     this.scroll = ScrollHandle.new();
@@ -168,6 +179,7 @@ export default class MyClaude extends View {
     this.session.recorded = Boolean(p.fixture);
     this.composer = new Composer(this);
     this.composer.init(cx);
+    PANES.add(this);
     this.agent = new Agent(this, cx); // the pane's place among Herdr's agents
     this.ready = true;
     // A pane that was just opened has the keyboard: it belongs in the box.
@@ -185,6 +197,19 @@ export default class MyClaude extends View {
     if (p.fixture) cx.spawn(async cx => this.loadFixture(p.fixture, cx));
     else cx.spawn(async cx => this.session.run(cx));
     cx.timer.every(250, cx => {
+      // A frame that began and did not come to its end: the kit cut it short (a view has
+      // about 50 ms, and the first frame under load can take longer; no `finally` of it
+      // runs). The app then says "This view could not be re-rendered" over a pane that
+      // may be blank, and nothing in the frame asked for another: it stayed so until
+      // something else drew it. It is drawn again, with fewer rows, three times at most.
+      if (this.framing) {
+        this.framing = false;
+        this.cutFrames = (this.cutFrames ?? 0) + 1;
+        if (this.cutFrames <= 3) {
+          this.pos.tighten();
+          cx.notify();
+        }
+      }
       if (this.refreshes?.length) {
         this.refreshAt = (this.refreshAt ?? 0) + 250;
         if (this.refreshAt >= this.refreshes[0]) {
@@ -207,7 +232,14 @@ export default class MyClaude extends View {
       }
       if (this.held?.length) this.held = this.held.filter(x => !x.cancelled && x.due > Date.now());
       this.session.tick();
-      this.agent.tick();
+      // A process that was found stopped is asked now and then whether it goes on.
+      if (this.session.frozen && Date.now() - (this.thawAsked ?? 0) >= 10000) {
+        this.thawAsked = Date.now();
+        cx.spawn(async cx => {
+          if (await this.session.thawed()) cx.notify();
+        });
+      }
+      this.agent.tick(true);
       this.composer.saveDraft();
       // A pane opened with a slot of its own learns its tab the first time it is on
       // screen: the tab being shown is the one it is drawn in.
@@ -306,6 +338,7 @@ export default class MyClaude extends View {
 
   async close(cx) {
     this.rows.drop();
+    PANES.delete(this);
     if (!this.session) return;
     this.composer?.saveDraft();
     this.session.close();
@@ -660,6 +693,17 @@ export default class MyClaude extends View {
     };
   }
 
+  // What a pane opened without props in that tab goes by, as that pane wrote it down
+  // (see identity): { slot, cwd, machine }, or null. For the agent, which makes the
+  // stand-ins of panes that do not run (agentabsent.js).
+  recordOf(tab) {
+    try {
+      return JSON.parse(localStorage.getItem(`tab:${tab}`) ?? 'null');
+    } catch {
+      return null;
+    }
+  }
+
   // Whether what appears by itself (a card, the folder question) may take the keyboard:
   // only from this pane's own empty box. Someone typing there, in a terminal or another
   // pane, in the find bar or the prompt search, keeps it: their next key would have been
@@ -883,8 +927,35 @@ export default class MyClaude extends View {
       })),
       sheet: this.sheet?.what ?? null,
       keyboard: this.hasKeyboard(),
+      // Which of the pane's own places has it: the box, a card, a sheet, the pane itself.
+      focus: {
+        box: this.composer.hasFocus,
+        card: this.asks.hasFocus,
+        sheet: this.sheetFocus.is_focused(),
+        pane: this.rootFocus.is_focused(),
+        field: Boolean(this.fieldFocus),
+        // The app's word: its focused pane, and which pane this one takes itself for.
+        app: focused()?.pane ?? null,
+        mine: this.paneId ?? null,
+        open: PANES.size,
+      },
       size: { ...this.size, view: this.viewH ?? null, under: this.underH ?? null },
-      card: { ...this.asks.card, body: this.asks.body, snug: this.asks.snug },
+      card: {
+        ...this.asks.card,
+        body: this.asks.body,
+        snug: this.asks.snug,
+        // Where its scroll area stands, and where the keys last sent it.
+        port: this.asks.port,
+        sent: this.asks.sent,
+      },
+      // What the cards go by: the key that may still be down, when Enter was last let go,
+      // and since when the first card takes answers.
+      keys: {
+        now: Date.now(),
+        down: this.asks.down ?? null,
+        letGo: this.letGo?.enter ?? null,
+        shown: s.asks[0] ? this.asks.state(s.asks[0]).shownAt : null,
+      },
       perf: this.perf,
       views: this.rows.report(),
       prose: this.prose,
@@ -939,28 +1010,51 @@ export default class MyClaude extends View {
   // own key may do (an answer to a card, another mode) is done for a command only then: a
   // key the person bound finds the keyboard here, a command sent from elsewhere need not.
   hasKeyboard() {
+    return appWindow()?.active !== false && (this.holdsKeyboard() || this.focusedHere());
+  }
+
+  // One of the pane's own places has the keyboard: the box, a card, a field, a sheet, the
+  // pane itself.
+  holdsKeyboard() {
     return (
-      appWindow()?.active !== false &&
-      (this.composer.hasFocus ||
-        this.asks.hasFocus ||
-        Boolean(this.fieldFocus) ||
-        this.sheetFocus.is_focused() ||
-        this.rootFocus.is_focused() ||
-        this.focusedHere())
+      this.composer.hasFocus ||
+      this.asks.hasFocus ||
+      Boolean(this.fieldFocus) ||
+      this.sheetFocus.is_focused() ||
+      this.rootFocus.is_focused()
     );
   }
 
   // The app's own word that the keyboard is in this pane: it is the focused pane (with a
-  // terminal focused the app names no pane). After a click on the transcript none of the
-  // pane's fields has the keyboard, and it is nowhere else either: a key the person bound
-  // to one of the pane's commands is still pressed here. (Where two native panes share a
-  // tab the app's word does not say which is this one: there only a field's focus counts.)
+  // terminal focused the app names no pane). After a click on a text of the transcript
+  // none of the pane's places has the keyboard (the kit's text takes it, for its
+  // selection), and it is nowhere else either: a key the person bound to one of the
+  // pane's commands is still pressed here.
+  // Which pane the app means: the one this pane knows itself to be (`pressed`); until
+  // then, the only native pane of its tab. Not while a place of another pane of the mod
+  // holds the keyboard: a `focus` sent to every pane of a tab ends in the last one, with
+  // the app's word still on the pane before.
   focusedHere() {
     const at = focused();
+    if (!at?.pane) return false;
+    if (this.paneId) return at.pane === this.paneId && ![...PANES].some(p => p !== this && holds(p));
     const tab = this.p?.tab;
-    if (!at || !tab || at.tab !== tab) return false;
+    if (!tab || at.tab !== tab) return false;
     const native = panes().filter(x => x.mod === MOD_NAME && x.tab === tab);
     return native.length === 1 && native[0].pane === at.pane;
+  }
+
+  // The mouse was pressed in the pane: the app has this pane in front from then on, so
+  // the pane it names as focused a moment later is this one. (A pane is told its own name
+  // no other way, and two native panes in one tab are told apart by nothing else.) Not
+  // when another pane of the mod was pressed meanwhile.
+  pressed(cx) {
+    pressedIn = this;
+    cx.timer.after(120, () => {
+      const at = focused();
+      if (pressedIn !== this || !at?.pane) return;
+      if (panes().some(x => x.pane === at.pane && x.mod === MOD_NAME)) this.paneId = at.pane;
+    });
   }
 
   // -- folders ----------------------------------------------------------------------------------
@@ -1304,29 +1398,40 @@ export default class MyClaude extends View {
     openSheet(this, 'file', { path: abs, line: line ?? null }, cx);
   }
 
-  // Where a message's picture can be drawn from: its copy in the app's home.
+  // Where a picture can be drawn from: its copy in the app's home.
+  // What is known of one (its copy, a read on its way, how often that failed) is kept
+  // here by its path, not on `img`: a tool's result names its pictures anew at every
+  // frame (tools.js `resultImages`), and each frame then started a read of its own,
+  // whose answer asked for the next frame, without end and without ever drawing it.
   imagePath(img) {
     if (!img) return null;
     if (img.local) return img.local;
-    if (!img.path || img.failed || this.p.fixture) return null;
+    if (!img.path || this.p.fixture) return null;
+    let known = this.pictures.get(img.path);
+    if (!known) this.pictures.set(img.path, (known = { local: null, fetching: false, tries: 0, after: 0 }));
+    if (known.local) return known.local;
     // (Never from a row's own view: what its call starts ends with the view.)
-    if (!img.fetching && !this.rows.inView) {
-      // Under the session's deadline: a read the app dropped would leave the picture
-      // "on its way" for good. One that failed is tried again at a later frame, twice.
-      img.fetching = this.session
-        .guard(fetchBlob(this.session.machine, img.path), 70000, 'reading a picture')
-        .then(
-          local => {
-            img.local = local;
-            this.refreshSoon();
-          },
-          () => {
-            img.tries = (img.tries ?? 0) + 1;
-            if (img.tries >= 3) img.failed = true;
-            else img.fetching = null;
-          }
-        );
-    }
+    if (known.fetching || known.tries >= 3 || Date.now() < known.after || this.rows.inView)
+      return null;
+    // Under the session's deadline: a read the app dropped would leave the picture
+    // "on its way" for good. One that failed is tried again at a frame a while later,
+    // twice: three reads of a picture that is gone, however many frames are drawn.
+    known.fetching = true;
+    this.session
+      .guard(fetchBlob(this.session.machine, img.path), 70000, 'reading a picture')
+      .then(
+        local => {
+          known.local = local;
+          this.refreshSoon();
+        },
+        () => {
+          known.tries += 1;
+          known.after = Date.now() + 5000 * known.tries;
+        }
+      )
+      .then(() => {
+        known.fetching = false;
+      });
     return null;
   }
 
@@ -1701,7 +1806,7 @@ export default class MyClaude extends View {
       link === 'offline'
         ? 'Cannot reach Claude Code'
         : starting
-          ? 'Starting Claude…'
+          ? 'Starting Claude Code…'
           : 'What should we build?';
     const detail =
       link === 'offline'
@@ -1762,6 +1867,28 @@ export default class MyClaude extends View {
             `Not connected${this.session.error ? `: ${oneLine(this.session.error, 200)}` : ''}. Trying again; what Claude does meanwhile shows when the link is back.`
           )
         );
+    // The daemon's process is stopped (`Session.ensure` found it so): nothing sent to it
+    // arrives, and the pane would only look as if Claude did not answer.
+    const frozen = this.session.frozen;
+    if (frozen && !exited && link !== 'stopped')
+      return v_flex()
+        .id(`${this.key}-frozen`)
+        .w_full()
+        .mt(12)
+        .px(12)
+        .py(8)
+        .rounded(8)
+        .border_1()
+        .border_color(alpha(t.warn, 0.4))
+        .text_size(SIZE.small)
+        .text_color(t.muted)
+        .child(
+          div().child(
+            frozen.pid
+              ? `This conversation's process is stopped (pid ${frozen.pid} on Claude's machine): nothing reaches it until it is continued. There: kill -CONT ${frozen.pid}`
+              : "This conversation's process is stopped on Claude's machine: nothing reaches it until it is continued."
+          )
+        );
     if (!exited && link !== 'stopped') return null;
     const code = s.run.exit?.code;
     const failed = exited && code !== 0 && code !== null && code !== undefined;
@@ -1775,7 +1902,7 @@ export default class MyClaude extends View {
         : s.run.exit?.error
         ? `Claude Code did not start: ${s.run.exit.error}`
         : this.session.handedOff
-          ? 'This conversation went to a terminal. A message here brings it back: quit Claude there first.'
+          ? 'This conversation went to a terminal. A message here brings it back: quit Claude Code there first.'
           : 'This conversation is asleep. Send a message to wake it.';
     return v_flex()
       .id(`${this.key}-stopped`)
@@ -1850,6 +1977,7 @@ export default class MyClaude extends View {
   }
 
   render(cx) {
+    this.framing = this.ready; // until this frame's last line (see the pane's clock)
     const t = colors(theme());
     this.t = t;
     this.font = codeFont();
@@ -1880,15 +2008,17 @@ export default class MyClaude extends View {
     const all = s.items;
     const pos = this.pos;
     const { limit, floor, until } = pos.window(all.length);
-    const views = ROW_VIEWS ? this.rows : null;
-    views?.begin(JSON.stringify(theme()));
+    // Each row is drawn by a view of its own, which the kit asks again only when the row
+    // changed (rowviews.js).
+    const views = this.rows;
+    views.begin(JSON.stringify(theme()));
     const view = recentRows(this, until < all.length ? all.slice(0, until) : all, {
       limit,
       budget: BUDGET_MS,
       floor,
       views,
     });
-    views?.end(cx);
+    views.end(cx);
     const rows = view.elements;
     const from = view.from;
     // A frame its time cut short is given a few more: what the rows derive is kept, so the
@@ -2092,6 +2222,8 @@ export default class MyClaude extends View {
     if (this.perf.render > 36) pos.tighten();
     this.perf.worst = Math.max(this.perf.worst, this.perf.render);
     this.perf.frames += 1;
+    this.framing = false;
+    this.cutFrames = 0;
     return v_flex()
       .id(`${this.key}-root`)
       .size_full()
@@ -2105,6 +2237,7 @@ export default class MyClaude extends View {
       .on_key_up(e => {
         (this.letGo ??= {})[e.key] = Date.now();
       })
+      .on_mouse_down('left', (_e, cx) => this.pressed(cx))
       .on_size_change((size, cx) => {
         this.size = size;
         cx.notify();

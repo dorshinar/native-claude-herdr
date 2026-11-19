@@ -1,4 +1,4 @@
-// node --test test/
+// tools/test.sh node  (node --test with a time limit: a test that hangs is ended)
 // The real pane with its rows' own views (mod/rowviews.js), driven as the app would
 // (drive.mjs): what its frames draw themselves, which view draws a row while it is written
 // and after, how many views there are whatever the window does, and that a click in a

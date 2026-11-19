@@ -8,7 +8,8 @@ import { beforeEach, test } from 'node:test';
 
 import { ids, setShared, shared, world } from './stubs/core.mjs';
 
-const { Agent, agentSwitch, forgetAll } = await import('../mod/agent.js');
+const { Agent, forgetAll } = await import('../mod/agent.js');
+const { agentSwitch } = await import('../mod/agentswitch.js');
 const { LABEL } = await import('../mod/standin.js');
 
 const SWITCH = 'my-claude.agent';
@@ -390,19 +391,21 @@ test("a machine switched off in its own core: nothing is started or written ther
   await world.advance(600000);
   assert.equal(world.count('hc run', e => e.machine === 'far'), 0);
   assert.equal(world.count('doc.set', e => e.machine === 'far'), 0);
-  assert.equal(world.live().length, 0);
+  // (3G3: for the panes of that machine; this computer's pane is an agent all the while.)
+  assert.equal(world.live('far').length, 0);
+  assert.equal(here.agent.speaks, true);
   assert.deepEqual(
-    [agentSwitch().why, agentSwitch().at, agentSwitch().machines],
-    ['stand-in blocks taken out by tools/standin-clean.py', 1795000000000, ['far']]
+    [agentSwitch('far').why, agentSwitch('far').at, agentSwitch('far').machine],
+    ['stand-in blocks taken out by tools/standin-clean.py', 1795000000000, 'far']
   );
-  assert.match(here.agent.offWords, /taken out by tools\/standin-clean\.py/);
+  assert.match(far.agent.offWords, /taken out by tools\/standin-clean\.py/);
   // The machine is away when the person turns it on: said, and it comes back off.
   world.away('far', true);
   assert.match(await here.agent.turn('on'), /Still switched off on far \(.*unreachable/);
   world.away('far', false);
   await world.advance(600000);
-  assert.equal(agentSwitch()?.off, true);
-  assert.equal(world.live().length, 0);
+  assert.equal(agentSwitch('far')?.off, true);
+  assert.equal(world.live('far').length, 0);
   // Reached: the machine's switch is gone, and every pane is an agent again.
   assert.equal(await here.agent.turn('on'), null);
   assert.equal(own.value, null);
@@ -430,7 +433,7 @@ test('a machine switched off while a pane was starting its stand-in: the block i
     'its one write found the layout changed'
   );
   assert.equal(world.children(p.tab).length, 1, 'no block was put back');
-  assert.equal(agentSwitch()?.why, 'cleaned');
+  assert.equal(agentSwitch('far')?.why, 'cleaned');
   assert.equal(world.live().length, 0, 'the one it had started ended');
 });
 

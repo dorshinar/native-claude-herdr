@@ -309,12 +309,15 @@ class WhatTheDaemonSays(unittest.TestCase):
     """The daemon's own words that the person reads in the pane."""
 
     def test_a_conversation_open_in_a_terminal_says_what_to_do_about_it(self):
-        terminal = tb.a_process("claude", "--resume", "sess-d3w4")
+        # (The conversation is this run's own, as P3W1 in test_bridge.py: the daemon looks
+        # among all of this user's processes, and found another run's terminal under one name.)
+        session = "sess-d3w4-%d" % os.getpid()
+        terminal = tb.a_process("claude", "--resume", session)
         self.addCleanup(terminal.wait)
         self.addCleanup(terminal.kill)
         cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
-        tb.transcript("sess-d3w4", cwd, [tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1")])
-        d = tb.a_daemon("d3w4", cwd=cwd, resume="sess-d3w4")
+        tb.transcript(session, cwd, [tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1")])
+        d = tb.a_daemon("d3w4", cwd=cwd, resume=session)
         self.assertFalse(d.spawn(d.session_id))
         self.assertEqual(d.handle({"op": "user", "text": "hello", "uuid": "m1"}), {
             "ok": False,

@@ -1,4 +1,4 @@
-// node --test test/
+// tools/test.sh node  (node --test with a time limit: a test that hangs is ended)
 // Long blocks a page at a time, in the pane as it is wired (mod/main.js, mod/findbar.js):
 // the find opens a block as far down as the text is, and puts it back as it was.
 import assert from 'node:assert/strict';

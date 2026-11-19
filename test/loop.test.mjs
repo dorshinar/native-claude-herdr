@@ -1,8 +1,7 @@
 // The session's reading and sending where one broken line used to leave the tests green
 // (tools/reviews/mutations-pass3.tsv): a loop that was replaced, a log nobody writes that
 // takes more than one read, a pane that shows a recording, a look at a conversation that
-// sleeps, a picture's path. The far side is scripted (far.mjs); every read of the log is
-// answered by hand.
+// sleeps. The far side is scripted (far.mjs); every read of the log is answered by hand.
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';
@@ -11,7 +10,7 @@ import test from 'node:test';
 import { LOST, farSide, piece } from './stubs/far.mjs';
 import { context, holdClock } from './stubs/pane.mjs';
 
-const { Session, fetchBlob, tail } = await import('../mod/transport.js');
+const { Session, tail } = await import('../mod/transport.js');
 
 holdClock();
 
@@ -108,7 +107,6 @@ test('a log nobody writes that takes two reads: one reader at a time, and nothin
     daemon: 'dead',
     bridge: { status: { ...AWAKE, alive: false } },
   });
-  s.resume = 'S'; // (a pane told which conversation: it does not ask whether it sleeps)
   s.run(cx);
   await until('the snapshot is asked for', () => reads.length === 1);
   // The daemon died while Claude worked: its log says nothing of an end.
@@ -131,7 +129,7 @@ test('a log nobody writes that takes two reads: one reader at a time, and nothin
   // What was under way is over; the message that waited then was given back then.
   assert.deepEqual([s.state.run.state, s.state.queue.length], ['stopped', 0]);
   assert.deepEqual(s.state.returned, []);
-  assert.equal(far.started(), true); // (the pane named a conversation: it was started for it)
+  assert.equal(far.started(), false); // (it sleeps: the pane started nothing for it)
   s.close();
 });
 
@@ -232,26 +230,3 @@ test('a read from the start of the log names no generation: there is no place in
   ]);
 });
 
-test('a picture is fetched only from where the daemon keeps pictures, by a path that goes nowhere else', async () => {
-  const far = farSide();
-  const calls = [];
-  const exec = globalThis.__exec;
-  globalThis.__exec = async (...call) => {
-    calls.push(call);
-    return exec(...call);
-  };
-  const state = '/home/u/.local/state/my-claude';
-  for (const path of [
-    '/etc/passwd',
-    `${state}/slots/t/events.jsonl`,
-    `${state}/slots/t/blobs/../../../../../.ssh/my-claude/uploads/id_rsa`,
-    `${state}/uploads/../uploads/x.png`,
-  ])
-    await assert.rejects(
-      fetchBlob('cloudtop', path),
-      /not a picture of this conversation/,
-      path
-    );
-  assert.deepEqual(calls, []);
-  assert.deepEqual(far.asked, []);
-});

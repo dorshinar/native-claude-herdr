@@ -4,6 +4,7 @@ Run: python3 -m unittest test.test_daemon10   (or: discover -s test -p 'test_dae
 """
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 
@@ -455,6 +456,41 @@ class ClaudeCodeStartedByItsVersionsFile(unittest.TestCase):
         d = tb.a_daemon("d10z2a", cwd=cwd, resume=session)
         self.assertFalse(d.spawn(d.session_id))
         self.assertEqual((d.started, d.held_by, [note["pid"] for note in tb.notes(d, "handed_off")]), ([], "terminal", [run.pid]))
+
+
+class TheToolThatShowsALog(unittest.TestCase):
+    """`tools/b show <slot>` prints a slot's log, a short line for each. It read
+    ~/.local/state whatever XDG_STATE_HOME said, where the daemon, the sender and the
+    reader all keep their state under the folder that names (5Z3): with the state moved,
+    it showed no log, or another's."""
+
+    def shown(self, state, home, *argv):
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": home}
+        if state is not None:
+            env["XDG_STATE_HOME"] = state
+        return subprocess.run(["sh", os.path.join(tb.HERE, "..", "tools", "b"), "show", *argv], env=env, capture_output=True, text=True, timeout=30,
+                              cwd=tempfile.gettempdir())
+
+    def a_log(self, root, slot, kinds):
+        folder = os.path.join(root, "my-claude", "slots", slot)
+        os.makedirs(folder)
+        with open(os.path.join(folder, "events.jsonl"), "w") as f:
+            for n, kind in enumerate(kinds, 1):
+                f.write(json.dumps({"s": n, "t": 1, "k": "b", "d": {"type": kind}}) + "\n")
+
+    def test_it_reads_the_log_where_the_state_is_kept(self):
+        home, state = tempfile.mkdtemp(prefix="mc-test-home-"), tempfile.mkdtemp(prefix="mc-test-state-")
+        self.a_log(state, "d10z3a", ["bridge", "spawn", "exit"])
+        self.a_log(os.path.join(home, ".local", "state"), "d10z3a", ["untrusted"])
+        self.a_log(os.path.join(home, ".local", "state"), "d10z3b", ["bridge", "reaped"])
+        ran = self.shown(state, home, "d10z3a")
+        self.assertEqual((ran.returncode, [line.split()[:3] for line in ran.stdout.splitlines()], ran.stderr),
+                         (0, [["1", "b", "bridge"], ["2", "b", "spawn"], ["3", "b", "exit"]], ""))
+        # From a line's number on.
+        self.assertEqual([line.split()[:3] for line in self.shown(state, home, "d10z3a", "3").stdout.splitlines()], [["3", "b", "exit"]])
+        # With no such folder named (or an empty name): under the home folder, as before.
+        for unset in (None, ""):
+            self.assertEqual([line.split()[2] for line in self.shown(unset, home, "d10z3b").stdout.splitlines()], ["bridge", "reaped"])
 
 
 if __name__ == "__main__":

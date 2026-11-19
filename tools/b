@@ -23,7 +23,8 @@ case "$1" in
   show) # tools/b show <slot> [from-seq]: the log, one short line per event
     python3 - "$2" "${3:-0}" <<'PY'
 import json,os,sys
-p=os.path.expanduser('~/.local/state/my-claude/slots/%s/events.jsonl'%sys.argv[1])
+# (Where the daemon keeps its state: XDG_STATE_HOME may have moved it.)
+p=os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),'my-claude','slots',sys.argv[1],'events.jsonl')
 for l in open(p):
     e=json.loads(l)
     if e['s']<int(sys.argv[2]): continue

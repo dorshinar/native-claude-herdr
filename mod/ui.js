@@ -4,7 +4,9 @@ import { TextView } from 'gpui-base';
 import { div, svg } from 'gpui-kit';
 import { fonts, settings } from 'herdr';
 
-export const MOD = 'my-claude';
+import { MOD } from './transport.js';
+
+export { MOD };
 export const SIZE = { text: 13.5, small: 12, tiny: 11, code: 12.5, head: 12.5 };
 export const COLUMN = 880; // the transcript's widest line of text
 
@@ -17,6 +19,10 @@ export function prose(v, id, text) {
     .selectable()
     .on_link_click((url, cx) => tell(cx, cx => v.openLink(url, cx)));
 }
+
+// How tall the transcript's view is: what the layout said, else (before it has said, and
+// where the view got no room at all) the pane's height less its head and the box.
+export const viewHeight = v => v.viewH || Math.max(0, (v.size.height || 700) - 150);
 
 // A click in a row that asks something of the pane (a sheet, the clipboard, a task):
 // `job(cx)` wants a context that is the pane's. A row the pane draws hears its clicks with

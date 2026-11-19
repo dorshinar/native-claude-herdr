@@ -31,7 +31,7 @@
 import { h_flex, v_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
 
-import { SIZE, alpha, iconButton, textButton } from './ui.js';
+import { SIZE, alpha, iconButton, textButton, viewHeight } from './ui.js';
 
 export const SHEETS = {};
 
@@ -215,8 +215,7 @@ function asleepNote(v, t, entry, sheet) {
 // The height a sheet's body may take: what the transcript's area has, less the sheet's
 // own head and the air around it.
 export function roomFor(v) {
-  const area = v.viewH || (v.size.height || 700) * 0.7;
-  return Math.max(160, Math.round(area - 84));
+  return Math.max(160, Math.round(viewHeight(v) - 84));
 }
 
 // A sheet's body in a scroll area no taller than the room there is. The kit's scroll

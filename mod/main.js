@@ -62,7 +62,7 @@ import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
 import { closeSheet, openSheet, sheetTick, sheetVeil } from './sheet.js';
 import { recentRows, userBubble } from './transcript.js';
-import { Session, fetchBlob, newUuid, slotName, whyNot } from './transport.js';
+import { MOD as MOD_NAME, Session, fetchBlob, newUuid, slotName, whyNot } from './transport.js';
 import {
   COLUMN,
   SIZE,
@@ -72,10 +72,10 @@ import {
   colors,
   icon,
   iconButton,
+  viewHeight,
 } from './ui.js';
 import { VERBS, verbFor } from './verbs.js';
 
-const MOD_NAME = 'my-claude';
 const BUDGET_MS = 22; // of a frame's time for the transcript's rows
 const SCROLLBAR = 16; // px at the right edge of the scroll area that are its scrollbar
 // How often a sleeping pane in view asks whether its conversation was woken elsewhere:
@@ -916,9 +916,9 @@ export default class MyClaude extends View {
       },
       floor: this.pos.floor,
     };
-    await fs.mkdir(`${appHome()}/data/my-claude`, { recursive: true });
+    await fs.mkdir(`${appHome()}/data/${MOD_NAME}`, { recursive: true });
     await fs.writeFile(
-      `${appHome()}/data/my-claude/stats-${this.slot}.json`,
+      `${appHome()}/data/${MOD_NAME}/stats-${this.slot}.json`,
       JSON.stringify(stats)
     );
   }
@@ -1146,7 +1146,7 @@ export default class MyClaude extends View {
       const name = String(
         got.data.default_filename ?? `conversation-${Date.now()}.txt`
       ).replace(/[^\w.-]/g, '-');
-      const folder = `${appHome()}/data/my-claude/exports`;
+      const folder = `${appHome()}/data/${MOD_NAME}/exports`;
       await fs.mkdir(folder, { recursive: true });
       await fs.writeFile(`${folder}/${name}`, text);
       cx.write_to_clipboard(text);
@@ -1983,7 +1983,7 @@ export default class MyClaude extends View {
     // rows that hold its text, by the box's own style: an element more around a row would
     // change the shape of what the scroll area holds (see findbar.js).
     const stretch = keyed >= 0 ? keyed : findProbe(this, view, cx);
-    const tall = Math.max(120, Math.round(this.viewH || (this.size.height || 700) - 150));
+    const tall = Math.max(120, Math.round(viewHeight(this)));
     const names = []; // the row each child draws
     rows.forEach((row, index) => {
       const box = this.find

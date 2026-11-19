@@ -9,7 +9,7 @@ import { deflateSync } from 'zlib';
 
 import { apply, applyLines, createState, isBusy, reset } from './store.js';
 
-const MOD = 'my-claude';
+export const MOD = 'my-claude'; // the mod's name: its folder in the app's home, its panes in the app's lists
 const POLL_S = 12; // how long one tail waits there for news
 const BUSY_POLLS = 5; // tails kept waiting while Claude works: enough to cover a round trip
 const CATCH_UP = 4000000; // bytes asked for in one read while the log holds more than was read
@@ -680,16 +680,11 @@ export class Session {
     return !fresh && this.state.run.daemonEnded && !this.behind;
   }
 
-  // True when the loop should have heard from the far side by now and has not. Every tail
-  // answers within POLL_S seconds, with news or without; and a message sent from here is
-  // echoed in the log at once. (A call can get lost: the app drops a mod's pending calls
-  // when one of its panes closes.)
-  stalled() {
-    return Boolean(this.stall());
-  }
-
-  // Why, or null: 'silent' (no read was answered for twice as long as one waits),
-  // 'no echo' (a message sent from here does not show).
+  // Why the loop should have heard from the far side by now and has not, or null. Every
+  // tail answers within POLL_S seconds, with news or without; and a message sent from here
+  // is echoed in the log at once. (A call can get lost: the app drops a mod's pending
+  // calls when one of its panes closes.) 'silent': no read was answered for twice as long
+  // as one waits; 'no echo': a message sent from here does not show.
   stall() {
     if (this.link !== 'live' || this.closed) return null;
     // A read of the past is on its way (the log's start, or a piece of a log longer than

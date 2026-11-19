@@ -1117,16 +1117,20 @@ export default class MyClaude extends View {
       );
       const r = reply.result ?? {};
       if (r.status === 'needs_trust') {
-        openSheet(this, 'trust', { path, directory: r.directory, root: r.trust_root ?? null }, cx);
+        // The answer took its time: the question takes the keyboard only while it is
+        // still in this pane (the person may be in a terminal by now).
+        const state = { path, directory: r.directory, root: r.trust_root ?? null };
+        openSheet(this, 'trust', { ...state, keyboard: this.hasKeyboard() }, cx);
         // (Asked for with an Enter in the box, which may still be down: as in `askTrust`.)
         this.asks.pressed('enter', false);
       } else if (r.status !== 'ok' && !reply.recorded)
         this.error = r.message ?? `Not moved: ${r.reason ?? r.status ?? 'no answer'}`;
       else {
-        // Paths on tool rows are shown relative to the folder.
+        // Paths on tool rows are shown relative to the folder. (The keyboard is in the
+        // box since the command's Enter, or since the question closed: after the answer
+        // it is taken from nowhere, as after /resume.)
         this.cache.clear();
         this.sticky();
-        this.composer.focus();
       }
     }, cx);
   }
@@ -1155,15 +1159,16 @@ export default class MyClaude extends View {
 
   // A message is on its way to Claude: true when the folder still waits for the person's
   // word (the daemon takes no message until then), and the question is on screen again.
-  // An Enter in the box is the person's own, so the question takes the keyboard from it;
-  // a `send` that came as a command while they type elsewhere only shows it.
-  askTrust(cx) {
+  // `person`: he pressed for the message himself (composer.js `submit`): the question
+  // takes the keyboard for that press, as a card would. A `send` that came as a command
+  // only shows it, wherever the keyboard is: with it in this pane's box, the Enter he
+  // was about to press for his own words would have been the question's "yes".
+  askTrust(cx, person = false) {
     const folder = this.session.state.run.untrusted;
     if (!folder || this.p.fixture) return false;
-    const typed = this.keyboard.where() === 'box';
-    this.trustQuestion(folder, cx, typed);
-    // That Enter may still be down: its repeats are not the answer (asks.js `repeat`).
-    if (typed) this.asks.pressed('enter', false);
+    this.trustQuestion(folder, cx, person);
+    // His Enter may still be down: its repeats are not the answer (asks.js `repeat`).
+    if (person) this.asks.pressed('enter', false);
     return true;
   }
 
@@ -1179,9 +1184,10 @@ export default class MyClaude extends View {
       () => this.session.send({ op: 'trust', cwd: ask.root ?? ask.directory }, 60000),
       cx
     );
-    // Not answered after all: the question is back, under the line that says why.
+    // Not answered after all: the question is back, under the line that says why. (With
+    // the keyboard while that is still in this pane: the answer took its time.)
     if (!sent && this.session.state.run.untrusted === ask.directory)
-      this.trustQuestion(ask.directory, cx, true);
+      this.trustQuestion(ask.directory, cx, this.hasKeyboard());
   }
 
   async addFolder(path, cx) {

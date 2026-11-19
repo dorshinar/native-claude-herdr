@@ -993,7 +993,7 @@ export class Composer {
     }
     // A folder nobody trusted yet takes no message: its question comes back instead, and
     // the words stay in the box for after it.
-    if (this.v.askTrust(cx)) return void this.setText(typed, cx);
+    if (this.v.askTrust(cx, person)) return void this.setText(typed, cx);
     this.clear(cx);
     this.sending += 1;
     this.v.sticky();

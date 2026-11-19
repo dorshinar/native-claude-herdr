@@ -363,7 +363,7 @@ async function untrusted({ box = '' } = {}) {
     },
     // Enter in the box, pressed and let go; `down`: still down afterwards.
     async send({ down = false } = {}) {
-      await v.composer.submit(cx);
+      await v.composer.submit(cx, { person: true });
       await cx.settle();
       if (!down) pane.up('enter');
     },

@@ -168,7 +168,7 @@ async function watching(file, from, { steps = null, show = 'aa11bb' } = {}) {
       const all = said();
       return (
         all.find(word =>
-          /^(Show earlier steps|Show its steps|Reading…|No earlier steps|No steps of this agent|The agent's own file)/.test(
+          /^(Show earlier steps|Show its steps|Reading…|No earlier steps|No steps of this agent|The agent's own file|Some earlier steps)/.test(
             word
           )
         ) ?? null
@@ -506,6 +506,7 @@ test('an agent with no step that still runs is asked nothing by itself, and a fi
   call.state = 'done';
   call.task.status = 'completed';
   call.result = { content: 'done', structured: { agentId: 'aa11bb' } };
+  v.session.state.rev += 1; // (a state changed by hand says so: store.js `tasksShown`)
   sheetTick(v, cx);
   await cx.settle();
   assert.equal(far.ran().length, 1);
@@ -579,4 +580,98 @@ test('while the person reads further up, a page that comes moves nothing: the sa
   );
   assert.ok(w.said().includes('Show 15 earlier steps (30 not shown)'));
   w.v.session.close();
+});
+
+// -- a page that ended at the helper's read bound ------------------------------------------------------
+
+// What the line says once a page came back short: the steps before it are large (an agent
+// full of pictures, or of very long lines), and the helper reads only so much for a page.
+const LARGE =
+  'Show earlier steps (the ones before are large: few come at a time)';
+
+test('a page that ended at what the helper reads for one says so in the line, and the next is offered from the place it named', async () => {
+  // A file of 100 steps; the log has the last 10. The first answer: five steps where
+  // sixty were asked for, the place it got to, and `unread`.
+  const file = fileOf(100);
+  let short = true;
+  const w = await watching(file, 90, {
+    steps: args => {
+      if (!short) return page(file, args);
+      short = false;
+      return {
+        steps: file
+          .slice(170, 180)
+          .map(e => ({ ...e, parent_tool_use_id: 'toolu_agent' })),
+        before: 170,
+        unread: true,
+      };
+    },
+  });
+  assert.equal(w.line(), 'Show earlier steps');
+  await w.press(`${w.back}:read`);
+  // The five that came stand before the pane's own, and show: fifteen steps fit.
+  assert.deepEqual(w.numbered(), span(85, 100));
+  assert.equal(w.line(), LARGE);
+  // Clicked: the next page is asked for where the short one ended.
+  await w.press(`${w.back}:read`);
+  assert.deepEqual(w.asked().slice(1), [
+    'steps --session sess --agent aa11bb --before 170 --limit 60 --tool toolu_agent',
+  ]);
+  // A whole page came: nothing more is said of size.
+  assert.ok(w.said().includes('Show 15 earlier steps (30 not shown)'));
+  for (let n = 0; n < 4 && w.line() === null; n += 1)
+    await w.press(`${w.back}:earlier`);
+  assert.equal(w.line(), 'Show earlier steps');
+  w.v.session.close();
+});
+
+test('a page that brought no step at all is asked past a few times, and then the line says why nothing came and still offers the next', async () => {
+  let place = 4000;
+  const w = await watching(fileOf(40), 30, {
+    // Every answer: no step, the place it got to (a little further back each time).
+    steps: () => ({ steps: [], before: (place -= 100), unread: true }),
+  });
+  await w.press(`${w.back}:read`);
+  assert.deepEqual(
+    w.asked().map(what => /--before (\S+)/.exec(what)[1]),
+    ['s30-a', '3900', '3800', '3700']
+  );
+  assert.equal(w.line(), LARGE);
+  assert.deepEqual(w.numbered(), span(30, 40), 'what was there stays');
+  // The next click goes on from where the last answer got to.
+  await w.press(`${w.back}:read`);
+  assert.equal(/--before (\S+)/.exec(w.asked()[4])[1], '3600');
+  w.v.session.close();
+});
+
+test('…and where it names no place to go on from, the line says that steps were too large and offers nothing', async () => {
+  const w = await watching(fileOf(40), 30, {
+    steps: () => ({ steps: [], before: null, unread: true }),
+  });
+  await w.press(`${w.back}:read`);
+  assert.equal(w.line(), 'Some earlier steps were too large to read.');
+  assert.throws(
+    () => click(sheetView(w.v, theme), `${w.back}:read`, w.cx),
+    /nothing to click/
+  );
+  w.v.session.close();
+});
+
+test('an agent the log has no step of, whose last page ended at the bound, says the same under its entry', async () => {
+  const file = fileOf(100);
+  const far = farSide({
+    bridge: { steps: () => ({ steps: [], before: 500, unread: true }) },
+  });
+  const { v, cx } = await realPane();
+  v.session.state = history(file, 100);
+  v.openTasks(cx, 'aa11bb');
+  await cx.settle();
+  assert.equal(far.ran().length, 4);
+  assert.ok(
+    texts(sheetView(v, theme)).includes(
+      'Show its steps (they are large: few come at a time)'
+    ),
+    texts(sheetView(v, theme)).join(' | ')
+  );
+  v.session.close();
 });

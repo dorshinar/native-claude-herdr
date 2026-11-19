@@ -17,8 +17,10 @@ import { apply, createState } from './store.js';
 export const PAGE = 60; // steps asked for at a time
 const WAIT_MS = 30000;
 // A stretch of an agent's file with no step in it answers no step and the place where it
-// got to: asked again from there, so many times for one click.
-const EMPTY_PAGES = 8;
+// got to: asked again from there, so many times for one click. (Each such answer is all
+// the helper reads for one page: of an agent full of pictures, most of the half minute a
+// call is given.)
+const EMPTY_PAGES = 4;
 
 // The rows of steps read that way (`steps`: each what the log has of an agent's step, the
 // `d` of an "h" line, oldest first), made as the store makes an agent's steps from the
@@ -71,6 +73,9 @@ function shelf(v) {
 //   last     the first page was read from the file's end (the log had no step)
 //   reading  a page is being read
 //   failed   the last question got no answer (the pane's error line says why)
+//   unread   the last answer ended at what the helper reads for one page, with steps
+//            still before it (large ones: an agent full of pictures or of very long
+//            lines): it brought fewer steps than were asked for, or none
 //   said     why nothing more can be read, in words for the line
 // Null where there is nothing to read from: a recorded conversation, one with no id yet,
 // an agent whose id nothing said.
@@ -89,6 +94,7 @@ export function earlierFor(v, row, agent) {
       last: false,
       reading: false,
       failed: false,
+      unread: false,
       said: null,
       shown: null,
     };
@@ -134,6 +140,7 @@ const any = rec => rec.rows.length > 0 || Boolean(rec.row.children?.length);
 // the same is to be asked again from where this answer got to. (A member this does not
 // know is not read.)
 export function tookPage(rec, data) {
+  rec.unread = Boolean(data?.unread);
   if (data?.missing || data?.unknown) {
     rec.before = null;
     rec.said = data.missing
@@ -208,14 +215,20 @@ export function earlierLine(v, rec) {
       count,
       says:
         rec.said ??
-        (any(rec)
-          ? 'No earlier steps: the agent began here.'
-          : 'No steps of this agent were found.'),
+        (rec.unread
+          ? 'Some earlier steps were too large to read.'
+          : any(rec)
+            ? 'No earlier steps: the agent began here.'
+            : 'No steps of this agent were found.'),
       ask: null,
     };
+  // (After a page that came back short: why a click brought few steps or none, with the
+  // next page still offered from where that one got to.)
   return {
     count,
-    says: any(rec) ? 'Show earlier steps' : 'Show its steps',
+    says: any(rec)
+      ? `Show earlier steps${rec.unread ? ' (the ones before are large: few come at a time)' : ''}`
+      : `Show its steps${rec.unread ? ' (they are large: few come at a time)' : ''}`,
     ask: (_e, cx) => cx.spawn(async cx => readEarlier(v, rec, cx)),
   };
 }

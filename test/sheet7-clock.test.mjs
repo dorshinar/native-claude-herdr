@@ -83,6 +83,7 @@ test('while a listed entry runs its clock moves on each second, and the pane is 
   // Claude Code says later when it began (a task listed before its start was told): the
   // clock counts from there at its next second.
   shell.startedAt -= 60_000;
+  v.session.state.rev += 1; // (a state changed by hand says so: store.js `tasksShown`)
   assert.equal(await framesIn(v, cx, 1000), 0);
   assert.deepEqual(clocks(v, cx), ['running 2m 2s']);
   v.session.close();

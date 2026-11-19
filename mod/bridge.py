@@ -1129,7 +1129,8 @@ def name_score(low, query, loose):
     return 3
 
 
-MANY = 2000  # of the names that hold a query, as many are looked at one by one
+MANY = 2000  # where a great many lines hold a query, the first so many are looked at one by one
+THICK = 150  # "a great many": the query is found more than once in so many bytes of the list
 
 
 def search_files(raw, query, limit=40):
@@ -1140,11 +1141,13 @@ def search_files(raw, query, limit=40):
     for the query and only the lines that hold it are looked at. Names that merely have
     its letters in order are sought only when those lines are too few to fill the list.
 
-    A word like `src` is held by most names of a repository. So the lines are sought
-    best score first, and a score that fills the list ends the search; a name is kept
-    as its score, its length and its place, and only the names that can be among those
-    shown are made into text; and once many lines were found, the rest is searched for
-    lines short enough to be shown, the others being passed over without a look."""
+    A word like `src`, or one letter, is held by most names of a repository: looking at
+    each such line takes as long as scoring every name. So a line is kept as its score,
+    its length and its place, and only the names that can be among those shown are made
+    into text. And where a great many lines hold the query, they are sought best score
+    first, a score that fills the list ending the search; of those that hold it in
+    their folders only, the first two thousand say how short a name must be to be
+    shown, and the rest of the list is searched for lines that short alone."""
     query = query.lower()
     if "\n" in query or "\0" in query or limit < 1:
         return []
@@ -1164,6 +1167,10 @@ def search_files(raw, query, limit=40):
     loose = len(query) >= 2
     scored = []  # the plain names: (score, length, place), the name being raw[place:place + length]
     beyond = []  # the names with letters beyond ASCII: (score, length, name)
+
+    def keep(score, start, end):
+        if plain or raw[start:end].isascii():
+            scored.append((score, end - start, start))
 
     def top():
         """The best `limit`: by score, then shorter first, then by name. Only the plain
@@ -1194,49 +1201,50 @@ def search_files(raw, query, limit=40):
     except UnicodeEncodeError:
         return top()  # no other name holds such a letter
     low = raw.lower()
-    word = re.escape(q)
-    if b"/" not in q:
-        # First only where the query begins a name's last part (after a slash or a line
-        # break, and no slash behind it): when those alone fill the list, nothing else
-        # can be in it. (A line of a list that was not laid out, with letters beyond
-        # ASCII, was scored above: here and below it is passed over.)
-        for m in re.finditer(word + rb"(?<=[\n/]" + word + rb")[^/\n]*(?=\n)", low):
-            at, end = m.span()
-            start = low.rfind(b"\n", 0, at) + 1
-            if plain or raw[start:end].isascii():
-                scored.append((0, end - start, start))
-        if enough(1):
-            return top()
-        del scored[:]
-        # Then wherever a last part holds it: when those fill the list, a name that
-        # holds it in its folders only cannot be in it.
-        for m in re.finditer(word + rb"[^/\n]*(?=\n)", low):
-            at, end = m.span()
-            start = low.rfind(b"\n", 0, at) + 1
-            if plain or raw[start:end].isascii():
-                scored.append((0 if low[at - 1] in b"\n/" else 1, end - start, start))
-        if enough(2):
-            return top()
-    # Every other line that holds the query: in a folder's name, or across a slash.
-    seen = set(place for _, _, place in scored)  # (few: they did not fill the list)
-    many = max(MANY, 8 * limit)
-    end = 0
+    # How thick the query lies in the list, going by sixteen pieces of it (counting
+    # through all of it takes as long as the search).
+    piece = 8192
+    pieces = range(0, len(low), max(piece, len(low) // 16))
+    thick = sum(low.count(q, a, a + piece) for a in pieces) * THICK > len(pieces) * piece
+    # Every line that holds the query, scored by where it holds it: each is looked at,
+    # or the first so many where a great many do.
+    many = max(MANY, 8 * limit) if thick else len(low)
     at = low.find(q)
     while at >= 0 and len(scored) < many:
         end = low.find(b"\n", at)
         start = low.rfind(b"\n", 0, at) + 1
-        if start not in seen and (plain or raw[start:end].isascii()):
-            scored.append((2, end - start, start))
+        base = low.rfind(b"/", start, end) + 1 or start
+        keep(0 if low.startswith(q, base) else 1 if low.find(q, base, end) >= 0 else 2, start, end)
         at = low.find(q, end)
     if at >= 0:
-        # Many hold it, and there are more: the ones found say how short a name must be
-        # to be shown, and of the rest only lines that short are looked at.
-        longest = heapq.nsmallest(limit, scored)[-1][1]
-        for m in re.compile(rb"\n(?![^\n]{%d})[^\n]*?" % (longest + 1) + word).finditer(low, end):
-            start = m.start() + 1
-            end = low.find(b"\n", m.end())
-            if start not in seen and (plain or raw[start:end].isascii()):
-                scored.append((2, end - start, start))
+        # There are more: the ones found are a sample, and the list is gone through
+        # again, score by score.
+        sample = [length for score, length, _ in scored if score == 2]
+        del scored[:]
+        word = re.escape(q)
+        rest = rb"[^/\n]*(?=\n)"  # no slash from there to the line's end: in a name's last part
+        if b"/" not in q:
+            # Where the query begins a name's last part (after a slash or a line break):
+            # when those alone fill the list, nothing else can be in it.
+            for m in re.finditer(word + rb"(?<=[\n/]" + word + rb")" + rest, low):
+                keep(0, low.rfind(b"\n", 0, m.start()) + 1, m.end())
+            if enough(1):
+                return top()
+            del scored[:]
+            # Then wherever a last part holds it: when those fill the list, a name that
+            # holds it in its folders only cannot be in it.
+            for m in re.finditer(word + rest, low):
+                keep(0 if low[m.start() - 1] in b"\n/" else 1, low.rfind(b"\n", 0, m.start()) + 1, m.end())
+            if enough(2):
+                return top()
+        # Then the lines that hold it in a folder's name, or across a slash. They are
+        # the many: the sample has enough of them to fill the list, so none longer than
+        # the last of those can be shown, and only lines that short are looked at.
+        seen = set(place for _, _, place in scored)
+        longest = heapq.nsmallest(limit, sample)[-1]
+        for m in re.finditer(rb"\n(?![^\n]{%d})[^\n]*?" % (longest + 1) + word, low):
+            if m.start() + 1 not in seen:
+                keep(2, m.start() + 1, low.find(b"\n", m.end()))
     # (Enough means enough that hold it: a name beyond ASCII that only has the letters
     # was scored above, and must not stand in for a shorter plain one that has them too.)
     if enough(3) or not loose:

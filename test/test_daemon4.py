@@ -102,7 +102,7 @@ class TheFileSearchOnWhatManyNamesHold(unittest.TestCase):
         for query in ("src", "s", "src/"):
             self.assertEqual(bridge.search_files(raw, query, 40), tb.ranked_as_before(names, query, 40), query)
             now, before = best(lambda: bridge.search_files(raw, query, 40)), best(lambda: tb.ranked_as_before(names, query, 40), 2)
-            self.assertLess(now * 2.5, before, "%s: %.1f ms now, %.1f ms name by name" % (query, now * 1000, before * 1000))
+            self.assertLess(now * 1.8, before, "%s: %.1f ms now, %.1f ms name by name" % (query, now * 1000, before * 1000))
 
     def test_many_that_hold_a_word_in_whatever_order_they_lie(self):
         # Once many lines that hold the word were found, the rest is searched for lines

@@ -113,6 +113,7 @@ export default class MyClaude extends View {
     this.open = new Opens();
     this.rows = new Rows(this, BUDGET_MS); // the rows' own views
     this.cache = new Map();
+    this.tall = new Map(); // how tall the layout made a page of a long block (transcript.js `inPages`)
     this.copied = null;
     this.pos = new Scroll(); // which rows are drawn and whether the view follows the end
     this.scroll = ScrollHandle.new();

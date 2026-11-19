@@ -16,6 +16,7 @@ import {
   headNotes,
   ids,
   noticeLines,
+  pagesFor,
   pagesOpen,
   shownRange,
   shownSteps,
@@ -59,11 +60,77 @@ const isOpen = (v, id, fallback) =>
 // "show more" (the count is kept where the folds are; rowparts.js `pagesOpen` reads it),
 // from line `start` up to but not `shown`: at most `window` at once (rowparts.js
 // `shownRange`), so that no block, however far it is paged, costs a frame more than that.
+// `folds`: paged far enough, the block's first lines fold away: its lines are drawn a
+// page to a box (`inPages`), and `room` px are kept over the first one drawn (`keepRoom`).
 function paged(v, id, total, cap, { page = CAPS.page, window = CAPS.window } = {}) {
-  const pages = pagesOpen(isOpen(v, ids.all(id), false));
-  const { start, end } = shownRange({ after: cap, page, window }, pages);
+  const name = ids.all(id);
+  const more = { after: cap, page, window };
+  const pages = pagesOpen(isOpen(v, name, false));
+  const { start, end } = shownRange(more, pages);
   const shown = Math.min(total, end);
-  return { pages, total, cap, page, shown, start: Math.min(start, shown) };
+  const from = Math.min(start, shown);
+  const folds = total > 0 && shownRange(more, pagesFor(more, total - 1)).start > 0 ? more : null;
+  const room = folds && from ? roomOver(v, name, pages) : 0;
+  return { pages, total, cap, page, shown, start: from, folds, room };
+}
+
+// The box a line of a block is drawn in: the lines that show folded are the first, each
+// page after them the next.
+const boxOf = (more, line) =>
+  line < more.after ? 0 : 1 + Math.floor((line - more.after) / more.page);
+
+// The lines drawn of a paged block (`els`, one for each), a page to a box. Each box says
+// how tall the layout made it: that is kept (`v.tall`, for good: the kit says a size
+// once, and again only when it changed) for when the box folds away.
+function inPages(v, id, { folds, start }, els) {
+  if (!folds) return els;
+  const name = ids.all(id);
+  const out = [];
+  for (let from = 0; from < els.length; ) {
+    const index = boxOf(folds, start + from);
+    const upTo = folds.after + index * folds.page - start;
+    const key = `${name}:page:${index}`;
+    out.push(
+      v_flex()
+        .id(key)
+        .w_full()
+        .on_size_change(size => v.tall?.set(key, size.height))
+        .children(els.slice(from, upTo))
+    );
+    from = upTo;
+  }
+  return out;
+}
+
+// The room kept over a block's first line drawn, with that many pages open: [pages, px],
+// where the folds are kept. A block opened that far by anything but its paging lines (a
+// find) has none: nothing of it was on screen.
+const roomOver = (v, name, pages) => {
+  const kept = isOpen(v, `${name}:room`, null);
+  return Array.isArray(kept) && kept[0] === pages ? kept[1] : 0;
+};
+
+// A block is paged to `to` pages by one of its paging lines. The lines that were drawn
+// and fold away above by that leave their height as room: what is on screen stays where
+// it is (it used to move up by as much as folded: a hundred lines). A page that comes
+// back takes its own height out again.
+function keepRoom(v, name, more, to) {
+  const key = `${name}:room`;
+  const pages = pagesOpen(isOpen(v, name, false));
+  const from = shownRange(more, pages).start;
+  const next = shownRange(more, to).start;
+  if (!next) {
+    v.open.delete(key);
+    return;
+  }
+  const tall = index => {
+    const px = v.tall?.get(`${name}:page:${index}`);
+    return typeof px === 'number' ? px : 0;
+  };
+  let px = from ? roomOver(v, name, pages) : 0;
+  for (let i = boxOf(more, from); i < boxOf(more, next); i += 1) px += tall(i);
+  for (let i = boxOf(more, next); i < boxOf(more, from); i += 1) px -= tall(i);
+  v.open.set(key, [to, Math.max(0, px)]);
 }
 
 // The same for a whole tool call or thought: "everything open" (Ctrl+O) is their default
@@ -105,16 +172,22 @@ export function gutterWidth(numbers, start = 1) {
 // about with this and `diffView`: what is approved looks as it will in the transcript.)
 // `wrap`: a piece longer than the line breaks inside itself (a card must show every
 // character of what it asks about; a row may cut a long line at its edge).
-export function codeLines(v, lines, { numbers, start = 1, marks, tones, wrap = false } = {}) {
+// `group`: what the lines are put in, given one element for each (`inPages`).
+export function codeLines(
+  v,
+  lines,
+  { numbers, start = 1, marks, tones, wrap = false, group = null } = {}
+) {
   const t = v.t;
   const width = numbers ? gutterWidth(numbers, start) : 0;
+  const inGroups = group ?? (els => els);
   return v_flex()
     .w_full()
     .font_family(v.font)
     .text_size(SIZE.code)
     .line_height("19px")
     .children(
-      lines.map((runs, index) => {
+      inGroups(lines.map((runs, index) => {
         const tone = tones?.[index] ?? null;
         let row = h_flex().w_full().min_h(19).items_start();
         if (tone === 'add') row = row.bg(alpha(t.ok, 0.13));
@@ -153,7 +226,7 @@ export function codeLines(v, lines, { numbers, start = 1, marks, tones, wrap = f
             })
           )
         );
-      })
+      }))
     );
 }
 
@@ -218,7 +291,13 @@ export function codeBlock(v, id, code, lang, { open } = {}) {
         )
     )
     .when(true, el => pagerTop(el, v, id, page))
-    .child(div().w_full().px(10).py(8).child(codeLines(v, lines)))
+    .child(
+      div()
+        .w_full()
+        .px(10)
+        .py(8)
+        .child(codeLines(v, lines, { group: els => inPages(v, id, page, els) }))
+    )
     .when(true, el => pager(el, v, id, page));
 }
 
@@ -254,7 +333,9 @@ function cachedText(v, id, text, compute) {
 }
 
 // What a click on one of a block's paging lines does: so many pages open from then on.
-const pagesTo = (v, name, to) => (_e, cx) => {
+// `folds`: of `paged`.
+const pagesTo = (v, name, to, folds = null) => (_e, cx) => {
+  if (folds) keepRoom(v, name, folds, pagesOpen(to));
   v.open.set(name, to);
   v.userScrolled?.();
   cx.notify();
@@ -262,26 +343,43 @@ const pagesTo = (v, name, to) => (_e, cx) => {
 
 // Over a block whose first lines have folded away (it was paged past what is drawn at
 // once): a line that brings the page before back.
-function pagerTop(el, v, id, { pages, page, start }) {
+function pagerTop(el, v, id, { pages, page, start, folds, room }) {
   if (!start) return el;
   const name = ids.all(id);
-  return el.child(
-    more(
-      v,
-      name,
-      `Show ${plural(Math.min(page, start), 'line')} before (lines 1–${start} are folded away)`,
-      true,
-      { name: `${name}:before`, onClick: pagesTo(v, name, pages - 1), under: true }
+  // The room kept for what folded away (`keepRoom`), less this line's own height.
+  const gap = room - 24;
+  return el
+    .when(gap > 0, el =>
+      el.child(
+        div()
+          .id(`${name}:room`)
+          .w_full()
+          .h(gap)
+          .flex_none()
+          .px(10)
+          .pt(5)
+          .text_size(SIZE.tiny)
+          .text_color(v.t.dim)
+          .child(`Lines 1–${start} are folded away.`)
+      )
     )
-  );
+    .child(
+      more(
+        v,
+        name,
+        `Show ${plural(Math.min(page, start), 'line')} before (lines 1–${start} are folded away)`,
+        true,
+        { name: `${name}:before`, onClick: pagesTo(v, name, pages - 1, folds), under: true }
+      )
+    );
 }
 
 // Under a block longer than what shows of it: a line that shows a page more, a line that
 // folds it back. Each has a name of its own: as one element with one name, the click on
 // "more" under an open block folded it, and the lines past the first page were never seen.
-function pager(el, v, id, { pages, total, cap, page, shown }, word = 'line') {
+function pager(el, v, id, { pages, total, cap, page, shown, folds }, word = 'line') {
   const name = ids.all(id);
-  const set = to => pagesTo(v, name, to);
+  const set = to => pagesTo(v, name, to, folds);
   let out = el;
   if (total > shown) {
     const next = Math.min(page, total - shown);
@@ -907,10 +1005,15 @@ function pre(v, row, id, text, { tone, limit = CAPS.output } = {}) {
         .line_height("18px")
         .text_color(tone ?? t.muted)
         .children(
-          shown.map(line =>
-            div()
-              .min_h(18)
-              .child(line.replace(/\t/g, '  ') || ' ')
+          inPages(
+            v,
+            id,
+            page,
+            shown.map(line =>
+              div()
+                .min_h(18)
+                .child(line.replace(/\t/g, '  ') || ' ')
+            )
           )
         )
     )
@@ -1005,7 +1108,7 @@ export function diffRuns(shown, lang) {
 
 // Lines of a diff (`shown`, of `diffLines`, with their `runs`): the numbers the diff has,
 // a mark and a tint on what is added and removed.
-export function diffView(v, shown, runs, { wrap = false } = {}) {
+export function diffView(v, shown, runs, { wrap = false, group = null } = {}) {
   const numbers = shown.map(l =>
     l.type === 'gap' ? '' : String(l.new ?? l.old ?? '')
   );
@@ -1021,6 +1124,7 @@ export function diffView(v, shown, runs, { wrap = false } = {}) {
     marks,
     tones,
     wrap,
+    group,
   });
 }
 
@@ -1047,7 +1151,12 @@ function diffBody(v, row, d, id) {
     .border_color(t.line)
     .overflow_hidden()
     .when(true, el => pagerTop(el, v, id, page))
-    .child(div().w_full().py(4).child(diffView(v, shown, kept.runs)))
+    .child(
+      div()
+        .w_full()
+        .py(4)
+        .child(diffView(v, shown, kept.runs, { group: els => inPages(v, id, page, els) }))
+    )
     .when(true, el => pager(el, v, id, page));
 }
 
@@ -1192,6 +1301,7 @@ function codeBody(v, row, part) {
         .child(
           codeLines(v, shown, {
             numbers: shown.map((_, i) => String(part.startLine + page.start + i)),
+            group: els => inPages(v, id, page, els),
           })
         )
     )

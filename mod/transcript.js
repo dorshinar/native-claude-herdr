@@ -1499,7 +1499,7 @@ function stepsBody(v, part, depth) {
         more(
           v,
           part.id,
-          showAll ? 'Show only the last steps' : `${every.length - CAPS.steps} earlier steps`,
+          showAll ? 'Show only the last steps' : plural(every.length - CAPS.steps, 'earlier step'),
           showAll
         )
       )

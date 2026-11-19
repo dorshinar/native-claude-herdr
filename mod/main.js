@@ -1701,7 +1701,7 @@ export default class MyClaude extends View {
       link === 'offline'
         ? 'Cannot reach Claude Code'
         : starting
-          ? 'Starting Claude…'
+          ? 'Starting Claude Code…'
           : 'What should we build?';
     const detail =
       link === 'offline'
@@ -1775,7 +1775,7 @@ export default class MyClaude extends View {
         : s.run.exit?.error
         ? `Claude Code did not start: ${s.run.exit.error}`
         : this.session.handedOff
-          ? 'This conversation went to a terminal. A message here brings it back: quit Claude there first.'
+          ? 'This conversation went to a terminal. A message here brings it back: quit Claude Code there first.'
           : 'This conversation is asleep. Send a message to wake it.';
     return v_flex()
       .id(`${this.key}-stopped`)

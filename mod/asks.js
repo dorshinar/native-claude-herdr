@@ -47,7 +47,7 @@ function suggestionLabel(suggestions) {
   if (!parts.length) return null;
   const scope =
     where === 'session'
-      ? 'this session'
+      ? 'this conversation'
       : where === 'userSettings'
         ? 'everywhere'
         : where === 'projectSettings'

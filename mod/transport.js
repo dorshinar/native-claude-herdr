@@ -283,7 +283,7 @@ export async function fetchBlob(machine, remotePath) {
 export function whyNot(got) {
   if (got.error) return got.error;
   return got.handedOff
-    ? 'this conversation is in a terminal: a message here brings it back (quit Claude there first)'
+    ? 'this conversation is in a terminal: a message here brings it back (quit Claude Code there first)'
     : 'the conversation is asleep';
 }
 
@@ -805,7 +805,10 @@ export class Session {
     // conversation back, whatever it was sent as. The next message is.)
     if (reply.dead && this.handedOff && (!takeBack || ended))
       throw new Error(
-        'this conversation is in a terminal: a message here brings it back (quit Claude there first)'
+        // (The person's own message, which met the hand-over: the same one does it.)
+        takeBack
+          ? 'this conversation just went to a terminal: send that again to bring it back (quit Claude Code there first)'
+          : whyNot({ handedOff: true })
       );
     if (reply.dead) {
       this.handedOff = false;

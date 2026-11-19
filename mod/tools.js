@@ -801,7 +801,7 @@ function describeCall(row, cwd, home) {
       const SHOWN = 60;
       const head =
         all.length > SHOWN
-          ? `${all.slice(0, SHOWN).join('\n')}\n\n… and ${all.length - SHOWN} more lines`
+          ? `${all.slice(0, SHOWN).join('\n')}\n\n… and ${plural(all.length - SHOWN, 'more line')}`
           : loaded;
       return {
         ...base,

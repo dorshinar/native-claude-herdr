@@ -1182,7 +1182,7 @@ export class Composer {
     const hint =
       m.kind === 'history'
         ? m.items.length
-          ? '↵ puts it in the box · esc close'
+          ? '↵ puts it in the box · esc closes'
           : this.loadingPrompts
             ? 'Reading the prompts typed before…'
             : this.search.input.value()
@@ -1192,7 +1192,7 @@ export class Composer {
         ? 'tab completes · ↵ runs the command'
         : m.kind === 'file'
         ? '↵ or tab to pick'
-        : '↵ run · tab complete · esc close';
+        : '↵ runs · tab completes · esc closes';
     return v_flex()
       .id(`${v.key}-menu`)
       .w_full()

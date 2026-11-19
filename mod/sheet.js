@@ -195,7 +195,7 @@ function asleepNote(v, t, entry, sheet) {
         .text_color(t.dim)
         .child(
           sheet.handedOff
-            ? `This conversation went to a terminal, and only a running Claude Code can tell ${tells}. A message here brings it back: quit Claude there first.`
+            ? `This conversation went to a terminal, and only a running Claude Code can tell ${tells}. A message here brings it back: quit Claude Code there first.`
             : `This conversation is asleep, and only a running Claude Code can tell ${tells}.`
         )
     )

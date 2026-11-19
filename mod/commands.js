@@ -216,10 +216,12 @@ export const COMMANDS = [
     name: 'fork',
     aliases: ['branch'],
     description:
-      'Continue in a copy of this conversation; this one stays in /resume',
-    hint: '',
-    // A copy of the conversation under a new id; the one so far stays in /resume.
-    run(v) {
+      "Go on in a copy of this conversation (the terminal's /branch); this one stays in /resume",
+    hint: '[what to say there]',
+    // A copy of the conversation under a new id; the one so far stays in /resume. What
+    // was typed after it stays in the box, to send in the copy (as /plan keeps it).
+    run(v, args, cx) {
+      if (args.trim()) v.composer.setText(args.trim(), cx);
       if (v.session.state.session.id)
         return v.startOver({ resume: true, fork: true, reason: 'fork' });
       v.error = 'The conversation has not started yet';
@@ -242,8 +244,12 @@ export const COMMANDS = [
     name: 'background',
     aliases: ['bg'],
     description: 'Let what Claude waits for go on in the background',
-    hint: '',
-    run: (v, _args, cx) => v.toBackground(null, cx),
+    hint: '[what to say next]',
+    // What was typed after it stays in the box: Claude is free for it now.
+    run(v, args, cx) {
+      if (args.trim()) v.composer.setText(args.trim(), cx);
+      return v.toBackground(null, cx);
+    },
   },
   {
     name: 'diff',
@@ -438,12 +444,16 @@ export function runsHere(text) {
 // terminal does not offer and the pane has no sheet for: typed here, the pane says so and
 // points to /terminal instead of sending what would go nowhere.
 export const TERMINAL_ONLY = new Set([
+  'android',
+  'app',
   'bug',
+  'checkup',
   'desktop',
   'doctor',
   'feedback',
   'ide',
   'install-github-app',
+  'ios',
   'keybindings',
   'login',
   'logout',
@@ -456,6 +466,7 @@ export const TERMINAL_ONLY = new Set([
   'remote-env',
   'setup-bedrock',
   'setup-vertex',
+  'share',
   'statusline',
   'stickers',
   'teleport',
@@ -475,6 +486,7 @@ export const TERMINAL_ONLY = new Set([
 // what is missing instead of pointing there. "anthropic": claude.ai or an API key of the
 // Console, not Bedrock or Vertex.
 const NEEDS_LOGIN = {
+  app: 'claude.ai',
   desktop: 'claude.ai',
   passes: 'claude.ai',
   'privacy-settings': 'claude.ai',

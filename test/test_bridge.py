@@ -2670,6 +2670,10 @@ def a_process(*argv):
 
 
 CLAUDES = ("claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--permission-prompt-tool", "stdio")
+# The conversations these tests name are this run's own: the daemon looks for a holder among
+# all of this user's processes, and two runs of the suite at once (two worktrees) would
+# find each other's stand-ins under one name.
+P3W1, P3W5, P3W5B = ("sess-p3w%s-%d" % (n, os.getpid()) for n in ("1", "5", "5b"))
 
 
 class WhoElseIsOnTheConversation(unittest.TestCase):
@@ -2697,8 +2701,8 @@ class WhoElseIsOnTheConversation(unittest.TestCase):
         return a_daemon(slot, cwd=cwd, resume=session_id)
 
     def test_the_claude_code_a_killed_daemon_left_running_is_ended_before_the_next_starts(self):
-        left = self.process(*CLAUDES, "--resume", "sess-p3w1")
-        d = self.slot_left_by("p3w1", "sess-p3w1", left.pid)
+        left = self.process(*CLAUDES, "--resume", P3W1)
+        d = self.slot_left_by("p3w1", P3W1, left.pid)
         d.spawn(d.session_id)
         self.assertEqual(left.wait(5), -bridge.signal.SIGTERM)
         self.assertEqual(len(alive(d)), 1)
@@ -2734,11 +2738,11 @@ class WhoElseIsOnTheConversation(unittest.TestCase):
             daemon.stdout.close()
 
     def test_nothing_is_started_beside_a_terminal_that_has_the_conversation(self):
-        terminal = self.process("claude", "--resume", "sess-p3w5")
-        d = self.slot_left_by("p3w5", "sess-p3w5", None)
+        terminal = self.process("claude", "--resume", P3W5)
+        d = self.slot_left_by("p3w5", P3W5, None)
         self.assertTrue(d.spawn(d.session_id) is False)
         self.assertEqual((d.started, d.state), ([], "stopped"))
-        self.assertEqual(notes(d, "handed_off"), [{"type": "handed_off", "to": "terminal", "session_id": "sess-p3w5", "pid": terminal.pid}])
+        self.assertEqual(notes(d, "handed_off"), [{"type": "handed_off", "to": "terminal", "session_id": P3W5, "pid": terminal.pid}])
         self.assertEqual(d.meta()["handed_off"], "terminal")
         self.assertEqual(len(notes(d, "history_begin")), 1)  # the conversation so far is shown
         reply = d.handle({"op": "user", "text": "hello", "uuid": "m1"})
@@ -2750,11 +2754,11 @@ class WhoElseIsOnTheConversation(unittest.TestCase):
         self.assertEqual((len(alive(d)), "--fork-session" in d.started[-1].argv, d.meta()["handed_off"]), (1, True, None))
         # Once the terminal is closed the person's message starts it here. (A copy made of
         # it elsewhere writes a file of its own, and holds nothing.)
-        self.process(*CLAUDES, "--resume", "sess-p3w5b", "--fork-session")
+        self.process(*CLAUDES, "--resume", P3W5B, "--fork-session")
         terminal.terminate()
         terminal.wait()
-        d = self.slot_left_by("p3w6", "sess-p3w5b", None)
-        named = self.process("claude", "--session-id=sess-p3w5b")
+        d = self.slot_left_by("p3w6", P3W5B, None)
+        named = self.process("claude", "--session-id=" + P3W5B)
         self.assertFalse(d.spawn(d.session_id))
         named.terminate()
         named.wait()

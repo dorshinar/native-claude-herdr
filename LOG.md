@@ -677,4 +677,13 @@ The tests
   command. Over an answer being written it answers `stopped`; with nothing waiting,
   `nothing_waiting`. A message with `priority: "now"` waits for a running command to end.
   A mod's `ctrl-enter` in the box wins over the field's own `secondary-enter`.
+- Between two turns of a queue Claude Code sends `result`, `completed`, `started` (14 ms
+  later), `init`, `status`, and no `session_state_changed` until the final `idle`: the
+  daemon is idle only at Claude Code's own `idle` (it used to say idle at `result`, and
+  the pane rang "done" between queued turns).
+- Where Claude Code keeps its files is asked of the environment the conversation runs
+  with (`claude_keeps(env, …)`): a pane with `opts.env.CLAUDE_CONFIG_DIR` finds its own
+  history, sessions, plugins, notes.
+- A headless session's file has no `system` entries: turn ends (time, cost, "Interrupted")
+  are carried from the old log when the log starts over.
 

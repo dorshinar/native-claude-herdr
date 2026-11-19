@@ -928,6 +928,19 @@ def pane_daemon(args):
     return ("serve" in args or "--spawn" in args) and any(BRIDGE_FILE.fullmatch(os.path.basename(a)) for a in args)
 
 
+def runs_claude(args):
+    """Whether a command line's program is Claude Code: `claude` by its base name, the
+    program itself or the script an interpreter was given (node …/claude; cli.js of the
+    npm package). Not whatever has "claude" among its arguments: the pane's own short
+    commands lie in my-claude and name a conversation the same way (`ensure … --resume
+    ID`), and so does the command that opens a terminal for one."""
+    script = next((a for a in args[1:] if not a.startswith("-")), "")
+    for arg in (args[0], script) if args else ():
+        if os.path.basename(arg) == "claude" or (os.path.basename(arg) == "cli.js" and "claude-code" in arg):
+            return True
+    return False
+
+
 def holder_of(session_id):
     """A Claude Code of this user that has this conversation open, as (pid, arguments):
     one in a terminal (`claude --resume ID`, as /terminal starts it or the person did),
@@ -936,9 +949,8 @@ def holder_of(session_id):
     spoil it."""
     for pid, args in processes():
         at = names_session(args, session_id)
-        # (Claude Code by its name, somewhere before the flag: the program, or a script it
-        # runs. One that copies the conversation writes a file of its own.)
-        if at > 0 and pid != os.getpid() and "--fork-session" not in args and any("claude" in a.lower() for a in args[:at]):
+        # (One that copies the conversation writes a file of its own.)
+        if at > 0 and pid != os.getpid() and "--fork-session" not in args and runs_claude(args):
             return pid, args
     return None
 
@@ -3438,11 +3450,14 @@ class Daemon:
         self.detached_at = None
         if op == "user":
             return self.user_message(cmd)
+        # A daemon that is ending starts nothing more: not Claude Code, and no command of
+        # the person either (its end would be written behind the daemon's last word, or
+        # the daemon would end under it).
+        if self.stopping and op in ("bash", "restart", "rewind", "trust"):
+            return {"ok": False, "error": GOING}
         if op == "bash":
             threading.Thread(target=self.run_shell, args=(cmd,), daemon=True).start()
             return {"ok": True}
-        if self.stopping and op in ("restart", "rewind", "trust"):
-            return {"ok": False, "error": GOING}
         if op == "control":
             req = cmd.get("request") or {}
             then = None

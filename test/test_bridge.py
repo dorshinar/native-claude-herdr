@@ -2686,14 +2686,29 @@ class ACopyThatHasNotBegun(unittest.TestCase):
             self.assertTrue(d.stopping)
 
 
-def a_process(*argv):
+def named_claude():
+    """This python under the name `claude`."""
+    path = os.path.join(_RUN, "bin", "claude")
+    if not os.path.lexists(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        os.symlink(sys.executable, path)
+    return path
+
+
+def a_process(*argv, script=None):
     """A real process whose arguments are these, that does nothing for a minute. It is
     handed over once its arguments can be read. For a moment after a start they read as
     none (the kernel has closed the files of the program before, which is when Popen comes
     back, and has not laid out the new one's arguments yet: 19 of 400 starts here, for up
     to 5 ms), and the daemon takes a process without arguments for one that is gone: it
-    left such a "Claude Code" running, and the test that waits for its end timed out."""
-    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", *argv], start_new_session=True)
+    left such a "Claude Code" running, and the test that waits for its end timed out.
+    One whose first argument is "claude" is a program of that name, as the real one is
+    (the daemon knows a Claude Code that has a conversation open by its program);
+    `script`: a file it runs, in place of the line of python."""
+    program = [sys.executable]
+    if argv[:1] == ("claude",):
+        program, argv = [named_claude()], argv[1:]
+    proc = subprocess.Popen([*program, *([script] if script else ["-c", "import time; time.sleep(60)"]), *argv], start_new_session=True)
     if not until(lambda: bridge.arguments_of(proc.pid), 60):
         proc.kill()
         raise AssertionError("the arguments of a process that was just started never showed")

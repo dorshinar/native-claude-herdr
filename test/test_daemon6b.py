@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 # The run's temporary state folder and Claude config, and the helpers, are test_bridge's.
 import test_bridge as tb
@@ -217,6 +218,89 @@ class WhatAKilledDaemonLeft(unittest.TestCase):
         d.spawn(d.session_id)
         self.assertEqual(keeper.wait(5), 0)  # its child was ended
         self.assertEqual((bridge.arguments_of(its), len(tb.alive(d))), ([], 1))
+
+
+class ADaemonThatIsEnding(unittest.TestCase):
+    """A daemon that is being stopped starts nothing more and says "send that again": the
+    pane then sends it to the daemon that comes next."""
+
+    def test_a_command_of_the_person_is_not_run_unseen(self):
+        # A "!" typed right after /exit or /terminal: it ran, and its end was written
+        # behind the daemon's last word (so nowhere), or the daemon ended under it.
+        d, _ = tb.running("d6d4a")
+        ran = os.path.join(tempfile.mkdtemp(prefix="mc-test-ran-"), "ran")
+        command = {"op": "bash", "command": "echo x > %s" % ran, "uuid": "sh1"}
+        d.stopping = True
+        with mock.patch.object(bridge.threading, "Thread") as thread:
+            self.assertEqual(d.handle(dict(command)), {"ok": False, "error": bridge.GOING})
+        self.assertEqual((thread.call_count, os.path.exists(ran), [e for e in tb.log_of(d) if e["d"].get("type") == "bash"]), (0, False, []))
+        # One that is not ending runs it, as before.
+        d.stopping = False
+        self.assertEqual(d.handle(dict(command)), {"ok": True})
+        self.assertTrue(tb.until(lambda: tb.notes(d, "bash_done") and not d.shells))
+        self.assertEqual((os.path.exists(ran), tb.notes(d, "bash_done")[0]["code"]), (True, 0))
+
+
+class WhoHoldsAConversation(unittest.TestCase):
+    """Nothing is started beside a Claude Code that has the conversation open: one known
+    by its program, `claude`. Any command line with "claude" somewhere before `--resume
+    ID` counted, and the pane's own `ensure … --resume ID` is one (its file lies in
+    my-claude): while a second pane with the same resume prop was at its ensure, the
+    first found the conversation "open in a terminal"."""
+
+    def process(self, *argv, **how):
+        proc = tb.a_process(*argv, **how)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        return proc
+
+    def session(self, name):
+        return "sess-d6d3-%s-%d" % (name, os.getpid())
+
+    def test_the_panes_own_short_command_for_that_conversation_holds_nothing(self):
+        session = self.session("a")
+        self.process("/home/someone/.local/state/my-claude/bridge_0123456789abcdef.py", "ensure", "another-pane", "--cwd", "/w/claude",
+                     "--resume", session)
+        # (Nor does whatever else names it: herdr-core's own command that opens the terminal.)
+        self.process("run", "--name", "t", "--", "claude", "--resume", session)
+        self.assertIsNone(bridge.holder_of(session))
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        tb.transcript(session, cwd, [tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1")])
+        d = tb.a_daemon("d6d3a", cwd=cwd, resume=session)
+        self.assertTrue(d.spawn(d.session_id))
+        self.assertEqual((len(tb.alive(d)), tb.notes(d, "handed_off"), d.elsewhere), (1, [], None))
+
+    def test_claude_code_is_known_as_the_program_or_as_the_script_an_interpreter_runs(self):
+        session = self.session("b")
+        self.assertIsNone(bridge.holder_of(session))
+        terminal = self.process("claude", "--resume", session)
+        self.assertEqual(os.path.basename(bridge.arguments_of(terminal.pid)[0]), "claude")
+        self.assertEqual((bridge.holder_of(session) or (None,))[0], terminal.pid)
+        terminal.kill()
+        terminal.wait()
+        self.assertIsNone(bridge.holder_of(session))
+        # As npm installs it: node, and the script it is given.
+        folder = tempfile.mkdtemp(prefix="mc-test-bin-")
+        for name in ("claude", os.path.join("claude-code", "cli.js")):
+            script = os.path.join(folder, name)
+            os.makedirs(os.path.dirname(script), exist_ok=True)
+            with open(script, "w") as f:
+                f.write("import time\ntime.sleep(60)\n")
+            other = self.session(name[-2:])
+            run = self.process("--resume", other, script=script)
+            self.assertEqual((bridge.holder_of(other) or (None,))[0], run.pid, name)
+
+    def test_what_a_command_line_runs(self):
+        for line, known in ((["claude", "--resume", "S"], True),
+                            (["/home/someone/.local/bin/claude", "--allow-dangerously-skip-permissions", "--resume", "S"], True),
+                            (["node", "/usr/local/bin/claude", "--resume", "S"], True),
+                            (["node", "--no-warnings", "/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js", "--resume", "S"], True),
+                            (["python3", "-I", "-c", "import sys", "/home/someone/.local/state/my-claude/bridge_0123456789abcdef.py", "ensure"], False),
+                            (["hc", "run", "--", "claude", "--resume", "S"], False),
+                            (["/home/someone/claude/bin/vim", "--resume", "S"], False),
+                            (["node", "/x/other/cli.js"], False),
+                            ([], False)):
+            self.assertEqual(bridge.runs_claude(line), known, line)
 
 
 if __name__ == "__main__":

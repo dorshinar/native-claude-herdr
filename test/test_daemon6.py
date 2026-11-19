@@ -577,6 +577,13 @@ class WhatAConversationReadBackSaysAsItSaidLive(unittest.TestCase):
         talk.says({"type": "user", "uuid": "int-2", "parent_tool_use_id": None, "message": {"role": "user", "content": [{"type": "text", "text": INTERRUPTED}]}})
         self.assertEqual([note["uuid"] for note in tb.notes(talk.d, "for_message")], ["int-1"])
 
+    def test_one_cut_names_one_line(self):
+        d, claude = tb.running("d6q5f")
+        d.cut_for = True
+        for uuid in ("int-a", "int-b"):
+            d.on_message({"type": "user", "uuid": uuid, "parent_tool_use_id": None, "message": {"role": "user", "content": [{"type": "text", "text": INTERRUPTED}]}})
+        self.assertEqual([note["uuid"] for note in tb.notes(d, "for_message")], ["int-a"])
+
 
 class WhatALogThatStartsOverKeeps(unittest.TestCase):
     """What becomes of each kind of line when the log starts over, where breaking the
@@ -685,6 +692,17 @@ class WhatALogThatStartsOverKeeps(unittest.TestCase):
         d.cut_for = True
         d.on_message({"type": "user", "uuid": "int-1", "parent_tool_use_id": None, "message": {"role": "user", "content": [{"type": "text", "text": INTERRUPTED}]}})
         self.assertEqual((len(d.turns), d.turns[0][1]["uuid"], d.turns[-1][1]["type"]), (600, "r21", "for_message"))
+
+    def test_no_mode_is_said_where_none_is_known_and_the_slots_file_has_the_new_logs_size(self):
+        talk = t4.Talk("d6h4o")
+        d = talk.d
+        talk.turn()
+        d.mode = None
+        with t4.quiet():
+            self.assertTrue(d.log_over())
+        self.assertEqual([e["d"] for e in talk.lines() if e["d"].get("subtype") == "status"], [])
+        meta = bridge.read_json(os.path.join(d.dir, "meta.json"))
+        self.assertEqual((meta["size"], meta["seq"]), (d.log.size, d.log.seq))
 
     def test_a_conversation_whose_file_is_gone_says_so_and_nothing_more(self):
         d, claude = tb.running("d6h4j")

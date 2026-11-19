@@ -107,6 +107,10 @@ test('quote: a text the kit copied from a message is found in what Claude wrote'
   );
   // Marks inside a word, and a name with underscores.
   assert.ok(saidIn('unbelievable, snake_case_name, 3 * 4 = 12.', ANSWER));
+  // Two short texts drawn apart (two rows, or a fenced block between them): the kit puts
+  // more empty lines between them than the pane's own joining of what was written.
+  assert.ok(saidIn('Found.\n\n\nDone.', 'Found.\n\nDone.'));
+  assert.ok(saidIn('Found.\n\n\n\nDone.', 'Found.\n\nDone.'));
   // One word; part of one.
   assert.ok(saidIn('paragraph', ANSWER));
   assert.ok(saidIn('aragrap', ANSWER));

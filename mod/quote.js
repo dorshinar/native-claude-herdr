@@ -34,6 +34,9 @@
 // by /quote. A clipboard that did not change since the drag is never taken for the
 // selection, and nothing is quoted because a key was typed: a copy has other uses.
 // What the pane's own Copy buttons copied is the conversation's as well.
+// One thing follows that the pane cannot mend: a text that is in the clipboard already
+// when it is selected and copied again leaves the clipboard as it was, and is not
+// offered a second time (the pane sees the clipboard, never the copy).
 import { h_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
 import { window as appWindow } from 'herdr';
@@ -98,7 +101,10 @@ const bare = text =>
 export function saidIn(clip, source) {
   const said = bare(clip);
   const hay = bare(source);
-  if (!said.trim() || said.length > hay.length) return false;
+  // (Longer than what was written, its blanks apart, it is no part of it: the kit puts
+  // more empty lines between two texts than they were written with.)
+  const inked = text => text.replace(/\s+/g, '').length;
+  if (!said.trim() || inked(said) > inked(hay)) return false;
   const words = said.match(WORDS);
   if (!words) return String(source).includes(String(clip).trim());
   let tries = 0;

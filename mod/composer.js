@@ -158,7 +158,7 @@ export class Composer {
       // when something takes the keyboard from the box (a card, a question, a list): its
       // repeats are no answer there (asks.js `repeat`). With Shift too.
       this.v.asks.pressed('enter', false);
-      if (!e?.shift) cx.spawn(async cx => this.submit(cx));
+      if (!e?.shift) cx.spawn(async cx => this.submit(cx, { person: true }));
     });
     // The box says when the keyboard is in it, and its edge shows it. While the prompt
     // search stands in for it, it is not on screen.
@@ -820,19 +820,29 @@ export class Composer {
   }
 
   // Enter. Whatever goes wrong here is said in the box's own line, never lost.
-  async submit(cx) {
+  // `person`: the person pressed for it himself (the box's own Enter, the send button,
+  // Ctrl+Enter): a command that sends the box's words does not say so, and what it sends
+  // is not told to Claude Code as his own (transport.js `post`).
+  // Answers the uuid of the message that went to Claude, null when none did: a command
+  // of the pane, an answer to a card, a list's pick, a send that failed.
+  async submit(cx, { person = false } = {}) {
     // While earlier prompts are searched, "send" picks one: the draft underneath is not
     // what the person is looking at.
-    if (this.search) return this.acceptPrompt(cx);
+    if (this.search) {
+      this.acceptPrompt(cx);
+      return null;
+    }
     try {
-      await this.submitText(cx);
+      const sent = await this.submitText(cx, person);
+      return typeof sent === 'string' ? sent : null;
     } catch (e) {
       this.error = `Not sent: ${e?.message ?? e}`;
       cx.notify();
+      return null;
     }
   }
 
-  async submitText(cx) {
+  async submitText(cx, person) {
     // Enter on an open "@" list completes the path and sends nothing.
     const now = this.text();
     const before = now === this.typed[1] ? this.typed[0] : this.typed[1];
@@ -877,7 +887,8 @@ export class Composer {
       !text.startsWith('/')
     ) {
       this.setText(typed, cx);
-      return this.v.asks.answerWithText(text, cx);
+      await this.v.asks.answerWithText(text, cx);
+      return null;
     }
     // "!" first: a shell command, run in the session's folder and told to Claude.
     if (text.startsWith('!') && !files.length && text.trim().length > 1) {
@@ -919,6 +930,7 @@ export class Composer {
     // Kept beside the draft until the daemon has it or the words are back in the box.
     const kept = (this.keptSeq = (this.keptSeq ?? 0) + 1);
     this.keepUnsent(kept, { text, files: files.map(f => ({ path: f.path })) });
+    let sent = null;
     try {
       const images = [];
       const others = [];
@@ -936,17 +948,18 @@ export class Composer {
           shown.push(file.show);
         } else others.push(there);
       }
-      const sending = this.session.user({
+      const entry = this.session.post({
         text,
         images,
         files: others,
         local: { images: shown },
         takeBack: true, // the person's own message brings a handed-off conversation back
+        person,
       });
       // (Its name from here on, and where its files are: what makes a second send of it
       // the same message.)
-      this.keepUnsent(kept, { text, uuid: this.session.outbox.at(-1)?.uuid, files: theres });
-      await sending;
+      this.keepUnsent(kept, { text, uuid: entry.uuid, files: theres });
+      sent = await entry.sent;
       if (text.trim())
         this.sent = [text, ...this.sent.filter(p => p !== text)].slice(0, 50);
     } catch (e) {
@@ -960,6 +973,7 @@ export class Composer {
     this.keepUnsent(kept, null);
     this.sending -= 1;
     cx.notify();
+    return sent;
   }
 
   clear(cx) {
@@ -1445,7 +1459,7 @@ export class Composer {
       .bg(hasText ? t.accent : t.selected)
       .text_color(hasText ? (t.accent_foreground ?? t.background) : t.dim)
       .when(hasText, el => el.hover(st => st.opacity(0.85)))
-      .on_click((_e, cx) => cx.spawn(async cx => this.submit(cx)))
+      .on_click((_e, cx) => cx.spawn(async cx => this.submit(cx, { person: true })))
       .child(icon('arrow-up', 15));
     const stop = div()
       .id(`${v.key}-stop`)

@@ -152,10 +152,11 @@ class SendNow(unittest.TestCase):
 
 class APersonsMessage(unittest.TestCase):
     """Claude Code lets a waiting message into the running turn (the call the turn waits
-    for goes on in the background) only when the message is said to be a person's own;
-    for any other it stops the turn. Seen with 2.1.328: `delivering` against `stopped`."""
+    for goes on in the background) only when every message that waits is said to be a
+    person's own; with any other among them it stops the turn. Seen with 2.1.328:
+    `delivering` against `stopped`. Who the person is, the pane says (who pressed)."""
 
-    def test_only_a_persons_message_behind_a_running_turn_is_said_to_be_one(self):
+    def test_only_a_message_the_pane_calls_the_persons_is_said_to_be_one(self):
         d, claude = working("f2m")
         d.handle({"op": "user", "text": "say hi", "uuid": "t2", "person": True})
         self.assertEqual(frames(claude, "user")[-1].get("origin"), {"kind": "human"})
@@ -166,17 +167,26 @@ class APersonsMessage(unittest.TestCase):
         # (The log's own line of a message is as before: the pane reads the same members.)
         self.assertEqual(sorted(logged(d, "user", "u")[1]), ["files", "images", "local", "text", "type", "uuid"])
 
-    def test_the_message_that_opens_a_turn_goes_as_it_always_did(self):
+    def test_every_message_of_the_person_is_said_so_the_one_that_opens_a_turn_too(self):
+        """The first message of a turn may still wait when Send now is pressed: unmarked,
+        it had Claude Code cut the turn for the one behind it. So has a "/" command."""
         d = tb.started_as(tb.a_daemon("f2n"), TakesNow)
         d.spawn(None)
         claude = d.started[-1]
+        human = {"kind": "human"}
         d.handle({"op": "user", "text": "a long one", "uuid": "t1", "person": True})
         d.handle({"op": "user", "text": "behind it", "uuid": "t2", "person": True})
+        d.handle({"op": "user", "text": "/compact", "uuid": "t3", "person": True})
         # Once the turn is over the next message opens one again.
         d.on_message({"type": "result", "subtype": "success"})
         claude.working = False
-        d.handle({"op": "user", "text": "the next", "uuid": "t3", "person": True})
-        self.assertEqual([m.get("origin") for m in frames(claude, "user")], [None, {"kind": "human"}, None])
+        d.handle({"op": "user", "text": "the next", "uuid": "t4", "person": True})
+        self.assertEqual([m.get("origin") for m in frames(claude, "user")], [human, human, human, human])
+        # Whatever state the daemon takes Claude Code to be in.
+        for state in ("idle", "starting", "running", "requires_action"):
+            d.state = state
+            self.assertEqual(d.user_frame({"text": "hi", "person": True}).get("origin"), human, state)
+            self.assertNotIn("origin", d.user_frame({"text": "hi"}), state)
 
 
 if __name__ == "__main__":

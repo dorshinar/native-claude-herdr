@@ -542,6 +542,21 @@ const one = run => (v, arg, cx) =>
   v.aloneOrFocused() ? run(v, arg, cx) : undefined;
 const keyed = run => (v, arg, cx) =>
   v.hasKeyboard() ? run(v, arg, cx) : undefined;
+// The box's words, sent by a command: words for Claude only. A text the pane would carry
+// out itself (a "/" command, a "!" shell line) goes by Enter in the pane only: `fill`
+// puts any text in the box, and sent from here "/mode bypass" would set the mode no
+// command may set, and a shell line would run with no card. Nor while Claude asks
+// something: sent then the words would be the answer to its card, and no command
+// answers a card. Nobody pressed for them either: they go as nobody's own (composer.js
+// `submit`).
+const words = send => (v, _arg, cx) => {
+  if (!v.composer.plain())
+    v.error = 'Not sent: press Enter in the pane for a command or a shell line';
+  else if (v.session.state.asks.length && !v.composer.empty())
+    v.error = 'Not sent: answer what Claude asks in the pane first';
+  else return send(v, cx);
+  return undefined;
+};
 
 export const SCRIPTED = {
   // focus: the keyboard into the box. Taken by whichever pane it reaches, alone in its
@@ -560,22 +575,11 @@ export const SCRIPTED = {
   // which takes it only just after a jump to this pane, or in the pane that has the keyboard).
   typed: (v, text, cx) =>
     text === null ? undefined : void v.agent.typed(text, cx),
-  // send: the box's words, to Claude. A text the pane would carry out itself (a "/"
-  // command, a "!" shell line) goes by Enter in the pane only: `fill` puts any text in
-  // the box, and sent from here "/mode bypass" would set the mode no command may set,
-  // and a shell line would run with no card.
-  send: one((v, _arg, cx) => {
-    if (v.composer.plain()) return v.composer.submit(cx);
-    v.error = 'Not sent: press Enter in the pane for a command or a shell line';
-    return undefined;
-  }),
-  // sendnow: Ctrl+Enter in the box (the words in it, or what waits, reach Claude now).
-  // The same words as `send` takes, and no others.
-  sendnow: one((v, _arg, cx) => {
-    if (v.composer.plain()) return v.sendNowKey(cx);
-    v.error = 'Not sent: press Enter in the pane for a command or a shell line';
-    return undefined;
-  }),
+  // send: the box's words, to Claude (`words`).
+  send: one(words((v, cx) => v.composer.submit(cx))),
+  // sendnow: as Ctrl+Enter in the box (the words in it, or what waits, reach Claude
+  // now). The same words as `send` takes, and no others.
+  sendnow: one(words((v, cx) => v.sendNowScripted(cx))),
   stop: one((v, _arg, cx) => v.stop(cx)),
   new: one((v, _arg, cx) => v.runLocal('clear', '', cx)),
   resume: one((v, _arg, cx) => v.runLocal('resume', '', cx)),

@@ -961,8 +961,25 @@ export class Session {
     return reply;
   }
 
-  // A message from the box. Shown at once; the log confirms it.
-  async user({ text, images, files, local, priority, takeBack = false }) {
+  // The messages waiting behind the running turn: those the log has, and those still on
+  // their way to the daemon.
+  waiting() {
+    const s = this.state;
+    return [
+      ...s.queue,
+      ...this.outbox.filter(m => !m.failed && isBusy(s) && !s.queue.some(q => q.uuid === m.uuid)),
+    ];
+  }
+
+  // A message from the box. Shown at once; the log confirms it. Answers its entry in the
+  // outbox at once: `uuid` is the message's name from here on, and `sent` is over with
+  // that name once the daemon has the message, or throws why it has not.
+  // `person`: the person himself pressed for it (Enter in the box, the send button,
+  // Ctrl+Enter), as against what a command sends from the box or the pane sends in his
+  // name. Whoever heard the press says so, never the text's shape: Claude Code takes
+  // such a message for his own word (his consent in auto mode, the skills it names), and
+  // lets it into a running turn on "Send now" where any other cuts the turn.
+  post({ text, images, files, local, priority, takeBack = false, person = false }) {
     // A send that "failed" has often arrived (the answer was lost on the way, the call was
     // dropped). The same text sent again is the same message: the daemon knows its uuid
     // and does not hand it to Claude twice.
@@ -979,11 +996,25 @@ export class Session {
       at: Date.now(),
       failed: null,
     };
+    // (The same message tried again: the try that failed leaves, and its row with it.)
+    this.outbox = this.outbox.filter(m => m.uuid !== uuid);
     this.outbox.push(entry);
     keep(senders, uuid, this);
+    entry.sent = this.hand(entry, { priority, takeBack, person });
     // (Over once the daemon answered, or did not: see `delivered`.)
-    let arrived;
-    entry.going = new Promise(resolve => (arrived = resolve));
+    const over = () => {};
+    entry.going = entry.sent.then(over, over);
+    return entry;
+  }
+
+  // The same, for whoever only waits for the daemon to have it: the message's uuid.
+  user(message) {
+    return this.post(message).sent;
+  }
+
+  // An outbox entry on its way to the daemon: its uuid once the daemon has it.
+  async hand(entry, { priority, takeBack, person }) {
+    const { uuid, text } = entry;
     try {
       await this.send(
         {
@@ -994,9 +1025,7 @@ export class Session {
           files: entry.files,
           local: entry.local,
           priority,
-          // The person's own words, as against a command the pane sends in their name:
-          // the daemon tells Claude Code so of a message that joins a running turn.
-          person: !String(text ?? '').trimStart().startsWith('/'),
+          person: Boolean(person),
         },
         30000,
         { takeBack }
@@ -1005,11 +1034,8 @@ export class Session {
       entry.failed = String(e?.message ?? e);
       this.unsent = { uuid, text, images: entry.images, files: entry.files };
       throw e;
-    } finally {
-      arrived();
     }
     this.unsent = null;
-    this.handed = uuid; // the last message the daemon took from this pane
     return uuid;
   }
 

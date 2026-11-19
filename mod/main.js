@@ -473,6 +473,13 @@ export default class MyClaude extends View {
       (s.run.spawnedAt !== failed.spawnedAt || (s.run.since && s.run.since !== failed.since))
     )
       this.error = null;
+    // A message Send now was asked for that waits no more (the turn took it, it was
+    // given back) is forgotten here, where the log said so.
+    if (this.nowAsked.size) {
+      const waiting = this.session.waiting();
+      for (const id of this.nowAsked)
+        if (!waiting.some(m => m.uuid === id)) this.nowAsked.delete(id);
+    }
     const lastRow = s.items[s.items.length - 1];
     if (lastRow?.kind === 'user' && lastRow.images?.length && lastRow.id !== this.pictured) {
       this.pictured = lastRow.id;
@@ -1627,18 +1634,6 @@ export default class MyClaude extends View {
     cx.notify();
   }
 
-  // The messages waiting behind the running turn: those the log has, and those still on
-  // their way to the daemon.
-  waiting() {
-    const s = this.session.state;
-    return [
-      ...s.queue,
-      ...this.session.outbox.filter(
-        m => !m.failed && isBusy(s) && !s.queue.some(q => q.uuid === m.uuid)
-      ),
-    ];
-  }
-
   // "Send now": the waiting message under this uuid (a click on its row), or every one
   // that waits (the key: no uuid), is to reach Claude now. Claude Code decides how the
   // turn makes way and says which (transport.js `sendNow`): where that worked nothing is
@@ -1660,7 +1655,7 @@ export default class MyClaude extends View {
     // One still on its way to Claude's machine is delivered first: Claude Code acts only
     // on a message it has.
     await this.session.delivered();
-    const waits = () => this.waiting().filter(m => !uuid || m.uuid === uuid);
+    const waits = () => this.session.waiting().filter(m => !uuid || m.uuid === uuid);
     const asked = waits().map(m => m.uuid);
     // (Taken in meanwhile, or not sent after all: nothing waits.)
     if (!asked.length) return;
@@ -1697,13 +1692,24 @@ export default class MyClaude extends View {
       if (isBusy(this.session.state)) await this.sendNow(null, cx);
       return;
     }
-    const before = this.session.handed;
-    await this.composer.submit(cx);
-    const uuid = this.session.handed;
-    // (Nothing went to Claude: a command of the pane, an answer to a card, a send that
-    // failed. Or it opened a turn: nothing to do.)
-    if (uuid && uuid !== before && this.waiting().some(m => m.uuid === uuid))
-      await this.sendNow(uuid, cx);
+    await this.sendThenNow(cx, true);
+  }
+
+  // The same asked by a command (`my-claude.sendnow`): nobody pressed. Its words go as
+  // nobody's own (transport.js `post`), so Claude Code cuts the running turn for them
+  // where it lets the person's in: a command's words must not count as his.
+  async sendNowScripted(cx) {
+    if (this.composer.empty()) return this.sendNowKey(cx);
+    return this.sendThenNow(cx, false);
+  }
+
+  // The box's words are sent, and asked for by name when they then wait behind a turn.
+  // `person`: he pressed for it himself.
+  async sendThenNow(cx, person) {
+    const uuid = await this.composer.submit(cx, { person });
+    // (None: nothing went to Claude: a command of the pane, an answer to a card, a send
+    // that failed. Not waiting: it opened a turn. Nothing to do.)
+    if (uuid && this.session.waiting().some(m => m.uuid === uuid)) await this.sendNow(uuid, cx);
   }
 
   // Whether Send now is offered: Claude Code says it knows it, and there is one to ask
@@ -1714,11 +1720,9 @@ export default class MyClaude extends View {
 
   // The messages waiting behind the running turn.
   queue(t) {
-    const waiting = this.waiting();
+    const waiting = this.session.waiting();
     if (!waiting.length) return null;
     const offered = this.sendsNow();
-    for (const id of this.nowAsked)
-      if (!waiting.some(m => m.uuid === id)) this.nowAsked.delete(id);
     return v_flex()
       .id(`${this.key}-queue`)
       .w_full()

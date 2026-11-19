@@ -5115,6 +5115,16 @@ def parse_flags(argv):
 
 
 STATE_READ = 1 << 20
+QUIET_S = 120  # a log not written for this long: its daemon is at no work that shows
+
+
+def wrote_lately(slot, within=QUIET_S):
+    """Whether the slot's log grew in the last while. A daemon that hangs writes nothing;
+    one that only takes long to answer goes on writing."""
+    try:
+        return time.time() - os.path.getmtime(os.path.join(slot_dir(slot), "events.jsonl")) < within
+    except OSError:
+        return False
 
 
 def last_state_said(slot):
@@ -5207,8 +5217,27 @@ def cmd_ensure(slot, args):
                 return
             # (Not for the clock: whether it rests is not known, and whoever opens the
             # pane or sends a message asks plainly.)
+            left = read_json(os.path.join(d, "meta.json"), {}) or {}
             if replace:
-                print(json.dumps({"started": False, "silent": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
+                print(json.dumps({"started": False, "silent": True, "meta": left}))
+                return
+            # Nor is no answer the same as hung: on a loaded machine a daemon in the
+            # middle of a turn can take longer than the question waits, and told to end
+            # it takes the turn with it (one was, on 2026-11-19: a pane that connected
+            # again asked, ten seconds passed, and the command Claude Code was running
+            # for the person was gone). One that is at a turn, holds something, or
+            # wrote its log a moment ago is left as it is: the pane reads on, and the
+            # person has Stop and /restart. The rest is asked once more, for longer.
+            at_work = (left.get("state") in ("running", "requires_action") or left.get("pending") or left.get("background")
+                       or left.get("shells") or wrote_lately(slot))
+            if not at_work:
+                try:
+                    talk(slot, {"op": "status"}, timeout=30)
+                    at_work = True
+                except Exception:
+                    pass
+            if at_work:
+                print(json.dumps({"started": False, "silent": True, "meta": left}))
                 return
             try:
                 os.kill(pid, signal.SIGTERM)

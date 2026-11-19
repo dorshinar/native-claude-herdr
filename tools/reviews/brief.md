@@ -18,7 +18,8 @@ reached over ssh (or on the Mac itself).
     and of scripted commands, `composer.js` + `input.js` the text box, `scroll.js` the
     scroll state (pure; the kit has no scroll position), `transcript.js` rows,
     `rowparts.js` what each row shows part by part (pure; the drawing and find both read
-    it), `tools.js` what a tool call's row says (pure), `store.js` a pure reducer from
+    it), `rowviews.js` each row as a retained view of its own (`cx.new`: drawn again
+    only when its row changed; made and released outside a frame), `tools.js` what a tool call's row says (pure), `store.js` a pure reducer from
     logged events to view state, `sheet.js` the registry of what covers the transcript
     with `sheets.js` / `screens.js` / `screens-text.js` adding to it, `asks.js` permission
     and question cards, `find.js` / `findbar.js`, `format.js` every formatter,

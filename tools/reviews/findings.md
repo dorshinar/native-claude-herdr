@@ -437,7 +437,7 @@ Side effect to tell Dor: test sessions of several fixers ran with his own Claude
 [ ] 3K6 3R6's other half: tail.py ignores --max on a log's first read, so the pane cannot ask for less; it waits longer instead (30 s up to 240 s)
 [ ] 3K7 3S4's filter has no test of its own; mutation X06 still green
 [x] 3K8 (to check) `/clear` through the scripted fill + send did not clear the conversation: scripted send refuses "/" text by design (3T4): does it say so anywhere?
-[ ] 3K9 (security, to check) Claude Code accepts set_permission_mode bypassPermissions in a session not started with it: the pane's own rule for offering that mode is then the only gate: who can ask for it (the mode list, Shift+Tab, a scripted `mode`)?
+[-] 3K9 (by design: the daemon starts every session with --allow-dangerously-skip-permissions (bridge.py argv, opts.skip_permissions_available, default true), as a terminal started that way; only the person's own Shift+Tab or pick reaches bypass, a scripted `mode` never does (commands.js:545-559). `"opts": {"skip_permissions_available": false}` takes it out for a pane) (security, to check) Claude Code accepts set_permission_mode bypassPermissions in a session not started with it: the pane's own rule for offering that mode is then the only gate: who can ask for it (the mode list, Shift+Tab, a scripted `mode`)?
 Facts: Claude Code answers set_permission_mode in about 3 ms; results of ask() carry the request's id; panes without a slot make `p…` slots; tombstone and os_notification are gone from the store (never written locally; now "not understood"), active_goal kept (the schema has it as a plain message).
 
 ## The daemon fixer's second hand-over (merged; the pane's side: the `link` fixer has these)

@@ -124,10 +124,34 @@ const parsed = text => {
 export function tabRecord(tab) {
   const told = shared(TABS)?.[tab];
   if (told?.slot) return told;
+  const was = oldRecord(tab);
+  if (!was) return null;
+  tell({ [tab]: was });
+  return shared(TABS)[tab];
+}
+
+// What the old storage has of a tab, as this copy sees it: { slot, cwd, machine }, or null.
+function oldRecord(tab) {
   const was = parsed(old(`tab:${tab}`));
   if (!was?.slot) return null;
-  keepTabRecord(tab, was);
-  return shared(TABS)[tab];
+  return { slot: was.slot, cwd: was.cwd ?? null, machine: was.machine ?? null };
+}
+
+// The one place that writes the records: `more` ({ tab: { slot, cwd, machine } }) is told
+// as of now, in one telling (each draws every mod again), and the list is cut to the 300
+// told or used last.
+const TABS_KEPT = 300;
+function tell(more) {
+  const at = Date.now();
+  const next = Object.entries({
+    ...shared(TABS),
+    ...Object.fromEntries(
+      Object.entries(more).map(([tab, record]) => [tab, { ...record, at }])
+    ),
+  })
+    .sort((a, b) => (b[1]?.at ?? 0) - (a[1]?.at ?? 0))
+    .slice(0, TABS_KEPT);
+  setShared(TABS, Object.fromEntries(next));
 }
 
 export function keepTabRecord(tab, { slot, cwd = null, machine = null }) {
@@ -144,13 +168,7 @@ export function keepTabRecord(tab, { slot, cwd = null, machine = null }) {
     Date.now() - had.at < DAY_MS
   )
     return;
-  const next = Object.entries({
-    ...all,
-    [tab]: { slot, cwd, machine, at: Date.now() },
-  })
-    .sort((a, b) => (b[1]?.at ?? 0) - (a[1]?.at ?? 0))
-    .slice(0, 300);
-  setShared(TABS, Object.fromEntries(next));
+  tell({ [tab]: { slot, cwd, machine } });
 }
 
 const chosen = key => {
@@ -171,16 +189,10 @@ export function takeOver() {
   for (const space of spaces())
     for (const { id } of space.tabs ?? []) {
       if (tabs[id]?.slot) continue;
-      const was = parsed(old(`tab:${id}`));
-      if (was?.slot)
-        more[id] = {
-          slot: was.slot,
-          cwd: was.cwd ?? null,
-          machine: was.machine ?? null,
-          at: Date.now(),
-        };
+      const was = oldRecord(id);
+      if (was) more[id] = was;
     }
-  if (Object.keys(more).length) setShared(TABS, { ...tabs, ...more });
+  if (Object.keys(more).length) tell(more);
   const choices = {};
   for (const key of CHOSEN) {
     const was = chosen(key) === undefined ? old(key) : null;

@@ -872,6 +872,9 @@ export class Session {
     });
     this.wake = null;
     this.link = 'connecting';
+    // (The quiet of the sleep is not the reader's: counted from here, or the pane's
+    // clock takes the loop that just woke for one gone silent, and replaces it.)
+    this.lastPollAt = Date.now();
     this.deadLog = false; // somebody says a daemon is there: its log is waited on again
     cx.notify();
   }

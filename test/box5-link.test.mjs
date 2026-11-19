@@ -276,3 +276,36 @@ test('while Claude works five readers wait only while the log brings something: 
   assert.equal(open.length, 13);
   s.close();
 });
+
+test('a conversation that wakes is not taken for a loop gone silent: the quiet of its sleep is not the reader\'s', async () => {
+  const open = [];
+  const snapshots = [piece(0, [INIT, said('yesterday')], { alive: false })];
+  const far = farSide({
+    daemon: 'dead',
+    bridge: {
+      status: () =>
+        far.daemon === 'dead'
+          ? { alive: false, log: true, meta: { state: 'stopped', session_id: 'S' } }
+          : { alive: true, log: true, meta: { state: 'idle', session_id: 'S' } },
+    },
+    tail: call =>
+      call.offset === 0 && snapshots.length
+        ? snapshots.shift()
+        : new Promise(resolve => open.push({ ...call, answer: resolve })),
+  });
+  const s = new Session({ slot: 't', machine: null, cwd: '/w' });
+  const cx = context();
+  s.run(cx);
+  await until('it sleeps', () => s.link === 'stopped');
+  // An hour asleep; then something wakes it (another pane's message started the daemon).
+  cx.elapse(3600 * 1000);
+  far.daemon = 'live';
+  s.wake();
+  await until('it reads on', () => s.link === 'live' && open.length === 1);
+  // No read has answered yet, and that is no silence: the pane's clock leaves the loop be.
+  assert.equal(s.stall(), null);
+  // A reader that then says nothing for too long is still found out.
+  cx.elapse(25000);
+  assert.equal(s.stall(), 'silent');
+  s.close();
+});

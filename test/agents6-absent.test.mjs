@@ -271,7 +271,7 @@ test('the copy that was asking about a stand-in closes in the middle of it: anot
   const release = world.hold('doc.get');
   const first = waiting();
   await world.advance(2000);
-  assert.equal(world.count('doc.get'), 1);
+  assert.equal(lastState(a.terminal), said('idle'), 'the round is out');
   // Its pane is shown and starts (or closes): it lets go of what it held for all.
   first.close();
   world.agents.splice(world.agents.indexOf(first), 1);

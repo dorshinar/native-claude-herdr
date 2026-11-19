@@ -15,7 +15,8 @@ import { elements, texts } from './stubs/tree.mjs';
 holdClock();
 
 const { apply } = await import('../mod/store.js');
-const { Quote, quoteText, saidIn } = await import('../mod/quote.js');
+const { NOTHING, Quote, answerOf, chipAt, quoteCopied, quoteText, saidIn } =
+  await import('../mod/quote.js');
 
 // -- without a pane --------------------------------------------------------------------------------
 
@@ -322,4 +323,108 @@ test('quote: a quote of twelve lines says nothing; one of thirteen says how many
   v.composer.setText('', cx, 0);
   quoteText(v, lines(13), cx);
   assert.deepEqual(chipWords(t), ['Quoted 13 lines']);
+});
+
+test('quote: a quote made while the search for earlier prompts is open closes the search: the draft that took it shows again', async () => {
+  const t = await talked();
+  const { v, cx } = t;
+  v.composer.openSearch(cx);
+  assert.ok(v.composer.search);
+  assert.equal(quoteText(v, 'The second one.', cx), true);
+  assert.equal(v.composer.search, null);
+  assert.equal(v.composer.text(), '> The second one.\n\n');
+});
+
+test('quote: asked to quote with nothing copied from the conversation, the pane says so and the hint goes', async () => {
+  const t = await talked();
+  const { v, cx } = t;
+  const clocks = cx.every().length;
+  cx.clipboard = 'old';
+  press(t, 'msg_1:0', { x: 100, y: 200 });
+  release(t, 'msg_1:0', { x: 300, y: 260 });
+  assert.deepEqual(chipWords(t), [HINT]);
+  assert.equal(quoteCopied(v, cx), false);
+  assert.ok(v.error.startsWith(NOTHING));
+  assert.equal(chipWords(t), null);
+  assert.equal(cx.every().length, clocks, 'and nothing looks at the clipboard any more');
+});
+
+test("quote: a turn that said nothing has no answer to quote, also one that began without a message of the person's", () => {
+  const said = { kind: 'text', text: 'The answer of the turn before.' };
+  const before = { kind: 'turn' };
+  // (A turn the session began by itself: a wake-up, a task that ended.)
+  const woke = { kind: 'notice', text: 'The loop woke up' };
+  const silent = { kind: 'turn' };
+  const items = [{ kind: 'user', text: 'go' }, said, before, woke, silent];
+  assert.equal(answerOf(items, before), said.text);
+  assert.equal(answerOf(items, silent), null);
+  // A text of blanks alone (written before a call) is no answer: the one before it is.
+  const blank = { kind: 'text', text: '\n\n' };
+  const end = { kind: 'turn' };
+  assert.equal(
+    answerOf([{ kind: 'user', text: 'go' }, said, { kind: 'tool' }, blank, end], end),
+    said.text
+  );
+});
+
+test('quote: the button that just fits under the pointer stands there; one px less of room and it stands over it', () => {
+  const box = height => ({ x: 0, y: 0, width: 800, height });
+  // (Fourteen px under the pointer, twenty-six tall, six from the view's edge.)
+  assert.equal(chipAt({ x: 100, y: 454 }, box(500), 96).top, 468);
+  assert.equal(chipAt({ x: 100, y: 454 }, box(499), 96).top, 418);
+});
+
+test('quote: /quote auto presses no key while another window is in front, and does not call that a failure', async () => {
+  const t = await talked();
+  const { v, cx } = t;
+  const keys = copier(t, () => {});
+  globalThis.__window = { active: false };
+  try {
+    await v.runLocal('quote', 'auto', cx);
+  } finally {
+    delete globalThis.__window;
+  }
+  assert.equal(keys.length, 0);
+  assert.match(v.error, /^Selecting text in a message copies it/);
+});
+
+test('quote: on a Mac, what the system said without its number still names Automation as what to allow', async () => {
+  const t = await talked();
+  const { v, cx } = t;
+  globalThis.__window = { platform: 'macos' };
+  try {
+    for (const said of [
+      'Not authorized to send Apple events to System Events.',
+      'not authorised to send Apple events to System Events.',
+    ]) {
+      copier(t, () => {
+        throw new Error(said);
+      });
+      await v.runLocal('quote', 'auto', cx);
+      assert.match(
+        v.error,
+        /Privacy & Security → Automation \(Herdr: System Events\), then \/quote auto$/,
+        said
+      );
+    }
+  } finally {
+    delete globalThis.__window;
+    // (What could not be sent is remembered for every pane of the run: put right.)
+    copier(t, () => {});
+    await v.runLocal('quote', 'auto', cx);
+  }
+});
+
+test('quote: a row that left the conversation during the drag (a response Claude Code gave up) is no selection', async () => {
+  const t = await talked();
+  const { v } = t;
+  press(t, 'msg_1:0', { x: 100, y: 200 });
+  const items = v.session.state.items;
+  items.splice(
+    items.findIndex(row => row.id === 'msg_1:0'),
+    1
+  );
+  release(t, null, { x: 300, y: 260 });
+  assert.equal(v.quote.chip, null);
+  assert.equal(v.quote.known.sel, null);
 });

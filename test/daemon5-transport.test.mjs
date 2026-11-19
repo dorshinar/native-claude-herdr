@@ -21,7 +21,7 @@ test('a short command of the bridge is told which conversation it is for', async
   await s.far(['todos', '--session', 'S']);
   await s.far(['files', '--query', 'a b', '--limit', '40', '--cwd', '/w']);
   // (One that is about the slot itself names it already.)
-  await s.markHandedOff();
+  await s.far(['handed', 'mine']);
   assert.deepEqual(
     far.asked.filter(a => a.to === 'bridge').map(a => [a.verb, ...a.args].join(' ')),
     [

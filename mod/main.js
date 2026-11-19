@@ -2330,7 +2330,7 @@ export default class MyClaude extends View {
     this.perf.frames += 1;
     this.framing = false;
     this.cutFrames = 0;
-    return v_flex()
+    const root = v_flex()
       .id(`${this.key}-root`)
       .size_full()
       .bg(t.background)
@@ -2511,6 +2511,7 @@ export default class MyClaude extends View {
                     .w_full()
                     .pb(6)
                     .track_focus(this.keyboard.card)
+                    .when(true, el => this.keyboard.keyed('card', el))
                     .on_key_down((e, cx) => this.cardKey(e, cx))
                     .child(askCard(this, ask))
                 )
@@ -2520,5 +2521,8 @@ export default class MyClaude extends View {
               .child(this.composer.render(t))
           )
       );
+    // Around it, the key context of the pane's own bound keys (keyboard.js `keyed`): the
+    // root's own context is the agent keys'.
+    return this.keyboard.keyed('pane', div().size_full()).child(root);
   }
 }

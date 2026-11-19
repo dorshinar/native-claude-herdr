@@ -68,6 +68,7 @@ function daemonOf(machine, slot, state = 'idle') {
 beforeEach(() => {
   forgetAll();
   world.reset();
+  delete world.exec; // (a test's own, in front of the world's)
   world.machine('far');
 });
 

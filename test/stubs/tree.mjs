@@ -1,8 +1,11 @@
 // A stand-in for the app's kit that remembers what was built, for tests that read a
 // drawing back: every call on an element is kept, `when(true, fn)` runs fn as the kit
 // does, and `texts`, `ids`, `click` look into the result. A call by a name the kit does
-// not have throws, as in the app (kit-names.mjs).
+// not have throws, as in the app (kit-names.mjs). A nested view in a drawing (views.mjs) is
+// looked into as what it last described; one that was told to draw again describes itself
+// first.
 import { mustExist } from './kit-names.mjs';
+import { stateOf } from './views.mjs';
 
 const ELEMENT = Symbol('element');
 
@@ -44,18 +47,44 @@ export const maker = kind =>
 const inner = value =>
   typeof value === 'function' ? (value[ELEMENT] ?? null) : null;
 
-// Every element of a drawing, outermost first: [{ kind, args, calls }].
-export function elements(root) {
+// The nested views a drawing holds itself (not the ones those hold), in order.
+export function entities(root) {
   const out = [];
   const visit = value => {
     if (Array.isArray(value)) return value.forEach(visit);
+    if (stateOf(value)) return void out.push(value);
     const el = inner(value);
     if (!el) return;
-    out.push(el);
     el.args.forEach(visit);
     for (const [, args] of el.calls) args.forEach(visit);
   };
   visit(root);
+  return out;
+}
+
+// What a nested view in a drawing shows: what it described, now if it was told to.
+function shown(entity) {
+  const s = stateOf(entity);
+  if (s.released)
+    throw new Error('this Entity has been released and can no longer be mounted');
+  if (s.dirty) s.kit.describe(entity, entities);
+  return s.root;
+}
+
+// Every element of a drawing, outermost first: [{ kind, args, calls, owner }]. `owner`:
+// the nested view that described it, null for the drawing's own.
+export function elements(root) {
+  const out = [];
+  const visit = (value, owner) => {
+    if (Array.isArray(value)) return value.forEach(one => visit(one, owner));
+    if (stateOf(value)) return visit(shown(value), value);
+    const el = inner(value);
+    if (!el) return;
+    out.push({ ...el, owner });
+    el.args.forEach(one => visit(one, owner));
+    for (const [, args] of el.calls) args.forEach(one => visit(one, owner));
+  };
+  visit(root, null);
   return out;
 }
 
@@ -94,11 +123,14 @@ export function given(root, id, name) {
   return call ? call[1] : null;
 }
 
-// A click on the element with this id: its handler, called as the kit would.
+// A click on the element with this id: its handler, called as the kit would (in a
+// nested view, as that view's own call).
 export function click(root, id, cx) {
-  const handler = given(root, id, 'on_click')?.[0];
+  const el = withId(root, id);
+  const handler = el?.calls.filter(([n]) => n === 'on_click').pop()?.[1][0];
   if (!handler) throw new Error(`nothing to click at ${id}`);
-  return handler({}, cx);
+  if (!el.owner) return handler({}, cx);
+  return stateOf(el.owner).kit.run(el.owner, () => handler({}, cx));
 }
 
 // A theme: every colour is its own name.

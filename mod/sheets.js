@@ -973,6 +973,11 @@ function contextSheet(v, t) {
                 info.isAutoCompactEnabled && info.autoCompactThreshold
                   ? `compacts by itself at ${tokens(info.autoCompactThreshold)}`
                   : null,
+                // Claude Code counts against the window its settings name, which may be
+                // smaller than the model's own (a 1M model set to 600k reads "of 600k").
+                info.autocompactSource === 'settings'
+                  ? 'window set in your settings (autoCompactWindow), not the model\'s'
+                  : null,
               ]
                 .filter(Boolean)
                 .join(' · ')

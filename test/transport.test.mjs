@@ -371,6 +371,10 @@ test('each pane reads a picture for itself: a read the app dropped holds up nobo
     const asked = picturesAt(n => (n === 1 ? new Promise(() => {}) : PNG));
     const path = '/state/slots/s/blobs/shot.png';
     fetchBlob('far-b', path);
+    // (Until that read is out: each call looks on the disk first, and which of two comes
+    // back from there first is not theirs to say. Seen on a busy machine: the second call
+    // was given the read that never answers, one run in twelve.)
+    while (!asked.length) await new Promise(resolve => setImmediate(resolve));
     // The next one reads for itself. No clock is set against it: a busy machine takes as
     // long as it takes, and one that waited on the first read would never be answered
     // (the test's own time limit ends it).

@@ -485,6 +485,9 @@ async function atCard(act) {
 }
 
 test('scripted: no command answers a card; its own keys do', async () => {
+  // (Its own: the table is brought in further down this file, after this test is made,
+  // and run alone this test starts before that line is reached.)
+  const { SCRIPTED } = await import('../mod/commands.js');
   // A command comes the same way from a key the person bound and from any program of
   // theirs (the app hands over a bare text), and the keyboard is in the pane whenever
   // Claude works there: nothing the pane can check would make an approval the person's.

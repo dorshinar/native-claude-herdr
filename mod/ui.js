@@ -29,6 +29,14 @@ export function toPane(v) {
   return (cx, job) => (rows ? rows.hand(job) : job(cx));
 }
 
+// A fold is opened or closed under the person's hand: kept where the folds are, the view
+// stays where it is (the pane's `userScrolled`), and what the click belongs to draws again.
+export function fold(v, id, value, cx) {
+  v.open.set(id, value);
+  v.userScrolled?.();
+  cx.notify();
+}
+
 // What a row's drawing reads besides the row itself (what was copied, the clock) is said
 // to the row's own view, which draws again when it is no longer so (rowviews.js `NOW`).
 export function noted(v, kind, what, value) {

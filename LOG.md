@@ -712,3 +712,51 @@ The tests
   tab is not shown is not drawn, and a pane opened without props learns its tab only when
   drawn (seen on the Mac at the install of 2026-11-19: no stand-in for such a pane).
 
+
+## 2026-11-19, night: facts from the fifth pass's fixers and from the evening's incident
+
+- **The machine's memory guard.** `systemd-oomd` watches the pressure of the whole user
+  service (50% for 20 s) and kills the unit that reclaims most: on the cloudtop that is a
+  herdr-core holder unit, with every terminal it holds. A pane's daemon lives in the
+  holder's unit like any terminal's program. Five agents' test runs beside the person's
+  type check were enough once (the ledger: "What ended Dor's wz-141213 turn"). Since then
+  two agents at a time, and `tools/test.sh` runs six test files at a time.
+- A killed Claude Code writes no `cost-state` into the session's file: the next one counts
+  from nothing (or from an older word of the file). The header adds the daemon's
+  `turn_cost_usd` where that is more than the count says (store.js `result`).
+- Kit: a view's outermost element needs an id (without it the first frame that draws
+  something new drops a kit text's selection and the keyboard: quote7). A picture first
+  drawn by a row's own view is painted after that one drawing; `fetchBlob` gives a path
+  relative to the app home, which `image()` takes; laying out a 300-node flowchart inside
+  a frame cuts it; an absolute child at `bottom(0)` of an `overflow_hidden` box clips at
+  the top (rows7). After a tab is shown again the app names the pane focused, but typing
+  goes nowhere until a click; scripted commands reach only the panes of the tab being
+  shown (pane9). A window that is not in front gets no frames: a pane reloaded there is
+  not drawn until it is looked at (the Mac's second Herdr).
+- The app's fs gives folders 750 and files 640 under umask 027 (755 and 644 under 022) and
+  has no chmod. A closed pane is out of `panes()` 5 ms into `close()`; the copy's timers
+  come late (those of 20 to 100 ms at 117, those of 130 to 200 at 230) and the copy ends
+  at 250 ms (kept8).
+- Claude Code 2.1.328: `@` names a file at a word's start, after whitespace or after
+  。、？！; backticks, `(@…)`, `@@…`, `\@…` do not attach; a fenced block does attach;
+  `@[label](claude-ref:…)` and Google Docs references attach nothing (quote7, pane9).
+  Any waiting text whose trimmed form starts with "/" stops the turn at Send now.
+  ScheduleWakeup's `prompt` is the person's `/loop …` line; CronList lists a loop's
+  wake-up as a one-time job; a loop's wake-up is not restored at a resume. The session
+  file keeps `/compact` behind its boundary, stamped when typed. A prompt command's
+  wrapper puts `command-message` first and carries `origin: human`; `rewind_files` on its
+  uuid answers `canRewind: true` (daemon10). `/restart` appends `b reset` and the
+  read-back to the same log (sheet7).
+- The stand-in: `hc kill` sends HUP to the group, TERM at 0.5 s and KILL at 1 s; Herdr
+  reads a terminal's folder from its first process. Under bash (as `sh`) a caught signal
+  can be deferred as `wait` starts, and one that arrives just before a fifo is opened is
+  lost: the script of make 2 catches neither HUP nor TERM, and a second process tidies up
+  after it (agents7). A pane with props that is not shown ends its stand-in of an older
+  make when it begins and makes the new one only when its tab is shown.
+- Python's bytecode cache knows a source by its size and the second it was written: two
+  breaks of bridge.py of the same length within one second ran the first one's code
+  (struct8b). Run breaks with `-B` and `PYTHONDONTWRITEBYTECODE=1`.
+- A pane with props opens a 3.85 MB log in 0.6 s on the cloudtop and in 1.4 s on the Mac
+  through ssh (one remote command 0.16 s, a megabyte 0.32 s). What was slow on the
+  person's window is a pane without props after the mod loads anew: `opening-<slot>.json`
+  under the app's data is written by each pane to say where its time went.

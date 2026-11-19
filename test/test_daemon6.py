@@ -235,6 +235,18 @@ class TheContextsSizeAtEachTurnsEnd(unittest.TestCase):
         # (And how the turn ended is kept for a log that starts over, as ever.)
         self.assertEqual([line.get("type") for _, line, _ in d.turns], ["result"])
 
+    def test_a_turns_end_does_not_wait_for_another_write_that_is_in_the_way(self):
+        # (It is read by the thread that reads Claude Code, which must go on reading.)
+        talk = t4.Talk("d6p1c")
+        d, claude = talk.d, talk.claude
+        talk.begins()
+        talk.answers()
+        asked = len(claude.asked("get_context_usage"))
+        with mock.patch.object(bridge, "STUCK_S", 0.05), d.stdin_lock:
+            talk.ends()
+        self.assertEqual(([t4.what(e) for e in talk.lines()][-2:], len(claude.asked("get_context_usage")), d.sent.get("mc-1-%d" % d.rid)),
+                         (["c result success", "c system session_state_changed"], asked, None))
+
 
 def taken_in(uuid, parent, source, text="and one more thing", **more):
     """A message the turn took in while it ran, as Claude Code 2.1.328 writes it into the
@@ -644,8 +656,38 @@ class WhatALogThatStartsOverKeeps(unittest.TestCase):
             f.write(b'{"s":2,"t":2,"k":"h","d":{"type":"user","uuid":"u1"}}\n{"s":3,"t":3,"k":"c","d":{"type":"result","uuid":"r1"}}\n')
         self.assertEqual(bridge.turns_in(log), [("u1", {"type": "result", "uuid": "r1"}, 3)])
 
+    def test_what_stands_behind_a_message_comes_in_the_order_it_was_said(self):
+        # (A word on the limits is kept apart from how the turns ended.)
+        talk = t4.Talk("d6h4h")
+        d = talk.d
+        talk.begins()
+        talk.answers()
+        talk.says(t5.LIMIT)
+        time.sleep(0.01)
+        talk.ends()
+        with t4.quiet():
+            self.assertTrue(d.log_over())
+        said = [t4.what(e) for e in talk.lines()]
+        self.assertEqual(after(said, "h assistant a1")[:3], ["h assistant a1", "c rate_limit_event", "c result success"])
 
-PROTOCOL = os.path.join(tb.HERE, "..", "ref", "protocol")
+    def test_how_the_turns_ended_is_kept_for_the_last_six_hundred(self):
+        d, claude = tb.running("d6h4i")
+        for n in range(620):
+            d.on_message({"type": "result", "subtype": "success", "uuid": "r%d" % n})
+        self.assertEqual((len(d.turns), d.turns[0][1]["uuid"]), (600, "r20"))
+        # A note about a message is one of them.
+        d.cut_for = True
+        d.on_message({"type": "user", "uuid": "int-1", "parent_tool_use_id": None, "message": {"role": "user", "content": [{"type": "text", "text": INTERRUPTED}]}})
+        self.assertEqual((len(d.turns), d.turns[0][1]["uuid"], d.turns[-1][1]["type"]), (600, "r21", "for_message"))
+
+    def test_a_conversation_whose_file_is_gone_says_so_and_nothing_more(self):
+        d, claude = tb.running("d6h4j")
+        lines = []
+        d.replay_history("sess-nowhere", put=lambda kind, data, limit=None, t=None: lines.append((kind, data)))
+        self.assertEqual(lines, [("b", {"type": "history", "session_id": "sess-nowhere", "found": False, "count": 0})])
+
+
+PROTOCOL =os.path.join(tb.HERE, "..", "ref", "protocol")
 # Messages that carry no session id in the protocol's schemas, and are messages all the same.
 WITHOUT_AN_ENVELOPE = ("user", "control_request", "control_response", "control_cancel_request", "keep_alive", "transcript_mirror")
 

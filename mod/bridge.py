@@ -3258,11 +3258,12 @@ class Daemon:
             # How much fits into the context, as Claude Code counts it: the size it
             # compacts at, which is not the model's own that this `result` names (the
             # meter read "of 600k", and "of 1M" once a turn had ended). Asked at each
-            # turn's end, and noted behind it (see context_read).
+            # turn's end, and noted behind it (see context_read). (From the thread that
+            # reads Claude Code: it does not wait long for another writer.)
             try:
-                self.control({"subtype": "get_context_usage", "detail": "summary"}, then=self.context_read, shown=False)
+                self.control({"subtype": "get_context_usage", "detail": "summary"}, then=self.context_read, shown=False, patience=STUCK_S)
             except Exception:
-                pass  # Claude Code is being ended: the next one is asked as it starts
+                pass  # Claude Code is being ended, or does not take what is written: the next turn's end asks again
         if changed:
             self.save()
 

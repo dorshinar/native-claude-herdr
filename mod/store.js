@@ -978,6 +978,8 @@ function user(state, d, at, historical) {
     state.wokenBy = null;
     return;
   }
+  // (Read back, the session's file marks that prompt itself: the same line for it.)
+  if (d.wakeupSource) return void note(state, at, 'info', wokeUp(d.wakeupSource), 'scheduled');
   const trimmed = text.trim();
   if (ownPaste(state, d, content, trimmed, historical))
     return void placeUser(state, { uuid, text, images, at, historical });
@@ -1181,6 +1183,10 @@ function placeUser(state, m) {
   });
 }
 
+// What is said of a turn nobody typed, by what woke it.
+const wokeUp = source =>
+  source === 'loop_wakeup' ? 'The loop woke up' : 'A scheduled prompt started this turn';
+
 function lifecycle(state, d, at) {
   const uuid = d.command_uuid;
   const q = state.queue.find(x => x.uuid === uuid);
@@ -1194,16 +1200,7 @@ function lifecycle(state, d, at) {
     // wakeup of a /loop. Claude Code then says the prompt again under the same uuid, as
     // if the person had typed it (a loop's "/loop …"): the line here stands for it.
     if (d.wakeup_source) state.wokenBy = uuid ?? null;
-    if (d.wakeup_source)
-      note(
-        state,
-        at,
-        'info',
-        d.wakeup_source === 'loop_wakeup'
-          ? 'The loop woke up'
-          : 'A scheduled prompt started this turn',
-        'scheduled'
-      );
+    if (d.wakeup_source) note(state, at, 'info', wokeUp(d.wakeup_source), 'scheduled');
     begin(state, at);
   } else if (
     d.state === 'cancelled' ||

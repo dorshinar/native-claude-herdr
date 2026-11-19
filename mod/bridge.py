@@ -591,6 +591,8 @@ KEEP_HISTORY_KEYS = (
     # Who decided that a call may run (on the answer's entry): the pane reads from it
     # whether the person was asked, and so how much of the wait was the call's own.
     "permissionDecision",
+    # A prompt nobody typed (a loop's wake-up, a schedule): the pane says so in its place.
+    "wakeupSource",
 )
 
 

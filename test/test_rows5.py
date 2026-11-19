@@ -37,6 +37,22 @@ class WhoDecidedACall(unittest.TestCase):
         # (What the pane has no use for is still left out.)
         self.assertNotIn("sourceToolAssistantUUID", read[2])
 
+    def test_history_keeps_that_a_prompt_was_a_wake_up(self):
+        """The prompt a loop's wake-up or a schedule began a turn with is written as a
+        message of the person's, marked `wakeupSource`: the pane says "The loop woke up"
+        for it, as it does live (mod/store.js)."""
+        entries = [
+            {"type": "user", "uuid": "a", "parentUuid": None, "message": {"role": "user", "content": "/loop say tick"}},
+            {"type": "user", "uuid": "b", "parentUuid": "a", "wakeupSource": "loop_wakeup", "turnOrigin": "scheduled",
+             "message": {"role": "user", "content": "<command-name>/loop</command-name>"}},
+        ]
+        path = os.path.join(tempfile.mkdtemp(prefix="mc-test-rows5-"), "s.jsonl")
+        with open(path, "w") as f:
+            for e in entries:
+                f.write(json.dumps(e) + "\n")
+        read, _ = bridge.read_history(path)
+        self.assertEqual([e.get("wakeupSource") for e in read], [None, "loop_wakeup"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -168,6 +168,31 @@ test('4Q6 only that echo is skipped: a message the person sends in the woken tur
   assert.deepEqual(users(), ['And tell me', 'Check the build']);
 });
 
+test('4Q6 read back, the prompt of a wake-up is the same line, and no message of the person', () => {
+  // (The session's file marks the entry: seen with 2.1.328, `wakeupSource`.)
+  const s = session();
+  const prompt = wakeupSource => ({
+    type: 'user',
+    uuid: `w-${wakeupSource}`,
+    wakeupSource,
+    message: {
+      role: 'user',
+      content: '<command-message>loop</command-message>\n<command-name>/loop</command-name>\n<command-args>say tick</command-args>',
+    },
+  });
+  s.bridge({ type: 'history_begin', count: 2 });
+  s.read(prompt('loop_wakeup'));
+  s.read(prompt('schedule_wakeup'));
+  s.bridge({ type: 'history_end' });
+  assert.deepEqual(
+    s.state.items.map(row => [row.kind, row.text]),
+    [
+      ['notice', 'The loop woke up'],
+      ['notice', 'A scheduled prompt started this turn'],
+    ]
+  );
+});
+
 // -- kinds of message a local session writes ------------------------------------------------------
 
 test('4P7 a feedback draft is a note, a progress phrase is nothing: neither is "not understood"', () => {

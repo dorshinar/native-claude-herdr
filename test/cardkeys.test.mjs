@@ -9,8 +9,8 @@ import fs from 'node:fs';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { askingPane, field, holdClock, realPane } from './stubs/pane.mjs';
-import { click, elements, given } from './stubs/tree.mjs';
+import { askingPane, elsewhere, holdClock, realPane } from './stubs/pane.mjs';
+import { click, given } from './stubs/tree.mjs';
 
 const { apply, applyLines } = await import('../mod/store.js');
 
@@ -34,7 +34,8 @@ async function asking({
 } = {}) {
   const pane = await askingPane({ fixture, until, request });
   const { v, cx } = pane;
-  v.composer.hasFocus = focus;
+  if (focus) v.composer.input.focus();
+  else elsewhere();
   Object.assign(pane, {
     // A key on the card, or on the pane itself (`on`: "root"). `held`: the key is down and
     // repeats.
@@ -231,14 +232,11 @@ async function form(values = {}) {
   const { v, cx } = await realPane({ fixture: 'elicitation.jsonl' });
   v.changed(cx);
   const ask = v.session.state.asks[0];
-  const drawn = v.render(cx);
-  // What Enter in a field does: the kit's own "submit" of that field.
-  const enter = elements(drawn)
-    .find(el => el.kind === 'InputState.new')
-    .calls.find(([name, args]) => name === 'on' && args[0] === 'submit')[1][1];
+  v.render(cx);
   const st = v.asks.state(ask);
-  for (const key of [...st.inputs.keys()])
-    st.inputs.set(key, field(values[key] ?? ''));
+  for (const [key, input] of st.inputs) input.set_value(values[key] ?? '');
+  // What Enter in a field does: the kit's own "submit" of that field.
+  const enter = e => [...st.inputs.values()][0].say('submit', e);
   return {
     v,
     cx,
@@ -246,7 +244,7 @@ async function form(values = {}) {
     answers: () =>
       side.asked.filter(a => a.op === 'respond').map(a => a.response),
     async enter() {
-      enter({}, cx);
+      enter({});
       await cx.settle();
     },
     async key(key) {
@@ -340,7 +338,7 @@ const FOLDER = '/w/clone';
 async function untrusted({ box = '' } = {}) {
   const side = farSide();
   const { v, cx } = await realPane();
-  v.composer.hasFocus = true;
+  v.composer.input.focus();
   v.composer.input.text = box;
   const s = v.session.state;
   apply(s, {

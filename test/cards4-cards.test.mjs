@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
-import { askingPane, field, holdClock } from './stubs/pane.mjs';
+import { askingPane, elsewhere, holdClock } from './stubs/pane.mjs';
 import { click, elements, given, ids, texts, theme } from './stubs/tree.mjs';
 
 const { applyLines } = await import('../mod/store.js');
@@ -35,7 +35,8 @@ async function asking({
 } = {}) {
   const pane = await askingPane({ fixture, until, request });
   const { v, cx } = pane;
-  v.composer.hasFocus = focus;
+  if (focus) v.composer.input.focus();
+  else elsewhere();
   v.changed(cx);
   Object.assign(pane, {
     // The words on the card (not the conversation's over it).
@@ -194,11 +195,13 @@ test('a card that goes by itself while it has the keyboard hands it to the box; 
   const form = await asking({ fixture: 'elicitation.jsonl', until: Infinity });
   const st = form.v.asks.state(form.ask);
   const [key] = [...st.inputs.keys()];
-  const typing = field('half an answ');
-  st.inputs.set(key, typing);
-  form.v.fieldFocus = typing;
+  const typing = st.inputs.get(key);
+  typing.set_value('half an answ');
+  typing.focus();
+  assert.equal(form.v.fieldFocus, typing);
   form.v.session.state.asks = [];
   form.v.changed(form.cx);
+  assert.equal(typing.released, true, 'the field is let go');
   assert.equal(form.v.fieldFocus, null);
   assert.equal(form.v.composer.input.focused, true);
 });
@@ -212,11 +215,7 @@ test('with another card waiting, that one has the keyboard from then, and its fi
   v.session.state.asks.push(next);
   v.changed(cx);
   const st = v.asks.state(next);
-  const fields = [...st.inputs.keys()].map(key => {
-    const f = field('');
-    st.inputs.set(key, f);
-    return f;
-  });
+  const fields = [...st.inputs.values()];
   cx.elapse(5000);
   assert.equal(v.asks.fresh(next), false, 'it has waited five seconds');
   pane.answeredElsewhere();

@@ -116,10 +116,10 @@ test('after a click on its transcript the keyboard is in the pane, also beside a
     assert.equal(b.v.hasKeyboard(), true);
     // A field of the pane beside it holds the keyboard while the app still has this one
     // in front (a `focus` sent to every pane of the tab ends in the last): there, not here.
-    a.v.composer.hasFocus = true;
+    a.v.composer.input.focus();
     assert.equal(b.v.hasKeyboard(), false);
     assert.equal(a.v.hasKeyboard(), true);
-    a.v.composer.hasFocus = false;
+    elsewhere();
     // A pane that closed is asked nothing any more.
     await a.v.close(a.cx);
     assert.equal(b.v.hasKeyboard(), true);
@@ -132,7 +132,7 @@ test('after a click on its transcript the keyboard is in the pane, also beside a
 
 // -- an Enter that was down in the box ---------------------------------------------------------------------
 
-const { field } = await import('./stubs/pane.mjs');
+const { elsewhere } = await import('./stubs/pane.mjs');
 const { applyLines } = await import('../mod/store.js');
 
 const lines = (fixture, from, to) =>
@@ -151,19 +151,13 @@ const lines = (fixture, from, to) =>
 async function boxed({ fixture = 'permission.jsonl', until = 85, bridge } = {}) {
   const far = farSide({ bridge });
   const { v, cx } = await realPane({ fixture, until });
-  v.composer.init(cx); // a text field as the app makes it, wired as the app's is
-  const made = v.composer.input;
-  v.composer.input = field('');
-  const submit = elements(made)[0].calls.find(
-    ([name, args]) => name === 'on' && args[0] === 'submit'
-  )[1][1];
-  v.composer.hasFocus = true;
+  v.composer.input.focus();
   const pane = {
     v,
     cx,
     far,
     async enter(more = {}) {
-      submit(more, cx);
+      v.composer.input.say('submit', more);
       await cx.settle();
     },
     // A key on what has the keyboard: a card ("asks"), a sheet, the pane itself ("root").

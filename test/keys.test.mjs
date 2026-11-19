@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { context, field, realPane } from './stubs/pane.mjs';
+import { context, realPane } from './stubs/pane.mjs';
 import { elements, texts, theme } from './stubs/tree.mjs';
 
 const { default: MyClaude } = await import('../mod/main.js');
@@ -234,7 +234,7 @@ test("MORNING.md's table of keys is the one /help draws", () => {
 test("Ctrl+J is the box's own line break, by the name its action has in the table", async () => {
   farSide();
   const { v, cx } = await realPane();
-  v.composer.input = field('one');
+  v.composer.input.set_value('one');
   keysOn('box', 'linux')
     .find(k => k.keystroke === 'ctrl-j')
     .run(v, cx);

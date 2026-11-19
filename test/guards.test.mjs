@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, realPane } from './stubs/pane.mjs';
+import { elsewhere, holdClock, realPane } from './stubs/pane.mjs';
 
 const { apply } = await import('../mod/store.js');
 const { runScripted } = await import('../mod/commands.js');
@@ -116,9 +116,9 @@ test("a pane that does not know its tab counts every pane of the mod: a command 
   assert.equal(v.hasKeyboard(), false);
   assert.equal(v.aloneOrFocused(), false);
   // The one with the keyboard carries it out.
-  v.composer.hasFocus = true;
+  v.composer.input.focus();
   assert.equal(v.aloneOrFocused(), true);
-  v.composer.hasFocus = false;
+  elsewhere();
   // Alone among the mod's panes: its own to carry out, wherever the keyboard is.
   globalThis.__panes = [globalThis.__panes[0], globalThis.__panes[2]];
   assert.equal(v.aloneOrFocused(), true);

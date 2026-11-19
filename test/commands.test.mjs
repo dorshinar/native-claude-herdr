@@ -394,7 +394,7 @@ test('scripted: new, resume, stop, a sheet by name', async () => {
 });
 
 // The keyboard in this pane's box: where a key the person bound finds it.
-const inBox = v => (v.composer.hasFocus = true);
+const inBox = v => v.composer.input.focus();
 const modeAsked = far =>
   far.asked.filter(a => a.request?.subtype === 'set_permission_mode').map(a => a.request.mode);
 
@@ -606,7 +606,7 @@ test('scripted: a command for one pane of a tab is not carried out by the others
   };
   const withKeys = v => {
     inTab(v);
-    v.composer.hasFocus = true;
+    v.composer.input.focus();
   };
   // [command, what the pane with the keyboard does, read from the pane]
   const did = {
@@ -639,18 +639,16 @@ test('scripted: a command for one pane of a tab is not carried out by the others
 });
 
 test('scripted: find and the prompt search open in one pane of a tab, not in each', async () => {
-  const { field } = await import('./stubs/pane.mjs');
   globalThis.__panes = [
     { mod: 'my-claude', tab: 'T' },
     { mod: 'my-claude', tab: 'T' },
   ];
   const inTab = v => {
     v.p.tab = 'T';
-    v.composer.searchInput = field();
   };
   const withKeys = v => {
     inTab(v);
-    v.composer.hasFocus = true;
+    v.composer.input.focus();
   };
   const did = {
     find: ({ v }) => (v.find ? 'the bar' : ''),
@@ -671,7 +669,7 @@ test('scripted: find and the prompt search open in one pane of a tab, not in eac
   }
   // Alone in its tab a pane does both wherever the keyboard is.
   assert.ok((await scripted('find')).v.find);
-  const alone = await scripted('history', v => (v.composer.searchInput = field()));
+  const alone = await scripted('history');
   assert.ok(alone.v.composer.search);
 });
 

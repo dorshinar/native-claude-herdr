@@ -15,14 +15,27 @@ export { elsewhere, field, keyboardAt, order } from './focus.mjs';
 // choice), kept for real from here on, in an app of its own (keeps.mjs): by default
 // nothing is kept under a key. Returns what is kept, by its key, as the mod has it at
 // this moment; `storage.end()` goes back to keeping nothing.
+// The keys are the tests' own way of naming a thing, as the app's old storage had them:
+// "draft:<slot>", "pastes:<slot>", "sending:<slot>" are a conversation's (`kept.of`),
+// any other is a choice (`keep`).
+const OF_A_CONVERSATION = /^(draft|pastes|sending):(.*)$/s;
+function at(key) {
+  const [, kind, slot] = OF_A_CONVERSATION.exec(key) ?? [];
+  if (kind) return kept.of(slot)[kind];
+  return {
+    get: () => keep.getItem(key),
+    set: value => keep.setItem(key, value),
+    remove: () => keep.removeItem(key),
+  };
+}
 export function storage() {
   const app = appKeeps();
   return {
     app,
-    get: key => keep.getItem(key) ?? undefined,
-    has: key => keep.getItem(key) !== null,
-    set: (key, value) => keep.setItem(key, value),
-    delete: key => keep.removeItem(key),
+    get: key => at(key).get() ?? undefined,
+    has: key => at(key).get() !== null,
+    set: (key, value) => at(key).set(value),
+    delete: key => at(key).remove(),
     end() {
       app.end();
       if (globalThis.__shared) delete globalThis.__shared['my-claude.kept'];
@@ -30,7 +43,7 @@ export function storage() {
   };
 }
 
-const { keep } = await import('../../mod/kept.js');
+const { keep, kept } = await import('../../mod/kept.js');
 
 // A clock the test moves by hand, for a test file that asks for one (each file is a process
 // of its own): `Date.now()` stands still until `cx.elapse(ms)`.

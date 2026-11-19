@@ -13,7 +13,7 @@ import { setShared, shared, world } from './stubs/core.mjs';
 // register-core.mjs in that list is run before its `herdr` is in place. kept.js would
 // be given herdr.mjs's shared state, and this file reads core.mjs's.)
 const { appKeeps } = await import('./stubs/keeps.mjs');
-const { keep, keepTabRecord, opened, tabRecord, takeOver } =
+const { keep, kept, keepTabRecord, opened, tabRecord, takeOver } =
   await import('../mod/kept.js');
 
 const TABS = 'my-claude.tabs';
@@ -130,11 +130,11 @@ test('while the app only checks the mod (herdr-app check), nothing is read, writ
   copy.run(() => {
     takeOver();
     opened('s', cx, () => (started += 1));
-    keep.setItem('draft:s', 'typed during the check');
+    kept.of('s').draft.set('typed during the check');
     keep.setItem('quote:auto', 'on');
-    keep.removeItem('pastes:s');
+    kept.of('s').pastes.remove();
     keep.removeItem('quote:auto');
-    assert.equal(keep.getItem('draft:s'), null);
+    assert.equal(kept.of('s').draft.get(), null);
     assert.equal(keep.getItem('quote:auto'), null);
   });
   assert.equal(started, 1, 'the pane starts at once');
@@ -178,11 +178,11 @@ test("what is written while the conversation's files are still being read is the
   app.disk.files.set(draftFile(), 'kept at the last run');
   let started = 0;
   opened('s', cx, () => (started += 1));
-  keep.setItem('draft:s', 'written meanwhile');
+  kept.of('s').draft.set('written meanwhile');
   await app.settled();
   await turn();
   assert.equal(started, 1);
-  assert.equal(keep.getItem('draft:s'), 'written meanwhile');
+  assert.equal(kept.of('s').draft.get(), 'written meanwhile');
   assert.equal(app.file('draft-s'), 'written meanwhile');
 });
 
@@ -198,7 +198,7 @@ test("a text taken back while the conversation's files are slow to be read still
   copy.run(() => {
     opened('s', cx, () => {});
     // (Another pane of the conversation sends that draft: nothing is left of it.)
-    keep.setItem('draft:s', '');
+    kept.of('s').draft.set('');
   });
   await app.settled();
   await turn();
@@ -207,13 +207,13 @@ test("a text taken back while the conversation's files are slow to be read still
   app.copy().run(() => opened('s', cx, () => {}));
   await app.settled();
   await turn();
-  assert.equal(keep.getItem('draft:s'), '');
+  assert.equal(kept.of('s').draft.get(), '');
 });
 
 test('a draft that goes on changing for longer than a lost call is given is still written one write at a time', async () => {
   const seen = writesAtOnce();
-  keep.setItem('draft:s', 'one');
-  keep.setItem('draft:s', 'two');
+  kept.of('s').draft.set('one');
+  kept.of('s').draft.set('two');
   // The first write is on its way (the file read, then written); the clock goes on.
   world.now += 16000;
   await calls(3);
@@ -223,14 +223,14 @@ test('a draft that goes on changing for longer than a lost call is given is stil
     'the second write has begun'
   );
   // Sixteen seconds after the first write began, and none after this one did.
-  keep.setItem('draft:s', 'three');
+  kept.of('s').draft.set('three');
   await app.settled();
   assert.equal(app.file('draft-s'), 'three');
   assert.equal(seen.most, 1);
 });
 
 test('a file another window changed is read again and written over whole, with what this run last saw there until then', async () => {
-  keep.setItem('draft:s', 'mine');
+  kept.of('s').draft.set('mine');
   await app.settled();
   assert.deepEqual(
     app.disk.calls.map(([name]) => name),
@@ -238,7 +238,7 @@ test('a file another window changed is read again and written over whole, with w
   );
   // What this run wrote is what it saw there: not read again for the next write.
   app.disk.calls.length = 0;
-  keep.setItem('draft:s', 'mine, newer');
+  kept.of('s').draft.set('mine, newer');
   await app.settled();
   assert.deepEqual(
     app.disk.calls.map(([name]) => name),
@@ -246,7 +246,7 @@ test('a file another window changed is read again and written over whole, with w
   );
   app.disk.files.set(draftFile(), "another window's");
   app.disk.calls.length = 0;
-  keep.setItem('draft:s', 'mine, newest');
+  kept.of('s').draft.set('mine, newest');
   await app.settled();
   assert.equal(app.file('draft-s'), 'mine, newest');
   // Refused, read, written: the whole file put in place, never written in place.

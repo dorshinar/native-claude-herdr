@@ -24,7 +24,7 @@ import {
   terminalOnly,
 } from './commands.js';
 import { promptsWith } from './find.js';
-import { keep } from './kept.js';
+import { kept } from './kept.js';
 import { types } from './keyboard.js';
 import { baseName, joined, modelName, oneLine, plural, tokens } from './format.js';
 import {
@@ -125,6 +125,7 @@ export class Composer {
     this.sending = 0; // messages on their way to the daemon
     this.keptSeq = 0; // the number of the last message kept beside the draft while on its way
     this.unsentKept = null; // those messages, by their number (`keepUnsent`; made with the first)
+    this.aside = null; // messages a pane before this one left on their way, read too late for the start: they wait for an empty box (`late`)
     this.sent = []; // what was sent from here, newest first: the prompts to walk back through
     // The list over the box (commands, files or earlier prompts): its pick, its window
     // of rows, and which one Esc closed. One for all three: `menu` says which is on.
@@ -148,14 +149,14 @@ export class Composer {
 
   init(cx) {
     let draft =
-      (!checking() && keep.getItem(`draft:${this.v.slot}`)) || '';
+      (!checking() && this.keeps.draft.get()) || '';
     // Messages that were on their way when the pane before this one closed (`keepUnsent`):
     // their words are the draft again, above what was typed since.
     const left = this.leftUnsent();
     if (left.length) {
       draft = [...left.map(m => m.text), draft].filter(Boolean).join('\n');
-      keep.setItem(`draft:${this.v.slot}`, draft);
-      keep.removeItem(`sending:${this.v.slot}`);
+      this.keeps.draft.set(draft);
+      this.keeps.sending.remove();
     }
     this.input = TextareaState.new({
       placeholder: 'Ask Claude…',
@@ -171,7 +172,7 @@ export class Composer {
     try {
       if (!checking())
         this.pastes = new Map(
-          JSON.parse(keep.getItem(`pastes:${this.v.slot}`) ?? '[]')
+          JSON.parse(this.keeps.pastes.get() ?? '[]')
         );
     } catch {
       this.pastes = new Map();
@@ -217,20 +218,64 @@ export class Composer {
     this.unsentKept ??= new Map();
     if (kept) this.unsentKept.set(id, kept);
     else this.unsentKept.delete(id);
-    const key = `sending:${this.v.slot}`;
-    if (this.unsentKept.size) keep.setItem(key, JSON.stringify([...this.unsentKept.values()]));
-    else keep.removeItem(key);
+    if (this.unsentKept.size) this.keeps.sending.set(JSON.stringify([...this.unsentKept.values()]));
+    else this.keeps.sending.remove();
   }
 
   // What a pane before this one left there: [{ text, uuid?, files: [{ path, there?, show? }] }].
-  leftUnsent() {
+  leftUnsent(found = this.keeps.sending.get()) {
     if (checking()) return [];
     try {
-      const left = JSON.parse(keep.getItem(`sending:${this.v.slot}`) ?? '[]');
+      const left = JSON.parse(found ?? '[]');
       return Array.isArray(left) ? left.filter(m => m && typeof m.text === 'string') : [];
     } catch {
       return [];
     }
+  }
+
+  // The pane started with nothing kept (no read of its files was answered in time:
+  // kept.js `opened`), and an answer came after all. `found`: what was kept then
+  // ({ draft, pastes, sending }). Where the box is still empty it is as at a start:
+  // the draft, and above it the messages that were on their way. Where the person has
+  // typed since, the box is theirs: the draft that was kept gives way to it, but a
+  // message that was on its way is in no other place. It stays in its file beside the
+  // pane's own (under a name no send has), a line says so, and it comes to the box
+  // when that is empty.
+  late(found, cx) {
+    const left = this.leftUnsent(found.sending);
+    const empty = !this.text();
+    if (empty && found.draft) {
+      try {
+        if (!this.pastes.size) this.pastes = new Map(JSON.parse(found.pastes ?? '[]'));
+      } catch {
+        this.pastes = new Map();
+      }
+      this.pasteSeq = Math.max(this.pasteSeq, 0, ...this.pastes.keys());
+      this.setText(found.draft, cx);
+    }
+    if (!left.length) return;
+    left.forEach((message, i) => this.keepUnsent(`late-${i}`, message));
+    this.aside = left;
+    if (empty) return this.takeAside(cx);
+    this.v.errorWhile(
+      'A message was on its way when the pane closed. It is kept, and comes back when the box is empty.',
+      () => Boolean(this.aside)
+    );
+  }
+
+  // The box is empty (or was, when the files answered): what waited aside is the draft
+  // now, above what is there, and said as at a start.
+  takeAside(cx) {
+    const left = this.aside;
+    if (!left) return;
+    this.aside = null;
+    const had = this.text();
+    this.setText([...left.map(m => m.text), had].filter(Boolean).join('\n'), cx);
+    // The draft at once, then out of the other file: never in neither.
+    this.draftDirty = true;
+    this.saveDraft();
+    left.forEach((_, i) => this.keepUnsent(`late-${i}`, null));
+    this.takeLeft(left, cx);
   }
 
   // Nobody knows whether they arrived. Their files are attached again; sent again as they
@@ -264,6 +309,12 @@ export class Composer {
 
   get session() {
     return this.v.session;
+  }
+
+  // What outlives the box: its draft, what was pasted into it, a message on its way
+  // (kept.js), by the conversation's name.
+  get keeps() {
+    return kept.of(this.v.slot);
   }
 
   focus() {
@@ -322,6 +373,13 @@ export class Composer {
       this.typed = [this.typed[1], text];
     }
     this.draftDirty = true; // saved by the pane's clock, not at every key
+    // (Not within this change: it may be the clearing of a message that is being sent.)
+    if (this.aside && !text)
+      cx.timer.after(0, cx => {
+        if (this.text()) return;
+        this.takeAside(cx);
+        cx.notify();
+      });
     const hadError = Boolean(this.error);
     this.error = null;
     this.v.errorPassed(cx); // a line over the box that spoke of a text no longer in it
@@ -365,14 +423,14 @@ export class Composer {
   saveDraft() {
     if (!this.draftDirty || checking()) return;
     this.draftDirty = false;
-    keep.setItem(`draft:${this.v.slot}`, this.input.value());
+    this.keeps.draft.set(this.input.value());
   }
 
   savePastes() {
     if (checking()) return;
     if (this.pastes.size)
-      keep.setItem(`pastes:${this.v.slot}`, JSON.stringify([...this.pastes]));
-    else keep.removeItem(`pastes:${this.v.slot}`);
+      this.keeps.pastes.set(JSON.stringify([...this.pastes]));
+    else this.keeps.pastes.remove();
   }
 
   setText(text, cx, cursor) {

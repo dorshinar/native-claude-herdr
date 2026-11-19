@@ -36,11 +36,11 @@ import {
 } from 'herdr';
 
 import { Agent, Caretaker } from './agent.js';
-import { byAge, layoutOf, standIns } from './agentlists.js';
+import { byAge, daemonsSay, layoutOf, standIns } from './agentlists.js';
 import { Asks, askCard } from './asks.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
 import { Composer } from './composer.js';
-import { keepTabRecord, opened, tabRecord, takeOver } from './kept.js';
+import { keepTabRecord, leaving, opened, sweep as sweepKept, tabRecord, takeOver } from './kept.js';
 import { Keyboard, openPanes, types } from './keyboard.js';
 import {
   bringRow,
@@ -104,6 +104,21 @@ const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
 // How far into its life a pane opened without props still waits for the app's list of
 // terminals before it makes up a conversation for a tab nothing is kept of (`early`).
 const LISTS_MS = 5000;
+// A pane opened without props looks for its tab this long after a frame drew it
+// (`lookSoon`). While the app names no tab at all, it asks for its next frame at once
+// for a second (the app's first moments), then each second for half a minute, then
+// every five.
+const LOOK_MS = 120;
+// How far into a pane's life the files nobody uses any more are looked for (kept.js
+// `sweep`, once per run of the app): the app's lists of tabs and terminals are in by then.
+const SWEEP_AFTER_MS = 60000;
+// When a closing pane looks whether it is still in the app's list (`leaves`), ms into
+// the call. Several times: the app ends the copy a quarter of a second in, and its
+// timers come late meanwhile (seen: those of 20 to 100 ms at 117, those of 130 to 200
+// at 230; a pane closed by hand was out of the list after 5 ms).
+const LEFT_LOOKS = [0, 60, 120, 200];
+const UNNAMED_QUICK_MS = 1000;
+const UNNAMED_SLOW_MS = 31000;
 
 // Pictures pasted, dropped or fetched for drawing are copies under the app's home: the ones
 // older than two weeks go (one a conversation still shows is read again). Once per run
@@ -160,6 +175,10 @@ export default class MyClaude extends View {
     this.madeAt = Date.now(); // when this copy was made (`early`)
     this.seenAt = 0; // when a pane that has not started was last drawn (`seen`)
     this.seenTab = null; // …and the tab it took for its own in that frame
+    this.began = false; // it knows who it is, and what is kept for it is being read (`begin`): it looks no more
+    this.lookDue = null; // the look a frame asked for, until it comes (`lookSoon`)
+    this.askDue = null; // the frame it will ask for later, while the app names no tab (`lookNow`)
+    this.unnamedAt = 0; // since when its looks find no tab named (0: the last one found one)
     this.tabGuess = null; // the tab a pane with a slot of its own may be in, to be seen twice: { tab, at }
     this.copies = null; // how many panes of the mod the app had at the clock's last look
     // -- how the conversation is drawn
@@ -234,41 +253,74 @@ export default class MyClaude extends View {
     else {
       // A pane opened without props is known by its tab, and it can only tell which tab
       // that is while it is on screen: a copy that is not shown (another tab, or every
-      // copy after the mod's files were saved) waits for its first frame. Once it knows,
-      // the looking ends.
-      // While it waits it has its clock all the same, drawn or not: it speaks for the
+      // copy after the mod's files were saved) waits for its first frame, and looks a
+      // moment after each frame until it knows (`lookSoon`).
+      // While it waits it has a clock all the same, drawn or not: it speaks for the
       // stand-ins of panes that do not run (agent.js `Caretaker`), until it runs itself.
       this.care = new Caretaker();
       const tend = cx.timer.every(1000, () => (this.care ? this.care.tick() : tend.cancel()));
-      const look = cx.timer.every(120, cx => {
-        if (this.ready || !this.seen || Date.now() - this.seen > 400) return;
-        // Another tab is shown by now than at the frame (two quick tab keys after the app
-        // started, or the app's word on the shown tab was a moment old): that one is
-        // not this pane's, and its conversation not this pane's to take. It asks to be
-        // drawn again, which happens only where it is shown.
-        // Nor does it begin in a tab the app does not name yet ("none": no space is
-        // listed in the app's first moments; the conversation made up then was kept
-        // under that, and the pane stayed with it), or before the tab's stand-in can
-        // have said which conversation the pane has (`early`): another frame, and
-        // another look, for as long as that takes.
-        const tab = this.tabNow();
-        if (tab !== this.seenTab || tab === 'none' || this.early(tab)) {
-          this.seen = 0;
-          return void cx.notify();
-        }
-        this.begin(this.identity(given), cx);
-        look.cancel();
-      });
     }
+  }
+
+  // A frame drew a pane that does not know its tab yet: it looks a moment later. Only
+  // then: a copy that is never drawn has nothing to look at, and no clock that wakes it
+  // for it (a clock of its own ran 8 times a second in every such copy, for as long as
+  // the app did).
+  lookSoon(cx) {
+    if (this.began || this.lookDue) return;
+    this.lookDue = cx.timer.after(LOOK_MS, cx => {
+      this.lookDue = null;
+      this.lookNow(cx);
+    });
+  }
+
+  lookNow(cx) {
+    if (this.began) return;
+    // (A look that came late, under load: the frame is too old to go by. Another.)
+    if (!this.seen || Date.now() - this.seen > 400) return void cx.notify();
+    // Another tab is shown by now than at the frame (two quick tab keys after the app
+    // started, or the app's word on the shown tab was a moment old): that one is
+    // not this pane's, and its conversation not this pane's to take. It asks to be
+    // drawn again, which happens only where it is shown.
+    // Nor does it begin in a tab the app does not name yet ("none": no space is
+    // listed in the app's first moments; the conversation made up then was kept
+    // under that, and the pane stayed with it), or before the tab's stand-in can
+    // have said which conversation the pane has (`early`): another frame, and
+    // another look, for as long as that takes.
+    const tab = this.tabNow();
+    if (tab === this.seenTab && tab !== 'none' && !this.early(tab))
+      return this.begin(this.identity(this.p), cx);
+    this.seen = 0;
+    this.unnamedAt = tab === 'none' ? this.unnamedAt || Date.now() : 0;
+    const unnamed = this.unnamedAt ? Date.now() - this.unnamedAt : 0;
+    if (unnamed < UNNAMED_QUICK_MS) return void cx.notify();
+    // No tab is named for longer than the app's first moments: it asks less often (a
+    // frame every 120 ms, with no end, for nothing). A frame the app draws for reasons
+    // of its own is still looked at 120 ms later: the pane waits no longer for it.
+    if (this.askDue) return;
+    const wait = unnamed < UNNAMED_SLOW_MS ? 1000 : 5000;
+    this.askDue = cx.timer.after(wait, cx => {
+      this.askDue = null;
+      cx.notify();
+    });
   }
 
   // What is kept for the pane's conversation (its draft, what was pasted into it, a
   // message that was on its way: kept.js) is read first: the box is made with it.
   begin(p, cx) {
-    opened(slotName(p.slot), cx, cx => {
+    this.began = true;
+    const start = cx => {
       this.start(p, cx);
       cx.notify();
+    };
+    // (An answer that comes after the pane started without it: composer.js `late`.)
+    opened(slotName(p.slot), cx, start, (cx, found) => {
+      this.composer?.late(found, cx);
+      cx.notify();
     });
+    // What no conversation uses any more goes, but not the files of one whose daemon
+    // is listed among the app's terminals.
+    if (!p.fixture) cx.timer.after(SWEEP_AFTER_MS, () => void sweepKept(() => daemonsSay().keys()));
   }
 
   start(p, cx) {
@@ -555,6 +607,7 @@ export default class MyClaude extends View {
     // A closed pane says nothing: its word must not stay behind as "working".
     this.published = undefined;
     this.publish(null);
+    const left = this.leaves(cx);
     const gone = this.agent.close(cx);
     try {
       // Never wake a daemon just to tell it nobody is looking.
@@ -563,6 +616,34 @@ export default class MyClaude extends View {
       // The daemon stops itself when nobody reads its log.
     }
     await gone;
+    await left;
+  }
+
+  // What is kept for the conversation's box (kept.js) goes with a pane the person
+  // closes, and stays when it is the app that quits: the app closes its panes then too.
+  // A pane that is closed leaves the app's list a moment into the call, the panes of an
+  // app that quits stay listed (LOG.md; the stand-in goes by the same look: agent.js
+  // `close`). The pane finds itself in the list by its own name where it knows it, else
+  // by its tab: no pane of the mod is left there. One that knows neither keeps its
+  // files, as does one whose tab still has a pane of the mod. The files go at the
+  // first look that finds the pane gone: what is asked of the app late in a close does
+  // not land. (Nor does anything a pane asks while the app quits: seen.)
+  leaves(cx) {
+    const forget = leaving(this.slot);
+    const pane = this.agent.paneId ?? this.keyboard.paneId;
+    const tab = this.p.tab && this.p.tab !== 'none' ? this.p.tab : null;
+    if (!forget || (!pane && !tab)) return null;
+    return new Promise(resolve => {
+      // (Found gone at one look, it is gone at the next: removing again removes nothing.)
+      const look = last => () => {
+        const all = panes();
+        const gone = pane
+          ? !all.some(x => x.pane === pane)
+          : !all.some(x => x.mod === MOD && x.tab === tab);
+        if (gone || last) resolve(gone ? forget() : null);
+      };
+      LEFT_LOOKS.forEach((ms, i) => cx.timer.after(ms, look(i === LEFT_LOOKS.length - 1)));
+    });
   }
 
   async loadFixture(path, cx) {
@@ -1155,7 +1236,9 @@ export default class MyClaude extends View {
       queue: s.queue.length,
       error: this.error,
       linkError: this.session.error,
-      box: this.composer.text(),
+      // (How long, never the text: a draft is the person's own, and this file is read
+      // by other programs.)
+      box: this.composer.text().length,
       files: this.composer.files.map(f => ({
         name: f.name,
         error: f.error,
@@ -2405,6 +2488,7 @@ export default class MyClaude extends View {
     this.lastRender = Date.now();
     if (!this.ready) {
       this.seen = Date.now();
+      this.lookSoon(cx);
       return v_flex()
         .id('mc-starting')
         .size_full()

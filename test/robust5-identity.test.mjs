@@ -28,7 +28,7 @@ const STAND_IN = {
   labels: { 'my-claude.agent': 'pB', 'my-claude.slot': 'p0123456789ab' },
 };
 
-test('5R4a: while the app lists no space the pane does not begin: nothing is made up or kept under "none", it asks for a frame each time, and when its tab is listed it has that tab\'s conversation', async () => {
+test('5R4a: while the app lists no space the pane does not begin: nothing is made up or kept under "none", it goes on asking for frames, and when its tab is listed it has that tab\'s conversation', async () => {
   const app = world();
   try {
     keepTabRecord('A', { slot: 'p00000000kept', cwd: '/w', machine: null });
@@ -39,8 +39,9 @@ test('5R4a: while the app lists no space the pane does not begin: nothing is mad
     for (let frame = 0; frame < 500; frame += 1) await a.frame();
     assert.equal(a.v.ready, false);
     assert.deepEqual(told(), ['A'], 'nothing kept under "none"');
+    // (Less and less often: 5X1, test/kept8-look.test.mjs.)
     assert.ok(
-      a.cx.notified - asked >= 400,
+      a.cx.notified - asked >= 40,
       'it asks to be drawn again while it waits'
     );
 

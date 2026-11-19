@@ -204,3 +204,48 @@ test("a pane with a slot of its own that took another pane's tab for its own fin
   assert.equal(world.children(other.tab).length, 2);
   assert.equal(world.children(p.tab).length, 2);
 });
+
+// 4W7: what /status shows in its row "Herdr agent" is the pane's `error` and the
+// switch's `why`. The words of the code ("stand-in", "daemon") stay in the code.
+test('what reaches /status says it in the words of the screen', async () => {
+  const p = pane(null, 1);
+  // Its terminal cannot be started.
+  const hc = world.hc;
+  world.hc = async args =>
+    args[0] === 'run'
+      ? { code: 1, stdout: '', stderr: 'no terminals left' }
+      : hc.call(world, args);
+  await world.advance(1000);
+  assert.equal(
+    p.agent.error,
+    'could not start the terminal that stands for this pane: no terminals left'
+  );
+  world.hc = hc;
+  await world.advance(10000);
+  assert.equal(p.agent.error, null);
+  // It does not take what it is told.
+  world.feedFails = true;
+  p.view.status = 'working';
+  await world.advance(2000);
+  assert.equal(
+    p.agent.error,
+    'the terminal that stands for this pane did not take its lines (1)'
+  );
+  // And no text in these modules that is not a comment has the code's words in it.
+  for (const name of [
+    'agent.js',
+    'agentabsent.js',
+    'agentkeys.js',
+    'agentlists.js',
+    'agentswitch.js',
+  ]) {
+    const texts = readFileSync(new URL(`../mod/${name}`, import.meta.url), 'utf8')
+      .split('\n')
+      .filter(line => !line.trim().startsWith('//'))
+      .map(line => line.replace(/\s\/\/ .*$/, ''))
+      .join('\n')
+      .match(/'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|"(?:[^"\\\n]|\\.)*"/g);
+    for (const text of texts ?? [])
+      assert.doesNotMatch(text, /stand-in|daemon/i, `${name}: ${text}`);
+  }
+});

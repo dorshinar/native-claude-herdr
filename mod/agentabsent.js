@@ -101,7 +101,7 @@ async function daemonSays(agent, claude, slot, machine) {
     await agent.guard(
       bridge(claude, ['status', slot], 20000),
       24000,
-      'asking the daemon'
+      "asking the pane's helper"
     )
   );
   const meta = got.meta ?? {};

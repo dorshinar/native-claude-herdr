@@ -85,7 +85,10 @@ const SURE = 10000; // unreadable: the machine answered all this time, and the a
 const CURE = 20000; // the block is out: the layout reads again within this, or it was not the block
 const STAYED = 60000; // a stand-in the app has shown this long has come to stay
 const MOVE_EVERY = 60000; // how often a stand-in's block may be moved to the tab's other end
-// Why no block is written (and so no stand-in started), as /status says it:
+// What fails is told in /status ("Herdr agent: not listed: …"), in the screen's words:
+// there the stand-in is the terminal that stands for this pane.
+const ITS_TERMINAL = 'the terminal that stands for this pane';
+// Why no block is written (and so no stand-in started):
 const NOT_READY = 'the layout is not ready';
 const UNEXPECTED = 'the tab is not in the layout document as expected';
 
@@ -532,7 +535,7 @@ export class Agent {
         // core started anew, or the pane was moved): the agent would be listed there.
         // This stand-in ends, the app takes that block out, and the next one is put here.
         await this.end(address);
-        throw new Error('the stand-in was shown in another tab');
+        throw new Error(`${ITS_TERMINAL} was shown in another tab`);
       }
       try {
         const placed = await this.placeBlock(doc, this.at, terminal);
@@ -814,7 +817,7 @@ export class Agent {
     }
     if (result.code !== 0 || !address)
       throw new Error(
-        `could not start the pane's stand-in: ${(result.stderr || result.stdout).trim().split('\n').pop()}`
+        `could not start ${ITS_TERMINAL}: ${(result.stderr || result.stdout).trim().split('\n').pop()}`
       );
     return named(machine, address);
   }
@@ -828,7 +831,7 @@ export class Agent {
         timeout: 8000,
       }),
       12000,
-      'telling the stand-in'
+      `telling ${ITS_TERMINAL}`
     );
   }
 
@@ -845,7 +848,7 @@ export class Agent {
         this.seen = false;
         await this.end(deaf);
       }
-      throw new Error(`the stand-in did not take its lines (${result.code})`);
+      throw new Error(`${ITS_TERMINAL} did not take its lines (${result.code})`);
     }
     this.heard(said);
   }

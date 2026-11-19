@@ -113,6 +113,7 @@ export default class MyClaude extends View {
     this.rows = new Rows(this, BUDGET_MS); // the rows' own views
     this.cache = new Map();
     this.tall = new Map(); // how tall the layout made a page of a long block (transcript.js `inPages`)
+    this.pictures = new Map(); // what is known of each picture on Claude's machine, by its path (`imagePath`)
     this.copied = null;
     this.pos = new Scroll(); // which rows are drawn and whether the view follows the end
     this.scroll = ScrollHandle.new();
@@ -1298,29 +1299,40 @@ export default class MyClaude extends View {
     openSheet(this, 'file', { path: abs, line: line ?? null }, cx);
   }
 
-  // Where a message's picture can be drawn from: its copy in the app's home.
+  // Where a picture can be drawn from: its copy in the app's home.
+  // What is known of one (its copy, a read on its way, how often that failed) is kept
+  // here by its path, not on `img`: a tool's result names its pictures anew at every
+  // frame (tools.js `resultImages`), and each frame then started a read of its own,
+  // whose answer asked for the next frame, without end and without ever drawing it.
   imagePath(img) {
     if (!img) return null;
     if (img.local) return img.local;
-    if (!img.path || img.failed || this.p.fixture) return null;
+    if (!img.path || this.p.fixture) return null;
+    let known = this.pictures.get(img.path);
+    if (!known) this.pictures.set(img.path, (known = { local: null, fetching: false, tries: 0, after: 0 }));
+    if (known.local) return known.local;
     // (Never from a row's own view: what its call starts ends with the view.)
-    if (!img.fetching && !this.rows.inView) {
-      // Under the session's deadline: a read the app dropped would leave the picture
-      // "on its way" for good. One that failed is tried again at a later frame, twice.
-      img.fetching = this.session
-        .guard(fetchBlob(this.session.machine, img.path), 70000, 'reading a picture')
-        .then(
-          local => {
-            img.local = local;
-            this.refreshSoon();
-          },
-          () => {
-            img.tries = (img.tries ?? 0) + 1;
-            if (img.tries >= 3) img.failed = true;
-            else img.fetching = null;
-          }
-        );
-    }
+    if (known.fetching || known.tries >= 3 || Date.now() < known.after || this.rows.inView)
+      return null;
+    // Under the session's deadline: a read the app dropped would leave the picture
+    // "on its way" for good. One that failed is tried again at a frame a while later,
+    // twice: three reads of a picture that is gone, however many frames are drawn.
+    known.fetching = true;
+    this.session
+      .guard(fetchBlob(this.session.machine, img.path), 70000, 'reading a picture')
+      .then(
+        local => {
+          known.local = local;
+          this.refreshSoon();
+        },
+        () => {
+          known.tries += 1;
+          known.after = Date.now() + 5000 * known.tries;
+        }
+      )
+      .then(() => {
+        known.fetching = false;
+      });
     return null;
   }
 

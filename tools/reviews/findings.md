@@ -605,3 +605,6 @@ Found by 3Z3: between two queued turns the daemon said idle to `status` and herd
 Facts (2.1.328): between queued turns come result, completed, started (14 ms), init, status (47 ms), and no session_state_changed until the final idle; a stopped turn: the "[Request interrupted by user]" message, then result error_during_execution, cancelled, idle; a headless session's file has no `system` entries and writes no history.jsonl (the turn ends are read from the old log at a start-over).
 To tell Dor (small): this fixer read another slot's log once for a timing, one of its tests read ~/.claude/plugins/known_marketplaces.json once before it was fixed, and its probe added /tmp/mc-daemon5 to the pane's shared trusted.json.
 
+## Asked by Dor (2026-11-19, later): builder feat3
+[ ] DOR-5 quote-reply to part of a message: select text, a small Quote button, the text goes into the box as a markdown quote ("> …"), as his terminal mod ~/.claude/mods/quote-selection does (/quote, and typing with a selection quotes it first). The kit's selectable text view has no selection API: to be probed (window.dispatch_action of a copy, the clipboard)
+

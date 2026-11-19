@@ -2131,7 +2131,11 @@ export default class MyClaude extends View {
                     .text_size(SIZE.tiny)
                     .text_color(t.muted)
                     .hover(st => st.text_color(t.foreground))
+                    // (The button floats over the rows: what is under it does not hear
+                    // the click. A "Show later" line there turned the page instead.)
+                    .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
                     .on_click((_e, cx) => {
+                      cx.stop_propagation();
                       this.sticky();
                       cx.notify();
                     })

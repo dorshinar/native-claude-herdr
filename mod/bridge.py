@@ -1619,6 +1619,14 @@ def standing(kind, d, asked):
     return None
 
 
+def about(line):
+    """What a line that says how the session stands is about: one usage limit (the five
+    hours', the week's), or the goal. The last line on each is kept (Daemon.said)."""
+    if line.get("type") == "rate_limit_event":
+        return "limit", (line.get("rate_limit_info") or line).get("rateLimitType")
+    return line.get("type"), None
+
+
 def turns_in(path, most=600):
     """The turns' ends a log has, each with the conversation's message it came after:
     [(uuid, result, when)], oldest first. How a turn ended (how long it took, what it
@@ -2523,7 +2531,7 @@ class Daemon:
             if uuid in after:
                 put("c", data, t=t)
         stands = dict(self.log.stands)
-        if self.said_since_model and stands.pop("set_model, answered", None) and "spawn" in stands:
+        if self.said_since_model and "spawn" in stands and stands.pop("set_model, answered", None):
             # A model the person chose, and an answer written since. Behind the history
             # the choice would read as the newer word of the two, and the box named the
             # session's model though another had written the last answer (a fallback for
@@ -2811,10 +2819,7 @@ class Daemon:
             del self.turns[:-600]
         elif t in ("rate_limit_event", "active_goal"):
             # The last word on that limit, or on the goal: the one before is taken out.
-            about = (msg.get("rate_limit_info") or msg).get("rateLimitType") if t == "rate_limit_event" else None
-            self.said = [one for one in self.said if not (one[1].get("type") == t and
-                                                          (t != "rate_limit_event" or (one[1].get("rate_limit_info") or one[1]).get("rateLimitType") == about))]
-            self.said.append((self.last_said, msg, at))
+            self.said = [one for one in self.said if about(one[1]) != about(msg)] + [(self.last_said, msg, at)]
         if t == "control_request":
             name = (msg.get("request") or {}).get("tool_name")
             self.report("blocked", "question" if name == "AskUserQuestion" else "permission")

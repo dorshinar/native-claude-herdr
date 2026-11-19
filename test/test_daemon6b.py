@@ -108,6 +108,62 @@ class WhoIsCallingFromAnotherPane(unittest.TestCase):
         self.assertFalse(self.d.from_claude(conn))
 
 
+class TheFamilyRule(unittest.TestCase):
+    """Who is refused, told from the parents alone (the processes are made up): a pane's
+    daemon or a Claude Code as a daemon starts it among the caller's parents, unless
+    this daemon has that parent itself."""
+
+    LINES = {
+        10: ["/somewhere/bin/herdr-core", "serve"],
+        20: ["python3", "-I", *A_DAEMON],  # another pane's daemon
+        21: ["/somewhere/bin/claude", *CLAUDE_CODE],  # its Claude Code
+        22: ["/bin/zsh", "-c", "python3 send.py"],
+        30: ["python3", "-I", "/somewhere/my-claude/bridge_0123456789abcdef.py", "serve", "an-outer-pane"],
+        31: ["/somewhere/bin/claude", *CLAUDE_CODE],  # the outer pane's Claude Code
+    }
+
+    def refused(self, callers, own, ps=False):
+        """Whether a caller with these parents is refused by a daemon with those. `ps`:
+        on a machine without /proc, where one `ps` says every process's parent."""
+        table = {500: callers[0], os.getpid(): own[0]}
+        for chain in (callers, own):
+            table.update(zip(chain, chain[1:]))
+        real = os.path.exists
+
+        def parents():
+            self.asked.append("ps")
+            return dict(table)
+
+        with mock.patch.object(bridge, "peer_pid", lambda conn: 500), mock.patch.object(bridge, "peer_handle", lambda conn: None), \
+                mock.patch.object(bridge, "arguments_of", lambda pid, unknown=(): list(self.LINES.get(pid, []))), \
+                mock.patch.object(bridge, "parent_pid", table.get), mock.patch.object(bridge, "ps_parents", parents), \
+                mock.patch.object(bridge.os.path, "exists", lambda path: (not ps) if path == "/proc/self/stat" else real(path)):
+            return self.d.from_claude(None)
+
+    def setUp(self):
+        self.asked = []
+        self.d = tb.a_daemon("d6s4r-%d" % os.getpid())
+        self.addCleanup(self.d.lock.close)
+
+    def test_who_is_refused(self):
+        for callers, own, refused, why in (
+                ([10, 1], [10, 1], False, "the pane's own sender"),
+                ([22, 10, 1], [10, 1], False, "the same through a shell"),
+                ([20, 10, 1], [10, 1], True, 'a "!" command of another pane'),
+                ([22, 21, 20, 10, 1], [10, 1], True, "a command of another pane's Claude Code"),
+                ([22, 21, 1], [10, 1], True, "a command of a Claude Code whose daemon is gone"),
+                ([10, 30, 1], [10, 30, 1], False, "a sender of a Herdr that was started from inside a pane"),
+                ([22, 31, 30, 1], [10, 30, 1], True, "a command of the Claude Code of that outer pane"),
+                ([22, 20, 10, 30, 1], [10, 30, 1], True, "what another pane of that inner Herdr ran"),
+                ([22, 31, 30, 1], [22, 31, 30, 1], False, "a daemon that the outer Claude Code runs itself, asked by it")):
+            self.assertEqual(self.refused(callers, own), refused, why)
+            self.assertEqual(self.refused(callers, own, ps=True), refused, why + " (ps)")
+        # Where `ps` is asked for the parents, it is asked once for a caller.
+        self.asked.clear()
+        self.refused([22, 21, 20, 10, 1], [10, 1], ps=True)
+        self.assertEqual(self.asked, ["ps"])
+
+
 # A pane's daemon in a process of its own, for the test below: it takes so many callers on
 # the socket it is told and says of each, by the letter it sent, whether it is refused.
 # Arguments: the mod folder, the slot, the socket's path, how many callers.

@@ -186,7 +186,9 @@ export async function sendTo(machine, slot, cmd, { timeout = 30000, waitSock = 0
   try {
     return JSON.parse(result.stdout);
   } catch {
-    throw new Error(`the pane's helper answered something unexpected: ${result.stdout.slice(0, 200)}`);
+    throw new Error(
+      `the pane's helper answered something unexpected: ${result.stdout.slice(0, 200)}`
+    );
   }
 }
 
@@ -346,7 +348,8 @@ export function whyNot(got) {
 // A command that starts something else in the pane and leaves the conversation it has
 // alone: a new one (/clear, /worktree), another one (/resume), a copy (/fork). With no
 // word on `resume` the daemon goes on with the conversation it has.
-const startsAnother = cmd => cmd.op === 'restart' && ((cmd.resume ?? true) !== true || cmd.fork === true);
+const startsAnother = cmd =>
+  cmd.op === 'restart' && ((cmd.resume ?? true) !== true || cmd.fork === true);
 
 // What a slot says of itself when its conversation went on in a terminal (`Session.status`):
 // no daemon, and the note of where it went (the daemon's own at its end, or `handed`'s

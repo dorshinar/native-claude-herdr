@@ -69,6 +69,9 @@ class SendNow(unittest.TestCase):
         # Request and answer are in the log, for every pane of the conversation.
         asked = [e for e in logged(d, "control_request", "u") if e["request"].get("send_now")]
         self.assertEqual([e["request"] for e in asked], [{"subtype": "interrupt", "send_now": True, "message_uuid": "t2"}])
+        # (The answer's line is written by the thread that reads Claude Code, after it
+        # gave the answer to the command that waited: a moment later on a busy machine.)
+        self.assertTrue(tb.until(lambda: tb.answers_in_log(d, asked[0]["request_id"])))
         self.assertEqual([e["response"]["response"]["send_now"] for e in tb.answers_in_log(d, asked[0]["request_id"])
                           for e in [e["d"]]], ["delivering"])
 

@@ -359,7 +359,7 @@ test('cost: an agent that ended, read back with its steps, costs the same', () =
 
 // -- "Show in conversation" ------------------------------------------------------------------------
 
-test("show: the agent's row comes to the top of the view from far up the conversation, unfolded", () => {
+test("show: the agent's row comes to the top of the view from far up the conversation, as it is", () => {
   // A conversation of 160 rows: the agent is row 7, long out of the rows drawn.
   const { d, agent } = watching(steps().slice(0, 6), { rows: 160, at: 7 });
   assert.ok(!d.seen.names.includes('tool:ag'), 'not among the rows drawn');
@@ -367,7 +367,7 @@ test("show: the agent's row comes to the top of the view from far up the convers
   d.run(2000);
   assert.equal(d.v.sheet, null);
   assert.equal(d.first(), 'tool:ag');
-  assert.equal(d.v.open.get(ids.tool(d.v.key, agent)), true);
+  assert.equal(d.v.open.get(ids.tool(d.v.key, agent)), undefined, 'folded as it was');
   assert.equal(d.v.goal?.want ?? null, null, 'done with it');
   // The view is the person's from there: it does not go back to the end by itself…
   d.run(3000);
@@ -382,6 +382,15 @@ test("show: the agent's row comes to the top of the view from far up the convers
 test('show: a row already among the rows drawn comes to the top where it is', () => {
   const { d, agent } = watching(steps().slice(0, 6), { rows: 30, at: 20 });
   assert.ok(d.seen.names.includes('tool:ag'));
+  d.clickOn(`${d.v.key}-task-show`);
+  d.run(2000);
+  assert.equal(d.first(), 'tool:ag');
+  assert.equal(d.v.open.get(ids.tool(d.v.key, agent)), undefined);
+});
+
+test('show: a row the person had unfolded stays unfolded', () => {
+  const { d, agent } = watching(steps().slice(0, 6), { rows: 30, at: 20 });
+  d.v.open.set(ids.tool(d.v.key, agent), true);
   d.clickOn(`${d.v.key}-task-show`);
   d.run(2000);
   assert.equal(d.first(), 'tool:ag');
@@ -410,6 +419,6 @@ test('show: an agent started by an agent: the outer row comes into view, unfolde
   const outer = ids.tool(d.v.key, agent);
   assert.equal(d.v.open.get(outer), true);
   assert.equal(d.v.open.get(ids.steps(outer)), true, 'its earlier steps show');
-  assert.equal(d.v.open.get(ids.tool(d.v.key, inner)), true);
+  assert.equal(d.v.open.get(ids.tool(d.v.key, inner)), undefined, 'the inner one as it is');
   void CAPS;
 });

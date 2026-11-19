@@ -14,7 +14,7 @@ import { click, elements, given, ids, texts } from './stubs/tree.mjs';
 holdClock();
 
 const HINT = 'Text in the box, then Enter, denies with those words.';
-const SCROLLS = 'Not all of it shows: scroll the box (PgDn).';
+const SCROLLS = 'Not all of it shows: scroll the card (PgDn).';
 
 // A pane at a recorded card. `laid({ body, inner, card, under, view })` is the kit after a
 // layout: how tall the card's scrolling part, what is in it, the whole card, and the block
@@ -237,7 +237,9 @@ test('the questions of a card scroll in the room that is left; Answer and Skip s
   assert.equal(body.max, 69 + 584 - 40);
   pane.laid({ body: 280, inner: 280, card: 359, under: 471, view: 395 });
   assert.equal(pane.said().includes(SCROLLS), false);
-  // An option inside what scrolls is still picked by a click.
+  // An option inside what scrolls is still picked by a click (the card's first moment
+  // gone by: cards5-clicks.test.mjs).
+  cx.elapse(600);
   await click(pane.draw(), `${v.key}-q-${pane.ask.id}-0-1`, cx);
   await click(pane.draw(), `${v.key}-q-${pane.ask.id}-1-0`, cx);
   await click(pane.draw(), `${pane.card}-submit`, cx);

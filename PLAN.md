@@ -146,6 +146,15 @@ lenses are out on the merged code. Fixers work in worktrees and sandboxes of the
 5. For Dor, all at once when the loop is done (he asked to keep questions for the end):
    the ledger's "For Dor" and "to tell Dor" entries.
 
+Backup (asked by Dor, 2026-11-19): `tools/backup.sh` pushes a copy of the history to the
+private github.com/dorshinar/native-claude-herdr (main, never forced, and the agents'
+branches). The copy has one identity on every commit (Dor Shinar <dors718@gmail.com>;
+this repository's own commits up to that day carry the machine's default one) and leaves
+out the screenshots early commits carried under shots/. This repository has no remote on
+purpose: a plain `git push` would send the history as it is. Run it after every merge.
+New commits here are made under the personal identity (the repository's own git config).
+Names (the repository's, `my-claude`) are to be changed later, his word.
+
 Also from Dor's hands on it (2026-11-18): the key `cmd-shift-j` opens a native tab; a pane
 starts in the folder of the terminal he was in, in auto mode, on his settings' model;
 `my-spaces` shows the pane's status (applied on the Mac on his word). Things only he can

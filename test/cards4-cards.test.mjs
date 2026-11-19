@@ -465,7 +465,7 @@ function sentTo(pane, box) {
 const sends = pane =>
   elements(pane.v.asks.scroller)[0].calls.filter(([name]) => name === 'scroll_to_item').length;
 
-const SCROLL_LINE = 'Not all of it shows: scroll the box (PgDn).';
+const SCROLL_LINE = 'Not all of it shows: scroll the card (PgDn).';
 
 test('PgDn and PgUp move what a card holds while not all of it shows; at its end they are the conversation\'s keys again', async () => {
   for (const where of ['card', 'box']) {

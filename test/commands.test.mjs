@@ -104,7 +104,7 @@ const DOES = [
     [],
     [],
     null,
-    'Nothing was copied from the conversation. Select text in a message and copy it first.',
+    'Nothing was copied from the conversation. Select text in a message: that copies it.',
     null,
   ],
   ['/terminal', [], [], null, null, null],

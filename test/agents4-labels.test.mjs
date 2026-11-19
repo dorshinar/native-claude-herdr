@@ -90,7 +90,7 @@ test('nor a pane: the keyboard is not handed on by it, and a closing pane does n
   const cx = world.cx();
   const agent = new Agent(view, cx);
   world.focus = { pane: 'elsewhere', terminal: 't40' };
-  agent.frame(cx);
+  agent.keys.frame(cx);
   assert.deepEqual(world.ran, []);
   world.closePane(at.pane);
   const closing = agent.close(cx);

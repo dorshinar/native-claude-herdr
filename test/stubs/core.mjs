@@ -258,6 +258,9 @@ class World {
       },
       aloneOrFocused: () => view.alone ?? true,
       recordOf: tab => this.tabRecords.get(tab) ?? null,
+      tabIs: tab => {
+        view.p.tab = tab;
+      },
       session: { snapshotAt: 1, guard: promise => promise },
       report: () => ({
         status: view.status,

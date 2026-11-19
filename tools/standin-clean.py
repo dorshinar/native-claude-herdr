@@ -44,7 +44,8 @@ import time
 DOC = "herdr-app"
 OWN = "my-claude"
 LABEL = "my-claude.agent"
-WHY = "stand-in blocks taken out with tools/standin-clean.py"
+# Shown in a pane's /status, so in the screen's words.
+WHY = "the terminals that stand for Claude panes were taken out with tools/standin-clean.py"
 
 
 class Failed(Exception):

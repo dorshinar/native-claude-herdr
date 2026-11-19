@@ -24,23 +24,32 @@
 // - a drag that begins outside the kit's text (on a fenced block, beside the lines)
 //   still draws a selection in the text it passes, but the copy key copies nothing
 //   then: the keyboard went to the pane, not to the text. Only a press on the text
-//   itself begins a selection that can be copied.
+//   itself begins a selection that can be copied;
+// - the box keeps its own undo (Ctrl+Z; Cmd+Z on a Mac). `replace(text)` puts a text in
+//   place of the box's selection as one step of it, and the box says "change" for it once
+//   the call is over; `set_value` is no step: what it wrote cannot be taken back.
 //
-// So the pane cannot read a selection and cannot make the copy. What it can do: see
-// that a drag (or a double click) ended in a message, and read the clipboard. The
+// So the pane cannot read a selection, and the kit takes no order to copy one. What it
+// can do: see that a drag (or a double click) ended in a message, and read the
+// clipboard. And it can have the system press the copy key, as the person would (copy
+// on select, below): the selection is in the clipboard then, and stays there, as in
+// Claude Code's terminal. Where that cannot be done (not allowed, turned off), the
 // person copies the selection with the system's key; from then on the clipboard holds a
 // text that was not there when the drag ended and that the message says (`saidIn`):
 // that text is quoted by the button that comes up where the drag ended, by the key and
 // by /quote. A clipboard that did not change since the drag is never taken for the
-// selection, and nothing is quoted because a key was typed: a copy has other uses.
+// selection. While the button is offered (half a minute at most), the first text typed
+// into the box comes after the quote (`typing`): select, copy, type. Without the button
+// nothing is quoted because a key was typed: a copy has other uses.
 // What the pane's own Copy buttons copied is the conversation's as well.
 // One thing follows that the pane cannot mend: a text that is in the clipboard already
 // when it is selected and copied again leaves the clipboard as it was, and is not
 // offered a second time (the pane sees the clipboard, never the copy).
 import { h_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
-import { window as appWindow } from 'herdr';
+import { exec, window as appWindow } from 'herdr';
 
+import { modeOf } from './input.js';
 import { rowTexts } from './rowparts.js';
 import { SIZE, alpha, icon } from './ui.js';
 
@@ -155,13 +164,15 @@ export class Known {
 
   // The clipboard holds `clip` now: that text when it was copied from the conversation,
   // else null. The same text as when the selection ended was not copied since: it is
-  // never taken for the selection. (The message is read once per text.)
-  offer(clip) {
+  // never taken for the selection, unless the pane pressed the copy key for it itself
+  // (`made`: the same words selected twice leave the clipboard as it was). (The message
+  // is read once per text.)
+  offer(clip, made = false) {
     const text = typeof clip === 'string' ? clip : '';
     if (!text.trim()) return null;
     if (text === this.copy) return text;
     const sel = this.sel;
-    if (!sel || text === sel.base || text === sel.refused) return null;
+    if (!sel || text === sel.refused || (text === sel.base && !made)) return null;
     if (saidIn(text, sel.source())) {
       this.copy = text;
       return text;
@@ -173,21 +184,101 @@ export class Known {
 
 // -- in the pane -----------------------------------------------------------------------------------
 
-export const NOTHING =
-  'Nothing was copied from the conversation. Select text in a message and copy it first.';
+export const NOTHING = 'Nothing was copied from the conversation.';
+const isNothing = line => typeof line === 'string' && line.startsWith(NOTHING);
 const DRAG = 4; // px between press and release that make a drag
 const TICK = 250; // ms between two looks at the clipboard after a selection
-const LASTS = { hint: 8000, offer: 30000, said: 2500 }; // ms each stays by itself
+// ms each stays by itself. The button's is also how long after the copy a typed key
+// still quotes: a copy made for another window must not quote into a message begun
+// much later.
+const LASTS = { hint: 8000, offer: 30000, said: 2500 };
 const WAITS = 60000; // ms a selection's copy is waited for: the button comes after the hint went, too
 const LONG = 12; // a quote of more lines says how many it has: the box shows 14
 const SPAN = 60; // rows a selection is looked for in, at most
 const CHIP_H = 26;
-const WIDE = { hint: 190, offer: 96 }; // px, about: what keeps the chip inside the view
+const WIDE = { hint: 240, offer: 96 }; // px, about: what keeps the chip inside the view
 const SCROLLBAR = 16;
 
 // The system's copy key, as the person reads it.
 export const copyKey = () =>
   appWindow()?.platform === 'macos' ? 'Cmd+C' : 'Ctrl+C';
+
+// -- copy on select -----------------------------------------------------------------------------
+// When a selection ends in a message, the pane has the system press the copy key: the
+// app copies what is selected, as for the person's own key, and the Quote button comes
+// without it. On unless the person said /quote auto off (kept for every pane).
+
+const AUTO = 'quote:auto'; // in the mod's storage: 'off'
+const SETTLE = 150; // ms after the key before a clipboard that did not change is believed
+// Why the key could not be sent. It is not tried at every selection after that: only
+// after /quote auto, or when the app starts again.
+let cannot = null;
+let sending = false; // one key at a time, whichever pane asks
+
+export const COPY_SCRIPT =
+  'tell application "System Events" to keystroke "c" using command down';
+
+// The copy key, pressed by the system for the program in front. On a Mac that is
+// System Events' work, which macOS allows a program only when the person said so
+// (Accessibility; and Automation, for System Events); on Linux `xdotool`, where there is
+// one. Throws what the system said when the key was not sent.
+export async function sendCopyKey() {
+  const done =
+    appWindow()?.platform === 'macos'
+      ? // (macOS may be asking the person meanwhile: it is given the time.)
+        await exec('osascript', ['-e', COPY_SCRIPT], { timeout: 30000 })
+      : await exec('xdotool', ['key', '--clearmodifiers', 'ctrl+c'], { timeout: 5000 });
+  if (done?.code !== 0)
+    throw new Error(
+      String(done?.stderr || done?.stdout || '').trim() || `exit ${done?.code}`
+    );
+}
+
+const selectCopies = () => localStorage.getItem(AUTO) !== 'off';
+
+// What to allow, and where, after the key could not be sent.
+function allowLine() {
+  const start = `To quote without ${copyKey()}:`;
+  if (appWindow()?.platform !== 'macos') return `${start} install xdotool, then /quote auto`;
+  const where = /-1743|Not authori[sz]ed to send Apple events/i.test(cannot ?? '')
+    ? 'Automation (Herdr: System Events)'
+    : 'Accessibility';
+  return `${start} allow Herdr in System Settings → Privacy & Security → ${where}, then /quote auto`;
+}
+
+// /quote with nothing to quote: that, and how selecting stands.
+const nothingLine = () =>
+  cannot
+    ? `${NOTHING} ${allowLine()}`
+    : selectCopies()
+      ? `${NOTHING} Select text in a message: that copies it.`
+      : `${NOTHING} Select text in a message and copy it first (/quote auto: selecting copies it).`;
+
+// /quote auto, /quote auto off. Turning it on presses the key once (in the box, where
+// nothing is selected): macOS asks then what it asks, and the pane says what came of it.
+export async function quoteAuto(v, on, cx) {
+  if (!on) {
+    localStorage.setItem(AUTO, 'off');
+    v.error = `Selecting text no longer copies it. To quote: ${copyKey()}, then type or press Quote.`;
+    return cx.notify();
+  }
+  localStorage.removeItem(AUTO);
+  cannot = null;
+  if (appWindow()?.active === true && !sending) {
+    sending = true;
+    try {
+      await v.quote.copier();
+    } catch (e) {
+      cannot = String(e?.message ?? e);
+    } finally {
+      sending = false;
+    }
+  }
+  v.error = cannot
+    ? allowLine()
+    : 'Selecting text in a message copies it: then type, or press Quote.';
+  cx.notify();
+}
 
 // Where the chip goes for a release at `point` (the window's px), in a view whose box
 // is `box`: a little right of the pointer and under it, or over it (`above`: the drag
@@ -209,6 +300,27 @@ export function chipAt(point, box, wide, above = false) {
   };
 }
 
+// What one step did to the box's text: `gone` characters went at `at`, and `text` came
+// in their place.
+function stepOf(before, now) {
+  const most = Math.min(before.length, now.length);
+  let head = 0;
+  while (head < most && before[head] === now[head]) head += 1;
+  let tail = 0;
+  while (
+    tail < most - head &&
+    before[before.length - 1 - tail] === now[now.length - 1 - tail]
+  )
+    tail += 1;
+  return {
+    at: head,
+    gone: before.length - head - tail,
+    text: now.slice(head, now.length - tail),
+  };
+}
+
+const spaced = text => text.replace(/\s+/g, ' ').trim();
+
 export class Quote {
   constructor(v) {
     this.v = v;
@@ -217,8 +329,9 @@ export class Quote {
     this.text = false; // and whether the press was on the kit's own text
     this.down = null; // the press a selection may begin with: { row, x, y, count }
     this.chip = null; // what floats over the rows: { kind, at, since, draft, lines, text }
-    this.wait = null; // the selection whose copy is waited for: { at, since, draft }
+    this.wait = null; // the selection whose copy is waited for: { at, since, draft, made }
     this.clock = null;
+    this.copier = sendCopyKey;
   }
 
   // A press or a release over a row's box, which hears it before the pane does.
@@ -262,10 +375,51 @@ export class Quote {
     const source = this.prose(down.row, to, forward);
     if (!source.trim()) return;
     this.known.selected({ source: () => source, clip: cx.read_from_clipboard?.() });
-    if (this.v.error === NOTHING) this.v.error = null;
+    if (isNothing(this.v.error)) this.v.error = null;
     const place = chipAt(at, this.v.viewBox, WIDE.hint, !forward);
-    this.wait = { at: place, since: Date.now(), draft: this.v.composer.text() };
-    this.show({ kind: 'hint', at: place }, cx);
+    const wait = { at: place, since: Date.now(), draft: this.v.composer.text() };
+    this.wait = wait;
+    if (!this.mayPress(e)) return this.show({ kind: 'hint', at: place }, cx);
+    // Copy on select: no hint, the button comes when the clipboard has the selection.
+    sending = true;
+    this.clock ??= cx.timer.every(TICK, cx => this.tick(cx));
+    cx.spawn(async cx => this.press(wait, cx));
+  }
+
+  // Whether the pane may have the copy key pressed for the selection just made. The key
+  // goes to whatever holds the keyboard in the window in front: so only while that is
+  // this app's and the keyboard is on this pane (the press on the text brought it here;
+  // in the box or a field the key would copy what is selected there), with no modifier
+  // held (the key would be another one), one at a time, and not after it failed.
+  mayPress(e) {
+    const held = e.modifiers ?? {};
+    return (
+      selectCopies() &&
+      !cannot &&
+      !sending &&
+      !(held.shift || held.control || held.alt || held.platform || held.function) &&
+      appWindow()?.active === true &&
+      this.v.keyboard.where() === 'pane'
+    );
+  }
+
+  // The key is pressed; from then the clipboard is looked at as after the person's own
+  // copy (`tick`). When it could not be sent, this selection goes on as without it (the
+  // hint, his own copy), and the pane says once what to allow.
+  async press(wait, cx) {
+    try {
+      await this.copier();
+    } catch (e) {
+      cannot = String(e?.message ?? e);
+      this.v.error = allowLine();
+      if (this.wait === wait) this.show({ kind: 'hint', at: wait.at }, cx);
+      return cx.notify();
+    } finally {
+      sending = false;
+    }
+    if (this.wait !== wait) return;
+    wait.made = Date.now();
+    this.tick(cx);
   }
 
   // What the kit can select in the rows from one to another, as it was written: the
@@ -318,12 +472,64 @@ export class Quote {
       copy: copy?.length ?? null,
       waiting: Boolean(this.wait),
       watching: Boolean(this.clock),
+      // Copy on select: 'on', 'off', or what the system said when the key was not sent.
+      auto: !selectCopies() ? 'off' : cannot ? `cannot: ${cannot}` : 'on',
     };
   }
 
   // One of the pane's own Copy buttons (main.js `copy`).
   copied(text) {
     this.known.copied(text);
+  }
+
+  // The person changed the box's text from `before` to `now` (a key typed in it, or on
+  // the pane and handed on by `composer.type`; never the pane's own writing). While the
+  // button is offered, the first text typed comes after the quote: the block goes in
+  // where the cursor was and the typed text after it, as one step of the box's undo,
+  // which takes the block out again and leaves what was typed. True when it did.
+  // What else is done in the box quotes nothing: a blank or a deletion leaves the offer
+  // as it is; a paste (it pastes the copy: its words are wanted as they are), a
+  // selection typed over, and the first key of a command or a shell line end it.
+  typing(before, now, cx) {
+    const chip = this.chip;
+    if (chip?.kind !== 'offer') return false;
+    const step = stepOf(before, now);
+    if (!step.text.trim()) {
+      chip.draft = now;
+      return false;
+    }
+    // (The clipboard is read again: what was copied elsewhere since is not quoted.)
+    const copy = step.gone ? null : this.known.offer(cx.read_from_clipboard?.());
+    if (!copy || modeOf(now) || spaced(step.text) === spaced(copy)) {
+      this.away(cx);
+      return false;
+    }
+    // Where the text was typed: before the cursor (the same letter twice says no place).
+    const c = this.v.composer;
+    const end = c.input.selected_range?.()?.start;
+    const from = end - step.text.length;
+    const at =
+      from >= 0 && now.slice(0, from) + now.slice(end) === before ? from : step.at;
+    const next = quotedInto(before, at, copy);
+    if (!next) return false;
+    this.chip = null; // (first: the box says "change" once more for what goes in now)
+    c.put(
+      { start: at, end: at + step.text.length },
+      next.text.slice(at, next.cursor) + step.text,
+      cx
+    );
+    this.done(copy, cx);
+    return true;
+  }
+
+  // A quote went into the box: what floats goes, and a long one says how many lines
+  // it has.
+  done(text, cx) {
+    if (isNothing(this.v.error)) this.v.error = null;
+    const lines = quoteLines(text);
+    if (lines > LONG) this.say(`Quoted ${lines} lines`, cx);
+    else this.away(cx);
+    cx.notify();
   }
 
   show(chip, cx) {
@@ -365,7 +571,10 @@ export class Quote {
     const wait = this.wait;
     if (wait && (draft !== wait.draft || now - wait.since > WAITS)) this.wait = null;
     else if (wait) {
-      const text = this.known.offer(cx.read_from_clipboard?.());
+      const text = this.known.offer(
+        cx.read_from_clipboard?.(),
+        wait.made != null && now - wait.made >= SETTLE
+      );
       if (text) {
         this.wait = null;
         this.chip = { kind: 'offer', at: wait.at, lines: quoteLines(text), since: now, draft };
@@ -380,21 +589,20 @@ export class Quote {
 }
 
 // A text goes into the box as a quote, at the cursor; the keyboard to the box, the
-// cursor after the block. Nothing is sent. A long one says how many lines it has.
+// cursor after the block. Nothing is sent, and the box's undo takes the block out again.
+// A long one says how many lines it has.
 export function quoteText(v, text, cx) {
   const c = v.composer;
-  const next = quotedInto(c.text(), c.input.selected_range?.()?.start, text);
+  const draft = c.text();
+  const at = Math.min(c.input.selected_range?.()?.start ?? draft.length, draft.length);
+  const next = quotedInto(draft, at, text);
   if (!next) return false;
-  c.setText(next.text, cx, next.cursor);
+  c.put({ start: at, end: at }, next.text.slice(at, next.cursor), cx);
   // (The search for earlier prompts stands in the box's place while it is open: the
   // draft under it took the quote, and is what shows again.)
   if (c.search) c.closeSearch(cx);
   else c.focus();
-  if (v.error === NOTHING) v.error = null;
-  const lines = quoteLines(text);
-  if (lines > LONG) v.quote.say(`Quoted ${lines} lines`, cx);
-  else v.quote.away(cx);
-  cx.notify();
+  v.quote.done(text, cx);
   return true;
 }
 
@@ -404,7 +612,7 @@ export function quoteCopied(v, cx) {
   const text = v.quote.known.offer(cx.read_from_clipboard?.());
   if (text) return quoteText(v, text, cx);
   v.quote.away(cx);
-  v.error = NOTHING;
+  v.error = nothingLine();
   cx.notify();
   return false;
 }
@@ -482,7 +690,7 @@ export function quoteChip(v, t) {
             ? chip.lines > 1
               ? `Quote ${chip.lines} lines`
               : 'Quote'
-            : `To quote it: ${copyKey()} first`
+            : `${copyKey()}, then type or press Quote`
       )
     );
   if (chip.at)

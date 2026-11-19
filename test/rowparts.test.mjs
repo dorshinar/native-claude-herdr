@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 
 import { anything } from './stubs/chain.mjs';
+import { fakePane } from './stubs/pane.mjs';
 
 const {
   CAPS,
@@ -44,22 +45,8 @@ const load = name => {
 };
 
 // A pane to draw with. `open` answers what the test wants and notes what was asked.
-function pane(state, open = new Map()) {
-  const real = {
-    key: 'k',
-    cwd: state?.session.cwd ?? '/w',
-    home: null,
-    font: 'mono',
-    prose: null,
-    cache: new Map(),
-    open,
-    allOpen: false,
-    copied: null,
-    imagePath: () => null,
-  };
-  const rest = anything();
-  return new Proxy(real, { get: (o, k) => (k in o ? o[k] : rest) });
-}
+const pane = (state, open = new Map()) =>
+  fakePane({ cwd: state?.session.cwd ?? '/w', open }, anything());
 
 // Every fold open, and a note of each name the drawing asked about.
 function everythingOpen() {

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, realPane } from './stubs/pane.mjs';
+import { askingPane, holdClock, realPane } from './stubs/pane.mjs';
 import { given } from './stubs/tree.mjs';
 
 holdClock();
@@ -14,14 +14,11 @@ holdClock();
 
 // A pane at the recorded permission request, asking about a command of `lines` lines.
 async function tallCard(lines = 60) {
-  farSide();
-  const { v, cx } = await realPane({ fixture: 'permission.jsonl', until: 86 });
-  const ask = v.session.state.asks[0];
+  const { v, cx, ask, box } = await askingPane();
   ask.request.input.command = Array.from(
     { length: lines },
     (_, i) => `echo ${i}`
   ).join('\n');
-  const box = `${v.key}-ask-${ask.id}:all`;
   const pane = {
     v,
     cx,
@@ -246,12 +243,10 @@ test("the log's own copy of the refusal says the same: another pane of the conve
 const { texts } = await import('./stubs/tree.mjs');
 
 test("a card shortens a path with the home folder of Claude's machine, as the rows do", async () => {
-  farSide();
   // A home no path's shape gives away: only the daemon's word says it.
-  const { v, cx } = await realPane({ fixture: 'permission.jsonl', until: 86, cwd: '/w' });
+  const { v, cx, ask } = await askingPane();
   v.session.state.session.cwd = '/data/people/dor/proj';
   v.session.state.session.home = '/data/people/dor';
-  const ask = v.session.state.asks[0];
   const title = (tool_name, input) => {
     Object.assign(ask.request, { tool_name, display_name: tool_name, input });
     v.cache.clear();

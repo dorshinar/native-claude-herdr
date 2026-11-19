@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 
 import { anything, chain } from './stubs/chain.mjs';
+import { fakePane, loose } from './stubs/pane.mjs';
 
 const mod = name => import(`../mod/${name}.js`);
 const fixtures = fs
@@ -25,52 +26,48 @@ const linesOf = name =>
 function pane(state, over = {}) {
   const asked = new Map();
   const rest = anything();
-  const loose = real => new Proxy(real, { get: (o, k) => (k in o ? o[k] : rest) });
-  const real = {
-    key: 'k',
-    slot: 'slot',
-    cwd: '/w',
-    font: 'mono',
-    prose: null,
-    cache: new Map(),
-    open: new Map(),
-    asked,
-    taskOut: new Map(),
-    heights: [],
-    size: { width: 900, height: 700 },
-    viewH: 500,
-    sheet: null,
-    sheetPick: 0,
-    allOpen: false,
-    copied: null,
-    p: { machine: null },
-    session: {
-      state,
-      machine: null,
-      link: 'live',
-      error: null,
-      phase: 'stream',
-      outbox: [],
-    },
-    asks: loose({
-      state(ask) {
-        if (!asked.has(ask.id))
-          asked.set(ask.id, {
-            cursor: 0,
-            shownAt: 0,
-            picked: new Map(),
-            other: new Map(),
-            inputs: new Map(),
-            values: new Map(),
-            error: null,
-            errorKey: null,
-          });
-        return asked.get(ask.id);
+  return fakePane(
+    {
+      slot: 'slot',
+      asked,
+      taskOut: new Map(),
+      heights: [],
+      size: { width: 900, height: 700 },
+      viewH: 500,
+      sheet: null,
+      sheetPick: 0,
+      p: { machine: null },
+      session: {
+        state,
+        machine: null,
+        link: 'live',
+        error: null,
+        phase: 'stream',
+        outbox: [],
       },
-    }),
-    ...over,
-  };
-  return loose(real);
+      asks: loose(
+        {
+          state(ask) {
+            if (!asked.has(ask.id))
+              asked.set(ask.id, {
+                cursor: 0,
+                shownAt: 0,
+                picked: new Map(),
+                other: new Map(),
+                inputs: new Map(),
+                values: new Map(),
+                error: null,
+                errorKey: null,
+              });
+            return asked.get(ask.id);
+          },
+        },
+        rest
+      ),
+      ...over,
+    },
+    rest
+  );
 }
 
 test('every module of the mod loads', async () => {

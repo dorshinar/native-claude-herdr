@@ -130,6 +130,27 @@ class ANoteThatLookedBeforeTheLastWord(unittest.TestCase):
         d.note("status_line", text="late")
         self.assertEqual(tb.kinds(d)[-1], "bridge_exit")
 
+    def test_a_note_that_comes_while_the_last_word_is_being_said_is_not_written(self):
+        # (Between the last line's writing and the daemon's knowing that it is written.)
+        served = tb.Served("t8m8c")
+        d = served.d
+        real = d.log.append
+        between = []
+
+        def append(kind, data, *more, **how):
+            at = real(kind, data, *more, **how)
+            if data.get("type") == "bridge_exit":
+                between.append(threading.Thread(target=lambda: d.note("branch", name="between")))
+                between[0].start()
+                between[0].join(0.2)
+            return at
+
+        with served:
+            d.log.append = append
+        self.assertEqual(len(between), 1)
+        between[0].join(10)
+        self.assertEqual((tb.kinds(d)[-1], [note["name"] for note in tb.notes(d, "branch")].count("between")), ("bridge_exit", 0))
+
 
 class TwoThatSaveTheSlotsStateAtOnce(unittest.TestCase):
     """The slot's file is the daemon's state as it was last saved, and each save wrote

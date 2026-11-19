@@ -111,6 +111,16 @@ export function findPane(doc, mod, { tab = null, match = () => true } = {}) {
   return null;
 }
 
+// The props a pane of the mod was opened with, by the pane's id; null when no such pane
+// is in the document.
+export function propsOf(doc, mod, pane) {
+  for (const at of tabsOf(doc))
+    for (const block of blocksOf(at.tab.root))
+      if (block.id === bare(pane) && block.content?.mod === mod)
+        return block.content.props ?? {};
+  return null;
+}
+
 // The block that shows a terminal, with its tab: { tab, block }, or null.
 export function placeOf(doc, terminal) {
   for (const at of tabsOf(doc))
@@ -195,12 +205,26 @@ const isStandInBlock = node =>
   typeof node.content?.terminal === 'string' &&
   (node.max === 0 || node.size?.px === 0);
 
-// The document with a block for the stand-in's terminal put last in the tab. Null, and
-// so nothing written, unless everything is as expected: a document and a tab of the known
-// make (see knownNode), one tab of that id, a terminal no block shows yet, and a result
-// from which withoutBlock gives back the document as it was, byte for byte: what is
-// written can be taken out again, and is that one block and nothing else.
-export function withStandIn(doc, tab, terminal, id) {
+// The first pane of a tab that is no stand-in's block, in the order the app lists and
+// walks them: a block's id, or null.
+export function firstPane(doc, tab) {
+  const at = [...tabsOf(doc)].find(a => a.tab?.id === bare(tab));
+  for (const block of blocksOf(at?.tab.root))
+    if (!isStandInBlock(block)) return block.id ?? null;
+  return null;
+}
+
+// The document with a block for the stand-in's terminal put at one end of the tab: last,
+// or first (`first`). pane.go walks onto the block like onto any pane, and the keyboard
+// then goes to the native pane (agent.js, frame): beside the native pane that is a step
+// that ends where it began; at the tab's other end it would carry the person away from
+// the pane they were in. So the block goes first where the native pane is the tab's first
+// pane, and last otherwise. Null, and so nothing written, unless everything is as
+// expected: a document and a tab of the known make (see knownNode), one tab of that id,
+// a terminal no block shows yet, and a result from which withoutBlock gives back the
+// document as it was, byte for byte: what is written can be taken out again, and is that
+// one block and nothing else.
+export function withStandIn(doc, tab, terminal, id, first = false) {
   if (!knownDoc(doc)) return null;
   if (!/^t[0-9a-z]+$/.test(String(terminal)) || !isPaneId(id)) return null;
   if (placeOf(doc, terminal)) return null;
@@ -211,9 +235,41 @@ export function withStandIn(doc, tab, terminal, id) {
     for (const block of blocksOf(at.tab?.root)) if (block.id === id) return null;
   const tabs = [...tabsOf(next)].filter(at => at.tab?.id === bare(tab));
   if (tabs.length !== 1 || !knownTab(tabs[0].tab)) return null;
-  tabs[0].tab.root.children.push(standInBlock(id, terminal));
+  const kids = tabs[0].tab.root.children;
+  if (first) kids.unshift(standInBlock(id, terminal));
+  else kids.push(standInBlock(id, terminal));
   if (JSON.stringify(withoutBlock(next, id)) !== before) return null;
   return next;
+}
+
+// True when that block is the first of its tab's panes, stand-ins' blocks counted.
+export function isFirst(doc, tab, block) {
+  const at = [...tabsOf(doc)].find(a => a.tab?.id === bare(tab));
+  for (const first of blocksOf(at?.tab.root)) return first.id === block;
+  return false;
+}
+
+// The person moves panes about, and the end where a block belongs (see withStandIn)
+// changes with them: the native pane is the tab's first pane now, or no longer; a pane was
+// put beyond the block. Answers the document with the block of that terminal at its end,
+// { doc, block, first }, or null when it is there (only blocks of other stand-ins are
+// beyond it) or nothing is as expected. `pane`: the native pane's block.
+export function atItsEnd(doc, tab, terminal, pane) {
+  const place = placeOf(doc, terminal);
+  if (!place || place.tab !== bare(tab) || !isStandInBlock(place.block))
+    return null;
+  // In a place sized by weight it has traded places with a pane (see traded): that
+  // place is the pane's, and is not given up here.
+  if (typeof place.block.size?.px !== 'number') return null;
+  const out = withoutBlock(doc, place.block.id);
+  if (!out) return null;
+  const first = firstPane(out, tab) === bare(pane);
+  const root = [...tabsOf(doc)].find(a => a.tab?.id === bare(tab))?.tab.root;
+  const at = root?.children?.findIndex(c => c?.id === place.block.id) ?? -1;
+  const beyond = first ? root.children.slice(0, at) : root.children.slice(at + 1);
+  if (at >= 0 && beyond.every(isStandInBlock)) return null;
+  const next = withStandIn(out, tab, terminal, place.block.id, first);
+  return next ? { doc: next, block: place.block.id, first } : null;
 }
 
 // The document without the stand-in's block of that id (when the app could not read the

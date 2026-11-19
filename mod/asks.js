@@ -581,6 +581,8 @@ function permissionBody(v, ask) {
   const req = ask.request ?? {};
   const input = req.input ?? {};
   const name = req.tool_name ?? 'tool';
+  // Paths as the rows have them: "~/…" under the home the daemon reports.
+  const home = v.session.state.session.home ?? null;
   const mcp = mcpName(name);
   const boxId = `${v.key}-ask-${ask.id}:all`;
   let title = `Allow ${req.display_name ?? name}?`;
@@ -595,7 +597,7 @@ function permissionBody(v, ask) {
     name === 'NotebookEdit'
   ) {
     const path = input.file_path ?? input.notebook_path ?? '';
-    title = `${name === 'Write' ? 'Write' : 'Edit'} ${shortPath(path, v.cwd)}?`;
+    title = `${name === 'Write' ? 'Write' : 'Edit'} ${shortPath(path, v.cwd, home)}?`;
     body =
       diffBox(v, req, boxId, languageOf(path)) ??
       codeBox(v, input.content ?? input.new_source ?? '', languageOf(path), boxId);
@@ -606,12 +608,12 @@ function permissionBody(v, ask) {
     title = 'Search the web?';
     body = codeBox(v, input.query ?? '', '', boxId);
   } else if (name === 'Read') {
-    title = `Read ${shortPath(input.file_path ?? '', v.cwd)}?`;
+    title = `Read ${shortPath(input.file_path ?? '', v.cwd, home)}?`;
   } else if (mcp) {
     title = `Use ${mcp.tool.replace(/[_-]+/g, ' ')} (${mcp.server})?`;
     body = codeBox(v, JSON.stringify(input, null, 2), 'json', boxId);
   } else {
-    const d = describe({ name, input, result: null, state: 'asking' }, v.cwd);
+    const d = describe({ name, input, result: null, state: 'asking' }, v.cwd, home);
     title = `Allow ${d.title}?`;
     body = Object.keys(input).length
       ? codeBox(v, JSON.stringify(input, null, 2), 'json', boxId)

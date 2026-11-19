@@ -239,3 +239,26 @@ test("the log's own copy of the refusal says the same: another pane of the conve
   log('b', { type: 'exit', code: 0 });
   assert.ok(p.offered().includes('auto'));
 });
+
+// -- a card names a path as the rows do --------------------------------------------------------------
+
+const { texts } = await import('./stubs/tree.mjs');
+
+test("a card shortens a path with the home folder of Claude's machine, as the rows do", async () => {
+  farSide();
+  // A home no path's shape gives away: only the daemon's word says it.
+  const { v, cx } = await realPane({ fixture: 'permission.jsonl', until: 86, cwd: '/w' });
+  v.session.state.session.cwd = '/data/people/dor/proj';
+  v.session.state.session.home = '/data/people/dor';
+  const ask = v.session.state.asks[0];
+  const title = (tool_name, input) => {
+    Object.assign(ask.request, { tool_name, display_name: tool_name, input });
+    v.cache.clear();
+    return texts(v.render(cx)).find(text => text.endsWith('?'));
+  };
+  assert.equal(title('Write', { file_path: '/data/people/dor/notes/a.txt', content: 'x' }), 'Write ~/notes/a.txt?');
+  assert.equal(title('Edit', { file_path: '/data/people/dor/.zshrc', old_string: 'a', new_string: 'b' }), 'Edit ~/.zshrc?');
+  assert.equal(title('Read', { file_path: '/data/people/dor/.ssh/config' }), 'Read ~/.ssh/config?');
+  // Under the folder itself a path stays relative.
+  assert.equal(title('Write', { file_path: '/data/people/dor/proj/src/a.js', content: 'x' }), 'Write src/a.js?');
+});

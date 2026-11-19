@@ -315,13 +315,13 @@ export default class MyClaude extends View {
       // about 50 ms, and the first frame under load can take longer; no `finally` of it
       // runs). The app then says "This view could not be re-rendered" over a pane that
       // may be blank, and nothing in the frame asked for another: it stayed so until
-      // something else drew it. It is drawn again, with fewer rows and half of what it
-      // may draw of rows that have no view yet (`lean`), three times at most.
+      // something else drew it. It is drawn again, with half of what it may draw of rows
+      // that have no view yet (`lean`), three times at most. (And with eight rows fewer
+      // each time, which nothing gave back: see where a frame's time is looked at.)
       if (this.framing) {
         this.framing = false;
         this.cutFrames = (this.cutFrames ?? 0) + 1;
         if (this.cutFrames <= 3) {
-          this.pos.tighten();
           this.lean = (this.lean ?? 0) + 1;
           cx.notify();
         }
@@ -2592,13 +2592,13 @@ export default class MyClaude extends View {
     const todos = this.todos(t);
     this.perf.render = Date.now() - began;
     // A frame that came close to the kit's limit: the next ones draw half as much of
-    // rows that have no view yet, while there are such rows (`lean`); one that drew none
-    // was slow for the rows it holds, and gets fewer. (Every slow frame took rows out of
-    // the window, for good: after a slow start a conversation of 25 rows showed 16.)
-    if (this.perf.render > 36) {
-      if (view.anew && view.cut) this.lean = (this.lean ?? 0) + 1;
-      else if (!view.anew) pos.tighten();
-    }
+    // rows that have no view yet, while there are such rows (`lean`). One that drew none
+    // anew is left as it is: its rows are their views', a box each in the frame, and
+    // fewer of them make no frame faster. (Such a frame took eight rows out of the
+    // window, and so did every frame the kit cut short, and nothing gave them back:
+    // three of them on a loaded machine and the pane showed sixteen rows until "Show
+    // earlier".)
+    if (this.perf.render > 36 && view.anew && view.cut) this.lean = (this.lean ?? 0) + 1;
     this.perf.worst = Math.max(this.perf.worst, this.perf.render);
     this.perf.frames += 1;
     this.framing = false;

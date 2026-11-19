@@ -31,7 +31,6 @@
 export const WINDOW = 40; // rows drawn from the end; "Show earlier" adds as many
 export const MAX_ROWS = 80; // more than this in one frame is too slow: older rows are paged
 export const TOP = -2; // `keyRow`: nothing to bring to the top edge, the view goes to its first child
-const FEWEST = 16; // a slow frame never leaves fewer rows than this
 const AT_END = 4; // px: nearer to the end than this is at the end
 const END = 20; // px of room under the last row
 const SETTLE_MS = 1000; // how long after the rows last changed the end is asked for again
@@ -718,11 +717,6 @@ export class Scroll {
     const again = now < this.settleDue;
     if (!again) this.settleArmed = false;
     return { redraw, again };
-  }
-
-  // A frame that came close to the app's limit gets fewer rows next time.
-  tighten() {
-    if (this.limit > FEWEST) this.limit = Math.max(FEWEST, this.limit - 8);
   }
 
   // Another conversation in the pane (resumed, rewound), or a pane told how many rows to

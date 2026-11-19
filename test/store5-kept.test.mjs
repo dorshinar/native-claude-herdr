@@ -93,6 +93,43 @@ function world() {
   return app;
 }
 
+// The app's old storage lost a tab's record (seen on the person's window, 2026-11-19: two
+// of four tabs were not in the file any more), and nothing else was told: the pane's
+// stand-in, a terminal that outlives the app, still names the conversation.
+test('a tab nobody kept a record of goes by what its stand-in says: no new conversation is made up', async () => {
+  const app = world();
+  try {
+    globalThis.__terminals = [
+      {
+        address: 't9',
+        state: 'live',
+        created_ms: 1,
+        labels: { 'my-claude.agent': 'pB', 'my-claude.slot': 'p0123456789ab' },
+      },
+    ];
+    const b = await app.pane(app.copy(), 'B');
+    assert.equal(b.v.slot, 'p0123456789ab');
+    assert.equal(tabRecord('B').slot, 'p0123456789ab', 'kept from now on');
+    // Another pane's stand-in says nothing of this one: its conversation is new.
+    const c = await app.pane(app.copy(), 'C');
+    assert.match(c.v.slot, /^p[0-9a-f]{12}$/);
+    assert.notEqual(c.v.slot, 'p0123456789ab');
+    // What is kept comes first, whatever a stand-in says.
+    keepTabRecord('A', { slot: 'p00000000kept', cwd: '/w', machine: null });
+    globalThis.__terminals.push({
+      address: 't8',
+      state: 'live',
+      created_ms: 2,
+      labels: { 'my-claude.agent': 'pA', 'my-claude.slot': 'p0000000other' },
+    });
+    const a = await app.pane(app.copy(), 'A');
+    assert.equal(a.v.slot, 'p00000000kept');
+  } finally {
+    globalThis.__terminals = undefined;
+    app.over();
+  }
+});
+
 // -- the stand-in: the app's own storage, as the probe found it ----------------------------------
 
 test("the stand-in's storage is the app's: each copy has its own view of it, as the file was when the copy was made, and a write is the whole file from that view", () => {

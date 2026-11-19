@@ -6,20 +6,27 @@ LOG.md every finding, `tools/reviews/findings.md` every review finding and what 
 
 ## The Mac has today's build
 
-Installed 2026-11-19 at 13:00 (`tools/install.sh`, commit 42eb1a8), at a moment all your
-conversations rested; `herdr-app check` passed and the live app's `errors` stayed empty.
+Installed 2026-11-19 three times (13:00 commit 42eb1a8, 13:37 commit 0fa256c, 17:22 commit
+78e18a5; `tools/install.sh`), each at a moment all your conversations rested; each time
+`herdr-app check` passed and the live app's `errors` stayed empty.
 Before it: everything of the second and third review passes, the pane as one of Herdr's
 agents, and what you asked for that day, each tried in the sandbox and in a second Herdr
 on the Mac. What you will notice:
 
 - **The pane is in Herdr's Agents list** (working, needs you, done, idle, with the
   conversation's title). That is what was missing: your build was from the day before the
-  stand-in existed. A native pane whose tab was not shown since the install gets listed
-  when you first show its tab (being fixed: it should not need that).
+  stand-in existed.
+- **Which conversation a tab has is kept safely now** (the 17:22 install). The app's
+  storage for a mod loses records: on your window two of four tabs (wz-6174, wz-143138)
+  were no longer in the file, and at the app's next start their panes would have opened
+  empty, with the conversations still running behind. The records now live in the app's
+  shared state (`shared.json`, `my-claude.tabs`); all four are there. Drafts, pasted
+  pictures and a message on its way are kept one file each under
+  `data/my-claude/kept/`. Not yet seen live: a start of the app with this build (tested
+  in the second Herdr with a pane that has props); after your next restart the four
+  tabs should show their conversations.
 - **"of 600k"** on the context meter is your own `autoCompactWindow` setting, not the
-  model's window: `/context` now says so. (Being fixed: after a turn the meter can show
-  the model's 1M again until the pane reconnects; it will show one number, the one Claude
-  Code compacts at.)
+  model's window: `/context` says so, and the meter keeps that one number.
 - **Quote**: select text in Claude's message and start typing: the selection goes into
   the box first as `> …`, then your words. Or press the Quote button that comes by the
   pointer, Ctrl+Q, `/quote`; the quote icon under a message takes all of it; Cmd+Z takes
@@ -75,7 +82,9 @@ herdr-app do tab.new --name claude --mod my-claude \
   props is known by its tab, so only one prop-less native pane per tab.
 - Other props: `opts` (`{"model": "...", "mode": "plan", "effort": "high"}`), `font` (a font
   family for Claude's prose), `agent` (`false` keeps the pane out of Herdr's agents). What
-  you choose in the pane later (mode, model) outlives them.
+  you choose in the pane later (mode, model) outlives them. `opts.env` is added to Claude
+  Code's environment: its `PATH`, or `MY_CLAUDE_BIN` (a full path), decides which `claude`
+  is started, and `CLAUDE_CONFIG_DIR` which settings, hooks and MCP servers it runs with.
 - It is an ordinary Claude Code session: `claude --resume <id>` in a terminal continues it,
   `/resume` in the pane lists the folder's sessions (terminal ones too), `/terminal` moves
   the conversation to a terminal beside the pane.

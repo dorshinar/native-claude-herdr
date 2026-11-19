@@ -399,7 +399,8 @@ function tasksKey(v, e, cx) {
 }
 
 // From an agent's entry to its call in the conversation: the sheet closes, the row comes
-// into view, unfolded. What is open in the sheet stays so for the next time.
+// into view as it is (folded, unless the person unfolded it). What is open in the sheet
+// stays so for the next time.
 function showInConversation(v, row, cx) {
   closeSheet(v, cx);
   v.showRow(cx, row);

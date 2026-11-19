@@ -124,6 +124,9 @@ const SWEEP_AFTER_MS = 60000;
 const LEFT_LOOKS = [0, 60, 120, 200];
 const UNNAMED_QUICK_MS = 1000;
 const UNNAMED_SLOW_MS = 31000;
+// A waiting text's first word that can be a command's name, as Claude Code spells one
+// ("/rename", "/plugin:skill"); "/tmp/x" is a path (`commandWaits`).
+const COMMAND_NAME = /^\/[a-zA-Z0-9_][a-zA-Z0-9:_-]*$/;
 
 // Pictures pasted, dropped or fetched for drawing are copies under the app's home: the ones
 // older than two weeks go (one a conversation still shows is read again). Once per run
@@ -2109,11 +2112,14 @@ export default class MyClaude extends View {
       return void cx.notify();
     }
     // A command waits too: asked now, Claude Code would stop the turn (`commandWaits`).
+    // (What only begins like one, a path, is not called a command.)
     const command = this.commandWaits();
     if (command) {
-      this.errorWhile(
-        `No Send now while a command waits (${command}): Claude Code would stop the turn for it. What waits goes when the turn ends.`,
-        () => Boolean(this.commandWaits())
+      const why = COMMAND_NAME.test(command)
+        ? `a command waits (${command}): Claude Code would stop the turn for it`
+        : 'a message that begins with "/" waits: Claude Code reads it as a command and would stop the turn';
+      this.errorWhile(`No Send now while ${why}. What waits goes when the turn ends.`, () =>
+        Boolean(this.commandWaits())
       );
       return void cx.notify();
     }
@@ -2175,9 +2181,11 @@ export default class MyClaude extends View {
   // typed in the box. Claude Code takes only the person's plain messages into a running
   // turn: with a command among those that wait it answers Send now by stopping the turn,
   // and the call the turn waited for with it (seen live). So Send now is not offered
-  // while one waits (`queue`), and its key says why (`askNow`).
+  // while one waits (`queue`), and its key says why (`askNow`). Claude Code counts as a
+  // command there every waiting text that begins with "/", a path too ("/tmp/x is the
+  // file": asked for Send now with that waiting, 2.1.328 stopped the turn), so this does.
   commandWaits() {
-    const held = this.session.waiting().find(m => /^\s*\/\S/.test(m.text ?? ''));
+    const held = this.session.waiting().find(m => (m.text ?? '').trim().startsWith('/'));
     return held ? held.text.trim().split(/\s/)[0] : null;
   }
 

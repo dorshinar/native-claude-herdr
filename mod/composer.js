@@ -237,6 +237,11 @@ export class Composer {
     return this.input.value();
   }
 
+  // The words in the box as they go out: what was folded away when it was pasted, in full.
+  said() {
+    return expandPastes(this.text(), this.pastes);
+  }
+
   empty() {
     return !this.text().trim() && !this.files.length;
   }
@@ -830,13 +835,14 @@ export class Composer {
     const typed = text;
     // What was folded away when it was pasted goes out in full.
     text = expandPastes(text, this.pastes);
-    // A prompt Claude waits on takes the text as its answer.
+    // A prompt Claude waits on takes the text as its answer. The box is as it was typed
+    // until the card took the words (a form takes none); what is attached stays.
     if (
       this.session.state.asks.length &&
       text.trim() &&
       !text.startsWith('/')
     ) {
-      this.clear(cx);
+      this.setText(typed, cx);
       return this.v.asks.answerWithText(text, cx);
     }
     // "!" first: a shell command, run in the session's folder and told to Claude.
@@ -923,8 +929,14 @@ export class Composer {
   }
 
   clear(cx) {
-    this.picks.closed = null;
     this.files = [];
+    this.clearText(cx);
+  }
+
+  // The words went somewhere that takes words only (the answer to a card): the box is
+  // empty, and what is attached stays for the next message.
+  clearText(cx) {
+    this.picks.closed = null;
     this.past = null;
     this.pastes = new Map();
     this.savePastes();

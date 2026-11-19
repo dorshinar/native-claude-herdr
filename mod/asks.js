@@ -1487,12 +1487,20 @@ export class Asks {
     await this.respond(ask, { action: 'accept', content: answer.content }, cx);
   }
 
-  // The choice `key` of a card; the words in the box go with a "no".
+  // The choice `key` of a card; the words in the box go with a "no", a paste that was
+  // folded there in full. They are used then; what is attached to the box is not (an
+  // answer is words only) and stays for the next message.
   async answer(ask, key, cx, text) {
-    const said = text ?? this.v.composer.text();
+    const said = text ?? this.v.composer.said();
     const response = responseFor(ask, key, said);
-    if (said && key === 'deny') this.v.composer.clear(cx);
+    if (said && key === 'deny') this.wordsUsed(cx);
     await this.respond(ask, response, cx);
+  }
+
+  wordsUsed(cx) {
+    const c = this.v.composer;
+    c.clearText(cx);
+    if (c.files.length) this.v.error = 'What is attached stays in the box: an answer is words only';
   }
 
   // Esc, on the card or anywhere in the pane: a form is cancelled, any other card gets
@@ -1578,7 +1586,6 @@ export class Asks {
     if (!ask) return;
     if (isForm(ask)) {
       // A form is answered in its own fields: the words stay in the box.
-      this.v.composer.setText(text, cx);
       this.v.error = 'Fill in the form above first (Esc cancels it)';
       return cx.notify();
     }
@@ -1590,6 +1597,7 @@ export class Asks {
           !(st.picked.get(i) ?? []).length && !(st.other.get(i) ?? '').trim()
       );
       st.other.set(open < 0 ? 0 : open, text);
+      this.wordsUsed(cx);
       if (questionsAnswered(ask, st.picked, st.other))
         return this.submitQuestions(ask, cx);
       return cx.notify();

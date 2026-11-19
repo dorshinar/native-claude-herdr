@@ -72,9 +72,10 @@ export const CAPS = {
   // What "Background work" draws of an agent's steps, in calls of the kit. The sheet is
   // drawn with every frame of the pane (a row is drawn when it changed), so it is held to
   // this whatever is unfolded in it: `sheet` for what shows by itself, `sheetAsked` for
-  // the blocks the person paged.
+  // the blocks the person paged. (The steps' heads are 2,200 calls more at the worst:
+  // with these sums the sheet's costliest drawing stays under 6,000.)
   sheet: 1800,
-  sheetAsked: 2700,
+  sheetAsked: 1800,
   userLong: 16, // a message of the person with more lines than this is folded
   userHead: 12, // to this many
   notice: 40, // lines of a plugin's note
@@ -124,10 +125,17 @@ const fold = (id, after, window = CAPS.window) => ({
 });
 
 // How the parts of an answer page, when it has more of them than show at once (each
-// part counts as a line of a block does), or null.
+// part counts as a line of a block does), or null. Two pages are drawn at once: paged on
+// as it is written (transcript.js `tailOpen`), an answer keeps a page of parts over the
+// newest when the ones before fold away.
 export const partsFold = (key, row, count) =>
   count > CAPS.parts
-    ? { id: ids.all(ids.parts(key, row)), after: CAPS.parts, page: CAPS.partsPage, window: CAPS.partsPage }
+    ? {
+        id: ids.all(ids.parts(key, row)),
+        after: CAPS.parts,
+        page: CAPS.partsPage,
+        window: 2 * CAPS.partsPage,
+      }
     : null;
 
 // How many pages of a block are open, from what the pane keeps under the block's "show

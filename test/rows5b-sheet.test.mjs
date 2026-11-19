@@ -46,10 +46,31 @@ test("the sheet's two sums: so many lines show by themselves, so many more of a 
   calls = sheetCalls(d);
   const folded = Math.floor(CAPS.sheet / CAPS.numberedLine);
   const asked = Math.floor(CAPS.sheetAsked / CAPS.numberedLine);
-  assert.deepEqual([folded, asked], [32, 49]);
+  assert.deepEqual([folded, asked], [32, 32]);
   assert.equal(linesOf(calls, 'r'), folded + asked);
   assert.ok(words(calls).includes(`${400 - folded - asked} more lines in the conversation`));
   assert.equal(linesOf(calls, 'e4'), 0, 'the edits have nothing left');
+});
+
+test("the sheet's costliest drawing stays under 6,000 calls of the kit: fourteen edits and a file that was read, paged", () => {
+  // Every step has its head and, the sum spent, its line for what does not show; the
+  // file's lines take both sums. (6,668 calls with a second sum of 2,700; 7,400 before
+  // the sums were a budget's.) The sheet is drawn with every frame of the pane, each
+  // second while an entry runs.
+  const { d } = watching(drive, conversation, [...edits(14), read('r', { parent: 'ag' })]);
+  const file = `${d.v.key}-tool-tool:r`;
+  d.clickOn(file);
+  d.clickOn(`${file}:all:more`);
+  const calls = sheetCalls(d);
+  assert.ok(calls.length < 6000, `${calls.length} calls`);
+  assert.equal(linesOf(calls, 'r'), 64, 'what shows folded, and as much again of the page');
+  // Fifteen edits, the newest paged: its diff's own lines, and of the page what the
+  // second sum pays.
+  const other = watching(drive, conversation, edits(15)).d;
+  other.clickOn(`${other.v.key}-tool-tool:e14:all:more`);
+  const drawn = sheetCalls(other);
+  assert.ok(drawn.length < 6000, `${drawn.length} calls`);
+  assert.equal(linesOf(drawn, 'e14'), CAPS.diff + CAPS.sheetAsked / CAPS.diffLine);
 });
 
 test('a find that stands in a block lifts nothing in the sheet', async () => {
@@ -74,7 +95,7 @@ test('a find that stands in a block lifts nothing in the sheet', async () => {
     lines,
     Math.floor(CAPS.sheet / CAPS.numberedLine) + Math.floor(CAPS.sheetAsked / CAPS.numberedLine)
   );
-  assert.ok(calls.length < 8000, `${calls.length} calls with a find standing (${before} without)`);
+  assert.ok(calls.length < 6000, `${calls.length} calls with a find standing (${before} without)`);
 });
 
 // -- the conversation under the sheet -------------------------------------------------------------

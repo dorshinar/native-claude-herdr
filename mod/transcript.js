@@ -269,6 +269,22 @@ function keepRoom(v, name, more, to) {
   v.open.set(key, [to, Math.max(0, px)]);
 }
 
+// While an answer is being written its newest part shows: its parts are paged on as they
+// come, as "Show 50 more parts" would page them. (They sat behind that line: the words
+// being written were not on screen.) Only while the view follows the conversation's end:
+// the first parts fold away with it, and the person may be reading them. And not once
+// the person paged the answer themselves (`:tail` keeps how far this paged it).
+function tailOpen(v, more, total) {
+  const name = more.id;
+  const mark = `${name}:tail`;
+  const kept = isOpen(v, name, false);
+  if (!v.pos?.following || (v.open.has(name) && kept !== isOpen(v, mark, null))) return;
+  const to = pagesFor(more, total - 1);
+  keepRoom(v, name, more, to);
+  v.open.set(name, to);
+  v.open.set(mark, to);
+}
+
 // The same for a whole tool call or thought: "everything open" (Ctrl+O) is their default
 // while it is on.
 const rowOpen = (v, id, fallback) => isOpen(v, id, v.allOpen ? true : fallback);
@@ -775,6 +791,7 @@ function textRow(v, row) {
   // line is paid from the row's budget here, its blocks' frames and lines as ever.
   const more = partsFold(v.key, row, all.length);
   if (more) {
+    if (row.streaming) tailOpen(v, more, all.length);
     const box = col;
     col = pagedBlock(
       v,

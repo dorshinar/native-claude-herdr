@@ -322,88 +322,120 @@ export default class MyClaude extends View {
         }
       }
     });
-    // The working line's clock, and alerts for a pane nobody is looking at.
-    cx.timer.every(1000, cx => {
-      if (this.alert && Date.now() - this.alert.at > 900) this.fireAlert();
-      // Notifications asked for later are raised when due. One meant for a person who is
-      // away ("until back") is dropped when they came back first, or are here when it is due.
-      const looking = this.looking();
-      for (const toast of this.held ?? []) {
-        if (toast.untilBack && !looking) toast.away = true;
-        else if (toast.untilBack && (toast.away || toast.due <= Date.now())) toast.cancelled = true;
-        if (toast.due <= Date.now()) this.raise(toast);
-      }
-      if (this.held?.length) this.held = this.held.filter(x => !x.cancelled && x.due > Date.now());
-      this.session.tick();
-      // A process that was found stopped is asked now and then whether it goes on.
-      if (this.session.frozen && Date.now() - (this.thawAsked ?? 0) >= 10000) {
-        this.thawAsked = Date.now();
-        cx.spawn(async cx => {
-          if (await this.session.thawed()) cx.notify();
-        });
-      }
-      this.agent.tick(true);
-      // The keyboard is handed on from the stand-in in every frame of the pane. Where no
-      // frame comes it is handed on here: with a pane zoomed, a jump to the agent zooms
-      // the stand-in in this pane's place, and what is typed would go to its terminal.
-      this.agent.keys.frame(cx);
-      this.session.renew();
-      this.composer.saveDraft();
-      // A pane opened with a slot of its own learns its tab the first time it is on
-      // screen: the tab being shown is the one it is drawn in. Not at the first look:
-      // drawn up to a second and a half ago, the pane may be in the tab that was shown
-      // before this one (and would hold another pane's tab for good). It asks to be
-      // drawn, which happens only where it is shown, and takes the tab at the next look
-      // when that frame came and the same tab is still shown.
-      if (this.p && !this.p.tab && !this.p.fixture && Date.now() - this.lastRender < 1500) {
-        const shown = spaces().find(x => x.active)?.tabs.find(t => t.active)?.id ?? null;
-        if (shown && panes().some(x => x.mod === MOD && x.tab === shown)) {
-          const guess = this.tabGuess;
-          const now = Date.now();
-          if (guess?.tab === shown && this.lastRender >= guess.at && now - guess.at < 1500) this.tabIs(shown);
-          else {
-            this.tabGuess = { tab: shown, at: now };
-            cx.notify();
-          }
-        }
-      }
-      // Looked at again: what finished unseen is not news any more.
-      if (this.unseenDone && looking) this.unseenDone = false;
-      // (Said every second: who speaks for the pane, itself or its stand-in, changes
-      // without a word from the log.)
-      this.publish(this.standing());
-      if (this.statusDue) this.refreshStatusLine();
-      // A read loop that went silent is replaced by a new one, from where it stopped. So
-      // is one whose calls the app just cancelled: it does that to every copy of a mod
-      // when one of them closes.
-      const copies = panes().filter(x => x.mod === MOD).length;
-      const fewer = copies < (this.copies ?? copies);
-      this.copies = copies;
-      const why = fewer ? 'a copy closed' : this.session.stall();
-      // (A sleeping conversation has no loop to lose: it waits for a message.)
-      if (!this.p.fixture && why && this.session.link !== 'stopped') {
-        const polls = this.session.polls;
-        const before = this.kicks?.[this.kicks.length - 1];
-        // Replaced for silence, and again with not one read answered in between: no call
-        // was lost, the far side stopped answering without failing (an ssh that hangs).
-        // The hung call fails at its own deadline, later than this and in a loop nobody
-        // listens to any more: it is said here. The new loop finds out when the link is back.
-        if (why === 'silent' && before?.why === 'silent' && before.polls === polls) {
-          this.session.link = 'offline';
-          this.session.error = `no answer from ${this.p.machine ?? "Claude's machine"}`;
+    cx.timer.every(1000, cx => this.everySecond(cx));
+  }
+
+  // What the pane's clock does each second, drawn or not: one thing after the other,
+  // each under its name.
+  everySecond(cx) {
+    this.ringDue();
+    const looking = this.looking();
+    this.raiseHeld(looking);
+    this.session.tick();
+    this.askThawed(cx);
+    this.agent.tick(true);
+    // The keyboard is handed on from the stand-in in every frame of the pane. Where no
+    // frame comes it is handed on here: with a pane zoomed, a jump to the agent zooms
+    // the stand-in in this pane's place, and what is typed would go to its terminal.
+    this.agent.keys.frame(cx);
+    this.session.renew();
+    this.composer.saveDraft();
+    this.learnTab(cx);
+    this.seenAgain(looking);
+    // (Said every second: who speaks for the pane, itself or its stand-in, changes
+    // without a word from the log.)
+    this.publish(this.standing());
+    if (this.statusDue) this.refreshStatusLine();
+    this.watchLoop(cx);
+    if (!this.p.fixture) this.lookAgain(looking, cx);
+    if (this.sheet) sheetTick(this, cx);
+    this.countSeconds(cx);
+  }
+
+  // Whoever is to be rung for had a moment to look first (`changed` notes the alert).
+  ringDue() {
+    if (this.alert && Date.now() - this.alert.at > 900) this.fireAlert();
+  }
+
+  // Notifications asked for later are raised when due. One meant for a person who is
+  // away ("until back") is dropped when they came back first, or are here when it is due.
+  raiseHeld(looking) {
+    for (const toast of this.held ?? []) {
+      if (toast.untilBack && !looking) toast.away = true;
+      else if (toast.untilBack && (toast.away || toast.due <= Date.now())) toast.cancelled = true;
+      if (toast.due <= Date.now()) this.raise(toast);
+    }
+    if (this.held?.length) this.held = this.held.filter(x => !x.cancelled && x.due > Date.now());
+  }
+
+  // A process that was found stopped is asked now and then whether it goes on.
+  askThawed(cx) {
+    if (this.session.frozen && Date.now() - (this.thawAsked ?? 0) >= 10000) {
+      this.thawAsked = Date.now();
+      cx.spawn(async cx => {
+        if (await this.session.thawed()) cx.notify();
+      });
+    }
+  }
+
+  // A pane opened with a slot of its own learns its tab the first time it is on
+  // screen: the tab being shown is the one it is drawn in. Not at the first look:
+  // drawn up to a second and a half ago, the pane may be in the tab that was shown
+  // before this one (and would hold another pane's tab for good). It asks to be
+  // drawn, which happens only where it is shown, and takes the tab at the next look
+  // when that frame came and the same tab is still shown.
+  learnTab(cx) {
+    if (this.p && !this.p.tab && !this.p.fixture && Date.now() - this.lastRender < 1500) {
+      const shown = spaces().find(x => x.active)?.tabs.find(t => t.active)?.id ?? null;
+      if (shown && panes().some(x => x.mod === MOD && x.tab === shown)) {
+        const guess = this.tabGuess;
+        const now = Date.now();
+        if (guess?.tab === shown && this.lastRender >= guess.at && now - guess.at < 1500) this.tabIs(shown);
+        else {
+          this.tabGuess = { tab: shown, at: now };
           cx.notify();
         }
-        (this.kicks ??= []).push({ at: Date.now(), why, polls });
-        if (this.kicks.length > 20) this.kicks.shift();
-        this.session.lastPollAt = Date.now();
-        cx.spawn(async cx => this.session.run(cx));
       }
-      if (!this.p.fixture) this.lookAgain(looking, cx);
-      if (this.sheet) sheetTick(this, cx);
-      // The working line counts the seconds. While a card waits it is not drawn (a card
-      // left overnight redrew the pane 3,600 times an hour).
-      if (isBusy(this.session.state) && !this.session.state.asks.length) cx.notify();
-    });
+    }
+  }
+
+  // Looked at again: what finished unseen is not news any more.
+  seenAgain(looking) {
+    if (this.unseenDone && looking) this.unseenDone = false;
+  }
+
+  // A read loop that went silent is replaced by a new one, from where it stopped. So
+  // is one whose calls the app just cancelled: it does that to every copy of a mod
+  // when one of them closes.
+  watchLoop(cx) {
+    const copies = panes().filter(x => x.mod === MOD).length;
+    const fewer = copies < (this.copies ?? copies);
+    this.copies = copies;
+    const why = fewer ? 'a copy closed' : this.session.stall();
+    // (A sleeping conversation has no loop to lose: it waits for a message.)
+    if (!this.p.fixture && why && this.session.link !== 'stopped') {
+      const polls = this.session.polls;
+      const before = this.kicks?.[this.kicks.length - 1];
+      // Replaced for silence, and again with not one read answered in between: no call
+      // was lost, the far side stopped answering without failing (an ssh that hangs).
+      // The hung call fails at its own deadline, later than this and in a loop nobody
+      // listens to any more: it is said here. The new loop finds out when the link is back.
+      if (why === 'silent' && before?.why === 'silent' && before.polls === polls) {
+        this.session.link = 'offline';
+        this.session.error = `no answer from ${this.p.machine ?? "Claude's machine"}`;
+        cx.notify();
+      }
+      (this.kicks ??= []).push({ at: Date.now(), why, polls });
+      if (this.kicks.length > 20) this.kicks.shift();
+      this.session.lastPollAt = Date.now();
+      cx.spawn(async cx => this.session.run(cx));
+    }
+  }
+
+  // The working line counts the seconds. While a card waits it is not drawn (a card
+  // left overnight redrew the pane 3,600 times an hour).
+  countSeconds(cx) {
+    if (isBusy(this.session.state) && !this.session.state.asks.length) cx.notify();
   }
 
   // Who this pane is. Props say it best ({ slot, cwd, machine }). A pane opened with none

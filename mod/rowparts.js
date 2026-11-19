@@ -33,10 +33,12 @@ export const CAPS = {
   diff: 28,
   code: 40, // of a file that was read, and of a fenced block in an answer
   page: 100, // lines each "show more" adds: a long block is never drawn whole at one click
-  // Lines of one block drawn at once (a frame that takes over 50 ms is not drawn at all):
-  // coloured ones, each a dozen elements (400 lines of code took a frame 45 ms in the
-  // app), and plain ones (1,000 take 7 ms).
-  window: 200,
+  // Lines of one block drawn at once, past the ones that show folded (a view that takes
+  // over 50 ms is not drawn at all): coloured ones a page, by what they cost (45 to 60
+  // calls a line: 200 of them with the folded ones were 12,000 to 14,000 calls for one
+  // drawing, and a page is what a row pays for when asked, `rowAsked`), and plain ones
+  // (1,000 take 7 ms).
+  window: 100,
   windowPlain: 1000,
   // What a row draws without being asked, all its blocks together, in calls of the kit
   // (a frame can take about 12,000, and a row being written is drawn again at every
@@ -46,6 +48,10 @@ export const CAPS = {
   // or a step whatever is left is paid first: a block's frame with the line that pages
   // it, a step's own line.
   row: 6000,
+  // And what a row draws besides because the person asked for it (a block paged, a call
+  // unfolded by hand), all of that together: a page of the costliest lines (so that one
+  // block alone is never held back).
+  rowAsked: 6000,
   plainLine: 3,
   codeLine: 45,
   numberedLine: 55,

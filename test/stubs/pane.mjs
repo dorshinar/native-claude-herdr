@@ -207,6 +207,7 @@ export function fakePane(over = {}, rest = undefined) {
     imagePath: () => null,
     userScrolled() {},
     rows: { inView: false }, // no row's own view is drawing
+    budget: null, // and nothing is drawn to a budget (transcript.js `Budget`)
     ...over,
   };
   return rest === undefined ? real : loose(real, rest);

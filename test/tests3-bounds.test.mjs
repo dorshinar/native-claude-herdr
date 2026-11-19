@@ -2,6 +2,9 @@
 // The stand-ins' clocks and their wait for the pane's tasks (stubs/pane.mjs, stubs/core.mjs)
 // end in an error where the code under test never stops asking: a loop that never waits for
 // anything real is not ended by --test-timeout, and the suite would stand still on it.
+// (pane.mjs loads a module of the mod, which asks for the app's: the stand-ins.)
+import './stubs/register.mjs';
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 

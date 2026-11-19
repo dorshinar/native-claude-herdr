@@ -562,8 +562,8 @@ Facts: `hc server status` starts a stopped core; `hc machine add --via 'sh -c' -
 ## Left by the cards fixer, wave 2 (cards4, merged: 3B3 3B4 3B9 3F5 3C1-3C6 3C8 3W3 3W7 3W8 3K5 3D7 3D8 and 3S8's hidden characters; tests in test/cards4-*.test.mjs; seen live by me in a new pane: digits typed in the box stay text, Enter with words is a no with them, the key 1 approves the next card)
 [x] 3P1 a broadcast `my-claude.focus` ends in the last pane called; the comment in commands.js says otherwise
 [x] 3P2b with a draft in the box, no key moves the keyboard to a card (only a click does)
-[ ] 3P3 test/transport.test.mjs "each pane reads a picture for itself…" timed out twice more under load and passes alone (two fetchBlob calls race)
-[ ] 3P4b (seen by me) a second call that waits for its turn to ask shows a spinner and a "background" button before it was ever started
+[x] 3P3 test/transport.test.mjs "each pane reads a picture for itself…" timed out twice more under load and passes alone (two fetchBlob calls race)
+[x] 3P4b (seen by me) a second call that waits for its turn to ask shows a spinner and a "background" button before it was ever started
 [-] 3P5b the card's body as a view of its own (3F5): not done on purpose: a blank box on an approval surface needs a watchdog first; the smaller page (50 lines) brought an open card to 3,000-5,200 kit calls a frame
 Found live and fixed by it: with two calls asked back to back the second card needed Enter twice (Asks.respond).
 Facts: in LOG.md.
@@ -579,7 +579,7 @@ Changed on purpose by 3H6: a restart refused because a stop arrives no longer ch
 Numbers: "@" on 175,345 names: `src` 176 -> 41 ms, `src/` 290 -> 33 ms, `s` 245 -> 78 ms; the list thrown away at each turn's end (31.5 ms) is gone. The log starts over at a turn's end past 30 MB: the pane, and one opened fresh, show the same rows, cost, model, mode and place.
 
 ## Left by the tidy fixer, wave 2 (tidy3, merged: 3H3 3H9 3N2 3K7, the clock tests, 3H10's rest; node 891, python 257)
-[ ] 3T5 a row of about 165 or more fenced blocks still exceeds a frame (150 blocks: 11,254 kit calls)
+[x] 3T5 a row of about 165 or more fenced blocks still exceeds a frame (150 blocks: 11,254 kit calls)
 [ ] 3T6 the effort control is offered for a model that names no levels
 [x] 3T7 bridge.py arguments_of can miss a process started milliseconds ago (/proc/<pid>/cmdline reads empty for a moment after Popen: 19 of 400 starts): end_leftover then takes a live process for gone (the test waits now; the daemon does not)
 Numbers (kit calls a redraw): an agent with 15 edits 8,214 -> 6,291; an answer of 23 blocks 8,055 -> 6,684; of 150 blocks 19,825 -> 11,254; 15 agents of 15 steps 32,731 -> 4,853. Ten full suite runs, a second copy beside each, at load 15: all green.
@@ -598,9 +598,9 @@ Facts: a run_in_background agent's messages are forwarded with parent_tool_use_i
 Live values (2.1.328, haiku): over a running command `delivering` (the call's result then carries backgroundedToDeliverMessage: true); over an answer being written `stopped` (the text is kept where it was cut, the row reads "Stopped for the message sent now"); nothing waiting `nothing_waiting`; two waiting, one pressed: `delivering`, still_queued lists both, both taken in order. priority "now" was tried and not used: over a command it waited for the command to end, then ended the turn as a success without a marker.
 
 ## Left by the daemon fixer, wave 3 (daemon5, merged: 3Z1-3Z5, 3T7; seen by me in a new pane: two queued turns, the daemon stopped, a third message woke it with every turn's row once; node 953, python 307)
-[ ] 3Q8 "!" commands and the branch lookup run without the pane's opts.env
-[ ] 3Q9 "Earlier conversations" counts prompts in a file's first 256 KB only ("1 prompt" for four)
-[ ] 3Q10 "Model changed" notes and hook warnings are still lost when the log starts over
+[x] 3Q8 "!" commands and the branch lookup run without the pane's opts.env
+[x] 3Q9 "Earlier conversations" counts prompts in a file's first 256 KB only ("1 prompt" for four)
+[x] 3Q10 "Model changed" notes and hook warnings are still lost when the log starts over
 Found by 3Z3: between two queued turns the daemon said idle to `status` and herdr-core, and the pane rang "done" and toasted "finished": the daemon now waits for Claude Code's own idle, the store stays at work while a message waits.
 Facts (2.1.328): between queued turns come result, completed, started (14 ms), init, status (47 ms), and no session_state_changed until the final idle; a stopped turn: the "[Request interrupted by user]" message, then result error_during_execution, cancelled, idle; a headless session's file has no `system` entries and writes no history.jsonl (the turn ends are read from the old log at a start-over).
 To tell Dor (small): this fixer read another slot's log once for a timing, one of its tests read ~/.claude/plugins/known_marketplaces.json once before it was fixed, and its probe added /tmp/mc-daemon5 to the pane's shared trusted.json.
@@ -747,3 +747,14 @@ Sound: queued turns (at work until Claude Code's own idle, for reap, replace and
 
 ## Asked by Dor (2026-11-19, after the install): "why do I need cmd+c to enable to quote button? not fun ux"
 [ ] DOR-7 the pane makes the copy itself (given to feat3 as its second follow-up): at a drag's end one osascript run saves the clipboard, sends Cmd+C, reads the text, puts the clipboard back; opt-in with `/quote auto` (macOS asks once for Accessibility for Herdr); off or refused: today's flow. To tell Dor at the end: the permission is his to grant, and the check on the Mac is his (drag, the button comes, no Cmd+C). The fix that needs none of this is in the app: a selected-text method or a selection event on its text view.
+
+## Left by the fixer rest4 (merged: 3Q8 3Q9 3Q10 3P3 3P4b 3T5; node 1054, python 339; seen by me in a new pane with real keys: `!echo $MC_PROBE` printed the pane's own env, a second Write waiting behind the first's card read "waiting" with a clock and no button)
+Also fixed, found live: read_history dropped calls made side by side or their answers (a row read "interrupted", another vanished after every daemon start). And the real race behind 3P3: fetchBlob let a second pane take a half-written copy (copies are written under a name of their own, then moved).
+[ ] 4N1 main.js sweepPictures calls fs.stat, which the app lacks (its fs/promises has only exists, mkdir, readFile, readdir, rmdir, unlink, writeFile): old picture copies are never deleted
+[ ] 4N2 while an answer of over 100 parts is written, its tail sits behind "Show 50 more parts"
+[ ] 4N3 "Background work" lists a waiting agent call as running (sheets.js, `runs`)
+[ ] 4N4 read back, a call's time includes the wait for its card ("45s")
+[ ] 4N5 two blocks paged by hand in one row can still exceed a frame
+[ ] 4N6 once a fresh pane stayed on "Starting Claude Code…" with 29 rows read until a command forced a frame; not reproduced
+Facts (2.1.328): for two commands that each ask, the second can_use_tool comes after the first's result, and nothing on the wire says "waiting"; read-only commands run side by side unasked; a foreground Bash gets task_started (local_bash, tool_use_id) about 2.7 s in; in the session file each tool result hangs on its own call and the next entry on the result written last; a headless file keeps a failed hook as attachment hook_non_blocking_error; a scripted `my-claude.send` does not run a "!" line.
+To tell Dor (small): /tmp/mc-rest4 is in the pane's shared trusted.json; slots/rest4-live and one cache/prompts-*.json remain under ~/.local/state/my-claude.

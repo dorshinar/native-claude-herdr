@@ -5,13 +5,14 @@
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
 import { field, holdClock, realPane } from './stubs/pane.mjs';
 import { click, elements, given, ids } from './stubs/tree.mjs';
 
-const { apply } = await import('../mod/store.js');
+const { apply, applyLines } = await import('../mod/store.js');
 
 holdClock();
 
@@ -61,6 +62,26 @@ async function asking({
       await cx.settle();
     },
     open: () => ids(pane.draw()).includes(pane.id),
+    // A key is let go: the pane hears it wherever the keyboard is.
+    up(key) {
+      given(pane.draw(), `${v.key}-root`, 'on_key_up')[0]({ key, modifiers: {} }, cx);
+    },
+    // The recording goes on to its next request (permission.jsonl: line 104).
+    next() {
+      applyLines(
+        v.session.state,
+        fs
+          .readFileSync(new URL(`../fixtures/${fixture}`, import.meta.url), 'utf8')
+          .split('\n')
+          .filter(line => {
+            const s = Number(/^\{"s":(\d+)/.exec(line)?.[1] ?? 0);
+            return s > until && s <= 104;
+          })
+          .join('\n')
+      );
+      v.changed(cx);
+      return v.session.state.asks[0];
+    },
   };
   pane.draw();
   cx.elapse(shown);
@@ -136,6 +157,57 @@ test('a held key picks no option of a question and does not send its answers', a
   assert.deepEqual(pane.answers(), [], 'picked, and Enter still held');
   await pane.key('enter');
   assert.equal(pane.answers().length, 1);
+});
+
+test('the key that answered one card, still down, does not answer the next, also where the kit does not call it held', async () => {
+  // On X11 every repeat of a held key is a key-down like any other (is_held false), one
+  // every 47 ms from 650 ms after the press on; the key-up comes when it is let go.
+  // (`after`: when the next card has the keyboard. A key the pane heard go down is down
+  // until it hears it let go, however long: its repeats meanwhile went to the box.)
+  for (const [key, after] of [
+    ['enter', 3000],
+    ['1', 650],
+  ]) {
+    const pane = await asking();
+    await pane.key(key);
+    assert.deepEqual(
+      pane.answers().map(a => a.behavior),
+      ['allow']
+    );
+    // Claude Code asks again at once (the recording's next request), and the card takes
+    // the keyboard from the empty box.
+    const next = pane.next();
+    assert.notEqual(next.id, pane.ask.id);
+    pane.draw();
+    pane.cx.elapse(after);
+    for (let i = 0; i < 70; i += 1) {
+      await pane.key(key);
+      pane.cx.elapse(47);
+    }
+    assert.equal(pane.answers().length, 1, `${key} held for four seconds`);
+    // A key-up in the middle of the repeats, its next repeat 2 ms behind (seen on X11).
+    pane.up(key);
+    pane.cx.elapse(2);
+    for (let i = 0; i < 10; i += 1) {
+      await pane.key(key);
+      pane.cx.elapse(47);
+    }
+    assert.equal(pane.answers().length, 1, `${key}: a key-up among the repeats`);
+    // Let go, and pressed: the answer to the second card.
+    pane.up(key);
+    pane.cx.elapse(200);
+    await pane.key(key);
+    assert.equal(pane.answers().length, 2, `${key} pressed again`);
+  }
+  // Pressed and let go on one card, pressed again on the next: both count.
+  const twice = await asking();
+  await twice.key('1');
+  twice.up('1');
+  twice.next();
+  twice.draw();
+  twice.cx.elapse(700);
+  await twice.key('1');
+  assert.equal(twice.answers().length, 2);
 });
 
 // -- the keyboard comes to a card later ---------------------------------------------------------------

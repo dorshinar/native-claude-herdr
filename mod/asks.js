@@ -1232,6 +1232,8 @@ const SNUG = 50; // or this, in a pane too short for the card: two lines
 const AROUND = 190; // what a card is tall beside its body, until the kit said its sizes
 const HEAD = 34; // the pane's header (main.js `header`)
 const STAYS = 8; // px more than a whole card needs before a snug one is drawn whole again
+const HELD_MS = 2500; // longer than any system lets a held key wait before it repeats
+const APART_MS = 100; // between letting a key go and pressing it again, for a person
 
 // What the open cards hold, whether one has the keyboard, and what a click or a key on one
 // does. The pane keeps one, beside its Composer and its Agent: `view` is the pane.
@@ -1246,6 +1248,7 @@ export class Asks {
     this.on = null; // the ask of the card on show
     this.snug = false; // the pane is too short for it as it is: see `fit`
     this.whole = null; // what the card on show is tall beside its body, when not snug
+    this.down = null; // a key that may still be down: { key, at, sure } (see `pressed`)
   }
 
   get session() {
@@ -1381,6 +1384,35 @@ export class Asks {
     if (this.met === ask.id || checking()) return;
     this.met = ask.id;
     if (this.v.keyboardFree()) cx.timer.after(0, () => this.focus(ask));
+  }
+
+  // A key went down that may still be down when something else takes the keyboard: the
+  // key that answered a card (the next card may come under it), or the Enter that sent
+  // a message and brought the folder question the keyboard (`sure` false: the button
+  // under the box sends too, and then no key is down).
+  pressed(key, sure = true) {
+    this.down = { key, at: Date.now(), sure };
+  }
+
+  // Whether `key`, going down now, is a repeat of that key: it is still down. Not every
+  // kit says so of a key (on X11 `is_held` is never true: measured), but every one says
+  // when a key is let go, and the pane hears that wherever the keyboard is (`v.letGo`,
+  // main.js): until the key was let go, it repeats. Let go only just now, too: on X11 a
+  // key that is down is now and then said to be let go, with its next repeat 2 ms behind
+  // (measured), and a person takes longer to press again. A key that only may have gone
+  // down and has not repeated in HELD_MS was not down.
+  repeat(key) {
+    const was = this.down;
+    if (was?.key !== key) return false;
+    const now = Date.now();
+    const up = this.v.letGo?.[key];
+    const letGo = up !== undefined && up >= was.at && now - up >= APART_MS;
+    if (letGo || (!was.sure && now - was.at >= HELD_MS)) {
+      this.down = null;
+      return false;
+    }
+    this.down = { key, at: now, sure: true };
+    return true;
   }
 
   // Whether the card is in its first moment (FRESH_MS), counted from when it appeared or,
@@ -1573,6 +1605,11 @@ export class Asks {
     const st = this.state(ask);
     const choices = choicesOf(ask);
     const stopIt = () => cx.stop_propagation();
+    // A key held down is no answer: its repeats go on past a card's first moment (the
+    // key that answered the card before, still down when this one took the keyboard).
+    // Asked of every such key going down, whatever comes of it: see `repeat`.
+    const held =
+      (key === 'enter' || /^[1-9]$/.test(key)) && (this.repeat(key) || Boolean(e.is_held));
     // A card that just appeared takes no answer for a moment. Esc ("no") is always taken.
     if (key !== 'escape' && this.fresh(ask)) return stopIt();
     if (key === 'escape') {
@@ -1581,19 +1618,19 @@ export class Asks {
     }
     // A form's fields take the typing themselves; only Esc is the card's.
     if (isForm(ask)) return;
-    // A key held down is no answer: its repeats go on past the first moment (the Enter
-    // that sent a message, still down when the card took the keyboard).
-    if (e.is_held && (key === 'enter' || /^[1-9]$/.test(key))) return stopIt();
+    if (held) return stopIt();
     if (
       /^[1-9]$/.test(key) &&
       !e.modifiers?.platform &&
       !e.modifiers?.control
     ) {
       stopIt();
+      this.pressed(key);
       return void cx.spawn(async cx => this.digit(ask, Number(key), cx));
     }
     if (key === 'enter') {
       stopIt();
+      this.pressed(key);
       if (ask.kind === 'question')
         return void cx.spawn(async cx => this.submitQuestions(ask, cx));
       const choice = choices[st.cursor] ?? choices[0];

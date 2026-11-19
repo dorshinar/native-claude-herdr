@@ -245,7 +245,6 @@ export function belongsFirst(doc, tab, pane) {
 // anywhere, and the block goes last: the frame keeps its space between panes beside the
 // block too (only a hidden block has none), and at the right edge that is seen least;
 // first, the pane's left edge would stand that much to the right of every other tab's.
-// (A block that is with an only pane stays at the end it is at: see atItsEnd.)
 // Null, and so nothing written, unless everything is as
 // expected: a document and a tab of the known make (see knownNode), one tab of that id,
 // a terminal no block shows yet, and a result from which withoutBlock gives back the
@@ -290,8 +289,6 @@ export function atItsEnd(doc, tab, terminal, pane) {
   if (typeof place.block.size?.px !== 'number') return null;
   const out = withoutBlock(doc, place.block.id);
   if (!out) return null;
-  // With the tab's only pane it is well at either end: nothing is written for a look.
-  if (panesOf(out, tab).length < 2) return null;
   const first = belongsFirst(out, tab, pane);
   const root = [...tabsOf(doc)].find(a => a.tab?.id === bare(tab))?.tab.root;
   const at = root?.children?.findIndex(c => c?.id === place.block.id) ?? -1;

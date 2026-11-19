@@ -62,11 +62,16 @@ test('where the block belongs: first for the first of several panes, last for th
   // Another pane's stand-in is no pane beside it.
   const two = withStandIn(alone, TAB, 't8', ids.pane(98));
   assert.equal(belongsFirst(two, TAB, P1), false);
-  // A block that is with the tab's only pane stays at the end it is at.
-  for (const first of [false, true]) {
-    const made = withStandIn(alone, TAB, 't9', NEW, first);
-    assert.equal(atItsEnd(made, TAB, 't9', P1), null);
-  }
+  // With the tab's only pane the block is last: one that is first (the other pane
+  // closed) goes there.
+  const last = withStandIn(alone, TAB, 't9', NEW);
+  assert.equal(atItsEnd(last, TAB, 't9', P1), null);
+  const back = atItsEnd(withStandIn(alone, TAB, 't9', NEW, true), TAB, 't9', P1);
+  assert.deepEqual(
+    back.doc.spaces[0].tabs[0].root.children.map(c => c.id),
+    [P1, NEW]
+  );
+  assert.equal(back.first, false);
   // A second pane comes: the block of the first one belongs in front of it.
   const split = withStandIn(alone, TAB, 't9', NEW);
   split.spaces[0].tabs[0].root.children.splice(1, 0, term(2, 't2'));
@@ -89,7 +94,7 @@ test('a native pane alone in its tab has its block last, at the right edge', asy
   assert.equal(world.count('doc.get') + world.count('doc.set'), calls);
 });
 
-test('the tab is split: the block goes in front of the native pane, once; the other pane closes: it stays there', async () => {
+test('the tab is split: the block goes in front of the native pane; the other pane closes: it goes back to the end', async () => {
   const p = pane(null, 1);
   await world.advance(90000);
   assert.equal(layoutWrites(), 1);
@@ -102,17 +107,24 @@ test('the tab is split: the block goes in front of the native pane, once; the ot
   assert.deepEqual(order(p), ['stand-in', 'native', 't41']);
   assert.equal(layoutWrites(), 2);
   assert.equal(p.agent.speaks, true);
-  // The shell ends: alone again, the block is well where it is.
+  // The shell ends at once: alone again. A block moves once a minute at most.
   world.terms.get('t41').state = 'gone';
-  await world.advance(600000);
+  await world.advance(30000);
   assert.deepEqual(order(p), ['stand-in', 'native']);
-  assert.equal(layoutWrites(), 2);
-  // A pane that takes its place still gets its own back.
+  await world.advance(60000);
+  assert.deepEqual(order(p), ['native', 'stand-in']);
+  assert.equal(layoutWrites(), 3);
+  assert.equal(p.agent.speaks, true);
+  // And nothing is read or written while the panes stay as they are.
+  const calls = world.count('doc.get') + world.count('doc.set');
+  await world.advance(600000);
+  assert.equal(world.count('doc.get') + world.count('doc.set'), calls);
+  // A pane that takes the block's place still gets its own back.
   const block = blockOf(p, standIn(p));
   world.swap(p.pane, block.id);
-  assert.deepEqual(order(p), ['native', 'stand-in']);
-  assert.equal(world.children(p.tab)[0].size.px, 0);
-  await world.advance(2000);
   assert.deepEqual(order(p), ['stand-in', 'native']);
-  assert.equal(world.children(p.tab)[0].size.px, 0);
+  assert.equal(world.children(p.tab)[1].size.px, 0);
+  await world.advance(2000);
+  assert.deepEqual(order(p), ['native', 'stand-in']);
+  assert.equal(world.children(p.tab)[1].size.px, 0);
 });

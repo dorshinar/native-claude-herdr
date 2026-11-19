@@ -5,13 +5,32 @@ that holds herdr-app/, like tools/my-spaces-status.patch.
 Why: my-composer puts a text box under every Claude terminal and gives it the keyboard when
 the person arrives. A native pane's stand-in is such a terminal (of no width), and Herdr
 focuses it first on a jump to that agent; my-claude moves the keyboard on to its pane a
-moment later (some 100 ms after the jump, seen in a sandbox). Keys pressed in that moment
-went into the box under the stand-in, which nobody sees, and stayed there.
+moment later (after the tab's first frame). Keys pressed in that moment go into the box
+under the stand-in, which nobody sees, and stay there.
 
-What: a box under a stand-in keeps nothing and sends nothing; what is typed into it goes to
-the pane it stands for (`my-claude.typed:<text>`), which puts it in front of what its own
-box got since. In the sandbox, with typing started at the jump: every character arrived, in
-order, in 8 of 8 jumps (before: the first two or three were lost in each).
+What: a box under a stand-in keeps nothing and sends nothing. What is typed into it goes to
+the pane it stands for: `my-claude.typed:<terminal> <number> <all of this run of typing>`,
+the same number for one run, so the pane takes each character once and in order, in front
+of what its own box got since.
+
+Whether a terminal is a stand-in is asked of terminals() until the terminal is listed, and
+the answer is kept by the box: the list is not copied at every key.
+
+Text no pane takes: nothing tells the box that a pane took what it passed on (a pane just
+made is not listening in its first moments). So the same text is offered again 150 ms,
+500 ms, 1.2 s and 2 s after the last key, and a pane that comes to listen within that time
+gets all of it. Then the run is over and the text is dropped: a stand-in has no room to
+show it, and kept in its box it would never be seen. It is offered only while a native pane
+is shown in the box's tab: Herdr answers a command for a mod with no pane in the shown tab
+with an error toast.
+
+Seen in a sandbox (Herdr 0.1.16, real keys typed at once after a jump): 8 of 8 and 6 of 6
+jumps arrived whole and in order, each character once, the later offers changing nothing;
+without the patch the first one to three characters of each jump stayed under the stand-in.
+This is so where the stand-in's block is the last of its tab. Where it is the first (the
+native pane is the tab's first pane), Herdr does not give the hidden box the keyboard at
+all: keys typed during the tab's first frame after a jump (some 50 ms there) reach no
+terminal and no mod, with or without this patch.
 
 --- a/herdr-app/mods/my-composer/main.js
 +++ b/herdr-app/mods/my-composer/main.js
@@ -24,38 +43,86 @@ order, in 8 of 8 jumps (before: the first two or three were lost in each).
    window as appWindow,
  } from "herdr";
  import * as fs from "fs/promises";
-@@ -115,6 +115,10 @@
+@@ -115,6 +115,12 @@
  const shownTab = () => spaces().find((s) => s.active)?.tabs.find((tab) => tab.active)?.id ?? null;
  const machineOf = (terminal) => (terminal.includes("/") ? terminal.slice(0, terminal.indexOf("/")) : null);
  const isClaude = (pane) => pane?.app === "claude-code" || pane?.program?.key === "claude";
-+// A terminal that stands for a native Claude pane (the my-claude mod): it has no room on screen
-+// and nothing reads what is sent to it. Herdr gives it the keyboard when the person goes to that
-+// agent, and my-claude moves the keyboard on to its pane a moment later.
-+const standsForPane = (terminal) => Boolean(terminal && terminals().find((t) => t.address === terminal)?.labels?.["my-claude.agent"]);
++// A terminal with this label stands for a native Claude pane (the my-claude mod): it has no room
++// on screen and nothing reads what is sent to it. Herdr gives it the keyboard when the person goes
++// to that agent, and my-claude moves the keyboard on to its pane a moment later.
++const NATIVE_MOD = "my-claude";
++const STANDS_FOR_PANE = `${NATIVE_MOD}.agent`;
++const OFFER_AGAIN = [150, 500, 1200, 2000]; // ms after a key under such a terminal: see passOn
  const listKey = (pane) => `${machineOf(pane.terminal) ?? ""}|${pane.cwd}`;
  const docsFile = () => `${appHome()}/${DATA}/builtins.json`;
  
-@@ -455,6 +459,15 @@
+@@ -252,6 +258,8 @@
+   init(_props, cx) {
+     this.paneId = props()?.pane ?? null;
+     this.terminal = props()?.terminal ?? null;
++    this.standIn = null; // the terminal stands for a native pane; null: not listed yet, not known
++    this.passed = null; // the run of typing under it that is being passed on: { id, text, at } (see passOn)
+     this.sending = 0;
+     this.error = null;
+     this.sentMs = null;
+@@ -453,8 +461,52 @@
+     });
+   }
  
++  // Asked until the terminal is listed, then kept: a terminal has its labels from its start.
++  standsForPane() {
++    if (this.standIn === null && this.terminal) {
++      const listed = terminals().find((t) => t.address === this.terminal);
++      if (listed) this.standIn = Boolean(listed.labels?.[STANDS_FOR_PANE]);
++    }
++    return this.standIn === true;
++  }
++
++  // What lands in a stand-in's box was typed in the moment before the keyboard reached the pane.
++  // It goes to that pane (`my-claude.typed`): all of this run of typing each time, under one
++  // number, so the pane takes each character once and in order. Nothing says whether a pane took
++  // it (one just made is not listening yet), so the same is offered again a few times after the
++  // last key; with the last offer the run is over. Text no pane takes by then (2 s) is dropped:
++  // a stand-in has no room to show it.
++  passOn(text, cx) {
++    const now = Date.now();
++    if (!this.passed) this.passed = { id: now, text: "", at: 0 };
++    const passed = this.passed;
++    passed.text += text;
++    passed.at = now;
++    // Only while a native pane is shown in this box's tab: Herdr answers a command for a mod
++    // with no pane in the shown tab with an error toast.
++    const offer = () => {
++      const tab = shownTab();
++      if (this.pane()?.tab !== tab || !panes().some((p) => p.mod === NATIVE_MOD && p.tab === tab)) return;
++      run(`${NATIVE_MOD}.typed:${this.terminal} ${passed.id} ${passed.text}`);
++    };
++    offer();
++    OFFER_AGAIN.forEach((ms, i) => cx.timer.after(ms, () => {
++      if (this.passed !== passed || passed.at !== now) return; // a later key has its own offers
++      offer();
++      if (i === OFFER_AGAIN.length - 1) this.passed = null;
++    }));
++  }
++
    changed(cx) {
      const text = this.input.value();
-+    // What lands in a stand-in's box was typed in that moment: it is passed on to the pane it
-+    // stands for (which puts it in front of what it got since), and never kept or sent here.
-+    if (standsForPane(this.terminal)) {
++    // A stand-in's box keeps nothing and sends nothing.
++    if (this.standsForPane()) {
 +      if (text) {
 +        this.input.set_value("");
-+        run(`my-claude.typed:${text}`);
++        this.passOn(text, cx);
 +      }
 +      return;
 +    }
      if (text !== this.typed[1]) this.typed = [this.typed[1], text];
      if (this.terminal) drafts.set(this.terminal, text);
      this.reflect(text, cx);
-@@ -702,6 +715,7 @@
+@@ -702,6 +754,7 @@
  
    async submit(cx) {
      const terminal = this.terminal;
-+    if (standsForPane(terminal)) return;
++    if (this.standsForPane()) return;
      // Enter on an open "@" list completes the path, as in Claude Code, and sends nothing. While
      // the list for what was typed is still on its way, Enter waits for it: sending "@pa" as
      // typed, because the answer was a moment late, would be a surprise.

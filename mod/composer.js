@@ -1151,6 +1151,9 @@ export class Composer {
     this.pastes = new Map();
     this.savePastes();
     this.setText('', cx);
+    // The kept draft at once, not at the clock's next second: an app that ended within
+    // that second brought the message just sent back as a draft at its next start.
+    this.saveDraft();
   }
 
   // A queued message that was cancelled comes back to the box.

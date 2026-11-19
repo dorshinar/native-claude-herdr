@@ -212,7 +212,8 @@ fixed with a test that fails without the fix (node tests 264 → 520, python 19 
 
 Eleven reviewers again, on the merged second-pass fixes; about 110 findings so far, fixed
 as before (a test that fails without the fix). One of them broke 531 single lines of the
-code in a copy to see which the tests would not notice (167 then; tests are being added).
+code in a copy to see which the tests would not notice: 167 then, 126 of those caught
+now (node tests 520 → 755, python 129 → 225).
 
 - **Each row is a view of its own.** A frame of the pane on a conversation of 40 diffs
   takes 2 ms instead of 24, an idle one 1 instead of 13: a row is drawn again only when it

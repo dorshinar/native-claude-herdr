@@ -1187,3 +1187,6 @@ About 75 single-line breaks tried by the fixer, each named by a test but one equ
 Kit fact: after a tab is shown again the app names the pane focused, but typing goes nowhere until a click. Scripted commands reach only the panes of the tab being shown.
 To tell Dor (small): slot folder `pane9-live`, `/tmp/mc-pane9-claude` (trusts `/tmp/mc-pane9`), scratch files in `/tmp/mc-pane9`.
 Given out (20:3x UTC): agents7 a87c36d03311a8d74 (display 150): 5T2 with a raised MAKE, 5G1, 5Y1, 5Y2, 4U1's agent parts. Out now: daemon10, agents7. Parked: structure (5H1 with 4U4, 4U5, 5H2, 5H5's JS half, 5H6b, 5H8, 5H9, 4U1's rest), 4Z1, 5F1, 5C1-5C4. For Dor: 5Z1.
+
+## The tenth install on the Mac (2026-11-19 22:38:30 IST, commit 0632252, backup `~/.cache/my-claude-backups/before-install-1119j.zYi44E`; no pane's daemon alive): pane9, the opening record's second part (`stood` / `away`, frames)
+Loaded in the Mac's second Herdr first (`errors []`). On the live app `herdr-app check` passed, `errors []`. He was in the terminal tab of the wiz space: no native pane was shown.

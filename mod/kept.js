@@ -26,6 +26,7 @@ import * as fs from 'fs/promises';
 import {
   appHome,
   checking,
+  exec,
   readTextFile,
   setShared,
   shared,
@@ -35,13 +36,15 @@ import {
 
 import { MOD } from './transport.js';
 
+const DAY_MS = 24 * 3600 * 1000;
 const TABS = 'my-claude.tabs';
 const CHOICES = 'my-claude.kept';
 const CHOSEN = ['quote:auto']; // the choices there are (quote.js)
 const KINDS = ['draft', 'pastes', 'sending'];
 const ofSlot = key => KINDS.includes(key.slice(0, key.indexOf(':')));
 const folder = () => `${appHome()}/data/${MOD}/kept`;
-const fileOf = key => `${folder()}/${key.replace(/[^A-Za-z0-9_-]/g, '-')}`;
+const clean = name => name.replace(/[^A-Za-z0-9_-]/g, '-');
+const fileOf = key => `${folder()}/${clean(key)}`;
 
 // This run of the app, for every copy (a module's code and what it holds are one for all
 // copies; after a save of the mod's files they begin anew, from the files).
@@ -51,6 +54,8 @@ const taken = new Set(); // keys of the conversations that were opened (see `wan
 const read = new Set(); // slots whose files were read
 const reading = new Set(); // the reads on their way: { since, work, end, over } (`open`)
 const writing = new Map(); // key → the write on its way: { work, since }
+const held = new Map(); // slot → how many panes that started have it now (`opened`, `leaving`)
+let swept = false; // the files nobody uses any more were looked for (`sweep`)
 let keeps = true;
 // A call that has not come back by then never will: the app drops the calls of a pane
 // that closes, and what another pane's call was holding must not stay held.
@@ -63,7 +68,8 @@ const on = () => keeps && !checking();
 // test/stubs/pane.mjs `storage`, test/stubs/keeps.mjs).
 export function keptAnew(on = true) {
   keeps = on;
-  for (const all of [values, disk, taken, reading, read, writing]) all.clear();
+  swept = false;
+  for (const all of [values, disk, taken, reading, read, writing, held]) all.clear();
 }
 
 // A read or a write that has been out for LOST_MS is over: nothing waits for it.
@@ -110,7 +116,8 @@ const parsed = text => {
 // -- what every copy reads as it stands now ----------------------------------------------------
 
 // What a pane opened without props goes by in its tab ({ slot, cwd, machine }, see
-// identity in main.js), by the tab as the app names it; the newest few hundred are kept.
+// identity in main.js), by the tab as the app names it; the few hundred used last are
+// kept (`at`: when it was told, or when a pane last began by it, to the day).
 // A tab nobody has told of yet is looked up in the old storage, and told from there.
 export function tabRecord(tab) {
   const told = shared(TABS)?.[tab];
@@ -124,7 +131,16 @@ export function tabRecord(tab) {
 export function keepTabRecord(tab, { slot, cwd = null, machine = null }) {
   const all = shared(TABS) ?? {};
   const had = all[tab];
-  if (had && had.slot === slot && had.cwd === cwd && had.machine === machine)
+  // As it is told, and told within the day: nothing to tell (telling draws every mod
+  // again). An older telling is told anew: the list is cut by `at`, and a tab that is
+  // in use must not be among those that go.
+  if (
+    had &&
+    had.slot === slot &&
+    had.cwd === cwd &&
+    had.machine === machine &&
+    Date.now() - had.at < DAY_MS
+  )
     return;
   const next = Object.entries({
     ...all,
@@ -299,7 +315,14 @@ function open(slot) {
 const READ_MS = 2000;
 const READS = 3;
 export function opened(slot, cx, then, late = null) {
-  if (!on() || read.has(slot)) return then(cx);
+  if (!on()) return then(cx);
+  const start = cx => {
+    held.set(slot, (held.get(slot) ?? 0) + 1);
+    then(cx);
+  };
+  if (read.has(slot)) return start(cx);
+  // (Its draft's file says by its time that the conversation was opened: `sweep`.)
+  exec('touch', ['-c', fileOf(`draft:${slot}`)]).catch(() => {});
   let asked = 0;
   let begun = false;
   let without = false; // it began with nothing kept: no read had answered
@@ -308,7 +331,7 @@ export function opened(slot, cx, then, late = null) {
     if (begun) return;
     begun = true;
     again.cancel();
-    then(cx);
+    start(cx);
   };
   const ask = cx => {
     asked += 1;
@@ -330,6 +353,87 @@ export function opened(slot, cx, then, late = null) {
     begin(cx);
   });
   ask(cx);
+}
+
+// -- when a conversation's files go --------------------------------------------------------------
+//
+// With the pane, when the person closes it: the box is gone, and its draft with it. Not
+// when the app quits or the mod's files are saved: the pane comes back then. And once
+// per run of the app, what was left behind all the same (a tab closed while its pane did
+// not run, a removal the app dropped): the files nobody wrote or opened for a month,
+// unless something still names their conversation. In doubt a file stays.
+
+// A pane of the conversation closes (main.js `leaves`): asked as the close begins, in
+// the copy's own turn (the old storage is read here). What comes back is to be called
+// once it is known that the person closed the pane: it removes what is kept for the
+// conversation and answers when that is done. Not while another pane has the
+// conversation; and not a message that was on its way: it is in no other place, and the
+// next pane of the conversation offers it. Where the old storage (as this copy has it)
+// still holds a text for a key, an empty file stays in the key's place: without one the
+// text of before would be back when the conversation is opened again (see `want`).
+export function leaving(slot) {
+  if (!on()) return null;
+  held.set(slot, Math.max(0, (held.get(slot) ?? 0) - 1));
+  const keys = KINDS.map(kind => `${kind}:${slot}`);
+  const stale = new Set(keys.filter(key => old(key)));
+  return () => {
+    if (held.get(slot)) return null;
+    for (const key of keys) {
+      if (key === `sending:${slot}` && values.get(key)) continue;
+      values.delete(key);
+      if (!stale.has(key)) taken.delete(key);
+      save(key);
+    }
+    read.delete(slot);
+    return Promise.all(keys.map(key => writing.get(key)?.work));
+  };
+}
+
+// Once per run of the app: the files of conversations nobody uses any more go. A
+// conversation's files go together, and only when each of them is older than SWEEP_DAYS
+// (a pane that begins touches its draft's file: `opened`), no tab's record names the
+// conversation, no pane of this run has opened it, and `named()` does not have it: the
+// conversations a daemon is listed for (main.js). The app's fs tells no file's age:
+// `find` does, here and on a Mac. Where it cannot be asked nothing is removed.
+const SWEEP_DAYS = 30;
+export async function sweep(named = () => []) {
+  if (swept || !on()) return;
+  swept = true;
+  try {
+    const names = await fs.readdir(folder());
+    const found = await exec(
+      'find',
+      [folder(), '-type', 'f', '-mtime', `+${SWEEP_DAYS}`],
+      { timeout: 20000 }
+    );
+    if (found?.code !== 0) return;
+    const aged = new Set(
+      found.stdout.split('\n').map(path => path.slice(path.lastIndexOf('/') + 1))
+    );
+    const inUse = new Set(
+      [
+        ...Object.values(shared(TABS) ?? {}).map(record => record?.slot),
+        ...[...taken].map(key => key.slice(key.indexOf(':') + 1)),
+        ...named(),
+      ]
+        .filter(Boolean)
+        .map(clean)
+    );
+    // By conversation, as the files' names have it: "<kind>-<slot>".
+    const bySlot = new Map();
+    for (const name of names) {
+      const kind = KINDS.find(kind => name.startsWith(`${kind}-`));
+      if (!kind) continue;
+      const slot = name.slice(kind.length + 1);
+      bySlot.set(slot, [...(bySlot.get(slot) ?? []), name]);
+    }
+    for (const [slot, files] of bySlot) {
+      if (inUse.has(slot) || !files.every(name => aged.has(name))) continue;
+      for (const name of files) await fs.unlink(`${folder()}/${name}`).catch(() => {});
+    }
+  } catch {
+    // (No folder yet, or the app does not answer: nothing to remove in this run.)
+  }
 }
 
 // Read and written by key, as the app's own storage was: a conversation's keys in its

@@ -36,11 +36,11 @@ import {
 } from 'herdr';
 
 import { Agent, Caretaker } from './agent.js';
-import { byAge, layoutOf, standIns } from './agentlists.js';
+import { byAge, daemonsSay, layoutOf, standIns } from './agentlists.js';
 import { Asks, askCard } from './asks.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
 import { Composer } from './composer.js';
-import { keepTabRecord, opened, tabRecord, takeOver } from './kept.js';
+import { keepTabRecord, leaving, opened, sweep as sweepKept, tabRecord, takeOver } from './kept.js';
 import { Keyboard, openPanes, types } from './keyboard.js';
 import {
   bringRow,
@@ -109,6 +109,9 @@ const LISTS_MS = 5000;
 // for a second (the app's first moments), then each second for half a minute, then
 // every five.
 const LOOK_MS = 120;
+// How far into a pane's life the files nobody uses any more are looked for (kept.js
+// `sweep`, once per run of the app): the app's lists of tabs and terminals are in by then.
+const SWEEP_AFTER_MS = 60000;
 const UNNAMED_QUICK_MS = 1000;
 const UNNAMED_SLOW_MS = 31000;
 
@@ -310,6 +313,9 @@ export default class MyClaude extends View {
       this.composer?.late(found, cx);
       cx.notify();
     });
+    // What no conversation uses any more goes, but not the files of one whose daemon
+    // is listed among the app's terminals.
+    if (!p.fixture) cx.timer.after(SWEEP_AFTER_MS, () => void sweepKept(() => daemonsSay().keys()));
   }
 
   start(p, cx) {
@@ -542,6 +548,8 @@ export default class MyClaude extends View {
           machine: p.machine ?? space?.machine ?? null,
         };
     if (!kept?.slot) keepTabRecord(tab, known);
+    // (A pane begins by it: said again where it was last said more than a day ago.)
+    else keepTabRecord(tab, kept);
     return { ...known, ...p, slot: known.slot, tab };
   }
 
@@ -596,6 +604,7 @@ export default class MyClaude extends View {
     // A closed pane says nothing: its word must not stay behind as "working".
     this.published = undefined;
     this.publish(null);
+    const left = this.leaves(cx);
     const gone = this.agent.close(cx);
     try {
       // Never wake a daemon just to tell it nobody is looking.
@@ -604,6 +613,30 @@ export default class MyClaude extends View {
       // The daemon stops itself when nobody reads its log.
     }
     await gone;
+    await left;
+  }
+
+  // What is kept for the conversation's box (kept.js) goes with a pane the person
+  // closes, and stays when it is the app that quits: the app closes its panes then too.
+  // A pane that is closed leaves the app's list a moment into the call, the panes of an
+  // app that quits stay listed (LOG.md; the stand-in goes by the same look: agent.js
+  // `close`). The pane finds itself in the list by its own name where it knows it, else
+  // by its tab: no pane of the mod is left there. One that knows neither keeps its
+  // files, as does one whose tab still has a pane of the mod.
+  leaves(cx) {
+    const forget = leaving(this.slot);
+    const pane = this.agent.paneId ?? this.keyboard.paneId;
+    const tab = this.p.tab && this.p.tab !== 'none' ? this.p.tab : null;
+    if (!forget || (!pane && !tab)) return null;
+    return new Promise(resolve =>
+      cx.timer.after(200, () => {
+        const all = panes();
+        const gone = pane
+          ? !all.some(x => x.pane === pane)
+          : !all.some(x => x.mod === MOD && x.tab === tab);
+        resolve(gone ? forget() : null);
+      })
+    );
   }
 
   async loadFixture(path, cx) {

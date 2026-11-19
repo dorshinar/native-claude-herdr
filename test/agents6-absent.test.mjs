@@ -263,3 +263,20 @@ test("a pane starts while its own daemon is asked about: the daemon's older word
   assert.equal(lastState(b.terminal), said('working'));
   assert.equal(b.terminal.heard.length, told);
 });
+
+test('the copy that was asking about a stand-in closes in the middle of it: another asks again at once, not a minute later', async () => {
+  const a = absent(null, 2, 'slot-2', { said: 'idle' });
+  daemonOf(null, 'slot-2', 'running');
+  // The layout is not answered: the first copy's round hangs on it.
+  const release = world.hold('doc.get');
+  const first = waiting();
+  await world.advance(2000);
+  assert.equal(world.count('doc.get'), 1);
+  // Its pane is shown and starts (or closes): it lets go of what it held for all.
+  first.close();
+  world.agents.splice(world.agents.indexOf(first), 1);
+  release();
+  waiting();
+  await world.advance(3000);
+  assert.equal(lastState(a.terminal), said('working'));
+});

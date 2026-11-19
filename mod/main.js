@@ -589,7 +589,9 @@ export default class MyClaude extends View {
           cwd: p.cwd ?? startFolder(space, tab, panes()),
           machine: p.machine ?? space?.machine ?? null,
         };
-    if (!kept?.slot) keepTabRecord(tab, known);
+    // (A record the pane begins by is told as used now, to the day: the list of records
+    // is cut by that. Only the pane's Agent said so, once the pane had started.)
+    keepTabRecord(tab, kept?.slot ? kept : known);
     return { ...known, ...p, slot: known.slot, tab };
   }
 

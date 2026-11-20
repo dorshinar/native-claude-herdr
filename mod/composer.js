@@ -203,7 +203,7 @@ export class Composer {
     this.pasteSeq = Math.max(0, ...this.pastes.keys());
     // (The kept draft is what the pastes are counted for: `pastesNow`.)
     this.counted = draft;
-    const kept = draft;
+    const was = draft;
     // Messages that were on their way when the pane before this one closed (`keepUnsent`):
     // their words are the draft again, above what was typed since.
     const left = this.leftUnsent();
@@ -216,7 +216,7 @@ export class Composer {
     // A kept paste whose token the kept draft does not hold is no paste of this box (the
     // two files are written at different moments): it goes, here and from its file.
     draft = this.pastesNow(draft, false);
-    if (left.length || draft !== kept) this.keeps.draft.set(draft);
+    if (left.length || draft !== was) this.keeps.draft.set(draft);
     if (left.length) this.keeps.sending.remove();
     this.input = TextareaState.new({
       placeholder: 'Ask Claude…',

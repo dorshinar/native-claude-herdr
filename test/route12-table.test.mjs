@@ -42,6 +42,7 @@ const STATES = [
 //   replace  this build's daemon first, then the command
 //   wake     a start of the conversation, then the command
 //   back     the conversation is taken back from its terminal, then the command
+//   fresh    a start on a new conversation, then the command
 //   refuse   a line that says where the conversation is
 //   again    a line that asks for the same again (it went to a terminal under the command)
 // A daemon that is started starts Claude Code on the conversation: a command that asks
@@ -51,6 +52,13 @@ const OWN = 'send send replace back wake back wake again';
 const STARTS = 'send send replace send wake refuse wake refuse';
 const NEEDS = 'send send send send wake refuse wake refuse';
 const ELSE = 'send send replace replace wake wake wake wake';
+// 7C4. A new conversation was a row of ELSE: the conversation the slot had was started
+// first (its history read back, whoever else had it open stopped), and ended a moment
+// later for the new one: Claude Code started twice. It needs nothing of that one.
+// /resume, /fork and "Go back" do (the daemon looks the other one up, copies this one,
+// finds the message in it), and a daemon started on a new conversation has forgotten
+// it: they stay as they were until a daemon can be started without starting Claude Code.
+const NEW = 'send send fresh fresh fresh fresh fresh fresh';
 const ASKS = 'send send send send wake send wake send';
 const NEVER = 'send send send send send send send send';
 
@@ -77,14 +85,14 @@ const COMMANDS = {
   ],
   // the button under a conversation that does not run (main.js `stoppedNote`)
   'Wake!': ['restart', OWN, s => s.wakeHere()],
-  '/clear': [
+  '/clear!': [
     'restart',
-    ELSE,
+    NEW,
     s => s.restart({ resume: false, reason: 'clear' }),
   ],
   '/worktree': [
     'restart',
-    ELSE,
+    NEW,
     s => s.restart({ resume: false, worktree: true, reason: 'worktree' }),
   ],
   '/resume <other>': [
@@ -317,6 +325,8 @@ function asks(word, state, op, does, knows) {
     case 'wake':
     case 'back':
       return [...first, ...start('')];
+    case 'fresh':
+      return [...first, ...start(' --fresh')];
     default:
       throw new Error(`no such word: ${word}`);
   }
@@ -348,7 +358,7 @@ for (const [at, state] of STATES.entries())
         ended: daemon === 'gone',
       };
       if (!knows) assert.equal(route(...got.handed, stands), word, where);
-      const starts = ['replace', 'wake', 'back'].includes(word);
+      const starts = ['replace', 'wake', 'back', 'fresh'].includes(word);
       assert.equal(got.runs, starts ? 1 : 0, `${where}: daemons started`);
       if (word === 'refuse')
         assert.match(got.came.error, /is in a terminal: a message here/, where);
@@ -436,4 +446,24 @@ test('what starts Claude Code for the daemon has this build’s daemon put in pl
   for (const [op, row] of Object.values(COMMANDS))
     if (row.split(' ')[old] !== 'send') starting.add(op);
   assert.deepEqual([...starting].sort(), daemon.starting);
+});
+
+test('7C4 a start that was under way already is no start on a new conversation: the /clear is sent to it', async () => {
+  const far = farSide({ daemon: 'dead', bridge: { ensure: START } });
+  // The pane's own start, asked plainly (its loop connects), and not answered yet.
+  const exec = globalThis.__exec;
+  let answer = null;
+  const held = new Promise(resolve => (answer = resolve));
+  globalThis.__exec = async (program, args, options) => {
+    if (args[4] === 'ensure') await held;
+    return exec(program, args, options);
+  };
+  const s = new Session({ slot: 't', cwd: '/w' });
+  const plain = s.ensure();
+  const cleared = s.restart({ resume: false, reason: 'clear' });
+  await settled();
+  answer();
+  await Promise.all([plain, cleared]);
+  // (That daemon started Claude Code on the conversation the slot had.)
+  assert.deepEqual(asked(far), ['restart', 'ensure', 'restart…']);
 });

@@ -467,6 +467,12 @@ export function whyNot(got) {
 //   back     the same for a conversation that went to a terminal, where a second Claude
 //            Code on the same session would write the same file: at the person's own
 //            word only
+//   fresh    a daemon is started on a new conversation, and the command goes to that:
+//            the conversation the slot had is not started first. (It was: Claude Code
+//            ran on it for the moment before /clear ended it, with its history read
+//            back and whoever else had it open stopped.) Only for what needs nothing
+//            of that conversation: a daemon started so has forgotten it, and /fork
+//            would copy nothing, "Go back" find no message
 //   refuse   a line that says where the conversation is
 //   again    a line that asks for the same again
 // The daemon that is started starts Claude Code by itself: a command that asks for that
@@ -483,10 +489,12 @@ const STARTS = row('replace send wake refuse refuse');
 // It needs a Claude Code and is no word to start one: a conversation that sleeps is
 // started for it, a daemon that is there is asked as it is.
 const NEEDS = row('send send wake refuse refuse');
-// It leaves the conversation the pane has alone and goes on in another: beside a
-// terminal too. (The daemon itself starts nothing beside a terminal's Claude Code on
-// the same conversation.)
+// It leaves the conversation the pane has alone and goes on from it in another, which
+// the daemon looks up, or copies, with that one at hand: beside a terminal too. (The
+// daemon itself starts nothing beside a terminal's Claude Code on the same conversation.)
 const OTHER = row('replace replace wake wake wake');
+// A new conversation: nothing of the one the pane has is needed.
+const NEW = row('fresh fresh fresh fresh fresh');
 // A question the person asked for the sake of the thing itself (`Session.ask`): a
 // conversation that sleeps is started for it, one in a terminal is not.
 const ASKS = row('send send wake send send');
@@ -494,8 +502,8 @@ const ASKS = row('send send wake send send');
 const NEVER = row('send send send send send');
 
 // A command that goes on in another conversation than the one the pane has: a new one
-// (/clear, /worktree), another one (/resume), a copy (/fork). With no word on `resume`
-// the daemon goes on with the one it has.
+// (/clear, /worktree: `resume: false`), another one (/resume), a copy (/fork). With no
+// word on `resume` the daemon goes on with the one it has.
 const another = cmd => (cmd.resume ?? true) !== true || cmd.fork === true;
 
 // The row of each command the pane sends, by the daemon's name for it (`op`). `how`:
@@ -506,7 +514,8 @@ export const ROUTES = {
   user: (_cmd, how) => (how.takeBack ? OWN : NEEDS),
   bash: () => STARTS,
   // /clear and /worktree, /resume and /fork, the button, /restart
-  restart: (cmd, how) => (another(cmd) ? OTHER : how.takeBack ? OWN : STARTS),
+  restart: (cmd, how) =>
+    cmd.resume === false ? NEW : another(cmd) ? OTHER : how.takeBack ? OWN : STARTS,
   // which files would change, "Go back" in the conversation, the files alone
   rewind: cmd => (cmd.dry ? NEVER : cmd.conversation ? STARTS : NEEDS),
   trust: () => STARTS,
@@ -554,13 +563,13 @@ function stillRuns(said) {
 // Whether the daemon that was started for `cmd` has done all it asks (`begun`: what the
 // far side said of the start, `Session.ensure`). A start asked for and nothing else: of
 // the conversation the slot has, nothing about it changed (the Wake / Restart button,
-// /restart). Sent on, the daemon ended the Claude Code it had just started and started
-// another.
+// /restart), or of a new one (/clear) by a daemon that was started on a new one. Sent on,
+// the daemon ended the Claude Code it had just started and started another.
 const done = (cmd, begun) =>
   Boolean(begun?.start) &&
   cmd.op === 'restart' &&
-  !another(cmd) &&
-  Object.keys(cmd).every(key => key === 'op' || key === 'resume' || key === 'reason');
+  Object.keys(cmd).every(key => key === 'op' || key === 'resume' || key === 'reason') &&
+  (cmd.resume === false ? begun.fresh === true : !another(cmd));
 
 // What a slot says of itself when its conversation went on in a terminal (`Session.status`):
 // no daemon, and the note of where it went (the daemon's own at its end, or `handed`'s
@@ -824,9 +833,10 @@ export class Session extends Deadlines {
   // way. (Who may: `send`, by the table's word for the command (`route`), and the button
   // under a conversation that is not running, `wakeHere`.) The store hears it in a line
   // of the pane's own; the daemon's first lines say the same when they come.
-  async takeBack() {
+  // `fresh`: on a new conversation (see `ensure`).
+  async takeBack({ fresh = false } = {}) {
     apply(this.state, { k: 'b', t: Date.now(), d: { type: 'taken_back' } });
-    const reply = await this.ensure({ wake: true });
+    const reply = await this.ensure({ wake: true, fresh });
     this.wake?.();
     return reply; // (what the far side said: whether a daemon was started)
   }
@@ -856,7 +866,11 @@ export class Session extends Deadlines {
   // person asks for Claude Code (`takeBack`). Without it a daemon of an earlier build
   // whose Claude Code does not run is left as it is (`unwoken`): put in its place, this
   // build's would start Claude Code, and a pane that only opens asked for none.
-  ensure({ replace = false, wake = false } = {}) {
+  // `fresh`: the daemon that is started begins a new conversation, and the slot forgets
+  // the one it had (/clear of a conversation that sleeps). The answer says `fresh` when
+  // a daemon was started so: a start that was under way already is that one's answer,
+  // whatever this asking wanted.
+  ensure({ replace = false, wake = false, fresh = false } = {}) {
     if (this.starting) return this.starting;
     const args = ['ensure', this.slot];
     if (this.cwd) args.push('--cwd', this.cwd);
@@ -865,6 +879,7 @@ export class Session extends Deadlines {
     if (this.resume) args.push('--resume', this.resume);
     if (replace) args.push('--replace');
     if (wake) args.push('--wake');
+    if (fresh) args.push('--fresh');
     this.starting = (async () => {
       // Asked again when the answer is late, and started once, from the answer taken.
       // The question itself starts no daemon (it answers how to: `launch`), and a
@@ -884,6 +899,7 @@ export class Session extends Deadlines {
       if (reply.start) {
         await this.launch(reply);
         this.launchedAt = Date.now();
+        reply.fresh = fresh;
       }
       // The daemon's process is stopped (kill -STOP, a debugger): it holds the slot, its
       // log can be read, and it takes nothing until it is continued. The pane says so
@@ -1490,9 +1506,9 @@ export class Session extends Deadlines {
         throw new Error(
           `this conversation just went to a terminal: send that again to bring it back (${QUIT_THERE})`
         );
-      // `replace`, `wake`, `back`: a daemon is started, and the command waits for its
-      // socket. (One that starts Claude Code as the command asks has done it.)
-      const begun = await this.takeBack();
+      // `replace`, `wake`, `back`, `fresh`: a daemon is started, and the command waits
+      // for its socket. (One that starts Claude Code as the command asks has done it.)
+      const begun = await this.takeBack({ fresh: said === 'fresh' });
       return done(cmd, begun) ? { ok: true } : once(timeout + 20000, 20);
     };
     const first = word({});

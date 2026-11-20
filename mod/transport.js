@@ -32,6 +32,9 @@ const BIG_ARG = 60000; // a command longer than this goes as a file (one argumen
 // machine → { path, tail } once bridge.py is known to be there (`tail`: the reader's copy
 // beside it, when that is there too)
 const installed = new Map();
+// machine → { at, path }: the helper's sources on their way there (`bridgePath`): when
+// that began, and its promise of bridge.py's path.
+const placing = new Map();
 
 // Says where the files named in its first argument are in the state folder (bridge_<hash>,
 // tail_<hash>: one line each, empty for one that is not there; then the folder itself),
@@ -134,50 +137,89 @@ async function bring(machine, folder, name, source) {
   }
 }
 
+// The helper that is on its way to a machine, while it is younger than a minute: the one
+// every asking waits for (`bridgePath`). Older, it is taken for lost: a call the app
+// dropped never answers (it drops a mod's calls when one of its panes closes), and
+// nobody new is left waiting on one. (Where one is known to have gone that way, sooner:
+// `Session.kick`.)
+function underWay(machine) {
+  const going = placing.get(key(machine));
+  return going && Date.now() - going.at < PLACING_MS ? going : null;
+}
+
+// What is missing of the helper is brought to a machine as a file each, and one call
+// places it (`BOOT`): bridge.py's path there. Once for a machine at a time (`placing`).
+async function place(machine, folder, names, sources, missing) {
+  const brought = await Promise.all(
+    sources.map((text, n) =>
+      missing[n]
+        ? bring(machine, folder, names[n], text).catch(e => {
+            // (Without the reader's copy the reads carry its source: see `tail`.)
+            if (n === 0) throw e;
+            return '';
+          })
+        : ''
+    )
+  );
+  let result;
+  try {
+    result = await exec('python3', ['-I', '-c', BOOT, names.join(','), ...brought], {
+      on: machine,
+      timeout: 30000,
+    });
+  } finally {
+    // (On this computer the file is read where it was written, and removed by its
+    // reader: by this where the reader never ran.)
+    if (!machine) for (const local of brought) if (local) await fs.unlink(local).catch(() => {});
+  }
+  const there = placed(result);
+  if (!there.path) throw new Error(startTrouble(result, machine));
+  installed.set(key(machine), there);
+  return there.path;
+}
+
 // bridge.py's path on a machine, copied there first when it is missing or older. The
 // reader (tail.py) is put beside it the same way. The first call only asks where the two
 // are, by their names (once per machine and start of the app); what is missing is then
-// brought as a file each, and a second call places it (`BOOT`).
+// brought as a file each, and a second call places it (`place`).
 export function bridgePath(machine) {
   const had = installed.get(key(machine));
   if (had) return Promise.resolve(had.path);
-  // Every caller asks for itself: a pane that closes takes its pending calls with it, and
-  // nobody else may be left waiting on one of them. Installing twice does no harm.
+  // The sources are on their way there already: this asking waits for them with whoever
+  // sent them. (Every asking sent its own: each `status` that found the helper missing,
+  // its second asking and every try after it carried 340 kB again beside the copies
+  // still travelling, and the first opening after an install took 24 calls and 1.42 MB
+  // where a call takes 7 s.)
+  const going = underWay(machine);
+  if (going) return going.path;
+  // Where the two are is asked by every caller for itself, a small question: a pane
+  // that closes takes its pending calls with it, and nobody else is left waiting on
+  // that one. Asked twice it does no harm.
   return (async () => {
     const source = await readTextFile(`${appHome()}/mods/${MOD}/bridge.py`);
     if (!source) throw new Error("bridge.py is missing from the mod's folder");
     tailSource ??= await readTextFile(`${appHome()}/mods/${MOD}/tail.py`);
     const sources = [source, tailSource ?? ''];
     const names = [`bridge_${hashOf(sources[0])}`, `tail_${hashOf(sources[1])}`];
-    let result = await exec('python3', ['-I', '-c', BOOT, names.join(',')], {
+    const result = await exec('python3', ['-I', '-c', BOOT, names.join(',')], {
       on: machine,
       timeout: 20000,
     });
-    let there = placed(result);
+    const there = placed(result);
     const missing = [!there.path, !there.tail && Boolean(tailSource)];
     if (there.folder && missing.includes(true)) {
-      const brought = await Promise.all(
-        sources.map((text, n) =>
-          missing[n]
-            ? bring(machine, there.folder, names[n], text).catch(e => {
-                // (Without the reader's copy the reads carry its source: see `tail`.)
-                if (n === 0) throw e;
-                return '';
-              })
-            : ''
-        )
-      );
-      try {
-        result = await exec('python3', ['-I', '-c', BOOT, names.join(','), ...brought], {
-          on: machine,
-          timeout: 30000,
-        });
-      } finally {
-        // (On this computer the file is read where it was written, and removed by its
-        // reader: by this where the reader never ran.)
-        if (!machine) for (const local of brought) if (local) await fs.unlink(local).catch(() => {});
-      }
-      there = placed(result);
+      // (Another asking may have learned the same while this one asked.)
+      const begun = underWay(machine);
+      if (begun) return begun.path;
+      // (Over either way, it is nobody's to wait for: one that failed is tried again by
+      // the next asking, as a copy that arrived cut always was.)
+      const mine = { at: Date.now(), path: place(machine, there.folder, names, sources, missing) };
+      placing.set(key(machine), mine);
+      const over = () => {
+        if (placing.get(key(machine)) === mine) placing.delete(key(machine));
+      };
+      mine.path.then(over, over);
+      return mine.path;
     }
     if (!there.path) throw new Error(startTrouble(result, machine));
     installed.set(key(machine), there);
@@ -1464,6 +1506,11 @@ export class Session extends Deadlines {
     }
     this.kicks.push({ at: Date.now(), why, polls });
     if (this.kicks.length > 20) this.kicks.shift();
+    // The app cancelled calls of this mod: those that carry the helper to a machine may
+    // be among them, and whoever waits for such a one waits for nothing. The new loop
+    // sends it again. (Not one begun within the last second: the pane that noticed
+    // first has just sent that.)
+    if (fewer) for (const [where, going] of placing) if (Date.now() - going.at > 1000) placing.delete(where);
     this.lastPollAt = Date.now();
     // The loop is replaced from this moment, not from when the app gets to start the new
     // one's task: until then it was still the newest, and its hung call, failing at its

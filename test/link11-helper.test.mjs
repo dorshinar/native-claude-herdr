@@ -250,11 +250,13 @@ test('a copy that never arrives leaves nothing: the call the app dropped, the fi
     assert.equal(over, false); // (the session's own deadline ends the wait: `guard`)
     assert.deepEqual(helpers(w.far), []);
     w.end();
-    // herdr-core said it wrote the files, and none is there.
+    // herdr-core said it wrote the files, and none is there. (Asked of another machine
+    // from here on: the copy that was dropped is on its way to far-3 for a minute more,
+    // and an asking waits for it. transport.js `underWay`, test/link12-helper.test.mjs.)
     w = world({ carry: wrote });
     await assert.rejects(
-      () => bridgePath('far-3'),
-      /could not start its helper on far-3: its copy did not arrive \(bridge_[0-9a-f]{16}\)/
+      () => bridgePath('far-3b'),
+      /could not start its helper on far-3b: its copy did not arrive \(bridge_[0-9a-f]{16}\)/
     );
     assert.deepEqual(helpers(w.far), []);
     w.end();
@@ -266,7 +268,7 @@ test('a copy that never arrives leaves nothing: the call the app dropped, the fi
         stderr: '{"error":{"message":"no route to far-3"}}',
       }),
     });
-    await assert.rejects(() => bridgePath('far-3'), /no route to far-3/);
+    await assert.rejects(() => bridgePath('far-3b'), /no route to far-3/);
     assert.deepEqual(files(`${w.app}/data/my-claude`), []);
     w.end();
     // Only the reader's copy is lost: the helper is placed, and reads carry the source.
@@ -274,7 +276,7 @@ test('a copy that never arrives leaves nothing: the call the app dropped, the fi
       carry: (target, local, n, copy) =>
         /tail_/.test(target) ? wrote(target) : copy(target, local),
     });
-    assert.equal(readFileSync(await bridgePath('far-3'), 'utf8'), LONG);
+    assert.equal(readFileSync(await bridgePath('far-3b'), 'utf8'), LONG);
     assert.deepEqual(files(w.far).filter(name => name.endsWith('.py')), [
       `bridge_${hashOf(LONG)}.py`,
     ]);

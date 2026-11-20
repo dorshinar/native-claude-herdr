@@ -20,6 +20,7 @@ import uuid as uuids
 from unittest import mock
 
 import test_bridge as tb
+from test_daemon11 import more, started_by_ensure, status_of
 from test_daemon12 import Rewound, cut_of, kept
 from test_rewind11 import refuses_unknown, shown
 
@@ -177,6 +178,51 @@ class TheModeAStartIsGiven(unittest.TestCase):
         kept = {"session_id": "S", "opts": {"mode": "bypassPermissions"}}
         self.assertEqual(bridge.start_opts(kept, {"mode": "bypassPermissions"}), {"mode": "bypassPermissions"})
         self.assertEqual(bridge.start_opts({"session_id": "S", "opts": {"mode": "acceptEdits"}}, {"mode": "plan"}), {"mode": "acceptEdits"})
+
+
+class WhatATerminalIsStartedWith(Rewound):
+    """7Q6: /terminal is refused while the slot keeps a cut (a terminal's Claude Code
+    takes none). It was refused on any cut the slot's file kept, also one the next
+    start would take out: after a "!" line behind "Go back", or once the conversation
+    went on somewhere else. `status` says what a start is given (`start`): without a
+    cut that no longer holds, by the rule a start goes by."""
+
+    def test_a_cut_that_holds_is_said_and_one_that_does_not_is_left_out(self):
+        d = self.rewound("c12q6a")
+        # (A daemon that lives says its own options: the cut it holds.)
+        self.assertEqual((status_of("c12q6a")["alive"], status_of("c12q6a")["start"].get("at")), (True, "a1"))
+        d.handle({"op": "stop", "wait": True})
+        d.lock.close()
+        status = status_of("c12q6a")
+        self.assertEqual((status["alive"], status["start"].get("at"), status["start"].get("at_end")), (False, "a1", "a2"))
+        # A "!" line behind the "Go back": the file ends elsewhere, and a start would pick it up whole.
+        more(self.path, tb.said_by("user", "b1", "a1", "<bash-input>ls</bash-input>"))
+        status = status_of("c12q6a")
+        self.assertEqual((status["meta"]["opts"].get("at"), "at" in status["start"], "at_end" in status["start"]), ("a1", False, False))
+        # The next daemon is still given the cut: its start takes it out, and says so where the conversation went on.
+        self.assertEqual(started_by_ensure("c12q6a", d.cwd).get("at"), "a1")
+
+    def test_so_is_one_whose_entry_claude_code_no_longer_has_and_a_living_daemon_s(self):
+        d = self.rewound("c12q6b")
+        more(self.path, tb.said_by("user", "b1", "a1", "<bash-input>ls</bash-input>"))
+        self.assertEqual((status_of("c12q6b")["alive"], "at" in status_of("c12q6b")["start"]), (True, False))
+        d.handle({"op": "stop", "wait": True})
+        d.lock.close()
+        # (Compacted since, by a Claude Code that left no mark of where the file ended.)
+        meta = bridge.read_json(os.path.join(d.dir, "meta.json"))
+        del meta["opts"]["at_end"]
+        bridge.write_json(os.path.join(d.dir, "meta.json"), meta)
+        self.assertEqual(status_of("c12q6b")["start"].get("at"), "a1")
+        more(self.path, {"type": "system", "subtype": "compact_boundary", "uuid": "cb", "parentUuid": None, "logicalParentUuid": "b1"},
+             tb.said_by("user", "sum", "cb", "summary"))
+        self.assertNotIn("at", status_of("c12q6b")["start"])
+
+    def test_a_cut_of_a_conversation_whose_file_is_not_found_is_said_as_it_is_kept(self):
+        d = self.rewound("c12q6c")
+        d.handle({"op": "stop", "wait": True})
+        d.lock.close()
+        os.rename(self.path, self.path + ".away")
+        self.assertEqual(status_of("c12q6c")["start"].get("at"), "a1")
 
 
 class ListsThePaneNeedsWhole(unittest.TestCase):

@@ -1846,6 +1846,17 @@ class PickedUp:
         return parent
 
 
+def cut_fails(opts, path, has):
+    """Why a rewind's cut, as a slot's options keep it (`at`, `at_end`, `fork`), no longer
+    holds for the conversation's file, or None while it does (see Daemon.cut_broken,
+    which says what each word means). `has`: whether Claude Code has an entry. Asked by
+    a daemon of its own cut, and of a slot's kept one by whoever says what a start is
+    given (see started_with)."""
+    if not opts.get("fork") and "at_end" in opts and ends_at(path) != opts["at_end"]:
+        return "moved"
+    return None if has(opts.get("at")) else "gone"
+
+
 # How Claude Code says that it has no such entry (see picked_up), before the entry's uuid.
 NOT_FOUND = "No message found with message.uuid of: "
 
@@ -4305,9 +4316,7 @@ class Daemon:
         conversation at, and refused). Told such a cut Claude Code left at
         once, at every start: the conversation could not be started any more.
         Nothing is written here: `saved_to` and a log that starts over ask too."""
-        if not self.opts.get("fork") and "at_end" in self.opts and ends_at(path) != self.opts["at_end"]:
-            return "moved"
-        return None if self.has_entry(self.opts.get("at"), lambda uuid: picked_up(path, uuid)) else "gone"
+        return cut_fails(self.opts, path, lambda uuid: self.has_entry(uuid, lambda entry: picked_up(path, entry)))
 
     def cut_holds(self, path):
         return self.cut_broken(path) is None
@@ -6545,17 +6554,26 @@ def start_opts(old, given):
     return opts
 
 
-def started_with(meta, alive, given):
+def started_with(meta, alive, given, slot=None):
     """What Claude Code is started with in a slot now, for whoever goes on with its
     conversation somewhere else (the pane's /terminal; `status` says it as `start`): a
     daemon that lives says its own options (a mode chosen in it holds while it lives);
     for a slot with none, what the next daemon would be given. The pane read the kept
     options itself, and a conversation that slept went on in a terminal in the
-    "bypass permissions" chosen days before."""
+    "bypass permissions" chosen days before.
+
+    Without a cut that no longer holds (`slot`: whose conversation's file is looked
+    at): the next start takes such a cut out and picks the conversation up whole (see
+    Daemon.cut_undone), which is what a terminal does. Said with it, /terminal was
+    refused after a "!" line behind "Go back", for a cut that was no longer one. (Where
+    the file is not found nothing is known of it, and the cut is said as it is kept.)"""
     meta = meta if isinstance(meta, dict) else {}
-    if alive and isinstance(meta.get("opts"), dict):
-        return meta["opts"]
-    return start_opts(meta, given)
+    opts = meta["opts"] if alive and isinstance(meta.get("opts"), dict) else start_opts(meta, given)
+    if opts.get("at") and slot:
+        path = find_transcript(meta.get("session_id"), opts.get("cwd") or meta.get("cwd"), slot_env(slot))
+        if path and cut_fails(opts, path, lambda uuid: picked_up(path, uuid)):
+            opts = {key: value for key, value in opts.items() if key not in ("at", "at_end")}
+    return opts
 
 
 def ends_for(slot, pid):
@@ -6789,7 +6807,7 @@ def main():
         pid = daemon_pid(rest[0]) or slot_locked(rest[0])
         meta = read_json(os.path.join(slot_dir(rest[0]), "meta.json"))
         print(json.dumps({"alive": bool(pid), "meta": meta, "log": os.path.exists(os.path.join(slot_dir(rest[0]), "events.jsonl")),
-                          "start": started_with(meta, bool(pid), given_in(args))}))
+                          "start": started_with(meta, bool(pid), given_in(args), rest[0])}))
     elif cmd == "handed":
         cmd_handed(rest[0])
     elif cmd == "stop":

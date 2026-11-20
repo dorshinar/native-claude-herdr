@@ -42,7 +42,7 @@ const sheet = what => (v, _args, cx) => void openSheet(v, what, {}, cx);
 // went on with all that was gone back from, and the next message here cut away what
 // was said there), and that it is a copy which has not begun (`fork`: a terminal went
 // on in the original, and a copy made there has a name the pane never learns). A turn
-// here ends both.
+// here ends both. (A cut is said only while it still holds: bridge.py `started_with`.)
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export function terminalArgv(opts, id) {
   const o = opts ?? {};

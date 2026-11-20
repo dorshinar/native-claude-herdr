@@ -2428,13 +2428,25 @@ function gone(state, at, unseen = false) {
       delivery: 'discarded',
     });
   }
+  let back = state.queue.length; // how many were given back
   state.queue = [];
   for (const row of state.items) {
     if (row.kind !== 'user' || row.delivery !== 'sending') continue;
     giveBack(state, row, 'discarded', unseen);
     row.delivery = 'discarded';
     touch(row);
+    back += 1;
   }
+  // Their rows say "Not sent", which nobody saw (`unseen`): said under them, for whoever
+  // reads this log, now or later (the box's own line of it goes with its pane).
+  if (unseen && back)
+    note(
+      state,
+      at,
+      'warning',
+      'What says "Not sent" above was waiting when Claude Code was cut off, and may have run all the same: wake the conversation to see before you send it again.',
+      'unsent'
+    );
   state.asks = [];
   state.waiting.clear();
   // Nothing is pending for a process that is gone, and what it refused the next may take.

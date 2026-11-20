@@ -131,18 +131,31 @@ test('the conversation keeps a row for a message that waited and was never taken
       [[WORDS, 'discarded']],
       ending.type
     );
-    assert.equal(
-      state.items.at(-1),
-      rows[0],
-      'under what Claude Code did before it ended'
+    // Under what Claude Code did before it ended. Where the daemon ended without a word
+    // of Claude Code's end, "Not sent" is not known: a line under the row says so.
+    const after = state.items.slice(state.items.indexOf(rows[0]) + 1);
+    assert.deepEqual(
+      after.map(row => [row.kind, row.level, row.text]),
+      ending.type === 'exit'
+        ? []
+        : [
+            [
+              'notice',
+              'warning',
+              'What says "Not sent" above was waiting when Claude Code was cut off, and may have run all the same: wake the conversation to see before you send it again.',
+            ],
+          ],
+      ending.type
     );
     assert.equal(state.queue.length, 0);
     // (Said twice, by Claude Code's end and then the daemon's: one row.)
+    const rowsThen = state.items.length;
     applyLines(
       state,
       JSON.stringify({ s: UNTIL + 2, t: 2, k: 'b', d: { type: 'bridge_exit' } })
     );
     assert.equal(rowsWith(state, WORDS).length, 1);
+    assert.equal(state.items.length, rowsThen, 'and nothing said a second time');
   }
 });
 

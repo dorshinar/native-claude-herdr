@@ -196,8 +196,15 @@ export class Keyboard {
   // in it, and no key reaches the pane until a click (seen). True once each time the
   // word comes: the pane then takes the keyboard to where it belongs (main.js
   // `keyboardCame`). Not while the word stays on the pane: what took the keyboard from
-  // the box then is the app's own (its command list over the pane), which gives it back
-  // itself when it closes.
+  // the box then is the app's own (its command list over the pane), and taking it back
+  // would take it from that list.
+  // (When the list closes with Esc the app gives the keyboard to nothing either, and no
+  // key reaches the pane until a click. Seen with real keys, and the pane cannot know:
+  // the app names the pane before, while and after the list is open; the box hears its
+  // blur when the list opens and nothing when it closes; a move of the mouse over the
+  // pane is heard while the list is open as after it; and a mod is told nothing of the
+  // app's overlays, which only `herdr-app status` lists. It takes the app to give the
+  // keyboard back to a mod's pane, or to tell mods what is open over them.)
   came() {
     const named = this.named();
     const was = this.wasNamed;

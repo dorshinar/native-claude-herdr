@@ -34,6 +34,22 @@ def _alive(d):
 
 MAX_SNAPSHOT = 4 * 1024 * 1024  # bytes of one answer: the caller's exec returns at most 8 MiB
 AHEAD = 2 * 1024 * 1024  # how far past two answers a read of the past looks for the ends of messages
+# What one answer may carry. The caller's exec gives 8 MiB of it and cuts the rest off
+# without a word (tried: 9 MiB written, 8,388,608 arrive, exit 0): the line that was cut
+# was lost to the pane, and the row it was never came.
+ANSWER_MOST = 8 * 1024 * 1024 - 65536
+
+
+def left_out(line):
+    """What an answer holds in place of a line that is too long to travel in one: a line
+    of the daemon's own that says so, which the pane shows as an error, under the same
+    number and time. (The daemon writes no such line any more: bridge.py Log.line. One
+    that is there is an older helper's.)"""
+    import re
+    m = re.match(rb'\{"s":(\d+),"t":(\d+),', line[:64])
+    s, t = (m.group(1), m.group(2)) if m else (b"0", b"0")
+    return (b'{"s":%s,"t":%s,"k":"b","d":{"type":"error","text":"One line of the log is too long to be read here (%.1f MB): '
+            b'it was left out.","left_out":%d}}' % (s, t, len(line) / 1e6, len(line)))
 BUSY_NAP = 0.015  # between two looks at a log that is being written
 IDLE_NAP = 0.1  # the same for a quiet one: an idle pane's poll costs next to nothing
 FRESH_S = 2.0  # written this long ago or less, a log counts as being written
@@ -183,6 +199,11 @@ def snapshot_lines(path, most=MAX_SNAPSHOT, place=0):
             continue
         elif i in same and i != last_init:
             continue
+        if size + len(line) >= ANSWER_MOST:
+            if out:
+                # With it the answer would be more than one may carry: it begins the next.
+                return out, place + ends[start + i - 1]
+            line = left_out(line)
         out.append(line)
         size += len(line) + 1
         if size > most:
@@ -305,6 +326,8 @@ def fast_tail(argv):
                     cut = chunk.rfind(b"\n") + 1
                     body = chunk[:cut]
                     end = offset + cut
+                    if cut > ANSWER_MOST:
+                        body = left_out(body[:-1]) + b"\n"  # (that one line: more than an answer carries)
                 try:
                     if end < os.path.getsize(path):
                         flags.append('"more":true')

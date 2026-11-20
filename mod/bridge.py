@@ -495,6 +495,30 @@ def find_claude_in(env):
 
 
 CUT = re.compile(r"\n… \[\d+ characters cut\] …\n")
+# What stands in a long list where its middle was (see lists_cut): an item of its own.
+# (Not the words of a string's cut: the pane counts those as characters that are missing.)
+ITEMS_CUT = re.compile(r"… \[\d+ items cut\] …")
+LINE_MOST = 1 << 20  # a line of the log longer than this is written again with its long lists cut to their ends
+LIST_KEEPS = (200, 40, 8, 2)  # …to this many items at each end: the first of these under which the line fits
+
+
+def items_cut(items):
+    return any(isinstance(item, str) and ITEMS_CUT.fullmatch(item) for item in items)
+
+
+def lists_cut(value, keep):
+    """`value` with every list of more than twice `keep` items cut to its first and its
+    last `keep`, and between them an item that says how many went, as `shrink` says it of
+    a string's middle. For a line that is too long with its lists whole: a string has a
+    limit, a list had none, and an edit whose patch has 150,000 lines was one line of
+    9 MB, more than one answer to the pane holds."""
+    if isinstance(value, list):
+        if len(value) > 2 * keep + 1:
+            value = value[:keep] + ["… [%d items cut] …" % (len(value) - 2 * keep)] + value[-keep:]
+        return [lists_cut(v, keep) for v in value]
+    if isinstance(value, dict):
+        return {k: lists_cut(v, keep) for k, v in value.items()}
+    return value
 
 
 def uncut(given, whole, blobs=None):
@@ -509,6 +533,8 @@ def uncut(given, whole, blobs=None):
             out["source"] = whole["source"]
         return out
     if isinstance(given, list) and isinstance(whole, list):
+        if items_cut(given) and not items_cut(whole):
+            return whole  # the log's copy of a long list, cut to its ends (see lists_cut)
         if len(given) == len(whole):
             return [uncut(a, b, blobs) for a, b in zip(given, whole)]
         # Items came or went, so places say nothing: an item that is still the log's copy
@@ -2651,8 +2677,20 @@ class Log:
         os.replace(gen_path + ".tmp", gen_path)
 
     def line(self, kind, data, limit=BIG, t=None):
-        """A line as it is written, its number still to come."""
-        line = json.dumps({"s": 0, "t": t or now_ms(), "k": kind, "d": shrink(data, self.blobs, limit)}, separators=(",", ":"), ensure_ascii=False)
+        """A line as it is written, its number still to come. One that is longer than
+        LINE_MOST is written with its long lists cut to their ends (see lists_cut), no
+        shorter than it takes."""
+        t = t or now_ms()
+        data = shrink(data, self.blobs, limit)
+        line = self.written_as(kind, data, t)
+        for keep in LIST_KEEPS:
+            if len(line) <= LINE_MOST:
+                break
+            line = self.written_as(kind, lists_cut(data, keep), t)
+        return line
+
+    def written_as(self, kind, data, t):
+        line = json.dumps({"s": 0, "t": t, "k": kind, "d": data}, separators=(",", ":"), ensure_ascii=False)
         try:
             return line.encode("utf-8")
         except UnicodeEncodeError:

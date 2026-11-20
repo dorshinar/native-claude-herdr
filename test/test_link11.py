@@ -432,3 +432,97 @@ class ThePastIsFilteredFromAnyPlace(unittest.TestCase):
         self.assertEqual((head["from"], head["o"], body), (len(first), len(first + big), big))
         head, body = self.call("l11p5g", str(head["o"]), "--past", "--max", "1000")
         self.assertEqual((head["o"], body, head.get("more")), (len(whole), last, None))
+
+
+class ALineHasABound(unittest.TestCase):
+    """6P3: the log cut long strings and no lists: an edit whose patch has 150,000 lines
+    was one line of 9 MB. The app's `exec` gives 8 MiB of an answer and cuts the rest off
+    without a word (tried in the sandbox app: 9 MiB written, 8,388,608 arrive, exit 0),
+    so the pane lost that line, and the row it was never came."""
+
+    call = tb.Tail.call
+
+    def patch(self, lines):
+        """A tool's answer as Claude Code says it for an edit: the patch, line by line."""
+        return {"type": "user", "uuid": "u1", "parent_tool_use_id": None,
+                "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "The file was updated."}]},
+                "tool_use_result": {"filePath": "/w/big.txt", "structuredPatch": [{"oldStart": 1, "oldLines": 0, "newStart": 1, "newLines": lines,
+                                                                                   "lines": ["+line %d of the patch, some sixty characters long, as lines are" % n for n in range(lines)]}]}}
+
+    def test_a_line_over_a_megabyte_is_written_with_its_long_lists_cut_to_their_ends(self):
+        d, _claude = tb.running("l11p3a")
+        d.on_message(self.patch(150000))
+        raw = raw_lines(d)[-2]
+        self.assertLess(len(raw), bridge.LINE_MOST)
+        lines = json.loads(raw)["d"]["tool_use_result"]["structuredPatch"][0]["lines"]
+        # The first and the last of them, and between them how many went.
+        keep = (len(lines) - 1) // 2
+        self.assertIn(keep, bridge.LIST_KEEPS)
+        self.assertEqual((lines[0], lines[-1], lines[keep]),
+                         ("+line 0 of the patch, some sixty characters long, as lines are", "+line 149999 of the patch, some sixty characters long, as lines are",
+                          "… [%d items cut] …" % (150000 - 2 * keep)))
+        # What the pane's store takes for a cut string is not this.
+        self.assertNotIn("characters cut", lines[keep])
+        # A line under the bound is as it always was, however long its lists.
+        d.on_message(dict(self.patch(5000), uuid="u2"))
+        self.assertEqual(len(json.loads(raw_lines(d)[-2])["d"]["tool_use_result"]["structuredPatch"][0]["lines"]), 5000)
+
+    def test_lists_are_cut_no_shorter_than_the_line_needs(self):
+        d, _claude = tb.running("l11p3b")
+        # 3,000 strings of 600 characters: 1.8 MB whole, and under the bound with 200 at each end.
+        line = d.log.line("c", {"type": "x", "found": ["%04d " % n + "y" * 595 for n in range(3000)]})
+        found = json.loads(line)["d"]["found"]
+        self.assertEqual((len(found), found[200]), (401, "… [2600 items cut] …"))
+        # Strings of 60,000: fewer stay. Lists inside lists are cut each by itself.
+        line = d.log.line("c", {"type": "x", "rows": [["%d " % n + "z" * 50000 for n in range(30)] for _ in range(3)], "few": [1, 2, 3]})
+        said = json.loads(line)["d"]
+        self.assertLess(len(line), bridge.LINE_MOST)
+        self.assertEqual(([len(row) for row in said["rows"]], said["rows"][0][2], said["few"]), ([5, 5, 5], "… [26 items cut] …", [1, 2, 3]))
+
+    def test_what_a_card_is_answered_with_goes_back_whole(self):
+        # The log's copy of a request's input, its long list cut: approved as it is shown,
+        # the call runs with every item.
+        whole = {"edits": [{"old_string": "a%d" % n, "new_string": "b%d" % n} for n in range(1000)], "file_path": "/w/x"}
+        shown = bridge.lists_cut(whole, 2)
+        self.assertEqual((len(shown["edits"]), shown["edits"][2]), (5, "… [996 items cut] …"))
+        self.assertEqual(bridge.uncut(shown, whole), whole)
+        # A list the sender shortened itself stays as given; so does one that only quotes the mark.
+        self.assertEqual(bridge.uncut({"edits": whole["edits"][:3]}, whole), {"edits": whole["edits"][:3]})
+        quoted = {"notes": ["… [5 items cut] …", "x"]}
+        self.assertEqual(bridge.uncut({"notes": ["… [5 items cut] …"]}, quoted), {"notes": ["… [5 items cut] …"]})
+
+    def test_a_line_too_long_for_one_answer_is_said_and_the_reading_goes_on(self):
+        # (An older helper's log. Written as bytes: megabytes through json take longer than the test.)
+        first, last = log_line(1, {"type": "bridge"}, "b"), log_line(3, {"type": "y"})
+        big = b'{"s":2,"t":77,"k":"c","d":{"type":"user","text":"%s"}}\n' % (b"z" * (9 << 20))
+        tb.a_slot("l11p3c", [first, big, last])
+        whole = first + big + last
+        said = {"s": 2, "t": 77, "k": "b", "d": {"type": "error", "left_out": len(big) - 1,
+                                                    "text": "One line of the log is too long to be read here (9.4 MB): it was left out."}}
+        # From the log's start, as the past, and plainly: each answer is under what the app carries.
+        for argv in (("0",), (str(len(first)), "--past"), (str(len(first)),)):
+            got, at = [], int(argv[0])
+            while True:
+                head, body = self.call("l11p3c", str(at), *argv[1:])
+                self.assertLess(len(body), tb.tail.ANSWER_MOST, argv)
+                self.assertTrue(body.endswith(b"\n"))
+                got += [json.loads(line) for line in body.split(b"\n") if line]
+                self.assertGreater(head["o"], at)
+                at = head["o"]
+                if not head.get("more"):
+                    break
+            self.assertEqual(at, len(whole))
+            self.assertEqual(got[-2:], [said, json.loads(last)], argv)
+
+    def test_a_line_that_fits_one_answer_alone_travels_alone(self):
+        first, last = log_line(1, {"type": "bridge"}, "b"), log_line(4, {"type": "y"})
+        some = b'{"s":2,"t":1,"k":"c","d":{"type":"x","text":"%s"}}\n' % (b"a" * (3 << 20))
+        long = b'{"s":3,"t":1,"k":"c","d":{"type":"x","text":"%s"}}\n' % (b"b" * (6 << 20))
+        tb.a_slot("l11p3d", [first, some, long, last])
+        head, body = self.call("l11p3d", "0")
+        # Three megabytes, and then six: together more than one answer holds. The six begin the next.
+        self.assertEqual((body, head["o"], head["more"]), (first + some, len(first + some), True))
+        head, body = self.call("l11p3d", str(head["o"]), "--past", "--max", "4000000")
+        self.assertEqual(body, long)
+        head, body = self.call("l11p3d", str(head["o"]), "--past", "--max", "4000000")
+        self.assertEqual((body, head.get("more")), (last, None))

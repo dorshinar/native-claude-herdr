@@ -113,6 +113,10 @@ export function mcpName(name) {
     : null;
 }
 
+// What stands in a long list where the log cut its middle out (bridge.py `lists_cut`: a
+// line of the log has a bound, and a patch of 150,000 lines is cut to its ends).
+const ITEMS_CUT = /^… \[\d+ items cut\] …$/;
+
 // Unified-diff lines of an edit: [{ type: "add" | "del" | "ctx" | "gap", text, old, new }].
 export function diffLines(row) {
   const s = row.result?.structured;
@@ -123,8 +127,18 @@ export function diffLines(row) {
       if (index > 0) lines.push({ type: 'gap', text: '' });
       let oldAt = hunk.oldStart;
       let newAt = hunk.newStart;
-      for (const raw of hunk.lines ?? []) {
+      const all = hunk.lines ?? [];
+      for (const [at, raw] of all.entries()) {
         const mark = raw[0];
+        if (mark === '…' && ITEMS_CUT.test(raw)) {
+          // The middle of a long patch, cut out: a gap, and behind it the numbers the
+          // file has, by the hunk's own lengths and the lines that are left.
+          const left = all.slice(at + 1);
+          lines.push({ type: 'gap', text: '' });
+          oldAt = hunk.oldStart + hunk.oldLines - left.filter(l => l[0] !== '+' && l[0] !== '\\').length;
+          newAt = hunk.newStart + hunk.newLines - left.filter(l => l[0] !== '-' && l[0] !== '\\').length;
+          continue;
+        }
         const text = raw.slice(1);
         if (mark === '+')
           lines.push({ type: 'add', text, old: null, new: newAt++ });

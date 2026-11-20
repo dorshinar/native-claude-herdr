@@ -800,3 +800,11 @@ The tests
 - The app tells a mod nothing of its own overlays: after the command list (Ctrl+Shift+P)
   closes with Esc over a native pane, typing goes nowhere until a click; the pane is
   named as the keyboard's place throughout, and its box hears only a blur (agents8).
+- Claude Code 2.1.328, mentions (mention11, each seen in a session's own file):
+  `@"name"` in quotation marks is read as one mention AND every blank-separated word of
+  the message that begins with "@" is read too; a bare name ends before a `#`
+  (`@note#2.txt` attached `note`) and before a last character that is no letter, digit
+  or `_` (`@notes.` attached `notes`); a quoted name is trimmed (`@"sp "` attached
+  `sp`); a name ending " (agent)" is an agent mention; `~/` is expanded to home.
+- Linux's parent-death signal is tied to the thread that started the child: a child that
+  armed it died when that thread ended while the process lived on (mention11's probe).

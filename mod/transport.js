@@ -1421,7 +1421,9 @@ export class Session extends Deadlines {
           : whyNot({ handedOff: true })
       );
     if (reply.dead) {
-      await this.takeBack();
+      const begun = await this.takeBack();
+      // (As above: the daemon that was started for it has started Claude Code.)
+      if (begun?.start && onlyStarts(cmd)) return { ok: true };
       reply = await once(timeout + 20000, 20);
     }
     if (reply.ok === false)

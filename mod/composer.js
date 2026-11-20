@@ -1215,8 +1215,26 @@ export class Composer {
         await this.session.shell(text);
         this.sent = [text, ...this.sent.filter(p => p !== text)].slice(0, 50);
       } catch (e) {
-        this.setText(text, cx);
-        this.error = `Not run: ${e?.message ?? e}`;
+        const why = `Not run: ${e?.message ?? e}`;
+        if (this.empty()) {
+          this.setText(text, cx);
+          this.error = why;
+        } else {
+          // The wait was most of a minute, and the box was typed in since: it is the
+          // person's. The line is not put over those words, and not joined to them (they
+          // would run as part of it, or the line go to Claude with a file): it is where ↑
+          // brings it back, and a line says so while those words are there, until the
+          // log shows that it ran after all.
+          this.sent = [text, ...this.sent.filter(p => p !== text)].slice(0, 50);
+          const u = this.session.unsent;
+          this.v.errorWhile(
+            `${why}. The "!" line is kept: ↑ in an empty box brings it back.`,
+            () =>
+              !this.empty() &&
+              this.session.unsent === u &&
+              !this.session.state.byId.has(`user:${u?.uuid}`)
+          );
+        }
       }
       cx.notify();
       return;

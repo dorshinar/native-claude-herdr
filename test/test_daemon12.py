@@ -3,6 +3,8 @@ Run: python3 -m unittest discover -s test -p 'test_daemon12.py'
 """
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -544,6 +546,98 @@ class ADaemonThatTakesLongToEnd(unittest.TestCase):
         for n, left in enumerate((self.going(replaced=True), {"state": "idle", "session_id": "S", "pid": 4242, "file": "/an/older/bridge.py"})):
             reply, _told, signals, looks = ensure_beside("d12e9%d" % n, left, ends_after=150)
             self.assertEqual((reply.get("name"), "serve" in reply["start"]["argv"], signals, looks >= 151), ("mc-d12e9%d" % n, True, [], True), left)
+
+
+# A "daemon" (this program), its "Claude Code" (a child of it) and a command of that one
+# nested so many processes deep (argv 2), in a session of its own as Claude Code runs a
+# command: what the daemon says of that caller. Every process of it ends by itself: the
+# caller once the daemon has looked and closed, each one above it once its child has.
+A_CALLER_NESTED_DEEP = """
+import json, os, socket, sys, tempfile
+sys.path.insert(0, sys.argv[1])
+import bridge
+depth = int(sys.argv[2])
+folder = tempfile.mkdtemp(prefix="mc-test-deep-")
+path = os.path.join(folder, "s")
+server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+server.bind(path)
+server.listen(1)
+server.settimeout(20)
+
+def nest(n, first=False):
+    if first:
+        os.setsid()
+    if n == 0:
+        caller = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        caller.settimeout(20)
+        caller.connect(path)
+        try:
+            caller.recv(1)
+        except OSError:
+            pass
+        os._exit(0)
+    pid = os.fork()
+    if pid == 0:
+        nest(n - 1)
+    os.waitpid(pid, 0)
+    os._exit(0)
+
+claude = os.fork()
+if claude == 0:
+    pid = os.fork()
+    if pid == 0:
+        nest(depth - 1, first=True)
+    os.waitpid(pid, 0)
+    os._exit(0)
+
+class Claude:
+    pid = claude
+    def poll(self):
+        return None
+
+class TheDaemon:
+    proc = Claude()
+
+conn, _ = server.accept()
+refused = bridge.Daemon.from_claude(TheDaemon(), conn)
+parents = bridge.parents_of(bridge.peer_pid(conn)) or []
+print(json.dumps({"refused": refused, "parents": len(parents), "claude": claude in parents}))
+conn.close()
+server.close()
+os.unlink(path)
+os.rmdir(folder)
+os.waitpid(claude, 0)
+"""
+
+
+class ACallerWhoseParentsAreNotAllKnown(unittest.TestCase):
+    """7S3: who calls is told by its parents, read up to pid 1 and no further than 64 of
+    them. A command of the session's own Claude Code that was nested deeper than that
+    had neither the Claude Code nor the daemon among the parents that were read, and
+    passed: it could answer the session's cards and choose its mode. A chain that does
+    not reach the top says nothing of where the caller comes from: refused."""
+
+    def nested(self, depth):
+        done = subprocess.run([sys.executable, "-c", A_CALLER_NESTED_DEEP, tb.MOD, str(depth)], capture_output=True, text=True, timeout=60,
+                              cwd=tempfile.mkdtemp(prefix="mc-test-cwd-"))
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        return json.loads(done.stdout.strip().split("\n")[-1])
+
+    def test_a_command_of_claude_code_nested_seventy_deep_is_refused_as_one_nested_five_deep_is(self):
+        near = self.nested(5)
+        self.assertEqual((near["refused"], near["claude"], near["parents"] < 64), (True, True, True))
+        # (Its Claude Code is the 71st parent: beyond what is read.)
+        self.assertEqual(self.nested(70), {"refused": True, "parents": 64, "claude": False})
+
+    def test_which_chains_reach_the_top(self):
+        up = {n: n - 1 for n in range(2, 300)}  # 299 under 298 … under 2 under 1
+        for pid, whole in ((10, True), (65, True), (66, False), (299, False)):
+            parents = bridge.parents_of(pid, up.get)
+            self.assertEqual((bridge.to_the_top(parents), len(parents)), (whole, min(pid - 1, 64)), pid)
+        # One the system itself started (its parent is 0), and pid 1 itself.
+        self.assertEqual([bridge.to_the_top(bridge.parents_of(pid, {7: 0, 8: 7}.get)) for pid in (8, 7, 1)], [True, True, True])
+        # A parent that was gone at both looks: what is above it is not known.
+        self.assertEqual((bridge.parents_of(5, {5: 4, 4: 3}.get), bridge.to_the_top([4, 3])), ([4, 3], False))
 
 
 if __name__ == "__main__":

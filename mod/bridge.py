@@ -5588,7 +5588,13 @@ class Daemon:
         path holds a blank is not known by its name. A caller whose parents `ps` does
         not say is refused. A parent whose command line it does not say is known for
         nothing: the caller passes, unless this daemon or its Claude Code is among its
-        parents (those are known by their numbers)."""
+        parents (those are known by their numbers).
+
+        A caller whose parents could not all be read is refused, whoever it is (see
+        to_the_top): they are read up to pid 1 and no further than 64 of them, and a
+        command of this session's Claude Code that was nested deeper had neither that
+        Claude Code nor the daemon among them. It passed. (The pane's own senders are
+        a few processes deep.)"""
         try:
             pid = peer_pid(conn)
         except Exception:
@@ -5609,7 +5615,7 @@ class Daemon:
         try:
             parents = parents_of(pid, read)
             # Still the process that connected, not another that got its number since.
-            if parents is None or (watch is not None and ended(watch)):
+            if parents is None or not to_the_top(parents) or (watch is not None and ended(watch)):
                 return True
         finally:
             if watch is not None:
@@ -5844,8 +5850,10 @@ def ps_parents():
 
 
 def parents_of(pid, read=None, most=64):
-    """The parents of a process, nearest first, up to pid 1 (at most `most`: nothing is
-    that deep); None when the process itself is gone. Nothing is kept between calls."""
+    """The parents of a process, nearest first, up to pid 1; None when the process itself
+    is gone. At most `most` of them: what is nested deeper has a chain that does not
+    reach the top, and so has one with a parent that ended as it was read, twice (see
+    to_the_top, for whoever asks what is NOT among them). Nothing is kept between calls."""
     if read is None:
         read = parent_pid if os.path.exists("/proc/self/stat") else ps_parents().get
     chain = []
@@ -5862,6 +5870,14 @@ def parents_of(pid, read=None, most=64):
         else:
             return chain
     return chain
+
+
+def to_the_top(parents):
+    """Whether a process's parents (see parents_of) were read all the way: the last one
+    is pid 1, or 0 (the parent of what the system itself started). A chain that ends
+    elsewhere was cut at its limit, or a parent was gone at both looks: what is above
+    is not known, and nobody may conclude that something is not among the parents."""
+    return not parents or parents[-1] <= 1
 
 
 def is_stopped(pid):

@@ -19,6 +19,7 @@ export function createState() {
     tools: new Map(), // tool_use id → its row (top level and inside subagents)
     queue: [], // messages sent while Claude works, not started yet
     asks: [], // prompts Claude is blocked on: permission, question, plan
+    copied: false, // the conversation was started over as a copy (/fork): said when the copy's Claude Code starts
     askTools: new Map(), // ask id → the tool call it is about
     answered: new Map(), // ask id → when its answer was said here, until the log says when (`closeAsk`)
     // The asks Claude Code still waits on, as the log says: an answer given in the pane
@@ -2431,6 +2432,8 @@ function gone(state, at, unseen = false) {
   if (state.auth?.authenticating) state.auth = { ...state.auth, authenticating: false };
 }
 
+const COPIED = 'This is a copy of the conversation from here on. The original stays in /resume.';
+
 function fromBridge(state, d, at) {
   const run = state.run;
   switch (d.type) {
@@ -2467,9 +2470,16 @@ function fromBridge(state, d, at) {
       // The home folder on Claude's machine: paths there are shortened with it.
       state.session.home = d.home ?? state.session.home ?? null;
       state.session.asked = d.model ?? null; // the model this start was told to use
+      // /fork: the pane goes on in a copy, and nothing on screen said so (the rows and
+      // the header are the original's). Said once, under what was said so far.
+      if (state.copied) {
+        state.copied = false;
+        note(state, at, 'info', COPIED, 'copy');
+      }
       return;
     case 'reset':
       reset(state);
+      state.copied = d.reason === 'fork';
       return;
     case 'handed_off':
       // The daemon ended so that the conversation goes on somewhere else (a terminal). It

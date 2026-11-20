@@ -487,7 +487,8 @@ const OWN = row('replace back wake back again');
 // `start_over`): at his word, which is not a word to take it back from a terminal.
 const STARTS = row('replace send wake refuse refuse');
 // It needs a Claude Code and is no word to start one: a conversation that sleeps is
-// started for it, a daemon that is there is asked as it is.
+// started for it, a daemon that is there is asked as it is (an older one starts none
+// for it).
 const NEEDS = row('send send wake refuse refuse');
 // It leaves the conversation the pane has alone and goes on from it in another, which
 // the daemon looks up, or copies, with that one at hand: beside a terminal too. (The
@@ -511,7 +512,9 @@ const another = cmd => (cmd.resume ?? true) !== true || cmd.fork === true;
 //   takeBack  the person's own word to have the conversation here, from a terminal too
 //   wake      (a question) he asked for the thing itself: see `Session.ask`
 export const ROUTES = {
-  user: (_cmd, how) => (how.takeBack ? OWN : NEEDS),
+  // The box's own message; and a command of Claude Code's sent as a message (main.js
+  // `say`), at which a daemon starts Claude Code as at any message (bridge.py `woken`).
+  user: (_cmd, how) => (how.takeBack ? OWN : STARTS),
   bash: () => STARTS,
   // /clear and /worktree, /resume and /fork, the button, /restart
   restart: (cmd, how) =>

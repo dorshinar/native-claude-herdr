@@ -71,7 +71,9 @@ const COMMANDS = {
     s => s.user({ text: 'hi', takeBack: true, person: true }),
   ],
   // a command of Claude Code's, sent as typed (main.js `say`)
-  said: ['user', NEEDS, s => s.user({ text: '/compact', person: true })],
+  // (Under an older daemon it went to that one, which started Claude Code by its own
+  // rules: 6D9's cell for a message that is not the box's own. Chosen with 7H1.)
+  said: ['user', STARTS, s => s.user({ text: '/compact', person: true })],
   'a "!" line': ['bash', STARTS, s => s.shell('!ls')],
   '/restart!': [
     'restart',

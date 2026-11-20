@@ -124,21 +124,21 @@ until they are all clean"; subagents may be used to keep the main session's cont
 `tools/reviews/brief.md` is what every reviewer reads first; `tools/reviews/findings.md`
 is the ledger of every finding and what was done about it.
 
-Where it stands (2026-11-20, 05:15 by the Mac's clock): pass 5 is done and merged
-(about 60 findings, 8 of them high; its last fixer, small9, was stopped after it hung:
-5A6, 5A7 and 5F1 went on to pass 6's agent fixer). Pass 6 is under way: ten of its eleven
-lenses have reported (thermo, words-and-docs, bugs-daemon, bugs-rows, bugs-pane, agent,
-performance, robustness, protocol; security is out, the tests lens goes last and alone):
-4 high, about 10 medium, the rest low, all in the ledger under 6-prefixed ids. Merged so
-far: daemon11 (the daemon and `/terminal`: 6D1-6D6) and link11 (the helper's source goes
-by file, first calls asked twice, the daemon's robustness: 6P1-6P5, 6R3, 6R4); out now:
-rewind11 (6Q1 and the cost count) and pane11 (6R1, 6R2, `standsAs`, the words); waiting
-for a free place: the agent fixer (6A1-6A3, 5A6, 5A7, 5F1). What the main session fixed
-itself is in the ledger under its ids (5W1, 5I1, 5I3, 6B1, 6C4, 6H2, the docs of 6W).
-The Mac's live app has the build of 22:59 (commit e282bf2, the eleventh install of the
-day); what is merged since waits for the Mac to be reachable again (MORNING.md), and
-before that install the new way the helper reaches a remote machine (6P1) must be tried
-in the Mac's second Herdr: it ran against stand-ins only. Fixers work in worktrees and sandboxes of
+Where it stands (2026-11-20, 06:30 by the Mac's clock): pass 5 and pass 6 are done and
+merged. Pass 6 (eleven lenses; 5 high, about 12 medium, the rest low; ids `6…` in the
+ledger) was fixed by daemon11 (the daemon and `/terminal`), link11 (the helper's source
+by file, first calls asked twice, the daemon's robustness), pane11 (paste deadlines,
+words kept over a failed answer, `standsAs`, the words), rewind11 ("Go back" over a
+compaction, the cost count), agents8 (the stand-in, the sweep of leftovers, a scroll
+defect) and mention11 (a name that would read as two mentions), each fix with a test
+that fails without it; the main session fixed 6B1, 6C4, 6H2, 6S2, 6S3 and the docs of 6W
+itself; pass 6's tests lens is still out. Pass 7 has begun on all of it
+(`tools/reviews/pass7.md`). The Mac's live app has the build of 22:59 (commit e282bf2,
+the eleventh install of the day); everything since waits for the Mac to be reachable
+again (MORNING.md), and before that install the new way the helper reaches a remote
+machine (6P1) must be tried in the Mac's second Herdr: it ran against stand-ins only.
+Two agents of the night stood still for three hours each and were stopped: every agent
+is now told to bound every command and to report after forty minutes of probing. Fixers work in worktrees and sandboxes of
 their own (`tools/newagent.sh NAME DISPLAY`, brief in `tools/reviews/fixer.md`), **two at
 a time at most** since the machine's memory guard ended one of Dor's conversations
 (the ledger: "What ended Dor's wz-141213 turn", "The machine's memory comes and goes by

@@ -1436,3 +1436,6 @@ Left outside the worktree: /tmp/mc-agents8/, /tmp/mc-agents8-claude/, the slots 
 [ ] 6S5 (found by the fixer) input.js near 117: a name ending " (agent)" is an agent mention to Claude Code, so no file is read; a repository folder named `~` is offered as `~/…`, which Claude Code expands to home
 [ ] 6P10 (found by the fixer; low) bridge.py near 513: `lists_cut` would also cut an `initialize` answer's `commands` past 1 MiB
 Slips the fixer reported: one probe ran in the background for seconds; once it took a pid from `pgrep` and ended it (its own command's shell). Left outside the worktree: /tmp/mc-mention11/, /tmp/mc-mention11-claude/, the slot `mention11-live`, five or six `bridge_*.py` / `tail_*.py` copies under ~/.local/state/my-claude/.
+
+# Pass 7 (2026-11-20, from 04:30 UTC). Base: everything of pass 6 merged (daemon11, link11, pane11, rewind11, agents8, mention11; node 2121 / python 735). Reviewers are told `tools/reviews/pass7.md`. Out first: thermo, bugs-daemon, bugs-pane (pass 6's tests lens still runs beside them).
+Open from pass 6 on purpose: 6H3's module (deleted whole when 5I2 closes), 6H5, 6H6's `handle`, 6H7, 6R5's rest (a clock offset), 6S4's first part (the copy key and which pane has the keyboard), 6A4, 6A5, 6A6, 6S5, 6P10, 6D7 and 6X1 (declined with reasons), 4Z1, 5H2b, 5C4, 5C6. For Dor: 5Z1, the machine's guard and balloon.

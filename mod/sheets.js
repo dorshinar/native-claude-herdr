@@ -1966,7 +1966,13 @@ async function loadFile(v, _cx, sheet) {
   sheet.kept.editor = null;
   let text;
   try {
-    text = await readTextFile(sheet.path, { on: v.session.machine });
+    // (Under the session's deadline: a read the app dropped never answers, and the sheet
+    // said "Reading the file…" for good.)
+    text = await v.session.guard(
+      readTextFile(sheet.path, { on: v.session.machine }),
+      20000,
+      'reading the file'
+    );
   } catch (e) {
     throw new Error(`Cannot show this file: ${String(e?.message ?? e).slice(0, 160)}`);
   }

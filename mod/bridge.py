@@ -5420,10 +5420,13 @@ def cmd_ensure(slot, args):
             if not (stale and resting):
                 print(json.dumps({"started": False, "meta": meta, "stale": stale}))
                 return
-            # For the clock, one whose Claude Code does not run (it left, or the
-            # conversation is held elsewhere) stays as it is: the daemon that replaces
-            # it starts Claude Code, where none ran.
-            if replace and meta.get("state") in ("exited", "stopped"):
+            # One whose Claude Code does not run (it left, or the conversation is held
+            # elsewhere) stays as it is: the daemon that replaces it starts Claude
+            # Code, where none ran. For the clock, and for a pane that only opens or
+            # connects again (asked plainly: after every install each pane does, and
+            # nobody asked for Claude Code). The person's own word starts it (`--wake`:
+            # a message, the button under a conversation that does not run).
+            if not args.get("wake") and meta.get("state") in ("exited", "stopped"):
                 print(json.dumps({"started": False, "meta": meta, "stale": stale, "asleep": True}))
                 return
             # A newer bridge file replaces a resting daemon; the session is picked up again.

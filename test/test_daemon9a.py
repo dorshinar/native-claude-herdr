@@ -326,8 +326,9 @@ class AskedOnlyToReplace(unittest.TestCase):
             meta = {"file": OLD, "state": state}
             reply, told, _ = ensure("d9d1b%d" % n, meta, replace=True)
             self.assertEqual((reply, [cmd["op"] for cmd in told]), ({"started": False, "meta": meta, "stale": True, "asleep": True}, ["status"]), state)
-            # Asked plainly: replaced, as before.
-            reply, told, _ = ensure("d9d1c%d" % n, meta)
+            # Asked for by the person (a message, the button): replaced. (Asked plainly,
+            # as a pane that only opens asks, it stays too: 6D6, test_daemon11.py.)
+            reply, told, _ = ensure("d9d1c%d" % n, meta, wake=True)
             self.assertEqual(([cmd["op"] for cmd in told], "start" in reply), (["status", "stop"], True), state)
 
     def test_one_at_rest_whose_claude_code_runs_is_replaced(self):

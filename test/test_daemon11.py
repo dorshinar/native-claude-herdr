@@ -121,5 +121,41 @@ class APidThatIsNotTheDaemon(unittest.TestCase):
         self.assertIn("serve", reply["start"]["argv"])
 
 
+class APaneThatOnlyOpens(unittest.TestCase):
+    """6D6: asked plainly (a pane opens, or connects again: after every install each
+    does), `ensure` replaced a daemon of an older build whose Claude Code was not
+    running, and the daemon that replaced it started Claude Code: a conversation whose
+    Claude Code had crashed, or that was open in a terminal which has quit since, ran
+    again with nobody asking. Only the person's own word starts it (`--wake`)."""
+
+    def test_asked_plainly_a_daemon_whose_claude_code_does_not_run_stays(self):
+        for n, state in enumerate(("exited", "stopped")):
+            meta = {"file": OLD, "state": state}
+            reply, told, signals = ensure("d11d6a%d" % n, meta)
+            self.assertEqual((reply, [cmd["op"] for cmd in told], signals),
+                             ({"started": False, "meta": meta, "stale": True, "asleep": True}, ["status"], []), state)
+
+    def test_asked_for_by_the_person_it_is_replaced(self):
+        for n, state in enumerate(("exited", "stopped")):
+            reply, told, _ = ensure("d11d6b%d" % n, {"file": OLD, "state": state}, wake=True)
+            self.assertEqual(([cmd["op"] for cmd in told], reply["name"], "serve" in reply["start"]["argv"]),
+                             (["status", "stop"], "mc-d11d6b%d" % n, True), state)
+
+    def test_one_whose_claude_code_runs_and_rests_is_replaced_whoever_asks(self):
+        for n, how in enumerate(({}, {"wake": True}, {"replace": True})):
+            reply, told, _ = ensure("d11d6c%d" % n, {"file": OLD, "state": "idle"}, **how)
+            self.assertEqual(([cmd["op"] for cmd in told], "start" in reply), (["status", "stop"], True), how)
+
+    def test_one_of_this_build_is_left_whoever_asks(self):
+        this = os.path.abspath(bridge.__file__)
+        for n, how in enumerate(({}, {"wake": True})):
+            meta = {"file": this, "state": "exited"}
+            reply, told, _ = ensure("d11d6d%d" % n, meta, **how)
+            self.assertEqual((reply, [cmd["op"] for cmd in told]), ({"started": False, "meta": meta, "stale": False}, ["status"]), how)
+
+    def test_the_flag_as_the_pane_writes_it(self):
+        self.assertEqual(bridge.parse_flags(["t", "--cwd", "/w", "--wake"])[0], {"cwd": "/w", "wake": True})
+
+
 if __name__ == "__main__":
     unittest.main()

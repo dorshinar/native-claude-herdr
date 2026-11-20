@@ -481,6 +481,7 @@ export class Session extends Deadlines {
     this.launchedAt = 0; // when a daemon was last started from here (`justLaunched`)
     this.frozen = null; // the daemon's process was found stopped: { pid }
     this.stale = false; // the daemon is of an earlier build of the pane, left running (`renew`)
+    this.unwoken = false; // …and its Claude Code does not run: the far side left it so (`ensure`; `send` has it replaced)
     this.renewAt = null; // when the far side is next asked to replace such a daemon
     this.renewEvery = 0; // …and how long that was after the asking before it, ms
     // -- what was typed here
@@ -578,7 +579,7 @@ export class Session extends Deadlines {
   // it in a line of the pane's own; the daemon's first lines say the same when they come.
   async takeBack() {
     apply(this.state, { k: 'b', t: Date.now(), d: { type: 'taken_back' } });
-    await this.ensure();
+    await this.ensure({ wake: true });
     this.wake?.();
   }
 
@@ -590,8 +591,11 @@ export class Session extends Deadlines {
 
   // Starts the daemon when it is not running. Safe to call again. `replace`: asked only
   // to put this build's daemon in place of an older one that rests (`renew`): where no
-  // daemon lives the far side then starts nothing and says it is gone.
-  ensure({ replace = false } = {}) {
+  // daemon lives the far side then starts nothing and says it is gone. `wake`: the
+  // person asks for Claude Code (`takeBack`). Without it a daemon of an earlier build
+  // whose Claude Code does not run is left as it is (`unwoken`): put in its place, this
+  // build's would start Claude Code, and a pane that only opens asked for none.
+  ensure({ replace = false, wake = false } = {}) {
     if (this.starting) return this.starting;
     const args = ['ensure', this.slot];
     if (this.cwd) args.push('--cwd', this.cwd);
@@ -599,6 +603,7 @@ export class Session extends Deadlines {
       args.push('--opts', b64(JSON.stringify(this.opts)));
     if (this.resume) args.push('--resume', this.resume);
     if (replace) args.push('--replace');
+    if (wake) args.push('--wake');
     this.starting = (async () => {
       const reply = await this.guard(
         bridgeJson(this.machine, args, 60000),
@@ -618,6 +623,7 @@ export class Session extends Deadlines {
       // at work, or holds something that would end with it) knows only what that build
       // knew: Send now, asked of it, would stop the turn. `renew` asks again at rest.
       this.stale = Boolean(reply.stale) && !reply.start;
+      this.unwoken = this.stale && Boolean(reply.asleep);
       if (this.stale) this.renewAt ??= Date.now() + RENEW_MS;
       if (reply.gone) this.daemonGone();
       this.resume = null;
@@ -1096,7 +1102,14 @@ export class Session extends Deadlines {
     if (this.recorded) return { ok: true, recorded: true };
     const once = (ms, waitSock = 0) =>
       this.guard(sendTo(this.machine, this.slot, cmd, { timeout: ms, waitSock }), ms + 6000, 'sending');
-    let reply = await once(timeout);
+    // A daemon of an earlier build whose Claude Code does not run was left as it stood
+    // (`ensure`). The person's own message has this build's daemon put in its place
+    // first, which starts Claude Code and takes the message. (Anything else goes to the
+    // daemon that is there: it starts its own Claude Code, and the clock replaces it at
+    // the next rest.)
+    const fresh = this.unwoken && takeBack;
+    if (fresh) await this.takeBack();
+    let reply = await (fresh ? once(timeout + 20000, 20) : once(timeout));
     // A daemon that is ending takes nothing that would start Claude Code, and says so.
     // Once it is gone the same command starts a new one: it is sent again from here,
     // once, instead of being left to the person.

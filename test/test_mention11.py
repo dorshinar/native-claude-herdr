@@ -139,6 +139,31 @@ class AStartOverAsACopySaysSo(unittest.TestCase):
         self.assertEqual(tb.notes(d, "reset")[-1], {"type": "reset", "resume": sid, "reason": "rewind", "at": "a1"})
 
 
+class TwoNotesOfOneMoment(unittest.TestCase):
+    """Found with 6S1: two files left out of one message are two notes of the daemon,
+    written in the same millisecond. The daemon that starts next reads the log's notes
+    to write each again behind its message, and took one that the log has twice (as it
+    was said, as it was read back) once: by its kind and its time. The second of the
+    two was taken for the first again, and was gone from the pane after a restart."""
+
+    def test_both_are_kept_and_one_that_was_read_back_is_still_taken_once(self):
+        def line(n, t, kind, d):
+            return (json.dumps({"s": n, "t": t, "k": kind, "d": d}, separators=(",", ":")) + "\n").encode()
+
+        first = {"type": "error", "text": 'Not attached: /w/notes @.env has a blank and an "@" in its name. Rename it first.'}
+        second = {"type": "error", "text": 'Not attached: /w/note#2.txt has a "#" in its name. Rename it first.'}
+        log = os.path.join(tempfile.mkdtemp(prefix="mc-test-log-"), "events.jsonl")
+        with open(log, "wb") as f:
+            f.write(b"".join([
+                line(1, 1000, "b", {"type": "bridge"}),
+                line(2, 1001, "h", {"type": "user", "uuid": "u1"}),
+                line(3, 1002, "b", first), line(4, 1002, "b", second),  # one message, two files left out
+                line(5, 1003, "u", {"type": "user", "uuid": "u2", "text": "look"}),
+                line(6, 1002, "b", first), line(7, 1002, "b", second),  # read back by a later daemon, as when they were said
+            ]))
+        self.assertEqual([(uuid, d["text"], t) for uuid, d, t in bridge.each_in(log)], [("u1", first["text"], 1002), ("u1", second["text"], 1002)])
+
+
 class ALineOfManyStrings(unittest.TestCase):
     """6P9: a line of the log has a bound by its long strings (each cut at 60,000
     characters) and by its long lists (link11: cut to their ends). One made of many

@@ -2747,7 +2747,10 @@ def each_in(path, most=600):
                 if each:
                     behind = stands_behind(e["k"], d, last)
                     if behind:
-                        found.setdefault((kind, d.get("uuid") or e.get("t")), behind + (e.get("t"),))
+                        # (By its words too: two notes of one moment are two, as the two
+                        # files left out of one message.)
+                        words = d.get("text") if isinstance(d.get("text"), str) else None
+                        found.setdefault((kind, d.get("uuid") or (e.get("t"), words)), behind + (e.get("t"),))
                 elif (e.get("k") == "h" or kind in ("assistant", "user")) and not d.get("parent_tool_use_id"):
                     last = d.get("uuid") or last  # (an agent's steps are not the conversation's messages)
     except OSError:

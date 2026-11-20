@@ -1,10 +1,15 @@
 """What the fixer mention11 changed in the daemon (pass 6): a file's name that Claude Code
-would read as two files (6S1).
+would read as two files (6S1); a look at a rewind says whether the conversation can go
+back there (6Q7).
 Run: python3 -m unittest discover -s test -p 'test_mention11.py'
 """
+import os
+import tempfile
 import unittest
 
 import test_bridge as tb
+import test_daemon6 as t6
+from test_rewind11 import compacted, said
 
 bridge = tb.bridge
 
@@ -50,6 +55,55 @@ class ANameThatReadsAsTwoFiles(unittest.TestCase):
         # (Python's own \s: no U+FEFF, and six that JavaScript's has not.)
         self.assertTrue(all(bridge.BLANK.search(c) for c in "\t\n\x0b\x0c\r \xa0\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"))
         self.assertFalse(any(bridge.BLANK.search(c) for c in "\x1c\x1d\x1e\x1f\x85\u200b\u180e"))
+
+
+class ALookSaysWhetherTheConversationCanGoBack(unittest.TestCase):
+    """6Q7: the pane told a message "from before the last compaction" by where its row
+    stood, the daemon by the session's file (`picked_up`): they differed for a message
+    typed before a compaction and taken in after it, and for the first message of all
+    (before it a new conversation begins, whatever was compacted since). The look
+    before a rewind (`dry`) now says the daemon's own answer, of the message and of a
+    list of them; the rewind goes by the same rule."""
+
+    def a_conversation(self, slot):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        sid = "sess-%s-%d" % (slot, os.getpid())
+        # A fourth message, typed while the third's turn ran and taken in after it: in the
+        # file under a number of Claude Code's, with the one it was sent under beside it.
+        lines = compacted()[:-1] + [t6.taken_in("minted-4", "n3", "sent-4"), said("assistant", "a4", "minted-4", "four")]
+        self.path = tb.transcript(sid, cwd, lines)
+        d = tb.a_daemon(slot, cwd=cwd, resume=sid)
+        d.spawn(d.session_id)
+        return d, d.started[-1]
+
+    def test_of_a_list_of_messages_by_the_file_alone(self):
+        d, claude = self.a_conversation("m11q7a")
+        reply = d.handle({"op": "rewind", "dry": True, "uuids": ["u1", "u2", "u3", "sent-4", "nobody", 7]})
+        # u1: before it nothing is picked up, a new conversation. u2: from before the
+        # compaction. "nobody" is not in the file: nothing is said of it.
+        self.assertEqual(reply, {"ok": True, "kept": {"u1": True, "u2": False, "u3": True, "sent-4": True}})
+        self.assertEqual(claude.asked("rewind_files"), [])  # Claude Code is not asked
+
+    def test_of_the_message_looked_at_beside_its_files(self):
+        d, claude = self.a_conversation("m11q7b")
+        for uuid, kept in (("u2", False), ("u3", True)):
+            before = len(claude.asked("rewind_files"))
+            reply = tb.apart(lambda: d.handle({"op": "rewind", "uuid": uuid, "dry": True}))
+            self.assertTrue(tb.until(lambda: len(claude.asked("rewind_files")) > before))
+            tb.answer_to(d, claude, "rewind_files", {"canRewind": True, "filesChanged": []})
+            self.assertEqual(reply()[0], {"ok": True, "kept": {uuid: kept}, "files": {"canRewind": True, "filesChanged": []}})
+
+    def test_the_rewind_itself_goes_by_the_same_answer(self):
+        for n, uuid in enumerate(("u1", "u2", "u3", "sent-4")):
+            d, claude = self.a_conversation("m11q7c%d" % n)
+            kept = d.handle({"op": "rewind", "dry": True, "uuids": [uuid]})["kept"][uuid]
+            reply = d.handle({"op": "rewind", "uuid": uuid, "conversation": True})
+            self.assertEqual((reply.get("ok"), reply.get("error")), (True, None) if kept else (False, bridge.NOT_KEPT), uuid)
+        # A start that failed on an entry is not offered again.
+        d, claude = self.a_conversation("m11q7d")
+        d.not_found = "n2"  # (the entry before u3)
+        self.assertEqual(d.handle({"op": "rewind", "dry": True, "uuids": ["u3", "sent-4"]})["kept"], {"u3": False, "sent-4": True})
+        self.assertEqual(d.handle({"op": "rewind", "uuid": "u3", "conversation": True}), {"ok": False, "error": bridge.NOT_KEPT})
 
 
 if __name__ == "__main__":

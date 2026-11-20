@@ -834,14 +834,15 @@ class WhatClaudeCodeIsAskedForACommand(unittest.TestCase):
         reply = self.asked(d, claude, {"op": "rewind", "uuid": "u2", "dry": True, "code": True}, "rewind_files")
         self.assertEqual(claude.asked("rewind_files")[-1]["request"], {"subtype": "rewind_files", "user_message_id": "u2", "dry_run": True})
         tb.answer_to(d, claude, "rewind_files", files)
-        self.assertEqual(reply(), {"ok": True, "files": files})
+        # (`kept`: the conversation can go back to before that message too: 6Q7.)
+        self.assertEqual(reply(), {"ok": True, "kept": {"u2": True}, "files": files})
         # A no to that question is an answer to show, with its reason or the daemon's words.
         reply = self.asked(d, claude, {"op": "rewind", "uuid": "u2", "dry": True, "code": True}, "rewind_files")
         refusal(d, claude, "rewind_files", "No file checkpoint found for this message")
-        self.assertEqual(reply(), {"ok": True, "files": None, "files_error": "No file checkpoint found for this message"})
+        self.assertEqual(reply(), {"ok": True, "kept": {"u2": True}, "files": None, "files_error": "No file checkpoint found for this message"})
         reply = self.asked(d, claude, {"op": "rewind", "uuid": "u2", "dry": True}, "rewind_files")
         refusal(d, claude, "rewind_files")
-        self.assertEqual(reply(), {"ok": True, "files": None, "files_error": "the files could not be rewound"})
+        self.assertEqual(reply(), {"ok": True, "kept": {"u2": True}, "files": None, "files_error": "the files could not be rewound"})
         # The files themselves: a no is a failure, and the conversation stays as it is.
         reply = self.asked(d, claude, {"op": "rewind", "uuid": "u2", "code": True, "conversation": True}, "rewind_files")
         self.assertEqual(claude.asked("rewind_files")[-1]["request"]["dry_run"], False)

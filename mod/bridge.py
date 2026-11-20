@@ -1256,26 +1256,39 @@ def parent_of(path, uuid, found=None):
     the file does not have it. A message that a turn took in while it ran is in the file
     under a number of Claude Code's, with the one it was sent under beside it (see
     shown_entry): found by either. `found`: a list that takes the entry itself."""
-    if not path or not uuid:
-        return False
+    return entries_before(path, [uuid], found).get(uuid, False)
+
+
+def entries_before(path, uuids, found=None):
+    """parent_of for several messages in one reading of the file: each one's chain entry
+    before it (None: it is the first), by its uuid; without those the file does not have."""
+    wanted = set(u for u in uuids if u and isinstance(u, str))
+    parents = {}
+    if not path or not wanted:
+        return parents
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             for line in f:
                 # A cheap look before parsing: by the id alone, however the file spaces its JSON.
-                if uuid not in line:
+                if not any(uuid in line for uuid in wanted):
                     continue
                 try:
                     e = json.loads(line)
                 except Exception:
                     continue
                 att = e.get("attachment") if e.get("type") == "attachment" else None
-                if e.get("uuid") == uuid or (isinstance(att, dict) and att.get("type") == "queued_command" and att.get("source_uuid") == uuid):
+                uuid = e.get("uuid") if e.get("uuid") in wanted else \
+                    att.get("source_uuid") if isinstance(att, dict) and att.get("type") == "queued_command" else None
+                if uuid in wanted:
                     if found is not None:
                         found.append(e)
-                    return e.get("parentUuid") or e.get("logicalParentUuid") or None
+                    parents[uuid] = e.get("parentUuid") or e.get("logicalParentUuid") or None
+                    wanted.discard(uuid)
+                    if not wanted:
+                        break
     except OSError:
         pass
-    return False
+    return parents
 
 
 # What is said of the files of a message a turn took in (see turn_that_took_in).
@@ -1371,19 +1384,23 @@ def picked_up(path, uuid):
     entry it did not load (`--resume-session-at`), Claude Code says "No message found
     with message.uuid of: …" and leaves with 1 (2.1.328, seen). Read from the file's
     end, as far back as the chain goes."""
+    return bool(uuid) and any(had == uuid for had in picked(path))
+
+
+def picked(path):
+    """The entries Claude Code has when it picks a conversation's file up (see
+    picked_up), by their uuids, from the file's last entry back."""
     sought = None  # the entry looked for next: the file's last, then each one's parent
     try:
-        for e in said_back(path) if uuid else ():
+        for e in said_back(path):
             if sought not in (None, e["uuid"]):
                 continue
-            if e["uuid"] == uuid:
-                return True
+            yield e["uuid"]
             sought = e.get("parentUuid")
             if not sought or not isinstance(sought, str):
                 break
     except (OSError, TypeError):
         pass
-    return False
 
 
 # How Claude Code says that it has no such entry (see picked_up), before the entry's uuid.
@@ -4788,6 +4805,25 @@ class Daemon:
                 self.save()
             return {"ok": True}
 
+    def goes_back(self, parent, has):
+        """Whether Claude Code can end the conversation at `parent`, the entry before a
+        message (None: before the first one, where a new conversation begins): it is
+        among the entries Claude Code picks up (`has()`: their uuids, see picked), and
+        not the one a start already failed on."""
+        return not parent or (parent != self.not_found and parent in has())
+
+    def goes_back_to(self, uuids):
+        """For each message named that the conversation's file has: whether the
+        conversation can go back to before it (see goes_back). The file is read once."""
+        path = self.transcript(self.session_id)
+        kept = None
+        answer = {}
+        for uuid, parent in entries_before(path, uuids).items():
+            if parent and kept is None:
+                kept = set(picked(path))
+            answer[uuid] = self.goes_back(parent, lambda: kept)
+        return answer
+
     def woken(self):
         """Claude Code is there to take what the person sends, a message or a "!"
         command, started again when it had gone (see wake): None. Or what is answered
@@ -5165,6 +5201,14 @@ class Daemon:
             out = {"ok": True}
             parent = None
             found = []
+            if cmd.get("dry"):
+                # Whoever only looks is told whether the conversation can go back to
+                # before the message at all, and the same of each message in `uuids` (the
+                # pane's list of them, asked with no message named): by the rule the
+                # rewind itself goes by, below. Of the file alone: no Claude Code is asked.
+                out["kept"] = self.goes_back_to(([uuid] if uuid else []) + [u for u in cmd.get("uuids") or [] if isinstance(u, str)][:100])
+                if not uuid:
+                    return out
             if cmd.get("conversation"):
                 # Looked up before anything changes: files rewound and then "that message
                 # is not in the file" would be half a rewind.
@@ -5176,7 +5220,7 @@ class Daemon:
                 # told to end it at an entry from before a compaction left at once, after
                 # the running one was ended and the files were rewound (see picked_up).
                 # (Before the first message nothing is picked up: a new conversation.)
-                if parent and (parent == self.not_found or not picked_up(path, parent)):
+                if not self.goes_back(parent, lambda: picked(path)):
                     return {"ok": False, "error": NOT_KEPT}
             if cmd.get("dry") or cmd.get("code"):
                 out["files"], error = self.ask({"subtype": "rewind_files", "user_message_id": uuid, "dry_run": bool(cmd.get("dry"))},

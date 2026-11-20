@@ -486,7 +486,7 @@ export class Session extends Deadlines {
     this.renewEvery = 0; // …and how long that was after the asking before it, ms
     // -- what was typed here
     this.outbox = []; // messages typed here that the log has not echoed yet
-    this.unsent = null; // the last message that came back "Not sent": sent again as typed, it is the same one
+    this.unsent = null; // the last message that came back "Not sent" (or "!" line, "Not run"): sent again as typed, it is the same one
   }
 
   // A pause. Ended by the pane's clock like every deadline here: a mod has no timer
@@ -1196,6 +1196,11 @@ export class Session extends Deadlines {
     return entry;
   }
 
+  // The same, for whoever only waits for the daemon to have it: the message's uuid.
+  user(message) {
+    return this.post(message).sent;
+  }
+
   // The uuid something from the box goes out under, a message or a "!" line.
   // A send that "failed" has often arrived (the answer was lost on the way, the call was
   // dropped). The same text sent again is the same message: the daemon knows its uuid
@@ -1204,11 +1209,6 @@ export class Session extends Deadlines {
     const same = (a, b) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
     const u = this.unsent;
     return u && u.text === text && same(u.images, images) && same(u.files, files) ? u.uuid : newUuid();
-  }
-
-  // The same, for whoever only waits for the daemon to have it: the message's uuid.
-  user(message) {
-    return this.post(message).sent;
   }
 
   // A "!" line from the box (`text`, with its "!"): the daemon runs it in the

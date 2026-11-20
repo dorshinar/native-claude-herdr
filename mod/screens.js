@@ -1123,5 +1123,9 @@ defineSheets({
     load: loadStats,
     body: statsBody,
   },
-  rename: { title: 'Name this conversation', body: renameBody },
+  rename: {
+    title: 'Name this conversation',
+    body: renameBody,
+    field: v => v.sheet.kept.input,
+  },
 });

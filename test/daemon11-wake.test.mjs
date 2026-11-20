@@ -19,12 +19,6 @@ const ASLEEP = {
   asleep: true,
   meta: { state: 'exited' },
 };
-const START = {
-  start: { argv: ['python3', 'bridge.py', 'serve', 't'] },
-  name: 'mc-t',
-  cwd: '/w',
-  meta: {},
-};
 
 // What was asked of the far side, in order: "ensure" with its flags, the daemon's ops.
 const asked = far =>
@@ -58,32 +52,8 @@ test('the pane that opens asks plainly, the clock only to replace, the person to
   assert.deepEqual(asked(far), ['ensure', 'ensure --replace', 'ensure --wake']);
 });
 
-test("the person's message has this build's daemon started first, and waits for its socket", async () => {
-  const { far, s } = await leftAsleep(args =>
-    args.includes('--wake') ? START : ASLEEP
-  );
-  await s.post({ text: 'go on', takeBack: true }).sent;
-  assert.deepEqual(asked(far), [
-    'ensure --wake',
-    'user (waits for the socket)',
-  ]);
-  assert.equal(far.hc.filter(args => args[0] === 'run').length, 1);
-  assert.deepEqual([s.stale, s.unwoken], [false, false]);
-  // The next one goes straight to the daemon that is there.
-  far.asked.length = 0;
-  await s.post({ text: 'and on', takeBack: true }).sent;
-  assert.deepEqual(asked(far), ['user']);
-});
-
-// (A "!" line stood here too, until 6D9: it starts Claude Code at his word, and has the
-// daemon replaced first as his message does. test/rewind11-wake.test.mjs)
-test('what starts nothing goes to the daemon that is there, as before', async () => {
-  const { far, s } = await leftAsleep(() => ASLEEP);
-  await s.send({ op: 'status' }, 4000, { revive: false });
-  assert.deepEqual(asked(far), ['status']);
-  assert.equal(s.unwoken, true);
-});
-
+// (Which command has this build's daemon put in place first, and which goes to the daemon
+// that is there: test/route12-table.test.mjs, the cells under "old".)
 test('a daemon the far side leaves in place all the same still gets the message', async () => {
   // (It woke meanwhile and is at a turn: nothing is replaced under that.)
   const { far, s } = await leftAsleep(args =>

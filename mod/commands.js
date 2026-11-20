@@ -530,7 +530,7 @@ export const COMMANDS = [
     hint: '',
     // The session's process ends; the conversation stays, asleep, in this pane.
     run: v =>
-      v.session.send({ op: 'stop' }, 30000, { revive: false }).catch(() => {}),
+      v.session.send({ op: 'stop' }, 30000).catch(() => {}),
   },
   {
     name: 'restart',

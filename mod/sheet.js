@@ -13,6 +13,8 @@
 //   wide            true for a wider sheet (code, a diff)
 //   bare(v)         true when the body sizes and scrolls itself (the code view)
 //   keyboard        false when the keyboard stays in the box
+//   field(v)        the field it is typed in, where the sheet is one: the keyboard it is
+//                   handed goes there (`focusSheet`)
 //   waiting, failed, tells   its words while it reads, when it cannot, and for what a
 //                   sleeping conversation cannot tell
 //
@@ -83,10 +85,12 @@ export const sheetTakes = v => entryOf(v)?.keyboard !== false && v.sheet?.keyboa
 // The keyboard to the open sheet, later than its opening (the app handed it to the pane,
 // a message brought the folder question up again). Its first moment begins again, as a
 // card's does (asks.js `focus`): a key on its way was meant for where the keyboard was.
+// A sheet that is a field to type in (`field`: /rename) has the keyboard there, as when
+// it opened: on the sheet itself what was typed went nowhere until a click in the field.
 export function focusSheet(v) {
   v.sheet.shownAt = Date.now();
   v.sheet.keyboard = true;
-  v.keyboard.sheet.focus();
+  (entryOf(v)?.field?.(v) ?? v.keyboard.sheet).focus();
 }
 
 // Whether the open sheet is in its first moment (a card's: asks.js FRESH_MS), counted

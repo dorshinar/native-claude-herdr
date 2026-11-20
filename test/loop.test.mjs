@@ -204,7 +204,7 @@ test('a pane that shows a recording sends nothing, whatever is asked of it', asy
     ok: true,
     recorded: true,
   });
-  assert.deepEqual(await s.send({ op: 'stop' }, 1000, { revive: false }), {
+  assert.deepEqual(await s.send({ op: 'stop' }, 1000), {
     ok: true,
     recorded: true,
   });

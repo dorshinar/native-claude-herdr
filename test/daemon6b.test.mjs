@@ -56,23 +56,27 @@ function inTerminal(side = {}) {
 }
 
 test('after /terminal, what leaves that conversation alone starts here: a new conversation, one in a worktree, another one, a copy', async () => {
-  for (const options of [
-    { resume: false, reason: 'clear' },
-    { resume: false, worktree: true, reason: 'worktree' },
-    { resume: 'another-conversation', reason: 'resume' },
-    { resume: true, fork: true, reason: 'fork' },
+  // (7C4, `fresh`: a new conversation needs nothing of the one in the terminal, and the
+  // daemon is started without it. Started on a new one, it has done all that /clear asks.)
+  for (const [options, fresh, sentOn] of [
+    [{ resume: false, reason: 'clear' }, true, false],
+    [{ resume: false, worktree: true, reason: 'worktree' }, true, true],
+    [{ resume: 'another-conversation', reason: 'resume' }, false, true],
+    [{ resume: true, fork: true, reason: 'fork' }, false, true],
   ]) {
     const { far, s } = inTerminal();
     await s.restart(options);
-    assert.equal(far.started(), true, options.reason);
+    assert.deepEqual(
+      far.ran(),
+      [`ensure t --cwd /w --wake${fresh ? ' --fresh' : ''}`],
+      options.reason
+    );
     // Found nobody, started a daemon, and that one took it (the daemon itself starts
     // nothing beside a terminal's Claude Code on the same conversation).
     assert.deepEqual(
       restarts(far).map(a => [a.reason, a.waitSock ?? null]),
-      [
-        [options.reason, null],
-        [options.reason, 20],
-      ]
+      [[options.reason, null], ...(sentOn ? [[options.reason, 20]] : [])],
+      options.reason
     );
     assert.equal(s.handedOff, false, options.reason);
   }
@@ -110,8 +114,10 @@ test('a /clear that met the daemon ending for a terminal starts the new conversa
   });
   const s = new Session({ slot: 't', machine: null, cwd: '/w' });
   await ticking(s, s.restart({ resume: false, reason: 'clear' }));
-  assert.equal(far.started(), true);
-  assert.equal(taken, 2);
+  // (Asked whether the daemon is gone, then one is started on a new conversation: that
+  // is the /clear, and nothing more is sent.)
+  assert.deepEqual(far.ran(), ['status t', 'ensure t --cwd /w --wake --fresh']);
+  assert.equal(taken, 1);
   assert.equal(s.handedOff, false);
 });
 
@@ -155,7 +161,7 @@ test("an answer of the sender's that cannot be read is said in the pane's words"
   farSide();
   globalThis.__exec = async () => ({ code: 0, stdout: 'Traceback (most recent call last)', stderr: '' });
   const s = new Session({ slot: 't', machine: null, cwd: '/w' });
-  await assert.rejects(() => s.send({ op: 'status' }, 1000, { revive: false }), {
+  await assert.rejects(() => s.send({ op: 'status' }, 1000), {
     message: "the pane's helper answered something unexpected: Traceback (most recent call last)",
   });
 });

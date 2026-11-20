@@ -442,21 +442,118 @@ export function whyNot(got) {
     : 'the conversation is asleep';
 }
 
-// A command that starts something else in the pane and leaves the conversation it has
-// alone: a new one (/clear, /worktree), another one (/resume), a copy (/fork). With no
-// word on `resume` the daemon goes on with the conversation it has.
-const startsAnother = cmd =>
-  cmd.op === 'restart' && ((cmd.resume ?? true) !== true || cmd.fork === true);
+// -- what a command does where no Claude Code runs -----------------------------------------
+//
+// One table. `route` answers in one word what is done with a command by how the
+// conversation stands, and `Session.send` carries the word out: nothing else decides
+// whether Claude Code is started for a command, and no caller says "start nothing" to be
+// safe (a command that must start nothing has a row that says so).
+// Where a daemon takes commands, each goes to it as it is: this build's, or an older one
+// that is at work. What that one starts is its own to say (bridge.py `woken`, `starts`,
+// and its list of the commands that start: `STARTING`, held against this table by
+// test/route12-table.test.mjs). Anything else is one of these, the cells of a row:
+//   old      a daemon of an earlier build whose Claude Code does not run, left as it
+//            stood (`unwoken`)
+//   old+T    …and the conversation went on in a terminal
+//   none     no daemon: the command found nobody
+//   none+T   …and the conversation is in a terminal
+//   left     …where it went under this very command: the daemon ended for it
+// The words:
+//   send     as it is: whatever answers is the answer, "nobody there" too (`dead`)
+//   replace  this build's daemon is put in the older one's place first, which starts
+//            Claude Code, and the command goes to that. (Sent to the daemon that was
+//            there, it started Claude Code by the older build's rules, and the clock
+//            replaced it at the next rest: another start, the conversation read back
+//            again.)
+//   wake     a daemon is started, which starts Claude Code on the conversation, and the
+//            command goes to that
+//   back     the same for a conversation that went to a terminal, where a second Claude
+//            Code on the same session would write the same file: at the person's own
+//            word only
+//   fresh    a daemon is started on a new conversation, and the command goes to that:
+//            the conversation the slot had is not started first. (It was: Claude Code
+//            ran on it for the moment before /clear ended it, with its history read
+//            back and whoever else had it open stopped.) Only for what needs nothing
+//            of that conversation: a daemon started so has forgotten it, and /fork
+//            would copy nothing, "Go back" find no message
+//   refuse   a line that says where the conversation is
+//   again    a line that asks for the same again
+// The daemon that is started starts Claude Code by itself: a command that asks for that
+// start and nothing more is done by it, and is not sent on (`done`).
+const STANDS = ['old', 'old+T', 'none', 'none+T', 'left'];
+const row = words => words.split(' ');
+// The person's own word to have the conversation here: his message, the button under a
+// conversation that does not run. (`left`: sent before the hand-over was known here, so
+// not meant to take the conversation back. The next one is.)
+const OWN = row('replace back wake back again');
+// It starts Claude Code on the conversation the pane has (bridge.py `woken`,
+// `start_over`): at his word, which is not a word to take it back from a terminal.
+const STARTS = row('replace send wake refuse refuse');
+// It needs a Claude Code and is no word to start one: a conversation that sleeps is
+// started for it, a daemon that is there is asked as it is (an older one starts none
+// for it).
+const NEEDS = row('send send wake refuse refuse');
+// It leaves the conversation the pane has alone and goes on from it in another, which
+// the daemon looks up, or copies, with that one at hand: beside a terminal too. (The
+// daemon itself starts nothing beside a terminal's Claude Code on the same conversation.)
+const OTHER = row('replace replace wake wake wake');
+// A new conversation: nothing of the one the pane has is needed.
+const NEW = row('fresh fresh fresh fresh fresh');
+// A question the person asked for the sake of the thing itself (`Session.ask`): a
+// conversation that sleeps is started for it, one in a terminal is not.
+const ASKS = row('send send wake send send');
+// It starts nothing, wherever it is sent.
+const NEVER = row('send send send send send');
 
-// A command at which a daemon whose Claude Code does not run starts it, at the person's
-// word (bridge.py `woken`, `start_over`): a "!" line, a start asked for by name (the Wake
-// / Restart button, /restart, /clear, /resume), a rewind of the conversation, the answer
-// to the folder's question. (His message says so itself: `takeBack`.)
-const startsClaude = cmd =>
-  cmd.op === 'bash' ||
-  cmd.op === 'restart' ||
-  cmd.op === 'trust' ||
-  (cmd.op === 'rewind' && Boolean(cmd.conversation));
+// A command that goes on in another conversation than the one the pane has: a new one
+// (/clear, /worktree: `resume: false`), another one (/resume), a copy (/fork). With no
+// word on `resume` the daemon goes on with the one it has.
+const another = cmd => (cmd.resume ?? true) !== true || cmd.fork === true;
+
+// The row of each command the pane sends, by the daemon's name for it (`op`). `how`:
+// what the one who sends it says of it, which its shape does not:
+//   takeBack  the person's own word to have the conversation here, from a terminal too
+//   wake      (a question) he asked for the thing itself: see `Session.ask`
+export const ROUTES = {
+  // The box's own message; and a command of Claude Code's sent as a message (main.js
+  // `say`), at which a daemon starts Claude Code as at any message (bridge.py `woken`).
+  user: (_cmd, how) => (how.takeBack ? OWN : STARTS),
+  bash: () => STARTS,
+  // /clear and /worktree, /resume and /fork, the button, /restart
+  restart: (cmd, how) =>
+    cmd.resume === false ? NEW : another(cmd) ? OTHER : how.takeBack ? OWN : STARTS,
+  // which files would change, "Go back" in the conversation, the files alone
+  rewind: cmd => (cmd.dry ? NEVER : cmd.conversation ? STARTS : NEEDS),
+  trust: () => STARTS,
+  cd: () => NEEDS,
+  adddir: () => NEEDS,
+  control: (_cmd, how) => (how.wake ? ASKS : NEVER),
+  // Stop and Send now: a conversation that sleeps has nothing to stop, nothing waiting.
+  interrupt: () => NEVER,
+  // The question was asked by a Claude Code that is gone: one started now knows nothing of it.
+  respond: () => NEVER,
+  status: () => NEVER,
+  statusline: () => NEVER,
+  // Nobody is woken to be told that nobody looks, or to be put to sleep.
+  detach: () => NEVER,
+  stop: () => NEVER,
+};
+
+// What is done with `cmd`, in one word. `at`: how the conversation stands for it;
+// `dead`: the command was sent and found no daemon, `ended`: one that ended under it.
+// (A command the table does not know starts nothing.)
+export function route(cmd, how = {}, at = {}) {
+  const terminal = at.handedOff ? '+T' : '';
+  const stands = at.dead
+    ? at.handedOff && at.ended
+      ? 'left'
+      : `none${terminal}`
+    : at.unwoken
+      ? `old${terminal}`
+      : null;
+  if (!stands) return 'send';
+  return (ROUTES[cmd.op]?.(cmd, how) ?? NEVER)[STANDS.indexOf(stands)];
+}
 
 // What `launch` takes for the answer of an `hc run` that is known to have arrived.
 const STARTED = { code: 0, stdout: '', stderr: '' };
@@ -469,12 +566,16 @@ function stillRuns(said) {
   }
 }
 
-// A start asked for and nothing else: the same conversation, nothing about it changed
-// (the Wake / Restart button, /restart). A daemon that has just been started did that.
-const onlyStarts = cmd =>
+// Whether the daemon that was started for `cmd` has done all it asks (`begun`: what the
+// far side said of the start, `Session.ensure`). A start asked for and nothing else: of
+// the conversation the slot has, nothing about it changed (the Wake / Restart button,
+// /restart), or of a new one (/clear) by a daemon that was started on a new one. Sent on,
+// the daemon ended the Claude Code it had just started and started another.
+const done = (cmd, begun) =>
+  Boolean(begun?.start) &&
   cmd.op === 'restart' &&
-  !startsAnother(cmd) &&
-  Object.keys(cmd).every(key => key === 'op' || key === 'resume' || key === 'reason');
+  Object.keys(cmd).every(key => key === 'op' || key === 'resume' || key === 'reason') &&
+  (cmd.resume === false ? begun.fresh === true : !another(cmd));
 
 // What a slot says of itself when its conversation went on in a terminal (`Session.status`):
 // no daemon, and the note of where it went (the daemon's own at its end, or `handed`'s
@@ -721,9 +822,7 @@ export class Session extends Deadlines {
   // reload and for every other pane of the conversation).
   // False while Claude Code still runs here; throws where it could not be asked to end.
   async handOff() {
-    const reply = await this.send({ op: 'stop', wait: true, handoff: 'terminal' }, 30000, {
-      revive: false,
-    });
+    const reply = await this.send({ op: 'stop', wait: true, handoff: 'terminal' }, 30000);
     // A daemon of an earlier build only says that it will stop (no `gone`), and ends
     // within seconds: the slot is asked until it has. It noted nothing of a terminal.
     const old = !reply.dead && !reply.recorded && reply.gone === undefined;
@@ -737,14 +836,28 @@ export class Session extends Deadlines {
   }
 
   // The conversation is started here again, from its sleep or from a terminal: the one
-  // way. (Who may: `send`, which lets only the person's own message take one back from a
-  // terminal, and the button under a conversation that is not running.) The store hears
-  // it in a line of the pane's own; the daemon's first lines say the same when they come.
-  async takeBack() {
+  // way. (Who may: `send`, by the table's word for the command (`route`), and the button
+  // under a conversation that is not running, `wakeHere`.) The store hears it in a line
+  // of the pane's own; the daemon's first lines say the same when they come.
+  // `fresh`: on a new conversation (see `ensure`).
+  async takeBack({ fresh = false } = {}) {
     apply(this.state, { k: 'b', t: Date.now(), d: { type: 'taken_back' } });
-    const reply = await this.ensure({ wake: true });
+    const reply = await this.ensure({ wake: true, fresh });
     this.wake?.();
     return reply; // (what the far side said: whether a daemon was started)
+  }
+
+  // The button under a conversation that does not run ("Wake", "Restart", "Continue
+  // here"): the person's word to have it here again, from a terminal too. A daemon that
+  // reads on is asked to start Claude Code: after its end, or beside a terminal's (it
+  // says whether that one still runs). With none being read, one is started, and that is
+  // all: a daemon that is there after all (another pane woke the conversation) is read
+  // on, and not told to start Claude Code again.
+  wakeHere() {
+    const read = this.link === 'live' && (this.state.run.state === 'exited' || this.handedOff);
+    return read
+      ? this.send({ op: 'restart', resume: true, reason: 'wake' }, 60000, { takeBack: true })
+      : this.takeBack();
   }
 
   // A daemon started from here a moment ago: it may not have written its pid, or its
@@ -759,7 +872,11 @@ export class Session extends Deadlines {
   // person asks for Claude Code (`takeBack`). Without it a daemon of an earlier build
   // whose Claude Code does not run is left as it is (`unwoken`): put in its place, this
   // build's would start Claude Code, and a pane that only opens asked for none.
-  ensure({ replace = false, wake = false } = {}) {
+  // `fresh`: the daemon that is started begins a new conversation, and the slot forgets
+  // the one it had (/clear of a conversation that sleeps). The answer says `fresh` when
+  // a daemon was started so: a start that was under way already is that one's answer,
+  // whatever this asking wanted.
+  ensure({ replace = false, wake = false, fresh = false } = {}) {
     if (this.starting) return this.starting;
     const args = ['ensure', this.slot];
     if (this.cwd) args.push('--cwd', this.cwd);
@@ -768,6 +885,7 @@ export class Session extends Deadlines {
     if (this.resume) args.push('--resume', this.resume);
     if (replace) args.push('--replace');
     if (wake) args.push('--wake');
+    if (fresh) args.push('--fresh');
     this.starting = (async () => {
       // Asked again when the answer is late, and started once, from the answer taken.
       // The question itself starts no daemon (it answers how to: `launch`), and a
@@ -787,6 +905,7 @@ export class Session extends Deadlines {
       if (reply.start) {
         await this.launch(reply);
         this.launchedAt = Date.now();
+        reply.fresh = fresh;
       }
       // The daemon's process is stopped (kill -STOP, a debugger): it holds the slot, its
       // log can be read, and it takes nothing until it is continued. The pane says so
@@ -840,7 +959,7 @@ export class Session extends Deadlines {
   // Whether the daemon that was found stopped answers again, or is gone: asked of the
   // daemon itself, which starts nothing.
   async thawed() {
-    const reply = await this.send({ op: 'status' }, 4000, { revive: false }).catch(() => null);
+    const reply = await this.send({ op: 'status' }, 4000).catch(() => null);
     if (!reply?.ok && !reply?.dead) return false;
     this.frozen = null;
     return true;
@@ -961,6 +1080,47 @@ export class Session extends Deadlines {
     if (this.patience !== null) this.patience = this.patience / 2 <= FIRST_READ_MS ? null : this.patience / 2;
   }
 
+  // One read of the log's past, megabytes in one answer: the log's start, or a piece of a
+  // log that holds more than one answer does. Asked a second time beside the first when
+  // that is late (`twice`: a read changes nothing there, and one that the app dropped was
+  // waited out to its deadline with nothing else on its way). The first stays out, and
+  // whichever answers is taken; the second asks for the smallest piece: over a link that
+  // is only slow it must not take half of what the megabytes of the first have (the rest
+  // of the log follows in pieces). Both end when the first would have: `given` ms after
+  // it was asked the far side is out of time, and `over` ms later the wait here ends.
+  // (Not asked a second time by a loop that was replaced meanwhile: what is read from
+  // here on is the newer loop's to ask for.)
+  // `asks(n, left)`: what the n-th asking tells the reader (`tail`), with the first's
+  // `max`; `left`: what is left of the time.
+  // Answers { header, body, again, took }. `again`: it came by its second asking: the
+  // first was lost, or the link is too slow for a piece that large. A miss, as a read
+  // that ran out of time is (which a link that dropped does not), and both are said here
+  // (`missed`): once changes nothing, the second in a row halves the piece. What a read
+  // that came by its first asking gives back is its caller's to say (`arrived`: the
+  // log's start is measured by its patience, a piece by the time before it is asked for
+  // twice).
+  async readPast(mine, { what, from, given, over, asks }) {
+    const began = Date.now();
+    const read = n => {
+      if (n && (this.closed || mine !== this.generation))
+        return Promise.reject(new Error('the loop was replaced'));
+      const left = Math.max(1000, given - (Date.now() - began));
+      const said = asks(n, left);
+      return this.guard(
+        tail(this.machine, this.slot, from, { ...said, max: n ? CATCH_UP_LEAST : said.max }),
+        left + over,
+        'reading the log'
+      ).then(result => ({ ...result, again: n > 0 }));
+    };
+    // (The first's megabytes are worth a moment's wait once the second has answered.)
+    const got = await this.twice(read, READ_AGAIN_MS, what, said => !said.again).catch(e => {
+      if (mine === this.generation && Date.now() - began >= given) this.missed();
+      throw e;
+    });
+    if (mine === this.generation && got.again) this.missed();
+    return { ...got, took: Date.now() - began };
+  }
+
   // The loop: lives in one cx.spawn task for as long as the pane does. It brings the daemon
   // up, takes a snapshot of the log, then streams what is added.
   async run(cx) {
@@ -1000,34 +1160,25 @@ export class Session extends Deadlines {
           // as long as it takes: a try that ran out of time is given twice as long at the
           // next, and from the second in a row asks for half as much (the rest is read
           // on in pieces of that size, see `stream`), so the log opens in the end.
-          // Asked a second time beside the first when that is late (a read changes
-          // nothing there): the first stays out, and whichever answers is the log's
-          // start. The second has what is left of the time, and asks for the smallest
-          // piece: over a link that is only slow it must not take half of what the
-          // megabytes of the first have (the rest of the log follows in pieces).
+          // (Asked a second time beside the first when that is late: `readPast`.)
           const patience = this.patience ?? FIRST_READ_MS;
           const began = Date.now();
-          const read = n => {
-            const left = Math.max(1000, patience - (Date.now() - began));
-            return this.guard(
-              tail(this.machine, this.slot, 0, {
-                wait: fresh ? 3 : 0,
-                max: n ? CATCH_UP_LEAST : this.catchUp, // (none said: a whole answer)
-                timeout: left,
-              }),
-              left + 8000,
-              'reading the log'
-            );
-          };
-          const first = await this.twice(read, READ_AGAIN_MS, 'snapshot').catch(e => {
-            if (mine === this.generation && Date.now() - began >= patience) {
+          const first = await this.readPast(mine, {
+            what: 'snapshot',
+            from: 0,
+            given: patience,
+            over: 8000,
+            // (No `max` said: a whole answer.)
+            asks: (_n, left) => ({ wait: fresh ? 3 : 0, max: this.catchUp, timeout: left }),
+          }).catch(e => {
+            if (mine === this.generation && Date.now() - began >= patience)
               this.patience = Math.min(FIRST_READ_MOST_MS, patience * 2);
-              this.missed();
-            }
             throw e;
           });
           if (this.closed || mine !== this.generation) return;
-          this.arrived(Date.now() - began, patience);
+          // (One that came by its second asking brought the smallest piece: that says
+          // nothing of how the link carries megabytes, and gave back what misses took.)
+          if (!first.again) this.arrived(first.took, patience);
           this.lastPollAt = Date.now();
           this.snapshotAt = Date.now();
           this.heardAt = Date.now();
@@ -1084,51 +1235,37 @@ export class Session extends Deadlines {
     let serial = 0;
     const launch = () => {
       const id = (serial += 1);
-      const began = Date.now();
-      // A piece of the past, as large as the link carried so far.
-      const past = this.behind;
       const from = this.offset;
-      // The n-th asking of this read. A piece of the past is asked for a second time
-      // when it is late (`twice`: one that the app dropped was waited out for 46 s,
-      // with nothing else on its way). The second asks for the smallest piece, as the
-      // one of a log's start does, and plainly: by the first's client the reader would
-      // go on from where the first got to, when that one ran and only its answer was
-      // lost. It ends when the first would have. (Not asked by a loop that was replaced
-      // meanwhile: what is read from here on is the newer loop's to ask for.)
-      const read = n =>
-        (n && (this.closed || mine !== this.generation)
-          ? Promise.reject(new Error('the loop was replaced'))
-          : this.guard(
-              tail(this.machine, this.slot, from, {
-                // A log nobody writes has nothing to wait for (nor has a second asking).
-                wait: this.deadLog || n ? 0 : POLL_S,
-                client: n ? undefined : client,
-                gen: this.gen,
-                max: past ? (n ? CATCH_UP_LEAST : (this.catchUp ?? CATCH_UP)) : undefined,
-                past,
-              }),
-              Math.max(1000, (POLL_S + 34) * 1000 - (Date.now() - began)),
-              'reading the log'
-            )
-        ).then(result => ({ ...result, again: n > 0 }));
-      inflight.set(
-        id,
-        // (The first's megabytes are worth a moment's wait once the second has answered.)
-        (past ? this.twice(read, READ_AGAIN_MS, 'piece', got => !got.again) : read(0)).then(
-          result => {
+      // What a read tells the reader. (A log nobody writes has nothing to wait for.)
+      const news = { wait: this.deadLog ? 0 : POLL_S, client, gen: this.gen };
+      const read = this.behind
+        ? // A piece of the past, as large as the link carried so far (`readPast`). Its
+          // second asking waits for nothing, and asks plainly: by the first's client the
+          // reader would go on from where the first got to, when that one ran and only
+          // its answer was lost.
+          this.readPast(mine, {
+            what: 'piece',
+            from,
+            given: (POLL_S + 30) * 1000,
+            over: 4000,
+            asks: n => ({
+              ...(n ? { wait: 0, gen: this.gen } : news),
+              max: this.catchUp ?? CATCH_UP,
+              past: true,
+            }),
+          }).then(got => {
             // (A piece that brought bytes: how long the link took for it. With time to
             // spare for twice as much before a second asking would go out.)
-            if (mine === this.generation && past && !result.again && result.header.o > result.header.from)
-              this.arrived(Date.now() - began, READ_AGAIN_MS);
-            return { id, ...result };
-          },
-          error => {
-            // It ran out of time, which a link that dropped does not: too much for this
-            // link in one answer, where it happens twice in a row (`missed`).
-            if (mine === this.generation && past && Date.now() - began >= (POLL_S + 30) * 1000)
-              this.missed();
-            return { id, error };
-          }
+            if (mine === this.generation && !got.again && got.header.o > got.header.from)
+              this.arrived(got.took, READ_AGAIN_MS);
+            return got;
+          })
+        : this.guard(tail(this.machine, this.slot, from, news), (POLL_S + 34) * 1000, 'reading the log');
+      inflight.set(
+        id,
+        read.then(
+          result => ({ id, ...result }),
+          error => ({ id, error })
         )
       );
     };
@@ -1195,15 +1332,9 @@ export class Session extends Deadlines {
         await this.sleepUntilWoken(cx, slot);
         return;
       }
-      if (done.again) {
-        // The piece came by its second asking: the first was lost, or the link is too
-        // slow for a piece that large. A miss, as a read that ran out of time is: once
-        // changes nothing, the second in a row halves the piece, until one arrives
-        // before it is asked for twice. What is read next is read by a new client: the
-        // lost one may have moved this one's place on.
-        this.missed();
-        return;
-      }
+      // The piece came by its second asking (a miss: `readPast`). What is read next is
+      // read by a new client: the lost one may have moved this one's place on.
+      if (done.again) return;
     }
   }
 
@@ -1373,33 +1504,33 @@ export class Session extends Deadlines {
     );
   }
 
-  // One command for the daemon; restarts a daemon that is gone, once.
-  // `revive: false`: a daemon that is gone stays gone (the reply says `dead`).
-  // `takeBack`: this may start a conversation here again after it went to a terminal,
-  // where a second Claude Code on the same session would write the same file: only the
-  // person's own message is sent so (the "Continue here" button calls `takeBack` itself).
-  async send(cmd, timeout = 30000, { revive = true, takeBack = false } = {}) {
+  // One command for the daemon. What is done with it where no Claude Code runs is the
+  // table's to say (`route`), in one word, by what the command is, what its sender says
+  // of it (`how`, see `ROUTES`) and how the conversation stands: before it is sent, and
+  // once more when it found no daemon. A daemon is started for one command once.
+  async send(cmd, timeout = 30000, how = {}) {
     // A pane that shows a recorded log has nobody to send to.
     if (this.recorded) return { ok: true, recorded: true };
     const once = (ms, waitSock = 0) =>
       this.guard(sendTo(this.machine, this.slot, cmd, { timeout: ms, waitSock }), ms + 6000, 'sending');
-    // A daemon of an earlier build whose Claude Code does not run was left as it stood
-    // (`ensure`). The person's own message has this build's daemon put in its place
-    // first, which starts Claude Code and takes the message. So has whatever else
-    // starts Claude Code at his word (`startsClaude`): sent to the daemon that was
-    // there, it started Claude Code by the older build's rules, and the clock replaced
-    // it at the next rest, with another start and the conversation read back again.
-    // Not for a conversation that went to a terminal: only his message takes that
-    // back, or what leaves it alone. (What starts nothing goes to the daemon that is
-    // there.)
-    const fresh =
-      this.unwoken &&
-      (takeBack || (startsClaude(cmd) && (!this.handedOff || startsAnother(cmd))));
-    const woke = fresh ? await this.takeBack() : null;
-    // The daemon just started has started Claude Code on the conversation: told to
-    // start it again it ended that one, and read the conversation back a second time.
-    if (woke?.start && onlyStarts(cmd)) return { ok: true };
-    let reply = await (fresh ? once(timeout + 20000, 20) : once(timeout));
+    const word = at =>
+      route(cmd, how, { unwoken: this.unwoken, handedOff: this.handedOff, ...at });
+    // A word that is not `send`, carried out: the command's answer, or the line that
+    // says why it was not sent.
+    const carry = async said => {
+      if (said === 'refuse') throw new Error(whyNot({ handedOff: true }));
+      // (The person's own word, which met the hand-over: the same one does it.)
+      if (said === 'again')
+        throw new Error(
+          `this conversation just went to a terminal: send that again to bring it back (${QUIT_THERE})`
+        );
+      // `replace`, `wake`, `back`, `fresh`: a daemon is started, and the command waits
+      // for its socket. (One that starts Claude Code as the command asks has done it.)
+      const begun = await this.takeBack({ fresh: said === 'fresh' });
+      return done(cmd, begun) ? { ok: true } : once(timeout + 20000, 20);
+    };
+    const first = word({});
+    let reply = await (first === 'send' ? once(timeout) : carry(first));
     // A daemon that is ending takes nothing that would start Claude Code, and says so.
     // Once it is gone the same command starts a new one: it is sent again from here,
     // once, instead of being left to the person.
@@ -1411,23 +1542,11 @@ export class Session extends Deadlines {
       ended = true;
       reply = await once(timeout);
     }
-    if (reply.dead && !revive) return reply;
-    // (`ended`: sent before the hand-over was known here, so not meant to take the
-    // conversation back, whatever it was sent as. The next message is.)
-    // What leaves that conversation alone starts here all the same: the daemon itself
-    // starts nothing beside a terminal's Claude Code on the same conversation.
-    if (reply.dead && this.handedOff && !startsAnother(cmd) && (!takeBack || ended))
-      throw new Error(
-        // (The person's own message, which met the hand-over: the same one does it.)
-        takeBack
-          ? `this conversation just went to a terminal: send that again to bring it back (${QUIT_THERE})`
-          : whyNot({ handedOff: true })
-      );
     if (reply.dead) {
-      const begun = await this.takeBack();
-      // (As above: the daemon that was started for it has started Claude Code.)
-      if (begun?.start && onlyStarts(cmd)) return { ok: true };
-      reply = await once(timeout + 20000, 20);
+      const then = word({ dead: true, ended });
+      // (Nobody is there, and nobody is started for it: that is the answer.)
+      if (then === 'send') return reply;
+      reply = await carry(then);
     }
     if (reply.ok === false)
       throw new Error(reply.error ?? 'Claude Code refused it');
@@ -1579,9 +1698,7 @@ export class Session extends Deadlines {
     const began = Date.now();
     let reply;
     try {
-      reply = await this.send(cmd, (wait + 30) * 1000, {
-        revive: wake && !this.handedOff,
-      });
+      reply = await this.send(cmd, (wait + 30) * 1000, { wake });
     } catch (e) {
       return { error: String(e?.message ?? e) };
     }
@@ -1625,9 +1742,7 @@ export class Session extends Deadlines {
   // An answer to a card. It never starts anything: the question was asked by a Claude
   // Code that is gone, and one started now would not know of it.
   async respond(requestId, response) {
-    const reply = await this.send({ op: 'respond', request_id: requestId, response }, 30000, {
-      revive: false,
-    });
+    const reply = await this.send({ op: 'respond', request_id: requestId, response }, 30000);
     if (reply.dead) throw new Error('the request is gone: Claude Code is not running any more');
     return reply;
   }
@@ -1635,13 +1750,11 @@ export class Session extends Deadlines {
   // Stop. A conversation that sleeps has nothing to stop (the reply says `dead`), and is
   // not started to be told so.
   interrupt(cancelQueued = true) {
-    return this.send({ op: 'interrupt', cancel_queued: cancelQueued }, 30000, { revive: false });
+    return this.send({ op: 'interrupt', cancel_queued: cancelQueued }, 30000);
   }
 
-  // `how.takeBack`: the person asks for the conversation here again, from a terminal too
-  // ("Continue here"): see `send`.
-  restart(options, how = {}) {
-    return this.send({ op: 'restart', ...options }, 60000, how);
+  restart(options) {
+    return this.send({ op: 'restart', ...options }, 60000);
   }
 
   close() {

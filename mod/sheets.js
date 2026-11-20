@@ -1073,15 +1073,13 @@ async function loadRewind(v, _cx, sheet) {
     const compacted = v.session.state.items.some(row => row.kind === 'compact');
     if (!uuids.length || !compacted || v.session.stale) return;
     const reply = await v.session
-      .send({ op: 'rewind', dry: true, uuids }, 45000, { revive: false })
+      .send({ op: 'rewind', dry: true, uuids }, 45000)
       .catch(() => null);
     sheet.looked = looksAt(v.session.state, reply);
     return;
   }
   try {
-    const reply = await v.session.send({ op: 'rewind', uuid: sheet.uuid, dry: true }, 45000, {
-      revive: false,
-    });
+    const reply = await v.session.send({ op: 'rewind', uuid: sheet.uuid, dry: true }, 45000);
     sheet.looked = looksAt(v.session.state, reply);
     sheet.files = reply.files ?? { canRewind: false };
     // (The daemon names the message that began the turn this one was taken into: offered

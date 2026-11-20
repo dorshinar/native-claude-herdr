@@ -153,5 +153,51 @@ class GoBackToTheMessageOfATurnThatDied(Rewound):
         self.assertEqual(d.handle({"op": "rewind", "uuid": "u3", "conversation": True}), {"ok": True, "text": "third"})
         self.assertEqual((cut_of(d), kept(d), shown(d), errors(d)), ((self.sid, "a1", False), ("a1", "a3"), ["first", "answer one"], []))
 
+
+class ACopyOfAConversationWhoseCutNoLongerHolds(Rewound):
+    """7D3: a copy is cut where it was cut, whatever its original went on to: so the
+    look "does the file still end where it ended?" is not taken for a copy. Nor was it
+    for one that is only now being made: /fork after "Go back" and something written
+    behind the cut (a turn Claude Code died in, a "!" line) copied the conversation cut
+    at the old point, without what the pane showed last."""
+
+    def fork(self, d):
+        self.assertTrue(d.handle({"op": "restart", "resume": True, "fork": True, "reason": "fork"})["ok"])
+
+    def test_a_turn_claude_code_died_in_is_part_of_the_copy(self):
+        d = self.rewound("d12d3a")
+        self.a_turn_begins(d)
+        self.dies(d)
+        self.fork(d)
+        self.assertEqual((cut_of(d), kept(d), errors(d)), ((self.sid, None, True), (None, None), []))
+        self.assertEqual(shown(d), ["first", "answer one", "third", "twenty minutes of work"])
+
+    def test_so_is_a_line_run_after_the_cut(self):
+        d = self.rewound("d12d3b")
+        more(self.path, tb.said_by("user", "b1", "a1", "noted after the cut"), tb.said_by("assistant", "b2", "b1", "and answered"))
+        d.on_message({"type": "result", "subtype": "success", "num_turns": 0})
+        self.fork(d)
+        self.assertEqual((cut_of(d), kept(d), errors(d)), ((self.sid, None, True), (None, None), []))
+        self.assertEqual(shown(d), ["first", "answer one", "noted after the cut", "and answered"])
+
+    def test_what_went_on_in_a_terminal_is_and_the_pane_is_told_once(self):
+        d = self.rewound("d12d3c")
+        self.dies(d)
+        more(self.path, tb.said_by("user", "t1", "a2", "said in the terminal"), tb.said_by("assistant", "t2", "t1", "answered in the terminal"))
+        self.fork(d)
+        self.assertEqual((cut_of(d), kept(d), errors(d)), ((self.sid, None, True), (None, None), [WENT_ON]))
+        self.assertEqual(shown(d)[-1], "answered in the terminal")
+        log = tb.log_of(d)
+        self.assertGreater([n for n, e in enumerate(log) if e["d"].get("text") == WENT_ON][0], max(n for n, e in enumerate(log) if e["k"] == "h"))
+
+    def test_a_cut_that_holds_is_copied_cut_and_stays_whatever_the_original_goes_on_to(self):
+        d = self.rewound("d12d3d")
+        self.fork(d)
+        self.assertEqual((cut_of(d), kept(d), shown(d)), ((self.sid, "a1", True), ("a1", "a2"), ["first", "answer one"]))
+        more(self.path, tb.said_by("user", "t1", "a2", "said in the terminal"))
+        d.handle({"op": "restart", "resume": True, "reason": "restart"})
+        self.assertEqual((cut_of(d), kept(d), errors(d)), ((self.sid, "a1", True), ("a1", "a2"), []))
+
+
 if __name__ == "__main__":
     unittest.main()

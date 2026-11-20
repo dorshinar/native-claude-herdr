@@ -3429,19 +3429,21 @@ class Daemon:
         return subprocess.Popen(argv, cwd=self.cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, bufsize=0, start_new_session=True)
 
-    def spawn(self, resume):
+    def spawn(self, resume, undone=None):
         """Starts Claude Code, on the conversation `resume` or on a new one, and says
         whether it did (see start). One start at a time, whoever asks for it: see
         start_over."""
         with self.starting:
             # A daemon that is being stopped starts nothing more.
-            return not self.stopping and self.start(resume)
+            return not self.stopping and self.start(resume, undone)
 
-    def start(self, resume):
+    def start(self, resume, undone=None):
         """True once the start is where it can get: Claude Code runs, or could not be
         started (the log says why), or the folder's question is asked. False when
         nothing was started and whoever asked must be told: the daemon is being stopped,
-        or the conversation is open somewhere else (`elsewhere` then says where)."""
+        or the conversation is open somewhere else (`elsewhere` then says where).
+        `undone`: what the pane is still to be told of a cut that whoever asks for the
+        start has taken out already (see cut_undone)."""
         self.spawns += 1
         self.unanswered()
         self.fresh_process()
@@ -3472,7 +3474,7 @@ class Daemon:
             copy = bool(self.opts.get("fork"))
             if not copy:
                 stop_other_holders(resume, self.slot)
-            undone = self.cut_undone(resume)
+            undone = self.cut_undone(resume) or undone
             self.replay_history(resume, self.opts.get("at"), after=self.behind())
             if undone:
                 self.note("error", text=undone)
@@ -3688,6 +3690,7 @@ class Daemon:
                 return False
             self.kill_claude()
             anew = bool(at)  # a cut named by whoever asks is one made now
+            undone = None
             if resume is SAME:
                 # Read here, and by nobody who asks: the last words of the Claude Code
                 # that was just ended change both. The end of the first turn after a
@@ -3695,9 +3698,19 @@ class Daemon:
                 # names it (see on_init). /restart typed in the first turn after "Go
                 # back" passed on the cut it had read before: the turn it ended was cut
                 # away again, his message and all Claude did in it, without a word.
-                resume, at = self.session_id, at or self.opts.get("at")
+                resume = self.session_id
                 if fork is None:
                     fork = bool(self.opts.get("fork"))
+                elif fork and resume and not anew and not self.opts.get("fork"):
+                    # A copy made now of a conversation that is cut (/fork after "Go
+                    # back"): the look a start takes at the cut is taken here, while
+                    # the slot is not a copy yet. A copy is not asked whether its
+                    # file moved (it is cut where it was cut, whatever its original
+                    # went on to), and one made now was not asked either: what was
+                    # written behind the cut since (a turn Claude Code died in, a "!"
+                    # line) was not in the copy, though the pane had shown it last.
+                    undone = self.cut_undone(resume)
+                at = at or self.opts.get("at")
             # (With no conversation to go on, `forget` below takes both out again.)
             if fork:
                 self.opts["fork"] = True
@@ -3715,7 +3728,7 @@ class Daemon:
                 self.session_id = resume
             else:
                 self.forget()
-            return self.spawn(resume or None)
+            return self.spawn(resume or None, undone)
 
     def forget(self):
         """The slot holds no conversation any more: a new one begins. A daemon started

@@ -16,7 +16,7 @@ import unittest
 from unittest import mock
 
 import test_bridge as tb
-from test_daemon9a import OLD, ensure
+from test_daemon9a import OLD, a_command_that_waits, ensure, let_go
 from test_silent import slot_with
 
 bridge = tb.bridge
@@ -452,12 +452,15 @@ class AShellLineSentAgain(unittest.TestCase):
 
     def test_nor_while_it_still_runs(self):
         d, _claude = tb.running("d11d4b")
-        gate, out = os.path.join(d.cwd, "gate"), os.path.join(d.cwd, "ran.txt")
-        line = {"op": "bash", "command": "echo x >> %s; while [ ! -e %s ]; do sleep 0.02; done" % (out, gate), "uuid": "b1"}
+        out = os.path.join(d.cwd, "ran.txt")
+        # It runs until this test lets it go, however the test ends (a loop of its own
+        # here went on for good when an assertion failed before the gate was opened).
+        waits, gate = a_command_that_waits(self)
+        line = {"op": "bash", "command": "echo x >> %s; %s" % (out, waits["command"]), "uuid": "b1"}
         self.assertEqual(d.handle(dict(line)), {"ok": True})
         self.assertTrue(tb.until(lambda: os.path.exists(out)))
         self.assertEqual(d.handle(dict(line)), {"ok": True, "again": True})
-        open(gate, "w").close()
+        let_go(gate)
         self.assertTrue(self.ran(d, "b1"))
         with open(out) as f:
             self.assertEqual(f.read(), "x\n")

@@ -50,7 +50,8 @@ export const isPaneId = id => /^p[0-9a-f]{32}$/.test(String(id ?? ''));
 // ("<name>.end"), opened by the script at both ends before anything else is made, and
 // its name taken away a moment later. A script ended in that moment leaves that name
 // behind and nothing else: nobody opens it, and a stand-in that starts a day later or
-// more removes it.
+// more removes it (as do the next lines told to any stand-in there, once it is a minute
+// old: FEED).
 // The script itself stays its terminal's first process: Herdr reads a terminal's folder
 // from that one (so `d` is its own `cd`), and FEED asks after its number.
 export const SCRIPT = [
@@ -100,16 +101,27 @@ export const MAKE = 2;
 // A stand-in that ends between the look for its fifo and the write takes the fifo away:
 // the shell then makes a plain file of that name for the lines, which nobody reads. That
 // file is taken away again, and the answer is 3.
+// Before all that, whatever stand-in the lines are for: the names that stand-ins ended
+// in their first moments left behind (see SCRIPT: "<name>.end", a fifo nobody opens) go
+// once they are a minute old. A pane that closed with such a stand-in has no other that
+// starts under its name, and the next stand-in to start there is a day away or more.
+// (One that starts has that name for a few milliseconds: a minute is none of those.)
+// The write's second is a `sleep` of the feed's own, which the writer ends as soon as
+// its lines were taken: the feed waits for the `sleep`, then for the writer, and
+// nothing of it outlives its answer. (A `sleep` inside a second shell lived on for the
+// rest of its second.) No signal is caught for this and nothing waits on a shell that
+// catches one: every wait here is for a process that ends by itself within the second,
+// or was just ended. Tried under bash as `sh`, dash and busybox.
 export const FEED = [
   'f="${XDG_STATE_HOME:-$HOME/.local/state}/my-claude/agents/$1"; shift',
+  'find "${f%/*}" -name \'*.end\' -type p -mmin +1 -exec rm -f {} + 2>/dev/null',
   '[ -p "$f" ] || exit 3',
   'p=$(cat "$f.pid" 2>/dev/null) || p=',
   'if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then',
-  '  ( printf \'%s\\n\' "$@" > "$f" ) & w=$!',
-  '  ( sleep 1; kill "$w" 2>/dev/null ) > /dev/null 2>&1 & k=$!',
-  '  wait "$w"; r=$?',
-  '  kill "$k" 2>/dev/null',
-  '  [ "$r" -eq 0 ] || exit 3',
+  '  sleep 1 > /dev/null 2>&1 & s=$!',
+  '  ( printf \'%s\\n\' "$@" > "$f"; r=$?; kill "$s" 2>/dev/null; exit "$r" ) & w=$!',
+  '  wait "$s" 2>/dev/null && kill "$w" 2>/dev/null',
+  '  wait "$w" 2>/dev/null || exit 3',
   'else',
   '  printf \'%s\\n\' "$@" > "$f" || exit',
   'fi',

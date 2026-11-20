@@ -60,6 +60,7 @@ const reading = new Set(); // the reads on their way: { since, work, end, over }
 const writing = new Map(); // key → the write on its way: { work, since }
 const held = new Map(); // slot → how many panes that started have it now (`opened`, `leaving`)
 let swept = false; // the files nobody uses any more were looked for (`sweep`)
+let leftAt = 0; // when what calls left behind was last looked for (`sweepLeft`)
 let own = false; // the mod's folder was made the person's own, or that is asked (`ownOnly`)
 let keeps = true;
 // A call that has not come back by then never will: the app drops the calls of a pane
@@ -74,6 +75,7 @@ const on = () => keeps && !checking();
 export function keptAnew(on = true) {
   keeps = on;
   swept = false;
+  leftAt = 0;
   own = false;
   for (const all of [values, disk, taken, reading, read, writing, held]) all.clear();
 }
@@ -477,6 +479,45 @@ export async function sweep(named = () => []) {
     }
   } catch {
     // (No folder yet, or the app does not answer: nothing to remove in this run.)
+  }
+}
+
+// What a call that never came back left beside that folder: a request to herdr-core too
+// long for one argument ("core-<id>.json": agent.js `core`), a command too long for one
+// ("command-<id>.json": transport.js `sendTo`, a long message among them), and a file
+// on its way to its place ("….part": the helper's source, a picture; transport.js
+// `bring`, `fetchBlob`). Each is removed by its own call when that is done; the app
+// drops the calls of a pane that closes, and of every copy when the mod's files are
+// saved: nothing after them runs, and the file stayed for good.
+// They go once they are LEFT_MIN minutes old: when a pane begins, and once more
+// LEFT_AGAIN_MS later, when what the copies before it left has come of age (main.js
+// `begin`); one look a minute at most, for all the panes that begin together.
+// The age: no call may still need the file. The longest way from a file's writing to
+// its reading is a command's for another machine whose helper has to be put there
+// first: 20 s to ask for it, three minutes to carry it, 30 s to place it (transport.js
+// `bridgePath`, `upload`). The app's fs tells no file's age: `find` does (see `sweep`).
+const LEFT = /^(?:core|command)-.*\.json$|\.part$/;
+const LEFT_MIN = 10;
+export const LEFT_AGAIN_MS = (LEFT_MIN + 1) * 60000;
+export async function sweepLeft() {
+  if (!on() || Date.now() - leftAt < 60000) return;
+  leftAt = Date.now();
+  try {
+    const names = (await fs.readdir(beside())).filter(name => LEFT.test(name));
+    if (!names.length) return;
+    const found = await exec(
+      'find',
+      [beside(), '-maxdepth', '1', '-type', 'f', '-mmin', `+${LEFT_MIN}`],
+      { timeout: 20000 }
+    );
+    if (found?.code !== 0) return;
+    const aged = new Set(found.stdout.split('\n'));
+    for (const name of names) {
+      const path = `${beside()}/${name}`;
+      if (aged.has(path)) await fs.unlink(path).catch(() => {});
+    }
+  } catch {
+    // (No folder yet, or the app does not answer: nothing to remove now.)
   }
 }
 

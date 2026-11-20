@@ -178,6 +178,15 @@ const heardOf = (s, known, daemons) =>
   known?.claude !== undefined &&
   (daemons.get(s.slot) ?? []).some(d => d.machine === known.claude);
 
+// The same for a stand-in that says "blocked": no asking while a daemon's own terminal
+// of its conversation's name is in the app's list. Until a layout said where its Claude
+// runs, one of that name on any machine counts, as for the two states that differ: a
+// card that waits is not asked about for that alone, not even once.
+const waitsListed = (s, known, daemons) =>
+  (daemons.get(s.slot) ?? []).some(
+    d => known?.claude === undefined || d.machine === known.claude
+  );
+
 // Stand-ins of panes that do not run hear nothing: one that said "working" when the app
 // ended says so for good, and the end of its turn, or its question, never reaches the
 // person; one that said "idle" says so through a turn its daemon began by itself (a
@@ -185,7 +194,9 @@ const heardOf = (s, known, daemons) =>
 // that runs speaks for them, by what each conversation's daemon says of itself:
 // - once when the app has started, then every minute for as long as one still says
 //   working and its daemon has no terminal of its own in the app's list (its daemon
-//   ended, its machine is away);
+//   ended, its machine is away); and every minute for as long as one says blocked with
+//   no such terminal listed (a card that waited when its daemon ended: nothing waits
+//   any more, and Herdr would say "Needs you" of a conversation that is asleep);
 // - every few seconds the app's lists alone are read: a stand-in that says another
 //   state than its daemon's own terminal is asked about at once, and after that once a
 //   minute for as long as the same two states differ (a stand-in that cannot be told).
@@ -214,7 +225,10 @@ export function speakForAbsent(agent, now) {
         s.pair !== null &&
         (known?.pair !== s.pair || now - known.at >= SPEAK_EVERY);
       const asked =
-        round && s.status === 'working' && !heardOf(s, known, daemons);
+        round &&
+        (s.status === 'working'
+          ? !heardOf(s, known, daemons)
+          : s.status === 'blocked' && !waitsListed(s, known, daemons));
       if (!due && !asked) return false;
       return !ownCopy(s.name, tabs.get(s.name) ?? null, s.slot);
     });

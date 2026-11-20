@@ -532,6 +532,16 @@ test('a running pane speaks for the stand-ins of panes that do not run, by what 
   const daemon = (state, more = {}) => ({ alive: true, meta: { state, pending: [], ...more } });
   world.daemons.set('|slot-2', daemon('idle', { title: 'the refactor', cwd: '/work/two' }));
   world.daemons.set('far|slot-3', daemon('requires_action', { pending: ['r1'] }));
+  // (A daemon that lives has its own terminal in the app's list, which says the same:
+  // a stand-in that says "blocked" with none listed is asked about each minute, 6A1.)
+  world.terms.set('far/t90', {
+    address: 'far/t90',
+    machine: 'far',
+    name: 'mc-slot-3',
+    state: 'live',
+    labels: {},
+    heard: ['s state=blocked:app=claude-code'],
+  });
   world.daemons.set('|slot-4', daemon('running'));
   world.daemons.set('|slot-5', { alive: false, meta: { state: 'running', pending: [] } });
   const a = pane(null, 1);

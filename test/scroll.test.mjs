@@ -1583,7 +1583,8 @@ test('scroll: the end is asked for only while following, and again while rows se
   holds(w, 'text grew');
 });
 
-test('scroll: whatever is done in whatever order, the same things hold', () => {
+// (`shown`: the window a pane was told to draw, as its props may say: a small one too.)
+for (const shown of [WINDOW, 16]) test(`scroll: whatever is done in whatever order, the same things hold (a window of ${shown} rows)`, () => {
   // A walk of 20,000 steps from a seed: no clock, no Math.random.
   let seed = 12345;
   const rnd = n => {
@@ -1593,6 +1594,7 @@ test('scroll: whatever is done in whatever order, the same things hold', () => {
   // Some rows are long text, laid out short for a pass whenever the rows drawn change.
   const w = world(200, undefined, true);
   for (let i = 3; i < 400; i += 11) w.heights.set(`r${i}`, 700 + 100 * (i % 6));
+  w.s.rows(shown);
   w.draw();
   const { s } = w;
   const find = () => w.find(rnd(w.count), rnd(20));
@@ -1617,12 +1619,11 @@ test('scroll: whatever is done in whatever order, the same things hold', () => {
       const rows = w.names.filter(Boolean);
       w.fold(rows[rnd(rows.length)], [30, 100, 250, 1200][rnd(4)]);
     }],
-    // (A window of fewer rows, as a pane told how many to draw has: what `tighten` did
-    // while slow frames made the window smaller.)
-    ['fewer', () => {
-      if (s.limit > 16) s.limit = Math.max(16, s.limit - 8);
-      return w.draw();
-    }],
+    // (A frame nobody asked for: the app draws for reasons of its own. Nothing makes
+    // the window smaller in the middle of things any more; a step that did stood here,
+    // and with a plain frame in its place the walk came to a view the pane believed to
+    // be elsewhere, at step 9237: see the test under this one.)
+    ['draw', () => w.draw()],
     ['settle', () => (s.settleTick(rnd(5000)).redraw ? w.draw() : w)],
     ['move', () => w.move()],
     ['burst', () =>
@@ -1641,6 +1642,50 @@ test('scroll: whatever is done in whatever order, the same things hold', () => {
     step();
     holds(w, `step ${n}: ${done.slice(-8).join(', ')}`);
   }
+});
+
+// 5F1. One turn of the wheel leaves a trail: where the view was and where the turn was
+// taken to lead, for the next pointer event to say how far a turn goes here. A layout
+// that pulls the view back in between, with no pointer event and nothing sent (a page
+// turned by the keys under long text: the row that was read is no longer drawn, and the
+// text's short pass leaves the view where the shorter content ended), made that event
+// show the view at a place the turn never led to. Where that place looked like a turn
+// of another length, the pane took it for the wheel: every turn after that was believed
+// to go another way than it did, until two events in a row put it right.
+test('scroll: a view the layout pulled back after one turn of the wheel does not teach the pane a wrong wheel', () => {
+  const w = world(200, undefined, true);
+  for (let i = 3; i < 200; i += 11) w.heights.set(`r${i}`, 700 + 100 * (i % 6));
+  w.draw();
+  const { s, area } = w;
+  // A find far back: rows 60 to 99 are drawn, and a hundred newer ones are left out.
+  w.find(60, 39);
+  assert.deepEqual([w.from, w.skip], [60, 100]);
+  // The scrollbar, then one turn of the wheel down.
+  w.drag(3226);
+  holds(w, 'dragged');
+  const scale = s.scale;
+  w.wheel(-200);
+  holds(w, 'one turn');
+  assert.deepEqual(
+    s.trail.map(t => Math.round(t.top)),
+    [3226, 3474],
+    'the turn is remembered until the next look'
+  );
+  // The keys turn the page: rows 100 to 139, none of them the row that was read. Their
+  // long texts are laid out short for a pass, and the kit pulls the view back inside
+  // that: 150 px under where the turn began, as a turn of 0.75 px for each px named
+  // would have left it.
+  s.page('later');
+  w.draw();
+  assert.deepEqual([w.from, w.skip], [100, 60]);
+  assert.equal(area.top, 3376, 'pulled back, and left there');
+  holds(w, 'the page turned');
+  // The next turn goes as far as every turn here does.
+  w.wheel(-40);
+  assert.equal(s.scale, scale, 'the wheel is taken to go as far as before');
+  holds(w, 'the next turn');
+  w.wheel(25);
+  holds(w, 'and the one after');
 });
 
 // "Latest" floats over the rows. A click goes to everything under the pointer, front

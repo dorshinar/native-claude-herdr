@@ -153,7 +153,14 @@ export class Scroll {
           : // A child that is as tall as the view, or the first one: its top at the view's.
             sum(this.heights, to);
     this.sent.length = 0;
-    this.top = Math.max(0, Math.min(this.top, this.total - this.viewH));
+    // The kit pulled the view back inside content that got shorter (a fold, a page turned
+    // by the keys, the room under the end let go): where the wheel's turns were taken to
+    // lead no longer says where the view is. The next event would show it at a place none
+    // of them led to, and `look` would take that for a wheel that goes further, or less
+    // far, than thought.
+    const inside = Math.max(0, Math.min(this.top, this.total - this.viewH));
+    if (inside !== this.top) this.trail.length = 0;
+    this.top = inside;
   }
 
   // A pointer event said where the view is: `at` is { top, total, viewH }, or null when

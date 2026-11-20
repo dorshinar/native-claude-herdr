@@ -40,7 +40,16 @@ import { byAge, daemonsSay, layoutOf, leftLooks, standIns } from './agentlists.j
 import { Asks, askCard } from './asks.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
 import { Composer, notWhole } from './composer.js';
-import { keepTabRecord, leaving, opened, sweep as sweepKept, tabRecord, takeOver } from './kept.js';
+import {
+  LEFT_AGAIN_MS,
+  keepTabRecord,
+  leaving,
+  opened,
+  sweep as sweepKept,
+  sweepLeft,
+  tabRecord,
+  takeOver,
+} from './kept.js';
 import { Keyboard, openPanes, types } from './keyboard.js';
 import {
   bringRow,
@@ -336,6 +345,12 @@ export default class MyClaude extends View {
     // What no conversation uses any more goes, but not the files of one whose daemon
     // is listed among the app's terminals.
     if (!p.fixture) cx.timer.after(SWEEP_AFTER_MS, () => void sweepKept(() => daemonsSay().keys()));
+    // And what calls that never came back left behind: what is old enough now, and
+    // later what the copies before this one left (kept.js `sweepLeft`).
+    if (!p.fixture) {
+      void sweepLeft();
+      cx.timer.after(LEFT_AGAIN_MS, () => void sweepLeft());
+    }
   }
 
   start(p, cx) {

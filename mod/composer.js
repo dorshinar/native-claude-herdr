@@ -661,6 +661,9 @@ export class Composer {
   }
 
   // The commands a "/" lists: Claude Code's own (as the live session reports them), then the pane's.
+  // Not one of Claude Code's whose name holds a blank: a picked row is sent as "/name",
+  // and "/mode bypass" is the pane's own command with an argument, carried out with no
+  // question (a plugin or a project names its commands).
   commands() {
     const live = (this.session.state.commands ?? []).map(c => ({
       name: c.name,
@@ -671,7 +674,7 @@ export class Composer {
     }));
     return [
       ...COMMANDS.map(c => ({ ...c, source: 'pane', order: 1 })),
-      ...live.filter(c => !commandNamed(c.name)),
+      ...live.filter(c => /^\S+$/.test(c.name ?? '') && !commandNamed(c.name)),
     ];
   }
 

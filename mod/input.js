@@ -107,12 +107,16 @@ const BEGINS = new RegExp(`[${BLANKS}${NAME_MARKS}]@`);
 // `@"sp "` the file `sp`): another file than the one named.
 // The one rule for the "@" list, a dropped file and the daemon (bridge.py `unnamed`: both
 // are fed the same names in test/mention11-names.test.mjs).
+// And a name that ends in " (agent)" is one of its agents to Claude Code, written as it
+// writes them itself (`@"name (agent)"`): no file is read. (The pane's rule only so far:
+// the daemon's twin does not have it.)
 export function unnamed(name) {
   if (name.includes('"')) return 'a " in its name';
   if (name.includes('#')) return 'a "#" in its name';
   if (BLANK.test(name.slice(0, 1)) || BLANK.test(name.slice(-1)))
     return 'a blank at an end of its name';
   if (BLANK.test(name) && BEGINS.test(name)) return 'a blank and an "@" in its name';
+  if (name.endsWith(' (agent)')) return 'a name that ends in " (agent)"';
   return null;
 }
 
@@ -120,9 +124,20 @@ export function unnamed(name) {
 // holds a blank, and when it does not end in one of A-Z, a-z, 0-9 or "_" (a folder:
 // before its last "/"): written bare, Claude Code reads a name only up to the last of
 // those (`@notes.` is the file `notes`, `@docs/日本` the folder `docs`).
+// In quotes too when it holds a ":": bare, "server:uri" is also a resource of an MCP
+// server to Claude Code, read beside the file. (Not one of the session's agents, which
+// the list offers as "agent-<name>": that is read as an agent bare, and a plugin's has
+// a ":" in its name.)
+// A folder named "~" (the list's names are the conversation's folder's own) is written
+// from that folder, "./~/…": "@~/…" is the home folder to Claude Code.
 export function mention(name) {
   if (unnamed(name)) return null;
-  return BLANK.test(name) || !/[0-9A-Za-z_]\/?$/.test(name) ? `@"${name}"` : `@${name}`;
+  const path = name === '~' || name.startsWith('~/') ? `./${name}` : name;
+  const quoted =
+    BLANK.test(path) ||
+    !/[0-9A-Za-z_]\/?$/.test(path) ||
+    (path.includes(':') && !path.startsWith('agent-'));
+  return quoted ? `@"${path}"` : `@${path}`;
 }
 
 // The text with that mention completed to `path`, and where the cursor goes. A folder

@@ -72,6 +72,9 @@ const picked = (name, after = '') =>
     .text;
 // A folder is the same folder with or without its last "/".
 const folder = name => (name.length > 1 ? name.replace(/\/$/, '') : name);
+// What the "@" list writes a name as: one under a folder named "~" from the conversation's
+// folder (6S5: "@~/…" is home to Claude Code; test/keep12-names.test.mjs).
+const listed = name => (name === '~' || name.startsWith('~/') ? `./${name}` : name);
 const read = text => [...new Set(attached(text).map(fileOf).map(folder))];
 
 // Names that read as two files however they are written, a harmless stand-in for the
@@ -235,7 +238,7 @@ test(`6S1 ${COUNT} random names through the "@" list and through the daemon's me
       for (const one of got)
         assert.equal(
           one,
-          folder(name),
+          folder(listed(name)),
           `the "@" list wrote ${JSON.stringify(picked(name, after))}`
         );
       if (!input.unnamed(name))

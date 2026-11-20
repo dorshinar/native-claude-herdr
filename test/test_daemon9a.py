@@ -295,7 +295,9 @@ def ensure(slot, meta, stops=None, silent=False, lives=True, **args):
             running[0] = False
         return {"ok": True, "meta": meta}
 
+    # (The number is the slot's daemon's, by what that process runs: see is_daemon.)
     with mock.patch.object(bridge, "daemon_pid", lambda _slot: 4242 if running[0] else None), mock.patch.object(bridge, "talk", talk), \
+            mock.patch.object(bridge, "is_daemon", lambda pid, _slot: pid == 4242), \
             mock.patch.object(bridge, "is_stopped", lambda pid: False), mock.patch.object(bridge.os, "kill", lambda pid, sig: signals.append((pid, sig))):
         reply = tb.said(bridge.cmd_ensure, slot, dict({"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")}, **args))
     return reply, told, signals

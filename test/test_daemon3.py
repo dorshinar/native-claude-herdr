@@ -274,7 +274,9 @@ class ADaemonThatDoesNotAnswer(unittest.TestCase):
         def talk(_slot, cmd, timeout=130):
             raise socket.timeout("timed out")
 
-        with mock.patch.object(bridge, "daemon_pid", lambda _slot: pid), mock.patch.object(bridge, "talk", talk):
+        # (It is the slot's daemon by what it runs, which this stand-in does not: see is_daemon.)
+        with mock.patch.object(bridge, "daemon_pid", lambda _slot: pid), mock.patch.object(bridge, "talk", talk), \
+                mock.patch.object(bridge, "is_daemon", lambda asked, _slot: asked == pid):
             return tb.said(bridge.cmd_ensure, slot, {"cwd": tempfile.mkdtemp()})
 
     def test_a_stopped_daemon_is_left_as_it_is_and_one_that_hangs_is_told_to_end(self):

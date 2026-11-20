@@ -5440,6 +5440,13 @@ def cmd_ensure(slot, args):
                     break
                 time.sleep(0.1)
         except Silent:
+            # The number in the pid file may be another process's by now, believed only
+            # because the slot is held: by a daemon that is starting and has not written
+            # its own yet (it reads the log of the one before first). Nothing is said of
+            # that process, and it is not told to end: the slot's daemon is starting.
+            if not is_daemon(pid, slot):
+                print(json.dumps({"started": False, "starting": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
+                return
             # No answer: taken for hung and told to end, so that another can be started.
             # Not one that was stopped: it is as it was once it is continued, and the
             # signal would wait for that moment and end it then, with whatever Claude

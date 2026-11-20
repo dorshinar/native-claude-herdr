@@ -72,5 +72,54 @@ class NothingWouldEndWithIt(unittest.TestCase):
                     bridge.heard("d11h6d%d" % n, {"op": "status"}, 1)
 
 
+class APidThatIsNotTheDaemon(unittest.TestCase):
+    """6D5: the pid file may name another process by now, while a daemon that is starting
+    holds the slot and has not written its own number (it reads the old log first).
+    `ensure` got no answer, took the process for a hung daemon and told it to end."""
+
+    def a_process(self, *argv):
+        child = tb.a_process(*argv)
+        self.addCleanup(child.wait, 5)
+        self.addCleanup(child.kill)
+        return child
+
+    def a_stale_slot(self, slot, pid):
+        """The slot as the reviewer's probe left it: a pid file with that number, a state
+        file that says idle, a log nobody wrote for ten minutes, and the slot held."""
+        folder = bridge.slot_dir(slot)
+        slot_with(slot, {"state": "idle", "session_id": "S"}, wrote=600)
+        with open(os.path.join(folder, "pid"), "w") as f:
+            f.write(str(pid))
+        lock = tb.held(folder, fcntl.LOCK_EX)
+        self.addCleanup(lock.close)
+        return folder
+
+    def test_a_process_that_is_no_daemon_of_the_slot_is_not_told_to_end(self):
+        victim = self.a_process("something", "else")
+        self.a_stale_slot("d11d5a", victim.pid)
+        self.assertEqual(bridge.daemon_pid("d11d5a"), victim.pid)  # believed, while the slot is held
+        reply = tb.said(bridge.cmd_ensure, "d11d5a", {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")})
+        with self.assertRaises(subprocess.TimeoutExpired):
+            victim.wait(0.3)
+        # The slot is held by a daemon that has not written its number yet: it is starting.
+        self.assertEqual(reply, {"started": False, "starting": True, "meta": {"state": "idle", "session_id": "S"}})
+
+    def test_nor_is_it_taken_for_a_daemon_that_was_stopped(self):
+        victim = self.a_process("something", "else")
+        self.a_stale_slot("d11d5b", victim.pid)
+        os.kill(victim.pid, signal.SIGSTOP)
+        self.addCleanup(os.kill, victim.pid, signal.SIGCONT)
+        self.assertTrue(tb.until(lambda: bridge.is_stopped(victim.pid)))
+        reply = tb.said(bridge.cmd_ensure, "d11d5b", {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")})
+        self.assertEqual((reply.get("frozen"), reply.get("starting")), (None, True))
+
+    def test_the_slot_s_own_daemon_that_hangs_is_told_to_end_as_before(self):
+        hung = self.a_process("serve", "d11d5c")
+        self.a_stale_slot("d11d5c", hung.pid)
+        reply = tb.said(bridge.cmd_ensure, "d11d5c", {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")})
+        self.assertEqual(hung.wait(5), -signal.SIGTERM)
+        self.assertIn("serve", reply["start"]["argv"])
+
+
 if __name__ == "__main__":
     unittest.main()

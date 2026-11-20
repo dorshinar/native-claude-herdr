@@ -1,11 +1,13 @@
 """Pass 6, the protocol lens and what the first two fixers left (6Q1, 6Q3, 6Q4, 6P8).
 Run: python3 -m unittest discover -s test -p 'test_rewind11.py'
 """
+import json
 import os
 import tempfile
 import unittest
 
 import test_bridge as tb
+import test_daemon7 as t7
 from test_daemon11 import more, started_by_ensure
 
 bridge = tb.bridge
@@ -323,3 +325,70 @@ class WhatATurnCostByClaudeCodesOwnWord(unittest.TestCase):
                           ({}, {"a": {"costUSD": 1}}, {"a": {"costUSD": 0.25}, "b": {"costUSD": 0.5}}, None, [], {"a": {}}, {"a": 3})],
                          [0.0, 1.0, 0.75, None, None, None, None])
         self.assertIsNone(bridge.spent_since({}))
+
+
+def news(n):
+    return ("<task-notification>\n<task-id>w1</task-id>\n<summary>Monitor event: \"errors\"</summary>\n"
+            "<event>line %d</event>\n</task-notification>" % n)
+
+
+class WhatARunningTurnTakesIn(unittest.TestCase):
+    """6Q4: the daemon reads the session's file as it grows for what the stream does not
+    carry: a Monitor's event, the late answer of a call that stepped aside. It took rows
+    of type `user` only, as Claude Code writes such news when it starts a turn. What a
+    turn that runs takes in is written as a queued command's attachment (2.1.328), which
+    only the read-back knew (shown_entry): live, it showed after the next daemon start."""
+
+    watching = t7.ACallsLateResult.watching
+
+    def test_news_a_running_turn_took_in_is_logged_as_the_read_back_shows_it_once(self):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        path = tb.transcript("sess-r11q4a", cwd, [tb.said_by("user", "u1", None, "watch it"), tb.said_by("assistant", "a1", "u1", "ok")])
+        d = tb.a_daemon("r11q4a", cwd=cwd, resume="sess-r11q4a")
+        d.spawn(d.session_id)
+        looks = self.watching(d)
+        self.assertTrue(tb.until(lambda: looks() >= 1))
+        origin = {"kind": "task-notification"}
+        began = {"type": "user", "uuid": "n1", "parentUuid": "a1", "origin": origin, "message": {"role": "user", "content": news(1)}}
+        taken = {"type": "attachment", "uuid": "n2", "parentUuid": "n1",
+                 "attachment": {"type": "queued_command", "prompt": news(2), "source_uuid": "q2", "commandMode": "task-notification", "origin": origin}}
+        late = {"type": "attachment", "uuid": "n3", "parentUuid": "n2",
+                "attachment": {"type": "queued_command", "prompt": t7.LATER, "source_uuid": "q3", "commandMode": "task-notification", "origin": origin}}
+        # Not these: a message of the person's that a turn took in (the wire has it, and
+        # the pane its row), whatever it quotes; a note for Claude alone; one written twice.
+        typed = {"type": "attachment", "uuid": "n4", "parentUuid": "n3",
+                 "attachment": {"type": "queued_command", "prompt": "what is an <event> in a task-notification?", "source_uuid": "m4",
+                                "commandMode": "prompt", "origin": {"kind": "human"}}}
+        meta = {"type": "attachment", "uuid": "n5", "parentUuid": "n4",
+                "attachment": {"type": "queued_command", "prompt": news(5), "isMeta": True, "origin": origin}}
+        again = dict(taken, uuid="n6", parentUuid="n5")
+        with open(path, "a") as f:
+            for e in (began, taken, late, typed, meta, again):
+                f.write(json.dumps(e) + "\n")
+        self.assertTrue(tb.until(lambda: len([e for e in tb.log_of(d) if e["d"].get("from_file")]) >= 3, 3))
+        self.assertTrue(tb.until(lambda: looks() >= 3))
+        got = [e["d"] for e in tb.log_of(d) if e["d"].get("from_file")]
+        self.assertEqual([(line["uuid"], line["message"]["content"], line.get("origin")) for line in got],
+                         [("n1", news(1), origin), ("q2", news(2), origin), ("q3", t7.LATER, origin)])
+        # The same entries, under the same numbers, as the file read back shows (which
+        # has the one written twice two times: it is in the file twice).
+        back = [e for e in bridge.read_history(path)[0] if (e.get("origin") or {}).get("kind") == "task-notification"]
+        self.assertEqual([(e["uuid"], e["message"]["content"]) for e in back],
+                         [(line["uuid"], line["message"]["content"]) for line in got] + [("q2", news(2))])
+
+    def test_a_line_that_is_no_entry_does_not_lose_the_ones_behind_it(self):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        path = tb.transcript("sess-r11q4b", cwd, [tb.said_by("user", "u1", None, "watch it"), tb.said_by("assistant", "a1", "u1", "ok")])
+        d = tb.a_daemon("r11q4b", cwd=cwd, resume="sess-r11q4b")
+        d.spawn(d.session_id)
+        looks = self.watching(d)
+        self.assertTrue(tb.until(lambda: looks() >= 1))
+        odd = ['"a task-notification with an <event>"', json.dumps({"type": "user", "uuid": "x1", "origin": "task-notification <event>", "message": "none"}),
+               json.dumps({"type": "attachment", "uuid": "x2", "attachment": "task-notification <event>"})]
+        with open(path, "a") as f:
+            for raw in odd:
+                f.write(raw + "\n")
+            f.write(json.dumps({"type": "user", "uuid": "n1", "parentUuid": "a1", "origin": {"kind": "task-notification"},
+                                "message": {"role": "user", "content": news(1)}}) + "\n")
+        self.assertTrue(tb.until(lambda: [e for e in tb.log_of(d) if e["d"].get("from_file")], 3))
+        self.assertEqual([e["d"]["uuid"] for e in tb.log_of(d) if e["d"].get("from_file")], ["n1"])

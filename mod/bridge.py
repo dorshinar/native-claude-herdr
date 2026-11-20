@@ -1220,7 +1220,7 @@ def shown_entry(e):
         # message has it, and so does everything the log says of the message (what came
         # after it, a rewind to before it). `origin`: who wrote it (a person's words
         # that begin like one of Claude Code's own wrappers are shown as theirs).
-        att = e.get("attachment") or {}
+        att = e.get("attachment") if isinstance(e.get("attachment"), dict) else {}
         prompt = att.get("prompt")
         if att.get("type") == "queued_command" and prompt and not att.get("isMeta"):
             shown = {"type": "user", "uuid": att.get("source_uuid") or e.get("uuid"), "timestamp": e.get("timestamp"),
@@ -4792,11 +4792,15 @@ class Daemon:
         for a message sent now (a web search: `detachedToolCall`) is told to Claude as
         news of a task that names the call, with no word on the wire (2.1.328): live,
         the call's row never got its answer. Both are in the session's file, read as it
-        grows."""
+        grows. As a row of the person's kind where such news starts a turn, and as a
+        queued command's attachment where a turn that runs takes it in: logged as the
+        file read back shows either (shown_entry: the same words under the same uuid),
+        and once (`seen`: the last few logged, by uuid)."""
         path = None
         sid = None
         offset = 0
         nap = 1.0
+        seen = []
         while not self.stopping:
             time.sleep(nap)
             nap = 1.0
@@ -4829,14 +4833,18 @@ class Daemon:
                 for raw in chunk[:cut].split(b"\n"):
                     if b"task-notification" not in raw or not (b"<event>" in raw or b"<task-type>tool_call</task-type>" in raw):
                         continue
-                    try:
-                        e = json.loads(raw)
-                    except ValueError:
+                    # (A line that is no entry, or an odd one, is passed over by itself:
+                    # one that raised here took the rest of what was read with it.)
+                    shown = shown_entry(history_line(raw) or {}) or {}
+                    message, origin, uuid = shown.get("message"), shown.get("origin"), shown.get("uuid")
+                    content = message.get("content") if isinstance(message, dict) else None
+                    if (shown.get("type") != "user" or not isinstance(origin, dict) or origin.get("kind") != "task-notification"
+                            or not isinstance(content, str) or (uuid and uuid in seen)):
                         continue
-                    content = (e.get("message") or {}).get("content")
-                    if e.get("type") == "user" and (e.get("origin") or {}).get("kind") == "task-notification" and isinstance(content, str):
-                        self.log.append("c", {"type": "user", "message": {"role": "user", "content": content}, "uuid": e.get("uuid"),
-                                              "session_id": self.session_id, "from_file": True})
+                    seen.append(uuid)
+                    del seen[:-400]
+                    self.log.append("c", {"type": "user", "message": {"role": "user", "content": content}, "uuid": uuid,
+                                          "origin": origin, "session_id": self.session_id, "from_file": True})
             except Exception:
                 pass
 

@@ -172,8 +172,9 @@ def status_of(slot, given=None):
 
 
 def started_by_ensure(slot, cwd, given=None):
-    """The options `ensure` packs for the slot's next daemon."""
-    args = {"cwd": cwd}
+    """The options `ensure` packs for the slot's next daemon, started at the person's
+    word: asked plainly, a conversation whose daemon ended by itself stays asleep (7R4)."""
+    args = {"cwd": cwd, "wake": True}
     if given is not None:
         args["opts"] = base64.b64encode(json.dumps(given).encode()).decode()
     argv = tb.said(bridge.cmd_ensure, slot, args)["start"]["argv"]

@@ -226,6 +226,46 @@ class WhatATerminalIsStartedWith(Rewound):
         self.assertEqual(status_of("c12q6c")["start"].get("at"), "a1")
 
 
+class AStartAskedOfASlotWhoseDaemonIsGone(unittest.TestCase):
+    """7R4: of two askings beside each other, the first met the daemon as it was put to
+    sleep, waited for its end and answered that it is gone. The second, four seconds
+    later, found no daemon and answered how to start one; the pane takes a start from
+    either, and started Claude Code on a conversation that had just been put to sleep.
+    A daemon writes that it is ending into the slot's state: asked plainly, `ensure`
+    answers what the first asking answered while that word stands."""
+
+    def left_by(self, slot, log=True, **left):
+        folder = bridge.slot_dir(slot)
+        os.makedirs(folder, exist_ok=True)
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        bridge.write_json(os.path.join(folder, "meta.json"), dict({"state": "stopped", "session_id": "S", "pid": 4242, "cwd": cwd}, **left))
+        if log:
+            with open(os.path.join(folder, "events.jsonl"), "w") as f:
+                f.write(json.dumps({"s": 1, "t": 1, "k": "b", "d": {"type": "bridge_exit"}}) + "\n")
+        return cwd
+
+    def test_asked_plainly_after_a_daemon_that_ended_by_itself_nothing_is_started(self):
+        cwd = self.left_by("c12r4a", stopping=True)
+        self.assertEqual(tb.said(bridge.cmd_ensure, "c12r4a", {"cwd": cwd}), {"started": False, "gone": True})
+        # (Gone for a terminal: the same.)
+        cwd = self.left_by("c12r4b", stopping=True, handed_off="terminal")
+        self.assertEqual(tb.said(bridge.cmd_ensure, "c12r4b", {"cwd": cwd}), {"started": False, "gone": True})
+
+    def test_the_persons_own_word_starts_it_and_so_does_whoever_follows_a_daemon_that_ended_for_another(self):
+        for n, (left, how) in enumerate((({"stopping": True}, {"wake": True}), ({"stopping": True}, {"wake": True, "fresh": True}),
+                                         ({"stopping": True, "replaced": True}, {}))):
+            cwd = self.left_by("c12r4c%d" % n, **left)
+            reply = tb.said(bridge.cmd_ensure, "c12r4c%d" % n, dict({"cwd": cwd}, **how))
+            self.assertEqual((reply.get("name"), "serve" in reply["start"]["argv"]), ("mc-c12r4c%d" % n, True), (left, how))
+
+    def test_so_does_a_slot_whose_daemon_said_nothing_of_its_end_or_left_no_log(self):
+        # (It was killed, or its machine went down: the conversation was not put to sleep.)
+        for n, (left, log) in enumerate((({}, True), ({"stopping": True}, False))):
+            cwd = self.left_by("c12r4d%d" % n, log, **left)
+            self.assertIn("start", tb.said(bridge.cmd_ensure, "c12r4d%d" % n, {"cwd": cwd}), (left, log))
+        self.assertIn("start", tb.said(bridge.cmd_ensure, "c12r4e", {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")}))
+
+
 class ADaemonTakenForHung(unittest.TestCase):
     """7D8: a daemon that gives no answer, rests and wrote nothing for a while is told to
     end, and half a second later the next one's start was answered, gone or not. One

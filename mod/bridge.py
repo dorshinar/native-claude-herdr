@@ -6643,6 +6643,19 @@ def cmd_ensure(slot, args):
     if replace and not pid and not left:
         print(json.dumps({"started": False, "gone": True}))
         return
+    # No daemon, and the last one said in the slot's state that it was ending, by itself
+    # (put to sleep, stopped, gone for a terminal): the same answer as to whoever met it
+    # on its way out, above. Asked plainly a start was answered here, and of a pane's
+    # two askings the second came here while the first still waited for that daemon's
+    # end: the pane takes a start from either, and Claude Code was started on a
+    # conversation that had just been put to sleep. The person's own word starts it
+    # (`--wake`), and so does whoever follows a daemon that ended for another
+    # (`replaced`). Not where the log is gone: there is nothing to show asleep.
+    if not pid and not left and not (args.get("wake") or args.get("spawn")):
+        last = read_json(os.path.join(d, "meta.json"), {}) or {}
+        if last.get("stopping") and not last.get("replaced") and os.path.exists(os.path.join(d, "events.jsonl")):
+            print(json.dumps({"started": False, "gone": True}))
+            return
     if pid:
         try:
             reply = heard(slot, {"op": "status"}, 10)

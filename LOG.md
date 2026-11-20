@@ -797,3 +797,6 @@ The tests
   (`isReplay`, the same uuid as the session file's row); a watch's end notification can
   carry a last `<event>`; Claude Code itself blocks a standalone `sleep N` command.
   `hc get --json` exits 3 when the name is absent.
+- The app tells a mod nothing of its own overlays: after the command list (Ctrl+Shift+P)
+  closes with Esc over a native pane, typing goes nowhere until a click; the pane is
+  named as the keyboard's place throughout, and its box hears only a blur (agents8).

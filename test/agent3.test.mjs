@@ -552,10 +552,12 @@ test('a running pane speaks for the stand-ins of panes that do not run, by what 
     't the refactor',
     'd /work/two',
   ]);
-  assert.deepEqual(asks.terminal.heard.slice(2), ['s state=blocked:app=claude-code', 't Claude Code']);
+  // (A daemon that waits, waits at a card: "permission" where its terminal names none.)
+  assert.deepEqual(asks.terminal.heard.slice(2), ['s state=blocked:app=claude-code:kind=permission', 't Claude Code']);
   assert.equal(busy.terminal.heard.length, 2);
-  // Its Claude ran on this computer and the daemon is gone: nothing works there.
-  assert.deepEqual(gone.terminal.heard.slice(2), ['s state=idle:app=claude-code', 't Claude Code']);
+  // Its Claude ran on this computer and the daemon is gone, in the middle of a turn by
+  // the slot's own word: cut off, which needs the person (7A2), not "idle".
+  assert.deepEqual(gone.terminal.heard.slice(2), ['s state=blocked:app=claude-code', 't Claude Code']);
   // Each asked where its Claude runs; never one that rests, never a pane that runs.
   const asked = () => world.log.filter(e => e.what === 'status').map(e => `${e.machine ?? 'here'} ${e.slot}`);
   assert.deepEqual(asked().sort(), ['far slot-3', 'here slot-2', 'here slot-4', 'here slot-5']);

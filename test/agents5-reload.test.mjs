@@ -239,5 +239,6 @@ test("a pane known by its tab, in a space of another machine: its stand-in is sp
   assert.equal(lastState(c.terminal), 's state=working:app=claude-code');
   world.daemons.set('far|slot-3', daemon('requires_action', { pending: ['r'] }));
   await world.advance(60000);
-  assert.equal(lastState(c.terminal), 's state=blocked:app=claude-code');
+  // (A daemon that waits, waits at a card: "permission" where no terminal of its own names one.)
+  assert.equal(lastState(c.terminal), 's state=blocked:app=claude-code:kind=permission');
 });

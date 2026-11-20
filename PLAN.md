@@ -124,20 +124,20 @@ until they are all clean"; subagents may be used to keep the main session's cont
 `tools/reviews/brief.md` is what every reviewer reads first; `tools/reviews/findings.md`
 is the ledger of every finding and what was done about it.
 
-Where it stands (2026-11-20, 10:30 by the Mac's clock): passes 5 and 6 are done and
-merged. Pass 7 is under way on all of it (`tools/reviews/pass7.md`): nine of its eleven
-lenses have reported (thermo, bugs-daemon, bugs-pane, bugs-rows, security, agent,
-robustness, protocol, performance: 5 high, about 14 medium, ids `7…` in the ledger;
-words-and-docs and tests go last), and five fixers are merged: pane12 (a paste that
-begins with "!", the sheets' first moment), daemon12 (the cut after a restart,
-`start_again`, the log on a full disk, the peer check's depth), route12 (one table for
-"start Claude Code"), rows12 (diff lines, task news, one rule for the cut marks) and
-keep12 (what was typed is never lost: a returned message, the words of a "no", a
-deleted paste); the main session fixed 7H2, 7H4's defect and 7S1 itself. Out now:
-chain12 (how the daemon reads Claude Code's session file: 7Q1-7Q6, `ensure --hold`) and
-link12 (the slow-link regression 7P1, one placing of the helper, "asleep" at once).
-Waiting for a place: the agent group (7A1-7A7) and the tests group (6T2, 6T6, 6T7,
-6T9-6T12, the two tests that fail under load). The Mac's live app has the build of
+Where it stands (2026-11-20, 11:10 by the Mac's clock): passes 5 and 6 are done and
+merged. Pass 7 is under way on all of it (`tools/reviews/pass7.md`): ten of its eleven
+lenses have reported (5 high, about 14 medium, ids `7…` in the ledger; the tests lens
+goes last, alone), and seven fixers are merged: pane12 (a paste that begins with "!",
+the sheets' first moment), daemon12 (the cut after a restart, `start_again`, the log on
+a full disk, the peer check's depth), route12 (one table for "start Claude Code"),
+rows12 (diff lines, task news, one rule for the cut marks), keep12 (what was typed is
+never lost: a returned message, the words of a "no", a deleted paste), chain12 (how the
+daemon reads Claude Code's session file: 7Q1-7Q6, `ensure --hold`) and link12 (the
+slow-link regression 7P1, one placing of the helper per machine, "asleep" at once); the
+main session fixed 7H2, 7H4's defect and 7S1 itself. Every high of pass 7 is fixed. Out
+now: agents12 (what Herdr is told: 7A1-7A7) and tests12 (the tests' own weaknesses:
+6T1-6T12, the tests that fail only under load). Waiting for a place: the words of
+7W4-7W10 with the small leftovers (7P7, 7L3, 7L4, 7R7, 7R8, 7B7, 7C9-7C11). The Mac's live app has the build of
 22:59 on the 19th (commit e282bf2, the eleventh install); everything since waits for
 the Mac to be reachable again (MORNING.md), and before that install the new way the
 helper reaches a remote machine (6P1) must be tried in the Mac's second Herdr: it ran

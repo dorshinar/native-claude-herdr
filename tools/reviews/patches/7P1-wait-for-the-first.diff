@@ -1,0 +1,30 @@
+618c618
+<   async twice(ask, after, what, sure = () => true) {
+---
+>   async twice(ask, after, what, sure = () => true, other = () => OTHER_MS) {
+632a633
+>       const askedAgain = Date.now();
+635c636
+<       const other = tries[1 - got.n];
+---
+>       const otherTry = tries[1 - got.n];
+637c638
+<         const second = await other;
+---
+>         const second = await otherTry;
+640c641
+<         const better = await Promise.race([other, this.nap(OTHER_MS)]);
+---
+>         const better = await Promise.race([otherTry, this.nap(other(Date.now() - askedAgain))]);
+1020c1021
+<             );
+---
+>             ).then(result => ({ ...result, again: n > 0 }));
+1022c1023
+<           const first = await this.twice(read, READ_AGAIN_MS, 'snapshot').catch(e => {
+---
+>           const first = await this.twice(read, READ_AGAIN_MS, 'snapshot', got => !got.again, took => Math.max(OTHER_MS, took * 16)).catch(e => {
+1117c1118
+<         (past ? this.twice(read, READ_AGAIN_MS, 'piece', got => !got.again) : read(0)).then(
+---
+>         (past ? this.twice(read, READ_AGAIN_MS, 'piece', got => !got.again, took => Math.max(OTHER_MS, took * 16)) : read(0)).then(

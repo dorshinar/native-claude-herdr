@@ -525,6 +525,25 @@ def lists_cut(value, keep):
     return value
 
 
+def lists_whole(kind, data):
+    """Whether a line of the log is one whose lists the pane keeps as they are, item by
+    item, and so needs whole however long the line: what a Claude Code says of itself
+    as it starts and when its commands change (its commands, tools, skills, servers),
+    and its answer to `initialize` or to a reload (the commands the "/" list is made
+    of, the models, the agents; known as the pane knows it, by its `commands`). Cut to
+    its ends like a tool's long answer, such a list lost its middle without a word,
+    and held a string where the pane reads a command."""
+    if kind != "c":
+        return False
+    if data.get("type") == "system":
+        return data.get("subtype") in ("init", "commands_changed")
+    if data.get("type") == "control_response":
+        outer = data.get("response")
+        inner = outer.get("response") if isinstance(outer, dict) else None
+        return isinstance(inner, dict) and isinstance(inner.get("commands"), list)
+    return False
+
+
 def uncut(given, whole, blobs=None):
     """`given` with everything `shrink` took out put back from `whole` (the same value
     before it was logged, with pictures kept in `blobs`): the middle of long strings, the
@@ -2862,10 +2881,12 @@ class Log:
         each under the limit, in no long list: a tool's answer of forty fields) with
         its strings cut shorter, once (STRING_KEEPS). What is longer than one answer to
         the pane carries after that, the reader leaves out and says so (tail.py
-        `left_out`)."""
+        `left_out`). (Not a line whose lists the pane needs whole: see lists_whole.)"""
         t = t or now_ms()
         whole, data = data, shrink(data, self.blobs, limit)
         line = self.written_as(kind, data, t)
+        if len(line) > LINE_MOST and lists_whole(kind, data):
+            return line
         for keep in LIST_KEEPS:
             if len(line) <= LINE_MOST:
                 break

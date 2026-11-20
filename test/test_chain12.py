@@ -10,6 +10,7 @@ as the daemon starts it, with `--resume-session-at <uuid>` and no message, it le
 (the cases are named beside each test: A1 … R5).
 Run: python3 -m unittest discover -s test -p 'test_chain12.py'
 """
+import json
 import unittest
 
 import test_bridge as tb
@@ -38,6 +39,42 @@ class TheModeAStartIsGiven(unittest.TestCase):
         kept = {"session_id": "S", "opts": {"mode": "bypassPermissions"}}
         self.assertEqual(bridge.start_opts(kept, {"mode": "bypassPermissions"}), {"mode": "bypassPermissions"})
         self.assertEqual(bridge.start_opts({"session_id": "S", "opts": {"mode": "acceptEdits"}}, {"mode": "plan"}), {"mode": "acceptEdits"})
+
+
+class ListsThePaneNeedsWhole(unittest.TestCase):
+    """6P10: a line of the log over a megabyte has its long lists cut to their ends. So had
+    Claude Code's answer to `initialize`: of 3,000 commands the "/" list got the first
+    and the last 200, and a string between them where it reads a command."""
+
+    def commands(self, count):
+        return [{"name": "skill-%04d" % n, "description": "what the skill does, " + "in some words " * 25, "argumentHint": ""} for n in range(count)]
+
+    def test_the_commands_claude_code_answers_initialize_with_are_all_there(self):
+        d, _claude = tb.running("c12p10a")
+        answer = {"type": "control_response", "response": {"subtype": "success", "request_id": "r1", "response": {
+            "commands": self.commands(3000), "models": [{"value": "default"}], "agents": [{"name": "a%d" % n} for n in range(900)]}}}
+        line = d.log.line("c", answer)
+        self.assertGreater(len(line), bridge.LINE_MOST)
+        said = json.loads(line)["d"]["response"]["response"]
+        self.assertEqual(([c["name"] for c in said["commands"]], len(said["agents"])), (["skill-%04d" % n for n in range(3000)], 900))
+
+    def test_so_are_the_lists_a_claude_code_says_of_itself_as_it_starts_and_when_its_commands_change(self):
+        d, _claude = tb.running("c12p10b")
+        names = ["a-command-with-a-long-name-%05d-%s" % (n, "x" * 40) for n in range(20000)]
+        for said in ({"type": "system", "subtype": "init", "slash_commands": names, "tools": names[:500], "skills": names[:900]},
+                     {"type": "system", "subtype": "commands_changed", "commands": self.commands(3000)}):
+            line = d.log.line("c", said)
+            self.assertGreater(len(line), bridge.LINE_MOST)
+            self.assertEqual(json.loads(line)["d"], said)
+
+    def test_any_other_line_is_cut_as_it_was(self):
+        d, _claude = tb.running("c12p10c")
+        # A tool's answer with a list of the same name, and an answer of Claude Code's that has no commands.
+        for said in ({"type": "user", "tool_use_result": {"commands": self.commands(3000)}},
+                     {"type": "control_response", "response": {"subtype": "success", "request_id": "r2", "response": {"files": self.commands(3000)}}}):
+            line = d.log.line("c", said)
+            self.assertLess(len(line), bridge.LINE_MOST)
+            self.assertIn("items cut", line.decode())
 
 
 if __name__ == "__main__":

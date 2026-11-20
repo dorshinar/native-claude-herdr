@@ -48,6 +48,9 @@ export function placeBindings(platform) {
 const OPEN = new Set();
 let pressedIn = null;
 
+// How long after a press in the pane the app's word on it is still the press's doing.
+const PRESS_MS = 500;
+
 // How many panes of the mod are open (what `stats` writes).
 export const openPanes = () => OPEN.size;
 
@@ -82,6 +85,8 @@ export class Keyboard {
     this.typing = null;
     this.paneId = null; // the app's name for this pane, once it is known (`pressed`)
     this.text = false; // a press in the pane left the keyboard on a text of the conversation (`onText`)
+    this.pressedAt = 0; // when the mouse last went down in the pane (`pressed`)
+    this.wasNamed = false; // whether the app named this pane at the last look (`came`)
     OPEN.add(this);
     // (The keymap is the app's: bound once in a run of it.)
     if (!keysBound) {
@@ -184,14 +189,38 @@ export class Keyboard {
     return native.length === 1 && native[0].pane === at.pane;
   }
 
+  // The app's word that the keyboard is in this pane has come by itself: it was not here
+  // at the last look, no press in the pane brought it, and none of the pane's places has
+  // the keyboard. The terminal beside the pane ended (the one /terminal opened), or the
+  // pane's tab is shown again: the app names the pane and gives the keyboard to nothing
+  // in it, and no key reaches the pane until a click (seen). True once each time the
+  // word comes: the pane then takes the keyboard to where it belongs (main.js
+  // `keyboardCame`). Not while the word stays on the pane: what took the keyboard from
+  // the box then is the app's own (its command list over the pane), which gives it back
+  // itself when it closes.
+  came() {
+    const named = this.named();
+    const was = this.wasNamed;
+    this.wasNamed = named;
+    return named && !was && this.loose();
+  }
+
+  // Whether the keyboard is with the pane by the app's word alone, in none of its places,
+  // and no press in the pane has just brought it there (a press on a text of the
+  // conversation leaves it on that text, which is the kit's to keep: `onText`).
+  loose() {
+    return this.place() === null && this.named() && Date.now() - this.pressedAt > PRESS_MS;
+  }
+
   // Whether a text of the conversation has the keyboard. The kit's own text takes it with
   // a press, for its selection, and a key still reaches the pane from there, the pane's
   // bound keys too (seen with real keys). The pane is told nothing of it: it is so when
   // the mouse went down in the pane and, a moment later and at every look since, none of
   // the pane's places had the keyboard and the app named the pane. The app names the
   // pane as well when its tab is shown again, and then nothing in the pane has the
-  // keyboard and no key reaches it until the next click (seen): that is not this, so a
-  // card does not say there which key brings the keyboard to it (asks.js `away`).
+  // keyboard and no key reaches it (seen) until the pane takes it (`came`) or the next
+  // click: that is not this, so a card does not say there which key brings the keyboard
+  // to it (asks.js `away`).
   onText() {
     if (this.text && (this.place() !== null || !this.named())) this.text = false;
     return this.text;
@@ -215,6 +244,7 @@ export class Keyboard {
   pressed(cx) {
     pressedIn = this;
     this.text = false;
+    this.pressedAt = Date.now();
     cx.timer.after(120, cx => {
       const at = focused();
       if (pressedIn !== this || !at?.pane) return;

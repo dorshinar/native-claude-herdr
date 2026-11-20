@@ -422,6 +422,7 @@ export default class MyClaude extends View {
     // (The keyboard may leave a text of the conversation with no word to the pane: a card
     // that named the key to it is drawn again.)
     if (this.keyboard.text && !this.keyboard.onText()) cx.notify();
+    this.keyboardCame(cx);
     this.session.renew();
     this.composer.saveDraft();
     this.learnTab(cx);
@@ -1116,6 +1117,24 @@ export default class MyClaude extends View {
     const ask = this.session.state.asks[0];
     if (!ask || !this.composer.empty()) return this.composer.focus();
     return this.asks.focus(ask);
+  }
+
+  // The app named the pane as the one with the keyboard, by itself, and gave it to
+  // nothing in the pane (keyboard.js `came`: the terminal of /terminal ended, the tab is
+  // shown again): typed keys went nowhere until a click. It goes to what covers the
+  // conversation, else to the card or the box. A moment later, and once more: the app
+  // focuses the pane as a whole a moment after it names it (as agentkeys.js `frame`).
+  // Looked for at every frame and by the pane's clock.
+  keyboardCame(cx) {
+    const keyboard = this.keyboard;
+    if (!keyboard.came()) return;
+    for (const ms of [40, 160])
+      cx.timer.after(ms, () => {
+        // (Still so: no press came meanwhile, and nothing took it.)
+        if (!keyboard.loose()) return;
+        if (this.sheet) keyboard.sheet.focus();
+        else this.takeKeyboard();
+      });
   }
 
   // The person's own key to the card that waits (commands.js KEYS), whatever is in the
@@ -2611,6 +2630,7 @@ export default class MyClaude extends View {
     this.drawnCwd = folderNow;
     this.home = homeNow;
     this.agent.keys.frame(cx);
+    this.keyboardCame(cx);
     this.composer.takeReturned(cx);
     const all = s.items;
     const pos = this.pos;

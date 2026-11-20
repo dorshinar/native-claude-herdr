@@ -2407,7 +2407,23 @@ function fromPane(state, d, at) {
 function gone(state, at, unseen = false) {
   end(state);
   // What it never took goes back to the box: the queue, and a message still being sent.
-  for (const q of state.queue) giveBack(state, q, 'discarded', unseen);
+  // A message that waited stays in the conversation too, as a row that says it was not
+  // sent, as one still being sent does: the box that takes it may be gone before anyone
+  // sees it there (a pane that is not drawn, an app that quits), and a pane that reads
+  // this log later is given nothing for its box (transport.js `run`).
+  for (const q of state.queue) {
+    giveBack(state, q, 'discarded', unseen);
+    add(state, {
+      id: `user:${q.uuid}`,
+      kind: 'user',
+      uuid: q.uuid ?? null,
+      text: q.text,
+      images: q.images ?? [],
+      files: q.files ?? [],
+      at,
+      delivery: 'discarded',
+    });
+  }
   state.queue = [];
   for (const row of state.items) {
     if (row.kind !== 'user' || row.delivery !== 'sending') continue;

@@ -83,10 +83,9 @@ test('once a queued turn has started, a later message typed and taken back does 
   assert.equal(state.queue.length, 1);
   lifecycle('u3', 'cancelled');
   assert.equal(state.queue.length, 0);
-  assert.deepEqual(
-    state.returned.map(m => m.text),
-    ['three']
-  );
+  // (Back in the box: the pane takes it when the log says so, keep12-returned.)
+  assert.equal(v.composer.text(), 'three');
+  assert.deepEqual(state.returned, []);
   // The second turn is still under way: for the pane, for Herdr, for the person's ears.
   assert.equal(isBusy(state), true);
   assert.equal(state.run.since, since, "the turn's clock runs on");

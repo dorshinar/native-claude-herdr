@@ -1405,8 +1405,10 @@ export class Composer {
     this.saveDraft();
   }
 
-  // A queued message that was cancelled comes back to the box.
-  takeReturned(cx) {
+  // A queued message that was cancelled comes back to the box. Asked when the log
+  // brought something (main.js `changed`), and by every frame (`drawing`: the box's text
+  // is not set within a frame, but a moment after it).
+  takeReturned(cx, drawing = false) {
     this.settleUnsent(cx);
     this.v.asks.settleWords(cx);
     // Every message a Stop gave back, in the order they were typed, above what is there.
@@ -1425,18 +1427,22 @@ export class Composer {
     // again is still the person's to decide.
     const risky = back.filter(r => r.maybeRan && r.text).map(r => r.text);
     const had = this.text();
-    cx.timer.after(0, cx => {
+    const land = cx => {
       // With what was attached to them: it is on Claude's machine already.
       for (const r of back) {
         for (const img of r.images ?? [])
           this.reattach({ there: img.path, picture: true, show: img.local ?? null });
         for (const there of r.files ?? []) this.reattach({ there, picture: false });
       }
-      if (texts.length)
+      if (texts.length) {
         this.setText(
           [...shown.map(([text, files]) => this.asMessage(text, null, files)), ...(had ? [had] : [])].join('\n'),
           cx
         );
+        // The kept draft at once, not at the clock's next second: the log gives them
+        // back once, and nothing else holds the words from here on.
+        this.saveDraft();
+      }
       // What is said of them, each line for as long as what it speaks of is in the box.
       const notes = [];
       if (risky.length)
@@ -1453,7 +1459,9 @@ export class Composer {
       if (notes.length)
         this.v.errorWhile(notes.map(([text]) => text).join(' '), () => notes.some(([, stays]) => stays()));
       cx.notify();
-    });
+    };
+    if (drawing) cx.timer.after(0, land);
+    else land(cx);
   }
 
   // A message that came back with "Not sent" and arrived all the same (the log shows it):

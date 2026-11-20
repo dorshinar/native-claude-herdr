@@ -127,10 +127,10 @@ test('a queued message that is taken back between the turns leaves the pane at r
     assert.equal(isBusy(state), false, `tells: ${tells}`);
     assert.equal(v.standing(), 'idle', `tells: ${tells}`);
     assert.equal(state.queue.length, 0);
-    assert.deepEqual(
-      state.returned.map(m => m.text),
-      ['two']
-    );
+    // (Back in the box: the pane takes it when the log says so, keep12-returned.)
+    assert.equal(v.composer.text(), 'two');
+    assert.deepEqual(state.returned, []);
+    v.session.close(); // (the next pane is of the same conversation: this one took the message)
   }
 });
 

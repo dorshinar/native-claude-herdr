@@ -1477,7 +1477,8 @@ export class Session extends Deadlines {
   // The messages the log gave back since this was last asked that are this pane's to put
   // in its box: those it sent. One whose sender is not known here (sent before the mod
   // was saved, or from another computer) or whose pane has closed goes to one pane of
-  // the conversation: the first that asks, which is one that is being drawn. (It went to
+  // the conversation: the first that asks, which is the first whose reading of the log
+  // brought it, drawn or not (composer.js `takeReturned`). (It went to
   // every pane: in two boxes, and sent from both, it was said twice.) A pane that closes
   // gives up what it took, so the words are never only in a box that is gone.
   takeReturned() {

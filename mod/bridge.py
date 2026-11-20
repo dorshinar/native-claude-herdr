@@ -4082,22 +4082,21 @@ class Daemon:
         if not self.pending and self.state == "requires_action":
             self.state = "running"
 
-    def heard(self, kind, **data):
-        """A note by one of the two threads that read Claude Code, which go on whatever
-        becomes of it: a note that raised ended the thread, the pipe closed under Claude
-        Code, and nothing said so."""
-        try:
-            return self.note(kind, **data)
-        except Exception as e:
-            self.say("a note could not be written (%s): %r" % (kind, e))
-            return None
+    def unsaid(self, e):
+        """A note of one of the two threads that read Claude Code failed. They go on
+        whatever becomes of a note: one that raised ended the thread, the pipe closed
+        under Claude Code, and nothing said so."""
+        self.say("a note could not be written: %r" % (e,))
 
     def read_stderr(self, proc):
         err = io.BufferedReader(proc.stderr, 1 << 14)
         for raw in iter(err.readline, b""):
             text = raw.decode("utf-8", "replace").rstrip()
             if text:
-                self.heard("stderr", text=text[:4000])
+                try:
+                    self.note("stderr", text=text[:4000])
+                except Exception as e:
+                    self.unsaid(e)
 
     def read_stdout(self, proc):
         out = io.BufferedReader(proc.stdout, 1 << 16)
@@ -4108,14 +4107,20 @@ class Daemon:
             try:
                 msg = json.loads(line)
             except Exception:
-                self.heard("stdout", text=line.decode("utf-8", "replace")[:4000])
+                try:
+                    self.note("stdout", text=line.decode("utf-8", "replace")[:4000])
+                except Exception as e:
+                    self.unsaid(e)
                 continue
             try:
                 self.on_message(msg)
             except Shut:
                 pass  # what it made the daemon ask next has nowhere to go: Claude Code is being ended
             except Exception as e:
-                self.heard("error", text="a message from Claude Code could not be read (%r); the rest goes on" % (e,))
+                try:
+                    self.note("error", text="a message from Claude Code could not be read (%r); the rest goes on" % (e,))
+                except Exception as unsaid:
+                    self.unsaid(unsaid)
         code = proc.wait()
         self.flush_deltas()
         if proc is self.proc:

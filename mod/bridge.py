@@ -6111,8 +6111,12 @@ def start_opts(old, given):
         opts.pop("worktree", None)
     # "Bypass permissions" chosen in a pane lasts while its daemon does. Kept in the slot it
     # would come back by itself days later; a pane whose props ask for it still gets it.
+    # In its place stands the mode the pane was opened with, where it names one: dropped
+    # with the bypass, a pane opened with plan started in Claude Code's default mode.
     if kept.get("mode") == "bypassPermissions" and given.get("mode") != "bypassPermissions":
         opts.pop("mode", None)
+        if given.get("mode"):
+            opts["mode"] = given["mode"]
     return opts
 
 

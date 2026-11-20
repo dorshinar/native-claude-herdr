@@ -10,6 +10,7 @@ import { absent, pane, standIn, standIns } from './stubs/agents.mjs';
 import { world } from './stubs/core.mjs';
 
 const { Agent, forgetAll } = await import('../mod/agent.js');
+const { MAKE } = await import('../mod/standin.js');
 
 const states = terminal => terminal.heard.filter(line => line.startsWith('s '));
 const said = (state, kind) =>
@@ -130,4 +131,68 @@ test('7A2: a stand-in the pane started itself, or one it has told before, is not
   await world.advance(90000);
   assert.equal(standIns(p).length, 1);
   assert.equal(p.view.stood, 0);
+});
+
+// -- 7A5 ---------------------------------------------------------------------------------------
+
+// (Settled in the sandbox app: panes with different props run in one module, `copies`
+// and the time of the next replacement are shared. What was seen there, two stand-ins
+// replaced in the same second, is one pane's new stand-in made late, in the second in
+// which the next pane ended its old one: the five seconds were counted from the end.)
+test("7A5: a pane ends its old stand-in only some seconds after the one before it has its new block, however late that was made", async () => {
+  const olds = [];
+  for (const n of [1, 2]) {
+    const slot = `slot-${n}`;
+    olds.push(absent(null, n, slot, { said: 'idle', make: MAKE - 1, props: { slot } }));
+    world.paneProps = { slot };
+    const view = world.view({ tab: null, slot });
+    world.paneProps = {};
+    world.agents.push(new Agent(view, world.cx()));
+  }
+  const events = () =>
+    world.log
+      .filter(e => e.what === 'hc kill' || e.what === 'doc.set')
+      .map(e => (e.what === 'hc kill' ? `end ${e.address}` : 'block'));
+  // The first pane's new stand-in is slow to start: its machine answers seven seconds late.
+  const release = world.hold('hc run');
+  await world.advance(9000);
+  assert.deepEqual(events(), [`end ${olds[0].terminal.address}`], 'the second waits for the first to have its new one');
+  release();
+  await world.advance(1000);
+  assert.deepEqual(events(), [`end ${olds[0].terminal.address}`, 'block']);
+  const placed = world.now;
+  await world.advance(3000);
+  assert.equal(events().length, 2, 'not in the seconds after that block was written');
+  await world.advance(12000);
+  assert.deepEqual(events(), [
+    `end ${olds[0].terminal.address}`,
+    'block',
+    `end ${olds[1].terminal.address}`,
+    'block',
+  ]);
+  assert.ok(world.now - placed >= 5000);
+  for (const p of olds) assert.equal(standIns(p).length, 1);
+});
+
+test('7A5: a pane whose new stand-in is never made (its pane closed meanwhile) does not hold the others for long', async () => {
+  const olds = [];
+  const agents = [];
+  for (const n of [1, 2]) {
+    const slot = `slot-${n}`;
+    olds.push(absent(null, n, slot, { said: 'idle', make: MAKE - 1, props: { slot } }));
+    world.paneProps = { slot };
+    const view = world.view({ tab: null, slot });
+    world.paneProps = {};
+    agents.push(new Agent(view, world.cx()));
+    world.agents.push(agents.at(-1));
+  }
+  const cx = world.cx();
+  await world.advance(1500);
+  assert.equal(world.count('hc kill'), 1);
+  // The first pane is closed before its new stand-in is made.
+  world.closePane(olds[0].pane);
+  void agents[0].close(cx);
+  await world.advance(12000);
+  assert.equal(standIns(olds[1]).length, 1);
+  assert.equal(standIns(olds[1])[0].labels['my-claude.make'], String(MAKE), "the second pane's was made anew");
 });

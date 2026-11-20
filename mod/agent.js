@@ -90,8 +90,10 @@ const SURE = 10000; // unreadable: the machine answered all this time, and the a
 const CURE = 20000; // the block is out: the layout reads again within this, or it was not the block
 const STAYED = 60000; // a stand-in the app has shown this long has come to stay
 const MOVE_EVERY = 60000; // how often a stand-in's block may be moved to the tab's other end
-const REMAKE_EVERY = 5000; // from one stand-in that is ended to be made anew to the next, among this app's panes
-let remakeAt = 0; // when the next one may be (see remake)
+const REMAKE_EVERY = 5000; // from one stand-in made anew (its new block written) to the next that is ended, among this app's panes
+const REMAKE_LONGEST = 20000; // …and from its end, where the new one is not made (its machine went away, its pane closed)
+let remakeAt = 0; // when the next one may be ended (see remake)
+let remaking = null; // the Agent whose stand-in was ended and whose new one has no block yet
 // What fails is told in /status ("Herdr agent: not listed: …"), in the screen's words:
 // there the stand-in is the terminal that stands for this pane.
 const ITS_TERMINAL = 'the terminal that stands for this pane';
@@ -102,6 +104,7 @@ const UNEXPECTED = 'the tab is not in the layout document as expected';
 // For tests: a new app.
 export function forgetAll() {
   remakeAt = 0;
+  remaking = null;
   copies.clear();
   absentAnew();
   forgetSwitch();
@@ -531,14 +534,20 @@ export class Agent {
   // later, finds none and makes one, with its block, as for a pane that never had any
   // (the app takes the old block out with its terminal): one write to the layout. One
   // at a time among the panes of this app, and some seconds apart: after an install
-  // every pane with props starts at once.
+  // every pane with props starts at once. The seconds are counted from the new one's
+  // block (`remadeNow`), not from the old one's end: a new one that was made late (a
+  // machine slow to start it, a layout that was not ready) had its block written in
+  // the second in which the next pane ended its old one. (All panes of the mod run in
+  // one module, whatever their props: seen in the sandbox app, 0.1.16.)
   async remake(found) {
     const now = Date.now();
     if (now < remakeAt) {
-      this.lookAt = remakeAt;
+      // (Looked into again soon: the one before may have its block well before then.)
+      this.lookAt = Math.min(remakeAt, now + REMAKE_EVERY);
       return;
     }
-    remakeAt = now + REMAKE_EVERY;
+    remakeAt = now + REMAKE_LONGEST;
+    remaking = this;
     this.remade = true;
     this.address = null;
     this.seen = false;
@@ -546,6 +555,14 @@ export class Agent {
     this.toldStatus = null;
     await this.end(found.address);
     this.lookAt = Date.now() + 2000;
+  }
+
+  // The stand-in this pane ended to make it anew has its new block (or the pane goes,
+  // and makes none): the next pane's turn comes REMAKE_EVERY from now.
+  remadeNow() {
+    if (remaking !== this) return;
+    remaking = null;
+    remakeAt = Math.min(remakeAt, Date.now() + REMAKE_EVERY);
   }
 
   // The pane's stand-in that lives, { address, slot, make }, or null: a terminal that
@@ -704,6 +721,7 @@ export class Agent {
     if (this.closed) return this.leave(address);
     this.address = address;
     this.order = null;
+    this.remadeNow();
     // The app shows what was written a moment later. While it does not, or not for long
     // (a stand-in that ends at once, a block something keeps taking out), that is looked
     // into ever more rarely: only a stand-in that stays starts the count again (tick).
@@ -1020,6 +1038,7 @@ export class Agent {
     this.closed = true;
     copies.delete(this);
     absentLetGo(this);
+    this.remadeNow();
     const mine = this.address
       ? [{ address: this.address, pane: this.paneId }]
       : this.wanted

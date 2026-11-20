@@ -202,3 +202,125 @@ test('6T8 behind the gap of a cut hunk, lines with signs have the numbers the wh
     ]
   );
 });
+
+// 7B4: a file that was read is numbered from the line the read began at. The log's copy
+// of a long one is cut in its middle, and the numbers ran straight through the cut: for
+// a read of 1,000 lines read back, the head said "1000 lines", 404 showed, and line 1000
+// was numbered 404. Behind the cut the lines are counted back from the last line read.
+const { lineNumbers } = await import('../mod/tools.js');
+
+// A file of `count` lines, each `width` characters with its line break and beginning
+// with its number, as the log has it once it was cut at `limit`.
+const fileOf = (count, width) =>
+  Array.from({ length: count }, (_, i) => `line ${i + 1} `.padEnd(width - 1, 'x')).join('\n');
+const cutAt = (whole, limit) =>
+  `${whole.slice(0, limit / 2)}\n… [${whole.length - limit} characters cut] …\n${whole.slice(-limit / 2)}`;
+const readRow = (content, file = {}) => ({
+  id: 'tool:r1',
+  kind: 'tool',
+  toolId: 'r1',
+  name: 'Read',
+  rev: 1,
+  state: 'done',
+  input: { file_path: '/w/a.txt' },
+  result: { content: 'x', structured: { type: 'text', file: { filePath: '/w/a.txt', content, ...file } } },
+});
+
+test('7B4 the lines of a file read back cut: before the cut from the first, behind it back from the last', () => {
+  for (const [from, limit] of [
+    [1, 16000],
+    [250, 60000],
+  ]) {
+    const whole = fileOf(3000, 38);
+    const code = cutAt(whole, limit);
+    const d = describe(readRow(code, { numLines: 3000, startLine: from, totalLines: 5000 }), '/w', '/home/x');
+    assert.equal(d.endLine, from + 2999);
+    const number = lineNumbers(d.code, d.startLine, d.endLine);
+    const lines = d.code.split('\n');
+    const gap = lines.findIndex(text => /^… \[\d+ characters cut\] …$/.test(text));
+    assert.ok(gap > 0 && gap < lines.length - 2, `${gap}`);
+    // Every line that begins with its own number shows that number (the file's lines
+    // here count from 1, the read from `from`).
+    for (const [index, text] of lines.entries()) {
+      const own = /^line (\d+) /.exec(text);
+      if (own) assert.equal(number(index), from - 1 + Number(own[1]), `line ${index}: ${text.slice(0, 12)}`);
+    }
+    assert.equal(number(0), from);
+    assert.equal(number(gap), null, 'the line that says what went has no number');
+    assert.equal(number(lines.length - 1), from + 2999, 'the last line read');
+    // The line cut off before the gap and the one cut off behind it: each its own.
+    assert.equal(number(gap - 1), number(gap - 2) + 1);
+    assert.equal(number(gap + 1), number(gap + 2) - 1);
+  }
+});
+
+test('7B4 a file that is whole counts on from its first line, and so does one whose end nobody says', () => {
+  const whole = fileOf(50, 38);
+  const number = lineNumbers(whole, 7, 56);
+  assert.deepEqual([number(0), number(1), number(49)], [7, 8, 56]);
+  // A file that only holds the cut's words is whole.
+  const quoting = `${fileOf(700, 38)}\n… [1234 characters cut] …\n${fileOf(10, 38)}`;
+  assert.equal(lineNumbers(quoting, 1, 711)(705), 706);
+  // Cut, and no word on how many lines were read: no numbers behind the cut, none wrong.
+  const code = cutAt(fileOf(3000, 38), 16000);
+  const lines = code.split('\n');
+  const unsaid = lineNumbers(code, 1, null);
+  assert.deepEqual([unsaid(0), unsaid(lines.length - 1)], [1, null]);
+  assert.equal(describe(readRow(code, { startLine: 1 }), '/w', '/home/x').endLine, null);
+  // …nor where what is said cannot be (fewer lines than are left).
+  const short = lineNumbers(code, 1, 100);
+  assert.deepEqual([short(0), short(lines.length - 1)], [1, null]);
+});
+
+test('7B4 on screen: the number beside each line of a file read back cut is the line’s own', () => {
+  // (Lines of 500 characters: the cut at 16,000 stands among the first lines drawn.)
+  const row = readRow(cutAt(fileOf(100, 500), 16000), { numLines: 100, startLine: 1, totalLines: 100 });
+  const d = drive([...conversation(4), row]);
+  d.run(2000);
+  d.v.toggleDetails(d.cx);
+  d.draw();
+  d.run(2000);
+  const drawn = stateOf(d.v.rows.views.get(row).entity).calls.flatMap(([name, args]) =>
+    name === 'child' && typeof args[0] === 'string' ? [args[0]] : []
+  );
+  // What stands before each line's words is the number the line begins with.
+  const beside = [];
+  for (const [at, text] of drawn.entries()) {
+    const own = /^line (\d+) /.exec(text);
+    if (own) beside.push([drawn[at - 1], own[1]]);
+  }
+  assert.ok(beside.length > 20, `${beside.length} lines drawn`);
+  assert.deepEqual(
+    beside.filter(([number, own]) => number !== own),
+    []
+  );
+  assert.ok(
+    beside.some(([, own]) => own === '100'),
+    'the last line read is drawn'
+  );
+  // The line that says what went stands without a number.
+  const gap = drawn.findIndex(text => text.includes('characters cut'));
+  assert.ok(gap > 0);
+  assert.equal(drawn.slice(0, gap).reverse().find(text => /^\d*$/.test(text)), '');
+});
+
+test('7B4 a file that was written, its copy cut: no number behind the cut, where nobody knows them', () => {
+  const whole = fileOf(3000, 38);
+  const write = content => ({ name: 'Write', input: { file_path: '/w/a.txt', content }, result: null });
+  const lines = diffLines(write(cutAt(whole, 60000)));
+  const gap = lines.findIndex(line => /^… \[\d+ characters cut\] …$/.test(line.text));
+  assert.ok(gap > 0);
+  assert.deepEqual(
+    lines.slice(0, gap).map(line => line.new),
+    Array.from({ length: gap }, (_, i) => i + 1)
+  );
+  assert.deepEqual([...new Set(lines.slice(gap).map(line => line.new))], [null]);
+  // A whole file, and one that only holds the cut's words: every line its number.
+  for (const content of [whole, `${fileOf(700, 38)}\n… [1234 characters cut] …\n${fileOf(10, 38)}`]) {
+    const all = diffLines(write(content));
+    assert.deepEqual(
+      all.map(line => line.new),
+      Array.from({ length: all.length }, (_, i) => i + 1)
+    );
+  }
+});

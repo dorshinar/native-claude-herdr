@@ -168,6 +168,29 @@ export function cutMarks(text, joined = false) {
   return found;
 }
 
+// The numbers of the lines of a file that was read: what stands beside the line at a
+// place in `code` (0 is its first line, which is line `from` of the file), null for a
+// line that has none. `last`: the number of the last line read, where the answer says
+// how many there were.
+// The log's copy of a long file is cut in its middle (`cutMarks`): the lines before the
+// cut count on from `from`, the line that says how much went has no number, and those
+// behind it are counted back from the last line read (the two the cut went through are
+// each the part of a line that is left). Where nobody says what the last line was, or
+// what is said cannot be, the lines behind the cut have no number rather than a wrong one.
+export function lineNumbers(code, from, last) {
+  const [cut] = cutMarks(code);
+  if (!cut) return index => from + index;
+  const breaks = (at, to) => {
+    let n = 0;
+    for (let i = code.indexOf('\n', at); i >= 0 && i < to; i = code.indexOf('\n', i + 1)) n += 1;
+    return n;
+  };
+  const gap = breaks(0, cut.at) + 1;
+  const end = gap + 1 + breaks(cut.to, code.length);
+  const behind = Number.isInteger(last) && last - (end - gap - 1) >= from + gap - 1;
+  return index => (index < gap ? from + index : index > gap && behind ? last - (end - index) : null);
+}
+
 // What the lines cut out of a hunk's middle were, as far as the hunk says: it names how
 // many lines it has on each side (`oldLines`: those that stay and those taken out;
 // `newLines`: those that stay and those added), and the mark how many items went. So
@@ -230,9 +253,12 @@ export function diffLines(row) {
   const input = row.input ?? {};
   if (row.name === 'Write' || (s && s.type === 'create')) {
     const content = String(input.content ?? s?.content ?? '');
+    // (Numbered as a file that was read is: none behind the log's cut of a long one,
+    // where nobody says how many lines went.)
+    const number = lineNumbers(content, 1, null);
     return content
       .split('\n')
-      .map((text, i) => ({ type: 'add', text, old: null, new: i + 1 }));
+      .map((text, i) => ({ type: 'add', text, old: null, new: number(i) }));
   }
   const edits =
     row.name === 'NotebookEdit'
@@ -598,6 +624,8 @@ function describeCall(row, cwd, home) {
         path: input.file_path,
         code: file?.content ?? stripNumbers(text),
         startLine: from,
+        // (The last line read, where the answer counts them: `lineNumbers`.)
+        endLine: file && count ? from + count - 1 : null,
       };
     }
     case 'Write': {

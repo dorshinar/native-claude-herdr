@@ -365,6 +365,7 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
           code: d.code,
           path: d.path,
           startLine: d.startLine ?? 1,
+          endLine: d.endLine ?? null,
           texts: () => [lines('code', d.code, fold(id, CAPS.code))],
         },
       ]);

@@ -1207,12 +1207,19 @@ function user(state, d, at, historical) {
     }
     const id = tag(told, 'task-id');
     // A watch that saw something: the task goes on, Claude is woken with what it saw.
-    const event = tag(told, 'status') === null ? tag(told, 'event', true) : null;
+    // The last thing it saw may ride on the news of its end (2.1.328, a command that
+    // ends right after its last line: <status>, `Monitor "name" stream ended`, <event>):
+    // shown and counted first, then the end.
+    const event = tag(told, 'event', true);
+    const ended = tag(told, 'status') !== null;
     if (event !== null) {
       const record = id ? (state.tasks.get(id) ?? {}) : {};
       if (id) task(state, id, { id, events: (record.events ?? 0) + 1, lastEvent: event });
-      const about = (tag(told, 'summary') ?? 'Monitor event').replace(/^Monitor event: /, '');
-      return void taskNote(
+      const summary = tag(told, 'summary') ?? 'Monitor event';
+      const about = ended
+        ? (/^Monitor "(.*)" stream ended$/s.exec(summary)?.[1] ?? summary)
+        : summary.replace(/^Monitor event: /, '');
+      taskNote(
         state,
         at,
         id ? `${id}#event` : null,
@@ -1220,6 +1227,7 @@ function user(state, d, at, historical) {
         `${about.replace(/^"|"$/g, '')}: ${event.trim().replace(/^\[(.*)\]$/s, '$1')}`,
         'event'
       );
+      if (!ended) return;
     }
     if (id) {
       // In a conversation read back from its file this message is all there is of the

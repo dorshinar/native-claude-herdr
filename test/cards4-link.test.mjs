@@ -30,7 +30,7 @@ async function pass(cx, ms) {
   }
 }
 
-test("a log's first read asks for half as much after one that did not arrive in time, down to a quarter megabyte", async () => {
+test("a log's first read asks for as much once more after one that did not arrive in time, then for half as much each time, down to a quarter megabyte", async () => {
   // (The very first try fails at once, the link dropped: that says nothing about size.)
   let dropped = false;
   const far = farSide({
@@ -44,11 +44,14 @@ test("a log's first read asks for half as much after one that did not arrive in 
   for (let s = 0; s < 60 && far.tails.length === 1; s += 1) await pass(cx, 1000);
   const sizes = () => far.tails.map(call => call.max);
   assert.deepEqual(sizes(), [undefined, undefined], 'a whole answer, also after a drop');
-  for (const size of [2000000, 1000000, 500000, 250000, 250000]) {
+  // Each try asks twice (a second time beside the first, for the smallest piece: a call
+  // that vanished would not answer at all). One miss may be such a call: the next try
+  // asks for as much. From the second miss in a row the link is taken for a slow one.
+  for (const size of [undefined, 2000000, 1000000, 500000, 250000, 250000]) {
     const asked = far.tails.length;
-    for (let s = 0; s < 400 && far.tails.length === asked; s += 1) await pass(cx, 1000);
-    assert.equal(far.tails.length, asked + 1, 'asked again');
-    assert.equal(sizes().at(-1), size, sizes().join(' '));
+    for (let s = 0; s < 400 && far.tails.length < asked + 2; s += 1) await pass(cx, 1000);
+    assert.equal(far.tails.length, asked + 2, 'asked again');
+    assert.deepEqual(sizes().slice(-2), [250000, size], sizes().join(' '));
     assert.equal(far.tails.at(-1).offset, 0);
   }
   v.session.close();

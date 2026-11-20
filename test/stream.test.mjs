@@ -1410,7 +1410,12 @@ test('a read of the past is not taken for silence: it has until its own deadline
   await until('the first read is asked', () => far.tails.length === 1);
   await pass(cx, 30000);
   assert.deepEqual(v.session.kicks, [], 'no loop was replaced');
-  assert.equal(far.tails.length, 1);
+  // (The same loop asked once more beside it, for the log's first quarter megabyte: a
+  // call that vanished would not answer at all. Whichever answers is the log's start.)
+  assert.deepEqual(
+    far.tails.map(read => read.max),
+    [undefined, 250000]
+  );
   assert.equal(v.session.link, 'live');
   first(piece(0, [INIT, WORKING, said('one')], { more: true }));
   await until('it reads on', () => later.length === 1);
@@ -1431,7 +1436,7 @@ test('a read of the past is not taken for silence: it has until its own deadline
   v.session.close();
 });
 
-test('a read of the past that misses its deadline is asked again at half the size, down to a quarter megabyte', async () => {
+test('a read of the past that misses its deadline is asked again as it was, once, and then at half the size each time, down to a quarter megabyte', async () => {
   const { far, open, v, cx } = await watching({
     snapshots: [piece(0, [INIT, said('one')], { more: true })],
   });
@@ -1441,7 +1446,8 @@ test('a read of the past that misses its deadline is asked again at half the siz
   open[0].answer(new Error('ssh: connection lost'));
   for (let s = 0; s < 60 && open.length === 1; s += 1) await pass(cx, 1000);
   assert.deepEqual(sizes(), [4000000, 4000000]);
-  for (const size of [2000000, 1000000, 500000, 250000, 250000]) {
+  // (One miss may be a call that vanished: the link is taken for a slow one from the second in a row.)
+  for (const size of [4000000, 2000000, 1000000, 500000, 250000, 250000]) {
     const asked = open.length;
     for (let s = 0; s < 120 && open.length === asked; s += 1) await pass(cx, 1000);
     assert.equal(sizes().at(-1), size, sizes().join(' '));
@@ -1466,19 +1472,26 @@ test('the first read of a log is given twice the time after a miss, up to four m
   assert.deepEqual(far.waits, [30000, 30000]);
   far.tails.shift();
   far.waits.shift();
+  // (Each try asks twice: a second time beside the first, six seconds on, with what is
+  // left of the time. Neither is answered here.)
+  const firsts = () => far.waits.filter((_, n) => n % 2 === 0);
   for (let tries = 1; tries <= 6; tries += 1) {
     const began = Date.now();
     let said = null;
-    for (let s = 0; s < 400 && far.tails.length === tries; s += 1) {
+    for (let s = 0; s < 400 && far.tails.length < 2 * tries + 1; s += 1) {
       await pass(cx, 1000);
       said = v.session.error ?? said;
     }
-    assert.equal(far.tails.length, tries + 1, 'asked again');
+    assert.equal(far.tails.length, 2 * tries + 1, 'asked again');
     // Each try had all of its time; then the pane said that it is not connected, and why.
-    assert.ok(Date.now() - began >= far.waits[tries - 1], `try ${tries}`);
+    assert.ok(Date.now() - began >= firsts()[tries - 1], `try ${tries}`);
     assert.equal(said, 'no answer (reading the log)');
   }
-  assert.deepEqual(far.waits, [30000, 60000, 120000, 240000, 240000, 240000, 240000]);
+  assert.deepEqual(firsts(), [30000, 60000, 120000, 240000, 240000, 240000, 240000]);
+  assert.deepEqual(
+    far.waits.filter((_, n) => n % 2 === 1),
+    [24000, 54000, 114000, 234000, 234000, 234000]
+  );
   v.session.close();
 });
 

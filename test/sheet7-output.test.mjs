@@ -174,8 +174,9 @@ test("a command and a Monitor's task offer Output and are read, also where the l
   click(sheetView(v, theme), `${v.key}-task-out-1`, cx);
   await cx.settle();
   assert.ok(said(v).includes('output of mon1'), said(v).join(' | '));
-  // Read again each second while it runs.
+  // Read again a second on, while it runs.
   const before = reads(far).length;
+  globalThis.__held.now += 1000;
   await tick(v, cx);
   assert.equal(reads(far).length, before + 1);
   v.session.close();

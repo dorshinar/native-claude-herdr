@@ -5,7 +5,6 @@ import { Buffer } from 'buffer';
 import { createHash } from 'crypto';
 import * as fs from 'fs/promises';
 import { appHome, exec, hc, readTextFile } from 'herdr';
-import { deflateSync } from 'zlib';
 
 import { apply, applyLines, createState, isBusy, reset } from './store.js';
 
@@ -18,6 +17,11 @@ const CATCH_UP_LEAST = 250000; // …halved each time such a read did not arrive
 const FIRST_READ_MS = 30000; // what the first read of a log is given: megabytes, in one answer
 const FIRST_READ_MOST_MS = 240000; // …doubled each time it did not arrive in time, up to this
 const RENEW_MS = 60000; // a daemon of an earlier build: how soon the far side is asked again
+// A question whose answer is late is asked a second time (`twice`): how late, for each.
+const STATUS_AGAIN_MS = 2500;
+const ENSURE_AGAIN_MS = 4000;
+const READ_AGAIN_MS = 6000; // (the read of a log's start: megabytes; one waits 3 s for a daemon just started)
+const OTHER_MS = 1000; // …and how long an answer that may be the worse of the two waits for the other
 // What a daemon that is ending answers to a command that would start Claude Code.
 const GOING = /being put to sleep/;
 let tailSource = null; // tail.py, read once: copied to the far machine, and run from here where the copy is not
@@ -28,26 +32,54 @@ const BIG_ARG = 60000; // a command longer than this goes as a file (one argumen
 const installed = new Map();
 
 // Says where the files named in its first argument are in the state folder (bridge_<hash>,
-// tail_<hash>: one line each, empty for one that is not there), after writing those that
-// are missing and whose content came along (the arguments behind the names, in their order).
+// tail_<hash>: one line each, empty for one that is not there; then the folder itself),
+// after placing those that are missing and whose source was brought: the arguments behind
+// the names, in their order, each the path of a file on that machine that holds one ('':
+// none), removed once read, as send.py does with a long command.
+// (By file: a source went packed into one argument, and Linux refuses an argument of
+// 131,072 bytes; the helper's was at 115,052.)
+// A source is placed only when it holds what its name promises (the hash), written
+// beside its place and moved there whole: a copy that was cut on its way, or whose
+// writing broke, never stands where the helper is run from. (Of what did not arrive the
+// first is said: the helper's, where the reader's failed too.)
 // (A module's name: the bridge and the reader are run by importing them, so their compiled
 // form is kept and a command does not pay for compiling 100 KB of python every time.)
 // Older copies go once they are a day old: a second app with another version of the mod
 // (a sandbox beside the real one) still runs its own until then.
 const BOOT = [
-  'import sys,os,base64,zlib,time',
+  'import sys,os,hashlib,time',
   "d=os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),'my-claude')",
   "ns=sys.argv[1].split(',')",
   "ps=[os.path.join(d,n+'.py') for n in ns]",
+  'try: os.makedirs(d,mode=0o700,exist_ok=True)',
+  'except OSError: pass',
   'w=0',
-  'for p,z in zip(ps,sys.argv[2:]):',
-  '    if z and not os.path.exists(p):',
-  '        os.makedirs(d,mode=0o700,exist_ok=True)',
-  '        os.chmod(d,0o700)',
-  "        t=p+'.tmp%d'%os.getpid()",
-  "        open(t,'wb').write(zlib.decompress(base64.b64decode(z)))",
+  'e=[]',
+  'for n,p,s in zip(ns,ps,sys.argv[2:]):',
+  '    if not s: continue',
+  '    try:',
+  "        with open(s,'rb') as f: b=f.read()",
+  '        os.unlink(s)',
+  '    except OSError:',
+  "        e.append('its copy did not arrive (%s)'%n)",
+  '        continue',
+  '    if os.path.exists(p): continue',
+  "    if hashlib.sha256(b).hexdigest()[:16]!=n.split('_')[-1]:",
+  "        e.append('its copy did not arrive whole (%s, %d bytes)'%(n,len(b)))",
+  '        continue',
+  '    os.chmod(d,0o700)',
+  "    t=p+'.tmp%d'%os.getpid()",
+  '    try:',
+  "        with open(t,'wb') as f:",
+  '            f.write(b)',
+  '            f.flush()',
+  '            os.fsync(f.fileno())',
   '        os.replace(t,p)',
-  '        w=1',
+  '    except OSError:',
+  '        try: os.unlink(t)',
+  '        except OSError: pass',
+  '        raise',
+  '    w=1',
   'if w:',
   "    c=os.path.join(d,'__pycache__')",
   '    for f in [d,c]:',
@@ -61,15 +93,18 @@ const BOOT = [
   '        try: os.utime(p,None)',
   '        except OSError: pass',
   "    print(p if os.path.exists(p) else '')",
+  'print(d)',
+  "if e: sys.stderr.write(e[0]+'\\n')",
 ].join('\n');
 
 const hashOf = source => createHash('sha256').update(source).digest('hex').slice(0, 16);
-const packed = source => Buffer.from(deflateSync(source)).toString('base64');
-// What BOOT answered: bridge.py's place and the reader's, each '' when it is not there.
+// What BOOT answered: bridge.py's place and the reader's, each '' when it is not there,
+// and the state folder they are in (`folder`: '' where a far side did not say).
 // (The reader's only as BOOT names it: the name becomes a line of python, see `viaCopy`.)
 function placed(result) {
-  const [path = '', tail = ''] = result.code === 0 ? result.stdout.split('\n').map(line => line.trim()) : [];
-  return { path, tail: /\/tail_[0-9a-f]{16}\.py$/.test(tail) ? tail : '' };
+  const [path = '', tail = '', folder = ''] =
+    result.code === 0 ? result.stdout.split('\n').map(line => line.trim()) : [];
+  return { path, tail: /\/tail_[0-9a-f]{16}\.py$/.test(tail) ? tail : '', folder };
 }
 
 const key = machine => machine ?? '';
@@ -78,10 +113,26 @@ export function b64(text) {
   return Buffer.from(text, 'utf8').toString('base64');
 }
 
+// One source of the mod's on its way to a machine: written here as a file, and carried
+// there by herdr-core where that is another machine (into the state folder's uploads,
+// which the daemon tidies: a copy nobody came for goes with them). Its path there.
+async function bring(machine, folder, name, source) {
+  const part = `${name}.${newUuid().slice(0, 8)}.part`;
+  const local = `${appHome()}/data/${MOD}/${part}`;
+  await fs.mkdir(`${appHome()}/data/${MOD}`, { recursive: true });
+  await fs.writeFile(local, source);
+  if (!machine) return local;
+  try {
+    return await carry(machine, local, `${folder}/uploads/${part}`);
+  } finally {
+    await fs.unlink(local).catch(() => {});
+  }
+}
+
 // bridge.py's path on a machine, copied there first when it is missing or older. The
-// reader (tail.py) is put beside it by the same call: it is small, so its content goes
-// along every time this is asked (once per machine and start of the app) and is written
-// where it is missing.
+// reader (tail.py) is put beside it the same way. The first call only asks where the two
+// are, by their names (once per machine and start of the app); what is missing is then
+// brought as a file each, and a second call places it (`BOOT`).
 export function bridgePath(machine) {
   const had = installed.get(key(machine));
   if (had) return Promise.resolve(had.path);
@@ -91,22 +142,39 @@ export function bridgePath(machine) {
     const source = await readTextFile(`${appHome()}/mods/${MOD}/bridge.py`);
     if (!source) throw new Error("bridge.py is missing from the mod's folder");
     tailSource ??= await readTextFile(`${appHome()}/mods/${MOD}/tail.py`);
-    const names = `bridge_${hashOf(source)},tail_${hashOf(tailSource ?? '')}`;
-    const reader = tailSource ? packed(tailSource) : '';
-    let result = await exec('python3', ['-I', '-c', BOOT, names, '', reader], {
+    const sources = [source, tailSource ?? ''];
+    const names = [`bridge_${hashOf(sources[0])}`, `tail_${hashOf(sources[1])}`];
+    let result = await exec('python3', ['-I', '-c', BOOT, names.join(',')], {
       on: machine,
       timeout: 20000,
     });
     let there = placed(result);
-    if (!there.path) {
-      result = await exec('python3', ['-I', '-c', BOOT, names, packed(source), reader], {
-        on: machine,
-        timeout: 30000,
-      });
+    const missing = [!there.path, !there.tail && Boolean(tailSource)];
+    if (there.folder && missing.includes(true)) {
+      const brought = await Promise.all(
+        sources.map((text, n) =>
+          missing[n]
+            ? bring(machine, there.folder, names[n], text).catch(e => {
+                // (Without the reader's copy the reads carry its source: see `tail`.)
+                if (n === 0) throw e;
+                return '';
+              })
+            : ''
+        )
+      );
+      try {
+        result = await exec('python3', ['-I', '-c', BOOT, names.join(','), ...brought], {
+          on: machine,
+          timeout: 30000,
+        });
+      } finally {
+        // (On this computer the file is read where it was written, and removed by its
+        // reader: by this where the reader never ran.)
+        if (!machine) for (const local of brought) if (local) await fs.unlink(local).catch(() => {});
+      }
       there = placed(result);
-      if (!there.path)
-        throw new Error(startTrouble(result, machine));
     }
+    if (!there.path) throw new Error(startTrouble(result, machine));
     installed.set(key(machine), there);
     return there.path;
   })();
@@ -221,7 +289,9 @@ function viaCopy(path) {
 
 // One read of a slot's log: { header, body }. See tail.py for the header's fields.
 // `timeout`: how long the read may take, where the default (its wait and 30 s) is not it.
-export async function tail(machine, slot, offset, { wait = 0, client, gen, max, timeout } = {}) {
+// `past`: a piece of a log the pane is still on its way through, which comes without
+// what is needed live only, as a log's start does.
+export async function tail(machine, slot, offset, { wait = 0, client, gen, max, timeout, past } = {}) {
   tailSource ??= await readTextFile(`${appHome()}/mods/${MOD}/tail.py`);
   if (!tailSource) throw new Error("tail.py is missing from the mod's folder");
   // From the copy where one is known to be there; with the source itself until then (a
@@ -231,6 +301,7 @@ export async function tail(machine, slot, offset, { wait = 0, client, gen, max, 
   if (client) args.push('--client', client);
   if (gen !== null && gen !== undefined && offset > 0) args.push('--gen', String(gen));
   if (max) args.push('--max', String(max));
+  if (past) args.push('--past');
   const options = { on: machine, timeout: timeout ?? (wait + 30) * 1000 };
   let result = await exec('python3', args, options);
   if (copy && result.code !== 0 && /No module named/.test(result.stderr)) {
@@ -267,6 +338,11 @@ export async function upload(machine, localPath, name) {
   // pane's helper was put. The daemon tidies its uploads in that folder, and a picture is
   // read back from nowhere else (see fetchBlob).
   const target = `${(await bridgePath(machine)).replace(/\/[^/]*$/, '')}/uploads/${safe}`;
+  return carry(machine, localPath, target);
+}
+
+// One file of this machine written on Claude's as `target`, by herdr-core: its path there.
+async function carry(machine, localPath, target) {
   const result = await exec(
     'sh',
     ['-c', 'exec hc file write --json --on "$1" "$2" < "$3"', 'sh', machine, target, localPath],
@@ -466,6 +542,7 @@ export class Session extends Deadlines {
     this.kicks = []; // the loops that were replaced, the last twenty: { at, why, polls } (`kick`)
     this.patience = null; // how long the read of the log's start may take (null: FIRST_READ_MS)
     this.catchUp = null; // how large a piece of the past is asked for (null: nothing ran out of time yet)
+    this.misses = 0; // reads of the past that ran out of time, in a row (`missed`, `arrived`)
     this.behind = false; // the log holds more of the past than was read so far
     this.deadLog = false; // nobody writes the log: no daemon is there
     this.opening = false; // what is read is still the past: nothing of it is news
@@ -495,14 +572,60 @@ export class Session extends Deadlines {
     return this.guard(new Promise(() => {}), ms, 'a pause').catch(() => {});
   }
 
+  // One question for the far side, asked a second time when no answer came after `after`
+  // ms, with the first answer taken. A call can vanish (the app drops a mod's calls: a
+  // pane's first ones after a save of the mod above all), and while a pane connects
+  // nothing else watches for that: waited out to its deadline, a lost `status` cost
+  // 11 s, a lost `ensure` 67 s, a lost read of a log's start 39 s.
+  // Only for what does no harm asked twice (see each use). `ask(n)`: the n-th asking,
+  // under a deadline of its own. One that fails before the second was asked is the
+  // answer: a link that is down says so at once, and nothing is asked twice. Of two that
+  // fail, the first's reason is given. `what`: the word for the record of the opening.
+  // `sure(answer)`: whether an answer is as good as the other's can be. One that is not
+  // waits a moment for the other, which is taken where it is.
+  async twice(ask, after, what, sure = () => true) {
+    const tries = [];
+    const again = () => {
+      const n = tries.length;
+      tries.push(
+        ask(n).then(
+          value => ({ n, value }),
+          error => ({ n, error })
+        )
+      );
+    };
+    again();
+    let got = await Promise.race([tries[0], this.nap(after)]);
+    if (!got) {
+      this.mark(`${what}: asked again`);
+      again();
+      got = await Promise.race(tries);
+      const other = tries[1 - got.n];
+      if ('error' in got) {
+        const second = await other;
+        got = 'value' in second || second.n === 0 ? second : got;
+      } else if (!sure(got.value)) {
+        const better = await Promise.race([other, this.nap(OTHER_MS)]);
+        if (better && 'value' in better && sure(better.value)) got = better;
+      }
+    }
+    if ('error' in got) throw got.error;
+    return got.value;
+  }
+
   // What the slot says of itself (`bridge.py status`: { alive, log, meta, start }). The
   // one way it is asked: a process on Claude's machine each time, under a deadline of
   // its own. `start`: for its word on what a start is given (`startedWith`) it is told
   // what this pane was opened with, as `ensure` is.
+  // (Asked again when the answer is late: it only reads the slot's files.)
   async status({ start = false } = {}) {
     const args = ['status', this.slot];
     if (start && Object.keys(this.opts).length) args.push('--opts', b64(JSON.stringify(this.opts)));
-    const status = await this.guard(bridgeJson(this.machine, args, 8000), 10000, 'status');
+    const status = await this.twice(
+      () => this.guard(bridgeJson(this.machine, args, 8000), 10000, 'status'),
+      STATUS_AGAIN_MS,
+      'status'
+    );
     if (status?.alive === false) this.daemonGone();
     return status;
   }
@@ -613,10 +736,19 @@ export class Session extends Deadlines {
     if (replace) args.push('--replace');
     if (wake) args.push('--wake');
     this.starting = (async () => {
-      const reply = await this.guard(
-        bridgeJson(this.machine, args, 60000),
-        66000,
-        'starting the conversation'
+      // Asked again when the answer is late, and started once, from the answer taken.
+      // The question itself starts no daemon (it answers how to: `launch`), and a
+      // daemon holds its slot from its first moment, so a second asking beside the
+      // first does no harm there. What it finds may be of a moment, though: asked
+      // while the first has a daemon of an older build end, it meets that daemon as
+      // it goes and answers "nothing started" a tenth of a second before the first
+      // says how to start the next. So an answer that starts nothing and is not a
+      // daemon of this build's own word waits a moment for the other (`sure`).
+      const reply = await this.twice(
+        () => this.guard(bridgeJson(this.machine, args, 60000), 66000, 'starting the conversation'),
+        ENSURE_AGAIN_MS,
+        'ensure',
+        said => Boolean(said?.start || said?.error) || said?.stale === false
       );
       if (reply.error) throw new Error(reply.error);
       if (reply.start) {
@@ -740,11 +872,35 @@ export class Session extends Deadlines {
   // replaced looks at its number after every wait, before it says or writes anything
   // (a word of it here would end the time a newer loop's read of the log's start has).
   at(phase, firstRead = false) {
-    // (When the loop came to each phase, for the pane's record of how it opened: the
-    // first forty.)
-    if (phase !== this.phase && this.phases.length < 40) this.phases.push([phase, Date.now()]);
+    if (phase !== this.phase) this.mark(phase);
     this.phase = phase;
     this.firstRead = firstRead;
+  }
+
+  // A word in the pane's record of how it opened, with its time: the first forty. Each
+  // phase the loop came to (`at`), and what is no place of the loop's: a question that
+  // was asked a second time (`twice`).
+  mark(what) {
+    if (this.phases.length < 40) this.phases.push([what, Date.now()]);
+  }
+
+  // A read of the past ran out of time, which a link that dropped does not. Once, that
+  // may have been a call that vanished: the next asks for as much. From the second in a
+  // row the link is taken for a slow one, and the next asks for half.
+  missed() {
+    this.misses += 1;
+    if (this.misses > 1) this.catchUp = Math.max(CATCH_UP_LEAST, (this.catchUp ?? CATCH_UP) / 2);
+  }
+
+  // A read of the past arrived, `took` ms after it was asked for, of the `given` it had.
+  // With time to spare for twice as much, a step of what misses took is given back: the
+  // next piece is twice as large, the next first read has half the patience. (They were
+  // never given back: one lost call, and a log came in halves from then on.)
+  arrived(took, given) {
+    this.misses = 0;
+    if (took * 4 > given) return;
+    if (this.catchUp !== null) this.catchUp = this.catchUp * 2 >= CATCH_UP ? null : this.catchUp * 2;
+    if (this.patience !== null) this.patience = this.patience / 2 <= FIRST_READ_MS ? null : this.patience / 2;
   }
 
   // The loop: lives in one cx.spawn task for as long as the pane does. It brings the daemon
@@ -784,26 +940,36 @@ export class Session extends Deadlines {
           this.at('snapshot', true);
           // The log's start comes in one answer of up to 4 MB. Over a slow link that takes
           // as long as it takes: a try that ran out of time is given twice as long at the
-          // next and asks for half as much (the rest is read on in pieces of that size,
-          // see `stream`), so the log opens in the end.
+          // next, and from the second in a row asks for half as much (the rest is read
+          // on in pieces of that size, see `stream`), so the log opens in the end.
+          // Asked a second time beside the first when that is late (a read changes
+          // nothing there): the first stays out, and whichever answers is the log's
+          // start. The second has what is left of the time, and asks for the smallest
+          // piece: over a link that is only slow it must not take half of what the
+          // megabytes of the first have (the rest of the log follows in pieces).
           const patience = this.patience ?? FIRST_READ_MS;
           const began = Date.now();
-          const first = await this.guard(
-            tail(this.machine, this.slot, 0, {
-              wait: fresh ? 3 : 0,
-              max: this.catchUp, // (none said: a whole answer)
-              timeout: patience,
-            }),
-            patience + 8000,
-            'reading the log'
-          ).catch(e => {
+          const read = n => {
+            const left = Math.max(1000, patience - (Date.now() - began));
+            return this.guard(
+              tail(this.machine, this.slot, 0, {
+                wait: fresh ? 3 : 0,
+                max: n ? CATCH_UP_LEAST : this.catchUp, // (none said: a whole answer)
+                timeout: left,
+              }),
+              left + 8000,
+              'reading the log'
+            );
+          };
+          const first = await this.twice(read, READ_AGAIN_MS, 'snapshot').catch(e => {
             if (mine === this.generation && Date.now() - began >= patience) {
               this.patience = Math.min(FIRST_READ_MOST_MS, patience * 2);
-              this.catchUp = Math.max(CATCH_UP_LEAST, (this.catchUp ?? CATCH_UP) / 2);
+              this.missed();
             }
             throw e;
           });
           if (this.closed || mine !== this.generation) return;
+          this.arrived(Date.now() - began, patience);
           this.lastPollAt = Date.now();
           this.snapshotAt = Date.now();
           this.heardAt = Date.now();
@@ -872,16 +1038,22 @@ export class Session extends Deadlines {
             client,
             gen: this.gen,
             max: past ? (this.catchUp ?? CATCH_UP) : undefined,
+            past,
           }),
           (POLL_S + 34) * 1000,
           'reading the log'
         ).then(
-          result => ({ id, ...result }),
+          result => {
+            // (A piece that brought bytes: how long the link took for it.)
+            if (mine === this.generation && past && result.header.o > result.header.from)
+              this.arrived(Date.now() - began, (POLL_S + 30) * 1000);
+            return { id, ...result };
+          },
           error => {
             // It ran out of time, which a link that dropped does not: too much for this
-            // link in one answer. The next asks for half.
+            // link in one answer, where it happens twice in a row (`missed`).
             if (mine === this.generation && past && Date.now() - began >= (POLL_S + 30) * 1000)
-              this.catchUp = Math.max(CATCH_UP_LEAST, (this.catchUp ?? CATCH_UP) / 2);
+              this.missed();
             return { id, error };
           }
         )

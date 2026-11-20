@@ -29,6 +29,7 @@ STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.
 
 import base64
 import calendar
+import errno
 import fcntl
 import hashlib
 import heapq
@@ -494,6 +495,30 @@ def find_claude_in(env):
 
 
 CUT = re.compile(r"\n… \[\d+ characters cut\] …\n")
+# What stands in a long list where its middle was (see lists_cut): an item of its own.
+# (Not the words of a string's cut: the pane counts those as characters that are missing.)
+ITEMS_CUT = re.compile(r"… \[\d+ items cut\] …")
+LINE_MOST = 1 << 20  # a line of the log longer than this is written again with its long lists cut to their ends
+LIST_KEEPS = (200, 40, 8, 2)  # …to this many items at each end: the first of these under which the line fits
+
+
+def items_cut(items):
+    return any(isinstance(item, str) and ITEMS_CUT.fullmatch(item) for item in items)
+
+
+def lists_cut(value, keep):
+    """`value` with every list of more than twice `keep` items cut to its first and its
+    last `keep`, and between them an item that says how many went, as `shrink` says it of
+    a string's middle. For a line that is too long with its lists whole: a string has a
+    limit, a list had none, and an edit whose patch has 150,000 lines was one line of
+    9 MB, more than one answer to the pane holds."""
+    if isinstance(value, list):
+        if len(value) > 2 * keep + 1:
+            value = value[:keep] + ["… [%d items cut] …" % (len(value) - 2 * keep)] + value[-keep:]
+        return [lists_cut(v, keep) for v in value]
+    if isinstance(value, dict):
+        return {k: lists_cut(v, keep) for k, v in value.items()}
+    return value
 
 
 def uncut(given, whole, blobs=None):
@@ -508,6 +533,8 @@ def uncut(given, whole, blobs=None):
             out["source"] = whole["source"]
         return out
     if isinstance(given, list) and isinstance(whole, list):
+        if items_cut(given) and not items_cut(whole):
+            return whole  # the log's copy of a long list, cut to its ends (see lists_cut)
         if len(given) == len(whole):
             return [uncut(a, b, blobs) for a, b in zip(given, whole)]
         # Items came or went, so places say nothing: an item that is still the log's copy
@@ -2630,6 +2657,13 @@ class Log:
         # What it grew by beyond that is what a start-over is for.
         self.began = self.size
         self.written = time.time()  # when the last line was
+        # A line that cannot be written (a disk that is full for a moment) is dropped,
+        # and whoever wrote it goes on: the thread that reads Claude Code ended on it,
+        # for good, with nothing said.
+        self.dropped = 0  # lines dropped since one was last written: said with the next that is (see owed)
+        self.why = ""  # …and why, in the system's words
+        self.torn = False  # the log ends in the first half of a line
+        self.short = False  # lines are missing from this log: it starts over when it can (Daemon.tend_log)
 
     def next_gen(self):
         gen_path = os.path.join(os.path.dirname(self.path), "gen")
@@ -2643,8 +2677,20 @@ class Log:
         os.replace(gen_path + ".tmp", gen_path)
 
     def line(self, kind, data, limit=BIG, t=None):
-        """A line as it is written, its number still to come."""
-        line = json.dumps({"s": 0, "t": t or now_ms(), "k": kind, "d": shrink(data, self.blobs, limit)}, separators=(",", ":"), ensure_ascii=False)
+        """A line as it is written, its number still to come. One that is longer than
+        LINE_MOST is written with its long lists cut to their ends (see lists_cut), no
+        shorter than it takes."""
+        t = t or now_ms()
+        data = shrink(data, self.blobs, limit)
+        line = self.written_as(kind, data, t)
+        for keep in LIST_KEEPS:
+            if len(line) <= LINE_MOST:
+                break
+            line = self.written_as(kind, lists_cut(data, keep), t)
+        return line
+
+    def written_as(self, kind, data, t):
+        line = json.dumps({"s": 0, "t": t, "k": kind, "d": data}, separators=(",", ":"), ensure_ascii=False)
         try:
             return line.encode("utf-8")
         except UnicodeEncodeError:
@@ -2656,10 +2702,14 @@ class Log:
         at = t or now_ms()
         line = self.line(kind, data, limit, at)
         with self.lock:
+            self.owed()
             self.seq += 1
             raw = line.replace(b'{"s":0,', b'{"s":%d,' % self.seq, 1) + b"\n"
-            self.f.write(raw)
-            self.size += len(raw)
+            if self.dropped or not self.put(raw):
+                # Dropped, and counted. What the line leaves with the daemon is kept all
+                # the same (below, and by whoever called): a log that starts over says it.
+                self.dropped += 1
+                self.short = True
             self.written = time.time()
             how, name = kept(kind, data)
             if how == ANSWER:
@@ -2678,6 +2728,45 @@ class Log:
                 self.stands.pop(name, None)
                 self.stands[name] = line
         return at
+
+    def put(self, raw):
+        """Writes a line's bytes, whole, with the lock held; False where it could not
+        (and `why`). What a line that broke in its middle left is ended first, so that
+        it swallows none of the next (as at a start: see __init__). The file is written
+        as it is asked (no buffer), and such a write may take a part: it is asked again
+        for the rest."""
+        try:
+            if self.torn:
+                raw = b"\n" + raw
+            done = 0
+            while done < len(raw):
+                wrote = self.f.write(raw[done:])
+                if not wrote:
+                    raise OSError(errno.EIO, "nothing was written")
+                done += wrote
+                self.size += wrote
+                self.torn = True  # (until the line's end is written)
+            self.torn = False
+            return True
+        except OSError as e:
+            self.why = e.strerror or str(e)
+            return False
+
+    def owed(self):
+        """Says how many lines were dropped, with the lock held, as soon as the log can
+        be written again: a line of the daemon's own, which the pane shows as an error.
+        Tried before each line that is written, and by the daemon's clock while none is
+        (see Daemon.tend_log)."""
+        if not self.dropped:
+            return
+        count = self.dropped
+        text = ("The log could not be written for a moment (%s): %s missing here. They are read back when Claude next rests."
+                % (self.why, "1 line is" if count == 1 else "%d lines are" % count))
+        line = json.dumps({"s": self.seq + 1, "t": now_ms(), "k": "b", "d": {"type": "error", "text": text, "dropped": count}},
+                          separators=(",", ":"), ensure_ascii=False).encode("utf-8", "replace")
+        if self.put(line + b"\n"):
+            self.seq += 1
+            self.dropped = 0
 
     def again(self, lines, since):
         """Starts the log over with these lines (see `line`), as a daemon's start does:
@@ -2710,12 +2799,16 @@ class Log:
             self.seq = since + len(lines)
             self.size = self.began = len(raw)
             self.written = time.time()
+            # (A new file, whole: nothing is missing from it, and it ends in no half line.)
+            self.dropped, self.torn, self.short = 0, False, False
             return True
 
 
 LOCK_WAIT_S = 1.0  # a daemon tries this long for its slot's lock: readers hold it for a moment to ask
+ACCEPT_AGAIN_S = 0.2  # a socket that could not take a command is asked again after this long
 LOG_MOST = 30 * 1024 * 1024  # a log that grew by more than this starts over the next time Claude Code rests
 LOG_QUIET_S = 2.0  # …and nothing was written to it for this long: Claude Code writes its session file a moment after it speaks
+LOG_SHORT_S = 10.0  # a log that is short of lines it could not write: how long between two tries to start it over
 LOG_LEVEL_S = 20.0  # …and the session file has the last message the log has, or this long has passed
 TURN_END_S = 5.0  # a turn told to stop is given this long to end and be written
 HEARD_S = 0.5  # Claude Code at rest is given this long to say that it heard (it takes a hundredth of a second)
@@ -2935,6 +3028,7 @@ class Daemon:
         # before that starts over (see each_in).
         self.each = each_in(os.path.join(self.dir, "events.jsonl"))
         self.log = Log(os.path.join(self.dir, "events.jsonl"), os.path.join(self.dir, "blobs"))
+        self.log_tried = 0.0  # when a log short of lines was last tried to be started over (see tend_log)
         # What the daemon before this one says it left: looked at once, at the first start.
         self.left = read_json(os.path.join(self.dir, "meta.json"), {}) or {}
         self.said_unkept = False  # the pane was told that Claude Code did not keep the folder's trust
@@ -3492,12 +3586,28 @@ class Daemon:
         if not self.opts.get("at"):
             return False
         path = self.transcript(session_id)
-        ends = ends_at(path)
-        was = self.opts.setdefault("at_end", ends)
-        if ends == was:
+        if self.cut_holds(path):
             return False
+        was = self.opts["at_end"]
         self.whole()
         return went_on_from(path, was)
+
+    def cut_holds(self, path):
+        """The rule itself, for whoever reads a conversation back by its cut: the cut
+        holds while the file ends where it ended when the cut was made."""
+        ends = ends_at(path)
+        return ends == self.opts.setdefault("at_end", ends)
+
+    def read_from(self, path):
+        """The entry a conversation's file is read back from while its Claude Code runs
+        on (a log that starts over, the look at what the file has saved): the cut,
+        while it holds by a start's own rule, and None, the file's end, once it does
+        not. Read back by a cut that no longer held, what this Claude Code wrote behind
+        it without a turn (a "!" line, a compaction, a turn that never ended) was left
+        out. A copy is cut where it was cut, as at a start. The cut itself stays: a
+        start takes it out, and says so where the conversation went on elsewhere."""
+        at = self.opts.get("at")
+        return at if at and (self.opts.get("fork") or self.cut_holds(path)) else None
 
     def running(self):
         return bool(self.proc) and self.proc.poll() is None
@@ -3543,7 +3653,7 @@ class Daemon:
         it has none. Asked when Claude Code says that it could not save all of the
         conversation, which it says as it leaves: the file is as it stays."""
         path = self.transcript(self.session_id) if self.session_id else None
-        entries = read_history(path, limit=1, leaf=self.opts.get("at"))[0] if path else []
+        entries = read_history(path, limit=1, leaf=self.read_from(path))[0] if path else []
         return entries[-1].get("uuid") if entries else None
 
     # -- answers to the daemon's own requests (each named where its request is sent) ----------
@@ -3814,7 +3924,7 @@ class Daemon:
 
         put("b", {"type": "bridge", "version": VERSION, "pid": os.getpid(), "cwd": self.cwd, "again": self.log.size})
         after = self.behind()
-        self.replay_history(self.session_id, self.opts.get("at"), put, after)
+        self.replay_history(self.session_id, self.read_from(path), put, after)
         # What stands and whose message was not among those read back (the file has the
         # last six hundred) is said behind them: it still holds. (A turn's end without
         # its message has no row to stand behind.)
@@ -3857,6 +3967,29 @@ class Daemon:
         except Exception:
             pass
         return True
+
+    def tend_log(self):
+        """The main loop's look at the log, once a second. A log that grew long starts
+        over when Claude Code next rests (see log_over). So does one that is short of
+        lines it could not write: read back from the conversation's file it is whole
+        again (a turn's end that was dropped left the pane at "working" for good). First
+        it is said what is missing, where no other line came to say it with; and a
+        start-over that did not come about for such a log is tried again only after a
+        while (each try reads the session's file, and a disk that is still full fails
+        every one)."""
+        log = self.log
+        if log.dropped:
+            with log.lock:
+                log.owed()
+        short = log.short and not log.dropped and time.time() - self.log_tried >= LOG_SHORT_S
+        if short or log.size - log.began > LOG_MOST:
+            over = False
+            try:
+                over = self.log_over()
+            except Exception as e:
+                self.say("the log could not be started over: %r" % (e,))
+            if short and not over:
+                self.log_tried = time.time()
 
     def replay_agents(self, path, entries, put):
         """An agent's steps are not in the session's file either (only its call and its
@@ -3987,12 +4120,21 @@ class Daemon:
         if not self.pending and self.state == "requires_action":
             self.state = "running"
 
+    def unsaid(self, e):
+        """A note of one of the two threads that read Claude Code failed. They go on
+        whatever becomes of a note: one that raised ended the thread, the pipe closed
+        under Claude Code, and nothing said so."""
+        self.say("a note could not be written: %r" % (e,))
+
     def read_stderr(self, proc):
         err = io.BufferedReader(proc.stderr, 1 << 14)
         for raw in iter(err.readline, b""):
             text = raw.decode("utf-8", "replace").rstrip()
             if text:
-                self.note("stderr", text=text[:4000])
+                try:
+                    self.note("stderr", text=text[:4000])
+                except Exception as e:
+                    self.unsaid(e)
 
     def read_stdout(self, proc):
         out = io.BufferedReader(proc.stdout, 1 << 16)
@@ -4003,14 +4145,20 @@ class Daemon:
             try:
                 msg = json.loads(line)
             except Exception:
-                self.note("stdout", text=line.decode("utf-8", "replace")[:4000])
+                try:
+                    self.note("stdout", text=line.decode("utf-8", "replace")[:4000])
+                except Exception as e:
+                    self.unsaid(e)
                 continue
             try:
                 self.on_message(msg)
             except Shut:
                 pass  # what it made the daemon ask next has nowhere to go: Claude Code is being ended
             except Exception as e:
-                self.note("error", text="a message from Claude Code could not be read (%r); the rest goes on" % (e,))
+                try:
+                    self.note("error", text="a message from Claude Code could not be read (%r); the rest goes on" % (e,))
+                except Exception as unsaid:
+                    self.unsaid(unsaid)
         code = proc.wait()
         self.flush_deltas()
         if proc is self.proc:
@@ -4975,14 +5123,31 @@ class Daemon:
         return now - self.last_read
 
     def serve_socket(self, server):
+        """Takes the commands that come to the socket, each on a thread of its own, for
+        as long as the daemon lives. An error of `accept` (the process out of file
+        numbers or of memory for a moment) ended this loop, and so did a thread that
+        could not be started: the daemon lived on, deaf to every message, Stop and
+        answer to a card, and nothing replaced it. It goes on after a moment; the
+        caller that got no thread is let go."""
         while not self.stopping:
             try:
                 conn, _ = server.accept()
             except socket.timeout:
                 continue
             except OSError:
-                break
-            threading.Thread(target=self.serve_one, args=(conn,), daemon=True).start()
+                if self.stopping:
+                    break  # (the socket was closed: the daemon ends)
+                time.sleep(ACCEPT_AGAIN_S)
+                continue
+            try:
+                threading.Thread(target=self.serve_one, args=(conn,), daemon=True).start()
+            except Exception as e:
+                self.say("a command could not be taken: %r" % (e,))
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                time.sleep(ACCEPT_AGAIN_S)
 
     def from_claude(self, conn):
         """Whether the process on the other end was started by this session's Claude Code
@@ -5156,11 +5321,7 @@ class Daemon:
                 break
             if self.adopts:
                 self.reap()
-            if self.log.size - self.log.began > LOG_MOST:
-                try:
-                    self.log_over()
-                except Exception as e:
-                    self.say("the log could not be started over: %r" % (e,))
+            self.tend_log()
             quiet = self.unread_for(time.time())
             if should_reap(quiet, self.state, self.pending, self.background, self.wakes.scheduled, self.detached_at):
                 self.note("reaped", quiet_s=int(quiet), background=self.background, scheduled=self.wakes.scheduled)

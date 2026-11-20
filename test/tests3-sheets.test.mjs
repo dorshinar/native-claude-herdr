@@ -95,16 +95,25 @@ test("tasks: an agent's open entry asks Claude Code for nothing, however long it
   assert.equal(asked(far).length, 1);
 });
 
-test("tasks: a command's output is read each second while it runs, once more after it ended, and then no more", async () => {
+test("tasks: a command's output is read while it runs (a second on, then less often while it stands), once more after it ended, and then no more", async () => {
   const far = farSide({ control: OUTPUT });
   const { v, cx } = await realPane();
   v.session.state = work();
   v.openTasks(cx, 'sh1');
   await cx.settle();
   assert.equal(asked(far).length, 1, 'read when it opens');
-  await tick(v, cx);
-  await tick(v, cx);
-  assert.equal(asked(far).length, 3, 'and each second while it runs');
+  // (The sheet's clock ticks once a second.)
+  const second = async () => {
+    globalThis.__held.now += 1000;
+    await tick(v, cx);
+  };
+  await second();
+  assert.equal(asked(far).length, 2, 'and a second on, while it runs');
+  // It brought what the read before it had: the next is two seconds on.
+  await second();
+  assert.equal(asked(far).length, 2);
+  await second();
+  assert.equal(asked(far).length, 3);
   // It ends: nothing lists it as running any more.
   v.session.state.background = [];
   v.session.state.tasks.get('sh1').status = 'completed';

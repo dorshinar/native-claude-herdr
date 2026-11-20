@@ -904,13 +904,27 @@ function textRow(v, row) {
 
 // -- the person's message -----------------------------------------------------------------------
 
+// Whether a row of the person's is a command's line, drawn in the code's font: a "!"
+// line that ran (`bash`), a command Claude Code carried out (`slash`), and "/name" of a
+// command it has (a skill's, or one on its way that the log has not named yet; any "/"
+// line while its list is not known). A message is none, whatever it begins with: one
+// that began with "!" went as a message for the files with it or the paste it was, and
+// "/tmp/x is broken" names no command. (Both were drawn as a shell line.)
+function commandLine(v, row) {
+  if (row.slash || row.bash) return true;
+  const name = /^\/(\S+)/.exec(row.text ?? '')?.[1];
+  if (!name) return false;
+  const known = v.session?.state.commands ?? [];
+  return !known.length || known.some(command => command.name === name);
+}
+
 export function userBubble(v, row, { pending, queued } = {}) {
   const t = v.t;
   const tell = toPane(v);
   // A long message (a pasted log, say) shows its head; the rest pages (`userPaged`).
   const allId = ids.userAll(v.key, row);
   const { every, long } = userLines(row, true);
-  const mono = row.slash || row.bash || /^[/!]/.test(row.text ?? '');
+  const mono = commandLine(v, row);
   const images = row.images ?? [];
   const note = pending
     ? 'Sending…'

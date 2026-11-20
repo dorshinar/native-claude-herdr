@@ -158,7 +158,10 @@ export function diffLines(row) {
           newAt = hunk.newStart + hunk.newLines - left.filter(l => l[0] !== '-' && l[0] !== '\\').length;
           continue;
         }
-        const text = raw.slice(1);
+        // One line whatever it holds: the log's copy of a very long line has two line
+        // breaks around the words that say how much of it went (bridge.py `shrink`), and
+        // every reader of these lines takes each for one (transcript.js `diffRuns`, find).
+        const text = raw.slice(1).replace(/\n/g, ' ');
         if (mark === '+')
           lines.push({ type: 'add', text, old: null, new: newAt++ });
         else if (mark === '-')

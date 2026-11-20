@@ -1463,7 +1463,9 @@ function workflowBody(v, groups, id) {
 
 // The lines of a diff as coloured runs: the code's own colours, a gap as "⋯".
 export function diffRuns(shown, lang) {
-  const colored = highlight(shown.map(l => l.text).join('\n'), lang);
+  // (Read back by its place, so each line is given as one: a line break inside a line
+  // would put the words of every line after it beside another line's number and sign.)
+  const colored = highlight(shown.map(l => l.text.replace(/\n/g, ' ')).join('\n'), lang);
   return shown.map((l, i) =>
     l.type === 'gap' ? [['⋯', 'comment']] : (colored[i] ?? [])
   );

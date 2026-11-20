@@ -241,9 +241,9 @@ const TASK_KINDS = {
 
 // What the tasks sheet keeps while the pane lives (its `kept`, made when it first opens):
 // the task that is unfolded, what was read of each task's output
-// ({ text, total, truncated, live, error, at }), and whether the view goes after the
-// newest step of a running agent (`follow`). By the pane, not by the open sheet: a read
-// may come back after the sheet closed.
+// ({ text, total, truncated, live, error, at, asked, still }), and whether the view goes
+// after the newest step of a running agent (`follow`). By the pane, not by the open
+// sheet: a read may come back after the sheet closed.
 function tasksKept(v) {
   const kept = v.kept.tasks;
   kept.out ??= new Map();
@@ -271,7 +271,19 @@ const stepsOf = entry => (entry?.kind === 'local_agent' && entry.row) || null;
 const READ = new Set(['local_bash', 'monitor']);
 const hasOutput = task => READ.has(task?.kind);
 
+// How long after one read of a running task's output the next is asked for: a second
+// after one that brought something else than the one before it, then two, then four
+// while the output stands. Each read is a process on Claude's machine and a request to
+// Claude Code: a command that waits for an hour was asked 3,600 times.
+const READ_AFTER = [1000, 2000, 4000];
+// (The sheet's clock ticks once a second, a little early or late.)
+const readDue = (out, now = Date.now()) =>
+  now - out.asked >= READ_AFTER[Math.min(out.still ?? 0, READ_AFTER.length - 1)] - 500;
+
 // The end of a shell task's output; an agent's steps and report are already in the state.
+// A frame is asked for when the read brought something else than the one before it (it
+// asked for one after every read: the pane's whole drawing each second for output that
+// stood still).
 async function readTask(v, id, cx) {
   const kept = tasksKept(v);
   // (As the list has it: what runs in the background is listed by Claude Code's own
@@ -281,19 +293,30 @@ async function readTask(v, id, cx) {
   if (!hasOutput(task) || kept.reading === id) return;
   kept.reading = id;
   const live = taskLive(v, id);
-  // Read while the sheet is open, once a second: never a reason to start Claude Code.
+  const asked = Date.now();
+  // Read while the sheet is open: never a reason to start Claude Code.
   const got = await v.session.ask({ subtype: 'get_task_output', task_id: id }, { wait: 10 });
-  if (got.ok)
-    kept.out.set(id, {
-      text: got.data.output ?? '',
-      total: got.data.total_bytes ?? 0,
-      truncated: Boolean(got.data.truncated),
-      live,
-      at: Date.now(),
-    });
-  else if (!kept.out.get(id)?.text) kept.out.set(id, { error: whyNot(got), at: Date.now() });
+  const had = kept.out.get(id);
+  const now = got.ok
+    ? {
+        text: got.data.output ?? '',
+        total: got.data.total_bytes ?? 0,
+        truncated: Boolean(got.data.truncated),
+      }
+    : had?.text
+      ? null // (what was read before stays: an answer that failed takes nothing away)
+      : { error: whyNot(got) };
+  const same =
+    !now ||
+    (Boolean(had) &&
+      had.text === now.text &&
+      had.total === now.total &&
+      Boolean(had.truncated) === Boolean(now.truncated) &&
+      had.error === now.error);
+  // `still`: how many reads in a row brought nothing new.
+  kept.out.set(id, { ...(now ?? had), live, at: Date.now(), asked, still: same ? (had?.still ?? 0) + 1 : 0 });
   kept.reading = null;
-  cx.notify();
+  if (!same) cx.notify();
 }
 
 // The agent's id, which names its own file on Claude's machine: its task's, or what the
@@ -426,15 +449,17 @@ function tendClocks(v, cx, list) {
 // The sheet follows the output of the task it shows, and its clocks, each second while an
 // entry it lists runs (`tendClocks`). (It asked for a frame at every tick: sixty frames in
 // an idle minute with nothing running; then for one each second while something ran.) A
-// read draws what it brought by itself.
+// read draws what it brought by itself, when that is something new.
 function tasksTick(v, cx) {
   const kept = tasksKept(v);
   const { list } = tasksShown(v.session.state);
   const open = openEntry(v, list);
   const id = open?.id;
   const out = id ? kept.out.get(id) : null;
-  // One read after the task ended brings its last lines.
-  if (hasOutput(open) && (taskLive(v, id) || !out || out.live))
+  const live = taskLive(v, id);
+  // While it runs, as often as its output moves (`readDue`). One read after the task
+  // ended brings its last lines, at once.
+  if (hasOutput(open) && (!out || (live ? readDue(out) : out.live)))
     cx.spawn(async cx => readTask(v, id, cx));
   // (An agent's entry that the sheet found open as it opened.)
   if (stepsDue(v, open)) readSteps(v, cx);

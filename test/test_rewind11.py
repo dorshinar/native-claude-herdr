@@ -3,8 +3,10 @@ Run: python3 -m unittest discover -s test -p 'test_rewind11.py'
 """
 import json
 import os
+import socket
 import tempfile
 import unittest
+from unittest import mock
 
 import test_bridge as tb
 import test_daemon7 as t7
@@ -392,3 +394,90 @@ class WhatARunningTurnTakesIn(unittest.TestCase):
                                 "message": {"role": "user", "content": news(1)}}) + "\n")
         self.assertTrue(tb.until(lambda: [e for e in tb.log_of(d) if e["d"].get("from_file")], 3))
         self.assertEqual([e["d"]["uuid"] for e in tb.log_of(d) if e["d"].get("from_file")], ["n1"])
+
+
+def ensure_beside(slot, left, ends_after=3, silent=False, pid=4242, **args):
+    """`ensure` on a slot whose daemon is on its way out: its state file says `left`, its
+    process is there for `ends_after` more looks (None: it stays). `silent`: its socket
+    is gone already. The answer, what the daemon was told, the signals sent, and how
+    often the slot was looked at."""
+    folder = bridge.slot_dir(slot)
+    os.makedirs(folder, exist_ok=True)
+    bridge.write_json(os.path.join(folder, "meta.json"), left)
+    with open(os.path.join(folder, "events.jsonl"), "w") as f:
+        f.write(json.dumps({"s": 1, "t": 1, "k": "b", "d": {"type": "spawn"}}) + "\n")  # (written a moment ago)
+    told, signals, looks = [], [], [0]
+
+    def daemon_pid(_slot):
+        looks[0] += 1
+        return pid if ends_after is None or looks[0] <= ends_after else None
+
+    def talk(_slot, cmd, timeout=130):
+        told.append(cmd["op"])
+        if silent:
+            raise socket.timeout("timed out")
+        return {"ok": True, "meta": left}
+
+    with mock.patch.object(bridge, "daemon_pid", daemon_pid), mock.patch.object(bridge, "talk", talk), \
+            mock.patch.object(bridge, "is_daemon", lambda number, _slot: number == pid), mock.patch.object(bridge, "is_stopped", lambda number: False), \
+            mock.patch.object(bridge.time, "sleep", lambda seconds: None), \
+            mock.patch.object(bridge.os, "kill", lambda number, sig: signals.append((number, sig))):
+        reply = tb.said(bridge.cmd_ensure, slot, dict({"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")}, **args))
+    return reply, told, signals, looks[0]
+
+
+class TwoWhoAskAtOnce(unittest.TestCase):
+    """6P8: `ensure` has no lock of its own. One asking has a daemon end to put this
+    build's in its place, and says how to start it. Another beside it (a second pane of
+    the slot, a pane's own second asking) met that daemon on its way out and answered
+    about it: nothing started, it gives no answer, it rests. A moment later that was
+    untrue, and the pane that got it read a log that had ended and showed the
+    conversation asleep. A daemon says in its state file that it is ending, before it
+    answers whoever told it to, and whether for another: who finds it so waits for its
+    end and says what the first says."""
+
+    THIS = os.path.abspath(bridge.__file__)
+
+    def going(self, **more_keys):
+        return dict({"state": "idle", "session_id": "S", "pid": 4242, "file": self.THIS, "stopping": True}, **more_keys)
+
+    def test_a_daemon_that_ends_for_another_is_waited_for_and_the_next_is_started(self):
+        for n, how in enumerate(({}, {"silent": True}, {"replace": True}, {"wake": True})):
+            reply, told, signals, looks = ensure_beside("r11p8a%d" % n, self.going(replaced=True), **how)
+            self.assertEqual((reply.get("name"), "serve" in reply["start"]["argv"], told, signals), ("mc-r11p8a%d" % n, True, [], []), how)
+            self.assertGreaterEqual(looks, 4, how)  # (until it was gone)
+
+    def test_one_that_was_put_to_sleep_is_waited_for_and_nothing_is_started_by_a_pane_that_only_opens(self):
+        for n, how in enumerate(({}, {"silent": True}, {"replace": True})):
+            reply, told, signals, looks = ensure_beside("r11p8b%d" % n, self.going(), **how)
+            self.assertEqual((reply, told, signals), ({"started": False, "gone": True}, [], []), how)
+            self.assertGreaterEqual(looks, 4, how)
+        # The person's own word starts it.
+        reply, told, signals, _ = ensure_beside("r11p8b9", self.going(), wake=True)
+        self.assertEqual(("serve" in reply["start"]["argv"], told, signals), (True, [], []))
+
+    def test_a_state_file_that_is_not_that_daemon_s_says_nothing_of_it(self):
+        # (A daemon that has just started, over the file the one before left; one of a build that named no process.)
+        for n, left in enumerate((self.going(replaced=True, pid=77), {"state": "idle", "session_id": "S", "file": self.THIS, "stopping": True})):
+            reply, told, signals, _ = ensure_beside("r11p8c%d" % n, left, ends_after=None)
+            self.assertEqual((reply, told, signals), ({"started": False, "meta": left, "stale": False}, ["status"], []), left)
+
+    def test_a_daemon_told_to_stop_for_another_says_so_before_it_answers(self):
+        d, _claude = tb.running("r11p8d")
+        d.state = "idle"
+        self.assertNotIn("replaced", d.meta())
+        self.assertEqual(d.handle({"op": "stop", "resting": True}), {"ok": True})
+        left = bridge.read_json(os.path.join(d.dir, "meta.json"))
+        self.assertEqual((left.get("stopping"), left.get("replaced"), left.get("pid")), (True, True, os.getpid()))
+        # One that is put to sleep, or stopped by the person, ends for nobody.
+        other, _claude = tb.running("r11p8e")
+        other.state = "idle"
+        self.assertEqual(other.handle({"op": "stop"}), {"ok": True})
+        left = bridge.read_json(os.path.join(other.dir, "meta.json"))
+        self.assertEqual((left.get("stopping"), "replaced" in left), (True, False))
+        # And one that does not rest stays, and says nothing of the kind.
+        busy, _claude = tb.running("r11p8f")
+        busy.state = "running"
+        busy.turn = True
+        self.assertEqual(busy.handle({"op": "stop", "resting": True})["ok"], False)
+        self.assertEqual((busy.stopping, "replaced" in busy.meta()), (False, False))

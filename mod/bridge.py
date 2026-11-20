@@ -3108,6 +3108,7 @@ class Daemon:
         self.stdin_lock = threading.Lock()
         self.shut = None  # the Claude Code whose input the daemon closed, to end it
         self.not_found = None  # the entry a Claude Code said it does not have, when told to end the conversation there
+        self.replaced = False  # it ends so that this build's daemon takes its place (see `stop`, cmd_ensure)
         self.session_id = opts.get("resume") or None
         self.model = None
         self.mode = None
@@ -3249,6 +3250,8 @@ class Daemon:
             # "it went on in a terminal" (a Claude Code no terminal shows is none).
             "handed_off": self.handed_off or self.held_by,
             "stopping": self.stopping,
+            # …for another daemon to take its place: said only where it is so (see ends_for).
+            **({"replaced": True} if self.replaced else {}),
             # Where this conversation's Claude Code keeps its files, when its environment
             # names a folder: for the short commands the pane runs (see slot_env).
             "config_dir": self.ran_in(ask=False).get("CLAUDE_CONFIG_DIR") or None,
@@ -5223,6 +5226,7 @@ class Daemon:
                     if not self.rests():
                         return {"ok": False, "busy": True, "meta": self.meta()}
                     self.stopping = True
+                    self.replaced = True
                 finally:
                     self.sending.release()
             if handoff and not self.goes_to:
@@ -5820,6 +5824,16 @@ def started_with(meta, alive, given):
     return start_opts(meta, given)
 
 
+def ends_for(slot, pid):
+    """What the slot's daemon said in its state file of its own end, or None while it
+    says none: a daemon writes that it is ending before it answers whoever told it to
+    (see `stop`), and that it ends for another to take its place (`replaced`). Of that
+    process and no other: a daemon that has just started may stand over the file the
+    one before left."""
+    left = read_json(os.path.join(slot_dir(slot), "meta.json"), {}) or {}
+    return left if left.get("stopping") and left.get("pid") == pid else None
+
+
 def cmd_ensure(slot, args):
     d = slot_dir(slot)
     os.makedirs(d, exist_ok=True)
@@ -5828,12 +5842,31 @@ def cmd_ensure(slot, args):
         # A daemon is starting right now (it holds the slot, its pid is not written yet).
         print(json.dumps({"started": False, "starting": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
         return
+    # A daemon on its way out: there is nothing to say of it that holds a moment later.
+    # `ensure` has no lock of its own, and two ask at once (two panes of a slot, a
+    # pane's second asking): one has the daemon end for this build's and says how to
+    # start that; the other met the daemon as it went and answered of it (nothing
+    # started: it rests, it gives no answer), and its pane read a log that had ended
+    # and showed the conversation asleep. So its end is waited for, and then: where
+    # it ends for another, or the person asks for Claude Code, how to start the next,
+    # as the first says it (the two starts are one: by the terminal's name, and by the
+    # slot a daemon holds); where it was put to sleep, nothing, and that it is gone.
+    left = ends_for(slot, pid) if pid else None
+    if left:
+        for _ in range(100):
+            if not daemon_pid(slot):
+                break
+            time.sleep(0.1)
+        if not (left.get("replaced") or args.get("wake")):
+            print(json.dumps({"started": False, "gone": True}))
+            return
+        pid = None
     # `--replace`: asked only to have the daemon of an older build replaced, as the pane's
     # clock asks once the conversation rests. Where no daemon lives there is nothing to
     # replace, and nothing is started: asked plainly, the clock woke a conversation that
     # slept, and started Claude Code beside the terminal one had gone on in.
     replace = bool(args.get("replace"))
-    if replace and not pid:
+    if replace and not pid and not left:
         print(json.dumps({"started": False, "gone": True}))
         return
     if pid:

@@ -318,5 +318,89 @@ class ALogThatStartsOverOnANearlyFullDisk(unittest.TestCase):
         self.assertEqual((len(calls), said), (2, ["u%d" % n for n in range(50)] + ["r1"]))
 
 
+def card(rid):
+    return {"type": "control_request", "request_id": rid, "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}}
+
+
+class WhatWasDroppedAndStillMatters(unittest.TestCase):
+    """7D5: a log that is short of lines starts over, and is whole again, only while
+    Claude Code runs and rests with no question open. A question's card that was
+    dropped is the question that stays open: no pane ever showed it, and Claude waited
+    until Stop. The daemon's word that Claude Code left, dropped, was never read back
+    either: the pane said "working" with nobody there. Both are written behind the
+    line that says what is missing, while they still hold."""
+
+    def with_a_full_disk(self, slot):
+        d, claude = tb.running(slot)
+        d.log.f = disk = Full(d.log.f)
+        claude.says({"type": "system", "subtype": "session_state_changed", "state": "running"})
+        self.assertTrue(tb.until(lambda: d.state == "running"))
+        disk.full = True
+        return d, claude, disk
+
+    def since(self, d, n):
+        return [(e["d"].get("type"), e["d"].get("dropped") or e["d"].get("request_id") or e["d"].get("code")) for e in tb.log_of(d)[n:]]
+
+    def test_a_question_s_card_is_written_once_the_log_can_be(self):
+        d, claude, disk = self.with_a_full_disk("d12d5a")
+        before = len(tb.log_of(d))
+        claude.says(card("q1"))
+        self.assertTrue(tb.until(lambda: "q1" in d.pending and d.log.dropped))
+        disk.full = False
+        d.tend_log()
+        self.assertEqual(self.since(d, before), [("error", 1), ("control_request", "q1")])
+        self.assertEqual(tb.log_of(d)[-1]["d"], card("q1"))
+        numbers = [e["s"] for e in tb.log_of(d)]
+        self.assertEqual(numbers, sorted(set(numbers)))
+        # Once: the next look and the next line bring it no second time.
+        d.tend_log()
+        d.note("stderr", text="said later")
+        self.assertEqual(self.since(d, before), [("error", 1), ("control_request", "q1"), ("stderr", None)])
+
+    def test_not_one_that_was_answered_or_taken_back_meanwhile(self):
+        d, claude, disk = self.with_a_full_disk("d12d5b")
+        before = len(tb.log_of(d))
+        claude.says(card("q1"))
+        claude.says(card("q2"))
+        claude.says({"type": "control_cancel_request", "request_id": "q1"})
+        self.assertTrue(tb.until(lambda: list(d.pending) == ["q2"] and d.log.dropped == 3))
+        disk.full = False
+        d.note("stderr", text="said later")
+        self.assertEqual(self.since(d, before), [("error", 3), ("control_request", "q2"), ("stderr", None)])
+
+    def test_a_disk_that_fills_again_under_it_keeps_it_for_the_next_time(self):
+        d, claude, disk = self.with_a_full_disk("d12d5c")
+        before = len(tb.log_of(d))
+        claude.says(card("q1"))
+        self.assertTrue(tb.until(lambda: "q1" in d.pending and d.log.dropped))
+        disk.full, disk.takes = False, 10 ** 6  # room for one write more: the line that says what is missing
+        d.tend_log()
+        self.assertEqual((self.since(d, before), d.log.dropped), ([("error", 1)], 1))
+        disk.full = False
+        d.tend_log()
+        self.assertEqual(self.since(d, before), [("error", 1), ("error", 1), ("control_request", "q1")])
+
+    def test_claude_code_s_end_is(self):
+        d, claude, disk = self.with_a_full_disk("d12d5d")
+        before = len(tb.log_of(d))
+        claude.end(1)
+        self.assertTrue(tb.until(lambda: d.state == "exited" and d.log.dropped))
+        disk.full = False
+        d.tend_log()
+        self.assertEqual(self.since(d, before), [("error", 1), ("exit", 1)])
+
+    def test_not_the_end_of_one_that_was_started_again_since(self):
+        d, claude, disk = self.with_a_full_disk("d12d5e")
+        before = len(tb.log_of(d))
+        claude.end(1)
+        self.assertTrue(tb.until(lambda: d.state == "exited" and d.log.dropped))
+        self.assertTrue(d.handle({"op": "user", "text": "on", "uuid": "m1"})["ok"])
+        self.assertEqual((len(d.started), d.started[-1].poll()), (2, None))
+        disk.full = False
+        d.tend_log()
+        said = self.since(d, before)
+        self.assertEqual((said[0][0], [kind for kind, _ in said if kind == "exit"]), ("error", []))
+
+
 if __name__ == "__main__":
     unittest.main()

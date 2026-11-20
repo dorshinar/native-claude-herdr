@@ -2812,6 +2812,11 @@ class Log:
         self.why = ""  # …and why, in the system's words
         self.torn = False  # the log ends in the first half of a line
         self.short = False  # lines are missing from this log: it starts over when it can (Daemon.tend_log)
+        # The dropped lines that cannot wait for that (see LATE), as they were to be
+        # written: said behind the word on what is missing (see owed). `still`: asked of
+        # each then, whether it holds yet (the daemon's: see Daemon.still_owed).
+        self.late = []
+        self.still = None
 
     def next_gen(self):
         gen_path = os.path.join(os.path.dirname(self.path), "gen")
@@ -2866,6 +2871,8 @@ class Log:
                 # the same (below, and by whoever called): a log that starts over says it.
                 self.dropped += 1
                 self.short = True
+                if (kind, data.get("type")) in LATE:
+                    self.late.append((kind, data, line))
             self.written = time.time()
             how, name = kept(kind, data)
             if how == ANSWER:
@@ -2906,7 +2913,9 @@ class Log:
         """Says how many lines were dropped, with the lock held, as soon as the log can
         be written again: a line of the daemon's own, which the pane shows as an error.
         Tried before each line that is written, and by the daemon's clock while none is
-        (see Daemon.tend_log)."""
+        (see Daemon.tend_log). Behind it, the dropped lines that cannot wait until
+        Claude rests (see LATE), each while it still holds; one the disk has no room
+        for yet is dropped again, and comes with the next word on what is missing."""
         if not self.dropped:
             return
         count = self.dropped
@@ -2917,6 +2926,15 @@ class Log:
         if self.put(line + b"\n"):
             self.seq += 1
             self.dropped = 0
+            late, self.late = self.late, []
+            for n, (kind, data, line) in enumerate(late):
+                if self.still and not self.still(kind, data):
+                    continue
+                self.seq += 1
+                if not self.put(line.replace(b'{"s":0,', b'{"s":%d,' % self.seq, 1) + b"\n"):
+                    self.dropped += 1
+                    self.late = late[n:]
+                    break
 
     def again(self, lines, since):
         """Starts the log over with these lines (see `line`), as a daemon's start does:
@@ -2963,9 +2981,16 @@ class Log:
             self.size = self.began = len(raw)
             self.written = time.time()
             # (A new file, whole: nothing is missing from it, and it ends in no half line.)
-            self.dropped, self.torn, self.short = 0, False, False
+            self.dropped, self.torn, self.short, self.late = 0, False, False, []
             return True
 
+
+# The lines a log that dropped them says as soon as it can be written again, and not
+# only once it starts over: each is what keeps it from starting over (that takes a Claude
+# Code that runs and rests with no question open). A question's card: the question stays
+# open for as long as no pane shows it. The daemon's word that Claude Code left: nothing
+# runs that could rest, and the pane said "working".
+LATE = (("c", "control_request"), ("b", "exit"))
 
 LOCK_WAIT_S = 1.0  # a daemon tries this long for its slot's lock: readers hold it for a moment to ask
 ACCEPT_AGAIN_S = 0.2  # a socket that could not take a command is asked again after this long
@@ -3192,6 +3217,7 @@ class Daemon:
         # before that starts over (see each_in).
         self.each = each_in(os.path.join(self.dir, "events.jsonl"))
         self.log = Log(os.path.join(self.dir, "events.jsonl"), os.path.join(self.dir, "blobs"))
+        self.log.still = self.still_owed
         self.log_tried = 0.0  # when a log short of lines was last tried to be started over (see tend_log)
         # What the daemon before this one says it left: looked at once, at the first start.
         self.left = read_json(os.path.join(self.dir, "meta.json"), {}) or {}
@@ -4198,6 +4224,15 @@ class Daemon:
         except Exception:
             pass
         return True
+
+    def still_owed(self, kind, data):
+        """Whether a line the log dropped and kept (see LATE) is still to be said, now
+        that it can be: a question's card while Claude Code waits for its answer, the
+        word that Claude Code left while none was started since. (Asked with the log's
+        lock held: nothing is written here.)"""
+        if kind == "c":
+            return data.get("request_id") in self.pending
+        return self.state == "exited"
 
     def tend_log(self):
         """The main loop's look at the log, once a second. A log that grew long starts

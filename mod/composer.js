@@ -1355,6 +1355,7 @@ export class Composer {
   // A queued message that was cancelled comes back to the box.
   takeReturned(cx) {
     this.settleUnsent(cx);
+    this.v.asks.settleWords(cx);
     // Every message a Stop gave back, in the order they were typed, above what is there.
     // Taken out of the list as they are taken: "newer than the last one" would have to
     // go by the log's numbers, and those start over with every daemon.

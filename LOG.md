@@ -818,3 +818,18 @@ The tests
   "/" the message is read as text. Claude Code has a host request `rewind_conversation`
   (`allow_summarized_target`, `interrupt_if_running`, answers `prefillText`), with no
   schema in ref/protocol (pass 7's protocol lens, from the binary's strings).
+- How Claude Code 2.1.328 loads a session file (chain12: asked of the real program with
+  `--resume-session-at <uuid>` over 30 crafted files, and read in its strings). Rows are
+  `user`, `assistant`, `attachment`, `system`; `progress` rows and damaged messages (a
+  message that is no object; Claude's blank text; content that is no list, or a list with
+  nothing typed) are dropped and their children re-hung on the row before; an empty
+  content list is kept; an unknown type is no row. At a compaction the kept rows
+  (`preservedMessages.uuids`) hang behind the anchor, and what the file hangs on the
+  anchor hangs on the last kept row; a list naming a missing row keeps none. Its own
+  /compact keeps only Claude's last message (thinking and text), anchored at the
+  summary. The start point is an explicit `last-prompt` row with nothing after it; a
+  plain one wins when the last row does not descend from it (after a compaction that
+  kept rows, only if it names a user or assistant row); `leafUuid: null` with
+  `explicit` means an empty conversation. Print mode writes plain checkpoints only, with
+  each request and at the turn's end. A missing parent is bridged by time only within
+  5,000 ms (5.000 yes, 5.001 no); beyond that the conversation begins there.

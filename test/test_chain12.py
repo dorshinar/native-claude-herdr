@@ -10,6 +10,7 @@ as the daemon starts it, with `--resume-session-at <uuid>` and no message, it le
 (the cases are named beside each test: A1 … R5).
 Run: python3 -m unittest discover -s test -p 'test_chain12.py'
 """
+import base64
 import json
 import os
 import signal
@@ -287,6 +288,67 @@ class ADaemonTakenForHung(unittest.TestCase):
     def test_while_it_is_still_there_no_start_is_answered(self):
         reply, _told, signals, _looks = self.asked("c12d8b", None)
         self.assertEqual((reply, signals), ({"started": False, "ending": True, "meta": self.RESTS}, [(4242, signal.SIGTERM)]))
+
+
+class ADaemonStartedForACommand(unittest.TestCase):
+    """7C4b: /resume of another conversation, /fork and "Go back", asked of a conversation
+    that sleeps, started Claude Code twice: the daemon that was started for the command
+    started it on the slot's conversation (its history read back, whoever else had it
+    open stopped), and the command ended that one for its own. `ensure --hold` starts a
+    daemon that leaves the start to the command."""
+
+    def held(self, slot, rows=2):
+        """A slot with a conversation, asleep, and the daemon `ensure --wake --hold` starts for it, running."""
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        sid = "sess-%s-%d" % (slot, os.getpid())
+        self.path = tb.transcript(sid, cwd, [tb.said_by("user", "u1", None, "first"), tb.said_by("assistant", "a1", "u1", "one"),
+                                             tb.said_by("user", "u2", "a1", "second"), tb.said_by("assistant", "a2", "u2", "two")])
+        os.makedirs(bridge.slot_dir(slot), exist_ok=True)
+        bridge.write_json(os.path.join(bridge.slot_dir(slot), "meta.json"), {"session_id": sid, "cwd": cwd, "stopping": True, "opts": {"cwd": cwd, "resume": sid}})
+        argv = tb.said(bridge.cmd_ensure, slot, {"cwd": cwd, "wake": True, "hold": True})["start"]["argv"]
+        opts = json.loads(base64.b64decode(argv[argv.index("--opts") + 1]))
+        self.assertEqual((opts.get("hold"), opts.get("resume")), (True, sid))
+        d = tb.a_daemon(slot, **opts)
+        thread = threading.Thread(target=d.run)
+        thread.start()
+
+        def stop():
+            d.stopping = True
+            d.ending.set()
+            thread.join(20)
+
+        self.addCleanup(stop)
+        self.assertTrue(tb.until(lambda: os.path.exists(os.path.join(d.dir, "sock"))))
+        return d, sid
+
+    def spawns(self, d):
+        return [(note["resume"], tb.flag(note["argv"], "--resume-session-at"), "--fork-session" in note["argv"]) for note in tb.notes(d, "spawn")]
+
+    def test_it_starts_no_claude_code_and_the_command_that_follows_starts_it_once(self):
+        # /fork: a copy of the slot's conversation. "Go back": that conversation, cut. /resume: another one of the folder.
+        for n, (cmd, started) in enumerate((({"op": "restart", "resume": True, "fork": True, "reason": "fork"}, ("", None, True)),
+                                            ({"op": "rewind", "uuid": "u2", "conversation": True}, ("", "a1", False)),
+                                            ({"op": "restart", "resume": "-other", "reason": "resume"}, ("-other", None, False)))):
+            d, sid = self.held("c12c4b%d" % n)
+            tb.transcript(sid + "-other", d.cwd, [tb.said_by("user", "o1", None, "another conversation")])
+            if isinstance(cmd.get("resume"), str):
+                cmd = dict(cmd, resume=sid + cmd["resume"])
+            time.sleep(0.1)
+            self.assertEqual((self.spawns(d), d.started, "hold" in d.opts, "hold" in bridge.read_json(os.path.join(d.dir, "meta.json"))["opts"]), ([], [], False, False))
+            self.assertTrue(bridge.talk(d.slot, cmd, timeout=10)["ok"], cmd)
+            self.assertEqual(self.spawns(d), [(sid + started[0],) + started[1:]], cmd)
+            time.sleep(0.1)
+            self.assertEqual(len(d.started), 1)
+
+    def test_where_no_command_comes_it_starts_the_conversation_itself(self):
+        with mock.patch.object(bridge, "HOLD_S", 0.2):
+            d, sid = self.held("c12c4c")
+            self.assertEqual(self.spawns(d), [])
+            self.assertTrue(tb.until(lambda: self.spawns(d) == [(sid, None, False)]))
+        self.assertEqual(shown(d), ["first", "one", "second", "two"])
+
+    def test_a_daemon_started_without_the_word_starts_claude_code_as_ever(self):
+        self.assertNotIn("hold", started_by_ensure("c12c4d", tempfile.mkdtemp(prefix="mc-test-cwd-")))
 
 
 class ListsThePaneNeedsWhole(unittest.TestCase):

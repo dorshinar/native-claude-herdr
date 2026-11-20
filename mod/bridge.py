@@ -3457,6 +3457,7 @@ VOUCH_S = 20.0  # a Claude Code started to be told of a folder's trust is given 
 LEAVE_S = 6.0  # Claude Code, its input closed, is given this long to leave by itself
 NOT_FOUND_S = 0.5  # the stderr of a Claude Code that left is given this long to say why (see cut_refused)
 LAST_WORDS_S = 3.0  # what a Claude Code that was ended still says is waited for this long (see kill_claude)
+HOLD_S = 20.0  # a daemon started for a command waits this long for it before it starts Claude Code itself (see Daemon.held)
 
 # What is answered to a command that would start Claude Code while its daemon is ending.
 GOING = "this conversation is being put to sleep: send that again"
@@ -3711,6 +3712,7 @@ class Daemon:
         self.started_at = now_ms()
         self.stopping = False
         self.spawns = 0
+        self.hold = bool(opts.pop("hold", None))  # the first start is left to the command that follows (see held)
         self.worktree_next = opts.pop("worktree", None)  # one new conversation in a worktree
         self.ask_where = False
         self.fresh = False
@@ -3935,6 +3937,22 @@ class Daemon:
         """Claude Code's process, in the session's folder. (The tests start a stand-in here.)"""
         return subprocess.Popen(argv, cwd=self.cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, bufsize=0, start_new_session=True)
+
+    def held(self):
+        """A daemon started for a command that starts Claude Code itself (`ensure --hold`)
+        starts none of its own: started on the slot's conversation first, Claude Code
+        ran for the moment before the command ended it for another conversation, or
+        for this one cut, with the history read back and whoever else had the
+        conversation open stopped. The command comes within a second or two. Where it
+        does not come at all, or starts nothing (the pane went, the link dropped, the
+        command was refused), the conversation is started here after HOLD_S, as it
+        would have been: the person asked for it."""
+        deadline = time.time() + HOLD_S
+        while time.time() < deadline and not self.spawns and not self.stopping:
+            time.sleep(0.05)
+        with self.starting:
+            if not self.spawns and not self.stopping:
+                self.spawn(self.session_id)
 
     def spawn(self, resume, undone=None):
         """Starts Claude Code, on the conversation `resume` or on a new one, and says
@@ -6189,7 +6207,10 @@ class Daemon:
             threading.Thread(target=self.serve_socket, args=(server,), daemon=True).start()
             threading.Thread(target=tidy_state, args=(self.slot,), daemon=True).start()
             threading.Thread(target=self.watch_file, daemon=True).start()
-            self.spawn(self.session_id)
+            if self.hold:
+                threading.Thread(target=self.held, daemon=True).start()
+            else:
+                self.spawn(self.session_id)
         while not self.stopping:
             self.ending.wait(1.0)
             if self.stopping:
@@ -6767,6 +6788,13 @@ def cmd_ensure(slot, args):
         opts["resume"] = args["resume"]
     if args.get("resume"):
         opts["resume_prop"] = args["resume"]
+    # `--hold`: the daemon is started for a command that follows at once and starts
+    # Claude Code itself, on another conversation or on this one cut (/resume, /fork,
+    # "Go back" of a conversation that sleeps): it leaves the start to that command
+    # (see Daemon.held). The word is for that one daemon, and is kept nowhere.
+    opts.pop("hold", None)
+    if args.get("hold"):
+        opts["hold"] = True
     if not args.get("spawn"):
         # The caller starts it as an hc terminal: a process started from a remote exec is
         # ended with it, and a terminal is what herdr-core keeps alive.

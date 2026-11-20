@@ -43,6 +43,8 @@ const STATES = [
 //   wake     a start of the conversation, then the command
 //   back     the conversation is taken back from its terminal, then the command
 //   fresh    a start on a new conversation, then the command
+//   hold     a daemon that starts no Claude Code by itself, then the command, which
+//            starts it
 //   refuse   a line that says where the conversation is
 //   again    a line that asks for the same again (it went to a terminal under the command)
 // A daemon that is started starts Claude Code on the conversation: a command that asks
@@ -51,13 +53,20 @@ const STATES = [
 const OWN = 'send send replace back wake back wake again';
 const STARTS = 'send send replace send wake refuse wake refuse';
 const NEEDS = 'send send send send wake refuse wake refuse';
-const ELSE = 'send send replace replace wake wake wake wake';
+// 7C4b. /resume of another conversation and /fork: the daemon that is started for them
+// leaves the start to them (`ensure --hold`). They were rows of
+// 'send send replace replace wake wake wake wake': Claude Code was started on the
+// conversation the slot had, and ended a moment later for the other one, or the copy.
+const ELSE = 'send send hold hold hold hold hold hold';
+// …and "Go back" in the conversation alone, which was a row of STARTS: started whole,
+// and ended at once to be started cut.
+const BACK = 'send send hold send hold refuse hold refuse';
 // 7C4. A new conversation was a row of ELSE: the conversation the slot had was started
 // first (its history read back, whoever else had it open stopped), and ended a moment
 // later for the new one: Claude Code started twice. It needs nothing of that one.
 // /resume, /fork and "Go back" do (the daemon looks the other one up, copies this one,
 // finds the message in it), and a daemon started on a new conversation has forgotten
-// it: they stay as they were until a daemon can be started without starting Claude Code.
+// it: theirs is a daemon started without starting Claude Code (ELSE, BACK).
 const NEW = 'send send fresh fresh fresh fresh fresh fresh';
 const ASKS = 'send send send send wake send wake send';
 const NEVER = 'send send send send send send send send';
@@ -109,7 +118,7 @@ const COMMANDS = {
   ],
   'Go back': [
     'rewind',
-    STARTS,
+    BACK,
     s =>
       s.send(
         {
@@ -118,6 +127,37 @@ const COMMANDS = {
           code: false,
           conversation: true,
           fork: false,
+        },
+        90000
+      ),
+  ],
+  // (Claude Code puts the files back: one is started for that, and then the cut one.)
+  'Go back, the files too': [
+    'rewind',
+    STARTS,
+    s =>
+      s.send(
+        {
+          op: 'rewind',
+          uuid: 'u',
+          code: true,
+          conversation: true,
+          fork: false,
+        },
+        90000
+      ),
+  ],
+  'Fork from here': [
+    'rewind',
+    BACK,
+    s =>
+      s.send(
+        {
+          op: 'rewind',
+          uuid: 'u',
+          code: false,
+          conversation: true,
+          fork: true,
         },
         90000
       ),
@@ -329,6 +369,8 @@ function asks(word, state, op, does, knows) {
       return [...first, ...start('')];
     case 'fresh':
       return [...first, ...start(' --fresh')];
+    case 'hold':
+      return [...first, ...start(' --hold')];
     default:
       throw new Error(`no such word: ${word}`);
   }
@@ -360,7 +402,7 @@ for (const [at, state] of STATES.entries())
         ended: daemon === 'gone',
       };
       if (!knows) assert.equal(route(...got.handed, stands), word, where);
-      const starts = ['replace', 'wake', 'back', 'fresh'].includes(word);
+      const starts = ['replace', 'wake', 'back', 'fresh', 'hold'].includes(word);
       assert.equal(got.runs, starts ? 1 : 0, `${where}: daemons started`);
       if (word === 'refuse')
         assert.match(got.came.error, /is in a terminal: a message here/, where);

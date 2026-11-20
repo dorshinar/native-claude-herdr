@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, realPane, settled } from './stubs/pane.mjs';
+import { holdClock, looked, realPane, settled } from './stubs/pane.mjs';
 
 holdClock();
 
@@ -39,6 +39,7 @@ async function twoTasks() {
     return exec(program, args, options);
   };
   const { v, cx } = await realPane({ fixture: 'background.jsonl' });
+  looked(v);
   const s = v.session.state;
   const shell = [...s.tasks.values()].find(task => task.kind === 'local_bash');
   Object.assign(shell, {

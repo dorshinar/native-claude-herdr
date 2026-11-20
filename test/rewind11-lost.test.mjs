@@ -89,9 +89,9 @@ test('a later piece that the app dropped is asked for again after six seconds, p
     phases(s, began).join(' > ')
   );
   more(open[1], 2);
-  // (The first's megabytes are worth a moment's wait; it never comes.)
-  const waited = await seconds(s, cx, 5, () => open.length === 3);
-  assert.ok(waited !== null && waited <= 2, `taken after ${waited} s`);
+  // (It came in no time: over such a link the megabytes of the first would be here
+  // long since. The first is not waited for: 7P1, test/link12-slow.test.mjs.)
+  await until('the next piece is asked for', () => open.length === 3);
   assert.deepEqual([s.state.seq, s.link, s.error], [2, 'live', null]);
   // What follows is read by a new client, as large as before: one miss halves nothing.
   assert.deepEqual([open[2].max, s.catchUp], [4000000, null]);
@@ -108,14 +108,16 @@ test('a later piece that the app dropped is asked for again after six seconds, p
 test('over a link too slow for the piece it gets smaller, until a piece arrives before it is asked for twice', async () => {
   const { open, s, cx } = await readingOn();
   const firsts = () => open.filter(read => read.client);
-  // Each piece comes by its second asking: the first is still on its way.
+  // Each piece comes by its second asking: the first is still on its way, past the time
+  // its megabytes can take by what the small piece took (7P1: a second here, so 24 s
+  // for 4 MB, 12 s for two, and one megabyte is overdue already).
   const bySecond = async n => {
     const asked = open.length;
     assert.equal(await seconds(s, cx, 10, () => open.length === asked + 1), 6);
     assert.equal(open.at(-1).client, null);
     more(open.at(-1), n);
     assert.notEqual(
-      await seconds(s, cx, 5, () => open.length === asked + 2),
+      await seconds(s, cx, 30, () => open.length === asked + 2),
       null
     );
   };
@@ -146,7 +148,8 @@ test('over a link too slow for the piece it gets smaller, until a piece arrives 
 test('a first asking that is only a moment behind the second is the one taken: its megabytes are not asked for again', async () => {
   const { open, s, cx } = await readingOn();
   await seconds(s, cx, 6, () => open.length === 2);
-  more(open[1], 2); // (a quarter megabyte: here in no time)
+  cx.elapse(500);
+  more(open[1], 2); // (a quarter megabyte in half a second: 4 MB take 12 s by that)
   await settled();
   assert.equal(s.state.seq, 1, 'not taken at once');
   // The first's answer, with more in it, comes within the second.

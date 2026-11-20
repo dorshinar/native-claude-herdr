@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { REFUSED, farSide } from './stubs/far.mjs';
-import { holdClock, realPane } from './stubs/pane.mjs';
+import { holdClock, looked, realPane } from './stubs/pane.mjs';
 import { click, texts, theme } from './stubs/tree.mjs';
 
 holdClock();
@@ -174,7 +174,8 @@ test("a command and a Monitor's task offer Output and are read, also where the l
   click(sheetView(v, theme), `${v.key}-task-out-1`, cx);
   await cx.settle();
   assert.ok(said(v).includes('output of mon1'), said(v).join(' | '));
-  // Read again a second on, while it runs.
+  // Read again a second on, while it runs and somebody looks.
+  looked(v);
   const before = reads(far).length;
   globalThis.__held.now += 1000;
   await tick(v, cx);

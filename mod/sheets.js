@@ -241,9 +241,10 @@ const TASK_KINDS = {
 
 // What the tasks sheet keeps while the pane lives (its `kept`, made when it first opens):
 // the task that is unfolded, what was read of each task's output
-// ({ text, total, truncated, live, error, at, asked, still }), and whether the view goes
-// after the newest step of a running agent (`follow`). By the pane, not by the open
-// sheet: a read may come back after the sheet closed.
+// ({ text, total, truncated, live, error, at, asked, still }), when the pane last asked
+// to be drawn for a read that was due (`drawAsked`), and whether the view goes after the
+// newest step of a running agent (`follow`). By the pane, not by the open sheet: a read
+// may come back after the sheet closed.
 function tasksKept(v) {
   const kept = v.kept.tasks;
   kept.out ??= new Map();
@@ -276,13 +277,34 @@ const READ = new Set(['local_bash', 'monitor']);
 const hasOutput = task => READ.has(task?.kind);
 
 // How long after one read of a running task's output the next is asked for: a second
-// after one that brought something else than the one before it, then two, then four
-// while the output stands. Each read is a process on Claude's machine and a request to
-// Claude Code: a command that waits for an hour was asked 3,600 times.
-const READ_AFTER = [1000, 2000, 4000];
+// after one that brought something else than the one before it, then twice as long each
+// time while the output stands, up to half a minute. Each read is a process on Claude's
+// machine and a request to Claude Code: a command that waits for an hour was asked
+// 3,600 times, and then 900 (every four seconds, for as long as the sheet stayed open).
+const READ_AFTER = [1000, 2000, 4000, 8000, 16000, 30000];
 // (The sheet's clock ticks once a second, a little early or late.)
 const readDue = (out, now = Date.now()) =>
   now - out.asked >= READ_AFTER[Math.min(out.still ?? 0, READ_AFTER.length - 1)] - 500;
+// How often a pane with a read due asks to be drawn again, while it is not looked at.
+const DRAW_AFTER = 5000;
+
+// Whether the pane is looked at, for a read of `out` that is due (main.js `looking`:
+// drawn a moment ago, in the window in front). Nobody is shown what a pane out of view
+// reads: an Output sheet left open in a tab that was not shown went on asking, a process
+// on Claude's machine every few seconds for hours. A pane that rests is not drawn either,
+// in view or not, so it asks to be (one out of view is not), and knows at the next tick,
+// as the pane does for a conversation that sleeps (main.js `lookAgain`); looked at again,
+// the read that was due goes out at once.
+function seen(v, kept, out, cx) {
+  if (v.looking()) return true;
+  const now = Date.now();
+  const asked = kept.drawAsked ?? 0;
+  if (asked < out.asked || now - asked >= DRAW_AFTER) {
+    kept.drawAsked = now;
+    cx.notify();
+  }
+  return false;
+}
 
 // The end of a shell task's output; an agent's steps and report are already in the state.
 // A frame is asked for when the read brought something else than the one before it (it
@@ -461,9 +483,9 @@ function tasksTick(v, cx) {
   const id = open?.id;
   const out = id ? kept.out.get(id) : null;
   const live = taskLive(v, id);
-  // While it runs, as often as its output moves (`readDue`). One read after the task
-  // ended brings its last lines, at once.
-  if (hasOutput(open) && (!out || (live ? readDue(out) : out.live)))
+  // While it runs, as often as its output moves (`readDue`), and only while somebody
+  // looks (`seen`). One read after the task ended brings its last lines, at once.
+  if (hasOutput(open) && (!out || (live ? readDue(out) && seen(v, kept, out, cx) : out.live)))
     cx.spawn(async cx => readTask(v, id, cx));
   // (An agent's entry that the sheet found open as it opened.)
   if (stepsDue(v, open)) readSteps(v, cx);

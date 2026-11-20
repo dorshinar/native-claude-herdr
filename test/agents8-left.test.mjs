@@ -127,6 +127,9 @@ test('6A3: what a dropped call left behind (a long request to herdr-core, a long
     writeFileSync(join(folder, 'blob-0123.png.89abcdef.part'), 'half');
     aged('blob-0123.png.89abcdef.part', 30);
     // And the same three again, written a moment ago: calls that may still be out.
+    // (A minute on: until then the helper that is on its way is the one an asking waits
+    // for, and nothing is written for it again: transport.js `underWay`.)
+    clock.now += MINUTE;
     await leave(4 + others.length + 2 + 4);
     const young = names().filter(
       name => !left.includes(name) && /^(core|command)-.*json$|part$/.test(name)

@@ -280,6 +280,15 @@ export function stood(v) {
   return v;
 }
 
+// The pane is looked at from here on, whatever is drawn (main.js `looking` goes by when
+// the pane was last drawn, and a test that lets time pass draws nothing): for a test of
+// what the pane does only while somebody looks, as an Output sheet's reads of a running
+// command are (sheets.js `seen`; test/link12-output.test.mjs is about who looks).
+export function looked(v) {
+  v.looking = () => true;
+  return v;
+}
+
 // Turns of the event loop until `holds()`; fails, naming `what`, when it never does.
 export async function until(what, holds) {
   for (let turn = 0; turn < 300; turn += 1) {

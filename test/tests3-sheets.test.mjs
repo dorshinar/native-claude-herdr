@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, realPane } from './stubs/pane.mjs';
+import { holdClock, looked, realPane } from './stubs/pane.mjs';
 import { ANSWERS, BRIDGE, OPS } from './stubs/sheet-data.mjs';
 import { click, elements, texts, theme } from './stubs/tree.mjs';
 
@@ -98,6 +98,7 @@ test("tasks: an agent's open entry asks Claude Code for nothing, however long it
 test("tasks: a command's output is read while it runs (a second on, then less often while it stands), once more after it ended, and then no more", async () => {
   const far = farSide({ control: OUTPUT });
   const { v, cx } = await realPane();
+  looked(v);
   v.session.state = work();
   v.openTasks(cx, 'sh1');
   await cx.settle();

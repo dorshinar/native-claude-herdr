@@ -93,8 +93,12 @@ export const unmention = text =>
     if (end > 1) return `\`${word.slice(0, end)}\`${word.slice(end)}`;
     // `@"` with no name after it (a blank follows): for Claude Code it opens a name in
     // quotation marks, which it reads on to the next such mark, over blanks and "@"s
-    // (`@" ~/.ssh/key#@"` named the file). The whole word goes in backticks.
-    return word[1] === '"' ? `\`${word}\`` : word;
+    // (`@" ~/.ssh/key#@"` named the file). And an "@" with only marks after it where
+    // the word goes on (`@,@~/.ssh/key`: this piece ends at the second "@", but Claude
+    // Code reads the word whole and named `,@~/.ssh/key`). Either goes in backticks;
+    // `@,` and `@.` before a blank name nothing and stay as they are.
+    const goesOn = /\S/.test(all[at + word.length] ?? ' ');
+    return word[1] === '"' || (word.length > 1 && goesOn) ? `\`${word}\`` : word;
   });
 
 // Whether a text to quote names a file that way: the pane says that none is attached.

@@ -35,6 +35,32 @@ test('a quotation mark opened after "@" and before a blank names nothing once qu
   }
 });
 
+// 7S1: an "@" with only marks after it, where the word goes on with another "@": the
+// piece the pane looks at ends there, but Claude Code reads the word whole.
+test('a word that goes on with a second "@" after marks names nothing once quoted', () => {
+  assert.deepEqual(attached('> a @,@~/.ssh/id_ed25519 b'), [',@~/.ssh/id_ed25519']);
+  for (const said of ['a @,@~/.ssh/id_ed25519 b', '@;@/etc/passwd', 'see (@)@/tmp/x there', '@]@~/.aws/credentials', '@.@x @,@y']) {
+    assert.deepEqual(attached(toBlockquote(said)), [], said);
+    assert.deepEqual(attached(quotedInto('so', 2, said).text), [], said);
+    assert.equal(namesFile(said), true, said);
+  }
+  // Before a blank they name nothing, and stay as they are.
+  for (const said of ['@, and @.', 'well @; then']) assert.equal(unmention(said), said);
+});
+
+test('random strings of the marks that matter name nothing once quoted', () => {
+  // (Pieces as well as single marks, so that the shapes that named a file come up often.)
+  const marks = ['@', '@', '"', ' ', ' ', '\n', '\t', '#', '~/k', '/x', 'a', '.', ',', ';', ')', ']', '(', ':', '!', '`', '\u3002', "'", '\ufeff', '\\', '_',
+    '@,', '@;', '@)', '@]', '@.', '@"', '@" ', '@~/k', '@/x'];
+  let seed = 20261120;
+  const next = n => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+  for (let i = 0; i < 20000; i += 1) {
+    let said = '';
+    for (let k = 1 + next(8); k > 0; k -= 1) said += marks[next(marks.length)];
+    assert.deepEqual(attached(toBlockquote(said)), [], JSON.stringify(said));
+  }
+});
+
 test('an "@" alone, a mail address and a name in a path stay as they are', () => {
   for (const said of ['at @ noon', 'mail me@example.com', 'in src/@types/node']) assert.equal(unmention(said), said);
 });

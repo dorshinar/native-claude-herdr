@@ -120,7 +120,7 @@ export const ITEMS_CUT = /^… \[(\d+) items cut\] …$/;
 // What the lines cut out of a hunk's middle were, as far as the hunk says: it names how
 // many lines it has on each side (`oldLines`: those that stay and those taken out;
 // `newLines`: those that stay and those added), and the mark how many items went. So
-// { added, removed } of the cut, or { more: true } where the hunk does not say (then
+// { added, removed } of the cut, or { uncounted: true } where the hunk does not say (then
 // the count of what is left is all there is). A "\ No newline" note among what went is
 // counted as a line: one too many on each side, in a hunk that ends a file without one.
 function cutHeld(hunk, all, went) {
@@ -129,12 +129,13 @@ function cutHeld(hunk, all, went) {
   const added = went - (hunk.oldLines - stay - kept('-'));
   const removed = went - (hunk.newLines - stay - kept('+'));
   const whole = Number.isInteger(added) && Number.isInteger(removed);
-  return whole && added >= 0 && removed >= 0 && added + removed <= went ? { added, removed } : { more: true };
+  return whole && added >= 0 && removed >= 0 && added + removed <= went ? { added, removed } : { uncounted: true };
 }
 
 // Unified-diff lines of an edit: [{ type: "add" | "del" | "ctx" | "gap", text, old, new }].
 // A gap where the log cut lines out says what they were (`cutHeld`); one where it cut
-// whole hunks out says only that there is more (`more`).
+// whole hunks out says only that there is more than is counted (`uncounted`: a name of
+// its own, `more` is a card's for a row that goes on with the one before).
 export function diffLines(row) {
   const s = row.result?.structured;
   const patch = s && typeof s === 'object' ? s.structuredPatch : null;
@@ -143,7 +144,10 @@ export function diffLines(row) {
     patch.forEach((hunk, index) => {
       // (A long list of hunks is cut as a hunk's lines are: the mark stands for hunks.)
       const hunks = typeof hunk === 'string' && ITEMS_CUT.test(hunk);
-      if (index > 0 || hunks) lines.push({ type: 'gap', text: '', ...(hunks ? { more: true } : {}) });
+      // (The mark is the gap between the hunks around it: none of its own for the next.)
+      const marked = index > 0 && typeof patch[index - 1] === 'string' && ITEMS_CUT.test(patch[index - 1]);
+      if (hunks) lines.push({ type: 'gap', text: '', uncounted: true });
+      else if (index > 0 && !marked) lines.push({ type: 'gap', text: '' });
       let oldAt = hunk.oldStart;
       let newAt = hunk.newStart;
       const all = hunk.lines ?? [];
@@ -241,7 +245,7 @@ export function diffStats(lines) {
     else if (line.type === 'gap') {
       added += line.added ?? 0;
       removed += line.removed ?? 0;
-      more ||= Boolean(line.more);
+      more ||= Boolean(line.uncounted);
     }
   }
   return more ? { added, removed, more } : { added, removed };

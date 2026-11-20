@@ -1369,3 +1369,5 @@ Left outside the worktree: /tmp/mc-link11/{patches,hold,probe}, /tmp/mc-link11-c
 [ ] 5A7: NOT done. A draft is in /tmp/mc-small9-draft/ (`5A7-feed.patch`: the feed removes `*.end` fifos a minute old; the feed's `sleep 1` ends with it through a `trap … wait`; `small9-standin.test.mjs`): the fixer stopped moving while trying it under dash, so the `trap` / `wait` line is suspect of hanging there. For the agents fixer of pass 6, to redo with care
 [ ] 5A6, 5F1: NOT done (not begun)
 Its sandbox is down, its two daemons (small9-a6a, small9-a6b) ended with it, the worktree and branch removed. Left: /tmp/mc-small9/, the slots small9-*.
+
+Given out (02:1x UTC, 2026-11-20): rewind11 (display 156): 6Q1, 6Q3, 6Q4, 6D9, 6D11, 6P7, 6P8. pane11 (display 157): 6R1, 6R2, 6H1 with 6W1, 6C3 with 6H4, 6C5, 6W11-6W15, 6D12, 6R5, 6P9's asks.js part. Waiting for a place: the agent fixer (6A1, 6A2, 6A3, 5A7 with the draft, 5A6, 5F1). Lenses still out: security; then tests, alone. Open and not given: 6H3's module, 6H5-6H7, 6H6's `handle`, 6P9's rest.

@@ -67,6 +67,10 @@ proves it or you saw it drawn in a screenshot you looked at.
   `tools/test.sh` (six test files at a time: leave `MC_NODE_JOBS` alone) once per group
   of items and once before you finish. Nothing that copies the repository many times or
   runs many node processes at once; one thing at a time, in the foreground.
+- Every command you run has a bound (the tool's timeout, `timeout 60 …` for a shell
+  probe): a fixer hung for three hours on a probe of a shell script that never returned
+  (a `trap` with `wait` under dash), and nothing told it. A probe that may block on a
+  fifo, a `wait`, a `read` or a socket runs under `timeout`.
 - A hook reformats a JS file written with the Write or Edit tool. Patch existing files
   with a small python script that replaces exact text (`assert old in source`), so only
   your lines change and the branches merge. New files: Write is fine.

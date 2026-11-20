@@ -199,5 +199,21 @@ class ACopyOfAConversationWhoseCutNoLongerHolds(Rewound):
         self.assertEqual((cut_of(d), kept(d), errors(d)), ((self.sid, "a1", True), ("a1", "a2"), []))
 
 
+class WhoOnlyReadsTheConversationBackWritesNothing(Rewound):
+    """7H3: the rule "does the cut still hold?" marked a cut that had no mark (one an
+    older build left) as it answered, and it is asked by those who only read the
+    conversation back (`saved_to`, a log that starts over), not at a start alone. The
+    start marks; the rule reads."""
+
+    def test_a_cut_without_a_mark_is_marked_by_a_start_alone(self):
+        d = self.rewound("d12h3a")
+        del d.opts["at_end"]
+        before = dict(d.opts)
+        self.assertEqual((d.cut_holds(self.path), d.read_from(self.path), d.saved_to()), (True, "a1", "a1"))
+        self.assertEqual(d.opts, before)
+        d.handle({"op": "restart", "resume": True, "reason": "restart"})
+        self.assertEqual((cut_of(d), kept(d)), ((self.sid, "a1", False), ("a1", "a2")))
+
+
 if __name__ == "__main__":
     unittest.main()

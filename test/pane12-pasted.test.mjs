@@ -86,9 +86,11 @@ test("a paste that begins with the name of one of the pane's commands runs no co
   assert.equal(v.composer.text(), '[Pasted text #1 +15 lines]');
   await enter(v, cx);
   assert.deepEqual(ran, []);
+  // (With a blank before its "/": no command of Claude Code's either, 7C10 in
+  // test/route12-box.test.mjs.)
   assert.deepEqual(
     ops(far, 'user').map(a => a.text),
-    [NAMED]
+    [` ${NAMED}`]
   );
 });
 
@@ -130,9 +132,11 @@ test('a "/" that was typed before a paste names no command by the paste\'s first
   assert.equal(v.composer.text(), '/[Pasted text #1 +15 lines]');
   await enter(v, cx);
   assert.deepEqual(ran, []);
+  // (With a blank before its "/": no command of Claude Code's either, 7C10 in
+  // test/route12-box.test.mjs.)
   assert.deepEqual(
     ops(far, 'user').map(a => a.text),
-    [NAMED]
+    [` ${NAMED}`]
   );
 });
 

@@ -147,6 +147,7 @@ export class Composer {
     this.unsentKept = null; // those messages, by their number (`keepUnsent`; made with the first)
     this.aside = null; // messages a pane before this one left on their way, read too late for the start: they wait for an empty box (`late`)
     this.sent = []; // what was sent from here, newest first: the prompts to walk back through
+    this.words = new Set(); // …and those of them that went to Claude as a message though they begin as a shell line or a command does (`recalled`)
     // The list over the box (commands, files or earlier prompts): its pick, its window
     // of rows, and which one Esc closed. One for all three: `menu` says which is on.
     this.picks = new Picks(ROWS);
@@ -817,6 +818,28 @@ export class Composer {
     );
   }
 
+  // An earlier prompt as it goes back into the box. What went to Claude as a message is
+  // one again, whatever it begins with (`asMessage`): a pasted log that began with "!"
+  // came back written out, as a shell line, and Enter ran its lines. What it was is known
+  // of what this pane sent (`sent`, `words`) and of the conversation's own lines (a "!"
+  // line's row says `bash`), in the order `earlier` has them; the folder's history is
+  // Claude Code's terminal's, where what begins so was typed so.
+  recalled(text) {
+    const words = this.sent.includes(text)
+      ? this.words.has(text)
+      : this.session.state.items.some(
+          row => row.kind === 'user' && row.text === text && !row.bash
+        );
+    return words ? this.asMessage(text) : text;
+  }
+
+  // What went from here, for the walk back: `words`, when it went to Claude as a message.
+  wentAs(text, words) {
+    this.sent = [text, ...this.sent.filter(p => p !== text)].slice(0, 50);
+    if (words && runsHere(text)) this.words.add(text);
+    else this.words.delete(text);
+  }
+
   // Up and down in an empty box walk the prompts typed before in this folder.
   // `unread`: the folder's prompts could not be read just now: this walk goes without them.
   walkHistory(by, cx, unread = false) {
@@ -828,8 +851,13 @@ export class Composer {
     const list = this.earlier();
     const at = stepHistory(this.past?.at ?? null, list.length, by);
     if (at === (this.past?.at ?? null)) return;
-    const text = at === null ? '' : list[at];
-    this.past = at === null ? null : { at, text };
+    // (A message that was folded for the walk and is walked past takes its paste with it.)
+    if (this.past?.paste) this.pastes.delete(this.past.paste);
+    const folded = this.pasteSeq;
+    const text = at === null ? '' : this.recalled(list[at]);
+    const paste = this.pasteSeq > folded ? this.pasteSeq : null;
+    this.savePastes();
+    this.past = at === null ? null : { at, text, paste };
     this.typed = [text, text];
     this.input.set_value(text);
     this.input.set_selected_range({ start: text.length, end: text.length });
@@ -912,7 +940,7 @@ export class Composer {
     // a "[Pasted text #1 …]" of its own, which must not be filled with this pane's.
     this.pastes = new Map();
     this.savePastes();
-    this.setText(picked, cx);
+    this.setText(this.recalled(picked), cx);
   }
 
   // The model in use, as the store works it out (`modelInUse`): its row of the model list
@@ -1224,7 +1252,7 @@ export class Composer {
       this.v.sticky();
       try {
         await this.session.shell(text);
-        this.sent = [text, ...this.sent.filter(p => p !== text)].slice(0, 50);
+        this.wentAs(text, false);
       } catch (e) {
         const why = `Not run: ${e?.message ?? e}`;
         if (this.empty()) {
@@ -1236,7 +1264,7 @@ export class Composer {
           // would run as part of it, or the line go to Claude with a file): it is where ↑
           // brings it back, and a line says so while those words are there, until the
           // log shows that it ran after all.
-          this.sent = [text, ...this.sent.filter(p => p !== text)].slice(0, 50);
+          this.wentAs(text, false);
           const u = this.session.unsent;
           this.v.errorWhile(
             `${why}. The "!" line is kept: ↑ in an empty box brings it back.`,
@@ -1270,6 +1298,17 @@ export class Composer {
     // A folder nobody trusted yet takes no message: its question comes back instead, and
     // the words stay in the box for after it.
     if (this.v.askTrust(cx, { person })) return void this.setText(typed, cx);
+    // Words for Claude: so it was asked of them as they were typed. Written out, a paste
+    // may begin with "/" and the name of one of Claude Code's commands, and Claude Code
+    // takes such a message for the command, the rest for its arguments (2.1.328, seen
+    // live: "/compact" and fourteen pasted lines compacted the conversation; the same
+    // lines behind " /context" were read and answered). With a blank before it the "/"
+    // begins no command there, as when the person types it so himself; and the words
+    // keep the blank wherever they go from here (back into the box, the walk with ↑).
+    // (A command's name that he typed is his to send: "/compact", with a paste behind
+    // it or not. A "/" with the name pasted behind it names none, here as above.)
+    const named = typed.startsWith('/') && command?.name === commandOf(text)?.name;
+    if (text.startsWith('/') && !named) text = ` ${text}`;
     this.clear(cx);
     this.sending += 1;
     this.v.sticky();
@@ -1309,8 +1348,7 @@ export class Composer {
       // the same message.)
       this.keepUnsent(kept, { text, uuid: entry.uuid, files: theres });
       sent = await entry.sent;
-      if (text.trim())
-        this.sent = [text, ...this.sent.filter(p => p !== text)].slice(0, 50);
+      if (text.trim()) this.wentAs(text, true);
     } catch (e) {
       this.files = [...files, ...this.files];
       const back = this.asMessage(text, typed, files.length > 0);

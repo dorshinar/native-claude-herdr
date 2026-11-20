@@ -187,7 +187,9 @@ export class Composer {
     // their words are the draft again, above what was typed since.
     const left = this.leftUnsent();
     if (left.length) {
-      draft = [...left.map(m => this.asMessage(m.text, m.was)), draft].filter(Boolean).join('\n');
+      draft = [...left.map(m => this.asMessage(m.text, m.was, Boolean(m.files?.length))), draft]
+        .filter(Boolean)
+        .join('\n');
       this.keeps.draft.set(draft);
       this.keeps.sending.remove();
     }
@@ -313,7 +315,9 @@ export class Composer {
     this.aside = null;
     const had = this.text();
     this.setText(
-      [...left.map(m => this.asMessage(m.text, m.was)), had].filter(Boolean).join('\n'),
+      [...left.map(m => this.asMessage(m.text, m.was, Boolean(m.files?.length))), had]
+        .filter(Boolean)
+        .join('\n'),
       cx
     );
     // The draft at once, then out of the other file: never in neither.
@@ -398,12 +402,14 @@ export class Composer {
   // Words that went to Claude as a message, on their way back into the box by the pane's
   // own doing (a send that failed, a Stop, "Go back", a pane that closed): a message they
   // stay. Those that begin as a shell line or one of the pane's commands does were not
-  // typed so (they stood in the box as a paste's token, or went with a file), and Enter
-  // on them written out ran every line of a pasted log. They go in as such a token.
-  // `was`: the words as the box showed them, where they are known (a kept draft): what
-  // was a shell line or a command there is one still.
-  asMessage(text, was = null) {
-    if (!runsHere(text) || (was && runsHere(was))) return text;
+  // typed so (they stood in the box as a paste's token), and Enter on them written out
+  // ran every line of a pasted log. They go in as such a token.
+  // `was`: the words as the box showed them, where they are known (a kept draft, what
+  // was typed): what began so there was typed so, and is shown as it was.
+  // `files`: they come back with a file of their own, and with one Enter sends words
+  // whatever they begin with: shown as they are.
+  asMessage(text, was = null, files = false) {
+    if (files || !runsHere(text) || (was && runsHere(was))) return text;
     this.pasteSeq += 1;
     this.pastes.set(this.pasteSeq, text);
     this.savePastes();
@@ -1307,7 +1313,7 @@ export class Composer {
         this.sent = [text, ...this.sent.filter(p => p !== text)].slice(0, 50);
     } catch (e) {
       this.files = [...files, ...this.files];
-      const back = this.asMessage(text);
+      const back = this.asMessage(text, typed, files.length > 0);
       this.setText(this.text() ? `${back}\n${this.text()}` : back, cx);
       // The draft at once, not at the clock's next second: nothing else holds the words.
       this.draftDirty = true;
@@ -1367,6 +1373,10 @@ export class Composer {
     const back = this.session.takeReturned();
     if (!back.length) return;
     const texts = back.map(r => r.text).filter(Boolean);
+    // (As they go into the box: `asMessage`.)
+    const shown = back
+      .filter(r => r.text)
+      .map(r => [r.text, Boolean(r.images?.length || r.files?.length)]);
     // Given back because the daemon died without a word: Claude Code may have carried
     // the message out before it ended. Waking the conversation shows what it did, and the
     // line that says so stays while the message is in the box: woken or not, sending it
@@ -1382,7 +1392,7 @@ export class Composer {
       }
       if (texts.length)
         this.setText(
-          [...texts.map(text => this.asMessage(text)), ...(had ? [had] : [])].join('\n'),
+          [...shown.map(([text, files]) => this.asMessage(text, null, files)), ...(had ? [had] : [])].join('\n'),
           cx
         );
       // What is said of them, each line for as long as what it speaks of is in the box.
@@ -1417,8 +1427,8 @@ export class Composer {
     if (this.said() !== u.text) return;
     cx.timer.after(0, cx => {
       this.error = null;
-      this.files = [];
-      this.setText('', cx);
+      // (With what was folded into it: a copy that came back as a token, `asMessage`.)
+      this.clear(cx);
       cx.notify();
     });
   }

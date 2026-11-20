@@ -213,6 +213,41 @@ test("when the log shows a message that came back folded, the box's copy goes", 
   });
   frame(v, cx);
   assert.deepEqual([v.composer.text(), v.composer.error], ['', null]);
+  assert.equal(v.composer.pastes.size, 0, 'and the paste behind its token');
+});
+
+// What the person typed with a "!" or a command's name, and sent with a file, went as
+// words (a shell line and a command take no file). It comes back with its file, and is
+// shown as it was typed: nothing of it is folded away.
+test('a "!" line that went as words with a file comes back as it was typed: not sent, given back by a Stop, left by a pane that closed', async () => {
+  // Not sent.
+  const far = farSide({ ops: { user: { ok: false, error: 'the socket closed' } } });
+  const one = await realPane();
+  one.v.composer.reattach({ there: '/far/shot.png', path: '/w/shot.png' });
+  types(one.v, one.cx, '!ls');
+  await enter(one.v, one.cx);
+  assert.deepEqual(ops(far, 'bash'), []);
+  assert.deepEqual(ops(far, 'user').map(a => a.text), ['!ls']);
+  assert.equal(one.v.composer.text(), '!ls');
+  assert.deepEqual(one.v.composer.files.map(f => f.path), ['/w/shot.png']);
+  // Given back by a Stop, with its picture.
+  const two = await busy();
+  logged(two.v, two.cx, 'u', { type: 'user', uuid: 'elsewhere-2', text: '!ls', images: ['/far/shot.png'], files: [] });
+  logged(two.v, two.cx, 'c', lifecycle('elsewhere-2', 'cancelled'));
+  frame(two.v, two.cx);
+  assert.equal(two.c.text(), '!ls');
+  assert.equal(two.c.files.length, 1);
+  // Left by a pane that closed while it was on its way.
+  const keeps = storage();
+  try {
+    keeps.set('sending:t', JSON.stringify([{ text: '!ls', files: [{ path: '/w/a.txt', there: '/far/a.txt' }] }]));
+    farSide();
+    const three = await realPane();
+    assert.equal(three.v.composer.text(), '!ls');
+    assert.equal(three.v.composer.files.length, 1);
+  } finally {
+    keeps.end();
+  }
 });
 
 // A pane while Claude works, with nothing waiting: what is queued next is another pane's.

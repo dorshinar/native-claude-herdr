@@ -981,6 +981,25 @@ export function rewindTargets(state) {
     .reverse();
 }
 
+// Of the person's messages, those from before the conversation's last compaction, by
+// uuid. Claude Code picks a conversation up from its last compaction on (bridge.py
+// `picked_up`): told to end it before that it left at once, at every start after, and
+// the conversation could not be started here any more. The daemon refuses such a rewind;
+// the pane does not offer it. Such a message keeps its sheet, from the arrow under its
+// row and from the list alike: the sheet says why (COMPACTED_AWAY), and leaves "Restore
+// code", which a Claude Code that runs can still do.
+export function compactedAway(state) {
+  const items = state.items;
+  let last = items.length - 1;
+  while (last >= 0 && items[last].kind !== 'compact') last -= 1;
+  const away = new Set();
+  for (let at = 0; at < last; at += 1)
+    if (items[at].kind === 'user' && items[at].uuid) away.add(items[at].uuid);
+  return away;
+}
+export const COMPACTED_AWAY =
+  'The conversation cannot go back to before this message: Claude Code keeps only what came after the last compaction.';
+
 export const REWINDS = [
   ['both', 'Restore code and conversation', 'Files and conversation as they were before this message'],
   ['conversation', 'Restore conversation', 'Forget this message and what followed; files stay as they are'],
@@ -991,15 +1010,17 @@ export const REWINDS = [
 // Which of the choices make sense for what the dry run found. A message that a running
 // turn took in has no file checkpoint of its own (Claude Code keeps one where a turn
 // begins): the message that began that turn has, and is offered after the others
-// (`began`: its row).
-export function rewindChoices(r) {
+// (`began`: its row). `state`: the conversation, by which a message from before its last
+// compaction has only its code to go back to (see compactedAway).
+export function rewindChoices(r, state = null) {
   const changed = (r?.files?.filesChanged ?? []).length > 0;
   const can = Boolean(r?.files?.canRewind) && changed;
+  const away = Boolean(state && r?.uuid && compactedAway(state).has(r.uuid));
   const choices = REWINDS.map(([key, label, hint]) => ({
     key,
     label,
     hint,
-    off: (key === 'both' || key === 'code') && !can,
+    off: ((key === 'both' || key === 'code') && !can) || (key !== 'code' && away),
   }));
   if (r?.began)
     choices.push({
@@ -1043,7 +1064,7 @@ function rewindKey(v, e, cx) {
   const r = v.sheet;
   cx.stop_propagation();
   if (r.uuid) {
-    const choice = rewindChoices(r)[Number(e.key) - 1];
+    const choice = rewindChoices(r, v.session.state)[Number(e.key) - 1];
     if (choice && !choice.off) choose(v, choice, cx);
     else if (e.key === 'backspace' || e.key === 'left') v.openRewind(cx, null);
     return;
@@ -1058,6 +1079,9 @@ function rewindSheet(v, t) {
   if (!r.uuid) {
     const list = rewindTargets(v.session.state);
     if (!list.length) return quiet(t, 'Nothing to go back to yet.');
+    // Where the conversation was last compacted, said above the first message from before it.
+    const away = compactedAway(v.session.state);
+    const before = list.findIndex(row => away.has(row.uuid));
     return v_flex()
       .w_full()
       .child(
@@ -1070,7 +1094,19 @@ function rewindSheet(v, t) {
           .child('Go back to before which message?')
       )
       .children(
-        list.map((row, index) =>
+        list.flatMap((row, index) => [
+          ...(index === before
+            ? [
+                div()
+                  .px(12)
+                  .py(5)
+                  .text_size(SIZE.tiny)
+                  .text_color(t.dim)
+                  .border_b(1)
+                  .border_color(alpha(t.line, 0.5))
+                  .child('From before the last compaction: the conversation cannot go back there'),
+              ]
+            : []),
           h_flex()
             .id(`${v.key}-rw-${index}`)
             .w_full()
@@ -1092,7 +1128,7 @@ function rewindSheet(v, t) {
                 .min_w(0)
                 .truncate()
                 .text_size(SIZE.small)
-                .text_color(t.foreground)
+                .text_color(away.has(row.uuid) ? t.muted : t.foreground)
                 .child(oneLine(row.text || '(pictures)', 150))
             )
             .child(
@@ -1101,8 +1137,8 @@ function rewindSheet(v, t) {
                 .text_size(SIZE.tiny)
                 .text_color(t.muted)
                 .child(row.at ? ago(row.at) : '')
-            )
-        )
+            ),
+        ])
       );
   }
   const files = r.files ?? null;
@@ -1154,8 +1190,11 @@ function rewindSheet(v, t) {
         .text_color(r.filesError ? t.warn : t.muted)
         .child(found)
     )
+    .when(compactedAway(v.session.state).has(r.uuid), el =>
+      el.child(div().text_size(SIZE.tiny).text_color(t.warn).child(COMPACTED_AWAY))
+    )
     .children(
-      rewindChoices(r).map((c, index) =>
+      rewindChoices(r, v.session.state).map((c, index) =>
         h_flex()
           .id(`${v.key}-rw-do-${c.key}`)
           .w_full()

@@ -1424,10 +1424,18 @@ test('a read of the past is not taken for silence: it has until its own deadline
   v.session.outbox.push({ uuid: 'typed-meanwhile', text: 'hello', at: Date.now() });
   await pass(cx, 40000);
   assert.deepEqual(v.session.kicks, [], 'no loop was replaced');
-  assert.equal(later.length, 1);
+  // (The same loop asked for the piece once more beside it, plainly and small, as for
+  // the log's start: 6P7. The first answers after all, and is the one taken.)
+  assert.deepEqual(
+    later.map(read => [read.max, Boolean(read.client)]),
+    [
+      [4000000, true],
+      [250000, false],
+    ]
+  );
   assert.equal(v.session.link, 'live');
   later[0].answer(piece(later[0].offset, [said('two')]));
-  await until('it is level', () => later.length === 6);
+  await until('it is level', () => later.length === 7);
   assert.deepEqual(notes(v.session), ['one', 'two']);
   // Level with the log, silence is silence again.
   v.session.outbox = [];
@@ -1441,18 +1449,26 @@ test('a read of the past that misses its deadline is asked again as it was, once
     snapshots: [piece(0, [INIT, said('one')], { more: true })],
   });
   await until('it reads on', () => open.length === 1);
-  const sizes = () => open.map(poll => poll.max);
+  // (Each piece is asked for a second time beside the first when it is late, plainly
+  // and small: 6P7. Here neither is ever answered. The pieces are the first askings.)
+  const pieces = () => open.filter(poll => poll.client);
+  const sizes = () => pieces().map(poll => poll.max);
   // A read that failed at once (the link dropped) says nothing about the size.
   open[0].answer(new Error('ssh: connection lost'));
   for (let s = 0; s < 60 && open.length === 1; s += 1) await pass(cx, 1000);
   assert.deepEqual(sizes(), [4000000, 4000000]);
   // (One miss may be a call that vanished: the link is taken for a slow one from the second in a row.)
   for (const size of [4000000, 2000000, 1000000, 500000, 250000, 250000]) {
-    const asked = open.length;
-    for (let s = 0; s < 120 && open.length === asked; s += 1) await pass(cx, 1000);
+    const asked = pieces().length;
+    for (let s = 0; s < 120 && pieces().length === asked; s += 1) await pass(cx, 1000);
     assert.equal(sizes().at(-1), size, sizes().join(' '));
-    assert.equal(open.length, asked + 1, 'one read at a time');
+    assert.equal(pieces().length, asked + 1, 'one piece at a time');
   }
+  assert.deepEqual(
+    [...new Set(open.filter(poll => !poll.client).map(poll => poll.max))],
+    [250000],
+    'each second asking is for the smallest piece'
+  );
   assert.equal(far.started(), true); // (asked to go on after each miss; it ran all along)
   v.session.close();
 });

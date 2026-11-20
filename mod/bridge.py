@@ -1183,6 +1183,22 @@ def steps_page(folder, agent_id, before=None, limit=None, tool_id=None):
     return dict({"steps": steps, "before": first}, **({"unread": True} if short and first is not None else {}))
 
 
+def spent_since(result):
+    """What Claude Code says a turn's end cost by itself, in dollars: the sum, over the
+    models that worked, of `costUSD` in the `result`'s `model_usage_since_last_result`
+    (2.1.328, its own word for it: "Sum it over a conversation's results instead of
+    subtracting modelUsage totals", whatever a resume or a kill does to the totals).
+    None where the result does not say: an older Claude Code, a word that is no such
+    thing, a model named without its cost."""
+    since = result.get("model_usage_since_last_result")
+    if not isinstance(since, dict):
+        return None
+    costs = [use.get("costUSD") if isinstance(use, dict) else None for use in since.values()]
+    if not all(isinstance(cost, (int, float)) and not isinstance(cost, bool) for cost in costs):
+        return None
+    return float(sum(costs))
+
+
 def history_line(raw):
     """One line of a transcript file as an object, or None."""
     try:
@@ -1204,7 +1220,7 @@ def shown_entry(e):
         # message has it, and so does everything the log says of the message (what came
         # after it, a rewind to before it). `origin`: who wrote it (a person's words
         # that begin like one of Claude Code's own wrappers are shown as theirs).
-        att = e.get("attachment") or {}
+        att = e.get("attachment") if isinstance(e.get("attachment"), dict) else {}
         prompt = att.get("prompt")
         if att.get("type") == "queued_command" and prompt and not att.get("isMeta"):
             shown = {"type": "user", "uuid": att.get("source_uuid") or e.get("uuid"), "timestamp": e.get("timestamp"),
@@ -1346,8 +1362,49 @@ def went_on_from(path, uuid):
     return False
 
 
+def picked_up(path, uuid):
+    """Whether Claude Code has the entry named when it picks a conversation's file up. It
+    follows `parentUuid` alone, back from the file's last entry (see ends_at), and where
+    the conversation was compacted the entry that begins what was kept names none: what
+    it came after is beside it (`logicalParentUuid`), which read_history follows, so
+    the pane shows what Claude Code no longer has. Told to end the conversation at an
+    entry it did not load (`--resume-session-at`), Claude Code says "No message found
+    with message.uuid of: …" and leaves with 1 (2.1.328, seen). Read from the file's
+    end, as far back as the chain goes."""
+    sought = None  # the entry looked for next: the file's last, then each one's parent
+    try:
+        for e in said_back(path) if uuid else ():
+            if sought not in (None, e["uuid"]):
+                continue
+            if e["uuid"] == uuid:
+                return True
+            sought = e.get("parentUuid")
+            if not sought or not isinstance(sought, str):
+                break
+    except (OSError, TypeError):
+        pass
+    return False
+
+
+# How Claude Code says that it has no such entry (see picked_up), before the entry's uuid.
+NOT_FOUND = "No message found with message.uuid of: "
+
+
+def not_found(text):
+    """The entry Claude Code says it does not have, by its uuid, from a line of its
+    stderr or an error its `result` names; None for any other words."""
+    named = text.partition(NOT_FOUND)[2].split() if isinstance(text, str) else ()
+    return named[0] if named else None
+
+
 # What the pane is told when a cut was undone (see Daemon.cut_undone).
 WENT_ON = "This conversation went on somewhere else after you went back in it. It is shown as it is now."
+# …and when it named an entry Claude Code does not pick up (see picked_up).
+CUT_GONE = ("Claude Code no longer has this conversation as it was where you went back to: it keeps only what came after "
+            "the last compaction. It is shown as it is now.")
+# What a rewind to such an entry is answered, before anything is ended (the pane writes "Could not rewind: " before it).
+NOT_KEPT = ("Claude Code no longer has this conversation as it was before that message: it keeps only what came after "
+            "the last compaction. Nothing was changed.")
 
 
 # How long a process whose arguments read empty is given to show them, read by read (a
@@ -2407,6 +2464,14 @@ def stop_hook_that_spoke(d):
     return EACH if spoke else OVER
 
 
+def a_turns_end(d):
+    """How a turn ended is a row behind its message. Not what a Claude Code said as it
+    left because it did not have the entry the conversation was to end at (see
+    picked_up): no turn ended. The start that follows says what became of it
+    (CUT_GONE), and read back this stood as "The turn failed" under a turn that had not."""
+    return OVER if any(not_found(error) for error in d.get("errors") or ()) else EACH
+
+
 def an_error_of_the_daemons(d):
     """An error of the daemon's own is a row that says why something the person asked
     for did not happen (a picture that could not be read, a command Claude Code was not
@@ -2450,7 +2515,7 @@ KEPT = {kind: how for how, kinds in (
     # model answered it ("Model changed: …"). And the daemon's own notes about one
     # message: how a "!" command of the person ended (the file has what it printed),
     # that a turn was cut for a message sent now and by no Stop (the file has
-    # "interrupted"). (A hook's end and a Stop hook's summary, below: when they say something.)
+    # "interrupted"). (A turn's end, a hook's end and a Stop hook's summary, below: when they say something.)
     # And what else the person would miss when he scrolls back after a restart, by one
     # rule: a row that says something no other row says stays behind its message; what
     # was only of the moment goes. Claude Code's notes (`informational`: a Stop hook
@@ -2458,7 +2523,7 @@ KEPT = {kind: how for how, kinds in (
     # that a call was tried again after a permission. (The daemon's own errors and
     # its words on the folder, below.)
     (EACH, (
-        "c result", "c system model_fallback", "c system model_refusal_fallback", "c system model_refusal_no_fallback",
+        "c system model_fallback", "c system model_refusal_fallback", "c system model_refusal_no_fallback",
         "c system model_consent_fallback", "b bash_done", "b for_message",
         "c system informational", "c system agents_killed", "c system permission_retry",
         # That a loop stopped because the Claude Code that had its next wake-up ended (see
@@ -2529,7 +2594,7 @@ KEPT = {kind: how for how, kinds in (
         "c system ui_toast", "c system upgrade_relay_marker", "c system vcs_state_changed", "c system worker_shutting_down",
     )),
 ) for kind in kinds}
-KEPT.update({"c system hook_response": hook_that_failed, "c system stop_hook_summary": stop_hook_that_spoke,
+KEPT.update({"c result": a_turns_end, "c system hook_response": hook_that_failed, "c system stop_hook_summary": stop_hook_that_spoke,
              "b error": an_error_of_the_daemons, "b moved": a_word_on_the_folder, "b dirs": a_word_on_the_folder,
              "c system plugin_install": a_word_on_a_plugin})
 
@@ -2815,6 +2880,7 @@ HEARD_S = 0.5  # Claude Code at rest is given this long to say that it heard (it
 STUCK_S = 1.0  # a write to Claude Code that another write is in the way of waits this long, when ending it
 VOUCH_S = 20.0  # a Claude Code started to be told of a folder's trust is given this long to answer
 LEAVE_S = 6.0  # Claude Code, its input closed, is given this long to leave by itself
+NOT_FOUND_S = 0.5  # the stderr of a Claude Code that left is given this long to say why (see cut_refused)
 
 # What is answered to a command that would start Claude Code while its daemon is ending.
 GOING = "this conversation is being put to sleep: send that again"
@@ -3041,6 +3107,10 @@ class Daemon:
         self.sending = threading.Lock()  # one message of the person at a time
         self.stdin_lock = threading.Lock()
         self.shut = None  # the Claude Code whose input the daemon closed, to end it
+        self.not_found = None  # the entry a Claude Code said it does not have, when told to end the conversation there
+        self.replaced = False  # it ends so that this build's daemon takes its place (see `stop`, cmd_ensure)
+        self.news = []  # the task news written into the log, by uuid (the last few): see news_once
+        self.news_lock = threading.Lock()
         self.session_id = opts.get("resume") or None
         self.model = None
         self.mode = None
@@ -3182,6 +3252,8 @@ class Daemon:
             # "it went on in a terminal" (a Claude Code no terminal shows is none).
             "handed_off": self.handed_off or self.held_by,
             "stopping": self.stopping,
+            # …for another daemon to take its place: said only where it is so (see ends_for).
+            **({"replaced": True} if self.replaced else {}),
             # Where this conversation's Claude Code keeps its files, when its environment
             # names a folder: for the short commands the pane runs (see slot_env).
             "config_dir": self.ran_in(ask=False).get("CLAUDE_CONFIG_DIR") or None,
@@ -3323,11 +3395,10 @@ class Daemon:
             copy = bool(self.opts.get("fork"))
             if not copy:
                 stop_other_holders(resume, self.slot)
-            # (A copy is cut where it was cut, whatever the conversation it is made from went on to.)
-            undone = not copy and self.cut_undone(resume)
+            undone = self.cut_undone(resume)
             self.replay_history(resume, self.opts.get("at"), after=self.behind())
             if undone:
-                self.note("error", text=WENT_ON)
+                self.note("error", text=undone)
             held = None if copy else holder_of(resume)
             if held:
                 # Nothing is started beside it. A terminal's (/terminal, or the person's
@@ -3572,7 +3643,9 @@ class Daemon:
 
     def cut_undone(self, session_id):
         """Looks, at a start, whether a rewind's cut (`at`) still holds, takes it out when
-        it does not, and says whether it was undone. It holds while the conversation's
+        it does not, and gives what the pane is told of it (None: nothing). It holds
+        while Claude Code can end the conversation there (see cut_broken: said, where
+        it cannot) and while the conversation's
         file ends where it ended when the cut was made: Claude Code is told where the
         conversation ends. A file that ends elsewhere was written since. By this slot's
         Claude Code after the cut (a "!" line, a compaction: no turn, which would have
@@ -3584,19 +3657,36 @@ class Daemon:
         it ended before the cut, so what was gone back from is part of it again.
         (A cut kept by a build that did not mark it is believed once more, and marked.)"""
         if not self.opts.get("at"):
-            return False
+            return None
         path = self.transcript(session_id)
-        if self.cut_holds(path):
-            return False
-        was = self.opts["at_end"]
+        why = self.cut_broken(path)
+        if not why:
+            return None
+        was = self.opts.get("at_end")
         self.whole()
-        return went_on_from(path, was)
+        if why == "gone":
+            return CUT_GONE
+        return WENT_ON if went_on_from(path, was) else None
+
+    def cut_broken(self, path):
+        """The rule itself, for whoever reads a conversation back by its cut: None while
+        the cut holds, or why it does not. "moved": the file no longer ends where it
+        ended when the cut was made (not asked of a copy: it is cut where it was cut,
+        whatever the conversation it is made from went on to). "gone": Claude Code does
+        not have the cut's entry among what it picks up from the file's end (see
+        picked_up: an entry from before a compaction; for a copy, also one of a course
+        its original went back from since), or said so itself when it was told to end
+        the conversation there (`not_found`). Told such a cut Claude Code left at
+        once, at every start: the conversation could not be started any more."""
+        at = self.opts.get("at")
+        if not self.opts.get("fork"):
+            ends = ends_at(path)
+            if ends != self.opts.setdefault("at_end", ends):
+                return "moved"
+        return None if at != self.not_found and picked_up(path, at) else "gone"
 
     def cut_holds(self, path):
-        """The rule itself, for whoever reads a conversation back by its cut: the cut
-        holds while the file ends where it ended when the cut was made."""
-        ends = ends_at(path)
-        return ends == self.opts.setdefault("at_end", ends)
+        return self.cut_broken(path) is None
 
     def read_from(self, path):
         """The entry a conversation's file is read back from while its Claude Code runs
@@ -3607,7 +3697,7 @@ class Daemon:
         out. A copy is cut where it was cut, as at a start. The cut itself stays: a
         start takes it out, and says so where the conversation went on elsewhere."""
         at = self.opts.get("at")
-        return at if at and (self.opts.get("fork") or self.cut_holds(path)) else None
+        return at if at and self.cut_holds(path) else None
 
     def running(self):
         return bool(self.proc) and self.proc.poll() is None
@@ -4131,6 +4221,7 @@ class Daemon:
         for raw in iter(err.readline, b""):
             text = raw.decode("utf-8", "replace").rstrip()
             if text:
+                self.not_found = not_found(text) or self.not_found
                 try:
                     self.note("stderr", text=text[:4000])
                 except Exception as e:
@@ -4168,9 +4259,36 @@ class Daemon:
             self.unanswered()
             self.note("exit", code=code, session_id=self.session_id)
             self.loop_ended()
-            self.report("idle" if code == 0 else "error")
+            again = self.cut_refused(proc, code)
+            if not again:
+                self.report("idle" if code == 0 else "error")
             self.say("claude exited with %s" % code)
             self.save()
+            if again:
+                threading.Thread(target=self.uncut, args=(proc,), daemon=True).start()
+
+    def cut_refused(self, proc, code):
+        """Whether the Claude Code that just left did so because it does not have the
+        entry it was told to end the conversation at (see picked_up, which should have
+        found that before the start: this is for where it did not). Its `result` names
+        the error and came before its end; the line on stderr comes by another thread,
+        and is given a moment. Not asked of one the daemon ended itself."""
+        at = self.opts.get("at")
+        if not code or not at or proc is self.shut or self.stopping:
+            return False
+        deadline = time.time() + NOT_FOUND_S
+        while self.not_found != at and time.time() < deadline:
+            time.sleep(0.01)
+        return self.not_found == at
+
+    def uncut(self, proc):
+        """Starts Claude Code again after it refused the cut (see cut_refused): the start
+        finds the cut refused, takes it out, picks the conversation up whole and says
+        so. Once: without the cut nothing is refused. Not when anything else was
+        started meanwhile."""
+        with self.starting:
+            if not self.stopping and proc is self.proc and self.opts.get("at") == self.not_found:
+                self.start_over(self.session_id, reason="cut not found", at=self.opts.get("at"))
 
     def on_message(self, msg):
         """One message of Claude Code's, on the thread that reads them. First what a message
@@ -4255,8 +4373,28 @@ class Daemon:
         """A message the conversation takes in: the person's, or the answers to Claude's calls."""
         if not msg.get("parent_tool_use_id"):
             self.ahead.discard(msg.get("uuid"))  # (said again as a turn takes it in)
+            origin = msg.get("origin")
+            if isinstance(origin, dict) and origin.get("kind") == "task-notification" and not self.news_once(msg.get("uuid")):
+                return None, False  # (read from the session's file a moment ago: see watch_file)
         self.wakes.calls_said(msg)
         return msg, False
+
+    def news_once(self, uuid):
+        """Whether news of a task is written into the log now: the first time its uuid
+        comes. It has two ways here. What starts a turn is in the session's file alone
+        (see watch_file). What a turn that runs takes in is in the file too, and on
+        the stream, said again under the same uuid (`isReplay`: seen with 2.1.328, a
+        Monitor's events during a command of 24 s): written from both, each event
+        stood twice in the pane. Whichever comes first is the one written; one that
+        names no uuid cannot be told from another, and is written."""
+        if not uuid:
+            return True
+        with self.news_lock:
+            if uuid in self.news:
+                return False
+            self.news.append(uuid)
+            del self.news[:-400]
+            return True
 
     def on_assistant(self, msg):
         """A message of Claude's."""
@@ -4387,6 +4525,8 @@ class Daemon:
         # A turn after a rewind: the session's file now ends on the new branch.
         if msg.get("num_turns"):
             self.whole()
+        for error in msg.get("errors") or ():
+            self.not_found = not_found(error) or self.not_found
         # What this turn cost: what the session's cost grew by since the daemon last
         # heard it. Said here, in the line that is kept, and not worked out by
         # whoever reads the log: read back, a turn counted from the turn's end
@@ -4407,7 +4547,12 @@ class Daemon:
             # at all is no count: a crashed turn's zeros.)
             if 0 < total < self.cost:
                 self.cost = 0.0
-            msg = dict(msg, turn_cost_usd=round(max(0.0, total - self.cost), 8))
+            # Where the `result` says itself what was used since the one before, the
+            # turn cost that (see spent_since), whatever became of the count: one
+            # that started again from an older word of the file, not from nothing,
+            # made a turn of $0.10 one of $3.10 by the guess above.
+            since = spent_since(msg)
+            msg = dict(msg, turn_cost_usd=round(max(0.0, total - self.cost) if since is None else since, 8))
             self.cost = max(self.cost, total)
         threading.Thread(target=self.note_branch, daemon=True).start()
         # A turn may have made or removed files: the "@" list is renewed, off to the side.
@@ -4672,7 +4817,10 @@ class Daemon:
         for a message sent now (a web search: `detachedToolCall`) is told to Claude as
         news of a task that names the call, with no word on the wire (2.1.328): live,
         the call's row never got its answer. Both are in the session's file, read as it
-        grows."""
+        grows. As a row of the person's kind where such news starts a turn, and as a
+        queued command's attachment where a turn that runs takes it in: logged as the
+        file read back shows either (shown_entry: the same words under the same uuid),
+        and once, whether the stream had it too or not (news_once)."""
         path = None
         sid = None
         offset = 0
@@ -4709,14 +4857,16 @@ class Daemon:
                 for raw in chunk[:cut].split(b"\n"):
                     if b"task-notification" not in raw or not (b"<event>" in raw or b"<task-type>tool_call</task-type>" in raw):
                         continue
-                    try:
-                        e = json.loads(raw)
-                    except ValueError:
+                    # (A line that is no entry, or an odd one, is passed over by itself:
+                    # one that raised here took the rest of what was read with it.)
+                    shown = shown_entry(history_line(raw) or {}) or {}
+                    message, origin, uuid = shown.get("message"), shown.get("origin"), shown.get("uuid")
+                    content = message.get("content") if isinstance(message, dict) else None
+                    if (shown.get("type") != "user" or not isinstance(origin, dict) or origin.get("kind") != "task-notification"
+                            or not isinstance(content, str) or not self.news_once(uuid)):
                         continue
-                    content = (e.get("message") or {}).get("content")
-                    if e.get("type") == "user" and (e.get("origin") or {}).get("kind") == "task-notification" and isinstance(content, str):
-                        self.log.append("c", {"type": "user", "message": {"role": "user", "content": content}, "uuid": e.get("uuid"),
-                                              "session_id": self.session_id, "from_file": True})
+                    self.log.append("c", {"type": "user", "message": {"role": "user", "content": content}, "uuid": uuid,
+                                          "origin": origin, "session_id": self.session_id, "from_file": True})
             except Exception:
                 pass
 
@@ -4977,9 +5127,16 @@ class Daemon:
             if cmd.get("conversation"):
                 # Looked up before anything changes: files rewound and then "that message
                 # is not in the file" would be half a rewind.
-                parent = parent_of(self.transcript(self.session_id), uuid, found)
+                path = self.transcript(self.session_id)
+                parent = parent_of(path, uuid, found)
                 if parent is False:
                     return {"ok": False, "error": "that message is not in the conversation's file yet"}
+                # …and so is whether Claude Code can end the conversation there at all: one
+                # told to end it at an entry from before a compaction left at once, after
+                # the running one was ended and the files were rewound (see picked_up).
+                # (Before the first message nothing is picked up: a new conversation.)
+                if parent and (parent == self.not_found or not picked_up(path, parent)):
+                    return {"ok": False, "error": NOT_KEPT}
             if cmd.get("dry") or cmd.get("code"):
                 out["files"], error = self.ask({"subtype": "rewind_files", "user_message_id": uuid, "dry_run": bool(cmd.get("dry"))},
                                                30, "the files could not be rewound")
@@ -5088,6 +5245,7 @@ class Daemon:
                     if not self.rests():
                         return {"ok": False, "busy": True, "meta": self.meta()}
                     self.stopping = True
+                    self.replaced = True
                 finally:
                     self.sending.release()
             if handoff and not self.goes_to:
@@ -5685,6 +5843,16 @@ def started_with(meta, alive, given):
     return start_opts(meta, given)
 
 
+def ends_for(slot, pid):
+    """What the slot's daemon said in its state file of its own end, or None while it
+    says none: a daemon writes that it is ending before it answers whoever told it to
+    (see `stop`), and that it ends for another to take its place (`replaced`). Of that
+    process and no other: a daemon that has just started may stand over the file the
+    one before left."""
+    left = read_json(os.path.join(slot_dir(slot), "meta.json"), {}) or {}
+    return left if left.get("stopping") and left.get("pid") == pid else None
+
+
 def cmd_ensure(slot, args):
     d = slot_dir(slot)
     os.makedirs(d, exist_ok=True)
@@ -5693,12 +5861,31 @@ def cmd_ensure(slot, args):
         # A daemon is starting right now (it holds the slot, its pid is not written yet).
         print(json.dumps({"started": False, "starting": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
         return
+    # A daemon on its way out: there is nothing to say of it that holds a moment later.
+    # `ensure` has no lock of its own, and two ask at once (two panes of a slot, a
+    # pane's second asking): one has the daemon end for this build's and says how to
+    # start that; the other met the daemon as it went and answered of it (nothing
+    # started: it rests, it gives no answer), and its pane read a log that had ended
+    # and showed the conversation asleep. So its end is waited for, and then: where
+    # it ends for another, or the person asks for Claude Code, how to start the next,
+    # as the first says it (the two starts are one: by the terminal's name, and by the
+    # slot a daemon holds); where it was put to sleep, nothing, and that it is gone.
+    left = ends_for(slot, pid) if pid else None
+    if left:
+        for _ in range(100):
+            if not daemon_pid(slot):
+                break
+            time.sleep(0.1)
+        if not (left.get("replaced") or args.get("wake")):
+            print(json.dumps({"started": False, "gone": True}))
+            return
+        pid = None
     # `--replace`: asked only to have the daemon of an older build replaced, as the pane's
     # clock asks once the conversation rests. Where no daemon lives there is nothing to
     # replace, and nothing is started: asked plainly, the clock woke a conversation that
     # slept, and started Claude Code beside the terminal one had gone on in.
     replace = bool(args.get("replace"))
-    if replace and not pid:
+    if replace and not pid and not left:
         print(json.dumps({"started": False, "gone": True}))
         return
     if pid:

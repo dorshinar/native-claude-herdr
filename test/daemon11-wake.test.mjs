@@ -75,11 +75,12 @@ test("the person's message has this build's daemon started first, and waits for 
   assert.deepEqual(asked(far), ['user']);
 });
 
-test('what is no message of his goes to the daemon that is there, as before', async () => {
+// (A "!" line stood here too, until 6D9: it starts Claude Code at his word, and has the
+// daemon replaced first as his message does. test/rewind11-wake.test.mjs)
+test('what starts nothing goes to the daemon that is there, as before', async () => {
   const { far, s } = await leftAsleep(() => ASLEEP);
-  await s.send({ op: 'bash', command: 'ls' });
   await s.send({ op: 'status' }, 4000, { revive: false });
-  assert.deepEqual(asked(far), ['bash', 'status']);
+  assert.deepEqual(asked(far), ['status']);
   assert.equal(s.unwoken, true);
 });
 

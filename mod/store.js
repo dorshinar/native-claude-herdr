@@ -2492,6 +2492,13 @@ function fromBridge(state, d, at) {
       // conversation is being started here again. `spawn` says the same when it comes.
       run.handedOff = null;
       return;
+    case 'asleep':
+      // A pane's own word, which no daemon writes (transport.js `asleepWith`): the
+      // conversation sleeps, and this is the mode its next start is given. None: Claude
+      // Code starts in its own, which the settings name where they do. What the log
+      // last said of the mode was chosen in the daemon that is gone.
+      state.session.mode = d.mode ?? state.settings?.defaultMode ?? null;
+      return;
     case 'history_begin':
       state.history = { loading: true, count: d.count ?? 0 };
       state.session.id = d.session_id ?? state.session.id;

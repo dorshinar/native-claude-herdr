@@ -1,0 +1,133 @@
+"""Pass 7, the daemon's side (7D1-7D7, 7H3).
+Run: python3 -m unittest discover -s test -p 'test_daemon12.py'
+"""
+import os
+import tempfile
+import threading
+import unittest
+
+import test_bridge as tb
+from test_daemon11 import WENT_ON, more, shown
+
+bridge = tb.bridge
+
+
+def cut_of(d):
+    """What the last Claude Code was started on: the conversation, where it ends, whether as a copy."""
+    argv = d.started[-1].argv
+    return tb.flag(argv, "--resume"), tb.flag(argv, "--resume-session-at"), "--fork-session" in argv
+
+
+def kept(d):
+    return d.opts.get("at"), d.opts.get("at_end")
+
+
+def errors(d):
+    return [note["text"] for note in tb.notes(d, "error")]
+
+
+class Rewound(unittest.TestCase):
+    """A conversation of two turns in a pane, taken back to before its second message
+    ("Go back"): Claude Code runs on it cut at `a1`, and the cut is kept until a turn
+    is said after it."""
+
+    def rewound(self, slot, **how):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        self.sid = "sess-%s-%d" % (slot, os.getpid())
+        self.path = tb.transcript(self.sid, cwd, [tb.said_by("user", "u1", None, "first"), tb.said_by("assistant", "a1", "u1", "answer one"),
+                                                  tb.said_by("user", "u2", "a1", "second"), tb.said_by("assistant", "a2", "u2", "answer two")])
+        d = tb.a_daemon(slot, cwd=cwd, resume=self.sid)
+        d.spawn(d.session_id)
+        self.assertEqual(d.handle(dict({"op": "rewind", "uuid": "u2", "conversation": True}, **how)), {"ok": True, "text": "second"})
+        self.assertEqual((cut_of(d), kept(d)), ((self.sid, "a1", bool(how.get("fork"))), ("a1", "a2")))
+        return d
+
+    def a_turn_begins(self, d, path=None):
+        """He sends a message, and Claude Code has written it and what it did so far."""
+        self.assertTrue(d.handle({"op": "user", "text": "third", "uuid": "u3"})["ok"])
+        more(path or self.path, tb.said_by("user", "u3", "a1", "third"), tb.said_by("assistant", "a3", "u3", "twenty minutes of work"))
+
+    def dies(self, d):
+        """Claude Code leaves in the middle of the turn: no `result` names it."""
+        d.started[-1].end(1)
+        self.assertTrue(tb.until(lambda: d.state == "exited"))
+
+
+def ends_as_claude_code_says(claude, *before):
+    """A turn told to stop ends as Claude Code ends it (fixtures/interrupt.jsonl: the
+    turn is counted), after whatever else it still had to say."""
+    def over():
+        for message in before:
+            claude.says(message)
+        claude.says({"type": "result", "subtype": "error_during_execution", "is_error": True, "num_turns": 2})
+
+    claude.over = over
+
+
+class TheSameConversationAgain(Rewound):
+    """7D1: /restart or /fork typed while the first turn after "Go back" runs cut that
+    turn away, with no word: his message and all Claude did in it. Whoever asked for
+    "the same conversation again" read the kept cut first and then ended Claude Code;
+    the turn's end, which came with that, took the cut out (a turn was said after it),
+    and the cut read before was set again and marked as made just now. Which
+    conversation the slot has and where it is cut is read once the old Claude Code is
+    gone."""
+
+    def test_restart_in_the_first_turn_after_go_back_keeps_the_turn(self):
+        d = self.rewound("d12d1a")
+        ends_as_claude_code_says(d.started[-1])
+        self.a_turn_begins(d)
+        self.assertTrue(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"])
+        self.assertEqual((cut_of(d), kept(d)), ((self.sid, None, False), (None, None)))
+        self.assertEqual(shown(d), ["first", "answer one", "third", "twenty minutes of work"])
+        self.assertEqual((tb.notes(d, "reset")[-1], errors(d)), ({"type": "reset", "resume": self.sid, "reason": "restart", "at": None}, []))
+
+    def test_so_does_a_copy_made_in_it(self):
+        d = self.rewound("d12d1b")
+        ends_as_claude_code_says(d.started[-1])
+        self.a_turn_begins(d)
+        self.assertTrue(d.handle({"op": "restart", "resume": True, "fork": True, "reason": "fork"})["ok"])
+        self.assertEqual((cut_of(d), kept(d)), ((self.sid, None, True), (None, None)))
+        self.assertEqual(shown(d), ["first", "answer one", "third", "twenty minutes of work"])
+
+    def test_and_a_message_that_wakes_it_as_the_turn_s_end_is_still_being_read(self):
+        # Claude Code said the turn's end and left; the daemon has not read that yet when
+        # the next message comes (it sees only that nothing runs).
+        d = self.rewound("d12d1c")
+        claude = d.started[-1]
+        self.a_turn_begins(d)
+        read, heard, ended = threading.Event(), d.on_message, d.kill_claude
+        d.on_message = lambda msg: read.wait(5) and heard(msg)
+        d.kill_claude = lambda: read.set() or ended()
+        claude.says({"type": "result", "subtype": "success", "num_turns": 1})
+        claude.end(0)
+        self.assertTrue(d.handle({"op": "user", "text": "fourth", "uuid": "u4"})["ok"])
+        self.assertEqual((cut_of(d), kept(d)), ((self.sid, None, False), (None, None)))
+        self.assertEqual(shown(d)[-2:], ["third", "twenty minutes of work"])
+
+    def test_a_cut_nothing_was_said_after_is_passed_on_as_it_was(self):
+        # (What the one call is for: /restart and a wake must not undo "Go back".)
+        d = self.rewound("d12d1d")
+        d.handle({"op": "restart", "resume": True, "reason": "restart"})
+        self.assertEqual((cut_of(d), kept(d), shown(d)), ((self.sid, "a1", False), ("a1", "a2"), ["first", "answer one"]))
+        self.assertEqual(tb.notes(d, "reset")[-1], {"type": "reset", "resume": self.sid, "reason": "restart", "at": "a1"})
+        self.dies(d)
+        self.assertTrue(d.handle({"op": "user", "text": "on", "uuid": "m1"})["ok"])
+        self.assertEqual((cut_of(d), kept(d), errors(d)), ((self.sid, "a1", False), ("a1", "a2"), []))
+
+    def test_a_copy_its_first_turn_named_while_it_was_ended_is_started_again_as_itself(self):
+        # A copy has no name of its own until its first turn begins (`init`). /restart
+        # typed before that word was read named the conversation it was copied from, and
+        # the word, read as Claude Code was ended, said that the slot is no copy any more:
+        # the pane went on in the original itself.
+        d = self.rewound("d12d1e", fork=True)
+        copy = "sess-d12d1e-copy-%d" % os.getpid()
+        its = tb.transcript(copy, d.cwd, [tb.said_by("user", "u1", None, "first"), tb.said_by("assistant", "a1", "u1", "answer one")])
+        ends_as_claude_code_says(d.started[-1], {"type": "system", "subtype": "init", "session_id": copy, "model": "m"})
+        self.a_turn_begins(d, its)
+        self.assertTrue(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"])
+        self.assertEqual((cut_of(d), d.session_id, kept(d)), ((copy, None, False), copy, (None, None)))
+        self.assertEqual(shown(d), ["first", "answer one", "third", "twenty minutes of work"])
+
+if __name__ == "__main__":
+    unittest.main()

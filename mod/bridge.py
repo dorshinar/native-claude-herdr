@@ -1418,6 +1418,10 @@ def not_found(text):
     return named[0] if named else None
 
 
+# In place of a conversation's name, where Claude Code is started over: the one the slot
+# has, whichever that is once the Claude Code before is gone (see Daemon.start_over).
+SAME = object()
+
 # What the pane is told when a cut was undone (see Daemon.cut_undone).
 WENT_ON = "This conversation went on somewhere else after you went back in it. It is shown as it is now."
 # …and when it named an entry Claude Code does not pick up (see picked_up).
@@ -3658,10 +3662,21 @@ class Daemon:
                     return
                 time.sleep(0.02)
 
+    def start_again(self, reason, fork=None):
+        """Ends the Claude Code that runs and starts one on the same conversation, as the
+        slot keeps it: cut where a rewind left it, and still the copy while it is one
+        that has not begun (`fork`: a copy from here, /fork). The one call for "the same
+        conversation again": /restart, /fork, a message that wakes Claude Code, the start
+        after a cut that was refused. Whoever asks names neither the conversation nor
+        its cut (see start_over, which reads both once the Claude Code before is gone)."""
+        return self.start_over(SAME, reason, fork=fork)
+
     def start_over(self, resume, reason=None, at=None, fork=None):
         """Ends the Claude Code that runs and starts one: on the conversation `resume`
-        (ending at the entry `at`; as a copy with `fork`; with no word on `fork`, as the
-        copy it still is when it has not had its first turn), or on a new conversation. The
+        (whole: a cut is of the conversation it was made in), on a new one (None), or on
+        the one the slot has (SAME: cut as the slot keeps it, or at the entry `at`, a
+        rewind's new cut; with no word on `fork`, as the copy it still is when it has
+        not had its first turn). As a copy with `fork`. The
         one place where a process is replaced, and under the one lock every start takes:
         a command that comes while another start is still under way (the daemon's first
         one takes seconds) waits for it, and then ends what that one started. Without
@@ -3672,8 +3687,16 @@ class Daemon:
             if self.stopping:
                 return False
             self.kill_claude()
-            if fork is None:
-                fork = bool(self.opts.get("fork")) and resume == self.session_id
+            if resume is SAME:
+                # Read here, and by nobody who asks: the last words of the Claude Code
+                # that was just ended change both. The end of the first turn after a
+                # rewind takes the cut out (see on_result), and a copy's first turn
+                # names it (see on_init). /restart typed in the first turn after "Go
+                # back" passed on the cut it had read before: the turn it ended was cut
+                # away again, his message and all Claude did in it, without a word.
+                resume, at = self.session_id, at or self.opts.get("at")
+                if fork is None:
+                    fork = bool(self.opts.get("fork"))
             # (With no conversation to go on, `forget` below takes both out again.)
             if fork:
                 self.opts["fork"] = True
@@ -4364,7 +4387,7 @@ class Daemon:
         started meanwhile."""
         with self.starting:
             if not self.stopping and proc is self.proc and self.opts.get("at") == self.not_found:
-                self.start_over(self.session_id, reason="cut not found", at=self.opts.get("at"))
+                self.start_again("cut not found")
 
     def on_message(self, msg):
         """One message of Claude Code's, on the thread that reads them. First what a message
@@ -4861,7 +4884,7 @@ class Daemon:
         starts it again, as the pane says it will. Looked at under the lock: while a
         start is under way there is nothing to wake."""
         with self.starting:
-            return self.running() or self.start_over(self.session_id, reason="wake", at=self.opts.get("at"))
+            return self.running() or self.start_again("wake")
 
     def user_frame(self, cmd):
         """A message of the person as Claude Code takes it: words, pictures, files named."""
@@ -5207,9 +5230,7 @@ class Daemon:
                     if key in cmd:
                         self.opts[key] = cmd[key]
                 if resume is True:
-                    # The same conversation, cut where a rewind left it (and still the
-                    # copy, when it is one that has not begun).
-                    return self.start_over(self.session_id, cmd.get("reason"), at=self.opts.get("at"), fork=cmd.get("fork") or None)
+                    return self.start_again(cmd.get("reason"), fork=cmd.get("fork") or None)
                 return self.start_over(resume or None, cmd.get("reason"), fork=bool(cmd.get("fork")))
 
             return self.starts(restart) or {"ok": True, "meta": self.meta()}
@@ -5270,8 +5291,7 @@ class Daemon:
                     return out
             if cmd.get("conversation"):
                 # Before the first message there is no conversation: a new one, as /clear.
-                refused = self.starts(lambda: self.start_over(self.session_id if parent else None, "rewind", at=parent,
-                                                              fork=cmd.get("fork") or None))
+                refused = self.starts(lambda: self.start_over(SAME if parent else None, "rewind", at=parent, fork=cmd.get("fork") or None))
                 if refused:
                     return refused
                 # The message's own words as the file has them, for the box: the pane's

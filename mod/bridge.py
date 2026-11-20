@@ -29,6 +29,7 @@ STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.
 
 import base64
 import calendar
+import errno
 import fcntl
 import hashlib
 import heapq
@@ -2630,6 +2631,13 @@ class Log:
         # What it grew by beyond that is what a start-over is for.
         self.began = self.size
         self.written = time.time()  # when the last line was
+        # A line that cannot be written (a disk that is full for a moment) is dropped,
+        # and whoever wrote it goes on: the thread that reads Claude Code ended on it,
+        # for good, with nothing said.
+        self.dropped = 0  # lines dropped since one was last written: said with the next that is (see owed)
+        self.why = ""  # …and why, in the system's words
+        self.torn = False  # the log ends in the first half of a line
+        self.short = False  # lines are missing from this log: it starts over when it can (Daemon.tend_log)
 
     def next_gen(self):
         gen_path = os.path.join(os.path.dirname(self.path), "gen")
@@ -2656,10 +2664,14 @@ class Log:
         at = t or now_ms()
         line = self.line(kind, data, limit, at)
         with self.lock:
+            self.owed()
             self.seq += 1
             raw = line.replace(b'{"s":0,', b'{"s":%d,' % self.seq, 1) + b"\n"
-            self.f.write(raw)
-            self.size += len(raw)
+            if self.dropped or not self.put(raw):
+                # Dropped, and counted. What the line leaves with the daemon is kept all
+                # the same (below, and by whoever called): a log that starts over says it.
+                self.dropped += 1
+                self.short = True
             self.written = time.time()
             how, name = kept(kind, data)
             if how == ANSWER:
@@ -2678,6 +2690,45 @@ class Log:
                 self.stands.pop(name, None)
                 self.stands[name] = line
         return at
+
+    def put(self, raw):
+        """Writes a line's bytes, whole, with the lock held; False where it could not
+        (and `why`). What a line that broke in its middle left is ended first, so that
+        it swallows none of the next (as at a start: see __init__). The file is written
+        as it is asked (no buffer), and such a write may take a part: it is asked again
+        for the rest."""
+        try:
+            if self.torn:
+                raw = b"\n" + raw
+            done = 0
+            while done < len(raw):
+                wrote = self.f.write(raw[done:])
+                if not wrote:
+                    raise OSError(errno.EIO, "nothing was written")
+                done += wrote
+                self.size += wrote
+                self.torn = True  # (until the line's end is written)
+            self.torn = False
+            return True
+        except OSError as e:
+            self.why = e.strerror or str(e)
+            return False
+
+    def owed(self):
+        """Says how many lines were dropped, with the lock held, as soon as the log can
+        be written again: a line of the daemon's own, which the pane shows as an error.
+        Tried before each line that is written, and by the daemon's clock while none is
+        (see Daemon.tend_log)."""
+        if not self.dropped:
+            return
+        count = self.dropped
+        text = ("The log could not be written for a moment (%s): %s missing here. They are read back when Claude next rests."
+                % (self.why, "1 line is" if count == 1 else "%d lines are" % count))
+        line = json.dumps({"s": self.seq + 1, "t": now_ms(), "k": "b", "d": {"type": "error", "text": text, "dropped": count}},
+                          separators=(",", ":"), ensure_ascii=False).encode("utf-8", "replace")
+        if self.put(line + b"\n"):
+            self.seq += 1
+            self.dropped = 0
 
     def again(self, lines, since):
         """Starts the log over with these lines (see `line`), as a daemon's start does:
@@ -2710,12 +2761,15 @@ class Log:
             self.seq = since + len(lines)
             self.size = self.began = len(raw)
             self.written = time.time()
+            # (A new file, whole: nothing is missing from it, and it ends in no half line.)
+            self.dropped, self.torn, self.short = 0, False, False
             return True
 
 
 LOCK_WAIT_S = 1.0  # a daemon tries this long for its slot's lock: readers hold it for a moment to ask
 LOG_MOST = 30 * 1024 * 1024  # a log that grew by more than this starts over the next time Claude Code rests
 LOG_QUIET_S = 2.0  # …and nothing was written to it for this long: Claude Code writes its session file a moment after it speaks
+LOG_SHORT_S = 10.0  # a log that is short of lines it could not write: how long between two tries to start it over
 LOG_LEVEL_S = 20.0  # …and the session file has the last message the log has, or this long has passed
 TURN_END_S = 5.0  # a turn told to stop is given this long to end and be written
 HEARD_S = 0.5  # Claude Code at rest is given this long to say that it heard (it takes a hundredth of a second)
@@ -2935,6 +2989,7 @@ class Daemon:
         # before that starts over (see each_in).
         self.each = each_in(os.path.join(self.dir, "events.jsonl"))
         self.log = Log(os.path.join(self.dir, "events.jsonl"), os.path.join(self.dir, "blobs"))
+        self.log_tried = 0.0  # when a log short of lines was last tried to be started over (see tend_log)
         # What the daemon before this one says it left: looked at once, at the first start.
         self.left = read_json(os.path.join(self.dir, "meta.json"), {}) or {}
         self.said_unkept = False  # the pane was told that Claude Code did not keep the folder's trust
@@ -3858,6 +3913,29 @@ class Daemon:
             pass
         return True
 
+    def tend_log(self):
+        """The main loop's look at the log, once a second. A log that grew long starts
+        over when Claude Code next rests (see log_over). So does one that is short of
+        lines it could not write: read back from the conversation's file it is whole
+        again (a turn's end that was dropped left the pane at "working" for good). First
+        it is said what is missing, where no other line came to say it with; and a
+        start-over that did not come about for such a log is tried again only after a
+        while (each try reads the session's file, and a disk that is still full fails
+        every one)."""
+        log = self.log
+        if log.dropped:
+            with log.lock:
+                log.owed()
+        short = log.short and not log.dropped and time.time() - self.log_tried >= LOG_SHORT_S
+        if short or log.size - log.began > LOG_MOST:
+            over = False
+            try:
+                over = self.log_over()
+            except Exception as e:
+                self.say("the log could not be started over: %r" % (e,))
+            if short and not over:
+                self.log_tried = time.time()
+
     def replay_agents(self, path, entries, put):
         """An agent's steps are not in the session's file either (only its call and its
         report are): read from the agent's own file beside it and logged after the
@@ -3987,12 +4065,22 @@ class Daemon:
         if not self.pending and self.state == "requires_action":
             self.state = "running"
 
+    def heard(self, kind, **data):
+        """A note by one of the two threads that read Claude Code, which go on whatever
+        becomes of it: a note that raised ended the thread, the pipe closed under Claude
+        Code, and nothing said so."""
+        try:
+            return self.note(kind, **data)
+        except Exception as e:
+            self.say("a note could not be written (%s): %r" % (kind, e))
+            return None
+
     def read_stderr(self, proc):
         err = io.BufferedReader(proc.stderr, 1 << 14)
         for raw in iter(err.readline, b""):
             text = raw.decode("utf-8", "replace").rstrip()
             if text:
-                self.note("stderr", text=text[:4000])
+                self.heard("stderr", text=text[:4000])
 
     def read_stdout(self, proc):
         out = io.BufferedReader(proc.stdout, 1 << 16)
@@ -4003,14 +4091,14 @@ class Daemon:
             try:
                 msg = json.loads(line)
             except Exception:
-                self.note("stdout", text=line.decode("utf-8", "replace")[:4000])
+                self.heard("stdout", text=line.decode("utf-8", "replace")[:4000])
                 continue
             try:
                 self.on_message(msg)
             except Shut:
                 pass  # what it made the daemon ask next has nowhere to go: Claude Code is being ended
             except Exception as e:
-                self.note("error", text="a message from Claude Code could not be read (%r); the rest goes on" % (e,))
+                self.heard("error", text="a message from Claude Code could not be read (%r); the rest goes on" % (e,))
         code = proc.wait()
         self.flush_deltas()
         if proc is self.proc:
@@ -5156,11 +5244,7 @@ class Daemon:
                 break
             if self.adopts:
                 self.reap()
-            if self.log.size - self.log.began > LOG_MOST:
-                try:
-                    self.log_over()
-                except Exception as e:
-                    self.say("the log could not be started over: %r" % (e,))
+            self.tend_log()
             quiet = self.unread_for(time.time())
             if should_reap(quiet, self.state, self.pending, self.background, self.wakes.scheduled, self.detached_at):
                 self.note("reaped", quiet_s=int(quiet), background=self.background, scheduled=self.wakes.scheduled)

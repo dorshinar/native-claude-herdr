@@ -1421,7 +1421,9 @@ export class Session extends Deadlines {
           : whyNot({ handedOff: true })
       );
     if (reply.dead) {
-      await this.takeBack();
+      const begun = await this.takeBack();
+      // (As above: the daemon that was started for it has started Claude Code.)
+      if (begun?.start && onlyStarts(cmd)) return { ok: true };
       reply = await once(timeout + 20000, 20);
     }
     if (reply.ok === false)
@@ -1633,8 +1635,10 @@ export class Session extends Deadlines {
     return this.send({ op: 'interrupt', cancel_queued: cancelQueued }, 30000, { revive: false });
   }
 
-  restart(options) {
-    return this.send({ op: 'restart', ...options }, 60000);
+  // `how.takeBack`: the person asks for the conversation here again, from a terminal too
+  // ("Continue here"): see `send`.
+  restart(options, how = {}) {
+    return this.send({ op: 'restart', ...options }, 60000, how);
   }
 
   close() {

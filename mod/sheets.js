@@ -988,14 +988,32 @@ export function rewindTargets(state) {
 // the pane does not offer it. Such a message keeps its sheet, from the arrow under its
 // row and from the list alike: the sheet says why (COMPACTED_AWAY), and leaves "Restore
 // code", which a Claude Code that runs can still do.
-export function compactedAway(state) {
+// By where a row stands, until the daemon says it of a message itself (`looked`: what a
+// look before a rewind answered, `looksAt`): it goes by the session's file, where a
+// message typed before a compaction and taken in after it stands after it, and the first
+// message of all has nothing before it to be kept. Its word is of the conversation as it
+// was last compacted then: after another compaction the rows' places stand again.
+export function compactedAway(state, looked = null) {
   const items = state.items;
   let last = items.length - 1;
   while (last >= 0 && items[last].kind !== 'compact') last -= 1;
   const away = new Set();
   for (let at = 0; at < last; at += 1)
     if (items[at].kind === 'user' && items[at].uuid) away.add(items[at].uuid);
+  if (looked && looked.over === (items[last]?.id ?? null))
+    for (const [uuid, kept] of Object.entries(looked.kept))
+      if (kept) away.delete(uuid);
+      else away.add(uuid);
   return away;
+}
+// What a look answered of the messages it named (`kept`: by uuid, whether the
+// conversation can go back to before each), with the compaction it was true over; null
+// where the daemon said nothing of it (it sleeps, or is of an earlier build).
+function looksAt(state, reply) {
+  const kept = reply?.kept;
+  if (!kept || typeof kept !== 'object') return null;
+  const over = state.items.filter(row => row.kind === 'compact').pop()?.id ?? null;
+  return { kept, over };
 }
 export const COMPACTED_AWAY =
   'The conversation cannot go back to before this message: Claude Code keeps only what came after the last compaction.';
@@ -1015,7 +1033,7 @@ export const REWINDS = [
 export function rewindChoices(r, state = null) {
   const changed = (r?.files?.filesChanged ?? []).length > 0;
   const can = Boolean(r?.files?.canRewind) && changed;
-  const away = Boolean(state && r?.uuid && compactedAway(state).has(r.uuid));
+  const away = Boolean(state && r?.uuid && compactedAway(state, r.looked).has(r.uuid));
   const choices = REWINDS.map(([key, label, hint]) => ({
     key,
     label,
@@ -1042,11 +1060,24 @@ const choose = (v, choice, cx) =>
 // Claude Code that runs. Looking starts none: a conversation that sleeps can still go
 // back itself, only its files cannot.
 async function loadRewind(v, _cx, sheet) {
-  if (!sheet.uuid) return;
+  if (!sheet.uuid) {
+    // The list: which of its messages the conversation can go back to, asked once for
+    // all of them, where it was compacted at all. (Not of a daemon of an earlier build:
+    // it knows no such question.)
+    const uuids = rewindTargets(v.session.state).map(row => row.uuid);
+    const compacted = v.session.state.items.some(row => row.kind === 'compact');
+    if (!uuids.length || !compacted || v.session.stale) return;
+    const reply = await v.session
+      .send({ op: 'rewind', dry: true, uuids }, 45000, { revive: false })
+      .catch(() => null);
+    sheet.looked = looksAt(v.session.state, reply);
+    return;
+  }
   try {
     const reply = await v.session.send({ op: 'rewind', uuid: sheet.uuid, dry: true }, 45000, {
       revive: false,
     });
+    sheet.looked = looksAt(v.session.state, reply);
     sheet.files = reply.files ?? { canRewind: false };
     // (The daemon names the message that began the turn this one was taken into: offered
     // where the pane has that message's row.)
@@ -1080,8 +1111,11 @@ function rewindSheet(v, t) {
     const list = rewindTargets(v.session.state);
     if (!list.length) return quiet(t, 'Nothing to go back to yet.');
     // Where the conversation was last compacted, said above the first message from before it.
-    const away = compactedAway(v.session.state);
+    const away = compactedAway(v.session.state, r.looked);
     const before = list.findIndex(row => away.has(row.uuid));
+    // (By the daemon's word one below that line may still be gone back to: the first
+    // message of all, before which a new conversation begins.)
+    const some = before >= 0 && list.slice(before).some(row => !away.has(row.uuid));
     return v_flex()
       .w_full()
       .child(
@@ -1104,7 +1138,11 @@ function rewindSheet(v, t) {
                   .text_color(t.dim)
                   .border_b(1)
                   .border_color(alpha(t.line, 0.5))
-                  .child('From before the last compaction: the conversation cannot go back there'),
+                  .child(
+                    some
+                      ? 'From before the last compaction: the conversation cannot go back to the dimmed ones'
+                      : 'From before the last compaction: the conversation cannot go back there'
+                  ),
               ]
             : []),
           h_flex()
@@ -1190,7 +1228,7 @@ function rewindSheet(v, t) {
         .text_color(r.filesError ? t.warn : t.muted)
         .child(found)
     )
-    .when(compactedAway(v.session.state).has(r.uuid), el =>
+    .when(compactedAway(v.session.state, r.looked).has(r.uuid), el =>
       el.child(div().text_size(SIZE.tiny).text_color(t.warn).child(COMPACTED_AWAY))
     )
     .children(

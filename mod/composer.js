@@ -55,6 +55,7 @@ import {
   parseClipboard,
   slashQuery,
   stepHistory,
+  unnamed,
 } from './input.js';
 import { autoOff, cutOut, isBusy, modelInUse, shownMode } from './store.js';
 import { ansiRuns } from './tools.js';
@@ -64,6 +65,13 @@ import { MOD, SIZE, alpha, focusSoon, icon } from './ui.js';
 const ROWS = 8; // rows of a list before it scrolls
 const MAX_ROWS = 14; // rows the box grows to
 const SEARCH_MS = 90; // typing pauses this long before a file search goes out
+// Under the "@" list's rows, when files that were found are not in it: how many, and why
+// (input.js `unnamed`). '' for none.
+function notListed(names) {
+  if (!names.length) return '';
+  const whys = [...new Set(names.map(unnamed))].join(' or ');
+  return `${names.length} not listed: ${names.length === 1 ? 'it' : 'each'} has ${whys}`;
+}
 const FOLDERS = 1000; // the folders one listing of a folder brings; with that many it may hold more
 const FOLDERS_MS = 60000; // how long such a listing is believed
 const DATA = `data/${MOD}`; // in the app's home: pictures pasted or dropped
@@ -140,6 +148,8 @@ export class Composer {
     this.mention = null; // the "@" (or a command's folder) the cursor is in: { start, query, dir }
     this.fileKey = null; // the folder and what is typed after "@": which list is wanted
     this.fileItems = []; // the files or folders to pick from for it
+    this.fileLeft = ''; // …and what the list says of those found that are not among them
+    this.unlisted = new Map(); // those words, by the list's key
     this.listIsDirs = null; // …and whether they are folders
     this.fileLists = new Map(); // the lists that were read, by such a key
     this.folderLists = new Map(); // a folder's folders, by the folder (`folderListing`)
@@ -544,11 +554,12 @@ export class Composer {
   // for an "@", commands for a "/", or nothing.
   menu() {
     if (this.search) return this.searchMenu();
-    if (this.mention && this.fileItems.length) {
+    // (With nothing to pick, the list is there to say what it left out.)
+    if (this.mention && (this.fileItems.length || this.fileLeft)) {
       const m = this.listed('file', this.fileKey, this.fileItems, 0, (item, cx) =>
         this.acceptFile(item, cx)
       );
-      if (m) return { ...m, dir: Boolean(this.mention.dir) };
+      if (m) return { ...m, dir: Boolean(this.mention.dir), unlisted: this.fileLeft };
     }
     return this.mode === 'slash' ? this.slash(this.text()) : null;
   }
@@ -605,12 +616,13 @@ export class Composer {
     const had = dir ? this.foldersKnown(query) : this.fileLists.get(key);
     if (had) {
       this.fileItems = had;
+      this.fileLeft = dir ? '' : (this.unlisted.get(key) ?? '');
       this.listIsDirs = dir;
       return;
     }
     // A folder list is exact for what is typed: the one before it must not be picked from
     // while the new one is on its way. The same when "@" files and folders change places.
-    if (dir || this.listIsDirs !== dir) this.fileItems = [];
+    if (dir || this.listIsDirs !== dir) [this.fileItems, this.fileLeft] = [[], ''];
     this.listIsDirs = dir;
     if (checking()) return;
     const seq = (this.fileSeq += 1);
@@ -623,9 +635,11 @@ export class Composer {
           ? await this.folders(query)
           : ((await this.session.far(args, 15000)).data?.items ?? null);
         if (!items) return;
-        // A name that holds a double quote cannot be written as one mention (`applyMention`
-        // quotes a name with a blank): it is not offered. (A folder after /cd is no mention.)
-        if (!dir) items = items.filter(name => !name.includes('"'));
+        // A name that cannot be written as one mention (input.js `unnamed`: Claude Code
+        // would read another file with no card) is not offered, and the list says how
+        // many are not, and why. (A folder after /cd is no mention.)
+        const left = dir ? '' : notListed(items.filter(unnamed));
+        if (!dir) items = items.filter(name => !unnamed(name));
         // The session's agents can be named the same way: @agent-<name>.
         const q = query.toLowerCase();
         const agents = dir
@@ -635,11 +649,12 @@ export class Composer {
               .filter(name => q && name.toLowerCase().includes(q));
         if (agents.length)
           items = q.startsWith('ag') ? [...agents, ...items] : [...items.slice(0, 30), ...agents];
-        if (this.fileLists.size > 300) this.fileLists.clear();
+        if (this.fileLists.size > 300) [this.fileLists, this.unlisted] = [new Map(), new Map()];
         // (A folder's list is kept by its folder: `folderListing`.)
         if (!dir) this.fileLists.set(key, items);
+        if (!dir) this.unlisted.set(key, left);
         if (this.fileKey !== key) return;
-        this.fileItems = items;
+        [this.fileItems, this.fileLeft] = [items, left];
         cx.notify();
       });
     });
@@ -683,6 +698,7 @@ export class Composer {
       if (key === 'tab') return this.acceptSuggestion(cx);
       return this.walkHistory(key === 'up' ? 1 : -1, cx);
     }
+    if (!m.items.length) return; // (a list that only says what it left out)
     if (key === 'tab') return m.take(m.items[Math.max(m.pick, 0)], cx);
     this.picks.move(m, key === 'down' ? 1 : -1);
     cx.notify();
@@ -908,8 +924,10 @@ export class Composer {
     // follows can name any other file, which Claude Code then reads with no card). So
     // such a file is not taken where its own name would go: a picture goes as a copy the
     // pane names, and a file for another machine under the name its upload gives it.
-    if (!picture && !this.session.machine && path.includes('"')) {
-      this.error = 'Not attached: that file has a " in its name. Rename it first.';
+    // The same for every name that has no form Claude Code reads as that file alone
+    // (input.js `unnamed`).
+    if (!picture && !this.session.machine && unnamed(path)) {
+      this.error = `Not attached: that file has ${unnamed(path)}. Rename it first.`;
       return void cx.notify?.();
     }
     const file = {
@@ -1552,7 +1570,9 @@ export class Composer {
         : m.dir
         ? 'tab completes · ↵ runs the command'
         : m.kind === 'file'
-        ? '↵ or tab to pick'
+        ? [m.items.length ? '↵ or tab to pick' : '', m.unlisted]
+            .filter(Boolean)
+            .join(' · ')
         : '↵ runs · tab completes · esc closes';
     return v_flex()
       .id(`${v.key}-menu`)

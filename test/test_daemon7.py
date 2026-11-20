@@ -181,19 +181,19 @@ class TheFilesOfAMessageATurnTookIn(unittest.TestCase):
             reply = asked(self, d, claude, {"op": "rewind", "uuid": uuid, "dry": True}, "rewind_files")
             self.assertEqual(claude.asked("rewind_files")[-1]["request"], {"subtype": "rewind_files", "user_message_id": uuid, "dry_run": True})
             tb.answer_to(d, claude, "rewind_files", NO_CHECKPOINT)
-            self.assertEqual(reply(), {"ok": True, "files": NO_CHECKPOINT, "files_error": bridge.TAKEN_IN, "began": "u1"}, uuid)
+            self.assertEqual(reply(), {"ok": True, "kept": {uuid: True}, "files": NO_CHECKPOINT, "files_error": bridge.TAKEN_IN, "began": "u1"}, uuid)
         self.assertIn("while Claude worked", bridge.TAKEN_IN)
 
     def test_a_message_that_began_a_turn_says_what_claude_code_said(self):
         d, claude, _ = self.a_conversation("d7k4c")
         reply = asked(self, d, claude, {"op": "rewind", "uuid": "u2", "dry": True}, "rewind_files")
         tb.answer_to(d, claude, "rewind_files", NO_CHECKPOINT)
-        self.assertEqual(reply(), {"ok": True, "files": NO_CHECKPOINT, "files_error": NO_CHECKPOINT["error"]})
+        self.assertEqual(reply(), {"ok": True, "kept": {"u2": True}, "files": NO_CHECKPOINT, "files_error": NO_CHECKPOINT["error"]})
         # (And files that can go back are answered as ever.)
         files = {"canRewind": True, "filesChanged": ["a.py"], "insertions": 3, "deletions": 1}
         reply = asked(self, d, claude, {"op": "rewind", "uuid": "u2", "dry": True}, "rewind_files")
         tb.answer_to(d, claude, "rewind_files", files)
-        self.assertEqual(reply(), {"ok": True, "files": files})
+        self.assertEqual(reply(), {"ok": True, "kept": {"u2": True}, "files": files})
 
     def test_files_that_cannot_go_back_fail_the_rewind_and_the_conversation_stays(self):
         # (Claude Code's "no" is an answer: the conversation was rewound behind it,

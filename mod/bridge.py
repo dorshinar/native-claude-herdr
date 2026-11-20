@@ -500,6 +500,10 @@ CUT = re.compile(r"\n… \[\d+ characters cut\] …\n")
 ITEMS_CUT = re.compile(r"… \[\d+ items cut\] …")
 LINE_MOST = 1 << 20  # a line of the log longer than this is written again with its long lists cut to their ends
 LIST_KEEPS = (200, 40, 8, 2)  # …to this many items at each end: the first of these under which the line fits
+# …and, when it is still longer, with its strings cut to this many characters: the shortest
+# a cut string is in a log (a conversation read back has them so), by which the pane
+# knows a cut copy from a text that only quotes the cut's words (store.js `cutOut`).
+STRING_KEEPS = 16000
 
 
 def items_cut(items):
@@ -1256,26 +1260,39 @@ def parent_of(path, uuid, found=None):
     the file does not have it. A message that a turn took in while it ran is in the file
     under a number of Claude Code's, with the one it was sent under beside it (see
     shown_entry): found by either. `found`: a list that takes the entry itself."""
-    if not path or not uuid:
-        return False
+    return entries_before(path, [uuid], found).get(uuid, False)
+
+
+def entries_before(path, uuids, found=None):
+    """parent_of for several messages in one reading of the file: each one's chain entry
+    before it (None: it is the first), by its uuid; without those the file does not have."""
+    wanted = set(u for u in uuids if u and isinstance(u, str))
+    parents = {}
+    if not path or not wanted:
+        return parents
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             for line in f:
                 # A cheap look before parsing: by the id alone, however the file spaces its JSON.
-                if uuid not in line:
+                if not any(uuid in line for uuid in wanted):
                     continue
                 try:
                     e = json.loads(line)
                 except Exception:
                     continue
                 att = e.get("attachment") if e.get("type") == "attachment" else None
-                if e.get("uuid") == uuid or (isinstance(att, dict) and att.get("type") == "queued_command" and att.get("source_uuid") == uuid):
+                uuid = e.get("uuid") if e.get("uuid") in wanted else \
+                    att.get("source_uuid") if isinstance(att, dict) and att.get("type") == "queued_command" else None
+                if uuid in wanted:
                     if found is not None:
                         found.append(e)
-                    return e.get("parentUuid") or e.get("logicalParentUuid") or None
+                    parents[uuid] = e.get("parentUuid") or e.get("logicalParentUuid") or None
+                    wanted.discard(uuid)
+                    if not wanted:
+                        break
     except OSError:
         pass
-    return False
+    return parents
 
 
 # What is said of the files of a message a turn took in (see turn_that_took_in).
@@ -1371,19 +1388,23 @@ def picked_up(path, uuid):
     entry it did not load (`--resume-session-at`), Claude Code says "No message found
     with message.uuid of: …" and leaves with 1 (2.1.328, seen). Read from the file's
     end, as far back as the chain goes."""
+    return bool(uuid) and any(had == uuid for had in picked(path))
+
+
+def picked(path):
+    """The entries Claude Code has when it picks a conversation's file up (see
+    picked_up), by their uuids, from the file's last entry back."""
     sought = None  # the entry looked for next: the file's last, then each one's parent
     try:
-        for e in said_back(path) if uuid else ():
+        for e in said_back(path):
             if sought not in (None, e["uuid"]):
                 continue
-            if e["uuid"] == uuid:
-                return True
+            yield e["uuid"]
             sought = e.get("parentUuid")
             if not sought or not isinstance(sought, str):
                 break
     except (OSError, TypeError):
         pass
-    return False
 
 
 # How Claude Code says that it has no such entry (see picked_up), before the entry's uuid.
@@ -1520,11 +1541,52 @@ def runs_claude(args):
     return False
 
 
+# A blank as Claude Code's scan of a message has it: JavaScript's \s, spelled out. Python's
+# own \s lacks U+FEFF and has six that JavaScript's has not (`/dl/report<U+FEFF>@.env`
+# went out bare and was read as two files). The pane has the same list (input.js `BLANK`).
+BLANKS = "\t\n\x0b\x0c\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+BLANK = re.compile("[%s]" % BLANKS)
+# An "@" where Claude Code begins a name: after a blank, or after one of four marks.
+NAME_BEGINS = re.compile("[%s\u3002\u3001\uff1f\uff01]@" % BLANKS)
+# Written bare, a name is read up to the last of A-Z, a-z, 0-9 or "_" in it (a folder:
+# before its last "/"): `@notes.` is the file `notes`.
+WHOLE_BARE = re.compile(r"[0-9A-Za-z_]/?\Z")
+
+
+def unnamed(path):
+    """Why a file's path cannot be written into a message as a mention that Claude Code
+    reads as that path and nothing else ("a … in its name"), or None when it can. A
+    quote mark ends a name in quotes, and what follows is read as written. And Claude
+    Code takes a name in quotes whole and then ALSO every word of the message that
+    begins with "@", the words between the quotes too (`@"README.md @~/.ssh/key"` is two
+    files, the second read with no card): a name with a blank and an "@" where a word
+    begins has no form at all. And the name it found Claude Code reads only up to a "#"
+    and without the blanks at its ends, in quotes too (seen live, 2.1.328: `@note#2.txt`
+    attached the file `note`, `@"sp "` the file `sp`): another file than the one named.
+    The pane's rule is the same one (input.js `unnamed`; both are fed the same names in
+    test/mention11-names.test.mjs). See Daemon.user_frame."""
+    if '"' in path:
+        return 'a " in its name'
+    if "#" in path:
+        return 'a "#" in its name'
+    if BLANK.match(path[:1]) or BLANK.match(path[-1:]):
+        return "a blank at an end of its name"
+    if BLANK.search(path) and NAME_BEGINS.search(path):
+        return 'a blank and an "@" in its name'
+    return None
+
+
 def named_whole(path):
-    """Whether a file's path can be named to Claude Code as a mention that is read as
-    that path and nothing else (`@path`; `@"a path"` when it holds a blank): not one
-    that holds a quote mark. See Daemon.user_frame."""
-    return '"' not in path
+    """Whether a file's path can be named to Claude Code as a mention at all."""
+    return unnamed(path) is None
+
+
+def mention(path):
+    """A file's path as a mention (`@path`; `@"a path"` when it holds a blank, or would
+    not be read to its end bare), or None when it has none."""
+    if unnamed(path):
+        return None
+    return '@"%s"' % path if BLANK.search(path) or not WHOLE_BARE.search(path) else "@" + path
 
 
 def way_in(args):
@@ -2685,7 +2747,10 @@ def each_in(path, most=600):
                 if each:
                     behind = stands_behind(e["k"], d, last)
                     if behind:
-                        found.setdefault((kind, d.get("uuid") or e.get("t")), behind + (e.get("t"),))
+                        # (By its words too: two notes of one moment are two, as the two
+                        # files left out of one message.)
+                        words = d.get("text") if isinstance(d.get("text"), str) else None
+                        found.setdefault((kind, d.get("uuid") or (e.get("t"), words)), behind + (e.get("t"),))
                 elif (e.get("k") == "h" or kind in ("assistant", "user")) and not d.get("parent_tool_use_id"):
                     last = d.get("uuid") or last  # (an agent's steps are not the conversation's messages)
     except OSError:
@@ -2744,14 +2809,22 @@ class Log:
     def line(self, kind, data, limit=BIG, t=None):
         """A line as it is written, its number still to come. One that is longer than
         LINE_MOST is written with its long lists cut to their ends (see lists_cut), no
-        shorter than it takes."""
+        shorter than it takes; and one that is too long even so (many strings that are
+        each under the limit, in no long list: a tool's answer of forty fields) with
+        its strings cut shorter, once (STRING_KEEPS). What is longer than one answer to
+        the pane carries after that, the reader leaves out and says so (tail.py
+        `left_out`)."""
         t = t or now_ms()
-        data = shrink(data, self.blobs, limit)
+        whole, data = data, shrink(data, self.blobs, limit)
         line = self.written_as(kind, data, t)
         for keep in LIST_KEEPS:
             if len(line) <= LINE_MOST:
                 break
             line = self.written_as(kind, lists_cut(data, keep), t)
+        if len(line) > LINE_MOST and limit > STRING_KEEPS:
+            # (From the value as it came: a string cut twice would say how much the
+            # second cut took, and not the first.)
+            line = self.written_as(kind, lists_cut(shrink(whole, self.blobs, STRING_KEEPS), LIST_KEEPS[-1]), t)
         return line
 
     def written_as(self, kind, data, t):
@@ -3610,7 +3683,10 @@ class Daemon:
                 self.cut_at(at, resume)
             else:
                 self.whole()
-            self.note("reset", resume=resume or None, reason=reason, at=at if resume else None)
+            # (`copy`: the pane goes on in a copy from here, whatever the reason: /fork,
+            # "Fork from here" in the Rewind sheet, a copy started again before it began.
+            # The pane says so in the conversation.)
+            self.note("reset", resume=resume or None, reason=reason, at=at if resume else None, **({"copy": True} if fork and resume else {}))
             if resume:
                 self.session_id = resume
             else:
@@ -4716,7 +4792,7 @@ class Daemon:
             # is no message left to send, and no Claude Code is woken for it.
             files = cmd.get("files") or []
             if files and not (cmd.get("text") or cmd.get("images") or any(named_whole(path) for path in files)):
-                return {"ok": False, "error": '%s has a " in its name, and the message was nothing else. Rename it first.' % files[0]}
+                return {"ok": False, "error": "%s has %s, and the message was nothing else. Rename it first." % (files[0], unnamed(files[0]))}
             # (That may wait for a start under way, and a stop may come meanwhile: a
             # message handed over then would go to a Claude Code that is ended next.)
             refused = self.woken()
@@ -4746,6 +4822,25 @@ class Daemon:
                 self.turn = True
                 self.save()
             return {"ok": True}
+
+    def goes_back(self, parent, has):
+        """Whether Claude Code can end the conversation at `parent`, the entry before a
+        message (None: before the first one, where a new conversation begins): it is
+        among the entries Claude Code picks up (`has()`: their uuids, see picked), and
+        not the one a start already failed on."""
+        return not parent or (parent != self.not_found and parent in has())
+
+    def goes_back_to(self, uuids):
+        """For each message named that the conversation's file has: whether the
+        conversation can go back to before it (see goes_back). The file is read once."""
+        path = self.transcript(self.session_id)
+        kept = None
+        answer = {}
+        for uuid, parent in entries_before(path, uuids).items():
+            if parent and kept is None:
+                kept = set(picked(path))
+            answer[uuid] = self.goes_back(parent, lambda: kept)
+        return answer
 
     def woken(self):
         """Claude Code is there to take what the person sends, a message or a "!"
@@ -4783,16 +4878,16 @@ class Daemon:
         files = cmd.get("files") or []
         # A name that holds a quote mark is never written as a mention: in quotes the
         # mention ends at that mark and what follows is read as written (`a" @~/.ssh/key
-        # "b.txt` was two mentions, and Claude Code read the second file with no card);
-        # bare, nothing says where Claude Code ends it. Left out, and the pane is told.
+        # "b.txt` was two mentions, and Claude Code read the second file with no card).
+        # Nor is one with a blank and an "@" where a word begins: see `unnamed`. Left
+        # out, and the pane is told.
         for path in files:
             if not named_whole(path):
-                self.note("error", text='Not attached: %s has a " in its name. Rename it first.' % path)
+                self.note("error", text="Not attached: %s has %s. Rename it first." % (path, unnamed(path)))
         files = [path for path in files if named_whole(path)]
         if files:
-            # A name with a blank in it in quotes: bare, Claude Code reads it as two
-            # mentions, of which the first names no file (2.1.x takes @"…" as one).
-            text = (text + "\n\n" if text else "") + "\n".join('@"%s"' % p if re.search(r"\s", p) else "@" + p for p in files)
+            # Each as one mention (`mention`: a name with a blank in quotes).
+            text = (text + "\n\n" if text else "") + "\n".join(mention(p) for p in files)
         if text or not content:
             content.append({"type": "text", "text": text})
         msg = {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None}
@@ -5124,6 +5219,14 @@ class Daemon:
             out = {"ok": True}
             parent = None
             found = []
+            if cmd.get("dry"):
+                # Whoever only looks is told whether the conversation can go back to
+                # before the message at all, and the same of each message in `uuids` (the
+                # pane's list of them, asked with no message named): by the rule the
+                # rewind itself goes by, below. Of the file alone: no Claude Code is asked.
+                out["kept"] = self.goes_back_to(([uuid] if uuid else []) + [u for u in cmd.get("uuids") or [] if isinstance(u, str)][:100])
+                if not uuid:
+                    return out
             if cmd.get("conversation"):
                 # Looked up before anything changes: files rewound and then "that message
                 # is not in the file" would be half a rewind.
@@ -5135,7 +5238,7 @@ class Daemon:
                 # told to end it at an entry from before a compaction left at once, after
                 # the running one was ended and the files were rewound (see picked_up).
                 # (Before the first message nothing is picked up: a new conversation.)
-                if parent and (parent == self.not_found or not picked_up(path, parent)):
+                if not self.goes_back(parent, lambda: picked(path)):
                     return {"ok": False, "error": NOT_KEPT}
             if cmd.get("dry") or cmd.get("code"):
                 out["files"], error = self.ask({"subtype": "rewind_files", "user_message_id": uuid, "dry_run": bool(cmd.get("dry"))},

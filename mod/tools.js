@@ -117,14 +117,33 @@ export function mcpName(name) {
 // line of the log has a bound, and a patch of 150,000 lines is cut to its ends).
 export const ITEMS_CUT = /^… \[(\d+) items cut\] …$/;
 
+// What the lines cut out of a hunk's middle were, as far as the hunk says: it names how
+// many lines it has on each side (`oldLines`: those that stay and those taken out;
+// `newLines`: those that stay and those added), and the mark how many items went. So
+// { added, removed } of the cut, or { more: true } where the hunk does not say (then
+// the count of what is left is all there is). A "\ No newline" note among what went is
+// counted as a line: one too many on each side, in a hunk that ends a file without one.
+function cutHeld(hunk, all, went) {
+  const kept = mark => all.filter(l => l[0] === mark).length;
+  const stay = all.filter(l => !'+-\\'.includes(l[0])).length - 1; // (without the mark itself)
+  const added = went - (hunk.oldLines - stay - kept('-'));
+  const removed = went - (hunk.newLines - stay - kept('+'));
+  const whole = Number.isInteger(added) && Number.isInteger(removed);
+  return whole && added >= 0 && removed >= 0 && added + removed <= went ? { added, removed } : { more: true };
+}
+
 // Unified-diff lines of an edit: [{ type: "add" | "del" | "ctx" | "gap", text, old, new }].
+// A gap where the log cut lines out says what they were (`cutHeld`); one where it cut
+// whole hunks out says only that there is more (`more`).
 export function diffLines(row) {
   const s = row.result?.structured;
   const patch = s && typeof s === 'object' ? s.structuredPatch : null;
   const lines = [];
   if (Array.isArray(patch) && patch.length) {
     patch.forEach((hunk, index) => {
-      if (index > 0) lines.push({ type: 'gap', text: '' });
+      // (A long list of hunks is cut as a hunk's lines are: the mark stands for hunks.)
+      const hunks = typeof hunk === 'string' && ITEMS_CUT.test(hunk);
+      if (index > 0 || hunks) lines.push({ type: 'gap', text: '', ...(hunks ? { more: true } : {}) });
       let oldAt = hunk.oldStart;
       let newAt = hunk.newStart;
       const all = hunk.lines ?? [];
@@ -134,7 +153,7 @@ export function diffLines(row) {
           // The middle of a long patch, cut out: a gap, and behind it the numbers the
           // file has, by the hunk's own lengths and the lines that are left.
           const left = all.slice(at + 1);
-          lines.push({ type: 'gap', text: '' });
+          lines.push({ type: 'gap', text: '', ...cutHeld(hunk, all, Number(ITEMS_CUT.exec(raw)[1])) });
           oldAt = hunk.oldStart + hunk.oldLines - left.filter(l => l[0] !== '+' && l[0] !== '\\').length;
           newAt = hunk.newStart + hunk.newLines - left.filter(l => l[0] !== '-' && l[0] !== '\\').length;
           continue;
@@ -206,15 +225,27 @@ export function diffLines(row) {
   return lines;
 }
 
+// How many lines a diff adds and takes out: { added, removed }. What the log cut out of
+// a long patch is counted where the patch says what it was (the gap has it: `diffLines`);
+// `more`: it does not, and the counts are of the lines that are left.
 export function diffStats(lines) {
   let added = 0;
   let removed = 0;
+  let more = false;
   for (const line of lines) {
     if (line.type === 'add') added += 1;
     else if (line.type === 'del') removed += 1;
+    else if (line.type === 'gap') {
+      added += line.added ?? 0;
+      removed += line.removed ?? 0;
+      more ||= Boolean(line.more);
+    }
   }
-  return { added, removed };
+  return more ? { added, removed, more } : { added, removed };
 }
+// …as a row's head says it.
+export const AND_MORE = 'and more';
+const counted = stats => `+${stats.added} −${stats.removed}${stats.more ? ` ${AND_MORE}` : ''}`;
 
 // The icon of each tool's row.
 const ICONS = {
@@ -520,9 +551,7 @@ function describeCall(row, cwd, home) {
         title: update ? 'Update' : 'Write',
         detail: short(input.file_path),
         mono: true,
-        meta: stats
-          ? `+${stats.added} −${stats.removed}`
-          : plural(lines, 'line'),
+        meta: stats ? counted(stats) : plural(lines, 'line'),
         body: 'diff',
         open: true,
         path: input.file_path,
@@ -537,7 +566,7 @@ function describeCall(row, cwd, home) {
         title: 'Edit',
         detail: short(input.file_path),
         mono: true,
-        meta: `+${stats.added} −${stats.removed}`,
+        meta: counted(stats),
         body: 'diff',
         open: true,
         path: input.file_path,
@@ -554,7 +583,7 @@ function describeCall(row, cwd, home) {
         title: mode === 'insert' ? 'Add cell' : mode === 'delete' ? 'Delete cell' : 'Edit cell',
         detail: `${short(input.notebook_path)}${cell ? ` · ${cell}` : ''}`,
         mono: true,
-        meta: `+${stats.added} −${stats.removed}`,
+        meta: counted(stats),
         body: 'diff',
         open: true,
         path: input.notebook_path,

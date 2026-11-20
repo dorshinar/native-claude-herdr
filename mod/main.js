@@ -2582,12 +2582,13 @@ export default class MyClaude extends View {
                   this.attempt('Could not start', async () => {
                     // A daemon that reads on is asked to start Claude Code: after its
                     // end, or beside a terminal's (it says whether that one still
-                    // runs). With no daemon, one is started.
+                    // runs). With no daemon, one is started. (His word to take the
+                    // conversation back: a daemon of an earlier build is replaced first.)
                     if ((exited || handedOff) && this.session.link === 'live')
-                      await this.session.restart({
-                        resume: true,
-                        reason: 'wake',
-                      });
+                      await this.session.restart(
+                        { resume: true, reason: 'wake' },
+                        { takeBack: true }
+                      );
                     else await this.session.takeBack();
                   }, cx)
                 )

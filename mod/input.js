@@ -84,13 +84,48 @@ export function foldersNamed(items, typed, limit = 40) {
   return typed === '~' || typed === '..' ? [`${typed}/`, ...found] : found;
 }
 
-// The text with that mention completed to `path`, and where the cursor goes. A name with
-// a blank in it is written @"name", the form Claude Code reads as one mention: written
-// bare, a file named `README.md @~/.aws/credentials` would be two, the second read with
-// no card. (A name that holds a double quote has no such form: the list leaves it out.)
+// A blank as Claude Code's scan of a message has it: JavaScript's \s, spelled out (the
+// daemon has the same list, bridge.py `BLANK`: Python's own \s lacks U+FEFF).
+export const BLANK = /[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
+// An "@" where Claude Code begins a name: after a blank, or after one of four marks.
+const BEGINS = /[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff\u3002\u3001\uff1f\uff01]@/;
+
+// Why a file's name cannot be written into a message as a mention that Claude Code reads
+// as that file and nothing else ("a … in its name"), or null when it can. Claude Code
+// takes a name in quotes whole, and then ALSO every word of the message that begins with
+// "@", the words between the quotes too: `@"README.md @~/.aws/credentials"` is two files,
+// the second read with no card. So a name with a blank and an "@" where a word begins
+// has no form at all, as one with a double quote has none (it ends the quoted name).
+// And the name it found Claude Code reads only up to a "#" and without the blanks at its
+// ends, in quotes too (seen live, 2.1.328: `@note#2.txt` attached the file `note`,
+// `@"sp "` the file `sp`): another file than the one named.
+// The one rule for the "@" list, a dropped file and the daemon (bridge.py `unnamed`: both
+// are fed the same names in test/mention11-names.test.mjs).
+export function unnamed(name) {
+  if (name.includes('"')) return 'a " in its name';
+  if (name.includes('#')) return 'a "#" in its name';
+  if (BLANK.test(name.slice(0, 1)) || BLANK.test(name.slice(-1)))
+    return 'a blank at an end of its name';
+  if (BLANK.test(name) && BEGINS.test(name)) return 'a blank and an "@" in its name';
+  return null;
+}
+
+// A file's name as a mention, or null when it has none (`unnamed`). In quotes when it
+// holds a blank, and when it does not end in one of A-Z, a-z, 0-9 or "_" (a folder:
+// before its last "/"): written bare, Claude Code reads a name only up to the last of
+// those (`@notes.` is the file `notes`, `@docs/日本` the folder `docs`).
+export function mention(name) {
+  if (unnamed(name)) return null;
+  return BLANK.test(name) || !/[0-9A-Za-z_]\/?$/.test(name) ? `@"${name}"` : `@${name}`;
+}
+
+// The text with that mention completed to `path`, and where the cursor goes. A folder
+// written bare gets no space after it: one goes deeper by typing on. A name that cannot
+// be a mention changes nothing (the list leaves such names out).
 export function applyMention(text, token, cursor, path) {
-  const folder = path.endsWith('/');
-  const insert = /\s/.test(path) ? `@"${path}" ` : `@${path}${folder ? '' : ' '}`;
+  const named = mention(path);
+  if (named === null) return { text, cursor };
+  const insert = named.endsWith('/') ? named : `${named} `;
   const after = text.slice(cursor);
   return {
     text:

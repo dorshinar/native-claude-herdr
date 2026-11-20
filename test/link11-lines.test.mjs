@@ -23,7 +23,8 @@ test("a patch the log cut to its ends shows a gap where its middle was, and the 
     { type: 'del', text: 'old first', old: 10, new: null },
     { type: 'add', text: 'added 0', old: null, new: 10 },
     { type: 'add', text: 'added 1', old: null, new: 11 },
-    { type: 'gap', text: '' },
+    // (What the cut held, by the hunk's own lengths: mention11-diff.test.mjs.)
+    { type: 'gap', text: '', added: 898, removed: 0 },
     ...last,
   ]);
   assert.deepEqual(

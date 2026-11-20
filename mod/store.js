@@ -1207,12 +1207,19 @@ function user(state, d, at, historical) {
     }
     const id = tag(told, 'task-id');
     // A watch that saw something: the task goes on, Claude is woken with what it saw.
-    const event = tag(told, 'status') === null ? tag(told, 'event', true) : null;
+    // The last thing it saw may ride on the news of its end (2.1.328, a command that
+    // ends right after its last line: <status>, `Monitor "name" stream ended`, <event>):
+    // shown and counted first, then the end.
+    const event = tag(told, 'event', true);
+    const ended = tag(told, 'status') !== null;
     if (event !== null) {
       const record = id ? (state.tasks.get(id) ?? {}) : {};
       if (id) task(state, id, { id, events: (record.events ?? 0) + 1, lastEvent: event });
-      const about = (tag(told, 'summary') ?? 'Monitor event').replace(/^Monitor event: /, '');
-      return void taskNote(
+      const summary = tag(told, 'summary') ?? 'Monitor event';
+      const about = ended
+        ? (/^Monitor "(.*)" stream ended$/s.exec(summary)?.[1] ?? summary)
+        : summary.replace(/^Monitor event: /, '');
+      taskNote(
         state,
         at,
         id ? `${id}#event` : null,
@@ -1220,6 +1227,7 @@ function user(state, d, at, historical) {
         `${about.replace(/^"|"$/g, '')}: ${event.trim().replace(/^\[(.*)\]$/s, '$1')}`,
         'event'
       );
+      if (!ended) return;
     }
     if (id) {
       // In a conversation read back from its file this message is all there is of the
@@ -2470,8 +2478,9 @@ function fromBridge(state, d, at) {
       // The home folder on Claude's machine: paths there are shortened with it.
       state.session.home = d.home ?? state.session.home ?? null;
       state.session.asked = d.model ?? null; // the model this start was told to use
-      // /fork: the pane goes on in a copy, and nothing on screen said so (the rows and
-      // the header are the original's). Said once, under what was said so far.
+      // /fork, "Fork from here": the pane goes on in a copy, and nothing on screen said
+      // so (the rows and the header are the original's). Said once, under what was said
+      // so far.
       if (state.copied) {
         state.copied = false;
         note(state, at, 'info', COPIED, 'copy');
@@ -2479,7 +2488,10 @@ function fromBridge(state, d, at) {
       return;
     case 'reset':
       reset(state);
-      state.copied = d.reason === 'fork';
+      // (`copy`: the daemon's word that this start is a copy, whatever it was started
+      // for: "Fork from here" in the Rewind sheet starts one for the reason "rewind".
+      // An earlier build's daemon says it by the reason alone.)
+      state.copied = d.copy === true || d.reason === 'fork';
       return;
     case 'handed_off':
       // The daemon ended so that the conversation goes on somewhere else (a terminal). It

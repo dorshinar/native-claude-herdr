@@ -43,8 +43,9 @@ ANSWER_MOST = 8 * 1024 * 1024 - 65536
 def left_out(line):
     """What an answer holds in place of a line that is too long to travel in one: a line
     of the daemon's own that says so, which the pane shows as an error, under the same
-    number and time. (The daemon writes no such line any more: bridge.py Log.line. One
-    that is there is an older helper's.)"""
+    number and time. (The daemon cuts a long line's lists and strings: bridge.py
+    Log.line. One that is there is an older helper's, or made of hundreds of strings
+    that are each short: the last word on it is this.)"""
     import re
     m = re.match(rb'\{"s":(\d+),"t":(\d+),', line[:64])
     s, t = (m.group(1), m.group(2)) if m else (b"0", b"0")

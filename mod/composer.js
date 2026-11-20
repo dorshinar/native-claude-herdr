@@ -250,6 +250,7 @@ export class Composer {
   }
 
   // What a pane before this one left there: [{ text, uuid?, files: [{ path, there?, show? }] }].
+  // (`card`: no message, but words the box gave to a card as its answer: asks.js `wordsUsed`.)
   leftUnsent(found = this.keeps.sending.get()) {
     if (checking()) return [];
     try {
@@ -346,7 +347,9 @@ export class Composer {
     }
     const texts = left.map(m => m.text).filter(Boolean);
     this.v.errorWhile(
-      'Back in the box: the pane closed while this was being sent. It may or may not have arrived: look above before sending it again.',
+      left.every(m => m.card)
+        ? 'Back in the box: the pane closed while these words were your answer to a question of Claude Code. They may or may not have arrived: look above before sending them again.'
+        : 'Back in the box: the pane closed while this was being sent. It may or may not have arrived: look above before sending it again.',
       () => (texts.length ? texts.some(text => this.said().includes(text)) : this.files.length > 0)
     );
   }

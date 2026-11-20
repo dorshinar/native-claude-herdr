@@ -950,7 +950,7 @@ export default class MyClaude extends View {
     // tab is not shown has none, and the words were in memory alone until it was.
     // (Without `cx`: a recorded log that was just read; its frame takes it.)
     if (cx) this.composer.takeReturned(cx);
-    this.asks.changed();
+    this.asks.changed(cx);
   }
 
   // A line of Claude Code or of a plugin, as one of Herdr's notifications.

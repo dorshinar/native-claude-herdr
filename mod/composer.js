@@ -1154,7 +1154,7 @@ export class Composer {
       this.clear(cx);
       this.v.sticky();
       try {
-        await this.session.send({ op: 'bash', command: text.slice(1).trim() });
+        await this.session.shell(text);
         this.sent = [text, ...this.sent.filter(p => p !== text)].slice(0, 50);
       } catch (e) {
         this.setText(text, cx);
@@ -1296,7 +1296,8 @@ export class Composer {
   }
 
   // A message that came back with "Not sent" and arrived all the same (the log shows it):
-  // the copy in the box goes, as long as nobody changed it.
+  // the copy in the box goes, as long as nobody changed it. The same for a "!" line that
+  // came back with "Not run" (its row is a message's, under the name it was sent with).
   settleUnsent(cx) {
     const u = this.session.unsent;
     if (!u) return;

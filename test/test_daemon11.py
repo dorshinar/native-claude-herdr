@@ -422,5 +422,60 @@ class ACutThatNoLongerHolds(unittest.TestCase):
         self.assertEqual((bridge.ends_at(path), bridge.went_on_from(path, "a1")), ("u2", True))
 
 
+class AShellLineSentAgain(unittest.TestCase):
+    """6D4: a "!" line whose answer was lost on the way read "Not run: no answer" in the
+    pane although it ran, and Enter ran it a second time. It has a uuid now, as a message
+    has, and the daemon takes a line it has taken already for the same one (`again`)."""
+
+    def ran(self, d, uuid):
+        return tb.until(lambda: any(note.get("uuid") == uuid for note in tb.notes(d, "bash_done")))
+
+    def test_the_same_line_sent_again_is_not_run_twice(self):
+        d, _claude = tb.running("d11d4a")
+        out = os.path.join(d.cwd, "ran.txt")
+        line = {"op": "bash", "command": "echo x >> %s" % out, "uuid": "b1"}
+        self.assertEqual(d.handle(dict(line)), {"ok": True})
+        self.assertTrue(self.ran(d, "b1"))
+        self.assertEqual(d.handle(dict(line)), {"ok": True, "again": True})
+        # Another line, or one without a name (an older pane's): run, as before.
+        self.assertEqual(d.handle(dict(line, uuid="b2")), {"ok": True})
+        self.assertTrue(self.ran(d, "b2"))
+        self.assertEqual(d.handle({"op": "bash", "command": line["command"]}), {"ok": True})
+        self.assertTrue(tb.until(lambda: len(tb.notes(d, "bash_done")) == 3))
+        with open(out) as f:
+            self.assertEqual(f.read(), "x\nx\nx\n")
+        self.assertEqual([e["d"]["uuid"] for e in tb.log_of(d) if e["k"] == "u" and e["d"].get("type") == "bash"][:2], ["b1", "b2"])
+
+    def test_nor_while_it_still_runs(self):
+        d, _claude = tb.running("d11d4b")
+        gate, out = os.path.join(d.cwd, "gate"), os.path.join(d.cwd, "ran.txt")
+        line = {"op": "bash", "command": "echo x >> %s; while [ ! -e %s ]; do sleep 0.02; done" % (out, gate), "uuid": "b1"}
+        self.assertEqual(d.handle(dict(line)), {"ok": True})
+        self.assertTrue(tb.until(lambda: os.path.exists(out)))
+        self.assertEqual(d.handle(dict(line)), {"ok": True, "again": True})
+        open(gate, "w").close()
+        self.assertTrue(self.ran(d, "b1"))
+        with open(out) as f:
+            self.assertEqual(f.read(), "x\n")
+
+    def test_a_line_that_was_refused_is_taken_when_it_comes_again(self):
+        # Not taken (the folder's question waits): the same line, sent again after the yes, runs.
+        d, _claude = tb.running("d11d4c")
+        d.wants_trust = True
+        line = {"op": "bash", "command": "true", "uuid": "b1"}
+        self.assertEqual(d.handle(dict(line))["ok"], False)
+        d.wants_trust = None
+        self.assertEqual(d.handle(dict(line)), {"ok": True})
+        self.assertTrue(self.ran(d, "b1"))
+
+    def test_a_message_and_a_line_are_told_apart_by_their_names_alone(self):
+        # One list for both: what the person sent that this daemon took, by its uuid.
+        d, _claude = tb.running("d11d4d")
+        self.assertEqual(d.handle({"op": "user", "text": "hello", "uuid": "m1"}), {"ok": True})
+        self.assertEqual(d.handle({"op": "bash", "command": "true", "uuid": "b1"}), {"ok": True})
+        self.assertEqual((d.handle({"op": "user", "text": "hello", "uuid": "m1"}), d.handle({"op": "bash", "command": "true", "uuid": "b1"})),
+                         ({"ok": True, "again": True}, {"ok": True, "again": True}))
+
+
 if __name__ == "__main__":
     unittest.main()

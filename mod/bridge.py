@@ -2978,7 +2978,7 @@ class Daemon:
         self.env = None  # the person's shell's environment, once it was asked: ran_in asks, and nothing else reads it
         self.env_from = None
         self.env_lock = threading.Lock()  # one asks the shell, and whoever needs its answer meanwhile waits for it
-        self.written = []  # uuids of the person's messages handed to Claude Code (the last 200)
+        self.written = []  # uuids of the person's messages handed to Claude Code, and of the "!" lines taken (the last 200)
         self.wants_trust = None  # what to start once the folder is trusted (a session id, or True)
         self.trust_held = None  # a folder the person said yes to that is not kept beyond this daemon (home)
         self.goes_to = None  # where the conversation is to go on, said by the command that stops this daemon ("terminal")
@@ -4720,9 +4720,17 @@ class Daemon:
             # taken under: a stop that is asked "if you rest" sees it, or it sees the
             # stop (see `stop`).
             with self.sending:
+                # The same line sent again (its answer was lost on the way, and the pane
+                # said "Not run"): known by its uuid, as a message is, and not run twice.
+                uuid = cmd.get("uuid")
+                if uuid and uuid in self.written:
+                    return {"ok": True, "again": True}
                 refused = self.woken()
                 if refused:
                     return refused
+                if uuid:
+                    self.written.append(uuid)
+                    del self.written[:-200]
                 shell = threading.Thread(target=self.answered_shell, args=(cmd,), daemon=True)
                 self.shells.add(shell)
             shell.start()

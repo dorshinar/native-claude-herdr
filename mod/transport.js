@@ -1174,13 +1174,7 @@ export class Session extends Deadlines {
   // such a message for his own word (his consent in auto mode, the skills it names), and
   // lets it into a running turn on "Send now" where any other cuts the turn.
   post({ text, images, files, local, priority, takeBack = false, person = false }) {
-    // A send that "failed" has often arrived (the answer was lost on the way, the call was
-    // dropped). The same text sent again is the same message: the daemon knows its uuid
-    // and does not hand it to Claude twice.
-    const same = (a, b) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
-    const u = this.unsent;
-    const uuid =
-      u && u.text === text && same(u.images, images) && same(u.files, files) ? u.uuid : newUuid();
+    const uuid = this.named(text, images, files);
     const entry = {
       uuid,
       text,
@@ -1202,9 +1196,34 @@ export class Session extends Deadlines {
     return entry;
   }
 
+  // The uuid something from the box goes out under, a message or a "!" line.
+  // A send that "failed" has often arrived (the answer was lost on the way, the call was
+  // dropped). The same text sent again is the same message: the daemon knows its uuid
+  // and does not hand it to Claude twice (or run the line twice).
+  named(text, images, files) {
+    const same = (a, b) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
+    const u = this.unsent;
+    return u && u.text === text && same(u.images, images) && same(u.files, files) ? u.uuid : newUuid();
+  }
+
   // The same, for whoever only waits for the daemon to have it: the message's uuid.
   user(message) {
     return this.post(message).sent;
+  }
+
+  // A "!" line from the box (`text`, with its "!"): the daemon runs it in the
+  // conversation's folder. Named and kept as a message is (`named`, `unsent`): "no
+  // answer" does not say that it did not run, and the same line sent again ran twice.
+  // The box's copy goes when the log shows the line (composer.js `settleUnsent`).
+  async shell(text) {
+    const uuid = this.named(text, [], []);
+    try {
+      await this.send({ op: 'bash', uuid, command: text.slice(1).trim() });
+    } catch (e) {
+      this.unsent = { uuid, text, images: [], files: [] };
+      throw e;
+    }
+    this.unsent = null;
   }
 
   // An outbox entry on its way to the daemon: its uuid once the daemon has it.

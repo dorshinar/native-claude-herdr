@@ -295,7 +295,9 @@ def ensure(slot, meta, stops=None, silent=False, lives=True, **args):
             running[0] = False
         return {"ok": True, "meta": meta}
 
+    # (The number is the slot's daemon's, by what that process runs: see is_daemon.)
     with mock.patch.object(bridge, "daemon_pid", lambda _slot: 4242 if running[0] else None), mock.patch.object(bridge, "talk", talk), \
+            mock.patch.object(bridge, "is_daemon", lambda pid, _slot: pid == 4242), \
             mock.patch.object(bridge, "is_stopped", lambda pid: False), mock.patch.object(bridge.os, "kill", lambda pid, sig: signals.append((pid, sig))):
         reply = tb.said(bridge.cmd_ensure, slot, dict({"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")}, **args))
     return reply, told, signals
@@ -324,8 +326,9 @@ class AskedOnlyToReplace(unittest.TestCase):
             meta = {"file": OLD, "state": state}
             reply, told, _ = ensure("d9d1b%d" % n, meta, replace=True)
             self.assertEqual((reply, [cmd["op"] for cmd in told]), ({"started": False, "meta": meta, "stale": True, "asleep": True}, ["status"]), state)
-            # Asked plainly: replaced, as before.
-            reply, told, _ = ensure("d9d1c%d" % n, meta)
+            # Asked for by the person (a message, the button): replaced. (Asked plainly,
+            # as a pane that only opens asks, it stays too: 6D6, test_daemon11.py.)
+            reply, told, _ = ensure("d9d1c%d" % n, meta, wake=True)
             self.assertEqual(([cmd["op"] for cmd in told], "start" in reply), (["status", "stop"], True), state)
 
     def test_one_at_rest_whose_claude_code_runs_is_replaced(self):

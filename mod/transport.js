@@ -481,11 +481,12 @@ export class Session extends Deadlines {
     this.launchedAt = 0; // when a daemon was last started from here (`justLaunched`)
     this.frozen = null; // the daemon's process was found stopped: { pid }
     this.stale = false; // the daemon is of an earlier build of the pane, left running (`renew`)
+    this.unwoken = false; // …and its Claude Code does not run: the far side left it so (`ensure`; `send` has it replaced)
     this.renewAt = null; // when the far side is next asked to replace such a daemon
     this.renewEvery = 0; // …and how long that was after the asking before it, ms
     // -- what was typed here
     this.outbox = []; // messages typed here that the log has not echoed yet
-    this.unsent = null; // the last message that came back "Not sent": sent again as typed, it is the same one
+    this.unsent = null; // the last message that came back "Not sent" (or "!" line, "Not run"): sent again as typed, it is the same one
   }
 
   // A pause. Ended by the pane's clock like every deadline here: a mod has no timer
@@ -494,23 +495,31 @@ export class Session extends Deadlines {
     return this.guard(new Promise(() => {}), ms, 'a pause').catch(() => {});
   }
 
-  // What the slot says of itself (`bridge.py status`: { alive, log, meta }). The one way
-  // it is asked: a process on Claude's machine each time, under a deadline of its own.
-  async status() {
-    const status = await this.guard(bridgeJson(this.machine, ['status', this.slot], 8000), 10000, 'status');
+  // What the slot says of itself (`bridge.py status`: { alive, log, meta, start }). The
+  // one way it is asked: a process on Claude's machine each time, under a deadline of
+  // its own. `start`: for its word on what a start is given (`startedWith`) it is told
+  // what this pane was opened with, as `ensure` is.
+  async status({ start = false } = {}) {
+    const args = ['status', this.slot];
+    if (start && Object.keys(this.opts).length) args.push('--opts', b64(JSON.stringify(this.opts)));
+    const status = await this.guard(bridgeJson(this.machine, args, 8000), 10000, 'status');
     if (status?.alive === false) this.daemonGone();
     return status;
   }
 
-  // What this conversation's Claude Code is started with: the slot's own kept options
-  // (the model and mode chosen since, the environment), which win over a pane's props
-  // once the slot has a conversation, and are all a pane opened without props has
-  // (bridge.py `cmd_ensure`). The pane's own where the slot keeps none yet. Throws where
-  // the slot could not be asked: nobody guesses under which config a conversation runs.
+  // What this conversation's Claude Code is started with now, by the far side's word
+  // (`status`: bridge.py `started_with`). A daemon that lives says its own options (the
+  // model and mode chosen in it, the environment); for a slot that sleeps it is what
+  // `ensure` would give the next daemon, by the same rule: the kept options over the
+  // pane's props once the slot has a conversation, and no "bypass permissions" that was
+  // chosen while a daemon lived. (The pane read the kept options itself, and that mode
+  // went to the terminal of a conversation that slept.) The pane's own where the answer
+  // has no such word. Throws where the slot could not be asked: nobody guesses under
+  // which config a conversation runs.
   async startedWith() {
     if (this.recorded) return this.opts;
-    const kept = (await this.status())?.meta?.opts;
-    return kept && typeof kept === 'object' ? kept : this.opts;
+    const start = (await this.status({ start: true }))?.start;
+    return start && typeof start === 'object' ? start : this.opts;
   }
 
   // No daemon is there any more (it ended by itself, its machine restarted, the
@@ -578,7 +587,7 @@ export class Session extends Deadlines {
   // it in a line of the pane's own; the daemon's first lines say the same when they come.
   async takeBack() {
     apply(this.state, { k: 'b', t: Date.now(), d: { type: 'taken_back' } });
-    await this.ensure();
+    await this.ensure({ wake: true });
     this.wake?.();
   }
 
@@ -590,8 +599,11 @@ export class Session extends Deadlines {
 
   // Starts the daemon when it is not running. Safe to call again. `replace`: asked only
   // to put this build's daemon in place of an older one that rests (`renew`): where no
-  // daemon lives the far side then starts nothing and says it is gone.
-  ensure({ replace = false } = {}) {
+  // daemon lives the far side then starts nothing and says it is gone. `wake`: the
+  // person asks for Claude Code (`takeBack`). Without it a daemon of an earlier build
+  // whose Claude Code does not run is left as it is (`unwoken`): put in its place, this
+  // build's would start Claude Code, and a pane that only opens asked for none.
+  ensure({ replace = false, wake = false } = {}) {
     if (this.starting) return this.starting;
     const args = ['ensure', this.slot];
     if (this.cwd) args.push('--cwd', this.cwd);
@@ -599,6 +611,7 @@ export class Session extends Deadlines {
       args.push('--opts', b64(JSON.stringify(this.opts)));
     if (this.resume) args.push('--resume', this.resume);
     if (replace) args.push('--replace');
+    if (wake) args.push('--wake');
     this.starting = (async () => {
       const reply = await this.guard(
         bridgeJson(this.machine, args, 60000),
@@ -618,6 +631,7 @@ export class Session extends Deadlines {
       // at work, or holds something that would end with it) knows only what that build
       // knew: Send now, asked of it, would stop the turn. `renew` asks again at rest.
       this.stale = Boolean(reply.stale) && !reply.start;
+      this.unwoken = this.stale && Boolean(reply.asleep);
       if (this.stale) this.renewAt ??= Date.now() + RENEW_MS;
       if (reply.gone) this.daemonGone();
       this.resume = null;
@@ -1096,7 +1110,14 @@ export class Session extends Deadlines {
     if (this.recorded) return { ok: true, recorded: true };
     const once = (ms, waitSock = 0) =>
       this.guard(sendTo(this.machine, this.slot, cmd, { timeout: ms, waitSock }), ms + 6000, 'sending');
-    let reply = await once(timeout);
+    // A daemon of an earlier build whose Claude Code does not run was left as it stood
+    // (`ensure`). The person's own message has this build's daemon put in its place
+    // first, which starts Claude Code and takes the message. (Anything else goes to the
+    // daemon that is there: it starts its own Claude Code, and the clock replaces it at
+    // the next rest.)
+    const fresh = this.unwoken && takeBack;
+    if (fresh) await this.takeBack();
+    let reply = await (fresh ? once(timeout + 20000, 20) : once(timeout));
     // A daemon that is ending takes nothing that would start Claude Code, and says so.
     // Once it is gone the same command starts a new one: it is sent again from here,
     // once, instead of being left to the person.
@@ -1153,13 +1174,7 @@ export class Session extends Deadlines {
   // such a message for his own word (his consent in auto mode, the skills it names), and
   // lets it into a running turn on "Send now" where any other cuts the turn.
   post({ text, images, files, local, priority, takeBack = false, person = false }) {
-    // A send that "failed" has often arrived (the answer was lost on the way, the call was
-    // dropped). The same text sent again is the same message: the daemon knows its uuid
-    // and does not hand it to Claude twice.
-    const same = (a, b) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
-    const u = this.unsent;
-    const uuid =
-      u && u.text === text && same(u.images, images) && same(u.files, files) ? u.uuid : newUuid();
+    const uuid = this.named(text, images, files);
     const entry = {
       uuid,
       text,
@@ -1184,6 +1199,31 @@ export class Session extends Deadlines {
   // The same, for whoever only waits for the daemon to have it: the message's uuid.
   user(message) {
     return this.post(message).sent;
+  }
+
+  // The uuid something from the box goes out under, a message or a "!" line.
+  // A send that "failed" has often arrived (the answer was lost on the way, the call was
+  // dropped). The same text sent again is the same message: the daemon knows its uuid
+  // and does not hand it to Claude twice (or run the line twice).
+  named(text, images, files) {
+    const same = (a, b) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
+    const u = this.unsent;
+    return u && u.text === text && same(u.images, images) && same(u.files, files) ? u.uuid : newUuid();
+  }
+
+  // A "!" line from the box (`text`, with its "!"): the daemon runs it in the
+  // conversation's folder. Named and kept as a message is (`named`, `unsent`): "no
+  // answer" does not say that it did not run, and the same line sent again ran twice.
+  // The box's copy goes when the log shows the line (composer.js `settleUnsent`).
+  async shell(text) {
+    const uuid = this.named(text, [], []);
+    try {
+      await this.send({ op: 'bash', uuid, command: text.slice(1).trim() });
+    } catch (e) {
+      this.unsent = { uuid, text, images: [], files: [] };
+      throw e;
+    }
+    this.unsent = null;
   }
 
   // An outbox entry on its way to the daemon: its uuid once the daemon has it.

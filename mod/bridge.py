@@ -1282,6 +1282,47 @@ def ends_with(path, uuid, most=4 << 20):
         return False
 
 
+def said_back(path):
+    """The entries of a session's file that are of the conversation, from the last one
+    back (as read_history takes them: no bookkeeping line, none of an agent's). Read
+    from the file's end, only as far as whoever asks goes."""
+    with open(path, "rb") as f:
+        for raw in lines_back(f, 1 << 16):
+            if any(t in raw[:60] for t in SKIPPED):
+                continue
+            e = history_line(raw) or {}
+            if e.get("uuid") and not e.get("isSidechain"):
+                yield e
+
+
+def ends_at(path):
+    """The last entry a session's file has, by its uuid: where the conversation is picked
+    up when nobody names a cut (the entry read_history walks back from). None where it
+    has none or cannot be read."""
+    try:
+        return next(said_back(path), {}).get("uuid")
+    except (OSError, TypeError):
+        return None
+
+
+def went_on_from(path, uuid):
+    """Whether a session's file has an entry written after the one named and hung on it:
+    the conversation went on from there."""
+    try:
+        for e in said_back(path) if uuid else ():
+            if e["uuid"] == uuid:
+                break
+            if uuid in (e.get("parentUuid"), e.get("logicalParentUuid")):
+                return True
+    except (OSError, TypeError):
+        pass
+    return False
+
+
+# What the pane is told when a cut was undone (see Daemon.cut_undone).
+WENT_ON = "This conversation went on somewhere else after you went back in it. It is shown as it is now."
+
+
 # How long a process whose arguments read empty is given to show them, read by read (a
 # tenth of a second in all; the last read is the last word).
 STARTING_NAPS = (0.001, 0.002, 0.005, 0.01, 0.02, 0.03, 0.03, None)
@@ -2288,6 +2329,17 @@ def cmd_steps(args):
 # The daemon
 
 
+def rests(meta):
+    """Whether nothing is under way that would end with the daemon that says `meta` of
+    itself (Daemon.meta: a daemon's answer to `status`, the slot's state file): no turn
+    and no message that waits for one, no question, no "!" command, no work in the
+    background, nothing the session wakes for by itself. The one place that says it:
+    the daemon asked to stop if it rests, and `ensure` before it replaces a daemon or
+    tells one to end that gives no answer."""
+    return (meta.get("state") in ("idle", "exited", "stopped", "starting") and not meta.get("pending") and not meta.get("shells")
+            and not meta.get("background") and not meta.get("scheduled"))
+
+
 def should_reap(quiet, state, pending=None, background=0, scheduled=False, detached=None):
     """Whether a daemon whose log nobody has read for `quiet` seconds stops itself."""
     idle = state in ("idle", "exited", "starting") and not pending and not background
@@ -2926,7 +2978,7 @@ class Daemon:
         self.env = None  # the person's shell's environment, once it was asked: ran_in asks, and nothing else reads it
         self.env_from = None
         self.env_lock = threading.Lock()  # one asks the shell, and whoever needs its answer meanwhile waits for it
-        self.written = []  # uuids of the person's messages handed to Claude Code (the last 200)
+        self.written = []  # uuids of the person's messages handed to Claude Code, and of the "!" lines taken (the last 200)
         self.wants_trust = None  # what to start once the folder is trusted (a session id, or True)
         self.trust_held = None  # a folder the person said yes to that is not kept beyond this daemon (home)
         self.goes_to = None  # where the conversation is to go on, said by the command that stops this daemon ("terminal")
@@ -3043,12 +3095,10 @@ class Daemon:
         }
 
     def rests(self):
-        """Whether nothing is under way that would end with this daemon: no turn and no
-        message that waits for one, no question, no "!" command, no work in the
-        background, nothing the session wakes for by itself. What cmd_ensure reads from
-        `status` before it replaces a daemon, asked of the daemon itself (see `stop`)."""
-        return (self.state_said() in ("idle", "exited", "stopped", "starting") and not self.pending and not self.shells
-                and not self.background and not self.wakes.scheduled)
+        """Whether nothing is under way that would end with this daemon (see `rests`):
+        what cmd_ensure reads from `status` before it replaces a daemon, asked of the
+        daemon itself (see `stop`)."""
+        return rests(self.meta())
 
     def save(self):
         # The picture is taken and written in one step. Two threads save at the same
@@ -3179,7 +3229,11 @@ class Daemon:
             copy = bool(self.opts.get("fork"))
             if not copy:
                 stop_other_holders(resume, self.slot)
+            # (A copy is cut where it was cut, whatever the conversation it is made from went on to.)
+            undone = not copy and self.cut_undone(resume)
             self.replay_history(resume, self.opts.get("at"), after=self.behind())
+            if undone:
+                self.note("error", text=WENT_ON)
             held = None if copy else holder_of(resume)
             if held:
                 # Nothing is started beside it. A terminal's (/terminal, or the person's
@@ -3200,7 +3254,7 @@ class Daemon:
                 self.up.set()
                 return False
         else:
-            self.opts.pop("at", None)
+            self.whole()
             self.opts.pop("fork", None)
             self.last_said = None  # a conversation that begins: nothing the log has is a message of it
         argv = self.argv(resume)
@@ -3388,9 +3442,9 @@ class Daemon:
             else:
                 self.opts.pop("fork", None)
             if at:
-                self.opts["at"] = at
+                self.cut_at(at, resume)
             else:
-                self.opts.pop("at", None)
+                self.whole()
             self.note("reset", resume=resume or None, reason=reason, at=at if resume else None)
             if resume:
                 self.session_id = resume
@@ -3404,8 +3458,46 @@ class Daemon:
         self.session_id = None
         self.title = None
         self.opts.pop("resume", None)
-        self.opts.pop("at", None)
+        self.whole()
         self.opts.pop("fork", None)
+
+    def cut_at(self, at, session_id):
+        """A rewind: the conversation ends at the entry `at` until a turn is said after
+        it. Kept with where its file ended when it was cut (`at_end`), by which a start
+        knows whether the cut still holds (see cut_undone). A cut that stands is passed
+        on as it is (a wake, /restart): its mark stays the one it was made with."""
+        if at != self.opts.get("at"):
+            path = self.transcript(session_id) if session_id else None
+            self.opts["at_end"] = ends_at(path) if path else None
+        self.opts["at"] = at
+
+    def whole(self):
+        """No cut stands: the conversation is picked up where its file ends."""
+        self.opts.pop("at", None)
+        self.opts.pop("at_end", None)
+
+    def cut_undone(self, session_id):
+        """Looks, at a start, whether a rewind's cut (`at`) still holds, takes it out when
+        it does not, and says whether it was undone. It holds while the conversation's
+        file ends where it ended when the cut was made: Claude Code is told where the
+        conversation ends. A file that ends elsewhere was written since. By this slot's
+        Claude Code after the cut (a "!" line, a compaction: no turn, which would have
+        ended the cut), or by another that went on with the conversation as it was: a
+        terminal's takes no cut (/terminal, or the person's own `claude --resume` while
+        the pane slept). Told the old cut, Claude Code ended the conversation before all
+        of that, and nothing said so. Picked up plainly it goes on from what was
+        written last, and that is what the pane is shown. Undone: it went on from where
+        it ended before the cut, so what was gone back from is part of it again.
+        (A cut kept by a build that did not mark it is believed once more, and marked.)"""
+        if not self.opts.get("at"):
+            return False
+        path = self.transcript(session_id)
+        ends = ends_at(path)
+        was = self.opts.setdefault("at_end", ends)
+        if ends == was:
+            return False
+        self.whole()
+        return went_on_from(path, was)
 
     def running(self):
         return bool(self.proc) and self.proc.poll() is None
@@ -4139,7 +4231,7 @@ class Daemon:
         self.rested.set()
         # A turn after a rewind: the session's file now ends on the new branch.
         if msg.get("num_turns"):
-            self.opts.pop("at", None)
+            self.whole()
         # What this turn cost: what the session's cost grew by since the daemon last
         # heard it. Said here, in the line that is kept, and not worked out by
         # whoever reads the log: read back, a turn counted from the turn's end
@@ -4628,9 +4720,17 @@ class Daemon:
             # taken under: a stop that is asked "if you rest" sees it, or it sees the
             # stop (see `stop`).
             with self.sending:
+                # The same line sent again (its answer was lost on the way, and the pane
+                # said "Not run"): known by its uuid, as a message is, and not run twice.
+                uuid = cmd.get("uuid")
+                if uuid and uuid in self.written:
+                    return {"ok": True, "again": True}
                 refused = self.woken()
                 if refused:
                     return refused
+                if uuid:
+                    self.written.append(uuid)
+                    del self.written[:-200]
                 shell = threading.Thread(target=self.answered_shell, args=(cmd,), daemon=True)
                 self.shells.add(shell)
             shell.start()
@@ -5278,6 +5378,21 @@ def talk(slot, cmd, timeout=130):
     return json.loads(buf.decode("utf-8")) if buf else {"ok": False, "error": "no answer"}
 
 
+class Silent(Exception):
+    """A daemon gave no answer: no socket to connect to, no word in time, a word that
+    cannot be read."""
+
+
+def heard(slot, cmd, timeout):
+    """A daemon's answer to one command (see talk), or `Silent` where none came. Only
+    that is taken for no answer: a mistake in what is done with an answer is none, and
+    no daemon is told to end for it."""
+    try:
+        return talk(slot, cmd, timeout=timeout)
+    except Exception as e:
+        raise Silent(str(e)) from None
+
+
 HANDED_WAIT_S = 3.0  # a daemon that is just ending is waited for this long by `handed`
 
 
@@ -5364,6 +5479,44 @@ def last_state_said(slot):
     return None
 
 
+def given_in(args):
+    """The options a pane was opened with, as it hands them to a command (`--opts`)."""
+    return json.loads(base64.b64decode(args["opts"]).decode("utf-8")) if args.get("opts") else {}
+
+
+def start_opts(old, given):
+    """The options a start in a slot is given: what the slot's state file keeps (`old`)
+    and what the pane that asks was opened with (`given`). The one rule for whoever
+    starts Claude Code on the conversation of a slot that has no daemon: `ensure`, for
+    the next daemon, and the pane's /terminal (see started_with)."""
+    kept = old.get("opts") if isinstance(old.get("opts"), dict) else {}
+    # The options a pane was opened with are where a slot starts; what was chosen in the
+    # pane since (mode, model) is kept in meta and outlives them.
+    opts = dict(kept, **given) if not old.get("session_id") else dict(given, **kept)
+    # A pane's "start in a worktree" is for its first conversation only: not again for a
+    # slot that has one, or that already moved into its worktree.
+    if old.get("session_id") or kept.get("moved"):
+        opts.pop("worktree", None)
+    # "Bypass permissions" chosen in a pane lasts while its daemon does. Kept in the slot it
+    # would come back by itself days later; a pane whose props ask for it still gets it.
+    if kept.get("mode") == "bypassPermissions" and given.get("mode") != "bypassPermissions":
+        opts.pop("mode", None)
+    return opts
+
+
+def started_with(meta, alive, given):
+    """What Claude Code is started with in a slot now, for whoever goes on with its
+    conversation somewhere else (the pane's /terminal; `status` says it as `start`): a
+    daemon that lives says its own options (a mode chosen in it holds while it lives);
+    for a slot with none, what the next daemon would be given. The pane read the kept
+    options itself, and a conversation that slept went on in a terminal in the
+    "bypass permissions" chosen days before."""
+    meta = meta if isinstance(meta, dict) else {}
+    if alive and isinstance(meta.get("opts"), dict):
+        return meta["opts"]
+    return start_opts(meta, given)
+
+
 def cmd_ensure(slot, args):
     d = slot_dir(slot)
     os.makedirs(d, exist_ok=True)
@@ -5382,14 +5535,13 @@ def cmd_ensure(slot, args):
         return
     if pid:
         try:
-            reply = talk(slot, {"op": "status"}, timeout=10)
+            reply = heard(slot, {"op": "status"}, 10)
             meta = reply.get("meta") or {}
             stale = meta.get("file") != os.path.abspath(__file__)
             # Background commands, watches and schedules end with the process, and so
             # does a "!" command of the person: a daemon that holds any is not replaced
             # under them.
-            resting = (meta.get("state") in ("idle", "exited", "stopped", "starting") and not meta.get("pending")
-                       and not meta.get("background") and not meta.get("scheduled") and not meta.get("shells"))
+            resting = rests(meta)
             # An older daemon's "idle" is not believed against Claude Code's own word: it
             # said so through a turn that waited behind another, and that turn would be cut.
             if stale and resting and meta.get("state") == "idle" and last_state_said(slot) not in (None, "idle"):
@@ -5397,10 +5549,13 @@ def cmd_ensure(slot, args):
             if not (stale and resting):
                 print(json.dumps({"started": False, "meta": meta, "stale": stale}))
                 return
-            # For the clock, one whose Claude Code does not run (it left, or the
-            # conversation is held elsewhere) stays as it is: the daemon that replaces
-            # it starts Claude Code, where none ran.
-            if replace and meta.get("state") in ("exited", "stopped"):
+            # One whose Claude Code does not run (it left, or the conversation is held
+            # elsewhere) stays as it is: the daemon that replaces it starts Claude
+            # Code, where none ran. For the clock, and for a pane that only opens or
+            # connects again (asked plainly: after every install each pane does, and
+            # nobody asked for Claude Code). The person's own word starts it (`--wake`:
+            # a message, the button under a conversation that does not run).
+            if not args.get("wake") and meta.get("state") in ("exited", "stopped"):
                 print(json.dumps({"started": False, "meta": meta, "stale": stale, "asleep": True}))
                 return
             # A newer bridge file replaces a resting daemon; the session is picked up again.
@@ -5408,7 +5563,7 @@ def cmd_ensure(slot, args):
             # question, a "!" command) the daemon sees under its own lock, and stays. So
             # does one that refuses whoever asks. (A daemon from before it knew the word
             # stops all the same.)
-            told = talk(slot, {"op": "stop", "resting": True}, timeout=10)
+            told = heard(slot, {"op": "stop", "resting": True}, 10)
             if not told.get("ok") and daemon_pid(slot):
                 print(json.dumps({"started": False, "meta": told.get("meta") or meta, "stale": stale}))
                 return
@@ -5416,7 +5571,14 @@ def cmd_ensure(slot, args):
                 if not daemon_pid(slot):
                     break
                 time.sleep(0.1)
-        except Exception:
+        except Silent:
+            # The number in the pid file may be another process's by now, believed only
+            # because the slot is held: by a daemon that is starting and has not written
+            # its own yet (it reads the log of the one before first). Nothing is said of
+            # that process, and it is not told to end: the slot's daemon is starting.
+            if not is_daemon(pid, slot):
+                print(json.dumps({"started": False, "starting": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
+                return
             # No answer: taken for hung and told to end, so that another can be started.
             # Not one that was stopped: it is as it was once it is continued, and the
             # signal would wait for that moment and end it then, with whatever Claude
@@ -5437,13 +5599,13 @@ def cmd_ensure(slot, args):
             # for the person was gone). One that is at a turn, holds something, or
             # wrote its log a moment ago is left as it is: the pane reads on, and the
             # person has Stop and /restart. The rest is asked once more, for longer.
-            at_work = (left.get("state") in ("running", "requires_action") or left.get("pending") or left.get("background")
-                       or left.get("shells") or wrote_lately(slot))
+            # (A slot with no state file says nothing of itself: by its log alone.)
+            at_work = (bool(left) and not rests(left)) or wrote_lately(slot)
             if not at_work:
                 try:
-                    talk(slot, {"op": "status"}, timeout=30)
+                    heard(slot, {"op": "status"}, 30)
                     at_work = True
-                except Exception:
+                except Silent:
                     pass
             if at_work:
                 print(json.dumps({"started": False, "silent": True, "meta": left}))
@@ -5454,19 +5616,8 @@ def cmd_ensure(slot, args):
                 pass
             time.sleep(0.5)
     old = read_json(os.path.join(d, "meta.json"), {}) or {}
-    # The options a pane was opened with are where a slot starts; what was chosen in the
-    # pane since (mode, model) is kept in meta and outlives them.
-    given = json.loads(base64.b64decode(args["opts"]).decode("utf-8")) if args.get("opts") else {}
-    kept = dict(old.get("opts") or {})
-    opts = dict(kept, **given) if not old.get("session_id") else dict(given, **kept)
-    # A pane's "start in a worktree" is for its first conversation only: not again for a
-    # slot that has one, or that already moved into its worktree.
-    if old.get("session_id") or kept.get("moved"):
-        opts.pop("worktree", None)
-    # "Bypass permissions" chosen in a pane lasts while its daemon does. Kept in the slot it
-    # would come back by itself days later; a pane whose props ask for it still gets it.
-    if kept.get("mode") == "bypassPermissions" and given.get("mode") != "bypassPermissions":
-        opts.pop("mode", None)
+    kept = old.get("opts") if isinstance(old.get("opts"), dict) else {}
+    opts = start_opts(old, given_in(args))
     cwd = args.get("cwd") or opts.get("cwd") or old.get("cwd") or os.path.expanduser("~")
     # A conversation moved with /cd lives in its new folder, wherever its pane was opened.
     if kept.get("moved") and kept.get("cwd") and os.path.isdir(kept["cwd"]):
@@ -5546,7 +5697,8 @@ def main():
         # Alive from the moment a daemon holds the slot, before it has written its pid.
         pid = daemon_pid(rest[0]) or slot_locked(rest[0])
         meta = read_json(os.path.join(slot_dir(rest[0]), "meta.json"))
-        print(json.dumps({"alive": bool(pid), "meta": meta, "log": os.path.exists(os.path.join(slot_dir(rest[0]), "events.jsonl"))}))
+        print(json.dumps({"alive": bool(pid), "meta": meta, "log": os.path.exists(os.path.join(slot_dir(rest[0]), "events.jsonl")),
+                          "start": started_with(meta, bool(pid), given_in(args))}))
     elif cmd == "handed":
         cmd_handed(rest[0])
     elif cmd == "stop":
@@ -5584,7 +5736,7 @@ def main():
     elif cmd == "steps":
         cmd_steps(args)
     elif cmd == "serve":
-        opts = json.loads(base64.b64decode(args["opts"]).decode("utf-8")) if args.get("opts") else {}
+        opts = given_in(args)
         opts.setdefault("cwd", os.getcwd())
         Daemon(rest[0], opts).run()
     else:

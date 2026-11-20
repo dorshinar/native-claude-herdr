@@ -87,11 +87,12 @@ class AnOlderDaemonThatSaysItRests(unittest.TestCase):
         log_of("up-q3", SPAWN)
         reply, told = tb.Replace().ensure("up-q3", {"file": OLD, "state": "idle"})
         self.assertEqual(told, ["status", "stop"])
-        # One that ended or was stopped has no turn, whatever it said last.
+        # One that ended or was stopped has no turn, whatever it said last. (Replaced
+        # when the person asks for Claude Code: asked plainly it stays, 6D6.)
         for n, word in enumerate(("exited", "stopped")):
             slot = "up-q4%d" % n
             log_of(slot, SPAWN, state("running"))
-            reply, told = tb.Replace().ensure(slot, {"file": OLD, "state": word})
+            reply, told = tb.Replace().ensure(slot, {"file": OLD, "state": word}, wake=True)
             self.assertEqual(told, ["status", "stop"], word)
 
 

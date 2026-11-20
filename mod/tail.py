@@ -89,6 +89,22 @@ def generation(d):
         return 0
 
 
+def more_behind(path, end):
+    """Whether the log has a whole line behind `end`: what "more" is said of. Not of half
+    a line at its end (see fast_tail): a reader told of more asks again at once."""
+    try:
+        if end >= os.path.getsize(path):
+            return False
+        with open(path, "rb") as f:
+            f.seek(end)
+            for piece in iter(lambda: f.read(1 << 16), b""):
+                if b"\n" in piece:
+                    return True
+    except OSError:
+        pass
+    return False
+
+
 def snapshot_lines(path, most=MAX_SNAPSHOT, place=0):
     """The whole log without what is only needed live: output for a pane that opens, up to
     `most` bytes of it (the line that takes it over that size is the last one).
@@ -298,18 +314,22 @@ def fast_tail(argv):
                 offset = max(offset, int(stored)) if not opts.get("reset") else offset
             start = end = offset
         flags.append('"c":"%s"' % safe)
+    # A log may end in half a line: a write that broke on a full disk, which the daemon
+    # ends before the next line it can write. That is no news yet. Answered (with
+    # nothing, and "more"), the pane asked again at once, one start of python each time,
+    # for as long as the disk stayed full. `half`: the log's size when it was found so,
+    # and it is read again only once it has another.
+    half = None
     while True:
         size, written = look(path)
         if size < offset:
             flags.append('"rewound":true')
             offset = start = 0
-        if size > offset:
-            if offset == 0 and not opts.get("raw"):
+        if size > offset and size != half:
+            snapshot = offset == 0 and not opts.get("raw")
+            if snapshot:
                 lines, end = snapshot_lines(path, first)
                 body = b"\n".join(lines) + (b"\n" if lines else b"")
-                flags.append('"snapshot":true')
-                if end < size:
-                    flags.append('"more":true')
             else:
                 if wait:
                     time.sleep(BURST_S)  # a burst arrives together
@@ -329,19 +349,21 @@ def fast_tail(argv):
                     end = offset + cut
                     if cut > ANSWER_MOST:
                         body = left_out(body[:-1]) + b"\n"  # (that one line: more than an answer carries)
-                try:
-                    if end < os.path.getsize(path):
-                        flags.append('"more":true')
-                except OSError:
-                    pass
                 if generation(d) != gen:
                     # The log started over while this was on its way (between the look
                     # at its number and the read): what was read may be the new log's,
                     # from a place in the old one. Nothing of it goes out.
-                    flags = [f for f in flags if f != '"more":true'] + ['"rewound":true']
+                    flags.append('"rewound":true')
                     body = b""
                     start = end = 0
-            break
+                    break
+            if end > offset:
+                if snapshot:
+                    flags.append('"snapshot":true')
+                if more_behind(path, end):
+                    flags.append('"more":true')
+                break
+            half = size
         now = time.time()
         if now >= deadline:
             break

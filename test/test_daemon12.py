@@ -5,10 +5,12 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
 import test_bridge as tb
+from test_daemon4 import read as tail_of
 from test_daemon11 import WENT_ON, more, shown
 from test_link11 import Full
 
@@ -400,6 +402,85 @@ class WhatWasDroppedAndStillMatters(unittest.TestCase):
         d.tend_log()
         said = self.since(d, before)
         self.assertEqual((said[0][0], [kind for kind, _ in said if kind == "exit"]), ("error", []))
+
+
+class ALogThatEndsInHalfALine(unittest.TestCase):
+    """7D6: a line that broke in its middle (the disk was full) stays as it is until the
+    daemon can write again. A read that waits took those bytes for news, found no whole
+    line in them, and answered at once with nothing and "there is more": the pane asked
+    again at once, one start of python each time, for as long as the disk stayed full.
+    Half a line is no news yet: the read waits on, and says "more" only of whole lines."""
+
+    ONE = b'{"s":1,"t":1,"k":"b","d":{"type":"bridge"}}\n'
+    TWO = b'{"s":2,"t":2,"k":"c","d":{"type":"x"}}\n'
+    HALF = b'{"s":3,"t":3,"k":"c","d":{"type":"assistant","message":{"content":[{"type":"text","text":"half of a li'
+
+    def timed(self, *argv):
+        began = time.time()
+        head, body = tail_of(*argv)
+        return head, body, time.time() - began
+
+    def test_a_read_that_waits_waits_on(self):
+        for n, how in enumerate(((), ("--past",), ("--raw",))):
+            slot = "d12d6a%d" % n
+            tb.a_slot(slot, [self.ONE, self.HALF])
+            head, body, took = self.timed(slot, str(len(self.ONE)), "--wait", "0.4", *how)
+            self.assertEqual((head["from"], head["o"], body, "more" in head), (len(self.ONE), len(self.ONE), b"", False), how)
+            self.assertGreaterEqual(took, 0.4, how)
+
+    def test_so_does_one_from_the_log_s_start(self):
+        tb.a_slot("d12d6b", [self.HALF])
+        head, body, took = self.timed("d12d6b", "0", "--wait", "0.4")
+        self.assertEqual((head["from"], head["o"], body, "more" in head, "snapshot" in head), (0, 0, b"", False, False))
+        self.assertGreaterEqual(took, 0.4)
+
+    def test_one_that_does_not_wait_says_nothing_of_more(self):
+        tb.a_slot("d12d6c", [self.ONE, self.HALF])
+        for how in ((), ("--past",)):
+            head, body = tail_of("d12d6c", str(len(self.ONE)), *how)
+            self.assertEqual((head["o"], body, "more" in head), (len(self.ONE), b"", False), how)
+
+    def test_the_whole_lines_before_it_go_out_at_once_with_no_word_of_more(self):
+        tb.a_slot("d12d6d", [self.ONE, self.TWO, self.HALF])
+        for how in ((), ("--past",)):
+            head, body, took = self.timed("d12d6d", str(len(self.ONE)), "--wait", "20", *how)
+            self.assertEqual((head["o"], body, "more" in head), (len(self.ONE + self.TWO), self.TWO, False), how)
+            self.assertLess(took, 10, how)
+        head, body = tail_of("d12d6d", "0")
+        self.assertEqual((head["o"], body, head.get("snapshot"), "more" in head), (len(self.ONE + self.TWO), self.ONE + self.TWO, True, False))
+
+    def test_more_is_said_where_a_whole_line_is_left(self):
+        tb.a_slot("d12d6e", [self.ONE, self.TWO, self.TWO, self.HALF])
+        head, body = tail_of("d12d6e", str(len(self.ONE)), "--max", "10")
+        self.assertEqual((head["o"], body, head.get("more")), (len(self.ONE + self.TWO), self.TWO, True))
+
+    def test_it_is_answered_once_the_line_is_ended(self):
+        folder = tb.a_slot("d12d6f", [self.ONE, self.HALF])
+        rest = b'\n{"s":4,"t":4,"k":"b","d":{"type":"error","dropped":1}}\n'
+
+        def ended():
+            with open(os.path.join(folder, "events.jsonl"), "ab") as f:
+                f.write(rest)
+
+        timer = threading.Timer(0.3, ended)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        head, body, took = self.timed("d12d6f", str(len(self.ONE)), "--wait", "20")
+        self.assertEqual((head["o"], body, "more" in head), (len(self.ONE + self.HALF + rest), self.HALF + rest, False))
+        self.assertLess(took, 10)
+
+    def test_the_half_line_is_read_once_while_it_stays_as_it_is(self):
+        tb.a_slot("d12d6g", [self.ONE, self.HALF])
+        reads = []
+
+        def opened(path, *how, **more_how):
+            if str(path).endswith("events.jsonl"):
+                reads.append(path)
+            return open(path, *how, **more_how)
+
+        with mock.patch.object(tb.tail, "open", opened, create=True), mock.patch.object(tb.tail, "IDLE_NAP", 0.01):
+            self.timed("d12d6g", str(len(self.ONE)), "--wait", "0.3")
+        self.assertEqual(len(reads), 1)
 
 
 if __name__ == "__main__":

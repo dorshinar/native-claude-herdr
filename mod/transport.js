@@ -466,6 +466,13 @@ function stillRuns(said) {
   }
 }
 
+// A start asked for and nothing else: the same conversation, nothing about it changed
+// (the Wake / Restart button, /restart). A daemon that has just been started did that.
+const onlyStarts = cmd =>
+  cmd.op === 'restart' &&
+  !startsAnother(cmd) &&
+  Object.keys(cmd).every(key => key === 'op' || key === 'resume' || key === 'reason');
+
 // What a slot says of itself when its conversation went on in a terminal (`Session.status`):
 // no daemon, and the note of where it went (the daemon's own at its end, or `handed`'s
 // where none was there).
@@ -732,8 +739,9 @@ export class Session extends Deadlines {
   // it in a line of the pane's own; the daemon's first lines say the same when they come.
   async takeBack() {
     apply(this.state, { k: 'b', t: Date.now(), d: { type: 'taken_back' } });
-    await this.ensure({ wake: true });
+    const reply = await this.ensure({ wake: true });
     this.wake?.();
+    return reply; // (what the far side said: whether a daemon was started)
   }
 
   // A daemon started from here a moment ago: it may not have written its pid, or its
@@ -1384,7 +1392,10 @@ export class Session extends Deadlines {
     const fresh =
       this.unwoken &&
       (takeBack || (startsClaude(cmd) && (!this.handedOff || startsAnother(cmd))));
-    if (fresh) await this.takeBack();
+    const woke = fresh ? await this.takeBack() : null;
+    // The daemon just started has started Claude Code on the conversation: told to
+    // start it again it ended that one, and read the conversation back a second time.
+    if (woke?.start && onlyStarts(cmd)) return { ok: true };
     let reply = await (fresh ? once(timeout + 20000, 20) : once(timeout));
     // A daemon that is ending takes nothing that would start Claude Code, and says so.
     // Once it is gone the same command starts a new one: it is sent again from here,

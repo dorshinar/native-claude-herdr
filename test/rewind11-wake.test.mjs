@@ -56,8 +56,8 @@ test('what starts Claude Code at his word has this build’s daemon started firs
   const starts = [
     ['a "!" line', s => s.shell('!ls'), 'bash'],
     [
-      'the Wake / Restart button, /restart',
-      s => s.restart({ resume: true, reason: 'wake' }),
+      '/restart with another model',
+      s => s.restart({ resume: true, reason: 'restart', model: 'haiku' }),
       'restart',
     ],
     ['/clear', s => s.restart({ resume: false, reason: 'clear' }), 'restart'],
@@ -87,6 +87,38 @@ test('what starts Claude Code at his word has this build’s daemon started firs
     await start(s);
     assert.deepEqual(asked(far), [op], name);
   }
+});
+
+test('a start asked for and nothing else (the Wake / Restart button, /restart) is the daemon’s own start: Claude Code is started once', async () => {
+  // (Sent on, the daemon ended the Claude Code it had just started and read the
+  // conversation back a second time: seen in the sandbox.)
+  for (const reason of ['wake', 'restart']) {
+    const { far, s } = await leftAsleep();
+    assert.deepEqual(await s.restart({ resume: true, reason }), { ok: true }, reason);
+    assert.deepEqual(asked(far), ['ensure --wake'], reason);
+    assert.equal(far.hc.filter(args => args[0] === 'run').length, 1, reason);
+    assert.deepEqual([s.stale, s.unwoken], [false, false], reason);
+    // Asked again of the daemon that is there now, it is a restart.
+    far.asked.length = 0;
+    await s.restart({ resume: true, reason });
+    assert.deepEqual(asked(far), ['restart'], reason);
+  }
+  // A daemon the far side leaves in place all the same (it woke meanwhile) is asked.
+  const far = farSide({
+    bridge: {
+      ensure: args =>
+        args.includes('--wake') ? { started: false, stale: true, meta: { state: 'running' } } : ASLEEP,
+    },
+  });
+  const s = new Session({ slot: 't', cwd: '/w' });
+  s.link = 'live';
+  await s.ensure();
+  far.asked.length = 0;
+  await s.restart({ resume: true, reason: 'restart' });
+  assert.deepEqual(
+    asked(far).map(a => a.split(' ')[0]),
+    ['ensure', 'restart']
+  );
 });
 
 test('what starts nothing goes to the daemon that is there, as before', async () => {
@@ -135,12 +167,6 @@ test('the button under a conversation whose Claude Code stopped does it', async 
   click(cx.frame(v), `${v.key}-wake`, cx);
   await cx.settle();
   assert.equal(v.error, null);
-  assert.deepEqual(asked(far), [
-    'ensure --wake',
-    'restart (waits for the socket)',
-  ]);
-  assert.deepEqual(
-    far.asked.filter(a => a.op === 'restart').map(a => [a.resume, a.reason]),
-    [[true, 'wake']]
-  );
+  assert.deepEqual(asked(far), ['ensure --wake']);
+  assert.equal(far.hc.filter(args => args[0] === 'run').length, 1);
 });

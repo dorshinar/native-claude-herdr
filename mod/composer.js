@@ -167,11 +167,22 @@ export class Composer {
   init(cx) {
     let draft =
       (!checking() && this.keeps.draft.get()) || '';
+    // Texts folded out of the box when they were pasted, by the number in their token.
+    this.pastes = new Map();
+    try {
+      if (!checking())
+        this.pastes = new Map(
+          JSON.parse(this.keeps.pastes.get() ?? '[]')
+        );
+    } catch {
+      this.pastes = new Map();
+    }
+    this.pasteSeq = Math.max(0, ...this.pastes.keys());
     // Messages that were on their way when the pane before this one closed (`keepUnsent`):
     // their words are the draft again, above what was typed since.
     const left = this.leftUnsent();
     if (left.length) {
-      draft = [...left.map(m => m.text), draft].filter(Boolean).join('\n');
+      draft = [...left.map(m => this.asMessage(m.text, m.was)), draft].filter(Boolean).join('\n');
       this.keeps.draft.set(draft);
       this.keeps.sending.remove();
     }
@@ -184,17 +195,8 @@ export class Composer {
     // pane, or a quote, would go in before the draft.)
     if (draft) this.input.set_selected_range({ start: draft.length, end: draft.length });
     this.typed = [draft, draft];
-    // Texts folded out of the box when they were pasted, by the number in their token.
-    this.pastes = new Map();
-    try {
-      if (!checking())
-        this.pastes = new Map(
-          JSON.parse(this.keeps.pastes.get() ?? '[]')
-        );
-    } catch {
-      this.pastes = new Map();
-    }
-    this.pasteSeq = Math.max(0, ...this.pastes.keys());
+    // (What the draft is, before any key: a "!" line that was kept shows as one at once.)
+    this.mode = modeOf(draft);
     this.input.on('change', (_e, cx) => this.changed(cx));
     this.input.on('submit', (e, cx) => {
       // Not the repeat of an Enter that is still down: one that went down elsewhere and
@@ -272,13 +274,14 @@ export class Composer {
     }
     const left =
       !empty && found.draft
-        ? [...sent, { text: expandPastes(found.draft, pasted), draft: true }]
+        ? [...sent, { text: expandPastes(found.draft, pasted), was: found.draft, draft: true }]
         : sent;
     if (empty && found.draft) {
       // The box is empty, but the pane may have pastes of its own by now (a text pasted
       // and deleted again keeps its number): the kept draft's tokens would be read by
       // those, and other words go out than were kept. It comes written out then too.
-      if (this.pastes.size) this.setText(expandPastes(found.draft, pasted), cx);
+      if (this.pastes.size)
+        this.setText(this.asMessage(expandPastes(found.draft, pasted), found.draft), cx);
       else {
         this.pastes = pasted;
         this.pasteSeq = Math.max(this.pasteSeq, 0, ...pasted.keys());
@@ -304,7 +307,10 @@ export class Composer {
     if (!left) return;
     this.aside = null;
     const had = this.text();
-    this.setText([...left.map(m => m.text), had].filter(Boolean).join('\n'), cx);
+    this.setText(
+      [...left.map(m => this.asMessage(m.text, m.was)), had].filter(Boolean).join('\n'),
+      cx
+    );
     // The draft at once, then out of the other file: never in neither.
     this.draftDirty = true;
     this.saveDraft();
@@ -331,7 +337,7 @@ export class Composer {
     const texts = left.map(m => m.text).filter(Boolean);
     this.v.errorWhile(
       'Back in the box: the pane closed while this was being sent. It may or may not have arrived: look above before sending it again.',
-      () => (texts.length ? texts.some(text => this.text().includes(text)) : this.files.length > 0)
+      () => (texts.length ? texts.some(text => this.said().includes(text)) : this.files.length > 0)
     );
   }
 
@@ -382,6 +388,21 @@ export class Composer {
   // The words in the box as they go out: what was folded away when it was pasted, in full.
   said() {
     return expandPastes(this.text(), this.pastes);
+  }
+
+  // Words that went to Claude as a message, on their way back into the box by the pane's
+  // own doing (a send that failed, a Stop, "Go back", a pane that closed): a message they
+  // stay. Those that begin as a shell line or one of the pane's commands does were not
+  // typed so (they stood in the box as a paste's token, or went with a file), and Enter
+  // on them written out ran every line of a pasted log. They go in as such a token.
+  // `was`: the words as the box showed them, where they are known (a kept draft): what
+  // was a shell line or a command there is one still.
+  asMessage(text, was = null) {
+    if (!runsHere(text) || (was && runsHere(was))) return text;
+    this.pasteSeq += 1;
+    this.pastes.set(this.pasteSeq, text);
+    this.savePastes();
+    return pasteToken(this.pasteSeq, text.split('\n').length);
   }
 
   empty() {
@@ -1097,10 +1118,11 @@ export class Composer {
 
   // Whether the box holds words for Claude, and nothing the pane would carry out itself
   // on Enter: no "/" command (a part of a name is completed from the list), no "!" shell
-  // line, in what is typed or in a paste folded into it.
+  // line. Asked of the text as the box shows it, as Enter asks (`submitText`): a paste
+  // folded into a token is words, whatever it begins with.
   plain() {
-    const said = expandPastes(this.text(), this.pastes).trimStart();
-    return !said.startsWith('/') && !said.startsWith('!');
+    const typed = this.text().trimStart();
+    return !typed.startsWith('/') && !typed.startsWith('!');
   }
 
   // Enter. Whatever goes wrong here is said in the box's own line, never lost.
@@ -1168,21 +1190,25 @@ export class Composer {
       return;
     }
     const typed = text;
-    // What was folded away when it was pasted goes out in full.
+    // What was folded away when it was pasted goes out in full. What the words are (a
+    // shell line, a command, words for Claude) is asked of them as they were typed, as
+    // the box shows them: a pasted log that begins with "!" stood there as a token, with
+    // no sign of a shell line, and each of its lines ran; one that began with a command's
+    // name ran that command.
     text = expandPastes(text, this.pastes);
     // A prompt Claude waits on takes the text as its answer. The box is as it was typed
     // until the card took the words (a form takes none); what is attached stays.
     if (
       this.session.state.asks.length &&
       text.trim() &&
-      !text.startsWith('/')
+      !typed.startsWith('/')
     ) {
       this.setText(typed, cx);
       await this.v.asks.answerWithText(text, cx);
       return null;
     }
     // "!" first: a shell command, run in the session's folder and told to Claude.
-    if (text.startsWith('!') && !files.length && text.trim().length > 1) {
+    if (typed.startsWith('!') && !files.length && text.trim().length > 1) {
       this.clear(cx);
       this.v.sticky();
       try {
@@ -1195,11 +1221,12 @@ export class Composer {
       cx.notify();
       return;
     }
-    const command = commandOf(text);
+    const command = commandOf(typed);
     if (command && !files.length) {
       if (commandNamed(command.name)) {
         this.clear(cx);
-        return this.v.runLocal(command.name, command.args, cx, { person });
+        // (A paste folded after the name is the command's words, written out.)
+        return this.v.runLocal(command.name, commandOf(text).args, cx, { person });
       }
       // A command that only draws a screen in the terminal has nothing to answer with
       // here: say so, and how to get to it.
@@ -1257,7 +1284,8 @@ export class Composer {
         this.sent = [text, ...this.sent.filter(p => p !== text)].slice(0, 50);
     } catch (e) {
       this.files = [...files, ...this.files];
-      this.setText(this.text() ? `${text}\n${this.text()}` : text, cx);
+      const back = this.asMessage(text);
+      this.setText(this.text() ? `${back}\n${this.text()}` : back, cx);
       // The draft at once, not at the clock's next second: nothing else holds the words.
       this.draftDirty = true;
       this.saveDraft();
@@ -1328,20 +1356,24 @@ export class Composer {
           this.reattach({ there: img.path, picture: true, show: img.local ?? null });
         for (const there of r.files ?? []) this.reattach({ there, picture: false });
       }
-      if (texts.length) this.setText([...texts, ...(had ? [had] : [])].join('\n'), cx);
+      if (texts.length)
+        this.setText(
+          [...texts.map(text => this.asMessage(text)), ...(had ? [had] : [])].join('\n'),
+          cx
+        );
       // What is said of them, each line for as long as what it speaks of is in the box.
       const notes = [];
       if (risky.length)
         notes.push([
           'Back in the box, but it may have run already: Claude Code was cut off. Wake the conversation to see.',
-          () => risky.some(text => this.text().includes(text)),
+          () => risky.some(text => this.said().includes(text)),
         ]);
       // Still the log's cut copy: a message this pane did not send (its own it has whole,
       // transport.js `wholes`) that is over half a million characters, or that an older
       // helper logged. It stood in the box with "characters cut" in its middle, ready to
       // be sent so: said as "Go back" says it.
       const lacks = texts.reduce((n, text) => n + cutOut(text), 0);
-      if (lacks) notes.push([notWhole(lacks), () => cutOut(this.text()) > 0]);
+      if (lacks) notes.push([notWhole(lacks), () => cutOut(this.said()) > 0]);
       if (notes.length)
         this.v.errorWhile(notes.map(([text]) => text).join(' '), () => notes.some(([, stays]) => stays()));
       cx.notify();
@@ -1357,7 +1389,8 @@ export class Composer {
     const s = this.session.state;
     if (!s.byId.has(`user:${u.uuid}`) && !s.queue.some(q => q.uuid === u.uuid)) return;
     this.session.unsent = null;
-    if (this.text() !== u.text) return;
+    // (Its words, written out: one that came back as a message's token, `asMessage`.)
+    if (this.said() !== u.text) return;
     cx.timer.after(0, cx => {
       this.error = null;
       this.files = [];

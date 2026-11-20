@@ -1654,10 +1654,11 @@ export default class MyClaude extends View {
         const whole = typeof reply?.text === 'string';
         const back = whole ? reply.text : r.text;
         if (!this.composer.text().trim()) {
-          this.composer.setText(back, cx);
+          // (As a message, whatever it begins with: composer.js `asMessage`.)
+          this.composer.setText(this.composer.asMessage(back), cx);
           const lacks = whole ? 0 : cutOut(back);
           if (lacks)
-            notes.push([notWhole(lacks), () => cutOut(this.composer.text()) > 0]);
+            notes.push([notWhole(lacks), () => cutOut(this.composer.said()) > 0]);
         }
         this.sticky();
       }

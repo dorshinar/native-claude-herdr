@@ -42,5 +42,5 @@ test("a patch the log cut to its ends shows a gap where its middle was, and the 
 test('the mark of a cut list is not counted as characters missing from a text', () => {
   const text = `${'a'.repeat(20000)}\n… [994 items cut] …\n${'b'.repeat(20000)}`;
   assert.equal(cutOut(text), 0);
-  assert.equal(cutOut(`${'a'.repeat(20000)}\n… [994 characters cut] …\n${'b'.repeat(20000)}`), 994);
+  assert.equal(cutOut(`${'a'.repeat(30000)}\n… [994 characters cut] …\n${'b'.repeat(30000)}`), 994);
 });

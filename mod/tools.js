@@ -117,6 +117,57 @@ export function mcpName(name) {
 // line of the log has a bound, and a patch of 150,000 lines is cut to its ends).
 export const ITEMS_CUT = /^… \[(\d+) items cut\] …$/;
 
+// The log's copy of a long string (bridge.py `shrink`) is the string's first half-a-limit
+// characters, a line that says how many went, and its last half-a-limit. The limits:
+// 16,000 for a conversation read back, an agent's earlier steps and every string of a
+// line over 1 MB (`Log.line`); 60,000 for what is said live; 500,000 for the words of a
+// message (`Said`). (Not here, and counted by nobody: 2,000 for what an agent's step
+// shows under its call, 30,000 for what a "!" line printed.)
+// Where that line stands in `text` and how much went: [{ at, to, lacks }], nothing for a
+// text that is whole. A mark counts only where `shrink` leaves one, with exactly half a
+// limit on each side: a text that quotes the line (a helper's log pasted into a message,
+// an answer about the cut, a file that holds it) lacks nothing, however long it is. The
+// halves are counted as the daemon counts them: python's characters, of which an emoji
+// is one where a string here has two units.
+// `joined`: the text may be several of the log's strings, each on lines of its own (the
+// box, where messages given back stand a line each): a side ends at a line's end too.
+const CUT_HALVES = [8000, 30000, 250000];
+const CUT_LINE = /\n… \[(\d+) characters cut\] …\n/g;
+export function cutMarks(text, joined = false) {
+  if (typeof text !== 'string' || text.length <= 2 * CUT_HALVES[0]) return [];
+  if (!text.includes(' characters cut] …\n')) return [];
+  // Where each character begins, and which one begins at a place (a line begins one).
+  const starts = new Uint32Array(text.length + 1);
+  let count = 0;
+  for (let at = 0; at < text.length; count += 1) {
+    starts[count] = at;
+    const unit = text.charCodeAt(at);
+    at += unit >= 0xd800 && unit <= 0xdbff && (text.charCodeAt(at + 1) & 0xfc00) === 0xdc00 ? 2 : 1;
+  }
+  starts[count] = text.length;
+  const nth = place => {
+    let low = 0;
+    for (let high = count; low < high; ) {
+      const mid = (low + high) >> 1;
+      if (starts[mid] < place) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  };
+  const begins = n => n === 0 || (joined && n > 0 && text[starts[n] - 1] === '\n');
+  const ends = n => n === count || (joined && n < count && text[starts[n]] === '\n');
+  const found = [];
+  for (const mark of text.matchAll(CUT_LINE)) {
+    const at = mark.index;
+    const to = at + mark[0].length;
+    const lacks = Number(mark[1]);
+    const [first, last] = [nth(at), nth(to)];
+    if (lacks > 0 && CUT_HALVES.some(half => begins(first - half) && ends(last + half)))
+      found.push({ at, to, lacks });
+  }
+  return found;
+}
+
 // What the lines cut out of a hunk's middle were, as far as the hunk says: it names how
 // many lines it has on each side (`oldLines`: those that stay and those taken out;
 // `newLines`: those that stay and those added), and the mark how many items went. So

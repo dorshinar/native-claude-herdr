@@ -9,6 +9,7 @@
 
 import { plural, tokens, unhidden } from './format.js';
 import { limitNote, retryCause } from './states.js';
+import { cutMarks } from './tools.js';
 
 export function createState() {
   return {
@@ -259,21 +260,14 @@ function taskNote(state, at, id, nth, text, status) {
   });
 }
 
-// The log's copy of a long string is cut in its middle (bridge.py `shrink`: 60,000
-// characters live, 16,000 read back from the session's file), with a line that says how
-// much went. How many characters such a copy lacks; 0 for a text that is whole. No cut
-// copy is as short as the smallest limit: a shorter text that holds the line only quotes
-// it (a helper's log pasted into a question, Claude's answer about it).
-const CUT = /\n… \[(\d+) characters cut\] …\n/;
-const CUTS = new RegExp(CUT, 'g');
-const CUT_FROM = 16000;
-export function cutOut(text) {
-  if (typeof text !== 'string' || text.length <= CUT_FROM) return 0;
-  if (!text.includes(' characters cut] …\n')) return 0;
-  let n = 0;
-  for (const found of text.matchAll(CUTS)) n += Number(found[1]);
-  return n;
-}
+// The log's copy of a long string is cut in its middle (bridge.py `shrink`), with a line
+// that says how much went. How many characters such a copy lacks; 0 for a text that is
+// whole, whatever it quotes: the line counts only where the daemon's cut leaves one
+// (tools.js `cutMarks`, the one rule; a card counts by it too).
+const lacking = (text, joined = false) => cutMarks(text, joined).reduce((n, cut) => n + cut.lacks, 0);
+// …for the box (composer.js, main.js), which holds what was given back a message a line,
+// a draft under them.
+export const cutOut = text => lacking(text, true);
 
 // The words of a message are whole in the log (bridge.py `Said`), up to half a million
 // characters. Where a row's words still come cut (a longer message; a log an older helper
@@ -282,7 +276,7 @@ export function cutOut(text) {
 // find take, and the line "characters cut" stands deep in a row that shows folded. (Not
 // for an agent's own words under its call: those are cut short on purpose.)
 function shownCut(state, row, at) {
-  const lacks = row && !row.parent ? cutOut(row.text) : 0;
+  const lacks = row && !row.parent ? lacking(row.text) : 0;
   if (!lacks) return;
   add(state, {
     id: `cut:${row.id}`,
@@ -308,10 +302,10 @@ function shownCut(state, row, at) {
 // its end. `had` is that whole text when the copy's two halves are its beginning and end.
 function wholeText(had, said) {
   if (typeof said !== 'string') return had;
-  const cut = had.length > said.length ? CUT.exec(said) : null;
+  // (The cut's own line: an answer about the cut quotes one before it.)
+  const cut = had.length > said.length ? cutMarks(said)[0] : null;
   if (!cut) return said;
-  const whole =
-    had.startsWith(said.slice(0, cut.index)) && had.endsWith(said.slice(cut.index + cut[0].length));
+  const whole = had.startsWith(said.slice(0, cut.at)) && had.endsWith(said.slice(cut.to));
   return whole ? had : said;
 }
 

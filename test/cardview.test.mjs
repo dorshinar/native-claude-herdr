@@ -150,8 +150,11 @@ test('a command that fits once opened is shown whole, and says nothing is left o
   assert.equal(note(short, /more lines|not shown|Show less/), null);
 });
 
-// What the daemon logs of a string over 60,000 characters: its two ends around a marker.
-const cutString = (left, n) => `${'a\n'.repeat(40)}${left}\n… [${n} characters cut] …\n${'b\n'.repeat(40)}end`;
+// What the daemon logs of a string over its limit: half the limit from each end, around
+// a marker (here the smallest limit, 16,000, in long lines: the marker's row is on the
+// card's first page). Only such a string counts as cut: test/rows12-cut.test.mjs.
+const cutString = (left, n) =>
+  `${left} ${'a'.repeat(8000 - left.length - 1)}\n… [${n} characters cut] …\n${'b'.repeat(7996)}\nend`;
 
 test('a string the log cut in its middle: the card says how many characters it does not hold', async () => {
   const SAYS = '12,345 characters in the middle are not shown. Allowing covers them too.';
@@ -175,6 +178,7 @@ test('a string the log cut in its middle: the card says how many characters it d
     assert.equal(has(pane, SAYS), true, `${name}: opened`);
     // The marker is not drawn as if it were part of the text.
     assert.equal(note(pane, /characters cut\] …$/), null, name);
+    if (name !== "a server's tool") assert.equal(has(pane, '⋯ 12,345 characters not shown ⋯'), true, name);
   }
   // A string that was not cut says nothing.
   const whole = await card({ tool_name: 'Bash', input: { command: 'echo one' } });
@@ -183,9 +187,10 @@ test('a string the log cut in its middle: the card says how many characters it d
 
 test('cutChars: every cut of every string of an input, however deep', () => {
   assert.equal(cutChars({ command: 'ls' }), 0);
-  assert.equal(cutChars({ a: `x\n… [10 characters cut] …\ny`, b: [{ c: `x\n… [5 characters cut] …\ny` }], d: 3, e: null }), 15);
-  // Only the daemon's own marker, on a line of its own.
+  assert.equal(cutChars({ a: cutString('x', 10), b: [{ c: cutString('y', 5) }], d: 3, e: null }), 15);
+  // Only the daemon's own marker, on a line of its own, where its cut leaves it.
   assert.equal(cutChars({ a: 'he said … [10 characters cut] … once' }), 0);
+  assert.equal(cutChars({ a: `x\n… [10 characters cut] …\ny` }), 0);
 });
 
 test('a file to write: the card draws the diff as the transcript does, numbered and coloured', async () => {

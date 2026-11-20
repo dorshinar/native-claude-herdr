@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { elsewhere, holdClock, realPane } from './stubs/pane.mjs';
+import { elsewhere, holdClock, realPane, settled } from './stubs/pane.mjs';
 
 const { apply } = await import('../mod/store.js');
 const { runScripted } = await import('../mod/commands.js');
@@ -182,6 +182,8 @@ test('the shared word is written when it changes, loses entries a day old, and g
   };
   farSide();
   const { v, cx } = await realPane();
+  // (Its log was read to its end: of a conversation still being read nothing is said.)
+  v.session.snapshotAt = 1;
   v.changed(cx);
   // Another pane's word from the last day stays; one older, or none at all, goes.
   assert.deepEqual(Object.keys(kept()).sort(), ['recent', 't']);
@@ -192,6 +194,8 @@ test('the shared word is written when it changes, loses entries a day old, and g
   cx.elapse(3000);
   assert.equal(kept(), before);
   // Closed: its entry is gone, not left behind as nothing.
+  // (Its Agent's first look for its pane has come back: a close waits for one that is out.)
+  await settled();
   await v.close(cx);
   assert.deepEqual(Object.keys(kept()), ['recent']);
 });

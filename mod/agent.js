@@ -80,6 +80,7 @@ import {
   withStandIn,
   withoutBlock,
 } from './standin.js';
+import { readToEnd } from './states.js';
 import { Deadlines, newUuid, slotName } from './transport.js';
 
 const BIG_REQUEST = 30000; // longer than this goes to `hc connect` as a file (an argument holds 128 KiB)
@@ -315,8 +316,9 @@ export class Agent {
     if (!this.wanted) return this.retire();
     this.retired = false;
     speakForAbsent(this, now);
-    // Until its log was read once, a pane does not know how its conversation stands.
-    if (!v.session.snapshotAt) return;
+    // Until its log was read to its end, a pane does not know how its conversation
+    // stands: what a piece of a long log ends on is the past (states.js `readToEnd`).
+    if (!readToEnd(v.session)) return;
     if (now < this.retryAt) return;
     // The app's own word: the stand-in's block is among the panes while its terminal
     // lives. Not there (never made, ended, its machine started again, its block taken
@@ -644,6 +646,12 @@ export class Agent {
       if (this.closed) return this.leave(address);
     }
     if (!address) {
+      // The log is being read anew since this look began: what the pane would say of
+      // itself now is the past (see tick). Looked into again when it has been read.
+      if (!readToEnd(this.view.session)) {
+        this.lookAt = Date.now() + 2000;
+        return;
+      }
       const said = this.say();
       // Where Claude works when that is on this machine, else the space's own folder: a
       // space with no other terminal is named after this one's.

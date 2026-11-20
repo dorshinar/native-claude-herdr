@@ -62,7 +62,7 @@ import { baseName, cost, duration, homeOf, modelName, oneLine, shortPath, tokens
 import { startFolder } from './input.js';
 import { fileTarget } from './markdown.js';
 import { authCard } from './notes.js';
-import { STANDS, exitHelp, exitedBadly, standsAs } from './states.js';
+import { STANDS, exitHelp, exitedBadly, readToEnd, standsAs } from './states.js';
 import {
   apply,
   applyLines,
@@ -1031,6 +1031,9 @@ export default class MyClaude extends View {
     // As one of Herdr's agents the pane is listed by Herdr itself, which also knows
     // whether a turn's end was seen: a word here would say all of that a second time.
     if (this.agent?.speaks) status = null;
+    // Nothing is said of a conversation whose log is still being read: how it stands
+    // there is the past (states.js `readToEnd`). That it has no word any more is said.
+    if (status !== null && !readToEnd(this.session)) return;
     if (status === this.published || this.p.fixture || checking()) return;
     this.published = status;
     const s = this.session.state;

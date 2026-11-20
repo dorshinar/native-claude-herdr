@@ -189,6 +189,18 @@ export const STANDS = {
   rest: { says: '', tone: 'ok', herdr: 'idle' },
 };
 
+// True once the pane knows how its conversation stands now: its log was read to its end.
+// Until then `standsAs` speaks of the past. A log longer than one answer comes in pieces
+// (`behind`), and each piece ends where the conversation once stood: in a turn, at a
+// card (a 7.7 MB log stood "working" at 15 of its 21 piece ends, and is at rest). A log
+// nobody writes (`deadLog`) ends where its daemon was when it went, and what became of
+// a turn it left there is said a moment after the last piece (transport.js
+// `sleepUntilWoken`: the link is "stopped" from then on). Nothing of the past is told
+// to Herdr: not under the shared key (main.js `publish`), not through the stand-in
+// (agent.js `tick`), which would ring "Done" for a conversation that is at rest.
+export const readToEnd = session =>
+  Boolean(session.snapshotAt) && !session.behind && !(session.deadLog && session.link === 'live');
+
 // The link's word for "/status": the header's where the link is no more (it read
 // "stopped" under a header that said "asleep").
 export const linkSays = session =>

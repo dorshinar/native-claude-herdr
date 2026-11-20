@@ -2762,6 +2762,20 @@ def each_in(path, most=600):
     return list(found.values())[-most:]
 
 
+def in_parts(f, raw):
+    """Writes bytes, all of them, to a file that is written as it is asked (no buffer).
+    Such a write may take a part and say how much, with no error (a disk that is nearly
+    full): it is asked again for the rest. Gives what each write took, as it took it;
+    OSError where one took nothing."""
+    done = 0
+    while done < len(raw):
+        wrote = f.write(raw[done:])
+        if not wrote:
+            raise OSError(errno.EIO, "nothing was written")
+        done += wrote
+        yield wrote
+
+
 class Log:
     def __init__(self, path, blobs):
         self.path = path
@@ -2874,18 +2888,12 @@ class Log:
     def put(self, raw):
         """Writes a line's bytes, whole, with the lock held; False where it could not
         (and `why`). What a line that broke in its middle left is ended first, so that
-        it swallows none of the next (as at a start: see __init__). The file is written
-        as it is asked (no buffer), and such a write may take a part: it is asked again
-        for the rest."""
+        it swallows none of the next (as at a start: see __init__). A write may take a
+        part: see in_parts."""
         try:
             if self.torn:
                 raw = b"\n" + raw
-            done = 0
-            while done < len(raw):
-                wrote = self.f.write(raw[done:])
-                if not wrote:
-                    raise OSError(errno.EIO, "nothing was written")
-                done += wrote
+            for wrote in in_parts(self.f, raw):
                 self.size += wrote
                 self.torn = True  # (until the line's end is written)
             self.torn = False
@@ -2914,28 +2922,41 @@ class Log:
         """Starts the log over with these lines (see `line`), as a daemon's start does:
         readers that hold a place in the old one begin again. Not when anything was
         written after line number `since`, which the new lines were made without. Says
-        whether it did."""
+        whether it did: not on a disk that takes only a part of it (the disk that made a
+        log short of lines is the likeliest to), where the log stays as it was. One
+        write, its count not looked at, left the first lines and half a line in the
+        log's place and called that whole."""
         with self.lock:
             if self.seq != since:
                 return False
             new = self.path + ".again"
+            f = None
             try:
                 f = open(new, "wb", buffering=0)
                 os.chmod(new, 0o600)
                 raw = b"".join(line.replace(b'{"s":0,', b'{"s":%d,' % (since + n), 1) + b"\n" for n, line in enumerate(lines, 1))
-                f.write(raw)
+                for _took in in_parts(f, raw):
+                    pass
                 # The number goes up before the new log is in its place and once more
                 # after: a reader that came in between holds a number that is neither
                 # log's, and begins again too (it may have read either).
                 self.next_gen()
                 os.replace(new, self.path)
-                self.next_gen()
             except OSError:
                 try:
+                    if f:
+                        f.close()
                     os.unlink(new)
                 except OSError:
                     pass
                 return False
+            try:
+                self.next_gen()
+            except OSError:
+                # The new log is in its place all the same, and is the one written from
+                # here on: left at "it did not start over", every later line went into
+                # the old file, which no reader can open any more.
+                pass
             self.f.close()
             self.f = f
             self.seq = since + len(lines)

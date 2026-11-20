@@ -1,13 +1,16 @@
 """Pass 7, the daemon's side (7D1-7D7, 7H3).
 Run: python3 -m unittest discover -s test -p 'test_daemon12.py'
 """
+import json
 import os
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 import test_bridge as tb
 from test_daemon11 import WENT_ON, more, shown
+from test_link11 import Full
 
 bridge = tb.bridge
 
@@ -213,6 +216,106 @@ class WhoOnlyReadsTheConversationBackWritesNothing(Rewound):
         self.assertEqual(d.opts, before)
         d.handle({"op": "restart", "resume": True, "reason": "restart"})
         self.assertEqual((cut_of(d), kept(d)), ((self.sid, "a1", False), ("a1", "a2")))
+
+
+class InParts:
+    """A file on a disk that is nearly full: each write takes a part, and says how much."""
+
+    def __init__(self, f, most):
+        self.f, self.most = f, most
+
+    def write(self, raw):
+        return self.f.write(raw[:self.most])
+
+    def __getattr__(self, name):
+        return getattr(self.f, name)
+
+
+def takes_then_full(f):
+    disk = Full(f)
+    disk.takes = 30000
+    return disk
+
+
+class ALogThatStartsOverOnANearlyFullDisk(unittest.TestCase):
+    """7D4: the new log was written with one write of a file that has no buffer, and the
+    count it answered was not looked at. Such a write may take a part and say so with no
+    error, on the nearly full disk that made the log short of lines to begin with: 14
+    of 50 lines were there, the log called itself whole, and the next line was glued to
+    half a line."""
+
+    def a_log(self):
+        folder = tempfile.mkdtemp(prefix="mc-test-log-")
+        log = bridge.Log(os.path.join(folder, "events.jsonl"), os.path.join(folder, "blobs"))
+        self.addCleanup(lambda: log.f.close())
+        for n in range(3):
+            log.append("b", {"type": "note", "n": n})
+        lines = [log.line("h", {"type": "user", "uuid": "u%d" % n, "message": {"role": "user", "content": "x" * 2000}}) for n in range(50)]
+        return log, lines
+
+    def on(self, disk):
+        """The file a log starts over in is on that disk."""
+        made = []
+
+        def opened(path, *how, **more_how):
+            f = open(path, *how, **more_how)
+            if str(path).endswith(".again"):
+                made.append(disk(f))
+                return made[-1]
+            return f
+
+        patched = mock.patch.object(bridge, "open", opened, create=True)
+        patched.start()
+        self.addCleanup(patched.stop)
+        return made
+
+    def read(self, log):
+        with open(log.path, "rb") as f:
+            return f.read()
+
+    def gen(self, log):
+        with open(os.path.join(os.path.dirname(log.path), "gen")) as f:
+            return f.read()
+
+    def test_a_write_that_takes_a_part_is_asked_again_for_the_rest(self):
+        log, lines = self.a_log()
+        self.on(lambda f: InParts(f, 30000))
+        self.assertTrue(log.again(lines, log.seq))
+        raw = self.read(log)
+        self.assertEqual(([json.loads(line)["d"]["uuid"] for line in raw.split(b"\n")[:-1]], raw[-1:]), (["u%d" % n for n in range(50)], b"\n"))
+        self.assertEqual((log.size, log.began, log.short, log.torn, log.dropped), (len(raw), len(raw), False, False, 0))
+        log.append("c", {"type": "result", "num_turns": 1, "uuid": "r1"})
+        self.assertEqual(json.loads(self.read(log).split(b"\n")[-2])["d"]["uuid"], "r1")
+
+    def test_a_disk_that_takes_a_part_and_no_more_leaves_the_log_as_it_was(self):
+        log, lines = self.a_log()
+        log.short = True  # (lines are missing from it: what it was to start over for)
+        before, gen, old = self.read(log), self.gen(log), log.f
+        made = self.on(takes_then_full)
+        self.assertFalse(log.again(lines, log.seq))
+        self.assertEqual((self.read(log), self.gen(log), log.f, log.short, os.path.exists(log.path + ".again")), (before, gen, old, True, False))
+        self.assertEqual([disk.f.closed for disk in made], [True])
+        # The log is written on as before, and is still short of lines: tried again later.
+        log.append("c", {"type": "result", "num_turns": 1, "uuid": "r1"})
+        self.assertEqual((json.loads(self.read(log).split(b"\n")[-2])["d"]["uuid"], log.short), ("r1", True))
+
+    def test_once_the_new_log_is_in_its_place_it_is_the_log_whatever_fails_next(self):
+        # (The number readers go by is raised before and after: the second time is on the
+        # same disk. Answered "not started over", the daemon wrote on into the old file.)
+        log, lines = self.a_log()
+        raise_it, calls = log.next_gen, []
+
+        def next_gen():
+            calls.append(1)
+            if len(calls) == 2:
+                raise OSError(28, "No space left on device")
+            raise_it()
+
+        log.next_gen = next_gen
+        self.assertTrue(log.again(lines, log.seq))
+        log.append("c", {"type": "result", "num_turns": 1, "uuid": "r1"})
+        said = [json.loads(line)["d"].get("uuid") for line in self.read(log).split(b"\n")[:-1]]
+        self.assertEqual((len(calls), said), (2, ["u%d" % n for n in range(50)] + ["r1"]))
 
 
 if __name__ == "__main__":

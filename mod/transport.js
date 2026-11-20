@@ -444,6 +444,16 @@ export function whyNot(got) {
 const startsAnother = cmd =>
   cmd.op === 'restart' && ((cmd.resume ?? true) !== true || cmd.fork === true);
 
+// A command at which a daemon whose Claude Code does not run starts it, at the person's
+// word (bridge.py `woken`, `start_over`): a "!" line, a start asked for by name (the Wake
+// / Restart button, /restart, /clear, /resume), a rewind of the conversation, the answer
+// to the folder's question. (His message says so itself: `takeBack`.)
+const startsClaude = cmd =>
+  cmd.op === 'bash' ||
+  cmd.op === 'restart' ||
+  cmd.op === 'trust' ||
+  (cmd.op === 'rewind' && Boolean(cmd.conversation));
+
 // What a slot says of itself when its conversation went on in a terminal (`Session.status`):
 // no daemon, and the note of where it went (the daemon's own at its end, or `handed`'s
 // where none was there).
@@ -1284,10 +1294,16 @@ export class Session extends Deadlines {
       this.guard(sendTo(this.machine, this.slot, cmd, { timeout: ms, waitSock }), ms + 6000, 'sending');
     // A daemon of an earlier build whose Claude Code does not run was left as it stood
     // (`ensure`). The person's own message has this build's daemon put in its place
-    // first, which starts Claude Code and takes the message. (Anything else goes to the
-    // daemon that is there: it starts its own Claude Code, and the clock replaces it at
-    // the next rest.)
-    const fresh = this.unwoken && takeBack;
+    // first, which starts Claude Code and takes the message. So has whatever else
+    // starts Claude Code at his word (`startsClaude`): sent to the daemon that was
+    // there, it started Claude Code by the older build's rules, and the clock replaced
+    // it at the next rest, with another start and the conversation read back again.
+    // Not for a conversation that went to a terminal: only his message takes that
+    // back, or what leaves it alone. (What starts nothing goes to the daemon that is
+    // there.)
+    const fresh =
+      this.unwoken &&
+      (takeBack || (startsClaude(cmd) && (!this.handedOff || startsAnother(cmd))));
     if (fresh) await this.takeBack();
     let reply = await (fresh ? once(timeout + 20000, 20) : once(timeout));
     // A daemon that is ending takes nothing that would start Claude Code, and says so.

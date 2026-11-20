@@ -121,9 +121,10 @@ test('a sleeping conversation is read and not started; the first message starts 
   await s.send({ op: 'user', text: 'good morning' }, 1000);
   await until('it reads on', () => open.length === 1);
   assert.equal(s.link, 'live');
-  // The message started the daemon. The loop does not ask again a moment later: a daemon
-  // that has not written its pid yet would be started a second time.
-  assert.deepEqual(far.ran(), ['status t', 'ensure t --cwd /w']);
+  // The message started the daemon (asked for by the person: `--wake`). The loop does not
+  // ask again a moment later: a daemon that has not written its pid yet would be started
+  // a second time.
+  assert.deepEqual(far.ran(), ['status t', 'ensure t --cwd /w --wake']);
   assert.deepEqual(verbs(far), ['run']);
   // It reads on from where the snapshot ended, waiting for news, as a reader that takes turns.
   assert.equal(open[0].offset, snapshot[0].o);
@@ -343,7 +344,7 @@ test('a pane made to resume a conversation, opened again when its slot has one o
     assert.equal(s.handedOff, handed, how);
     // The person's message wakes the slot's own conversation, not the prop's.
     await s.user({ text: 'go on', takeBack: true });
-    assert.equal(far.ran().find(call => call.startsWith('ensure')), 'ensure t --cwd /w', how);
+    assert.equal(far.ran().find(call => call.startsWith('ensure')), 'ensure t --cwd /w --wake', how);
     s.close();
   }
 });
@@ -921,7 +922,7 @@ test('a daemon that is ending takes no message: it is sent again from here once 
   s.tick(Date.now() + 2000); // the pane's clock
   await until('it was sent', () => sent !== null);
   // Asked whether the daemon is gone; a new one started; the same message sent to it.
-  assert.deepEqual(far.ran(), ['status t', 'ensure t --cwd /w']);
+  assert.deepEqual(far.ran(), ['status t', 'ensure t --cwd /w --wake']);
   const tries = far.asked.filter(a => a.op === 'user');
   assert.deepEqual(
     tries.map(a => a.uuid),

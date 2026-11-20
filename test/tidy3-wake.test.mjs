@@ -83,7 +83,7 @@ test('a message that started the daemon wakes the reading before the daemon has 
     .then(() => (sent = true));
   await until('it reads on', () => open.length === 1);
   assert.equal(sent, false, 'the message is still on its way');
-  assert.deepEqual(far.ran(), ['status t', 'ensure t --cwd /w']);
+  assert.deepEqual(far.ran(), ['status t', 'ensure t --cwd /w --wake']);
   assert.notEqual(s.link, 'stopped');
   answer();
   await sending;

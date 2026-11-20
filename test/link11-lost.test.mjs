@@ -321,18 +321,21 @@ test('one read that ran out of time halves nothing; the second in a row does; re
   const { s, cx } = opened();
   s.run(cx);
   await until('it reads on, a piece of the past', () => open.length === 1);
+  // (Since 6P7 a piece that is late is asked for a second time beside the first, plainly
+  // and small: test/rewind11-lost.test.mjs. The pieces here are the first askings.)
+  const pieces = () => open.filter(read => read.client);
   const next = async () => {
-    const asked = open.length;
+    const asked = pieces().length;
     assert.notEqual(
-      await seconds(s, cx, 120, () => open.length > asked),
+      await seconds(s, cx, 120, () => pieces().length > asked),
       null,
       'asked again'
     );
-    return open.at(-1);
+    return pieces().at(-1);
   };
   const size = piece(0, [INIT])[0].o;
   assert.equal(open[0].max, 4000000);
-  // Never answered (a call that vanished, or a link too slow for it): the same again.
+  // Never answered, by either asking (a link that is down): the same again.
   assert.equal((await next()).max, 4000000);
   assert.equal(s.catchUp, null);
   // And once more: now the link is taken for a slow one.
@@ -340,33 +343,34 @@ test('one read that ran out of time halves nothing; the second in a row does; re
   assert.equal((await next()).max, 1000000);
   // A piece that takes most of its time leaves things as they are…
   await seconds(s, cx, 30);
-  open
+  pieces()
     .at(-1)
     .answer(
       piece(size, [{ s: 2, t: 2, k: 'c', d: { type: 'x' } }], { more: true })
     );
-  await until('the next piece is asked for', () => open.length === 5);
-  assert.equal(open[4].max, 1000000);
+  await until('the next piece is asked for', () => pieces().length === 5);
+  assert.equal(pieces()[4].max, 1000000);
   // …one miss after it halves nothing (they are not in a row any more)…
   assert.equal((await next()).max, 1000000);
-  // …and a piece that came with time to spare for twice as much is followed by one twice as large.
-  await seconds(s, cx, 5);
-  open
+  // …and a piece that came with time to spare for twice as much, before a second asking
+  // would go out, is followed by one twice as large.
+  await seconds(s, cx, 1);
+  pieces()
     .at(-1)
     .answer(
-      piece(open.at(-1).offset, [{ s: 3, t: 3, k: 'c', d: { type: 'x' } }], {
+      piece(pieces().at(-1).offset, [{ s: 3, t: 3, k: 'c', d: { type: 'x' } }], {
         more: true,
       })
     );
-  await until('the next piece is asked for', () => open.length === 7);
-  assert.equal(open[6].max, 2000000);
-  open[6].answer(
-    piece(open[6].offset, [{ s: 4, t: 4, k: 'c', d: { type: 'x' } }], {
+  await until('the next piece is asked for', () => pieces().length === 7);
+  assert.equal(pieces()[6].max, 2000000);
+  pieces()[6].answer(
+    piece(pieces()[6].offset, [{ s: 4, t: 4, k: 'c', d: { type: 'x' } }], {
       more: true,
     })
   );
-  await until('the next piece is asked for', () => open.length === 8);
-  assert.deepEqual([open[7].max, s.catchUp], [4000000, null]);
+  await until('the next piece is asked for', () => pieces().length === 8);
+  assert.deepEqual([pieces()[7].max, s.catchUp], [4000000, null]);
   assert.equal(far.started(), true);
   s.close();
 });

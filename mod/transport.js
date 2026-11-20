@@ -22,6 +22,7 @@ const STATUS_AGAIN_MS = 2500;
 const ENSURE_AGAIN_MS = 4000;
 const READ_AGAIN_MS = 6000; // (the read of a log's start: megabytes; one waits 3 s for a daemon just started)
 const OTHER_MS = 1000; // …and how long an answer that may be the worse of the two waits for the other
+const HC_AGAIN_MS = 5000; // `hc run` with no answer: looked at again after this long (see `launch`)
 // What a daemon that is ending answers to a command that would start Claude Code.
 const GOING = /being put to sleep/;
 let tailSource = null; // tail.py, read once: copied to the far machine, and run from here where the copy is not
@@ -454,6 +455,17 @@ const startsClaude = cmd =>
   cmd.op === 'trust' ||
   (cmd.op === 'rewind' && Boolean(cmd.conversation));
 
+// What `launch` takes for the answer of an `hc run` that is known to have arrived.
+const STARTED = { code: 0, stdout: '', stderr: '' };
+// Whether a terminal herdr-core told of (`hc get --json`) still runs its command.
+function stillRuns(said) {
+  try {
+    return (JSON.parse(said).exit_code ?? null) === null;
+  } catch {
+    return true;
+  }
+}
+
 // What a slot says of itself when its conversation went on in a terminal (`Session.status`):
 // no daemon, and the note of where it went (the daemon's own at its end, or `handed`'s
 // where none was there).
@@ -851,14 +863,39 @@ export class Session extends Deadlines {
     if (this.machine) base.push('--on', this.machine);
     if (reply.cwd) base.push('--cwd', reply.cwd);
     const args = [...base, '--', ...reply.start.argv];
-    let result = await this.guard(hc(args), 40000, 'hc run');
+    const address = this.machine ? `${this.machine}/${reply.name}` : reply.name;
+    const began = Date.now();
+    // (Each asking ends when the first would have: a start that fails says so as soon.)
+    const run = () => this.guard(hc(args), Math.max(1000, 40000 - (Date.now() - began)), 'hc run');
+    // A call the app dropped never answers, and this one was waited out for 40 s (the
+    // third call of a pane after a save of the mod, where the daemon is replaced: after
+    // every install). It is not asked a second time as it is: two would meet at the
+    // one name, and the one that lost it ends the other's terminal (below), by then
+    // with a message in its daemon. The second asking first looks whether the first
+    // arrived: a daemon holds the slot, or herdr-core has a terminal of that name that
+    // runs. Only where neither is there it runs, and a late first one then finds the
+    // name taken: of the two answers the one that started is taken (`sure`), the
+    // other is dropped, and nothing is ended for it.
+    const again = async () => {
+      const status = await this.status().catch(() => null);
+      if (status?.alive) return STARTED;
+      const there = await this.guard(hc(['get', '--json', address]), 10000, 'hc get').catch(
+        () => null
+      );
+      return there?.code === 0 && stillRuns(there.stdout) ? STARTED : run();
+    };
+    let result = await this.twice(
+      n => (n ? again() : run()),
+      HC_AGAIN_MS,
+      'hc run',
+      said => said.code === 0
+    );
     if (result.code !== 0 && /name|taken|exists|unique/i.test(result.stderr + result.stdout)) {
       // The name is taken. By a daemon that lives (another call started it a moment
       // ago): it is left alone, and that is a start.
       const status = await this.status().catch(() => null);
       if (status?.alive) return;
       // Or by a terminal with a dead daemon inside: it goes first.
-      const address = this.machine ? `${this.machine}/${reply.name}` : reply.name;
       await this.guard(hc(['kill', '--json', address]), 20000, 'hc kill').catch(() => null);
       await this.guard(hc(['rm', '--json', address]), 20000, 'hc rm').catch(() => null);
       result = await this.guard(hc(args), 40000, 'hc run');
@@ -1039,24 +1076,39 @@ export class Session extends Deadlines {
       const began = Date.now();
       // A piece of the past, as large as the link carried so far.
       const past = this.behind;
+      const from = this.offset;
+      // The n-th asking of this read. A piece of the past is asked for a second time
+      // when it is late (`twice`: one that the app dropped was waited out for 46 s,
+      // with nothing else on its way). The second asks for the smallest piece, as the
+      // one of a log's start does, and plainly: by the first's client the reader would
+      // go on from where the first got to, when that one ran and only its answer was
+      // lost. It ends when the first would have. (Not asked by a loop that was replaced
+      // meanwhile: what is read from here on is the newer loop's to ask for.)
+      const read = n =>
+        (n && (this.closed || mine !== this.generation)
+          ? Promise.reject(new Error('the loop was replaced'))
+          : this.guard(
+              tail(this.machine, this.slot, from, {
+                // A log nobody writes has nothing to wait for (nor has a second asking).
+                wait: this.deadLog || n ? 0 : POLL_S,
+                client: n ? undefined : client,
+                gen: this.gen,
+                max: past ? (n ? CATCH_UP_LEAST : (this.catchUp ?? CATCH_UP)) : undefined,
+                past,
+              }),
+              Math.max(1000, (POLL_S + 34) * 1000 - (Date.now() - began)),
+              'reading the log'
+            )
+        ).then(result => ({ ...result, again: n > 0 }));
       inflight.set(
         id,
-        this.guard(
-          tail(this.machine, this.slot, this.offset, {
-            // A log nobody writes has nothing to wait for.
-            wait: this.deadLog ? 0 : POLL_S,
-            client,
-            gen: this.gen,
-            max: past ? (this.catchUp ?? CATCH_UP) : undefined,
-            past,
-          }),
-          (POLL_S + 34) * 1000,
-          'reading the log'
-        ).then(
+        // (The first's megabytes are worth a moment's wait once the second has answered.)
+        (past ? this.twice(read, READ_AGAIN_MS, 'piece', got => !got.again) : read(0)).then(
           result => {
-            // (A piece that brought bytes: how long the link took for it.)
-            if (mine === this.generation && past && result.header.o > result.header.from)
-              this.arrived(Date.now() - began, (POLL_S + 30) * 1000);
+            // (A piece that brought bytes: how long the link took for it. With time to
+            // spare for twice as much before a second asking would go out.)
+            if (mine === this.generation && past && !result.again && result.header.o > result.header.from)
+              this.arrived(Date.now() - began, READ_AGAIN_MS);
             return { id, ...result };
           },
           error => {
@@ -1130,6 +1182,15 @@ export class Session extends Deadlines {
       }
       if ((this.deadLog && header.o === header.from && !ready.size) || (!ended && this.left(fresh))) {
         await this.sleepUntilWoken(cx, slot);
+        return;
+      }
+      if (done.again) {
+        // The piece came by its second asking: the first was lost, or the link is too
+        // slow for a piece that large. A miss, as a read that ran out of time is: once
+        // changes nothing, the second in a row halves the piece, until one arrives
+        // before it is asked for twice. What is read next is read by a new client: the
+        // lost one may have moved this one's place on.
+        this.missed();
         return;
       }
     }

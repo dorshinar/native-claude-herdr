@@ -90,7 +90,11 @@ export const unmention = text =>
   String(text ?? '').replace(AT, (word, at, all) => {
     if (at > 0 && !BEFORE.test(all[at - 1])) return word;
     const end = nameEnd(word);
-    return end > 1 ? `\`${word.slice(0, end)}\`${word.slice(end)}` : word;
+    if (end > 1) return `\`${word.slice(0, end)}\`${word.slice(end)}`;
+    // `@"` with no name after it (a blank follows): for Claude Code it opens a name in
+    // quotation marks, which it reads on to the next such mark, over blanks and "@"s
+    // (`@" ~/.ssh/key#@"` named the file). The whole word goes in backticks.
+    return word[1] === '"' ? `\`${word}\`` : word;
   });
 
 // Whether a text to quote names a file that way: the pane says that none is attached.
@@ -762,6 +766,11 @@ export class Quote {
   }
 }
 
+const NOT_INTO = {
+  bash: 'Not quoted: the box holds a "!" line, and the quote would run as part of it. Clear the box first.',
+  slash: 'Not quoted: the box holds a command. Clear the box first.',
+};
+
 // A text goes into the box as a quote, at the cursor; the keyboard to the box, the
 // cursor after the block. Nothing is sent, and the box's undo takes the block out again.
 // A long one says how many lines it has.
@@ -769,6 +778,14 @@ export function quoteText(v, text, cx) {
   const c = v.composer;
   const draft = c.text();
   const at = Math.min(c.input.selected_range?.()?.start ?? draft.length, draft.length);
+  // Not into a shell line or a command being typed: Claude's text would run as part of
+  // it (each "> word rest" line of a quote is a redirect and a command to a shell).
+  const mode = at > 0 ? modeOf(draft) : null;
+  if (mode) {
+    v.error = NOT_INTO[mode];
+    cx.notify();
+    return false;
+  }
   const next = quotedInto(draft, at, text);
   if (!next) return false;
   c.put({ start: at, end: at }, next.text.slice(at, next.cursor), cx);

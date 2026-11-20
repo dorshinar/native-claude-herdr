@@ -49,6 +49,16 @@ test('the mod loaded anew and no native pane shown: a copy that waits speaks for
   const works = absent(null, 4, 'slot-4', { said: 'working' });
   world.daemons.set('|slot-2', daemon('idle', { title: 'two' }));
   world.daemons.set('|slot-3', daemon('requires_action', { pending: ['q1'] }));
+  // (A daemon that lives has its own terminal in the app's list, which says the same:
+  // a stand-in that says "blocked" with none listed is asked about each minute, 6A1.)
+  world.terms.set('t90', {
+    address: 't90',
+    machine: null,
+    name: 'mc-slot-3',
+    state: 'live',
+    labels: {},
+    heard: ['s state=blocked:app=claude-code'],
+  });
   world.daemons.set('|slot-4', daemon('running'));
   waiting();
   await world.advance(3000);

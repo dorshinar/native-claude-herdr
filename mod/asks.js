@@ -21,7 +21,7 @@ import { highlight, languageOf } from './highlight.js';
 import { enterAlone } from './keyboard.js';
 import { CAPS, ids } from './rowparts.js';
 import { dropAsk, reopenAsk } from './store.js';
-import { describe, diffLines, mcpName } from './tools.js';
+import { ITEMS_CUT, describe, diffLines, mcpName } from './tools.js';
 import { GOES_ON, codeLines, diffRuns, diffView, pagedBlock, sliceOf } from './transcript.js';
 import {
   SIZE,
@@ -504,6 +504,29 @@ export function cutChars(value) {
   return Object.values(value).reduce((sum, inner) => sum + cutChars(inner), 0);
 }
 
+// A list too long for a line of the log is cut to its two ends, with an item between
+// them that says how many went (bridge.py `lists_cut`: the edits of one call, say). How
+// many items the lists of a request lack, however deep; the call that is approved has
+// them all.
+export function cutItems(value) {
+  if (!value || typeof value !== 'object') return 0;
+  const own = Array.isArray(value)
+    ? value.reduce((n, item) => n + (typeof item === 'string' ? Number(ITEMS_CUT.exec(item)?.[1] ?? 0) : 0), 0)
+    : 0;
+  return Object.values(value).reduce((sum, inner) => sum + cutItems(inner), own);
+}
+
+// What a card says of what the log left out of its request, null for nothing.
+export function cutSays(chars, items) {
+  const lacks = [
+    chars ? `${grouped(chars)} characters in the middle` : null,
+    items ? `${grouped(items)} ${items === 1 ? 'item' : 'items'} in the middle of a list` : null,
+  ].filter(Boolean);
+  if (!lacks.length) return null;
+  const one = !chars && items === 1;
+  return `${lacks.join(' and ')} ${one ? 'is' : 'are'} not shown. Allowing covers ${one ? 'it' : 'them'} too.`;
+}
+
 // The place of a cut said as what it is, not drawn as if it were a line of the text.
 const cutSaid = (runs, text) => {
   const found = CUT_LINE.exec(text);
@@ -788,7 +811,9 @@ export function unseen(name, input) {
   // Each of several edits has fields of its own.
   if (name === 'MultiEdit' && Array.isArray(input?.edits))
     input.edits.forEach((edit, i) => {
-      for (const [key, value] of Object.entries(edit ?? {}))
+      // (Not of the item that says how many edits the log cut out: it is no edit.)
+      if (!edit || typeof edit !== 'object') return;
+      for (const [key, value] of Object.entries(edit))
         if (key !== 'old_string' && key !== 'new_string') say(key, value, `Edit ${i + 1}: `);
     });
   return out;
@@ -873,7 +898,7 @@ function permissionBody(v, ask) {
       : added.length
         ? 'Outside the folders Claude works in'
         : 'Outside the working folder';
-  const cut = kept(v, `${boxId}|cut`, () => cutChars(input));
+  const cut = kept(v, `${boxId}|cut`, () => cutSays(cutChars(input), cutItems(input)));
   const fields = kept(v, `${boxId}|unseen`, () => unseen(name, input));
   return {
     title: headed(seen(title)),
@@ -903,14 +928,7 @@ function permissionBody(v, ask) {
               )
             )
         : null,
-      cut
-        ? div()
-            .text_size(SIZE.tiny)
-            .text_color(t.warn)
-            .child(
-              `${grouped(cut)} characters in the middle are not shown. Allowing covers them too.`
-            )
-        : null,
+      cut ? div().text_size(SIZE.tiny).text_color(t.warn).child(cut) : null,
       why && why !== 'This command requires approval'
         ? div().text_size(SIZE.tiny).text_color(t.dim).child(why)
         : null,

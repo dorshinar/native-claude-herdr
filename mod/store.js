@@ -2478,8 +2478,9 @@ function fromBridge(state, d, at) {
       // The home folder on Claude's machine: paths there are shortened with it.
       state.session.home = d.home ?? state.session.home ?? null;
       state.session.asked = d.model ?? null; // the model this start was told to use
-      // /fork: the pane goes on in a copy, and nothing on screen said so (the rows and
-      // the header are the original's). Said once, under what was said so far.
+      // /fork, "Fork from here": the pane goes on in a copy, and nothing on screen said
+      // so (the rows and the header are the original's). Said once, under what was said
+      // so far.
       if (state.copied) {
         state.copied = false;
         note(state, at, 'info', COPIED, 'copy');
@@ -2487,7 +2488,10 @@ function fromBridge(state, d, at) {
       return;
     case 'reset':
       reset(state);
-      state.copied = d.reason === 'fork';
+      // (`copy`: the daemon's word that this start is a copy, whatever it was started
+      // for: "Fork from here" in the Rewind sheet starts one for the reason "rewind".
+      // An earlier build's daemon says it by the reason alone.)
+      state.copied = d.copy === true || d.reason === 'fork';
       return;
     case 'handed_off':
       // The daemon ended so that the conversation goes on somewhere else (a terminal). It

@@ -822,7 +822,8 @@ class StartingOver(unittest.TestCase):
         self.assertEqual(argv[argv.index("--resume") + 1], "sess-so4")
         self.assertEqual(argv[argv.index("--resume-session-at") + 1], "a1")
         self.assertIn("--fork-session", argv)
-        self.assertEqual(notes(d, "reset")[-1], {"type": "reset", "resume": "sess-so4", "reason": "rewind", "at": "a1"})
+        # (`copy`: the start's own word that the pane goes on in a copy: 6C7.)
+        self.assertEqual(notes(d, "reset")[-1], {"type": "reset", "resume": "sess-so4", "reason": "rewind", "at": "a1", "copy": True})
         self.assertEqual((d.session_id, d.opts["at"]), ("sess-so4", "a1"))
 
     def test_a_restart_keeps_the_conversation_and_where_it_was_cut(self):

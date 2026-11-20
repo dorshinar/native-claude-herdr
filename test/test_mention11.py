@@ -106,5 +106,37 @@ class ALookSaysWhetherTheConversationCanGoBack(unittest.TestCase):
         self.assertEqual(d.handle({"op": "rewind", "uuid": "u3", "conversation": True}), {"ok": False, "error": bridge.NOT_KEPT})
 
 
+class AStartOverAsACopySaysSo(unittest.TestCase):
+    """6C7: "Fork from here" in the Rewind sheet starts the conversation over as a copy,
+    for the reason "rewind": the pane's line "This is a copy of the conversation…" went
+    by the reason "fork" (/fork) and was not said. The daemon's word on a start over
+    says that it is a copy, whatever the reason; one that is none says nothing of it."""
+
+    def a_conversation(self, slot):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        sid = "sess-%s-%d" % (slot, os.getpid())
+        tb.transcript(sid, cwd, [said("user", "u1", None, "first"), said("assistant", "a1", "u1", "one"),
+                                 said("user", "u2", "a1", "second"), said("assistant", "a2", "u2", "two")])
+        d = tb.a_daemon(slot, cwd=cwd, resume=sid)
+        d.spawn(d.session_id)
+        return d, sid
+
+    def test_fork_from_here_and_slash_fork(self):
+        d, sid = self.a_conversation("m11c7a")
+        self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True, "fork": True}).get("ok"), True)
+        self.assertEqual(tb.notes(d, "reset")[-1], {"type": "reset", "resume": sid, "reason": "rewind", "at": "a1", "copy": True})
+        # The copy has not begun: started again, it is a copy still.
+        self.assertEqual(d.handle({"op": "restart", "resume": True, "reason": "restart"}).get("ok"), True)
+        self.assertEqual(tb.notes(d, "reset")[-1], {"type": "reset", "resume": sid, "reason": "restart", "at": "a1", "copy": True})
+        d, sid = self.a_conversation("m11c7b")
+        self.assertEqual(d.handle({"op": "restart", "resume": True, "fork": True, "reason": "fork"}).get("ok"), True)
+        self.assertEqual(tb.notes(d, "reset")[-1], {"type": "reset", "resume": sid, "reason": "fork", "at": None, "copy": True})
+
+    def test_a_rewind_in_the_conversation_itself_says_nothing_of_a_copy(self):
+        d, sid = self.a_conversation("m11c7c")
+        self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True}).get("ok"), True)
+        self.assertEqual(tb.notes(d, "reset")[-1], {"type": "reset", "resume": sid, "reason": "rewind", "at": "a1"})
+
+
 if __name__ == "__main__":
     unittest.main()

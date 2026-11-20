@@ -3668,7 +3668,10 @@ class Daemon:
                 self.cut_at(at, resume)
             else:
                 self.whole()
-            self.note("reset", resume=resume or None, reason=reason, at=at if resume else None)
+            # (`copy`: the pane goes on in a copy from here, whatever the reason: /fork,
+            # "Fork from here" in the Rewind sheet, a copy started again before it began.
+            # The pane says so in the conversation.)
+            self.note("reset", resume=resume or None, reason=reason, at=at if resume else None, **({"copy": True} if fork and resume else {}))
             if resume:
                 self.session_id = resume
             else:

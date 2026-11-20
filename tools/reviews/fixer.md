@@ -63,7 +63,10 @@ proves it or you saw it drawn in a screenshot you looked at.
   guard (systemd-oomd, by the pressure in the user's whole service) ended one of his
   conversations and six of his terminals while five agents ran full test runs beside his
   type check. (The virtual machine's balloon takes about 50 GB of what is free for some
-  seconds, many times a day: what `free` shows as free is not there to count on.) While working run `tools/test.sh node <the files you touch>`; the whole
+  seconds, many times a day, and on 2026-11-20 it rose to 60 GB over three minutes and
+  stayed: what `free` shows as free is not there to count on. Before each whole
+  `tools/test.sh` look: `awk '/MemAvailable/ {print int($2/1048576)}' /proc/meminfo`;
+  under 30, do not start it: single test files only, and look again later.) While working run `tools/test.sh node <the files you touch>`; the whole
   `tools/test.sh` (six test files at a time: leave `MC_NODE_JOBS` alone) once per group
   of items and once before you finish. Nothing that copies the repository many times or
   runs many node processes at once; one thing at a time, in the foreground.

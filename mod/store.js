@@ -98,6 +98,7 @@ export function createState() {
     touched: { n: 0, rows: new Array(256), at: 0 },
     background: [], // the process's background work (whole set each time it changes)
     requests: new Map(), // request id → subtype of what was asked (answers are read by it)
+    closed: new Map(), // id of a question of Claude Code's → how the log closed it: 'allow' | 'deny' | 'error' (an answer), 'withdrawn'
     wanted: new Map(), // request id → the mode or model that request asked for
     published: new Set(), // changes Claude published that were said already (their address)
     settled: {}, // { mode, model }: the daemon's id of the newest request whose answer was read
@@ -2121,6 +2122,9 @@ export function dropAsk(state, id, why, at) {
 // clock the end is told by: what the answer started counts from there.
 function closeAsk(state, id, why, at) {
   state.waiting.delete(id);
+  // (For a pane whose own answer failed meanwhile: whether an answer arrived, asks.js `respond`.)
+  state.closed.set(id, why);
+  if (state.closed.size > 200) state.closed.delete(state.closed.keys().next().value);
   dropAsk(state, id, why, at);
   const said = state.answered.get(id);
   state.answered.delete(id);

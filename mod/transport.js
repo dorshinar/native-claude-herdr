@@ -1549,8 +1549,13 @@ export class Session extends Deadlines {
       if (then === 'send') return reply;
       reply = await carry(then);
     }
-    if (reply.ok === false)
-      throw new Error(reply.error ?? 'Claude Code refused it');
+    if (reply.ok === false) {
+      const refused = new Error(reply.error ?? 'Claude Code refused it');
+      // (The daemon's word for an answer to a question that waits no more, which is no
+      // send that failed: bridge.py `handle`, "respond"; asks.js `respond`.)
+      if (reply.over) refused.over = true;
+      throw refused;
+    }
     // A daemon answered while this pane's reading sleeps: another pane of the slot woke
     // the conversation, and this one reads on too. (Not for what ends the daemon, or
     // only tells it that nobody looks.)

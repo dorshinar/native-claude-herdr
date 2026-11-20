@@ -2368,6 +2368,9 @@ class DaemonOps(unittest.TestCase):
         d.handle({"op": "respond", "request_id": "r2", "response": {"behavior": "allow", "updatedInput": {"command": "ls -la"}}})
         self.assertEqual(d.wrote[-1]["response"]["response"]["updatedInput"], {"command": "ls -la"})
         # A "no" goes as it is, and an error as an error.
+        for rid in ("r3", "r4"):
+            d.on_message({"type": "control_request", "request_id": rid,
+                          "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}})
         d.handle({"op": "respond", "request_id": "r3", "response": {"behavior": "deny", "message": "no"}})
         self.assertEqual(d.wrote[-1]["response"]["response"], {"behavior": "deny", "message": "no"})
         d.handle({"op": "respond", "request_id": "r4", "error": "the pane closed"})
@@ -2449,6 +2452,7 @@ class DaemonOps(unittest.TestCase):
         self.addCleanup(other.wait)
         self.addCleanup(other.kill)
         d.proc = FakeClaude(other.pid)
+        d.pending["r1"] = "can_use_tool"  # (only a question that waits is answered: test_keep12)
         self.assertEqual(self.talk(d, {"op": "respond", "request_id": "r1", "response": {"behavior": "allow"}}), {"ok": True})
         self.assertEqual(len(d.wrote), 1)
         # So is anyone once Claude Code has ended.

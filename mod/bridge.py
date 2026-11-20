@@ -3017,6 +3017,8 @@ STARTING = ("bash", "restart", "rewind", "trust")
 SENDS_NOW = "interrupt_send_now_v1"  # system/init's word for: this Claude Code takes `interrupt` with send_now
 # What is answered when Claude Code was asked for a command and said nothing in time.
 NO_ANSWER = "no answer from Claude Code"
+# What an answer to a question that waits no more is told (see handle, "respond").
+ANSWERED = "the question was already answered (or taken back)"
 
 
 class Shut(RuntimeError):
@@ -5277,25 +5279,43 @@ class Daemon:
             return dict(self.control(req, wait=float(cmd.get("wait") or 0), then=then), ok=True)
         if op == "respond":
             rid = cmd.get("request_id")
-            if cmd.get("error"):
-                resp = {"subtype": "error", "request_id": rid, "error": cmd["error"]}
-            else:
-                answer = cmd.get("response") or {}
-                # The pane answers from the log's copy of the request, where long strings
-                # are cut and pictures emptied: what was taken out goes back in, or a long
-                # file would be written with its middle missing. An input that comes back
-                # as it was asked is not sent at all: Claude Code then runs its own.
-                asked = self.asked.pop(rid, None)
-                if asked is not None and isinstance(answer.get("updatedInput"), dict):
-                    whole = uncut(answer["updatedInput"], asked, self.log.blobs)
-                    # (The log's copy differs from what was asked where half a letter
-                    # had to be replaced, see sound: that is no change of the person's.)
-                    if whole == asked or whole == sound(asked):
-                        answer = {k: v for k, v in answer.items() if k != "updatedInput"}
-                    else:
-                        answer = dict(answer, updatedInput=whole)
-                resp = {"subtype": "success", "request_id": rid, "response": answer}
-            self.write({"type": "control_response", "response": resp})
+            # Only a question that still waits is answered. One that Claude Code took
+            # back, or that another pane answered first, was told "ok" all the same: the
+            # answer was written to a Claude Code that asked nothing and logged as if it
+            # had counted, and the pane took the words of a "no" for delivered. Said with
+            # a word of its own (`over`), which the pane tells from a send that failed.
+            # Taken out in one step: of two panes that answer at once, one answers.
+            kind = self.pending.pop(rid, self)
+            if kind is self:
+                return {"ok": False, "error": ANSWERED, "over": True}
+            try:
+                if cmd.get("error"):
+                    resp = {"subtype": "error", "request_id": rid, "error": cmd["error"]}
+                else:
+                    answer = cmd.get("response") or {}
+                    # The pane answers from the log's copy of the request, where long strings
+                    # are cut and pictures emptied: what was taken out goes back in, or a long
+                    # file would be written with its middle missing. An input that comes back
+                    # as it was asked is not sent at all: Claude Code then runs its own.
+                    asked = self.asked.get(rid)
+                    if asked is not None and isinstance(answer.get("updatedInput"), dict):
+                        whole = uncut(answer["updatedInput"], asked, self.log.blobs)
+                        # (The log's copy differs from what was asked where half a letter
+                        # had to be replaced, see sound: that is no change of the person's.)
+                        if whole == asked or whole == sound(asked):
+                            answer = {k: v for k, v in answer.items() if k != "updatedInput"}
+                        else:
+                            answer = dict(answer, updatedInput=whole)
+                    resp = {"subtype": "success", "request_id": rid, "response": answer}
+                self.write({"type": "control_response", "response": resp})
+            except Shut:
+                self.asked.pop(rid, None)  # (Claude Code is gone, and its question with it)
+                raise
+            except Exception:
+                # Not answered (Claude Code does not take it just now): it waits on, with
+                # what it asked, for the answer that is sent again.
+                self.pending[rid] = kind
+                raise
             self.settled(rid)
             if not self.pending:
                 self.report("working" if self.turn else "idle")  # (a question of an agent's, after the turn)

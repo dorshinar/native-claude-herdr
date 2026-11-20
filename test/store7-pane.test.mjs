@@ -317,11 +317,11 @@ test("a long message given back to the box is the pane's own copy of what it sen
     command_uuid: entry.uuid,
     state: 'cancelled',
   });
-  const back = v.session.takeReturned();
-  assert.equal(back.length, 1);
-  assert.equal(back[0].text.length, whole.length);
-  assert.equal(back[0].text, whole);
-  assert.equal(back[0].reason, 'cancelled');
+  // (The box takes it when the log says so: keep12-returned.)
+  const box = v.composer;
+  assert.equal(box.text().length, whole.length);
+  assert.equal(box.text(), whole);
+  box.setText('', cx);
   // One the pane has no copy of (sent before the mod was saved) comes as the log has it.
   logged(pane, 'u', {
     type: 'user',
@@ -335,7 +335,8 @@ test("a long message given back to the box is the pane's own copy of what it sen
     command_uuid: 'elsewhere',
     state: 'cancelled',
   });
-  assert.equal(v.session.takeReturned()[0].text, shrunk(whole, 60000));
+  assert.equal(box.text(), shrunk(whole, 60000));
+  box.setText('', cx);
   // A short one is what it was.
   const short = v.session.post({ text: 'and this', person: true });
   await short.sent;
@@ -351,7 +352,7 @@ test("a long message given back to the box is the pane's own copy of what it sen
     command_uuid: short.uuid,
     state: 'cancelled',
   });
-  assert.equal(v.session.takeReturned()[0].text, 'and this');
+  assert.equal(box.text(), 'and this');
   v.session.close();
   kept.end();
 });

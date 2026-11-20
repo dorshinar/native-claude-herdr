@@ -99,6 +99,7 @@ export function createState() {
     touched: { n: 0, rows: new Array(256), at: 0 },
     background: [], // the process's background work (whole set each time it changes)
     requests: new Map(), // request id → subtype of what was asked (answers are read by it)
+    closed: new Map(), // id of a question of Claude Code's → how the log closed it: 'allow' | 'deny' | 'error' (an answer), 'withdrawn'
     wanted: new Map(), // request id → the mode or model that request asked for
     published: new Set(), // changes Claude published that were said already (their address)
     settled: {}, // { mode, model }: the daemon's id of the newest request whose answer was read
@@ -2159,6 +2160,9 @@ export function dropAsk(state, id, why, at) {
 // clock the end is told by: what the answer started counts from there.
 function closeAsk(state, id, why, at) {
   state.waiting.delete(id);
+  // (For a pane whose own answer failed meanwhile: whether an answer arrived, asks.js `respond`.)
+  state.closed.set(id, why);
+  if (state.closed.size > 200) state.closed.delete(state.closed.keys().next().value);
   dropAsk(state, id, why, at);
   const said = state.answered.get(id);
   state.answered.delete(id);
@@ -2445,14 +2449,42 @@ function fromPane(state, d, at) {
 function gone(state, at, unseen = false) {
   end(state);
   // What it never took goes back to the box: the queue, and a message still being sent.
-  for (const q of state.queue) giveBack(state, q, 'discarded', unseen);
+  // A message that waited stays in the conversation too, as a row that says it was not
+  // sent, as one still being sent does: the box that takes it may be gone before anyone
+  // sees it there (a pane that is not drawn, an app that quits), and a pane that reads
+  // this log later is given nothing for its box (transport.js `run`).
+  for (const q of state.queue) {
+    giveBack(state, q, 'discarded', unseen);
+    add(state, {
+      id: `user:${q.uuid}`,
+      kind: 'user',
+      uuid: q.uuid ?? null,
+      text: q.text,
+      images: q.images ?? [],
+      files: q.files ?? [],
+      at,
+      delivery: 'discarded',
+    });
+  }
+  let back = state.queue.length; // how many were given back
   state.queue = [];
   for (const row of state.items) {
     if (row.kind !== 'user' || row.delivery !== 'sending') continue;
     giveBack(state, row, 'discarded', unseen);
     row.delivery = 'discarded';
     touch(row);
+    back += 1;
   }
+  // Their rows say "Not sent", which nobody saw (`unseen`): said under them, for whoever
+  // reads this log, now or later (the box's own line of it goes with its pane).
+  if (unseen && back)
+    note(
+      state,
+      at,
+      'warning',
+      'What says "Not sent" above was waiting when Claude Code was cut off, and may have run all the same: wake the conversation to see before you send it again.',
+      'unsent'
+    );
   state.asks = [];
   state.waiting.clear();
   // Nothing is pending for a process that is gone, and what it refused the next may take.

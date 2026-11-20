@@ -945,7 +945,12 @@ export default class MyClaude extends View {
       if (toast?.due > Date.now()) this.held.push(toast);
       else if (settled) this.raise(toast);
     }
-    this.asks.changed();
+    // What the log gave back to the box (a message that waited when Claude Code ended,
+    // or that a Stop cancelled) is taken now, not at the pane's next frame: a pane whose
+    // tab is not shown has none, and the words were in memory alone until it was.
+    // (Without `cx`: a recorded log that was just read; its frame takes it.)
+    if (cx) this.composer.takeReturned(cx);
+    this.asks.changed(cx);
   }
 
   // A line of Claude Code or of a plugin, as one of Herdr's notifications.
@@ -2636,7 +2641,7 @@ export default class MyClaude extends View {
     this.home = homeNow;
     this.agent.keys.frame(cx);
     this.keyboardCame(cx);
-    this.composer.takeReturned(cx);
+    this.composer.takeReturned(cx, true);
     const all = s.items;
     const pos = this.pos;
     const { limit, floor, until } = pos.window(all.length);

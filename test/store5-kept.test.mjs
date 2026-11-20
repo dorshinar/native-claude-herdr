@@ -280,7 +280,7 @@ test('a pane with props has its draft after the app brought it back, though the 
 
 const OLD = {
   'tab:A': JSON.stringify({ slot: 'slot-of-a', cwd: '/a', machine: 'far' }),
-  'draft:slot-of-a': 'a draft of before',
+  'draft:slot-of-a': 'a draft of before [Pasted text #2 +1 lines]',
   'pastes:slot-of-a': JSON.stringify([[2, 'what was pasted before']]),
   'sending:slot-of-a': JSON.stringify([
     { text: 'on its way when the app ended', files: [] },
@@ -310,7 +310,7 @@ test('what the old storage held is taken over once: the conversation of a tab, i
     assert.deepEqual([a.v.p.cwd, a.v.p.machine], ['/a', 'far']);
     assert.equal(
       a.v.composer.text(),
-      'on its way when the app ended\na draft of before'
+      'on its way when the app ended\na draft of before [Pasted text #2 +1 lines]'
     );
     assert.equal(a.v.composer.pastes.get(2), 'what was pasted before');
     assert.equal(keep.getItem('quote:auto'), 'off');
@@ -321,7 +321,7 @@ test('what the old storage held is taken over once: the conversation of a tab, i
     );
     assert.equal(
       app.file('draft-slot-of-a'),
-      'on its way when the app ended\na draft of before'
+      'on its way when the app ended\na draft of before [Pasted text #2 +1 lines]'
     );
     assert.equal(app.file('pastes-slot-of-a'), OLD['pastes:slot-of-a']);
     assert.equal(app.disk.files.get(app.storePath()), before);

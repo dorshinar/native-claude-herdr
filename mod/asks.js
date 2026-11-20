@@ -1424,6 +1424,9 @@ export class Asks {
     this.down = null; // a key that may still be down: { key, at, sure } (see `pressed`)
     this.out = new Set(); // the asks whose answer is on its way (`respond`): what their cards hold stays
     this.back = null; // the words of an answer that did not get through, as given back to the box: { toolId, words, said, line } (`wordsBack`)
+    this.lost = null; // the answer that last failed with no card coming back, and what was said of it: { id, line } (`respond`)
+    this.words = new Map(); // ask id → the words the box gave its card, each kept beside the draft until they arrived or are in the box again: [{ kept, taken, said, at }] (`wordsUsed`)
+    this.wordsSeq = 0; // the number of the last of them
     // The scroll area of the card on show (`ported`): one scroll state for whichever is
     // drawn, the name of the one that is, how far down it stands and was shown
     // ({ name, top, low }), and where the keys last sent it ({ name, top, height, told }).
@@ -1457,8 +1460,10 @@ export class Asks {
   }
 
   // Called when the log brought something new: the forms that came get their fields, and
-  // what the cards that are gone held is let go.
-  changed() {
+  // what the cards that are gone held is let go. Words a question card had from the box
+  // (an answer typed for one of its questions) are the box's again when the card went
+  // with no answer from here: they were nowhere else.
+  changed(cx = null) {
     this.prepareForms();
     const asks = this.session.state.asks;
     // The card on show went by itself (answered in another pane of the conversation,
@@ -1467,8 +1472,11 @@ export class Asks {
     let had = this.on !== null && !asks.some(a => a.id === this.on) && keyboard.where() === 'card';
     // (Not of a card whose answer is on its way: it comes back when the answer did not
     // get through, with what was picked and typed on it. `respond` lets go of it.)
-    for (const id of [...this.held.keys()])
-      if (!asks.some(a => a.id === id) && !this.out.has(id) && this.forget(id)) had = true;
+    for (const id of [...this.held.keys()]) {
+      if (asks.some(a => a.id === id) || this.out.has(id)) continue;
+      if (cx) this.wordsHome({ id, toolId: this.words.get(id)?.[0]?.toolId ?? null }, cx);
+      if (this.forget(id)) had = true;
+    }
     // What had the keyboard is drawn no more: no key would reach the pane until a click.
     // It goes where the person's own answer leaves it (`respond`).
     if (had) this.v.takeKeyboard();
@@ -1800,7 +1808,20 @@ export class Asks {
       st.inputs.get(answer.key)?.focus();
       return cx.notify();
     }
-    await this.respond(ask, { action: 'accept', content: answer.content }, cx);
+    // What was typed into its fields (not what a field began with): the card holds it,
+    // and with no card coming back for an answer that failed it is the box's, joined, as
+    // a message's words (composer.js `asMessage`). It was in no other place.
+    const typed = fields
+      .map(field => [field, st.inputs.get(field.key)?.value() ?? ''])
+      .filter(([field, text]) => text.trim() && text !== String(field.def ?? ''))
+      .map(([, text]) => text);
+    const sent = await this.respond(ask, { action: 'accept', content: answer.content }, cx);
+    if (sent || !typed.length || this.session.state.asks.some(a => a.id === ask.id)) return;
+    const c = this.v.composer;
+    c.giveBack({ text: c.asMessage(typed.join('\n')), pastes: new Map() }, cx);
+    const said = this.lost?.id === ask.id ? this.lost.line : 'Not answered: Claude Code asks no more.';
+    this.v.error = `${said} What you typed in the form is back in the box.`;
+    cx.notify();
   }
 
   // The choice `key` of a card; the words in the box go with a "no", a paste that was
@@ -1810,34 +1831,80 @@ export class Asks {
   async answer(ask, key, cx, text) {
     const said = text ?? this.v.composer.said();
     const response = responseFor(ask, key, said);
-    const taken = said && key === 'deny' ? this.wordsUsed(cx) : null;
+    if (said && key === 'deny') this.wordsUsed(ask, cx, said);
     const sent = await this.respond(ask, response, cx);
-    if (taken && !sent) this.wordsBack(ask, taken, cx, said);
+    if (!sent) this.wordsHome(ask, cx);
   }
 
-  // Answers what the box held, as `composer.taken` says it.
-  wordsUsed(cx) {
+  // The words the box held go to a card: the box is emptied of them. From here until
+  // the answer got through or they are in the box again they are kept beside the draft,
+  // as a message on its way is (composer.js `keepUnsent`): the answer may be out for
+  // most of a minute over a link that hangs, and words typed for one question of
+  // several stay on the card until the last is answered. A mod that is loaded again or
+  // an app that quits meanwhile took them along; the next pane of the conversation now
+  // finds them and puts them in its box, with a line (composer.js `takeLeft`).
+  // `said`: the words as they go with the answer; `at`: the question they answer, on a
+  // card that holds them itself (null: they go with a "no").
+  wordsUsed(ask, cx, said, at = null) {
     const c = this.v.composer;
     const taken = c.taken();
+    const kept = `words-${(this.wordsSeq += 1)}`;
+    c.keepUnsent(kept, { text: said, was: taken.text, card: true });
+    // (Words typed for a question that had some: those are replaced.)
+    const had = this.words.get(ask.id) ?? [];
+    for (const w of had) if (at !== null && w.at === at) c.keepUnsent(w.kept, null);
+    this.words.set(ask.id, [
+      ...had.filter(w => at === null || w.at !== at),
+      { kept, taken, said, at, toolId: ask.toolId ?? null },
+    ]);
     c.clearText(cx);
     if (c.files.length) this.v.error = 'What is attached stays in the box: an answer is words only';
     return taken;
   }
 
+  // The words a card had from the box are kept beside the draft no longer: its answer
+  // got through with them, or they are in the box again.
+  wordsOver(id, only = null) {
+    const held = this.words.get(id) ?? [];
+    const over = only ?? held;
+    for (const w of over) this.v.composer.keepUnsent(w.kept, null);
+    const stay = held.filter(w => !over.includes(w));
+    if (stay.length) this.words.set(id, stay);
+    else this.words.delete(id);
+  }
+
+  // The card's answer did not get through, or the card went with none from here: the
+  // words it had from the box are the box's again (`wordsBack`), in the order they were
+  // typed. Not those that are an answer on a question card that is back on screen: the
+  // card still holds them, and they stay kept with it.
+  wordsHome(ask, cx) {
+    const there = this.session.state.asks.some(a => a.id === ask.id);
+    const back = (this.words.get(ask.id) ?? []).filter(w => !there || w.at === null);
+    // (Each goes in above what is there: the last typed first.)
+    for (const w of [...back].reverse()) this.wordsBack(ask, w.taken, cx, w.said);
+    this.wordsOver(ask.id, back);
+  }
+
   // The answer that took the box's words did not get through: they are in the box again
   // as they stood. Not where the log shows what Claude Code made of the call with the
-  // answer: it arrived all the same, and only its reply was lost. Where no card came
-  // back for them (Claude Code ended, or took its question back), a line says why they
-  // are there. `said`: the words as they went with the answer.
+  // words in it (a refusal names what the person said, a question its answer): the
+  // answer arrived all the same, and only its reply was lost. A call that ended any
+  // other way (allowed from another pane, cut off) took the words to nobody: they come
+  // back (`settleWords` asks the same of the words it takes out of the box). Where no
+  // card came back for them (Claude Code ended, took its question back, or had its
+  // answer from elsewhere), a line says why they are there. `said`: the words as they
+  // went with the answer.
   wordsBack(ask, taken, cx, said) {
     const s = this.session.state;
     const tool = ask.toolId ? s.tools.get(ask.toolId) : null;
-    if (tool?.result && tool.state !== 'interrupted') return;
-    this.v.composer.giveBack(taken, cx);
-    if (!s.asks.some(a => a.id === ask.id))
-      this.v.error = 'Not answered: Claude Code asks no more. Your words are back in the box.';
-    // (Remembered: the log may yet show that the answer arrived, `settleWords`.)
     const words = String(said ?? '').trim();
+    if (tool?.result && words && resultText(tool.result).includes(words)) return;
+    this.v.composer.giveBack(taken, cx);
+    if (!s.asks.some(a => a.id === ask.id)) {
+      const why = this.lost?.id === ask.id ? this.lost.line : 'Not answered: Claude Code asks no more.';
+      this.v.error = `${why} Your words are back in the box.`;
+    }
+    // (Remembered: the log may yet show that the answer arrived, `settleWords`.)
     this.back =
       tool && words ? { toolId: ask.toolId, words: taken.text, said: words, line: this.v.error } : null;
     cx.notify();
@@ -1903,21 +1970,42 @@ export class Asks {
     this.v.takeKeyboard();
     let sent = true;
     this.out.add(ask.id);
+    this.lost = null;
     try {
       await this.session.respond(ask.id, payload);
     } catch (e) {
       sent = false;
-      // Back on screen to answer again, unless the log closed it meanwhile (the answer
-      // arrived all the same and only its reply was lost, or Claude Code waits no more).
-      if (reopenAsk(this.session.state, ask)) {
+      // The daemon's own word that the question waits no more (`over`: another pane
+      // answered it first, or Claude Code took it back): no card comes back for it,
+      // whatever the log has said of it so far, and the answer reached nobody.
+      const over = Boolean(e?.over);
+      // Else back on screen to answer again, unless the log closed it meanwhile (the
+      // answer arrived all the same and only its reply was lost, or Claude Code waits
+      // no more).
+      if (!over && reopenAsk(this.session.state, ask)) {
         this.v.error = `Answer not sent: ${e?.message ?? e}`;
         // The words of a "no" that did not get through are the call's no longer: the
         // answer that follows says its own, or none (they would stay on its row, as
         // what the person said, under a plain "no").
         if (tool && response.feedback) tool.feedback = saidBefore;
+      } else {
+        // No card to answer again: said, unless the log shows an answer (this one,
+        // whose reply alone was lost, or another pane's: the conversation has it).
+        const answered = !over && ['allow', 'deny', 'error'].includes(s.closed.get(ask.id));
+        if (!answered) {
+          this.lost = {
+            id: ask.id,
+            line: over
+              ? 'Not answered: the question was already answered (or taken back).'
+              : 'Not answered: Claude Code asks no more.',
+          };
+          this.v.error = this.lost.line;
+        }
+        if (over && tool && response.feedback) tool.feedback = saidBefore;
       }
     }
     this.out.delete(ask.id);
+    if (sent) this.wordsOver(ask.id); // (it has the words)
     if (!this.session.state.asks.some(a => a.id === ask.id)) this.forget(ask.id);
     // To the box; with the box empty, to the next card that waits, as if it arrived now
     // (several calls asked at once: each card is answered from the keyboard in its turn).
@@ -1981,7 +2069,11 @@ export class Asks {
       cx.notify();
       return false;
     }
-    return this.respond(ask, questionResponse(ask, st.picked, st.other), cx);
+    const sent = await this.respond(ask, questionResponse(ask, st.picked, st.other), cx);
+    // (An answer that did not get through leaves the words on the card that came back;
+    // with no card to come back to they are the box's again.)
+    if (!sent) this.wordsHome(ask, cx);
+    return sent;
   }
 
   // Text sent from the box while a prompt is open: a reason for a "no", or an answer of one's own.
@@ -2000,14 +2092,11 @@ export class Asks {
         (_, i) =>
           !(st.picked.get(i) ?? []).length && !(st.other.get(i) ?? '').trim()
       );
-      st.other.set(open < 0 ? 0 : open, text);
-      const taken = this.wordsUsed(cx);
+      const at = open < 0 ? 0 : open;
+      st.other.set(at, text);
+      this.wordsUsed(ask, cx, text, at);
       if (!questionsAnswered(ask, st.picked, st.other)) return cx.notify();
-      // (An answer that did not get through leaves the words on the card that came
-      // back; with no card to come back to they are the box's again.)
-      const sent = await this.submitQuestions(ask, cx);
-      if (!sent && !this.session.state.asks.some(a => a.id === ask.id))
-        this.wordsBack(ask, taken, cx, text);
+      await this.submitQuestions(ask, cx);
       return;
     }
     await this.answer(ask, 'deny', cx, text);

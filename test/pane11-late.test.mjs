@@ -19,16 +19,17 @@ const OWN = lines('own');
 const DRAFT = 'look at this: [Pasted text #1 +20 lines] and say why';
 const found = { draft: DRAFT, pastes: JSON.stringify([[1, KEPT]]), sending: null };
 
-test('6C5 a late draft in an empty box whose pane has pastes of its own goes out with what was kept, not with the pane\'s paste of the same number', async () => {
+test('6C5 a late draft in an empty box whose pane had a paste of its own goes out with what was kept, not with the pane\'s paste of the same number', async () => {
   farSide();
   const { v, cx } = await realPane();
   const c = v.composer;
-  // He pasted a long text and deleted it again: the box is empty, the paste has its number.
+  // He pasted a long text and deleted it again: the box is empty, and the paste went
+  // with its token (7S2: test/keep12-pastes.test.mjs).
   c.input.replace(OWN);
   c.input.say('change', {});
   assert.equal(c.text(), '[Pasted text #1 +20 lines]');
   c.setText('', cx);
-  assert.equal(c.pastes.get(1), OWN);
+  assert.equal(c.pastes.size, 0);
   c.late(found, cx);
   assert.ok(c.said().includes(KEPT), 'what was kept is what goes out');
   assert.equal(c.said().includes(OWN), false);

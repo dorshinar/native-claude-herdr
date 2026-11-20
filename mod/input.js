@@ -107,12 +107,16 @@ const BEGINS = new RegExp(`[${BLANKS}${NAME_MARKS}]@`);
 // `@"sp "` the file `sp`): another file than the one named.
 // The one rule for the "@" list, a dropped file and the daemon (bridge.py `unnamed`: both
 // are fed the same names in test/mention11-names.test.mjs).
+// And a name that ends in " (agent)" is one of its agents to Claude Code, written as it
+// writes them itself (`@"name (agent)"`): no file is read. (The pane's rule only so far:
+// the daemon's twin does not have it.)
 export function unnamed(name) {
   if (name.includes('"')) return 'a " in its name';
   if (name.includes('#')) return 'a "#" in its name';
   if (BLANK.test(name.slice(0, 1)) || BLANK.test(name.slice(-1)))
     return 'a blank at an end of its name';
   if (BLANK.test(name) && BEGINS.test(name)) return 'a blank and an "@" in its name';
+  if (name.endsWith(' (agent)')) return 'a name that ends in " (agent)"';
   return null;
 }
 
@@ -120,9 +124,20 @@ export function unnamed(name) {
 // holds a blank, and when it does not end in one of A-Z, a-z, 0-9 or "_" (a folder:
 // before its last "/"): written bare, Claude Code reads a name only up to the last of
 // those (`@notes.` is the file `notes`, `@docs/日本` the folder `docs`).
+// In quotes too when it holds a ":": bare, "server:uri" is also a resource of an MCP
+// server to Claude Code, read beside the file. (Not one of the session's agents, which
+// the list offers as "agent-<name>": that is read as an agent bare, and a plugin's has
+// a ":" in its name.)
+// A folder named "~" (the list's names are the conversation's folder's own) is written
+// from that folder, "./~/…": "@~/…" is the home folder to Claude Code.
 export function mention(name) {
   if (unnamed(name)) return null;
-  return BLANK.test(name) || !/[0-9A-Za-z_]\/?$/.test(name) ? `@"${name}"` : `@${name}`;
+  const path = name === '~' || name.startsWith('~/') ? `./${name}` : name;
+  const quoted =
+    BLANK.test(path) ||
+    !/[0-9A-Za-z_]\/?$/.test(path) ||
+    (path.includes(':') && !path.startsWith('agent-'));
+  return quoted ? `@"${path}"` : `@${path}`;
 }
 
 // The text with that mention completed to `path`, and where the cursor goes. A folder
@@ -419,6 +434,7 @@ export const MODES = {
 const PASTE_LINES = 12;
 const PASTE_CHARS = 1600;
 const PASTE_TOKEN = /\[Pasted text #(\d+) \+\d+ lines\]/g;
+const PASTE_MARK = '[Pasted text #'; // what every token begins with
 
 // What was put into `now` in one step, seen against `before`: { at, text }, or null when
 // nothing was added.
@@ -443,8 +459,53 @@ export function foldable(text) {
 
 export const pasteToken = (n, lines) => `[Pasted text #${n} +${lines} lines]`;
 
+// The token a paste stands in the box as: its number, and its own count of lines.
+export const tokenOf = (n, whole) => pasteToken(n, String(whole).split('\n').length);
+
+// The tokens a text holds, in order: [{ n, at, end, token }] (`at` to `end`: its place).
+export function pasteTokens(text) {
+  if (!String(text).includes(PASTE_MARK)) return [];
+  return [...String(text).matchAll(PASTE_TOKEN)].map(found => ({
+    n: Number(found[1]),
+    at: found.index,
+    end: found.index + found[0].length,
+    token: found[0],
+  }));
+}
+
+// Whether a token of a text is one of these pastes: by its number and that paste's own
+// count of lines. Any other "[Pasted text #N …]" is words (a quote of one, an earlier
+// prompt that held one).
+const pasteOf = (token, n, pastes) =>
+  pastes.has(n) && token === tokenOf(n, pastes.get(n)) ? pastes.get(n) : null;
+
 export function expandPastes(text, pastes) {
-  return String(text).replace(PASTE_TOKEN, (all, n) => pastes.get(Number(n)) ?? all);
+  return String(text).replace(PASTE_TOKEN, (all, n) => pasteOf(all, Number(n), pastes) ?? all);
+}
+
+// The tokens of a text that have no paste behind them: sent, they are their own words.
+export function deadTokens(text, pastes) {
+  return pasteTokens(text).filter(t => pasteOf(t.token, t.n, pastes) === null);
+}
+
+// How `now` differs from `before`: what both begin with (`head` characters) and end with
+// (`tail`), and what stands between those in each (`removed`, `inserted`).
+export function changedSpan(before, now) {
+  const most = Math.min(before.length, now.length);
+  let head = 0;
+  while (head < most && before[head] === now[head]) head += 1;
+  let tail = 0;
+  while (
+    tail < most - head &&
+    before[before.length - 1 - tail] === now[now.length - 1 - tail]
+  )
+    tail += 1;
+  return {
+    head,
+    tail,
+    removed: before.slice(head, before.length - tail),
+    inserted: now.slice(head, now.length - tail),
+  };
 }
 
 // Where a pane opened without a folder starts, as Herdr starts a new terminal: in the folder

@@ -396,11 +396,11 @@ test('a kept draft that comes late and written out is still what it was', async 
   farSide();
   const { v, cx } = await realPane();
   const c = v.composer;
-  // The pane has a paste of its own by now (pasted and deleted again): the kept draft's
-  // token would be read by it, so the draft comes written out.
+  // The pane had a paste of its own (pasted and deleted again: gone with its token,
+  // keep12-pastes): the kept draft's token is read by the kept paste.
   types(v, cx, Array.from({ length: 12 }, (_, i) => `own ${i}`).join('\n'));
   types(v, cx, '');
-  assert.equal(c.pastes.size, 1);
+  assert.equal(c.pastes.size, 0);
   c.late(
     {
       draft: '[Pasted text #1 +32 lines]',

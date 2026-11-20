@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { realPane } from './stubs/pane.mjs';
+import { realPane, stood } from './stubs/pane.mjs';
 import { OPS } from './stubs/sheet-data.mjs';
 
 await import('../mod/main.js');
@@ -24,13 +24,13 @@ async function picked(rewind = () => ({ ok: true })) {
   await pane.v.runLocal('rewind', '', pane.cx);
   await pane.cx.settle();
   pane.message = rewindTargets(pane.v.session.state)[0];
-  sheetKey(pane.v, { key: 'enter' }, pane.cx);
+  sheetKey(stood(pane.v), { key: 'enter' }, pane.cx);
   await pane.cx.settle();
   assert.equal(pane.v.sheet.uuid, pane.message.uuid);
   return pane;
 }
 const press = async ({ v, cx }, key) => {
-  sheetKey(v, { key }, cx);
+  sheetKey(stood(v), { key }, cx);
   await cx.settle();
 };
 // The rewinds asked for, without the looks before them.

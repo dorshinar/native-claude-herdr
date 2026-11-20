@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { logged, realPane } from './stubs/pane.mjs';
+import { logged, realPane, stood } from './stubs/pane.mjs';
 import { OPS } from './stubs/sheet-data.mjs';
 import { click, ids, texts, theme } from './stubs/tree.mjs';
 
@@ -67,7 +67,7 @@ async function compacted(rewind = () => ({ ok: true })) {
   return pane;
 }
 const press = async ({ v, cx }, key) => {
-  sheetKey(v, { key }, cx);
+  sheetKey(stood(v), { key }, cx);
   await cx.settle();
 };
 const rowOf = ({ v }, uuid) => v.session.state.byId.get(`user:${uuid}`);

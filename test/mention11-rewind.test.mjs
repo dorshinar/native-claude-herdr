@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { logged, realPane } from './stubs/pane.mjs';
+import { logged, realPane, stood } from './stubs/pane.mjs';
 import { OPS } from './stubs/sheet-data.mjs';
 import { texts, theme } from './stubs/tree.mjs';
 
@@ -75,7 +75,7 @@ test('6Q7 a message’s sheet goes by the daemon’s word, whichever side of the
   const taken = await on(await compacted({ u2: true, u3: true }), 'u2');
   assert.deepEqual(off(taken), []);
   assert.ok(!texts(sheetView(taken.v, theme)).includes(COMPACTED_AWAY));
-  sheetKey(taken.v, { key: '2' }, taken.cx);
+  sheetKey(stood(taken.v), { key: '2' }, taken.cx);
   await taken.cx.settle();
   assert.deepEqual(
     taken.far.asked.filter(a => a.op === 'rewind' && !a.dry).map(a => [a.uuid, a.conversation]),

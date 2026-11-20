@@ -1691,7 +1691,13 @@ export class Asks {
   // Whether the card is in its first moment (FRESH_MS), counted from when it appeared or,
   // later, from when the keyboard was brought to it.
   fresh(ask) {
-    return Date.now() - this.state(ask).shownAt < FRESH_MS;
+    return this.freshSince(this.state(ask).shownAt);
+  }
+
+  // The same of whatever appeared, or was handed the keyboard, at `at`: a sheet asks
+  // here too (sheet.js `freshSheet`), so the moment is one rule for both.
+  freshSince(at) {
+    return Date.now() - at < FRESH_MS;
   }
 
   // Whether the card has the keyboard: the card itself, or a field of its form. By what

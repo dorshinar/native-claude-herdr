@@ -19,7 +19,6 @@ import {
   tokens,
   unhidden,
 } from './format.js';
-import { FRESH_MS } from './asks.js';
 import { keyAt } from './commands.js';
 import { MODES } from './input.js';
 import { enterAlone } from './keyboard.js';
@@ -28,6 +27,7 @@ import {
   closeSheet,
   defineSheets,
   factRows,
+  freshSheet,
   openSheet,
   picks,
   quiet,
@@ -1843,13 +1843,14 @@ function pickChoice(v, index, cx) {
 }
 
 // Picked by a key meant for it, as a card is answered: none in the list's first moment
-// (one on its way was meant for what was there before), and none that is held (`sheetKey`).
+// (one on its way was meant for what was there before), and none that is held: both are
+// dropped before they come here, as in every sheet (sheet.js `sheetKey`).
 // The key that picked may still be down when the next thing takes the keyboard.
 function choiceKey(v, e, cx) {
   const n = v.sheet.rows.length;
   cx.stop_propagation();
   if (walked(v, e, n, cx)) return;
-  if (!picks(e) || Date.now() - v.sheet.shownAt < FRESH_MS) return;
+  if (!picks(e)) return;
   v.asks.pressed(e.key);
   if (e.key === 'enter') pickChoice(v, v.sheet.pick, cx);
   else if (Number(e.key) <= n) pickChoice(v, Number(e.key) - 1, cx);
@@ -2017,7 +2018,7 @@ function trustSheet(v, t) {
             // (Not in the question's first moment, as its Enter: a click on its way was
             // aimed at what was there before.)
             (_e, cx) => {
-              if (Date.now() - ask.shownAt >= FRESH_MS) cx.spawn(async cx => v.acceptTrust(cx));
+              if (!freshSheet(v)) cx.spawn(async cx => v.acceptTrust(cx));
             },
             { active: true }
           )
@@ -2168,14 +2169,13 @@ defineSheets({
     body: trustSheet,
     // Answered only by a key meant for it, as a card is: no Enter in its first moment (one
     // on its way was meant for what was there before), none that is held down (the Enter
-    // that ended a message repeats past that moment: dropped before it comes here, as in
-    // every sheet: sheet.js `sheetKey`), and typing goes to the box, where its Enter is
-    // the box's.
+    // that ended a message repeats past that moment): both are dropped before they come
+    // here, as in every sheet (sheet.js `sheetKey`). Typing goes to the box, where its
+    // Enter is the box's.
     key(v, e, cx) {
       if (e.key === 'enter') {
         cx.stop_propagation();
-        if (enterAlone(e) && Date.now() - v.sheet.shownAt >= FRESH_MS)
-          cx.spawn(async cx => v.acceptTrust(cx));
+        if (enterAlone(e)) cx.spawn(async cx => v.acceptTrust(cx));
         return;
       }
       v.composer.type(e, cx);

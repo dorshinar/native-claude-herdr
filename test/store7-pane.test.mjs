@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, realPane, storage } from './stubs/pane.mjs';
+import { holdClock, realPane, stood, storage } from './stubs/pane.mjs';
 import { OPS } from './stubs/sheet-data.mjs';
 import { click, ids, texts, theme } from './stubs/tree.mjs';
 
@@ -54,7 +54,7 @@ async function picked({
   return pane;
 }
 const press = async ({ v, cx }, key) => {
-  sheetKey(v, { key }, cx);
+  sheetKey(stood(v), { key }, cx);
   await cx.settle();
 };
 const logged = ({ v, cx }, k, d) => {

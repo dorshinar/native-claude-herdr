@@ -21,7 +21,8 @@
 //   kept   what it keeps from one opening to the next, for as long as the pane lives
 //   shownAt   when it opened
 //   keyboard  false in what it was opened with: this opening leaves the keyboard where it
-//             is (a sheet that opens by itself, while someone types)
+//             is (a sheet that opens by itself, while someone types), until the sheet is
+//             handed it (`focusSheet`)
 //   loading, asleep, error   where its reading stands: drawn here, the same for every sheet
 //
 // Nothing here wakes a sleeping conversation by itself. What the pane or the bridge knows
@@ -60,7 +61,7 @@ export function openSheet(v, what, state, cx) {
   const load = 'data' in sheet ? null : loaderOf(entry);
   sheet.loading = Boolean(load && waitingOf(entry));
   v.sheet = sheet;
-  if (entry.keyboard !== false && sheet.keyboard !== false) v.keyboard.sheet.focus();
+  if (sheetTakes(v)) v.keyboard.sheet.focus();
   cx.notify();
   if (load)
     cx.spawn(async cx => {
@@ -74,6 +75,26 @@ export function openSheet(v, what, state, cx) {
     });
   return sheet;
 }
+
+// Whether the open sheet takes the keyboard: not one whose keyboard stays in the box, nor
+// one that opened by itself while the keyboard was elsewhere.
+export const sheetTakes = v => entryOf(v)?.keyboard !== false && v.sheet?.keyboard !== false;
+
+// The keyboard to the open sheet, later than its opening (the app handed it to the pane,
+// a message brought the folder question up again). Its first moment begins again, as a
+// card's does (asks.js `focus`): a key on its way was meant for where the keyboard was.
+export function focusSheet(v) {
+  v.sheet.shownAt = Date.now();
+  v.sheet.keyboard = true;
+  v.keyboard.sheet.focus();
+}
+
+// Whether the open sheet is in its first moment (a card's: asks.js FRESH_MS), counted
+// from when it opened or, later, from when it was handed the keyboard. Nothing is picked
+// in it, in any sheet: the Enter or digit on its way was meant for what was there before.
+// Asked for every key in `sheetKey`, and by what a sheet takes besides its keys (the
+// folder question's button, the field of /rename).
+export const freshSheet = v => v.asks.freshSince(v.sheet.shownAt);
 
 // Closed, and the keyboard is back in the box. (A sheet is open for as long as v.sheet
 // holds it: where something else takes the keyboard next, dropping v.sheet is all of it.)
@@ -139,8 +160,11 @@ export function sheetKey(v, e, cx) {
     return closeSheet(v, cx);
   }
   // A key that is held down picks nothing in any sheet: the Enter that ran the command
-  // which opened it repeats for as long as it is down (asks.js `repeat`).
-  if (picks(e) && (v.asks.repeat(e.key) || Boolean(e.is_held))) return cx.stop_propagation();
+  // which opened it repeats for as long as it is down (asks.js `repeat`). Nor does a key
+  // in the sheet's first moment (`freshSheet`): asked here for every sheet, and by none
+  // of them again.
+  if (picks(e) && (v.asks.repeat(e.key) || Boolean(e.is_held) || freshSheet(v)))
+    return cx.stop_propagation();
   return entryOf(v)?.key?.(v, e, cx);
 }
 

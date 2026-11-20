@@ -1,0 +1,76 @@
+"""Pass 6, the daemon's side (6D1-6D6, 6H6's part of bridge.py).
+Run: python3 -m unittest discover -s test -p 'test_daemon11.py'
+"""
+import fcntl
+import json
+import os
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+import test_bridge as tb
+from test_daemon9a import OLD, ensure
+from test_silent import slot_with
+
+bridge = tb.bridge
+
+
+class NothingWouldEndWithIt(unittest.TestCase):
+    """One answer to "would anything end with this daemon?", for the daemon asked to stop
+    if it rests, for `ensure` that reads a daemon's `status`, and for `ensure` over a
+    daemon that gives no answer (6H6: three copies, the last without `scheduled`)."""
+
+    HOLDS = ({"pending": ["r1"]}, {"shells": 1}, {"background": 2}, {"scheduled": True})
+
+    def test_what_a_daemon_says_of_itself_is_read_one_way(self):
+        for state in ("idle", "exited", "stopped", "starting"):
+            self.assertTrue(bridge.rests({"state": state, "pending": [], "shells": 0, "background": 0, "scheduled": False}), state)
+            for held in self.HOLDS:
+                self.assertFalse(bridge.rests(dict({"state": state}, **held)), (state, held))
+        for state in ("running", "requires_action", None):
+            self.assertFalse(bridge.rests({"state": state}), state)
+
+    def test_the_daemon_answers_by_it(self):
+        d, _claude = tb.running("d11h6a")
+        d.state = "idle"
+        self.assertEqual((d.rests(), bridge.rests(d.meta())), (True, True))
+        d.wakes.until["loop"] = bridge.now_ms() + 600000  # a loop's next wake-up
+        self.assertTrue(d.wakes.scheduled)
+        self.assertEqual((d.rests(), bridge.rests(d.meta())), (False, False))
+
+    def test_a_silent_daemon_that_keeps_a_schedule_is_left_as_it_is(self):
+        # Told to end, its schedule went with it: the status it left says that it holds one.
+        slot_with("d11h6b", {"state": "idle", "session_id": "S", "scheduled": True}, wrote=bridge.QUIET_S + 30)
+        reply, _told, signals = ensure("d11h6b", {}, silent=True)
+        self.assertEqual((signals, reply.get("silent"), "start" in reply), ([], True, False))
+        # (Without one it is asked again and then told to end, as before: test_silent.py.)
+
+    def test_a_mistake_in_reading_an_answer_is_not_taken_for_no_answer(self):
+        # The daemon answered: whatever goes wrong afterwards, it is not told to end.
+        def broken(_slot):
+            raise RuntimeError("a mistake of the pane's helper")
+
+        slot_with("d11h6c", {"state": "idle", "session_id": "S"}, wrote=bridge.QUIET_S + 30)
+        signals = []
+        with mock.patch.object(bridge, "last_state_said", broken), mock.patch.object(bridge.os, "kill", lambda pid, sig: signals.append((pid, sig))):
+            with self.assertRaises(RuntimeError):
+                ensure("d11h6c", {"file": OLD, "state": "idle"})
+        self.assertEqual(signals, [])
+
+    def test_no_answer_is_still_no_answer_whatever_the_reason(self):
+        for n, error in enumerate((socket.timeout("timed out"), ConnectionRefusedError(111, "refused"), FileNotFoundError(2, "no socket"),
+                                   ValueError("no JSON"))):
+            def talk(_slot, _cmd, timeout=130, error=error):
+                raise error
+
+            with mock.patch.object(bridge, "talk", talk):
+                with self.assertRaises(bridge.Silent):
+                    bridge.heard("d11h6d%d" % n, {"op": "status"}, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

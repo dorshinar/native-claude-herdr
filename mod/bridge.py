@@ -2288,6 +2288,17 @@ def cmd_steps(args):
 # The daemon
 
 
+def rests(meta):
+    """Whether nothing is under way that would end with the daemon that says `meta` of
+    itself (Daemon.meta: a daemon's answer to `status`, the slot's state file): no turn
+    and no message that waits for one, no question, no "!" command, no work in the
+    background, nothing the session wakes for by itself. The one place that says it:
+    the daemon asked to stop if it rests, and `ensure` before it replaces a daemon or
+    tells one to end that gives no answer."""
+    return (meta.get("state") in ("idle", "exited", "stopped", "starting") and not meta.get("pending") and not meta.get("shells")
+            and not meta.get("background") and not meta.get("scheduled"))
+
+
 def should_reap(quiet, state, pending=None, background=0, scheduled=False, detached=None):
     """Whether a daemon whose log nobody has read for `quiet` seconds stops itself."""
     idle = state in ("idle", "exited", "starting") and not pending and not background
@@ -3043,12 +3054,10 @@ class Daemon:
         }
 
     def rests(self):
-        """Whether nothing is under way that would end with this daemon: no turn and no
-        message that waits for one, no question, no "!" command, no work in the
-        background, nothing the session wakes for by itself. What cmd_ensure reads from
-        `status` before it replaces a daemon, asked of the daemon itself (see `stop`)."""
-        return (self.state_said() in ("idle", "exited", "stopped", "starting") and not self.pending and not self.shells
-                and not self.background and not self.wakes.scheduled)
+        """Whether nothing is under way that would end with this daemon (see `rests`):
+        what cmd_ensure reads from `status` before it replaces a daemon, asked of the
+        daemon itself (see `stop`)."""
+        return rests(self.meta())
 
     def save(self):
         # The picture is taken and written in one step. Two threads save at the same
@@ -5278,6 +5287,21 @@ def talk(slot, cmd, timeout=130):
     return json.loads(buf.decode("utf-8")) if buf else {"ok": False, "error": "no answer"}
 
 
+class Silent(Exception):
+    """A daemon gave no answer: no socket to connect to, no word in time, a word that
+    cannot be read."""
+
+
+def heard(slot, cmd, timeout):
+    """A daemon's answer to one command (see talk), or `Silent` where none came. Only
+    that is taken for no answer: a mistake in what is done with an answer is none, and
+    no daemon is told to end for it."""
+    try:
+        return talk(slot, cmd, timeout=timeout)
+    except Exception as e:
+        raise Silent(str(e)) from None
+
+
 HANDED_WAIT_S = 3.0  # a daemon that is just ending is waited for this long by `handed`
 
 
@@ -5382,14 +5406,13 @@ def cmd_ensure(slot, args):
         return
     if pid:
         try:
-            reply = talk(slot, {"op": "status"}, timeout=10)
+            reply = heard(slot, {"op": "status"}, 10)
             meta = reply.get("meta") or {}
             stale = meta.get("file") != os.path.abspath(__file__)
             # Background commands, watches and schedules end with the process, and so
             # does a "!" command of the person: a daemon that holds any is not replaced
             # under them.
-            resting = (meta.get("state") in ("idle", "exited", "stopped", "starting") and not meta.get("pending")
-                       and not meta.get("background") and not meta.get("scheduled") and not meta.get("shells"))
+            resting = rests(meta)
             # An older daemon's "idle" is not believed against Claude Code's own word: it
             # said so through a turn that waited behind another, and that turn would be cut.
             if stale and resting and meta.get("state") == "idle" and last_state_said(slot) not in (None, "idle"):
@@ -5408,7 +5431,7 @@ def cmd_ensure(slot, args):
             # question, a "!" command) the daemon sees under its own lock, and stays. So
             # does one that refuses whoever asks. (A daemon from before it knew the word
             # stops all the same.)
-            told = talk(slot, {"op": "stop", "resting": True}, timeout=10)
+            told = heard(slot, {"op": "stop", "resting": True}, 10)
             if not told.get("ok") and daemon_pid(slot):
                 print(json.dumps({"started": False, "meta": told.get("meta") or meta, "stale": stale}))
                 return
@@ -5416,7 +5439,7 @@ def cmd_ensure(slot, args):
                 if not daemon_pid(slot):
                     break
                 time.sleep(0.1)
-        except Exception:
+        except Silent:
             # No answer: taken for hung and told to end, so that another can be started.
             # Not one that was stopped: it is as it was once it is continued, and the
             # signal would wait for that moment and end it then, with whatever Claude
@@ -5437,13 +5460,13 @@ def cmd_ensure(slot, args):
             # for the person was gone). One that is at a turn, holds something, or
             # wrote its log a moment ago is left as it is: the pane reads on, and the
             # person has Stop and /restart. The rest is asked once more, for longer.
-            at_work = (left.get("state") in ("running", "requires_action") or left.get("pending") or left.get("background")
-                       or left.get("shells") or wrote_lately(slot))
+            # (A slot with no state file says nothing of itself: by its log alone.)
+            at_work = (bool(left) and not rests(left)) or wrote_lately(slot)
             if not at_work:
                 try:
-                    talk(slot, {"op": "status"}, timeout=30)
+                    heard(slot, {"op": "status"}, 30)
                     at_work = True
-                except Exception:
+                except Silent:
                     pass
             if at_work:
                 print(json.dumps({"started": False, "silent": True, "meta": left}))

@@ -3548,12 +3548,28 @@ class Daemon:
         if not self.opts.get("at"):
             return False
         path = self.transcript(session_id)
-        ends = ends_at(path)
-        was = self.opts.setdefault("at_end", ends)
-        if ends == was:
+        if self.cut_holds(path):
             return False
+        was = self.opts["at_end"]
         self.whole()
         return went_on_from(path, was)
+
+    def cut_holds(self, path):
+        """The rule itself, for whoever reads a conversation back by its cut: the cut
+        holds while the file ends where it ended when the cut was made."""
+        ends = ends_at(path)
+        return ends == self.opts.setdefault("at_end", ends)
+
+    def read_from(self, path):
+        """The entry a conversation's file is read back from while its Claude Code runs
+        on (a log that starts over, the look at what the file has saved): the cut,
+        while it holds by a start's own rule, and None, the file's end, once it does
+        not. Read back by a cut that no longer held, what this Claude Code wrote behind
+        it without a turn (a "!" line, a compaction, a turn that never ended) was left
+        out. A copy is cut where it was cut, as at a start. The cut itself stays: a
+        start takes it out, and says so where the conversation went on elsewhere."""
+        at = self.opts.get("at")
+        return at if at and (self.opts.get("fork") or self.cut_holds(path)) else None
 
     def running(self):
         return bool(self.proc) and self.proc.poll() is None
@@ -3599,7 +3615,7 @@ class Daemon:
         it has none. Asked when Claude Code says that it could not save all of the
         conversation, which it says as it leaves: the file is as it stays."""
         path = self.transcript(self.session_id) if self.session_id else None
-        entries = read_history(path, limit=1, leaf=self.opts.get("at"))[0] if path else []
+        entries = read_history(path, limit=1, leaf=self.read_from(path))[0] if path else []
         return entries[-1].get("uuid") if entries else None
 
     # -- answers to the daemon's own requests (each named where its request is sent) ----------
@@ -3870,7 +3886,7 @@ class Daemon:
 
         put("b", {"type": "bridge", "version": VERSION, "pid": os.getpid(), "cwd": self.cwd, "again": self.log.size})
         after = self.behind()
-        self.replay_history(self.session_id, self.opts.get("at"), put, after)
+        self.replay_history(self.session_id, self.read_from(path), put, after)
         # What stands and whose message was not among those read back (the file has the
         # last six hundred) is said behind them: it still holds. (A turn's end without
         # its message has no row to stand behind.)

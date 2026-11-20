@@ -251,3 +251,55 @@ class ASocketThatFailsForAMoment(unittest.TestCase):
         self.assertEqual(len(starts), 2)
         # The caller that got no thread is not left waiting: its connection was closed.
         self.assertEqual(server.given[0].recv(1), b"")
+
+
+class ACutIsReadBackByTheOneRule(unittest.TestCase):
+    """6D10: a log that starts over and the look at what the file has saved read the
+    conversation back by the kept cut (`at`) without the look a start takes: whether the
+    cut still holds. What this Claude Code wrote behind the cut without a turn (a "!"
+    line, a compaction) was left out of the new log, and "saved up to" named the cut."""
+
+    # (A conversation of two turns taken back to before its second message, and what a
+    # terminal's Claude Code adds to it: test_daemon11's.)
+    rewound = t11.ACutThatNoLongerHolds.rewound
+    in_a_terminal = t11.ACutThatNoLongerHolds.in_a_terminal
+
+    def at_rest(self, d):
+        """Claude Code answered what the daemon asks at a start, and rests."""
+        claude = d.started[-1]
+        self.assertTrue(tb.until(lambda: claude.asked("get_settings")))
+        tb.answer_to(d, claude, "initialize", {"session_state": "idle"})
+        tb.answer_to(d, claude, "get_settings", {"effective": {}, "applied": {}})
+        d.note_branch = lambda: None  # a look at git, off to the side
+        d.state, d.at_rest, d.last_said = "idle", True, None
+        return d
+
+    def test_a_log_that_starts_over_shows_what_was_written_behind_the_cut(self):
+        d = self.at_rest(self.rewound("l11d10a"))
+        t11.more(self.path, tb.said_by("user", "b1", "a1", "noted after the cut"), tb.said_by("assistant", "b2", "b1", "and answered"))
+        d.on_message({"type": "result", "subtype": "success", "num_turns": 0})
+        self.assertEqual(d.opts.get("at"), "a1")
+        with t4.quiet():
+            self.assertTrue(d.log_over())
+        self.assertEqual(t11.shown(d), ["first", "answer one", "noted after the cut", "and answered"])
+        # The cut itself is a start's to take out (it says so where the conversation went on elsewhere).
+        self.assertEqual((d.opts.get("at"), d.opts.get("at_end")), ("a1", "a2"))
+
+    def test_a_cut_that_holds_is_read_back_as_cut(self):
+        d = self.at_rest(self.rewound("l11d10b"))
+        with t4.quiet():
+            self.assertTrue(d.log_over())
+        self.assertEqual((t11.shown(d), d.saved_to()), (["first", "answer one"], "a1"))
+
+    def test_the_last_message_saved_is_the_file_s_last_once_the_cut_no_longer_holds(self):
+        d = self.rewound("l11d10c")
+        self.assertEqual(d.saved_to(), "a1")
+        t11.more(self.path, tb.said_by("user", "b1", "a1", "a turn that began after the cut"))
+        self.assertEqual((d.saved_to(), d.opts.get("at")), ("b1", "a1"))
+
+    def test_a_copy_is_read_back_where_it_was_cut(self):
+        d = self.at_rest(self.rewound("l11d10d", fork=True))
+        self.in_a_terminal()
+        with t4.quiet():
+            self.assertTrue(d.log_over())
+        self.assertEqual((t11.shown(d), d.saved_to()), (["first", "answer one"], "a1"))

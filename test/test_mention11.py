@@ -3,6 +3,7 @@ would read as two files (6S1); a look at a rewind says whether the conversation 
 back there (6Q7).
 Run: python3 -m unittest discover -s test -p 'test_mention11.py'
 """
+import json
 import os
 import tempfile
 import unittest
@@ -136,6 +137,63 @@ class AStartOverAsACopySaysSo(unittest.TestCase):
         d, sid = self.a_conversation("m11c7c")
         self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True}).get("ok"), True)
         self.assertEqual(tb.notes(d, "reset")[-1], {"type": "reset", "resume": sid, "reason": "rewind", "at": "a1"})
+
+
+class ALineOfManyStrings(unittest.TestCase):
+    """6P9: a line of the log has a bound by its long strings (each cut at 60,000
+    characters) and by its long lists (link11: cut to their ends). One made of many
+    strings that are each under the limit, in no long list (a tool's answer of forty
+    fields), had neither: only the reader's, which leaves a line out that one answer
+    cannot carry. Such a line now has its strings cut shorter, to the shortest a cut
+    string is in a log (16,000 characters: the pane knows a cut copy by its length);
+    what is still too long for one answer after that is the reader's to say."""
+
+    call = tb.Tail.call
+
+    def fields(self, count, size):
+        return {"type": "x", "fields": {"f%03d" % n: "%03d " % n + "y" * (size - 4) for n in range(count)}}
+
+    def test_its_strings_are_cut_shorter_and_only_when_the_line_needs_it(self):
+        d, _claude = tb.running("m11p9a")
+        whole = self.fields(40, 50000)  # 2 MB
+        line = d.log.line("c", whole)
+        self.assertLess(len(line), bridge.LINE_MOST)
+        said = json.loads(line)["d"]
+        self.assertEqual(len(said["fields"]), 40)
+        one = said["fields"]["f007"]
+        self.assertEqual((one[:8], len(one), "\n… [34000 characters cut] …\n" in one), ("007 yyyy", 16000 + len("\n… [34000 characters cut] …\n"), True))
+        # What a card is answered with goes back whole, as with any cut string.
+        self.assertEqual(bridge.uncut(said, whole), whole)
+        # A line under the bound keeps its strings as long as ever.
+        line = d.log.line("c", self.fields(10, 59000))
+        self.assertEqual([len(text) for text in json.loads(line)["d"]["fields"].values()], [59000] * 10)
+        # …and so does one that its lists alone bring under it.
+        line = d.log.line("c", {"type": "x", "found": ["%04d " % n + "y" * 20000 for n in range(100)]})
+        found = json.loads(line)["d"]["found"]
+        self.assertEqual((len(found), len(found[0])), (17, 20005))
+
+    def test_no_shorter_than_that_and_the_reader_has_the_last_word(self):
+        d, _claude = tb.running("m11p9b")
+        d.log.append("c", {"type": "before"})
+        # Two hundred such fields: 3.4 MB even so. It travels, alone in its answer.
+        d.log.append("c", self.fields(200, 17000))
+        # Six hundred: more than one answer carries. Left out, said so, and the reading goes on.
+        d.log.append("c", self.fields(600, 17000))
+        d.log.append("c", {"type": "after"})
+        got, at = [], 0
+        while True:
+            head, body = self.call("m11p9b", str(at))
+            self.assertLess(len(body), tb.tail.ANSWER_MOST)
+            got += [json.loads(line) for line in body.split(b"\n") if line]
+            self.assertGreater(head["o"], at)
+            at = head["o"]
+            if not head.get("more"):
+                break
+        kinds = [e["d"].get("type") for e in got]
+        self.assertEqual(kinds[kinds.index("before"):], ["before", "x", "error", "after"])
+        travelled = next(e for e in got if e["d"].get("type") == "x")["d"]["fields"]
+        self.assertEqual((len(travelled), max(len(text) for text in travelled.values())), (200, 16000 + len("\n… [1000 characters cut] …\n")))
+        self.assertRegex(next(e for e in got if e["d"].get("type") == "error")["d"]["text"], r"^One line of the log is too long to be read here \(\d+\.\d MB\): it was left out\.$")
 
 
 if __name__ == "__main__":

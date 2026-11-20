@@ -500,6 +500,10 @@ CUT = re.compile(r"\n… \[\d+ characters cut\] …\n")
 ITEMS_CUT = re.compile(r"… \[\d+ items cut\] …")
 LINE_MOST = 1 << 20  # a line of the log longer than this is written again with its long lists cut to their ends
 LIST_KEEPS = (200, 40, 8, 2)  # …to this many items at each end: the first of these under which the line fits
+# …and, when it is still longer, with its strings cut to this many characters: the shortest
+# a cut string is in a log (a conversation read back has them so), by which the pane
+# knows a cut copy from a text that only quotes the cut's words (store.js `cutOut`).
+STRING_KEEPS = 16000
 
 
 def items_cut(items):
@@ -2802,14 +2806,22 @@ class Log:
     def line(self, kind, data, limit=BIG, t=None):
         """A line as it is written, its number still to come. One that is longer than
         LINE_MOST is written with its long lists cut to their ends (see lists_cut), no
-        shorter than it takes."""
+        shorter than it takes; and one that is too long even so (many strings that are
+        each under the limit, in no long list: a tool's answer of forty fields) with
+        its strings cut shorter, once (STRING_KEEPS). What is longer than one answer to
+        the pane carries after that, the reader leaves out and says so (tail.py
+        `left_out`)."""
         t = t or now_ms()
-        data = shrink(data, self.blobs, limit)
+        whole, data = data, shrink(data, self.blobs, limit)
         line = self.written_as(kind, data, t)
         for keep in LIST_KEEPS:
             if len(line) <= LINE_MOST:
                 break
             line = self.written_as(kind, lists_cut(data, keep), t)
+        if len(line) > LINE_MOST and limit > STRING_KEEPS:
+            # (From the value as it came: a string cut twice would say how much the
+            # second cut took, and not the first.)
+            line = self.written_as(kind, lists_cut(shrink(whole, self.blobs, STRING_KEEPS), LIST_KEEPS[-1]), t)
         return line
 
     def written_as(self, kind, data, t):

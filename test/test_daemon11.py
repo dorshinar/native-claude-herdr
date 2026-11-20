@@ -243,5 +243,184 @@ class WhatAStartIsGiven(unittest.TestCase):
         self.assertEqual(bridge.start_opts({}, {"worktree": "w"}), {"worktree": "w"})
 
 
+WENT_ON = "This conversation went on somewhere else after you went back in it. It is shown as it is now."
+
+
+def shown(d):
+    """The conversation as the daemon's log last read it back: each message's words."""
+    log = tb.log_of(d)
+    begun = max(n for n, e in enumerate(log) if e["d"].get("type") == "history_begin")
+    return [e["d"]["message"]["content"][0]["text"] for e in log[begun:] if e["k"] == "h"]
+
+
+def more(path, *entries):
+    """Lines added to a session's file, written as Claude Code writes them (no spaces)."""
+    with open(path, "a") as f:
+        for e in entries:
+            f.write(json.dumps(e, separators=(",", ":")) + "\n")
+
+
+class ACutThatNoLongerHolds(unittest.TestCase):
+    """6D1: "Restore conversation" cuts the conversation at an entry (`at`), kept until a
+    turn is said after it. The cut outlived a hand-over to a terminal and a sleep: the
+    terminal takes no cut and goes on with the conversation as it was, and the next
+    message in the pane started Claude Code cut at the old point, before everything said
+    in the terminal, without a word. A cut holds only while the conversation's file
+    still ends where it ended when the cut was made."""
+
+    def rewound(self, slot, **how):
+        """A conversation of two turns, taken back to before its second message."""
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        self.sid = "sess-%s-%d" % (slot, os.getpid())
+        self.path = tb.transcript(self.sid, cwd, [tb.said_by("user", "u1", None, "first"), tb.said_by("assistant", "a1", "u1", "answer one"),
+                                                  tb.said_by("user", "u2", "a1", "second"), tb.said_by("assistant", "a2", "u2", "answer two")])
+        d = tb.a_daemon(slot, cwd=cwd, resume=self.sid)
+        d.spawn(d.session_id)
+        self.assertEqual(d.handle(dict({"op": "rewind", "uuid": "u2", "conversation": True}, **how)), {"ok": True, "text": "second"})
+        return d
+
+    def the_next_daemon(self, d):
+        """The daemon is gone (a sleep, a hand-over); the one `ensure` starts next, from what the slot's file keeps."""
+        d.handle({"op": "stop", "wait": True})
+        d.lock.close()
+        opts = started_by_ensure(d.slot, d.cwd)
+        after = tb.a_daemon(d.slot, **opts)
+        after.spawn(after.session_id)
+        return after
+
+    def in_a_terminal(self):
+        """What a terminal's Claude Code adds: it goes on from the conversation's last message."""
+        more(self.path, tb.said_by("user", "u3", "a2", "said in the terminal"), tb.said_by("assistant", "a3", "u3", "answered in the terminal"))
+
+    def cut(self, d):
+        return tb.flag(d.started[-1].argv, "--resume"), tb.flag(d.started[-1].argv, "--resume-session-at")
+
+    def test_the_cut_is_kept_with_where_the_file_ended(self):
+        d = self.rewound("d11d1a")
+        self.assertEqual((d.opts.get("at"), d.opts.get("at_end"), self.cut(d), shown(d)), ("a1", "a2", (self.sid, "a1"), ["first", "answer one"]))
+        self.assertEqual(tb.notes(d, "error"), [])
+
+    def test_it_holds_through_a_sleep_while_nothing_was_said_since(self):
+        d = self.rewound("d11d1b")
+        after = self.the_next_daemon(d)
+        self.assertEqual((self.cut(after), shown(after), after.opts.get("at_end")), ((self.sid, "a1"), ["first", "answer one"], "a2"))
+        # And through /restart and a wake in the same daemon.
+        after.handle({"op": "restart", "resume": True, "reason": "restart"})
+        self.assertEqual(self.cut(after), (self.sid, "a1"))
+        after.started[-1].end(0)
+        self.assertTrue(tb.until(lambda: after.state == "exited"))
+        self.assertTrue(after.handle({"op": "user", "text": "on", "uuid": "m1"})["ok"])
+        self.assertEqual((self.cut(after), tb.notes(after, "error")), ((self.sid, "a1"), []))
+
+    def test_what_was_said_in_a_terminal_meanwhile_is_not_cut_away(self):
+        d = self.rewound("d11d1c")
+        d.handle({"op": "stop", "wait": True, "handoff": "terminal"})
+        d.lock.close()
+        self.in_a_terminal()
+        opts = started_by_ensure("d11d1c", d.cwd)
+        self.assertEqual(opts.get("at"), "a1")  # the slot's file still has it: the start looks
+        after = tb.a_daemon("d11d1c", **opts)
+        after.spawn(after.session_id)
+        self.assertEqual(self.cut(after), (self.sid, None))
+        self.assertEqual(shown(after), ["first", "answer one", "second", "answer two", "said in the terminal", "answered in the terminal"])
+        self.assertEqual(("at" in after.opts, "at_end" in after.opts, after.meta()["opts"].get("at")), (False, False, None))
+        # Said in the pane, once, behind the conversation as it is read back.
+        self.assertEqual([note["text"] for note in tb.notes(after, "error")], [WENT_ON])
+        log = tb.log_of(after)
+        told = [n for n, e in enumerate(log) if e["d"].get("text") == WENT_ON][0]
+        self.assertGreater(told, max(n for n, e in enumerate(log) if e["k"] == "h"))
+
+    def test_nor_after_a_sleep_and_a_claude_code_of_the_person_s_own(self):
+        d = self.rewound("d11d1d")
+        d.handle({"op": "stop", "wait": True})
+        d.lock.close()
+        self.in_a_terminal()
+        after = tb.a_daemon("d11d1d", **started_by_ensure("d11d1d", d.cwd))
+        after.spawn(after.session_id)
+        self.assertEqual((self.cut(after), shown(after)[-1], [note["text"] for note in tb.notes(after, "error")]),
+                         ((self.sid, None), "answered in the terminal", [WENT_ON]))
+
+    def test_a_wake_in_the_same_daemon_looks_too(self):
+        # Claude Code ended here, the person went on in a terminal, then a message in the pane.
+        d = self.rewound("d11d1e")
+        d.started[-1].end(0)
+        self.assertTrue(tb.until(lambda: d.state == "exited"))
+        self.in_a_terminal()
+        self.assertTrue(d.handle({"op": "user", "text": "on", "uuid": "m1"})["ok"])
+        self.assertEqual((self.cut(d), "at" in d.opts, [note["text"] for note in tb.notes(d, "error")]), ((self.sid, None), False, [WENT_ON]))
+
+    def test_what_was_written_here_after_the_cut_is_kept_and_nothing_is_said(self):
+        # A "!" line, a compaction: they hang on the cut's last entry and end with no turn
+        # (num_turns 0), so the cut stood, and the next start cut them away again.
+        d = self.rewound("d11d1f")
+        more(self.path, tb.said_by("user", "b1", "a1", "noted after the cut"), tb.said_by("assistant", "b2", "b1", "and answered"))
+        d.on_message({"type": "result", "subtype": "success", "num_turns": 0})
+        self.assertEqual(d.opts.get("at"), "a1")
+        d.handle({"op": "restart", "resume": True, "reason": "restart"})
+        self.assertEqual((self.cut(d), "at" in d.opts), ((self.sid, None), False))
+        self.assertEqual(shown(d), ["first", "answer one", "noted after the cut", "and answered"])
+        self.assertEqual(tb.notes(d, "error"), [])
+
+    def test_a_copy_is_cut_where_it_was_cut_whatever_the_original_went_on_to(self):
+        d = self.rewound("d11d1g", fork=True)
+        self.in_a_terminal()
+        after = self.the_next_daemon(d)
+        argv = after.started[-1].argv
+        self.assertEqual((self.cut(after), "--fork-session" in argv, tb.notes(after, "error")), ((self.sid, "a1"), True, []))
+
+    def test_a_turn_after_the_cut_ends_it_with_its_mark(self):
+        d = self.rewound("d11d1h")
+        d.on_message({"type": "result", "subtype": "success", "num_turns": 1})
+        self.assertEqual(("at" in d.opts, "at_end" in d.opts), (False, False))
+        # So does a new conversation, and another one.
+        for n, restart in enumerate(({"resume": False, "reason": "clear"}, {"resume": None, "reason": "resume"})):
+            d = self.rewound("d11d1i%d" % n)
+            if restart["resume"] is None:
+                restart["resume"] = self.sid
+            d.handle(dict({"op": "restart"}, **restart))
+            self.assertEqual(("at" in d.opts, "at_end" in d.opts), (False, False), restart)
+
+    def test_a_second_cut_has_its_own_mark_and_a_cut_passed_on_keeps_the_first_one_s(self):
+        d = self.rewound("d11d1j")
+        more(self.path, tb.said_by("user", "b1", "a1", "noted after the cut"))
+        # (Passed on by a wake while the file moved: the mark is the cut's own, so the start sees it.)
+        self.assertEqual(d.opts["at_end"], "a2")
+        d.cut_at("a1", self.sid)
+        self.assertEqual(d.opts["at_end"], "a2")
+        d.cut_at("u1", self.sid)
+        self.assertEqual((d.opts["at"], d.opts["at_end"]), ("u1", "b1"))
+
+    def test_a_cut_kept_by_an_older_build_is_believed_once_and_marked(self):
+        d = self.rewound("d11d1k")
+        d.handle({"op": "stop", "wait": True})
+        d.lock.close()
+        meta = bridge.read_json(os.path.join(d.dir, "meta.json"))
+        del meta["opts"]["at_end"]  # as a daemon of the build before left it
+        bridge.write_json(os.path.join(d.dir, "meta.json"), meta)
+        after = tb.a_daemon("d11d1k", **started_by_ensure("d11d1k", d.cwd))
+        after.spawn(after.session_id)
+        self.assertEqual((self.cut(after), after.opts.get("at_end")), ((self.sid, "a1"), "a2"))
+
+    def test_where_a_file_ends(self):
+        folder = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        path = os.path.join(folder, "s.jsonl")
+        self.assertIsNone(bridge.ends_at(path))
+        open(path, "w").close()
+        self.assertIsNone(bridge.ends_at(path))
+        more(path, tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1"))
+        self.assertEqual(bridge.ends_at(path), "a1")
+        # Not a bookkeeping line, a line without a number, an agent's, or half a line.
+        more(path, {"type": "file-history-snapshot", "messageId": "a1", "uuid": "f1"}, {"type": "progress", "uuid": "p1", "parentUuid": "a1"},
+             {"type": "custom-title", "customTitle": "x"}, dict(tb.said_by("assistant", "s1", "a1"), isSidechain=True))
+        with open(path, "a") as f:
+            f.write('{"type":"user","uuid":"cut-off"')
+        self.assertEqual(bridge.ends_at(path), "a1")
+        self.assertEqual((bridge.went_on_from(path, "a1"), bridge.went_on_from(path, "u1"), bridge.went_on_from(path, None)), (False, True, False))
+        with open(path, "a") as f:
+            f.write("\n")
+        more(path, tb.said_by("user", "u2", "a1"))
+        self.assertEqual((bridge.ends_at(path), bridge.went_on_from(path, "a1")), ("u2", True))
+
+
 if __name__ == "__main__":
     unittest.main()

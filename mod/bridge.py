@@ -1282,6 +1282,47 @@ def ends_with(path, uuid, most=4 << 20):
         return False
 
 
+def said_back(path):
+    """The entries of a session's file that are of the conversation, from the last one
+    back (as read_history takes them: no bookkeeping line, none of an agent's). Read
+    from the file's end, only as far as whoever asks goes."""
+    with open(path, "rb") as f:
+        for raw in lines_back(f, 1 << 16):
+            if any(t in raw[:60] for t in SKIPPED):
+                continue
+            e = history_line(raw) or {}
+            if e.get("uuid") and not e.get("isSidechain"):
+                yield e
+
+
+def ends_at(path):
+    """The last entry a session's file has, by its uuid: where the conversation is picked
+    up when nobody names a cut (the entry read_history walks back from). None where it
+    has none or cannot be read."""
+    try:
+        return next(said_back(path), {}).get("uuid")
+    except (OSError, TypeError):
+        return None
+
+
+def went_on_from(path, uuid):
+    """Whether a session's file has an entry written after the one named and hung on it:
+    the conversation went on from there."""
+    try:
+        for e in said_back(path) if uuid else ():
+            if e["uuid"] == uuid:
+                break
+            if uuid in (e.get("parentUuid"), e.get("logicalParentUuid")):
+                return True
+    except (OSError, TypeError):
+        pass
+    return False
+
+
+# What the pane is told when a cut was undone (see Daemon.cut_undone).
+WENT_ON = "This conversation went on somewhere else after you went back in it. It is shown as it is now."
+
+
 # How long a process whose arguments read empty is given to show them, read by read (a
 # tenth of a second in all; the last read is the last word).
 STARTING_NAPS = (0.001, 0.002, 0.005, 0.01, 0.02, 0.03, 0.03, None)
@@ -3188,7 +3229,11 @@ class Daemon:
             copy = bool(self.opts.get("fork"))
             if not copy:
                 stop_other_holders(resume, self.slot)
+            # (A copy is cut where it was cut, whatever the conversation it is made from went on to.)
+            undone = not copy and self.cut_undone(resume)
             self.replay_history(resume, self.opts.get("at"), after=self.behind())
+            if undone:
+                self.note("error", text=WENT_ON)
             held = None if copy else holder_of(resume)
             if held:
                 # Nothing is started beside it. A terminal's (/terminal, or the person's
@@ -3209,7 +3254,7 @@ class Daemon:
                 self.up.set()
                 return False
         else:
-            self.opts.pop("at", None)
+            self.whole()
             self.opts.pop("fork", None)
             self.last_said = None  # a conversation that begins: nothing the log has is a message of it
         argv = self.argv(resume)
@@ -3397,9 +3442,9 @@ class Daemon:
             else:
                 self.opts.pop("fork", None)
             if at:
-                self.opts["at"] = at
+                self.cut_at(at, resume)
             else:
-                self.opts.pop("at", None)
+                self.whole()
             self.note("reset", resume=resume or None, reason=reason, at=at if resume else None)
             if resume:
                 self.session_id = resume
@@ -3413,8 +3458,46 @@ class Daemon:
         self.session_id = None
         self.title = None
         self.opts.pop("resume", None)
-        self.opts.pop("at", None)
+        self.whole()
         self.opts.pop("fork", None)
+
+    def cut_at(self, at, session_id):
+        """A rewind: the conversation ends at the entry `at` until a turn is said after
+        it. Kept with where its file ended when it was cut (`at_end`), by which a start
+        knows whether the cut still holds (see cut_undone). A cut that stands is passed
+        on as it is (a wake, /restart): its mark stays the one it was made with."""
+        if at != self.opts.get("at"):
+            path = self.transcript(session_id) if session_id else None
+            self.opts["at_end"] = ends_at(path) if path else None
+        self.opts["at"] = at
+
+    def whole(self):
+        """No cut stands: the conversation is picked up where its file ends."""
+        self.opts.pop("at", None)
+        self.opts.pop("at_end", None)
+
+    def cut_undone(self, session_id):
+        """Looks, at a start, whether a rewind's cut (`at`) still holds, takes it out when
+        it does not, and says whether it was undone. It holds while the conversation's
+        file ends where it ended when the cut was made: Claude Code is told where the
+        conversation ends. A file that ends elsewhere was written since. By this slot's
+        Claude Code after the cut (a "!" line, a compaction: no turn, which would have
+        ended the cut), or by another that went on with the conversation as it was: a
+        terminal's takes no cut (/terminal, or the person's own `claude --resume` while
+        the pane slept). Told the old cut, Claude Code ended the conversation before all
+        of that, and nothing said so. Picked up plainly it goes on from what was
+        written last, and that is what the pane is shown. Undone: it went on from where
+        it ended before the cut, so what was gone back from is part of it again.
+        (A cut kept by a build that did not mark it is believed once more, and marked.)"""
+        if not self.opts.get("at"):
+            return False
+        path = self.transcript(session_id)
+        ends = ends_at(path)
+        was = self.opts.setdefault("at_end", ends)
+        if ends == was:
+            return False
+        self.whole()
+        return went_on_from(path, was)
 
     def running(self):
         return bool(self.proc) and self.proc.poll() is None
@@ -4148,7 +4231,7 @@ class Daemon:
         self.rested.set()
         # A turn after a rewind: the session's file now ends on the new branch.
         if msg.get("num_turns"):
-            self.opts.pop("at", None)
+            self.whole()
         # What this turn cost: what the session's cost grew by since the daemon last
         # heard it. Said here, in the line that is kept, and not worked out by
         # whoever reads the log: read back, a turn counted from the turn's end

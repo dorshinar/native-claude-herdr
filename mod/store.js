@@ -2510,7 +2510,7 @@ function gone(state, at, unseen = false) {
   if (state.auth?.authenticating) state.auth = { ...state.auth, authenticating: false };
 }
 
-const COPIED = 'This is a copy of the conversation from here on. The original stays in /resume.';
+const COPIED = 'From here on you are in a copy of the conversation. The original stays in /resume.';
 
 function fromBridge(state, d, at) {
   const run = state.run;

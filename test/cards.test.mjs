@@ -238,7 +238,7 @@ test('an answer that was not sent puts the card back, and says so', async () => 
   await pane.click('allow');
   assert.equal(pane.sent().length, 1);
   assert.equal(pane.open(), true);
-  assert.equal(pane.v.error, 'Answer not sent: the socket closed');
+  assert.equal(pane.v.error, 'Answer not sent: the socket closed. The question is open again: answer it once more.');
   // It can be answered again.
   farSide();
   await pane.click('deny');

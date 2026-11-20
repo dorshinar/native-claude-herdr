@@ -67,18 +67,18 @@ class ALogThatCannotBeWritten(unittest.TestCase):
         new = tb.log_of(d)[before:]
         self.assertEqual([(e["k"], e["d"].get("type")) for e in new], [("b", "error"), ("c", "x")])
         self.assertEqual(new[0]["d"]["text"],
-                         "The log could not be written for a moment (No space left on device): 2 lines are missing here. "
-                         "They are read back when Claude next rests.")
+                         "The pane's helper could not write to disk for a moment (No space left on device): "
+                         "part of what Claude did is missing here. It comes back when Claude next rests.")
         self.assertEqual((new[0]["d"]["dropped"], new[1]["d"]["n"], d.log.dropped), (2, 3, 0))
         # Each line that was written has a number of its own, and they rise.
         numbers = [e["s"] for e in tb.log_of(d)]
         self.assertEqual(numbers, sorted(set(numbers)))
-        # One line alone: said so.
+        # One line alone: counted so.
         disk.full = True
         d.log.append("c", {"type": "x", "n": 4})
         disk.full = False
         d.log.append("c", {"type": "x", "n": 5})
-        self.assertIn("1 line is missing here", tb.log_of(d)[-2]["d"]["text"])
+        self.assertEqual(tb.log_of(d)[-2]["d"]["dropped"], 1)
 
     def test_a_line_that_broke_in_its_middle_swallows_none(self):
         d, _claude = tb.running("l11r3b")
@@ -498,7 +498,7 @@ class ALineHasABound(unittest.TestCase):
         tb.a_slot("l11p3c", [first, big, last])
         whole = first + big + last
         said = {"s": 2, "t": 77, "k": "b", "d": {"type": "error", "left_out": len(big) - 1,
-                                                    "text": "One line of the log is too long to be read here (9.4 MB): it was left out."}}
+                                                    "text": "Something here is too large to show (9.4 MB) and was left out."}}
         # From the log's start, as the past, and plainly: each answer is under what the app carries.
         for argv in (("0",), (str(len(first)), "--past"), (str(len(first)),)):
             got, at = [], int(argv[0])

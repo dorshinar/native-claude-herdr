@@ -1819,7 +1819,7 @@ export class Asks {
     if (sent || !typed.length || this.session.state.asks.some(a => a.id === ask.id)) return;
     const c = this.v.composer;
     c.giveBack({ text: c.asMessage(typed.join('\n')), pastes: new Map() }, cx);
-    const said = this.lost?.id === ask.id ? this.lost.line : 'Not answered: Claude Code asks no more.';
+    const said = this.lost?.id === ask.id ? this.lost.line : 'Not answered: Claude Code no longer waits for this answer.';
     this.v.error = `${said} What you typed in the form is back in the box.`;
     cx.notify();
   }
@@ -1901,7 +1901,7 @@ export class Asks {
     if (tool?.result && words && resultText(tool.result).includes(words)) return;
     this.v.composer.giveBack(taken, cx);
     if (!s.asks.some(a => a.id === ask.id)) {
-      const why = this.lost?.id === ask.id ? this.lost.line : 'Not answered: Claude Code asks no more.';
+      const why = this.lost?.id === ask.id ? this.lost.line : 'Not answered: Claude Code no longer waits for this answer.';
       this.v.error = `${why} Your words are back in the box.`;
     }
     // (Remembered: the log may yet show that the answer arrived, `settleWords`.)
@@ -1983,7 +1983,7 @@ export class Asks {
       // answer arrived all the same and only its reply was lost, or Claude Code waits
       // no more).
       if (!over && reopenAsk(this.session.state, ask)) {
-        this.v.error = `Answer not sent: ${e?.message ?? e}`;
+        this.v.error = `Answer not sent: ${e?.message ?? e}. The question is open again: answer it once more.`;
         // The words of a "no" that did not get through are the call's no longer: the
         // answer that follows says its own, or none (they would stay on its row, as
         // what the person said, under a plain "no").
@@ -1997,7 +1997,7 @@ export class Asks {
             id: ask.id,
             line: over
               ? 'Not answered: the question was already answered (or taken back).'
-              : 'Not answered: Claude Code asks no more.',
+              : 'Not answered: Claude Code no longer waits for this answer.',
           };
           this.v.error = this.lost.line;
         }

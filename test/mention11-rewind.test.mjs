@@ -103,7 +103,7 @@ test('6Q7 the list asks once for all its messages and marks them by the answer',
   // (One below that line can be gone back to, by the daemon's word: the line says so.)
   assert.ok(
     shown.includes(
-      'From before the last compaction: the conversation cannot go back to the dimmed ones'
+      'From before the last compaction: only code can be restored for the dimmed ones'
     )
   );
   // None is away by the daemon's word: no such line, whatever the rows' places say.

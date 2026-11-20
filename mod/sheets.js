@@ -1165,8 +1165,8 @@ function rewindSheet(v, t) {
                   .border_color(alpha(t.line, 0.5))
                   .child(
                     some
-                      ? 'From before the last compaction: the conversation cannot go back to the dimmed ones'
-                      : 'From before the last compaction: the conversation cannot go back there'
+                      ? 'From before the last compaction: only code can be restored for the dimmed ones'
+                      : 'From before the last compaction: only code can be restored there'
                   ),
               ]
             : []),

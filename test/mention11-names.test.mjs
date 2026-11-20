@@ -314,7 +314,7 @@ test('6S1 the "@" list leaves such a file out and says so under its rows, also w
   assert.deepEqual(c.fileItems, ['src/a.js', 'my notes.txt']);
   assert.ok(
     texts(v.render(cx)).includes(
-      '↵ or tab to pick · 2 not listed: each has a blank and an "@" in its name or a " in its name'
+      '↵ or tab to pick · 2 not listed (names Claude Code would misread)'
     ),
     'the list says that two are not in it, and why'
   );
@@ -352,8 +352,11 @@ test('6S1 a dropped file with such a name is refused with the reason; a picture 
   );
   assert.equal(
     c.error,
-    'Not attached: that file has a blank and an "@" in its name. Rename it first.'
+    'Not attached: notes @.env has a blank and an "@" in its name. Rename it first.'
   );
+  // The rule reads the whole path: a folder's name is said as the folder's.
+  c.dropped(['/w/a #b/readme.md'], cx);
+  assert.equal(c.error, 'Not attached: readme.md is in a folder that has a "#" in its name.');
   assert.ok(c.error.length <= 80, 'a short line');
   const far = await realPane({ machine: 'cloudtop' });
   far.v.composer.attach(BAD, far.cx);

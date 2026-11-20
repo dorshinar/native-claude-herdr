@@ -49,8 +49,8 @@ def left_out(line):
     import re
     m = re.match(rb'\{"s":(\d+),"t":(\d+),', line[:64])
     s, t = (m.group(1), m.group(2)) if m else (b"0", b"0")
-    return (b'{"s":%s,"t":%s,"k":"b","d":{"type":"error","text":"One line of the log is too long to be read here (%.1f MB): '
-            b'it was left out.","left_out":%d}}' % (s, t, len(line) / 1e6, len(line)))
+    return (b'{"s":%s,"t":%s,"k":"b","d":{"type":"error","text":"Something here is too large to show (%.1f MB) '
+            b'and was left out.","left_out":%d}}' % (s, t, len(line) / 1e6, len(line)))
 BUSY_NAP = 0.015  # between two looks at a log that is being written
 IDLE_NAP = 0.1  # the same for a quiet one: an idle pane's poll costs next to nothing
 FRESH_S = 2.0  # written this long ago or less, a log counts as being written

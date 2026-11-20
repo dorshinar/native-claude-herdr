@@ -1,5 +1,5 @@
 // tools/test.sh node test/rows12-copy.test.mjs
-// 7B6: the line "This is a copy of the conversation from here on…" was said by the
+// 7B6: the line "From here on you are in a copy of the conversation…" was said by the
 // daemon's word on a start over alone (`reset` with `copy`). A copy that has not had its
 // first turn is a copy still when its daemon starts anew (a wake, the daemon replaced
 // after an install) or its log starts over: the pane reads from a `bridge` line then,
@@ -16,7 +16,7 @@ const put = (s, k, d) => apply(s, { s: s.seq + 1, t: 1, k, d });
 const notes = s =>
   s.items.filter(row => row.kind === 'notice').map(row => row.text);
 const COPY =
-  'This is a copy of the conversation from here on. The original stays in /resume.';
+  'From here on you are in a copy of the conversation. The original stays in /resume.';
 
 // What a daemon writes at its start (and when its log starts over): its word, the
 // conversation so far from its file, then the Claude Code it starts (or the one that

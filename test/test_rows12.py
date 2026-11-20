@@ -83,7 +83,7 @@ class NewsOfATaskIsReadByItsOwnTags(unittest.TestCase):
 
 
 class ACopyThatHasNotBegunIsACopyStill(unittest.TestCase):
-    """7B6: the pane says "This is a copy of the conversation from here on…" when the
+    """7B6: the pane says "From here on you are in a copy of the conversation…" when the
     daemon's word on a start over says that it is a copy (`reset` with `copy`). A copy
     that has not had its first turn is a copy still when its daemon starts anew (a wake,
     the daemon replaced after an install) or its log starts over: the pane reads from a

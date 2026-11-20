@@ -124,8 +124,9 @@ test('a conversation cut by "Go back", or a copy that has not begun, is not give
   // outside print mode"), and a copy made in a terminal has a name the pane never learns.
   assert.throws(() => terminalArgv({ at: 'm1' }, 'S'), { message: CUT });
   assert.throws(() => terminalArgv({ fork: true }, 'S'), { message: COPY });
+  // "Fork from here" keeps both: it is a copy, and that person never went back.
   assert.throws(() => terminalArgv({ at: 'm1', at_end: 'm9', fork: true, model: 'haiku' }, 'S'), {
-    message: CUT,
+    message: COPY,
   });
   // With no conversation there is nothing to cut or to copy; the mark alone is none.
   assert.deepEqual(terminalArgv({ at: 'm1', fork: true }, null), ['claude']);

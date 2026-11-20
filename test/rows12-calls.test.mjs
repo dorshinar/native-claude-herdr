@@ -37,7 +37,7 @@ const answered = (id, content, more = {}) => ({
 });
 const LEFT_OUT = {
   type: 'error',
-  text: 'One line of the log is too long to be read here (9.0 MB): it was left out.',
+  text: 'Something here is too large to show (9.0 MB) and was left out.',
   left_out: 9000000,
 };
 const ENDED = {

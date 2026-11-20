@@ -46,13 +46,14 @@ const sheet = what => (v, _args, cx) => void openSheet(v, what, {}, cx);
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export function terminalArgv(opts, id) {
   const o = opts ?? {};
-  if (id && o.at)
-    throw new Error(
-      'it would show this conversation as it was before "Go back". Send a message here first.'
-    );
+  // (A copy first: "Fork from here" keeps both, and that person never went back.)
   if (id && o.fork)
     throw new Error(
       'this copy has not begun, and a terminal would go on in the original. Send a message here first.'
+    );
+  if (id && o.at)
+    throw new Error(
+      'it would show this conversation as it was before "Go back". Send a message here first.'
     );
   const env = Object.entries(o.env ?? {}).map(([name, value]) => [name, String(value)]);
   const odd = env.find(([name, value]) => !ENV_NAME.test(name) || value.includes('\0'));
@@ -283,7 +284,7 @@ export const COMMANDS = [
       const id = v.session.state.session.id;
       if (resumedIn(id)) {
         v.error =
-          'Not opened in a terminal: this conversation is in one already, and Claude Code still runs there.';
+          'Not opened in a terminal: this conversation is in one already, and Claude Code still runs there. Go on there, or quit Claude Code there first.';
         return;
       }
       let argv;

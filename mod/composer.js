@@ -87,8 +87,9 @@ function shifted(was, now, at) {
 // (input.js `unnamed`). '' for none.
 function notListed(names) {
   if (!names.length) return '';
-  const whys = [...new Set(names.map(unnamed))].join(' or ');
-  return `${names.length} not listed: ${names.length === 1 ? 'it' : 'each'} has ${whys}`;
+  const whys = [...new Set(names.map(unnamed))];
+  if (whys.length > 1) return `${names.length} not listed (names Claude Code would misread)`;
+  return `${names.length} not listed: ${names.length === 1 ? 'it' : 'each'} has ${whys[0]}`;
 }
 const FOLDERS = 1000; // the folders one listing of a folder brings; with that many it may hold more
 const FOLDERS_MS = 60000; // how long such a listing is believed
@@ -1117,8 +1118,13 @@ export class Composer {
     // pane names, and a file for another machine under the name its upload gives it.
     // The same for every name that has no form Claude Code reads as that file alone
     // (input.js `unnamed`).
-    if (!picture && !this.session.machine && unnamed(path)) {
-      this.error = `Not attached: that file has ${unnamed(path)}. Rename it first.`;
+    // (Said of the file by its name, or of a folder it is in: the rule reads the whole path.)
+    const why = !picture && !this.session.machine && unnamed(path);
+    if (why) {
+      const name = baseName(path);
+      this.error = unnamed(name)
+        ? `Not attached: ${name} has ${why}. Rename it first.`
+        : `Not attached: ${name} is in a folder that has ${why}.`;
       return void cx.notify?.();
     }
     const file = {

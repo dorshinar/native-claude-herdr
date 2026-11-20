@@ -247,7 +247,8 @@ class WhatAStartIsGiven(unittest.TestCase):
         self.assertEqual(bridge.start_opts({}, {"worktree": "w"}), {"worktree": "w"})
 
 
-WENT_ON = "This conversation went on somewhere else after you went back in it. It is shown as it is now."
+WENT_ON = ("This conversation went on somewhere else after you went back to an earlier message, so that point no longer "
+           "holds. It is shown whole, as it is now.")
 
 
 def shown(d):

@@ -1905,7 +1905,8 @@ def not_found(text):
 SAME = object()
 
 # What the pane is told when a cut was undone (see Daemon.cut_undone).
-WENT_ON = "This conversation went on somewhere else after you went back in it. It is shown as it is now."
+WENT_ON = ("This conversation went on somewhere else after you went back to an earlier message, so that point no longer "
+           "holds. It is shown whole, as it is now.")
 # …and when it named an entry Claude Code does not pick up (see picked_up).
 CUT_GONE = ("Claude Code no longer has this conversation as it was where you went back to: it keeps only what came after "
             "the last compaction. It is shown as it is now.")
@@ -3403,8 +3404,8 @@ class Log:
         if not self.dropped:
             return
         count = self.dropped
-        text = ("The log could not be written for a moment (%s): %s missing here. They are read back when Claude next rests."
-                % (self.why, "1 line is" if count == 1 else "%d lines are" % count))
+        text = ("The pane's helper could not write to disk for a moment (%s): part of what Claude did is missing here. "
+                "It comes back when Claude next rests." % self.why)
         line = json.dumps({"s": self.seq + 1, "t": now_ms(), "k": "b", "d": {"type": "error", "text": text, "dropped": count}},
                           separators=(",", ":"), ensure_ascii=False).encode("utf-8", "replace")
         if self.put(line + b"\n"):

@@ -138,7 +138,7 @@ test('a plain answer that failed while Claude Code took its question back says t
   await back.answer(REFUSED);
   await going;
   assert.equal(back.open(), false);
-  assert.equal(back.v.error, 'Not answered: Claude Code asks no more.');
+  assert.equal(back.v.error, 'Not answered: Claude Code no longer waits for this answer.');
   back.v.session.close();
   // The answer arrived and only its reply was lost: the log has it.
   const arrived = await asking(t);

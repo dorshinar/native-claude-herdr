@@ -218,7 +218,7 @@ class ALineOfManyStrings(unittest.TestCase):
         self.assertEqual(kinds[kinds.index("before"):], ["before", "x", "error", "after"])
         travelled = next(e for e in got if e["d"].get("type") == "x")["d"]["fields"]
         self.assertEqual((len(travelled), max(len(text) for text in travelled.values())), (200, 16000 + len("\n… [1000 characters cut] …\n")))
-        self.assertRegex(next(e for e in got if e["d"].get("type") == "error")["d"]["text"], r"^One line of the log is too long to be read here \(\d+\.\d MB\): it was left out\.$")
+        self.assertRegex(next(e for e in got if e["d"].get("type") == "error")["d"]["text"], r"^Something here is too large to show \(\d+\.\d MB\) and was left out\.$")
 
 
 if __name__ == "__main__":

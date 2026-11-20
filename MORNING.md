@@ -57,7 +57,7 @@ now goes on in a copy; typing works without a click after `/terminal` hands back
 message that only quotes the helper's "characters cut" line is not called cut; a quote
 cannot name a file to Claude Code through an opened quotation mark after "@", and does
 not go into a "!" line; the Rewind list shows the messages from before the last
-compaction dimmed, under a line that says the conversation cannot go back there; the
+compaction dimmed, under a line that says only code can be restored there; the
 "@" list leaves out files whose names Claude Code would read as two files and says how
 many, and such a file dropped on the box is refused by its name; the mode control shows
 what the next start will get. Before that install, one thing must be tried in the second

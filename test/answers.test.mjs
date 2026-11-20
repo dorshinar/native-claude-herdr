@@ -48,7 +48,7 @@ const logged = (v, k, d) => {
 test('an answer that did not arrive puts the card back', async () => {
   const pane = await answered();
   assert.equal(pane.open(), true);
-  assert.equal(pane.v.error, 'Answer not sent: the socket closed');
+  assert.equal(pane.v.error, 'Answer not sent: the socket closed. The question is open again: answer it once more.');
   // The row it is about waits again, and so does the conversation.
   const s = pane.v.session.state;
   assert.equal(s.tools.get(pane.ask.toolId).state, 'asking');

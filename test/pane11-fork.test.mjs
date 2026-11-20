@@ -12,7 +12,7 @@ const { apply, createState } = await import('../mod/store.js');
 const put = (s, k, d) => apply(s, { s: s.seq + 1, t: 1, k, d });
 const notes = s => s.items.filter(row => row.kind === 'notice').map(row => row.text);
 
-const COPY = 'This is a copy of the conversation from here on. The original stays in /resume.';
+const COPY = 'From here on you are in a copy of the conversation. The original stays in /resume.';
 // What the daemon writes when the conversation is started over: its word, then what the
 // conversation's file holds, then the new Claude Code.
 function startedOver(s, reason) {

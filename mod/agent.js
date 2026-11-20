@@ -619,6 +619,12 @@ export class Agent {
     const listed = await this.standIn(doc.value);
     let address = listed?.address ?? null;
     if (this.closed) return this.leave(address);
+    // What stands for the pane says that a turn runs or waits, and this copy has told
+    // it nothing yet: it has said so since before this copy (the app was closed, the
+    // mod's files were saved). The pane hears of it: a conversation that broke off
+    // meanwhile needs the person, and nobody has seen that (main.js `stoodBusy`).
+    if (listed && this.told === null && stateOf(listed.status) !== 'idle')
+      this.view.stoodBusy();
     // One to end and make anew (see outdated): only where a new one could be made now.
     // Else it stays, and is told as it is.
     if (

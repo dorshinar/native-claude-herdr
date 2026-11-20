@@ -272,6 +272,11 @@ class World {
       takeKeyboard: () => {
         view.took += 1;
       },
+      // Its stand-in was found saying that a turn runs or waits (main.js `stoodBusy`).
+      stood: 0,
+      stoodBusy: () => {
+        view.stood += 1;
+      },
     };
     // Drawn all the time, unless a test says when it last was.
     Object.defineProperty(view, 'lastRender', {

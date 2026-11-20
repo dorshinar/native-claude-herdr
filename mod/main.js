@@ -248,6 +248,8 @@ export default class MyClaude extends View {
     this.alert = null; // what to ring for unless somebody looks within a moment: { kind, at }
     this.was = { busy: false, ask: null }; // how the conversation stood at the last change
     this.unseenDone = false; // a turn ended while nobody looked
+    this.unseenBreak = false; // a turn was cut off, or Claude Code ended badly, and nobody has looked since (`noteBreak`)
+    this.wasBroke = null; // whether the conversation stood so when that was last looked into (null: not yet)
     this.published = undefined; // the word last said of the pane to Herdr (undefined: none, say it again)
     this.held = []; // notifications asked for later, until they are due
     this.toasted = 0; // how many of the conversation's notifications were dealt with
@@ -519,6 +521,35 @@ export default class MyClaude extends View {
   // Looked at again: what finished unseen is not news any more.
   seenAgain(looking) {
     if (this.unseenDone && looking) this.unseenDone = false;
+    this.noteBreak(looking);
+  }
+
+  // A turn cut off from outside, or a Claude Code that ended with an error (states.js
+  // STANDS, `unseen`): nothing goes on until the person does something, and to Herdr
+  // that is "Needs you" until they have looked at the pane. Then they know, and the
+  // conversation is at rest. It is news where this copy of the pane saw it happen. A
+  // copy that opens on a conversation that broke off before knows nothing of who saw
+  // it: it says so only where what stood for the pane has not been told the end of that
+  // turn (`stoodBusy`), or every start of the app and every install would say "Needs
+  // you" again of a turn cut off days ago. Looked into by the pane's clock and at every
+  // change of the log, once the log was read to its end (a piece of a long log may end
+  // on a cut turn of the past).
+  noteBreak(looking) {
+    if (!readToEnd(this.session)) return;
+    const broke = Boolean(STANDS[standsAs(this.session, { link: false })].unseen);
+    if (broke && this.wasBroke === false && !looking) this.unseenBreak = true;
+    this.wasBroke = broke;
+    if (!broke || looking) this.unseenBreak = false;
+  }
+
+  // The pane's stand-in was found saying that a turn runs or waits, by a copy of the
+  // pane that has told it nothing yet (agent.js `attach`): it has said so since before
+  // this copy (the app was closed, the mod's files were saved). Where the conversation
+  // broke off meanwhile, nobody has seen that.
+  stoodBusy() {
+    const looking = this.looking();
+    this.noteBreak(looking);
+    if (this.wasBroke && !looking) this.unseenBreak = true;
   }
 
   // The read loop is replaced by a new one when the session says so (`kick`: it went
@@ -921,6 +952,7 @@ export default class MyClaude extends View {
       this.alert = { kind: 'done', at: Date.now() };
     this.was = { busy, ask };
     if (busy) this.unseenDone = false;
+    this.noteBreak(this.looking());
     this.publish(this.standing());
     this.agent.tick();
     // The folder's file list is read once ahead of the first "@". Only where Claude Code
@@ -1085,9 +1117,12 @@ export default class MyClaude extends View {
 
   // What the pane says of itself now, in Herdr's words: by how the conversation stood
   // when it was last heard of (states.js `standsAs`: a link that drops under a turn is
-  // not the turn's end). A turn that ended unseen stays "done" until looked at.
+  // not the turn's end). A turn that ended unseen stays "done" until looked at; one that
+  // was cut off, or a Claude Code that ended badly, needs the person until then
+  // (`noteBreak`).
   standing() {
-    const word = STANDS[standsAs(this.session, { link: false })].herdr;
+    const stand = STANDS[standsAs(this.session, { link: false })];
+    const word = stand.unseen && !this.unseenBreak ? 'idle' : stand.herdr;
     return word === 'idle' && this.unseenDone ? 'done' : word;
   }
 
@@ -1182,6 +1217,9 @@ export default class MyClaude extends View {
     // As one of Herdr's agents the pane is rung and toasted for by Herdr itself, which
     // keeps the turn's end "done" until it is looked at too.
     if (this.agent.speaks) return;
+    // A turn that was cut off, or whose Claude Code ended badly, did not finish: no
+    // "done" for it (it needs the person: `noteBreak`).
+    if (alert.kind === 'done' && STANDS[standsAs(this.session, { link: false })].unseen) return;
     if (alert.kind === 'done') {
       this.unseenDone = true;
       this.publish(this.standing());

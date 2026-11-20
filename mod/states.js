@@ -174,13 +174,18 @@ export function standsAs(session, { link = true } = {}) {
 // What is made of each word: `says` beside the header's dot, `tone` the dot's colour (a
 // name of the theme's), `herdr` Herdr's word for the pane ("blocked": nothing goes on
 // until the person does something).
+// `unseen`: Herdr's word only until the person has looked at the pane, and "idle" from
+// then on (main.js `standing`). A turn cut off from outside (the machine's memory guard
+// took helper and Claude Code) or a Claude Code that ended with an error was "idle":
+// after "working" Herdr shows that as "Done" and rings for it as for a turn that
+// finished, while the pane's own head says "cut off".
 export const STANDS = {
   offline: { says: 'offline', tone: 'bad', herdr: 'idle' },
   connecting: { says: 'connecting', tone: 'warn', herdr: 'idle' },
   frozen: { says: 'process stopped', tone: 'warn', herdr: 'blocked' },
   terminal: { says: 'in a terminal', tone: 'dim', herdr: 'idle' },
-  failed: { says: 'stopped', tone: 'bad', herdr: 'idle' },
-  cut: { says: 'cut off', tone: 'warn', herdr: 'idle' },
+  failed: { says: 'stopped', tone: 'bad', herdr: 'blocked', unseen: true },
+  cut: { says: 'cut off', tone: 'warn', herdr: 'blocked', unseen: true },
   asleep: { says: 'asleep', tone: 'dim', herdr: 'idle' },
   unstarted: { says: 'not started', tone: 'dim', herdr: 'blocked' },
   asking: { says: 'needs you', tone: 'blocked', herdr: 'blocked' },

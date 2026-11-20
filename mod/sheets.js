@@ -19,7 +19,6 @@ import {
   tokens,
   unhidden,
 } from './format.js';
-import { FRESH_MS } from './asks.js';
 import { keyAt } from './commands.js';
 import { MODES } from './input.js';
 import { enterAlone } from './keyboard.js';
@@ -28,6 +27,7 @@ import {
   closeSheet,
   defineSheets,
   factRows,
+  freshSheet,
   openSheet,
   picks,
   quiet,
@@ -248,6 +248,10 @@ function tasksKept(v) {
   const kept = v.kept.tasks;
   kept.out ??= new Map();
   kept.sizes ??= new Map();
+  // The tasks whose output is being read, by id. (One slot for all of them: the answer
+  // for one emptied it while another's first read was out, and each tick then started
+  // one more read of that one.)
+  kept.reading ??= new Set();
   return kept;
 }
 
@@ -290,8 +294,8 @@ async function readTask(v, id, cx) {
   // word, also where the log began after the task started and has no more of it.)
   const s = v.session.state;
   const task = tasksShown(s).list.find(entry => entry.id === id) ?? s.tasks.get(id);
-  if (!hasOutput(task) || kept.reading === id) return;
-  kept.reading = id;
+  if (!hasOutput(task) || kept.reading.has(id)) return;
+  kept.reading.add(id);
   const live = taskLive(v, id);
   const asked = Date.now();
   // Read while the sheet is open: never a reason to start Claude Code.
@@ -315,7 +319,7 @@ async function readTask(v, id, cx) {
       had.error === now.error);
   // `still`: how many reads in a row brought nothing new.
   kept.out.set(id, { ...(now ?? had), live, at: Date.now(), asked, still: same ? (had?.still ?? 0) + 1 : 0 });
-  kept.reading = null;
+  kept.reading.delete(id);
   if (!same) cx.notify();
 }
 
@@ -1029,11 +1033,12 @@ export const REWINDS = [
 // turn took in has no file checkpoint of its own (Claude Code keeps one where a turn
 // begins): the message that began that turn has, and is offered after the others
 // (`began`: its row). `state`: the conversation, by which a message from before its last
-// compaction has only its code to go back to (see compactedAway).
-export function rewindChoices(r, state = null) {
+// compaction has only its code to go back to (see compactedAway). (Not left out: without
+// it that rule was off, with no word.)
+export function rewindChoices(r, state) {
   const changed = (r?.files?.filesChanged ?? []).length > 0;
   const can = Boolean(r?.files?.canRewind) && changed;
-  const away = Boolean(state && r?.uuid && compactedAway(state, r.looked).has(r.uuid));
+  const away = Boolean(r?.uuid && compactedAway(state, r.looked).has(r.uuid));
   const choices = REWINDS.map(([key, label, hint]) => ({
     key,
     label,
@@ -1843,13 +1848,14 @@ function pickChoice(v, index, cx) {
 }
 
 // Picked by a key meant for it, as a card is answered: none in the list's first moment
-// (one on its way was meant for what was there before), and none that is held (`sheetKey`).
+// (one on its way was meant for what was there before), and none that is held: both are
+// dropped before they come here, as in every sheet (sheet.js `sheetKey`).
 // The key that picked may still be down when the next thing takes the keyboard.
 function choiceKey(v, e, cx) {
   const n = v.sheet.rows.length;
   cx.stop_propagation();
   if (walked(v, e, n, cx)) return;
-  if (!picks(e) || Date.now() - v.sheet.shownAt < FRESH_MS) return;
+  if (!picks(e)) return;
   v.asks.pressed(e.key);
   if (e.key === 'enter') pickChoice(v, v.sheet.pick, cx);
   else if (Number(e.key) <= n) pickChoice(v, Number(e.key) - 1, cx);
@@ -2017,7 +2023,7 @@ function trustSheet(v, t) {
             // (Not in the question's first moment, as its Enter: a click on its way was
             // aimed at what was there before.)
             (_e, cx) => {
-              if (Date.now() - ask.shownAt >= FRESH_MS) cx.spawn(async cx => v.acceptTrust(cx));
+              if (!freshSheet(v)) cx.spawn(async cx => v.acceptTrust(cx));
             },
             { active: true }
           )
@@ -2055,6 +2061,10 @@ async function loadFile(v, _cx, sheet) {
   }
   if (text === null || text === undefined) throw new Error('This file is not there.');
   if (text.includes('\0')) throw new Error('A binary file: nothing to read here.');
+  // Another file was opened meanwhile, or the sheet closed: this one is not shown, and
+  // no view is made for it. (Made and kept, a late answer's view took the place of the
+  // reference to the view that is shown, which the next file then never let go.)
+  if (v.sheet !== sheet) return;
   const t = v.t ?? colors(theme());
   const ext = /\.([A-Za-z0-9]+)$/.exec(sheet.path)?.[1]?.toLowerCase() ?? 'txt';
   const shown = text.length > 400000 ? `${text.slice(0, 400000)}\n… (cut here)` : text;
@@ -2077,9 +2087,8 @@ async function loadFile(v, _cx, sheet) {
   // A field of the pane like any other, though nothing is typed in it: clicked into, it
   // has the keyboard (for its selection), and the pane must know the keyboard is here.
   v.keyboard.field(state, { drawn: () => v.sheet?.state === state });
+  // (Kept for the next file's sheet to let go: one view at a time.)
   sheet.kept.editor = state;
-  // Another file was opened meanwhile: this view is not shown (the next one lets it go).
-  if (v.sheet !== sheet) return;
   sheet.state = state;
   if (sheet.line && sheet.line > 1) {
     // The cursor on that line brings it into view.
@@ -2168,14 +2177,13 @@ defineSheets({
     body: trustSheet,
     // Answered only by a key meant for it, as a card is: no Enter in its first moment (one
     // on its way was meant for what was there before), none that is held down (the Enter
-    // that ended a message repeats past that moment: dropped before it comes here, as in
-    // every sheet: sheet.js `sheetKey`), and typing goes to the box, where its Enter is
-    // the box's.
+    // that ended a message repeats past that moment): both are dropped before they come
+    // here, as in every sheet (sheet.js `sheetKey`). Typing goes to the box, where its
+    // Enter is the box's.
     key(v, e, cx) {
       if (e.key === 'enter') {
         cx.stop_propagation();
-        if (enterAlone(e) && Date.now() - v.sheet.shownAt >= FRESH_MS)
-          cx.spawn(async cx => v.acceptTrust(cx));
+        if (enterAlone(e)) cx.spawn(async cx => v.acceptTrust(cx));
         return;
       }
       v.composer.type(e, cx);

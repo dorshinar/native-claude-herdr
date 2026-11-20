@@ -272,6 +272,14 @@ export async function settled(turns = 30) {
   for (let turn = 0; turn < turns; turn += 1) await flush();
 }
 
+// The pane with its open sheet past its first moment, in which no key picks anything
+// (sheet.js `freshSheet`; test/pane12-sheetkeys.test.mjs is about that moment): for a
+// test that presses a sheet's key right after it opened the sheet.
+export function stood(v) {
+  if (v.sheet) v.sheet.shownAt = Date.now() - 1000;
+  return v;
+}
+
 // Turns of the event loop until `holds()`; fails, naming `what`, when it never does.
 export async function until(what, holds) {
   for (let turn = 0; turn < 300; turn += 1) {

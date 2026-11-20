@@ -79,7 +79,7 @@ import { Opens, Rows, pictureSeen } from './rowviews.js';
 import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
 import { bare, machineOf } from './standin.js';
-import { closeSheet, openSheet, sheetTick, sheetVeil } from './sheet.js';
+import { closeSheet, focusSheet, openSheet, sheetTakes, sheetTick, sheetVeil } from './sheet.js';
 import { frameCalls, recentRows, userBubble } from './transcript.js';
 import {
   BACK_BY_MESSAGE,
@@ -1137,7 +1137,11 @@ export default class MyClaude extends View {
   // The app named the pane as the one with the keyboard, by itself, and gave it to
   // nothing in the pane (keyboard.js `came`: the terminal of /terminal ended, the tab is
   // shown again): typed keys went nowhere until a click. It goes to what covers the
-  // conversation, else to the card or the box. A moment later, and once more: the app
+  // conversation, where that takes the keyboard (the side question leaves it in the box,
+  // and so does a folder question that opened while the keyboard was elsewhere), else to
+  // the card or the box. A sheet begins its first moment again, as a card does there
+  // (`asks.focus`): the folder question had stood for a minute, and an Enter on its way
+  // to the terminal that ended was its "yes". A moment later, and once more: the app
   // focuses the pane as a whole a moment after it names it (as agentkeys.js `frame`).
   // Looked for at every frame and by the pane's clock.
   keyboardCame(cx) {
@@ -1147,7 +1151,7 @@ export default class MyClaude extends View {
       cx.timer.after(ms, () => {
         // (Still so: no press came meanwhile, and nothing took it.)
         if (!keyboard.loose()) return;
-        if (this.sheet) keyboard.sheet.focus();
+        if (this.sheet && sheetTakes(this)) focusSheet(this);
         else this.takeKeyboard();
       });
   }
@@ -1520,10 +1524,7 @@ export default class MyClaude extends View {
         { path: folder, directory: folder, root, start: true, keyboard },
         cx
       );
-    if (keyboard) {
-      open.shownAt = Date.now();
-      this.keyboard.sheet.focus();
-    }
+    if (keyboard) focusSheet(this);
     cx.notify();
   }
 
@@ -1654,10 +1655,11 @@ export default class MyClaude extends View {
         const whole = typeof reply?.text === 'string';
         const back = whole ? reply.text : r.text;
         if (!this.composer.text().trim()) {
-          this.composer.setText(back, cx);
+          // (As a message, whatever it begins with: composer.js `asMessage`.)
+          this.composer.setText(this.composer.asMessage(back), cx);
           const lacks = whole ? 0 : cutOut(back);
           if (lacks)
-            notes.push([notWhole(lacks), () => cutOut(this.composer.text()) > 0]);
+            notes.push([notWhole(lacks), () => cutOut(this.composer.said()) > 0]);
         }
         this.sticky();
       }

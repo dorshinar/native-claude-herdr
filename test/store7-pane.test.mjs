@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, realPane, storage } from './stubs/pane.mjs';
+import { holdClock, realPane, stood, storage } from './stubs/pane.mjs';
 import { OPS } from './stubs/sheet-data.mjs';
 import { click, ids, texts, theme } from './stubs/tree.mjs';
 
@@ -54,7 +54,7 @@ async function picked({
   return pane;
 }
 const press = async ({ v, cx }, key) => {
-  sheetKey(v, { key }, cx);
+  sheetKey(stood(v), { key }, cx);
   await cx.settle();
 };
 const logged = ({ v, cx }, k, d) => {
@@ -226,7 +226,7 @@ const noCheckpoint = began => () => ({
 test('a message a running turn took in: the sheet offers the message that began that turn', async () => {
   const pane = await picked({ uuid: TAKEN, look: noCheckpoint(BEGAN) });
   const { v } = pane;
-  const choices = rewindChoices(v.sheet);
+  const choices = rewindChoices(v.sheet, v.session.state);
   assert.deepEqual(
     choices.map(c => [c.key, c.off]),
     [
@@ -265,7 +265,7 @@ test('…a click on it does the same; without a name for that message, or one th
   for (const began of [null, 'not-a-message-here']) {
     const none = await picked({ uuid: TAKEN, look: noCheckpoint(began) });
     assert.deepEqual(
-      rewindChoices(none.v.sheet).map(c => c.key),
+      rewindChoices(none.v.sheet, none.v.session.state).map(c => c.key),
       ['both', 'conversation', 'code', 'fork'],
       String(began)
     );

@@ -21,7 +21,7 @@ import { highlight, languageOf } from './highlight.js';
 import { enterAlone } from './keyboard.js';
 import { CAPS, ids } from './rowparts.js';
 import { dropAsk, reopenAsk } from './store.js';
-import { ITEMS_CUT, describe, diffLines, mcpName } from './tools.js';
+import { ITEMS_CUT, describe, diffLines, mcpName, resultText } from './tools.js';
 import { GOES_ON, codeLines, diffRuns, diffView, pagedBlock, sliceOf } from './transcript.js';
 import {
   SIZE,
@@ -1426,6 +1426,7 @@ export class Asks {
     this.whole = null; // what the card on show is tall beside its body, when not snug
     this.down = null; // a key that may still be down: { key, at, sure } (see `pressed`)
     this.out = new Set(); // the asks whose answer is on its way (`respond`): what their cards hold stays
+    this.back = null; // the words of an answer that did not get through, as given back to the box: { toolId, words, said, line } (`wordsBack`)
     // The scroll area of the card on show (`ported`): one scroll state for whichever is
     // drawn, the name of the one that is, how far down it stands and was shown
     // ({ name, top, low }), and where the keys last sent it ({ name, top, height, told }).
@@ -1691,7 +1692,13 @@ export class Asks {
   // Whether the card is in its first moment (FRESH_MS), counted from when it appeared or,
   // later, from when the keyboard was brought to it.
   fresh(ask) {
-    return Date.now() - this.state(ask).shownAt < FRESH_MS;
+    return this.freshSince(this.state(ask).shownAt);
+  }
+
+  // The same of whatever appeared, or was handed the keyboard, at `at`: a sheet asks
+  // here too (sheet.js `freshSheet`), so the moment is one rule for both.
+  freshSince(at) {
+    return Date.now() - at < FRESH_MS;
   }
 
   // Whether the card has the keyboard: the card itself, or a field of its form. By what
@@ -1808,7 +1815,7 @@ export class Asks {
     const response = responseFor(ask, key, said);
     const taken = said && key === 'deny' ? this.wordsUsed(cx) : null;
     const sent = await this.respond(ask, response, cx);
-    if (taken && !sent) this.wordsBack(ask, taken, cx);
+    if (taken && !sent) this.wordsBack(ask, taken, cx, said);
   }
 
   // Answers what the box held, as `composer.taken` says it.
@@ -1824,15 +1831,53 @@ export class Asks {
   // as they stood. Not where the log shows what Claude Code made of the call with the
   // answer: it arrived all the same, and only its reply was lost. Where no card came
   // back for them (Claude Code ended, or took its question back), a line says why they
-  // are there.
-  wordsBack(ask, taken, cx) {
+  // are there. `said`: the words as they went with the answer.
+  wordsBack(ask, taken, cx, said) {
     const s = this.session.state;
     const tool = ask.toolId ? s.tools.get(ask.toolId) : null;
     if (tool?.result && tool.state !== 'interrupted') return;
     this.v.composer.giveBack(taken, cx);
     if (!s.asks.some(a => a.id === ask.id))
       this.v.error = 'Not answered: Claude Code asks no more. Your words are back in the box.';
+    // (Remembered: the log may yet show that the answer arrived, `settleWords`.)
+    const words = String(said ?? '').trim();
+    this.back =
+      tool && words ? { toolId: ask.toolId, words: taken.text, said: words, line: this.v.error } : null;
     cx.notify();
+  }
+
+  // Words that were given back arrived all the same: the answer got through, only its
+  // reply was lost, and the log now shows what Claude Code made of the call, with those
+  // words in it (a refusal names what the person said, a question its answer). The box's
+  // copy goes, as a message's does (composer.js `settleUnsent`): sent from there, Claude
+  // got the words of the "no" a second time. Only as they were given back, above whatever
+  // was typed since; changed, they are the person's. Not where the call ended otherwise
+  // (answered anew with a yes, cut off): the words reached nobody. Looked for at every
+  // frame, with the box's own look at the log.
+  settleWords(cx) {
+    const back = this.back;
+    if (!back) return;
+    const tool = this.session.state.tools.get(back.toolId);
+    if (tool && !tool.result) return;
+    this.back = null;
+    if (!tool || !resultText(tool.result).includes(back.said)) return;
+    const c = this.v.composer;
+    // What the box holds besides them: '' when they are all of it, what was typed under
+    // them since, or null: they were changed, and are the person's.
+    const besides = () => {
+      const now = c.text();
+      if (now === back.words) return '';
+      return now.startsWith(`${back.words}\n`) ? now.slice(back.words.length + 1) : null;
+    };
+    if (besides() === null) return;
+    cx.timer.after(0, cx => {
+      const rest = besides();
+      if (rest === null) return;
+      if (rest) c.setText(rest, cx);
+      else c.clearText(cx);
+      if (back.line && this.v.error === back.line) this.v.error = null;
+      cx.notify();
+    });
   }
 
   // Esc, on the card or anywhere in the pane: a form is cancelled, any other card gets
@@ -1930,11 +1975,14 @@ export class Asks {
     }
   }
 
+  // True when the answers got through, as `respond`: false too where nothing was sent
+  // (a question is still open).
   async submitQuestions(ask, cx) {
     const st = this.state(ask);
     if (!questionsAnswered(ask, st.picked, st.other)) {
       this.v.error = 'Pick an answer for every question first';
-      return cx.notify();
+      cx.notify();
+      return false;
     }
     return this.respond(ask, questionResponse(ask, st.picked, st.other), cx);
   }
@@ -1961,8 +2009,8 @@ export class Asks {
       // (An answer that did not get through leaves the words on the card that came
       // back; with no card to come back to they are the box's again.)
       const sent = await this.submitQuestions(ask, cx);
-      if (sent === false && !this.session.state.asks.some(a => a.id === ask.id))
-        this.wordsBack(ask, taken, cx);
+      if (!sent && !this.session.state.asks.some(a => a.id === ask.id))
+        this.wordsBack(ask, taken, cx, text);
       return;
     }
     await this.answer(ask, 'deny', cx, text);

@@ -49,7 +49,7 @@ import { h_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
 import { exec, notify, window as appWindow } from 'herdr';
 
-import { modeOf } from './input.js';
+import { NAME_MARKS, modeOf } from './input.js';
 import { keep } from './kept.js';
 import { rowTexts } from './rowparts.js';
 import { SCROLLBAR, SIZE, bubbleAction, icon } from './ui.js';
@@ -70,7 +70,7 @@ import { SCROLLBAR, SIZE, bubbleAction, icon } from './ui.js';
 // A bracket or a quotation mark before the "@" counts as a word's start here, as for the
 // suggested prompt; a mail address and a name inside a path stay as they are.
 const AT = /@"[^"@\n]*"|@+[^\s@]*/g; // a name in quotation marks (it may hold blanks), or a word
-const BEFORE = /[\s(["'\u3002\u3001\uFF1F\uFF01]/;
+const BEFORE = new RegExp(`[\\s(\\["'${NAME_MARKS}]`);
 const CLOSES = { ')': '(', ']': '[', '}': '{', '"': '"', "'": "'" };
 
 // Where the name ends in a word that begins with "@": what ends a sentence after it, and

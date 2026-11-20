@@ -88,9 +88,13 @@ export function foldersNamed(items, typed, limit = 40) {
 // daemon has the same list, bridge.py `BLANK`: Python's own \s lacks U+FEFF).
 const BLANKS = '\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff';
 export const BLANK = new RegExp(`[${BLANKS}]`);
+// The four marks after which Claude Code begins a name too: 。、？！ (seen live), as the
+// inside of a character class. The one list: the quote and the suggested prompt read it
+// (quote.js `BEFORE`, composer.js `NAMES_FILE`).
+export const NAME_MARKS = '\\u3002\\u3001\\uff1f\\uff01';
 // An "@" where Claude Code begins a name: after a blank, or after one of four marks.
 // (Both from the one list: a blank missing from this one alone would be a second file.)
-const BEGINS = new RegExp(`[${BLANKS}\\u3002\\u3001\\uff1f\\uff01]@`);
+const BEGINS = new RegExp(`[${BLANKS}${NAME_MARKS}]@`);
 
 // Why a file's name cannot be written into a message as a mention that Claude Code reads
 // as that file and nothing else ("a … in its name"), or null when it can. Claude Code

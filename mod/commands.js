@@ -12,7 +12,7 @@
 //
 // KEYS: the pane's own keys: what the box binds, what the pane takes when the keyboard is
 // on it, and the rows /help draws of them.
-import { readTextFile, run as runApp } from 'herdr';
+import { readTextFile, run as runApp, terminals } from 'herdr';
 
 import { closeFind, findCommand, openFind, stepFind } from './findbar.js';
 import { plural } from './format.js';
@@ -73,6 +73,34 @@ export function terminalArgv(opts, id) {
   argv.push(...(o.args ?? []).map(String));
   // (With nothing to add the shell itself finds `claude`, a function of the person's too.)
   return env.length ? ['env', ...env.map(([name, value]) => `${name}=${value}`), ...argv] : argv;
+}
+
+// The terminal of the app that has a conversation open now, or null: one whose program
+// still runs and whose arguments pick the conversation up (`--resume ID`, as /terminal
+// starts it: `terminalArgv`; the same words the daemon looks for among the processes,
+// bridge.py `names_session`), a copy aside (it writes a file of its own). That a
+// conversation went to a terminal is noted (`handedOff`, the slot's `handed_off`); that
+// the terminal's Claude Code ended is noted nowhere, and the app's list is what says it:
+// a terminal is in it, live, for as long as its program runs.
+const PICKS_UP = ['--resume', '-r', '--session-id'];
+export function resumedIn(id, listed = terminals()) {
+  if (!id) return null;
+  const names = argv =>
+    argv.some(
+      (word, i) =>
+        (PICKS_UP.includes(word) && argv[i + 1] === id) ||
+        word === `--resume=${id}` ||
+        word === `--session-id=${id}`
+    );
+  return (
+    listed.find(
+      t =>
+        t.state === 'live' &&
+        Array.isArray(t.argv) &&
+        names(t.argv) &&
+        !t.argv.includes('--fork-session')
+    ) ?? null
+  );
 }
 
 export const COMMANDS = [
@@ -249,8 +277,15 @@ export const COMMANDS = [
     // (transport.js `handOff`). With no conversation yet (nobody logged in, say) the
     // terminal starts a plain one. Either is started as this pane's own Claude Code is
     // (`terminalArgv`): asked of the slot before anything ends here.
+    // Not beside a terminal that has the conversation already (`resumedIn`): a second
+    // Claude Code on it would write the same file. Nothing is opened, and nothing ends.
     async run(v) {
       const id = v.session.state.session.id;
+      if (resumedIn(id)) {
+        v.error =
+          'Not opened in a terminal: this conversation is in one already, and Claude Code still runs there.';
+        return;
+      }
       let argv;
       try {
         argv = terminalArgv(await v.session.startedWith(), id);

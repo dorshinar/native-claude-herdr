@@ -53,7 +53,7 @@ import { baseName, cost, duration, homeOf, modelName, oneLine, shortPath, tokens
 import { startFolder } from './input.js';
 import { fileTarget } from './markdown.js';
 import { authCard } from './notes.js';
-import { exitHelp } from './states.js';
+import { STANDS, exitHelp, exitedBadly, standsAs } from './states.js';
 import {
   apply,
   applyLines,
@@ -1059,10 +1059,12 @@ export default class MyClaude extends View {
     return Date.now() - this.lastRender < 1500 && appWindow()?.active !== false;
   }
 
-  // What the pane says of itself now: a turn that ended unseen stays "done" until looked at.
+  // What the pane says of itself now, in Herdr's words: by how the conversation stood
+  // when it was last heard of (states.js `standsAs`: a link that drops under a turn is
+  // not the turn's end). A turn that ended unseen stays "done" until looked at.
   standing() {
-    const s = this.session.state;
-    return s.asks[0] ? 'blocked' : isBusy(s) ? 'working' : this.unseenDone ? 'done' : 'idle';
+    const word = STANDS[standsAs(this.session, { link: false })].herdr;
+    return word === 'idle' && this.unseenDone ? 'done' : word;
   }
 
   // What Herdr is told of this pane as an agent (see agent.js).
@@ -1927,44 +1929,13 @@ export default class MyClaude extends View {
     // as the folder question does.)
     const folder = unhidden(shortPath(this.cwd ?? '', null, s.session.home));
     const title = s.session.title || baseName(folder) || folder || 'Claude';
-    const link = this.session.link;
-    const busy = isBusy(s);
     const background = tasksShown(s).running.length;
-    // A conversation that went on in a terminal does not run here, whatever its helper
-    // does (one that reads on beside the terminal's Claude Code is "live": the dot was
-    // green, which says "running here").
-    const away = this.session.handedOff && (link === 'live' || link === 'stopped');
-    // Claude Code was not started: the folder waits for the person's word. Nothing runs
-    // here either, though the helper lives and is read (the dot was green, with no word).
-    const unstarted = link === 'live' && Boolean(s.run.untrusted);
-    const dot = away || unstarted
-      ? t.dim
-      : link === 'live'
-        ? s.asks.length
-          ? (t.blocked ?? t.warn)
-          : busy
-            ? (t.working ?? t.accent)
-            : t.ok
-        : link === 'connecting'
-          ? t.warn
-          : link === 'stopped'
-            ? t.dim
-            : t.bad;
-    const state = away
-      ? 'in a terminal'
-      : link === 'offline'
-        ? 'offline'
-        : link === 'connecting'
-          ? 'connecting'
-          : link === 'stopped'
-            ? 'asleep'
-            : unstarted
-              ? 'not started'
-              : s.asks.length
-                ? 'needs you'
-                : busy
-                  ? 'working'
-                  : '';
+    // How the conversation stands (states.js `standsAs`): the dot's colour and the word
+    // beside it. Green says "it goes on by itself here": not of one in a terminal, of a
+    // folder that waits for the person's word, of a turn that was cut.
+    const stands = standsAs(this.session);
+    const { says: state, tone } = STANDS[stands];
+    const dot = t[tone] ?? (tone === 'blocked' ? t.warn : t.accent);
     return h_flex()
       .id(`${this.key}-head`)
       .w_full()
@@ -2010,7 +1981,7 @@ export default class MyClaude extends View {
           .flex_none()
           .rounded(4)
           .bg(dot)
-          .when(busy && link === 'live' && !s.asks.length && !away && !unstarted, el =>
+          .when(stands === 'working', el =>
             el.loop('opacity', { from: 0.35, to: 1, period: 1300 })
           )
       )
@@ -2421,20 +2392,19 @@ export default class MyClaude extends View {
   }
 
   emptyState(t) {
-    const link = this.session.link;
     const s = this.session.state;
     // (A conversation that is in a terminal is not being started, whatever its daemon's
-    // first line left the state at: see `stoppedNote`.)
-    const starting =
-      link === 'connecting' || (s.run.state === 'starting' && !this.session.handedOff);
-    const text =
-      link === 'offline'
-        ? 'Cannot reach Claude Code'
-        : starting
-          ? 'Starting Claude Code…'
-          : 'What should we build?';
+    // first line left the state at: `standsAs` says "terminal" of it.)
+    const stands = standsAs(this.session);
+    const offline = stands === 'offline';
+    const starting = stands === 'connecting' || stands === 'starting';
+    const text = offline
+      ? 'Cannot reach Claude Code'
+      : starting
+        ? 'Starting Claude Code…'
+        : 'What should we build?';
     const detail =
-      link === 'offline'
+      offline
         ? this.session.error
         : s.history.loading
           ? 'Reading the conversation…'
@@ -2449,14 +2419,14 @@ export default class MyClaude extends View {
       .gap(8)
       .items_center()
       .child(
-        link !== 'offline' && starting
+        starting
           ? div().text_color(t.spark).text_size(26).frames(FRAMES, 130)
-          : icon('spark', 28, link === 'offline' ? t.bad : t.spark)
+          : icon('spark', 28, offline ? t.bad : t.spark)
       )
       .child(
         div()
           .text_size(15)
-          .text_color(link === 'offline' ? t.bad : t.muted)
+          .text_color(offline ? t.bad : t.muted)
           .child(text)
       )
       .when(Boolean(detail), el =>
@@ -2473,9 +2443,8 @@ export default class MyClaude extends View {
   // Claude Code is not running: why, and a way back.
   stoppedNote(t) {
     const s = this.session.state;
-    const link = this.session.link;
     const exited = s.run.state === 'exited';
-    if (link === 'offline' && s.items.length)
+    if (standsAs(this.session) === 'offline' && s.items.length)
       return v_flex()
         .id(`${this.key}-offline`)
         .w_full()
@@ -2492,10 +2461,13 @@ export default class MyClaude extends View {
             `Not connected${this.session.error ? `: ${oneLine(this.session.error, 200)}` : ''}. Trying again; what Claude does meanwhile shows when the link is back.`
           )
         );
+    // What the link itself says is the header's and the greeting's: the note goes by how
+    // the conversation stood when it was last heard of.
+    const stands = standsAs(this.session, { link: false });
     // The daemon's process is stopped (`Session.ensure` found it so): nothing sent to it
     // arrives, and the pane would only look as if Claude did not answer.
     const frozen = this.session.frozen;
-    if (frozen && !exited && link !== 'stopped')
+    if (stands === 'frozen')
       return v_flex()
         .id(`${this.key}-frozen`)
         .w_full()
@@ -2519,9 +2491,10 @@ export default class MyClaude extends View {
     // none beside it and lives on: its log is read, nothing in it ended, and the line
     // over the box was all that said why no message went.
     const handedOff = this.session.handedOff;
-    if (!exited && link !== 'stopped' && !handedOff) return null;
+    if (!['terminal', 'failed', 'cut', 'asleep'].includes(stands)) return null;
     const code = s.run.exit?.code;
-    const failed = exited && code !== 0 && code !== null && code !== undefined;
+    // (Of the two ways to fail, the one with an exit code has last words and a Restart.)
+    const failed = stands === 'failed' && exitedBadly(s.run);
     const lines = failed ? (s.run.exit?.stderr ?? []).slice(-6) : [];
     // Its last words may say why (nobody logged in, credentials gone): then so does the note.
     const why = failed ? exitHelp(s.run.exit) : null;
@@ -2529,13 +2502,12 @@ export default class MyClaude extends View {
       ? why.title
       : failed
         ? `Claude Code stopped (exit ${code})`
-        : s.run.exit?.error
-        ? `Claude Code did not start: ${s.run.exit.error}`
-        : handedOff
-          ? `This conversation went to a terminal. ${BACK_BY_MESSAGE}`
-          : s.run.cut
-            ? CUT_OFF
-            : 'This conversation is asleep. Send a message to wake it.';
+        : {
+            failed: `Claude Code did not start: ${s.run.exit?.error}`,
+            terminal: `This conversation went to a terminal. ${BACK_BY_MESSAGE}`,
+            cut: CUT_OFF,
+            asleep: 'This conversation is asleep. Send a message to wake it.',
+          }[stands];
     return v_flex()
       .id(`${this.key}-stopped`)
       .w_full()
@@ -2545,8 +2517,8 @@ export default class MyClaude extends View {
       .gap(4)
       .rounded(8)
       .border_1()
-      .border_color(failed || s.run.exit?.error ? alpha(t.bad, 0.4) : t.line)
-      .bg(failed || s.run.exit?.error ? alpha(t.bad, 0.06) : t.codeBg)
+      .border_color(stands === 'failed' ? alpha(t.bad, 0.4) : t.line)
+      .bg(stands === 'failed' ? alpha(t.bad, 0.06) : t.codeBg)
       .child(
         h_flex()
           .gap(8)
@@ -2587,7 +2559,7 @@ export default class MyClaude extends View {
                 )
               )
               .child(
-                div().child(failed ? 'Restart' : handedOff ? 'Continue here' : 'Wake')
+                div().child(failed ? 'Restart' : stands === 'terminal' ? 'Continue here' : 'Wake')
               )
           )
       )

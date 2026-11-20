@@ -2774,6 +2774,7 @@ export default class MyClaude extends View {
         // every child of the scroll area. Any other press is a look at where the view is
         // (the button of a drag may have been let go where the pane does not hear it).
         .on_mouse_down_out((e, cx) => {
+          this.quote.otherPress(e);
           const at = this.endAt(e);
           if (this.onScrollbar(e) ? pos.grab(at) : pos.saw(at)) cx.notify();
         })
@@ -2849,7 +2850,10 @@ export default class MyClaude extends View {
       .on_key_up(e => {
         (this.letGo ??= {})[e.key] = Date.now();
       })
-      .on_mouse_down('left', (_e, cx) => this.keyboard.pressed(cx))
+      .on_mouse_down('left', (e, cx) => {
+        this.quote.otherPress(e);
+        this.keyboard.pressed(cx);
+      })
       // (A drag that selects text may end anywhere in the pane: quote.js.)
       .on_mouse_up('left', (e, cx) => this.quote.released(e, cx))
       .on_size_change((size, cx) => {

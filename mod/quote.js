@@ -277,6 +277,7 @@ let cannot = null;
 let sending = 0;
 const OUT = 35000;
 const keyOut = () => sending > 0 && Date.now() - sending < OUT;
+const claimKey = () => (sending = Date.now());
 
 // The key goes to whatever has the keyboard when the system gets to it: tenths of a
 // second after the release, and up to half a minute while macOS shows its first
@@ -344,6 +345,23 @@ function away(since) {
   if (appWindow()?.active === true && Date.now() - since < QUICK) cannot = FRONT;
 }
 
+// The copy key is pressed through `copier`, one at a time, whichever pane asks (`mine`:
+// when this press claimed the key, for a caller that had to claim it before it could
+// wait). 'pressed'; 'away' when another program was in front and nothing was pressed;
+// 'cannot' when the key could not be sent: `cannot` says why from here on.
+async function pressCopy(copier, mine = claimKey()) {
+  try {
+    if ((await copier()) !== false) return 'pressed';
+    away(mine);
+    return cannot ? 'cannot' : 'away';
+  } catch (e) {
+    cannot = String(e?.message ?? e);
+    return 'cannot';
+  } finally {
+    if (sending === mine) sending = 0;
+  }
+}
+
 const selectCopies = () => keep.getItem(AUTO) !== 'off';
 
 // What to allow, and where, after the key could not be sent.
@@ -385,16 +403,7 @@ export async function quoteAuto(v, on, cx) {
   }
   keep.removeItem(AUTO);
   cannot = null;
-  if (appWindow()?.active === true && !keyOut()) {
-    const mine = (sending = Date.now());
-    try {
-      if ((await v.quote.copier()) === false) away(mine);
-    } catch (e) {
-      cannot = String(e?.message ?? e);
-    } finally {
-      if (sending === mine) sending = 0;
-    }
-  }
+  if (appWindow()?.active === true && !keyOut()) await pressCopy(v.quote.copier);
   if (!cannot)
     return done('Selecting text in a message copies it', 'Then type, or press Quote.');
   v.error = allowLine();
@@ -477,6 +486,19 @@ export class Quote {
       row && at ? { row, x: at.x, y: at.y, count: e.click_count ?? 1 } : null;
   }
 
+  // A press anywhere: the pane's root hears the ones that reach it, and the line under
+  // the conversation's end is told of every one before anything else is (main.js). A
+  // press the pane still holds that is not this one is of a button let go where the pane
+  // did not hear it (the drag ended over another pane, or outside the window): it begins
+  // no selection any more. (The click that followed, in the header or the box, was taken
+  // for the drag's end.)
+  otherPress(e) {
+    const down = this.down;
+    const at = e?.position;
+    if (!down || (e?.button && e.button !== 'left')) return;
+    if (!at || at.x !== down.x || at.y !== down.y) this.down = null;
+  }
+
   // A release anywhere in the pane. After a drag that began in a row, or a double
   // click there, text may be selected: the pane cannot ask, so it notes what the
   // clipboard holds now and where the selection can be, and says what to do next.
@@ -509,7 +531,7 @@ export class Quote {
     this.wait = wait;
     if (!this.mayPress(e)) return this.show({ kind: 'hint', at: place }, cx);
     // Copy on select: no hint, the button comes when the clipboard has the selection.
-    const mine = (sending = Date.now());
+    const mine = claimKey();
     this.clock ??= cx.timer.every(TICK, cx => this.tick(cx));
     cx.spawn(async cx => this.press(wait, mine, cx));
   }
@@ -536,15 +558,7 @@ export class Quote {
   // not be sent), this selection goes on as without it (the hint, his own copy); when
   // it could not be sent, the pane says once what to allow.
   async press(wait, mine, cx) {
-    let pressed = false;
-    try {
-      pressed = (await this.copier()) !== false;
-      if (!pressed) away(mine);
-    } catch (e) {
-      cannot = String(e?.message ?? e);
-    } finally {
-      if (sending === mine) sending = 0;
-    }
+    const pressed = (await pressCopy(this.copier, mine)) === 'pressed';
     if (!pressed) {
       if (cannot) this.v.error = allowLine();
       if (this.wait === wait) this.show({ kind: 'hint', at: wait.at }, cx);

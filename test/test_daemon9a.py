@@ -366,15 +366,25 @@ class AskedOnlyToReplace(unittest.TestCase):
                 self.assertEqual(tb.said(bridge.main), {"started": False, "gone": True}, argv)
 
 
-def a_command_that_waits():
-    """A "!" line that runs until the file it names is there."""
-    gate = os.path.join(tempfile.mkdtemp(prefix="mc-test-gate-"), "go")
-    return {"op": "bash", "command": "while [ ! -e %s ]; do sleep 0.02; done" % gate, "uuid": "sh1"}, gate
+def a_command_that_waits(test, most=60):
+    """A "!" line that runs until the file it names is there. The test that starts it
+    opens that gate as it ends, however it ends; and the loop has an end of its own,
+    when its run's folder is gone or `most` seconds have passed: a test that failed
+    before it let go, or a run that was ended from outside, left a shell looping for
+    good with nobody to open its gate (three were found many hours later)."""
+    folder = tempfile.mkdtemp(prefix="mc-test-gate-")
+    gate = os.path.join(folder, "go")
+    test.addCleanup(let_go, gate)
+    loop = "n=0; while [ -d %s ] && [ ! -e %s ] && [ $n -lt %d ]; do sleep 0.02; n=$((n+1)); done" % (folder, gate, int(most * 50))
+    return {"op": "bash", "command": loop, "uuid": "sh1"}, gate
 
 
 def let_go(gate):
-    with open(gate, "w"):
-        pass
+    try:
+        with open(gate, "w"):
+            pass
+    except OSError:
+        pass  # its folder is gone, and with it whatever waited there
 
 
 class ACommandOfThePersonIsWork(unittest.TestCase):
@@ -385,7 +395,7 @@ class ACommandOfThePersonIsWork(unittest.TestCase):
     def test_the_daemon_says_how_many_run(self):
         d, _ = tb.running("d9d2a")
         self.assertEqual(d.meta()["shells"], 0)
-        line, gate = a_command_that_waits()
+        line, gate = a_command_that_waits(self)
         # Counted from the answer on, not from when its thread has looked again whether
         # Claude Code is there (which may take as long as a start).
         looks, there, go = [], threading.Event(), threading.Event()
@@ -460,7 +470,7 @@ class StopIfYouRest(unittest.TestCase):
         self.stays(d, "a card")
         d.handle({"op": "respond", "request_id": "r1", "response": {"behavior": "allow"}})
         d.on_message({"type": "system", "subtype": "session_state_changed", "state": "idle"})
-        line, gate = a_command_that_waits()
+        line, gate = a_command_that_waits(self)
         self.assertEqual(d.handle(line), {"ok": True})
         self.stays(d, 'a "!" command')
         let_go(gate)

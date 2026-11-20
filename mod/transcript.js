@@ -2608,6 +2608,14 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
   let cut = false;
   let left = calls;
   let anew = 0; // rows this frame drew that have their own view from the next on
+  // The rows whose view was lost (rowviews.js `plain`), which the pane draws at every
+  // frame: how many of them are still to come (counted at the first), and what they have
+  // together. Each has its share of the frame's sum, and what one leaves is the older
+  // ones'. (They took it newest first: of two, the older was drawn with what the newer
+  // left, an eighth of what a row has at the least, and stayed so, being no row drawn
+  // anew that the next frame comes back for.)
+  let lost = 0;
+  let theirs = calls;
   for (let i = rows.length - 1; i >= floor && built.length < limit; i -= 1) {
     if (anew > 0 && (Date.now() - began > budget || left <= 0)) {
       cut = true;
@@ -2622,7 +2630,17 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
     }
     let el = views?.mount(rows[i]) ?? null;
     if (!el) {
-      const paid = rowBudget(Math.max(left, LEAST));
+      // (Behind a row drawn anew it is what that left, as for any row: cut short by it,
+      // the frame ends, and the next one has no such row before this one.)
+      const plain = anew === 0 && Boolean(views?.plain(rows[i]));
+      if (plain && lost === 0) {
+        for (let j = i, room = limit - built.length; j >= floor && room > 0; j -= 1, room -= 1) {
+          const run = endsAt.get(j);
+          if (run && run.start >= floor && !v.open.get(run.id)) j = run.start;
+          else if (views.plain(rows[j])) lost += 1;
+        }
+      }
+      const paid = rowBudget(Math.max(plain ? Math.floor(theirs / lost) : left, LEAST));
       el = rowOrError(v, rows[i], paid);
       // What is left of the frame's sum cut the row short: it is not shown so. It is the
       // first row of the next frame, with all a row has.
@@ -2632,7 +2650,12 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
       }
       // (A row that drew lines of a block drew the block's frame too: a command with
       // its output was counted as 95 calls and took 135.)
-      left -= paid.cost + CAPS.head + (paid.cost > 0 ? CAPS.frame : 0);
+      const cost = paid.cost + CAPS.head + (paid.cost > 0 ? CAPS.frame : 0);
+      left -= cost;
+      if (plain) {
+        theirs -= cost;
+        lost -= 1;
+      }
       if (el && (views?.want(rows[i]) ?? true)) anew += 1;
     }
     from = i;

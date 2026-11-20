@@ -793,3 +793,7 @@ The tests
   cause so far of the slow opening on the person's window (6P2).
 - On his Mac the live mods folder holds a link into the dotfiles checkout; a save under
   the link's target reloads nothing, the install's one `touch -h` of the link does.
+- Claude Code 2.1.328 (rewind11, live): the wire replays what a running turn takes in
+  (`isReplay`, the same uuid as the session file's row); a watch's end notification can
+  carry a last `<event>`; Claude Code itself blocks a standalone `sleep N` command.
+  `hc get --json` exits 3 when the name is absent.

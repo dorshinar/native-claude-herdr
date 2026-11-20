@@ -6703,10 +6703,13 @@ def cmd_ensure(slot, args):
     # end: the pane takes a start from either, and Claude Code was started on a
     # conversation that had just been put to sleep. The person's own word starts it
     # (`--wake`), and so does whoever follows a daemon that ended for another
-    # (`replaced`). Not where the log is gone: there is nothing to show asleep.
+    # (`replaced`). Only of a slot the pane itself leaves asleep when it opens
+    # (transport.js `sleeps`): one that has a conversation and its log, or whose
+    # conversation went to a terminal. A slot with no conversation yet is started.
     if not pid and not left and not (args.get("wake") or args.get("spawn")):
         last = read_json(os.path.join(d, "meta.json"), {}) or {}
-        if last.get("stopping") and not last.get("replaced") and os.path.exists(os.path.join(d, "events.jsonl")):
+        asleep = (last.get("session_id") and os.path.exists(os.path.join(d, "events.jsonl"))) or last.get("handed_off") == "terminal"
+        if last.get("stopping") and not last.get("replaced") and asleep:
             print(json.dumps({"started": False, "gone": True}))
             return
     if pid:

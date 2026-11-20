@@ -250,8 +250,8 @@ class AStartAskedOfASlotWhoseDaemonIsGone(unittest.TestCase):
     def test_asked_plainly_after_a_daemon_that_ended_by_itself_nothing_is_started(self):
         cwd = self.left_by("c12r4a", stopping=True)
         self.assertEqual(tb.said(bridge.cmd_ensure, "c12r4a", {"cwd": cwd}), {"started": False, "gone": True})
-        # (Gone for a terminal: the same.)
-        cwd = self.left_by("c12r4b", stopping=True, handed_off="terminal")
+        # (Gone for a terminal: the same, also once its log was tidied away.)
+        cwd = self.left_by("c12r4b", log=False, stopping=True, handed_off="terminal")
         self.assertEqual(tb.said(bridge.cmd_ensure, "c12r4b", {"cwd": cwd}), {"started": False, "gone": True})
 
     def test_the_persons_own_word_starts_it_and_so_does_whoever_follows_a_daemon_that_ended_for_another(self):
@@ -262,8 +262,9 @@ class AStartAskedOfASlotWhoseDaemonIsGone(unittest.TestCase):
             self.assertEqual((reply.get("name"), "serve" in reply["start"]["argv"]), ("mc-c12r4c%d" % n, True), (left, how))
 
     def test_so_does_a_slot_whose_daemon_said_nothing_of_its_end_or_left_no_log(self):
-        # (It was killed, or its machine went down: the conversation was not put to sleep.)
-        for n, (left, log) in enumerate((({}, True), ({"stopping": True}, False))):
+        # (It was killed, or its machine went down: the conversation was not put to sleep.
+        # Or the slot has no conversation yet: a pane that opens on it starts one.)
+        for n, (left, log) in enumerate((({}, True), ({"stopping": True}, False), ({"stopping": True, "session_id": None}, True))):
             cwd = self.left_by("c12r4d%d" % n, log, **left)
             self.assertIn("start", tb.said(bridge.cmd_ensure, "c12r4d%d" % n, {"cwd": cwd}), (left, log))
         self.assertIn("start", tb.said(bridge.cmd_ensure, "c12r4e", {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")}))

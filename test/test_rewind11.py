@@ -263,3 +263,63 @@ class ACutClaudeCodeDoesNotHave(unittest.TestCase):
         d.started[-1].end(1)
         self.assertTrue(tb.until(lambda: d.state == "exited"))
         self.assertEqual((len(d.started), d.opts.get("at"), tb.notes(d, "error")), (2, "n2", []))
+
+
+def turn_end(uuid, total, since=None, **more_keys):
+    end = dict({"type": "result", "subtype": "success", "num_turns": 1, "uuid": uuid, "total_cost_usd": total}, **more_keys)
+    if since is not None:
+        end["model_usage_since_last_result"] = since
+    return end
+
+
+def costs(d):
+    """The turns' ends a daemon's log has: (uuid, what the session had cost, what the turn cost)."""
+    return [(e["d"]["uuid"], e["d"].get("total_cost_usd"), e["d"].get("turn_cost_usd")) for e in tb.log_of(d) if e["d"].get("type") == "result"]
+
+
+class WhatATurnCostByClaudeCodesOwnWord(unittest.TestCase):
+    """6Q3: a `result` says itself what was used since the one before
+    (`model_usage_since_last_result`: "Sum it over a conversation's results instead of
+    subtracting modelUsage totals"). The daemon subtracted the totals, with a guess
+    for a count that starts again: a total below the last one counts from nothing.
+    Started again from an older word of the file that is not nothing, a turn of $0.10
+    was stamped $3.10, and the header's count grew by that."""
+
+    def picked_up(self, slot):
+        """A conversation whose file's last word on its cost is $5.00; the Claude Code
+        that picks it up counts on from an older word, $3.00."""
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        sid = "sess-%s-%d" % (slot, os.getpid())
+        tb.transcript(sid, cwd, [said("user", "u1", None, "first"), said("assistant", "a1", "u1", "one"),
+                                 {"type": "cost-state", "sessionId": "other", "totalCostUSD": 3.0},
+                                 {"type": "cost-state", "sessionId": sid, "totalCostUSD": 5.0}])
+        d = tb.a_daemon(slot, cwd=cwd, resume=sid)
+        d.spawn(d.session_id)
+        self.assertEqual(d.cost, 5.0)
+        return d
+
+    def test_a_turn_costs_what_its_result_says_was_used_since_the_last_one(self):
+        d = self.picked_up("r11q3a")
+        d.on_message(turn_end("r1", 3.10, {"claude-x": {"costUSD": 0.10}}))
+        # (Over every model that worked in it: an agent's, a fallback's.)
+        d.on_message(turn_end("r2", 3.30, {"claude-x": {"costUSD": 0.15, "inputTokens": 3}, "claude-y": {"costUSD": 0.05}}))
+        # A command of the person's between two turns: nothing was used.
+        d.on_message(turn_end("r3", 3.30, {}, num_turns=0))
+        self.assertEqual(costs(d), [("r1", 3.10, 0.10), ("r2", 3.30, 0.20), ("r3", 3.30, 0.0)])
+        # The daemon's own count goes on with Claude Code's, as before.
+        self.assertEqual(d.cost, 3.30)
+
+    def test_a_result_that_does_not_say_is_counted_by_the_totals_as_before(self):
+        d = self.picked_up("r11q3b")
+        d.on_message(turn_end("r1", 5.25))
+        # Nor does one whose word is no such thing, or names a model without its cost.
+        d.on_message(turn_end("r2", 5.50, "none"))
+        d.on_message(turn_end("r3", 5.60, {"claude-x": {"costUSD": 0.07}, "claude-y": {"inputTokens": 9}}))
+        d.on_message(turn_end("r4", 5.70, {"claude-x": {"costUSD": True}}))
+        self.assertEqual(costs(d), [("r1", 5.25, 0.25), ("r2", 5.50, 0.25), ("r3", 5.60, 0.1), ("r4", 5.70, 0.1)])
+
+    def test_the_sum_itself(self):
+        self.assertEqual([bridge.spent_since({"model_usage_since_last_result": since}) for since in
+                          ({}, {"a": {"costUSD": 1}}, {"a": {"costUSD": 0.25}, "b": {"costUSD": 0.5}}, None, [], {"a": {}}, {"a": 3})],
+                         [0.0, 1.0, 0.75, None, None, None, None])
+        self.assertIsNone(bridge.spent_since({}))

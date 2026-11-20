@@ -1183,6 +1183,22 @@ def steps_page(folder, agent_id, before=None, limit=None, tool_id=None):
     return dict({"steps": steps, "before": first}, **({"unread": True} if short and first is not None else {}))
 
 
+def spent_since(result):
+    """What Claude Code says a turn's end cost by itself, in dollars: the sum, over the
+    models that worked, of `costUSD` in the `result`'s `model_usage_since_last_result`
+    (2.1.328, its own word for it: "Sum it over a conversation's results instead of
+    subtracting modelUsage totals", whatever a resume or a kill does to the totals).
+    None where the result does not say: an older Claude Code, a word that is no such
+    thing, a model named without its cost."""
+    since = result.get("model_usage_since_last_result")
+    if not isinstance(since, dict):
+        return None
+    costs = [use.get("costUSD") if isinstance(use, dict) else None for use in since.values()]
+    if not all(isinstance(cost, (int, float)) and not isinstance(cost, bool) for cost in costs):
+        return None
+    return float(sum(costs))
+
+
 def history_line(raw):
     """One line of a transcript file as an object, or None."""
     try:
@@ -4506,7 +4522,12 @@ class Daemon:
             # at all is no count: a crashed turn's zeros.)
             if 0 < total < self.cost:
                 self.cost = 0.0
-            msg = dict(msg, turn_cost_usd=round(max(0.0, total - self.cost), 8))
+            # Where the `result` says itself what was used since the one before, the
+            # turn cost that (see spent_since), whatever became of the count: one
+            # that started again from an older word of the file, not from nothing,
+            # made a turn of $0.10 one of $3.10 by the guess above.
+            since = spent_since(msg)
+            msg = dict(msg, turn_cost_usd=round(max(0.0, total - self.cost) if since is None else since, 8))
             self.cost = max(self.cost, total)
         threading.Thread(target=self.note_branch, daemon=True).start()
         # A turn may have made or removed files: the "@" list is renewed, off to the side.

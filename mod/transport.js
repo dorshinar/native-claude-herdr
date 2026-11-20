@@ -736,6 +736,7 @@ export class Session extends Deadlines {
     // -- the daemon
     this.starting = null; // a start that is under way: its promise (`ensure`)
     this.launchedAt = 0; // when a daemon was last started from here (`justLaunched`)
+    this.met = false; // …and it has been seen since: a read found it holding the slot (`meets`, `unmet`)
     this.frozen = null; // the daemon's process was found stopped: { pid }
     this.stale = false; // the daemon is of an earlier build of the pane, left running (`renew`)
     this.unwoken = false; // …and its Claude Code does not run: the far side left it so (`ensure`; `send` has it replaced)
@@ -957,6 +958,27 @@ export class Session extends Deadlines {
     return Date.now() - this.launchedAt < 25000;
   }
 
+  // A daemon started from here a moment ago that no read has found yet: what is read
+  // then may be the end of the one before (the log it left, its last word in it), and
+  // says nothing of this one. Once it has been seen (`meets`) the log is its own, and
+  // its end is believed with the read that brings it. (It was not, for all of the 25 s:
+  // a pane whose daemon was stopped from outside in that time read on after the last
+  // line, waited a read's full twelve seconds on a log nobody wrote, and said "asleep"
+  // 11 s late.)
+  get unmet() {
+    return this.justLaunched && !this.met;
+  }
+
+  // A read came back: whether it has seen the daemon that was started from here. One
+  // that was asked since the start (`asked`), found a daemon holding the slot, and came
+  // to the log's end (`level`) with no last word there. (Asked before the start, it
+  // saw the daemon before; and the new one holds the slot a moment before it starts the
+  // log over, with the old one's last word still at its end.)
+  meets(asked, header, level) {
+    if (header.alive === true && level && asked >= this.launchedAt && !this.state.run.daemonEnded)
+      this.met = true;
+  }
+
   // Starts the daemon when it is not running. Safe to call again. `replace`: asked only
   // to put this build's daemon in place of an older one that rests (`renew`): where no
   // daemon lives the far side then starts nothing and says it is gone. `wake`: the
@@ -996,6 +1018,7 @@ export class Session extends Deadlines {
       if (reply.start) {
         await this.launch(reply);
         this.launchedAt = Date.now();
+        this.met = false;
         reply.fresh = fresh;
       }
       // The daemon's process is stopped (kill -STOP, a debugger): it holds the slot, its
@@ -1310,14 +1333,16 @@ export class Session extends Deadlines {
           this.gen = first.header.g ?? null;
           // The log holds more than one answer does: `stream` reads on, in large pieces.
           this.behind = Boolean(first.header.more);
+          this.meets(began, first.header, !this.behind);
+          const unmet = this.unmet;
           // Nobody writes this log. (A daemon just started has not taken its lock yet.)
-          this.deadLog = first.header.alive === false && !fresh;
+          this.deadLog = first.header.alive === false && !unmet;
           // Until the pane is level with a daemon that lives, what it reads is the past.
           this.opening = this.behind || this.deadLog;
           this.settleOutbox();
           this.onChange?.(cx);
           cx.notify();
-          if ((this.deadLog || this.left(fresh)) && !this.behind) {
+          if ((this.deadLog || this.left(unmet)) && !this.behind) {
             await this.sleepUntilWoken(cx, slot);
             continue;
           }
@@ -1356,6 +1381,7 @@ export class Session extends Deadlines {
     const launch = () => {
       const id = (serial += 1);
       const from = this.offset;
+      const asked = Date.now();
       // What a read tells the reader. (A log nobody writes has nothing to wait for.)
       const news = { wait: this.deadLog ? 0 : POLL_S, client, gen: this.gen };
       const read = this.behind
@@ -1384,7 +1410,7 @@ export class Session extends Deadlines {
       inflight.set(
         id,
         read.then(
-          result => ({ id, ...result }),
+          result => ({ id, asked, ...result }),
           error => ({ id, error })
         )
       );
@@ -1429,7 +1455,8 @@ export class Session extends Deadlines {
         this.behind = chunk.more;
       }
       for (const from of [...ready.keys()]) if (from < this.offset) ready.delete(from);
-      const fresh = this.justLaunched;
+      this.meets(done.asked, header, !this.behind && !ready.size);
+      const fresh = this.unmet;
       this.deadLog = header.alive === false && !fresh;
       if (this.opening) {
         // Still the past: what was given back to the box or rung for then is not now.
@@ -1460,7 +1487,8 @@ export class Session extends Deadlines {
 
   // The daemon wrote its last line: nothing follows it in this log, though its process
   // may hold the slot a moment longer. No read is left waiting for it. (Not of a daemon
-  // just started from here: what is read then may be the end of the one before.)
+  // just started from here that was not seen yet: what is read then may be the end of
+  // the one before, `unmet`.)
   left(fresh) {
     return !fresh && this.state.run.daemonEnded && !this.behind;
   }

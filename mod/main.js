@@ -1651,8 +1651,12 @@ export default class MyClaude extends View {
         named || (got.data.default_filename ?? `conversation-${Date.now()}.txt`)
       ).replace(/[^\w.-]/g, '-');
       const folder = `${appHome()}/data/${MOD}/exports`;
-      await fs.mkdir(folder, { recursive: true });
-      await fs.writeFile(`${folder}/${name}`, text);
+      // (Under the session's deadline: a write the app dropped never answers, and the
+      // command ended with no word.)
+      const written = fs
+        .mkdir(folder, { recursive: true })
+        .then(() => fs.writeFile(`${folder}/${name}`, text));
+      await this.session.guard(written, 10000, 'writing the file');
       cx.write_to_clipboard(text);
       notify({
         title: 'Conversation exported',

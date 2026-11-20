@@ -918,12 +918,17 @@ export class Composer {
       show: null,
       there: null,
       error: null,
+      unkept: false, // no copy of the picture could be made on this computer
     };
     this.files = [...this.files, file];
     file.there = (async () => {
       let local = path;
       if (picture) {
-        local = await this.keepPicture(path, file.id);
+        // (A copy that could not be made is said as that, not as a failed upload.)
+        local = await this.keepPicture(path, file.id).catch(e => {
+          file.unkept = true;
+          throw e;
+        });
         file.show = local.startsWith(`${appHome()}/`)
           ? local.slice(appHome().length + 1)
           : null;
@@ -955,20 +960,22 @@ export class Composer {
     const home = appHome();
     if (path.startsWith(`${home}/${DATA}/`) && !needsConversion(path))
       return path;
-    await fs.mkdir(`${home}/${DATA}`, { recursive: true });
+    // Each call under the session's deadline: one the app dropped never answers, and the
+    // message that waits for this picture (its box is cleared by then) waited for good.
+    const within = (call, ms) => this.session.guard(call, ms, 'copying the picture');
+    await within(fs.mkdir(`${home}/${DATA}`, { recursive: true }), 5000);
     if (needsConversion(path) && appWindow()?.platform === 'macos') {
       const out = `${home}/${DATA}/pic-${Date.now()}-${id}.png`;
-      const r = await exec(
-        'sips',
-        ['-s', 'format', 'png', path, '--out', out],
-        { timeout: 20000 }
+      const r = await within(
+        exec('sips', ['-s', 'format', 'png', path, '--out', out], { timeout: 20000 }),
+        22000
       );
       if (r.code === 0) return out;
     }
     const out = `${home}/${DATA}/pic-${Date.now()}-${id}.${extension(path) || 'png'}`;
     // `cp`, not fs: a mod may read only under the home folder, and screenshots that are
     // dragged in come from the system's temporary folders.
-    const copied = await exec('cp', [path, out], { timeout: 20000 });
+    const copied = await within(exec('cp', [path, out], { timeout: 20000 }), 22000);
     if (copied.code !== 0)
       throw new Error(copied.stderr.trim() || `cannot copy ${path}`);
     return out;
@@ -1005,13 +1012,18 @@ export class Composer {
 
   // What the Mac's clipboard holds besides text (clipboard.jxa): copied files, or a
   // picture written to a file of the app's; none where the script did not answer.
+  // Under the session's deadline: a call the app dropped never answers, and the paste
+  // stayed under way for good, with every Enter and every later paste waiting behind it.
   async copied() {
     const picture = `${appHome()}/${DATA}/paste-${Date.now()}-${pictures + 1}.png`;
-    try {
+    const read = async () => {
       await fs.mkdir(`${appHome()}/${DATA}`, { recursive: true });
       const args = ['-l', 'JavaScript', `${appHome()}/mods/${MOD}/clipboard.jxa`, picture];
       if (this.v.p.pasteboard) args.push(this.v.p.pasteboard);
       return parseClipboard((await exec('osascript', args, { timeout: 10000 })).stdout);
+    };
+    try {
+      return await this.session.guard(read(), 12000, 'reading the clipboard');
     } catch {
       return [];
     }
@@ -1199,7 +1211,9 @@ export class Composer {
         const there = await file.there;
         if (!there)
           throw new Error(
-            `${file.name} was not copied to Claude's machine (${file.error})`
+            file.unkept
+              ? `${file.name} could not be copied on this computer (${file.error})`
+              : `${file.name} was not copied to Claude's machine (${file.error})`
           );
         theres.push({ path: file.path, there, picture: file.picture, show: file.show });
         if (file.picture) {

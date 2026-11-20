@@ -95,8 +95,8 @@ export const unmention = text =>
 
 // Whether a text to quote names a file that way: the pane says that none is attached.
 export const namesFile = text => unmention(text) !== String(text ?? '');
-export const UNNAMED =
-  'The quote names a file with "@": it is in backticks, and not attached';
+// (One row that does not wrap, with how long the quote is before it: kept short.)
+export const UNNAMED = '"@" words are in backticks: no file is attached';
 
 export const toBlockquote = text =>
   `${unmention(text)

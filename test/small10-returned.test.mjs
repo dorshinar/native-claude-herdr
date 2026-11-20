@@ -104,7 +104,7 @@ test('the same line as "Go back" says of a text it could not bring back whole', 
   );
   assert.equal(
     said,
-    'This message was too long to bring back whole: about 79k characters are missing from its middle.'
+    'This message was too long to bring back whole: about 79k characters are missing from its middle. Fill the gap marked "characters cut" before you send it.'
   );
 });
 
@@ -189,7 +189,7 @@ test('the two lines in their order, and each holds the line alone', async () => 
   assert.equal(c.text(), `${CUT}\nstill waiting when it died`);
   const both =
     'Back in the box, but it may have run already: Claude Code was cut off. Wake the conversation to see. ' +
-    'This message was too long to bring back whole: about 79k characters are missing from its middle.';
+    'This message was too long to bring back whole: about 79k characters are missing from its middle. Fill the gap marked "characters cut" before you send it.';
   assert.equal(v.error, both);
   // The cut one thrown away: the other is still in the box, and the line with it.
   c.setText('still waiting when it died', cx);

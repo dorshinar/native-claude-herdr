@@ -93,7 +93,7 @@ const shrunk = (text, limit = 60000) =>
     : text;
 const LONG = Array.from({ length: 4000 }, (_, i) => `line ${i} of a pasted log`).join('\n');
 const MESSAGE_CUT =
-  'This message is shown cut: about 43k characters are missing from its middle. Claude has all of it, and "Go back" brings it back whole.';
+  'This message is shown cut: about 43k characters are missing from its middle. Claude has all of it: the arrow under the message, then "Restore conversation", brings it back whole.';
 const ANSWER_CUT =
   "This answer is shown cut: about 43k characters are missing from its middle. The conversation's file on Claude's machine has all of it.";
 const kinds = state => state.items.map(row => row.kind);

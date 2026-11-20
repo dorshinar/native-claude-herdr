@@ -254,7 +254,9 @@ export function earlierLine(v, rec) {
   if (rec.failed)
     return {
       count,
-      says: `Could not read the ${any(rec) ? 'earlier ' : ''}steps (${rec.failed}). Try again`,
+      // (What a click does comes first: the line is one row, and a long reason pushed
+      // "Try again" out of it.)
+      says: `Try again: could not read the ${any(rec) ? 'earlier ' : ''}steps (${oneLine(rec.failed, 80)})`,
       ask,
     };
   // (After a page that came back short: why a click brought few steps or none, with the

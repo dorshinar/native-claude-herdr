@@ -4571,7 +4571,7 @@ class Daemon:
             # is no message left to send, and no Claude Code is woken for it.
             files = cmd.get("files") or []
             if files and not (cmd.get("text") or cmd.get("images") or any(named_whole(path) for path in files)):
-                return {"ok": False, "error": "the file's name holds a quote mark, and the message was nothing else: %s" % files[0]}
+                return {"ok": False, "error": '%s has a " in its name, and the message was nothing else. Rename it first.' % files[0]}
             # (That may wait for a start under way, and a stop may come meanwhile: a
             # message handed over then would go to a Claude Code that is ended next.)
             refused = self.woken()
@@ -4642,7 +4642,7 @@ class Daemon:
         # bare, nothing says where Claude Code ends it. Left out, and the pane is told.
         for path in files:
             if not named_whole(path):
-                self.note("error", text="Not attached: the file's name holds a quote mark: %s" % path)
+                self.note("error", text='Not attached: %s has a " in its name. Rename it first.' % path)
         files = [path for path in files if named_whole(path)]
         if files:
             # A name with a blank in it in quotes: bare, Claude Code reads it as two

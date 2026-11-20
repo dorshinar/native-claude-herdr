@@ -110,7 +110,7 @@ function cachedRuns(composer, text) {
 // (bridge.py `shrink`), where nobody has it whole: brought back by "Go back" (main.js
 // `doRewind`), or given back by a Stop (`takeReturned`). `lacks`: store.js `cutOut`.
 export const notWhole = lacks =>
-  `This message was too long to bring back whole: about ${tokens(lacks)} characters are missing from its middle.`;
+  `This message was too long to bring back whole: about ${tokens(lacks)} characters are missing from its middle. Fill the gap marked "characters cut" before you send it.`;
 
 export class Composer {
   constructor(view) {

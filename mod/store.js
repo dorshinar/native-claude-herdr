@@ -293,7 +293,7 @@ function shownCut(state, row, at) {
         : 'answer is shown cut'
     }: about ${tokens(lacks)} characters are missing from its middle. ${
       row.kind === 'user'
-        ? 'Claude has all of it, and "Go back" brings it back whole.'
+        ? 'Claude has all of it: the arrow under the message, then "Restore conversation", brings it back whole.'
         : "The conversation's file on Claude's machine has all of it."
     }`,
     subtype: 'cut',

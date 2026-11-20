@@ -254,7 +254,7 @@ export async function sendTo(machine, slot, cmd, { timeout = 30000, waitSock = 0
     throw new Error(
       sendersWord(result.stdout) ||
         result.stderr.trim().split('\n').pop() ||
-        `send exited ${result.code}`
+        `the pane's sender stopped (exit ${result.code})`
     );
   try {
     return JSON.parse(result.stdout);

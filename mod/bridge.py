@@ -1346,8 +1346,49 @@ def went_on_from(path, uuid):
     return False
 
 
+def picked_up(path, uuid):
+    """Whether Claude Code has the entry named when it picks a conversation's file up. It
+    follows `parentUuid` alone, back from the file's last entry (see ends_at), and where
+    the conversation was compacted the entry that begins what was kept names none: what
+    it came after is beside it (`logicalParentUuid`), which read_history follows, so
+    the pane shows what Claude Code no longer has. Told to end the conversation at an
+    entry it did not load (`--resume-session-at`), Claude Code says "No message found
+    with message.uuid of: …" and leaves with 1 (2.1.328, seen). Read from the file's
+    end, as far back as the chain goes."""
+    sought = None  # the entry looked for next: the file's last, then each one's parent
+    try:
+        for e in said_back(path) if uuid else ():
+            if sought not in (None, e["uuid"]):
+                continue
+            if e["uuid"] == uuid:
+                return True
+            sought = e.get("parentUuid")
+            if not sought or not isinstance(sought, str):
+                break
+    except (OSError, TypeError):
+        pass
+    return False
+
+
+# How Claude Code says that it has no such entry (see picked_up), before the entry's uuid.
+NOT_FOUND = "No message found with message.uuid of: "
+
+
+def not_found(text):
+    """The entry Claude Code says it does not have, by its uuid, from a line of its
+    stderr or an error its `result` names; None for any other words."""
+    named = text.partition(NOT_FOUND)[2].split() if isinstance(text, str) else ()
+    return named[0] if named else None
+
+
 # What the pane is told when a cut was undone (see Daemon.cut_undone).
 WENT_ON = "This conversation went on somewhere else after you went back in it. It is shown as it is now."
+# …and when it named an entry Claude Code does not pick up (see picked_up).
+CUT_GONE = ("Claude Code no longer has this conversation as it was where you went back to: it keeps only what came after "
+            "the last compaction. It is shown as it is now.")
+# What a rewind to such an entry is answered, before anything is ended (the pane writes "Could not rewind: " before it).
+NOT_KEPT = ("Claude Code no longer has this conversation as it was before that message: it keeps only what came after "
+            "the last compaction. Nothing was changed.")
 
 
 # How long a process whose arguments read empty is given to show them, read by read (a
@@ -2407,6 +2448,14 @@ def stop_hook_that_spoke(d):
     return EACH if spoke else OVER
 
 
+def a_turns_end(d):
+    """How a turn ended is a row behind its message. Not what a Claude Code said as it
+    left because it did not have the entry the conversation was to end at (see
+    picked_up): no turn ended. The start that follows says what became of it
+    (CUT_GONE), and read back this stood as "The turn failed" under a turn that had not."""
+    return OVER if any(not_found(error) for error in d.get("errors") or ()) else EACH
+
+
 def an_error_of_the_daemons(d):
     """An error of the daemon's own is a row that says why something the person asked
     for did not happen (a picture that could not be read, a command Claude Code was not
@@ -2450,7 +2499,7 @@ KEPT = {kind: how for how, kinds in (
     # model answered it ("Model changed: …"). And the daemon's own notes about one
     # message: how a "!" command of the person ended (the file has what it printed),
     # that a turn was cut for a message sent now and by no Stop (the file has
-    # "interrupted"). (A hook's end and a Stop hook's summary, below: when they say something.)
+    # "interrupted"). (A turn's end, a hook's end and a Stop hook's summary, below: when they say something.)
     # And what else the person would miss when he scrolls back after a restart, by one
     # rule: a row that says something no other row says stays behind its message; what
     # was only of the moment goes. Claude Code's notes (`informational`: a Stop hook
@@ -2458,7 +2507,7 @@ KEPT = {kind: how for how, kinds in (
     # that a call was tried again after a permission. (The daemon's own errors and
     # its words on the folder, below.)
     (EACH, (
-        "c result", "c system model_fallback", "c system model_refusal_fallback", "c system model_refusal_no_fallback",
+        "c system model_fallback", "c system model_refusal_fallback", "c system model_refusal_no_fallback",
         "c system model_consent_fallback", "b bash_done", "b for_message",
         "c system informational", "c system agents_killed", "c system permission_retry",
         # That a loop stopped because the Claude Code that had its next wake-up ended (see
@@ -2529,7 +2578,7 @@ KEPT = {kind: how for how, kinds in (
         "c system ui_toast", "c system upgrade_relay_marker", "c system vcs_state_changed", "c system worker_shutting_down",
     )),
 ) for kind in kinds}
-KEPT.update({"c system hook_response": hook_that_failed, "c system stop_hook_summary": stop_hook_that_spoke,
+KEPT.update({"c result": a_turns_end, "c system hook_response": hook_that_failed, "c system stop_hook_summary": stop_hook_that_spoke,
              "b error": an_error_of_the_daemons, "b moved": a_word_on_the_folder, "b dirs": a_word_on_the_folder,
              "c system plugin_install": a_word_on_a_plugin})
 
@@ -2815,6 +2864,7 @@ HEARD_S = 0.5  # Claude Code at rest is given this long to say that it heard (it
 STUCK_S = 1.0  # a write to Claude Code that another write is in the way of waits this long, when ending it
 VOUCH_S = 20.0  # a Claude Code started to be told of a folder's trust is given this long to answer
 LEAVE_S = 6.0  # Claude Code, its input closed, is given this long to leave by itself
+NOT_FOUND_S = 0.5  # the stderr of a Claude Code that left is given this long to say why (see cut_refused)
 
 # What is answered to a command that would start Claude Code while its daemon is ending.
 GOING = "this conversation is being put to sleep: send that again"
@@ -3041,6 +3091,7 @@ class Daemon:
         self.sending = threading.Lock()  # one message of the person at a time
         self.stdin_lock = threading.Lock()
         self.shut = None  # the Claude Code whose input the daemon closed, to end it
+        self.not_found = None  # the entry a Claude Code said it does not have, when told to end the conversation there
         self.session_id = opts.get("resume") or None
         self.model = None
         self.mode = None
@@ -3323,11 +3374,10 @@ class Daemon:
             copy = bool(self.opts.get("fork"))
             if not copy:
                 stop_other_holders(resume, self.slot)
-            # (A copy is cut where it was cut, whatever the conversation it is made from went on to.)
-            undone = not copy and self.cut_undone(resume)
+            undone = self.cut_undone(resume)
             self.replay_history(resume, self.opts.get("at"), after=self.behind())
             if undone:
-                self.note("error", text=WENT_ON)
+                self.note("error", text=undone)
             held = None if copy else holder_of(resume)
             if held:
                 # Nothing is started beside it. A terminal's (/terminal, or the person's
@@ -3572,7 +3622,9 @@ class Daemon:
 
     def cut_undone(self, session_id):
         """Looks, at a start, whether a rewind's cut (`at`) still holds, takes it out when
-        it does not, and says whether it was undone. It holds while the conversation's
+        it does not, and gives what the pane is told of it (None: nothing). It holds
+        while Claude Code can end the conversation there (see cut_broken: said, where
+        it cannot) and while the conversation's
         file ends where it ended when the cut was made: Claude Code is told where the
         conversation ends. A file that ends elsewhere was written since. By this slot's
         Claude Code after the cut (a "!" line, a compaction: no turn, which would have
@@ -3584,19 +3636,36 @@ class Daemon:
         it ended before the cut, so what was gone back from is part of it again.
         (A cut kept by a build that did not mark it is believed once more, and marked.)"""
         if not self.opts.get("at"):
-            return False
+            return None
         path = self.transcript(session_id)
-        if self.cut_holds(path):
-            return False
-        was = self.opts["at_end"]
+        why = self.cut_broken(path)
+        if not why:
+            return None
+        was = self.opts.get("at_end")
         self.whole()
-        return went_on_from(path, was)
+        if why == "gone":
+            return CUT_GONE
+        return WENT_ON if went_on_from(path, was) else None
+
+    def cut_broken(self, path):
+        """The rule itself, for whoever reads a conversation back by its cut: None while
+        the cut holds, or why it does not. "moved": the file no longer ends where it
+        ended when the cut was made (not asked of a copy: it is cut where it was cut,
+        whatever the conversation it is made from went on to). "gone": Claude Code does
+        not have the cut's entry among what it picks up from the file's end (see
+        picked_up: an entry from before a compaction; for a copy, also one of a course
+        its original went back from since), or said so itself when it was told to end
+        the conversation there (`not_found`). Told such a cut Claude Code left at
+        once, at every start: the conversation could not be started any more."""
+        at = self.opts.get("at")
+        if not self.opts.get("fork"):
+            ends = ends_at(path)
+            if ends != self.opts.setdefault("at_end", ends):
+                return "moved"
+        return None if at != self.not_found and picked_up(path, at) else "gone"
 
     def cut_holds(self, path):
-        """The rule itself, for whoever reads a conversation back by its cut: the cut
-        holds while the file ends where it ended when the cut was made."""
-        ends = ends_at(path)
-        return ends == self.opts.setdefault("at_end", ends)
+        return self.cut_broken(path) is None
 
     def read_from(self, path):
         """The entry a conversation's file is read back from while its Claude Code runs
@@ -3607,7 +3676,7 @@ class Daemon:
         out. A copy is cut where it was cut, as at a start. The cut itself stays: a
         start takes it out, and says so where the conversation went on elsewhere."""
         at = self.opts.get("at")
-        return at if at and (self.opts.get("fork") or self.cut_holds(path)) else None
+        return at if at and self.cut_holds(path) else None
 
     def running(self):
         return bool(self.proc) and self.proc.poll() is None
@@ -4131,6 +4200,7 @@ class Daemon:
         for raw in iter(err.readline, b""):
             text = raw.decode("utf-8", "replace").rstrip()
             if text:
+                self.not_found = not_found(text) or self.not_found
                 try:
                     self.note("stderr", text=text[:4000])
                 except Exception as e:
@@ -4168,9 +4238,36 @@ class Daemon:
             self.unanswered()
             self.note("exit", code=code, session_id=self.session_id)
             self.loop_ended()
-            self.report("idle" if code == 0 else "error")
+            again = self.cut_refused(proc, code)
+            if not again:
+                self.report("idle" if code == 0 else "error")
             self.say("claude exited with %s" % code)
             self.save()
+            if again:
+                threading.Thread(target=self.uncut, args=(proc,), daemon=True).start()
+
+    def cut_refused(self, proc, code):
+        """Whether the Claude Code that just left did so because it does not have the
+        entry it was told to end the conversation at (see picked_up, which should have
+        found that before the start: this is for where it did not). Its `result` names
+        the error and came before its end; the line on stderr comes by another thread,
+        and is given a moment. Not asked of one the daemon ended itself."""
+        at = self.opts.get("at")
+        if not code or not at or proc is self.shut or self.stopping:
+            return False
+        deadline = time.time() + NOT_FOUND_S
+        while self.not_found != at and time.time() < deadline:
+            time.sleep(0.01)
+        return self.not_found == at
+
+    def uncut(self, proc):
+        """Starts Claude Code again after it refused the cut (see cut_refused): the start
+        finds the cut refused, takes it out, picks the conversation up whole and says
+        so. Once: without the cut nothing is refused. Not when anything else was
+        started meanwhile."""
+        with self.starting:
+            if not self.stopping and proc is self.proc and self.opts.get("at") == self.not_found:
+                self.start_over(self.session_id, reason="cut not found", at=self.opts.get("at"))
 
     def on_message(self, msg):
         """One message of Claude Code's, on the thread that reads them. First what a message
@@ -4387,6 +4484,8 @@ class Daemon:
         # A turn after a rewind: the session's file now ends on the new branch.
         if msg.get("num_turns"):
             self.whole()
+        for error in msg.get("errors") or ():
+            self.not_found = not_found(error) or self.not_found
         # What this turn cost: what the session's cost grew by since the daemon last
         # heard it. Said here, in the line that is kept, and not worked out by
         # whoever reads the log: read back, a turn counted from the turn's end
@@ -4977,9 +5076,16 @@ class Daemon:
             if cmd.get("conversation"):
                 # Looked up before anything changes: files rewound and then "that message
                 # is not in the file" would be half a rewind.
-                parent = parent_of(self.transcript(self.session_id), uuid, found)
+                path = self.transcript(self.session_id)
+                parent = parent_of(path, uuid, found)
                 if parent is False:
                     return {"ok": False, "error": "that message is not in the conversation's file yet"}
+                # …and so is whether Claude Code can end the conversation there at all: one
+                # told to end it at an entry from before a compaction left at once, after
+                # the running one was ended and the files were rewound (see picked_up).
+                # (Before the first message nothing is picked up: a new conversation.)
+                if parent and (parent == self.not_found or not picked_up(path, parent)):
+                    return {"ok": False, "error": NOT_KEPT}
             if cmd.get("dry") or cmd.get("code"):
                 out["files"], error = self.ask({"subtype": "rewind_files", "user_message_id": uuid, "dry_run": bool(cmd.get("dry"))},
                                                30, "the files could not be rewound")

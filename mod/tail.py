@@ -33,7 +33,7 @@ def _alive(d):
 
 
 MAX_SNAPSHOT = 4 * 1024 * 1024  # bytes of one answer: the caller's exec returns at most 8 MiB
-AHEAD = 2 * 1024 * 1024  # how far past two answers a read of the past looks for the ends of messages
+AHEAD = 2 * 1024 * 1024  # how far past two answers a read of the past looks for the ends of messages, at the most
 # What one answer may carry. The caller's exec gives 8 MiB of it and cuts the rest off
 # without a word (tried: 9 MiB written, 8,388,608 arrive, exit 0): the line that was cut
 # was lost to the pane, and the row it was never came.
@@ -105,6 +105,41 @@ def more_behind(path, end):
     return False
 
 
+def begins(f):
+    """Where in the log the conversation it ends with begins: the last whole line that
+    starts it over (a `reset`; the daemon's own start, `bridge`: a resumed session's
+    history follows that), or 0. Looked for from the end, a megabyte at a time: read
+    and split whole to find that line, a log of 31 MB took 0.7 s and 82 MB for each of
+    the two askings of its start."""
+    end = f.seek(0, 2)
+    rest = b""  # the head of the line the megabyte behind this one began in
+    whole = False  # past the half of a line the log may end in: that is no line yet
+    while end > 0:
+        start = max(0, end - (1 << 20))
+        f.seek(start)
+        chunk = f.read(end - start) + rest
+        end = start
+        if not whole:
+            chunk = chunk[:chunk.rfind(b"\n") + 1]
+            if not chunk:
+                continue
+            whole = True
+        # (The first line here may have begun before this megabyte: it waits for the next.)
+        cut = chunk.find(b"\n") + 1 if start else 0
+        below = len(chunk)
+        while True:
+            at = max(chunk.rfind(b'"type":"reset"', cut, below), chunk.rfind(b'"type":"bridge"', cut, below))
+            if at < 0:
+                break
+            line = chunk.rfind(b"\n", 0, at) + 1
+            # (The daemon's own line, as against one that only holds those words.)
+            if b'"k":"b"' in chunk[line:line + 60]:
+                return start + line
+            below = at
+        rest = chunk[:cut]
+    return 0
+
+
 def snapshot_lines(path, most=MAX_SNAPSHOT, place=0):
     """The whole log without what is only needed live: output for a pane that opens, up to
     `most` bytes of it (the line that takes it over that size is the last one).
@@ -133,16 +168,25 @@ def snapshot_lines(path, most=MAX_SNAPSHOT, place=0):
     (the line's own name, the names of the turn's messages) is not held against it."""
     import re
     with open(path, "rb") as f:
+        # From the log's start, what is read begins where the conversation does: a reset
+        # starts it over, and so does the daemon's own start. (From the log's start only:
+        # a pane that reads on has what came before a reset, and the reset's own line
+        # tells it what to do with that.)
+        if not place:
+            place = begins(f)
         f.seek(place)
-        # From a place on the file is read as far ahead as two answers and some: where a
-        # message ends is near its pieces, and one whose end is further off keeps them, as
-        # one that is still being written does. (Read to its end each time, a log of 31 MB
-        # was read through three times over.) A line longer than that is read whole.
-        raw = f.read(most * 2 + AHEAD) if place else f.read()
-        if place and b"\n" not in raw:
+        # The file is read as far ahead as two answers and some (as much again as was
+        # asked for, AHEAD at the most): where a message ends is near its pieces, and one
+        # whose end is further off keeps them, as one that is still being written does.
+        # (Read to its end each time, a log of 31 MB was read through three times over;
+        # and its start was read whole for the quarter megabyte a second asking takes.)
+        # A line longer than that is read whole.
+        raw = f.read(most * 2 + min(AHEAD, most * 2))
+        if b"\n" not in raw:
             raw += f.readline()
     end = raw.rfind(b"\n") + 1
     lines = raw[:end].split(b"\n")
+    del raw
     if lines and not lines[-1]:
         lines.pop()
     # Where each line ends in the file: a snapshot that would be too large for one answer
@@ -152,17 +196,6 @@ def snapshot_lines(path, most=MAX_SNAPSHOT, place=0):
     for line in lines:
         at += len(line) + 1
         ends.append(at)
-    start = 0
-    # (From the log's start only: a pane that reads on has what came before a reset, and
-    # the reset's own line tells it what to do with that.)
-    for i in range(len(lines) - 1, -1, -1) if not place else ():
-        line = lines[i]
-        if b'"k":"b"' in line[:60] and (b'"type":"reset"' in line or b'"type":"bridge"' in line):
-            # A reset starts the conversation over; so does the daemon's own start (a
-            # resumed session's history follows that marker).
-            start = i
-            break
-    lines = lines[start:]
     parent = re.compile(rb'"parent_tool_use_id":("(?:[^"\\]|\\.)*"|null)')
     index = re.compile(rb'"index":(\d+)')
     no_message_from = re.compile(rb'"abandoned_blocks":\{[^{}]*"from_block_index":(\d+)')
@@ -219,12 +252,12 @@ def snapshot_lines(path, most=MAX_SNAPSHOT, place=0):
         if size + len(line) >= ANSWER_MOST:
             if out:
                 # With it the answer would be more than one may carry: it begins the next.
-                return out, place + ends[start + i - 1]
+                return out, place + ends[i - 1]
             line = left_out(line)
         out.append(line)
         size += len(line) + 1
         if size > most:
-            return out, place + ends[start + i]
+            return out, place + ends[i]
     return out, place + end
 
 
@@ -349,14 +382,15 @@ def fast_tail(argv):
                     end = offset + cut
                     if cut > ANSWER_MOST:
                         body = left_out(body[:-1]) + b"\n"  # (that one line: more than an answer carries)
-                if generation(d) != gen:
-                    # The log started over while this was on its way (between the look
-                    # at its number and the read): what was read may be the new log's,
-                    # from a place in the old one. Nothing of it goes out.
-                    flags.append('"rewound":true')
-                    body = b""
-                    start = end = 0
-                    break
+            if generation(d) != gen:
+                # The log started over while this was on its way (between the look at
+                # its number and the read): what was read may be the new log's, from a
+                # place in the old one. (The log's start has a place too: where its
+                # conversation begins, `begins`.) Nothing of it goes out.
+                flags.append('"rewound":true')
+                body = b""
+                start = end = 0
+                break
             if end > offset:
                 if snapshot:
                     flags.append('"snapshot":true')

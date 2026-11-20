@@ -1862,11 +1862,16 @@ export class Asks {
     this.back = null;
     if (!tool || !resultText(tool.result).includes(back.said)) return;
     const c = this.v.composer;
-    const held = () =>
-      c.text() === back.words ? '' : c.text().startsWith(`${back.words}\n`) ? c.text().slice(back.words.length + 1) : null;
-    if (held() === null) return;
+    // What the box holds besides them: '' when they are all of it, what was typed under
+    // them since, or null: they were changed, and are the person's.
+    const besides = () => {
+      const now = c.text();
+      if (now === back.words) return '';
+      return now.startsWith(`${back.words}\n`) ? now.slice(back.words.length + 1) : null;
+    };
+    if (besides() === null) return;
     cx.timer.after(0, cx => {
-      const rest = held();
+      const rest = besides();
       if (rest === null) return;
       if (rest) c.setText(rest, cx);
       else c.clearText(cx);

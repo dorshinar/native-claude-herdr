@@ -439,21 +439,106 @@ export function whyNot(got) {
     : 'the conversation is asleep';
 }
 
-// A command that starts something else in the pane and leaves the conversation it has
-// alone: a new one (/clear, /worktree), another one (/resume), a copy (/fork). With no
-// word on `resume` the daemon goes on with the conversation it has.
-const startsAnother = cmd =>
-  cmd.op === 'restart' && ((cmd.resume ?? true) !== true || cmd.fork === true);
+// -- what a command does where no Claude Code runs -----------------------------------------
+//
+// One table. `route` answers in one word what is done with a command by how the
+// conversation stands, and `Session.send` carries the word out: nothing else decides
+// whether Claude Code is started for a command, and no caller says "start nothing" to be
+// safe (a command that must start nothing has a row that says so).
+// Where a daemon takes commands, each goes to it as it is: this build's, or an older one
+// that is at work. What that one starts is its own to say (bridge.py `woken`, `starts`,
+// and its list of the commands that start: `STARTING`, held against this table by
+// test/route12-table.test.mjs). Anything else is one of these, the cells of a row:
+//   old      a daemon of an earlier build whose Claude Code does not run, left as it
+//            stood (`unwoken`)
+//   old+T    …and the conversation went on in a terminal
+//   none     no daemon: the command found nobody
+//   none+T   …and the conversation is in a terminal
+//   left     …where it went under this very command: the daemon ended for it
+// The words:
+//   send     as it is: whatever answers is the answer, "nobody there" too (`dead`)
+//   replace  this build's daemon is put in the older one's place first, which starts
+//            Claude Code, and the command goes to that. (Sent to the daemon that was
+//            there, it started Claude Code by the older build's rules, and the clock
+//            replaced it at the next rest: another start, the conversation read back
+//            again.)
+//   wake     a daemon is started, which starts Claude Code on the conversation, and the
+//            command goes to that
+//   back     the same for a conversation that went to a terminal, where a second Claude
+//            Code on the same session would write the same file: at the person's own
+//            word only
+//   refuse   a line that says where the conversation is
+//   again    a line that asks for the same again
+// The daemon that is started starts Claude Code by itself: a command that asks for that
+// start and nothing more is done by it, and is not sent on (`done`).
+const STANDS = ['old', 'old+T', 'none', 'none+T', 'left'];
+const row = words => words.split(' ');
+// The person's own word to have the conversation here: his message, the button under a
+// conversation that does not run. (`left`: sent before the hand-over was known here, so
+// not meant to take the conversation back. The next one is.)
+const OWN = row('replace back wake back again');
+// It starts Claude Code on the conversation the pane has (bridge.py `woken`,
+// `start_over`): at his word, which is not a word to take it back from a terminal.
+const STARTS = row('replace send wake refuse refuse');
+// It needs a Claude Code and is no word to start one: a conversation that sleeps is
+// started for it, a daemon that is there is asked as it is.
+const NEEDS = row('send send wake refuse refuse');
+// It leaves the conversation the pane has alone and goes on in another: beside a
+// terminal too. (The daemon itself starts nothing beside a terminal's Claude Code on
+// the same conversation.)
+const OTHER = row('replace replace wake wake wake');
+// A question the person asked for the sake of the thing itself (`Session.ask`): a
+// conversation that sleeps is started for it, one in a terminal is not.
+const ASKS = row('send send wake send send');
+// It starts nothing, wherever it is sent.
+const NEVER = row('send send send send send');
 
-// A command at which a daemon whose Claude Code does not run starts it, at the person's
-// word (bridge.py `woken`, `start_over`): a "!" line, a start asked for by name (the Wake
-// / Restart button, /restart, /clear, /resume), a rewind of the conversation, the answer
-// to the folder's question. (His message says so itself: `takeBack`.)
-const startsClaude = cmd =>
-  cmd.op === 'bash' ||
-  cmd.op === 'restart' ||
-  cmd.op === 'trust' ||
-  (cmd.op === 'rewind' && Boolean(cmd.conversation));
+// A command that goes on in another conversation than the one the pane has: a new one
+// (/clear, /worktree), another one (/resume), a copy (/fork). With no word on `resume`
+// the daemon goes on with the one it has.
+const another = cmd => (cmd.resume ?? true) !== true || cmd.fork === true;
+
+// The row of each command the pane sends, by the daemon's name for it (`op`). `how`:
+// what the one who sends it says of it, which its shape does not:
+//   takeBack  the person's own word to have the conversation here, from a terminal too
+//   wake      (a question) he asked for the thing itself: see `Session.ask`
+export const ROUTES = {
+  user: (_cmd, how) => (how.takeBack ? OWN : NEEDS),
+  bash: () => STARTS,
+  // /clear and /worktree, /resume and /fork, the button, /restart
+  restart: (cmd, how) => (another(cmd) ? OTHER : how.takeBack ? OWN : STARTS),
+  // which files would change, "Go back" in the conversation, the files alone
+  rewind: cmd => (cmd.dry ? NEVER : cmd.conversation ? STARTS : NEEDS),
+  trust: () => STARTS,
+  cd: () => NEEDS,
+  adddir: () => NEEDS,
+  control: (_cmd, how) => (how.wake ? ASKS : NEVER),
+  // Stop and Send now: a conversation that sleeps has nothing to stop, nothing waiting.
+  interrupt: () => NEVER,
+  // The question was asked by a Claude Code that is gone: one started now knows nothing of it.
+  respond: () => NEVER,
+  status: () => NEVER,
+  statusline: () => NEVER,
+  // Nobody is woken to be told that nobody looks, or to be put to sleep.
+  detach: () => NEVER,
+  stop: () => NEVER,
+};
+
+// What is done with `cmd`, in one word. `at`: how the conversation stands for it;
+// `dead`: the command was sent and found no daemon, `ended`: one that ended under it.
+// (A command the table does not know starts nothing.)
+export function route(cmd, how = {}, at = {}) {
+  const terminal = at.handedOff ? '+T' : '';
+  const stands = at.dead
+    ? at.handedOff && at.ended
+      ? 'left'
+      : `none${terminal}`
+    : at.unwoken
+      ? `old${terminal}`
+      : null;
+  if (!stands) return 'send';
+  return (ROUTES[cmd.op]?.(cmd, how) ?? NEVER)[STANDS.indexOf(stands)];
+}
 
 // What `launch` takes for the answer of an `hc run` that is known to have arrived.
 const STARTED = { code: 0, stdout: '', stderr: '' };
@@ -466,11 +551,15 @@ function stillRuns(said) {
   }
 }
 
-// A start asked for and nothing else: the same conversation, nothing about it changed
-// (the Wake / Restart button, /restart). A daemon that has just been started did that.
-const onlyStarts = cmd =>
+// Whether the daemon that was started for `cmd` has done all it asks (`begun`: what the
+// far side said of the start, `Session.ensure`). A start asked for and nothing else: of
+// the conversation the slot has, nothing about it changed (the Wake / Restart button,
+// /restart). Sent on, the daemon ended the Claude Code it had just started and started
+// another.
+const done = (cmd, begun) =>
+  Boolean(begun?.start) &&
   cmd.op === 'restart' &&
-  !startsAnother(cmd) &&
+  !another(cmd) &&
   Object.keys(cmd).every(key => key === 'op' || key === 'resume' || key === 'reason');
 
 // What a slot says of itself when its conversation went on in a terminal (`Session.status`):
@@ -718,9 +807,7 @@ export class Session extends Deadlines {
   // reload and for every other pane of the conversation).
   // False while Claude Code still runs here; throws where it could not be asked to end.
   async handOff() {
-    const reply = await this.send({ op: 'stop', wait: true, handoff: 'terminal' }, 30000, {
-      revive: false,
-    });
+    const reply = await this.send({ op: 'stop', wait: true, handoff: 'terminal' }, 30000);
     // A daemon of an earlier build only says that it will stop (no `gone`), and ends
     // within seconds: the slot is asked until it has. It noted nothing of a terminal.
     const old = !reply.dead && !reply.recorded && reply.gone === undefined;
@@ -734,14 +821,27 @@ export class Session extends Deadlines {
   }
 
   // The conversation is started here again, from its sleep or from a terminal: the one
-  // way. (Who may: `send`, which lets only the person's own message take one back from a
-  // terminal, and the button under a conversation that is not running.) The store hears
-  // it in a line of the pane's own; the daemon's first lines say the same when they come.
+  // way. (Who may: `send`, by the table's word for the command (`route`), and the button
+  // under a conversation that is not running, `wakeHere`.) The store hears it in a line
+  // of the pane's own; the daemon's first lines say the same when they come.
   async takeBack() {
     apply(this.state, { k: 'b', t: Date.now(), d: { type: 'taken_back' } });
     const reply = await this.ensure({ wake: true });
     this.wake?.();
     return reply; // (what the far side said: whether a daemon was started)
+  }
+
+  // The button under a conversation that does not run ("Wake", "Restart", "Continue
+  // here"): the person's word to have it here again, from a terminal too. A daemon that
+  // reads on is asked to start Claude Code: after its end, or beside a terminal's (it
+  // says whether that one still runs). With none being read, one is started, and that is
+  // all: a daemon that is there after all (another pane woke the conversation) is read
+  // on, and not told to start Claude Code again.
+  wakeHere() {
+    const read = this.link === 'live' && (this.state.run.state === 'exited' || this.handedOff);
+    return read
+      ? this.send({ op: 'restart', resume: true, reason: 'wake' }, 60000, { takeBack: true })
+      : this.takeBack();
   }
 
   // A daemon started from here a moment ago: it may not have written its pid, or its
@@ -837,7 +937,7 @@ export class Session extends Deadlines {
   // Whether the daemon that was found stopped answers again, or is gone: asked of the
   // daemon itself, which starts nothing.
   async thawed() {
-    const reply = await this.send({ op: 'status' }, 4000, { revive: false }).catch(() => null);
+    const reply = await this.send({ op: 'status' }, 4000).catch(() => null);
     if (!reply?.ok && !reply?.dead) return false;
     this.frozen = null;
     return true;
@@ -1370,33 +1470,33 @@ export class Session extends Deadlines {
     );
   }
 
-  // One command for the daemon; restarts a daemon that is gone, once.
-  // `revive: false`: a daemon that is gone stays gone (the reply says `dead`).
-  // `takeBack`: this may start a conversation here again after it went to a terminal,
-  // where a second Claude Code on the same session would write the same file: only the
-  // person's own message is sent so (the "Continue here" button calls `takeBack` itself).
-  async send(cmd, timeout = 30000, { revive = true, takeBack = false } = {}) {
+  // One command for the daemon. What is done with it where no Claude Code runs is the
+  // table's to say (`route`), in one word, by what the command is, what its sender says
+  // of it (`how`, see `ROUTES`) and how the conversation stands: before it is sent, and
+  // once more when it found no daemon. A daemon is started for one command once.
+  async send(cmd, timeout = 30000, how = {}) {
     // A pane that shows a recorded log has nobody to send to.
     if (this.recorded) return { ok: true, recorded: true };
     const once = (ms, waitSock = 0) =>
       this.guard(sendTo(this.machine, this.slot, cmd, { timeout: ms, waitSock }), ms + 6000, 'sending');
-    // A daemon of an earlier build whose Claude Code does not run was left as it stood
-    // (`ensure`). The person's own message has this build's daemon put in its place
-    // first, which starts Claude Code and takes the message. So has whatever else
-    // starts Claude Code at his word (`startsClaude`): sent to the daemon that was
-    // there, it started Claude Code by the older build's rules, and the clock replaced
-    // it at the next rest, with another start and the conversation read back again.
-    // Not for a conversation that went to a terminal: only his message takes that
-    // back, or what leaves it alone. (What starts nothing goes to the daemon that is
-    // there.)
-    const fresh =
-      this.unwoken &&
-      (takeBack || (startsClaude(cmd) && (!this.handedOff || startsAnother(cmd))));
-    const woke = fresh ? await this.takeBack() : null;
-    // The daemon just started has started Claude Code on the conversation: told to
-    // start it again it ended that one, and read the conversation back a second time.
-    if (woke?.start && onlyStarts(cmd)) return { ok: true };
-    let reply = await (fresh ? once(timeout + 20000, 20) : once(timeout));
+    const word = at =>
+      route(cmd, how, { unwoken: this.unwoken, handedOff: this.handedOff, ...at });
+    // A word that is not `send`, carried out: the command's answer, or the line that
+    // says why it was not sent.
+    const carry = async said => {
+      if (said === 'refuse') throw new Error(whyNot({ handedOff: true }));
+      // (The person's own word, which met the hand-over: the same one does it.)
+      if (said === 'again')
+        throw new Error(
+          `this conversation just went to a terminal: send that again to bring it back (${QUIT_THERE})`
+        );
+      // `replace`, `wake`, `back`: a daemon is started, and the command waits for its
+      // socket. (One that starts Claude Code as the command asks has done it.)
+      const begun = await this.takeBack();
+      return done(cmd, begun) ? { ok: true } : once(timeout + 20000, 20);
+    };
+    const first = word({});
+    let reply = await (first === 'send' ? once(timeout) : carry(first));
     // A daemon that is ending takes nothing that would start Claude Code, and says so.
     // Once it is gone the same command starts a new one: it is sent again from here,
     // once, instead of being left to the person.
@@ -1408,23 +1508,11 @@ export class Session extends Deadlines {
       ended = true;
       reply = await once(timeout);
     }
-    if (reply.dead && !revive) return reply;
-    // (`ended`: sent before the hand-over was known here, so not meant to take the
-    // conversation back, whatever it was sent as. The next message is.)
-    // What leaves that conversation alone starts here all the same: the daemon itself
-    // starts nothing beside a terminal's Claude Code on the same conversation.
-    if (reply.dead && this.handedOff && !startsAnother(cmd) && (!takeBack || ended))
-      throw new Error(
-        // (The person's own message, which met the hand-over: the same one does it.)
-        takeBack
-          ? `this conversation just went to a terminal: send that again to bring it back (${QUIT_THERE})`
-          : whyNot({ handedOff: true })
-      );
     if (reply.dead) {
-      const begun = await this.takeBack();
-      // (As above: the daemon that was started for it has started Claude Code.)
-      if (begun?.start && onlyStarts(cmd)) return { ok: true };
-      reply = await once(timeout + 20000, 20);
+      const then = word({ dead: true, ended });
+      // (Nobody is there, and nobody is started for it: that is the answer.)
+      if (then === 'send') return reply;
+      reply = await carry(then);
     }
     if (reply.ok === false)
       throw new Error(reply.error ?? 'Claude Code refused it');
@@ -1576,9 +1664,7 @@ export class Session extends Deadlines {
     const began = Date.now();
     let reply;
     try {
-      reply = await this.send(cmd, (wait + 30) * 1000, {
-        revive: wake && !this.handedOff,
-      });
+      reply = await this.send(cmd, (wait + 30) * 1000, { wake });
     } catch (e) {
       return { error: String(e?.message ?? e) };
     }
@@ -1622,9 +1708,7 @@ export class Session extends Deadlines {
   // An answer to a card. It never starts anything: the question was asked by a Claude
   // Code that is gone, and one started now would not know of it.
   async respond(requestId, response) {
-    const reply = await this.send({ op: 'respond', request_id: requestId, response }, 30000, {
-      revive: false,
-    });
+    const reply = await this.send({ op: 'respond', request_id: requestId, response }, 30000);
     if (reply.dead) throw new Error('the request is gone: Claude Code is not running any more');
     return reply;
   }
@@ -1632,13 +1716,11 @@ export class Session extends Deadlines {
   // Stop. A conversation that sleeps has nothing to stop (the reply says `dead`), and is
   // not started to be told so.
   interrupt(cancelQueued = true) {
-    return this.send({ op: 'interrupt', cancel_queued: cancelQueued }, 30000, { revive: false });
+    return this.send({ op: 'interrupt', cancel_queued: cancelQueued }, 30000);
   }
 
-  // `how.takeBack`: the person asks for the conversation here again, from a terminal too
-  // ("Continue here"): see `send`.
-  restart(options, how = {}) {
-    return this.send({ op: 'restart', ...options }, 60000, how);
+  restart(options) {
+    return this.send({ op: 'restart', ...options }, 60000);
   }
 
   close() {

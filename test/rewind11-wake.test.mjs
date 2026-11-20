@@ -41,69 +41,10 @@ const asked = far =>
       : `${a.op}${a.waitSock ? ' (waits for the socket)' : ''}`
   );
 
-// A session over a daemon of an earlier build that the far side left as it was.
-async function leftAsleep() {
-  const far = farSide({ bridge: { ensure: answer } });
-  const s = new Session({ slot: 't', cwd: '/w' });
-  s.link = 'live';
-  await s.ensure();
-  assert.deepEqual([s.stale, s.unwoken], [true, true]);
-  far.asked.length = 0;
-  return { far, s };
-}
-
-test('what starts Claude Code at his word has this build’s daemon started first, and waits for its socket', async () => {
-  const starts = [
-    ['a "!" line', s => s.shell('!ls'), 'bash'],
-    [
-      '/restart with another model',
-      s => s.restart({ resume: true, reason: 'restart', model: 'haiku' }),
-      'restart',
-    ],
-    ['/clear', s => s.restart({ resume: false, reason: 'clear' }), 'restart'],
-    [
-      '"Go back" in the conversation',
-      s => s.send({ op: 'rewind', uuid: 'u1', conversation: true }),
-      'rewind',
-    ],
-    [
-      'the answer to the folder’s question',
-      s => s.send({ op: 'trust', cwd: '/w' }),
-      'trust',
-    ],
-  ];
-  for (const [name, start, op] of starts) {
-    const { far, s } = await leftAsleep();
-    await start(s);
-    assert.deepEqual(
-      asked(far),
-      ['ensure --wake', `${op} (waits for the socket)`],
-      name
-    );
-    assert.equal(far.hc.filter(args => args[0] === 'run').length, 1, name);
-    assert.deepEqual([s.stale, s.unwoken], [false, false], name);
-    // The next one goes straight to the daemon that is there.
-    far.asked.length = 0;
-    await start(s);
-    assert.deepEqual(asked(far), [op], name);
-  }
-});
-
-test('a start asked for and nothing else (the Wake / Restart button, /restart) is the daemon’s own start: Claude Code is started once', async () => {
-  // (Sent on, the daemon ended the Claude Code it had just started and read the
-  // conversation back a second time: seen in the sandbox.)
-  for (const reason of ['wake', 'restart']) {
-    const { far, s } = await leftAsleep();
-    assert.deepEqual(await s.restart({ resume: true, reason }), { ok: true }, reason);
-    assert.deepEqual(asked(far), ['ensure --wake'], reason);
-    assert.equal(far.hc.filter(args => args[0] === 'run').length, 1, reason);
-    assert.deepEqual([s.stale, s.unwoken], [false, false], reason);
-    // Asked again of the daemon that is there now, it is a restart.
-    far.asked.length = 0;
-    await s.restart({ resume: true, reason });
-    assert.deepEqual(asked(far), ['restart'], reason);
-  }
-  // A daemon the far side leaves in place all the same (it woke meanwhile) is asked.
+// (Which command has the daemon replaced first, which is done by the start itself, which
+// goes to the daemon that is there, and what a conversation in a terminal is not taken back
+// by: test/route12-table.test.mjs, the cells under "old" and "old+T".)
+test('a daemon the far side leaves in place all the same (it woke meanwhile) is asked for the restart', async () => {
   const far = farSide({
     bridge: {
       ensure: args =>
@@ -119,40 +60,6 @@ test('a start asked for and nothing else (the Wake / Restart button, /restart) i
     asked(far).map(a => a.split(' ')[0]),
     ['ensure', 'restart']
   );
-});
-
-test('what starts nothing goes to the daemon that is there, as before', async () => {
-  const { far, s } = await leftAsleep();
-  await s.send({ op: 'status' }, 4000, { revive: false });
-  await s.send({ op: 'rewind', uuid: 'u1', dry: true }, 45000, {
-    revive: false,
-  });
-  await s.send({ op: 'rewind', uuid: 'u1', code: true, conversation: false });
-  await s.interrupt();
-  await s.ask({ subtype: 'get_context_usage' });
-  assert.deepEqual(asked(far), [
-    'status',
-    'rewind',
-    'rewind',
-    'interrupt',
-    'control',
-  ]);
-  assert.deepEqual([far.hc.length, s.unwoken], [0, true]);
-});
-
-test('a conversation that went to a terminal is not taken back by them: only by his message', async () => {
-  const { far, s } = await leftAsleep();
-  s.wentToTerminal();
-  await s.shell('!ls');
-  await s.restart({ resume: true, reason: 'restart' });
-  assert.deepEqual(asked(far), ['bash', 'restart']);
-  assert.deepEqual([far.hc.length, s.unwoken, s.handedOff], [0, true, true]);
-  // What leaves that conversation alone starts here all the same, in this build's daemon.
-  await s.restart({ resume: false, reason: 'clear' });
-  assert.deepEqual(asked(far).slice(2), [
-    'ensure --wake',
-    'restart (waits for the socket)',
-  ]);
 });
 
 test('the button under a conversation whose Claude Code stopped does it', async () => {

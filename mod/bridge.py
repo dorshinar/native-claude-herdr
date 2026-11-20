@@ -2957,6 +2957,12 @@ NOT_FOUND_S = 0.5  # the stderr of a Claude Code that left is given this long to
 
 # What is answered to a command that would start Claude Code while its daemon is ending.
 GOING = "this conversation is being put to sleep: send that again"
+# The commands that end or start Claude Code, or run a command of the person's: what a
+# daemon that is ending answers GOING to (see Daemon.handle; a message, `user`, comes to
+# the same answer by its own door: woken). The pane's table of what it does with each
+# command where no Claude Code runs has the same ones start it (transport.js `ROUTES`;
+# test/route12-table.test.mjs holds the two against each other).
+STARTING = ("bash", "restart", "rewind", "trust")
 SENDS_NOW = "interrupt_send_now_v1"  # system/init's word for: this Claude Code takes `interrupt` with send_now
 # What is answered when Claude Code was asked for a command and said nothing in time.
 NO_ANSWER = "no answer from Claude Code"
@@ -5113,7 +5119,7 @@ class Daemon:
         # up (a look-up may wait for the shell's answer, a rewind asks Claude Code for
         # the files first); `starts` says the same to a message, and to whatever waited
         # out a start while the stop came.
-        going = self.going() if op in ("bash", "restart", "rewind", "trust") else None
+        going = self.going() if op in STARTING else None
         if going:
             return going
         if op == "bash":

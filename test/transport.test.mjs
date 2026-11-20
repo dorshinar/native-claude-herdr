@@ -104,9 +104,9 @@ test('a pane told to resume a conversation asks first: the prop counts only whil
   }
 });
 
-test('revive: false leaves a dead daemon dead', async () => {
+test('what starts nothing leaves a dead daemon dead', async () => {
   const calls = farSide({ status: {}, send: DEAD });
-  const reply = await session().send({ op: 'statusline' }, 1000, { revive: false });
+  const reply = await session().send({ op: 'statusline' }, 1000);
   assert.equal(reply.dead, true);
   assert.ok(!calls.includes('ensure'), calls.join(','));
 });
@@ -123,7 +123,7 @@ test('a conversation handed to a terminal is started here only by a message', as
   const calls = farSide({ status: {}, send: DEAD });
   const s = session();
   s.wentToTerminal();
-  await assert.rejects(() => s.send({ op: 'control' }, 1000), /in a terminal/);
+  await assert.rejects(() => s.send({ op: 'cd' }, 1000), /in a terminal/);
   assert.ok(!calls.includes('ensure'));
   let n = 0;
   farSide({ status: {}, send: () => ((n += 1) === 1 ? DEAD : { ok: true }) });

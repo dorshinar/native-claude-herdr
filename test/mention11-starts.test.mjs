@@ -35,22 +35,8 @@ const asked = far =>
   );
 const runs = far => far.hc.filter(args => args[0] === 'run').length;
 
-test('6Q5 a start asked for and nothing else, with no daemon there: the daemon that is started did it, Claude Code starts once', async () => {
-  for (const reason of ['wake', 'restart']) {
-    const far = farSide({ daemon: 'dead', bridge: { ensure: START } });
-    const s = new Session({ slot: 't', cwd: '/w' });
-    s.link = 'live';
-    assert.deepEqual(await s.restart({ resume: true, reason }), { ok: true }, reason);
-    assert.deepEqual(asked(far), ['restart', 'ensure --wake'], reason);
-    assert.equal(runs(far), 1, reason);
-  }
-  // What asks for more than a start is sent to the daemon that was started.
-  const far = farSide({ daemon: 'dead', bridge: { ensure: START } });
-  const s = new Session({ slot: 't', cwd: '/w' });
-  s.link = 'live';
-  await s.restart({ resume: true, reason: 'restart', model: 'haiku' });
-  assert.deepEqual(asked(far), ['restart', 'ensure --wake', 'restart (waits for the socket)']);
-  // And a daemon that was there after all (the far side started none) is asked.
+// (The cells themselves, "none" for 6Q5 and "old+T" for 6Q6: test/route12-table.test.mjs.)
+test('6Q5 a daemon that was there after all (the far side started none) is asked for the restart', async () => {
   const there = farSide({
     daemon: 'starting',
     bridge: { ensure: { started: false, starting: true, meta: {} } },
@@ -61,33 +47,7 @@ test('6Q5 a start asked for and nothing else, with no daemon there: the daemon t
   assert.deepEqual(asked(there), ['restart', 'ensure --wake', 'restart (waits for the socket)']);
 });
 
-// A session over a daemon of an earlier build, left as it was, whose conversation went on
-// in a terminal.
-async function inTerminal() {
-  const far = farSide({ bridge: { ensure: args => (args.includes('--wake') ? START : ASLEEP) } });
-  const s = new Session({ slot: 't', cwd: '/w' });
-  s.link = 'live';
-  await s.ensure();
-  s.wentToTerminal();
-  assert.deepEqual([s.stale, s.unwoken, s.handedOff], [true, true, true]);
-  far.asked.length = 0;
-  return { far, s };
-}
-
-test('6Q6 a start that takes the conversation back from a terminal has this build’s daemon put in place first', async () => {
-  const { far, s } = await inTerminal();
-  assert.deepEqual(await s.restart({ resume: true, reason: 'wake' }, { takeBack: true }), { ok: true });
-  assert.deepEqual(asked(far), ['ensure --wake']);
-  assert.equal(runs(far), 1);
-  assert.deepEqual([s.stale, s.unwoken, s.handedOff], [false, false, false]);
-  // One that does not say so leaves the terminal's conversation alone, as before.
-  const other = await inTerminal();
-  await other.s.restart({ resume: true, reason: 'restart' });
-  assert.deepEqual(asked(other.far), ['restart']);
-  assert.deepEqual([runs(other.far), other.s.handedOff], [0, true]);
-});
-
-test('6Q6 "Continue here" over such a daemon: one start, by this build’s daemon', async () => {
+test('6Q6 "Continue here" over a daemon of an earlier build: one start, by this build’s daemon', async () => {
   const far = farSide({ bridge: { ensure: args => (args.includes('--wake') ? START : ASLEEP) } });
   const { v, cx } = await realPane();
   logged(v, cx, 'b', { type: 'bridge' });

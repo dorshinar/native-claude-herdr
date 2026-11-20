@@ -1108,8 +1108,8 @@ test('a daemon told to stop, or told that nobody looks, does not wake the readin
   });
   await until('it sleeps', () => s.link === 'stopped');
   far.daemon = 'live';
-  await s.send({ op: 'stop' }, 1000, { revive: false });
-  await s.send({ op: 'detach' }, 1000, { revive: false });
+  await s.send({ op: 'stop' }, 1000);
+  await s.send({ op: 'detach' }, 1000);
   await settled();
   assert.equal(s.link, 'stopped');
   assert.deepEqual(open, []);

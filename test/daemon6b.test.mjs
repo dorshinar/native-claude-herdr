@@ -155,7 +155,7 @@ test("an answer of the sender's that cannot be read is said in the pane's words"
   farSide();
   globalThis.__exec = async () => ({ code: 0, stdout: 'Traceback (most recent call last)', stderr: '' });
   const s = new Session({ slot: 't', machine: null, cwd: '/w' });
-  await assert.rejects(() => s.send({ op: 'status' }, 1000, { revive: false }), {
+  await assert.rejects(() => s.send({ op: 'status' }, 1000), {
     message: "the pane's helper answered something unexpected: Traceback (most recent call last)",
   });
 });

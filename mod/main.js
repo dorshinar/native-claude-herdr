@@ -655,7 +655,7 @@ export default class MyClaude extends View {
     const gone = this.agent.close(cx);
     try {
       // Never wake a daemon just to tell it nobody is looking.
-      await this.session.send({ op: 'detach' }, 2000, { revive: false });
+      await this.session.send({ op: 'detach' }, 2000);
     } catch {
       // The daemon stops itself when nobody reads its log.
     }
@@ -1014,7 +1014,7 @@ export default class MyClaude extends View {
       permission_mode: s.session.mode ?? undefined,
     };
     // Never wakes a sleeping conversation: its last status line is in the log already.
-    this.session.send({ op: 'statusline', input }, 15000, { revive: false }).catch(() => {});
+    this.session.send({ op: 'statusline', input }, 15000).catch(() => {});
   }
 
   // Herdr knows the status of agents in terminals, not of a mod pane. So that a sidebar
@@ -2479,7 +2479,6 @@ export default class MyClaude extends View {
   // Claude Code is not running: why, and a way back.
   stoppedNote(t) {
     const s = this.session.state;
-    const exited = s.run.state === 'exited';
     if (standsAs(this.session) === 'offline' && s.items.length)
       return v_flex()
         .id(`${this.key}-offline`)
@@ -2526,7 +2525,6 @@ export default class MyClaude extends View {
     // take-back while the terminal's Claude Code still runs leaves a daemon that starts
     // none beside it and lives on: its log is read, nothing in it ended, and the line
     // over the box was all that said why no message went.
-    const handedOff = this.session.handedOff;
     if (!['terminal', 'failed', 'cut', 'asleep'].includes(stands)) return null;
     const code = s.run.exit?.code;
     // (Of the two ways to fail, the one with an exit code has last words and a Restart.)
@@ -2581,18 +2579,7 @@ export default class MyClaude extends View {
               .hover(st => st.bg(t.hover))
               .on_click((_e, cx) =>
                 cx.spawn(async cx =>
-                  this.attempt('Could not start', async () => {
-                    // A daemon that reads on is asked to start Claude Code: after its
-                    // end, or beside a terminal's (it says whether that one still
-                    // runs). With no daemon, one is started. (His word to take the
-                    // conversation back: a daemon of an earlier build is replaced first.)
-                    if ((exited || handedOff) && this.session.link === 'live')
-                      await this.session.restart(
-                        { resume: true, reason: 'wake' },
-                        { takeBack: true }
-                      );
-                    else await this.session.takeBack();
-                  }, cx)
+                  this.attempt('Could not start', () => this.session.wakeHere(), cx)
                 )
               )
               .child(

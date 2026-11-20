@@ -8,12 +8,14 @@
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
 import { settled } from './stubs/pane.mjs';
 
-const { Session } = await import('../mod/transport.js');
+const { Session, route, ROUTES } = await import('../mod/transport.js');
 const { apply } = await import('../mod/store.js');
 
 // How a conversation stands, for a command that is about to be sent:
@@ -74,7 +76,7 @@ const COMMANDS = {
     s => s.restart({ resume: true, reason: 'restart', model: 'haiku' }),
   ],
   // the button under a conversation that does not run (main.js `stoppedNote`)
-  'Wake!': ['restart', OWN, s => button(s)],
+  'Wake!': ['restart', OWN, s => s.wakeHere()],
   '/clear': [
     'restart',
     ELSE,
@@ -128,8 +130,7 @@ const COMMANDS = {
   'which files would go back': [
     'rewind',
     NEVER,
-    s =>
-      s.send({ op: 'rewind', uuid: 'u', dry: true }, 45000, { revive: false }),
+    s => s.send({ op: 'rewind', uuid: 'u', dry: true }, 45000),
   ],
   'Trust this folder': [
     'trust',
@@ -173,34 +174,25 @@ const COMMANDS = {
   'nobody looks': [
     'detach',
     NEVER,
-    s => s.send({ op: 'detach' }, 2000, { revive: false }),
+    s => s.send({ op: 'detach' }, 2000),
   ],
   'the status line': [
     'statusline',
     NEVER,
-    s => s.send({ op: 'statusline', input: {} }, 15000, { revive: false }),
+    s => s.send({ op: 'statusline', input: {} }, 15000),
   ],
   '/exit': [
     'stop',
     NEVER,
-    s => s.send({ op: 'stop' }, 30000, { revive: false }),
+    s => s.send({ op: 'stop' }, 30000),
   ],
   // (`handOff`, without what it does about the answer)
   '/terminal': [
     'stop',
     NEVER,
-    s =>
-      s.send({ op: 'stop', wait: true, handoff: 'terminal' }, 30000, {
-        revive: false,
-      }),
+    s => s.send({ op: 'stop', wait: true, handoff: 'terminal' }, 30000),
   ],
 };
-
-// The button, as the pane presses it.
-const button = s =>
-  (s.state.run.state === 'exited' || s.handedOff) && s.link === 'live'
-    ? s.restart({ resume: true, reason: 'wake' }, { takeBack: true })
-    : s.takeBack();
 
 const ASLEEP = {
   started: false,
@@ -279,6 +271,13 @@ const asked = far =>
 // One command sent where the conversation stands so: what was asked, and what came of it.
 async function sent(state, op, send) {
   const { far, s } = await standing(state, op);
+  // What the command is, as `send` was handed it: [cmd, how].
+  let handed = null;
+  const real = s.send.bind(s);
+  s.send = (cmd, timeout, how) => {
+    handed = [cmd, how ?? {}];
+    return real(cmd, timeout, how);
+  };
   let came = null;
   send(s).then(
     value => (came = { value }),
@@ -294,6 +293,7 @@ async function sent(state, op, send) {
     asked: asked(far),
     runs: far.hc.filter(args => args[0] === 'run').length,
     came,
+    handed,
     s,
   };
 }
@@ -338,6 +338,16 @@ for (const [at, state] of STATES.entries())
       const knows = name === 'Wake!' && got.s.link !== 'live';
       const expected = asks(word, state, op, name.endsWith('!'), knows);
       assert.deepEqual(got.asked, expected, where);
+      // The table's own word for it. (A daemon that ends under the command: asked
+      // again once it is gone.)
+      const [daemon, terminal] = state.split('+');
+      const stands = {
+        unwoken: daemon === 'old',
+        handedOff: Boolean(terminal),
+        dead: daemon === 'none' || daemon === 'gone',
+        ended: daemon === 'gone',
+      };
+      if (!knows) assert.equal(route(...got.handed, stands), word, where);
       const starts = ['replace', 'wake', 'back'].includes(word);
       assert.equal(got.runs, starts ? 1 : 0, `${where}: daemons started`);
       if (word === 'refuse')
@@ -354,12 +364,16 @@ for (const [at, state] of STATES.entries())
         assert.equal(got.s.handedOff, true, `${where}: still in its terminal`);
       if (word === 'back')
         assert.equal(got.s.handedOff, false, `${where}: taken back`);
+      // The older daemon is gone once another was started in its place: the next
+      // command goes to the one that is there. What starts nothing leaves it.
+      if (state.startsWith('old'))
+        assert.equal(got.s.unwoken, !starts, `${where}: the older daemon`);
     }
   });
 
 test('the button under a conversation nobody reads starts it, and sends nothing', async () => {
   for (const state of ['none', 'none+T']) {
-    const got = await sent(state, 'restart', button);
+    const got = await sent(state, 'restart', s => s.wakeHere());
     assert.deepEqual(
       [got.asked, got.runs, got.s.handedOff],
       [['ensure --wake'], 1, false],
@@ -373,6 +387,53 @@ test('the button under a conversation nobody reads starts it, and sends nothing'
   });
   const s = new Session({ slot: 't', cwd: '/w' });
   s.link = 'stopped';
-  await button(s);
+  await s.wakeHere();
   assert.deepEqual(asked(far), ['ensure --wake']);
+});
+
+// -- the table against the pane's callers and against the daemon ----------------------------------
+
+// The daemon's own commands (bridge.py `Daemon.handle`), and those it will not take while
+// it ends because they would start Claude Code (`STARTING`; a message says the same by
+// its own door).
+const daemon = JSON.parse(
+  execFileSync(
+    'python3',
+    [
+      '-c',
+      `import inspect, json, re, sys
+sys.path.insert(0, sys.argv[1])
+import bridge
+print(json.dumps({"ops": sorted(set(re.findall(r'op == "([a-z_]+)"', inspect.getsource(bridge.Daemon.handle)))), "starting": sorted(bridge.STARTING + ("user",))}))`,
+      new URL('../mod/', import.meta.url).pathname,
+    ],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+  )
+);
+
+test('every command the daemon takes, and every one the pane sends, has its row', () => {
+  const rows = Object.keys(ROUTES).sort();
+  assert.deepEqual(rows, daemon.ops);
+  // What the pane's code sends: `op: '<name>'` wherever it stands in mod/.
+  const sends = new Set();
+  const mod = new URL('../mod/', import.meta.url);
+  for (const name of fs.readdirSync(mod).filter(name => name.endsWith('.js')))
+    for (const found of fs.readFileSync(new URL(name, mod), 'utf8').matchAll(/\bop: '([a-z_]+)'/g))
+      sends.add(found[1]);
+  assert.deepEqual([...sends].sort(), rows);
+  // …and every row is tried above, as the pane sends it.
+  assert.deepEqual([...new Set(Object.values(COMMANDS).map(([op]) => op))].sort(), rows);
+  // A command nobody gave a row starts nothing.
+  for (const at of [{ unwoken: true }, { dead: true }, { dead: true, handedOff: true }])
+    assert.equal(route({ op: 'something new' }, {}, at), 'send');
+});
+
+test('what starts Claude Code for the daemon has this build’s daemon put in place first: one list on both sides', () => {
+  // A command starts Claude Code at the person's word where the table has an older
+  // daemon replaced for it.
+  const starting = new Set();
+  const old = STATES.indexOf('old');
+  for (const [op, row] of Object.values(COMMANDS))
+    if (row.split(' ')[old] !== 'send') starting.add(op);
+  assert.deepEqual([...starting].sort(), daemon.starting);
 });

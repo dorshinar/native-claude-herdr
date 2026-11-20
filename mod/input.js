@@ -86,9 +86,11 @@ export function foldersNamed(items, typed, limit = 40) {
 
 // A blank as Claude Code's scan of a message has it: JavaScript's \s, spelled out (the
 // daemon has the same list, bridge.py `BLANK`: Python's own \s lacks U+FEFF).
-export const BLANK = /[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
+const BLANKS = '\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff';
+export const BLANK = new RegExp(`[${BLANKS}]`);
 // An "@" where Claude Code begins a name: after a blank, or after one of four marks.
-const BEGINS = /[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff\u3002\u3001\uff1f\uff01]@/;
+// (Both from the one list: a blank missing from this one alone would be a second file.)
+const BEGINS = new RegExp(`[${BLANKS}\\u3002\\u3001\\uff1f\\uff01]@`);
 
 // Why a file's name cannot be written into a message as a mention that Claude Code reads
 // as that file and nothing else ("a … in its name"), or null when it can. Claude Code

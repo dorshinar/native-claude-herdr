@@ -20,6 +20,7 @@ export function createState() {
     queue: [], // messages sent while Claude works, not started yet
     asks: [], // prompts Claude is blocked on: permission, question, plan
     askTools: new Map(), // ask id → the tool call it is about
+    answered: new Map(), // ask id → when its answer was said here, until the log says when (`closeAsk`)
     // The asks Claude Code still waits on, as the log says: an answer given in the pane
     // takes the card away at once, its echo in the log takes the id out of here.
     waiting: new Set(),
@@ -2091,6 +2092,7 @@ export function dropAsk(state, id, why, at) {
   const toolId = state.askTools.get(id);
   const tool = toolId ? state.tools.get(toolId) : null;
   if (tool && tool.state === 'asking') {
+    state.answered.set(id, at);
     tool.state = why === 'allow' ? 'running' : 'pending';
     if (why === 'allow') tool.startedAt = at || tool.startedAt || null;
     touch(tool);
@@ -2103,9 +2105,25 @@ export function dropAsk(state, id, why, at) {
 }
 
 // The log itself closed an ask: its answer was echoed, or Claude Code took it back.
+// The pane's own answer came first and started the clock of the call (after a "no", of
+// the calls that waited behind it) by the pane's time; a call's end is told by the log,
+// in the time of Claude's machine, and the two clocks may be minutes apart (an approved
+// call "took" that much more). The log's copy of the answer says when it came by the
+// clock the end is told by: what the answer started counts from there.
 function closeAsk(state, id, why, at) {
   state.waiting.delete(id);
   dropAsk(state, id, why, at);
+  const said = state.answered.get(id);
+  state.answered.delete(id);
+  const tool = state.tools.get(state.askTools.get(id));
+  if (!tool || !said || !at || said === at) return;
+  const rows = (tool.parent ? state.tools.get(tool.parent)?.children : state.items) ?? [];
+  for (let i = Math.max(0, rows.lastIndexOf(tool)); i < rows.length; i += 1) {
+    const row = rows[i];
+    if (row.kind !== 'tool' || row.startedAt !== said || row.result) continue;
+    row.startedAt = at;
+    touch(row);
+  }
 }
 
 // The pane's answer did not get through: the ask is open again, and true. Not when the log

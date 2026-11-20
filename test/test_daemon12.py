@@ -36,13 +36,17 @@ class Rewound(unittest.TestCase):
     ("Go back"): Claude Code runs on it cut at `a1`, and the cut is kept until a turn
     is said after it."""
 
-    def rewound(self, slot, **how):
+    def two_turns(self, slot):
         cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
         self.sid = "sess-%s-%d" % (slot, os.getpid())
         self.path = tb.transcript(self.sid, cwd, [tb.said_by("user", "u1", None, "first"), tb.said_by("assistant", "a1", "u1", "answer one"),
                                                   tb.said_by("user", "u2", "a1", "second"), tb.said_by("assistant", "a2", "u2", "answer two")])
         d = tb.a_daemon(slot, cwd=cwd, resume=self.sid)
         d.spawn(d.session_id)
+        return d
+
+    def rewound(self, slot, **how):
+        d = self.two_turns(slot)
         self.assertEqual(d.handle(dict({"op": "rewind", "uuid": "u2", "conversation": True}, **how)), {"ok": True, "text": "second"})
         self.assertEqual((cut_of(d), kept(d)), ((self.sid, "a1", bool(how.get("fork"))), ("a1", "a2")))
         return d
@@ -481,6 +485,35 @@ class ALogThatEndsInHalfALine(unittest.TestCase):
         with mock.patch.object(tb.tail, "open", opened, create=True), mock.patch.object(tb.tail, "IDLE_NAP", 0.01):
             self.timed("d12d6g", str(len(self.ONE)), "--wait", "0.3")
         self.assertEqual(len(reads), 1)
+
+
+class WhatAClaudeCodeStillSaysAfterTheDaemonGaveUpWaiting(Rewound):
+    """7D's "not reached": Claude Code's last words are waited for three seconds when it
+    is ended. Where they do not end by then (a child of it holds its output open), the
+    thread that reads it lived on beside the next Claude Code's, and whatever it read
+    was taken as if the next one had said it."""
+
+    def test_it_is_not_the_next_one_s_word(self):
+        d = self.two_turns("d12late")
+        old, reader = d.started[-1], d.reader
+        # Ended, its output stays open: something it started still holds it.
+        old.end = lambda code: old.done.set() if old.code is not None else (setattr(old, "code", code), old.done.set())
+        with mock.patch.object(bridge, "LAST_WORDS_S", 0.05):
+            self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True}), {"ok": True, "text": "second"})
+        self.assertEqual((cut_of(d), kept(d), reader.is_alive(), d.reader is not reader), ((self.sid, "a1", False), ("a1", "a2"), True, True))
+        lines = len(tb.log_of(d))
+        # The turn's end it had still to say, the name of a conversation, a question: late.
+        old.says({"type": "result", "subtype": "error_during_execution", "is_error": True, "num_turns": 2, "uuid": "late-end"})
+        old.says({"type": "system", "subtype": "init", "session_id": "sess-that-was-left", "model": "m"})
+        old.says(card("q-late"))
+        os.close(old.mouth)
+        os.close(old.err)
+        self.assertTrue(tb.until(lambda: not reader.is_alive()))
+        self.assertEqual((kept(d), d.session_id, list(d.pending), d.state), (("a1", "a2"), self.sid, [], "starting"))
+        self.assertEqual((tb.log_of(d)[lines:], d.started[-1].poll()), ([], None))
+        # The one that runs is heard as ever.
+        d.started[-1].says({"type": "result", "subtype": "success", "num_turns": 1})
+        self.assertTrue(tb.until(lambda: kept(d) == (None, None)))
 
 
 if __name__ == "__main__":

@@ -3004,6 +3004,7 @@ STUCK_S = 1.0  # a write to Claude Code that another write is in the way of wait
 VOUCH_S = 20.0  # a Claude Code started to be told of a folder's trust is given this long to answer
 LEAVE_S = 6.0  # Claude Code, its input closed, is given this long to leave by itself
 NOT_FOUND_S = 0.5  # the stderr of a Claude Code that left is given this long to say why (see cut_refused)
+LAST_WORDS_S = 3.0  # what a Claude Code that was ended still says is waited for this long (see kill_claude)
 
 # What is answered to a command that would start Claude Code while its daemon is ending.
 GOING = "this conversation is being put to sleep: send that again"
@@ -3231,6 +3232,7 @@ class Daemon:
         self.sending = threading.Lock()  # one message of the person at a time
         self.stdin_lock = threading.Lock()
         self.shut = None  # the Claude Code whose input the daemon closed, to end it
+        self.unheard = None  # the Claude Code whose last words the daemon stopped waiting for (see kill_claude)
         self.not_found = None  # the entry a Claude Code said it does not have, when told to end the conversation there
         self.replaced = False  # it ends so that this build's daemon takes its place (see `stop`, cmd_ensure)
         self.news = []  # the task news written into the log, by uuid (the last few): see news_once
@@ -4409,6 +4411,13 @@ class Daemon:
             line = raw.strip()
             if not line:
                 continue
+            # Only of the Claude Code the daemon has, and no longer of one it gave up
+            # waiting for (see kill_claude): what that one still says is read, so that
+            # whoever holds its output open is not held up, and dropped. Taken, it was
+            # the next one's word: a turn's end ended the cut the next one was started
+            # with, an `init` named the conversation that had just been left.
+            if proc is not self.proc or proc is self.unheard:
+                continue
             try:
                 msg = json.loads(line)
             except Exception:
@@ -4807,12 +4816,18 @@ class Daemon:
 
     def kill_claude(self):
         """Ends Claude Code and comes back once it is gone and its last words are in the
-        log: what is noted next (a reset, a hand-over) then stands after its `exit`."""
+        log: what is noted next (a reset, a hand-over) then stands after its `exit`.
+        They are waited for a while (LAST_WORDS_S). Where they do not end in that time
+        (a child of it holds its output open; the log's disk is slow), nothing more of
+        it is taken: whoever called goes on to start another, and reads how the slot
+        stands (see start_over)."""
         proc, reader = self.proc, self.reader
         if proc and proc.poll() is None:
             self.end_process(proc)
         if reader and reader is not threading.current_thread():
-            reader.join(3)
+            reader.join(LAST_WORDS_S)
+            if reader.is_alive():
+                self.unheard = proc
 
     def reap(self):
         """Collects the processes that were handed to this daemon (see adopt_orphans) and

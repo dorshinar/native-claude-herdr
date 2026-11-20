@@ -257,11 +257,29 @@ unittest.TestCase.doCleanups = _cleanups_and_daemons
 def a_daemon(slot, **opts):
     """A real Daemon in the temporary state folder, in a folder of its own that the person
     trusted, with the shell's environment already known. `d.started` lists every stand-in
-    it started. It is put away when the test is over (see MADE)."""
+    it started. It is put away when the test is over (see MADE). It asks git for no
+    branch by itself, and a daemon of the same slot before it, whose lock the test
+    closed, says nothing more."""
     cwd = opts.pop("cwd", None) or tempfile.mkdtemp(prefix="mc-test-cwd-")
     trusted = opts.pop("trusted", True)
+    for before in MADE:
+        if before.slot == slot and before.lock.closed:
+            # The test let go of the slot for it: its process is gone, and a process
+            # that is gone writes nothing. Here it is an object that lives on, and a
+            # thread of it that ends late (a command, the word that Claude Code left)
+            # wrote through its own handle into the log the next daemon had just
+            # started over: its line stood behind a gap of NUL bytes, and `log_of`
+            # broke on it (6T10). A real daemon holds the slot until its process ends.
+            with before.last_word:
+                before.said_last = True
     d = bridge.Daemon(slot, dict({"cwd": cwd}, **opts))
     MADE.append(d)
+    # The look at the branch that a start and every turn's end set off to the side (a
+    # real git, on a thread): not here. Its line came when git had answered, between
+    # any two lines of a test: a log that was to start over did not (test_link11, most
+    # runs of eight), and whatever counted a log's lines raced it. A test of the look
+    # itself takes the stand-in out: `del d.note_branch`.
+    d.note_branch = lambda: None
     if trusted:
         bridge.trust_folder(cwd)
     d.env, d.env_from = {"PATH": os.environ.get("PATH", ""), "CLAUDE_CONFIG_DIR": CLAUDE_HOME}, "test"
@@ -425,6 +443,7 @@ class GitInThePersonsFolder(unittest.TestCase):
     def test_asking_for_the_branch_runs_nothing_of_the_folder(self):
         repo, git = self.repo()
         d = a_daemon("g1", cwd=repo)
+        del d.note_branch  # (the real look: see a_daemon)
         d.note_branch()
         self.assertEqual(len(notes(d, "branch")), 1)
         self.assertFalse(os.path.exists(self.ran))
@@ -3114,6 +3133,7 @@ class GitWhereNobodySaidYes(unittest.TestCase):
         os.unlink(self.ran)
         self.assertEqual(sorted(bridge.list_files(repo, max_age=0, trusted=True)), [".gitignore", "a.txt", "new.txt"])
         d = a_daemon("p3g1", cwd=repo)
+        del d.note_branch  # (the real look: see a_daemon)
         d.note_branch()
         self.assertFalse(os.path.exists(self.ran))
         self.assertIn("protocol.allow=never", bridge.GIT)

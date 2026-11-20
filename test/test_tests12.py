@@ -6,6 +6,8 @@ Run: python3 -m unittest discover -s test -p 'test_tests12.py'
 import glob
 import os
 import re
+import subprocess
+import threading
 import unittest
 from unittest import mock
 
@@ -63,6 +65,76 @@ class AShellATestLeftWaiting(unittest.TestCase):
             with open(path, encoding="utf-8") as f:
                 loops |= {(os.path.basename(path), loop) for loop in re.findall(r"\b(?:while|until)\b[^\n;]*;\s*do\b", f.read())}
         self.assertEqual(loops, ends_by_itself)
+
+
+class ADaemonOfTheTestsAsksNoGit(unittest.TestCase):
+    """The daemon looks at the folder's branch off to the side, on a thread, when Claude
+    Code has said its settings and at every turn's end: a real git, whose line is
+    written when it has answered. The tests' daemons did that too, and the line came
+    between any two lines of the test: a log that was to start over while it came did
+    not (`Log.again` refuses when anything was written since: test_link11's
+    `log_over()` was false in most runs), and tests stubbed the look only after the
+    start had set it off. `a_daemon` gives every daemon the stand-in from the start."""
+
+    def set_off(self, d, claude):
+        """What sets the look off, and every thread that started meanwhile, run to its end."""
+        started, ran, real = [], [], threading.Thread.start
+
+        def start(thread):
+            started.append(thread)
+            return real(thread)
+
+        def run(argv, **how):
+            ran.append(list(argv))
+            return subprocess.CompletedProcess(argv, 0, b"main\n", b"")
+
+        with mock.patch.object(threading.Thread, "start", start), mock.patch.object(bridge.subprocess, "run", run):
+            tb.answer_to(d, claude, "get_settings", {"effective": {}, "applied": {}})
+            d.on_message({"type": "result", "subtype": "success", "num_turns": 1})
+            d.moved_to(d.cwd, noted=False)
+            for thread in started:
+                thread.join(10)
+        return [argv for argv in ran if "branch" in argv]
+
+    def test_no_branch_is_asked_for_and_none_is_noted(self):
+        d, claude = tb.running("t12t10a")
+        self.assertEqual((self.set_off(d, claude), tb.notes(d, "branch")), ([], []))
+
+    def test_a_test_of_the_look_itself_gets_the_real_one(self):
+        d, claude = tb.running("t12t10b")
+        del d.note_branch
+        self.assertEqual((len(self.set_off(d, claude)), [note["name"] for note in tb.notes(d, "branch")]), (3, ["main"]))
+
+
+class ADaemonWhoseProcessIsGone(unittest.TestCase):
+    """6T10: a test says that a daemon's process has ended by closing its lock, and makes
+    the slot's next daemon, which starts the log over. The first daemon is an object
+    that lives on in the test's process: a thread of it that ended late wrote its line
+    through its own handle, at its own place in the file, and the line stood behind a
+    gap of NUL bytes that `log_of` broke on. An artifact of the tests: a real daemon
+    holds its slot until its process ends (a second one leaves: test_bridge's
+    `test_a_daemon_starts_although_a_reader_is_asking_that_moment`), and says nothing
+    after its last word (test_lastword)."""
+
+    def test_it_writes_nothing_into_the_log_the_next_daemon_started_over(self):
+        d, _claude = tb.running("t12t10c")
+        d.handle({"op": "stop", "wait": True})
+        d.lock.close()
+        after = tb.a_daemon("t12t10c")
+        # A thread of the first that got its answer only now (a command, a look at git).
+        self.assertIsNone(d.note("branch", name="late"))
+        after.note("branch", name="the next one's")
+        with open(after.log.path, "rb") as f:
+            self.assertNotIn(b"\0", f.read())
+        self.assertEqual([note["name"] for note in tb.notes(after, "branch")], ["the next one's"])
+
+    def test_one_that_still_holds_its_slot_goes_on_writing(self):
+        # (The second leaves before it touches anything, and the first is not silenced for it.)
+        d, _claude = tb.running("t12t10d")
+        with mock.patch.object(bridge, "LOCK_WAIT_S", 0), self.assertRaises(SystemExit):
+            tb.a_daemon("t12t10d")
+        self.assertIsNotNone(d.note("branch", name="still here"))
+        self.assertEqual([note["name"] for note in tb.notes(d, "branch")], ["still here"])
 
 
 if __name__ == "__main__":

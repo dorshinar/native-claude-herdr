@@ -611,6 +611,24 @@ function cutShort(call) {
   }
 }
 
+// A turn of Claude's ended: so did every call of Claude's own that has no answer. A turn
+// ends once each of its calls was answered or cut with it, so one that still waits for
+// an answer gets none: it was cut and nothing was said of it, or its answer is a line
+// the pane could not read (one too long to travel: the row under the call says so), and
+// its row span on after the turn. It ends as it reads when the conversation is read back
+// (`history_end`); an answer that does come later is taken as any other (`toolResult`).
+// Not an agent's calls (one in the background works on after the turn; one Claude waited
+// for ended with its call: `cutShort`), not a call that stepped aside (it was answered at
+// once), and not one that waits for the person (its card says how that ends).
+function unanswered(state) {
+  for (const call of state.tools.values()) {
+    if (call.parent || call.result || (call.state !== 'pending' && call.state !== 'running')) continue;
+    call.state = 'interrupted';
+    cutShort(call);
+    touch(call);
+  }
+}
+
 // A turn begins: the clock for the working line.
 function begin(state, at) {
   const run = state.run;
@@ -2046,12 +2064,13 @@ function result(state, d, at) {
     : checked
       ? AUTO_ENDED
       : (typeof d.result === 'string' && d.result) || (d.errors ?? []).join('\n') || d.subtype;
+  // A slash command answered by Claude Code itself: no model turn to report.
+  const local = !failed && !interrupted && d.num_turns === 0 && !d.duration_api_ms;
   add(state, {
     id: `turn:${d.uuid ?? state.seq}`,
     kind: 'turn',
     interrupted,
-    // A slash command answered by Claude Code itself: no model turn to report.
-    local: !failed && !interrupted && d.num_turns === 0 && !d.duration_api_ms,
+    local,
     ms,
     cost: u.turnCost,
     tokens: usage.output_tokens ?? state.run.tokens,
@@ -2066,6 +2085,7 @@ function result(state, d, at) {
   });
   state.suggestion = null;
   settle(state, null, at);
+  if (!local) unanswered(state);
   end(state);
   // A message typed ahead waits behind this turn: Claude Code starts on it at once and
   // says that it rests only after the last one. A read of the log that ends right here

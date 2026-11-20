@@ -4,6 +4,14 @@
 // "(@/tmp/…)", "@@/tmp/…", "\@/tmp/…" and a zero-width space after the "@" did not). An
 // "@" names a file where a word begins: after a blank, or after one of four marks.
 export const MARKS = '\u3002\u3001\uFF1F\uFF01';
+// The file a name found so is read as (the function after the scan in the same binary,
+// and seen live in a session's own file: "@note#2.txt" attached the file `note`, with
+// "#L3-5" a range of its lines; `@"sp "` attached the file `sp`): up to a "#", and
+// without the blanks at its ends.
+export function fileOf(name) {
+  const found = name.match(/^([^#]+)(?:#L(\d+)(?:-(\d+))?)?(?:#[^#]*)?$/);
+  return (found ? found[1] : name).trim();
+}
 export function attached(message) {
   const out = [];
   for (const m of message.matchAll(

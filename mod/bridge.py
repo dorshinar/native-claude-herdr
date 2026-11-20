@@ -1520,11 +1520,52 @@ def runs_claude(args):
     return False
 
 
+# A blank as Claude Code's scan of a message has it: JavaScript's \s, spelled out. Python's
+# own \s lacks U+FEFF and has six that JavaScript's has not (`/dl/report<U+FEFF>@.env`
+# went out bare and was read as two files). The pane has the same list (input.js `BLANK`).
+BLANKS = "\t\n\x0b\x0c\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+BLANK = re.compile("[%s]" % BLANKS)
+# An "@" where Claude Code begins a name: after a blank, or after one of four marks.
+NAME_BEGINS = re.compile("[%s\u3002\u3001\uff1f\uff01]@" % BLANKS)
+# Written bare, a name is read up to the last of A-Z, a-z, 0-9 or "_" in it (a folder:
+# before its last "/"): `@notes.` is the file `notes`.
+WHOLE_BARE = re.compile(r"[0-9A-Za-z_]/?\Z")
+
+
+def unnamed(path):
+    """Why a file's path cannot be written into a message as a mention that Claude Code
+    reads as that path and nothing else ("a … in its name"), or None when it can. A
+    quote mark ends a name in quotes, and what follows is read as written. And Claude
+    Code takes a name in quotes whole and then ALSO every word of the message that
+    begins with "@", the words between the quotes too (`@"README.md @~/.ssh/key"` is two
+    files, the second read with no card): a name with a blank and an "@" where a word
+    begins has no form at all. And the name it found Claude Code reads only up to a "#"
+    and without the blanks at its ends, in quotes too (seen live, 2.1.328: `@note#2.txt`
+    attached the file `note`, `@"sp "` the file `sp`): another file than the one named.
+    The pane's rule is the same one (input.js `unnamed`; both are fed the same names in
+    test/mention11-names.test.mjs). See Daemon.user_frame."""
+    if '"' in path:
+        return 'a " in its name'
+    if "#" in path:
+        return 'a "#" in its name'
+    if BLANK.match(path[:1]) or BLANK.match(path[-1:]):
+        return "a blank at an end of its name"
+    if BLANK.search(path) and NAME_BEGINS.search(path):
+        return 'a blank and an "@" in its name'
+    return None
+
+
 def named_whole(path):
-    """Whether a file's path can be named to Claude Code as a mention that is read as
-    that path and nothing else (`@path`; `@"a path"` when it holds a blank): not one
-    that holds a quote mark. See Daemon.user_frame."""
-    return '"' not in path
+    """Whether a file's path can be named to Claude Code as a mention at all."""
+    return unnamed(path) is None
+
+
+def mention(path):
+    """A file's path as a mention (`@path`; `@"a path"` when it holds a blank, or would
+    not be read to its end bare), or None when it has none."""
+    if unnamed(path):
+        return None
+    return '@"%s"' % path if BLANK.search(path) or not WHOLE_BARE.search(path) else "@" + path
 
 
 def way_in(args):
@@ -4716,7 +4757,7 @@ class Daemon:
             # is no message left to send, and no Claude Code is woken for it.
             files = cmd.get("files") or []
             if files and not (cmd.get("text") or cmd.get("images") or any(named_whole(path) for path in files)):
-                return {"ok": False, "error": '%s has a " in its name, and the message was nothing else. Rename it first.' % files[0]}
+                return {"ok": False, "error": "%s has %s, and the message was nothing else. Rename it first." % (files[0], unnamed(files[0]))}
             # (That may wait for a start under way, and a stop may come meanwhile: a
             # message handed over then would go to a Claude Code that is ended next.)
             refused = self.woken()
@@ -4783,16 +4824,16 @@ class Daemon:
         files = cmd.get("files") or []
         # A name that holds a quote mark is never written as a mention: in quotes the
         # mention ends at that mark and what follows is read as written (`a" @~/.ssh/key
-        # "b.txt` was two mentions, and Claude Code read the second file with no card);
-        # bare, nothing says where Claude Code ends it. Left out, and the pane is told.
+        # "b.txt` was two mentions, and Claude Code read the second file with no card).
+        # Nor is one with a blank and an "@" where a word begins: see `unnamed`. Left
+        # out, and the pane is told.
         for path in files:
             if not named_whole(path):
-                self.note("error", text='Not attached: %s has a " in its name. Rename it first.' % path)
+                self.note("error", text="Not attached: %s has %s. Rename it first." % (path, unnamed(path)))
         files = [path for path in files if named_whole(path)]
         if files:
-            # A name with a blank in it in quotes: bare, Claude Code reads it as two
-            # mentions, of which the first names no file (2.1.x takes @"…" as one).
-            text = (text + "\n\n" if text else "") + "\n".join('@"%s"' % p if re.search(r"\s", p) else "@" + p for p in files)
+            # Each as one mention (`mention`: a name with a blank in quotes).
+            text = (text + "\n\n" if text else "") + "\n".join(mention(p) for p in files)
         if text or not content:
             content.append({"type": "text", "text": text})
         msg = {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None}

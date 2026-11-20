@@ -93,10 +93,15 @@ test('a file picked for an "@" stays one mention: a name with a blank in it is w
     const token = input.mentionAt(text, text.length);
     return input.applyMention(text, token, text.length, path);
   };
-  // The name of one file that reads as two mentions when written bare.
+  // The name of one file that reads as two mentions however it is written (in quotes
+  // too: 6S1, test/mention11-names.test.mjs) is not written at all.
   assert.deepEqual(at('see @READ', 'README.md @~/.aws/credentials'), {
-    text: 'see @"README.md @~/.aws/credentials" ',
-    cursor: 37,
+    text: 'see @READ',
+    cursor: 9,
+  });
+  assert.deepEqual(at('see @READ', 'the README.md'), {
+    text: 'see @"the README.md" ',
+    cursor: 21,
   });
   assert.equal(at('@no', 'my notes.txt').text, '@"my notes.txt" ');
   assert.equal(at('@no', 'a\tb.txt').text, '@"a\tb.txt" ');

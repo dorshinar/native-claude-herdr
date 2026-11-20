@@ -49,6 +49,10 @@ const installed = new Map();
 // (a sandbox beside the real one) still runs its own until then.
 // (`uploads`, where a source is carried to, is made here too, the person's own: only a
 // daemon made it, and herdr-core makes a folder that is missing open to others.)
+// A copy that is there counts only while it still holds what its name promises (`ok`):
+// read and hashed at every asking, 1.3 ms for the two of them (362 KB and 18 KB). One
+// that was changed where it stands is not there, and is brought again over it: asked
+// only whether the file exists, whatever was written under that name was the helper.
 const BOOT = [
   'import sys,os,hashlib,time',
   "d=os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),'my-claude')",
@@ -59,6 +63,10 @@ const BOOT = [
   'except OSError: pass',
   'w=0',
   'e=[]',
+  'def ok(p,n):',
+  '    try:',
+  "        with open(p,'rb') as f: return hashlib.sha256(f.read()).hexdigest()[:16]==n.split('_')[-1]",
+  '    except OSError: return False',
   'for n,p,s in zip(ns,ps,sys.argv[2:]):',
   '    if not s: continue',
   '    try:',
@@ -67,7 +75,7 @@ const BOOT = [
   '    except OSError:',
   "        e.append('its copy did not arrive (%s)'%n)",
   '        continue',
-  '    if os.path.exists(p): continue',
+  '    if ok(p,n): continue',
   "    if hashlib.sha256(b).hexdigest()[:16]!=n.split('_')[-1]:",
   "        e.append('its copy did not arrive whole (%s, %d bytes)'%(n,len(b)))",
   '        continue',
@@ -92,11 +100,12 @@ const BOOT = [
   '                try:',
   '                    if time.time()-os.path.getmtime(os.path.join(f,n))>86400: os.unlink(os.path.join(f,n))',
   '                except OSError: pass',
-  'for p in ps:',
-  '    if os.path.exists(p):',
+  'for n,p in zip(ns,ps):',
+  '    g=ok(p,n)',
+  '    if g:',
   '        try: os.utime(p,None)',
   '        except OSError: pass',
-  "    print(p if os.path.exists(p) else '')",
+  "    print(p if g else '')",
   'print(d)',
   "if e: sys.stderr.write(e[0]+'\\n')",
 ].join('\n');
@@ -185,10 +194,12 @@ export function bridgePath(machine) {
 }
 
 // Runs bridge_<hash>.py as an imported module (python keeps its compiled form beside it).
+// Its folder is looked in behind python's own places, as for the reader (`viaCopy`): put
+// first, a `json.py` written into the state folder ran in place of python's.
 const RUN = [
   'import sys,os',
   'p=sys.argv[1];d,n=os.path.split(p)',
-  'sys.path.insert(0,d);sys.argv=[p]+sys.argv[2:]',
+  'sys.path.append(d);sys.argv=[p]+sys.argv[2:]',
   'sys.exit(__import__(n[:-3]).main())',
 ].join('\n');
 

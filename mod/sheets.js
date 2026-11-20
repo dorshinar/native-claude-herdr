@@ -999,10 +999,13 @@ function usageSheet(v, t) {
 
 // -- rewind --------------------------------------------------------------------------------------
 
-// The person's own messages a conversation can go back to, newest first.
+// The person's own messages a conversation can go back to, newest first. Not one that
+// never reached Claude Code (its row says "Not sent" and has no arrow either): the
+// conversation's file does not hold it.
+const NOT_SENT = ['cancelled', 'discarded'];
 export function rewindTargets(state) {
   return state.items
-    .filter(r => r.kind === 'user' && r.uuid && !r.slash && !r.bash)
+    .filter(r => r.kind === 'user' && r.uuid && !r.slash && !r.bash && !NOT_SENT.includes(r.delivery))
     .slice(-40)
     .reverse();
 }

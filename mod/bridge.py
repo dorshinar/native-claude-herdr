@@ -2060,6 +2060,9 @@ def unnamed(path):
         return "a blank at an end of its name"
     if BLANK.search(path) and NAME_BEGINS.search(path):
         return 'a blank and an "@" in its name'
+    # (An agent to Claude Code in every form, and no file.)
+    if path.endswith(" (agent)"):
+        return 'a name that ends in " (agent)"'
     return None
 
 
@@ -2069,11 +2072,13 @@ def named_whole(path):
 
 
 def mention(path):
-    """A file's path as a mention (`@path`; `@"a path"` when it holds a blank, or would
-    not be read to its end bare), or None when it has none."""
+    """A file's path as a mention (`@path`; `@"a path"` when it holds a blank, would not
+    be read to its end bare, or holds a ":": bare, "server:uri" is also a resource of
+    an MCP server to Claude Code), or None when it has none."""
     if unnamed(path):
         return None
-    return '@"%s"' % path if BLANK.search(path) or not WHOLE_BARE.search(path) else "@" + path
+    quoted = BLANK.search(path) or not WHOLE_BARE.search(path) or (":" in path and not path.startswith("agent-"))
+    return '@"%s"' % path if quoted else "@" + path
 
 
 def way_in(args):

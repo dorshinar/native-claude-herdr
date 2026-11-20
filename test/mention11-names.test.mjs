@@ -162,6 +162,12 @@ test("6S1 one rule, twice: the pane and the daemon say the same of every name, a
     [' @x', null, 'a blank at an end of its name'],
     ['a\u2028@b', null, 'a blank and an "@" in its name'],
     ['a b！@c', null, 'a blank and an "@" in its name'],
+    // (6S5, 7R8: the daemon has these rules of the pane's too.)
+    ['notes (agent)', null, 'a name that ends in " (agent)"'],
+    ['/w/docs/review (agent)', null, 'a name that ends in " (agent)"'],
+    ['notes (agent).md', '@"notes (agent).md"', null],
+    ['/w/a:b.txt', '@"/w/a:b.txt"', null],
+    ['agent-reviewer', '@agent-reviewer', null],
   ];
   const names = CASES.map(([name]) => name);
   const far = daemon({ names });

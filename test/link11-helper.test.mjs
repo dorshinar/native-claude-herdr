@@ -127,12 +127,14 @@ test('a helper of 400,000 characters is placed on this computer, by a file', asy
         carriedBy(call) < 4096,
         `${carriedBy(call)} bytes in one call's arguments`
       );
-    // What was written for it here is gone, and nothing but the two copies is there.
+    // What was written for it here is gone, and nothing but the two copies is there
+    // (and the folder a source is carried to, empty: see test/daemon12-boot.test.mjs).
     assert.deepEqual(files(`${w.app}/data/my-claude`), []);
     assert.deepEqual(
       files(w.here).filter(name => name !== '__pycache__'),
-      [`bridge_${hashOf(LONG)}.py`, `tail_${hashOf(TAIL)}.py`]
+      [`bridge_${hashOf(LONG)}.py`, `tail_${hashOf(TAIL)}.py`, 'uploads']
     );
+    assert.deepEqual(files(`${w.here}/uploads`), []);
     // The state folder is the person's own.
     assert.equal(statSync(w.here).mode & 0o777, 0o700);
   } finally {

@@ -22,6 +22,7 @@ const STATUS_AGAIN_MS = 2500;
 const ENSURE_AGAIN_MS = 4000;
 const READ_AGAIN_MS = 6000; // (the read of a log's start: megabytes; one waits 3 s for a daemon just started)
 const OTHER_MS = 1000; // …and how long an answer that may be the worse of the two waits for the other
+const PLACING_MS = 60000; // what the pane's helper is given to be found on a machine, or put there (`bridgePath`)
 const HC_AGAIN_MS = 5000; // `hc run` with no answer: looked at again after this long (see `launch`)
 // What a daemon that is ending answers to a command that would start Claude Code.
 const GOING = /being put to sleep/;
@@ -644,7 +645,9 @@ export class Deadlines {
     for (const call of [...this.calls]) {
       if (now < call.due) continue;
       this.calls.delete(call);
-      call.reject(new Error(`no answer (${call.what})`));
+      const error = new Error(`no answer (${call.what})`);
+      error.unanswered = true; // (nothing came, as against a far side that answered that it failed)
+      call.reject(error);
     }
   }
 }
@@ -677,6 +680,7 @@ export class Session extends Deadlines {
     this.catchUp = null; // how large a piece of the past is asked for (null: nothing ran out of time yet)
     this.misses = 0; // reads of the past that ran out of time, in a row (`missed`, `arrived`)
     this.trip = null; // the quickest answer of the far side so far, ms: what a call costs before its bytes (`timed`)
+    this.again = new Map(); // how late a question is asked a second time, where this session learned another delay than the rule's own: by the rule's name (`twice`, `learned`)
     this.behind = false; // the log holds more of the past than was read so far
     this.deadLog = false; // nobody writes the log: no daemon is there
     this.opening = false; // what is read is still the past: nothing of it is news
@@ -720,7 +724,9 @@ export class Session extends Deadlines {
   // unless its caller says how long), by the `took` ms the answer at hand took and the
   // `out` ms the other has been out. Nothing or less: the other is taken only where it
   // is there already.
-  async twice(ask, after, what, sure = () => true, wait = () => OTHER_MS) {
+  // `rule`: the name `after` is kept under where this session learned another delay
+  // (`learned`): questions of one kind share it.
+  async twice(ask, after, what, sure = () => true, wait = () => OTHER_MS, rule = what) {
     const tries = [];
     const asked = [];
     const again = () => {
@@ -735,10 +741,11 @@ export class Session extends Deadlines {
       );
     };
     again();
-    let got = await Promise.race([tries[0], this.nap(after)]);
+    let got = await Promise.race([tries[0], this.nap(this.again.get(rule) ?? after)]);
     if (!got) {
       this.mark(`${what}: asked again`);
       again();
+      tries[0].then(first => this.learned(rule, after, first));
       got = await Promise.race(tries);
       const other = tries[1 - got.n];
       if ('error' in got) {
@@ -752,6 +759,20 @@ export class Session extends Deadlines {
     }
     if ('error' in got) throw got.error;
     return got.value;
+  }
+
+  // What became of a first asking that had a second go out beside it, for the next
+  // question of its kind. It answered after all: the link is slower than the rule took
+  // it for, and the second asking was for nothing. (Over a link where a call takes 4 s
+  // every `status`, every `ensure` and every first read went out twice, for as long as
+  // the pane lived.) The next is asked a second time only when it is late by half as
+  // long again as this answer took: three times the rule's own at the most, so that a
+  // call the app dropped is still noticed long before its deadline. It never answered
+  // (its deadline ended it): a call was dropped, and the rule's own delay holds again.
+  // (One that failed says nothing either way.)
+  learned(rule, after, first) {
+    if ('value' in first) this.again.set(rule, Math.min(after * 3, first.took * 1.5));
+    else if (first.error?.unanswered) this.again.delete(rule);
   }
 
   // One call to the far side, with the time it took noted where it is the quickest so
@@ -775,12 +796,18 @@ export class Session extends Deadlines {
   async status({ start = false } = {}) {
     const args = ['status', this.slot];
     if (start && Object.keys(this.opts).length) args.push('--opts', b64(JSON.stringify(this.opts)));
-    // (Timed from where the helper is known to be there: the call alone.)
-    const ask = async () => {
-      await bridgePath(this.machine);
-      return this.timed(bridgeJson(this.machine, args, 8000));
-    };
-    const status = await this.twice(() => this.guard(ask(), 10000, 'status'), STATUS_AGAIN_MS, 'status');
+    // The helper is found first, under a deadline of its own (a call, and megabytes of
+    // source where it is not there yet: once in each run of the app), and the ten
+    // seconds are the question's alone. They covered both: where a call takes 7 s the
+    // first `status` of a run never came ("offline", and the conversation shown at
+    // 28 s). (Timed from there too: the call alone. And asked at once where the helper's
+    // place is known, which is every time but the first.)
+    const question = () => this.guard(this.timed(bridgeJson(this.machine, args, 8000)), 10000, 'status');
+    const ask = () =>
+      installed.has(key(this.machine))
+        ? question()
+        : this.guard(bridgePath(this.machine), PLACING_MS, "placing the pane's helper").then(question);
+    const status = await this.twice(ask, STATUS_AGAIN_MS, 'status');
     if (status?.alive === false) this.daemonGone();
     return status;
   }
@@ -1155,12 +1182,15 @@ export class Session extends Deadlines {
       const call = Math.min(this.trip ?? 0, took);
       return call + (took - call) * (most / CATCH_UP_LEAST) * 1.5 - out;
     };
+    // (How late a read is asked for twice is learned for the log's start and its later
+    // pieces together: megabytes, either way.)
     const got = await this.twice(
       read,
       READ_AGAIN_MS,
       what,
       said => !said.again || !said.header.more,
-      untilFirst
+      untilFirst,
+      'read'
     ).catch(e => {
       if (mine === this.generation && Date.now() - began >= given) this.missed();
       throw e;

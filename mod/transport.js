@@ -739,6 +739,7 @@ export class Session extends Deadlines {
     this.asking = false; // a conversation that sleeps is being asked about (`lookAgain`)
     // -- the daemon
     this.starting = null; // a start that is under way: its promise (`ensure`)
+    this.startingAs = null; // …and what it was asked with: { replace, wake, fresh }
     this.launchedAt = 0; // when a daemon was last started from here (`justLaunched`)
     this.met = false; // …and it has been seen since: a read found it holding the slot (`meets`, `unmet`)
     this.frozen = null; // the daemon's process was found stopped: { pid }
@@ -991,10 +992,23 @@ export class Session extends Deadlines {
   // build's would start Claude Code, and a pane that only opens asked for none.
   // `fresh`: the daemon that is started begins a new conversation, and the slot forgets
   // the one it had (/clear of a conversation that sleeps). The answer says `fresh` when
-  // a daemon was started so: a start that was under way already is that one's answer,
-  // whatever this asking wanted.
+  // a daemon was started so.
+  // A start that is under way is this asking's too where it was asked for as much. One
+  // that was asked for less (the loop's plain asking, the clock's `replace`) leaves an
+  // older daemon whose Claude Code does not run as it is, or starts nothing where no
+  // daemon lives: its answer was the answer to a Wake that came meanwhile, and the
+  // person's word was lost. Such an asking waits for the one under way, and asks for
+  // itself where that one started nothing. (Where it started a daemon, that is the
+  // answer, whatever this asking wanted: a daemon just started is not asked about
+  // again, see `justLaunched`; it runs Claude Code, and a command for a new
+  // conversation is sent on to it, `done`.)
   ensure({ replace = false, wake = false, fresh = false } = {}) {
-    if (this.starting) return this.starting;
+    if (this.starting) {
+      const under = this.startingAs;
+      if ((under.wake || !wake) && (under.fresh || !fresh) && (replace || !under.replace)) return this.starting;
+      const again = () => this.ensure({ replace, wake, fresh });
+      return this.starting.then(reply => (reply?.start ? reply : again()), again);
+    }
     const args = ['ensure', this.slot];
     if (this.cwd) args.push('--cwd', this.cwd);
     if (Object.keys(this.opts).length)
@@ -1003,6 +1017,7 @@ export class Session extends Deadlines {
     if (replace) args.push('--replace');
     if (wake) args.push('--wake');
     if (fresh) args.push('--fresh');
+    this.startingAs = { replace, wake, fresh };
     this.starting = (async () => {
       // Asked again when the answer is late, and started once, from the answer taken.
       // The question itself starts no daemon (it answers how to: `launch`), and a

@@ -2056,6 +2056,10 @@ async function loadFile(v, _cx, sheet) {
   }
   if (text === null || text === undefined) throw new Error('This file is not there.');
   if (text.includes('\0')) throw new Error('A binary file: nothing to read here.');
+  // Another file was opened meanwhile, or the sheet closed: this one is not shown, and
+  // no view is made for it. (Made and kept, a late answer's view took the place of the
+  // reference to the view that is shown, which the next file then never let go.)
+  if (v.sheet !== sheet) return;
   const t = v.t ?? colors(theme());
   const ext = /\.([A-Za-z0-9]+)$/.exec(sheet.path)?.[1]?.toLowerCase() ?? 'txt';
   const shown = text.length > 400000 ? `${text.slice(0, 400000)}\n… (cut here)` : text;
@@ -2078,9 +2082,8 @@ async function loadFile(v, _cx, sheet) {
   // A field of the pane like any other, though nothing is typed in it: clicked into, it
   // has the keyboard (for its selection), and the pane must know the keyboard is here.
   v.keyboard.field(state, { drawn: () => v.sheet?.state === state });
+  // (Kept for the next file's sheet to let go: one view at a time.)
   sheet.kept.editor = state;
-  // Another file was opened meanwhile: this view is not shown (the next one lets it go).
-  if (v.sheet !== sheet) return;
   sheet.state = state;
   if (sheet.line && sheet.line > 1) {
     // The cursor on that line brings it into view.

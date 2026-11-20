@@ -6,7 +6,7 @@ import { createHash } from 'crypto';
 import * as fs from 'fs/promises';
 import { appHome, exec, hc, readTextFile } from 'herdr';
 
-import { apply, applyLines, createState, isBusy, reset } from './store.js';
+import { apply, applyLines, createState, isBusy, reset, shownMode } from './store.js';
 
 export const MOD = 'my-claude'; // the mod's name: its folder in the app's home, its panes in the app's lists
 const POLL_S = 12; // how long one tail waits there for news
@@ -934,7 +934,7 @@ export class Session extends Deadlines {
           // A daemon started from here a moment ago (by a message, the Wake button) may
           // not have written its pid yet: asked now, the far side would start a second
           // one, and the first, with the message in it, would be killed for its name.
-          slot = this.justLaunched ? null : await this.status();
+          slot = this.justLaunched ? null : await this.status({ start: true });
           // (Replaced while it asked: starting the daemon is the newer loop's, by what
           // the slot says then.)
           if (mine !== this.generation) return;
@@ -1211,8 +1211,24 @@ export class Session extends Deadlines {
     // there to write it in the log: see `handOff`). Said now that the log is read to its
     // end: a log nobody writes still holds the `spawn` of the time before.
     if (inTerminal(slot)) this.wentToTerminal();
+    this.asleepWith(slot);
     cx.notify();
     await this.untilWoken(cx);
+  }
+
+  // What the next start of a conversation that sleeps is given, by the slot's own word
+  // (`status`: bridge.py `started_with`), said to the store in a line of the pane's own
+  // as `takeBack` says its: the controls then show that start's mode, where the log's
+  // last word was the daemon's that is gone. ("Bypass permissions" chosen in a pane
+  // lasts while its daemon does: the control under the box said "bypass" over a
+  // conversation that would start without it.) Only of a slot with no daemon: one that
+  // lives says its own, and the log has that. True when what is shown changed.
+  asleepWith(status) {
+    const start = status?.alive === false ? status.start : null;
+    if (!start || typeof start !== 'object') return false;
+    const before = shownMode(this.state);
+    apply(this.state, { k: 'b', t: Date.now(), d: { type: 'asleep', mode: start.mode ?? null } });
+    return shownMode(this.state) !== before;
   }
 
   // A stopped session sleeps until something is sent.
@@ -1238,12 +1254,15 @@ export class Session extends Deadlines {
     if (this.link !== 'stopped' || this.recorded || this.asking) return false;
     this.asking = true;
     try {
-      const status = await this.status();
+      const status = await this.status({ start: true });
       if (this.link !== 'stopped') return false;
+      // (A conversation put to sleep under a pane that stayed open: what the slot said
+      // when the pane connected was of a daemon that lived.)
+      const said = this.asleepWith(status);
       if (status.alive) this.wake?.();
       // Another pane sent the conversation to a terminal while this one slept.
       else if (inTerminal(status) && !this.handedOff) this.wentToTerminal();
-      else return false;
+      else return said;
       return true;
     } catch {
       return false; // no answer is not a yes

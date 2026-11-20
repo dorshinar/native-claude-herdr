@@ -6,6 +6,7 @@ import './stubs/register.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -16,8 +17,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { dirname } from 'node:path';
 import test from 'node:test';
-import { inflateSync } from 'node:zlib';
 
 const MOD = new URL('../mod/', import.meta.url).pathname;
 // The mod's own files, as the app reads them from its folder.
@@ -30,11 +31,15 @@ const BRIDGE = readFileSync(`${MOD}bridge.py`, 'utf8');
 const said = stdout => ({ code: 0, stdout, stderr: '' });
 const HEADER = '{"from":5,"o":5,"alive":true,"g":1}\n';
 const COPY = '/s/my-claude/tail_0123456789abcdef.py';
-const BOTH = `/s/my-claude/bridge_0000000000000000.py\n${COPY}\n`;
+const BOTH = `/s/my-claude/bridge_0000000000000000.py\n${COPY}\n/s/my-claude\n`;
+// The app's folder is a temporary one here: a source on its way is written under it.
+globalThis.__appHome = mkdtempSync(`${tmpdir()}/mc-daemon4-app-`);
+test.after(() => rmSync(globalThis.__appHome, { recursive: true, force: true }));
 
 // A far side that keeps what it was asked. `install`: what the call that puts the files
 // there answers (given the call, and how many such calls came before); `read`: what a
-// read of the log answers.
+// read of the log answers. A file herdr-core carries there (`carry`) is kept with what
+// it held (`held`), and answered as written.
 function farSide({
   install = () => said(BOTH),
   read = () => said(HEADER),
@@ -44,15 +49,20 @@ function farSide({
     const call = {
       args,
       on: options?.on ?? null,
-      what: args.includes('-S') ? 'read' : 'install',
+      what: _cmd === 'sh' ? 'carry' : args.includes('-S') ? 'read' : 'install',
     };
+    if (call.what === 'carry') {
+      call.held = readFileSync(args.at(-1), 'utf8');
+      calls.push(call);
+      return said(JSON.stringify({ bytes: call.held.length, path: args.at(-2) }));
+    }
     const before = calls.filter(c => c.what === call.what).length;
     calls.push(call);
     return call.what === 'read' ? read(call) : install(call, before);
   };
   return calls;
 }
-const unpacked = text => inflateSync(Buffer.from(text, 'base64')).toString();
+const carries = calls => calls.filter(c => c.what === 'carry');
 const reads = calls => calls.filter(c => c.what === 'read');
 const installs = calls => calls.filter(c => c.what === 'install');
 
@@ -65,12 +75,12 @@ test('a read names the copy of the reader once it is on that machine, and carrie
     await bridgePath('m1'),
     '/s/my-claude/bridge_0000000000000000.py'
   );
-  // One call asked where both are, and brought the reader along (the bridge only when it is missing).
+  // One call asked where both are, by their names alone: both are there, nothing travels.
   const [asked] = installs(calls);
   assert.equal(installs(calls).length, 1);
   assert.match(asked.args[3], /^bridge_[0-9a-f]{16},tail_[0-9a-f]{16}$/);
-  assert.equal(asked.args[4], '');
-  assert.equal(unpacked(asked.args[5]), TAIL);
+  assert.equal(asked.args.length, 4);
+  assert.equal(carries(calls).length, 0);
   assert.equal(asked.on, 'm1');
   const got = await tail('m1', 't', 5, {
     wait: 3,
@@ -128,23 +138,41 @@ test('where the copy is not there the reads go on with the source', async () => 
   }
 });
 
-test('a bridge that is missing is brought by a second call, the reader with it', async () => {
-  const calls = farSide({
-    install: (_call, before) => said(before ? BOTH : `\n${COPY}\n`),
+test('a bridge that is missing is brought as a file and placed by a second call; the reader the same way', async () => {
+  let calls = farSide({
+    install: (_call, before) => said(before ? BOTH : `\n${COPY}\n/s/my-claude\n`),
   });
   assert.equal(
     await bridgePath('m3'),
     '/s/my-claude/bridge_0000000000000000.py'
   );
-  const [first, second] = installs(calls);
-  assert.equal(first.args[4], '');
-  assert.equal(unpacked(second.args[4]), BRIDGE);
-  assert.equal(unpacked(second.args[5]), TAIL);
+  let [first, second] = installs(calls);
+  assert.equal(first.args.length, 4);
+  // The bridge alone travelled (the reader is there), into that machine's state folder;
+  // the second call is told where it is.
+  let [carried] = carries(calls);
+  assert.equal(carries(calls).length, 1);
+  assert.equal(carried.held, BRIDGE);
+  assert.equal(carried.args.at(-3), 'm3');
+  assert.match(carried.args.at(-2), /^\/s\/my-claude\/uploads\/bridge_[0-9a-f]{16}\.[0-9a-f]{8}\.part$/);
+  assert.deepEqual(second.args.slice(4), [carried.args.at(-2), '']);
+  assert.deepEqual(readdirSync(`${globalThis.__appHome}/data/my-claude`), []);
   await tail('m3', 't', 5);
   assert.match(
     reads(calls)[0].args[3],
     /from tail_0123456789abcdef import fast_tail/
   );
+  // The reader alone is missing: it alone travels.
+  calls = farSide({
+    install: (_call, before) =>
+      said(before ? BOTH : '/s/my-claude/bridge_0000000000000000.py\n\n/s/my-claude\n'),
+  });
+  await bridgePath('m3-reader');
+  [first, second] = installs(calls);
+  [carried] = carries(calls);
+  assert.equal(carries(calls).length, 1);
+  assert.equal(carried.held, TAIL);
+  assert.deepEqual(second.args.slice(4), ['', carried.args.at(-2)]);
   // Nowhere to put either: said as before.
   farSide({
     install: () => ({
@@ -206,6 +234,13 @@ test("python: the reader's copy lands beside the bridge's, answers a read, and c
   const folder = `${state}/my-claude`;
   const ran = [];
   globalThis.__exec = async (cmd, args) => {
+    // herdr-core carries a file to that machine (`hc file write --on`): copied here.
+    if (cmd === 'sh') {
+      const [target, local] = args.slice(-2);
+      mkdirSync(dirname(target), { recursive: true });
+      copyFileSync(local, target);
+      return said(JSON.stringify({ path: target }));
+    }
     const done = spawnSync(cmd, args, {
       env: { ...process.env, XDG_STATE_HOME: state },
       encoding: 'utf8',
@@ -221,7 +256,7 @@ test("python: the reader's copy lands beside the bridge's, answers a read, and c
       /^tail_[0-9a-f]{16}\.py$/.test(name)
     );
     assert.equal(readFileSync(`${folder}/${copy}`, 'utf8'), TAIL);
-    assert.equal(ran.length, 2); // asked where they are; then the bridge was brought
+    assert.equal(ran.length, 2); // asked where they are; then both were placed
     // A log, and a read of it from the copy.
     const lines =
       '{"s":1,"t":1,"k":"b","d":{"type":"bridge"}}\n{"s":2,"t":1,"k":"c","d":{"type":"x"}}\n';

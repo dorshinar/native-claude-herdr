@@ -5,7 +5,6 @@ import { Buffer } from 'buffer';
 import { createHash } from 'crypto';
 import * as fs from 'fs/promises';
 import { appHome, exec, hc, readTextFile } from 'herdr';
-import { deflateSync } from 'zlib';
 
 import { apply, applyLines, createState, isBusy, reset } from './store.js';
 
@@ -28,26 +27,54 @@ const BIG_ARG = 60000; // a command longer than this goes as a file (one argumen
 const installed = new Map();
 
 // Says where the files named in its first argument are in the state folder (bridge_<hash>,
-// tail_<hash>: one line each, empty for one that is not there), after writing those that
-// are missing and whose content came along (the arguments behind the names, in their order).
+// tail_<hash>: one line each, empty for one that is not there; then the folder itself),
+// after placing those that are missing and whose source was brought: the arguments behind
+// the names, in their order, each the path of a file on that machine that holds one ('':
+// none), removed once read, as send.py does with a long command.
+// (By file: a source went packed into one argument, and Linux refuses an argument of
+// 131,072 bytes; the helper's was at 115,052.)
+// A source is placed only when it holds what its name promises (the hash), written
+// beside its place and moved there whole: a copy that was cut on its way, or whose
+// writing broke, never stands where the helper is run from. (Of what did not arrive the
+// first is said: the helper's, where the reader's failed too.)
 // (A module's name: the bridge and the reader are run by importing them, so their compiled
 // form is kept and a command does not pay for compiling 100 KB of python every time.)
 // Older copies go once they are a day old: a second app with another version of the mod
 // (a sandbox beside the real one) still runs its own until then.
 const BOOT = [
-  'import sys,os,base64,zlib,time',
+  'import sys,os,hashlib,time',
   "d=os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),'my-claude')",
   "ns=sys.argv[1].split(',')",
   "ps=[os.path.join(d,n+'.py') for n in ns]",
+  'try: os.makedirs(d,mode=0o700,exist_ok=True)',
+  'except OSError: pass',
   'w=0',
-  'for p,z in zip(ps,sys.argv[2:]):',
-  '    if z and not os.path.exists(p):',
-  '        os.makedirs(d,mode=0o700,exist_ok=True)',
-  '        os.chmod(d,0o700)',
-  "        t=p+'.tmp%d'%os.getpid()",
-  "        open(t,'wb').write(zlib.decompress(base64.b64decode(z)))",
+  'e=[]',
+  'for n,p,s in zip(ns,ps,sys.argv[2:]):',
+  '    if not s: continue',
+  '    try:',
+  "        with open(s,'rb') as f: b=f.read()",
+  '        os.unlink(s)',
+  '    except OSError:',
+  "        e.append('its copy did not arrive (%s)'%n)",
+  '        continue',
+  '    if os.path.exists(p): continue',
+  "    if hashlib.sha256(b).hexdigest()[:16]!=n.split('_')[-1]:",
+  "        e.append('its copy did not arrive whole (%s, %d bytes)'%(n,len(b)))",
+  '        continue',
+  '    os.chmod(d,0o700)',
+  "    t=p+'.tmp%d'%os.getpid()",
+  '    try:',
+  "        with open(t,'wb') as f:",
+  '            f.write(b)',
+  '            f.flush()',
+  '            os.fsync(f.fileno())',
   '        os.replace(t,p)',
-  '        w=1',
+  '    except OSError:',
+  '        try: os.unlink(t)',
+  '        except OSError: pass',
+  '        raise',
+  '    w=1',
   'if w:',
   "    c=os.path.join(d,'__pycache__')",
   '    for f in [d,c]:',
@@ -61,15 +88,18 @@ const BOOT = [
   '        try: os.utime(p,None)',
   '        except OSError: pass',
   "    print(p if os.path.exists(p) else '')",
+  'print(d)',
+  "if e: sys.stderr.write(e[0]+'\\n')",
 ].join('\n');
 
 const hashOf = source => createHash('sha256').update(source).digest('hex').slice(0, 16);
-const packed = source => Buffer.from(deflateSync(source)).toString('base64');
-// What BOOT answered: bridge.py's place and the reader's, each '' when it is not there.
+// What BOOT answered: bridge.py's place and the reader's, each '' when it is not there,
+// and the state folder they are in (`folder`: '' where a far side did not say).
 // (The reader's only as BOOT names it: the name becomes a line of python, see `viaCopy`.)
 function placed(result) {
-  const [path = '', tail = ''] = result.code === 0 ? result.stdout.split('\n').map(line => line.trim()) : [];
-  return { path, tail: /\/tail_[0-9a-f]{16}\.py$/.test(tail) ? tail : '' };
+  const [path = '', tail = '', folder = ''] =
+    result.code === 0 ? result.stdout.split('\n').map(line => line.trim()) : [];
+  return { path, tail: /\/tail_[0-9a-f]{16}\.py$/.test(tail) ? tail : '', folder };
 }
 
 const key = machine => machine ?? '';
@@ -78,10 +108,26 @@ export function b64(text) {
   return Buffer.from(text, 'utf8').toString('base64');
 }
 
+// One source of the mod's on its way to a machine: written here as a file, and carried
+// there by herdr-core where that is another machine (into the state folder's uploads,
+// which the daemon tidies: a copy nobody came for goes with them). Its path there.
+async function bring(machine, folder, name, source) {
+  const part = `${name}.${newUuid().slice(0, 8)}.part`;
+  const local = `${appHome()}/data/${MOD}/${part}`;
+  await fs.mkdir(`${appHome()}/data/${MOD}`, { recursive: true });
+  await fs.writeFile(local, source);
+  if (!machine) return local;
+  try {
+    return await carry(machine, local, `${folder}/uploads/${part}`);
+  } finally {
+    await fs.unlink(local).catch(() => {});
+  }
+}
+
 // bridge.py's path on a machine, copied there first when it is missing or older. The
-// reader (tail.py) is put beside it by the same call: it is small, so its content goes
-// along every time this is asked (once per machine and start of the app) and is written
-// where it is missing.
+// reader (tail.py) is put beside it the same way. The first call only asks where the two
+// are, by their names (once per machine and start of the app); what is missing is then
+// brought as a file each, and a second call places it (`BOOT`).
 export function bridgePath(machine) {
   const had = installed.get(key(machine));
   if (had) return Promise.resolve(had.path);
@@ -91,22 +137,39 @@ export function bridgePath(machine) {
     const source = await readTextFile(`${appHome()}/mods/${MOD}/bridge.py`);
     if (!source) throw new Error("bridge.py is missing from the mod's folder");
     tailSource ??= await readTextFile(`${appHome()}/mods/${MOD}/tail.py`);
-    const names = `bridge_${hashOf(source)},tail_${hashOf(tailSource ?? '')}`;
-    const reader = tailSource ? packed(tailSource) : '';
-    let result = await exec('python3', ['-I', '-c', BOOT, names, '', reader], {
+    const sources = [source, tailSource ?? ''];
+    const names = [`bridge_${hashOf(sources[0])}`, `tail_${hashOf(sources[1])}`];
+    let result = await exec('python3', ['-I', '-c', BOOT, names.join(',')], {
       on: machine,
       timeout: 20000,
     });
     let there = placed(result);
-    if (!there.path) {
-      result = await exec('python3', ['-I', '-c', BOOT, names, packed(source), reader], {
-        on: machine,
-        timeout: 30000,
-      });
+    const missing = [!there.path, !there.tail && Boolean(tailSource)];
+    if (there.folder && missing.includes(true)) {
+      const brought = await Promise.all(
+        sources.map((text, n) =>
+          missing[n]
+            ? bring(machine, there.folder, names[n], text).catch(e => {
+                // (Without the reader's copy the reads carry its source: see `tail`.)
+                if (n === 0) throw e;
+                return '';
+              })
+            : ''
+        )
+      );
+      try {
+        result = await exec('python3', ['-I', '-c', BOOT, names.join(','), ...brought], {
+          on: machine,
+          timeout: 30000,
+        });
+      } finally {
+        // (On this computer the file is read where it was written, and removed by its
+        // reader: by this where the reader never ran.)
+        if (!machine) for (const local of brought) if (local) await fs.unlink(local).catch(() => {});
+      }
       there = placed(result);
-      if (!there.path)
-        throw new Error(startTrouble(result, machine));
     }
+    if (!there.path) throw new Error(startTrouble(result, machine));
     installed.set(key(machine), there);
     return there.path;
   })();
@@ -267,6 +330,11 @@ export async function upload(machine, localPath, name) {
   // pane's helper was put. The daemon tidies its uploads in that folder, and a picture is
   // read back from nowhere else (see fetchBlob).
   const target = `${(await bridgePath(machine)).replace(/\/[^/]*$/, '')}/uploads/${safe}`;
+  return carry(machine, localPath, target);
+}
+
+// One file of this machine written on Claude's as `target`, by herdr-core: its path there.
+async function carry(machine, localPath, target) {
   const result = await exec(
     'sh',
     ['-c', 'exec hc file write --json --on "$1" "$2" < "$3"', 'sh', machine, target, localPath],

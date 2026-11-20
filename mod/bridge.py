@@ -4459,6 +4459,11 @@ class Daemon:
         err = io.BufferedReader(proc.stderr, 1 << 14)
         for raw in iter(err.readline, b""):
             text = raw.decode("utf-8", "replace").rstrip()
+            # Only of the Claude Code the daemon has, as with what it says (see
+            # read_stdout): a late "No message found…" of the one before named the entry
+            # the next one is cut at, and that cut was then taken for refused.
+            if proc is not self.proc or proc is self.unheard:
+                continue
             if text:
                 self.not_found = not_found(text) or self.not_found
                 try:

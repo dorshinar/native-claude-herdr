@@ -11,9 +11,14 @@ as the daemon starts it, with `--resume-session-at <uuid>` and no message, it le
 Run: python3 -m unittest discover -s test -p 'test_chain12.py'
 """
 import json
+import os
+import threading
+import time
 import unittest
+from unittest import mock
 
 import test_bridge as tb
+from test_daemon12 import Rewound, cut_of, kept
 
 bridge = tb.bridge
 
@@ -75,6 +80,35 @@ class ListsThePaneNeedsWhole(unittest.TestCase):
             line = d.log.line("c", said)
             self.assertLess(len(line), bridge.LINE_MOST)
             self.assertIn("items cut", line.decode())
+
+
+class WhatAReplacedClaudeCodeStillSaysOfAnError(Rewound):
+    """7D10: the thread that reads a Claude Code's stderr took every line, whichever
+    process said it (as the one for its output did before 7D's `unheard`). A late "No
+    message found…" of the one before named the entry the next one is cut at: the daemon
+    took that entry for refused, and the next start for a conversation it cannot cut."""
+
+    def test_it_is_not_the_next_one_s_word(self):
+        d = self.two_turns("c12d10")
+        old = d.started[-1]
+        # Ended, its output and its stderr stay open: something it started still holds them.
+        old.end = lambda code: old.done.set() if old.code is not None else (setattr(old, "code", code), old.done.set())
+        with mock.patch.object(bridge, "LAST_WORDS_S", 0.05):
+            self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True}), {"ok": True, "text": "second"})
+        self.assertEqual((cut_of(d), kept(d)), ((self.sid, "a1", False), ("a1", "a2")))
+        lines = len(tb.log_of(d))
+        os.write(old.err, b"No message found with message.uuid of: a1\nsome last word of a hook\n")
+        os.close(old.err)
+        os.close(old.mouth)
+        self.assertTrue(tb.until(lambda: threading.active_count() <= self.threads + 2))
+        time.sleep(0.05)
+        self.assertEqual((d.not_found, tb.log_of(d)[lines:], d.cut_holds(self.path)), (None, [], True))
+        # The one that runs is heard as ever: what it says of an error is noted.
+        os.write(d.started[-1].err, b"a warning of the one that runs\n")
+        self.assertTrue(tb.until(lambda: [n["text"] for n in tb.notes(d, "stderr")] == ["a warning of the one that runs"]))
+
+    def setUp(self):
+        self.threads = threading.active_count()
 
 
 if __name__ == "__main__":

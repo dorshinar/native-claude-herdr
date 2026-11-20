@@ -134,6 +134,17 @@ test('an earlier prompt from ↑ that holds such a token is sent as words, and E
   assert.deepEqual(sent(far), [`${TOKEN} summarize this log`]);
 });
 
+test('…also where the earlier prompt is the very text the deletion took out: no text the pane puts in is an undo', async t => {
+  const { far, v, cx, c } = await deleted(t);
+  c.prompts = [TOKEN];
+  c.walkHistory(1, cx);
+  assert.equal(c.text(), TOKEN);
+  assert.equal(c.pastes.size, 0);
+  await enter(v, cx);
+  await enter(v, cx);
+  assert.deepEqual(sent(far), [TOKEN]);
+});
+
 test('the token typed by hand after its paste was deleted is words', async t => {
   const { far, v, cx, c } = await deleted(t);
   // Key by key: no step of it is the undo of the deletion.

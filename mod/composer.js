@@ -441,12 +441,11 @@ export class Composer {
   }
 
   // A text is folded out of the box under the next number: its token, which stands in
-  // the box from the box's next text on (`fresh`). Kept at once.
+  // the box from the box's next text on (`fresh`), and is kept with it (`pastesNow`).
   fold(text, lines = text.split('\n').length) {
     this.pasteSeq += 1;
     this.pastes.set(this.pasteSeq, text);
     this.fresh.add(this.pasteSeq);
-    this.savePastes();
     return pasteToken(this.pasteSeq, lines);
   }
 
@@ -1211,7 +1210,16 @@ export class Composer {
     if (!asked && !this.pasting) return void this.pasted([], text, null, cx);
     const mark = this.search ? null : { ...this.input.selected_range() };
     if (mark) this.landing.push(mark);
-    const run = async () => this.pasted(asked ? await this.copied() : [], text, mark, cx);
+    const run = async () => {
+      const items = asked ? await this.copied() : [];
+      this.pasted(items ?? [], text, mark, cx);
+      // Nothing was read, and the key brought no text (a picture, copied files): nothing
+      // went in, and nothing said so.
+      if (items === null && !text) {
+        this.error = 'Not pasted: the clipboard could not be read. Paste again.';
+        cx.notify();
+      }
+    };
     const done = (this.pasting ? this.pasting.then(run) : run())
       .catch(() => {})
       .then(() => {
@@ -1223,7 +1231,7 @@ export class Composer {
   }
 
   // What the Mac's clipboard holds besides text (clipboard.jxa): copied files, or a
-  // picture written to a file of the app's; none where the script did not answer.
+  // picture written to a file of the app's; null where the script did not answer.
   // Under the session's deadline: a call the app dropped never answers, and the paste
   // stayed under way for good, with every Enter and every later paste waiting behind it.
   async copied() {
@@ -1237,7 +1245,7 @@ export class Composer {
     try {
       return await this.session.guard(read(), 12000, 'reading the clipboard');
     } catch {
-      return [];
+      return null;
     }
   }
 
@@ -1549,9 +1557,8 @@ export class Composer {
     for (const [n, whole] of pastes) {
       if (this.pastes.has(n)) continue;
       this.pastes.set(n, whole);
-      this.fresh.add(n); // (its token comes with the text below)
+      this.fresh.add(n); // (its token comes with the text below, and it is kept with it)
     }
-    this.savePastes();
     const now = this.text();
     this.setText(now ? `${text}\n${now}` : text, cx);
     this.draftDirty = true;

@@ -23,6 +23,7 @@ import {
   machines,
   panes,
   run,
+  terminals,
 } from 'herdr';
 
 import {
@@ -425,6 +426,9 @@ export class Agent {
     for (const address of new Set([this.address, ...left])) {
       // Not twice for the same switch: another copy may have ended this one already.
       if (!address || ended?.done.has(address)) continue;
+      // The one it remembers, where the list above does not have it as a stand-in:
+      // not where that address is another terminal's by now (see `anothers`).
+      if (!left.includes(address) && this.anothers(address)) continue;
       ended?.done.add(address);
       void this.end(address);
     }
@@ -571,6 +575,21 @@ export class Agent {
         };
     }
     return null;
+  }
+
+  // True where the address this copy remembers for its stand-in is another terminal's
+  // by the app's list: listed there under another pane's label, or under none (the
+  // person's shell, a conversation's daemon). Such a one is let go of and never ended.
+  // (herdr-core was not seen to give an address twice: 0.1.21 counts on after it starts
+  // anew. Should one ever do so, `hc kill` by a remembered address would end a terminal
+  // that is not the pane's.) Only the app's own list is read, and an address it does
+  // not have is none of these: the pane's own stand-in a moment after it was started
+  // ends as before, where the list comes late.
+  anothers(address) {
+    const pane = this.at?.pane;
+    return terminals().some(
+      t => t.address === address && t.labels?.[LABEL] !== pane
+    );
   }
 
   // Ends a stand-in. Never fails: one that is gone already, or cannot be reached now, is
@@ -804,6 +823,17 @@ export class Agent {
     // another window made since is not in it, and its stand-in is no orphan.
     if (layoutOf(machine) !== 'ready') return;
     if (!all.some(p => p.pane === this.paneId)) return;
+    // The address it remembers is another terminal's by now (see `anothers`): let go
+    // of, and the next look finds the pane's stand-in or makes one. (`seen` goes by the
+    // address alone at every tick; this look is where the app's list is read.)
+    if (this.address && this.anothers(this.address)) {
+      this.address = null;
+      this.seen = false;
+      this.told = null;
+      this.toldStatus = null;
+      this.order = null;
+      return;
+    }
     // Two stand-ins for this pane (two copies of it attached in the same moment, each
     // past the look for one): the oldest stays, and is this copy's from now on.
     const own = this.keepOldest();
@@ -955,7 +985,8 @@ export class Agent {
         const deaf = this.address;
         this.address = null;
         this.seen = false;
-        await this.end(deaf);
+        // (Unless that address is another terminal's by now: see `anothers`.)
+        if (!this.anothers(deaf)) await this.end(deaf);
       }
       throw new Error(`${ITS_TERMINAL} did not take its lines (${result.code})`);
     }
@@ -992,6 +1023,8 @@ export class Agent {
       for (const s of mine) {
         if (listed.has(s.pane) || ended.has(s.address)) continue;
         ended.add(s.address);
+        // (The one it remembers: not where that is another terminal's by now.)
+        if (s.address === this.address && this.anothers(s.address)) continue;
         void this.end(s.address);
       }
       return Boolean(pane) && !listed.has(pane);

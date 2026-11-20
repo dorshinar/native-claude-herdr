@@ -151,16 +151,19 @@ a time at most** since the machine's memory guard ended one of Dor's conversatio
 itself"), and are merged into `main` one by one; every merge is looked at in the sandbox
 in a pane opened fresh, and `tools/backup.sh` pushes the backup after each.
 
-1. Pass 6 on what pass 5's fixes changed (`tools/reviews/pass6.md` is what its reviewers
-   are told besides the brief; `db6395a..HEAD`), a few lenses at a time; its findings go
-   into the ledger (`# Pass 6`), are grouped by area with the open leftovers
-   (`grep '^\[ \]' tools/reviews/findings.md`) so that no two fixers edit the same part
-   of a file, fixed, merged, looked at.
-2. Pass 7 on what pass 6's fixes changed; again, until a pass is clean.
+1. Finish pass 7 (`tools/reviews/pass7.md` is what its reviewers are told besides the
+   brief; `425daf3..HEAD`): its findings are in the ledger (`# Pass 7`), grouped by area
+   with the open leftovers (`grep '^\[ \]' tools/reviews/findings.md`) so that no two
+   fixers edit the same part of a file; still to do: the fixers that are out, the agent
+   group, the tests group, the words of 7W4-7W10, then its tests lens (alone).
+2. Pass 8 on what pass 7's fixes changed (write `tools/reviews/pass8.md` from pass7.md:
+   the base commit, the newest code, the lessons); again, until a pass is clean. Each
+   pass so far found fewer and narrower things (highs: 8, 5, 5; every high of pass 7
+   needed an unusual order of steps).
 3. The Mac: the next build goes to the live app with `tools/install.sh` once his running
    conversations rest by Claude Code's own word (never while a fixer's branch is half
    merged: the install takes whatever `mod/` holds). After his next restart of the app:
-   read `shared.json` (`my-claude.tabs`: the four tabs, the same slots) and the slots'
+   read `shared.json` (`my-claude.tabs`: four records, three of them tabs that still exist, the same slots) and the slots'
    list (no new `p…` slot). Backups: `~/.cache/my-claude-backups/` here (layout documents)
    and on the Mac (`before-install-1119*`: the mod folder, the app's files for the mod,
    `shared.json`). `tools/mac.sh down` closes the second window when it is no longer

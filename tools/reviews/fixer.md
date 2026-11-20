@@ -57,14 +57,15 @@ proves it or you saw it drawn in a screenshot you looked at.
 - The sandbox draws in software: a tab with a spinner or a waiting card takes a core for
   as long as it is shown, and several agents share this machine (tests that wait on a real
   clock then fail for everybody). When you are not looking at it, leave the app on the
-  `zsh` tab; close the tabs you are done with; run `tools/test.sh` once per step, not in
-  a loop, and never two at a time.
+  `zsh` tab; close the tabs you are done with; never two test runs at a time (how
+  often the whole run: the next rule).
 - Memory is shared too, with the person's own work: on 2026-11-19 the machine's memory
   guard (systemd-oomd, by the pressure in the user's whole service) ended one of his
   conversations and six of his terminals while five agents ran full test runs beside his
   type check. (The virtual machine's balloon takes about 50 GB of what is free for some
-  seconds, many times a day, and on 2026-11-20 it rose to 60 GB over three minutes and
-  stayed: what `free` shows as free is not there to count on. Before each whole
+  seconds, many times a day, and on 2026-11-20 it rose to 60 GB over four minutes (18 GB
+  left available), then gave all of it back at once: what `free` shows as free is not
+  there to count on. Before each whole
   `tools/test.sh` look: `awk '/MemAvailable/ {print int($2/1048576)}' /proc/meminfo`;
   under 30, do not start it: single test files only, and look again later.) While working run `tools/test.sh node <the files you touch>`; the whole
   `tools/test.sh` (six test files at a time: leave `MC_NODE_JOBS` alone) once per group
@@ -91,6 +92,17 @@ proves it or you saw it drawn in a screenshot you looked at.
   `~/Code/herdr-my-claude` (the main checkout), other worktrees, `~/.config/herdr-app`,
   `~/.claude*`, or another machine (no `hc --on`, no `tools/install.sh`, no `tools/mac.sh`).
   Never send anything to a daemon or app you did not start. End what you started.
+- What a live session leaves outside those places is yours to name in your report: its
+  slot under `~/.local/state/my-claude/slots/`, the helper's copies (`bridge_*.py`,
+  `tail_*.py`) beside it, and an entry in the shared `trusted.json` when you answered
+  "Trust and start". Do not remove the helper's copies (another agent may run from one).
+- Lessons of agents before you: never end a pid you took from `pgrep` or from a guess
+  (only one you started and noted, or read from your own slot's pid file); never run
+  `xclip` (on this machine it is a wrapper that sets the person's own clipboard through
+  the terminal: `xsel` with your sandbox's `DISPLAY` and `XAUTHORITY`, and end it by its
+  pid); never run a guessed `herdr-app do …` command: only those `fixer.md`, the brief or
+  `ref/AGENTS.md` name. If you have gone forty minutes without a commit, commit what is
+  sound and write a note of where you are in `/tmp/mc-NAME/NOTES.md`.
 - No `git push`. Commit on your branch as you go: small commits, plain messages.
 - Do not edit `PLAN.md`, `FEATURES.md`, `LOG.md`, `MORNING.md`, `tools/reviews/*`: put
   what belongs there in your final report.

@@ -730,7 +730,8 @@ The tests
   relative to the app home, which `image()` takes; laying out a 300-node flowchart inside
   a frame cuts it; an absolute child at `bottom(0)` of an `overflow_hidden` box clips at
   the top (rows7). After a tab is shown again the app names the pane focused, but typing
-  goes nowhere until a click; scripted commands reach only the panes of the tab being
+  went nowhere until a click (mended on 2026-11-20: keyboard.js `came` takes the
+  keyboard where the app gave it with no press); scripted commands reach only the panes of the tab being
   shown (pane9). A window that is not in front gets no frames: a pane reloaded there is
   not drawn until it is looked at (the Mac's second Herdr).
 - The app's fs gives folders 750 and files 640 under umask 027 (755 and 644 under 022) and
@@ -761,11 +762,12 @@ The tests
   person's window is a pane without props after the mod loads anew: `opening-<slot>.json`
   under the app's data is written by each pane to say where its time went.
 
-## 2026-11-20: facts from the sixth pass's reviewers and its first fixer
+## 2026-11-20: facts from the sixth and seventh passes' reviewers and fixers
 
 - Linux refuses a single argument of 131,072 bytes ("Argument list too long"; 131,071
-  starts). The helper's source rides in one argument of `python3 -c BOOT …`
-  (transport.js `bridgePath`): 115,052 bytes packed at this date. herdr-core's local
+  starts). The helper's source rode in one argument of `python3 -c BOOT …`
+  (transport.js `bridgePath`), 115,052 bytes packed at this date; since link11 it goes
+  by file (`bring` / `carry`), and only names ride in the argument. herdr-core's local
   `exec` passes arguments apart (two of 100,000 characters each arrived whole); whether a
   remote one does is not known.
 - herdr-core (hc 0.1.21) never gives a terminal's address twice: after an ended and
@@ -788,9 +790,11 @@ The tests
   rides in the terminal's argv (`env KEY=value claude …`), visible in `hc get <t>` until
   `hc rm`, and the same values are in the layout document (`props.opts.env`) and, base64,
   in the daemon terminal's `--opts` (daemon11).
-- A first call the app drops while a pane connects is waited out in full (`status` 11 s,
-  `ensure` 67 s, the first read 39 s, then the log comes in halves): the likeliest
-  cause so far of the slow opening on the person's window (6P2).
+- A first call the app drops while a pane connects was waited out in full (`status` 11 s,
+  `ensure` 67 s, the first read 39 s, then the log came in halves): the likeliest
+  cause so far of the slow opening on the person's window (6P2). Since link11 each is
+  asked again after 3 to 6 s; on a slow link that second asking cost more than it saved
+  until link12 (7P1).
 - On his Mac the live mods folder holds a link into the dotfiles checkout; a save under
   the link's target reloads nothing, the install's one `touch -h` of the link does.
 - Claude Code 2.1.328 (rewind11, live): the wire replays what a running turn takes in
@@ -808,7 +812,7 @@ The tests
   `sp`); a name ending " (agent)" is an agent mention; `~/` is expanded to home.
 - Linux's parent-death signal is tied to the thread that started the child: a child that
   armed it died when that thread ended while the process lived on (mention11's probe).
-- Claude Code 2.1.328 (route12, live): a user message whose first line is exactly a
+- Claude Code 2.1.328 (route12, live): a user message whose first line begins with a
   command's name (`/compact`, `/context`) with more lines behind it is taken for that
   command; other words that begin with "/" are read as text; with a blank before the
   "/" the message is read as text. Claude Code has a host request `rewind_conversation`

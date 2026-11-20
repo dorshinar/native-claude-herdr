@@ -1,6 +1,6 @@
 # Where it stands
 
-Last written 2026-11-20, 01:00, between the fifth review pass and the sixth. PLAN.md has the phases
+Last written 2026-11-20, 10:30, during the seventh review pass. PLAN.md has the phases
 and what is next, FEATURES.md the full list with status (110 done, 6 partly, 3 n/a),
 LOG.md every finding, `tools/reviews/findings.md` every review finding and what was done.
 
@@ -56,7 +56,11 @@ header says "cut off" over a turn that was cut, not "asleep"; `/fork` says that 
 now goes on in a copy; typing works without a click after `/terminal` hands back; a
 message that only quotes the helper's "characters cut" line is not called cut; a quote
 cannot name a file to Claude Code through an opened quotation mark after "@", and does
-not go into a "!" line. Before that install, one thing must be tried in the second
+not go into a "!" line; the Rewind list shows the messages from before the last
+compaction dimmed, under a line that says the conversation cannot go back there; the
+"@" list leaves out files whose names Claude Code would read as two files and says how
+many, and such a file dropped on the box is refused by its name; the mode control shows
+what the next start will get. Before that install, one thing must be tried in the second
 Herdr on the Mac: the new way the helper reaches a remote machine ran against stand-ins
 only.
 
@@ -76,10 +80,11 @@ says so; a quote of `@,@~/…` names no file (my own fix of the night was too na
 command nested 65 processes deep under Claude Code no longer passes the helper's peer
 check; a late line from a Claude Code that was replaced cannot rename the session or
 leave a card waiting; "start Claude Code" is one table (what each command does where
-none runs), and `/clear` on a sleeping conversation starts it once; a diff with a very
+none runs), and `/clear` on a sleeping conversation starts Claude Code once, on the new conversation; a diff with a very
 long line shows every later line beside its own number; an agent's result that quotes
 `<event>` tags makes no false line; a failed "!" line no longer overwrites what you
-typed meanwhile, ↑ recalls it. Still with fixers as this is written: how the helper
+typed meanwhile, ↑ recalls it; `/terminal` is refused a third way: when the conversation
+is already open in a terminal whose Claude Code still runs. Still with fixers as this is written: how the helper
 reads Claude Code's session file ("Go back" refused for turns a compaction kept), and
 the link on slow lines (the night's "ask twice" made a 3.9 MB log take 30 s instead of
 12 at 3 s a megabyte; your link, 0.32 s a megabyte, never gets there).
@@ -95,9 +100,10 @@ conversation sleeps with its log whole: a message wakes it, the cut check has to
 again. Since then at most two agents work at a time and a test run uses six processes,
 not twenty-three. The ledger has the journal lines ("What ended Dor's wz-141213 turn").
 Later that night the third part showed: the cloudtop is a virtual machine with a memory
-balloon, which takes about 50 GB of what is free for some seconds, in bursts, many
-times a day (caught live: 72 GB "used" with 8 GB of programs, 13 GB twenty seconds
-later; the day's `sar` has the same spikes at 16:30, 17:10 and 18:30 UTC). The guard
+balloon, which takes most of what is free, many times a day (caught live: 72 GB "used"
+with 8 GB of programs, 13 GB twenty seconds later; the day's `sar` has the same spikes
+at 16:30, 17:10 and 18:30 UTC; and seen whole on the 20th at 07:00 UTC: a ramp of four
+minutes from nothing to 59.7 GB, 18 GB left available, then all given back at once). The guard
 goes by the pressure that taking makes. So it can happen with your type check alone;
 what to do about it is the machine's (the guard's limit for your user service, or
 herdr-core's holder units marked to be avoided): yours to decide.
@@ -132,7 +138,7 @@ on the Mac. What you will notice:
   empty, with the conversations still running behind. The records now live in the app's
   shared state (`shared.json`, `my-claude.tabs`); all four are there (wz-143138's space
   was torn down since; its record stays). Drafts, long
-  pasted texts (what "[Pasted text +N lines]" stands for) and a message on its way are
+  pasted texts (what "[Pasted text #1 +16 lines]" stands for) and a message on its way are
   kept one file each under
   `data/my-claude/kept/`. Not yet seen live: a start of the app with this build (tested
   in the second Herdr with a pane that has props); after your next restart the three
@@ -396,8 +402,9 @@ fixed with a test that fails without the fix (node tests 264 → 520, python 19 
 Eleven reviewers again, on the merged second-pass fixes; about 170 findings with what the
 fixers met on the way, fixed as before (a test that fails without the fix). One of them
 broke 531 single lines of the code in a copy to see which the tests would not notice: 167
-then, 126 of those caught since (node tests 520 → 1916, python 129 → 634). The fourth pass
-(88 findings) and the fifth (about 60) are done, fixed the same way; the sixth has begun.
+then, 126 of those caught since (node tests 520 → 2272, python 129 → 782). The fourth pass
+(88 findings), the fifth (about 60) and the sixth (about 70) are done, fixed the same way;
+the seventh is under way.
 
 - **Each row is a view of its own.** A frame of the pane on a conversation of 40 diffs
   takes 2 ms instead of 24, an idle one 1 instead of 13: a row is drawn again only when it

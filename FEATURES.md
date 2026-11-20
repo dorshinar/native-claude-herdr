@@ -19,10 +19,10 @@ the TUI's own behaviour, and my-composer.
 | A6 | Continue the most recent session of the folder (`/continue`) | P1 | done |
 | A7 | Fork session (`/fork`, or from a message in `/rewind`) | P2 | done |
 | A8 | Rename session; title shown in the header (`session_title_changed`) | P1 | done |
-| A9 | Hand-off: open this session in a terminal (`claude --resume`), and the reverse; the terminal's Claude Code gets the pane's environment, model and mode | P1 | done |
+| A9 | Hand-off: open this session in a terminal (`claude --resume`), and the reverse; the terminal's Claude Code gets the pane's environment, model and mode; refused, with the reason, right after "Go back" or /fork (before the next message) and when the conversation is already open in a terminal | P1 | done |
 | A10 | Claude process died / bridge died: clear message, one-click restart | P0 | done |
 | A11 | Auth: `auth_status` (a login command running, its failure), nobody logged in (one card that points at `/terminal`) | P1 | done |
-| A12 | Rewind to before a message: code (file checkpoints), conversation, or both; message picker; a message sent while Claude worked has no checkpoint: the sheet says so and offers the conversation only; a skill or project command is offered too | P2 | done |
+| A12 | Rewind to before a message: code (file checkpoints), conversation, or both; message picker; a message sent while Claude worked has no checkpoint: the sheet says so and offers the conversation only; a skill or project command is offered too; not to before the last compaction (those rows are dimmed: code only) | P2 | done |
 | A13 | Export the conversation (`/export [file name]`: clipboard and a file), copy the last answer (`/copy`, `/copy n` the nth-last), copy your own messages and any code block | P2 | done |
 | A14 | Extra working directories (`/add-dir`), move session (`/cd`, with the trust question for a folder never used) | P3 | done |
 | A15 | Worktree sessions (`EnterWorktree`/`ExitWorktree` shown; `/worktree [name]` or `opts.worktree` starts one) | P3 | done |
@@ -37,11 +37,11 @@ the TUI's own behaviour, and my-composer.
 | B3 | Send while Claude works: message is queued, shown as queued, cancellable | P0 | done |
 | B4 | Stop (Esc / button): interrupt; queued messages are cancelled and come back to the box; background work goes on | P0 | done |
 | B5 | `/` menu: commands and skills from the live session (name, hint, description, source) | P0 | done |
-| B6 | `@` file mention with fuzzy search on Claude's machine (the daemon lists the folder's files) | P0 | done |
+| B6 | `@` file mention with fuzzy search on Claude's machine (the daemon lists the folder's files); files whose names Claude Code would read as two mentions are left out, and the list says how many | P0 | done |
 | B7 | Paste or drop images; thumbnails; sent as image blocks | P0 | done |
-| B8 | Attach files by drop / paste (copied to Claude's machine, sent as paths) | P1 | done |
+| B8 | Attach files by drop / paste (copied to Claude's machine, sent as paths); a file whose name cannot be a mention is refused by its name ("Rename it first") | P1 | done |
 | B9 | Prompt history with ↑ ↓ (Claude Code's own history of the folder) | P1 | done |
-| B10 | `!` bash mode: run a shell command, output into the conversation | P1 | done |
+| B10 | `!` bash mode: run a shell command, output into the conversation; only a line typed with "!" is one: a folded paste that begins with "!" (or with a command's name) goes as a message | P1 | done |
 | B11 | `/memory` (sheet). The `#` shortcut is gone from Claude Code itself (2.1 has none) | P3 | done |
 | B12 | Permission mode switch (Shift+Tab cycle and a picker): default, accept edits, plan, auto, bypass | P0 | done |
 | B13 | Model picker (the models Claude Code names at its start, `set_model`). Fast mode: `/fast` goes to Claude Code, its state is not shown | P1 | part |
@@ -49,7 +49,7 @@ the TUI's own behaviour, and my-composer.
 | B15 | Prompt suggestions (`prompt_suggestion`): ghost text, Tab accepts | P2 | done |
 | B16 | Argument hint for the command being typed | P1 | done |
 | B17 | `@agent-<name>` mentions in the `@` list. MCP resources: typed as `@server:uri` Claude reads them with its tool; no list, the protocol has none for a host | P3 | part |
-| B18 | Large paste folding (`[Pasted text +N lines]`) | P2 | done |
+| B18 | Large paste folding (`[Pasted text #1 +16 lines]`); a paste whose token was deleted is gone, and a token with no paste holds Enter once and says so | P2 | done |
 | B19 | Side question (`/btw`) without touching the conversation, also while Claude works; follow-ups | P3 | done |
 | B20 | Vim mode, custom keybindings: not wanted (Dor, 2026-11-18) | P3 | n/a |
 | B21 | Voice dictation | P3 | n/a |
@@ -131,7 +131,7 @@ the TUI's own behaviour, and my-composer.
 | F4 | Session usage per model (`/usage`); plan rate limits (drawn from a recorded reply: none on Vertex) | P2 | done |
 | F5 | MCP servers (`/mcp`): state, tools, reconnect, turn off and on | P2 | done |
 | F6 | Background tasks (`/tasks`, header chip): list, live output, stop; move a running call to the background; a server's long task is listed ("works outside Claude Code") | P1 | done |
-| F7 | Connection state: connecting, live, offline (with the last error, and a note in the transcript), asleep, "in a terminal", "not started"; a turn cut off from outside (the helper and Claude Code ended in the middle of it: the machine short of memory, a restart) is said so, not called asleep | P0 | done |
+| F7 | Connection state in the header: connecting, offline (with the last error, and a note in the transcript), asleep, stopped, "cut off", "process stopped", "in a terminal", "not started"; a turn cut off from outside (the helper and Claude Code ended in the middle of it: the machine short of memory, a restart) is said so, not called asleep | P0 | done |
 | F8 | Session info: id, version, tools, plugins, skills, agents, memory paths | P2 | done |
 | F9 | Status line (the user's `statusLine` command, run on Claude's machine, in its colours) | P3 | done |
 | F10 | Git branch in the header, refreshed after each turn | P2 | done |

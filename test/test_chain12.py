@@ -12,6 +12,7 @@ Run: python3 -m unittest discover -s test -p 'test_chain12.py'
 """
 import json
 import os
+import signal
 import tempfile
 import threading
 import time
@@ -22,7 +23,7 @@ from unittest import mock
 import test_bridge as tb
 from test_daemon11 import more, started_by_ensure, status_of
 from test_daemon12 import Rewound, cut_of, kept
-from test_rewind11 import refuses_unknown, shown
+from test_rewind11 import ensure_beside, refuses_unknown, shown
 
 bridge = tb.bridge
 
@@ -223,6 +224,29 @@ class WhatATerminalIsStartedWith(Rewound):
         d.lock.close()
         os.rename(self.path, self.path + ".away")
         self.assertEqual(status_of("c12q6c")["start"].get("at"), "a1")
+
+
+class ADaemonTakenForHung(unittest.TestCase):
+    """7D8: a daemon that gives no answer, rests and wrote nothing for a while is told to
+    end, and half a second later the next one's start was answered, gone or not. One
+    that was still there held the slot: the pane's start met its name taken by a daemon
+    that lives, and took that for the start it had asked for."""
+
+    RESTS = {"state": "idle", "session_id": "S", "pid": 4242, "file": os.path.abspath(bridge.__file__)}
+
+    def asked(self, slot, ends_after):
+        with mock.patch.object(bridge, "wrote_lately", lambda slot, within=bridge.QUIET_S: False):
+            return ensure_beside(slot, dict(self.RESTS), ends_after=ends_after, silent=True)
+
+    def test_its_end_is_waited_for_before_the_next_is_started(self):
+        # (Looked at every tenth of a second: gone after twelve seconds.)
+        reply, _told, signals, looks = self.asked("c12d8a", 120)
+        self.assertEqual((reply.get("name"), "serve" in reply["start"]["argv"], signals, looks > 120),
+                         ("mc-c12d8a", True, [(4242, signal.SIGTERM)], True))
+
+    def test_while_it_is_still_there_no_start_is_answered(self):
+        reply, _told, signals, _looks = self.asked("c12d8b", None)
+        self.assertEqual((reply, signals), ({"started": False, "ending": True, "meta": self.RESTS}, [(4242, signal.SIGTERM)]))
 
 
 class ListsThePaneNeedsWhole(unittest.TestCase):

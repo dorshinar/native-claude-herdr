@@ -269,13 +269,15 @@ class ADaemonThatDoesNotAnswer(unittest.TestCase):
         self.addCleanup(child.kill)
         return child
 
-    def ensure(self, slot, pid):
-        """With that process as the slot's daemon, and no answer on its socket."""
+    def ensure(self, slot, child):
+        """With that process as the slot's daemon (for as long as it runs: its end is
+        waited for, 7D8), and no answer on its socket."""
         def talk(_slot, cmd, timeout=130):
             raise socket.timeout("timed out")
 
+        pid = child.pid
         # (It is the slot's daemon by what it runs, which this stand-in does not: see is_daemon.)
-        with mock.patch.object(bridge, "daemon_pid", lambda _slot: pid), mock.patch.object(bridge, "talk", talk), \
+        with mock.patch.object(bridge, "daemon_pid", lambda _slot: pid if child.poll() is None else None), mock.patch.object(bridge, "talk", talk), \
                 mock.patch.object(bridge, "is_daemon", lambda asked, _slot: asked == pid):
             return tb.said(bridge.cmd_ensure, slot, {"cwd": tempfile.mkdtemp()})
 
@@ -284,7 +286,7 @@ class ADaemonThatDoesNotAnswer(unittest.TestCase):
         os.kill(frozen.pid, signal.SIGSTOP)
         self.assertTrue(os.WIFSTOPPED(os.waitpid(frozen.pid, os.WUNTRACED)[1]))
         bridge.write_json(os.path.join(tb.a_slot("d3k4s"), "meta.json"), {"session_id": "S", "state": "running"})
-        reply = self.ensure("d3k4s", frozen.pid)
+        reply = self.ensure("d3k4s", frozen)
         self.assertEqual(reply, {"started": False, "frozen": True, "meta": {"session_id": "S", "state": "running"}})
         # Continued, it goes on: nothing was waiting for it.
         os.kill(frozen.pid, signal.SIGCONT)
@@ -292,7 +294,7 @@ class ADaemonThatDoesNotAnswer(unittest.TestCase):
             frozen.wait(0.3)
         # One that runs and gives no answer is told to end, and a start is answered.
         hung = self.a_process()
-        reply = self.ensure("d3k4h", hung.pid)
+        reply = self.ensure("d3k4h", hung)
         self.assertEqual((hung.wait(5), reply["name"]), (-signal.SIGTERM, "mc-d3k4h"))
 
     def test_a_stopped_process_is_known_from_one_that_runs_or_is_gone(self):

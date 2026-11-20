@@ -6723,7 +6723,12 @@ def cmd_ensure(slot, args):
                 os.kill(pid, signal.SIGTERM)
             except Exception:
                 pass
-            time.sleep(0.5)
+            # Its end is waited for, as any daemon's that was told to end: half a second
+            # later the next one's start was answered whether it had gone or not, and
+            # one still there holds the slot (see `ending`, above).
+            if not daemon_ended(slot):
+                print(json.dumps({"started": False, "ending": True, "meta": left}))
+                return
     old = read_json(os.path.join(d, "meta.json"), {}) or {}
     kept = old.get("opts") if isinstance(old.get("opts"), dict) else {}
     opts = start_opts(old, given_in(args))

@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -92,7 +93,7 @@ class APidThatIsNotTheDaemon(unittest.TestCase):
         slot_with(slot, {"state": "idle", "session_id": "S"}, wrote=600)
         with open(os.path.join(folder, "pid"), "w") as f:
             f.write(str(pid))
-        lock = tb.held(folder, fcntl.LOCK_EX)
+        lock = self.lock = tb.held(folder, fcntl.LOCK_EX)
         self.addCleanup(lock.close)
         return folder
 
@@ -118,6 +119,8 @@ class APidThatIsNotTheDaemon(unittest.TestCase):
     def test_the_slot_s_own_daemon_that_hangs_is_told_to_end_as_before(self):
         hung = self.a_process("serve", "d11d5c")
         self.a_stale_slot("d11d5c", hung.pid)
+        # (Its end is waited for, 7D8: a daemon that ends lets go of its slot.)
+        threading.Thread(target=lambda: (hung.wait(), self.lock.close()), daemon=True).start()
         reply = tb.said(bridge.cmd_ensure, "d11d5c", {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")})
         self.assertEqual(hung.wait(5), -signal.SIGTERM)
         self.assertIn("serve", reply["start"]["argv"])

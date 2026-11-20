@@ -32,7 +32,7 @@ import {
 } from './rowparts.js';
 import { errorHelp } from './states.js';
 import { STOPPED_FOR_MESSAGE, isBusy, looseChanges, waiting } from './store.js';
-import { describe, diffLines, errorText } from './tools.js';
+import { AND_MORE, describe, diffLines, errorText } from './tools.js';
 import { answerOf, quoteAction } from './quote.js';
 import { earlierSteps } from './steps.js';
 import { alpha, bubbleAction, fold, icon, noted, SIZE, textButton, prose, toPane } from './ui.js';
@@ -1224,6 +1224,8 @@ export function toolRow(v, row, depth = 0) {
           .text_size(SIZE.tiny)
           .child(div().text_color(t.ok).child(`+${d.stats.added}`))
           .child(div().text_color(t.bad).child(`−${d.stats.removed}`))
+          // (A patch the log has only in part: the counts are of what is left.)
+          .when(Boolean(d.stats.more), el => el.child(div().text_color(t.dim).child(AND_MORE)))
       )
     )
     .when(Boolean(d.meta) && !d.stats, el =>

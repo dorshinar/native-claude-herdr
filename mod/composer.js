@@ -1267,6 +1267,25 @@ export class Composer {
     this.saveDraft();
   }
 
+  // The box's words as they stand, for what takes them out of it and may have to put
+  // them back (`giveBack`): the text as typed, and what was pasted into it.
+  taken() {
+    return { text: this.text(), pastes: new Map(this.pastes) };
+  }
+
+  // Words that were taken out of the box are in it again (the answer to a card that took
+  // them did not get through): as they stood, a folded paste behind its token, above
+  // what was typed since. The kept draft at once: nothing else holds them.
+  giveBack({ text, pastes }, cx) {
+    // (A paste folded since has a later number: `clearText` leaves the count as it is.)
+    for (const [n, whole] of pastes) if (!this.pastes.has(n)) this.pastes.set(n, whole);
+    this.savePastes();
+    const now = this.text();
+    this.setText(now ? `${text}\n${now}` : text, cx);
+    this.draftDirty = true;
+    this.saveDraft();
+  }
+
   // A queued message that was cancelled comes back to the box.
   takeReturned(cx) {
     this.settleUnsent(cx);

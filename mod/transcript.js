@@ -32,7 +32,7 @@ import {
 } from './rowparts.js';
 import { errorHelp } from './states.js';
 import { STOPPED_FOR_MESSAGE, isBusy, looseChanges, waiting } from './store.js';
-import { AND_MORE, describe, diffLines, errorText } from './tools.js';
+import { AND_MORE, describe, diffLines, errorText, lineNumbers } from './tools.js';
 import { answerOf, quoteAction } from './quote.js';
 import { earlierSteps } from './steps.js';
 import { alpha, bubbleAction, fold, icon, noted, SIZE, textButton, prose, toPane } from './ui.js';
@@ -1463,7 +1463,9 @@ function workflowBody(v, groups, id) {
 
 // The lines of a diff as coloured runs: the code's own colours, a gap as "⋯".
 export function diffRuns(shown, lang) {
-  const colored = highlight(shown.map(l => l.text).join('\n'), lang);
+  // (Read back by its place, so each line is given as one: a line break inside a line
+  // would put the words of every line after it beside another line's number and sign.)
+  const colored = highlight(shown.map(l => l.text.replace(/\n/g, ' ')).join('\n'), lang);
   return shown.map((l, i) =>
     l.type === 'gap' ? [['⋯', 'comment']] : (colored[i] ?? [])
   );
@@ -1627,13 +1629,17 @@ function findingList(v, findings, id) {
     );
 }
 
-// A file that was read: its lines, numbered from where the read began.
+// A file that was read: its lines, numbered from where the read began (and behind the
+// log's cut of a long one, back from where it ended: tools.js `lineNumbers`).
 function codeBody(v, row, part) {
   // Coloured as far as it shows (a file of 2,000 lines was coloured whole for the 40 on
   // screen, and a frame interrupted inside that kept nothing of it): kept until the row or
   // what shows changes. (Paged so far that its first lines fold away, it is coloured from
   // the first line drawn: a comment or string that began above may lose its colour.)
-  const kept = cached(v, row, 'code', () => ({ count: lineCount(part.code) }));
+  const kept = cached(v, row, 'code', () => ({
+    count: lineCount(part.code),
+    number: lineNumbers(part.code, part.startLine, part.endLine),
+  }));
   return pagedBlock(
     v,
     part.id,
@@ -1644,7 +1650,7 @@ function codeBody(v, row, part) {
       plain: (from, to) =>
         lineRange(part.code, from, to)
           .split('\n')
-          .map((line, i) => `${part.startLine + from + i}  ${line}`),
+          .map((line, i) => `${kept.number(from + i) ?? ''}  ${line}`),
     },
     (page, group) => {
       const shown = sliceOf(kept, page, (from, to) =>
@@ -1656,7 +1662,7 @@ function codeBody(v, row, part) {
         .pl(4)
         .child(
           codeLines(v, shown, {
-            numbers: shown.map((_, i) => String(part.startLine + page.start + i)),
+            numbers: shown.map((_, i) => String(kept.number(page.start + i) ?? '')),
             group,
           })
         );

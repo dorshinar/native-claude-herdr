@@ -149,16 +149,19 @@ test('a digit picks across the questions of a card, in their order', async () =>
   });
 });
 
-test('what the log cut out of a request is counted over all its cuts, however deep', () => {
-  const cut = n => `\n… [${n} characters cut] …\n`;
-  assert.equal(cutChars(`start${cut(70000)}middle${cut(1200)}end`), 71200);
+test('what the log cut out of a request is counted over all its strings, however deep', () => {
+  // (A string as the daemon cuts it: half its limit from each end, the marker between.
+  // The marker anywhere else is the string's own words: test/rows12-cut.test.mjs.)
+  const cut = n => `${'a'.repeat(30000)}\n… [${n} characters cut] …\n${'b'.repeat(30000)}`;
+  assert.equal(cutChars(cut(70000)), 70000);
   assert.equal(
     cutChars({
-      command: `a${cut(5)}b`,
-      edits: [{ old_string: `c${cut(7)}d`, n: 3 }, null],
+      command: cut(5),
+      edits: [{ old_string: cut(7), n: 3 }, null],
     }),
     12
   );
+  assert.equal(cutChars(`start\n… [70000 characters cut] …\nend`), 0);
   assert.equal(cutChars('… [9 characters cut] … said in a sentence'), 0);
   assert.equal(cutChars(null), 0);
 });

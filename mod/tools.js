@@ -117,10 +117,84 @@ export function mcpName(name) {
 // line of the log has a bound, and a patch of 150,000 lines is cut to its ends).
 export const ITEMS_CUT = /^… \[(\d+) items cut\] …$/;
 
+// The log's copy of a long string (bridge.py `shrink`) is the string's first half-a-limit
+// characters, a line that says how many went, and its last half-a-limit. The limits:
+// 16,000 for a conversation read back, an agent's earlier steps and every string of a
+// line over 1 MB (`Log.line`); 60,000 for what is said live; 500,000 for the words of a
+// message (`Said`). (Not here, and counted by nobody: 2,000 for what an agent's step
+// shows under its call, 30,000 for what a "!" line printed.)
+// Where that line stands in `text` and how much went: [{ at, to, lacks }], nothing for a
+// text that is whole. A mark counts only where `shrink` leaves one, with exactly half a
+// limit on each side: a text that quotes the line (a helper's log pasted into a message,
+// an answer about the cut, a file that holds it) lacks nothing, however long it is. The
+// halves are counted as the daemon counts them: python's characters, of which an emoji
+// is one where a string here has two units.
+// `joined`: the text may be several of the log's strings, each on lines of its own (the
+// box, where messages given back stand a line each): a side ends at a line's end too.
+const CUT_HALVES = [8000, 30000, 250000];
+const CUT_LINE = /\n… \[(\d+) characters cut\] …\n/g;
+export function cutMarks(text, joined = false) {
+  if (typeof text !== 'string' || text.length <= 2 * CUT_HALVES[0]) return [];
+  if (!text.includes(' characters cut] …\n')) return [];
+  // Where each character begins, and which one begins at a place (a line begins one).
+  const starts = new Uint32Array(text.length + 1);
+  let count = 0;
+  for (let at = 0; at < text.length; count += 1) {
+    starts[count] = at;
+    const unit = text.charCodeAt(at);
+    at += unit >= 0xd800 && unit <= 0xdbff && (text.charCodeAt(at + 1) & 0xfc00) === 0xdc00 ? 2 : 1;
+  }
+  starts[count] = text.length;
+  const nth = place => {
+    let low = 0;
+    for (let high = count; low < high; ) {
+      const mid = (low + high) >> 1;
+      if (starts[mid] < place) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  };
+  const begins = n => n === 0 || (joined && n > 0 && text[starts[n] - 1] === '\n');
+  const ends = n => n === count || (joined && n < count && text[starts[n]] === '\n');
+  const found = [];
+  for (const mark of text.matchAll(CUT_LINE)) {
+    const at = mark.index;
+    const to = at + mark[0].length;
+    const lacks = Number(mark[1]);
+    const [first, last] = [nth(at), nth(to)];
+    if (lacks > 0 && CUT_HALVES.some(half => begins(first - half) && ends(last + half)))
+      found.push({ at, to, lacks });
+  }
+  return found;
+}
+
+// The numbers of the lines of a file that was read: what stands beside the line at a
+// place in `code` (0 is its first line, which is line `from` of the file), null for a
+// line that has none. `last`: the number of the last line read, where the answer says
+// how many there were.
+// The log's copy of a long file is cut in its middle (`cutMarks`): the lines before the
+// cut count on from `from`, the line that says how much went has no number, and those
+// behind it are counted back from the last line read (the two the cut went through are
+// each the part of a line that is left). Where nobody says what the last line was, or
+// what is said cannot be, the lines behind the cut have no number rather than a wrong one.
+export function lineNumbers(code, from, last) {
+  const [cut] = cutMarks(code);
+  if (!cut) return index => from + index;
+  const breaks = (at, to) => {
+    let n = 0;
+    for (let i = code.indexOf('\n', at); i >= 0 && i < to; i = code.indexOf('\n', i + 1)) n += 1;
+    return n;
+  };
+  const gap = breaks(0, cut.at) + 1;
+  const end = gap + 1 + breaks(cut.to, code.length);
+  const behind = Number.isInteger(last) && last - (end - gap - 1) >= from + gap - 1;
+  return index => (index < gap ? from + index : index > gap && behind ? last - (end - index) : null);
+}
+
 // What the lines cut out of a hunk's middle were, as far as the hunk says: it names how
 // many lines it has on each side (`oldLines`: those that stay and those taken out;
 // `newLines`: those that stay and those added), and the mark how many items went. So
-// { added, removed } of the cut, or { more: true } where the hunk does not say (then
+// { added, removed } of the cut, or { uncounted: true } where the hunk does not say (then
 // the count of what is left is all there is). A "\ No newline" note among what went is
 // counted as a line: one too many on each side, in a hunk that ends a file without one.
 function cutHeld(hunk, all, went) {
@@ -129,12 +203,13 @@ function cutHeld(hunk, all, went) {
   const added = went - (hunk.oldLines - stay - kept('-'));
   const removed = went - (hunk.newLines - stay - kept('+'));
   const whole = Number.isInteger(added) && Number.isInteger(removed);
-  return whole && added >= 0 && removed >= 0 && added + removed <= went ? { added, removed } : { more: true };
+  return whole && added >= 0 && removed >= 0 && added + removed <= went ? { added, removed } : { uncounted: true };
 }
 
 // Unified-diff lines of an edit: [{ type: "add" | "del" | "ctx" | "gap", text, old, new }].
 // A gap where the log cut lines out says what they were (`cutHeld`); one where it cut
-// whole hunks out says only that there is more (`more`).
+// whole hunks out says only that there is more than is counted (`uncounted`: a name of
+// its own, `more` is a card's for a row that goes on with the one before).
 export function diffLines(row) {
   const s = row.result?.structured;
   const patch = s && typeof s === 'object' ? s.structuredPatch : null;
@@ -143,7 +218,10 @@ export function diffLines(row) {
     patch.forEach((hunk, index) => {
       // (A long list of hunks is cut as a hunk's lines are: the mark stands for hunks.)
       const hunks = typeof hunk === 'string' && ITEMS_CUT.test(hunk);
-      if (index > 0 || hunks) lines.push({ type: 'gap', text: '', ...(hunks ? { more: true } : {}) });
+      // (The mark is the gap between the hunks around it: none of its own for the next.)
+      const marked = index > 0 && typeof patch[index - 1] === 'string' && ITEMS_CUT.test(patch[index - 1]);
+      if (hunks) lines.push({ type: 'gap', text: '', uncounted: true });
+      else if (index > 0 && !marked) lines.push({ type: 'gap', text: '' });
       let oldAt = hunk.oldStart;
       let newAt = hunk.newStart;
       const all = hunk.lines ?? [];
@@ -158,7 +236,10 @@ export function diffLines(row) {
           newAt = hunk.newStart + hunk.newLines - left.filter(l => l[0] !== '-' && l[0] !== '\\').length;
           continue;
         }
-        const text = raw.slice(1);
+        // One line whatever it holds: the log's copy of a very long line has two line
+        // breaks around the words that say how much of it went (bridge.py `shrink`), and
+        // every reader of these lines takes each for one (transcript.js `diffRuns`, find).
+        const text = raw.slice(1).replace(/\n/g, ' ');
         if (mark === '+')
           lines.push({ type: 'add', text, old: null, new: newAt++ });
         else if (mark === '-')
@@ -172,9 +253,12 @@ export function diffLines(row) {
   const input = row.input ?? {};
   if (row.name === 'Write' || (s && s.type === 'create')) {
     const content = String(input.content ?? s?.content ?? '');
+    // (Numbered as a file that was read is: none behind the log's cut of a long one,
+    // where nobody says how many lines went.)
+    const number = lineNumbers(content, 1, null);
     return content
       .split('\n')
-      .map((text, i) => ({ type: 'add', text, old: null, new: i + 1 }));
+      .map((text, i) => ({ type: 'add', text, old: null, new: number(i) }));
   }
   const edits =
     row.name === 'NotebookEdit'
@@ -238,7 +322,7 @@ export function diffStats(lines) {
     else if (line.type === 'gap') {
       added += line.added ?? 0;
       removed += line.removed ?? 0;
-      more ||= Boolean(line.more);
+      more ||= Boolean(line.uncounted);
     }
   }
   return more ? { added, removed, more } : { added, removed };
@@ -540,6 +624,8 @@ function describeCall(row, cwd, home) {
         path: input.file_path,
         code: file?.content ?? stripNumbers(text),
         startLine: from,
+        // (The last line read, where the answer counts them: `lineNumbers`.)
+        endLine: file && count ? from + count - 1 : null,
       };
     }
     case 'Write': {

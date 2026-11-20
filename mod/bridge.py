@@ -1235,6 +1235,32 @@ def shown_entry(e):
     return None
 
 
+NEWS_TAG = re.compile(r"<([a-z][a-z-]*)>")
+
+
+def news_tags(content):
+    """The tags of news of a task (a message's <task-notification>), a name to what is in
+    it, each read where Claude Code puts it: one after another from the start. A report
+    (<result>) and what a watch saw (<event>) hold anything, tags of the news's own kind
+    too: each goes to its last closing tag, and nothing in it is the news's own. (The
+    pane reads them so: store.js `newsTags`.)"""
+    begins, ends = content.find("<task-notification>"), content.rfind("</task-notification>")
+    told = content[begins + len("<task-notification>"):ends] if 0 <= begins < ends else ""
+    tags = {}
+    at = 0
+    while True:
+        found = NEWS_TAG.search(told, at)
+        if not found:
+            return tags
+        name, at = found.group(1), found.end()
+        closing = "</%s>" % name
+        to = told.rfind(closing) if name in ("result", "event") else told.find(closing, at)
+        if to < at:
+            continue  # (never closed: no tag, and what follows it is looked at)
+        tags.setdefault(name, told[at:to])
+        at = to + len(closing)
+
+
 # How Claude Code's own account of what the person ran begins in a session's file: a "!"
 # line as the daemon tells it, a slash command.
 WRAPPED = ("<bash-input>", "<command-name>", "<command-message>")
@@ -3785,6 +3811,14 @@ class Daemon:
                 self.forget()
             return self.spawn(resume or None, undone)
 
+    def copy_said(self):
+        """What a `bridge` line says of a slot that holds a copy which has not begun (made
+        by /fork or "Fork from here", its first turn still to come: see on_init): that it
+        is one. The pane's reading starts over at such a line, with nothing of what it
+        showed: the line that says "This is a copy…" there comes again only when the
+        daemon says so again, as it does when it starts the copy (see start_over)."""
+        return {"copy": True} if self.opts.get("fork") and self.session_id else {}
+
     def forget(self):
         """The slot holds no conversation any more: a new one begins. A daemon started
         again before that one's first turn must not pick the old one up."""
@@ -4187,7 +4221,7 @@ class Daemon:
         def put(kind, data, limit=BIG, t=None):
             lines.append(self.log.line(kind, data, limit, t))
 
-        put("b", {"type": "bridge", "version": VERSION, "pid": os.getpid(), "cwd": self.cwd, "again": self.log.size})
+        put("b", dict({"type": "bridge", "version": VERSION, "pid": os.getpid(), "cwd": self.cwd, "again": self.log.size}, **self.copy_said()))
         after = self.behind()
         self.replay_history(self.session_id, self.read_from(path), put, after)
         # What stands and whose message was not among those read back (the file has the
@@ -5085,7 +5119,12 @@ class Daemon:
                     message, origin, uuid = shown.get("message"), shown.get("origin"), shown.get("uuid")
                     content = message.get("content") if isinstance(message, dict) else None
                     if (shown.get("type") != "user" or not isinstance(origin, dict) or origin.get("kind") != "task-notification"
-                            or not isinstance(content, str) or not self.news_once(uuid)):
+                            or not isinstance(content, str)):
+                        continue
+                    # (News of a task's end the stream has itself, whatever its report
+                    # quotes: only what is the news's own tag counts.)
+                    tags = news_tags(content)
+                    if not ("event" in tags or tags.get("task-type") == "tool_call") or not self.news_once(uuid):
                         continue
                     self.log.append("c", {"type": "user", "message": {"role": "user", "content": content}, "uuid": uuid,
                                           "origin": origin, "session_id": self.session_id, "from_file": True})
@@ -5691,7 +5730,7 @@ class Daemon:
                         os.unlink(os.path.join(self.dir, name))
                 except OSError:
                     pass
-        self.note("bridge", version=VERSION, pid=os.getpid(), cwd=self.cwd)
+        self.note("bridge", version=VERSION, pid=os.getpid(), cwd=self.cwd, **self.copy_said())
         # The slot's state is this daemon's from here on: what the one before left in the
         # file (stopped, handed over) is not read as how things stand while this one starts.
         self.save()

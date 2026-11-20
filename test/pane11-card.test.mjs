@@ -34,7 +34,8 @@ async function card(request) {
 
 const gone = n => `… [${n} items cut] …`;
 const edit = i => ({ old_string: `old ${i}`, new_string: `new ${i}` });
-const cutString = n => `${'a\n'.repeat(40)}text\n… [${n} characters cut] …\n${'b\n'.repeat(40)}end`;
+// (A string as the daemon cuts it: half its limit from each end.)
+const cutString = n => `${'a'.repeat(8000)}\n… [${n} characters cut] …\n${'b'.repeat(8000)}`;
 
 test('6P9 cutItems: the items every cut list of a request lacks, however deep', () => {
   assert.equal(cutItems({ command: 'ls' }), 0);

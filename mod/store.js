@@ -9,6 +9,7 @@
 
 import { plural, tokens, unhidden } from './format.js';
 import { limitNote, retryCause } from './states.js';
+import { cutMarks } from './tools.js';
 
 export function createState() {
   return {
@@ -259,21 +260,14 @@ function taskNote(state, at, id, nth, text, status) {
   });
 }
 
-// The log's copy of a long string is cut in its middle (bridge.py `shrink`: 60,000
-// characters live, 16,000 read back from the session's file), with a line that says how
-// much went. How many characters such a copy lacks; 0 for a text that is whole. No cut
-// copy is as short as the smallest limit: a shorter text that holds the line only quotes
-// it (a helper's log pasted into a question, Claude's answer about it).
-const CUT = /\n… \[(\d+) characters cut\] …\n/;
-const CUTS = new RegExp(CUT, 'g');
-const CUT_FROM = 16000;
-export function cutOut(text) {
-  if (typeof text !== 'string' || text.length <= CUT_FROM) return 0;
-  if (!text.includes(' characters cut] …\n')) return 0;
-  let n = 0;
-  for (const found of text.matchAll(CUTS)) n += Number(found[1]);
-  return n;
-}
+// The log's copy of a long string is cut in its middle (bridge.py `shrink`), with a line
+// that says how much went. How many characters such a copy lacks; 0 for a text that is
+// whole, whatever it quotes: the line counts only where the daemon's cut leaves one
+// (tools.js `cutMarks`, the one rule; a card counts by it too).
+const lacking = (text, joined = false) => cutMarks(text, joined).reduce((n, cut) => n + cut.lacks, 0);
+// …for the box (composer.js, main.js), which holds what was given back a message a line,
+// a draft under them.
+export const cutOut = text => lacking(text, true);
 
 // The words of a message are whole in the log (bridge.py `Said`), up to half a million
 // characters. Where a row's words still come cut (a longer message; a log an older helper
@@ -282,7 +276,7 @@ export function cutOut(text) {
 // find take, and the line "characters cut" stands deep in a row that shows folded. (Not
 // for an agent's own words under its call: those are cut short on purpose.)
 function shownCut(state, row, at) {
-  const lacks = row && !row.parent ? cutOut(row.text) : 0;
+  const lacks = row && !row.parent ? lacking(row.text) : 0;
   if (!lacks) return;
   add(state, {
     id: `cut:${row.id}`,
@@ -308,10 +302,10 @@ function shownCut(state, row, at) {
 // its end. `had` is that whole text when the copy's two halves are its beginning and end.
 function wholeText(had, said) {
   if (typeof said !== 'string') return had;
-  const cut = had.length > said.length ? CUT.exec(said) : null;
+  // (The cut's own line: an answer about the cut quotes one before it.)
+  const cut = had.length > said.length ? cutMarks(said)[0] : null;
   if (!cut) return said;
-  const whole =
-    had.startsWith(said.slice(0, cut.index)) && had.endsWith(said.slice(cut.index + cut[0].length));
+  const whole = had.startsWith(said.slice(0, cut.at)) && had.endsWith(said.slice(cut.to));
   return whole ? had : said;
 }
 
@@ -613,6 +607,24 @@ function cutShort(call) {
     if (row.result || row.state === 'interrupted') continue;
     row.state = 'interrupted';
     touch(row);
+    touch(call);
+  }
+}
+
+// A turn of Claude's ended: so did every call of Claude's own that has no answer. A turn
+// ends once each of its calls was answered or cut with it, so one that still waits for
+// an answer gets none: it was cut and nothing was said of it, or its answer is a line
+// the pane could not read (one too long to travel: the row under the call says so), and
+// its row kept its spinner after the turn. It ends as it reads when the conversation is read back
+// (`history_end`); an answer that does come later is taken as any other (`toolResult`).
+// Not an agent's calls (one in the background works on after the turn; one Claude waited
+// for ended with its call: `cutShort`), not a call that stepped aside (it was answered at
+// once), and not one that waits for the person (its card says how that ends).
+function unanswered(state) {
+  for (const call of state.tools.values()) {
+    if (call.parent || call.result || (call.state !== 'pending' && call.state !== 'running')) continue;
+    call.state = 'interrupted';
+    cutShort(call);
     touch(call);
   }
 }
@@ -975,6 +987,27 @@ function wrapped(text, name) {
   return text.startsWith(`<${name}>`) ? tag(text, name, true) : null;
 }
 
+// The tags of a task notification (what stands inside <task-notification>), each read
+// where Claude Code puts it: one after another from the start, a name to what is in it.
+// A report (<result>) and what a watch saw (<event>) hold anything, tags of the
+// notification's own kind too (a review of this code quotes "<event>…</event>", a watch
+// on a log shows a line with "<status>…</status>" in it): each goes to its last closing
+// tag, and nothing in it is read as the notification's. (bridge.py `news_tags`: the same.)
+const HOLDS_ANYTHING = new Set(['result', 'event']);
+export function newsTags(told) {
+  const tags = new Map();
+  const opening = /<([a-z][a-z-]*)>/g;
+  for (let m = opening.exec(told); m; m = opening.exec(told)) {
+    const closing = `</${m[1]}>`;
+    const from = opening.lastIndex;
+    const to = HOLDS_ANYTHING.has(m[1]) ? told.lastIndexOf(closing) : told.indexOf(closing, from);
+    if (to < from) continue; // (never closed: no tag, and what follows it is looked at)
+    if (!tags.has(m[1])) tags.set(m[1], told.slice(from, to));
+    opening.lastIndex = to + closing.length;
+  }
+  return tags;
+}
+
 // Whether a message is one of Claude Code's accounts of a command or of a "!" line and
 // nothing else. A command's: its tags, each once, with only blanks between them, the
 // arguments (which hold anything) to the text's end (the rule Claude Code reads its own
@@ -1195,27 +1228,30 @@ function user(state, d, at, historical) {
       ? tag(text, 'task-notification', true)
       : wrapped(trimmed, 'task-notification');
   if (told !== null) {
+    // (Its own tags, not what a report or a watch's line quotes: `newsTags`.)
+    const news = newsTags(told);
+    const said = name => news.get(name) ?? null;
     // The late answer of a call that stepped aside for a message sent now (tools.js
     // `steppedAside`): Claude is told it as news of a task that names the call. It is
     // that call's answer, and no news. (2.1.328 writes it to the session's file and
     // sends nothing of it live: the row gets its answer when the file is read.)
-    if (tag(told, 'task-type') === 'tool_call') {
-      const answer = tag(told, 'result', true);
+    if (said('task-type') === 'tool_call') {
+      const answer = said('result');
       if (answer !== null)
-        toolResult(state, tag(told, 'tool-use-id'), answer.trim(), tag(told, 'status') === 'failed', null, at);
+        toolResult(state, said('tool-use-id'), answer.trim(), said('status') === 'failed', null, at);
       return;
     }
-    const id = tag(told, 'task-id');
+    const id = said('task-id');
     // A watch that saw something: the task goes on, Claude is woken with what it saw.
     // The last thing it saw may ride on the news of its end (2.1.328, a command that
     // ends right after its last line: <status>, `Monitor "name" stream ended`, <event>):
     // shown and counted first, then the end.
-    const event = tag(told, 'event', true);
-    const ended = tag(told, 'status') !== null;
+    const event = said('event');
+    const ended = said('status') !== null;
     if (event !== null) {
       const record = id ? (state.tasks.get(id) ?? {}) : {};
       if (id) task(state, id, { id, events: (record.events ?? 0) + 1, lastEvent: event });
-      const summary = tag(told, 'summary') ?? 'Monitor event';
+      const summary = said('summary') ?? 'Monitor event';
       const about = ended
         ? (/^Monitor "(.*)" stream ended$/s.exec(summary)?.[1] ?? summary)
         : summary.replace(/^Monitor event: /, '');
@@ -1235,9 +1271,9 @@ function user(state, d, at, historical) {
       const before = state.tasks.get(id) ?? {};
       task(state, id, {
         id,
-        toolId: before.toolId ?? tag(told, 'tool-use-id'),
-        status: before.endedAt ? before.status : (tag(told, 'status') ?? 'completed'),
-        report: before.report ?? tag(told, 'result', true),
+        toolId: before.toolId ?? said('tool-use-id'),
+        status: before.endedAt ? before.status : (said('status') ?? 'completed'),
+        report: before.report ?? said('result'),
         told: (before.told ?? 0) + 1,
       });
     }
@@ -1247,8 +1283,8 @@ function user(state, d, at, historical) {
       at,
       id,
       record?.told ?? 0,
-      tag(told, 'summary') ?? 'A background task finished',
-      tag(told, 'status')
+      said('summary') ?? 'A background task finished',
+      said('status')
     );
   }
   if (
@@ -2028,12 +2064,13 @@ function result(state, d, at) {
     : checked
       ? AUTO_ENDED
       : (typeof d.result === 'string' && d.result) || (d.errors ?? []).join('\n') || d.subtype;
+  // A slash command answered by Claude Code itself: no model turn to report.
+  const local = !failed && !interrupted && d.num_turns === 0 && !d.duration_api_ms;
   add(state, {
     id: `turn:${d.uuid ?? state.seq}`,
     kind: 'turn',
     interrupted,
-    // A slash command answered by Claude Code itself: no model turn to report.
-    local: !failed && !interrupted && d.num_turns === 0 && !d.duration_api_ms,
+    local,
     ms,
     cost: u.turnCost,
     tokens: usage.output_tokens ?? state.run.tokens,
@@ -2048,6 +2085,7 @@ function result(state, d, at) {
   });
   state.suggestion = null;
   settle(state, null, at);
+  if (!local) unanswered(state);
   end(state);
   // A message typed ahead waits behind this turn: Claude Code starts on it at once and
   // says that it rests only after the last one. A read of the log that ends right here
@@ -2449,6 +2487,9 @@ function fromBridge(state, d, at) {
       // A daemon started: what follows is the conversation from its beginning (its history
       // first, when it resumes one), so what was here before must not be shown twice.
       reset(state);
+      // (A copy that has not had its first turn is a copy still, and its daemon says so
+      // again: the line that says it here went with the rows, and comes with the start.)
+      state.copied = d.copy === true;
       return;
     case 'untrusted':
       // Claude Code was not started: the person has not said yet that this folder may be
@@ -2534,7 +2575,7 @@ function fromBridge(state, d, at) {
       stopTasks(state, at);
       return;
     case 'history':
-      if (d.found === false)
+      if (d.found === false) {
         note(
           state,
           at,
@@ -2542,6 +2583,9 @@ function fromBridge(state, d, at) {
           "This conversation's file was not found: starting without its history.",
           'history'
         );
+        // (What starts now is a new conversation, and no copy of the one that is gone.)
+        state.copied = false;
+      }
       return;
     case 'exit':
       gone(state, at);

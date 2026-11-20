@@ -21,7 +21,7 @@ import { highlight, languageOf } from './highlight.js';
 import { enterAlone } from './keyboard.js';
 import { CAPS, ids } from './rowparts.js';
 import { dropAsk, reopenAsk } from './store.js';
-import { ITEMS_CUT, describe, diffLines, mcpName, resultText } from './tools.js';
+import { ITEMS_CUT, cutMarks, describe, diffLines, mcpName, resultText } from './tools.js';
 import { GOES_ON, codeLines, diffRuns, diffView, pagedBlock, sliceOf } from './transcript.js';
 import {
   SIZE,
@@ -491,15 +491,12 @@ function formCard(v, ask) {
 
 // What the log left out of the strings of a request: the daemon cuts a string over 60,000
 // characters in its middle and marks the place (bridge.py `shrink`). The card holds the
-// two ends; the call that is approved is whole. Counted over every string, however deep.
-const CUT = /\n… \[(\d+) characters cut\] …\n/g;
+// two ends; the call that is approved is whole. Counted over every string, however deep,
+// and only where the daemon's cut leaves its mark (tools.js `cutMarks`: a file that holds
+// the mark's words is whole).
 const CUT_LINE = /^… \[(\d+) characters cut\] …$/;
 export function cutChars(value) {
-  if (typeof value === 'string') {
-    let n = 0;
-    for (const found of value.matchAll(CUT)) n += Number(found[1]);
-    return n;
-  }
+  if (typeof value === 'string') return cutMarks(value).reduce((n, cut) => n + cut.lacks, 0);
   if (!value || typeof value !== 'object') return 0;
   return Object.values(value).reduce((sum, inner) => sum + cutChars(inner), 0);
 }

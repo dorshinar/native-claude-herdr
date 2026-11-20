@@ -248,6 +248,10 @@ function tasksKept(v) {
   const kept = v.kept.tasks;
   kept.out ??= new Map();
   kept.sizes ??= new Map();
+  // The tasks whose output is being read, by id. (One slot for all of them: the answer
+  // for one emptied it while another's first read was out, and each tick then started
+  // one more read of that one.)
+  kept.reading ??= new Set();
   return kept;
 }
 
@@ -290,8 +294,8 @@ async function readTask(v, id, cx) {
   // word, also where the log began after the task started and has no more of it.)
   const s = v.session.state;
   const task = tasksShown(s).list.find(entry => entry.id === id) ?? s.tasks.get(id);
-  if (!hasOutput(task) || kept.reading === id) return;
-  kept.reading = id;
+  if (!hasOutput(task) || kept.reading.has(id)) return;
+  kept.reading.add(id);
   const live = taskLive(v, id);
   const asked = Date.now();
   // Read while the sheet is open: never a reason to start Claude Code.
@@ -315,7 +319,7 @@ async function readTask(v, id, cx) {
       had.error === now.error);
   // `still`: how many reads in a row brought nothing new.
   kept.out.set(id, { ...(now ?? had), live, at: Date.now(), asked, still: same ? (had?.still ?? 0) + 1 : 0 });
-  kept.reading = null;
+  kept.reading.delete(id);
   if (!same) cx.notify();
 }
 

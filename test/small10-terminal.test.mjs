@@ -96,9 +96,8 @@ test('the model, the mode, the effort, the name, the folders and the further arg
         name: 'the fix',
         add_dirs: ['/a b', '/c'],
         args: ['--debug', 7],
-        // (What only a headless start is given stays out.)
-        at: 'm1',
-        fork: true,
+        // (What only a headless start is given stays out. A cut and a copy that has not
+        // begun keep the terminal shut: daemon11-terminal.test.mjs.)
         continue: true,
         prompt_suggestions: true,
         skip_permissions_available: true,

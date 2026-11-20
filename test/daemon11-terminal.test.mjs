@@ -12,6 +12,7 @@ import test from 'node:test';
 import { farSide } from './stubs/far.mjs';
 import { realPane } from './stubs/pane.mjs';
 
+const { terminalArgv } = await import('../mod/commands.js');
 const { b64 } = await import('../mod/transport.js');
 
 const GONE = { ok: true, gone: true, session_id: 'S', handed_off: 'terminal' };
@@ -110,5 +111,44 @@ test("an answer without that word (no helper of this build gives one) leaves the
       ['claude', '--resume', 'S', '--model', 'haiku'],
       JSON.stringify(start)
     );
+  }
+});
+
+// -- what a terminal cannot be told (6D1, 6D3) -------------------------------------------
+
+const CUT = /^it would show this conversation as it was before "Go back"\. Send a message here first\.$/;
+const COPY = /^this copy has not begun, and a terminal would go on in the original\. Send a message here first\.$/;
+
+test('a conversation cut by "Go back", or a copy that has not begun, is not given to a terminal', () => {
+  // Claude Code takes a cut only without a terminal (`--resume-session-at`: "ignored
+  // outside print mode"), and a copy made in a terminal has a name the pane never learns.
+  assert.throws(() => terminalArgv({ at: 'm1' }, 'S'), { message: CUT });
+  assert.throws(() => terminalArgv({ fork: true }, 'S'), { message: COPY });
+  assert.throws(() => terminalArgv({ at: 'm1', at_end: 'm9', fork: true, model: 'haiku' }, 'S'), {
+    message: CUT,
+  });
+  // With no conversation there is nothing to cut or to copy; the mark alone is none.
+  assert.deepEqual(terminalArgv({ at: 'm1', fork: true }, null), ['claude']);
+  assert.deepEqual(terminalArgv({ at_end: 'm9' }, 'S'), ['claude', '--resume', 'S']);
+});
+
+test('/terminal then says why in one line, and nothing is stopped', async () => {
+  for (const [kept, words, daemon] of [
+    [{ cwd: '/w', resume: 'S', at: 'm1', at_end: 'm9' }, CUT, 'live'],
+    [{ cwd: '/w', resume: 'S', fork: true }, COPY, 'live'],
+    // A slot that sleeps says the same of itself.
+    [{ cwd: '/w', resume: 'S', at: 'm1', at_end: 'm9' }, CUT, 'dead'],
+    [{ cwd: '/w', resume: 'S', fork: true }, COPY, 'dead'],
+  ]) {
+    const { far, v, opened } = await toTerminal({
+      daemon,
+      status: { alive: daemon === 'live', log: true, meta: { session_id: 'S', opts: kept }, start: kept },
+    });
+    assert.deepEqual([opened, far.sent()], [[], []], JSON.stringify(kept));
+    assert.ok(v.error.startsWith('Not opened in a terminal: '), v.error);
+    assert.match(v.error.slice('Not opened in a terminal: '.length), words);
+    assert.equal(v.error.includes('\n'), false);
+    assert.equal(v.session.handedOff, false);
+    assert.deepEqual(far.ran().filter(call => call.startsWith('handed')), []);
   }
 });

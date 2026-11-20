@@ -36,9 +36,24 @@ const sheet = what => (v, _args, cx) => void openSheet(v, what, {}, cx);
 // is in it (a quote, a space, a line break), and `env` takes "NAME=value" whole. Only a
 // name can break that (`-S…` is a switch of env's, "A=B" sets A): one that is no name
 // throws, and nothing is opened under an environment the pane did not give.
+// Two things only a start without a terminal can be told, and a terminal is not opened
+// while the slot keeps either (it throws, with the words for the pane): where "Go back"
+// cut the conversation (`at`: Claude Code takes a cut in print mode only, so a terminal
+// went on with all that was gone back from, and the next message here cut away what
+// was said there), and that it is a copy which has not begun (`fork`: a terminal went
+// on in the original, and a copy made there has a name the pane never learns). A turn
+// here ends both.
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export function terminalArgv(opts, id) {
   const o = opts ?? {};
+  if (id && o.at)
+    throw new Error(
+      'it would show this conversation as it was before "Go back". Send a message here first.'
+    );
+  if (id && o.fork)
+    throw new Error(
+      'this copy has not begun, and a terminal would go on in the original. Send a message here first.'
+    );
   const env = Object.entries(o.env ?? {}).map(([name, value]) => [name, String(value)]);
   const odd = env.find(([name, value]) => !ENV_NAME.test(name) || value.includes('\0'));
   if (odd)

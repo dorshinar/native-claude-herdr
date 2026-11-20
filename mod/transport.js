@@ -1635,8 +1635,10 @@ export class Session extends Deadlines {
     return this.send({ op: 'interrupt', cancel_queued: cancelQueued }, 30000, { revive: false });
   }
 
-  restart(options) {
-    return this.send({ op: 'restart', ...options }, 60000);
+  // `how.takeBack`: the person asks for the conversation here again, from a terminal too
+  // ("Continue here"): see `send`.
+  restart(options, how = {}) {
+    return this.send({ op: 'restart', ...options }, 60000, how);
   }
 
   close() {

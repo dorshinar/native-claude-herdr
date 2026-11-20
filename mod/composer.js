@@ -265,13 +265,15 @@ export class Composer {
         ? [...sent, { text: expandPastes(found.draft, pasted), draft: true }]
         : sent;
     if (empty && found.draft) {
-      try {
-        if (!this.pastes.size) this.pastes = new Map(JSON.parse(found.pastes ?? '[]'));
-      } catch {
-        this.pastes = new Map();
+      // The box is empty, but the pane may have pastes of its own by now (a text pasted
+      // and deleted again keeps its number): the kept draft's tokens would be read by
+      // those, and other words go out than were kept. It comes written out then too.
+      if (this.pastes.size) this.setText(expandPastes(found.draft, pasted), cx);
+      else {
+        this.pastes = pasted;
+        this.pasteSeq = Math.max(this.pasteSeq, 0, ...pasted.keys());
+        this.setText(found.draft, cx);
       }
-      this.pasteSeq = Math.max(this.pasteSeq, 0, ...this.pastes.keys());
-      this.setText(found.draft, cx);
     }
     if (!left.length) return;
     left.forEach((message, i) => this.keepUnsent(`late-${i}`, message));

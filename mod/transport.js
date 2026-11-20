@@ -47,12 +47,15 @@ const installed = new Map();
 // form is kept and a command does not pay for compiling 100 KB of python every time.)
 // Older copies go once they are a day old: a second app with another version of the mod
 // (a sandbox beside the real one) still runs its own until then.
+// (`uploads`, where a source is carried to, is made here too, the person's own: only a
+// daemon made it, and herdr-core makes a folder that is missing open to others.)
 const BOOT = [
   'import sys,os,hashlib,time',
   "d=os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),'my-claude')",
   "ns=sys.argv[1].split(',')",
   "ps=[os.path.join(d,n+'.py') for n in ns]",
-  'try: os.makedirs(d,mode=0o700,exist_ok=True)',
+  "u=os.path.join(d,'uploads')",
+  'try: os.makedirs(u,mode=0o700,exist_ok=True);os.chmod(u,0o700)',
   'except OSError: pass',
   'w=0',
   'e=[]',

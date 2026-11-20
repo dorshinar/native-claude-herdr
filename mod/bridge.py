@@ -1418,6 +1418,10 @@ def not_found(text):
     return named[0] if named else None
 
 
+# In place of a conversation's name, where Claude Code is started over: the one the slot
+# has, whichever that is once the Claude Code before is gone (see Daemon.start_over).
+SAME = object()
+
 # What the pane is told when a cut was undone (see Daemon.cut_undone).
 WENT_ON = "This conversation went on somewhere else after you went back in it. It is shown as it is now."
 # …and when it named an entry Claude Code does not pick up (see picked_up).
@@ -2758,6 +2762,20 @@ def each_in(path, most=600):
     return list(found.values())[-most:]
 
 
+def in_parts(f, raw):
+    """Writes bytes, all of them, to a file that is written as it is asked (no buffer).
+    Such a write may take a part and say how much, with no error (a disk that is nearly
+    full): it is asked again for the rest. Gives what each write took, as it took it;
+    OSError where one took nothing."""
+    done = 0
+    while done < len(raw):
+        wrote = f.write(raw[done:])
+        if not wrote:
+            raise OSError(errno.EIO, "nothing was written")
+        done += wrote
+        yield wrote
+
+
 class Log:
     def __init__(self, path, blobs):
         self.path = path
@@ -2794,6 +2812,11 @@ class Log:
         self.why = ""  # …and why, in the system's words
         self.torn = False  # the log ends in the first half of a line
         self.short = False  # lines are missing from this log: it starts over when it can (Daemon.tend_log)
+        # The dropped lines that cannot wait for that (see LATE), as they were to be
+        # written: said behind the word on what is missing (see owed). `still`: asked of
+        # each then, whether it holds yet (the daemon's: see Daemon.still_owed).
+        self.late = []
+        self.still = None
 
     def next_gen(self):
         gen_path = os.path.join(os.path.dirname(self.path), "gen")
@@ -2848,6 +2871,8 @@ class Log:
                 # the same (below, and by whoever called): a log that starts over says it.
                 self.dropped += 1
                 self.short = True
+                if (kind, data.get("type")) in LATE:
+                    self.late.append((kind, data, line))
             self.written = time.time()
             how, name = kept(kind, data)
             if how == ANSWER:
@@ -2870,18 +2895,12 @@ class Log:
     def put(self, raw):
         """Writes a line's bytes, whole, with the lock held; False where it could not
         (and `why`). What a line that broke in its middle left is ended first, so that
-        it swallows none of the next (as at a start: see __init__). The file is written
-        as it is asked (no buffer), and such a write may take a part: it is asked again
-        for the rest."""
+        it swallows none of the next (as at a start: see __init__). A write may take a
+        part: see in_parts."""
         try:
             if self.torn:
                 raw = b"\n" + raw
-            done = 0
-            while done < len(raw):
-                wrote = self.f.write(raw[done:])
-                if not wrote:
-                    raise OSError(errno.EIO, "nothing was written")
-                done += wrote
+            for wrote in in_parts(self.f, raw):
                 self.size += wrote
                 self.torn = True  # (until the line's end is written)
             self.torn = False
@@ -2894,7 +2913,9 @@ class Log:
         """Says how many lines were dropped, with the lock held, as soon as the log can
         be written again: a line of the daemon's own, which the pane shows as an error.
         Tried before each line that is written, and by the daemon's clock while none is
-        (see Daemon.tend_log)."""
+        (see Daemon.tend_log). Behind it, the dropped lines that cannot wait until
+        Claude rests (see LATE), each while it still holds; one the disk has no room
+        for yet is dropped again, and comes with the next word on what is missing."""
         if not self.dropped:
             return
         count = self.dropped
@@ -2905,42 +2926,71 @@ class Log:
         if self.put(line + b"\n"):
             self.seq += 1
             self.dropped = 0
+            late, self.late = self.late, []
+            for n, (kind, data, line) in enumerate(late):
+                if self.still and not self.still(kind, data):
+                    continue
+                self.seq += 1
+                if not self.put(line.replace(b'{"s":0,', b'{"s":%d,' % self.seq, 1) + b"\n"):
+                    self.dropped += 1
+                    self.late = late[n:]
+                    break
 
     def again(self, lines, since):
         """Starts the log over with these lines (see `line`), as a daemon's start does:
         readers that hold a place in the old one begin again. Not when anything was
         written after line number `since`, which the new lines were made without. Says
-        whether it did."""
+        whether it did: not on a disk that takes only a part of it (the disk that made a
+        log short of lines is the likeliest to), where the log stays as it was. One
+        write, its count not looked at, left the first lines and half a line in the
+        log's place and called that whole."""
         with self.lock:
             if self.seq != since:
                 return False
             new = self.path + ".again"
+            f = None
             try:
                 f = open(new, "wb", buffering=0)
                 os.chmod(new, 0o600)
                 raw = b"".join(line.replace(b'{"s":0,', b'{"s":%d,' % (since + n), 1) + b"\n" for n, line in enumerate(lines, 1))
-                f.write(raw)
+                for _took in in_parts(f, raw):
+                    pass
                 # The number goes up before the new log is in its place and once more
                 # after: a reader that came in between holds a number that is neither
                 # log's, and begins again too (it may have read either).
                 self.next_gen()
                 os.replace(new, self.path)
-                self.next_gen()
             except OSError:
                 try:
+                    if f:
+                        f.close()
                     os.unlink(new)
                 except OSError:
                     pass
                 return False
+            try:
+                self.next_gen()
+            except OSError:
+                # The new log is in its place all the same, and is the one written from
+                # here on: left at "it did not start over", every later line went into
+                # the old file, which no reader can open any more.
+                pass
             self.f.close()
             self.f = f
             self.seq = since + len(lines)
             self.size = self.began = len(raw)
             self.written = time.time()
             # (A new file, whole: nothing is missing from it, and it ends in no half line.)
-            self.dropped, self.torn, self.short = 0, False, False
+            self.dropped, self.torn, self.short, self.late = 0, False, False, []
             return True
 
+
+# The lines a log that dropped them says as soon as it can be written again, and not
+# only once it starts over: each is what keeps it from starting over (that takes a Claude
+# Code that runs and rests with no question open). A question's card: the question stays
+# open for as long as no pane shows it. The daemon's word that Claude Code left: nothing
+# runs that could rest, and the pane said "working".
+LATE = (("c", "control_request"), ("b", "exit"))
 
 LOCK_WAIT_S = 1.0  # a daemon tries this long for its slot's lock: readers hold it for a moment to ask
 ACCEPT_AGAIN_S = 0.2  # a socket that could not take a command is asked again after this long
@@ -2954,6 +3004,7 @@ STUCK_S = 1.0  # a write to Claude Code that another write is in the way of wait
 VOUCH_S = 20.0  # a Claude Code started to be told of a folder's trust is given this long to answer
 LEAVE_S = 6.0  # Claude Code, its input closed, is given this long to leave by itself
 NOT_FOUND_S = 0.5  # the stderr of a Claude Code that left is given this long to say why (see cut_refused)
+LAST_WORDS_S = 3.0  # what a Claude Code that was ended still says is waited for this long (see kill_claude)
 
 # What is answered to a command that would start Claude Code while its daemon is ending.
 GOING = "this conversation is being put to sleep: send that again"
@@ -3167,6 +3218,7 @@ class Daemon:
         # before that starts over (see each_in).
         self.each = each_in(os.path.join(self.dir, "events.jsonl"))
         self.log = Log(os.path.join(self.dir, "events.jsonl"), os.path.join(self.dir, "blobs"))
+        self.log.still = self.still_owed
         self.log_tried = 0.0  # when a log short of lines was last tried to be started over (see tend_log)
         # What the daemon before this one says it left: looked at once, at the first start.
         self.left = read_json(os.path.join(self.dir, "meta.json"), {}) or {}
@@ -3180,6 +3232,7 @@ class Daemon:
         self.sending = threading.Lock()  # one message of the person at a time
         self.stdin_lock = threading.Lock()
         self.shut = None  # the Claude Code whose input the daemon closed, to end it
+        self.unheard = None  # the Claude Code whose last words the daemon stopped waiting for (see kill_claude)
         self.not_found = None  # the entry a Claude Code said it does not have, when told to end the conversation there
         self.replaced = False  # it ends so that this build's daemon takes its place (see `stop`, cmd_ensure)
         self.news = []  # the task news written into the log, by uuid (the last few): see news_once
@@ -3425,19 +3478,21 @@ class Daemon:
         return subprocess.Popen(argv, cwd=self.cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, bufsize=0, start_new_session=True)
 
-    def spawn(self, resume):
+    def spawn(self, resume, undone=None):
         """Starts Claude Code, on the conversation `resume` or on a new one, and says
         whether it did (see start). One start at a time, whoever asks for it: see
         start_over."""
         with self.starting:
             # A daemon that is being stopped starts nothing more.
-            return not self.stopping and self.start(resume)
+            return not self.stopping and self.start(resume, undone)
 
-    def start(self, resume):
+    def start(self, resume, undone=None):
         """True once the start is where it can get: Claude Code runs, or could not be
         started (the log says why), or the folder's question is asked. False when
         nothing was started and whoever asked must be told: the daemon is being stopped,
-        or the conversation is open somewhere else (`elsewhere` then says where)."""
+        or the conversation is open somewhere else (`elsewhere` then says where).
+        `undone`: what the pane is still to be told of a cut that whoever asks for the
+        start has taken out already (see cut_undone)."""
         self.spawns += 1
         self.unanswered()
         self.fresh_process()
@@ -3468,7 +3523,7 @@ class Daemon:
             copy = bool(self.opts.get("fork"))
             if not copy:
                 stop_other_holders(resume, self.slot)
-            undone = self.cut_undone(resume)
+            undone = self.cut_undone(resume) or undone
             self.replay_history(resume, self.opts.get("at"), after=self.behind())
             if undone:
                 self.note("error", text=undone)
@@ -3492,7 +3547,7 @@ class Daemon:
                 self.up.set()
                 return False
         else:
-            self.whole()
+            self.end_cut()
             self.opts.pop("fork", None)
             self.last_said = None  # a conversation that begins: nothing the log has is a message of it
         argv = self.argv(resume)
@@ -3658,10 +3713,21 @@ class Daemon:
                     return
                 time.sleep(0.02)
 
+    def start_again(self, reason, fork=None):
+        """Ends the Claude Code that runs and starts one on the same conversation, as the
+        slot keeps it: cut where a rewind left it, and still the copy while it is one
+        that has not begun (`fork`: a copy from here, /fork). The one call for "the same
+        conversation again": /restart, /fork, a message that wakes Claude Code, the start
+        after a cut that was refused. Whoever asks names neither the conversation nor
+        its cut (see start_over, which reads both once the Claude Code before is gone)."""
+        return self.start_over(SAME, reason, fork=fork)
+
     def start_over(self, resume, reason=None, at=None, fork=None):
         """Ends the Claude Code that runs and starts one: on the conversation `resume`
-        (ending at the entry `at`; as a copy with `fork`; with no word on `fork`, as the
-        copy it still is when it has not had its first turn), or on a new conversation. The
+        (whole: a cut is of the conversation it was made in), on a new one (None), or on
+        the one the slot has (SAME: cut as the slot keeps it, or at the entry `at`, a
+        rewind's new cut; with no word on `fork`, as the copy it still is when it has
+        not had its first turn). As a copy with `fork`. The
         one place where a process is replaced, and under the one lock every start takes:
         a command that comes while another start is still under way (the daemon's first
         one takes seconds) waits for it, and then ends what that one started. Without
@@ -3672,17 +3738,37 @@ class Daemon:
             if self.stopping:
                 return False
             self.kill_claude()
-            if fork is None:
-                fork = bool(self.opts.get("fork")) and resume == self.session_id
+            anew = bool(at)  # a cut named by whoever asks is one made now
+            undone = None
+            if resume is SAME:
+                # Read here, and by nobody who asks: the last words of the Claude Code
+                # that was just ended change both. The end of the first turn after a
+                # rewind takes the cut out (see on_result), and a copy's first turn
+                # names it (see on_init). /restart typed in the first turn after "Go
+                # back" passed on the cut it had read before: the turn it ended was cut
+                # away again, his message and all Claude did in it, without a word.
+                resume = self.session_id
+                if fork is None:
+                    fork = bool(self.opts.get("fork"))
+                elif fork and resume and not anew and not self.opts.get("fork"):
+                    # A copy made now of a conversation that is cut (/fork after "Go
+                    # back"): the look a start takes at the cut is taken here, while
+                    # the slot is not a copy yet. A copy is not asked whether its
+                    # file moved (it is cut where it was cut, whatever its original
+                    # went on to), and one made now was not asked either: what was
+                    # written behind the cut since (a turn Claude Code died in, a "!"
+                    # line) was not in the copy, though the pane had shown it last.
+                    undone = self.cut_undone(resume)
+                at = at or self.opts.get("at")
             # (With no conversation to go on, `forget` below takes both out again.)
             if fork:
                 self.opts["fork"] = True
             else:
                 self.opts.pop("fork", None)
             if at:
-                self.cut_at(at, resume)
+                self.cut_at(at, resume, anew)
             else:
-                self.whole()
+                self.end_cut()
             # (`copy`: the pane goes on in a copy from here, whatever the reason: /fork,
             # "Fork from here" in the Rewind sheet, a copy started again before it began.
             # The pane says so in the conversation.)
@@ -3691,7 +3777,7 @@ class Daemon:
                 self.session_id = resume
             else:
                 self.forget()
-            return self.spawn(resume or None)
+            return self.spawn(resume or None, undone)
 
     def forget(self):
         """The slot holds no conversation any more: a new one begins. A daemon started
@@ -3699,20 +3785,25 @@ class Daemon:
         self.session_id = None
         self.title = None
         self.opts.pop("resume", None)
-        self.whole()
+        self.end_cut()
         self.opts.pop("fork", None)
 
-    def cut_at(self, at, session_id):
+    def cut_at(self, at, session_id, anew=False):
         """A rewind: the conversation ends at the entry `at` until a turn is said after
         it. Kept with where its file ended when it was cut (`at_end`), by which a start
         knows whether the cut still holds (see cut_undone). A cut that stands is passed
-        on as it is (a wake, /restart): its mark stays the one it was made with."""
-        if at != self.opts.get("at"):
+        on as it is (a wake, /restart): its mark stays the one it was made with. One
+        made now (`anew`) is marked now, also where it names the entry the slot already
+        keeps: after "Go back", a message and a Claude Code that died in its turn (no
+        end was said, the cut stood), "Go back" to that message cuts at the same entry
+        again. With the old mark the start took the file for moved and the cut out: the
+        failed turn was shown again, and his words were in the box as well."""
+        if anew or at != self.opts.get("at"):
             path = self.transcript(session_id) if session_id else None
             self.opts["at_end"] = ends_at(path) if path else None
         self.opts["at"] = at
 
-    def whole(self):
+    def end_cut(self):
         """No cut stands: the conversation is picked up where its file ends."""
         self.opts.pop("at", None)
         self.opts.pop("at_end", None)
@@ -3722,7 +3813,7 @@ class Daemon:
         it does not, and gives what the pane is told of it (None: nothing). It holds
         while Claude Code can end the conversation there (see cut_broken: said, where
         it cannot) and while the conversation's
-        file ends where it ended when the cut was made: Claude Code is told where the
+        file ends where it ended when the cut was made (`at_end`): Claude Code is told where the
         conversation ends. A file that ends elsewhere was written since. By this slot's
         Claude Code after the cut (a "!" line, a compaction: no turn, which would have
         ended the cut), or by another that went on with the conversation as it was: a
@@ -3731,15 +3822,19 @@ class Daemon:
         of that, and nothing said so. Picked up plainly it goes on from what was
         written last, and that is what the pane is shown. Undone: it went on from where
         it ended before the cut, so what was gone back from is part of it again.
-        (A cut kept by a build that did not mark it is believed once more, and marked.)"""
+        (A cut kept by a build that did not mark it is believed once more, and marked
+        here: a start writes the slot's state, the rule below is also asked by those
+        who only read the conversation back.)"""
         if not self.opts.get("at"):
             return None
         path = self.transcript(session_id)
         why = self.cut_broken(path)
         if not why:
+            if not self.opts.get("fork"):
+                self.opts.setdefault("at_end", ends_at(path))
             return None
         was = self.opts.get("at_end")
-        self.whole()
+        self.end_cut()
         if why == "gone":
             return CUT_GONE
         return WENT_ON if went_on_from(path, was) else None
@@ -3748,18 +3843,16 @@ class Daemon:
         """The rule itself, for whoever reads a conversation back by its cut: None while
         the cut holds, or why it does not. "moved": the file no longer ends where it
         ended when the cut was made (not asked of a copy: it is cut where it was cut,
-        whatever the conversation it is made from went on to). "gone": Claude Code does
-        not have the cut's entry among what it picks up from the file's end (see
-        picked_up: an entry from before a compaction; for a copy, also one of a course
-        its original went back from since), or said so itself when it was told to end
-        the conversation there (`not_found`). Told such a cut Claude Code left at
-        once, at every start: the conversation could not be started any more."""
-        at = self.opts.get("at")
-        if not self.opts.get("fork"):
-            ends = ends_at(path)
-            if ends != self.opts.setdefault("at_end", ends):
-                return "moved"
-        return None if at != self.not_found and picked_up(path, at) else "gone"
+        whatever the conversation it is made from went on to; nor of a cut that has no
+        mark yet, see cut_undone). "gone": Claude Code does not have the cut's entry
+        (see has_entry: an entry from before a compaction; for a copy, also one of a
+        course its original went back from since; one it was told to end the
+        conversation at, and refused). Told such a cut Claude Code left at
+        once, at every start: the conversation could not be started any more.
+        Nothing is written here: `saved_to` and a log that starts over ask too."""
+        if not self.opts.get("fork") and "at_end" in self.opts and ends_at(path) != self.opts["at_end"]:
+            return "moved"
+        return None if self.has_entry(self.opts.get("at"), lambda uuid: picked_up(path, uuid)) else "gone"
 
     def cut_holds(self, path):
         return self.cut_broken(path) is None
@@ -4134,6 +4227,15 @@ class Daemon:
             pass
         return True
 
+    def still_owed(self, kind, data):
+        """Whether a line the log dropped and kept (see LATE) is still to be said, now
+        that it can be: a question's card while Claude Code waits for its answer, the
+        word that Claude Code left while none was started since. (Asked with the log's
+        lock held: nothing is written here.)"""
+        if kind == "c":
+            return data.get("request_id") in self.pending
+        return self.state == "exited"
+
     def tend_log(self):
         """The main loop's look at the log, once a second. A log that grew long starts
         over when Claude Code next rests (see log_over). So does one that is short of
@@ -4309,6 +4411,13 @@ class Daemon:
             line = raw.strip()
             if not line:
                 continue
+            # Only of the Claude Code the daemon has, and no longer of one it gave up
+            # waiting for (see kill_claude): what that one still says is read, so that
+            # whoever holds its output open is not held up, and dropped. Taken, it was
+            # the next one's word: a turn's end ended the cut the next one was started
+            # with, an `init` named the conversation that had just been left.
+            if proc is not self.proc or proc is self.unheard:
+                continue
             try:
                 msg = json.loads(line)
             except Exception:
@@ -4341,7 +4450,7 @@ class Daemon:
             self.say("claude exited with %s" % code)
             self.save()
             if again:
-                threading.Thread(target=self.uncut, args=(proc,), daemon=True).start()
+                threading.Thread(target=self.start_without_cut, args=(proc,), daemon=True).start()
 
     def cut_refused(self, proc, code):
         """Whether the Claude Code that just left did so because it does not have the
@@ -4357,14 +4466,14 @@ class Daemon:
             time.sleep(0.01)
         return self.not_found == at
 
-    def uncut(self, proc):
+    def start_without_cut(self, proc):
         """Starts Claude Code again after it refused the cut (see cut_refused): the start
         finds the cut refused, takes it out, picks the conversation up whole and says
         so. Once: without the cut nothing is refused. Not when anything else was
         started meanwhile."""
         with self.starting:
             if not self.stopping and proc is self.proc and self.opts.get("at") == self.not_found:
-                self.start_over(self.session_id, reason="cut not found", at=self.opts.get("at"))
+                self.start_again("cut not found")
 
     def on_message(self, msg):
         """One message of Claude Code's, on the thread that reads them. First what a message
@@ -4600,7 +4709,7 @@ class Daemon:
         self.rested.set()
         # A turn after a rewind: the session's file now ends on the new branch.
         if msg.get("num_turns"):
-            self.whole()
+            self.end_cut()
         for error in msg.get("errors") or ():
             self.not_found = not_found(error) or self.not_found
         # What this turn cost: what the session's cost grew by since the daemon last
@@ -4707,12 +4816,18 @@ class Daemon:
 
     def kill_claude(self):
         """Ends Claude Code and comes back once it is gone and its last words are in the
-        log: what is noted next (a reset, a hand-over) then stands after its `exit`."""
+        log: what is noted next (a reset, a hand-over) then stands after its `exit`.
+        They are waited for a while (LAST_WORDS_S). Where they do not end in that time
+        (a child of it holds its output open; the log's disk is slow), nothing more of
+        it is taken: whoever called goes on to start another, and reads how the slot
+        stands (see start_over)."""
         proc, reader = self.proc, self.reader
         if proc and proc.poll() is None:
             self.end_process(proc)
         if reader and reader is not threading.current_thread():
-            reader.join(3)
+            reader.join(LAST_WORDS_S)
+            if reader.is_alive():
+                self.unheard = proc
 
     def reap(self):
         """Collects the processes that were handed to this daemon (see adopt_orphans) and
@@ -4823,12 +4938,18 @@ class Daemon:
                 self.save()
             return {"ok": True}
 
+    def has_entry(self, uuid, has):
+        """Whether Claude Code has the entry named, and so can end the conversation there:
+        it is among the entries Claude Code picks up (`has(uuid)`, see picked_up), and
+        not the one a start already failed on (`not_found`: Claude Code said itself
+        that it does not have it). The one rule for a cut that is to be made and for
+        one that is kept."""
+        return bool(uuid) and uuid != self.not_found and has(uuid)
+
     def goes_back(self, parent, has):
         """Whether Claude Code can end the conversation at `parent`, the entry before a
-        message (None: before the first one, where a new conversation begins): it is
-        among the entries Claude Code picks up (`has()`: their uuids, see picked), and
-        not the one a start already failed on."""
-        return not parent or (parent != self.not_found and parent in has())
+        message (None: before the first one, where a new conversation begins)."""
+        return not parent or self.has_entry(parent, has)
 
     def goes_back_to(self, uuids):
         """For each message named that the conversation's file has: whether the
@@ -4839,7 +4960,7 @@ class Daemon:
         for uuid, parent in entries_before(path, uuids).items():
             if parent and kept is None:
                 kept = set(picked(path))
-            answer[uuid] = self.goes_back(parent, lambda: kept)
+            answer[uuid] = self.goes_back(parent, lambda entry: entry in kept)
         return answer
 
     def woken(self):
@@ -4861,7 +4982,7 @@ class Daemon:
         starts it again, as the pane says it will. Looked at under the lock: while a
         start is under way there is nothing to wake."""
         with self.starting:
-            return self.running() or self.start_over(self.session_id, reason="wake", at=self.opts.get("at"))
+            return self.running() or self.start_again("wake")
 
     def user_frame(self, cmd):
         """A message of the person as Claude Code takes it: words, pictures, files named."""
@@ -5207,9 +5328,7 @@ class Daemon:
                     if key in cmd:
                         self.opts[key] = cmd[key]
                 if resume is True:
-                    # The same conversation, cut where a rewind left it (and still the
-                    # copy, when it is one that has not begun).
-                    return self.start_over(self.session_id, cmd.get("reason"), at=self.opts.get("at"), fork=cmd.get("fork") or None)
+                    return self.start_again(cmd.get("reason"), fork=cmd.get("fork") or None)
                 return self.start_over(resume or None, cmd.get("reason"), fork=bool(cmd.get("fork")))
 
             return self.starts(restart) or {"ok": True, "meta": self.meta()}
@@ -5242,7 +5361,7 @@ class Daemon:
                 # told to end it at an entry from before a compaction left at once, after
                 # the running one was ended and the files were rewound (see picked_up).
                 # (Before the first message nothing is picked up: a new conversation.)
-                if not self.goes_back(parent, lambda: picked(path)):
+                if not self.goes_back(parent, lambda entry: picked_up(path, entry)):
                     return {"ok": False, "error": NOT_KEPT}
             if cmd.get("dry") or cmd.get("code"):
                 out["files"], error = self.ask({"subtype": "rewind_files", "user_message_id": uuid, "dry_run": bool(cmd.get("dry"))},
@@ -5270,8 +5389,7 @@ class Daemon:
                     return out
             if cmd.get("conversation"):
                 # Before the first message there is no conversation: a new one, as /clear.
-                refused = self.starts(lambda: self.start_over(self.session_id if parent else None, "rewind", at=parent,
-                                                              fork=cmd.get("fork") or None))
+                refused = self.starts(lambda: self.start_over(SAME if parent else None, "rewind", at=parent, fork=cmd.get("fork") or None))
                 if refused:
                     return refused
                 # The message's own words as the file has them, for the box: the pane's
@@ -5470,7 +5588,13 @@ class Daemon:
         path holds a blank is not known by its name. A caller whose parents `ps` does
         not say is refused. A parent whose command line it does not say is known for
         nothing: the caller passes, unless this daemon or its Claude Code is among its
-        parents (those are known by their numbers)."""
+        parents (those are known by their numbers).
+
+        A caller whose parents could not all be read is refused, whoever it is (see
+        to_the_top): they are read up to pid 1 and no further than 64 of them, and a
+        command of this session's Claude Code that was nested deeper had neither that
+        Claude Code nor the daemon among them. It passed. (The pane's own senders are
+        a few processes deep.)"""
         try:
             pid = peer_pid(conn)
         except Exception:
@@ -5491,7 +5615,7 @@ class Daemon:
         try:
             parents = parents_of(pid, read)
             # Still the process that connected, not another that got its number since.
-            if parents is None or (watch is not None and ended(watch)):
+            if parents is None or not to_the_top(parents) or (watch is not None and ended(watch)):
                 return True
         finally:
             if watch is not None:
@@ -5726,8 +5850,10 @@ def ps_parents():
 
 
 def parents_of(pid, read=None, most=64):
-    """The parents of a process, nearest first, up to pid 1 (at most `most`: nothing is
-    that deep); None when the process itself is gone. Nothing is kept between calls."""
+    """The parents of a process, nearest first, up to pid 1; None when the process itself
+    is gone. At most `most` of them: what is nested deeper has a chain that does not
+    reach the top, and so has one with a parent that ended as it was read, twice (see
+    to_the_top, for whoever asks what is NOT among them). Nothing is kept between calls."""
     if read is None:
         read = parent_pid if os.path.exists("/proc/self/stat") else ps_parents().get
     chain = []
@@ -5744,6 +5870,14 @@ def parents_of(pid, read=None, most=64):
         else:
             return chain
     return chain
+
+
+def to_the_top(parents):
+    """Whether a process's parents (see parents_of) were read all the way: the last one
+    is pid 1, or 0 (the parent of what the system itself started). A chain that ends
+    elsewhere was cut at its limit, or a parent was gone at both looks: what is above
+    is not known, and nobody may conclude that something is not among the parents."""
+    return not parents or parents[-1] <= 1
 
 
 def is_stopped(pid):
@@ -5960,6 +6094,23 @@ def ends_for(slot, pid):
     return left if left.get("stopping") and left.get("pid") == pid else None
 
 
+# A daemon that is ending is waited for this long. It ends Claude Code first: a turn's end
+# (TURN_END_S), its leaving and the two signals behind that (LEAVE_S, 2, 2), its last words
+# (LAST_WORDS_S), and then its own last steps. Ten seconds were less than that: a Claude
+# Code whose SessionEnd hooks take a while was enough.
+ENDS_S = 20.0
+
+
+def daemon_ended(slot):
+    """Waits for the slot's daemon to end (ENDS_S at the most), and says whether it has.
+    One that has not still holds the slot: nothing can be started beside it."""
+    for _ in range(int(ENDS_S * 10)):
+        if not daemon_pid(slot):
+            return True
+        time.sleep(0.1)
+    return False
+
+
 def cmd_ensure(slot, args):
     d = slot_dir(slot)
     os.makedirs(d, exist_ok=True)
@@ -5977,14 +6128,19 @@ def cmd_ensure(slot, args):
     # it ends for another, or the person asks for Claude Code, how to start the next,
     # as the first says it (the two starts are one: by the terminal's name, and by the
     # slot a daemon holds); where it was put to sleep, nothing, and that it is gone.
+    # One that is still there after all that time is said to be ending (`ending`), and
+    # no start is answered: the pane's start then found the terminal's name taken by a
+    # daemon that lives, took that for the start it had asked for, and was left with a
+    # conversation asleep once the daemon had gone. (A message sent meanwhile is told
+    # to come again, and its pane waits for the end itself.)
     left = ends_for(slot, pid) if pid else None
     if left:
-        for _ in range(100):
-            if not daemon_pid(slot):
-                break
-            time.sleep(0.1)
+        gone = daemon_ended(slot)
         if not (left.get("replaced") or args.get("wake")):
             print(json.dumps({"started": False, "gone": True}))
+            return
+        if not gone:
+            print(json.dumps({"started": False, "ending": True, "meta": left}))
             return
         pid = None
     # `--replace`: asked only to have the daemon of an older build replaced, as the pane's
@@ -6029,10 +6185,9 @@ def cmd_ensure(slot, args):
             if not told.get("ok") and daemon_pid(slot):
                 print(json.dumps({"started": False, "meta": told.get("meta") or meta, "stale": stale}))
                 return
-            for _ in range(100):
-                if not daemon_pid(slot):
-                    break
-                time.sleep(0.1)
+            if not daemon_ended(slot):
+                print(json.dumps({"started": False, "ending": True, "meta": told.get("meta") or meta}))
+                return
         except Silent:
             # The number in the pid file may be another process's by now, believed only
             # because the slot is held: by a daemon that is starting and has not written

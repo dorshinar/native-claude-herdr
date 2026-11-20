@@ -808,3 +808,9 @@ The tests
   `sp`); a name ending " (agent)" is an agent mention; `~/` is expanded to home.
 - Linux's parent-death signal is tied to the thread that started the child: a child that
   armed it died when that thread ended while the process lived on (mention11's probe).
+- Claude Code 2.1.328 (route12, live): a user message whose first line is exactly a
+  command's name (`/compact`, `/context`) with more lines behind it is taken for that
+  command; other words that begin with "/" are read as text; with a blank before the
+  "/" the message is read as text. Claude Code has a host request `rewind_conversation`
+  (`allow_summarized_target`, `interrupt_if_running`, answers `prefillText`), with no
+  schema in ref/protocol (pass 7's protocol lens, from the binary's strings).

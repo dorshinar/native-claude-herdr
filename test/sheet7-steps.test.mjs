@@ -168,7 +168,7 @@ async function watching(file, from, { steps = null, show = 'aa11bb' } = {}) {
       const all = said();
       return (
         all.find(word =>
-          /^(Show earlier steps|Show its steps|Reading…|No earlier steps|No steps of this agent|The agent's own file|Some earlier steps|Could not read)/.test(
+          /^(Show earlier steps|Show its steps|Reading…|No earlier steps|No steps of this agent|The agent's own file|Some earlier steps|Try again: could not read)/.test(
             word
           )
         ) ?? null
@@ -386,7 +386,7 @@ test('a file that is gone, a step the file does not know, a helper that cannot b
   assert.equal(away.v.error, null);
   assert.equal(
     away.line(),
-    'Could not read the earlier steps (ssh: connect to host cloudtop: Connection timed out). Try again'
+    'Try again: could not read the earlier steps (ssh: connect to host cloudtop: Connection timed out)'
   );
   down = false;
   await away.press(`${away.back}:read`);
@@ -470,7 +470,7 @@ test('…opened with the sheet, or found open when the sheet opens again, it is 
   assert.equal(far.ran().length, 1, 'read as the sheet opens on it');
   assert.equal(v.error, null);
   assert.ok(
-    said().includes('Could not read the steps (no route to host). Try again'),
+    said().includes('Try again: could not read the steps (no route to host)'),
     said().join(' | ')
   );
   // Not asked again by itself, second after second.

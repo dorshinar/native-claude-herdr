@@ -19,7 +19,9 @@ export function createState() {
     tools: new Map(), // tool_use id → its row (top level and inside subagents)
     queue: [], // messages sent while Claude works, not started yet
     asks: [], // prompts Claude is blocked on: permission, question, plan
+    copied: false, // the conversation was started over as a copy (/fork): said when the copy's Claude Code starts
     askTools: new Map(), // ask id → the tool call it is about
+    answered: new Map(), // ask id → when its answer was said here, until the log says when (`closeAsk`)
     // The asks Claude Code still waits on, as the log says: an answer given in the pane
     // takes the card away at once, its echo in the log takes the id out of here.
     waiting: new Set(),
@@ -292,7 +294,7 @@ function shownCut(state, row, at) {
         : 'answer is shown cut'
     }: about ${tokens(lacks)} characters are missing from its middle. ${
       row.kind === 'user'
-        ? 'Claude has all of it, and "Go back" brings it back whole.'
+        ? 'Claude has all of it: the arrow under the message, then "Restore conversation", brings it back whole.'
         : "The conversation's file on Claude's machine has all of it."
     }`,
     subtype: 'cut',
@@ -2091,6 +2093,7 @@ export function dropAsk(state, id, why, at) {
   const toolId = state.askTools.get(id);
   const tool = toolId ? state.tools.get(toolId) : null;
   if (tool && tool.state === 'asking') {
+    state.answered.set(id, at);
     tool.state = why === 'allow' ? 'running' : 'pending';
     if (why === 'allow') tool.startedAt = at || tool.startedAt || null;
     touch(tool);
@@ -2103,9 +2106,25 @@ export function dropAsk(state, id, why, at) {
 }
 
 // The log itself closed an ask: its answer was echoed, or Claude Code took it back.
+// The pane's own answer came first and started the clock of the call (after a "no", of
+// the calls that waited behind it) by the pane's time; a call's end is told by the log,
+// in the time of Claude's machine, and the two clocks may be minutes apart (an approved
+// call "took" that much more). The log's copy of the answer says when it came by the
+// clock the end is told by: what the answer started counts from there.
 function closeAsk(state, id, why, at) {
   state.waiting.delete(id);
   dropAsk(state, id, why, at);
+  const said = state.answered.get(id);
+  state.answered.delete(id);
+  const tool = state.tools.get(state.askTools.get(id));
+  if (!tool || !said || !at || said === at) return;
+  const rows = (tool.parent ? state.tools.get(tool.parent)?.children : state.items) ?? [];
+  for (let i = Math.max(0, rows.lastIndexOf(tool)); i < rows.length; i += 1) {
+    const row = rows[i];
+    if (row.kind !== 'tool' || row.startedAt !== said || row.result) continue;
+    row.startedAt = at;
+    touch(row);
+  }
 }
 
 // The pane's answer did not get through: the ask is open again, and true. Not when the log
@@ -2413,6 +2432,8 @@ function gone(state, at, unseen = false) {
   if (state.auth?.authenticating) state.auth = { ...state.auth, authenticating: false };
 }
 
+const COPIED = 'This is a copy of the conversation from here on. The original stays in /resume.';
+
 function fromBridge(state, d, at) {
   const run = state.run;
   switch (d.type) {
@@ -2449,9 +2470,16 @@ function fromBridge(state, d, at) {
       // The home folder on Claude's machine: paths there are shortened with it.
       state.session.home = d.home ?? state.session.home ?? null;
       state.session.asked = d.model ?? null; // the model this start was told to use
+      // /fork: the pane goes on in a copy, and nothing on screen said so (the rows and
+      // the header are the original's). Said once, under what was said so far.
+      if (state.copied) {
+        state.copied = false;
+        note(state, at, 'info', COPIED, 'copy');
+      }
       return;
     case 'reset':
       reset(state);
+      state.copied = d.reason === 'fork';
       return;
     case 'handed_off':
       // The daemon ended so that the conversation goes on somewhere else (a terminal). It

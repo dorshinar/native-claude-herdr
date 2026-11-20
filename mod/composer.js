@@ -110,7 +110,7 @@ function cachedRuns(composer, text) {
 // (bridge.py `shrink`), where nobody has it whole: brought back by "Go back" (main.js
 // `doRewind`), or given back by a Stop (`takeReturned`). `lacks`: store.js `cutOut`.
 export const notWhole = lacks =>
-  `This message was too long to bring back whole: about ${tokens(lacks)} characters are missing from its middle.`;
+  `This message was too long to bring back whole: about ${tokens(lacks)} characters are missing from its middle. Fill the gap marked "characters cut" before you send it.`;
 
 export class Composer {
   constructor(view) {
@@ -265,13 +265,15 @@ export class Composer {
         ? [...sent, { text: expandPastes(found.draft, pasted), draft: true }]
         : sent;
     if (empty && found.draft) {
-      try {
-        if (!this.pastes.size) this.pastes = new Map(JSON.parse(found.pastes ?? '[]'));
-      } catch {
-        this.pastes = new Map();
+      // The box is empty, but the pane may have pastes of its own by now (a text pasted
+      // and deleted again keeps its number): the kept draft's tokens would be read by
+      // those, and other words go out than were kept. It comes written out then too.
+      if (this.pastes.size) this.setText(expandPastes(found.draft, pasted), cx);
+      else {
+        this.pastes = pasted;
+        this.pasteSeq = Math.max(this.pasteSeq, 0, ...pasted.keys());
+        this.setText(found.draft, cx);
       }
-      this.pasteSeq = Math.max(this.pasteSeq, 0, ...this.pastes.keys());
-      this.setText(found.draft, cx);
     }
     if (!left.length) return;
     left.forEach((message, i) => this.keepUnsent(`late-${i}`, message));
@@ -918,12 +920,17 @@ export class Composer {
       show: null,
       there: null,
       error: null,
+      unkept: false, // no copy of the picture could be made on this computer
     };
     this.files = [...this.files, file];
     file.there = (async () => {
       let local = path;
       if (picture) {
-        local = await this.keepPicture(path, file.id);
+        // (A copy that could not be made is said as that, not as a failed upload.)
+        local = await this.keepPicture(path, file.id).catch(e => {
+          file.unkept = true;
+          throw e;
+        });
         file.show = local.startsWith(`${appHome()}/`)
           ? local.slice(appHome().length + 1)
           : null;
@@ -955,20 +962,22 @@ export class Composer {
     const home = appHome();
     if (path.startsWith(`${home}/${DATA}/`) && !needsConversion(path))
       return path;
-    await fs.mkdir(`${home}/${DATA}`, { recursive: true });
+    // Each call under the session's deadline: one the app dropped never answers, and the
+    // message that waits for this picture (its box is cleared by then) waited for good.
+    const within = (call, ms) => this.session.guard(call, ms, 'copying the picture');
+    await within(fs.mkdir(`${home}/${DATA}`, { recursive: true }), 5000);
     if (needsConversion(path) && appWindow()?.platform === 'macos') {
       const out = `${home}/${DATA}/pic-${Date.now()}-${id}.png`;
-      const r = await exec(
-        'sips',
-        ['-s', 'format', 'png', path, '--out', out],
-        { timeout: 20000 }
+      const r = await within(
+        exec('sips', ['-s', 'format', 'png', path, '--out', out], { timeout: 20000 }),
+        22000
       );
       if (r.code === 0) return out;
     }
     const out = `${home}/${DATA}/pic-${Date.now()}-${id}.${extension(path) || 'png'}`;
     // `cp`, not fs: a mod may read only under the home folder, and screenshots that are
     // dragged in come from the system's temporary folders.
-    const copied = await exec('cp', [path, out], { timeout: 20000 });
+    const copied = await within(exec('cp', [path, out], { timeout: 20000 }), 22000);
     if (copied.code !== 0)
       throw new Error(copied.stderr.trim() || `cannot copy ${path}`);
     return out;
@@ -1005,13 +1014,18 @@ export class Composer {
 
   // What the Mac's clipboard holds besides text (clipboard.jxa): copied files, or a
   // picture written to a file of the app's; none where the script did not answer.
+  // Under the session's deadline: a call the app dropped never answers, and the paste
+  // stayed under way for good, with every Enter and every later paste waiting behind it.
   async copied() {
     const picture = `${appHome()}/${DATA}/paste-${Date.now()}-${pictures + 1}.png`;
-    try {
+    const read = async () => {
       await fs.mkdir(`${appHome()}/${DATA}`, { recursive: true });
       const args = ['-l', 'JavaScript', `${appHome()}/mods/${MOD}/clipboard.jxa`, picture];
       if (this.v.p.pasteboard) args.push(this.v.p.pasteboard);
       return parseClipboard((await exec('osascript', args, { timeout: 10000 })).stdout);
+    };
+    try {
+      return await this.session.guard(read(), 12000, 'reading the clipboard');
     } catch {
       return [];
     }
@@ -1199,7 +1213,9 @@ export class Composer {
         const there = await file.there;
         if (!there)
           throw new Error(
-            `${file.name} was not copied to Claude's machine (${file.error})`
+            file.unkept
+              ? `${file.name} could not be copied on this computer (${file.error})`
+              : `${file.name} was not copied to Claude's machine (${file.error})`
           );
         theres.push({ path: file.path, there, picture: file.picture, show: file.show });
         if (file.picture) {
@@ -1250,6 +1266,25 @@ export class Composer {
     this.setText('', cx);
     // The kept draft at once, not at the clock's next second: an app that ended within
     // that second brought the message just sent back as a draft at its next start.
+    this.saveDraft();
+  }
+
+  // The box's words as they stand, for what takes them out of it and may have to put
+  // them back (`giveBack`): the text as typed, and what was pasted into it.
+  taken() {
+    return { text: this.text(), pastes: new Map(this.pastes) };
+  }
+
+  // Words that were taken out of the box are in it again (the answer to a card that took
+  // them did not get through): as they stood, a folded paste behind its token, above
+  // what was typed since. The kept draft at once: nothing else holds them.
+  giveBack({ text, pastes }, cx) {
+    // (A paste folded since has a later number: `clearText` leaves the count as it is.)
+    for (const [n, whole] of pastes) if (!this.pastes.has(n)) this.pastes.set(n, whole);
+    this.savePastes();
+    const now = this.text();
+    this.setText(now ? `${text}\n${now}` : text, cx);
+    this.draftDirty = true;
     this.saveDraft();
   }
 

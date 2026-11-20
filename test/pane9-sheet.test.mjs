@@ -221,7 +221,7 @@ async function watching(file, from, steps = null) {
 }
 
 const FAILED =
-  'Could not read the earlier steps (ssh: connect to host cloudtop: Connection timed out). Try again';
+  'Try again: could not read the earlier steps (ssh: connect to host cloudtop: Connection timed out)';
 
 test('a read of earlier steps that failed is said in the line that was pressed, which offers it again: not in the line over the box', async () => {
   let down = true;
@@ -251,7 +251,7 @@ test('a read of earlier steps that failed is said in the line that was pressed, 
     w.said().includes('Show 15 earlier steps (25 not shown)'),
     w.said().join(' | ')
   );
-  assert.ok(!w.said().some(word => word.startsWith('Could not read')));
+  assert.ok(!w.said().some(word => word.startsWith('Try again: could not read')));
   w.v.session.close();
 });
 
@@ -261,7 +261,7 @@ test('…for an agent the log has no step of, under its entry, in the same words
   assert.equal(w.asked().length, 1, 'read as the sheet opens on it');
   assert.equal(w.v.error, null);
   assert.ok(
-    w.said().includes('Could not read the steps (no route to host). Try again'),
+    w.said().includes('Try again: could not read the steps (no route to host)'),
     w.said().join(' | ')
   );
   w.v.session.close();

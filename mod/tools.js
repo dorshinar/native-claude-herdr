@@ -115,7 +115,7 @@ export function mcpName(name) {
 
 // What stands in a long list where the log cut its middle out (bridge.py `lists_cut`: a
 // line of the log has a bound, and a patch of 150,000 lines is cut to its ends).
-const ITEMS_CUT = /^… \[\d+ items cut\] …$/;
+export const ITEMS_CUT = /^… \[(\d+) items cut\] …$/;
 
 // Unified-diff lines of an edit: [{ type: "add" | "del" | "ctx" | "gap", text, old, new }].
 export function diffLines(row) {

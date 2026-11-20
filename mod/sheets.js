@@ -34,7 +34,7 @@ import {
   roomFor,
   walked,
 } from './sheet.js';
-import { limitNote } from './states.js';
+import { limitNote, linkSays } from './states.js';
 import { earlierFor, earlierLine, keepEarlier, readEarlier, withEarlier } from './steps.js';
 import { ownBackground, tasksShown } from './store.js';
 import { agentBody, holdSteps } from './transcript.js';
@@ -212,7 +212,7 @@ function statusSheet(v, t) {
     ],
     [
       'Link',
-      `${v.session.link}${v.session.error ? `: ${v.session.error}` : ''}${v.session.phase ? ` (${v.session.phase})` : ''}`,
+      `${linkSays(v.session)}${v.session.error ? `: ${v.session.error}` : ''}${v.session.phase ? ` (${v.session.phase})` : ''}`,
     ],
     ['Goal', s.goal ? `${s.goal.condition} (${plural(s.goal.checks, 'check')})` : ''],
     // Messages of Claude Code the pane has no reading for: here, so that a new kind is seen.

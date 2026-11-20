@@ -1,6 +1,7 @@
 // What the stream's rarer states say to the person, in plain words: plan limits, retries,
 // login trouble, a process that ended. Pure: the store and the view call these.
 import { span } from './format.js';
+import { isBusy } from './store.js';
 
 const WINDOWS = {
   five_hour: '5 hour',
@@ -128,6 +129,70 @@ export function exitHelp(exit) {
     };
   return null;
 }
+
+// Whether Claude Code ended with an error under a helper that lives on. (An exit code a
+// helper left behind when it ended too says nothing: it ends Claude Code itself.)
+export const exitedBadly = run =>
+  run.state === 'exited' && run.exit?.code !== 0 && run.exit?.code !== null && run.exit?.code !== undefined;
+
+// How a conversation stands, in one word: the first of these that holds. The header's
+// dot and word, the greeting, the note under the conversation, "/status" and Herdr's
+// word for the pane each say it in their own way (`STANDS`, main.js); none of them works
+// it out again.
+//   offline     Claude's machine is not reached
+//   connecting  it is being reached, or the log is being read anew
+//   frozen      the helper's process is stopped: nothing reaches it until it is continued
+//   terminal    the conversation went on in a terminal: nothing of it runs here, whatever
+//               its helper does or its log left running
+//   failed      Claude Code ended with an error, or did not start
+//   cut         helper and Claude Code were ended from outside in the middle of a turn
+//   asleep      no helper runs, or Claude Code ended by itself: until a message wakes it
+//   unstarted   the folder waits for the person's word: Claude Code was not started
+//   asking      Claude waits for an answer
+//   working     a turn is under way
+//   starting    Claude Code was started and has said nothing yet
+//   rest        nothing is under way
+// `link: false` passes over the first two: how it stood when it was last heard of (a link
+// that drops under a turn says nothing of the turn).
+// `session`: its `link`, `frozen`, and the `state` read from the log (transport.js).
+export function standsAs(session, { link = true } = {}) {
+  const at = session.link;
+  if (link && (at === 'offline' || at === 'connecting')) return at;
+  const s = session.state;
+  const run = s.run;
+  const gone = at === 'stopped' || run.state === 'exited';
+  if (session.frozen && !gone) return 'frozen';
+  if (run.handedOff) return 'terminal';
+  if (exitedBadly(run) || (gone && run.exit?.error)) return 'failed';
+  if (gone) return run.cut ? 'cut' : 'asleep';
+  if (run.untrusted) return 'unstarted';
+  if (s.asks.length) return 'asking';
+  if (isBusy(s)) return 'working';
+  return run.state === 'starting' ? 'starting' : 'rest';
+}
+
+// What is made of each word: `says` beside the header's dot, `tone` the dot's colour (a
+// name of the theme's), `herdr` Herdr's word for the pane ("blocked": nothing goes on
+// until the person does something).
+export const STANDS = {
+  offline: { says: 'offline', tone: 'bad', herdr: 'idle' },
+  connecting: { says: 'connecting', tone: 'warn', herdr: 'idle' },
+  frozen: { says: 'process stopped', tone: 'warn', herdr: 'blocked' },
+  terminal: { says: 'in a terminal', tone: 'dim', herdr: 'idle' },
+  failed: { says: 'stopped', tone: 'bad', herdr: 'idle' },
+  cut: { says: 'cut off', tone: 'warn', herdr: 'idle' },
+  asleep: { says: 'asleep', tone: 'dim', herdr: 'idle' },
+  unstarted: { says: 'not started', tone: 'dim', herdr: 'blocked' },
+  asking: { says: 'needs you', tone: 'blocked', herdr: 'blocked' },
+  working: { says: 'working', tone: 'working', herdr: 'working' },
+  starting: { says: '', tone: 'ok', herdr: 'idle' },
+  rest: { says: '', tone: 'ok', herdr: 'idle' },
+};
+
+// The link's word for "/status": the header's where the link is no more (it read
+// "stopped" under a header that said "asleep").
+export const linkSays = session =>
+  session.link === 'stopped' ? STANDS[standsAs(session)].says : session.link;
 
 // The addresses in the lines a login command printed, for the person to open.
 export function linksIn(lines) {

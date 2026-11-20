@@ -50,8 +50,8 @@ test('5S3: a quote that names a file with "@" goes into the box in backticks by 
   assert.equal(box.text, '> key is in `@~/.ssh/id_ed25519` as\n\n');
   assert.equal(v.quote.chip?.kind, 'said');
   assert.deepEqual(chipWords(t), [UNNAMED]);
-  assert.match(UNNAMED, /names a file/);
-  assert.match(UNNAMED, /not attached/);
+  assert.match(UNNAMED, /"@" words/);
+  assert.match(UNNAMED, /no file is attached/);
   // It is about what will be sent: it stays as long as the hint does, while he types on.
   box.replace('x');
   v.composer.changed(cx);

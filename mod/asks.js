@@ -21,7 +21,7 @@ import { highlight, languageOf } from './highlight.js';
 import { enterAlone } from './keyboard.js';
 import { CAPS, ids } from './rowparts.js';
 import { dropAsk, reopenAsk } from './store.js';
-import { describe, diffLines, mcpName } from './tools.js';
+import { ITEMS_CUT, describe, diffLines, mcpName } from './tools.js';
 import { GOES_ON, codeLines, diffRuns, diffView, pagedBlock, sliceOf } from './transcript.js';
 import {
   SIZE,
@@ -504,6 +504,29 @@ export function cutChars(value) {
   return Object.values(value).reduce((sum, inner) => sum + cutChars(inner), 0);
 }
 
+// A list too long for a line of the log is cut to its two ends, with an item between
+// them that says how many went (bridge.py `lists_cut`: the edits of one call, say). How
+// many items the lists of a request lack, however deep; the call that is approved has
+// them all.
+export function cutItems(value) {
+  if (!value || typeof value !== 'object') return 0;
+  const own = Array.isArray(value)
+    ? value.reduce((n, item) => n + (typeof item === 'string' ? Number(ITEMS_CUT.exec(item)?.[1] ?? 0) : 0), 0)
+    : 0;
+  return Object.values(value).reduce((sum, inner) => sum + cutItems(inner), own);
+}
+
+// What a card says of what the log left out of its request, null for nothing.
+export function cutSays(chars, items) {
+  const lacks = [
+    chars ? `${grouped(chars)} characters in the middle` : null,
+    items ? `${grouped(items)} ${items === 1 ? 'item' : 'items'} in the middle of a list` : null,
+  ].filter(Boolean);
+  if (!lacks.length) return null;
+  const one = !chars && items === 1;
+  return `${lacks.join(' and ')} ${one ? 'is' : 'are'} not shown. Allowing covers ${one ? 'it' : 'them'} too.`;
+}
+
 // The place of a cut said as what it is, not drawn as if it were a line of the text.
 const cutSaid = (runs, text) => {
   const found = CUT_LINE.exec(text);
@@ -788,7 +811,9 @@ export function unseen(name, input) {
   // Each of several edits has fields of its own.
   if (name === 'MultiEdit' && Array.isArray(input?.edits))
     input.edits.forEach((edit, i) => {
-      for (const [key, value] of Object.entries(edit ?? {}))
+      // (Not of the item that says how many edits the log cut out: it is no edit.)
+      if (!edit || typeof edit !== 'object') return;
+      for (const [key, value] of Object.entries(edit))
         if (key !== 'old_string' && key !== 'new_string') say(key, value, `Edit ${i + 1}: `);
     });
   return out;
@@ -873,7 +898,7 @@ function permissionBody(v, ask) {
       : added.length
         ? 'Outside the folders Claude works in'
         : 'Outside the working folder';
-  const cut = kept(v, `${boxId}|cut`, () => cutChars(input));
+  const cut = kept(v, `${boxId}|cut`, () => cutSays(cutChars(input), cutItems(input)));
   const fields = kept(v, `${boxId}|unseen`, () => unseen(name, input));
   return {
     title: headed(seen(title)),
@@ -903,14 +928,7 @@ function permissionBody(v, ask) {
               )
             )
         : null,
-      cut
-        ? div()
-            .text_size(SIZE.tiny)
-            .text_color(t.warn)
-            .child(
-              `${grouped(cut)} characters in the middle are not shown. Allowing covers them too.`
-            )
-        : null,
+      cut ? div().text_size(SIZE.tiny).text_color(t.warn).child(cut) : null,
       why && why !== 'This command requires approval'
         ? div().text_size(SIZE.tiny).text_color(t.dim).child(why)
         : null,
@@ -1407,6 +1425,7 @@ export class Asks {
     this.snug = false; // the pane is too short for it as it is: see `fit`
     this.whole = null; // what the card on show is tall beside its body, when not snug
     this.down = null; // a key that may still be down: { key, at, sure } (see `pressed`)
+    this.out = new Set(); // the asks whose answer is on its way (`respond`): what their cards hold stays
     // The scroll area of the card on show (`ported`): one scroll state for whichever is
     // drawn, the name of the one that is, how far down it stands and was shown
     // ({ name, top, low }), and where the keys last sent it ({ name, top, height, told }).
@@ -1448,14 +1467,23 @@ export class Asks {
     // taken back by Claude Code) while it had the keyboard, or a field of its form had.
     const keyboard = this.v.keyboard;
     let had = this.on !== null && !asks.some(a => a.id === this.on) && keyboard.where() === 'card';
-    for (const [id, st] of [...this.held])
-      if (!asks.some(a => a.id === id)) {
-        for (const input of st.inputs?.values() ?? []) if (keyboard.release(input)) had = true;
-        this.held.delete(id);
-      }
+    // (Not of a card whose answer is on its way: it comes back when the answer did not
+    // get through, with what was picked and typed on it. `respond` lets go of it.)
+    for (const id of [...this.held.keys()])
+      if (!asks.some(a => a.id === id) && !this.out.has(id) && this.forget(id)) had = true;
     // What had the keyboard is drawn no more: no key would reach the pane until a click.
     // It goes where the person's own answer leaves it (`respond`).
     if (had) this.v.takeKeyboard();
+  }
+
+  // What the card of an ask that is gone held is let go. True when a field of its form
+  // had the keyboard.
+  forget(id) {
+    let had = false;
+    for (const input of this.held.get(id)?.inputs?.values() ?? [])
+      if (this.v.keyboard.release(input)) had = true;
+    this.held.delete(id);
+    return had;
   }
 
   // How tall the body of a card may be drawn (the command, the diff, the plan, the
@@ -1773,18 +1801,38 @@ export class Asks {
 
   // The choice `key` of a card; the words in the box go with a "no", a paste that was
   // folded there in full. They are used then; what is attached to the box is not (an
-  // answer is words only) and stays for the next message.
+  // answer is words only) and stays for the next message. An answer that did not get
+  // through gives the words back (`wordsBack`): they were in no other place.
   async answer(ask, key, cx, text) {
     const said = text ?? this.v.composer.said();
     const response = responseFor(ask, key, said);
-    if (said && key === 'deny') this.wordsUsed(cx);
-    await this.respond(ask, response, cx);
+    const taken = said && key === 'deny' ? this.wordsUsed(cx) : null;
+    const sent = await this.respond(ask, response, cx);
+    if (taken && !sent) this.wordsBack(ask, taken, cx);
   }
 
+  // Answers what the box held, as `composer.taken` says it.
   wordsUsed(cx) {
     const c = this.v.composer;
+    const taken = c.taken();
     c.clearText(cx);
     if (c.files.length) this.v.error = 'What is attached stays in the box: an answer is words only';
+    return taken;
+  }
+
+  // The answer that took the box's words did not get through: they are in the box again
+  // as they stood. Not where the log shows what Claude Code made of the call with the
+  // answer: it arrived all the same, and only its reply was lost. Where no card came
+  // back for them (Claude Code ended, or took its question back), a line says why they
+  // are there.
+  wordsBack(ask, taken, cx) {
+    const s = this.session.state;
+    const tool = ask.toolId ? s.tools.get(ask.toolId) : null;
+    if (tool?.result && tool.state !== 'interrupted') return;
+    this.v.composer.giveBack(taken, cx);
+    if (!s.asks.some(a => a.id === ask.id))
+      this.v.error = 'Not answered: Claude Code asks no more. Your words are back in the box.';
+    cx.notify();
   }
 
   // Esc, on the card or anywhere in the pane: a form is cancelled, any other card gets
@@ -1797,6 +1845,7 @@ export class Asks {
     );
   }
 
+  // True when the answer got through.
   async respond(ask, response, cx) {
     const s = this.session.state;
     // Shown as answered at once; the log confirms it.
@@ -1809,14 +1858,19 @@ export class Asks {
     // with the keyboard nowhere until the answer is confirmed nobody would hear the key
     // that answered being let go (the next card would take its next press for a repeat).
     this.v.takeKeyboard();
+    let sent = true;
+    this.out.add(ask.id);
     try {
       await this.session.respond(ask.id, payload);
     } catch (e) {
+      sent = false;
       // Back on screen to answer again, unless the log closed it meanwhile (the answer
       // arrived all the same and only its reply was lost, or Claude Code waits no more).
       if (reopenAsk(this.session.state, ask))
         this.v.error = `Answer not sent: ${e?.message ?? e}`;
     }
+    this.out.delete(ask.id);
+    if (!this.session.state.asks.some(a => a.id === ask.id)) this.forget(ask.id);
     // To the box; with the box empty, to the next card that waits, as if it arrived now
     // (several calls asked at once: each card is answered from the keyboard in its turn).
     // Not where that card has the keyboard already: it was drawn while this answer was
@@ -1829,6 +1883,7 @@ export class Asks {
     const stays = next && !isForm(next) && at === 'card' && this.v.composer.empty();
     if ((at === 'box' || at === 'card' || at === 'pane') && !stays) this.v.takeKeyboard();
     cx.notify();
+    return sent;
   }
 
   pickOption(ask, qi, oi, cx) {
@@ -1875,7 +1930,7 @@ export class Asks {
       this.v.error = 'Pick an answer for every question first';
       return cx.notify();
     }
-    await this.respond(ask, questionResponse(ask, st.picked, st.other), cx);
+    return this.respond(ask, questionResponse(ask, st.picked, st.other), cx);
   }
 
   // Text sent from the box while a prompt is open: a reason for a "no", or an answer of one's own.
@@ -1895,10 +1950,14 @@ export class Asks {
           !(st.picked.get(i) ?? []).length && !(st.other.get(i) ?? '').trim()
       );
       st.other.set(open < 0 ? 0 : open, text);
-      this.wordsUsed(cx);
-      if (questionsAnswered(ask, st.picked, st.other))
-        return this.submitQuestions(ask, cx);
-      return cx.notify();
+      const taken = this.wordsUsed(cx);
+      if (!questionsAnswered(ask, st.picked, st.other)) return cx.notify();
+      // (An answer that did not get through leaves the words on the card that came
+      // back; with no card to come back to they are the box's again.)
+      const sent = await this.submitQuestions(ask, cx);
+      if (sent === false && !this.session.state.asks.some(a => a.id === ask.id))
+        this.wordsBack(ask, taken, cx);
+      return;
     }
     await this.answer(ask, 'deny', cx, text);
   }

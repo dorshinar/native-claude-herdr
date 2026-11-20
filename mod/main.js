@@ -53,7 +53,7 @@ import { baseName, cost, duration, homeOf, modelName, oneLine, shortPath, tokens
 import { startFolder } from './input.js';
 import { fileTarget } from './markdown.js';
 import { authCard } from './notes.js';
-import { exitHelp } from './states.js';
+import { STANDS, exitHelp, exitedBadly, standsAs } from './states.js';
 import {
   apply,
   applyLines,
@@ -422,6 +422,7 @@ export default class MyClaude extends View {
     // (The keyboard may leave a text of the conversation with no word to the pane: a card
     // that named the key to it is drawn again.)
     if (this.keyboard.text && !this.keyboard.onText()) cx.notify();
+    this.keyboardCame(cx);
     this.session.renew();
     this.composer.saveDraft();
     this.learnTab(cx);
@@ -1059,10 +1060,12 @@ export default class MyClaude extends View {
     return Date.now() - this.lastRender < 1500 && appWindow()?.active !== false;
   }
 
-  // What the pane says of itself now: a turn that ended unseen stays "done" until looked at.
+  // What the pane says of itself now, in Herdr's words: by how the conversation stood
+  // when it was last heard of (states.js `standsAs`: a link that drops under a turn is
+  // not the turn's end). A turn that ended unseen stays "done" until looked at.
   standing() {
-    const s = this.session.state;
-    return s.asks[0] ? 'blocked' : isBusy(s) ? 'working' : this.unseenDone ? 'done' : 'idle';
+    const word = STANDS[standsAs(this.session, { link: false })].herdr;
+    return word === 'idle' && this.unseenDone ? 'done' : word;
   }
 
   // What Herdr is told of this pane as an agent (see agent.js).
@@ -1114,6 +1117,24 @@ export default class MyClaude extends View {
     const ask = this.session.state.asks[0];
     if (!ask || !this.composer.empty()) return this.composer.focus();
     return this.asks.focus(ask);
+  }
+
+  // The app named the pane as the one with the keyboard, by itself, and gave it to
+  // nothing in the pane (keyboard.js `came`: the terminal of /terminal ended, the tab is
+  // shown again): typed keys went nowhere until a click. It goes to what covers the
+  // conversation, else to the card or the box. A moment later, and once more: the app
+  // focuses the pane as a whole a moment after it names it (as agentkeys.js `frame`).
+  // Looked for at every frame and by the pane's clock.
+  keyboardCame(cx) {
+    const keyboard = this.keyboard;
+    if (!keyboard.came()) return;
+    for (const ms of [40, 160])
+      cx.timer.after(ms, () => {
+        // (Still so: no press came meanwhile, and nothing took it.)
+        if (!keyboard.loose()) return;
+        if (this.sheet) keyboard.sheet.focus();
+        else this.takeKeyboard();
+      });
   }
 
   // The person's own key to the card that waits (commands.js KEYS), whatever is in the
@@ -1651,8 +1672,12 @@ export default class MyClaude extends View {
         named || (got.data.default_filename ?? `conversation-${Date.now()}.txt`)
       ).replace(/[^\w.-]/g, '-');
       const folder = `${appHome()}/data/${MOD}/exports`;
-      await fs.mkdir(folder, { recursive: true });
-      await fs.writeFile(`${folder}/${name}`, text);
+      // (Under the session's deadline: a write the app dropped never answers, and the
+      // command ended with no word.)
+      const written = fs
+        .mkdir(folder, { recursive: true })
+        .then(() => fs.writeFile(`${folder}/${name}`, text));
+      await this.session.guard(written, 10000, 'writing the file');
       cx.write_to_clipboard(text);
       notify({
         title: 'Conversation exported',
@@ -1923,44 +1948,13 @@ export default class MyClaude extends View {
     // as the folder question does.)
     const folder = unhidden(shortPath(this.cwd ?? '', null, s.session.home));
     const title = s.session.title || baseName(folder) || folder || 'Claude';
-    const link = this.session.link;
-    const busy = isBusy(s);
     const background = tasksShown(s).running.length;
-    // A conversation that went on in a terminal does not run here, whatever its helper
-    // does (one that reads on beside the terminal's Claude Code is "live": the dot was
-    // green, which says "running here").
-    const away = this.session.handedOff && (link === 'live' || link === 'stopped');
-    // Claude Code was not started: the folder waits for the person's word. Nothing runs
-    // here either, though the helper lives and is read (the dot was green, with no word).
-    const unstarted = link === 'live' && Boolean(s.run.untrusted);
-    const dot = away || unstarted
-      ? t.dim
-      : link === 'live'
-        ? s.asks.length
-          ? (t.blocked ?? t.warn)
-          : busy
-            ? (t.working ?? t.accent)
-            : t.ok
-        : link === 'connecting'
-          ? t.warn
-          : link === 'stopped'
-            ? t.dim
-            : t.bad;
-    const state = away
-      ? 'in a terminal'
-      : link === 'offline'
-        ? 'offline'
-        : link === 'connecting'
-          ? 'connecting'
-          : link === 'stopped'
-            ? 'asleep'
-            : unstarted
-              ? 'not started'
-              : s.asks.length
-                ? 'needs you'
-                : busy
-                  ? 'working'
-                  : '';
+    // How the conversation stands (states.js `standsAs`): the dot's colour and the word
+    // beside it. Green says "it goes on by itself here": not of one in a terminal, of a
+    // folder that waits for the person's word, of a turn that was cut.
+    const stands = standsAs(this.session);
+    const { says: state, tone } = STANDS[stands];
+    const dot = t[tone] ?? (tone === 'blocked' ? t.warn : t.accent);
     return h_flex()
       .id(`${this.key}-head`)
       .w_full()
@@ -2006,7 +2000,7 @@ export default class MyClaude extends View {
           .flex_none()
           .rounded(4)
           .bg(dot)
-          .when(busy && link === 'live' && !s.asks.length && !away && !unstarted, el =>
+          .when(stands === 'working', el =>
             el.loop('opacity', { from: 0.35, to: 1, period: 1300 })
           )
       )
@@ -2417,20 +2411,19 @@ export default class MyClaude extends View {
   }
 
   emptyState(t) {
-    const link = this.session.link;
     const s = this.session.state;
     // (A conversation that is in a terminal is not being started, whatever its daemon's
-    // first line left the state at: see `stoppedNote`.)
-    const starting =
-      link === 'connecting' || (s.run.state === 'starting' && !this.session.handedOff);
-    const text =
-      link === 'offline'
-        ? 'Cannot reach Claude Code'
-        : starting
-          ? 'Starting Claude Code…'
-          : 'What should we build?';
+    // first line left the state at: `standsAs` says "terminal" of it.)
+    const stands = standsAs(this.session);
+    const offline = stands === 'offline';
+    const starting = stands === 'connecting' || stands === 'starting';
+    const text = offline
+      ? 'Cannot reach Claude Code'
+      : starting
+        ? 'Starting Claude Code…'
+        : 'What should we build?';
     const detail =
-      link === 'offline'
+      offline
         ? this.session.error
         : s.history.loading
           ? 'Reading the conversation…'
@@ -2445,14 +2438,14 @@ export default class MyClaude extends View {
       .gap(8)
       .items_center()
       .child(
-        link !== 'offline' && starting
+        starting
           ? div().text_color(t.spark).text_size(26).frames(FRAMES, 130)
-          : icon('spark', 28, link === 'offline' ? t.bad : t.spark)
+          : icon('spark', 28, offline ? t.bad : t.spark)
       )
       .child(
         div()
           .text_size(15)
-          .text_color(link === 'offline' ? t.bad : t.muted)
+          .text_color(offline ? t.bad : t.muted)
           .child(text)
       )
       .when(Boolean(detail), el =>
@@ -2469,9 +2462,8 @@ export default class MyClaude extends View {
   // Claude Code is not running: why, and a way back.
   stoppedNote(t) {
     const s = this.session.state;
-    const link = this.session.link;
     const exited = s.run.state === 'exited';
-    if (link === 'offline' && s.items.length)
+    if (standsAs(this.session) === 'offline' && s.items.length)
       return v_flex()
         .id(`${this.key}-offline`)
         .w_full()
@@ -2488,10 +2480,13 @@ export default class MyClaude extends View {
             `Not connected${this.session.error ? `: ${oneLine(this.session.error, 200)}` : ''}. Trying again; what Claude does meanwhile shows when the link is back.`
           )
         );
+    // What the link itself says is the header's and the greeting's: the note goes by how
+    // the conversation stood when it was last heard of.
+    const stands = standsAs(this.session, { link: false });
     // The daemon's process is stopped (`Session.ensure` found it so): nothing sent to it
     // arrives, and the pane would only look as if Claude did not answer.
     const frozen = this.session.frozen;
-    if (frozen && !exited && link !== 'stopped')
+    if (stands === 'frozen')
       return v_flex()
         .id(`${this.key}-frozen`)
         .w_full()
@@ -2515,9 +2510,10 @@ export default class MyClaude extends View {
     // none beside it and lives on: its log is read, nothing in it ended, and the line
     // over the box was all that said why no message went.
     const handedOff = this.session.handedOff;
-    if (!exited && link !== 'stopped' && !handedOff) return null;
+    if (!['terminal', 'failed', 'cut', 'asleep'].includes(stands)) return null;
     const code = s.run.exit?.code;
-    const failed = exited && code !== 0 && code !== null && code !== undefined;
+    // (Of the two ways to fail, the one with an exit code has last words and a Restart.)
+    const failed = stands === 'failed' && exitedBadly(s.run);
     const lines = failed ? (s.run.exit?.stderr ?? []).slice(-6) : [];
     // Its last words may say why (nobody logged in, credentials gone): then so does the note.
     const why = failed ? exitHelp(s.run.exit) : null;
@@ -2525,13 +2521,12 @@ export default class MyClaude extends View {
       ? why.title
       : failed
         ? `Claude Code stopped (exit ${code})`
-        : s.run.exit?.error
-        ? `Claude Code did not start: ${s.run.exit.error}`
-        : handedOff
-          ? `This conversation went to a terminal. ${BACK_BY_MESSAGE}`
-          : s.run.cut
-            ? CUT_OFF
-            : 'This conversation is asleep. Send a message to wake it.';
+        : {
+            failed: `Claude Code did not start: ${s.run.exit?.error}`,
+            terminal: `This conversation went to a terminal. ${BACK_BY_MESSAGE}`,
+            cut: CUT_OFF,
+            asleep: 'This conversation is asleep. Send a message to wake it.',
+          }[stands];
     return v_flex()
       .id(`${this.key}-stopped`)
       .w_full()
@@ -2541,8 +2536,8 @@ export default class MyClaude extends View {
       .gap(4)
       .rounded(8)
       .border_1()
-      .border_color(failed || s.run.exit?.error ? alpha(t.bad, 0.4) : t.line)
-      .bg(failed || s.run.exit?.error ? alpha(t.bad, 0.06) : t.codeBg)
+      .border_color(stands === 'failed' ? alpha(t.bad, 0.4) : t.line)
+      .bg(stands === 'failed' ? alpha(t.bad, 0.06) : t.codeBg)
       .child(
         h_flex()
           .gap(8)
@@ -2583,7 +2578,7 @@ export default class MyClaude extends View {
                 )
               )
               .child(
-                div().child(failed ? 'Restart' : handedOff ? 'Continue here' : 'Wake')
+                div().child(failed ? 'Restart' : stands === 'terminal' ? 'Continue here' : 'Wake')
               )
           )
       )
@@ -2635,6 +2630,7 @@ export default class MyClaude extends View {
     this.drawnCwd = folderNow;
     this.home = homeNow;
     this.agent.keys.frame(cx);
+    this.keyboardCame(cx);
     this.composer.takeReturned(cx);
     const all = s.items;
     const pos = this.pos;
@@ -2798,6 +2794,7 @@ export default class MyClaude extends View {
         // every child of the scroll area. Any other press is a look at where the view is
         // (the button of a drag may have been let go where the pane does not hear it).
         .on_mouse_down_out((e, cx) => {
+          this.quote.otherPress(e);
           const at = this.endAt(e);
           if (this.onScrollbar(e) ? pos.grab(at) : pos.saw(at)) cx.notify();
         })
@@ -2873,7 +2870,10 @@ export default class MyClaude extends View {
       .on_key_up(e => {
         (this.letGo ??= {})[e.key] = Date.now();
       })
-      .on_mouse_down('left', (_e, cx) => this.keyboard.pressed(cx))
+      .on_mouse_down('left', (e, cx) => {
+        this.quote.otherPress(e);
+        this.keyboard.pressed(cx);
+      })
       // (A drag that selects text may end anywhere in the pane: quote.js.)
       .on_mouse_up('left', (e, cx) => this.quote.released(e, cx))
       .on_size_change((size, cx) => {

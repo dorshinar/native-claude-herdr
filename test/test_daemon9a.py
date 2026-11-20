@@ -255,8 +255,8 @@ class AFileWhoseNameHoldsAQuoteMark(unittest.TestCase):
         frame = d.user_frame({"text": "look", "files": ["/w/a.txt", self.SMUGGLES, "/w/my notes.md", '/w/x"y.md']})
         self.assertEqual(frame["message"]["content"], [{"type": "text", "text": 'look\n\n@/w/a.txt\n@"/w/my notes.md"'}])
         self.assertEqual([note["text"] for note in tb.notes(d, "error")],
-                         ["Not attached: the file's name holds a quote mark: " + self.SMUGGLES,
-                          "Not attached: the file's name holds a quote mark: " + '/w/x"y.md'])
+                         ['Not attached: %s has a " in its name. Rename it first.' % self.SMUGGLES,
+                          'Not attached: /w/x"y.md has a " in its name. Rename it first.'])
 
     def test_the_message_goes_without_it_and_its_row_does_not_name_it(self):
         d, claude = tb.running("d9s2b")
@@ -269,7 +269,7 @@ class AFileWhoseNameHoldsAQuoteMark(unittest.TestCase):
     def test_a_message_that_was_nothing_but_that_file_is_not_sent(self):
         d, claude = tb.running("d9s2c")
         reply = d.handle({"op": "user", "uuid": "m1", "files": [self.SMUGGLES]})
-        self.assertEqual(reply, {"ok": False, "error": "the file's name holds a quote mark, and the message was nothing else: " + self.SMUGGLES})
+        self.assertEqual(reply, {"ok": False, "error": '%s has a " in its name, and the message was nothing else. Rename it first.' % self.SMUGGLES})
         self.assertEqual(([m for m in claude.got if m.get("type") == "user"], d.turn, "m1" in d.written), ([], False, False))
         self.assertEqual([e for e in tb.log_of(d) if e["k"] == "u" and e["d"].get("type") == "user"], [])
         # With words, or another file, beside it there is something to send.

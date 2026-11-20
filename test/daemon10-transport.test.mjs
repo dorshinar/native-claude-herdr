@@ -77,7 +77,7 @@ test('one that says nothing of its own is told as before', async () => {
   ])
     assert.equal(
       await sent({ code: 2, stdout, stderr: '' }),
-      'throws: send exited 2',
+      "throws: the pane's sender stopped (exit 2)",
       stdout
     );
   // An answer of the daemon's that says no is an answer: the sender ended well.

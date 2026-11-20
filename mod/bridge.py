@@ -3805,6 +3805,14 @@ class Daemon:
                 self.forget()
             return self.spawn(resume or None, undone)
 
+    def copy_said(self):
+        """What a `bridge` line says of a slot that holds a copy which has not begun (made
+        by /fork or "Fork from here", its first turn still to come: see on_init): that it
+        is one. The pane's reading starts over at such a line, with nothing of what it
+        showed: the line that says "This is a copy…" there comes again only when the
+        daemon says so again, as it does when it starts the copy (see start_over)."""
+        return {"copy": True} if self.opts.get("fork") and self.session_id else {}
+
     def forget(self):
         """The slot holds no conversation any more: a new one begins. A daemon started
         again before that one's first turn must not pick the old one up."""
@@ -4207,7 +4215,7 @@ class Daemon:
         def put(kind, data, limit=BIG, t=None):
             lines.append(self.log.line(kind, data, limit, t))
 
-        put("b", {"type": "bridge", "version": VERSION, "pid": os.getpid(), "cwd": self.cwd, "again": self.log.size})
+        put("b", dict({"type": "bridge", "version": VERSION, "pid": os.getpid(), "cwd": self.cwd, "again": self.log.size}, **self.copy_said()))
         after = self.behind()
         self.replay_history(self.session_id, self.read_from(path), put, after)
         # What stands and whose message was not among those read back (the file has the
@@ -5716,7 +5724,7 @@ class Daemon:
                         os.unlink(os.path.join(self.dir, name))
                 except OSError:
                     pass
-        self.note("bridge", version=VERSION, pid=os.getpid(), cwd=self.cwd)
+        self.note("bridge", version=VERSION, pid=os.getpid(), cwd=self.cwd, **self.copy_said())
         # The slot's state is this daemon's from here on: what the one before left in the
         # file (stopped, handed over) is not read as how things stand while this one starts.
         self.save()

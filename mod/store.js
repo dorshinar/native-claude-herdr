@@ -2467,6 +2467,9 @@ function fromBridge(state, d, at) {
       // A daemon started: what follows is the conversation from its beginning (its history
       // first, when it resumes one), so what was here before must not be shown twice.
       reset(state);
+      // (A copy that has not had its first turn is a copy still, and its daemon says so
+      // again: the line that says it here went with the rows, and comes with the start.)
+      state.copied = d.copy === true;
       return;
     case 'untrusted':
       // Claude Code was not started: the person has not said yet that this folder may be
@@ -2552,7 +2555,7 @@ function fromBridge(state, d, at) {
       stopTasks(state, at);
       return;
     case 'history':
-      if (d.found === false)
+      if (d.found === false) {
         note(
           state,
           at,
@@ -2560,6 +2563,9 @@ function fromBridge(state, d, at) {
           "This conversation's file was not found: starting without its history.",
           'history'
         );
+        // (What starts now is a new conversation, and no copy of the one that is gone.)
+        state.copied = false;
+      }
       return;
     case 'exit':
       gone(state, at);

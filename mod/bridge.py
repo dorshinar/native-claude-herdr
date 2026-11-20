@@ -5047,6 +5047,10 @@ class Daemon:
         # yes, so the log says it.
         refused = self.woken()
         if refused:
+            # (Not known as taken any more: the same line sent again is a new one.)
+            with self.sending:
+                if cmd.get("uuid") in self.written:
+                    self.written.remove(cmd.get("uuid"))
             self.note("error", text="`!%s` was not run: %s" % (command, refused["error"]))
             return
         uid = cmd.get("uuid") or hashlib.sha1(("%s%s" % (command, time.time())).encode()).hexdigest()[:32]

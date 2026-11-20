@@ -1074,6 +1074,47 @@ export class Session extends Deadlines {
     if (this.patience !== null) this.patience = this.patience / 2 <= FIRST_READ_MS ? null : this.patience / 2;
   }
 
+  // One read of the log's past, megabytes in one answer: the log's start, or a piece of a
+  // log that holds more than one answer does. Asked a second time beside the first when
+  // that is late (`twice`: a read changes nothing there, and one that the app dropped was
+  // waited out to its deadline with nothing else on its way). The first stays out, and
+  // whichever answers is taken; the second asks for the smallest piece: over a link that
+  // is only slow it must not take half of what the megabytes of the first have (the rest
+  // of the log follows in pieces). Both end when the first would have: `given` ms after
+  // it was asked the far side is out of time, and `over` ms later the wait here ends.
+  // (Not asked a second time by a loop that was replaced meanwhile: what is read from
+  // here on is the newer loop's to ask for.)
+  // `asks(n, left)`: what the n-th asking tells the reader (`tail`), with the first's
+  // `max`; `left`: what is left of the time.
+  // Answers { header, body, again, took }. `again`: it came by its second asking: the
+  // first was lost, or the link is too slow for a piece that large. A miss, as a read
+  // that ran out of time is (which a link that dropped does not), and both are said here
+  // (`missed`): once changes nothing, the second in a row halves the piece. What a read
+  // that came by its first asking gives back is its caller's to say (`arrived`: the
+  // log's start is measured by its patience, a piece by the time before it is asked for
+  // twice).
+  async readPast(mine, { what, from, given, over, asks }) {
+    const began = Date.now();
+    const read = n => {
+      if (n && (this.closed || mine !== this.generation))
+        return Promise.reject(new Error('the loop was replaced'));
+      const left = Math.max(1000, given - (Date.now() - began));
+      const said = asks(n, left);
+      return this.guard(
+        tail(this.machine, this.slot, from, { ...said, max: n ? CATCH_UP_LEAST : said.max }),
+        left + over,
+        'reading the log'
+      ).then(result => ({ ...result, again: n > 0 }));
+    };
+    // (The first's megabytes are worth a moment's wait once the second has answered.)
+    const got = await this.twice(read, READ_AGAIN_MS, what, said => !said.again).catch(e => {
+      if (mine === this.generation && Date.now() - began >= given) this.missed();
+      throw e;
+    });
+    if (mine === this.generation && got.again) this.missed();
+    return { ...got, took: Date.now() - began };
+  }
+
   // The loop: lives in one cx.spawn task for as long as the pane does. It brings the daemon
   // up, takes a snapshot of the log, then streams what is added.
   async run(cx) {
@@ -1113,34 +1154,25 @@ export class Session extends Deadlines {
           // as long as it takes: a try that ran out of time is given twice as long at the
           // next, and from the second in a row asks for half as much (the rest is read
           // on in pieces of that size, see `stream`), so the log opens in the end.
-          // Asked a second time beside the first when that is late (a read changes
-          // nothing there): the first stays out, and whichever answers is the log's
-          // start. The second has what is left of the time, and asks for the smallest
-          // piece: over a link that is only slow it must not take half of what the
-          // megabytes of the first have (the rest of the log follows in pieces).
+          // (Asked a second time beside the first when that is late: `readPast`.)
           const patience = this.patience ?? FIRST_READ_MS;
           const began = Date.now();
-          const read = n => {
-            const left = Math.max(1000, patience - (Date.now() - began));
-            return this.guard(
-              tail(this.machine, this.slot, 0, {
-                wait: fresh ? 3 : 0,
-                max: n ? CATCH_UP_LEAST : this.catchUp, // (none said: a whole answer)
-                timeout: left,
-              }),
-              left + 8000,
-              'reading the log'
-            );
-          };
-          const first = await this.twice(read, READ_AGAIN_MS, 'snapshot').catch(e => {
-            if (mine === this.generation && Date.now() - began >= patience) {
+          const first = await this.readPast(mine, {
+            what: 'snapshot',
+            from: 0,
+            given: patience,
+            over: 8000,
+            // (No `max` said: a whole answer.)
+            asks: (_n, left) => ({ wait: fresh ? 3 : 0, max: this.catchUp, timeout: left }),
+          }).catch(e => {
+            if (mine === this.generation && Date.now() - began >= patience)
               this.patience = Math.min(FIRST_READ_MOST_MS, patience * 2);
-              this.missed();
-            }
             throw e;
           });
           if (this.closed || mine !== this.generation) return;
-          this.arrived(Date.now() - began, patience);
+          // (One that came by its second asking brought the smallest piece: that says
+          // nothing of how the link carries megabytes, and gave back what misses took.)
+          if (!first.again) this.arrived(first.took, patience);
           this.lastPollAt = Date.now();
           this.snapshotAt = Date.now();
           this.heardAt = Date.now();
@@ -1197,51 +1229,37 @@ export class Session extends Deadlines {
     let serial = 0;
     const launch = () => {
       const id = (serial += 1);
-      const began = Date.now();
-      // A piece of the past, as large as the link carried so far.
-      const past = this.behind;
       const from = this.offset;
-      // The n-th asking of this read. A piece of the past is asked for a second time
-      // when it is late (`twice`: one that the app dropped was waited out for 46 s,
-      // with nothing else on its way). The second asks for the smallest piece, as the
-      // one of a log's start does, and plainly: by the first's client the reader would
-      // go on from where the first got to, when that one ran and only its answer was
-      // lost. It ends when the first would have. (Not asked by a loop that was replaced
-      // meanwhile: what is read from here on is the newer loop's to ask for.)
-      const read = n =>
-        (n && (this.closed || mine !== this.generation)
-          ? Promise.reject(new Error('the loop was replaced'))
-          : this.guard(
-              tail(this.machine, this.slot, from, {
-                // A log nobody writes has nothing to wait for (nor has a second asking).
-                wait: this.deadLog || n ? 0 : POLL_S,
-                client: n ? undefined : client,
-                gen: this.gen,
-                max: past ? (n ? CATCH_UP_LEAST : (this.catchUp ?? CATCH_UP)) : undefined,
-                past,
-              }),
-              Math.max(1000, (POLL_S + 34) * 1000 - (Date.now() - began)),
-              'reading the log'
-            )
-        ).then(result => ({ ...result, again: n > 0 }));
-      inflight.set(
-        id,
-        // (The first's megabytes are worth a moment's wait once the second has answered.)
-        (past ? this.twice(read, READ_AGAIN_MS, 'piece', got => !got.again) : read(0)).then(
-          result => {
+      // What a read tells the reader. (A log nobody writes has nothing to wait for.)
+      const news = { wait: this.deadLog ? 0 : POLL_S, client, gen: this.gen };
+      const read = this.behind
+        ? // A piece of the past, as large as the link carried so far (`readPast`). Its
+          // second asking waits for nothing, and asks plainly: by the first's client the
+          // reader would go on from where the first got to, when that one ran and only
+          // its answer was lost.
+          this.readPast(mine, {
+            what: 'piece',
+            from,
+            given: (POLL_S + 30) * 1000,
+            over: 4000,
+            asks: n => ({
+              ...(n ? { wait: 0, gen: this.gen } : news),
+              max: this.catchUp ?? CATCH_UP,
+              past: true,
+            }),
+          }).then(got => {
             // (A piece that brought bytes: how long the link took for it. With time to
             // spare for twice as much before a second asking would go out.)
-            if (mine === this.generation && past && !result.again && result.header.o > result.header.from)
-              this.arrived(Date.now() - began, READ_AGAIN_MS);
-            return { id, ...result };
-          },
-          error => {
-            // It ran out of time, which a link that dropped does not: too much for this
-            // link in one answer, where it happens twice in a row (`missed`).
-            if (mine === this.generation && past && Date.now() - began >= (POLL_S + 30) * 1000)
-              this.missed();
-            return { id, error };
-          }
+            if (mine === this.generation && !got.again && got.header.o > got.header.from)
+              this.arrived(got.took, READ_AGAIN_MS);
+            return got;
+          })
+        : this.guard(tail(this.machine, this.slot, from, news), (POLL_S + 34) * 1000, 'reading the log');
+      inflight.set(
+        id,
+        read.then(
+          result => ({ id, ...result }),
+          error => ({ id, error })
         )
       );
     };
@@ -1308,15 +1326,9 @@ export class Session extends Deadlines {
         await this.sleepUntilWoken(cx, slot);
         return;
       }
-      if (done.again) {
-        // The piece came by its second asking: the first was lost, or the link is too
-        // slow for a piece that large. A miss, as a read that ran out of time is: once
-        // changes nothing, the second in a row halves the piece, until one arrives
-        // before it is asked for twice. What is read next is read by a new client: the
-        // lost one may have moved this one's place on.
-        this.missed();
-        return;
-      }
+      // The piece came by its second asking (a miss: `readPast`). What is read next is
+      // read by a new client: the lost one may have moved this one's place on.
+      if (done.again) return;
     }
   }
 

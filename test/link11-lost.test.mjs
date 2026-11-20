@@ -237,7 +237,7 @@ test('two answers to `ensure`: one start, whichever says it, and no second one f
   third.s.close();
 });
 
-test('a first read of the log that the app dropped is asked again beside it: no miss, and the link is not taken for a slow one', async () => {
+test('a first read of the log that the app dropped is asked again beside it: one miss, and the link is not taken for a slow one', async () => {
   let reads = 0;
   const far = farSide({
     bridge: { status: ASLEEP },
@@ -258,7 +258,9 @@ test('a first read of the log that the app dropped is asked again beside it: no 
   // The second asking has what is left of the first's time (both end together), and
   // asks for the smallest piece: beside megabytes over a slow link it takes little.
   assert.deepEqual(far.waits, [30000, 24000]);
-  assert.deepEqual([s.patience, s.catchUp, s.error], [null, null, null]);
+  // (7H5: it came by its second asking, which is a miss here as it is for a later
+  // piece. Once changes nothing.)
+  assert.deepEqual([s.misses, s.patience, s.catchUp, s.error], [1, null, null, null]);
   assert.ok(
     phases(s, began).includes('snapshot: asked again@6'),
     phases(s, began).join(' > ')
@@ -399,11 +401,22 @@ test("the first read's patience: doubled by a miss, given back by a read that ca
     [far.waits[4], far.tails[4].max, s.patience, s.catchUp],
     [120000, 2000000, 120000, 2000000]
   );
-  // The link is back: a read that arrives at once gives a step of each back.
+  // The link is back while that try is still out: its second asking brings the log's
+  // start, the smallest piece of it. That says nothing of megabytes: a miss like the
+  // two before it (7H5: it gave a step of each back, and a later piece that came so
+  // took one).
   lost = false;
   far.tails.length = 0;
   await seconds(s, cx, 200, () => s.link === 'stopped');
   assert.equal(s.link, 'stopped');
-  assert.deepEqual([s.patience, s.catchUp], [60000, null]);
+  assert.deepEqual([far.tails.map(t => t.max), s.misses], [[250000], 3]);
+  assert.deepEqual([s.patience, s.catchUp], [120000, 1000000]);
+  // A read that arrives at once, by its first asking, gives a step of each back.
+  s.offset = 0;
+  s.wake();
+  await seconds(s, cx, 20, () => far.tails.length === 2);
+  await seconds(s, cx, 2, () => s.link === 'stopped');
+  assert.deepEqual([far.tails[1].max, s.misses], [1000000, 0]);
+  assert.deepEqual([s.patience, s.catchUp], [60000, 2000000]);
   s.close();
 });

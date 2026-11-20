@@ -1411,13 +1411,16 @@ test('a read of the past is not taken for silence: it has until its own deadline
   await pass(cx, 30000);
   assert.deepEqual(v.session.kicks, [], 'no loop was replaced');
   // (The same loop asked once more beside it, for the log's first quarter megabyte: a
-  // call that vanished would not answer at all. Whichever answers is the log's start.)
+  // call that vanished would not answer at all. Whichever answers is the log's start:
+  // here the second asking, after a moment's wait for the megabytes of the first.)
   assert.deepEqual(
     far.tails.map(read => read.max),
     [undefined, 250000]
   );
   assert.equal(v.session.link, 'live');
   first(piece(0, [INIT, WORKING, said('one')], { more: true }));
+  await settled();
+  await pass(cx, 1000);
   await until('it reads on', () => later.length === 1);
   // So is the next piece of a log longer than one answer, mid-turn or not; a message
   // typed meanwhile shows only when the reading is level, and is no sign of deafness.

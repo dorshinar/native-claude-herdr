@@ -38,6 +38,28 @@ was replaced writes nothing any more (it could make a long conversation be read 
 its start a second time); the daemon's and the pane's structure work of the fifth pass
 (no behaviour changed).
 
+The sixth review pass (2026-11-20, night) found more, and what is fixed of it waits for
+the same install: `/terminal` no longer hands a sleeping conversation's old "bypass
+permissions" to the terminal, and is refused right after "Go back" or `/fork` ("send a
+message here first": the terminal would show, or write into, the wrong conversation); a
+"Go back" whose point no longer holds (the conversation went on elsewhere) is dropped
+with a line instead of cutting turns away; a "!" line whose answer was lost is not run a
+second time; a pane that only opens no longer starts Claude Code under a helper of an
+older build; **the pane's first calls after a reload are asked again after a few seconds
+instead of being waited out** (3 to 6 s where it was 11 to 67 s: the likeliest cause of
+the slow opening you saw); the helper's source reaches the cloudtop by file (it rode in
+one command argument and was 16 KB short of the size Linux refuses, after which no
+conversation would have started); a helper survives a disk that is full for a moment and
+a socket error; on the Mac a Cmd+V whose call the app drops no longer freezes the box; a
+"no" on a card brings your typed words back when the answer could not be sent; the
+header says "cut off" over a turn that was cut, not "asleep"; `/fork` says that the pane
+now goes on in a copy; typing works without a click after `/terminal` hands back; a
+message that only quotes the helper's "characters cut" line is not called cut; a quote
+cannot name a file to Claude Code through an opened quotation mark after "@", and does
+not go into a "!" line. Before that install, one thing must be tried in the second
+Herdr on the Mac: the new way the helper reaches a remote machine ran against stand-ins
+only.
+
 **At 20:27 your wz-141213 turn was cut, and not by the pane.** The machine's memory guard
 (`systemd-oomd`: "memory pressure … 69.30% > 50.00% for > 20s") killed the herdr-core
 holder unit that held every terminal made since the 17th: the pane's helper with its

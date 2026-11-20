@@ -289,7 +289,9 @@ function viaCopy(path) {
 
 // One read of a slot's log: { header, body }. See tail.py for the header's fields.
 // `timeout`: how long the read may take, where the default (its wait and 30 s) is not it.
-export async function tail(machine, slot, offset, { wait = 0, client, gen, max, timeout } = {}) {
+// `past`: a piece of a log the pane is still on its way through, which comes without
+// what is needed live only, as a log's start does.
+export async function tail(machine, slot, offset, { wait = 0, client, gen, max, timeout, past } = {}) {
   tailSource ??= await readTextFile(`${appHome()}/mods/${MOD}/tail.py`);
   if (!tailSource) throw new Error("tail.py is missing from the mod's folder");
   // From the copy where one is known to be there; with the source itself until then (a
@@ -299,6 +301,7 @@ export async function tail(machine, slot, offset, { wait = 0, client, gen, max, 
   if (client) args.push('--client', client);
   if (gen !== null && gen !== undefined && offset > 0) args.push('--gen', String(gen));
   if (max) args.push('--max', String(max));
+  if (past) args.push('--past');
   const options = { on: machine, timeout: timeout ?? (wait + 30) * 1000 };
   let result = await exec('python3', args, options);
   if (copy && result.code !== 0 && /No module named/.test(result.stderr)) {
@@ -1035,6 +1038,7 @@ export class Session extends Deadlines {
             client,
             gen: this.gen,
             max: past ? (this.catchUp ?? CATCH_UP) : undefined,
+            past,
           }),
           (POLL_S + 34) * 1000,
           'reading the log'

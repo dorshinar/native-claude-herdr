@@ -33,6 +33,7 @@ def _alive(d):
 
 
 MAX_SNAPSHOT = 4 * 1024 * 1024  # bytes of one answer: the caller's exec returns at most 8 MiB
+AHEAD = 2 * 1024 * 1024  # how far past two answers a read of the past looks for the ends of messages
 BUSY_NAP = 0.015  # between two looks at a log that is being written
 IDLE_NAP = 0.1  # the same for a quiet one: an idle pane's poll costs next to nothing
 FRESH_S = 2.0  # written this long ago or less, a log counts as being written
@@ -71,9 +72,12 @@ def generation(d):
         return 0
 
 
-def snapshot_lines(path, most=MAX_SNAPSHOT):
+def snapshot_lines(path, most=MAX_SNAPSHOT, place=0):
     """The whole log without what is only needed live: output for a pane that opens, up to
     `most` bytes of it (the line that takes it over that size is the last one).
+    `place`: where in the file to begin, for a pane that reads on through a log longer
+    than one answer (only the first answer was without what is needed live only: of a
+    log of 31 MB the other 25 came as they stand in the file).
 
     Of a finished message the pieces are left out (its blocks follow whole), but not the
     lines that say where the message and each of its blocks began: a row stands where it
@@ -86,10 +90,24 @@ def snapshot_lines(path, most=MAX_SNAPSHOT):
     line stays, and those blocks' pieces with it: the pane takes such blocks out, or
     keeps them as they stood after the person's own Stop. Without the line, what the
     response had begun would stay as rows that nothing ends (the same request tried
-    again without streaming brings whole messages and no new beginning)."""
+    again without streaming brings whole messages and no new beginning).
+
+    Of a turn's `init` (some kilobytes at the start of every turn: the tools, the
+    commands, the skills) one that says what the one before it said is left out; the
+    last one stays whatever it says. The pane keeps of each what it says, the last word
+    winning, and looks at it in between (the model a turn ran under): so the first stays,
+    and each that says something new. What differs at every turn without saying anything
+    (the line's own name, the names of the turn's messages) is not held against it."""
     import re
     with open(path, "rb") as f:
-        raw = f.read()
+        f.seek(place)
+        # From a place on the file is read as far ahead as two answers and some: where a
+        # message ends is near its pieces, and one whose end is further off keeps them, as
+        # one that is still being written does. (Read to its end each time, a log of 31 MB
+        # was read through three times over.) A line longer than that is read whole.
+        raw = f.read(most * 2 + AHEAD) if place else f.read()
+        if place and b"\n" not in raw:
+            raw += f.readline()
     end = raw.rfind(b"\n") + 1
     lines = raw[:end].split(b"\n")
     if lines and not lines[-1]:
@@ -102,7 +120,9 @@ def snapshot_lines(path, most=MAX_SNAPSHOT):
         at += len(line) + 1
         ends.append(at)
     start = 0
-    for i in range(len(lines) - 1, -1, -1):
+    # (From the log's start only: a pane that reads on has what came before a reset, and
+    # the reset's own line tells it what to do with that.)
+    for i in range(len(lines) - 1, -1, -1) if not place else ():
         line = lines[i]
         if b'"k":"b"' in line[:60] and (b'"type":"reset"' in line or b'"type":"bridge"' in line):
             # A reset starts the conversation over; so does the daemon's own start (a
@@ -119,8 +139,17 @@ def snapshot_lines(path, most=MAX_SNAPSHOT):
     ended = set()  # the blocks that got their end, and the messages that got theirs
     given_up = {}  # for a message Claude Code stopped reading: the first of its blocks that get no message
     says_so = set()  # the lines that say that
+    of_the_turn = re.compile(rb'"(?:uuid":"[^"]*"|user_message_uuids":\[[^\]]*\]),?')
+    said = None  # what the last `init` said
+    last_init = None  # its line
+    same = set()  # the `init` lines that say what the one before said
     for i, line in enumerate(lines):
         if b'"type":"stream_event"' not in line:
+            if b'"k":"c","d":{"type":"system","subtype":"init"' in line[:96]:
+                says = of_the_turn.sub(b"", line[line.index(b'"d":'):])
+                if says == said:
+                    same.add(i)
+                said, last_init = says, i
             continue
         m = parent.search(line)
         who = m.group(1) if m else b"null"
@@ -152,18 +181,21 @@ def snapshot_lines(path, most=MAX_SNAPSHOT):
                 continue
         elif b'"subtype":"thinking_tokens"' in line and last_stop and i <= max(last_stop.values()):
             continue
+        elif i in same and i != last_init:
+            continue
         out.append(line)
         size += len(line) + 1
         if size > most:
-            return out, ends[start + i]
-    return out, end
+            return out, place + ends[start + i]
+    return out, place + end
 
 
 def fast_tail(argv):
-    """tail <slot> <offset> [--wait S] [--max N] [--client ID] [--raw]
+    """tail <slot> <offset> [--wait S] [--max N] [--client ID] [--raw] [--past]
 
     Prints one header line ({"from", "o", "alive", ...}) and then the log's bytes [from, o).
-    Offset 0 gives a snapshot (the log without finished messages' deltas). With --client,
+    Offset 0 gives a snapshot (the log without finished messages' deltas), and so does
+    --past from any offset: for a reader still on its way through a long log. With --client,
     several tails may wait at once: they take turns on a cursor kept for that client, so
     each new piece of the log goes out with the next tail that is already waiting."""
     slot = argv[0]
@@ -259,16 +291,20 @@ def fast_tail(argv):
             else:
                 if wait:
                     time.sleep(BURST_S)  # a burst arrives together
-                with open(path, "rb") as f:
-                    f.seek(offset)
-                    chunk = f.read(limit)
-                    # A line longer than one answer holds is read whole: cut at the limit
-                    # it had no end, and the same nothing was answered for ever.
-                    if b"\n" not in chunk:
-                        chunk += f.readline()
-                cut = chunk.rfind(b"\n") + 1
-                body = chunk[:cut]
-                end = offset + cut
+                if opts.get("past") and not opts.get("raw"):
+                    lines, end = snapshot_lines(path, limit, offset)
+                    body = b"\n".join(lines) + (b"\n" if lines else b"")
+                else:
+                    with open(path, "rb") as f:
+                        f.seek(offset)
+                        chunk = f.read(limit)
+                        # A line longer than one answer holds is read whole: cut at the limit
+                        # it had no end, and the same nothing was answered for ever.
+                        if b"\n" not in chunk:
+                            chunk += f.readline()
+                    cut = chunk.rfind(b"\n") + 1
+                    body = chunk[:cut]
+                    end = offset + cut
                 try:
                     if end < os.path.getsize(path):
                         flags.append('"more":true')

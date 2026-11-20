@@ -2154,7 +2154,7 @@ class Reap(unittest.TestCase):
 class Replace(unittest.TestCase):
     """`ensure` on a slot whose daemon runs: a newer bridge file replaces it only at rest."""
 
-    def ensure(self, slot, meta):
+    def ensure(self, slot, meta, **args):
         """With a daemon that answers `meta` to a status and goes when told to stop."""
         told = []
         running = [True]
@@ -2169,7 +2169,7 @@ class Replace(unittest.TestCase):
         bridge.daemon_pid = lambda _slot: 4242 if running[0] else None
         bridge.talk = talk
         try:
-            reply = said(bridge.cmd_ensure, slot, {"cwd": tempfile.mkdtemp()})
+            reply = said(bridge.cmd_ensure, slot, dict({"cwd": tempfile.mkdtemp()}, **args))
         finally:
             bridge.daemon_pid, bridge.talk = real
         return reply, told
@@ -2180,9 +2180,11 @@ class Replace(unittest.TestCase):
         # The same file, however idle: it stays.
         reply, told = self.ensure("r1", {"file": this, "state": "idle"})
         self.assertEqual((reply["started"], reply["stale"], told), (False, False, ["status"]))
-        # An older file at rest: stopped, and a start is answered.
-        for n, state in enumerate(("idle", "exited", "stopped", "starting")):
-            reply, told = self.ensure("r2%d" % n, {"file": old, "state": state})
+        # An older file at rest: stopped, and a start is answered. One whose Claude Code
+        # does not run, only when the person asks for it (6D6: the daemon that replaces
+        # it starts Claude Code; asked plainly it stays, see test_daemon11.py).
+        for n, (state, how) in enumerate((("idle", {}), ("exited", {"wake": True}), ("stopped", {"wake": True}), ("starting", {}))):
+            reply, told = self.ensure("r2%d" % n, {"file": old, "state": state}, **how)
             self.assertEqual(told, ["status", "stop"], state)
             self.assertEqual(reply["name"], "mc-r2%d" % n)
             self.assertIn("serve", reply["start"]["argv"])

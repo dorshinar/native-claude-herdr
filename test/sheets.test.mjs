@@ -609,7 +609,7 @@ test('rewind on a conversation that sleeps: nothing is started to look, and the 
     said(v).join(' | ')
   );
   assert.deepEqual(
-    rewindChoices(v.sheet)
+    rewindChoices(v.sheet, v.session.state)
       .filter(choice => !choice.off)
       .map(choice => choice.key),
     ['conversation', 'fork']

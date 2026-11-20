@@ -29,6 +29,7 @@ import { types } from './keyboard.js';
 import { baseName, joined, modelName, oneLine, plural, tokens } from './format.js';
 import {
   MODES,
+  NAME_MARKS,
   Picks,
   applyMention,
   commandOf,
@@ -62,6 +63,10 @@ import { ansiRuns } from './tools.js';
 import { upload } from './transport.js';
 import { MOD, SIZE, alpha, focusSoon, icon } from './ui.js';
 
+// A text that is a "/" command, or names a file with "@" where Claude Code begins a
+// name: where a word begins (a bracket or a quotation mark before it counts as that
+// here), and after one of the four marks (input.js `NAME_MARKS`). See `suggestion`.
+const NAMES_FILE = new RegExp(`^\\s*\\/|(^|[\\s(\\["'${NAME_MARKS}])@\\S`);
 const ROWS = 8; // rows of a list before it scrolls
 const MAX_ROWS = 14; // rows the box grows to
 const SEARCH_MS = 90; // typing pauses this long before a file search goes out
@@ -757,7 +762,7 @@ export class Composer {
   get suggestion() {
     const text = this.session.state.suggestion;
     if (!text || runsHere(text)) return null;
-    return /^\s*\/|(^|[\s(\["'。、？！])@\S/.test(text) ? null : text;
+    return NAMES_FILE.test(text) ? null : text;
   }
 
   // The suggested prompt where the box offers it: in an empty box, with Claude at rest

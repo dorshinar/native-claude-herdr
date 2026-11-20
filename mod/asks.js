@@ -1970,11 +1970,14 @@ export class Asks {
     }
   }
 
+  // True when the answers got through, as `respond`: false too where nothing was sent
+  // (a question is still open).
   async submitQuestions(ask, cx) {
     const st = this.state(ask);
     if (!questionsAnswered(ask, st.picked, st.other)) {
       this.v.error = 'Pick an answer for every question first';
-      return cx.notify();
+      cx.notify();
+      return false;
     }
     return this.respond(ask, questionResponse(ask, st.picked, st.other), cx);
   }
@@ -2001,7 +2004,7 @@ export class Asks {
       // (An answer that did not get through leaves the words on the card that came
       // back; with no card to come back to they are the box's again.)
       const sent = await this.submitQuestions(ask, cx);
-      if (sent === false && !this.session.state.asks.some(a => a.id === ask.id))
+      if (!sent && !this.session.state.asks.some(a => a.id === ask.id))
         this.wordsBack(ask, taken, cx, text);
       return;
     }

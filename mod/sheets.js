@@ -1033,11 +1033,12 @@ export const REWINDS = [
 // turn took in has no file checkpoint of its own (Claude Code keeps one where a turn
 // begins): the message that began that turn has, and is offered after the others
 // (`began`: its row). `state`: the conversation, by which a message from before its last
-// compaction has only its code to go back to (see compactedAway).
-export function rewindChoices(r, state = null) {
+// compaction has only its code to go back to (see compactedAway). (Not left out: without
+// it that rule was off, with no word.)
+export function rewindChoices(r, state) {
   const changed = (r?.files?.filesChanged ?? []).length > 0;
   const can = Boolean(r?.files?.canRewind) && changed;
-  const away = Boolean(state && r?.uuid && compactedAway(state, r.looked).has(r.uuid));
+  const away = Boolean(r?.uuid && compactedAway(state, r.looked).has(r.uuid));
   const choices = REWINDS.map(([key, label, hint]) => ({
     key,
     label,

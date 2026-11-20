@@ -638,6 +638,18 @@ class WhereClaudeCodePicksItUp(unittest.TestCase):
         self.assertEqual(self.ends({"type": "last-prompt", "lastPrompt": "said", "sessionId": SID})[0], "a2")
         self.assertEqual(self.ends(dict(checkpoint(None), explicit=True), user("u3", "a2", "message 3", 20))[0], "u3")
 
+    def test_whatever_of_the_file_was_read_before_it_ends_at_the_same_row(self):
+        # (Whoever looks a message up first has read the file far back, with every
+        # checkpoint on the way: only those after the last row say where it ends.)
+        emptied = dict(checkpoint(None), explicit=True)
+        for after in ([checkpoint("a1", explicit=True)], [checkpoint("a1")], [checkpoint("a2"), *self.BRANCH], [emptied],
+                      [emptied, user("u3", "a2", "message 3", 20)], [checkpoint("a1", explicit=True), user("u3", "a2", "message 3", 20), checkpoint("u3")],
+                      [emptied, user("u3", "a2", "message 3", 20), assistant("a3", "u3", "answer 3", 21)]):
+            path = written([checkpoint("u1", explicit=True)] + talk(2) + list(after))
+            view = bridge.PickedUp(path)
+            self.assertIsNotNone(view.row(U("u1")))
+            self.assertEqual((ROWS.get(view.leaf()), view.empty), (ROWS.get(bridge.ends_at(path)), after == [emptied]), after)
+
     def test_beside_rows_a_compaction_kept(self):
         base = talk(2) + [boundary("cb", "a2", 8, **kept_rows("sum", ["a2"])), summary("sum", "cb", 9),
                           user("u3", "sum", "message 3", 10), assistant("a3", "u3", "answer 3", 11)]

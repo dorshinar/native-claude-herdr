@@ -1576,12 +1576,12 @@ def loaded_as(e):
 class Row:
     """A line of a session's file that others may hang on, as PickedUp keeps it."""
 
-    __slots__ = ("uuid", "n", "parent", "logical", "how", "type", "stamp", "side", "snapshot", "ends", "boundary", "summary", "kept", "ms")
+    __slots__ = ("uuid", "n", "place", "parent", "logical", "how", "type", "stamp", "side", "snapshot", "ends", "boundary", "summary", "kept", "ms")
 
-    def __init__(self, e, how, n):
+    def __init__(self, e, how, n, place):
         t = e.get("type")
         att = e.get("attachment") if t == "attachment" and isinstance(e.get("attachment"), dict) else {}
-        self.uuid, self.n, self.how, self.type = e["uuid"], n, how, t
+        self.uuid, self.n, self.place, self.how, self.type = e["uuid"], n, place, how, t
         self.parent = e["parentUuid"] if isinstance(e.get("parentUuid"), str) and e["parentUuid"] else None
         self.logical = e["logicalParentUuid"] if isinstance(e.get("logicalParentUuid"), str) and e["logicalParentUuid"] else None
         self.stamp = e.get("timestamp")
@@ -1614,7 +1614,7 @@ class PickedUp:
         self.lines_of = {}  # …those lines, by the uuid asked for
         self.rows = {}  # uuid -> Row, of every row passed so far
         self.sent = {}  # the uuid a message was sent under -> the Row of the turn's note of it (see shown_entry)
-        self.marks = []  # the checkpoints passed so far, the newest first
+        self.marks = []  # the checkpoints passed so far, the newest first: (which line from the end, the line)
         self.boundary = None  # the file's last compaction, once it is passed
         self.last = None  # the file's last row that a conversation ends in, once it is passed
         self.n = 0  # lines read
@@ -1646,13 +1646,13 @@ class PickedUp:
         if e is None:
             return True
         if e.get("type") == "last-prompt":
-            self.marks.append(e)
+            self.marks.append((self.n, e))
             return True
         how = loaded_as(e)
         # (A row written twice: the later line is the one Claude Code keeps.)
         if how is None or e["uuid"] in self.rows:
             return True
-        row = self.rows[e["uuid"]] = Row(e, how, self.n)
+        row = self.rows[e["uuid"]] = Row(e, how, self.n, self.place)
         att = e.get("attachment") if row.type == "attachment" and isinstance(e.get("attachment"), dict) else {}
         under = att.get("source_uuid") if att.get("type") == "queued_command" else None
         if isinstance(under, str) and under:
@@ -1816,7 +1816,11 @@ class PickedUp:
         while self.last is None and self.more():
             pass
         last, named, explicit, told = self.last, None, False, False
-        for mark in self.marks[::-1]:  # the checkpoints after the last row, as they were written
+        # The checkpoints after the last row, as they were written. (Whoever asked
+        # something else first may have read the file further back: by their lines.)
+        for n, mark in self.marks[::-1]:
+            if last is not None and n > last.n:
+                continue
             leaf = mark.get("leafUuid")
             if leaf and isinstance(leaf, str):
                 explicit, named, told, self.empty = mark.get("explicit") is True or (explicit and leaf == named), leaf, True, False
@@ -1824,15 +1828,20 @@ class PickedUp:
                 explicit, named, told, self.empty = False, None, True, True
         if last is None or self.empty:
             return None
-        floor = self.place - MARK_BACK
-        while not told and self.boundary is None and self.place > floor:
-            count = len(self.marks)
-            if not self.more():
+        # None of them says where: the newest one before the last row does, when no
+        # compaction came since (looked for no further back than MARK_BACK).
+        at = 0
+        while not told:
+            if at == len(self.marks) and (self.boundary is not None or self.place <= last.place - MARK_BACK or not self.more()):
                 break
-            if len(self.marks) > count:
-                leaf = self.marks[-1].get("leafUuid")
-                told = "leafUuid" in self.marks[-1] and (bool(leaf) or self.marks[-1].get("explicit") is True)
-                named = leaf if leaf and isinstance(leaf, str) else None
+            for n, mark in self.marks[at:]:
+                at += 1
+                if n > last.n and not told and (self.boundary is None or n < self.boundary.n):
+                    leaf = mark.get("leafUuid")
+                    told = "leafUuid" in mark and (bool(leaf) or mark.get("explicit") is True)
+                    named = leaf if leaf and isinstance(leaf, str) else None
+            if self.boundary is not None and at == len(self.marks):
+                break
         self.picked = last.uuid
         row = self.find(named) if named and named != last.uuid else None
         if row is not None and (explicit or not any(uuid == named for uuid in self.chain(last.uuid))):

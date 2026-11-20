@@ -615,7 +615,7 @@ function cutShort(call) {
 // ends once each of its calls was answered or cut with it, so one that still waits for
 // an answer gets none: it was cut and nothing was said of it, or its answer is a line
 // the pane could not read (one too long to travel: the row under the call says so), and
-// its row span on after the turn. It ends as it reads when the conversation is read back
+// its row kept its spinner after the turn. It ends as it reads when the conversation is read back
 // (`history_end`); an answer that does come later is taken as any other (`toolResult`).
 // Not an agent's calls (one in the background works on after the turn; one Claude waited
 // for ended with its call: `cutShort`), not a call that stepped aside (it was answered at

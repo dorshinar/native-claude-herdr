@@ -1,5 +1,5 @@
 // tools/test.sh node test/rows12-calls.test.mjs
-// A call whose answer never reaches the pane span on after its turn had ended: the
+// A call whose answer never reaches the pane kept its spinner after its turn had ended: the
 // answer's line was too long to travel and the reader left it out (tail.py `left_out`:
 // an error row stands where it was), or the turn was cut and nothing was said of the
 // call. A turn of Claude's ends only when every call of Claude's own in it was answered

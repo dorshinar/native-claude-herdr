@@ -838,6 +838,8 @@ export class Composer {
     this.sent = [text, ...this.sent.filter(p => p !== text)].slice(0, 50);
     if (words && runsHere(text)) this.words.add(text);
     else this.words.delete(text);
+    // (Only of what the walk still has: a pasted log is long.)
+    for (const said of this.words) if (!this.sent.includes(said)) this.words.delete(said);
   }
 
   // Up and down in an empty box walk the prompts typed before in this folder.
@@ -852,11 +854,13 @@ export class Composer {
     const at = stepHistory(this.past?.at ?? null, list.length, by);
     if (at === (this.past?.at ?? null)) return;
     // (A message that was folded for the walk and is walked past takes its paste with it.)
-    if (this.past?.paste) this.pastes.delete(this.past.paste);
+    if (this.past?.paste) {
+      this.pastes.delete(this.past.paste);
+      this.savePastes();
+    }
     const folded = this.pasteSeq;
     const text = at === null ? '' : this.recalled(list[at]);
     const paste = this.pasteSeq > folded ? this.pasteSeq : null;
-    this.savePastes();
     this.past = at === null ? null : { at, text, paste };
     this.typed = [text, text];
     this.input.set_value(text);

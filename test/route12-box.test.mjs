@@ -203,3 +203,14 @@ test('7C10 a "/" typed before a paste names no command of Claude Code’s by the
   await enter(v, cx);
   assert.deepEqual(texts(far), [` ${COMPACT}`]);
 });
+
+test('7C9 what is known of a message lasts as long as the walk has it: the fifty newest', async () => {
+  farSide();
+  const { v, cx } = await realPane();
+  const c = v.composer;
+  types(v, cx, LOG);
+  await enter(v, cx);
+  assert.deepEqual([...c.words], [LOG]);
+  for (let n = 0; n < 50; n += 1) c.wentAs(`message ${n}`, true);
+  assert.deepEqual([c.sent.length, c.sent.includes(LOG), c.words.size], [50, false, 0]);
+});

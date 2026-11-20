@@ -2767,6 +2767,7 @@ class Log:
 
 
 LOCK_WAIT_S = 1.0  # a daemon tries this long for its slot's lock: readers hold it for a moment to ask
+ACCEPT_AGAIN_S = 0.2  # a socket that could not take a command is asked again after this long
 LOG_MOST = 30 * 1024 * 1024  # a log that grew by more than this starts over the next time Claude Code rests
 LOG_QUIET_S = 2.0  # …and nothing was written to it for this long: Claude Code writes its session file a moment after it speaks
 LOG_SHORT_S = 10.0  # a log that is short of lines it could not write: how long between two tries to start it over
@@ -5063,14 +5064,31 @@ class Daemon:
         return now - self.last_read
 
     def serve_socket(self, server):
+        """Takes the commands that come to the socket, each on a thread of its own, for
+        as long as the daemon lives. An error of `accept` (the process out of file
+        numbers or of memory for a moment) ended this loop, and so did a thread that
+        could not be started: the daemon lived on, deaf to every message, Stop and
+        answer to a card, and nothing replaced it. It goes on after a moment; the
+        caller that got no thread is let go."""
         while not self.stopping:
             try:
                 conn, _ = server.accept()
             except socket.timeout:
                 continue
             except OSError:
-                break
-            threading.Thread(target=self.serve_one, args=(conn,), daemon=True).start()
+                if self.stopping:
+                    break  # (the socket was closed: the daemon ends)
+                time.sleep(ACCEPT_AGAIN_S)
+                continue
+            try:
+                threading.Thread(target=self.serve_one, args=(conn,), daemon=True).start()
+            except Exception as e:
+                self.say("a command could not be taken: %r" % (e,))
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                time.sleep(ACCEPT_AGAIN_S)
 
     def from_claude(self, conn):
         """Whether the process on the other end was started by this session's Claude Code

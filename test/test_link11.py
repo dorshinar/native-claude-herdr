@@ -175,3 +175,79 @@ class ALogThatCannotBeWritten(unittest.TestCase):
         with t4.quiet():
             d.tend_log()
         self.assertEqual(talk.gen(), 3)
+
+
+STOPPED = object()
+
+
+class ASocketThatFailsForAMoment(unittest.TestCase):
+    """6R4: any OSError from `accept` (the process out of file numbers for a moment) ended
+    the loop that takes commands, and a thread that could not be started ended it too:
+    the daemon lived on, deaf to every send, Stop and card answer."""
+
+    class Server:
+        """A listening socket that fails as told before it hands over a connection."""
+
+        def __init__(self, daemon, *fails):
+            self.daemon = daemon
+            self.fails = list(fails)
+            self.given = []
+            self.closed = []
+
+        def accept(self):
+            if self.fails:
+                error = self.fails.pop(0)
+                if error is STOPPED:
+                    # The daemon ends and closes the socket under the one that waits on it.
+                    self.daemon.stopping = True
+                    raise OSError(errno.EBADF, "Bad file descriptor")
+                raise error
+            if len(self.given) >= 2:
+                self.daemon.stopping = True
+                raise socket.timeout()
+            ours, theirs = socket.socketpair()
+            self.given.append(theirs)
+            return ours, None
+
+    def served(self, slot, *fails):
+        d = tb.a_daemon(slot)
+        served = []
+        d.serve_one = lambda conn: (served.append(conn), conn.close())
+        server = self.Server(d, *fails)
+        self.addCleanup(lambda: [s.close() for s in server.given])
+        return d, server, served
+
+    def test_it_goes_on_after_an_error_of_accept(self):
+        d, server, served = self.served("l11r4a", OSError(errno.EMFILE, "Too many open files"), socket.timeout(), OSError(errno.ENOMEM, "Cannot allocate memory"))
+        began = time.time()
+        with mock.patch.object(bridge, "ACCEPT_AGAIN_S", 0.01):
+            d.serve_socket(server)
+        self.assertTrue(tb.until(lambda: len(served) == 2))
+        self.assertEqual(server.fails, [])
+        self.assertLess(time.time() - began, 2)
+
+    def test_it_ends_at_once_when_the_daemon_stops(self):
+        d, server, served = self.served("l11r4b", STOPPED)
+        began = time.time()
+        with mock.patch.object(bridge, "ACCEPT_AGAIN_S", 3):
+            d.serve_socket(server)
+        self.assertEqual((served, server.given, server.fails), ([], [], []))
+        self.assertLess(time.time() - began, 1)
+
+    def test_a_thread_that_cannot_be_started_costs_one_connection_and_no_more(self):
+        d, server, served = self.served("l11r4c")
+        real, starts = threading.Thread.start, []
+
+        def start(thread):
+            if getattr(thread, "_target", None) == d.serve_one:
+                starts.append(thread)
+                if len(starts) == 1:
+                    raise RuntimeError("can't start new thread")
+            return real(thread)
+
+        with mock.patch.object(threading.Thread, "start", start):
+            d.serve_socket(server)
+        self.assertTrue(tb.until(lambda: len(served) == 1))
+        self.assertEqual(len(starts), 2)
+        # The caller that got no thread is not left waiting: its connection was closed.
+        self.assertEqual(server.given[0].recv(1), b"")

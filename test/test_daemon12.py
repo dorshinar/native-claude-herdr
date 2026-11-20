@@ -129,5 +129,29 @@ class TheSameConversationAgain(Rewound):
         self.assertEqual((cut_of(d), d.session_id, kept(d)), ((copy, None, False), copy, (None, None)))
         self.assertEqual(shown(d), ["first", "answer one", "third", "twenty minutes of work"])
 
+
+class GoBackToTheMessageOfATurnThatDied(Rewound):
+    """7D2: after "Go back" he sends a message, Claude Code dies in that turn (no end is
+    said, so the cut stays), and he goes back to that message to say it another way.
+    The new cut is the entry the slot still keeps, and it kept the old cut's mark: the
+    start found the file "moved" and took the cut out. The failed turn was shown again,
+    with his words also in the box. A rewind is a new cut, marked where the file ends
+    now."""
+
+    def test_it_is_cut_there_again(self):
+        d = self.rewound("d12d2a")
+        self.a_turn_begins(d)
+        self.dies(d)
+        self.assertEqual(kept(d), ("a1", "a2"))
+        self.assertEqual(d.handle({"op": "rewind", "uuid": "u3", "conversation": True}), {"ok": True, "text": "third"})
+        self.assertEqual((cut_of(d), kept(d), shown(d), errors(d)), ((self.sid, "a1", False), ("a1", "a3"), ["first", "answer one"], []))
+
+    def test_and_when_the_turn_still_ran(self):
+        # (Told to stop, the stand-in's turn ends with no count of turns: the cut stood.)
+        d = self.rewound("d12d2b")
+        self.a_turn_begins(d)
+        self.assertEqual(d.handle({"op": "rewind", "uuid": "u3", "conversation": True}), {"ok": True, "text": "third"})
+        self.assertEqual((cut_of(d), kept(d), shown(d), errors(d)), ((self.sid, "a1", False), ("a1", "a3"), ["first", "answer one"], []))
+
 if __name__ == "__main__":
     unittest.main()

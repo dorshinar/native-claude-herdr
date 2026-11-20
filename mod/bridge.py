@@ -3687,6 +3687,7 @@ class Daemon:
             if self.stopping:
                 return False
             self.kill_claude()
+            anew = bool(at)  # a cut named by whoever asks is one made now
             if resume is SAME:
                 # Read here, and by nobody who asks: the last words of the Claude Code
                 # that was just ended change both. The end of the first turn after a
@@ -3703,7 +3704,7 @@ class Daemon:
             else:
                 self.opts.pop("fork", None)
             if at:
-                self.cut_at(at, resume)
+                self.cut_at(at, resume, anew)
             else:
                 self.whole()
             # (`copy`: the pane goes on in a copy from here, whatever the reason: /fork,
@@ -3725,12 +3726,17 @@ class Daemon:
         self.whole()
         self.opts.pop("fork", None)
 
-    def cut_at(self, at, session_id):
+    def cut_at(self, at, session_id, anew=False):
         """A rewind: the conversation ends at the entry `at` until a turn is said after
         it. Kept with where its file ended when it was cut (`at_end`), by which a start
         knows whether the cut still holds (see cut_undone). A cut that stands is passed
-        on as it is (a wake, /restart): its mark stays the one it was made with."""
-        if at != self.opts.get("at"):
+        on as it is (a wake, /restart): its mark stays the one it was made with. One
+        made now (`anew`) is marked now, also where it names the entry the slot already
+        keeps: after "Go back", a message and a Claude Code that died in its turn (no
+        end was said, the cut stood), "Go back" to that message cuts at the same entry
+        again. With the old mark the start took the file for moved and the cut out: the
+        failed turn was shown again, and his words were in the box as well."""
+        if anew or at != self.opts.get("at"):
             path = self.transcript(session_id) if session_id else None
             self.opts["at_end"] = ends_at(path) if path else None
         self.opts["at"] = at

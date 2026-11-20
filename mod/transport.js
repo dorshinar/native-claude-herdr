@@ -495,23 +495,31 @@ export class Session extends Deadlines {
     return this.guard(new Promise(() => {}), ms, 'a pause').catch(() => {});
   }
 
-  // What the slot says of itself (`bridge.py status`: { alive, log, meta }). The one way
-  // it is asked: a process on Claude's machine each time, under a deadline of its own.
-  async status() {
-    const status = await this.guard(bridgeJson(this.machine, ['status', this.slot], 8000), 10000, 'status');
+  // What the slot says of itself (`bridge.py status`: { alive, log, meta, start }). The
+  // one way it is asked: a process on Claude's machine each time, under a deadline of
+  // its own. `start`: for its word on what a start is given (`startedWith`) it is told
+  // what this pane was opened with, as `ensure` is.
+  async status({ start = false } = {}) {
+    const args = ['status', this.slot];
+    if (start && Object.keys(this.opts).length) args.push('--opts', b64(JSON.stringify(this.opts)));
+    const status = await this.guard(bridgeJson(this.machine, args, 8000), 10000, 'status');
     if (status?.alive === false) this.daemonGone();
     return status;
   }
 
-  // What this conversation's Claude Code is started with: the slot's own kept options
-  // (the model and mode chosen since, the environment), which win over a pane's props
-  // once the slot has a conversation, and are all a pane opened without props has
-  // (bridge.py `cmd_ensure`). The pane's own where the slot keeps none yet. Throws where
-  // the slot could not be asked: nobody guesses under which config a conversation runs.
+  // What this conversation's Claude Code is started with now, by the far side's word
+  // (`status`: bridge.py `started_with`). A daemon that lives says its own options (the
+  // model and mode chosen in it, the environment); for a slot that sleeps it is what
+  // `ensure` would give the next daemon, by the same rule: the kept options over the
+  // pane's props once the slot has a conversation, and no "bypass permissions" that was
+  // chosen while a daemon lived. (The pane read the kept options itself, and that mode
+  // went to the terminal of a conversation that slept.) The pane's own where the answer
+  // has no such word. Throws where the slot could not be asked: nobody guesses under
+  // which config a conversation runs.
   async startedWith() {
     if (this.recorded) return this.opts;
-    const kept = (await this.status())?.meta?.opts;
-    return kept && typeof kept === 'object' ? kept : this.opts;
+    const start = (await this.status({ start: true }))?.start;
+    return start && typeof start === 'object' ? start : this.opts;
   }
 
   // No daemon is there any more (it ended by itself, its machine restarted, the

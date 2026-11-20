@@ -27,10 +27,13 @@ async function toTerminal({
     daemon,
     ops: { stop: GONE },
     bridge: {
+      // (`start`: the far side's word on what a start is given, test_daemon11.py: what the
+      // slot keeps, or what the pane was opened with where it keeps nothing.)
       status: status ?? {
         alive: daemon === 'live',
         log: true,
         meta: kept ? { opts: kept } : {},
+        start: kept ?? opts ?? {},
       },
     },
   });
@@ -227,7 +230,7 @@ test('/terminal: what the slot keeps of its start is what the terminal gets, wha
     .filter(a => a.verb === 'status' || a.op === 'stop')
     .map(a => a.verb ?? a.op);
   assert.deepEqual(order, ['status', 'stop']);
-  // The slot's word wins over the pane's props (bridge.py `ensure`, for a slot with a conversation).
+  // The far side's word wins over the pane's props (bridge.py `start_opts` weighs the two).
   const both = await toTerminal({
     kept,
     opts: { model: 'opus', env: { CLAUDE_CONFIG_DIR: '/tmp/props' } },
@@ -296,9 +299,9 @@ test('/terminal: where the start cannot be known or given, nothing is stopped an
 
 test('the slot’s word is taken only where it is one; a recorded conversation has no slot to ask', async () => {
   const opts = { env: { CLAUDE_CONFIG_DIR: '/tmp/props' } };
-  for (const meta of [{}, { opts: null }, { opts: 'haiku' }, null]) {
-    const { opened } = await toTerminal({ opts, status: { alive: true, log: true, meta } });
-    assert.deepEqual(opened[0][1].argv, ['env', 'CLAUDE_CONFIG_DIR=/tmp/props', 'claude', '--resume', 'S'], JSON.stringify(meta));
+  for (const start of [undefined, null, 'haiku']) {
+    const { opened } = await toTerminal({ opts, status: { alive: true, log: true, meta: {}, start } });
+    assert.deepEqual(opened[0][1].argv, ['env', 'CLAUDE_CONFIG_DIR=/tmp/props', 'claude', '--resume', 'S'], JSON.stringify(start));
   }
   farSide();
   const { v } = await realPane();

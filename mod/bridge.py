@@ -5388,6 +5388,44 @@ def last_state_said(slot):
     return None
 
 
+def given_in(args):
+    """The options a pane was opened with, as it hands them to a command (`--opts`)."""
+    return json.loads(base64.b64decode(args["opts"]).decode("utf-8")) if args.get("opts") else {}
+
+
+def start_opts(old, given):
+    """The options a start in a slot is given: what the slot's state file keeps (`old`)
+    and what the pane that asks was opened with (`given`). The one rule for whoever
+    starts Claude Code on the conversation of a slot that has no daemon: `ensure`, for
+    the next daemon, and the pane's /terminal (see started_with)."""
+    kept = old.get("opts") if isinstance(old.get("opts"), dict) else {}
+    # The options a pane was opened with are where a slot starts; what was chosen in the
+    # pane since (mode, model) is kept in meta and outlives them.
+    opts = dict(kept, **given) if not old.get("session_id") else dict(given, **kept)
+    # A pane's "start in a worktree" is for its first conversation only: not again for a
+    # slot that has one, or that already moved into its worktree.
+    if old.get("session_id") or kept.get("moved"):
+        opts.pop("worktree", None)
+    # "Bypass permissions" chosen in a pane lasts while its daemon does. Kept in the slot it
+    # would come back by itself days later; a pane whose props ask for it still gets it.
+    if kept.get("mode") == "bypassPermissions" and given.get("mode") != "bypassPermissions":
+        opts.pop("mode", None)
+    return opts
+
+
+def started_with(meta, alive, given):
+    """What Claude Code is started with in a slot now, for whoever goes on with its
+    conversation somewhere else (the pane's /terminal; `status` says it as `start`): a
+    daemon that lives says its own options (a mode chosen in it holds while it lives);
+    for a slot with none, what the next daemon would be given. The pane read the kept
+    options itself, and a conversation that slept went on in a terminal in the
+    "bypass permissions" chosen days before."""
+    meta = meta if isinstance(meta, dict) else {}
+    if alive and isinstance(meta.get("opts"), dict):
+        return meta["opts"]
+    return start_opts(meta, given)
+
+
 def cmd_ensure(slot, args):
     d = slot_dir(slot)
     os.makedirs(d, exist_ok=True)
@@ -5487,19 +5525,8 @@ def cmd_ensure(slot, args):
                 pass
             time.sleep(0.5)
     old = read_json(os.path.join(d, "meta.json"), {}) or {}
-    # The options a pane was opened with are where a slot starts; what was chosen in the
-    # pane since (mode, model) is kept in meta and outlives them.
-    given = json.loads(base64.b64decode(args["opts"]).decode("utf-8")) if args.get("opts") else {}
-    kept = dict(old.get("opts") or {})
-    opts = dict(kept, **given) if not old.get("session_id") else dict(given, **kept)
-    # A pane's "start in a worktree" is for its first conversation only: not again for a
-    # slot that has one, or that already moved into its worktree.
-    if old.get("session_id") or kept.get("moved"):
-        opts.pop("worktree", None)
-    # "Bypass permissions" chosen in a pane lasts while its daemon does. Kept in the slot it
-    # would come back by itself days later; a pane whose props ask for it still gets it.
-    if kept.get("mode") == "bypassPermissions" and given.get("mode") != "bypassPermissions":
-        opts.pop("mode", None)
+    kept = old.get("opts") if isinstance(old.get("opts"), dict) else {}
+    opts = start_opts(old, given_in(args))
     cwd = args.get("cwd") or opts.get("cwd") or old.get("cwd") or os.path.expanduser("~")
     # A conversation moved with /cd lives in its new folder, wherever its pane was opened.
     if kept.get("moved") and kept.get("cwd") and os.path.isdir(kept["cwd"]):
@@ -5579,7 +5606,8 @@ def main():
         # Alive from the moment a daemon holds the slot, before it has written its pid.
         pid = daemon_pid(rest[0]) or slot_locked(rest[0])
         meta = read_json(os.path.join(slot_dir(rest[0]), "meta.json"))
-        print(json.dumps({"alive": bool(pid), "meta": meta, "log": os.path.exists(os.path.join(slot_dir(rest[0]), "events.jsonl"))}))
+        print(json.dumps({"alive": bool(pid), "meta": meta, "log": os.path.exists(os.path.join(slot_dir(rest[0]), "events.jsonl")),
+                          "start": started_with(meta, bool(pid), given_in(args))}))
     elif cmd == "handed":
         cmd_handed(rest[0])
     elif cmd == "stop":
@@ -5617,7 +5645,7 @@ def main():
     elif cmd == "steps":
         cmd_steps(args)
     elif cmd == "serve":
-        opts = json.loads(base64.b64decode(args["opts"]).decode("utf-8")) if args.get("opts") else {}
+        opts = given_in(args)
         opts.setdefault("cwd", os.getcwd())
         Daemon(rest[0], opts).run()
     else:

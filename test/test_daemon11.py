@@ -1,12 +1,14 @@
 """Pass 6, the daemon's side (6D1-6D6, 6H6's part of bridge.py).
 Run: python3 -m unittest discover -s test -p 'test_daemon11.py'
 """
+import base64
 import fcntl
 import json
 import os
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -155,6 +157,90 @@ class APaneThatOnlyOpens(unittest.TestCase):
 
     def test_the_flag_as_the_pane_writes_it(self):
         self.assertEqual(bridge.parse_flags(["t", "--cwd", "/w", "--wake"])[0], {"cwd": "/w", "wake": True})
+
+
+def status_of(slot, given=None):
+    """`bridge.py status <slot> [--opts …]`, as the pane asks it."""
+    argv = ["bridge.py", "status", slot]
+    if given is not None:
+        argv += ["--opts", base64.b64encode(json.dumps(given).encode()).decode()]
+    with mock.patch.object(sys, "argv", argv):
+        return tb.said(bridge.main)
+
+
+def started_by_ensure(slot, cwd, given=None):
+    """The options `ensure` packs for the slot's next daemon."""
+    args = {"cwd": cwd}
+    if given is not None:
+        args["opts"] = base64.b64encode(json.dumps(given).encode()).decode()
+    argv = tb.said(bridge.cmd_ensure, slot, args)["start"]["argv"]
+    return json.loads(base64.b64decode(argv[argv.index("--opts") + 1]))
+
+
+class WhatAStartIsGiven(unittest.TestCase):
+    """6D2: "bypass permissions" chosen in a pane lasts while its daemon does. `ensure`
+    left it out of the next daemon's start, and the pane's /terminal read the slot's kept
+    options itself, bypass and all: a conversation that slept went on in a terminal in
+    the mode chosen days before. One rule now (start_opts), said to the pane by `status`."""
+
+    def asleep_with_bypass(self, slot):
+        d, claude = tb.running(slot)
+        d.session_id = "sess-" + slot
+        d.handle({"op": "control", "request": {"subtype": "set_permission_mode", "mode": "bypassPermissions"}})
+        tb.answer_to(d, claude, "set_permission_mode", {"mode": "bypassPermissions"})
+        self.assertEqual(d.opts.get("mode"), "bypassPermissions")
+        return d
+
+    def test_a_daemon_that_lives_says_the_mode_chosen_in_it(self):
+        d = self.asleep_with_bypass("d11d2a")
+        status = status_of("d11d2a")
+        self.assertEqual((status["alive"], status["start"].get("mode")), (True, "bypassPermissions"))
+        self.assertEqual(status["start"], status["meta"]["opts"])
+
+    def test_a_slot_that_sleeps_starts_without_it_in_a_daemon_and_in_a_terminal_alike(self):
+        d = self.asleep_with_bypass("d11d2b")
+        d.handle({"op": "stop", "wait": True})
+        d.lock.close()
+        status = status_of("d11d2b")
+        # The file keeps it; a start is not given it.
+        self.assertEqual((status["alive"], status["meta"]["opts"].get("mode")), (False, "bypassPermissions"))
+        self.assertNotIn("mode", status["start"])
+        packed = started_by_ensure("d11d2b", d.cwd)
+        self.assertNotIn("mode", packed)
+        # One rule: apart from what `ensure` adds for a daemon (the folder, the conversation), the same options.
+        self.assertEqual({k: v for k, v in packed.items() if k not in ("cwd", "resume")}, {k: v for k, v in status["start"].items() if k not in ("cwd", "resume")})
+
+    def test_a_pane_whose_props_ask_for_it_still_gets_it(self):
+        d = self.asleep_with_bypass("d11d2c")
+        d.handle({"op": "stop", "wait": True})
+        d.lock.close()
+        given = {"mode": "bypassPermissions", "model": "haiku"}
+        self.assertEqual(status_of("d11d2c", given)["start"].get("mode"), "bypassPermissions")
+        self.assertEqual(started_by_ensure("d11d2c", d.cwd, given).get("mode"), "bypassPermissions")
+        # Another mode kept is kept, whatever the props say (the slot has a conversation).
+        bridge.write_json(os.path.join(d.dir, "meta.json"), {"session_id": "S", "opts": {"mode": "plan", "env": {"A": "1"}}})
+        self.assertEqual(status_of("d11d2c", {"mode": "acceptEdits", "effort": "high"})["start"], {"mode": "plan", "env": {"A": "1"}, "effort": "high"})
+
+    def test_a_slot_that_keeps_nothing_starts_with_what_the_pane_was_opened_with(self):
+        given = {"model": "haiku", "env": {"CLAUDE_CONFIG_DIR": "/tmp/own"}}
+        self.assertEqual(status_of("d11d2d", given), {"alive": False, "meta": None, "log": False, "start": given})
+        self.assertEqual(status_of("d11d2d")["start"], {})
+        # A state file whose options are no options (cut off, written by hand): the same, and `ensure` starts all the same.
+        for n, kept in enumerate((None, "haiku", ["x"], 7)):
+            slot = "d11d2e%d" % n
+            os.makedirs(bridge.slot_dir(slot), exist_ok=True)
+            bridge.write_json(os.path.join(bridge.slot_dir(slot), "meta.json"), {"session_id": "S", "opts": kept})
+            self.assertEqual(status_of(slot, given)["start"], given, kept)
+            self.assertEqual(started_by_ensure(slot, tempfile.mkdtemp(prefix="mc-test-cwd-"), given)["model"], "haiku", kept)
+
+    def test_the_rule_itself(self):
+        # Before the slot has a conversation the props win; with one, what the slot keeps.
+        self.assertEqual(bridge.start_opts({"opts": {"model": "a", "x": 1}}, {"model": "b"}), {"model": "b", "x": 1})
+        self.assertEqual(bridge.start_opts({"session_id": "S", "opts": {"model": "a"}}, {"model": "b", "y": 2}), {"model": "a", "y": 2})
+        # A worktree is for the first conversation only.
+        self.assertEqual(bridge.start_opts({"session_id": "S", "opts": {}}, {"worktree": True}), {})
+        self.assertEqual(bridge.start_opts({"opts": {"moved": True}}, {"worktree": True}), {"moved": True})
+        self.assertEqual(bridge.start_opts({}, {"worktree": "w"}), {"worktree": "w"})
 
 
 if __name__ == "__main__":

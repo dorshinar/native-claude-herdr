@@ -1851,6 +1851,7 @@ export class Asks {
     // Shown as answered at once; the log confirms it.
     dropAsk(s, ask.id, response.behavior === 'deny' ? 'deny' : 'allow', Date.now());
     const tool = ask.toolId ? s.tools.get(ask.toolId) : null;
+    const saidBefore = tool?.feedback;
     if (tool && response.feedback) tool.feedback = response.feedback;
     const { feedback: _feedback, ...payload } = response;
     cx.notify();
@@ -1866,8 +1867,13 @@ export class Asks {
       sent = false;
       // Back on screen to answer again, unless the log closed it meanwhile (the answer
       // arrived all the same and only its reply was lost, or Claude Code waits no more).
-      if (reopenAsk(this.session.state, ask))
+      if (reopenAsk(this.session.state, ask)) {
         this.v.error = `Answer not sent: ${e?.message ?? e}`;
+        // The words of a "no" that did not get through are the call's no longer: the
+        // answer that follows says its own, or none (they would stay on its row, as
+        // what the person said, under a plain "no").
+        if (tool && response.feedback) tool.feedback = saidBefore;
+      }
     }
     this.out.delete(ask.id);
     if (!this.session.state.asks.some(a => a.id === ask.id)) this.forget(ask.id);

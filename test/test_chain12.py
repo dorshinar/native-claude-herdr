@@ -14,6 +14,8 @@ import base64
 import json
 import os
 import signal
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -349,6 +351,43 @@ class ADaemonStartedForACommand(unittest.TestCase):
 
     def test_a_daemon_started_without_the_word_starts_claude_code_as_ever(self):
         self.assertNotIn("hold", started_by_ensure("c12c4d", tempfile.mkdtemp(prefix="mc-test-cwd-")))
+
+
+class WhatAOneShotCommandImports(unittest.TestCase):
+    """7P4: the pane runs a short command at every look (`status`, `ensure`, a sheet's
+    question), and each pays for loading the helper. A third of that was six modules of
+    python's that such a command never uses (mimetypes, calendar, shutil, hashlib,
+    socket, subprocess: 23 ms of 44 on this machine)."""
+
+    LATER = ("mimetypes", "calendar", "shutil", "hashlib", "socket", "subprocess")
+    ASKED = ("import sys, json\nsys.path.append(sys.argv[1])\nimport bridge\nsys.argv = ['bridge.py'] + sys.argv[2:]\nbridge.main()\n"
+             "print(json.dumps(sorted(set(sys.argv[0:0] + %r) & set(sys.modules))))\n" % (list(LATER),))
+
+    def asked(self, *argv):
+        """A short command in a python of its own, as the pane runs one: what it printed,
+        and which of those modules it had loaded by its end."""
+        state = tempfile.mkdtemp(prefix="mc-test-state-")
+        done = subprocess.run([sys.executable, "-I", "-B", "-c", self.ASKED, tb.MOD] + list(argv), capture_output=True, timeout=60,
+                              env=dict(os.environ, XDG_STATE_HOME=state))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        said, loaded = done.stdout.decode().strip().split("\n")
+        return json.loads(said), json.loads(loaded)
+
+    def test_a_status_and_a_start_asked_of_a_slot_load_none_of_them(self):
+        self.assertEqual(self.asked("status", "nobody"), ({"alive": False, "meta": None, "log": False, "start": {}}, []))
+        said, loaded = self.asked("ensure", "nobody", "--cwd", tempfile.mkdtemp(prefix="mc-test-cwd-"))
+        self.assertEqual((said["name"], loaded), ("mc-nobody", []))
+
+    def test_each_is_there_once_something_of_it_is_used_and_can_be_stood_in_for(self):
+        import calendar
+        import hashlib
+        self.assertEqual(bridge.when_ms("2026-11-20T07:34:43.122Z"), 1795160083122)
+        self.assertIs(bridge.calendar, calendar)
+        self.assertEqual(bridge.hashlib.sha1(b"x").hexdigest(), hashlib.sha1(b"x").hexdigest())
+        # A stand-in put where one of its functions is (as the tests do) is what the daemon calls.
+        with mock.patch.object(bridge.shutil, "which", lambda name, path=None: "/stand/in/claude"):
+            self.assertEqual(bridge.shutil.which("claude"), "/stand/in/claude")
+        self.assertNotEqual(bridge.shutil.which("sh"), "/stand/in/claude")
 
 
 class ListsThePaneNeedsWhole(unittest.TestCase):

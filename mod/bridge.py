@@ -28,21 +28,44 @@ VERSION = 2
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "my-claude")
 
 import base64
-import calendar
 import errno
 import fcntl
-import hashlib
 import heapq
 import io
 import json
-import mimetypes
 import re
 import select
-import shutil
 import signal
-import socket
-import subprocess
 import threading
+
+
+class Later:
+    """A module of python's own that is imported when something of it is first used, and
+    is itself what stands under its name from then on. The pane runs a short command at
+    every look (`status`, `ensure`, a sheet's question), and each one pays for loading
+    this file: six modules that such a command never touches were half of that (23 ms
+    of 44 on the machine this was measured on; a `status` took 71 ms and takes 46). A
+    daemon uses them all, once."""
+
+    def __init__(self, name):
+        self.__dict__["named"] = name
+
+    def module(self):
+        found = globals()[self.named] = __import__(self.named)
+        return found
+
+    def __getattr__(self, name):
+        return getattr(self.module(), name)
+
+    # (What is put in place of one of its functions, as a test does, is put on the module.)
+    def __setattr__(self, name, value):
+        setattr(self.module(), name, value)
+
+    def __delattr__(self, name):
+        delattr(self.module(), name)
+
+
+calendar, hashlib, mimetypes, shutil, socket, subprocess = (Later(name) for name in ("calendar", "hashlib", "mimetypes", "shutil", "socket", "subprocess"))
 BIG = 60000  # longer strings in the log are cut (tool output, file contents)
 WORDS = 500000  # …but what the person or Claude wrote in a message only past this (see Said)
 DELTA_MS = 35  # stream deltas are merged for this long before they are written

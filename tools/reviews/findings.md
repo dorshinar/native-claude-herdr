@@ -1360,3 +1360,12 @@ Left outside the worktree: /tmp/mc-daemon11/{patches,hold,probes}, /tmp/mc-daemo
 [ ] 6P8 (found by the fixer) bridge.py near 5681: overlapping `ensure` calls from two panes can still get the transient "nothing started"
 [ ] 6P9 (found by the fixer; low) tools.js near 209: `diffStats` counts only the kept lines of a cut patch; asks.js near 497: a card counts cut characters, not cut items (approval is whole); bridge.py near 2679: a line made of many medium strings has no bound beyond the reader's
 Left outside the worktree: /tmp/mc-link11/{patches,hold,probe}, /tmp/mc-link11-claude/, `bridge_4dd0b60fa6c3b90c.py`, `bridge_7688821c2bb1c8b8.py`, `tail_062a8add2ba6c1d8.py` under ~/.local/state/my-claude/.
+
+## Left by small9 (the last fixer of pass 5; stopped by me on 2026-11-20 at 02:00 UTC after three hours without a change: it hung trying its 5A7 draft under dash; its four commits merged, node 1977 / python 700)
+[x] 5D6: a daemon found dead with a loop's wake-up still set: the conversation says that the loop stopped, then (test_small9.py, test/small9-loop.test.mjs)
+[x] 5D9: what herdr-core is told for Claude Code's word on its state: nothing for a word without a state or one the daemon does not know, blocked while a question waits
+[x] 5M10: the tests' command that waits for its test ends with it (its gate opened as the test ends, and an end of its own)
+[x] 5C2: rows whose view was lost each have a share of what a frame may draw; what a newer one leaves is the older ones' (test/small9-rows.test.mjs)
+[ ] 5A7: NOT done. A draft is in /tmp/mc-small9-draft/ (`5A7-feed.patch`: the feed removes `*.end` fifos a minute old; the feed's `sleep 1` ends with it through a `trap … wait`; `small9-standin.test.mjs`): the fixer stopped moving while trying it under dash, so the `trap` / `wait` line is suspect of hanging there. For the agents fixer of pass 6, to redo with care
+[ ] 5A6, 5F1: NOT done (not begun)
+Its sandbox is down, its two daemons (small9-a6a, small9-a6b) ended with it, the worktree and branch removed. Left: /tmp/mc-small9/, the slots small9-*.

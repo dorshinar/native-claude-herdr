@@ -356,3 +356,10 @@ test('what still rides in an argument is small: the placing, a read with its sou
     `send.py is ${Buffer.byteLength(SEND)} bytes`
   );
 });
+
+test("the helper's source is well under what the app reads of one file", () => {
+  // The next limit on the way, far off: the app's `readTextFile` gives up to 1 MiB of a
+  // file, and what it does with a longer one is not known. bridge.py is a third of that.
+  const size = statSync(`${MOD}bridge.py`).size;
+  assert.ok(size < 900000, `bridge.py is ${size} bytes: read it another way before it reaches 1 MiB`);
+});

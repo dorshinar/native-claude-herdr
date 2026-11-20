@@ -975,6 +975,27 @@ function wrapped(text, name) {
   return text.startsWith(`<${name}>`) ? tag(text, name, true) : null;
 }
 
+// The tags of a task notification (what stands inside <task-notification>), each read
+// where Claude Code puts it: one after another from the start, a name to what is in it.
+// A report (<result>) and what a watch saw (<event>) hold anything, tags of the
+// notification's own kind too (a review of this code quotes "<event>…</event>", a watch
+// on a log shows a line with "<status>…</status>" in it): each goes to its last closing
+// tag, and nothing in it is read as the notification's. (bridge.py `news_tags`: the same.)
+const HOLDS_ANYTHING = new Set(['result', 'event']);
+export function newsTags(told) {
+  const tags = new Map();
+  const opening = /<([a-z][a-z-]*)>/g;
+  for (let m = opening.exec(told); m; m = opening.exec(told)) {
+    const closing = `</${m[1]}>`;
+    const from = opening.lastIndex;
+    const to = HOLDS_ANYTHING.has(m[1]) ? told.lastIndexOf(closing) : told.indexOf(closing, from);
+    if (to < from) continue; // (never closed: no tag, and what follows it is looked at)
+    if (!tags.has(m[1])) tags.set(m[1], told.slice(from, to));
+    opening.lastIndex = to + closing.length;
+  }
+  return tags;
+}
+
 // Whether a message is one of Claude Code's accounts of a command or of a "!" line and
 // nothing else. A command's: its tags, each once, with only blanks between them, the
 // arguments (which hold anything) to the text's end (the rule Claude Code reads its own
@@ -1195,27 +1216,30 @@ function user(state, d, at, historical) {
       ? tag(text, 'task-notification', true)
       : wrapped(trimmed, 'task-notification');
   if (told !== null) {
+    // (Its own tags, not what a report or a watch's line quotes: `newsTags`.)
+    const news = newsTags(told);
+    const said = name => news.get(name) ?? null;
     // The late answer of a call that stepped aside for a message sent now (tools.js
     // `steppedAside`): Claude is told it as news of a task that names the call. It is
     // that call's answer, and no news. (2.1.328 writes it to the session's file and
     // sends nothing of it live: the row gets its answer when the file is read.)
-    if (tag(told, 'task-type') === 'tool_call') {
-      const answer = tag(told, 'result', true);
+    if (said('task-type') === 'tool_call') {
+      const answer = said('result');
       if (answer !== null)
-        toolResult(state, tag(told, 'tool-use-id'), answer.trim(), tag(told, 'status') === 'failed', null, at);
+        toolResult(state, said('tool-use-id'), answer.trim(), said('status') === 'failed', null, at);
       return;
     }
-    const id = tag(told, 'task-id');
+    const id = said('task-id');
     // A watch that saw something: the task goes on, Claude is woken with what it saw.
     // The last thing it saw may ride on the news of its end (2.1.328, a command that
     // ends right after its last line: <status>, `Monitor "name" stream ended`, <event>):
     // shown and counted first, then the end.
-    const event = tag(told, 'event', true);
-    const ended = tag(told, 'status') !== null;
+    const event = said('event');
+    const ended = said('status') !== null;
     if (event !== null) {
       const record = id ? (state.tasks.get(id) ?? {}) : {};
       if (id) task(state, id, { id, events: (record.events ?? 0) + 1, lastEvent: event });
-      const summary = tag(told, 'summary') ?? 'Monitor event';
+      const summary = said('summary') ?? 'Monitor event';
       const about = ended
         ? (/^Monitor "(.*)" stream ended$/s.exec(summary)?.[1] ?? summary)
         : summary.replace(/^Monitor event: /, '');
@@ -1235,9 +1259,9 @@ function user(state, d, at, historical) {
       const before = state.tasks.get(id) ?? {};
       task(state, id, {
         id,
-        toolId: before.toolId ?? tag(told, 'tool-use-id'),
-        status: before.endedAt ? before.status : (tag(told, 'status') ?? 'completed'),
-        report: before.report ?? tag(told, 'result', true),
+        toolId: before.toolId ?? said('tool-use-id'),
+        status: before.endedAt ? before.status : (said('status') ?? 'completed'),
+        report: before.report ?? said('result'),
         told: (before.told ?? 0) + 1,
       });
     }
@@ -1247,8 +1271,8 @@ function user(state, d, at, historical) {
       at,
       id,
       record?.told ?? 0,
-      tag(told, 'summary') ?? 'A background task finished',
-      tag(told, 'status')
+      said('summary') ?? 'A background task finished',
+      said('status')
     );
   }
   if (

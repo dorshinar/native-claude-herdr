@@ -1235,6 +1235,32 @@ def shown_entry(e):
     return None
 
 
+NEWS_TAG = re.compile(r"<([a-z][a-z-]*)>")
+
+
+def news_tags(content):
+    """The tags of news of a task (a message's <task-notification>), a name to what is in
+    it, each read where Claude Code puts it: one after another from the start. A report
+    (<result>) and what a watch saw (<event>) hold anything, tags of the news's own kind
+    too: each goes to its last closing tag, and nothing in it is the news's own. (The
+    pane reads them so: store.js `newsTags`.)"""
+    begins, ends = content.find("<task-notification>"), content.rfind("</task-notification>")
+    told = content[begins + len("<task-notification>"):ends] if 0 <= begins < ends else ""
+    tags = {}
+    at = 0
+    while True:
+        found = NEWS_TAG.search(told, at)
+        if not found:
+            return tags
+        name, at = found.group(1), found.end()
+        closing = "</%s>" % name
+        to = told.rfind(closing) if name in ("result", "event") else told.find(closing, at)
+        if to < at:
+            continue  # (never closed: no tag, and what follows it is looked at)
+        tags.setdefault(name, told[at:to])
+        at = to + len(closing)
+
+
 # How Claude Code's own account of what the person ran begins in a session's file: a "!"
 # line as the daemon tells it, a slash command.
 WRAPPED = ("<bash-input>", "<command-name>", "<command-message>")
@@ -5079,7 +5105,12 @@ class Daemon:
                     message, origin, uuid = shown.get("message"), shown.get("origin"), shown.get("uuid")
                     content = message.get("content") if isinstance(message, dict) else None
                     if (shown.get("type") != "user" or not isinstance(origin, dict) or origin.get("kind") != "task-notification"
-                            or not isinstance(content, str) or not self.news_once(uuid)):
+                            or not isinstance(content, str)):
+                        continue
+                    # (News of a task's end the stream has itself, whatever its report
+                    # quotes: only what is the news's own tag counts.)
+                    tags = news_tags(content)
+                    if not ("event" in tags or tags.get("task-type") == "tool_call") or not self.news_once(uuid):
                         continue
                     self.log.append("c", {"type": "user", "message": {"role": "user", "content": content}, "uuid": uuid,
                                           "origin": origin, "session_id": self.session_id, "from_file": True})

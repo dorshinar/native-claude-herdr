@@ -760,3 +760,36 @@ The tests
   through ssh (one remote command 0.16 s, a megabyte 0.32 s). What was slow on the
   person's window is a pane without props after the mod loads anew: `opening-<slot>.json`
   under the app's data is written by each pane to say where its time went.
+
+## 2026-11-20: facts from the sixth pass's reviewers and its first fixer
+
+- Linux refuses a single argument of 131,072 bytes ("Argument list too long"; 131,071
+  starts). The helper's source rides in one argument of `python3 -c BOOT …`
+  (transport.js `bridgePath`): 115,052 bytes packed at this date. herdr-core's local
+  `exec` passes arguments apart (two of 100,000 characters each arrived whole); whether a
+  remote one does is not known.
+- herdr-core (hc 0.1.21) never gives a terminal's address twice: after an ended and
+  removed terminal, after `hc server restart`, and after a stop and a start with no
+  terminal left, the next address was the next number (t1 … t5). A session of its own for
+  such a test: `HC_SESSION=<name> hc …` starts a core of its own; `hc server stop` ends it.
+- Claude Code 2.1.328, read from its strings and tried with stand-ins:
+  `--resume-session-at` is "ignored outside print mode" (a terminal's `claude --resume`
+  shows the conversation whole after "Go back"); on a uuid it did not load it prints "No
+  message found with message.uuid of: …" and exits 1. It loads a conversation by
+  `parentUuid` alone, and a compaction boundary is written with `parentUuid: null`: what
+  stands before a compaction is not in the chain, though the pane's read-back shows it.
+  There is a `--resume-drops-turn`, its own guard on a truncating resume. A "!" line and
+  a command Claude Code answers itself end with `num_turns: 0`. A `result` carries
+  `model_usage_since_last_result` ("Sum it over a conversation's results instead of
+  subtracting modelUsage totals"). What a running turn takes in (a Monitor's event, a
+  late answer) is written to the session's file as `attachment` / `queued_command` with
+  `origin.kind: "task-notification"`, not as a `user` row.
+- `hc run` and the app's `terminal.open` take no environment: what `/terminal` hands on
+  rides in the terminal's argv (`env KEY=value claude …`), visible in `hc get <t>` until
+  `hc rm`, and the same values are in the layout document (`props.opts.env`) and, base64,
+  in the daemon terminal's `--opts` (daemon11).
+- A first call the app drops while a pane connects is waited out in full (`status` 11 s,
+  `ensure` 67 s, the first read 39 s, then the log comes in halves): the likeliest
+  cause so far of the slow opening on the person's window (6P2).
+- On his Mac the live mods folder holds a link into the dotfiles checkout; a save under
+  the link's target reloads nothing, the install's one `touch -h` of the link does.

@@ -24,6 +24,10 @@ const READ_AGAIN_MS = 6000; // (the read of a log's start: megabytes; one waits 
 const OTHER_MS = 1000; // …and how long an answer that may be the worse of the two waits for the other
 const PLACING_MS = 60000; // what the pane's helper is given to be found on a machine, or put there (`bridgePath`)
 const HC_AGAIN_MS = 5000; // `hc run` with no answer: looked at again after this long (see `launch`)
+const ENDING_MS = 2000; // a daemon that is still ending: how soon the far side is asked again (`ensure`)
+const ENDING_TRIES = 3; // …and how often in all, before the pane says so
+// What the pane says of a daemon that holds the slot and does not end.
+const STILL_ENDING = 'Claude Code is still ending here and holds the conversation: try again in a moment';
 // What a daemon that is ending answers to a command that would start Claude Code.
 const GOING = /being put to sleep/;
 let tailSource = null; // tail.py, read once: copied to the far machine, and run from here where the copy is not
@@ -1008,12 +1012,25 @@ export class Session extends Deadlines {
       // it goes and answers "nothing started" a tenth of a second before the first
       // says how to start the next. So an answer that starts nothing and is not a
       // daemon of this build's own word waits a moment for the other (`sure`).
-      const reply = await this.twice(
-        () => this.guard(bridgeJson(this.machine, args, 60000), 66000, 'starting the conversation'),
-        ENSURE_AGAIN_MS,
-        'ensure',
-        said => Boolean(said?.start || said?.error) || said?.stale === false
-      );
+      const ask = () =>
+        this.twice(
+          () => this.guard(bridgeJson(this.machine, args, 60000), 66000, 'starting the conversation'),
+          ENSURE_AGAIN_MS,
+          'ensure',
+          said => Boolean(said?.start || said?.error) || said?.stale === false
+        );
+      let reply = await ask();
+      // A daemon that takes long to end still holds the slot, and the far side starts
+      // nothing beside it (`ending`: it waited twenty seconds for that end itself).
+      // That is not "nothing to start": taken so, the pane read on in a log that was
+      // about to end, and the conversation slept until the next message. Asked again
+      // after a moment, a few times; then the pane says how things stand, and whoever
+      // asked (the loop, a message) tries again.
+      for (let asked = 1; reply.ending && asked < ENDING_TRIES; asked += 1) {
+        await this.nap(ENDING_MS);
+        reply = await ask();
+      }
+      if (reply.ending) throw new Error(STILL_ENDING);
       if (reply.error) throw new Error(reply.error);
       if (reply.start) {
         await this.launch(reply);
@@ -1136,8 +1153,17 @@ export class Session extends Deadlines {
     );
     if (result.code !== 0 && /name|taken|exists|unique/i.test(result.stderr + result.stdout)) {
       // The name is taken. By a daemon that lives (another call started it a moment
-      // ago): it is left alone, and that is a start.
-      const status = await this.status().catch(() => null);
+      // ago): it is left alone, and that is a start. Not one that says it is ending
+      // (`stopping`, in the slot's state): it holds the slot for its last moments, and
+      // taken for a start it left the pane with a conversation asleep. Its end is
+      // waited for. (A daemon in its first moment stands over what the one before
+      // left, "stopping" too, until it has written its own state: a start, by then.)
+      let status = await this.status().catch(() => null);
+      for (let asked = 0; status?.alive && status.meta?.stopping && asked < 8; asked += 1) {
+        await this.nap(1000);
+        status = await this.status().catch(() => null);
+      }
+      if (status?.alive && status.meta?.stopping) throw new Error(STILL_ENDING);
       if (status?.alive) return;
       // Or by a terminal with a dead daemon inside: it goes first.
       await this.guard(hc(['kill', '--json', address]), 20000, 'hc kill').catch(() => null);

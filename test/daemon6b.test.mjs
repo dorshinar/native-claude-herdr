@@ -58,17 +58,19 @@ function inTerminal(side = {}) {
 test('after /terminal, what leaves that conversation alone starts here: a new conversation, one in a worktree, another one, a copy', async () => {
   // (7C4, `fresh`: a new conversation needs nothing of the one in the terminal, and the
   // daemon is started without it. Started on a new one, it has done all that /clear asks.)
-  for (const [options, fresh, sentOn] of [
-    [{ resume: false, reason: 'clear' }, true, false],
-    [{ resume: false, worktree: true, reason: 'worktree' }, true, true],
-    [{ resume: 'another-conversation', reason: 'resume' }, false, true],
-    [{ resume: true, fork: true, reason: 'fork' }, false, true],
+  // (7C4b, `hold`: another conversation and a copy are started by the command itself, on
+  // a daemon that was started without starting Claude Code.)
+  for (const [options, how, sentOn] of [
+    [{ resume: false, reason: 'clear' }, ' --fresh', false],
+    [{ resume: false, worktree: true, reason: 'worktree' }, ' --fresh', true],
+    [{ resume: 'another-conversation', reason: 'resume' }, ' --hold', true],
+    [{ resume: true, fork: true, reason: 'fork' }, ' --hold', true],
   ]) {
     const { far, s } = inTerminal();
     await s.restart(options);
     assert.deepEqual(
       far.ran(),
-      [`ensure t --cwd /w --wake${fresh ? ' --fresh' : ''}`],
+      [`ensure t --cwd /w --wake${how}`],
       options.reason
     );
     // Found nobody, started a daemon, and that one took it (the daemon itself starts

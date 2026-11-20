@@ -533,13 +533,15 @@ class CallsMadeSideBySide(unittest.TestCase):
                    answered("r1", "c1", "toolu_1"), tb.said_by("assistant", "a1", "r1")]
         self.assertEqual(self.read(entries), ["p1", "c1", "r1", "a1"])
 
-    def test_entries_of_another_shape_are_read_as_before(self):
-        # (A message that is no object, content that is no list, an entry with no parent.)
+    def test_entries_of_another_shape_are_read_without_a_failure(self):
+        # (A message that is no object, content that is no list, an entry with no parent.
+        # Claude Code's loader drops such rows and hangs what hung on them on the row
+        # before: so does the read-back, since 7Q2. They were shown until then.)
         entries = [tb.said_by("user", "p1", None), {"type": "assistant", "uuid": "odd1", "parentUuid": "p1", "message": "words"},
                    {"type": "user", "uuid": "odd2", "parentUuid": "odd1", "message": {"role": "user", "content": {"type": "tool_result"}}},
                    {"type": "assistant", "uuid": "odd3", "parentUuid": "odd2", "message": {"id": 7, "content": None}},
                    {"type": "user", "uuid": "odd4", "parentUuid": "odd3"}, tb.said_by("assistant", "a1", "odd4")]
-        self.assertEqual(self.read(entries), ["p1", "odd1", "odd2", "odd3", "odd4", "a1"])
+        self.assertEqual(self.read(entries), ["p1", "a1"])
 
     def test_a_conversation_read_back_has_every_call_answered(self):
         # As the daemon writes it for the pane: no call is left without its answer.

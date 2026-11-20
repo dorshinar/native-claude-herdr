@@ -28,21 +28,44 @@ VERSION = 2
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "my-claude")
 
 import base64
-import calendar
 import errno
 import fcntl
-import hashlib
 import heapq
 import io
 import json
-import mimetypes
 import re
 import select
-import shutil
 import signal
-import socket
-import subprocess
 import threading
+
+
+class Later:
+    """A module of python's own that is imported when something of it is first used, and
+    is itself what stands under its name from then on. The pane runs a short command at
+    every look (`status`, `ensure`, a sheet's question), and each one pays for loading
+    this file: six modules that such a command never touches were half of that (23 ms
+    of 44 on the machine this was measured on; a `status` took 71 ms and takes 46). A
+    daemon uses them all, once."""
+
+    def __init__(self, name):
+        self.__dict__["named"] = name
+
+    def module(self):
+        found = globals()[self.named] = __import__(self.named)
+        return found
+
+    def __getattr__(self, name):
+        return getattr(self.module(), name)
+
+    # (What is put in place of one of its functions, as a test does, is put on the module.)
+    def __setattr__(self, name, value):
+        setattr(self.module(), name, value)
+
+    def __delattr__(self, name):
+        delattr(self.module(), name)
+
+
+calendar, hashlib, mimetypes, shutil, socket, subprocess = (Later(name) for name in ("calendar", "hashlib", "mimetypes", "shutil", "socket", "subprocess"))
 BIG = 60000  # longer strings in the log are cut (tool output, file contents)
 WORDS = 500000  # …but what the person or Claude wrote in a message only past this (see Said)
 DELTA_MS = 35  # stream deltas are merged for this long before they are written
@@ -525,6 +548,25 @@ def lists_cut(value, keep):
     return value
 
 
+def lists_whole(kind, data):
+    """Whether a line of the log is one whose lists the pane keeps as they are, item by
+    item, and so needs whole however long the line: what a Claude Code says of itself
+    as it starts and when its commands change (its commands, tools, skills, servers),
+    and its answer to `initialize` or to a reload (the commands the "/" list is made
+    of, the models, the agents; known as the pane knows it, by its `commands`). Cut to
+    its ends like a tool's long answer, such a list lost its middle without a word,
+    and held a string where the pane reads a command."""
+    if kind != "c":
+        return False
+    if data.get("type") == "system":
+        return data.get("subtype") in ("init", "commands_changed")
+    if data.get("type") == "control_response":
+        outer = data.get("response")
+        inner = outer.get("response") if isinstance(outer, dict) else None
+        return isinstance(inner, dict) and isinstance(inner.get("commands"), list)
+    return False
+
+
 def uncut(given, whole, blobs=None):
     """`given` with everything `shrink` took out put back from `whole` (the same value
     before it was logged, with pictures kept in `blobs`): the middle of long strings, the
@@ -797,10 +839,17 @@ def loop_left(pending, tool, result, prompt):
 
 def read_history(path, limit=600, leaf=None):
     """The active chain of a transcript, oldest first: user, assistant and system lines.
-    `leaf` names the chain's last entry when it is not the file's last line (a rewind).
+    `leaf` names the chain's last entry when it is not the one Claude Code picks the
+    conversation up at (a rewind; see ends_at: the file's last line, or the one a
+    checkpoint names). Followed back as Claude Code follows it (see PickedUp), and on
+    past a compaction, to what Claude Code no longer has: a line it drops is passed
+    over, and from a row whose parent the file lacks it goes on by time (`damaged` in
+    what is given beside the entries counts those rows: the file is damaged there).
     A long conversation's file runs to hundreds of megabytes: the first pass keeps only
     who follows whom and where each line begins, the second reads the lines that are shown."""
     places = {}  # uuid -> where the line of a shown entry begins
+    over = set()  # the lines Claude Code drops and others hang on (see loaded_as), by uuid
+    stamps = {}  # uuid -> when the row was written, as the file says it, for every row Claude Code goes on to by time
     links = {}  # uuid -> parent, for every line of the chain, shown or not
     said = {}  # uuid -> the message of Claude's that an entry is a part of, by its id
     answers = {}  # uuid of a call's entry -> the entries that answer it
@@ -808,11 +857,18 @@ def read_history(path, limit=600, leaf=None):
     scheduled = []  # what the file says of the session's schedules: (uuid, tool, what it gave, when)
     last = None
     extras = {}
-    skip = tuple(('"type":"%s"' % t).encode() for t in SKIP_HISTORY)
+    skip = BESIDE + (b'"type":"last-prompt"',)
     try:
         f = open(path, "rb")
     except OSError:
         return [], extras
+    emptied = False
+    if leaf is None:
+        view = PickedUp(path)
+        try:
+            leaf, emptied = view.leaf(), view.empty
+        finally:
+            view.close()
     with f:
         try:
             start = 0
@@ -833,7 +889,15 @@ def read_history(path, limit=600, leaf=None):
                 if not uuid or e.get("isSidechain"):
                     continue
                 links[uuid] = e.get("parentUuid") or e.get("logicalParentUuid")
+                if loaded_as(e) != "row":
+                    # Never shown, and no place to go on from: what hangs on it hangs on
+                    # the row before. (A line of a kind this daemon does not know is
+                    # passed over the same way: the history goes on behind it.)
+                    over.add(uuid)
+                    continue
                 last = uuid
+                if not (t == "system" and e.get("subtype") == "file_snapshot"):
+                    stamps[uuid] = e.get("timestamp")
                 if shown_entry(e) is not None:
                     places[uuid] = at
                 # (For the calls of one message, see beside.)
@@ -849,17 +913,36 @@ def read_history(path, limit=600, leaf=None):
                     answers.setdefault(links[uuid], []).append(uuid)
         except OSError:
             return [], extras
-        if last is None:
+        if last is None or emptied:
             return [], extras
         # Walk back from the last line: abandoned branches (rewinds) fall out.
         chain = []
         seen = set()
-        at = leaf if leaf in links else last
+        times = {}
+        damaged = 0
+        at = leaf if leaf in links and leaf not in over else last
         while at and at in links and at not in seen:
             seen.add(at)
             if at in places:
                 chain.append(at)
-            at = links[at]
+            row, at, passed = at, links[at], set()
+            while at in over and at not in passed:
+                passed.add(at)
+                at = links[at]
+            if at and (at not in links or at in seen):
+                # The file lacks the row before this one: on from the newest row written
+                # no later, when that is at most BRIDGE_MS older (see PickedUp.by_time).
+                damaged += 1
+                at, when = None, when_ms(stamps.get(row))
+                for other, stamp in stamps.items() if when is not None else ():
+                    if other not in seen:
+                        if other not in times:
+                            times[other] = when_ms(stamp)
+                        # (Of two of one moment: the one that comes first in the file.)
+                        if times[other] is not None and when - BRIDGE_MS <= times[other] <= when and (at is None or times[other] > times[at]):
+                            at = other
+        if damaged:
+            extras["damaged"] = damaged
         chain.reverse()
         chain = beside(chain, seen, said, answers, places)
         # Of the whole conversation as it is picked up, not of the entries shown alone: a
@@ -1289,35 +1372,31 @@ def parent_of(path, uuid, found=None):
     return entries_before(path, [uuid], found).get(uuid, False)
 
 
-def entries_before(path, uuids, found=None):
-    """parent_of for several messages in one reading of the file: each one's chain entry
-    before it (None: it is the first), by its uuid; without those the file does not have."""
-    wanted = set(u for u in uuids if u and isinstance(u, str))
+def entries_before(path, uuids, found=None, view=None):
+    """parent_of for several messages in one reading of the file: each one's entry before
+    it in the conversation as Claude Code has it (None: it is the first), by its uuid;
+    without those the file does not have. Not always the parent the file names (see
+    PickedUp.before): that one may be a line Claude Code drops, or the summary of a
+    compaction that kept rows, which Claude Code puts between. Told to end the
+    conversation at the summary, it would end it before the rows that were kept.
+    `view`: the file as whoever asks has read it so far (it keeps the lines asked for)."""
+    wanted = list(dict.fromkeys(u for u in uuids if u and isinstance(u, str)))
     parents = {}
     if not path or not wanted:
         return parents
+    mine = view is None
+    view = PickedUp(path, wanted) if mine else view
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            for line in f:
-                # A cheap look before parsing: by the id alone, however the file spaces its JSON.
-                if not any(uuid in line for uuid in wanted):
-                    continue
-                try:
-                    e = json.loads(line)
-                except Exception:
-                    continue
-                att = e.get("attachment") if e.get("type") == "attachment" else None
-                uuid = e.get("uuid") if e.get("uuid") in wanted else \
-                    att.get("source_uuid") if isinstance(att, dict) and att.get("type") == "queued_command" else None
-                if uuid in wanted:
-                    if found is not None:
-                        found.append(e)
-                    parents[uuid] = e.get("parentUuid") or e.get("logicalParentUuid") or None
-                    wanted.discard(uuid)
-                    if not wanted:
-                        break
-    except OSError:
-        pass
+        for uuid in wanted:
+            row = view.row(uuid)
+            if row is not None:
+                if found is not None and uuid in view.lines_of:
+                    found.append(view.lines_of[uuid])
+                # (What a compaction's boundary came after is beside it: see read_history.)
+                parents[uuid] = view.goes_before(row) or row.logical or None
+    finally:
+        if mine:
+            view.close()
     return parents
 
 
@@ -1382,13 +1461,15 @@ def said_back(path):
 
 
 def ends_at(path):
-    """The last entry a session's file has, by its uuid: where the conversation is picked
-    up when nobody names a cut (the entry read_history walks back from). None where it
-    has none or cannot be read."""
+    """Where a conversation's file ends, by the uuid of the entry Claude Code picks the
+    conversation up at when nobody names a cut (the entry read_history walks back
+    from): the file's last one, or the one a checkpoint names (see PickedUp.leaf).
+    None where it has none or cannot be read."""
+    view = PickedUp(path)
     try:
-        return next(said_back(path), {}).get("uuid")
-    except (OSError, TypeError):
-        return None
+        return view.leaf()
+    finally:
+        view.close()
 
 
 def went_on_from(path, uuid):
@@ -1407,7 +1488,7 @@ def went_on_from(path, uuid):
 
 def picked_up(path, uuid):
     """Whether Claude Code has the entry named when it picks a conversation's file up. It
-    follows `parentUuid` alone, back from the file's last entry (see ends_at), and where
+    follows `parentUuid` alone, back from where the file ends (see ends_at), and where
     the conversation was compacted the entry that begins what was kept names none: what
     it came after is beside it (`logicalParentUuid`), which read_history follows, so
     the pane shows what Claude Code no longer has. Told to end the conversation at an
@@ -1417,20 +1498,395 @@ def picked_up(path, uuid):
     return bool(uuid) and any(had == uuid for had in picked(path))
 
 
-def picked(path):
+def picked(path, view=None):
     """The entries Claude Code has when it picks a conversation's file up (see
-    picked_up), by their uuids, from the file's last entry back."""
-    sought = None  # the entry looked for next: the file's last, then each one's parent
+    picked_up and PickedUp), by their uuids, from the one it picks it up at back.
+    `view`: the file as whoever asks has read it so far."""
+    mine = view is None
+    view = PickedUp(path) if mine else view
     try:
-        for e in said_back(path):
-            if sought not in (None, e["uuid"]):
-                continue
-            yield e["uuid"]
-            sought = e.get("parentUuid")
-            if not sought or not isinstance(sought, str):
+        leaf = view.leaf()
+        if leaf:
+            yield from view.chain(leaf)
+    finally:
+        if mine:
+            view.close()
+
+# ---------------------------------------------------------------------------------------------
+# A session's file as Claude Code has it once it has picked the conversation up
+#
+# What the daemon says of a conversation's file (where it ends, which entries Claude Code
+# has, what stands before a message) is said as Claude Code's own loader reads it: where
+# the two differ the person is refused a "Go back" that would work, or allowed one after
+# which Claude Code leaves at once. The loader's rules (2.1.328: read from the program,
+# and each one asked of it: started with `--resume-session-at <uuid>` and no message, it
+# says "No message found…" exactly of a row it does not have):
+#
+# - Its rows are the lines of type user, assistant, attachment and system. A `progress`
+#   line (older versions wrote them, with a uuid others hang on) is dropped, and so is a
+#   message of the person's or Claude's that is damaged: what hangs on such a line hangs
+#   on the row before it (see loaded_as).
+# - It starts from the file's last row, or from a checkpoint (a `last-prompt` line that
+#   names a row, `leafUuid`): see PickedUp.leaf.
+# - From there it follows `parentUuid`. A row whose parent it lacks goes on from the
+#   newest row written before it, when that one is at most five seconds older
+#   (BRIDGE_MS); else the conversation begins there.
+# - A compaction's boundary names no parent: what was before it is gone, but for the
+#   rows the compaction kept (`compactMetadata.preservedMessages`, or the older
+#   `preservedSegment`; 2.1.328's /compact writes both, and keeps Claude's last message).
+#   Those are hung in behind the summary (the "anchor"): the first on the anchor, each
+#   next on the one before, and what the file hangs on the anchor on the last of them.
+
+# The lines of a session's file that are neither a row nor a checkpoint, by how they begin
+# (see SKIP_HISTORY: bulky, and dropped before they are parsed).
+BESIDE = tuple(('"type":"%s"' % t).encode() for t in SKIP_HISTORY if t not in ("last-prompt", "progress"))
+BRIDGE_MS = 5000
+# The checkpoint before a file's last row is looked for in so much of the file before that
+# row: Claude Code writes one with every request it makes, and a file of a version that
+# wrote none would be read to its start for nothing, at every look.
+MARK_BACK = 8 << 20
+UNREAD = object()
+
+
+def loaded_as(e):
+    """How Claude Code's loader takes a line of a session's file: "row", one of the
+    conversation's (the person's, Claude's, an attachment, a system note); "over", a
+    line with a uuid that it drops, and hangs what hung on it on the row before (a
+    `progress` line; a message of the person's or Claude's with no message in it, or
+    with content it cannot read: text that is blank where Claude's, no list, a list
+    with nothing that has a type); None, bookkeeping."""
+    t, uuid = e.get("type"), e.get("uuid")
+    if not isinstance(uuid, str) or not uuid:
+        return None
+    if t == "progress":
+        return "over"
+    if t not in ("user", "assistant", "attachment", "system"):
+        return None
+    if t in ("user", "assistant"):
+        message = e.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, str):
+            if t == "assistant" and not content.strip():
+                return "over"
+        elif not isinstance(content, list) or (content and not any(isinstance(b, dict) and isinstance(b.get("type"), str) for b in content)):
+            return "over"
+    return "row"
+
+
+class Row:
+    """A line of a session's file that others may hang on, as PickedUp keeps it."""
+
+    __slots__ = ("uuid", "n", "place", "parent", "logical", "how", "type", "stamp", "side", "snapshot", "ends", "boundary", "summary", "kept", "ms")
+
+    def __init__(self, e, how, n, place):
+        t = e.get("type")
+        att = e.get("attachment") if t == "attachment" and isinstance(e.get("attachment"), dict) else {}
+        self.uuid, self.n, self.place, self.how, self.type = e["uuid"], n, place, how, t
+        self.parent = e["parentUuid"] if isinstance(e.get("parentUuid"), str) and e["parentUuid"] else None
+        self.logical = e["logicalParentUuid"] if isinstance(e.get("logicalParentUuid"), str) and e["logicalParentUuid"] else None
+        self.stamp = e.get("timestamp")
+        self.side = bool(e.get("isSidechain"))
+        self.boundary = t == "system" and e.get("subtype") == "compact_boundary"
+        self.summary = bool(e.get("isCompactSummary"))
+        self.kept = e.get("compactMetadata") if self.boundary else None
+        self.snapshot = t == "system" and e.get("subtype") == "file_snapshot"
+        # A conversation ends in none of these: an agent's row, a snapshot of the files,
+        # the briefing of a copy, a line Claude Code drops.
+        self.ends = how == "row" and not self.side and not self.snapshot and att.get("type") != "fork_briefing"
+        self.ms = UNREAD
+
+    def when(self):
+        if self.ms is UNREAD:
+            self.ms = when_ms(self.stamp)
+        return self.ms
+
+
+class PickedUp:
+    """A session's file as Claude Code has it once it has picked the conversation up (the
+    rules: above). Read from the file's end, a line at a time and only as far back as
+    whoever asks goes: a conversation's file runs to hundreds of megabytes, and what is
+    asked is nearly always of its last turns. Nothing here reads beyond the last
+    compaction but for the rows that compaction kept, a message that is looked for by
+    its uuid (`row`), and a file that is damaged."""
+
+    def __init__(self, path, wanted=()):
+        self.wanted = set(wanted)  # the uuids whose lines are kept whole (see entries_before)
+        self.lines_of = {}  # …those lines, by the uuid asked for
+        self.rows = {}  # uuid -> Row, of every row passed so far
+        self.sent = {}  # the uuid a message was sent under -> the Row of the turn's note of it (see shown_entry)
+        self.marks = []  # the checkpoints passed so far, the newest first: (which line from the end, the line)
+        self.boundary = None  # the file's last compaction, once it is passed
+        self.last = None  # the file's last row that a conversation ends in, once it is passed
+        self.n = 0  # lines read
+        self.place = 0  # where the line read last begins
+        self.empty = False  # a checkpoint says that the conversation was emptied
+        self.all_kept = self.picked = UNREAD
+        try:
+            self.f = open(path, "rb")
+            self.lines = lines_before(self.f, self.f.seek(0, os.SEEK_END), 1 << 16)
+        except (OSError, TypeError):
+            self.f, self.lines = None, iter(())
+
+    def close(self):
+        if self.f:
+            self.f.close()
+        self.f, self.lines = None, iter(())
+
+    def more(self):
+        """Reads one line more, towards the file's start; False once there is none."""
+        try:
+            self.place, raw = next(self.lines)
+        except (StopIteration, OSError):
+            self.close()
+            return False
+        self.n += 1
+        if any(t in raw[:60] for t in BESIDE):
+            return True
+        e = history_line(raw)
+        if e is None:
+            return True
+        if e.get("type") == "last-prompt":
+            self.marks.append((self.n, e))
+            return True
+        how = loaded_as(e)
+        # (A row written twice: the later line is the one Claude Code keeps.)
+        if how is None or e["uuid"] in self.rows:
+            return True
+        row = self.rows[e["uuid"]] = Row(e, how, self.n, self.place)
+        att = e.get("attachment") if row.type == "attachment" and isinstance(e.get("attachment"), dict) else {}
+        under = att.get("source_uuid") if att.get("type") == "queued_command" else None
+        if isinstance(under, str) and under:
+            self.sent.setdefault(under, row)
+        for uuid in (row.uuid, under):
+            if uuid in self.wanted:
+                self.lines_of.setdefault(uuid, e)
+        if row.boundary and self.boundary is None:
+            self.boundary = row
+        if self.last is None and row.ends:
+            self.last = row
+        return True
+
+    def row(self, uuid):
+        """The row with that uuid, or the message a turn took in that was sent under it
+        (see shown_entry), wherever the file has it; None where it has none."""
+        while uuid not in self.rows and uuid not in self.sent and self.more():
+            pass
+        return self.rows.get(uuid) or self.sent.get(uuid)
+
+    def near(self, uuid):
+        """The row with that uuid when it is one written after the last compaction (or one
+        that was read already); None for any other. Nothing before a compaction is
+        looked for: Claude Code has none of it but what the compaction kept (see kept)."""
+        while uuid not in self.rows and self.boundary is None and self.more():
+            pass
+        return self.rows.get(uuid)
+
+    def above(self, row, look=None):
+        """The row's parent as Claude Code reads it from the file: by `parentUuid`, past
+        every line it drops (see loaded_as)."""
+        parent, passed = row.parent, set()
+        while parent and parent not in passed:
+            passed.add(parent)
+            over = (look or self.near)(parent)
+            if over is None or over.how != "over":
                 break
-    except (OSError, TypeError):
-        pass
+            parent = over.parent
+        return parent
+
+    def kept(self):
+        """What the file's last compaction kept of the conversation before it, as Claude
+        Code hangs it in: (the anchor, the kept rows' uuids from the first on), or None
+        where it kept nothing. By the list the boundary carries
+        (`compactMetadata.preservedMessages`), else by its `preservedSegment`, walked
+        from its last row back to its first. Where the file lacks one of the rows named
+        (or the walk does not reach the first), Claude Code hangs in none of them."""
+        if self.all_kept is not UNREAD:
+            return self.all_kept
+        self.all_kept = None
+        while self.boundary is None and self.more():
+            pass
+        meta = self.boundary.kept if self.boundary is not None and isinstance(self.boundary.kept, dict) else {}
+        listed, segment = meta.get("preservedMessages"), meta.get("preservedSegment")
+        anchor, rows = None, []
+        if listed:
+            uuids = listed.get("uuids") if isinstance(listed, dict) else None
+            if isinstance(uuids, list) and all(isinstance(u, str) for u in uuids):
+                anchor, rows = listed.get("anchorUuid"), list(uuids)
+        elif isinstance(segment, dict):
+            anchor, at, walked = segment.get("anchorUuid"), segment.get("tailUuid"), []
+            while isinstance(at, str) and at not in walked:
+                one = self.row(at)
+                if one is None or one.how != "row":
+                    break
+                walked.append(at)
+                if at == segment.get("headUuid"):
+                    rows = walked[::-1]
+                    break
+                at = self.above(one, self.row)
+        if rows and isinstance(anchor, str) and all(self.row(u) is not None and u in self.rows and self.rows[u].how == "row" for u in rows):
+            self.all_kept = (anchor, rows)
+        return self.all_kept
+
+    def has(self, row):
+        """Whether Claude Code has the row: one of the conversation's own, written after
+        the last compaction or kept by it."""
+        if row.how != "row" or row.side:
+            return False
+        if self.boundary is None or row.n <= self.boundary.n:
+            return True
+        kept = self.kept()
+        return bool(kept) and row.uuid in kept[1]
+
+    def find(self, uuid):
+        """The row with that uuid when Claude Code has it (see has), else None."""
+        row = self.near(uuid)
+        if row is None and self.boundary is not None:
+            kept = self.kept()
+            row = self.rows.get(uuid) if kept and uuid in kept[1] else None
+        return row if row is not None and self.has(row) else None
+
+    def before(self, row):
+        """The row Claude Code hangs this one on once it has loaded the file, by uuid (None:
+        on none): its parent as the file has it (see above), but for what a compaction
+        kept: the first kept row hangs on the anchor, each next on the one before, and
+        what the file hangs on the anchor hangs on the last of them. So does a message
+        of the person's or Claude's whose parent went with the compaction. (Of a row
+        Claude Code does not have: the parent the file names.)"""
+        behind = self.boundary is not None and row.n > self.boundary.n
+        kept = self.kept() if behind else None
+        if behind:
+            if not kept or row.uuid not in kept[1]:
+                return self.above(row, self.row)
+            at = kept[1].index(row.uuid)
+            return kept[1][at - 1] if at else kept[0]
+        parent = self.above(row)
+        if not parent:
+            return None
+        one = self.near(parent)
+        if one is None or (self.boundary is not None and one.n > self.boundary.n):
+            # (Not among the rows after the compaction: one it took, where the file has it at all.)
+            kept = self.kept()
+            if kept and parent not in kept[1] and row.type in ("user", "assistant") and self.row(parent) is not None:
+                return kept[1][-1]
+        elif one.boundary or one.summary:
+            kept = self.kept()
+            if kept and parent == kept[0]:
+                return kept[1][-1]
+        return parent
+
+    def by_time(self, row, seen):
+        """Where Claude Code goes on from a row whose parent it lacks: the newest of its
+        rows written no later than this one and not yet on the way (`seen`), when it
+        is at most BRIDGE_MS older (of two of one moment: the one that comes first in
+        the file); else None, and the conversation begins at this row. Not an agent's
+        row, nor a snapshot of the files."""
+        at = row.when()
+        if at is None:
+            return None
+        while self.boundary is None and self.more():
+            pass
+        self.kept()
+        best = None
+        for other in self.rows.values():
+            if other.uuid in seen or other.snapshot or not self.has(other):
+                continue
+            t = other.when()
+            if t is not None and t <= at and (best is None or (t, other.n) > (best.when(), best.n)):
+                best = other
+        return best.uuid if best is not None and at - best.when() <= BRIDGE_MS else None
+
+    def leaf(self):
+        """Where Claude Code picks the conversation up: the row its conversation is
+        followed back from, by uuid; None where it has none. The file's last row, but
+        for what a checkpoint says (the newest `last-prompt` line that names a row,
+        `leafUuid`, with no compaction after it):
+        - one written by a rewind (`explicit`) with no row after it: there. Another
+          host's rewind writes it; so does a terminal's.
+        - one that names no row, written so (`leafUuid: null`, `explicit`), with no row
+          after it: the conversation was emptied (`empty`).
+        - any other, when the file's last row does not come after the row it names:
+          there (rows written on another course since, with no checkpoint of their own:
+          a turn that died as it began). Unless the last compaction kept rows and the
+          checkpoint names no message of the person's or Claude's: then the last row.
+        Claude Code has more rules where its own flags are on, and for a file that ends
+        in snapshots: not followed here."""
+        if self.picked is not UNREAD:
+            return self.picked
+        self.picked = None
+        while self.last is None and self.more():
+            pass
+        last, named, explicit, told = self.last, None, False, False
+        # The checkpoints after the last row, as they were written. (Whoever asked
+        # something else first may have read the file further back: by their lines.)
+        for n, mark in self.marks[::-1]:
+            if last is not None and n > last.n:
+                continue
+            leaf = mark.get("leafUuid")
+            if leaf and isinstance(leaf, str):
+                explicit, named, told, self.empty = mark.get("explicit") is True or (explicit and leaf == named), leaf, True, False
+            elif "leafUuid" in mark and leaf is None and mark.get("explicit") is True:
+                explicit, named, told, self.empty = False, None, True, True
+        if last is None or self.empty:
+            return None
+        # None of them says where: the newest one before the last row does, when no
+        # compaction came since (looked for no further back than MARK_BACK).
+        at = 0
+        while not told:
+            if at == len(self.marks) and (self.boundary is not None or self.place <= last.place - MARK_BACK or not self.more()):
+                break
+            for n, mark in self.marks[at:]:
+                at += 1
+                if n > last.n and not told and (self.boundary is None or n < self.boundary.n):
+                    leaf = mark.get("leafUuid")
+                    told = "leafUuid" in mark and (bool(leaf) or mark.get("explicit") is True)
+                    named = leaf if leaf and isinstance(leaf, str) else None
+            if self.boundary is not None and at == len(self.marks):
+                break
+        self.picked = last.uuid
+        row = self.find(named) if named and named != last.uuid else None
+        if row is not None and (explicit or not any(uuid == named for uuid in self.chain(last.uuid))):
+            if explicit or self.kept() is None or row.type in ("user", "assistant"):
+                self.picked = named
+        return self.picked
+
+    def chain(self, start):
+        """The rows Claude Code has when its conversation is followed back from the row
+        `start`, by their uuids, `start` first."""
+        seen = set()
+        at = start
+        while at and at not in seen:
+            row = self.find(at)
+            if row is None:
+                break
+            seen.add(at)
+            yield at
+            at = self.before(row)
+            if at and (at in seen or self.find(at) is None):
+                at = self.by_time(row, seen)
+
+    def goes_before(self, row):
+        """The entry before a message in the conversation as Claude Code has it, by uuid;
+        None when it is the first (see before). For a row whose parent Claude Code
+        lacks: what it goes on from by time (see by_time), which is said of the
+        conversation as it is followed back from where Claude Code picks it up."""
+        parent = self.before(row)
+        if parent and self.find(parent) is None and self.has(row):
+            back = self.chain(self.leaf())
+            for uuid in back:
+                if uuid == row.uuid:
+                    return next(back, None)
+        return parent
+
+
+def cut_fails(opts, path, has):
+    """Why a rewind's cut, as a slot's options keep it (`at`, `at_end`, `fork`), no longer
+    holds for the conversation's file, or None while it does (see Daemon.cut_broken,
+    which says what each word means). `has`: whether Claude Code has an entry. Asked by
+    a daemon of its own cut, and of a slot's kept one by whoever says what a start is
+    given (see started_with)."""
+    if not opts.get("fork") and "at_end" in opts and ends_at(path) != opts["at_end"]:
+        return "moved"
+    return None if has(opts.get("at")) else "gone"
 
 
 # How Claude Code says that it has no such entry (see picked_up), before the entry's uuid.
@@ -2862,10 +3318,12 @@ class Log:
         each under the limit, in no long list: a tool's answer of forty fields) with
         its strings cut shorter, once (STRING_KEEPS). What is longer than one answer to
         the pane carries after that, the reader leaves out and says so (tail.py
-        `left_out`)."""
+        `left_out`). (Not a line whose lists the pane needs whole: see lists_whole.)"""
         t = t or now_ms()
         whole, data = data, shrink(data, self.blobs, limit)
         line = self.written_as(kind, data, t)
+        if len(line) > LINE_MOST and lists_whole(kind, data):
+            return line
         for keep in LIST_KEEPS:
             if len(line) <= LINE_MOST:
                 break
@@ -3031,6 +3489,7 @@ VOUCH_S = 20.0  # a Claude Code started to be told of a folder's trust is given 
 LEAVE_S = 6.0  # Claude Code, its input closed, is given this long to leave by itself
 NOT_FOUND_S = 0.5  # the stderr of a Claude Code that left is given this long to say why (see cut_refused)
 LAST_WORDS_S = 3.0  # what a Claude Code that was ended still says is waited for this long (see kill_claude)
+HOLD_S = 20.0  # a daemon started for a command waits this long for it before it starts Claude Code itself (see Daemon.held)
 
 # What is answered to a command that would start Claude Code while its daemon is ending.
 GOING = "this conversation is being put to sleep: send that again"
@@ -3287,6 +3746,7 @@ class Daemon:
         self.started_at = now_ms()
         self.stopping = False
         self.spawns = 0
+        self.hold = bool(opts.pop("hold", None))  # the first start is left to the command that follows (see held)
         self.worktree_next = opts.pop("worktree", None)  # one new conversation in a worktree
         self.ask_where = False
         self.fresh = False
@@ -3511,6 +3971,22 @@ class Daemon:
         """Claude Code's process, in the session's folder. (The tests start a stand-in here.)"""
         return subprocess.Popen(argv, cwd=self.cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, bufsize=0, start_new_session=True)
+
+    def held(self):
+        """A daemon started for a command that starts Claude Code itself (`ensure --hold`)
+        starts none of its own: started on the slot's conversation first, Claude Code
+        ran for the moment before the command ended it for another conversation, or
+        for this one cut, with the history read back and whoever else had the
+        conversation open stopped. The command comes within a second or two. Where it
+        does not come at all, or starts nothing (the pane went, the link dropped, the
+        command was refused), the conversation is started here after HOLD_S, as it
+        would have been: the person asked for it."""
+        deadline = time.time() + HOLD_S
+        while time.time() < deadline and not self.spawns and not self.stopping:
+            time.sleep(0.05)
+        with self.starting:
+            if not self.spawns and not self.stopping:
+                self.spawn(self.session_id)
 
     def spawn(self, resume, undone=None):
         """Starts Claude Code, on the conversation `resume` or on a new one, and says
@@ -3892,9 +4368,7 @@ class Daemon:
         conversation at, and refused). Told such a cut Claude Code left at
         once, at every start: the conversation could not be started any more.
         Nothing is written here: `saved_to` and a log that starts over ask too."""
-        if not self.opts.get("fork") and "at_end" in self.opts and ends_at(path) != self.opts["at_end"]:
-            return "moved"
-        return None if self.has_entry(self.opts.get("at"), lambda uuid: picked_up(path, uuid)) else "gone"
+        return cut_fails(self.opts, path, lambda uuid: self.has_entry(uuid, lambda entry: picked_up(path, entry)))
 
     def cut_holds(self, path):
         return self.cut_broken(path) is None
@@ -4090,7 +4564,8 @@ class Daemon:
             return
         before = self.log.size
         entries, extras = read_history(path, leaf=leaf)
-        note("history_begin", session_id=session_id, count=len(entries), path=path)
+        # (`damaged`: so many rows of the file name a row before them that it lacks.)
+        note("history_begin", session_id=session_id, count=len(entries), path=path, **({"damaged": extras["damaged"]} if extras.get("damaged") else {}))
         has = {e.get("uuid") for e in entries}
         if after and has and "history-cut" not in has:
             # A note of before this conversation's first message (a hook that failed
@@ -4440,6 +4915,11 @@ class Daemon:
         err = io.BufferedReader(proc.stderr, 1 << 14)
         for raw in iter(err.readline, b""):
             text = raw.decode("utf-8", "replace").rstrip()
+            # Only of the Claude Code the daemon has, as with what it says (see
+            # read_stdout): a late "No message found…" of the one before named the entry
+            # the next one is cut at, and that cut was then taken for refused.
+            if proc is not self.proc or proc is self.unheard:
+                continue
             if text:
                 self.not_found = not_found(text) or self.not_found
                 try:
@@ -4999,10 +5479,14 @@ class Daemon:
         path = self.transcript(self.session_id)
         kept = None
         answer = {}
-        for uuid, parent in entries_before(path, uuids).items():
-            if parent and kept is None:
-                kept = set(picked(path))
-            answer[uuid] = self.goes_back(parent, lambda entry: entry in kept)
+        view = PickedUp(path, [uuid for uuid in uuids if isinstance(uuid, str)])
+        try:
+            for uuid, parent in entries_before(path, uuids, view=view).items():
+                if parent and kept is None:
+                    kept = set(picked(path, view))
+                answer[uuid] = self.goes_back(parent, lambda entry: entry in kept)
+        finally:
+            view.close()
         return answer
 
     def woken(self):
@@ -5775,7 +6259,10 @@ class Daemon:
             threading.Thread(target=self.serve_socket, args=(server,), daemon=True).start()
             threading.Thread(target=tidy_state, args=(self.slot,), daemon=True).start()
             threading.Thread(target=self.watch_file, daemon=True).start()
-            self.spawn(self.session_id)
+            if self.hold:
+                threading.Thread(target=self.held, daemon=True).start()
+            else:
+                self.spawn(self.session_id)
         while not self.stopping:
             self.ending.wait(1.0)
             if self.stopping:
@@ -6131,22 +6618,35 @@ def start_opts(old, given):
         opts.pop("worktree", None)
     # "Bypass permissions" chosen in a pane lasts while its daemon does. Kept in the slot it
     # would come back by itself days later; a pane whose props ask for it still gets it.
+    # In its place stands the mode the pane was opened with, where it names one: dropped
+    # with the bypass, a pane opened with plan started in Claude Code's default mode.
     if kept.get("mode") == "bypassPermissions" and given.get("mode") != "bypassPermissions":
         opts.pop("mode", None)
+        if given.get("mode"):
+            opts["mode"] = given["mode"]
     return opts
 
 
-def started_with(meta, alive, given):
+def started_with(meta, alive, given, slot=None):
     """What Claude Code is started with in a slot now, for whoever goes on with its
     conversation somewhere else (the pane's /terminal; `status` says it as `start`): a
     daemon that lives says its own options (a mode chosen in it holds while it lives);
     for a slot with none, what the next daemon would be given. The pane read the kept
     options itself, and a conversation that slept went on in a terminal in the
-    "bypass permissions" chosen days before."""
+    "bypass permissions" chosen days before.
+
+    Without a cut that no longer holds (`slot`: whose conversation's file is looked
+    at): the next start takes such a cut out and picks the conversation up whole (see
+    Daemon.cut_undone), which is what a terminal does. Said with it, /terminal was
+    refused after a "!" line behind "Go back", for a cut that was no longer one. (Where
+    the file is not found nothing is known of it, and the cut is said as it is kept.)"""
     meta = meta if isinstance(meta, dict) else {}
-    if alive and isinstance(meta.get("opts"), dict):
-        return meta["opts"]
-    return start_opts(meta, given)
+    opts = meta["opts"] if alive and isinstance(meta.get("opts"), dict) else start_opts(meta, given)
+    if opts.get("at") and slot:
+        path = find_transcript(meta.get("session_id"), opts.get("cwd") or meta.get("cwd"), slot_env(slot))
+        if path and cut_fails(opts, path, lambda uuid: picked_up(path, uuid)):
+            opts = {key: value for key, value in opts.items() if key not in ("at", "at_end")}
+    return opts
 
 
 def ends_for(slot, pid):
@@ -6216,6 +6716,22 @@ def cmd_ensure(slot, args):
     if replace and not pid and not left:
         print(json.dumps({"started": False, "gone": True}))
         return
+    # No daemon, and the last one said in the slot's state that it was ending, by itself
+    # (put to sleep, stopped, gone for a terminal): the same answer as to whoever met it
+    # on its way out, above. Asked plainly a start was answered here, and of a pane's
+    # two askings the second came here while the first still waited for that daemon's
+    # end: the pane takes a start from either, and Claude Code was started on a
+    # conversation that had just been put to sleep. The person's own word starts it
+    # (`--wake`), and so does whoever follows a daemon that ended for another
+    # (`replaced`). Only of a slot the pane itself leaves asleep when it opens
+    # (transport.js `sleeps`): one that has a conversation and its log, or whose
+    # conversation went to a terminal. A slot with no conversation yet is started.
+    if not pid and not left and not (args.get("wake") or args.get("spawn")):
+        last = read_json(os.path.join(d, "meta.json"), {}) or {}
+        asleep = (last.get("session_id") and os.path.exists(os.path.join(d, "events.jsonl"))) or last.get("handed_off") == "terminal"
+        if last.get("stopping") and not last.get("replaced") and asleep:
+            print(json.dumps({"started": False, "gone": True}))
+            return
     if pid:
         try:
             reply = heard(slot, {"op": "status"}, 10)
@@ -6296,7 +6812,12 @@ def cmd_ensure(slot, args):
                 os.kill(pid, signal.SIGTERM)
             except Exception:
                 pass
-            time.sleep(0.5)
+            # Its end is waited for, as any daemon's that was told to end: half a second
+            # later the next one's start was answered whether it had gone or not, and
+            # one still there holds the slot (see `ending`, above).
+            if not daemon_ended(slot):
+                print(json.dumps({"started": False, "ending": True, "meta": left}))
+                return
     old = read_json(os.path.join(d, "meta.json"), {}) or {}
     kept = old.get("opts") if isinstance(old.get("opts"), dict) else {}
     opts = start_opts(old, given_in(args))
@@ -6322,6 +6843,13 @@ def cmd_ensure(slot, args):
         opts["resume"] = args["resume"]
     if args.get("resume"):
         opts["resume_prop"] = args["resume"]
+    # `--hold`: the daemon is started for a command that follows at once and starts
+    # Claude Code itself, on another conversation or on this one cut (/resume, /fork,
+    # "Go back" of a conversation that sleeps): it leaves the start to that command
+    # (see Daemon.held). The word is for that one daemon, and is kept nowhere.
+    opts.pop("hold", None)
+    if args.get("hold"):
+        opts["hold"] = True
     if not args.get("spawn"):
         # The caller starts it as an hc terminal: a process started from a remote exec is
         # ended with it, and a terminal is what herdr-core keeps alive.
@@ -6380,7 +6908,7 @@ def main():
         pid = daemon_pid(rest[0]) or slot_locked(rest[0])
         meta = read_json(os.path.join(slot_dir(rest[0]), "meta.json"))
         print(json.dumps({"alive": bool(pid), "meta": meta, "log": os.path.exists(os.path.join(slot_dir(rest[0]), "events.jsonl")),
-                          "start": started_with(meta, bool(pid), given_in(args))}))
+                          "start": started_with(meta, bool(pid), given_in(args), rest[0])}))
     elif cmd == "handed":
         cmd_handed(rest[0])
     elif cmd == "stop":

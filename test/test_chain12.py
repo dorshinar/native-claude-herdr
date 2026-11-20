@@ -12,15 +12,148 @@ Run: python3 -m unittest discover -s test -p 'test_chain12.py'
 """
 import json
 import os
+import tempfile
 import threading
 import time
 import unittest
+import uuid as uuids
 from unittest import mock
 
 import test_bridge as tb
 from test_daemon12 import Rewound, cut_of, kept
+from test_rewind11 import refuses_unknown, shown
 
 bridge = tb.bridge
+
+
+# ---------------------------------------------------------------------------------------------
+# Session files as Claude Code 2.1.328 writes them: one line a row, no blanks, the keys in
+# its order (a row begins with `parentUuid`, its `uuid` stands before its `timestamp`; a
+# checkpoint and the other bookkeeping lines begin with `type`). The order matters: the
+# daemon tells some lines by how they begin, and Claude Code's own loader does too. A row
+# is named here by a short name; its uuid is made from the name.
+
+SID = "11111111-2222-4333-8444-555555555555"
+ROWS = {}  # uuid -> the name it was made from
+ENDS = {"userType": "external", "entrypoint": "sdk-cli", "cwd": "/w", "sessionId": SID, "version": "2.1.328", "gitBranch": "main"}
+
+
+def U(name):
+    if name is None:
+        return None
+    made = str(uuids.uuid5(uuids.NAMESPACE_DNS, "chain12." + name))
+    ROWS[made] = name
+    return made
+
+
+def named(rows):
+    """Rows by the names they were made from, in the order given (a set: sorted)."""
+    return [ROWS.get(row, row) for row in (sorted(rows, key=lambda row: ROWS.get(row, row)) if isinstance(rows, (set, frozenset)) else rows)]
+
+
+def stamp(seconds):
+    return "2026-11-20T07:%02d:%02d.%03dZ" % (int(seconds) // 60, int(seconds) % 60, int(round((seconds - int(seconds)) * 1000)))
+
+
+def user(name, parent, text, at, **more_keys):
+    row = {"parentUuid": U(parent), "isSidechain": False, "promptId": "p-" + name, "type": "user",
+           "message": {"role": "user", "content": [{"type": "text", "text": text}]}}
+    row.update(more_keys)
+    row.update({"uuid": U(name), "timestamp": stamp(at), "permissionMode": "default", "promptSource": "sdk"})
+    return dict(row, **ENDS)
+
+
+def assistant(name, parent, text, at):
+    row = {"parentUuid": U(parent), "isSidechain": False,
+           "message": {"model": "claude-haiku-4-5-20251001", "id": "msg_" + name, "type": "message", "role": "assistant",
+                       "content": [{"type": "text", "text": text}], "stop_reason": "end_turn", "usage": {"input_tokens": 3, "output_tokens": 5}},
+           "requestId": "req_" + name, "type": "assistant", "uuid": U(name), "timestamp": stamp(at), "madeBy": "model"}
+    return dict(row, **ENDS)
+
+
+def attachment(name, parent, kind, at, **att):
+    return dict({"parentUuid": U(parent), "isSidechain": False, "attachment": dict({"type": kind}, **att), "type": "attachment",
+                 "uuid": U(name), "timestamp": stamp(at)}, **ENDS)
+
+
+def boundary(name, logical, at, **meta):
+    return dict({"parentUuid": None, "logicalParentUuid": U(logical), "isSidechain": False, "type": "system", "subtype": "compact_boundary",
+                 "content": "Conversation compacted", "isMeta": False, "timestamp": stamp(at), "uuid": U(name), "level": "info",
+                 "compactMetadata": dict({"trigger": "manual", "preTokens": 25379}, **meta)}, **ENDS)
+
+
+def kept_rows(anchor, names, segment=True, listed=True):
+    """What a boundary says of the rows its compaction kept: 2.1.328 writes both."""
+    meta = {}
+    if segment:
+        meta["preservedSegment"] = {"headUuid": U(names[0]), "anchorUuid": U(anchor), "tailUuid": U(names[-1])}
+    if listed:
+        meta["preservedMessages"] = {"anchorUuid": U(anchor), "uuids": [U(n) for n in names], "allUuids": [U(n) for n in names]}
+    return meta
+
+
+def summary(name, parent, at):
+    row = user(name, parent, "", at, isVisibleInTranscriptOnly=True, isCompactSummary=True)
+    row["message"]["content"] = "This session is being continued from a previous conversation that ran out of context."
+    return row
+
+
+def progress(name, parent, at):
+    """As 2.0.x wrote it: `parentUuid` first, its type far beyond the line's first sixty bytes."""
+    return {"parentUuid": U(parent), "isSidechain": False, "userType": "external", "cwd": "/w", "sessionId": SID, "version": "2.0.60",
+            "gitBranch": "main", "type": "progress", "data": {"type": "bash_progress", "output": "", "elapsedTimeSeconds": 2},
+            "toolUseID": "bash-progress-0", "parentToolUseID": "toolu_01", "uuid": U(name), "timestamp": stamp(at)}
+
+
+def checkpoint(leaf, **more_keys):
+    return dict({"type": "last-prompt", "lastPrompt": "said", "leafUuid": U(leaf)}, **more_keys, sessionId=SID)
+
+
+def talk(turns, parent=None):
+    """So many turns, a second apart: u1, a1, u2, a2 …"""
+    rows = []
+    for n in range(1, turns + 1):
+        rows += [user("u%d" % n, parent, "message %d" % n, 2 * n), assistant("a%d" % n, "u%d" % n, "answer %d" % n, 2 * n + 1)]
+        parent = "a%d" % n
+    return rows
+
+
+def written(rows, path=None, tail=b""):
+    path = path or os.path.join(tempfile.mkdtemp(prefix="mc-test-chain-"), SID + ".jsonl")
+    with open(path, "wb") as f:
+        for row in rows:
+            f.write(json.dumps(row, separators=(",", ":"), ensure_ascii=False).encode() + b"\n")
+        f.write(tail)
+    return path
+
+
+def has(path, *names):
+    """Of the rows named, those Claude Code has by the daemon's reading of the file."""
+    got = set(bridge.picked(path))
+    return [name for name in names if U(name) in got]
+
+
+def read_back(path, leaf=None):
+    """The messages the pane is shown of the file, by their rows' names."""
+    return named(e["uuid"] for e in bridge.read_history(path, leaf=U(leaf))[0] if e["type"] in ("user", "assistant"))
+
+
+def before(path, name):
+    parent = bridge.parent_of(path, U(name))
+    return ROWS.get(parent, parent)
+
+
+def a_pane_on(slot, rows):
+    """A daemon on a conversation whose file holds these rows, its Claude Code started;
+    the stand-ins leave as Claude Code does when told to end the conversation at a row
+    the file's reading here says it does not have (see refuses_unknown)."""
+    cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+    folder = os.path.join(bridge.projects_root(), bridge.project_slug(cwd))
+    os.makedirs(folder, exist_ok=True)
+    path = written(rows, os.path.join(folder, SID + "-" + slot + ".jsonl"))
+    d = tb.a_daemon(slot, cwd=cwd, resume=SID + "-" + slot)
+    d.spawn(d.session_id)
+    return d, path
 
 
 class TheModeAStartIsGiven(unittest.TestCase):
@@ -109,6 +242,304 @@ class WhatAReplacedClaudeCodeStillSaysOfAnError(Rewound):
 
     def setUp(self):
         self.threads = threading.active_count()
+
+
+class WhatACompactionKept(unittest.TestCase):
+    """7Q1: the rows a compaction kept were taken for gone. Claude Code hangs them in
+    behind the summary (ref/protocol/system.compact_boundary.txt, `preserved_segment`:
+    "Loaders splice the preserved segment at anchor_uuid … so resume includes preserved
+    content"; `preserved_messages`: "readers look up each UUID directly and relink
+    uuids[i] to uuids[i-1] (uuids[0] to anchor_uuid)"; the binary's `lsr`, which also
+    hangs what the file has on the anchor on the last kept row). 2.1.328's own /compact
+    writes both keys (seen in a session's file of 2026-11-20: it kept Claude's last
+    message, a thinking row and a text row)."""
+
+    def compacted(self, **how):
+        """Three turns, of which the compaction kept the last two; then a fourth."""
+        meta = {} if how.get("plain") else kept_rows("sum", how.get("names") or ["u2", "a2", "u3", "a3"],
+                                                    segment=how.get("segment", True), listed=how.get("listed", True))
+        return talk(3) + [boundary("cb", "a3", 8, **meta), summary("sum", "cb", 9),
+                          user("u4", "sum", "message 4", 10), assistant("a4", "u4", "answer 4", 11)]
+
+    ALL = ("u1", "a1", "u2", "a2", "u3", "a3", "cb", "sum", "u4", "a4")
+
+    def test_claude_code_has_the_kept_rows_and_nothing_else_from_before(self):
+        # Claude Code (cases A1, A2, A3): cb, sum, the kept rows, and what came after.
+        for how in ({}, {"listed": False}, {"segment": False}):
+            self.assertEqual(has(written(self.compacted(**how)), *self.ALL), ["u2", "a2", "u3", "a3", "cb", "sum", "u4", "a4"], how)
+
+    def test_a_plain_compaction_keeps_none_and_neither_does_a_list_that_names_a_row_the_file_lacks(self):
+        # Claude Code (A4, A5): cb, sum, u4, a4. ("tengu_relink_walk_broken": no row is hung in.)
+        self.assertEqual(has(written(self.compacted(plain=True)), *self.ALL), ["cb", "sum", "u4", "a4"])
+        self.assertEqual(has(written(self.compacted(names=["u2", "a2", "lost", "a3"], segment=False)), *self.ALL), ["cb", "sum", "u4", "a4"])
+        # (A segment whose rows do not hang on one another from the last back to the first: the same.)
+        self.assertEqual(has(written(self.compacted(names=["u1", "a3"], listed=False)[1:]), *self.ALL), ["cb", "sum", "u4", "a4"])
+
+    def test_the_entry_before_a_message_is_the_one_claude_code_hangs_it_on(self):
+        path = written(self.compacted())
+        # A kept message: the kept row before it. The first kept row: the anchor.
+        self.assertEqual([before(path, name) for name in ("u3", "a2", "u2")], ["a2", "u2", "sum"])
+        # The message after the compaction hangs on the summary in the file, and on the
+        # last kept row in Claude Code: ended at the summary, the conversation has lost
+        # what was kept (case R4: with a checkpoint at the summary Claude Code has no kept row).
+        self.assertEqual(before(path, "u4"), "a3")
+        # A message from before the kept rows: what the file names, which Claude Code does not have.
+        self.assertEqual((before(path, "u1"), before(path, "a1")), (None, "u1"))
+        # With nothing kept, the summary is what stands before it.
+        self.assertEqual(before(written(self.compacted(plain=True)), "u4"), "sum")
+
+    def test_what_2_1_328_writes_at_a_compact_command(self):
+        # As in the file of a live conversation: Claude's last message kept (its thinking
+        # and its text, not the person's message before them), the command's rows hung
+        # on the summary, each message on a note Claude Code made.
+        rows = talk(1) + [attachment("n1", "a1", "prompt_snapshot", 4), checkpoint("n1"),
+                          user("u2", "n1", "message 2", 5), attachment("n2", "u2", "total_tokens_reminder", 5),
+                          assistant("t2", "n2", "thinking", 6), assistant("a2", "t2", "answer 2", 6.1), checkpoint("a2"),
+                          boundary("cb", "a2", 9, **kept_rows("sum", ["t2", "a2"])), summary("sum", "cb", 9),
+                          user("c1", "sum", "<local-command-caveat>…</local-command-caveat>", 7, isMeta=True),
+                          user("c2", "c1", "<command-name>/compact</command-name>", 7), user("c3", "c2", "<local-command-stdout>Compacted </local-command-stdout>", 9.1),
+                          attachment("n3", "c3", "model", 9.2), checkpoint("n3"),
+                          user("u3", "n3", "message 3", 20), assistant("a3", "u3", "answer 3", 21), attachment("n4", "a3", "prompt_snapshot", 22), checkpoint("n4")]
+        path = written(rows)
+        # (Asked of Claude Code with the live file: it has the two kept rows, and not n1 or u2.)
+        self.assertEqual(has(path, "u1", "a1", "n1", "u2", "n2", "t2", "a2", "cb", "sum", "c1", "n3", "u3", "n4"), ["t2", "a2", "cb", "sum", "c1", "n3", "u3", "n4"])
+        self.assertEqual((before(path, "u3"), before(path, "c1"), before(path, "u2")), ("n3", "a2", "n1"))
+        self.assertEqual(bridge.ends_at(path), U("n4"))
+        # The pane's read-back is as it was said, all of it.
+        self.assertEqual(read_back(path), ["u1", "a1", "u2", "t2", "a2", "sum", "c1", "c2", "c3", "u3", "a3"])
+
+    def test_go_back_to_a_kept_message_and_to_the_one_after_the_compaction(self):
+        for n, (to, at) in enumerate((("u3", "a2"), ("u2", "sum"), ("u4", "a3"))):
+            d, path = a_pane_on("c12q1a%d" % n, self.compacted())
+            refuses_unknown(d, lambda uuid: bridge.picked_up(path, uuid) and (uuid, to) != (U("sum"), "u4"))
+            self.assertEqual(d.handle({"op": "rewind", "dry": True, "uuids": [U(name) for name in ("u1", "u2", "u3", "u4")]})["kept"],
+                             {U("u1"): True, U("u2"): True, U("u3"): True, U("u4"): True})
+            self.assertEqual(d.handle({"op": "rewind", "uuid": U(to), "conversation": True}), {"ok": True, "text": "message %s" % to[1]})
+            self.assertEqual((cut_of(d), d.cut_holds(path), tb.notes(d, "error")), ((d.session_id, U(at), False), True, []), to)
+
+    def test_what_went_with_the_compaction_cannot_be_gone_back_to(self):
+        d, path = a_pane_on("c12q1b", talk(4)[:6] + self.compacted()[6:])
+        self.assertEqual(d.handle({"op": "rewind", "dry": True, "uuids": [U("u1"), U("u2")]})["kept"], {U("u1"): True, U("u2"): True})
+        d, path = a_pane_on("c12q1c", self.compacted(names=["u3", "a3"]))
+        # (u1 is the first of all: before it a new conversation begins.)
+        self.assertEqual(d.handle({"op": "rewind", "dry": True, "uuids": [U("u1"), U("u2"), U("u3")]})["kept"], {U("u1"): True, U("u2"): False, U("u3"): True})
+        self.assertEqual(d.handle({"op": "rewind", "uuid": U("u2"), "conversation": True}), {"ok": False, "error": bridge.NOT_KEPT})
+
+
+class LinesClaudeCodeDrops(unittest.TestCase):
+    """7Q2: a `progress` line (files of older Claude Code versions) counted as an entry
+    Claude Code has. Its loader drops such lines and hangs what hung on them on the row
+    before (the binary's `cen`: `if(oCe(Tr)){…oi.set(Tr.uuid,…parent)…return}` and
+    `Tr.parentUuid=oi.get(Tr.parentUuid)`; `oCe`: type "progress" with a uuid). "Go
+    back" named the progress line to Claude Code, which left with 1. The other lines it
+    takes specially, from the same function: a message of the person's or Claude's that
+    is damaged is dropped the same way (`Pi.admit`, `Q7t`); a line of any type but
+    user, assistant, attachment, system is no row at all."""
+
+    def with_progress(self, *lines):
+        return talk(1) + list(lines) + [user("u2", ROWS[lines[-1]["uuid"]], "message 2", 6), assistant("a2", "u2", "answer 2", 7),
+                                        user("u3", "a2", "message 3", 8), assistant("a3", "u3", "answer 3", 9)]
+
+    def test_a_progress_line_is_no_entry_and_what_hangs_on_it_hangs_on_the_row_before(self):
+        first = {"type": "progress", "uuid": U("p1"), "parentUuid": U("a1"), "data": {"type": "bash_progress"}}
+        for rows in (self.with_progress(progress("p1", "a1", 4)),  # case D1: the key order of 2.0.x
+                     self.with_progress(progress("p1", "a1", 4), progress("p2", "p1", 5)),  # D2
+                     self.with_progress(first)):  # D3: its type first, as no Claude Code wrote it
+            path = written(rows)
+            # Claude Code: u1, a1, u2, a2, u3, a3, and neither p1 nor p2.
+            self.assertEqual(has(path, "u1", "a1", "p1", "p2", "u2", "a2", "u3", "a3"), ["u1", "a1", "u2", "a2", "u3", "a3"])
+            self.assertEqual((before(path, "u2"), read_back(path)), ("a1", ["u1", "a1", "u2", "a2", "u3", "a3"]))
+
+    def test_a_file_does_not_end_in_one(self):
+        # (D4. As 2.0.x wrote it the line is not known by how it begins.)
+        path = written(talk(2) + [progress("p1", "a2", 9)])
+        self.assertEqual((bridge.ends_at(path), has(path, "a2", "p1")), (U("a2"), ["a2"]))
+
+    def test_go_back_names_the_row_before_the_progress_line(self):
+        d, path = a_pane_on("c12q2a", self.with_progress(progress("p1", "a1", 4)))
+        refuses_unknown(d, lambda uuid: uuid != U("p1"))
+        self.assertEqual(d.handle({"op": "rewind", "dry": True, "uuids": [U("u2")]})["kept"], {U("u2"): True})
+        self.assertEqual(d.handle({"op": "rewind", "uuid": U("u2"), "conversation": True}), {"ok": True, "text": "message 2"})
+        self.assertEqual((cut_of(d), tb.notes(d, "error"), shown(d)), ((d.session_id, U("a1"), False), [], ["message 1", "answer 1"]))
+
+    def test_a_damaged_message_is_dropped_the_same_way_and_an_empty_one_is_not(self):
+        def rows(message):
+            bad = assistant("bad", "a1", "x", 4)
+            bad["message"] = message
+            return talk(1) + [bad, user("u2", "bad", "message 2", 6), assistant("a2", "u2", "answer 2", 7)]
+
+        whole = dict(assistant("bad", "a1", "x", 4)["message"])
+        # Claude Code (E1): not the row whose message is no object. (E2): the one with no content at all.
+        for message, there in (("not an object", False), (dict(whole, content=7), False), (dict(whole, content="  "), False),
+                               (dict(whole, content=["text"]), False), (dict(whole, content=[]), True), (dict(whole, content="words"), True)):
+            path = written(rows(message))
+            self.assertEqual((has(path, "u1", "a1", "bad", "u2"), before(path, "u2")),
+                             (["u1", "a1", "bad", "u2"], "bad") if there else (["u1", "a1", "u2"], "a1"), message)
+        self.assertEqual(read_back(written(rows("not an object"))), ["u1", "a1", "u2", "a2"])
+
+    def test_a_line_of_a_type_claude_code_does_not_know_is_no_row(self):
+        # (E3: Claude Code has no such row; what hung on it goes on by time: see below.)
+        other = {"type": "widget", "uuid": U("w1"), "parentUuid": U("a1"), "timestamp": stamp(4)}
+        path = written(talk(1) + [other, user("u2", "w1", "message 2", 6), assistant("a2", "u2", "answer 2", 7)])
+        self.assertEqual((has(path, "u1", "a1", "w1", "u2", "a2"), before(path, "u2")), (["u1", "a1", "u2", "a2"], "a1"))
+        self.assertEqual(read_back(path), ["u1", "a1", "u2", "a2"])
+
+
+class WhereClaudeCodePicksItUp(unittest.TestCase):
+    """7Q3: the daemon read every conversation from its file's last row. Claude Code
+    starts from a checkpoint where one says so (the binary's `cen`: the `last-prompt`
+    branch keeps the newest `leafUuid` and whether it is `explicit`, a row stored after
+    it ends that; `finish` then takes the checkpoint's row, the last row only where it
+    comes after it). Another host's `rewind_conversation` writes such a line; a
+    terminal's rewind writes one with `rewound` and `cutUuid` beside."""
+
+    def ends(self, *after):
+        path = written(talk(2) + list(after))
+        return ROWS.get(bridge.ends_at(path)), has(path, "u1", "a1", "u2", "a2", "v2", "b2", "u3"), read_back(path)
+
+    BRANCH = [user("v2", "a1", "another 2", 20), assistant("b2", "v2", "another answer", 21)]
+
+    def test_an_explicit_checkpoint_that_no_row_follows_is_where_the_conversation_ends(self):
+        # Claude Code (B1, B2, B6): u1, a1.
+        for after in ([checkpoint("a1", explicit=True, rewound=True, cutUuid=U("u2"))], [checkpoint("a1", explicit=True)],
+                      [checkpoint("a1", explicit=True), checkpoint("a1")]):
+            self.assertEqual(self.ends(*after), ("a1", ["u1", "a1"], ["u1", "a1"]), after)
+
+    def test_one_that_a_row_follows_or_another_checkpoint_took_the_place_of_is_not(self):
+        # Claude Code (B5): all, with u3. (B7, B3, B9): all four.
+        self.assertEqual(self.ends(checkpoint("a1", explicit=True), user("u3", "a2", "message 3", 20)),
+                         ("u3", ["u1", "a1", "u2", "a2", "u3"], ["u1", "a1", "u2", "a2", "u3"]))
+        for after in ([checkpoint("a1", explicit=True), checkpoint("a2")], [checkpoint("a1")], []):
+            self.assertEqual(self.ends(*after), ("a2", ["u1", "a1", "u2", "a2"], ["u1", "a1", "u2", "a2"]), after)
+
+    def test_rows_written_on_another_course_after_the_last_checkpoint_are_not_where_it_ends(self):
+        # Claude Code (B4, R1): u1, a1, u2, a2 (and the note the checkpoint names), not v2 or b2.
+        self.assertEqual(self.ends(checkpoint("a2"), *self.BRANCH), ("a2", ["u1", "a1", "u2", "a2"], ["u1", "a1", "u2", "a2"]))
+        self.assertEqual(self.ends(attachment("n2", "a2", "prompt_snapshot", 6), checkpoint("n2"), *self.BRANCH),
+                         ("n2", ["u1", "a1", "u2", "a2"], ["u1", "a1", "u2", "a2"]))
+        # …until a checkpoint is written on that course.
+        self.assertEqual(self.ends(checkpoint("a2"), *self.BRANCH, checkpoint("b2")), ("b2", ["u1", "a1", "v2", "b2"], ["u1", "a1", "v2", "b2"]))
+
+    def test_a_checkpoint_that_names_no_row_empties_the_conversation(self):
+        # Claude Code (B8): nothing.
+        self.assertEqual(self.ends(dict(checkpoint(None), explicit=True)), (None, [], []))
+        # (Not one that only lacks the name, as older versions wrote it; nor once a row follows.)
+        self.assertEqual(self.ends({"type": "last-prompt", "lastPrompt": "said", "sessionId": SID})[0], "a2")
+        self.assertEqual(self.ends(dict(checkpoint(None), explicit=True), user("u3", "a2", "message 3", 20))[0], "u3")
+
+    def test_beside_rows_a_compaction_kept(self):
+        base = talk(2) + [boundary("cb", "a2", 8, **kept_rows("sum", ["a2"])), summary("sum", "cb", 9),
+                          user("u3", "sum", "message 3", 10), assistant("a3", "u3", "answer 3", 11)]
+        branch = [user("v3", "sum", "another 3", 20), assistant("b3", "v3", "another answer", 21)]
+        rows = ("a1", "a2", "sum", "u3", "a3", "v3", "b3")
+        # Claude Code (R2): a checkpoint at a note is passed by the last row. (R3): one at a message of Claude's is not.
+        self.assertEqual(has(written(base + [attachment("n3", "a3", "prompt_snapshot", 12), checkpoint("n3")] + branch), *rows), ["a2", "sum", "v3", "b3"])
+        self.assertEqual(has(written(base + [checkpoint("a3")] + branch), *rows), ["a2", "sum", "u3", "a3"])
+        # (R4, R5): an explicit one at the summary has none of the kept rows; at a kept row, that row and the summary.
+        self.assertEqual(has(written(base + [checkpoint("sum", explicit=True)]), *rows), ["sum"])
+        self.assertEqual(has(written(base + [checkpoint("a2", explicit=True)]), *rows), ["a2", "sum"])
+
+    def test_a_pane_shows_the_conversation_as_claude_code_has_it(self):
+        d, path = a_pane_on("c12q3a", talk(2) + [checkpoint("a1", explicit=True, rewound=True, cutUuid=U("u2"))])
+        self.assertEqual((shown(d), cut_of(d)), (["message 1", "answer 1"], (d.session_id, None, False)))
+        # What was gone back from can be gone back to no more: Claude Code does not have u2's
+        # answer; the message before it, it has.
+        self.assertEqual(d.handle({"op": "rewind", "dry": True, "uuids": [U("u1"), U("u2")]})["kept"], {U("u1"): True, U("u2"): True})
+
+    def test_a_cut_holds_while_the_file_ends_where_it_did_whatever_was_written_beside(self):
+        # "Go back", a message, and a Claude Code that died before its first checkpoint:
+        # the rows of that turn hang on the cut, Claude Code would start from the
+        # checkpoint before them. The file has not moved on: the cut stands.
+        d, path = a_pane_on("c12q3b", talk(2) + [attachment("n2", "a2", "prompt_snapshot", 6), checkpoint("n2")])
+        self.assertEqual(d.handle({"op": "rewind", "uuid": U("u2"), "conversation": True})["ok"], True)
+        self.assertEqual((d.opts["at"], d.opts["at_end"]), (U("a1"), U("n2")))
+        written([user("v2", "a1", "another 2", 20)], path + ".more")
+        with open(path, "ab") as f, open(path + ".more", "rb") as more_rows:
+            f.write(more_rows.read())
+        self.assertEqual((bridge.ends_at(path), d.cut_holds(path)), (U("n2"), True))
+        with open(path, "ab") as f:
+            f.write(json.dumps(checkpoint("v2"), separators=(",", ":")).encode() + b"\n")
+        self.assertEqual((bridge.ends_at(path), d.cut_holds(path)), (U("v2"), False))
+
+
+class ARowWhoseParentTheFileLacks(unittest.TestCase):
+    """7Q4: such a row ended the daemon's walk: the history began there, and "Go back" to
+    before it was refused. Claude Code goes on from the newest row written before it
+    (the binary's `Tpn`: `if(!V||h.has(V.uuid)){if(V=L8t(y,e,k,h),V)l("tengu_chain_timestamp_fallback",{})}`),
+    when that one is at most five seconds older (`L8t`: `h-oe.time<=enr`, `enr=5000`)."""
+
+    def broken(self, gap):
+        return [user("u1", None, "message 1", 2), assistant("a1", "u1", "answer 1", 3),
+                user("u2", "lost", "message 2", 3 + gap), assistant("a2", "u2", "answer 2", 4 + gap),
+                user("u3", "a2", "message 3", 5 + gap), assistant("a3", "u3", "answer 3", 6 + gap)]
+
+    ALL = ("u1", "a1", "u2", "a2", "u3", "a3")
+
+    def test_it_goes_on_from_the_row_written_just_before(self):
+        # Claude Code (C1, C2): all six, at one second and at exactly five.
+        for gap in (1, 5):
+            path = written(self.broken(gap))
+            self.assertEqual((has(path, *self.ALL), read_back(path), before(path, "u2")), (list(self.ALL), list(self.ALL), "a1"), gap)
+            self.assertEqual(bridge.read_history(path)[1].get("damaged"), 1)
+
+    def test_and_begins_there_when_that_row_is_older_than_five_seconds(self):
+        # Claude Code (C3, C4): u2, a2, u3, a3, at 5.001 s and at ten.
+        for gap in (5.001, 10):
+            path = written(self.broken(gap))
+            self.assertEqual((has(path, *self.ALL), read_back(path)), (["u2", "a2", "u3", "a3"], ["u2", "a2", "u3", "a3"]), gap)
+            # Before u2 Claude Code has nothing: as before a conversation's first message.
+            self.assertEqual((before(path, "u2"), bridge.read_history(path)[1].get("damaged")), (None, 1))
+
+    def test_not_from_an_agents_row_a_snapshot_or_one_already_on_the_way(self):
+        side = dict(assistant("s1", "u1", "an agent", 3.5), isSidechain=True)
+        snap = dict(attachment("f1", "a1", "x", 3.6), type="system", subtype="file_snapshot")
+        del snap["attachment"]
+        # (u2's own note is written a moment before it, as Claude Code writes them: it is on the way already.)
+        rows = self.broken(1)[:2] + [side, snap, self.broken(1)[2], attachment("n2", "u2", "total_tokens_reminder", 3.9), assistant("a2", "n2", "answer 2", 5)]
+        path = written(rows)
+        self.assertEqual((has(path, "u1", "a1", "s1", "f1", "u2", "n2", "a2"), before(path, "u2")), (["u1", "a1", "u2", "n2", "a2"], "a1"))
+        self.assertEqual(read_back(path), ["u1", "a1", "u2", "a2"])
+
+    def test_go_back_to_before_the_break_and_the_log_says_that_the_file_is_damaged(self):
+        d, path = a_pane_on("c12q4a", self.broken(1))
+        self.assertEqual((shown(d), tb.notes(d, "history_begin")[-1].get("damaged")), (["message %d" % n if kind == "u" else "answer %d" % n for n in (1, 2, 3) for kind in "ua"], 1))
+        self.assertEqual(d.handle({"op": "rewind", "dry": True, "uuids": [U("u1"), U("u2"), U("u3")]})["kept"], {U("u1"): True, U("u2"): True, U("u3"): True})
+        self.assertEqual(d.handle({"op": "rewind", "uuid": U("u2"), "conversation": True}), {"ok": True, "text": "message 2"})
+        self.assertEqual(cut_of(d), (d.session_id, U("a1"), False))
+        # A file that is whole says nothing of it.
+        d, path = a_pane_on("c12q4b", talk(2))
+        self.assertNotIn("damaged", tb.notes(d, "history_begin")[-1])
+
+
+class AFileIsReadFromItsEnd(unittest.TestCase):
+    """What 7Q1-7Q4 must not cost: a conversation's file runs to hundreds of megabytes,
+    and what is asked of it is nearly always of its last turns."""
+
+    def long(self, turns=3000):
+        rows = []
+        parent = None
+        for n in range(1, turns + 1):
+            rows += [user("u%d" % n, parent, "message %d" % n, n), assistant("a%d" % n, "u%d" % n, "answer %d" % n, n + 0.5),
+                     attachment("n%d" % n, "a%d" % n, "prompt_snapshot", n + 0.6), checkpoint("n%d" % n)]
+            parent = "n%d" % n
+        return written(rows)
+
+    def test_where_it_ends_and_the_entry_before_a_late_message_take_its_last_lines_only(self):
+        path = self.long()
+        view = bridge.PickedUp(path)
+        self.assertEqual((view.leaf(), view.n <= 4), (U("n3000"), True), view.n)
+        view = bridge.PickedUp(path, [U("u2999")])
+        self.assertEqual((bridge.entries_before(path, [U("u2999")], view=view), view.n <= 12), ({U("u2999"): U("n2998")}, True), view.n)
+        # …and whether Claude Code has a late entry.
+        view = bridge.PickedUp(path)
+        self.assertEqual((next(uuid for uuid in bridge.picked(path, view) if uuid == U("a2998")), view.n <= 16), (U("a2998"), True), view.n)
+
+    def test_a_file_of_a_version_that_wrote_no_checkpoints_is_not_read_to_its_start_for_one(self):
+        rows = talk(1) + [attachment("big%d" % n, "a1" if n == 0 else "big%d" % (n - 1), "x", 4, text="y" * 100000) for n in range(120)]
+        path = written(rows)
+        with mock.patch.object(bridge, "MARK_BACK", 1 << 20):
+            view = bridge.PickedUp(path)
+            self.assertEqual((view.leaf(), view.n < 20), (U("big119"), True), view.n)
 
 
 if __name__ == "__main__":

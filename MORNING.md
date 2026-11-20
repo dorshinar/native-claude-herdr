@@ -60,6 +60,30 @@ not go into a "!" line. Before that install, one thing must be tried in the seco
 Herdr on the Mac: the new way the helper reaches a remote machine ran against stand-ins
 only.
 
+The seventh pass (2026-11-20, morning) went over all of that again and found what the
+night's fixes had opened or left: 5 high, about 14 medium. Fixed and waiting for the
+same install: **a long paste that begins with "!" is a message, never a shell line**
+(it ran every pasted line; old, found only now), and a pasted text whose first line is
+a command's name (`/compact` …) is text too; a key already on its way cannot answer the
+folder question or pick in a sheet that just got the keyboard (one rule for every
+sheet); `/restart` or `/fork` typed while the first turn after "Go back" runs keeps that
+turn; **a message you typed ahead that comes back when Claude Code ends is in the draft
+at once, tab shown or not**, and the conversation says "Not sent" under it; the words of
+a "no" survive a reload while the answer is out; **a paste you deleted from the box is
+gone** (it stayed kept and could ride out in the next message if the same token text
+came back by ↑, a quote or a suggestion): a token with no paste holds Enter once and
+says so; a quote of `@,@~/…` names no file (my own fix of the night was too narrow); a
+command nested 65 processes deep under Claude Code no longer passes the helper's peer
+check; a late line from a Claude Code that was replaced cannot rename the session or
+leave a card waiting; "start Claude Code" is one table (what each command does where
+none runs), and `/clear` on a sleeping conversation starts it once; a diff with a very
+long line shows every later line beside its own number; an agent's result that quotes
+`<event>` tags makes no false line; a failed "!" line no longer overwrites what you
+typed meanwhile, ↑ recalls it. Still with fixers as this is written: how the helper
+reads Claude Code's session file ("Go back" refused for turns a compaction kept), and
+the link on slow lines (the night's "ask twice" made a 3.9 MB log take 30 s instead of
+12 at 3 s a megabyte; your link, 0.32 s a megabyte, never gets there).
+
 **At 20:27 your wz-141213 turn was cut, and not by the pane.** The machine's memory guard
 (`systemd-oomd`: "memory pressure … 69.30% > 50.00% for > 20s") killed the herdr-core
 holder unit that held every terminal made since the 17th: the pane's helper with its

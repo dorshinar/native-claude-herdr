@@ -13,6 +13,7 @@ import test_bridge as tb
 from test_daemon4 import read as tail_of
 from test_daemon11 import WENT_ON, more, shown
 from test_link11 import Full
+from test_rewind11 import ensure_beside
 
 bridge = tb.bridge
 
@@ -514,6 +515,35 @@ class WhatAClaudeCodeStillSaysAfterTheDaemonGaveUpWaiting(Rewound):
         # The one that runs is heard as ever.
         d.started[-1].says({"type": "result", "subtype": "success", "num_turns": 1})
         self.assertTrue(tb.until(lambda: kept(d) == (None, None)))
+
+
+class ADaemonThatTakesLongToEnd(unittest.TestCase):
+    """7D's "not reached": `ensure` waited ten seconds for a daemon on its way out and
+    then answered how to start the next one, gone or not. A daemon may take longer (it
+    ends Claude Code first, which runs the person's SessionEnd hooks); the pane's start
+    then met the terminal's name taken by a daemon that lives, took that for a start,
+    and was left with a conversation asleep."""
+
+    THIS = os.path.abspath(bridge.__file__)
+
+    def going(self, **more_keys):
+        return dict({"state": "idle", "session_id": "S", "pid": 4242, "file": self.THIS, "stopping": True}, **more_keys)
+
+    def test_no_start_is_answered_while_it_still_holds_the_slot(self):
+        for n, (left, how) in enumerate(((self.going(replaced=True), {}), (self.going(replaced=True), {"replace": True}), (self.going(), {"wake": True}))):
+            reply, told, signals, _ = ensure_beside("d12e%d" % n, left, ends_after=None, **how)
+            self.assertEqual((reply, told, signals), ({"started": False, "ending": True, "meta": left}, [], []), how)
+
+    def test_nor_while_one_of_an_older_build_that_was_told_to_end_has_not(self):
+        left = {"state": "idle", "session_id": "S", "pid": 4242, "file": "/an/older/bridge.py"}
+        reply, told, signals, _ = ensure_beside("d12e8", left, ends_after=None)
+        self.assertEqual((reply, told, signals), ({"started": False, "ending": True, "meta": left}, ["status", "stop"], []))
+
+    def test_one_that_takes_fifteen_seconds_is_waited_for_and_the_next_is_started(self):
+        # (A look every tenth of a second.)
+        for n, left in enumerate((self.going(replaced=True), {"state": "idle", "session_id": "S", "pid": 4242, "file": "/an/older/bridge.py"})):
+            reply, _told, signals, looks = ensure_beside("d12e9%d" % n, left, ends_after=150)
+            self.assertEqual((reply.get("name"), "serve" in reply["start"]["argv"], signals, looks >= 151), ("mc-d12e9%d" % n, True, [], True), left)
 
 
 if __name__ == "__main__":

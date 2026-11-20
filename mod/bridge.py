@@ -6078,6 +6078,23 @@ def ends_for(slot, pid):
     return left if left.get("stopping") and left.get("pid") == pid else None
 
 
+# A daemon that is ending is waited for this long. It ends Claude Code first: a turn's end
+# (TURN_END_S), its leaving and the two signals behind that (LEAVE_S, 2, 2), its last words
+# (LAST_WORDS_S), and then its own last steps. Ten seconds were less than that: a Claude
+# Code whose SessionEnd hooks take a while was enough.
+ENDS_S = 20.0
+
+
+def daemon_ended(slot):
+    """Waits for the slot's daemon to end (ENDS_S at the most), and says whether it has.
+    One that has not still holds the slot: nothing can be started beside it."""
+    for _ in range(int(ENDS_S * 10)):
+        if not daemon_pid(slot):
+            return True
+        time.sleep(0.1)
+    return False
+
+
 def cmd_ensure(slot, args):
     d = slot_dir(slot)
     os.makedirs(d, exist_ok=True)
@@ -6095,14 +6112,19 @@ def cmd_ensure(slot, args):
     # it ends for another, or the person asks for Claude Code, how to start the next,
     # as the first says it (the two starts are one: by the terminal's name, and by the
     # slot a daemon holds); where it was put to sleep, nothing, and that it is gone.
+    # One that is still there after all that time is said to be ending (`ending`), and
+    # no start is answered: the pane's start then found the terminal's name taken by a
+    # daemon that lives, took that for the start it had asked for, and was left with a
+    # conversation asleep once the daemon had gone. (A message sent meanwhile is told
+    # to come again, and its pane waits for the end itself.)
     left = ends_for(slot, pid) if pid else None
     if left:
-        for _ in range(100):
-            if not daemon_pid(slot):
-                break
-            time.sleep(0.1)
+        gone = daemon_ended(slot)
         if not (left.get("replaced") or args.get("wake")):
             print(json.dumps({"started": False, "gone": True}))
+            return
+        if not gone:
+            print(json.dumps({"started": False, "ending": True, "meta": left}))
             return
         pid = None
     # `--replace`: asked only to have the daemon of an older build replaced, as the pane's
@@ -6147,10 +6169,9 @@ def cmd_ensure(slot, args):
             if not told.get("ok") and daemon_pid(slot):
                 print(json.dumps({"started": False, "meta": told.get("meta") or meta, "stale": stale}))
                 return
-            for _ in range(100):
-                if not daemon_pid(slot):
-                    break
-                time.sleep(0.1)
+            if not daemon_ended(slot):
+                print(json.dumps({"started": False, "ending": True, "meta": told.get("meta") or meta}))
+                return
         except Silent:
             # The number in the pid file may be another process's by now, believed only
             # because the slot is held: by a daemon that is starting and has not written

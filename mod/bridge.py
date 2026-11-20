@@ -3109,6 +3109,8 @@ class Daemon:
         self.shut = None  # the Claude Code whose input the daemon closed, to end it
         self.not_found = None  # the entry a Claude Code said it does not have, when told to end the conversation there
         self.replaced = False  # it ends so that this build's daemon takes its place (see `stop`, cmd_ensure)
+        self.news = []  # the task news written into the log, by uuid (the last few): see news_once
+        self.news_lock = threading.Lock()
         self.session_id = opts.get("resume") or None
         self.model = None
         self.mode = None
@@ -4371,8 +4373,28 @@ class Daemon:
         """A message the conversation takes in: the person's, or the answers to Claude's calls."""
         if not msg.get("parent_tool_use_id"):
             self.ahead.discard(msg.get("uuid"))  # (said again as a turn takes it in)
+            origin = msg.get("origin")
+            if isinstance(origin, dict) and origin.get("kind") == "task-notification" and not self.news_once(msg.get("uuid")):
+                return None, False  # (read from the session's file a moment ago: see watch_file)
         self.wakes.calls_said(msg)
         return msg, False
+
+    def news_once(self, uuid):
+        """Whether news of a task is written into the log now: the first time its uuid
+        comes. It has two ways here. What starts a turn is in the session's file alone
+        (see watch_file). What a turn that runs takes in is in the file too, and on
+        the stream, said again under the same uuid (`isReplay`: seen with 2.1.328, a
+        Monitor's events during a command of 24 s): written from both, each event
+        stood twice in the pane. Whichever comes first is the one written; one that
+        names no uuid cannot be told from another, and is written."""
+        if not uuid:
+            return True
+        with self.news_lock:
+            if uuid in self.news:
+                return False
+            self.news.append(uuid)
+            del self.news[:-400]
+            return True
 
     def on_assistant(self, msg):
         """A message of Claude's."""
@@ -4798,12 +4820,11 @@ class Daemon:
         grows. As a row of the person's kind where such news starts a turn, and as a
         queued command's attachment where a turn that runs takes it in: logged as the
         file read back shows either (shown_entry: the same words under the same uuid),
-        and once (`seen`: the last few logged, by uuid)."""
+        and once, whether the stream had it too or not (news_once)."""
         path = None
         sid = None
         offset = 0
         nap = 1.0
-        seen = []
         while not self.stopping:
             time.sleep(nap)
             nap = 1.0
@@ -4842,10 +4863,8 @@ class Daemon:
                     message, origin, uuid = shown.get("message"), shown.get("origin"), shown.get("uuid")
                     content = message.get("content") if isinstance(message, dict) else None
                     if (shown.get("type") != "user" or not isinstance(origin, dict) or origin.get("kind") != "task-notification"
-                            or not isinstance(content, str) or (uuid and uuid in seen)):
+                            or not isinstance(content, str) or not self.news_once(uuid)):
                         continue
-                    seen.append(uuid)
-                    del seen[:-400]
                     self.log.append("c", {"type": "user", "message": {"role": "user", "content": content}, "uuid": uuid,
                                           "origin": origin, "session_id": self.session_id, "from_file": True})
             except Exception:

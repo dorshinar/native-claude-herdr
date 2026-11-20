@@ -378,6 +378,46 @@ class WhatARunningTurnTakesIn(unittest.TestCase):
         self.assertEqual([(e["uuid"], e["message"]["content"]) for e in back],
                          [(line["uuid"], line["message"]["content"]) for line in got] + [("q2", news(2))])
 
+    def test_what_the_stream_carried_is_not_logged_again_from_the_file_nor_the_other_way_round(self):
+        # Seen with 2.1.328: news a running turn takes in comes on the stream too, as a
+        # message said again (`isReplay`) under the number the file keeps beside the
+        # attachment (`source_uuid`). Logged from both, a Monitor's event stood twice.
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        path = tb.transcript("sess-r11q4c", cwd, [tb.said_by("user", "u1", None, "watch it"), tb.said_by("assistant", "a1", "u1", "ok")])
+        d = tb.a_daemon("r11q4c", cwd=cwd, resume="sess-r11q4c")
+        d.spawn(d.session_id)
+        looks = self.watching(d)
+        self.assertTrue(tb.until(lambda: looks() >= 1))
+        origin = {"kind": "task-notification", "producer": "session-task"}
+
+        def on_the_stream(uuid, n):
+            d.on_message({"type": "user", "message": {"role": "user", "content": news(n)}, "session_id": "sess-r11q4c", "parent_tool_use_id": None,
+                          "uuid": uuid, "isReplay": True, "origin": origin})
+
+        def in_the_file(uuid, n, own):
+            more(path, {"type": "attachment", "uuid": own, "parentUuid": "a1",
+                        "attachment": {"type": "queued_command", "prompt": news(n), "source_uuid": uuid, "commandMode": "task-notification", "origin": origin}})
+
+        said = lambda: [(e["d"]["uuid"], bool(e["d"].get("from_file"))) for e in tb.log_of(d)  # noqa: E731
+                        if e["d"].get("type") == "user" and (e["d"].get("origin") or {}).get("kind") == "task-notification"]
+        # The stream first, as it was seen: the file's copy a moment later.
+        on_the_stream("q1", 1)
+        in_the_file("q1", 1, "n1")
+        # The file first (the stream's word was slow): then that one is not written.
+        in_the_file("q2", 2, "n2")
+        self.assertTrue(tb.until(lambda: ("q2", True) in said(), 3))
+        on_the_stream("q2", 2)
+        # And news only one of them has, each as before.
+        on_the_stream("q3", 3)
+        in_the_file("q4", 4, "n4")
+        self.assertTrue(tb.until(lambda: ("q4", True) in said(), 3))
+        self.assertTrue(tb.until(lambda: looks() >= 4))
+        self.assertEqual(said(), [("q1", False), ("q2", True), ("q3", False), ("q4", True)])
+        # A message of the person's that the stream says again is none of this: written as it comes.
+        d.on_message({"type": "user", "message": {"role": "user", "content": "hello"}, "parent_tool_use_id": None, "uuid": "m1", "isReplay": True})
+        d.on_message({"type": "user", "message": {"role": "user", "content": "hello"}, "parent_tool_use_id": None, "uuid": "m1", "isReplay": True})
+        self.assertEqual(len([e for e in tb.log_of(d) if e["d"].get("uuid") == "m1"]), 2)
+
     def test_a_line_that_is_no_entry_does_not_lose_the_ones_behind_it(self):
         cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
         path = tb.transcript("sess-r11q4b", cwd, [tb.said_by("user", "u1", None, "watch it"), tb.said_by("assistant", "a1", "u1", "ok")])

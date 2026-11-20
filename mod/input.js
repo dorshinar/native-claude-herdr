@@ -419,6 +419,7 @@ export const MODES = {
 const PASTE_LINES = 12;
 const PASTE_CHARS = 1600;
 const PASTE_TOKEN = /\[Pasted text #(\d+) \+\d+ lines\]/g;
+const PASTE_MARK = '[Pasted text #'; // what every token begins with
 
 // What was put into `now` in one step, seen against `before`: { at, text }, or null when
 // nothing was added.
@@ -443,8 +444,53 @@ export function foldable(text) {
 
 export const pasteToken = (n, lines) => `[Pasted text #${n} +${lines} lines]`;
 
+// The token a paste stands in the box as: its number, and its own count of lines.
+export const tokenOf = (n, whole) => pasteToken(n, String(whole).split('\n').length);
+
+// The tokens a text holds, in order: [{ n, at, end, token }] (`at` to `end`: its place).
+export function pasteTokens(text) {
+  if (!String(text).includes(PASTE_MARK)) return [];
+  return [...String(text).matchAll(PASTE_TOKEN)].map(found => ({
+    n: Number(found[1]),
+    at: found.index,
+    end: found.index + found[0].length,
+    token: found[0],
+  }));
+}
+
+// Whether a token of a text is one of these pastes: by its number and that paste's own
+// count of lines. Any other "[Pasted text #N …]" is words (a quote of one, an earlier
+// prompt that held one).
+const pasteOf = (token, n, pastes) =>
+  pastes.has(n) && token === tokenOf(n, pastes.get(n)) ? pastes.get(n) : null;
+
 export function expandPastes(text, pastes) {
-  return String(text).replace(PASTE_TOKEN, (all, n) => pastes.get(Number(n)) ?? all);
+  return String(text).replace(PASTE_TOKEN, (all, n) => pasteOf(all, Number(n), pastes) ?? all);
+}
+
+// The tokens of a text that have no paste behind them: sent, they are their own words.
+export function deadTokens(text, pastes) {
+  return pasteTokens(text).filter(t => pasteOf(t.token, t.n, pastes) === null);
+}
+
+// How `now` differs from `before`: what both begin with (`head` characters) and end with
+// (`tail`), and what stands between those in each (`removed`, `inserted`).
+export function changedSpan(before, now) {
+  const most = Math.min(before.length, now.length);
+  let head = 0;
+  while (head < most && before[head] === now[head]) head += 1;
+  let tail = 0;
+  while (
+    tail < most - head &&
+    before[before.length - 1 - tail] === now[now.length - 1 - tail]
+  )
+    tail += 1;
+  return {
+    head,
+    tail,
+    removed: before.slice(head, before.length - tail),
+    inserted: now.slice(head, now.length - tail),
+  };
 }
 
 // Where a pane opened without a folder starts, as Herdr starts a new terminal: in the folder

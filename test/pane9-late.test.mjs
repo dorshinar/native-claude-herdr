@@ -130,7 +130,7 @@ test('with a message that was on its way too, the line speaks of the message, an
 
 test('what was pasted into the kept draft is written out in it: the box has other pastes by now', async () => {
   const { app, a } = await typedBeforeTheAnswer({
-    draft: 'see [Pasted text #1 +12 lines] above',
+    draft: 'see [Pasted text #1 +1 lines] above',
     pastes: JSON.stringify([[1, 'the pasted lines']]),
   });
   try {

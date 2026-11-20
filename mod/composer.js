@@ -39,6 +39,8 @@ import {
   isPicture,
   labelsOf,
   matches,
+  changedSpan,
+  deadTokens,
   expandPastes,
   foldable,
   insertedChunk,
@@ -50,7 +52,10 @@ import {
   mentionAt,
   messageOnEnter,
   pasteToken,
+  pasteTokens,
+  tokenOf,
   modeOf,
+  withoutEnter,
   needsConversion,
   nextMode,
   parseClipboard,
@@ -70,6 +75,14 @@ const NAMES_FILE = new RegExp(`^\\s*\\/|(^|[\\s(\\["'${NAME_MARKS}])@\\S`);
 const ROWS = 8; // rows of a list before it scrolls
 const MAX_ROWS = 14; // rows the box grows to
 const SEARCH_MS = 90; // typing pauses this long before a file search goes out
+const LIMBO_MS = 60000; // how long a paste whose token was deleted is there for an undo of that
+// Where the cursor is in `now`, when it was at `at` in `was` and one stretch of the text
+// was rewritten (a token took another number).
+function shifted(was, now, at) {
+  if (at === undefined || was === now) return at;
+  const { head } = changedSpan(was, now);
+  return at > head ? Math.max(head, at + now.length - was.length) : at;
+}
 // Under the "@" list's rows, when files that were found are not in it: how many, and why
 // (input.js `unnamed`). '' for none.
 function notListed(names) {
@@ -136,8 +149,12 @@ export class Composer {
     this.tall = null; // how tall the box was drawn: a card over it is drawn again when that changes
     this.error = null; // the line under the box: why the last message did not go
     this.files = []; // attached: { id, path, name, picture, show, there: Promise, error }
-    this.pastes = new Map(); // texts folded out of the box when they were pasted, by the number in their token
-    this.pasteSeq = 0; // the last such number
+    this.pastes = new Map(); // texts folded out of the box when they were pasted, by the number in their token: those whose token the box holds (`pastesNow`)
+    this.pasteSeq = 0; // the last such number, and no smaller than any "[Pasted text #N …]" the box has shown
+    this.counted = null; // the text the box's pastes were last counted for, where that is not the last text it reported (`typed`): the kept draft at a start, the text without Enter's line break (`submitText`)
+    this.fresh = new Set(); // the numbers the pane itself just folded or put back: their tokens come with the box's next text
+    this.limbo = null; // the pastes the person's last change took out of the box, for an undo of it: { removed, pastes, at }
+    this.deadSaid = null; // the text Enter was last held back for: a token in it has no paste behind it
     this.pasting = null; // a paste whose clipboard is still being read (`paste`): a promise, over when the last one landed
     this.landing = []; // where each such paste goes in: { start, end } in the box's text
     this.draftDirty = false; // the text changed since the draft was kept (the pane's clock keeps it)
@@ -184,16 +201,23 @@ export class Composer {
       this.pastes = new Map();
     }
     this.pasteSeq = Math.max(0, ...this.pastes.keys());
+    // (The kept draft is what the pastes are counted for: `pastesNow`.)
+    this.counted = draft;
+    const kept = draft;
     // Messages that were on their way when the pane before this one closed (`keepUnsent`):
     // their words are the draft again, above what was typed since.
     const left = this.leftUnsent();
     if (left.length) {
+      this.numberPast(left.map(m => m.text));
       draft = [...left.map(m => this.asMessage(m.text, m.was, Boolean(m.files?.length))), draft]
         .filter(Boolean)
         .join('\n');
-      this.keeps.draft.set(draft);
-      this.keeps.sending.remove();
     }
+    // A kept paste whose token the kept draft does not hold is no paste of this box (the
+    // two files are written at different moments): it goes, here and from its file.
+    draft = this.pastesNow(draft, false);
+    if (left.length || draft !== kept) this.keeps.draft.set(draft);
+    if (left.length) this.keeps.sending.remove();
     this.input = TextareaState.new({
       placeholder: 'Ask Claude…',
       value: draft,
@@ -286,16 +310,14 @@ export class Composer {
         ? [...sent, { text: expandPastes(found.draft, pasted), was: found.draft, draft: true }]
         : sent;
     if (empty && found.draft) {
-      // The box is empty, but the pane may have pastes of its own by now (a text pasted
-      // and deleted again keeps its number): the kept draft's tokens would be read by
-      // those, and other words go out than were kept. It comes written out then too.
-      if (this.pastes.size)
-        this.setText(this.asMessage(expandPastes(found.draft, pasted), found.draft), cx);
-      else {
-        this.pastes = pasted;
-        this.pasteSeq = Math.max(this.pasteSeq, 0, ...pasted.keys());
-        this.setText(found.draft, cx);
+      // The box is empty, and so has no pastes of its own (a paste goes with its token:
+      // `pastesNow`): the kept ones are the box's, behind the kept draft's tokens. What
+      // the box folds next is numbered past them, and they are kept again at once.
+      for (const [n, whole] of pasted) {
+        this.pastes.set(n, whole);
+        this.fresh.add(n);
       }
+      this.setText(found.draft, cx);
     }
     if (!left.length) return;
     left.forEach((message, i) => this.keepUnsent(`late-${i}`, message));
@@ -316,6 +338,7 @@ export class Composer {
     if (!left) return;
     this.aside = null;
     const had = this.text();
+    this.numberPast(left.map(m => m.text));
     this.setText(
       [...left.map(m => this.asMessage(m.text, m.was, Boolean(m.files?.length))), had]
         .filter(Boolean)
@@ -414,10 +437,87 @@ export class Composer {
   // whatever they begin with: shown as they are.
   asMessage(text, was = null, files = false) {
     if (files || !runsHere(text) || (was && runsHere(was))) return text;
+    return this.fold(text);
+  }
+
+  // A text is folded out of the box under the next number: its token, which stands in
+  // the box from the box's next text on (`fresh`). Kept at once.
+  fold(text, lines = text.split('\n').length) {
     this.pasteSeq += 1;
     this.pastes.set(this.pasteSeq, text);
+    this.fresh.add(this.pasteSeq);
     this.savePastes();
-    return pasteToken(this.pasteSeq, text.split('\n').length);
+    return pasteToken(this.pasteSeq, lines);
+  }
+
+  // Texts from outside the box are about to stand in it beside what the pane folds now
+  // (messages that come back): the fold is numbered past every token they hold, so that
+  // none of theirs reads as the fold's.
+  numberPast(texts) {
+    for (const text of texts)
+      this.pasteSeq = Math.max(this.pasteSeq, ...pasteTokens(text ?? '').map(t => t.n));
+  }
+
+  // The pastes of the box, counted anew for the text the box holds from now on: asked
+  // at every change of it, the person's own (`own`) and each text the pane puts there.
+  // Answers that text: `now`, or `now` with a token of the box's under another number.
+  //
+  // A paste is the box's while its token stands in the box. One whose token a change
+  // took out is gone, from here and from its kept file: it stayed until the next send,
+  // and any text with the same token that reached the box later went out with it filled
+  // in (a quote of Claude's words, the suggested prompt, an earlier prompt): a key pasted
+  // by mistake and deleted. Only an undo of that very change brings it back (`limbo`):
+  // the person's next change, putting in what the last one took out, within a minute.
+  // Any other token is words: one that comes with a text from outside, one typed by
+  // hand, one an undo brings back later (Enter says so before it sends it: `submitText`).
+  // Where such a token is the same as one of the box's own, the box's own takes a new
+  // number: which of two is the paste is told by where each stands (the box's own in
+  // what the change left as it was, or, just folded, in what the change put in).
+  pastesNow(now, own) {
+    const before = this.counted ?? this.typed[1];
+    const limbo = this.limbo;
+    const fresh = this.fresh;
+    this.counted = null;
+    this.limbo = null;
+    this.fresh = new Set();
+    const tokens = pasteTokens(now);
+    // (No paste and no token: every plain key.)
+    if (!this.pastes.size && !tokens.length) return now;
+    const { head, tail, removed, inserted } = changedSpan(before, now);
+    // Whether a token stands wholly in what the change left as it was.
+    const stays = t => t.end <= head || t.at >= now.length - tail;
+    let saved = fresh.size > 0;
+    if (own && limbo && inserted === limbo.removed && Date.now() - limbo.at < LIMBO_MS)
+      for (const [n, whole] of limbo.pastes) {
+        const token = tokenOf(n, whole);
+        if (this.pastes.has(n) || !tokens.some(t => !stays(t) && t.token === token)) continue;
+        this.pastes.set(n, whole);
+        fresh.add(n);
+        saved = true;
+      }
+    this.pasteSeq = Math.max(this.pasteSeq, ...tokens.map(t => t.n));
+    const gone = new Map();
+    const twice = []; // the box's own tokens that stand beside one like them: [{ n, at, end }]
+    for (const [n, whole] of [...this.pastes]) {
+      const all = tokens.filter(t => t.token === tokenOf(n, whole));
+      const mine = all.find(t => stays(t) !== fresh.has(n));
+      if (!mine) {
+        gone.set(n, whole);
+        this.pastes.delete(n);
+      } else if (all.length > 1) twice.push({ n, at: mine.at, end: mine.end });
+    }
+    let text = now;
+    // (From the text's end on: a place before it stays where it is.)
+    for (const { n, at, end } of twice.sort((a, b) => b.at - a.at)) {
+      const whole = this.pastes.get(n);
+      this.pastes.delete(n);
+      this.pasteSeq += 1;
+      this.pastes.set(this.pasteSeq, whole);
+      text = text.slice(0, at) + tokenOf(this.pasteSeq, whole) + text.slice(end);
+    }
+    if (gone.size && own) this.limbo = { removed, pastes: gone, at: Date.now() };
+    if (saved || gone.size || twice.length) this.savePastes();
+    return text;
   }
 
   empty() {
@@ -433,21 +533,26 @@ export class Composer {
       // (asks.js `heldDigit`): the box is as it was before it.
       const one = insertedChunk(this.typed[1], text);
       if (one?.text.length === 1 && this.v.asks.heldDigit(one.text))
-        return this.setText(this.typed[1], cx, one.at);
+        return this.place(this.typed[1], cx, one.at);
       // While the Quote button is offered, the first text typed comes after the quote.
       if (this.v.quote.typing(this.typed[1], text, cx)) return;
       // A long text that arrived in one step (a paste) is folded into a token.
       const chunk = insertedChunk(this.typed[1], text);
       const lines = chunk ? foldable(chunk.text) : 0;
       if (lines) {
-        this.pasteSeq += 1;
-        this.pastes.set(this.pasteSeq, chunk.text);
-        this.savePastes();
-        const token = pasteToken(this.pasteSeq, lines);
+        const token = this.fold(chunk.text, lines);
         const next =
           text.slice(0, chunk.at) + token + text.slice(chunk.at + chunk.text.length);
-        return this.setText(next, cx, chunk.at + token.length);
+        const at = chunk.at + token.length;
+        // (One change of the person's for the count of pastes: the paste, as its token.)
+        const held = this.pastesNow(next, true);
+        return this.place(held, cx, shifted(next, held, at));
       }
+      // What the change did to the box's pastes: a token that went takes its paste
+      // along, one that came is words (`pastesNow`).
+      const held = this.pastesNow(text, true);
+      if (held !== text)
+        return this.place(held, cx, shifted(text, held, this.input.selected_range()?.start));
       this.typed = [this.typed[1], text];
     }
     this.draftDirty = true; // saved by the pane's clock, not at every key
@@ -498,7 +603,9 @@ export class Composer {
   }
 
   // The draft, kept for the next time the pane opens. Called by the pane's clock.
+  // (Which also lets go of what a deletion took out of the box a minute ago: `pastesNow`.)
   saveDraft() {
+    if (this.limbo && Date.now() - this.limbo.at >= LIMBO_MS) this.limbo = null;
     if (!this.draftDirty || checking()) return;
     this.draftDirty = false;
     this.keeps.draft.set(this.input.value());
@@ -511,7 +618,16 @@ export class Composer {
     else this.keeps.pastes.remove();
   }
 
+  // A text the pane puts in the box, whatever it is from (the person's own words coming
+  // back, an earlier prompt, a suggestion, a quote): the box's pastes are counted for
+  // it, and a "[Pasted text #N …]" it brings is words (`pastesNow`).
   setText(text, cx, cursor) {
+    const held = this.pastesNow(text, false);
+    this.place(held, cx, shifted(text, held, cursor));
+  }
+
+  // The box's text and cursor, set: no count of the pastes (its callers have made it).
+  place(text, cx, cursor) {
     this.typed = [text, text];
     this.input.set_value(text);
     const at = cursor ?? text.length;
@@ -534,6 +650,10 @@ export class Composer {
   put(range, text, cx) {
     const now = this.input.value();
     const next = now.slice(0, range.start) + text + now.slice(range.end);
+    // (A token in it that is the same as one of the box's own: that one is renumbered,
+    // which is no single step of the undo. Seldom enough to go without one.)
+    const held = this.pastesNow(next, false);
+    if (held !== next) return this.place(held, cx, shifted(next, held, range.start + text.length));
     this.typed = [next, next];
     this.input.set_selected_range(range);
     this.input.replace(text);
@@ -865,6 +985,8 @@ export class Composer {
     const text = at === null ? '' : this.recalled(list[at]);
     const paste = this.pasteSeq > folded ? this.pasteSeq : null;
     this.past = at === null ? null : { at, text, paste };
+    // (An earlier prompt's own "[Pasted text #N …]" is words: `pastesNow`.)
+    this.pastesNow(text, false);
     this.typed = [text, text];
     this.input.set_value(text);
     this.input.set_selected_range({ start: text.length, end: text.length });
@@ -1218,6 +1340,13 @@ export class Composer {
       }
     }
     let text = messageOnEnter(now, this.typed);
+    // The Enter's own line break is no deletion: where it fell inside a token, the token
+    // is whole again without it, and its paste with it (the undo of that change).
+    if (text !== now) {
+      const whole = withoutEnter(now, before);
+      this.pastesNow(whole, true);
+      this.counted = whole;
+    }
     const s = this.slash(text);
     if (s && s.pick >= 0) {
       const picked = s.items[s.pick];
@@ -1236,6 +1365,19 @@ export class Composer {
       return;
     }
     const typed = text;
+    // A "[Pasted text #N …]" with no paste behind it would go as those words, where the
+    // person may take it for the text he pasted (an undo brought the token back after
+    // its paste was gone; an earlier prompt held one). Said once: Enter again sends the
+    // words as they stand.
+    const dead = deadTokens(typed, this.pastes);
+    if (dead.length && this.deadSaid !== typed) {
+      this.deadSaid = typed;
+      this.setText(typed, cx);
+      this.error = `"${dead[0].token}" is only these words: the text that was pasted is not in the box. Paste it again, or press Enter once more to send the words as they stand.`;
+      cx.notify();
+      return;
+    }
+    this.deadSaid = null;
     // What was folded away when it was pasted goes out in full. What the words are (a
     // shell line, a command, words for Claude) is asked of them as they were typed, as
     // the box shows them: a pasted log that begins with "!" stood there as a token, with
@@ -1358,6 +1500,7 @@ export class Composer {
       if (text.trim()) this.wentAs(text, true);
     } catch (e) {
       this.files = [...files, ...this.files];
+      this.numberPast([text]);
       const back = this.asMessage(text, typed, files.length > 0);
       this.setText(this.text() ? `${back}\n${this.text()}` : back, cx);
       // The draft at once, not at the clock's next second: nothing else holds the words.
@@ -1400,7 +1543,11 @@ export class Composer {
   // what was typed since. The kept draft at once: nothing else holds them.
   giveBack({ text, pastes }, cx) {
     // (A paste folded since has a later number: `clearText` leaves the count as it is.)
-    for (const [n, whole] of pastes) if (!this.pastes.has(n)) this.pastes.set(n, whole);
+    for (const [n, whole] of pastes) {
+      if (this.pastes.has(n)) continue;
+      this.pastes.set(n, whole);
+      this.fresh.add(n); // (its token comes with the text below)
+    }
     this.savePastes();
     const now = this.text();
     this.setText(now ? `${text}\n${now}` : text, cx);
@@ -1438,6 +1585,7 @@ export class Composer {
         for (const there of r.files ?? []) this.reattach({ there, picture: false });
       }
       if (texts.length) {
+        this.numberPast(texts);
         this.setText(
           [...shown.map(([text, files]) => this.asMessage(text, null, files)), ...(had ? [had] : [])].join('\n'),
           cx

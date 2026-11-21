@@ -780,6 +780,9 @@ function stillRuns(said) {
     return true;
   }
 }
+// Whether an `hc run` failed because a terminal has the name already.
+const nameTaken = said => said.code !== 0 && /name|taken|exists|unique/i.test(said.stderr + said.stdout);
+
 // The same answer in one word, for a name that is taken while its slot says "no daemon"
 // (`launch`): 'exited' (the terminal is there and its command has ended), 'gone' (no
 // terminal has the name any more: `hc get` exits 3 then, see LOG.md), and 'runs' for
@@ -1505,7 +1508,7 @@ export class Session extends Deadlines {
       'hc run',
       said => said.code === 0
     );
-    if (result.code !== 0 && /name|taken|exists|unique/i.test(result.stderr + result.stdout)) {
+    if (nameTaken(result)) {
       // The name is taken. By a daemon that lives (another call started it a moment
       // ago): it is left alone, and that is a start. Not one that says it is ending
       // (`stopping`, in the slot's state): it holds the slot for its last moments, and
@@ -1556,6 +1559,17 @@ export class Session extends Deadlines {
         await this.guard(hc(['rm', '--json', address]), 20000, 'hc rm').catch(() => null);
       }
       result = await this.guard(hc(args), 40000, 'hc run');
+      // The name no terminal had is taken once more: another start of the slot put its
+      // terminal there in between (the other pane, after an install). That is a
+      // terminal whose command runs: its daemon is waited for as above, and one that
+      // holds the slot is a start. (This run failing was the start failing: "Not sent:
+      // could not start the conversation's terminal", with a daemon standing.)
+      for (let asked = 0; under === 'gone' && nameTaken(result); asked += 1) {
+        const status = await this.status();
+        if (status.alive && !status.meta?.stopping) return;
+        if (asked >= UNHELD_TRIES) break;
+        await this.nap(1000);
+      }
     }
     if (result.code !== 0) {
       const said = (result.stderr || result.stdout).trim();

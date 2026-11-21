@@ -96,6 +96,9 @@ const REMAKE_EVERY = 5000; // from one stand-in made anew (its new block written
 const REMAKE_LONGEST = 20000; // …and from its end, where the new one is not made (its machine went away, its pane closed)
 let remakeAt = 0; // when the next one may be ended (see remake)
 let remaking = null; // the Agent whose stand-in was ended and whose new one has no block yet
+const SWEEP_EVERY = 20000; // how often stand-ins whose native pane is gone are looked for
+let othersAt = 0; // when those of machines no copy of this app holds a pane on are next looked for (see sweepOthers)
+let othersFailed = 0; // how often in a row such a machine's document was not read
 // What fails is told in /status ("Herdr agent: not listed: …"), in the screen's words:
 // there the stand-in is the terminal that stands for this pane.
 const ITS_TERMINAL = 'the terminal that stands for this pane';
@@ -107,6 +110,8 @@ const UNEXPECTED = 'the tab is not in the layout document as expected';
 export function forgetAll() {
   remakeAt = 0;
   remaking = null;
+  othersAt = 0;
+  othersFailed = 0;
   copies.clear();
   absentAnew();
   forgetSwitch();
@@ -236,8 +241,8 @@ export class Agent {
     this.settleAt = 0; // when that order is looked into once more
     this.absentAt = 0; // when panes that do not run are next looked for (agentabsent.js)
     this.retired = false; // not wanted, and what stood for it was ended
-    this.remade = false; // this copy ended a stand-in it found, to make it anew: once (see outdated)
-    this.notOwn = null; // a name the pane took for its own that no layout has as a pane of its conversation (see own)
+    this.remade = new Set(); // the panes whose stand-in this copy ended to make it anew: once each (see outdated)
+    this.notOwn = null; // a name the pane took for its own that no layout has as a pane of its conversation, or that a copy of another conversation holds (see own, disowns)
     this.awaited = null; // such a name that was in no layout at one look: looked for once more (see locate)
     this.yielded = new WeakSet(); // the copies this one made let go of its own pane, once each (see reclaim)
     this.closed = false;
@@ -473,7 +478,8 @@ export class Agent {
 
   // The pane's own name as the app has it, where the pane itself knows it: a press in
   // it told it (keyboard.js `pressed`: a pane is told its name no other way). Not a name
-  // that no layout had as a pane of this conversation when it was looked for (locate).
+  // that no layout had as a pane of this conversation when it was looked for (locate),
+  // nor one whose pane a copy of another conversation holds (disowns).
   get own() {
     const name = this.view.keyboard?.paneId ?? null;
     return name && name !== this.notOwn ? name : null;
@@ -550,6 +556,29 @@ export class Agent {
     return null;
   }
 
+  // True for a copy of the mod that runs this pane's conversation (a second pane of
+  // it, a second window on this one). What a pane knows of itself by its name alone
+  // counts among those only: a press names the pane the app has in front a moment
+  // later (keyboard.js `pressed`), and where the focus moved in that moment the name
+  // is another pane's, of any conversation.
+  kin(copy) {
+    return copy.view.slot === this.view.slot;
+  }
+
+  // True where the name this pane took for its own is a pane of another conversation:
+  // a copy of that conversation holds it (`other`: holder(own)), and it came by it
+  // through its own conversation's props in a layout (findOwn and findIn both ask
+  // them). The name is not gone by again, as where a layout said so (locate): that
+  // copy is not made to let go for it, and this one keeps what it holds. (It did
+  // both: the other pane's only copy looked again, and handed no keyboard on from
+  // its stand-in for as long as this one "knew the pane for its own", which is until
+  // its next look: its log being read, a failure's five minutes.)
+  disowns(other) {
+    if (!other || this.kin(other)) return false;
+    this.notOwn = this.own;
+    return true;
+  }
+
   // What this copy took for its pane is another copy's (see findIn), or not its own by
   // what the pane has learned since (misplaced), or gone (left): it lets go of the pane
   // and of what stands for it, and looks for its own at the next look.
@@ -572,6 +601,7 @@ export class Agent {
   giveBack() {
     const own = this.own;
     const other = own ? this.holder(own) : null;
+    if (this.disowns(other)) return;
     const theirs = Boolean(other) && other.own !== own;
     if (theirs && other.busy) return;
     this.letGo();
@@ -589,6 +619,7 @@ export class Agent {
   reclaim() {
     const own = this.own;
     const other = own ? this.holder(own) : null;
+    if (this.disowns(other)) return;
     if (!other || other.own === own || other.busy) return;
     if (this.yielded.has(other)) return;
     this.yielded.add(other);
@@ -597,9 +628,17 @@ export class Agent {
 
   // True where the pane of another copy that runs knows that name for its own: that
   // copy's, whether it holds it yet or not (it may not have looked since it let go).
+  // A copy of this conversation: a name another conversation's copy goes by is not a
+  // pane of this one's to leave alone (see kin).
   anothersOwn(name) {
     for (const copy of copies)
-      if (copy !== this && !copy.closed && copy.own === name) return true;
+      if (
+        copy !== this &&
+        !copy.closed &&
+        copy.own === name &&
+        this.kin(copy)
+      )
+        return true;
     return false;
   }
 
@@ -716,8 +755,12 @@ export class Agent {
   // replace what they find once each and then keep what is there; and labels that
   // cannot be read cost one stand-in, not one at every look. A pane that has no
   // conversation name yet replaces nothing for its name.
+  // Once for the pane the copy holds, not once in the copy's life: of two panes of one
+  // conversation a copy may take the other's first (findIn), and be made to let go of
+  // it after (reclaim, giveBack). It had spent its one time there, and kept the old
+  // make on its own pane until the mod was next loaded anew.
   outdated(found) {
-    if (this.remade) return false;
+    if (this.remade.has(this.paneId)) return false;
     const slot = this.view.slot;
     return found.make < MAKE || (Boolean(slot) && found.slot !== slot);
   }
@@ -740,7 +783,7 @@ export class Agent {
     }
     remakeAt = now + REMAKE_LONGEST;
     remaking = this;
-    this.remade = true;
+    this.remade.add(this.paneId);
     this.address = null;
     this.seen = false;
     this.told = null;
@@ -1047,7 +1090,8 @@ export class Agent {
   // True where the list of a layout the app reads has not this pane itself: looked
   // into by `left`.
   sweep(all) {
-    this.sweepAt = Date.now() + 20000;
+    this.sweepAt = Date.now() + SWEEP_EVERY;
+    this.sweepOthers(all);
     const { machine } = this.at;
     // A layout the app cannot read now leaves its list of panes as it last was: a pane
     // another window made since is not in it, and its stand-in is no orphan.
@@ -1080,6 +1124,69 @@ export class Agent {
     for (const left of orphans(mine, standIns({ machine })))
       if (left !== this.address) void this.end(left);
     return false;
+  }
+
+  // Stand-ins of a machine on which no copy of this app holds a pane are in nobody's
+  // sweep: the only native pane of a remote space closed while its tab was not shown
+  // since the app started (no copy of its own), or its copy's kill did not land in the
+  // closing pane's quarter second, and Herdr kept an agent with its last state for a
+  // pane that is gone, until some native pane ran on that machine again. So a copy on
+  // another machine looks for them: once for all the copies that run, by the app's
+  // lists alone, and only in a layout the app reads. (A machine a copy holds a pane on
+  // is that copy's: it judges by a list that has its own pane.) What the lists call an
+  // orphan is then asked of that machine's document: see endOrphans.
+  sweepOthers(all) {
+    const now = Date.now();
+    if (now < othersAt) return;
+    othersAt = now + SWEEP_EVERY;
+    const held = new Set();
+    for (const copy of copies)
+      if (!copy.closed && copy.at) held.add(copy.at.machine);
+    const theirs = new Map(); // machine → its stand-ins, as listed
+    for (const s of standIns()) {
+      if (held.has(s.machine) || layoutOf(s.machine) !== 'ready') continue;
+      theirs.set(s.machine, [...(theirs.get(s.machine) ?? []), s]);
+    }
+    for (const [machine, listed] of theirs) {
+      const mine = all
+        .filter(p => p.mod === MOD && machineOf(p.pane) === machine)
+        .map(p => p.pane);
+      const left = new Set(orphans(mine, listed));
+      if (!left.size) continue;
+      // Beside the pane's own work, and no failure of its own: a machine that reads
+      // ready and does not answer is asked ever more rarely.
+      this.endOrphans(machine, listed.filter(s => left.has(s.address))).then(
+        () => {
+          othersFailed = 0;
+        },
+        () => {
+          othersFailed += 1;
+          othersAt = Math.max(othersAt, backoff(SWEEP_EVERY, othersFailed));
+        }
+      );
+    }
+  }
+
+  // Ends stand-ins of another machine whose native pane the app does not list
+  // (`left`: [{ address, pane }], see sweepOthers). This copy has no pane of its own
+  // in that list to say the list is whole, so the machine's document is asked first:
+  // a pane that is in it lives (another window made it a moment ago, and the app's
+  // list comes after), and what stands for it stays. And the app's lists once more
+  // after that read: a layout it stopped reading, a pane listed since, an address that
+  // is no longer that pane's stand-in (ended meanwhile, and whatever has the address
+  // now is not ended by it).
+  async endOrphans(machine, left) {
+    const doc = await this.core('doc.get', { name: DOC, on: machine });
+    if (this.closed || layoutOf(machine) !== 'ready') return;
+    const all = panes();
+    const now = standIns({ machine });
+    for (const s of left) {
+      if (paneAt(doc.value, MOD, s.pane)) continue;
+      const name = named(machine, s.pane);
+      if (all.some(p => p.mod === MOD && p.pane === name)) continue;
+      if (!now.some(t => t.address === s.address && t.pane === s.pane)) continue;
+      void this.end(s.address);
+    }
   }
 
   // The app lists no such pane any more, and this copy lives: the pane it took was not
@@ -1275,7 +1382,11 @@ export class Agent {
       this.gone = Promise.resolve(false);
       return this.gone;
     }
-    const pane = this.paneId ?? mine[0]?.pane ?? null;
+    // What is answered goes by the pane this copy holds, and a copy that holds none
+    // answers false: only an attach that comes back with a stand-in acts on it
+    // (leave), and that is past the look that set the pane. (It went by the first
+    // stand-in of the conversation otherwise: with two panes, the other pane's.)
+    const pane = this.paneId;
     const ended = new Set(); // the stand-ins whose end was asked for
     this.gone = leftLooks(cx, () => {
       const listed = new Set(panes().map(p => p.pane));

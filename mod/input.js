@@ -581,16 +581,15 @@ export function deadTokens(text, pastes) {
 // long as it goes, and the end has the rest; `fromEnd`: the end first.
 export function changedSpan(before, now, fromEnd = false) {
   const most = Math.min(before.length, now.length);
-  const same = (n, at) => {
-    let i = 0;
-    while (i < most - n && before[at(before, i)] === now[at(now, i)]) i += 1;
-    return i;
-  };
-  const front = (_text, i) => i;
-  const back = (text, i) => text.length - 1 - i;
-  const first = fromEnd ? 0 : same(0, front);
-  const tail = same(first, back);
-  const head = fromEnd ? same(tail, front) : first;
+  // (Plain loops over the code units: this is asked at every key of a box that holds a
+  // paste or a message's copy. Through a function per character it was most of a key.)
+  const b = before.length - 1;
+  const n = now.length - 1;
+  let head = 0;
+  let tail = 0;
+  if (!fromEnd) while (head < most && before.charCodeAt(head) === now.charCodeAt(head)) head += 1;
+  while (tail < most - head && before.charCodeAt(b - tail) === now.charCodeAt(n - tail)) tail += 1;
+  if (fromEnd) while (head < most - tail && before.charCodeAt(head) === now.charCodeAt(head)) head += 1;
   return {
     head,
     tail,

@@ -2179,29 +2179,98 @@ def kept_from_claude(settings=None):
     return out
 
 
-def with_denial(args, cwd):
+# Claude Code's own table of the flags that take the word behind them, whatever it is
+# (2.1.328, read from the program's text: the scan by which it finds `--settings` before
+# anything else is read, `eagerParseCliFlag`). (Its two other tables, of the flags that take
+# more words or may take one, pass only words that begin with no "-": none of them is
+# `--settings` or `--`, so they change nothing here. The tests hold this against all three.)
+TAKES_ONE = frozenset((
+    "--prefill --prefill-b64 --deep-link-repo --deep-link-last-fetch --deep-link-cwd-b64 --handle-uri --settings "
+    "--managed-settings --initialize-fields --setting-sources --client-data-url --watch-artifact "
+    "--watch-artifact-no-autoreact --team-name --agent-id --agent-name --agent-color --parent-session-id "
+    "--lead-verify-key --agent-type --model --agent --routine --effort --fast-mode --permission-mode "
+    "--inherit-permission-mode --proactivity --debug-file --system-prompt --system-prompt-file "
+    "--append-system-prompt --append-system-prompt-file --system-prompt-snapshot --append-subagent-system-prompt "
+    "--append-subagent-system-prompt-file --plan-mode-instructions --permission-prompt-tool --permission-prompts "
+    "--json-schema --fallback-model --advisor --agents --name -n --allowedTools --allowed-tools --disallowedTools "
+    "--disallowed-tools --tools --add-dir --mcp-config --betas --file --channels "
+    "--dangerously-load-development-channels --plugin-dir --plugin-dir-no-mcp --plugin-url "
+    "--remote-control-session-name-prefix --exec -m --sdk-url --thinking --thinking-display --max-thinking-tokens "
+    "--max-turns --max-budget-usd --task-budget --autocompact --rewind-files --resume-session-at "
+    "--resume-drops-turn --workload --output-format --input-format --teammate-mode --messaging-socket-path "
+    "--session-id --environment --pool --ref --on-branch --correlation-id --metadata --forward-home-settings "
+    "--project-config-root --attach-serve --runner-declares --session-began-as-copy"
+).split())
+
+
+def settings_named(args):
+    """Where a command line names settings, as Claude Code finds them (see TAKES_ONE):
+    the place of each `--settings=…` and of each `--settings` that has a word behind
+    it, up to a lone `--`, and not where the word is what the flag before it takes
+    (`--append-system-prompt --settings`: a prompt of that one word). Claude Code reads
+    the last of them, alone."""
+    found = []
+    n = 0
+    while n < len(args):
+        word = args[n]
+        if word == "--":
+            break
+        if word.startswith("--settings="):
+            found.append(n)
+        elif word == "--settings" and n + 1 < len(args):
+            found.append(n)
+            n += 1
+        elif word in TAKES_ONE:
+            n += 1
+        n += 1
+    return found
+
+
+def not_kept_out(what):
+    """What the pane is told where Claude Code runs without the daemon's denial."""
+    return ("%s, so Claude Code was given your settings as they are. Nothing keeps Claude Code from writing in my-claude's own "
+            "folder (%s) while that is so." % (what, STATE))
+
+
+def with_denial(args, cwd, kept_in):
     """A conversation's own arguments with `--settings` among them saying what
-    kept_from_claude says: added where the person named no settings; put into his own
-    where he did (inline, or a file: Claude Code takes one `--settings`). Settings the
-    daemon cannot read as Claude Code will are left as he gave them, alone: put aside
-    for the daemon's, his own denials would be gone."""
-    at = [n for n, word in enumerate(args) if word.startswith("--settings=") or (word == "--settings" and n + 1 < len(args))]
+    kept_from_claude says, and what the pane is to be told where they could not be
+    made to (None otherwise). Claude Code takes one `--settings`, the last (see
+    settings_named). Where the person named none, the daemon's own stands before his
+    arguments: behind them it was the word a flag of his without one took, or stood
+    past his `--`. Where he named some, the denial is put into his own and they are
+    written to the file `kept_in` (the slot's own, for him alone to read, where Claude
+    Code may not write), named in place of his: put inline, a file's whole content,
+    an `env` token or an `apiKeyHelper` in it, stood on Claude Code's command line for
+    every user of the machine to read, and in the log at every start. Settings the
+    daemon cannot read as one object are left as he gave them, alone, and that is
+    said: put aside for the daemon's, his own denials would be gone. (A file with
+    nothing in it holds none of his: the denial alone is written for it.)"""
+    at = settings_named(args)
     if not at:
-        return args + ["--settings", json.dumps(kept_from_claude())]
+        return ["--settings", json.dumps(kept_from_claude())] + args, None
     n = at[-1]
     value = args[n + 1] if args[n] == "--settings" else args[n][len("--settings="):]
+    # (Inline or a file: told apart as Claude Code tells them.)
+    inline = value.strip().startswith("{") and value.strip().endswith("}")
     try:
-        if value.lstrip().startswith("{"):
+        if inline:
             own = json.loads(value)
         else:
             with open(os.path.join(cwd, os.path.expanduser(value)), encoding="utf-8-sig") as f:
-                own = json.load(f)
+                text = f.read()
+            own = json.loads(text) if text.strip() else {}
     except (OSError, ValueError):
         own = None
     if not isinstance(own, dict):
-        return args
-    packed = json.dumps(kept_from_claude(own))
-    return args[:n] + (["--settings", packed] + args[n + 2:] if args[n] == "--settings" else ["--settings=" + packed] + args[n + 1:])
+        return args, not_kept_out("The settings given with --settings could not be read here" if inline
+                                  else "The settings file %s could not be read here" % value)
+    try:
+        with opened_new(kept_in) as f:
+            json.dump(kept_from_claude(own), f)
+    except OSError as e:
+        return args, not_kept_out("my-claude could not write its copy of your settings (%s)" % e)
+    return args[:n] + (["--settings", kept_in] + args[n + 2:] if args[n] == "--settings" else ["--settings=" + kept_in] + args[n + 1:]), None
 
 
 def pane_daemon(args):
@@ -4277,8 +4346,8 @@ class Daemon:
                 argv += [flag, str(o[key])]
         for extra in o.get("add_dirs") or []:
             argv += ["--add-dir", extra]
-        argv += with_denial([str(a) for a in (o.get("args") or [])], self.cwd)
-        return argv
+        own, self.undenied = with_denial([str(a) for a in (o.get("args") or [])], self.cwd, os.path.join(self.dir, "settings.json"))
+        return argv + own
 
     def launch(self, argv, env):
         """Claude Code's process, in the session's folder. (The tests start a stand-in here.)"""
@@ -4400,6 +4469,10 @@ class Daemon:
             return False
         self.note("spawn", argv=argv[1:], cwd=self.cwd, resume=resume, claude=argv[0], env_from=self.env_from,
                   model=self.opts.get("model"), home=os.path.expanduser("~"))
+        if self.undenied and self.undenied not in self.said_undenied:
+            # Once for a daemon: every wake and every /clear is a start.
+            self.said_undenied.add(self.undenied)
+            self.note("error", text=self.undenied)
         self.say("starting claude%s in %s" % (" (resume %s)" % resume if resume else "", self.cwd))
         try:
             self.proc = self.launch(argv, env)

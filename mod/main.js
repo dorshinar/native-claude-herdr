@@ -1512,9 +1512,9 @@ export default class MyClaude extends View {
 
   // One of the pane's own slash commands (commands.js), by its name or an alias.
   // `person`: the person ran it himself, from the box (see `say`).
-  async runLocal(name, args, cx, { person = false, was = null } = {}) {
+  async runLocal(name, args, cx, { person = false } = {}) {
     this.error = null;
-    await commandNamed(name)?.run(this, args ?? '', cx, { person, was });
+    await commandNamed(name)?.run(this, args ?? '', cx, { person });
     cx.notify();
   }
 

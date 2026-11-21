@@ -291,12 +291,27 @@ test('reads: with nothing given it is the text alone, and anything but a string 
 });
 
 test('the box shows a shell line exactly where the words begin as one (input.js `modeOf`)', () => {
-  for (const [what, typed] of TABLE)
-    assert.equal(
-      modeOf(typed) === 'bash',
-      reads(typed).begins === 'shell',
-      what
-    );
+  // (Each held against the rule itself, the first character: `reads` asks `modeOf`,
+  // and compared with each other the two agreed whatever `modeOf` answered.)
+  const texts = [
+    ...TABLE.map(row => row[1]),
+    '!',
+    '! ls',
+    '!\nls',
+    ' !ls',
+    '\n!ls',
+    '\t!ls',
+    'a!ls',
+    '/!ls',
+    '¡ls',
+    '',
+  ];
+  assert.ok(texts.filter(text => text[0] === '!').length >= 4);
+  for (const text of texts) {
+    const what = JSON.stringify(text.slice(0, 40));
+    assert.equal(modeOf(text) === 'bash', text[0] === '!', what);
+    assert.equal(reads(text).begins === 'shell', text[0] === '!', what);
+  }
 });
 
 test('the predicates are that one answer, asked', () => {

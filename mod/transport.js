@@ -938,7 +938,7 @@ export class Session extends Deadlines {
     this.outbox = []; // messages typed here that the log has not echoed yet
     // The last message whose send got no answer ("Not sent"; a "!" line, "Not run"): sent
     // again as typed, it is the same one (`sendsAs`). Read as `unsent`; written by `arm`,
-    // and let go of by `unsent` and `cameThrough`: all three here, and nobody else.
+    // and let go of by `unsent`, `cameThrough` and `sentNow`: all four here, and nobody else.
     this.armed = null;
     // What the log gave back to this pane's box, by uuid (a Stop took the message while
     // it waited; Claude Code dropped or refused it): the daemon hands none of them to
@@ -1927,9 +1927,17 @@ export class Session extends Deadlines {
 
   // A send got no answer: remembered, so that the same words sent again are the same
   // message (`sendsAs`). Also for a message a pane before this one left on its way
-  // (composer.js `takeLeft`). With null: the send got its answer, nothing is unsent.
+  // (composer.js `takeLeft`).
   arm(message) {
     this.armed = message;
+  }
+
+  // A send got its answer: that message is unsent no longer. That one only: another
+  // may be on its way beside it, and its answer says nothing of a message that got none
+  // a moment before (let go by any answer, that one went out under a new name when it
+  // was sent again, and Claude ran it twice).
+  sentNow(uuid) {
+    if (this.armed?.uuid === uuid) this.armed = null;
   }
 
   // The message whose send got no answer, once the log shows that it arrived all the
@@ -2098,7 +2106,7 @@ export class Session extends Deadlines {
       this.arm({ uuid, text, images: [], files: [] });
       throw e;
     }
-    this.arm(null);
+    this.sentNow(uuid);
   }
 
   // An outbox entry on its way to the daemon: its uuid once the daemon has it.
@@ -2124,7 +2132,7 @@ export class Session extends Deadlines {
       this.arm({ uuid, text, images: entry.images, files: entry.files });
       throw e;
     }
-    this.arm(null);
+    this.sentNow(uuid);
     return uuid;
   }
 

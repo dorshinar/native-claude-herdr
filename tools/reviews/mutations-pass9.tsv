@@ -1,0 +1,193 @@
+id	file	function	break	test file run	caught	elsewhere (the whole node suite, or the older python file named)	note
+s01	mod/store.js	lifecycle (run.presumed)	`started` no longer clears run.presumed	test/came17-presumed.test.mjs,test/main9-rows.test.mjs	yes		
+s02	mod/store.js	system session_state_changed (run.presumed)	`running` no longer clears run.presumed	test/came17-presumed.test.mjs,test/main9-rows.test.mjs	yes		
+s03	mod/store.js	end (run.presumed)	end() no longer clears run.presumed	test/came17-presumed.test.mjs,test/main9-rows.test.mjs	yes		
+s04	mod/store.js	lifecycle (run.presumed)	the own message still 'sending' no longer holds the run (!onItsWay dropped)	test/came17-presumed.test.mjs,test/main9-rows.test.mjs	yes by test/main9-rows.test.mjs		
+s05	mod/store.js	lifecycle (run.presumed)	a word of a message that is not here ends the run (stood dropped)	test/came17-presumed.test.mjs,test/main9-rows.test.mjs	no	whole node suite: no	nearly without effect: `presumed`, the empty queue and `onItsWay` already hold it in every state the log can make (see the weak test main9-rows:89)
+s06	mod/store.js	lifecycle (run.presumed)	the run ends though more waits (!queue.length dropped)	test/came17-presumed.test.mjs,test/main9-rows.test.mjs	yes by test/main9-rows.test.mjs		
+s07	mod/store.js	lifecycle (run.presumed)	the run ends with no presumption (presumed dropped)	test/came17-presumed.test.mjs,test/main9-rows.test.mjs	yes		
+s08	mod/store.js	result (run.presumed)	a turn's end with a message waiting no longer sets BEHIND	test/came17-presumed.test.mjs,test/main9-rows.test.mjs	yes		
+s09	mod/store.js	fromPane (run.presumed)	a message the pane begins a run for is not named in presumed	test/came17-presumed.test.mjs,test/main9-rows.test.mjs	yes		
+s10	mod/store.js	lifecycle (run.presumed)	onItsWay also asked of BEHIND's row with the wrong word ('waiting' for 'sending')	test/came17-presumed.test.mjs,test/main9-rows.test.mjs	yes by test/main9-rows.test.mjs		
+s11	mod/store.js	WITHDRAWN	'discarded' out of WITHDRAWN	test/came17-presumed.test.mjs,test/main9-rows.test.mjs,test/main9-taken.test.mjs,test/came17-came.test.mjs	no	whole node suite: yes	
+s12	mod/store.js	WITHDRAWN	'refused' into WITHDRAWN (a refused row is taken back / sent again)	test/main9-taken.test.mjs,test/main9-rows.test.mjs,test/came17-presumed.test.mjs,test/came17-came.test.mjs	no	whole node suite: yes	
+s13	mod/store.js	takenBack	a row that may have run is taken out too (maybeRan dropped)	test/main9-taken.test.mjs,test/came17-came.test.mjs,test/main9-rows.test.mjs	yes by test/came17-came.test.mjs		
+s14	mod/store.js	takenBack	state.rev is not bumped	test/main9-rows.test.mjs,test/main9-taken.test.mjs	yes		
+s15	mod/store.js	takenBack / withCut	takenBack leaves the row's 'shown cut' line	test/main9-rows.test.mjs,test/main9-taken.test.mjs	no	whole node suite: no	
+s16	mod/store.js	sentAgain	a refused row stops the look upward (continue dropped)	test/main9-rows.test.mjs	yes		
+s17	mod/store.js	sentAgain	looks past a message that went (break -> continue)	test/main9-rows.test.mjs	yes		
+s18	mod/store.js	sentAgain	a row that may have run is taken out (maybeRan dropped)	test/main9-rows.test.mjs	yes		
+s19	mod/store.js	sentAgain	any withdrawn row goes, whatever its words (text compare dropped)	test/main9-rows.test.mjs	yes		
+s20	mod/store.js	sentAgain	pictures not compared	test/main9-rows.test.mjs	no	whole node suite: no	
+s21	mod/store.js	sentAgain	files not compared	test/main9-rows.test.mjs	yes		
+s22	mod/store.js	sentAgain / withCut	sentAgain leaves the row's 'shown cut' line	test/main9-rows.test.mjs	no	whole node suite: no	
+s23	mod/store.js	sentAgain	fromPane does not call sentAgain	test/main9-rows.test.mjs	yes		
+s24	mod/store.js	undelivered	a message that waited leaves no row	test/came17-presumed.test.mjs,test/main9-rows.test.mjs,test/main9-taken.test.mjs,test/came17-came.test.mjs	yes by test/main9-rows.test.mjs		
+s25	mod/store.js	undelivered	the row of one being sent does not carry maybeRan	test/came17-presumed.test.mjs,test/main9-rows.test.mjs,test/main9-taken.test.mjs,test/came17-came.test.mjs	yes by test/main9-rows.test.mjs		
+s26	mod/store.js	undelivered	the row that waited does not spread what giveBack wrote (no maybeRan/files on it)	test/came17-presumed.test.mjs,test/main9-rows.test.mjs,test/main9-taken.test.mjs,test/came17-came.test.mjs	yes by test/main9-rows.test.mjs		
+s27	mod/store.js	undelivered	a delivered row is marked not sent (delivered check dropped)	test/came17-presumed.test.mjs,test/main9-rows.test.mjs	no	whole node suite: yes	
+s28	mod/store.js	gone (9B1a)	the waiting ones before the one being sent	test/main9-rows.test.mjs	yes		
+s29	mod/store.js	undelivered	one being sent is given back twice (a second word gives it back again)	test/came17-presumed.test.mjs,test/main9-rows.test.mjs,test/came17-came.test.mjs	no	whole node suite: yes	
+s30	mod/store.js	withCut	the 'shown cut' line never goes (both callers)	test/main9-rows.test.mjs,test/main9-taken.test.mjs	no	whole node suite: no	the sum of s15 and s22
+t01	mod/transport.js	get unsent (came)	an armed message the log gave back stays unsent	test/main9-again.test.mjs,test/came17-came.test.mjs	yes		
+t02	mod/transport.js	takeReturned (came)	what the log gave back is not kept in `came`	test/main9-again.test.mjs,test/came17-came.test.mjs	yes		
+t03	mod/transport.js	takeReturned (came)	`came` forgets at once (200 -> 0)	test/main9-again.test.mjs,test/came17-came.test.mjs	yes		
+t04	mod/transport.js	cameThrough	answers every time, not once (armed kept)	test/came17-came.test.mjs	yes		
+t05	mod/transport.js	cameThrough	a 'Not sent' row counts as arrival	test/came17-came.test.mjs	no	whole node suite: yes	
+t06	mod/transport.js	cameThrough	a message waiting in the queue is no arrival	test/came17-came.test.mjs	yes		
+t07	mod/transport.js	inBox	the log's row is not taken back	test/came17-came.test.mjs,test/main9-taken.test.mjs	yes by test/main9-taken.test.mjs		
+t08	mod/transport.js	inBox	the failed outbox entry stays (the bubble beside the box)	test/came17-came.test.mjs	yes		
+t09	mod/transport.js	inBox	an entry that has not failed goes too (m.failed dropped)	test/came17-came.test.mjs	no	whole node suite: no	
+t10	mod/transport.js	inBox	only by uuid, never by the words	test/came17-came.test.mjs	yes		
+t11	mod/transport.js	inBox	with a uuid, every failed entry of the same words goes (by words always)	test/came17-came.test.mjs	no	whole node suite: no	
+t12	mod/transport.js	sendsAs	the same words with other pictures are the same message	test/came17-came.test.mjs,test/main9-again.test.mjs	no	whole node suite: yes	
+t13	mod/transport.js	sendsAs	the same words with other files are the same message	test/came17-came.test.mjs,test/main9-again.test.mjs	no	whole node suite: yes	
+t14	mod/transport.js	sendsAs	other words go under the unsent message's uuid	test/came17-came.test.mjs,test/main9-again.test.mjs	yes by test/main9-again.test.mjs		
+t15	mod/transport.js	hand / arm	a send that got its answer leaves the earlier one armed	test/came17-came.test.mjs,test/main9-again.test.mjs	no	whole node suite: yes	
+t16	mod/transport.js	hand / arm	a failed send is not armed	test/main9-again.test.mjs,test/came17-came.test.mjs	yes by test/came17-came.test.mjs		
+t17	mod/transport.js	shell / arm	a failed '!' line is not armed	test/came17-came.test.mjs,test/main9-again.test.mjs	no	whole node suite: yes	
+t18	mod/transport.js	shell / arm	a '!' line that ran leaves the earlier one armed	test/came17-came.test.mjs,test/main9-again.test.mjs	no	whole node suite: yes	
+t19	mod/transport.js	post	the try that failed stays in the outbox beside the new one	test/came17-came.test.mjs,test/main9-again.test.mjs	yes		
+t20	mod/transport.js	launch (UNHELD_TRIES)	UNHELD_TRIES 4 -> 0: the terminal ended at the first 'no daemon'	test/link16-taken.test.mjs	yes		
+t21	mod/transport.js	launch (UNHELD_TRIES)	UNHELD_TRIES 4 -> 3	test/link16-taken.test.mjs	yes		
+t22	mod/transport.js	launch (UNHELD_TRIES)	UNHELD_TRIES 4 -> 40: a dead terminal is never ended in time	test/link16-taken.test.mjs	yes		
+t23	mod/transport.js	launch (UNHELD_TRIES)	no nap between the askings	test/link16-taken.test.mjs	yes		
+t24	mod/transport.js	launch (UNHELD_TRIES)	the count starts again never: 'stopping' and 'no daemon' share one count	test/link16-taken.test.mjs	no	whole node suite: no	
+t25	mod/transport.js	ENSURE_CALL_MS	ENSURE_CALL_MS = ENSURE_MS (no way on top)	test/link16-within.test.mjs	yes		
+t26	mod/transport.js	ENSURE_CALL_MS	the exec's own limit is ENSURE_MS, only the guard has the way on top	test/link16-within.test.mjs	yes		
+t27	mod/transport.js	ENSURE_CALL_MS	the guard ends at ENSURE_MS + 6000	test/link16-within.test.mjs	yes		
+t28	mod/transport.js	ENSURE_CALL_MS	--within tells the far side the call's whole time	test/link16-within.test.mjs	yes		
+t29	mod/transport.js	ENSURE_CALL_MS	ENSURE_WAY_MS 15000 -> 4000 (under the 5 s Waits keeps)	test/link16-within.test.mjs	yes		
+t30	mod/transport.js	BOOT new	no O_NOFOLLOW	test/test_link16.py	no	whole node suite: no	
+t31	mod/transport.js	BOOT new	no O_EXCL	test/test_link16.py	no		
+t32	mod/transport.js	BOOT new	no unlink first	test/test_link16.py	yes		
+t33	mod/transport.js	BOOT new	the file is made 0644	test/test_link16.py	yes		
+t34	mod/transport.js	BOOT new	no O_EXCL and no O_NOFOLLOW (a plain create after the unlink)	test/test_link16.py	no	whole node suite: no	
+c01	mod/composer.js	pastesNow (cameEnd)	a change of the returned words leaves the mark	test/came17-came.test.mjs,test/main9-rows.test.mjs	yes		
+c02	mod/composer.js	pastesNow (cameEnd)	the mark is not shifted when tokens are renumbered	test/came17-came.test.mjs,test/main9-rows.test.mjs	no	whole node suite: no	
+c03	mod/composer.js	above (cameEnd)	the mark is never set	test/came17-came.test.mjs,test/main9-rows.test.mjs	yes		
+c04	mod/composer.js	above (cameEnd)	words that come back another way set the mark too	test/came17-came.test.mjs,test/main9-rows.test.mjs	yes		
+c05	mod/composer.js	above(items, cx, below)	the mark is not asked of the text the box holds now (stands dropped)	test/came17-came.test.mjs,test/main9-rows.test.mjs	no	whole node suite: no	
+c06	mod/composer.js	above(items, cx, below)	returned messages always go above (under = 0)	test/main9-rows.test.mjs,test/came17-came.test.mjs	yes		
+c07	mod/composer.js	above	the session is not told the box has the words (inBox not called)	test/came17-came.test.mjs,test/main9-taken.test.mjs	yes		
+c08	mod/composer.js	above (9C5)	a paste under way keeps its old landing place	test/main9-enter.test.mjs	yes		
+c09	mod/composer.js	withAbove (under)	the line break behind the kept head stays in the rest	test/main9-rows.test.mjs,test/came17-came.test.mjs	yes		
+c10	mod/composer.js	withAbove (under)	a place in the kept head moves with the rest	test/came17-came.test.mjs,test/main9-rows.test.mjs	yes		
+c11	mod/composer.js	withAbove (under)	the end of what was put in is always the text's end	test/came17-came.test.mjs,test/main9-rows.test.mjs	yes		
+c12	mod/composer.js	withAbove / pastesNow kept	pastesNow is told no head was kept	test/came17-came.test.mjs,test/main9-rows.test.mjs	no	whole node suite: yes	
+c13	mod/composer.js	withAbove (under)	a place just behind the head counts as in it (<= to <)	test/came17-came.test.mjs,test/main9-rows.test.mjs	yes		
+c14	mod/composer.js	submitText (reads dispatch)	a shell line is not carried out as one (goes on to Claude)	test/enter17-reads.test.mjs,test/main9-kept.test.mjs	no	whole node suite: yes	
+c15	mod/composer.js	submitText (reads dispatch)	every pane command keeps the words behind its name	test/enter17-reads.test.mjs,test/main9-kept.test.mjs	no	whole node suite: yes	
+c16	mod/composer.js	submitText (reads dispatch)	what stays is written out (the paste in full), not as typed	test/main9-kept.test.mjs,test/enter17-reads.test.mjs	yes		
+c17	mod/composer.js	submitText (reads dispatch)	the kept words are not saved as the draft at once	test/enter17-reads.test.mjs,test/main9-kept.test.mjs	yes		
+c18	mod/composer.js	submitText (reads dispatch)	a terminal-only screen is sent, not refused	test/enter17-reads.test.mjs	yes		
+c19	mod/composer.js	submitText (reads dispatch)	words go as written out, without reads' blank	test/enter17-reads.test.mjs,test/main9-kept.test.mjs	no	whole node suite: yes	
+c20	mod/composer.js	submitText (enter)	the send button has a line break taken out too (9C4)	test/main9-enter.test.mjs	yes		
+c21	mod/composer.js	submitText (enter)	the box's own Enter keeps its line break	test/main9-enter.test.mjs,test/enter17-reads.test.mjs	yes		
+c22	mod/composer.js	submit (enter)	after a paste under way the Enter's break is looked for again	test/main9-enter.test.mjs	no	whole node suite: no	
+c23	mod/composer.js	takeReturned	a command back in the empty box keeps its row (no uuid to above)	test/main9-taken.test.mjs	yes		
+c24	mod/composer.js	takeReturned	a message of files alone is not given to above	test/main9-taken.test.mjs	yes		
+c25	mod/composer.js	takeReturned	returned messages are not told as `below`	test/main9-rows.test.mjs,test/came17-came.test.mjs	yes		
+c26	mod/composer.js	plain	plain() does not say a file is attached	test/enter17-reads.test.mjs	yes		
+c27	mod/composer.js	submitText (reads dispatch)	reads is not told a file is attached	test/enter17-reads.test.mjs,test/main9-kept.test.mjs	yes		
+c28	mod/composer.js	submitText (reads dispatch)	reads is not given the words written out	test/enter17-reads.test.mjs,test/main9-kept.test.mjs	no	whole node suite: yes	
+r01	mod/commands.js	reads	'!ls' with a file is a shell line	test/enter17-reads.test.mjs	yes		
+r02	mod/commands.js	reads	a lone '!' is a shell line	test/enter17-reads.test.mjs	yes		
+r03	mod/commands.js	reads	a lone '!' begins nothing	test/enter17-reads.test.mjs	yes		
+r04	mod/commands.js	reads	a paste that begins with '/' goes without the blank	test/enter17-reads.test.mjs	yes		
+r05	mod/commands.js	reads	a pane command with a file attached runs here	test/enter17-reads.test.mjs	yes		
+r06	mod/commands.js	reads	a pane command's args are the token, not the paste written out	test/enter17-reads.test.mjs,test/main9-kept.test.mjs	yes		
+r07	mod/commands.js	reads	`rest` begins at the blank behind the name	test/enter17-reads.test.mjs,test/main9-kept.test.mjs	yes		
+r08	mod/commands.js	reads	a '/' typed with the name pasted behind it is a command	test/enter17-reads.test.mjs	yes		
+r09	mod/commands.js	reads	another name of a listed command is not known	test/enter17-reads.test.mjs	yes		
+r10	mod/commands.js	reads	a terminal-only name with a file is still a screen	test/enter17-reads.test.mjs	yes		
+r11	mod/commands.js	reads	a terminal-only name Claude Code lists is refused as a screen	test/enter17-reads.test.mjs	yes		
+r12	mod/commands.js	reads	a pane command with a file begins as 'claude'	test/enter17-reads.test.mjs	yes		
+r13	mod/commands.js	keeps	/plan no longer keeps	test/enter17-reads.test.mjs,test/main9-kept.test.mjs	yes		
+r14	mod/commands.js	keeps	/fork no longer keeps	test/enter17-reads.test.mjs,test/main9-kept.test.mjs	yes		
+r15	mod/commands.js	keeps	/background no longer keeps	test/enter17-reads.test.mjs,test/main9-kept.test.mjs	yes		
+r16	mod/commands.js	reads	the blank goes where the typed text begins with '/' too (!text.startsWith dropped)	test/enter17-reads.test.mjs	yes		
+k01	mod/input.js	keyword	only lower case is read	test/main9-keywords.test.mjs	no	whole node suite: no	
+k02	mod/input.js	unkeyed	the word is written back as it was (no hyphen)	test/main9-keywords.test.mjs	yes		
+k03	mod/input.js	keyword / unkeyed	'ultrareview' is no keyword	test/main9-keywords.test.mjs	yes		
+k04	mod/input.js	unkeyed	only the first one in a text is defused (no g)	test/main9-keywords.test.mjs	yes		
+k05	mod/composer.js	suggestion (keyword)	a suggested prompt with a keyword is offered	test/main9-keywords.test.mjs	yes		
+k06	mod/quote.js	unmention (unkeyed)	a quote keeps its keywords	test/main9-keywords.test.mjs	yes		
+a01	mod/agent.js	tick / giveBack	a misplaced copy never gives back from tick	test/agents16-keys.test.mjs,test/agents16-named.test.mjs	yes		
+a02	mod/agent.js	giveBack	lets go though the holder of its own pane is busy	test/agents16-keys.test.mjs	yes		
+a03	mod/agent.js	giveBack	the holder of its own pane is not let go	test/agents16-keys.test.mjs	yes		
+a04	mod/agent.js	giveBack	a holder that knows the pane for its own by name is let go too	test/agents16-keys.test.mjs	yes		
+a05	mod/agent.js	giveBack	only the other lets go, this copy keeps the pane	test/agents16-keys.test.mjs	yes		
+a06	mod/agent.js	anothersOwn	a closed copy still counts	test/agents16-keys.test.mjs,test/agents16-named.test.mjs	no	whole node suite: no	without effect: a closed copy has left `copies` (agent.js:1236)
+a07	mod/agent.js	anothersOwn	never true	test/agents16-keys.test.mjs,test/agents16-named.test.mjs	yes		
+a08	mod/agent.js	anothersOwn	this copy counts as another	test/agents16-keys.test.mjs,test/agents16-named.test.mjs	no	whole node suite: no	without effect: both callers ask only where this copy's `own` is null or another name
+a09	mod/agent.js	findOwn	a name in no document answers false (never awaited)	test/agents16-named.test.mjs	yes		
+a10	mod/agent.js	findOwn	another conversation's pane answers null (awaited)	test/agents16-named.test.mjs	yes		
+a11	mod/agent.js	findOwn	a pane in another tab answers null (awaited)	test/agents16-named.test.mjs	yes		
+a12	mod/agent.js	locate (awaited)	a missing name is awaited at every look, never dropped	test/agents16-named.test.mjs	yes		
+a13	mod/agent.js	locate (awaited)	a refused name is awaited one look too	test/agents16-named.test.mjs	yes		
+a14	mod/agent.js	locate (awaited)	the look that awaits goes on to findIn (no return null)	test/agents16-named.test.mjs	yes		
+a15	mod/agent.js	locate (notOwn)	a refused name is not remembered as not its own	test/agents16-named.test.mjs	yes		
+a16	mod/agent.js	findIn (anothersOwn)	findIn takes a pane another copy knows for its own	test/agents16-keys.test.mjs,test/agents16-named.test.mjs	yes		
+a17	mod/agentkeys.js	standsFor	a copy that knows no name takes another's own stand-in	test/agents16-keys.test.mjs	yes		
+a18	mod/agentkeys.js	standsFor	a copy that knows its name answers for any pane of the slot	test/agents16-keys.test.mjs	yes		
+a19	mod/agentkeys.js	standsFor	with an address, any terminal stands for the pane	test/agents16-keys.test.mjs	no	whole node suite: yes	
+a20	mod/agentkeys.js	standsFor	a copy that is not wanted still answers by leftovers	test/agents16-keys.test.mjs	no	whole node suite: no	
+m01	mod/main.js	leaves	the agent's pane before the pane's own name	test/agents16-leaves.test.mjs	yes		
+m02	mod/main.js	leaves	a pane that knows its name keeps its files while a stand-in of the slot is listed	test/agents16-leaves.test.mjs	yes		
+m03	mod/main.js	leaves	a nameless pane's files go though another pane of the slot is listed	test/agents16-leaves.test.mjs	yes		
+m04	mod/main.js	leaves	any stand-in of the slot keeps the files, listed pane or not	test/agents16-leaves.test.mjs	yes		
+m05	mod/main.js	leaves	with no pane known, the tab's other panes of the mod do not keep the files	test/agents16-leaves.test.mjs	no	whole node suite: yes	
+b01	mod/bridge.py	Most.add	the end is never trimmed (all of it kept)	test/test_main9.py	yes		
+b02	mod/bridge.py	Most.add	what is dropped is not counted	test/test_main9.py	yes		
+b03	mod/bridge.py	Most.text	the cut shows the end's first half, not its last	test/test_main9.py	yes		
+b04	mod/bridge.py	Most.text	the count names only the bytes dropped in memory	test/test_main9.py	yes		
+b05	mod/bridge.py	Most (SHELL_KEEPS)	16 MB of each end kept instead of 1 MB	test/test_main9.py	yes		
+b06	mod/bridge.py	Most.add	what filled the start is also put into the end	test/test_main9.py	yes		
+b07	mod/bridge.py	shell (Most)	'(stopped after …)' is added before the cut is made no more: the stderr asked whole	test/test_main9.py	no	test/test_daemon13.py: no	
+b08	mod/bridge.py	PATH_RULE	LS is no path rule	test/test_main9.py	no		
+b09	mod/bridge.py	PATH_RULE	a rule from the root (two slashes) is rooted again	test/test_main9.py	yes		
+b10	mod/bridge.py	rooted_at	written with one slash (from his folder's name, not the root)	test/test_main9.py	yes		
+b11	mod/bridge.py	rooted_at	only deny is rewritten (allow and ask stay)	test/test_main9.py	yes		
+b12	mod/bridge.py	rooted_at	a settings file in the root folder gets '//' before its rules	test/test_main9.py	yes		
+b13	mod/bridge.py	with_denial / rooted_at	his file's rules are not rooted in the daemon's copy	test/test_main9.py,test/test_daemon16.py	yes		
+b14	mod/bridge.py	with_denial	the daemon's own --settings stands behind his arguments	test/test_daemon16.py	yes		
+b15	mod/bridge.py	with_denial	the first --settings is taken, not the last	test/test_daemon16.py	no	test/test_daemon13.py: no	
+b16	mod/bridge.py	with_denial	an empty file cannot be read (no denial, the note)	test/test_daemon16.py	yes		
+b17	mod/bridge.py	with_denial	settings that are a list are put aside for the daemon's own	test/test_daemon16.py	yes		
+b18	mod/bridge.py	with_denial	the file written holds his settings without the denial	test/test_daemon16.py	yes		
+b19	mod/bridge.py	with_denial	the slot's settings file is opened with plain 'w'	test/test_daemon16.py	yes		
+b20	mod/bridge.py	with_denial	'--settings=x' is replaced as if it were two words (the next word dropped)	test/test_daemon16.py	no	test/test_daemon13.py: yes	
+b21	mod/bridge.py	with_denial	his own value stays behind the slot's file's name	test/test_daemon16.py	yes		
+b22	mod/bridge.py	with_denial	a file that begins with a byte order mark cannot be read	test/test_daemon16.py	yes		
+b23	mod/bridge.py	with_denial / not_kept_out	'[]' written out is named as a file	test/test_daemon16.py	yes		
+b24	mod/bridge.py	with_denial	a relative file is read from the daemon's folder, not the conversation's	test/test_daemon16.py	yes		
+b25	mod/bridge.py	with_denial	a write that fails is not said (the denial silently missing)	test/test_daemon16.py	no	test/test_daemon13.py: no	
+b26	mod/bridge.py	Daemon.start (not_kept_out)	the note is said at every start, not once	test/test_daemon16.py	yes		
+b27	mod/bridge.py	not_kept_out	the note does not name the folder	test/test_daemon16.py	yes		
+b28	mod/bridge.py	settings_named	a --settings past a lone -- is found	test/test_daemon16.py	yes		
+b29	mod/bridge.py	settings_named	a flag's own word is not skipped	test/test_daemon16.py	yes		
+b30	mod/bridge.py	settings_named	a dangling --settings at the end is found	test/test_daemon16.py	yes		
+b31	mod/bridge.py	settings_named	the word behind --settings is read as a flag again	test/test_daemon16.py	yes		
+b32	mod/bridge.py	TAKES_ONE	--model out of the table	test/test_daemon16.py	yes		
+b33	mod/bridge.py	own_program	the slot file's MY_CLAUDE_BIN and PATH are kept	test/test_daemon16.py	yes		
+b34	mod/bridge.py	own_program	the pane's own two names are not taken	test/test_daemon16.py	yes		
+b35	mod/bridge.py	own_program (NAMES_CLAUDE)	PATH is not one of the names	test/test_daemon16.py	yes		
+b36	mod/bridge.py	start_opts / own_program	start_opts answers the slot file's env as it is	test/test_daemon16.py	yes		
+b37	mod/bridge.py	started_with / own_program	a live daemon's /terminal start takes the slot file's env	test/test_daemon16.py	yes		
+b38	mod/bridge.py	let_go	reads back by the cut alone (self.cut.at), as before 9D1	test/test_daemon16.py	yes		
+b39	mod/bridge.py	tend_left	an empty group is kept while its reader lives	test/test_daemon16.py	yes		
+b40	mod/bridge.py	tend_left	a group whose reader ended is kept while somebody is in it	test/test_daemon16.py	no		without effect on what is signalled: end_shells asks reader.is_alive() again
+b41	mod/bridge.py	end_shells / tend_left	the daemon's end does not look first	test/test_daemon16.py	no		
+b42	mod/bridge.py	main loop / tend_left	the tick does not look	test/test_daemon16.py	yes		
+b43	mod/bridge.py	group_there	a group that may not be signalled (EPERM) counts as gone	test/test_daemon16.py	no		nearly without effect: a group that may not be signalled cannot be ended either
+b44	mod/bridge.py	tend_left	the list is made anew without the lock	test/test_daemon16.py	no		
+b45	mod/bridge.py	opened_new	no O_EXCL	test/test_daemon16.py	no		
+b46	mod/bridge.py	opened_new	no O_NOFOLLOW	test/test_daemon16.py	no		
+b47	mod/bridge.py	opened_new	no unlink first	test/test_daemon16.py	yes		
+b48	mod/bridge.py	opened_new	made 0644	test/test_daemon16.py	yes		
+b49	mod/bridge.py	shell ('!' line's marks)	no text_not_typed	test/test_daemon8.py	yes		
+b50	mod/bridge.py	shell ('!' line's marks)	no client_composed	test/test_daemon8.py	yes		
+e01	mod/composer.js	onKey Enter -> submit (enter)	the box's own Enter does not say `enter: true`	test/main9-enter.test.mjs,ALLNODE	yes by ALLNODE		
+e02	mod/composer.js	send button -> submit (enter)	the send button says `enter: true` (9C4 at its caller)	test/main9-enter.test.mjs,ALLNODE	no		
+b51	mod/bridge.py	shell (Most)	a '!' line's stdout is asked for 3,000,000 characters, not 30,000	test/test_main9.py,test/test_daemon13.py,test/test_daemon16.py	no	test/test_bridge.py: no	

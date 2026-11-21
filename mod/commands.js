@@ -16,7 +16,7 @@ import { readTextFile, run as runApp, terminals } from 'herdr';
 
 import { closeFind, findCommand, openFind, stepFind } from './findbar.js';
 import { plural } from './format.js';
-import { MODES, commandOf } from './input.js';
+import { MODES, commandOf, modeOf } from './input.js';
 import { quoteAuto, quoteCopied } from './quote.js';
 import { openRename, pickColor } from './screens.js';
 import { openSheet, toggleSheet } from './sheet.js';
@@ -560,29 +560,92 @@ export function commandNamed(name) {
   return BY_NAME.get(name);
 }
 
-// Whether a text, sent from the box, would be carried out here as the person's own
-// command and not said to Claude: a "!" shell line, or one of the pane's commands. What
-// the model suggests as the next prompt is offered only when it is neither (composer.js).
-export function runsHere(text) {
-  const said = String(text ?? '').trimStart();
-  return said.startsWith('!') || Boolean(commandNamed(commandOf(said)?.name));
+// What Enter does with the box's words: the one place that says it. composer.js
+// `submitText` carries the answer out; whatever else has to know asks here too (`plain`,
+// `commandIn`, `asMessage` there; `runsHere`, `runsTyped`, `saidHere` below). Each copy of
+// this that was kept by hand fell behind once, and ran a pasted log as a shell line, or
+// a command from a box that showed none.
+//   typed     the text as the box shows it. What it is, is asked of this: a paste folded
+//             into a token is words, whatever it begins with
+//   said      the same written out, its pastes in full (from whoever has them)
+//   files     something is attached: the words go to Claude with it, whatever they begin with
+//   commands  what Claude Code said it knows: [{ name, aliases }]
+// Answers { kind, begins, … }. `kind`, what Enter does now:
+//   'shell'   a "!" first and something behind it: `line` runs in the session's folder
+//   'pane'    a "/" first and the name of one of the pane's commands: `name` as typed,
+//             `command` its entry, `args` what is behind the name, written out, `rest`
+//             where that begins in `typed` (all that a command that `keeps` leaves there)
+//   'claude'  a "/" first and any other name, typed by the person: `text` goes as it is,
+//             for Claude Code to carry out (a name it does not know it reads as words).
+//             `known`: Claude Code listed the name, or as another name of a command.
+//             `screen`: it is a screen of the terminal that Claude Code did not list, and
+//             the pane says so instead (TERMINAL_ONLY). With a file, the pane's names too.
+//   'words'   anything else. `text` is the message: with a blank first where, written
+//             out, it begins with "/" and a name the person did not type (Claude Code
+//             takes such a message for the command; with the blank, for words)
+// `begins`, what the words begin as, whatever is behind them or attached: 'shell',
+// 'pane', 'claude' or null. A lone "!" is words to Enter, and begins a shell line; so does
+// "!ls" with a file. This is what to ask where more may come behind the words or a file
+// go again: words put above a draft, a quote, the suggested prompt.
+// The first character decides, as the box shows it (`modeOf`): a blank before the "!" or
+// the "/" makes words.
+export function reads(typed, { files = false, commands = [], said } = {}) {
+  const text = String(typed ?? '');
+  const out = String(said ?? text);
+  const words = { kind: 'words', begins: null, text: out };
+  if (modeOf(text) === 'bash')
+    return !files && out.trim().length > 1
+      ? { kind: 'shell', begins: 'shell', line: out }
+      : { ...words, begins: 'shell' };
+  const found = text.startsWith('/') ? commandOf(text) : null;
+  // (A "/" alone, or with a blank behind it, names nothing: it goes as it is.)
+  if (!found) return out.startsWith('/') && !text.startsWith('/') ? { ...words, text: ` ${out}` } : words;
+  const { name } = found;
+  const command = commandNamed(name);
+  if (command && !files)
+    return {
+      kind: 'pane',
+      begins: 'pane',
+      name,
+      command,
+      args: commandOf(out).args,
+      rest: /^\/\S+\s*/.exec(text)[0].length,
+    };
+  const begins = command ? 'pane' : 'claude';
+  const known = commands.some(c => c.name === name || (c.aliases ?? []).includes(name));
+  // (A "/" typed and the name pasted behind it names none.)
+  if (commandOf(out)?.name !== name) return { ...words, begins, known, text: ` ${out}` };
+  return {
+    kind: 'claude',
+    begins,
+    name,
+    known,
+    screen: !files && !known && TERMINAL_ONLY.has(name),
+    text: out,
+  };
 }
 
-// The same of a text as it stands in the box, where Enter would carry it out: a "!" is a
-// shell line and a "/" one of the pane's commands only as the text's first character
-// (with a blank before it the text goes to Claude as words: composer.js `submitText`).
+// Whether a text as it stands in the box begins as something carried out here: a "!"
+// shell line, or one of the pane's commands (`reads`: what it begins as, not what Enter
+// does at this moment: a lone "!" put above a draft makes a shell line of the draft).
+const HERE = new Set(['shell', 'pane']);
 export function runsTyped(text) {
-  const said = String(text ?? '');
-  return said.startsWith('!') || saidHere(said);
+  return HERE.has(reads(text).begins);
+}
+
+// The stricter reading, with a blank before it or not: for what did not stand in the box
+// yet. What the model suggests as the next prompt is offered only when it is neither
+// (composer.js), and what went as words is remembered as words by it.
+export function runsHere(text) {
+  return runsTyped(String(text ?? '').trimStart());
 }
 
 // Whether a message that went to Claude Code is a command of the pane's, sent by the
 // pane as that command (main.js `say`: "/rename new name"): it begins with the "/". The
 // box sends no such message as words: words for Claude that begin so go with a blank
-// before them (composer.js `submitText`), unless a file went with them.
+// before them (`reads`), unless a file went with them.
 export function saidHere(text) {
-  const said = String(text ?? '');
-  return said.startsWith('/') && Boolean(commandNamed(commandOf(said)?.name));
+  return reads(text).begins === 'pane';
 }
 
 // Commands of Claude Code that are screens of its terminal UI, which a session without a

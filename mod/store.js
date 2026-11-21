@@ -100,6 +100,7 @@ export function createState() {
     background: [], // the process's background work (whole set each time it changes)
     requests: new Map(), // request id → subtype of what was asked (answers are read by it)
     closed: new Map(), // id of a question of Claude Code's → how the log closed it: 'allow' | 'deny' | 'error' (an answer), 'withdrawn'
+    filled: new Map(), // id of a form among them → the answer the log shows for it, as the daemon wrote it to Claude Code: { action, content } (asks.js `wordsBack`)
     wanted: new Map(), // request id → the mode or model that request asked for
     published: new Set(), // changes Claude published that were said already (their address)
     settled: {}, // { mode, model }: the daemon's id of the newest request whose answer was read
@@ -2405,6 +2406,11 @@ function fromPane(state, d, at) {
   if (d.type === 'control_response') {
     const resp = d.response ?? {};
     const behavior = resp.response?.behavior;
+    // (A form's answer, kept: a pane whose own answer to it failed asks whether this is it.)
+    if (resp.response?.action) {
+      state.filled.set(resp.request_id, resp.response);
+      if (state.filled.size > 20) state.filled.delete(state.filled.keys().next().value);
+    }
     closeAsk(
       state,
       resp.request_id,

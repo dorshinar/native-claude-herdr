@@ -1407,6 +1407,9 @@ const STAYS = 8; // px more than a whole card needs before a snug one is drawn w
 const HELD_MS = 2500; // longer than any system lets a held key wait before it repeats
 const APART_MS = 100; // between letting a key go and pressing it again, for a person
 const LINE = 19; // a line of a card's box: what stays in sight when a key turns its page
+// Said where an answer failed and no card came back to give it again: Claude Code ended,
+// or took its question back (`respond`, `wordsBack`).
+const NO_LONGER_WAITS = 'Not answered: Claude Code no longer waits for this answer.';
 
 // What the open cards hold, and what a click or a key on one does. The pane keeps one,
 // beside its Composer and its Agent: `view` is the pane. (Whether a card has the keyboard
@@ -1810,18 +1813,15 @@ export class Asks {
     }
     // What was typed into its fields (not what a field began with): the card holds it,
     // and with no card coming back for an answer that failed it is the box's, joined, as
-    // a message's words (composer.js `asMessage`). It was in no other place.
+    // a message's words (`wordsBack`; composer.js `asMessage`). It was in no other place.
     const typed = fields
       .map(field => [field, st.inputs.get(field.key)?.value() ?? ''])
       .filter(([field, text]) => text.trim() && text !== String(field.def ?? ''))
       .map(([, text]) => text);
-    const sent = await this.respond(ask, { action: 'accept', content: answer.content }, cx);
+    const form = { action: 'accept', content: answer.content };
+    const sent = await this.respond(ask, form, cx);
     if (sent || !typed.length || this.session.state.asks.some(a => a.id === ask.id)) return;
-    const c = this.v.composer;
-    c.giveBack({ text: c.asMessage(typed.join('\n')), pastes: new Map() }, cx);
-    const said = this.lost?.id === ask.id ? this.lost.line : 'Not answered: Claude Code no longer waits for this answer.';
-    this.v.error = `${said} What you typed in the form is back in the box.`;
-    cx.notify();
+    this.wordsBack(ask, { text: typed.join('\n') }, cx, null, form);
   }
 
   // The choice `key` of a card; the words in the box go with a "no", a paste that was
@@ -1894,15 +1894,28 @@ export class Asks {
   // card came back for them (Claude Code ended, took its question back, or had its
   // answer from elsewhere), a line says why they are there. `said`: the words as they
   // went with the answer.
-  wordsBack(ask, taken, cx, said) {
+  // `form`: they are what was typed in a form's fields (`taken`: joined, with no paste),
+  // and this the answer the form sent. The log shows that it arrived where its copy of
+  // the answer Claude Code got is this very one (store.js `filled`): the fields are with
+  // Claude Code, and nothing is said, as after a plain click whose reply was lost. Where
+  // the log shows an answer that is not known to be this one (another pane's, or one the
+  // log holds cut), the fields come back and the line says that much: "Not answered" was
+  // read as "send it again", and the fields went a second time, as a message.
+  wordsBack(ask, taken, cx, said, form = null) {
     const s = this.session.state;
     const tool = ask.toolId ? s.tools.get(ask.toolId) : null;
     const words = String(said ?? '').trim();
     if (tool?.result && words && resultText(tool.result).includes(words)) return;
+    if (form && JSON.stringify(s.filled.get(ask.id)) === JSON.stringify(form)) return;
     this.v.composer.giveBack(taken, cx);
     if (!s.asks.some(a => a.id === ask.id)) {
-      const why = this.lost?.id === ask.id ? this.lost.line : 'Not answered: Claude Code no longer waits for this answer.';
-      this.v.error = `${why} Your words are back in the box.`;
+      const lost = this.lost?.id === ask.id ? this.lost.line : null;
+      // (No such line, and no card: the log shows an answer, `respond`.)
+      if (form && !lost)
+        this.v.error =
+          'This question was answered, perhaps not by this form. What you typed in it is back in the box: look above before sending it.';
+      else
+        this.v.error = `${lost ?? NO_LONGER_WAITS} ${form ? 'What you typed in the form is' : 'Your words are'} back in the box.`;
     }
     // (Remembered: the log may yet show that the answer arrived, `settleWords`.)
     this.back =
@@ -1997,7 +2010,7 @@ export class Asks {
             id: ask.id,
             line: over
               ? 'Not answered: the question was already answered (or taken back).'
-              : 'Not answered: Claude Code no longer waits for this answer.',
+              : NO_LONGER_WAITS,
           };
           this.v.error = this.lost.line;
         }

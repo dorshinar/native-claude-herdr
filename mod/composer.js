@@ -1652,7 +1652,8 @@ export class Composer {
 
   // Words that were taken out of the box are in it again (the answer to a card that took
   // them did not get through): as they stood, a folded paste behind its token, above
-  // what was typed since (`above`).
+  // what was typed since (`above`). With no `pastes` they stood in no box (what was typed
+  // in a form's fields): a message's words, as any that come back.
   giveBack({ text, pastes }, cx) {
     this.above([{ text, pastes }], cx);
   }

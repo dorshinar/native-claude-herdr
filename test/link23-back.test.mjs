@@ -680,6 +680,21 @@ test('the pane after a reload whose kept draft holds words typed since: the line
   s.close();
 });
 
+test('…nor are two lines that were on their way joined to each other: the second would run as part of the first', async t => {
+  const { open, asked, first } = await hanging(t);
+  first.c.setText('!make lint', first.cx);
+  first.c.submit(first.cx, { person: true });
+  await asked(2);
+  frame(first.v, first.cx);
+  first.s.close();
+  const { v, c, s } = await open();
+  assert.equal(c.said(), '!make test\n!make lint');
+  assert.equal(c.text().includes('!'), false, 'each behind a token');
+  assert.notEqual(c.mode, 'bash');
+  assert.match(v.error, BACK);
+  s.close();
+});
+
 // -- 12R3: cut loose after the ledger let go of it ---------------------------------------------------
 
 test("a long message that waits, which the ledger let go of, cut loose by a log that starts over: adrift with its words as they were sent, not the log's cut copy", async () => {

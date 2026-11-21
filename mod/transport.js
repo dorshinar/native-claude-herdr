@@ -63,7 +63,9 @@ const placing = new Map();
 // only whether the file exists, whatever was written under that name was the helper.
 // Behind the folder, a line for each source that is there: the hash of its compiled form
 // (`made`), which this call makes from the bytes it has just checked and keeps in
-// `__pycache__` under a name that holds that hash too. It is what every later call runs
+// `__pycache__` under a name that holds that hash too, and which python made it (its
+// version and the number it marks its compiled forms with: another python finds none
+// under its own name, and the pane asks again). It is what every later call runs
 // (`LOAD`), and nothing else: python's own compiled form beside a module is believed by
 // its name alone, and one planted there ran with the source untouched. (Compiled at
 // every asking, 0.1 s for the bridge: one that is there is never taken at its word. The
@@ -83,6 +85,9 @@ const BOOT = [
   '    try:',
   "        with open(p,'rb') as f: return hashlib.sha256(f.read()).hexdigest()[:16]==n.split('_')[-1]",
   '    except OSError: return False',
+  'try: from _frozen_importlib_external import MAGIC_NUMBER as g',
+  "except ImportError: g=b''",
+  "g='%s-%s'%(sys.implementation.cache_tag,g.hex())",
   'def made(n,p):',
   '    try:',
   "        with open(p,'rb') as f: b=f.read()",
@@ -92,7 +97,7 @@ const BOOT = [
   "        m=marshal.dumps(compile(b,p,'exec'))",
   '        h=hashlib.blake2b(m,digest_size=32).hexdigest()',
   "        c=os.path.join(d,'__pycache__')",
-  "        k='%s.%s.%s.mc'%(n,sys.implementation.cache_tag,h[:16])",
+  "        k='%s.%s.%s.mc'%(n,g,h[:16])",
   '        q=os.path.join(c,k)',
   '        try:',
   "            with open(q,'rb') as f: same=f.read()==m",
@@ -307,6 +312,8 @@ const LOAD = [
   'except ImportError:',
   '    try: from _sha256 import sha256',
   '    except ImportError: from hashlib import sha256',
+  'try: from _frozen_importlib_external import MAGIC_NUMBER as g',
+  "except ImportError: g=b''",
   'def load(p,h):',
   '    d,n=os.path.split(p);n=n[:-3]',
   '    def no(): sys.exit("the pane\'s helper is not there as it was placed: "+n)',
@@ -317,7 +324,7 @@ const LOAD = [
   '    c=None',
   '    if h:',
   '        try:',
-  "            with open(os.path.join(d,'__pycache__','%s.%s.%s.mc'%(n,sys.implementation.cache_tag,h[:16])),'rb') as f: b=f.read()",
+  "            with open(os.path.join(d,'__pycache__','%s.%s-%s.%s.mc'%(n,sys.implementation.cache_tag,g.hex(),h[:16])),'rb') as f: b=f.read()",
   '        except OSError: no()',
   '        try: from _blake2 import blake2b',
   '        except ImportError: from hashlib import blake2b',

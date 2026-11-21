@@ -5943,6 +5943,18 @@ class Daemon:
             return dict(self.control(req, wait=float(cmd.get("wait") or 0)), ok=True)
         if op == "restart":
             resume = cmd.get("resume", True)
+            # The slot's own conversation, asked for by its name (/resume of the one
+            # that is open here, as a pane of an earlier build still sends it): there is
+            # no other conversation to go to. Taken for one, the turn under way was
+            # stopped and the conversation started whole: the cut "Go back" had made
+            # was dropped with no word, and a copy that had not begun was left for its
+            # original. While its Claude Code runs nothing is done; where none runs it
+            # is started as /restart starts it, with the cut and the copy as the slot
+            # keeps them.
+            if isinstance(resume, str) and resume == self.session_id:
+                if self.proc and self.proc.poll() is None:
+                    return {"ok": True, "meta": self.meta()}
+                resume = True
             # Looked up before anything ends: a name that is no conversation would end
             # the running turn and leave an empty conversation behind.
             if isinstance(resume, str) and not self.transcript(resume):

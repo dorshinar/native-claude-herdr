@@ -140,5 +140,70 @@ class NotClaudesToWrite(unittest.TestCase):
             self.assertEqual(tb.flag(argv, "--settings"), value)
 
 
+def cut_of(d):
+    """What the last Claude Code was started on: the conversation, where it ends, whether as a copy."""
+    argv = d.started[-1].argv
+    return tb.flag(argv, "--resume"), tb.flag(argv, "--resume-session-at"), "--fork-session" in argv
+
+
+class ResumeOfTheSlotsOwnConversation(unittest.TestCase):
+    """8D1: `restart {resume: <the id the slot already has>}` (/resume of the conversation
+    that is open here, from a pane that still sends it) was taken for another
+    conversation: the turn under way was stopped, the cut "Go back" had made was
+    dropped with no word, and a copy that had not begun was started as its original
+    (the next message went into the conversation /fork was to keep). It is the slot's
+    own: where its Claude Code runs nothing is done, and where none runs it is started
+    as /restart starts it."""
+
+    def went_back(self, slot, **how):
+        """A conversation of two turns, taken back to before its second message."""
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        self.sid = "sess-%s-%d" % (slot, os.getpid())
+        tb.transcript(self.sid, cwd, [tb.said_by("user", "u1", None, "first"), tb.said_by("assistant", "a1", "u1", "answer one"),
+                                      tb.said_by("user", "u2", "a1", "second"), tb.said_by("assistant", "a2", "u2", "answer two")])
+        d = tb.a_daemon(slot, cwd=cwd, resume=self.sid)
+        d.spawn(d.session_id)
+        self.assertTrue(d.handle(dict({"op": "rewind", "uuid": "u2", "conversation": True}, **how))["ok"])
+        self.assertEqual(cut_of(d), (self.sid, "a1", bool(how.get("fork"))))
+        return d
+
+    def test_while_claude_code_runs_nothing_is_stopped_and_nothing_started(self):
+        d = self.went_back("d13d1a")
+        claude, starts, resets = d.started[-1], len(d.started), len(tb.notes(d, "reset"))
+        self.assertTrue(d.handle({"op": "user", "text": "third", "uuid": "u3"})["ok"])
+        reply = d.handle({"op": "restart", "resume": self.sid, "reason": "resume"})
+        self.assertEqual((reply["ok"], reply["meta"]["session_id"]), (True, self.sid))
+        # The turn goes on in the Claude Code it was said to, and the cut is as it was.
+        self.assertEqual((claude.poll(), claude.asked("interrupt"), len(d.started), len(tb.notes(d, "reset"))), (None, [], starts, resets))
+        self.assertEqual((d.opts.get("at"), d.session_id), ("a1", self.sid))
+
+    def test_where_none_runs_it_is_started_on_the_cut_that_is_kept(self):
+        d = self.went_back("d13d1b")
+        d.started[-1].end(0)
+        self.assertTrue(tb.until(lambda: d.state == "exited"))
+        self.assertTrue(d.handle({"op": "restart", "resume": self.sid, "reason": "resume"})["ok"])
+        self.assertEqual((cut_of(d), d.opts.get("at"), d.started[-1].poll()), ((self.sid, "a1", False), "a1", None))
+        self.assertEqual([note["text"] for note in tb.notes(d, "error")], [])
+
+    def test_a_copy_that_has_not_begun_stays_the_copy(self):
+        d = self.went_back("d13d1c", fork=True)
+        d.started[-1].end(0)
+        self.assertTrue(tb.until(lambda: d.state == "exited"))
+        self.assertTrue(d.handle({"op": "restart", "resume": self.sid, "reason": "resume"})["ok"])
+        self.assertEqual((cut_of(d), d.opts.get("fork")), ((self.sid, "a1", True), True))
+        # (Running, it is left as it is too: still the copy.)
+        claude = d.started[-1]
+        self.assertTrue(d.handle({"op": "restart", "resume": self.sid, "reason": "resume"})["ok"])
+        self.assertEqual((d.started[-1] is claude, claude.poll(), d.opts.get("fork")), (True, None, True))
+
+    def test_another_conversation_is_resumed_as_before(self):
+        d = self.went_back("d13d1d")
+        other = "sess-d13d1d-other-%d" % os.getpid()
+        tb.transcript(other, d.cwd, [tb.said_by("user", "o1", None, "elsewhere"), tb.said_by("assistant", "o2", "o1", "yes")])
+        claude = d.started[-1]
+        self.assertTrue(d.handle({"op": "restart", "resume": other, "reason": "resume"})["ok"])
+        self.assertEqual((cut_of(d), d.opts.get("at"), claude.poll() is None, d.session_id), ((other, None, False), None, False, other))
+
+
 if __name__ == "__main__":
     unittest.main()

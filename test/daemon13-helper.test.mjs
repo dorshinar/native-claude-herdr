@@ -251,6 +251,21 @@ test('the compiled forms are made once, by the call that places the helper, and 
     await bridge('far-d13-once-next-start', ['status', 'nobody']);
     assert.deepEqual(w.compiled(), made);
     assert.equal(w.carried, 2);
+    // Each is named after the python that made it too (the number it marks its compiled
+    // forms with): another python finds none under its own name. The pane then asks
+    // where the helper is again, as it does when the compiled forms are gone, and they
+    // are made anew from the source that is there: nothing is carried.
+    const magic = spawnSync(
+      'python3',
+      ['-I', '-c', 'import importlib.util as u;print(u.MAGIC_NUMBER.hex())'],
+      { encoding: 'utf8' }
+    ).stdout.trim();
+    assert.match(magic, /^[0-9a-f]{8}$/);
+    assert.ok(made.every(name => name.includes(`-${magic}.`)), made.join(' '));
+    rmSync(`${w.state}/__pycache__`, { recursive: true });
+    assert.deepEqual(await bridgeJson('far-d13-once', ['status', 'nobody']), NOBODY);
+    assert.deepEqual(w.compiled(), made);
+    assert.equal(w.carried, 2);
   } finally {
     w.end();
   }

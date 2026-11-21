@@ -1478,11 +1478,43 @@ export class Asks {
     for (const id of [...this.held.keys()]) {
       if (asks.some(a => a.id === id) || this.out.has(id)) continue;
       if (cx) this.wordsHome({ id, toolId: this.words.get(id)?.[0]?.toolId ?? null }, cx);
+      if (cx) this.fieldsHome(id, cx);
       if (this.forget(id)) had = true;
     }
     // What had the keyboard is drawn no more: no key would reach the pane until a click.
     // It goes where the person's own answer leaves it (`respond`).
     if (had) this.v.takeKeyboard();
+  }
+
+  // A form's card went with no answer from here (another pane of the conversation
+  // answered, Claude Code took its question back or ended): what was typed in its fields
+  // is the box's, as where its own answer failed with no card coming back (`submitForm`).
+  // Its card is where it was: one that was never sent, or one that came back to be
+  // answered again after an answer that did not get through. Nothing where the log's
+  // copy of the answer is what the card holds: that answer was this form's, come late.
+  fieldsHome(id, cx) {
+    const st = this.held.get(id);
+    const ask = st?.form;
+    if (!ask) return;
+    const typed = this.typedIn(ask, st);
+    if (!typed.length) return;
+    const values = new Map(st.values);
+    for (const [key, input] of st.inputs) values.set(key, input.value());
+    const answer = elicitAnswer(elicitFields(ask.request), values);
+    // (Fields that make no answer as they stand are none the log could show.)
+    const form = answer.error ? {} : { action: 'accept', content: answer.content };
+    // The line by what the log says became of the question: answered, or waited for no more.
+    const answered = ['allow', 'deny', 'error'].includes(this.session.state.closed.get(id));
+    if (!answered) this.lost = { id, line: NO_LONGER_WAITS };
+    this.wordsBack(ask, { text: typed.join('\n') }, cx, null, form);
+  }
+
+  // What was typed into a form's fields (not what a field began with), in the form's order.
+  typedIn(ask, st) {
+    return elicitFields(ask.request)
+      .map(field => [field, st.inputs.get(field.key)?.value() ?? ''])
+      .filter(([field, text]) => text.trim() && text !== String(field.def ?? ''))
+      .map(([, text]) => text);
   }
 
   // What the card of an ask that is gone held is let go. True when a field of its form
@@ -1767,6 +1799,7 @@ export class Asks {
     const st = this.state(ask);
     let input = st.inputs.get(field.key);
     if (!input && make) {
+      st.form = ask; // (whose fields these are, for when the card is gone: `fieldsHome`)
       input = InputState.new({
         placeholder: field.format ?? (field.type === 'string' ? '' : field.type),
         value: field.def === undefined || field.def === null ? '' : String(field.def),
@@ -1814,10 +1847,7 @@ export class Asks {
     // What was typed into its fields (not what a field began with): the card holds it,
     // and with no card coming back for an answer that failed it is the box's, joined, as
     // a message's words (`wordsBack`; composer.js `asMessage`). It was in no other place.
-    const typed = fields
-      .map(field => [field, st.inputs.get(field.key)?.value() ?? ''])
-      .filter(([field, text]) => text.trim() && text !== String(field.def ?? ''))
-      .map(([, text]) => text);
+    const typed = this.typedIn(ask, st);
     const form = { action: 'accept', content: answer.content };
     const sent = await this.respond(ask, form, cx);
     if (sent || !typed.length || this.session.state.asks.some(a => a.id === ask.id)) return;

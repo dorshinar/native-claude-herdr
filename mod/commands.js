@@ -558,6 +558,23 @@ export function runsHere(text) {
   return said.startsWith('!') || Boolean(commandNamed(commandOf(said)?.name));
 }
 
+// The same of a text as it stands in the box, where Enter would carry it out: a "!" is a
+// shell line only as the text's first character (with a blank before it the text goes
+// to Claude as words), a command of the pane's is one with blanks before its "/" too.
+export function runsTyped(text) {
+  const said = String(text ?? '');
+  return said.startsWith('!') || Boolean(commandNamed(commandOf(said)?.name));
+}
+
+// Whether a message that went to Claude Code is a command of the pane's, sent by the
+// pane as that command (main.js `say`: "/rename new name"): it begins with the "/". The
+// box sends no such message as words: words for Claude that begin so go with a blank
+// before them (composer.js `submitText`), unless a file went with them.
+export function saidHere(text) {
+  const said = String(text ?? '');
+  return said.startsWith('/') && Boolean(commandNamed(commandOf(said)?.name));
+}
+
 // Commands of Claude Code that are screens of its terminal UI, which a session without a
 // terminal does not offer and the pane has no sheet for: typed here, the pane says so and
 // points to /terminal instead of sending what would go nowhere.

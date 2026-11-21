@@ -242,7 +242,7 @@ export class Agent {
     this.absentAt = 0; // when panes that do not run are next looked for (agentabsent.js)
     this.retired = false; // not wanted, and what stood for it was ended
     this.remade = new Set(); // the panes whose stand-in this copy ended to make it anew: once each (see outdated)
-    this.notOwn = null; // a name the pane took for its own that no layout has as a pane of its conversation (see own)
+    this.notOwn = null; // a name the pane took for its own that no layout has as a pane of its conversation, or that a copy of another conversation holds (see own, disowns)
     this.awaited = null; // such a name that was in no layout at one look: looked for once more (see locate)
     this.yielded = new WeakSet(); // the copies this one made let go of its own pane, once each (see reclaim)
     this.closed = false;
@@ -478,7 +478,8 @@ export class Agent {
 
   // The pane's own name as the app has it, where the pane itself knows it: a press in
   // it told it (keyboard.js `pressed`: a pane is told its name no other way). Not a name
-  // that no layout had as a pane of this conversation when it was looked for (locate).
+  // that no layout had as a pane of this conversation when it was looked for (locate),
+  // nor one whose pane a copy of another conversation holds (disowns).
   get own() {
     const name = this.view.keyboard?.paneId ?? null;
     return name && name !== this.notOwn ? name : null;
@@ -1139,7 +1140,8 @@ export class Agent {
     if (now < othersAt) return;
     othersAt = now + SWEEP_EVERY;
     const held = new Set();
-    for (const copy of copies) if (!copy.closed && copy.at) held.add(copy.at.machine);
+    for (const copy of copies)
+      if (!copy.closed && copy.at) held.add(copy.at.machine);
     const theirs = new Map(); // machine → its stand-ins, as listed
     for (const s of standIns()) {
       if (held.has(s.machine) || layoutOf(s.machine) !== 'ready') continue;
@@ -1166,19 +1168,19 @@ export class Agent {
   }
 
   // Ends stand-ins of another machine whose native pane the app does not list
-  // (`orphans`: [{ address, pane }], see sweepOthers). This copy has no pane of its own
+  // (`left`: [{ address, pane }], see sweepOthers). This copy has no pane of its own
   // in that list to say the list is whole, so the machine's document is asked first:
   // a pane that is in it lives (another window made it a moment ago, and the app's
   // list comes after), and what stands for it stays. And the app's lists once more
   // after that read: a layout it stopped reading, a pane listed since, an address that
   // is no longer that pane's stand-in (ended meanwhile, and whatever has the address
   // now is not ended by it).
-  async endOrphans(machine, orphans) {
+  async endOrphans(machine, left) {
     const doc = await this.core('doc.get', { name: DOC, on: machine });
     if (this.closed || layoutOf(machine) !== 'ready') return;
     const all = panes();
     const now = standIns({ machine });
-    for (const s of orphans) {
+    for (const s of left) {
       if (paneAt(doc.value, MOD, s.pane)) continue;
       const name = named(machine, s.pane);
       if (all.some(p => p.mod === MOD && p.pane === name)) continue;

@@ -15,18 +15,32 @@
 // sit in one tab are told apart by nothing, and may hold each other's pane until a
 // press in one of them. A run that ends so is not asked where the keyboard lands; a
 // nameless copy on a pane of ANOTHER tab than its own is a failure all the same.
+// Widened for pass 11 (`how`, each with a seed of its own; the three first seeds walk as
+// they did):
+// - `far`: the conversation's second tab is on another machine, which goes away and
+//   comes back (11A1: what stood for a pane that closed while its machine was away is
+//   ended by a copy on this one; nothing a living pane needs is);
+// - `other`: a pane of another conversation in a tab of its own, and a press that names
+//   a copy that pane (11A3): its copy is never made to answer for it, and no keyboard
+//   crosses from one conversation to the other.
+// And in every run: no end is asked for the only stand-in of a pane that lives.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { LABEL } from '../mod/standin.js';
 import { native, standIns } from './stubs/agents.mjs';
 import { ids, world } from './stubs/core.mjs';
 
 const { Agent, forgetAll } = await import('../mod/agent.js');
 
 const SLOT = 'both';
+const OTHER = 'z'; // another conversation (`how.other`)
+const FAR = 'far'; // another machine (`how.far`)
 const short = pane => pane?.slice(-1) ?? 'none';
+const machineOf = pane => (pane.includes('/') ? pane.split('/')[0] : null);
+const standInsOf = pane => standIns({ machine: machineOf(pane), pane });
 
-function walk(seed) {
+function walk(seed, how = {}) {
   let state = seed;
   const rnd = () => {
     state = (state * 1664525 + 1013904223) >>> 0;
@@ -35,14 +49,14 @@ function walk(seed) {
   const pick = list => list[Math.floor(rnd() * list.length)];
   const shuffled = list => [...list].sort(() => rnd() - 0.5);
 
-  function copyOf(pane, tab, knowsTab) {
-    world.paneProps = { slot: SLOT };
-    const view = world.view({ tab: knowsTab ? tab : null, slot: SLOT });
+  function copyOf(pane, tab, knowsTab, slot) {
+    world.paneProps = { slot };
+    const view = world.view({ tab: knowsTab ? tab : null, slot });
     world.paneProps = {};
     const cx = world.cx();
     const agent = new Agent(view, cx);
     world.agents.push(agent);
-    return { view, agent, cx, pane, tab, alive: true };
+    return { view, agent, cx, pane, tab, slot, alive: true };
   }
   // Every second: the clock, then a frame of each pane, in any order.
   async function seconds(n, copies) {
@@ -54,13 +68,15 @@ function walk(seed) {
     }
   }
   const standInShown = pane => {
-    const [standsIn] = standIns({ machine: null, pane });
+    const [standsIn] = standInsOf(pane);
     return standsIn
       ? world.panes().find(x => x.terminal === standsIn.address)
       : null;
   };
+  const closed = new Set(); // the panes the person closed, in this run
   function closes(copy) {
     world.closePane(copy.pane);
+    closed.add(copy.pane);
     copy.alive = false;
     world.agents.splice(world.agents.indexOf(copy.agent), 1);
     void copy.agent.close(copy.cx);
@@ -73,12 +89,27 @@ function walk(seed) {
   // One order of events; answers what was wrong with it, in words.
   async function one(run) {
     forgetAll();
+    delete world.hc;
     world.reset();
+    closed.clear();
     const trace = [];
     const wrong = [];
     const say = what =>
       wrong.push(`run ${run}: ${what}\n    ${trace.join(' | ')}`);
-    const kind = pick(['2one', '3one', '2two', '3two']);
+    // On the way: no end is asked for the only stand-in of a pane that lives.
+    const core = world.hc.bind(world);
+    world.hc = args => {
+      const t = args[0] === 'kill' ? world.terms.get(args.at(-1)) : null;
+      if (t?.state === 'live' && t.labels[LABEL]) {
+        const pane = `${t.machine ? `${t.machine}/` : ''}${t.labels[LABEL]}`;
+        if (!closed.has(pane) && standInsOf(pane).length === 1)
+          say(`on the way: the only stand-in of ${short(pane)}, which lives, was ended`);
+      }
+      return core(args);
+    };
+    const kind = pick(
+      how.far ? ['2two', '3two'] : ['2one', '3one', '2two', '3two']
+    );
     const tabs = {
       '2one': [[1, 2]],
       '3one': [[1, 2, 3]],
@@ -89,46 +120,86 @@ function walk(seed) {
     world.focusLag = pick([0, 20]);
     const panes = [];
     for (const [i, list] of tabs.entries()) {
-      const at = world.open(null, 10 + i, {
+      const machine = how.far && i ? FAR : null;
+      const at = world.open(machine, 10 + i, {
         blocks: list.map(n => native(n, { slot: SLOT })),
       });
-      for (const n of list) panes.push({ pane: ids.pane(n), tab: at.tab });
+      for (const n of list)
+        panes.push({
+          pane: `${machine ? `${machine}/` : ''}${ids.pane(n)}`,
+          tab: at.tab,
+          slot: SLOT,
+        });
     }
+    if (how.other) {
+      const at = world.open(null, 30, {
+        blocks: [native(30, { slot: OTHER })],
+      });
+      panes.push({ pane: at.pane, tab: at.tab, slot: OTHER });
+    }
+    // (The app has read every machine's layout.)
+    if (how.far) await world.advance(1500);
     trace.push(`layout ${kind}, focus lag ${world.focusLag}`);
     const copies = [];
     for (const p of shuffled(panes)) {
       const knows = rnd() < 0.5;
-      copies.push(copyOf(p.pane, p.tab, knows));
+      copies.push(copyOf(p.pane, p.tab, knows, p.slot));
       trace.push(`copy of ${short(p.pane)}${knows ? ' (knows its tab)' : ''}`);
       const wait = pick([0, 0, 1000, 3000, 8000]);
       if (wait) await world.advance(wait);
     }
     const living = () => copies.filter(c => c.alive);
-    const named = c => Boolean(c.view.keyboard);
+    // (Its own name: a press may have named it another pane, `how.other`.)
+    const named = c => c.view.keyboard?.paneId === c.pane;
+    const alone = c => panes.filter(p => p.slot === c.slot).length === 1;
+    const menu = [
+      'press',
+      'press',
+      'jump',
+      'jump',
+      'wait',
+      'wait',
+      'gate',
+      'behind',
+      'tab',
+      'close',
+      'reload',
+      'ungate',
+    ];
+    if (how.far) menu.push('away', 'away', 'back');
+    if (how.other) menu.push('wrong', 'wrong');
+    // The machine is back, and the app has read its layout.
+    const mend = async () => {
+      if (!how.far) return;
+      world.away(FAR, false);
+      await world.advance(3000);
+    };
     const events = 3 + Math.floor(rnd() * 10);
     for (let e = 0; e < events; e += 1) {
       const alive = living();
       const c = pick(alive);
-      const what = pick([
-        'press',
-        'press',
-        'jump',
-        'jump',
-        'wait',
-        'wait',
-        'gate',
-        'behind',
-        'tab',
-        'close',
-        'reload',
-        'ungate',
-      ]);
+      let what = pick(menu);
       const n = short(c.pane);
+      let aim = null; // the copy whose agent a jump goes to, where that is not any
+      if (what === 'wrong') {
+        // The focus moved within the moment of a press (keyboard.js `pressed`): the
+        // pane is named a pane of the other conversation; one time in two its copy
+        // may not look for minutes. And a jump to that other pane's agent.
+        if (c.slot !== SLOT) continue;
+        const theirs = panes.find(p => p.slot === OTHER).pane;
+        c.view.keyboard = { paneId: theirs };
+        const gated = rnd() < 0.5;
+        if (gated) c.agent.retryAt = world.now + 240000;
+        trace.push(`wrong name ${n}${gated ? ', gated' : ''}`);
+        aim = alive.find(x => x.pane === theirs) ?? null;
+        if (!aim) continue;
+        what = 'jump';
+      }
       if (what === 'press') {
         c.view.keyboard = { paneId: c.pane };
         trace.push(`press ${n}`);
       } else if (what === 'jump') {
-        const target = pick(alive);
+        const target = aim ?? pick(alive);
         const shown = standInShown(target.pane);
         if (!shown) continue;
         world.focus = { pane: shown.pane, terminal: shown.terminal };
@@ -149,6 +220,21 @@ function walk(seed) {
           say(
             `on the way: ${short(target.pane)} knows its name, may look, and did not get its keyboard in 3 s`
           );
+        if (got.some(x => x.slot !== target.slot))
+          say(
+            `on the way: a jump to ${short(target.pane)}'s agent went into a pane of another conversation`
+          );
+        // The only pane of its conversation answers whatever name another copy took.
+        if (alone(target) && !got.includes(target))
+          say(
+            `on the way: ${short(target.pane)}, its conversation's only pane, did not get its keyboard in 3 s`
+          );
+      } else if (what === 'away') {
+        world.away(FAR, true);
+        trace.push('away');
+      } else if (what === 'back') {
+        world.away(FAR, false);
+        trace.push('back');
       } else if (what === 'wait') {
         const ms = pick([1000, 2000, 5000, 9000, 25000, 70000]);
         trace.push(`wait ${ms}`);
@@ -181,7 +267,7 @@ function walk(seed) {
         }
         await world.advance(300, 100);
         for (const x of shuffled(alive)) {
-          copies.push(copyOf(x.pane, x.tab, rnd() < 0.5));
+          copies.push(copyOf(x.pane, x.tab, rnd() < 0.5, x.slot));
           const wait = pick([0, 0, 1000, 3000]);
           if (wait) await world.advance(wait);
         }
@@ -191,6 +277,7 @@ function walk(seed) {
     // One run in four ends with every pane closed, moments apart, whatever its copy
     // holds at that time (10A2): nothing may be left.
     if (rnd() < 0.25) {
+      await mend();
       for (const c of shuffled(living())) {
         closes(c);
         await world.advance(pick([100, 300, 2000]), 100);
@@ -200,7 +287,7 @@ function walk(seed) {
       const before = counts();
       await world.advance(600000, 10000);
       for (const p of panes) {
-        const left = standIns({ machine: null, pane: p.pane }).length;
+        const left = standInsOf(p.pane).length;
         if (left)
           say(
             `every pane closed, and ${short(p.pane)} keeps ${left} stand-in(s)`
@@ -212,6 +299,7 @@ function walk(seed) {
       return wrong;
     }
     // Settle: every gate opens, every tab is learned.
+    await mend();
     for (const c of living()) {
       c.agent.retryAt = Math.min(c.agent.retryAt, world.now);
       c.view.session.behind = false;
@@ -241,7 +329,7 @@ function walk(seed) {
         );
     }
     for (const p of panes) {
-      const count = standIns({ machine: null, pane: p.pane }).length;
+      const count = standInsOf(p.pane).length;
       const lives = alive.some(c => c.pane === p.pane);
       if (count !== (lives ? 1 : 0))
         say(
@@ -273,18 +361,21 @@ function walk(seed) {
   return one;
 }
 
-for (const [seed, runs] of [
-  [1, 80],
-  [2, 80],
-  [3, 80],
+for (const [seed, runs, how, title] of [
+  [1, 80, {}, ''],
+  [2, 80, {}, ''],
+  [3, 80, {}, ''],
+  [4, 50, { far: true }, ', the second tab on a machine that goes away and comes back'],
+  [5, 50, { other: true }, ', and a press that names a pane of another conversation'],
 ])
-  test(`${runs} random orders of two and three panes of one conversation, seed ${seed}: every named copy on its own pane, one stand-in for each living pane, at rest, the keyboard where it is meant`, async () => {
-    const one = walk(seed);
+  test(`${runs} random orders of two and three panes of one conversation, seed ${seed}${title}: every named copy on its own pane, one stand-in for each living pane, at rest, the keyboard where it is meant`, async () => {
+    const one = walk(seed, how);
     const wrong = [];
     try {
       for (let run = 0; run < runs; run += 1) wrong.push(...(await one(run)));
     } finally {
       forgetAll();
+      delete world.hc;
       world.reset();
     }
     assert.deepEqual(wrong.slice(0, 5), [], `${wrong.length} wrong`);

@@ -8,6 +8,6 @@ Items 11A1-11A5 (tools/reviews/findings.md, `## 11A`), in `mod/agent.js` and
 - 11A3 done: `kin`, `disowns`, `anothersOwn` among kin.
 - 11A4 done: `standsFor` by the labels for a named pane; `frame` stops on `misplaced()` only for a nameless copy.
 - 11A5 done: `close`'s `gone` by `this.paneId` alone.
-- Left to do: widen the fuzz of `test/agents18-orders.test.mjs` (a slot on two machines
-  with the far one away; a press that names a pane of another conversation), the whole
-  node run, the report.
+- The fuzz of `test/agents18-orders.test.mjs` widened (`walk(seed, how)`: `far`, `other`;
+  seeds 4 and 5, 50 runs each; seeds 1 to 3 walk as they did, by a fingerprint of every run).
+- Left to do: the whole node run, the report.

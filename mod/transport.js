@@ -780,6 +780,15 @@ function stillRuns(said) {
     return true;
   }
 }
+// The same answer in one word, for a name that is taken while its slot says "no daemon"
+// (`launch`): 'exited' (the terminal is there and its command has ended), 'gone' (no
+// terminal has the name any more: `hc get` exits 3 then, see LOG.md), and 'runs' for
+// everything else: one that runs, an answer that is none, no answer at all. Only what
+// herdr-core said outright ends the wait for a daemon that may be starting.
+function terminalIs(there) {
+  if (there?.code === 3) return 'gone';
+  return there?.code === 0 && !stillRuns(there.stdout) ? 'exited' : 'runs';
+}
 
 // Whether the daemon that was started for `cmd` has done all it asks (`begun`: what the
 // far side said of the start, `Session.ensure`). A start asked for and nothing else: of
@@ -1399,19 +1408,34 @@ export class Session extends Deadlines {
       // pane's message waiting for that daemon's socket, a turn cut. (And herdr-core
       // removes a terminal a moment after its daemon ended.) So that answer is asked
       // again too, for a few seconds: a daemon that starts holds the slot by then.
+      // Those seconds are for a terminal whose command runs. At the first "no daemon"
+      // herdr-core is asked what is under the name (as `again` asks): a terminal whose
+      // command has ended holds no daemon that starts, and is ended at once; where no
+      // terminal has the name any more (herdr-core removed it meanwhile) there is nothing
+      // to end, and nothing is: an `hc kill` by the name would meet whatever another
+      // start put under it since. (Five askings of the slot and four pauses for either:
+      // most of a minute where a call takes seconds.) Asked once: one that runs is
+      // waited for as before, and costs this one call more.
       let ending = 0;
       let unheld = 0;
+      let under = 'runs';
       for (let status = await this.status(); ; status = await this.status()) {
         if (status.alive && status.meta?.stopping) {
           if ((ending += 1) > STOPPING_TRIES) throw new Error(STILL_ENDING);
         } else if (status.alive === false) {
-          if ((unheld += 1) > UNHELD_TRIES) break;
+          if (!unheld)
+            under = terminalIs(
+              await this.guard(hc(['get', '--json', address]), 10000, 'hc get').catch(() => null)
+            );
+          if (under !== 'runs' || (unheld += 1) > UNHELD_TRIES) break;
         } else return;
         await this.nap(1000);
       }
       // By a terminal with a dead daemon inside, as the slot still says: it goes first.
-      await this.guard(hc(['kill', '--json', address]), 20000, 'hc kill').catch(() => null);
-      await this.guard(hc(['rm', '--json', address]), 20000, 'hc rm').catch(() => null);
+      if (under !== 'gone') {
+        await this.guard(hc(['kill', '--json', address]), 20000, 'hc kill').catch(() => null);
+        await this.guard(hc(['rm', '--json', address]), 20000, 'hc rm').catch(() => null);
+      }
       result = await this.guard(hc(args), 40000, 'hc run');
     }
     if (result.code !== 0) {

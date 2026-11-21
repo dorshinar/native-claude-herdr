@@ -146,7 +146,9 @@ test('the slot answers that no daemon is there: the terminal that holds the name
   });
   await settled();
   assert.notEqual(await seconds(s, cx, 5, () => far.tails.length >= 1), null);
-  assert.deepEqual(ran(), ['run', 'kill', 'rm', 'run']);
+  // (`get`: at the first "no daemon" herdr-core is asked what is under the name, see
+  // test/arm18-taken.test.mjs.)
+  assert.deepEqual(ran(), ['run', 'get', 'kill', 'rm', 'run']);
   assert.equal(s.error, null);
   s.close();
 });

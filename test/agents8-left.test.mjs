@@ -18,6 +18,7 @@ import {
   mkdtempSync,
   readdirSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -87,9 +88,15 @@ test('6A3: what a dropped call left behind (a long request to herdr-core, a long
       () => {}
     );
     void bridgePath(null).catch(() => {});
+    // (Written: there, and with what it holds. A file is there by its name before its
+    // bytes are: aged then, the write that landed afterwards made it new again, and the
+    // sweep left it. On a slow disk now and then; under an OS sandbox at every run.)
     await until(`${count} files were written`, () => {
       try {
-        return names().length === count;
+        return (
+          names().length === count &&
+          names().every(name => name === 'kept' || statSync(join(folder, name)).size > 0)
+        );
       } catch {
         return false;
       }
@@ -113,6 +120,9 @@ test('6A3: what a dropped call left behind (a long request to herdr-core, a long
       'store.json',
       'opening-t.json',
       'stats-t.json',
+      // (Of a conversation whose name begins like a call's file: by its start alone.)
+      'opening-core-t.json',
+      'stats-command-x.json',
       'pic-1700000000000-a.png',
       'blob-0123456789abcdef0123.png',
       'core-notes.txt',
@@ -144,6 +154,11 @@ test('6A3: what a dropped call left behind (a long request to herdr-core, a long
     assert.deepEqual(names(), [...fresh, ...others, 'kept'].sort());
     assert.deepEqual(readdirSync(join(folder, 'kept')), ['draft-t']);
     assert.equal(finds.length, 1, 'one look');
+    // (At the files right in that folder: what is kept under it is not walked through.)
+    assert.deepEqual(
+      finds[0].filter(arg => arg.startsWith('-')),
+      ['-maxdepth', '-type', '-mmin']
+    );
 
     // Not again within the minute, however many panes begin.
     for (const name of fresh) aged(name, 30);

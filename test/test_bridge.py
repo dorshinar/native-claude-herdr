@@ -21,10 +21,34 @@ import shutil  # noqa: E402
 # Every temp folder of a run lives under one folder that goes when the run ends: a run
 # makes some two thousand of them, and /tmp is not emptied between runs.
 # Under /tmp where there is one: a unix socket's path may be 104 characters on macOS, and
-# its own temp folder is half of that already.
-_RUN = tempfile.mkdtemp(prefix="mc-t-", dir="/tmp" if os.path.isdir("/tmp") else None)
+# its own temp folder is half of that already. Named for the run where tools/test.sh
+# says which one this is (MC_TEST_RUN): what its own run left it removes as it ends.
+_OF = "".join(c for c in os.environ.get("MC_TEST_RUN") or "" if c.isalnum())[:12]
+_RUN = tempfile.mkdtemp(prefix="mc-t-%s-" % _OF if _OF else "mc-t-", dir="/tmp" if os.path.isdir("/tmp") else None)
 tempfile.tempdir = _RUN
-atexit.register(shutil.rmtree, _RUN, ignore_errors=True)
+# It goes however the run ends. A run that ends by itself removes it as its last step. One
+# that is ended by a signal, or by its own time limit below (which leaves on the spot),
+# has no last step: a small process beside this one waits until this one is gone (its
+# input closes then, whatever ended it) and removes the folder. Before, 202 such folders
+# with 79 MB had gathered in /tmp. (In a session of its own: a signal for this
+# process's whole group, as `timeout` sends it, is not for it.)
+_SWEEPS = "import shutil,sys\nsys.stdin.buffer.read()\nshutil.rmtree(sys.argv[1],ignore_errors=True)\n"
+_BESIDE = subprocess.Popen([sys.executable, "-I", "-S", "-c", _SWEEPS, _RUN], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def _run_over(mine=os.getpid()):
+    if os.getpid() != mine:
+        return  # (a copy of this process that a test forked: the folder is not its own to remove)
+    shutil.rmtree(_RUN, ignore_errors=True)
+    try:
+        _BESIDE.stdin.close()
+        _BESIDE.wait(5)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+atexit.register(_run_over)
 from contextlib import redirect_stdout
 
 # A run that hangs is ended, and says where each thread stood: unittest has no time limit
@@ -257,11 +281,29 @@ unittest.TestCase.doCleanups = _cleanups_and_daemons
 def a_daemon(slot, **opts):
     """A real Daemon in the temporary state folder, in a folder of its own that the person
     trusted, with the shell's environment already known. `d.started` lists every stand-in
-    it started. It is put away when the test is over (see MADE)."""
+    it started. It is put away when the test is over (see MADE). It asks git for no
+    branch by itself, and a daemon of the same slot before it, whose lock the test
+    closed, says nothing more."""
     cwd = opts.pop("cwd", None) or tempfile.mkdtemp(prefix="mc-test-cwd-")
     trusted = opts.pop("trusted", True)
+    for before in MADE:
+        if before.slot == slot and before.lock.closed:
+            # The test let go of the slot for it: its process is gone, and a process
+            # that is gone writes nothing. Here it is an object that lives on, and a
+            # thread of it that ends late (a command, the word that Claude Code left)
+            # wrote through its own handle into the log the next daemon had just
+            # started over: its line stood behind a gap of NUL bytes, and `log_of`
+            # broke on it (6T10). A real daemon holds the slot until its process ends.
+            with before.last_word:
+                before.said_last = True
     d = bridge.Daemon(slot, dict({"cwd": cwd}, **opts))
     MADE.append(d)
+    # The look at the branch that a start and every turn's end set off to the side (a
+    # real git, on a thread): not here. Its line came when git had answered, between
+    # any two lines of a test: a log that was to start over did not (test_link11, most
+    # runs of eight), and whatever counted a log's lines raced it. A test of the look
+    # itself takes the stand-in out: `del d.note_branch`.
+    d.note_branch = lambda: None
     if trusted:
         bridge.trust_folder(cwd)
     d.env, d.env_from = {"PATH": os.environ.get("PATH", ""), "CLAUDE_CONFIG_DIR": CLAUDE_HOME}, "test"
@@ -425,6 +467,7 @@ class GitInThePersonsFolder(unittest.TestCase):
     def test_asking_for_the_branch_runs_nothing_of_the_folder(self):
         repo, git = self.repo()
         d = a_daemon("g1", cwd=repo)
+        del d.note_branch  # (the real look: see a_daemon)
         d.note_branch()
         self.assertEqual(len(notes(d, "branch")), 1)
         self.assertFalse(os.path.exists(self.ran))
@@ -734,6 +777,23 @@ def apart(*jobs):
     return results
 
 
+def sent_at_once(slot, cmd, seconds=20):
+    """A command sent the moment the daemon's socket takes it, as the pane's sender does
+    for a daemon that was just started (send.py with --wait-sock): it tries until it is
+    let in. The socket's file is there from `bind` on and takes nobody until `listen`:
+    a test that looked for the file and then connected once was refused in between,
+    whenever the daemon's thread was slow there (StartingOver's, three times in whole
+    runs beside other work; with 50 ms put between the two, at every run)."""
+    deadline = time.time() + seconds
+    while True:
+        try:
+            return bridge.talk(slot, cmd, timeout=seconds)
+        except (ConnectionRefusedError, FileNotFoundError):
+            if time.time() >= deadline:
+                raise
+            time.sleep(0.01)
+
+
 class StartingOver(unittest.TestCase):
     """Claude Code is ended and started in one place, one start at a time."""
 
@@ -764,12 +824,17 @@ class StartingOver(unittest.TestCase):
             serving = threading.Thread(target=d.run)
             serving.start()
             try:
-                self.assertTrue(until(lambda: os.path.exists(os.path.join(d.dir, "sock"))))
                 # As a pane that woke the daemon with /clear: sent the moment the socket is there.
-                restart = apart(lambda: bridge.talk("so2", {"op": "restart", "resume": False, "reason": "clear"}, timeout=20))
-                self.assertTrue(shell.asked.wait(10) and lock.waiters(1))
+                restart = apart(lambda: sent_at_once("so2", {"op": "restart", "resume": False, "reason": "clear"}))
+                self.assertTrue(shell.asked.wait(10), "the first start never asked the shell")
+                self.assertTrue(lock.waiters(1), "the restart did not wait for the start under way")
                 shell.go.set()
-                self.assertTrue(restart()[0]["ok"])
+                reply = restart()[0]
+                self.assertTrue(isinstance(reply, dict) and reply.get("ok"), reply)
+                # (What kept a Claude Code from starting is said by its name, not by a
+                # count: the folder's question, a start that failed. The first one's
+                # own end is there: the restart ended it.)
+                self.assertEqual((notes(d, "untrusted"), [note for note in notes(d, "exit") if note.get("error")]), ([], []))
                 self.assertEqual(len(alive(d)), 1)
                 self.assertEqual([n["reason"] for n in notes(d, "reset")], ["clear"])
             finally:
@@ -3114,6 +3179,7 @@ class GitWhereNobodySaidYes(unittest.TestCase):
         os.unlink(self.ran)
         self.assertEqual(sorted(bridge.list_files(repo, max_age=0, trusted=True)), [".gitignore", "a.txt", "new.txt"])
         d = a_daemon("p3g1", cwd=repo)
+        del d.note_branch  # (the real look: see a_daemon)
         d.note_branch()
         self.assertFalse(os.path.exists(self.ran))
         self.assertIn("protocol.allow=never", bridge.GIT)

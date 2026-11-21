@@ -108,7 +108,9 @@ class WhatATurnsEndStandsBehind(unittest.TestCase):
         claude.says({"type": "user", "uuid": "step2", "parent_tool_use_id": "toolu_agent",
                      "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_ls", "content": "a.txt"}]}})
         claude.says({"type": "result", "subtype": "success", "uuid": "r1", "num_turns": 1})
-        self.assertTrue(tb.until(lambda: any(e["k"] == "c" and e["d"].get("type") == "result" for e in tb.log_of(d))))
+        # (What a line leaves with the daemon is kept just after the line is written:
+        # waited for by itself, not by the line.)
+        self.assertTrue(tb.until(lambda: d.each))
         self.assertEqual(d.last_said, "a1")
         self.assertEqual([(behind, line.get("type")) for behind, line, _at in d.each], [("a1", "result")])
 

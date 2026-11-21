@@ -6,7 +6,6 @@ import json
 import os
 import socket
 import threading
-import time
 import unittest
 from unittest import mock
 
@@ -219,20 +218,20 @@ class ASocketThatFailsForAMoment(unittest.TestCase):
 
     def test_it_goes_on_after_an_error_of_accept(self):
         d, server, served = self.served("l11r4a", OSError(errno.EMFILE, "Too many open files"), socket.timeout(), OSError(errno.ENOMEM, "Cannot allocate memory"))
-        began = time.time()
-        with mock.patch.object(bridge, "ACCEPT_AGAIN_S", 0.01):
+        # (Its waits are counted, not timed: a moment after each error, none for a
+        # socket that only had nobody calling.)
+        naps = []
+        with mock.patch.object(bridge.time, "sleep", naps.append):
             d.serve_socket(server)
         self.assertTrue(tb.until(lambda: len(served) == 2))
-        self.assertEqual(server.fails, [])
-        self.assertLess(time.time() - began, 2)
+        self.assertEqual((server.fails, naps), ([], [bridge.ACCEPT_AGAIN_S] * 2))
 
     def test_it_ends_at_once_when_the_daemon_stops(self):
         d, server, served = self.served("l11r4b", STOPPED)
-        began = time.time()
-        with mock.patch.object(bridge, "ACCEPT_AGAIN_S", 3):
+        naps = []
+        with mock.patch.object(bridge.time, "sleep", naps.append):
             d.serve_socket(server)
-        self.assertEqual((served, server.given, server.fails), ([], [], []))
-        self.assertLess(time.time() - began, 1)
+        self.assertEqual((served, server.given, server.fails, naps), ([], [], [], []))
 
     def test_a_thread_that_cannot_be_started_costs_one_connection_and_no_more(self):
         d, server, served = self.served("l11r4c")
@@ -245,11 +244,15 @@ class ASocketThatFailsForAMoment(unittest.TestCase):
                     raise RuntimeError("can't start new thread")
             return real(thread)
 
-        with mock.patch.object(threading.Thread, "start", start):
+        naps = []
+        with mock.patch.object(threading.Thread, "start", start), mock.patch.object(bridge.time, "sleep", naps.append):
             d.serve_socket(server)
         self.assertTrue(tb.until(lambda: len(served) == 1))
-        self.assertEqual(len(starts), 2)
+        # (A moment after the one that got no thread, as after an error of `accept`.)
+        self.assertEqual((len(starts), naps), (2, [bridge.ACCEPT_AGAIN_S]))
         # The caller that got no thread is not left waiting: its connection was closed.
+        # (Asked with a limit: left open, this read held the whole run for four minutes.)
+        server.given[0].settimeout(5)
         self.assertEqual(server.given[0].recv(1), b"")
 
 

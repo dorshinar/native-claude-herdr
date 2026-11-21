@@ -7,7 +7,6 @@ import json
 import os
 import signal
 import socket
-import subprocess
 import sys
 import tempfile
 import threading
@@ -16,7 +15,7 @@ import unittest
 from unittest import mock
 
 import test_bridge as tb
-from test_daemon9a import OLD, ensure
+from test_daemon9a import OLD, a_command_that_waits, ensure, let_go
 from test_silent import slot_with
 
 bridge = tb.bridge
@@ -101,9 +100,13 @@ class APidThatIsNotTheDaemon(unittest.TestCase):
         victim = self.a_process("something", "else")
         self.a_stale_slot("d11d5a", victim.pid)
         self.assertEqual(bridge.daemon_pid("d11d5a"), victim.pid)  # believed, while the slot is held
-        reply = tb.said(bridge.cmd_ensure, "d11d5a", {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")})
-        with self.assertRaises(subprocess.TimeoutExpired):
-            victim.wait(0.3)
+        # What it is told is taken where it is said (a look whether a process is there is
+        # signal 0, and goes through): 0.3 s of waiting for the process to end proved
+        # "not told" only on a machine quick enough to end it in that time.
+        told, kill = [], os.kill
+        with mock.patch.object(bridge.os, "kill", lambda pid, sig: kill(pid, sig) if sig == 0 else told.append((pid, sig))):
+            reply = tb.said(bridge.cmd_ensure, "d11d5a", {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")})
+        self.assertEqual((told, victim.poll()), ([], None))
         # The slot is held by a daemon that has not written its number yet: it is starting.
         self.assertEqual(reply, {"started": False, "starting": True, "meta": {"state": "idle", "session_id": "S"}})
 
@@ -453,12 +456,15 @@ class AShellLineSentAgain(unittest.TestCase):
 
     def test_nor_while_it_still_runs(self):
         d, _claude = tb.running("d11d4b")
-        gate, out = os.path.join(d.cwd, "gate"), os.path.join(d.cwd, "ran.txt")
-        line = {"op": "bash", "command": "echo x >> %s; while [ ! -e %s ]; do sleep 0.02; done" % (out, gate), "uuid": "b1"}
+        out = os.path.join(d.cwd, "ran.txt")
+        # It runs until this test lets it go, however the test ends (a loop of its own
+        # here went on for good when an assertion failed before the gate was opened).
+        waits, gate = a_command_that_waits(self)
+        line = {"op": "bash", "command": "echo x >> %s; %s" % (out, waits["command"]), "uuid": "b1"}
         self.assertEqual(d.handle(dict(line)), {"ok": True})
         self.assertTrue(tb.until(lambda: os.path.exists(out)))
         self.assertEqual(d.handle(dict(line)), {"ok": True, "again": True})
-        open(gate, "w").close()
+        let_go(gate)
         self.assertTrue(self.ran(d, "b1"))
         with open(out) as f:
             self.assertEqual(f.read(), "x\n")

@@ -290,10 +290,21 @@ export function looked(v) {
 }
 
 // Turns of the event loop until `holds()`; fails, naming `what`, when it never does.
-export async function until(what, holds) {
+// What is waited for may be the machine's own work (a file written to a real disk, a
+// real process): that takes time, not turns. The 300 turns are over in a few
+// milliseconds, and where the disk was slower the file "never came" (on a busy machine
+// now and then; under an OS sandbox at every run). So after the turns it is looked for
+// by the machine's clock, for up to ten seconds (`most` ms; the clock a test holds is
+// another).
+const pause = globalThis.setTimeout; // (the machine's own, whatever a test puts in its place)
+export async function until(what, holds, most = 10000) {
   for (let turn = 0; turn < 300; turn += 1) {
     if (holds()) return;
     await flush();
+  }
+  for (const began = performance.now(); performance.now() - began < most; ) {
+    await new Promise(resolve => pause(resolve, 5));
+    if (holds()) return;
   }
   assert.fail(`it never came: ${what}`);
 }

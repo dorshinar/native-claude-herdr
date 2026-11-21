@@ -59,10 +59,11 @@ def cut_of(d):
     return tb.flag(argv, "--resume"), tb.flag(argv, "--resume-session-at")
 
 
-def refuses_unknown(d, known):
+def refuses_unknown(d, known, says=("stderr", "result")):
     """The daemon's stand-ins leave as Claude Code does when told to end a conversation
     at an entry it did not load (2.1.328, seen live): a line on stderr, a `result` that
-    names the error, exit 1. `known`: says whether it has the entry."""
+    names the error, exit 1. `known`: says whether it has the entry. `says`: by which
+    of the two it names the entry (the real one by both)."""
     plain = d.launch
 
     def launch(argv, env):
@@ -75,9 +76,10 @@ def refuses_unknown(d, known):
                 took(raw)
                 # (As the real one: it has read what a start asks before it has loaded the file.)
                 if b"get_context_usage" in raw and claude.code is None:
-                    os.write(claude.err, (NO_SUCH % named + "\n").encode())
+                    if "stderr" in says:
+                        os.write(claude.err, (NO_SUCH % named + "\n").encode())
                     claude.says({"type": "result", "subtype": "error_during_execution", "is_error": True, "num_turns": 0,
-                                 "total_cost_usd": 0, "errors": [NO_SUCH % named]})
+                                 "total_cost_usd": 0, "errors": [NO_SUCH % named] if "result" in says else []})
                     claude.end(1)
 
             claude.write = write
@@ -367,7 +369,7 @@ class WhatARunningTurnTakesIn(unittest.TestCase):
         with open(path, "a") as f:
             for e in (began, taken, late, typed, meta, again):
                 f.write(json.dumps(e) + "\n")
-        self.assertTrue(tb.until(lambda: len([e for e in tb.log_of(d) if e["d"].get("from_file")]) >= 3, 3))
+        self.assertTrue(tb.until(lambda: len([e for e in tb.log_of(d) if e["d"].get("from_file")]) >= 3))
         self.assertTrue(tb.until(lambda: looks() >= 3))
         got = [e["d"] for e in tb.log_of(d) if e["d"].get("from_file")]
         self.assertEqual([(line["uuid"], line["message"]["content"], line.get("origin")) for line in got],
@@ -405,12 +407,12 @@ class WhatARunningTurnTakesIn(unittest.TestCase):
         in_the_file("q1", 1, "n1")
         # The file first (the stream's word was slow): then that one is not written.
         in_the_file("q2", 2, "n2")
-        self.assertTrue(tb.until(lambda: ("q2", True) in said(), 3))
+        self.assertTrue(tb.until(lambda: ("q2", True) in said()))
         on_the_stream("q2", 2)
         # And news only one of them has, each as before.
         on_the_stream("q3", 3)
         in_the_file("q4", 4, "n4")
-        self.assertTrue(tb.until(lambda: ("q4", True) in said(), 3))
+        self.assertTrue(tb.until(lambda: ("q4", True) in said()))
         self.assertTrue(tb.until(lambda: looks() >= 4))
         self.assertEqual(said(), [("q1", False), ("q2", True), ("q3", False), ("q4", True)])
         # A message of the person's that the stream says again is none of this: written as it comes.
@@ -432,7 +434,7 @@ class WhatARunningTurnTakesIn(unittest.TestCase):
                 f.write(raw + "\n")
             f.write(json.dumps({"type": "user", "uuid": "n1", "parentUuid": "a1", "origin": {"kind": "task-notification"},
                                 "message": {"role": "user", "content": news(1)}}) + "\n")
-        self.assertTrue(tb.until(lambda: [e for e in tb.log_of(d) if e["d"].get("from_file")], 3))
+        self.assertTrue(tb.until(lambda: [e for e in tb.log_of(d) if e["d"].get("from_file")]))
         self.assertEqual([e["d"]["uuid"] for e in tb.log_of(d) if e["d"].get("from_file")], ["n1"])
 
 

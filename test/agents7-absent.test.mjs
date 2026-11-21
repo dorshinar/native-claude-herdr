@@ -103,7 +103,9 @@ test('5Y1: the same from a pane that runs in another tab', async () => {
   assert.equal(lastState(a.terminal), said('blocked', 'question'));
 });
 
-test('5Y1: a daemon whose terminal names nothing it waits for, or a word Herdr does not know: "blocked" alone, as before', async () => {
+// (Not "blocked" alone, as it was: with no word for what it waits for a stand-in's
+// "blocked" is its pane's own, which nobody who goes by the daemon takes away: 7A2, 7A4.)
+test('5Y1: a daemon whose terminal names nothing it waits for, or a word Herdr does not know: it waits at a card all the same, told as "permission"', async () => {
   const a = absent(null, 2, 'slot-2', { said: 'idle' });
   const b = absent(null, 3, 'slot-3', { said: 'idle' });
   const plain = daemonOf(null, 'slot-2');
@@ -113,8 +115,12 @@ test('5Y1: a daemon whose terminal names nothing it waits for, or a word Herdr d
   plain.says('requires_action');
   odd.says('requires_action', 'something:else');
   await world.advance(7000);
-  assert.equal(lastState(a.terminal), said('blocked'));
-  assert.equal(lastState(b.terminal), said('blocked'));
+  assert.equal(lastState(a.terminal), said('blocked', 'permission'));
+  assert.equal(lastState(b.terminal), said('blocked', 'permission'));
+  // The card is answered and the turn goes on: the word goes with the card.
+  plain.says('running');
+  await world.advance(7000);
+  assert.equal(lastState(a.terminal), said('working'));
 });
 
 test('5Y1: a permission was answered and a question followed between two looks: both say "blocked", and the stand-in is told the question', async () => {

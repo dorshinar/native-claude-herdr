@@ -174,13 +174,18 @@ export function standsAs(session, { link = true } = {}) {
 // What is made of each word: `says` beside the header's dot, `tone` the dot's colour (a
 // name of the theme's), `herdr` Herdr's word for the pane ("blocked": nothing goes on
 // until the person does something).
+// `unseen`: Herdr's word only until the person has looked at the pane, and "idle" from
+// then on (main.js `standing`). A turn cut off from outside (the machine's memory guard
+// took helper and Claude Code) or a Claude Code that ended with an error was "idle":
+// after "working" Herdr shows that as "Done" and rings for it as for a turn that
+// finished, while the pane's own head says "cut off".
 export const STANDS = {
   offline: { says: 'offline', tone: 'bad', herdr: 'idle' },
   connecting: { says: 'connecting', tone: 'warn', herdr: 'idle' },
   frozen: { says: 'process stopped', tone: 'warn', herdr: 'blocked' },
   terminal: { says: 'in a terminal', tone: 'dim', herdr: 'idle' },
-  failed: { says: 'stopped', tone: 'bad', herdr: 'idle' },
-  cut: { says: 'cut off', tone: 'warn', herdr: 'idle' },
+  failed: { says: 'stopped', tone: 'bad', herdr: 'blocked', unseen: true },
+  cut: { says: 'cut off', tone: 'warn', herdr: 'blocked', unseen: true },
   asleep: { says: 'asleep', tone: 'dim', herdr: 'idle' },
   unstarted: { says: 'not started', tone: 'dim', herdr: 'blocked' },
   asking: { says: 'needs you', tone: 'blocked', herdr: 'blocked' },
@@ -188,6 +193,18 @@ export const STANDS = {
   starting: { says: '', tone: 'ok', herdr: 'idle' },
   rest: { says: '', tone: 'ok', herdr: 'idle' },
 };
+
+// True once the pane knows how its conversation stands now: its log was read to its end.
+// Until then `standsAs` speaks of the past. A log longer than one answer comes in pieces
+// (`behind`), and each piece ends where the conversation once stood: in a turn, at a
+// card (a 7.7 MB log stood "working" at 15 of its 21 piece ends, and is at rest). A log
+// nobody writes (`deadLog`) ends where its daemon was when it went, and what became of
+// a turn it left there is said a moment after the last piece (transport.js
+// `sleepUntilWoken`: the link is "stopped" from then on). Nothing of the past is told
+// to Herdr: not under the shared key (main.js `publish`), not through the stand-in
+// (agent.js `tick`), which would ring "Done" for a conversation that is at rest.
+export const readToEnd = session =>
+  Boolean(session.snapshotAt) && !session.behind && !(session.deadLog && session.link === 'live');
 
 // The link's word for "/status": the header's where the link is no more (it read
 // "stopped" under a header that said "asleep").

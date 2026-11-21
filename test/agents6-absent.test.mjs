@@ -87,10 +87,11 @@ test('a stand-in that says "idle" while its daemon began a turn by itself: told 
   assert.equal(lastState(a.terminal), said('working'));
   assert.deepEqual(asked(), ['p54312143a104']);
   assert.equal(world.log.find(e => e.what === 'status').machine, 'far');
-  // The turn asks for a permission.
+  // The turn asks for a permission. (A daemon that waits, waits at a card: where its
+  // terminal names none the stand-in is told "permission".)
   daemon.says('requires_action');
   await world.advance(7000);
-  assert.equal(lastState(a.terminal), said('blocked'));
+  assert.equal(lastState(a.terminal), `${said('blocked')}:kind=permission`);
   // The card waits for ten minutes: the two agree, nobody is asked.
   const before = calls();
   await world.advance(600000);
@@ -112,13 +113,15 @@ test('the same from a pane that runs in another tab: the permission card of a tu
   assert.deepEqual(asked(), []);
   daemon.says('requires_action');
   await world.advance(7000);
-  assert.equal(lastState(a.terminal), said('blocked'));
+  assert.equal(lastState(a.terminal), `${said('blocked')}:kind=permission`);
   assert.deepEqual(asked(), ['slot-2']);
 });
 
 test('a daemon that never reported (just started) counts as idle: no call for a stand-in that says idle, one for a stand-in that says "blocked"', async () => {
   const rests = absent(null, 2, 'slot-2', { said: 'idle' });
   const stale = absent(null, 3, 'slot-3', { said: 'blocked' });
+  // (At a card: a "blocked" with no word for what it waits for is the pane's own, 7A4.)
+  stale.terminal.heard.push(`${said('blocked')}:kind=permission`);
   for (const slot of ['slot-2', 'slot-3']) {
     const daemon = daemonOf(null, slot);
     daemon.terminal.heard.length = 0; // (the app lists it with `status: null`)
@@ -208,7 +211,7 @@ test("a daemon's terminal that the app names with its machine in front counts al
   await world.advance(60000);
   daemon.says('requires_action');
   await world.advance(7000);
-  assert.equal(lastState(a.terminal), said('blocked'));
+  assert.equal(lastState(a.terminal), `${said('blocked')}:kind=permission`);
 });
 
 // 5A2

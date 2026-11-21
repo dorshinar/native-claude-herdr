@@ -80,6 +80,7 @@ import {
   withStandIn,
   withoutBlock,
 } from './standin.js';
+import { readToEnd } from './states.js';
 import { Deadlines, newUuid, slotName } from './transport.js';
 
 const BIG_REQUEST = 30000; // longer than this goes to `hc connect` as a file (an argument holds 128 KiB)
@@ -89,8 +90,10 @@ const SURE = 10000; // unreadable: the machine answered all this time, and the a
 const CURE = 20000; // the block is out: the layout reads again within this, or it was not the block
 const STAYED = 60000; // a stand-in the app has shown this long has come to stay
 const MOVE_EVERY = 60000; // how often a stand-in's block may be moved to the tab's other end
-const REMAKE_EVERY = 5000; // from one stand-in that is ended to be made anew to the next, among this app's panes
-let remakeAt = 0; // when the next one may be (see remake)
+const REMAKE_EVERY = 5000; // from one stand-in made anew (its new block written) to the next that is ended, among this app's panes
+const REMAKE_LONGEST = 20000; // …and from its end, where the new one is not made (its machine went away, its pane closed)
+let remakeAt = 0; // when the next one may be ended (see remake)
+let remaking = null; // the Agent whose stand-in was ended and whose new one has no block yet
 // What fails is told in /status ("Herdr agent: not listed: …"), in the screen's words:
 // there the stand-in is the terminal that stands for this pane.
 const ITS_TERMINAL = 'the terminal that stands for this pane';
@@ -101,6 +104,7 @@ const UNEXPECTED = 'the tab is not in the layout document as expected';
 // For tests: a new app.
 export function forgetAll() {
   remakeAt = 0;
+  remaking = null;
   copies.clear();
   absentAnew();
   forgetSwitch();
@@ -315,8 +319,9 @@ export class Agent {
     if (!this.wanted) return this.retire();
     this.retired = false;
     speakForAbsent(this, now);
-    // Until its log was read once, a pane does not know how its conversation stands.
-    if (!v.session.snapshotAt) return;
+    // Until its log was read to its end, a pane does not know how its conversation
+    // stands: what a piece of a long log ends on is the past (states.js `readToEnd`).
+    if (!readToEnd(v.session)) return;
     if (now < this.retryAt) return;
     // The app's own word: the stand-in's block is among the panes while its terminal
     // lives. Not there (never made, ended, its machine started again, its block taken
@@ -469,8 +474,39 @@ export class Agent {
     return there;
   }
 
+  // The copy of the mod, other than this one, that runs and took that pane for its own
+  // (its name as the app has it), or null.
+  holder(name) {
+    for (const copy of copies)
+      if (copy !== this && !copy.closed && copy.paneId === name) return copy;
+    return null;
+  }
+
+  // What this copy took for its pane is another copy's (see findIn): it lets go of the
+  // pane and of what stands for it, and looks for its own at the next look.
+  letGo() {
+    this.at = null;
+    this.address = null;
+    this.seen = false;
+    this.told = null;
+    this.toldStatus = null;
+    this.order = null;
+    this.lookAt = 0;
+  }
+
   // The first of the mod's panes that `match` takes, in that tab, or with no tab given
   // on any machine: { at, doc }, or null.
+  // A pane another copy holds is passed over while there is one that none holds: two
+  // panes opened with one slot, or two without props in one tab, are told apart by
+  // nothing else, and both copies took the first (they fed one stand-in the same lines,
+  // each made one for it at every start, and the second pane had none of its own). The
+  // pane is this copy's from the moment it is found, with nothing awaited in between: a
+  // copy that looks in the same moment passes over it. In its own tab a copy passes
+  // over only what a copy that goes by that tab too holds: one that came by the pane
+  // looking anywhere (it was never drawn, and took the first of its slot) gives it up,
+  // with the stand-in it made, and finds its own. Where every such pane is held, the
+  // first is taken as before: two copies of one pane (a second window) share it and
+  // its stand-in.
   async findIn(tab, match) {
     const v = this.view;
     const names = tab
@@ -482,6 +518,7 @@ export class Agent {
             ...machines().map(m => m.name ?? null),
           ]),
         ];
+    const read = []; // the documents that were read and had no pane to take: [machine, doc]
     for (const machine of names) {
       let doc;
       try {
@@ -490,11 +527,32 @@ export class Agent {
         if (names.length === 1) throw error;
         continue; // a machine that is away has nothing on screen either
       }
-      const found = findPane(doc.value, MOD, { tab, match });
+      const free = (props, id) => {
+        if (!match(props)) return false;
+        const other = this.holder(named(machine, id));
+        return !other || (Boolean(tab) && other.view.p.tab !== tab);
+      };
+      const found = findPane(doc.value, MOD, { tab, match: free });
       // The pane's id names the stand-in's fifo (a path on that machine): an id of any
       // other make than the app's is not taken from a document.
-      if (found && isPaneId(found.pane))
-        return { at: { machine, ...found }, doc };
+      if (found && isPaneId(found.pane)) {
+        const other = this.holder(named(machine, found.pane));
+        // (Not while that copy is at something for the pane: asked again later.)
+        if (other?.busy)
+          throw new Error('another copy of the pane is at work for it');
+        other?.letGo();
+        this.at = { machine, ...found };
+        return { at: this.at, doc };
+      }
+      read.push([machine, doc]);
+    }
+    // None that no copy holds: the first that matches, shared with the copy that has it.
+    for (const [machine, doc] of read) {
+      const found = findPane(doc.value, MOD, { tab, match });
+      if (found && isPaneId(found.pane)) {
+        this.at = { machine, ...found };
+        return { at: this.at, doc };
+      }
     }
     return null;
   }
@@ -529,14 +587,20 @@ export class Agent {
   // later, finds none and makes one, with its block, as for a pane that never had any
   // (the app takes the old block out with its terminal): one write to the layout. One
   // at a time among the panes of this app, and some seconds apart: after an install
-  // every pane with props starts at once.
+  // every pane with props starts at once. The seconds are counted from the new one's
+  // block (`remadeNow`), not from the old one's end: a new one that was made late (a
+  // machine slow to start it, a layout that was not ready) had its block written in
+  // the second in which the next pane ended its old one. (All panes of the mod run in
+  // one module, whatever their props: seen in the sandbox app, 0.1.16.)
   async remake(found) {
     const now = Date.now();
     if (now < remakeAt) {
-      this.lookAt = remakeAt;
+      // (Looked into again soon: the one before may have its block well before then.)
+      this.lookAt = Math.min(remakeAt, now + REMAKE_EVERY);
       return;
     }
-    remakeAt = now + REMAKE_EVERY;
+    remakeAt = now + REMAKE_LONGEST;
+    remaking = this;
     this.remade = true;
     this.address = null;
     this.seen = false;
@@ -544,6 +608,14 @@ export class Agent {
     this.toldStatus = null;
     await this.end(found.address);
     this.lookAt = Date.now() + 2000;
+  }
+
+  // The stand-in this pane ended to make it anew has its new block (or the pane goes,
+  // and makes none): the next pane's turn comes REMAKE_EVERY from now.
+  remadeNow() {
+    if (remaking !== this) return;
+    remaking = null;
+    remakeAt = Math.min(remakeAt, Date.now() + REMAKE_EVERY);
   }
 
   // The pane's stand-in that lives, { address, slot, make }, or null: a terminal that
@@ -617,6 +689,12 @@ export class Agent {
     const listed = await this.standIn(doc.value);
     let address = listed?.address ?? null;
     if (this.closed) return this.leave(address);
+    // What stands for the pane says that a turn runs or waits, and this copy has told
+    // it nothing yet: it has said so since before this copy (the app was closed, the
+    // mod's files were saved). The pane hears of it: a conversation that broke off
+    // meanwhile needs the person, and nobody has seen that (main.js `stoodBusy`).
+    if (listed && this.told === null && stateOf(listed.status) !== 'idle')
+      this.view.stoodBusy();
     // One to end and make anew (see outdated): only where a new one could be made now.
     // Else it stays, and is told as it is.
     if (
@@ -644,6 +722,12 @@ export class Agent {
       if (this.closed) return this.leave(address);
     }
     if (!address) {
+      // The log is being read anew since this look began: what the pane would say of
+      // itself now is the past (see tick). Looked into again when it has been read.
+      if (!readToEnd(this.view.session)) {
+        this.lookAt = Date.now() + 2000;
+        return;
+      }
       const said = this.say();
       // Where Claude works when that is on this machine, else the space's own folder: a
       // space with no other terminal is named after this one's.
@@ -690,6 +774,7 @@ export class Agent {
     if (this.closed) return this.leave(address);
     this.address = address;
     this.order = null;
+    this.remadeNow();
     // The app shows what was written a moment later. While it does not, or not for long
     // (a stand-in that ends at once, a block something keeps taking out), that is looked
     // into ever more rarely: only a stand-in that stays starts the count again (tick).
@@ -1006,6 +1091,7 @@ export class Agent {
     this.closed = true;
     copies.delete(this);
     absentLetGo(this);
+    this.remadeNow();
     const mine = this.address
       ? [{ address: this.address, pane: this.paneId }]
       : this.wanted

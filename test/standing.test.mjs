@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, realPane } from './stubs/pane.mjs';
+import { holdClock, realPane, settled } from './stubs/pane.mjs';
 
 const { apply } = await import('../mod/store.js');
 
@@ -20,6 +20,8 @@ async function pane() {
   globalThis.__shared = {};
   farSide();
   const { v, cx } = await realPane();
+  // (Its log was read to its end: of a conversation still being read nothing is said.)
+  v.session.snapshotAt = 1;
   const state = v.session.state;
   const logged = (k, d) => {
     apply(state, { s: state.seq + 1, t: Date.now(), k, d });
@@ -114,6 +116,8 @@ test('a pane that closes takes its word with it', async () => {
   const { v, cx } = await pane();
   v.changed(cx);
   assert.equal(word(), 'idle');
+  // (Its Agent's first look for its pane has come back: a close waits for one that is out.)
+  await settled();
   await v.close(cx);
   assert.equal(word(), null);
 });

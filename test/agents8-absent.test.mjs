@@ -78,8 +78,11 @@ test('6A1: a stand-in that says "blocked" whose daemon ended while its tab is no
   assert.equal(world.log.length, calls);
 });
 
+// (At a card, here and below: a "blocked" with no word for what it waits for is the
+// pane's own, which nobody who goes by the daemon takes away: 7A2, 7A4.)
 test('6A1: the app starts and finds a stand-in that says "blocked" with no daemon at all: told "idle" by the first round', async () => {
   const a = absent(null, 2, 'slot-2', { said: 'blocked' });
+  a.terminal.heard.push(said('blocked', 'permission'));
   waiting();
   await world.advance(5000);
   assert.equal(lastState(a.terminal), said('idle'));
@@ -88,6 +91,7 @@ test('6A1: the app starts and finds a stand-in that says "blocked" with no daemo
 
 test('6A1: the same on another machine, for a pane known by its tab: its daemon there is the one asked', async () => {
   const a = absent('far', 2, 'p54312143a104', { said: 'blocked', props: {} });
+  a.terminal.heard.push(said('blocked', 'question'));
   waiting();
   await world.advance(5000);
   assert.equal(lastState(a.terminal), said('idle'));
@@ -96,6 +100,7 @@ test('6A1: the same on another machine, for a pane known by its tab: its daemon 
 
 test('6A1: a "blocked" stand-in whose daemon lives with no terminal in the app\'s list is asked about once a minute and stays as it is', async () => {
   const a = absent(null, 2, 'slot-2', { said: 'blocked' });
+  a.terminal.heard.push(said('blocked', 'question'));
   world.daemons.set('|slot-2', {
     alive: true,
     meta: { state: 'requires_action', pending: ['q1'] },
@@ -103,7 +108,7 @@ test('6A1: a "blocked" stand-in whose daemon lives with no terminal in the app\'
   waiting();
   await world.advance(150000);
   assert.deepEqual(asked(), ['slot-2', 'slot-2', 'slot-2']);
-  assert.equal(a.terminal.heard.length, 2, 'and it was told nothing');
+  assert.equal(a.terminal.heard.length, 3, 'and it was told nothing');
 });
 
 test('6A1: once a layout said where its Claude runs, a daemon of the same name on another machine does not speak for a "blocked" stand-in whose own daemon ended', async () => {

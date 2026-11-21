@@ -63,7 +63,8 @@ test('the mod loaded anew and no native pane shown: a copy that waits speaks for
   waiting();
   await world.advance(3000);
   assert.equal(lastState(ended.terminal), 's state=idle:app=claude-code');
-  assert.equal(lastState(asks.terminal), 's state=blocked:app=claude-code');
+  // (A daemon that waits, waits at a card: "permission" where its terminal names none.)
+  assert.equal(lastState(asks.terminal), 's state=blocked:app=claude-code:kind=permission');
   assert.equal(lastState(works.terminal), 's state=working:app=claude-code');
   assert.deepEqual(asked().sort(), ['slot-2', 'slot-3', 'slot-4']);
   // (What the app then lists of them: the fake core's terminals say what they heard.)

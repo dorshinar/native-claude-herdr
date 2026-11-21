@@ -1093,7 +1093,7 @@ export class Session extends Deadlines {
           : out.log
         : back
           ? givenBack(back)
-          : spoken(s, out.uuid)
+          : row || spoken(s, out.uuid)
             ? 'shown'
             : out.log;
       if (says === out.log) continue;
@@ -2069,6 +2069,11 @@ export class Session extends Deadlines {
       // (`anew`: given back by no word of the log's: the box says why they are there.)
       s.returned.push({ ...m, maybeRan: m.maybeRan && !(read?.whole && read.id === of), anew: true });
     }
+    // (Given back by no line of the log: what the ledger last read of it (`settle`'s
+    // key, the log's counts) may read the same, one give-back taken and one pushed
+    // here. It stayed adrift on the ledger with its words in the box, and the log
+    // after this one gave it back a second time.)
+    this.settledAt = null;
     return true;
   }
 

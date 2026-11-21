@@ -5747,7 +5747,13 @@ class Daemon:
         try:
             for mid, text in ((uid, "<bash-input>%s</bash-input>" % command),
                               (out_uuid, "<bash-stdout>%s</bash-stdout><bash-stderr>%s</bash-stderr>" % (stdout, stderr))):
-                msg = {"type": "user", "message": {"role": "user", "content": text}, "parent_tool_use_id": None, "uuid": mid, "shouldQuery": False}
+                # (`client_composed`: text the person did not type to Claude. Without it Claude
+                # Code read these as typed messages, and every word that begins with "@", in the
+                # command or in what it printed, as a file to attach: `!cat` of a foreign
+                # README put any file it named into the conversation, with no card. Seen live,
+                # 2.1.328. Its own "!" does no such reading.)
+                msg = {"type": "user", "message": {"role": "user", "content": text}, "parent_tool_use_id": None, "uuid": mid,
+                       "shouldQuery": False, "client_composed": True}
                 if self.session_id:
                     msg["session_id"] = self.session_id
                 self.write(msg)

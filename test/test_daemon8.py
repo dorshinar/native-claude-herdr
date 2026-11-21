@@ -335,6 +335,10 @@ class ACommandWhereAMessageDoesNotGo(unittest.TestCase):
         self.assertTrue(tb.until(lambda: tb.notes(d, "bash_done") and not d.shells))
         self.assertEqual((os.path.exists(self.ran), [m["message"]["content"][:12] for m in d.started[-1].got if m.get("type") == "user"]),
                          (True, ["<bash-input>", "<bash-stdout"]))
+        # (8Q1) Both are told as text nobody typed to Claude: an "@path" word in the
+        # command, or in what it printed, was read as a file to attach, with no card.
+        self.assertEqual([(m.get("client_composed"), m.get("shouldQuery")) for m in d.started[-1].got if m.get("type") == "user"],
+                         [(True, False)] * 2)
 
     def test_where_the_conversation_is_held_elsewhere_it_is_told_where_and_does_not_run(self):
         d = self.a_conversation("d8v4b")

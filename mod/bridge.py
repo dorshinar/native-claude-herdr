@@ -3567,6 +3567,8 @@ LEAVE_S = 6.0  # Claude Code, its input closed, is given this long to leave by i
 NOT_FOUND_S = 0.5  # the stderr of a Claude Code that left is given this long to say why (see cut_refused)
 LAST_WORDS_S = 3.0  # what a Claude Code that was ended still says is waited for this long (see kill_claude)
 HOLD_S = 20.0  # a daemon started for a command waits this long for it before it starts Claude Code itself (see Daemon.held)
+SHELL_LINGER_S = 0.3  # what a "!" command left behind may still say once its shell has ended (see apart)
+SHELL_ENDS_S = 1.0  # a "!" command at its limit is given this long to leave before it is made to
 
 # What is answered to a command that would start Claude Code while its daemon is ending.
 GOING = "this conversation is being put to sleep: send that again"
@@ -3613,6 +3615,82 @@ def leave(proc, patience):
                 proc.send_signal(sig)
             except Exception:
                 pass
+
+
+def signal_group(pid, sig):
+    """A signal for a process started in a group of its own, and all it started there."""
+    try:
+        os.killpg(pid, sig)
+    except OSError:
+        pass
+
+
+def apart(argv, cwd, env, limit, running=None):
+    """Runs a command of the person's in a process group of its own, for `limit` seconds
+    at most: what it wrote (stdout, stderr), how it ended, whether it was stopped, and,
+    where something it started still holds its output, its group with the thread that
+    reads that on.
+    It is over when its shell is: what the shell left running (`server &`) keeps the
+    output open, and waited for until that closed, the row ran to its limit and then
+    said "stopped" of a server that nobody had stopped. What such a child still says
+    is read for a moment more (SHELL_LINGER_S: a pipeline's last words), and after
+    that read and dropped: with its output closed under it, it would end at its next
+    word. At the limit the whole group is told to end, and made to a moment later:
+    ended alone, the shell left its children running (a pipeline, a build).
+    `running`: where its process is kept while it runs (see Daemon.end_shells)."""
+    proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            bufsize=0, start_new_session=True)
+    if running is not None:
+        running.add(proc)
+    said = {proc.stdout: [], proc.stderr: []}
+    reading = set(said)
+    deadline = time.time() + limit
+    over = stopped = killed = None
+    try:
+        while True:
+            now = time.time()
+            if over is None and proc.poll() is not None:
+                over = now
+            if over is not None and (not reading or now - over >= SHELL_LINGER_S):
+                break
+            if over is None and now >= deadline and not stopped:
+                stopped = now
+                signal_group(proc.pid, signal.SIGTERM)
+            if stopped and not killed and now - stopped >= SHELL_ENDS_S:
+                killed = True
+                signal_group(proc.pid, signal.SIGKILL)
+            if not reading:
+                time.sleep(0.02)
+                continue
+            for pipe in select.select(list(reading), [], [], 0.05)[0]:
+                piece = os.read(pipe.fileno(), 1 << 16)
+                if piece:
+                    said[pipe].append(piece)
+                else:
+                    reading.discard(pipe)
+        if stopped and not killed and reading:
+            # Its shell left at the first word; what still holds the output did not.
+            signal_group(proc.pid, signal.SIGKILL)
+    finally:
+        if running is not None:
+            running.discard(proc)
+    reader = None
+    if reading and not stopped:
+        def drop():
+            for pipe in reading:
+                try:
+                    while os.read(pipe.fileno(), 1 << 16):
+                        pass
+                except OSError:
+                    pass
+                pipe.close()
+
+        reader = threading.Thread(target=drop, daemon=True)
+        reader.start()
+    for pipe in said:
+        if pipe not in reading or stopped:
+            pipe.close()
+    return b"".join(said[proc.stdout]), b"".join(said[proc.stderr]), proc.returncode, bool(stopped), (proc.pid, reader) if reader else None
 
 
 class Sent:
@@ -3849,6 +3927,8 @@ class Daemon:
         self.serving = set()  # the threads that are answering a command right now
         self.reported = None
         self.shells = set()  # the threads that run a "!" command of the person right now
+        self.shell_procs = set()  # …the shell of each
+        self.shells_left = []  # (group, reader) of each "!" command whose shell is over and whose output something still holds
         self.listing = threading.Lock()  # held while the folder's files are listed anew after a turn (see renew_files)
         self.last_said = None  # the uuid of the conversation's last message that the log has
         # What changed about the folder since a turn last began ("moved", "dirs"): the
@@ -5794,20 +5874,33 @@ class Daemon:
             self.at_rest = False  # (told to Claude Code now: in its file with the next turn at the latest)
             self.shells.discard(threading.current_thread())
 
+    def end_shells(self):
+        """The daemon ends, and what still runs of the person's "!" commands with it, each
+        in a group of its own (see apart): the shell of one that runs, and what a shell
+        that is over left running, where it still holds the command's output (by that
+        it is known to be there: a group's number alone may be another's by now).
+        Started in the daemon's own group, they ended with its terminal."""
+        for proc in list(self.shell_procs):
+            signal_group(proc.pid, signal.SIGTERM)
+        for group, reader in self.shells_left:
+            if reader.is_alive():
+                signal_group(group, signal.SIGTERM)
+
     def shell(self, cmd, command, uid, out_uuid):
         self.log.append("u", {"type": "bash", "uuid": uid, "out": out_uuid, "command": command})
         started = time.time()
         env = self.ran_in()
         try:
-            res = subprocess.run([env.get("SHELL") or user_shell(), "-c", command], cwd=self.cwd, env=env, stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=float(cmd.get("timeout") or 120))
-            stdout = res.stdout.decode("utf-8", "replace")
-            stderr = res.stderr.decode("utf-8", "replace")
-            code = res.returncode
-        except subprocess.TimeoutExpired as e:
-            stdout = (e.stdout or b"").decode("utf-8", "replace")
-            stderr = (e.stderr or b"").decode("utf-8", "replace") + "\n(stopped after %ss)" % int(cmd.get("timeout") or 120)
-            code = 124
+            # In a group of its own, which is ended whole at the limit (see apart).
+            out, err, code, stopped, left = apart([env.get("SHELL") or user_shell(), "-c", command], self.cwd, env,
+                                                    float(cmd.get("timeout") or 120), self.shell_procs)
+            stdout = out.decode("utf-8", "replace")
+            stderr = err.decode("utf-8", "replace")
+            if stopped:
+                stderr += "\n(stopped after %ss)" % int(cmd.get("timeout") or 120)
+                code = 124
+            elif left:
+                self.shells_left = [one for one in self.shells_left if one[1].is_alive()] + [left]
         except Exception as e:
             stdout, stderr, code = "", str(e), 127
         stdout = shrink(stdout, None, 30000)
@@ -6367,6 +6460,7 @@ class Daemon:
         self.stopping = True
         self.save()
         self.put_down()
+        self.end_shells()
         self.state = "stopped"
         with self.last_word:
             self.note("bridge_exit")

@@ -436,16 +436,16 @@ class TheLogStartsOver(unittest.TestCase):
         # A "!" command of the person, while it runs: its row is the log's alone.
         talk.turn()
         ran, done = threading.Event(), threading.Event()
-        real = subprocess.run
+        real = bridge.apart
 
-        def run(argv, **how):
+        def run(argv, *how):
             if argv[-1] != "echo slow":
-                return real(argv, **how)
+                return real(argv, *how)
             ran.set()
             done.wait(10)
-            return subprocess.CompletedProcess(argv, 0, stdout=b"slow\n", stderr=b"")
+            return b"slow\n", b"", 0, False, None
 
-        with mock.patch.object(bridge.subprocess, "run", run):
+        with mock.patch.object(bridge, "apart", run):
             d.handle({"op": "bash", "command": "echo slow", "uuid": "sh1"})
             self.assertTrue(ran.wait(5))
             talk.turn()  # (a turn ends meanwhile)

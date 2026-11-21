@@ -4,9 +4,11 @@ Run: python3 -m unittest discover -s test -p 'test_daemon13.py'
 import hashlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 import test_bridge as tb
@@ -203,6 +205,119 @@ class ResumeOfTheSlotsOwnConversation(unittest.TestCase):
         claude = d.started[-1]
         self.assertTrue(d.handle({"op": "restart", "resume": other, "reason": "resume"})["ok"])
         self.assertEqual((cut_of(d), d.opts.get("at"), claude.poll() is None, d.session_id), ((other, None, False), None, False, other))
+
+
+class AShellThatLeavesChildren(unittest.TestCase):
+    """8D4: a "!" line was waited for until its output closed, and at its time limit only
+    the shell was ended. `!server &`: the shell is over at once and the server keeps the
+    output open, so the row ran for two minutes and then said "stopped" of a server
+    that went on running, and the daemon did not rest meanwhile. A pipeline at its limit:
+    the shell was ended and its children ran on. The line now runs in a process group of
+    its own: the group is ended at the limit, and the reading stops a moment after the
+    shell itself has ended.
+    (Real processes, each short: none sleeps longer than 20 s, and each test ends what
+    it started on every path.)"""
+
+    def setUp(self):
+        self.pids = []
+        self.addCleanup(self.end_mine)
+
+    def end_mine(self):
+        # Only what a test of this class started, by the numbers its own commands wrote.
+        for pid in self.pids:
+            if not self.gone(pid):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+
+    def gone(self, pid):
+        """Over: not there, or only waiting to be collected."""
+        stat = bridge.stat_of(pid)
+        if stat is None and os.path.isdir("/proc/self"):
+            return True
+        if stat is not None:
+            return stat[0] in (b"Z", b"X", b"x")
+        try:
+            os.kill(pid, 0)
+            return False
+        except ProcessLookupError:
+            return True
+        except OSError:
+            return False
+
+    def line(self, d, command, uuid, **more):
+        self.assertEqual(d.handle(dict({"op": "bash", "command": command, "uuid": uuid}, **more)), {"ok": True})
+
+    def done(self, d, uuid, within=10):
+        found = lambda: [note for note in tb.notes(d, "bash_done") if note.get("uuid") == uuid]  # noqa: E731
+        self.assertTrue(tb.until(found, within), "the line's row never ended")
+        return found()[0]
+
+    def pid_in(self, path):
+        self.assertTrue(tb.until(lambda: os.path.exists(path) and open(path).read().strip()))
+        with open(path) as f:
+            self.pids.append(int(f.read().split()[0]))
+        return self.pids[-1]
+
+    def test_a_shell_that_left_something_running_ends_the_row_when_the_shell_ends(self):
+        d, _claude = tb.running("d13d4a")
+        mark, pidfile = os.path.join(d.cwd, "went-on"), os.path.join(d.cwd, "pid")
+        # (`server &`: something that keeps the output open and says more later.)
+        started = time.time()
+        self.line(d, "(sleep 1.2; echo late; echo late >&2; touch %s) & echo $! > %s; echo started" % (mark, pidfile), "b1", timeout=15)
+        note = self.done(d, "b1")
+        took = time.time() - started
+        self.pid_in(pidfile)
+        self.assertEqual((note["stdout"], note["stderr"], note["code"]), ("started\n", "", 0))
+        self.assertLess(took, 1.1, "the row waited for what the shell left behind")
+        self.assertTrue(tb.until(lambda: not d.shells, 2))
+        # What it left goes on, and what it says later ends it not: read on, and dropped.
+        self.assertFalse(os.path.exists(mark))
+        self.assertTrue(tb.until(lambda: os.path.exists(mark), 8), "what the shell left was ended by its own words")
+
+    def test_at_its_limit_the_children_are_ended_with_the_shell(self):
+        d, _claude = tb.running("d13d4b")
+        first, second = os.path.join(d.cwd, "pid1"), os.path.join(d.cwd, "pid2")
+        started = time.time()
+        self.line(d, "sleep 20 & echo $! > %s; sleep 19 | (echo $$ > /dev/null; sleep 20 & echo $! > %s; wait)" % (first, second), "b1", timeout=1)
+        pids = [self.pid_in(first), self.pid_in(second)]
+        note = self.done(d, "b1")
+        self.assertEqual((note["code"], note["stderr"].strip()), (124, "(stopped after 1s)"))
+        self.assertLess(time.time() - started, 6)
+        self.assertTrue(tb.until(lambda: all(self.gone(pid) for pid in pids), 5), "stopped was said, and the children run on")
+
+    def test_children_that_do_not_take_the_first_signal_are_ended_all_the_same(self):
+        d, _claude = tb.running("d13d4c")
+        pidfile = os.path.join(d.cwd, "pid")
+        self.line(d, "trap '' TERM; sleep 20 & echo $! > %s; echo waiting; wait" % pidfile, "b1", timeout=1)
+        pid = self.pid_in(pidfile)
+        note = self.done(d, "b1")
+        self.assertEqual((note["code"], note["stdout"], note["stderr"].strip()), (124, "waiting\n", "(stopped after 1s)"))
+        self.assertTrue(tb.until(lambda: self.gone(pid), 5))
+
+    def test_a_shell_that_closes_its_output_is_waited_for_and_a_long_answer_comes_whole(self):
+        d, _claude = tb.running("d13d4d")
+        self.line(d, "exec > /dev/null 2>&1; sleep 0.4; exit 3", "b1", timeout=15)
+        self.assertEqual(self.done(d, "b1")["code"], 3)
+        self.line(d, "head -c 200000 /dev/zero | tr '\\0' x; echo; echo err >&2; exit 2", "b2", timeout=15)
+        note = self.done(d, "b2")
+        self.assertEqual((note["code"], note["stderr"], note["stdout"][:5], len(note["stdout"]) > 20000), (2, "err\n", "xxxxx", True))
+        self.line(d, "exit 7", "b3")
+        self.assertEqual(self.done(d, "b3")["code"], 7)
+
+    def test_what_still_runs_of_the_persons_commands_ends_with_the_daemon(self):
+        """(Each was in the daemon's own group, and ended with its terminal.)"""
+        d, _claude = tb.running("d13d4e")
+        running, left = os.path.join(d.cwd, "pid1"), os.path.join(d.cwd, "pid2")
+        self.line(d, "sleep 20 & echo $! > %s; echo left" % left, "b1", timeout=15)
+        self.assertEqual(self.done(d, "b1")["stdout"], "left\n")
+        self.line(d, "sleep 20 & echo $! > %s; wait" % running, "b2", timeout=15)
+        pids = [self.pid_in(left), self.pid_in(running)]
+        self.assertFalse(any(self.gone(pid) for pid in pids))
+        d.end_shells()
+        self.assertTrue(tb.until(lambda: all(self.gone(pid) for pid in pids), 5))
+        self.assertTrue(tb.until(lambda: not d.shells, 5))
 
 
 if __name__ == "__main__":

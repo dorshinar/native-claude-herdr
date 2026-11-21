@@ -33,6 +33,7 @@ import {
   MODES,
   NAME_MARKS,
   Picks,
+  agentMention,
   applyMention,
   commandOf,
   enterAt,
@@ -58,9 +59,11 @@ import {
   tokenOf,
   modeOf,
   withoutEnter,
+  namesSkill,
   needsConversion,
   nextMode,
   parseClipboard,
+  skillNames,
   slashQuery,
   stepHistory,
   unnamed,
@@ -903,13 +906,13 @@ export class Composer {
         // many are not, and why. (A folder after /cd is no mention.)
         const left = dir ? '' : notListed(items.filter(unnamed));
         if (!dir) items = items.filter(name => !unnamed(name));
-        // The session's agents can be named the same way: @agent-<name>.
+        // The session's agents can be named the same way: @agent-<name> (`agentRows`).
+        // A file of that very name is not listed beside its agent: the two rows would
+        // read the same, and one word names both to Claude Code.
         const q = query.toLowerCase();
-        const agents = dir
-          ? []
-          : (this.session.state.session.agents ?? [])
-              .map(name => `agent-${name}`)
-              .filter(name => q && name.toLowerCase().includes(q));
+        const rows = dir ? [] : this.agentRows();
+        if (rows.length) items = items.filter(name => !rows.includes(name));
+        const agents = rows.filter(name => q && name.toLowerCase().includes(q));
         if (agents.length)
           items = q.startsWith('ag') ? [...agents, ...items] : [...items.slice(0, 30), ...agents];
         if (this.fileLists.size > 300) [this.fileLists, this.unlisted] = [new Map(), new Map()];
@@ -946,10 +949,14 @@ export class Composer {
     this.input.focus();
   }
 
-  // The session's agents as the "@" list offers them (`searchFiles`): what is written
-  // bare with a ":" in it (input.js `mention`).
+  // The session's agents as the "@" list offers them (`searchFiles`), each written as
+  // it stands (input.js `applyMention`). Not one whose name Claude Code would not read
+  // whole after "@agent-" (`agentMention`: a blank, a "+", a "/"): its row would name
+  // another agent, or a file.
   agentRows() {
-    return (this.session.state.session.agents ?? []).map(name => `agent-${name}`);
+    return (this.session.state.session.agents ?? [])
+      .filter(name => agentMention(name) !== null)
+      .map(name => `agent-${name}`);
   }
 
   complete(command, cx) {
@@ -1002,10 +1009,14 @@ export class Composer {
   // with no card); not any other "/" command (a project's or a plugin's runs what its
   // file says); and none that names a file with "@", which is attached and read: where a
   // word begins, and after one of 。、？！ (Claude Code attaches there too: quote.js).
+  // Nor one that names a command or a skill of the session as a word by itself, "/name":
+  // in a turn with such a message Claude may run a skill that only the person may run
+  // (input.js `namesSkill`).
   get suggestion() {
     const text = this.session.state.suggestion;
     if (!text || runsHere(text)) return null;
-    return NAMES_FILE.test(text) ? null : text;
+    if (NAMES_FILE.test(text)) return null;
+    return namesSkill(text, skillNames(this.session.state)) ? null : text;
   }
 
   // The suggested prompt where the box offers it: in an empty box, with Claude at rest
@@ -1853,6 +1864,7 @@ export class Composer {
 
   list(t, m) {
     const v = this.v;
+    const agents = m.kind === 'file' ? this.agentRows() : [];
     const row = (item, offset) => {
       const index = m.top + offset;
       const line = h_flex()
@@ -1894,7 +1906,7 @@ export class Composer {
           .on_click((_e, cx) => m.take(item, cx))
           .child(
             icon(
-              item.endsWith('/') ? 'folder' : item.startsWith('agent-') ? 'bot' : 'file',
+              item.endsWith('/') ? 'folder' : agents.includes(item) ? 'bot' : 'file',
               12,
               t.dim
             )

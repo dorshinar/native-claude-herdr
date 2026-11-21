@@ -99,6 +99,9 @@ const BEGINS = new RegExp(`[${BLANKS}${NAME_MARKS}]@`);
 // whole, not word by word, so after a mark it finds one inside a word and between
 // quotation marks ("@notes！@agent-x" is the file, and the agent "x").
 const AGENT = new RegExp(`[${BLANKS}${NAME_MARKS}]@agent-[0-9A-Za-z_:.@-]`);
+// A word that begins with "/" between two blanks: where Claude Code looks for a command
+// or a skill named in a message (`slashed`), which no quotation mark keeps it from.
+const SLASH_WORD = new RegExp(`[${BLANKS}]/[^${BLANKS}]*[${BLANKS}]`);
 
 // Why a file's name cannot be written into a message as a mention that Claude Code reads
 // as that file and nothing else ("a … in its name"), or null when it can. Claude Code
@@ -114,6 +117,14 @@ const AGENT = new RegExp(`[${BLANKS}${NAME_MARKS}]@agent-[0-9A-Za-z_:.@-]`);
 // And a name that ends in " (agent)" is one of its agents to Claude Code, written as it
 // writes them itself (`@"name (agent)"`): no file is read. One with "@agent-…" after a
 // mark names the file and an agent besides (`AGENT`).
+// An "@[" Claude Code takes for the start of a reference to something that is no file
+// (`@[label](claude-ref:…)`, a Google Docs link), and blanks it out before it looks for
+// names, to where it thinks the reference ends: of `x@[y]z` it reads the file `x`, of
+// others another name or none (its own function, held against every such name by
+// test/oracle14-fuzz.test.mjs). In quotation marks too.
+// And a name with a word that begins with "/" between two blanks (a folder whose name
+// ends in a blank, then a name with one) names a command or a skill besides, if the
+// session has one called so: `@"a /deploy b"`.
 export function unnamed(name) {
   if (name.includes('"')) return 'a " in its name';
   if (name.includes('#')) return 'a "#" in its name';
@@ -122,6 +133,8 @@ export function unnamed(name) {
   if (BLANK.test(name) && BEGINS.test(name)) return 'a blank and an "@" in its name';
   if (name.endsWith(' (agent)')) return 'a name that ends in " (agent)"';
   if (AGENT.test(name)) return 'an "@agent-" after 。、？ or ！ in its name';
+  if (name.includes('@[')) return 'an "@[" in its name';
+  if (SLASH_WORD.test(name)) return 'a word that begins with "/" in its name';
   return null;
 }
 
@@ -130,29 +143,42 @@ export function unnamed(name) {
 // before its last "/"): written bare, Claude Code reads a name only up to the last of
 // those (`@notes.` is the file `notes`, `@docs/日本` the folder `docs`).
 // In quotes too when it holds a ":": bare, "server:uri" is also a resource of an MCP
-// server to Claude Code, read beside the file. (Not one of the session's agents, which
-// the list offers as "agent-<name>": that is read as an agent bare, and a plugin's has
-// a ":" in its name.) `agents`: those rows of the list, where the caller has them: a
-// file named "agent-x:y" that is none of them goes in quotes like any other (bare it is
-// the file, and the resource "y" of an MCP server named "agent-x").
+// server to Claude Code, read beside the file. And when it begins with "agent-": bare,
+// that is one of the session's agents, if it has one called so (`agentMention`); and
+// when it begins with "[": bare, that is the "@[" of `unnamed`.
 // A folder named "~" (the list's names are the conversation's folder's own) is written
 // from that folder, "./~/…": "@~/…" is the home folder to Claude Code.
-export function mention(name, { agents = null } = {}) {
+export function mention(name) {
   if (unnamed(name)) return null;
   const path = name === '~' || name.startsWith('~/') ? `./${name}` : name;
-  const agent = agents ? agents.includes(path) : path.startsWith('agent-');
   const quoted =
     BLANK.test(path) ||
     !/[0-9A-Za-z_]\/?$/.test(path) ||
-    (path.includes(':') && !agent);
+    path.includes(':') ||
+    path.startsWith('agent-') ||
+    path.startsWith('[');
   return quoted ? `@"${path}"` : `@${path}`;
+}
+
+// One of the session's agents as a mention, as Claude Code writes it itself:
+// "@agent-<name>", or null for a name it cannot be written for: Claude Code's scan
+// takes the letters, digits and `_:.@-` after "@agent-" and no other character, so of
+// any other name it would read a shorter one, another agent or none.
+// (Bare, that word is also one of its scan for files: a file of the conversation's
+// folder called "agent-<name>" is read beside it. It is the form Claude Code's own
+// program has for an agent, `@agent-${type}`; `@"name (agent)"` names no file, but
+// loses the agent when its name holds "agent-".)
+export function agentMention(name) {
+  return /^[0-9A-Za-z_:.@-]+$/.test(name) ? `@agent-${name}` : null;
 }
 
 // The text with that mention completed to `path`, and where the cursor goes. A folder
 // written bare gets no space after it: one goes deeper by typing on. A name that cannot
-// be a mention changes nothing (the list leaves such names out). `agents`: see `mention`.
+// be a mention changes nothing (the list leaves such names out). `agents`: the rows of
+// the list that are the session's agents ("agent-<name>", each one `agentMention` has a
+// form for): such a row is written as it stands, any other as a file.
 export function applyMention(text, token, cursor, path, agents = null) {
-  const named = mention(path, { agents });
+  const named = agents?.includes(path) ? `@${path}` : mention(path);
   if (named === null) return { text, cursor };
   const insert = named.endsWith('/') ? named : `${named} `;
   const after = text.slice(cursor);
@@ -164,6 +190,48 @@ export function applyMention(text, token, cursor, path, agents = null) {
     cursor: token.start + insert.length,
   };
 }
+
+// Where a text names one of `names` (the session's commands and skills) as Claude Code
+// looks for it in a message: "/name" after a blank or at the very start, with a blank
+// or the end after it. In a turn whose message from the person holds one, Claude may
+// run that skill through its Skill tool even when only the person may run it
+// ("disable-model-invocation"; read from Claude Code 2.1.328, not seen live). So words
+// that are not the person's own do not keep one: `slashed` puts each in backticks,
+// where Claude Code finds none (a quote, quote.js), and `namesSkill` says whether a
+// text has one (a suggested prompt, composer.js). No name: nothing to find.
+let lastNames = null; // (the list is the same from one drawing to the next: built once)
+function slashWords(names) {
+  const key = names.join('\n');
+  if (lastNames?.key !== key) {
+    const known = [...new Set(names)]
+      .filter(name => name && typeof name === 'string')
+      .map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    lastNames = {
+      key,
+      found: known.length
+        ? new RegExp(`(^|[${BLANKS}])/(?:${known.join('|')})(?=$|[${BLANKS}])`, 'g')
+        : null,
+    };
+  }
+  if (lastNames.found) lastNames.found.lastIndex = 0;
+  return lastNames.found;
+}
+export const namesSkill = (text, names) =>
+  text.includes('/') && (slashWords(names)?.test(text) ?? false);
+export const slashed = (text, names) =>
+  namesSkill(text, names)
+    ? text.replace(
+        slashWords(names),
+        (word, before) => `${before}\`${word.slice(before.length)}\``
+      )
+    : text;
+// Those names, of a session's state (store.js): each command by its name and its other
+// names, the skills, and the names Claude Code lists at its start.
+export const skillNames = state => [
+  ...(state.commands ?? []).flatMap(c => [c.name, ...(c.aliases ?? [])]),
+  ...(state.session?.skills ?? []),
+  ...(state.session?.slashNames ?? []),
+];
 
 // What the text's first character puts the box in: "bash", "slash" or null.
 export function modeOf(text) {

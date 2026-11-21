@@ -46,7 +46,12 @@
     above in daemon16's and the main session's lines are GONE; arm18 (`mod/transport.js`
     `sentNow`, `terminalIs`; `mod/composer.js` `holdUnsent`, `heldStill`, `heldIn`,
     `drafted`; `test/arm18-*.test.mjs`); agents18 (`mod/agent.js` `reclaim`, `yielded`,
-    `Agent.close`; `mod/agentkeys.js` `standsFor`; `test/agents18-*.test.mjs`).
+    `Agent.close`; `mod/agentkeys.js` `standsFor`; `test/agents18-*.test.mjs`); ledger19
+    (`mod/transport.js` `class Out`, `Session.sent`, `enter`, `settle`, `same`, `sendsAs`,
+    `outbox`, `unsettled`, `gotThrough`, `found`, `inBox` / `outOfBox`; `mod/composer.js`
+    `beside`, `keepSending`, `leftBox`; `test/ledger19-states.test.mjs`): `armed`, `arm`,
+    `sentNow`, `came`, `cameThrough`, `settleOutbox`, `holdUnsent`, `heldStill`, `heldIn`
+    named above are GONE.
 - The text of Claude Code 2.1.328's binary is in `/tmp/p9-proto/s328.txt` when it exists
   (`/tmp/claude-strings.txt` is 2.1.326): greps over it run under `timeout`.
 - Since 2026-11-21 every Bash command of yours runs in an OS sandbox. It lets a command
@@ -56,7 +61,7 @@
   helper from there (8S1). Each command has its own pid
   namespace and its own network, and a process started in one command is not there for
   the next: start, use and end a daemon of your own within ONE command. In it the
-  whole suite is green (node 2721, python 955; python takes about 205 s of its 300 s
+  whole suite is green (node 2743, python 955; python takes about 205 s of its 300 s
   limit): a test that fails in it is a finding. If a command fails on the
   sandbox, do not work around it: say so.
 - A test that passes or fails by a few microseconds tells nothing by its count of reruns:

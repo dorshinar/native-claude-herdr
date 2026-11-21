@@ -157,5 +157,30 @@ class AFolderIsTightenedItselfNotWhatALinkNames(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(os.stat(made).st_mode), 0o700)
 
 
+class AnOldSlotWhoseDaemonJustBeganIsNotTidied(unittest.TestCase):
+    """10R3: a daemon holds its slot's lock from its first moment and writes its pid
+    only after it has read the old log."""
+
+    def test_a_locked_slot_with_no_pid_keeps_its_files(self):
+        import fcntl
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory(prefix="mc-t-main9-") as tmp, mock.patch.object(bridge, "STATE", tmp):
+            old = __import__("time").time() - bridge.OLD_SLOT_S - 100
+            for name in ("held", "idle"):
+                d = os.path.join(tmp, "slots", name)
+                os.makedirs(d)
+                for f in ("meta.json", "events.jsonl", "lock"):
+                    with open(os.path.join(d, f), "w") as out:
+                        out.write("{}")
+                    os.utime(os.path.join(d, f), (old, old))
+            with open(os.path.join(tmp, "slots", "held", "lock"), "a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.assertIsNone(bridge.daemon_pid("held"))
+                bridge.tidy_state("another")
+                self.assertEqual(sorted(os.listdir(os.path.join(tmp, "slots", "held"))), ["events.jsonl", "lock", "meta.json"])
+            self.assertEqual(os.listdir(os.path.join(tmp, "slots", "idle")), ["meta.json"])
+
+
 if __name__ == "__main__":
     unittest.main()

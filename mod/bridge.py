@@ -2504,6 +2504,12 @@ def tidy_state(keep):
             continue
         if now - newest < OLD_SLOT_S:
             continue
+        # A daemon in its first moment holds the slot's lock and has written no pid yet
+        # (it reads the old log first): tidied then, its lock file went, a second daemon
+        # could take the slot, and `status` said no daemon over a living one. (Asked
+        # here, of an old slot only: the asking makes the lock file where there is none.)
+        if slot_locked(name):
+            continue
         for f in os.listdir(d):
             if f == "meta.json":
                 continue
@@ -5881,6 +5887,12 @@ class Daemon:
         note is in the log before the daemon's own end."""
         with self.starting:
             self.kill_claude()
+            # (The copy of his settings it was started with, an `env` token in it: it
+            # does not outlive the Claude Code that read it. The next start writes its own.)
+            try:
+                os.unlink(os.path.join(self.dir, "settings.json"))
+            except OSError:
+                pass
             if self.goes_to and not self.handed_off:
                 self.handed_off = self.goes_to
                 self.note("handed_off", to=self.handed_off, session_id=self.session_id)

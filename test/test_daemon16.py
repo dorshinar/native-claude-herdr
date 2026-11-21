@@ -443,6 +443,14 @@ class ThePersonsSettingsAreNotPutOnTheCommandLine(unittest.TestCase):
         d.spawn(None)
         return d, d.started[-1].argv
 
+    def test_the_copy_does_not_outlive_the_claude_code_that_read_it(self):
+        """10R5: it stayed until a next start; a conversation that never started again kept it."""
+        d, argv = self.started("d16r5", ["--settings", json.dumps(self.OWN)])
+        kept = os.path.join(d.dir, "settings.json")
+        self.assertTrue(os.path.exists(kept))
+        d.put_down()
+        self.assertFalse(os.path.exists(kept))
+
     def test_they_are_written_to_a_file_of_the_slots_and_named_by_it(self):
         state = os.path.realpath(bridge.STATE)
         for n, args in enumerate((["--settings", "own.json"], ["--settings=own.json", "--debug"], ["--settings", json.dumps(self.OWN)])):

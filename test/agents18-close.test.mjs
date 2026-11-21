@@ -160,3 +160,41 @@ test('10A2: what stands for another pane is judged only by a list the app reads 
   assert.equal(world.count('hc kill'), 0);
   assert.equal(standIns({ machine: null, pane: ids.pane(3) }).length, 1);
 });
+
+// 10T8: the copy's own stand-in is judged by the list alone, as before 10A2: only what
+// stands for ANOTHER pane waits for a layout the app reads now.
+test("10T8: the pane closes while the app cannot read the layout: the copy's own stand-in ends all the same", async () => {
+  const at = world.open(null, 1, { blocks: [native(1, { slot: SLOT })] });
+  const only = copyOf(at.tab);
+  await world.advance(30000);
+  assert.equal(only.agent.paneId, at.pane);
+  assert.equal(alive(), '1');
+  // The person closes the pane (it leaves the app's list), and from then on the app
+  // cannot read the layout (another window wrote one it does not take).
+  world.closePane(at.pane);
+  unreadable(null);
+  await world.advance(1, 20);
+  world.agents.splice(world.agents.indexOf(only.agent), 1);
+  const gone = only.agent.close(only.cx);
+  await world.advance(300, 20);
+  assert.notEqual(world.machine(null).layout, 'ready', 'the layout is not read at this moment');
+  assert.equal(await gone, true);
+  assert.equal(alive(), '', 'its own stand-in does not outlive its pane');
+  assert.equal(world.count('hc kill'), 1);
+});
+
+test("10T8: a copy that wants no stand-in ends none of the conversation's as it closes", async () => {
+  const { left, inLeft } = await crossed();
+  // The left pane is gone from the list, and what stood for it is left to a sweep.
+  world.closePane(left.pane);
+  world.agents.splice(world.agents.indexOf(inLeft.agent), 1);
+  // A third pane of the conversation whose props say `agent: false` closes.
+  const view = world.view({ tab: left.tab, slot: SLOT, agent: false });
+  const cx = world.cx();
+  const none = new Agent(view, cx);
+  assert.equal(none.wanted, false);
+  assert.equal(await none.close(cx), false, 'nothing to wait for');
+  await world.advance(250, 20);
+  assert.equal(world.count('hc kill'), 0, 'it asked for no end');
+  assert.equal(alive(), '1 2');
+});

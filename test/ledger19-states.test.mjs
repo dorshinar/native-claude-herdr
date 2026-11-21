@@ -26,7 +26,7 @@ import { texts } from './stubs/tree.mjs';
 const { appHome } = await import('herdr');
 
 await import('../mod/main.js');
-const { apply } = await import('../mod/store.js');
+const { apply, isBusy } = await import('../mod/store.js');
 
 holdClock();
 
@@ -330,4 +330,226 @@ test('waiting / no word / out, two panes on: the third pane knows the message as
     ...KNOWN,
     ...DIFFERS['twice'],
   });
+});
+
+// -- 10T1: "given back" two ways, each alone, and a waiting message end to end ---------------
+// A pane with a turn running, and a message typed into it: what the log says of that one
+// is that it waits behind the turn (the queue: no row). Its send is answered when the
+// test says so, with "no answer".
+async function behind(t) {
+  const st = storage();
+  t.after(() => st.end());
+  globalThis.__disk.files.set(`${appHome()}/mods/my-claude/send.py`, 'pass');
+  let fail = null;
+  const far = farSide({
+    ops: {
+      user: () => new Promise(resolve => (fail = () => resolve({ ok: false, error: 'no answer (sending)' }))),
+    },
+  });
+  // (Up to where its turn runs and nothing waits yet.)
+  const { v, cx } = await realPane({ fixture: 'interrupt.jsonl', until: 172 });
+  t.after(() => v.session.close());
+  assert.deepEqual([isBusy(v.session.state), v.session.state.queue.length], [true, 0]);
+  const c = v.composer;
+  types(v, cx, TEXT);
+  const going = c.submit(cx, { person: true });
+  await cx.settle();
+  const uuid = await named(far);
+  const at = {
+    st,
+    v,
+    cx,
+    c,
+    uuid,
+    queued: ['u', { type: 'user', uuid, text: TEXT, images: [], files: [] }],
+    stopped: ['c', lifecycle(uuid, 'cancelled')],
+    // One read of the log, as the loop that reads it does (transport.js `stream`).
+    reads(...lines) {
+      for (const [k, d] of lines) feed(v, k, d);
+      v.session.settle();
+      v.changed(cx);
+    },
+    async noAnswer() {
+      fail();
+      await going;
+      await cx.settle();
+    },
+    // What a frame draws, and the moment after it.
+    drawn() {
+      cx.frame(v);
+      cx.elapse(0);
+    },
+    // How the message stands for the person: how often its words are in the box, the
+    // name they would go out under, what is kept, and whether a row says them too.
+    stands: () => ({
+      box: count(c.text(), TEXT),
+      as: v.session.sendsAs({ text: TEXT, images: [], files: [] }) === uuid ? 'same' : 'new',
+      kept: JSON.parse(st.get('sending:t') ?? '[]').length,
+      row: v.session.state.byId.has(`user:${uuid}`),
+    }),
+  };
+  return at;
+}
+const ONCE = { box: 1, as: 'new', kept: 0, row: false };
+
+// It waited (the log shows it in the queue), its send got no answer, and a Stop gave it
+// back: its words stand in the box once, under a new name, in whatever order the three
+// were heard and wherever a frame fell between them.
+for (const [order, steps] of [
+  ['the copy gone before the Stop', ['queued', 'noAnswer', 'drawn', 'stopped']],
+  ['the Stop right after "no answer"', ['queued', 'noAnswer', 'stopped']],
+  ['a frame, and the Stop before the moment after it', ['queued', 'noAnswer', 'frame', 'stopped']],
+  ['"no answer" first, queued and stopped in one read', ['noAnswer', 'drawn', 'both']],
+])
+  test(`10T1: a message that waited, got no answer and was given back by a Stop (${order}): once, a new name`, async t => {
+    const at = await behind(t);
+    const { v, cx } = at;
+    for (const step of steps) {
+      if (step === 'queued') at.reads(at.queued);
+      else if (step === 'stopped') at.reads(at.stopped);
+      else if (step === 'both') at.reads(at.queued, at.stopped);
+      else if (step === 'noAnswer') await at.noAnswer();
+      else if (step === 'frame') cx.frame(v);
+      else at.drawn();
+    }
+    assert.deepEqual(at.stands(), ONCE, 'as the Stop was read');
+    at.drawn();
+    await moment(cx);
+    at.drawn();
+    assert.deepEqual(at.stands(), ONCE, 'and it stays so');
+  });
+
+test('10T1: the copy of a waiting message whose send got no answer leaves the box, and its red line is drawn until then', async t => {
+  const at = await behind(t);
+  at.reads(at.queued);
+  await at.noAnswer();
+  assert.ok(
+    texts(at.cx.frame(at.v)).includes('Not sent: no answer (sending)'),
+    'said in red over the box'
+  );
+  assert.equal(at.c.text(), TEXT, 'not within the frame');
+  at.cx.elapse(0);
+  assert.deepEqual(at.stands(), { box: 0, as: 'new', kept: 0, row: false });
+  assert.equal(texts(at.cx.frame(at.v)).some(text => /^Not sent/.test(text)), false);
+});
+
+// Given back by `returned` alone: Claude Code ended with the message waiting and a new
+// conversation began, in one read of the log (/clear with a message typed ahead): the
+// row that said "Not sent" went with the conversation.
+test('10T1: given back with no row left (Claude Code ended, a new conversation, in one read): once, a new name', async t => {
+  const at = await behind(t);
+  at.reads(at.queued);
+  await at.noAnswer();
+  at.drawn();
+  assert.equal(at.c.text(), '', 'the copy went: the message waits behind the turn');
+  at.reads(['b', { type: 'exit', code: 0 }], ['b', { type: 'reset', reason: 'clear' }]);
+  assert.deepEqual(at.stands(), ONCE);
+  at.drawn();
+  await moment(at.cx);
+  at.drawn();
+  assert.deepEqual(at.stands(), ONCE, 'the words the log gave back are not taken for a copy of one that arrived');
+});
+
+// Given back by its row alone: the pane after reads the log as the past, and what the
+// past gave back is given to no box again (transport.js `run` empties `returned`).
+test('10T1: given back by a "Not sent" row alone (the pane after, reading the past): once, a new name', async t => {
+  const at = await reach(t, 'waiting', null, 'out');
+  at.v.session.close();
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  assert.equal(v.session.sendsAs({ text: TEXT, images: [], files: [] }), at.uuid, 'the pane after knows it');
+  feed(v, 'u', { type: 'user', uuid: at.uuid, text: TEXT, images: [], files: [] });
+  feed(v, 'c', lifecycle(at.uuid, 'cancelled'));
+  v.session.state.returned = [];
+  v.session.settle();
+  v.changed(cx);
+  const stands = () => ({
+    box: count(v.composer.text(), TEXT),
+    as: v.session.sendsAs({ text: TEXT, images: [], files: [] }) === at.uuid ? 'same' : 'new',
+    row: v.session.state.byId.get(`user:${at.uuid}`)?.delivery,
+  });
+  assert.deepEqual(stands(), { box: 1, as: 'new', row: 'cancelled' });
+  cx.frame(v);
+  await moment(cx);
+  cx.frame(v);
+  assert.deepEqual(stands(), { box: 1, as: 'new', row: 'cancelled' }, 'a row that says "Not sent" shows no arrival');
+});
+
+// 10T2: shown stays shown once its row is gone (a new conversation in the pane): the
+// same words typed again are a new message, never the old name the daemon would drop.
+test('10T2: none / shown, then a new log (the row gone): the same words go under a new name', async t => {
+  const at = await reach(t, 'none', 'shown', 'in');
+  const { v, cx, uuid } = at;
+  assert.equal(v.session.sent.get(uuid).log, 'shown');
+  feed(v, 'b', { type: 'reset', reason: 'clear' });
+  v.session.settle();
+  v.changed(cx);
+  await moment(cx);
+  assert.equal(v.session.state.byId.has(`user:${uuid}`), false, 'its row went with the conversation');
+  assert.equal(v.session.sent.get(uuid).log, 'shown');
+  assert.notEqual(v.session.sendsAs({ text: TEXT, images: [], files: [] }), uuid);
+});
+
+// 10T9: a message found after the log was read (the kept files answered late:
+// composer.js `late`) is read against the log that stands, not at the next line of it.
+test('10T9: found after the log was read: what the log shows of it counts at once', async t => {
+  const st = storage();
+  t.after(() => st.end());
+  farSide();
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  feed(v, 'u', { type: 'user', uuid: 'u-left', text: TEXT, images: [], files: [] });
+  feed(v, 'c', lifecycle('u-left', 'started'));
+  v.session.settle();
+  v.changed(cx);
+  v.composer.late(
+    { draft: null, pastes: null, sending: JSON.stringify([{ text: TEXT, uuid: 'u-left', files: [] }]) },
+    cx
+  );
+  assert.equal(v.session.sent.get('u-left').log, 'shown', 'read at once, with no new line of the log');
+  cx.frame(v);
+  await moment(cx);
+  assert.equal(v.composer.text(), '', 'the copy of a message the log shows leaves the box');
+  assert.notEqual(v.session.sendsAs({ text: TEXT, images: [], files: [] }), 'u-left');
+});
+
+// 10T10: the "third pane" with a file and a picture: what was attached is kept on by the
+// pane that found the message, as where each is on Claude's machine (nothing is copied
+// again), and sent again with them it is the same message.
+test('10T10: a message with a file and a picture, two panes on: the third pane has them as the second did', async t => {
+  const { st, far } = world(t, 'waiting');
+  const one = await realPane();
+  one.v.composer.reattach({ there: '/w/notes.txt' });
+  one.v.composer.reattach({ there: '/w/shot.png' });
+  types(one.v, one.cx, TEXT);
+  one.v.composer.submit(one.cx, { person: true });
+  await one.cx.settle();
+  const uuid = await named(far);
+  const THERE = ['/w/notes.txt', '/w/shot.png'];
+  const kept = () =>
+    JSON.parse(st.get('sending:t') ?? '[]').map(m => [m.uuid, m.text, Boolean(m.drafted), m.files.map(f => f.there)]);
+  const same = v => v.session.sendsAs({ text: TEXT, images: ['/w/shot.png'], files: ['/w/notes.txt'] }) === uuid;
+  assert.deepEqual(kept(), [[uuid, TEXT, false, THERE]]);
+  one.v.session.close();
+  const asked = far.asked.length + far.hc.length;
+  const two = await realPane();
+  await two.cx.settle();
+  assert.deepEqual(kept(), [[uuid, TEXT, true, THERE]], 'the second pane keeps it with what was attached');
+  const files = [];
+  for (const f of two.v.composer.files) files.push([f.path, await f.there.catch(() => null), f.picture, f.error]);
+  assert.deepEqual(files, [
+    ['/w/notes.txt', '/w/notes.txt', false, null],
+    ['/w/shot.png', '/w/shot.png', true, null],
+  ]);
+  assert.equal(far.asked.length + far.hc.length, asked, 'nothing is copied a second time');
+  assert.equal(same(two.v), true, 'the second pane: the same message with its file and picture');
+  two.v.session.close();
+  const three = await realPane();
+  t.after(() => three.v.session.close());
+  assert.deepEqual(
+    three.v.composer.files.map(f => f.path),
+    THERE
+  );
+  assert.equal(count(three.v.composer.text(), TEXT), 1);
+  assert.equal(same(three.v), true, 'the third pane: the same message with its file and picture');
 });

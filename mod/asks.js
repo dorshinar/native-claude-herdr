@@ -1917,9 +1917,11 @@ export class Asks {
       else
         this.v.error = `${lost ?? NO_LONGER_WAITS} ${form ? 'What you typed in the form is' : 'Your words are'} back in the box.`;
     }
-    // (Remembered: the log may yet show that the answer arrived, `settleWords`.)
-    this.back =
-      tool && words ? { toolId: ask.toolId, words: taken.text, said: words, line: this.v.error } : null;
+    // (Remembered: the log may yet show that the answer arrived, `settleWords`. Not of a
+    // form: what the log shows of its answer was asked above.)
+    if (!form)
+      this.back =
+        tool && words ? { toolId: ask.toolId, words: taken.text, said: words, line: this.v.error } : null;
     cx.notify();
   }
 

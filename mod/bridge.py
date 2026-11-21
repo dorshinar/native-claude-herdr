@@ -6082,14 +6082,19 @@ class Daemon:
         conversation twenty seconds later, at nobody's word: after /resume of a
         conversation that is not there, and on one that had gone to a terminal once the
         terminal's had quit. The pane began to read anew at this daemon's first line:
-        the conversation is read back for it, cut where the slot keeps it, as a start
-        does (nothing was shown until Claude Code started); and where it had gone to a
+        the conversation is read back for it, cut where the slot keeps it while that
+        cut holds (nothing was shown until Claude Code started); and where it had gone to a
         terminal the slot says so again, as the daemon before left it."""
         with self.starting:
             if self.spawns or self.stopping:
                 return
             if self.session_id:
-                self.replay_history(self.session_id, self.cut.at, after=self.behind())
+                # (By the cut while it holds, as whoever reads back without a start: this
+                # daemon took no start's look at it, see cut_undone. Read by a cut the
+                # file had moved past, a "!" line said after "Go back" was not shown
+                # until the next wake.)
+                path = self.transcript(self.session_id)
+                self.replay_history(self.session_id, self.read_from(path) if path else None, after=self.behind())
             if self.left.get("handed_off") == "terminal" and not self.handed_off:
                 self.handed_off = "terminal"
                 self.note("handed_off", to="terminal", session_id=self.session_id)

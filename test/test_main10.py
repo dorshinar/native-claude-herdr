@@ -26,6 +26,11 @@ import test_bridge as tb  # noqa: E402
 bridge = tb.bridge  # (the tests' own: its state folder is the run's, never the person's)
 
 OWN = {"env": {"TOKEN": "s3cret-token"}, "permissions": {"deny": ["Edit(/secret/**)"]}}
+# The denial in literal values: the run's state folder, by its name and (where that is
+# reached through a link) by where it leads. Never `kept_from_claude()` against itself.
+PLACES = list(dict.fromkeys([os.path.abspath(bridge.STATE), os.path.realpath(bridge.STATE)]))
+DENIAL = {"permissions": {"deny": ["Edit(/%s/**)" % place for place in PLACES]},
+          "sandbox": {"filesystem": {"denyWrite": PLACES}}}
 
 
 def answers(claude, subtype, nth=1, response=None, after=0.0):
@@ -64,7 +69,7 @@ class HisSettingsGoAsHeGaveThem(unittest.TestCase):
 
     def test_with_none_of_his_the_daemons_own_stand_first_and_nothing_is_left_for_later(self):
         args, later = bridge.with_denial(["--debug", "--", "tail"])
-        self.assertEqual((args[0], json.loads(args[1]), args[2:], later), ("--settings", bridge.kept_from_claude(), ["--debug", "--", "tail"], False))
+        self.assertEqual((args[0], json.loads(args[1]), args[2:], later), ("--settings", DENIAL, ["--debug", "--", "tail"], False))
 
     def test_with_his_own_the_arguments_are_untouched_and_the_denial_is_for_later(self):
         for args in (["--settings", "own.json"], ["--settings=own.json", "--debug"], ["--settings", json.dumps(OWN)],
@@ -85,7 +90,7 @@ class HisSettingsGoAsHeGaveThem(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(d.dir, "settings.json")))
         kinds = [m["request"]["subtype"] for m in claude.got if m.get("type") == "control_request"]
         self.assertEqual(kinds[:2], ["initialize", "apply_flag_settings"])
-        self.assertEqual(claude.asked("apply_flag_settings")[0]["request"]["settings"], bridge.kept_from_claude())
+        self.assertEqual(claude.asked("apply_flag_settings")[0]["request"]["settings"], DENIAL)
         with open(os.path.join(d.dir, "events.jsonl")) as f:
             log = f.read()
         self.assertNotIn("s3cret-token", log)
@@ -110,6 +115,7 @@ class HisSettingsGoAsHeGaveThem(unittest.TestCase):
         self.assertTrue(until(lambda: len(users(claude)) == 1))
         sending.join(5)
         self.assertEqual(tb.notes(d, "error"), [])
+        self.assertEqual(tb.notes(d, "said"), [], "no red line before it: nothing to say \"after all\" of")
         # Answered once, the next message does not wait.
         began = time.time()
         d.handle({"op": "user", "text": "again", "uuid": "m2"})
@@ -164,20 +170,26 @@ class HisSettingsGoAsHeGaveThem(unittest.TestCase):
             d = tb.a_daemon("m10h", args=["--settings", json.dumps(OWN)])
             d.spawn(None)
             first = d.started[-1]
+            first_guard = d.guard  # (the daemon's own, of the first start)
             waiting = threading.Thread(target=d.kept_out, daemon=True)
             waiting.start()
             time.sleep(0.1)
+            began = time.time()
             d.spawn(None)
             second = d.started[-1]
             waiting.join(5)
+            self.assertLess(time.time() - began, 0.3, "the wait on the first ends with it, not at its own time")
             self.assertIsNot(first, second)
+            self.assertIsNot(d.guard, first_guard)
             self.assertFalse(d.guard.answered.is_set(), "the second has not answered")
             self.assertFalse(d.guard.gave_up)
+            self.assertFalse(first_guard.gave_up, "nobody waited the first out")
+            self.assertEqual(tb.notes(d, "error"), [], "no red line for a Claude Code that is gone")
             # A late answer of the first is the first's too.
-            first_guard = bridge.Guard(True)
             d.guarded(first_guard, {"subtype": "success", "response": {}})
             self.assertTrue(first_guard.answered.is_set())
             self.assertFalse(d.guard.answered.is_set())
+            self.assertEqual(tb.notes(d, "said"), [])
 
     def test_the_persons_restart_lets_the_line_be_said_again(self):
         """10W1: the line names /restart as the way to try again; said once for a daemon,
@@ -216,7 +228,7 @@ class HisSettingsGoAsHeGaveThem(unittest.TestCase):
         answers(claude, "apply_flag_settings", nth=2)
         self.assertTrue(d.handle({"op": "adddir", "path": extra})["ok"])
         patch = claude.asked("apply_flag_settings")[1]["request"]["settings"]
-        kept = bridge.kept_from_claude()
+        kept = DENIAL
         self.assertEqual(patch["permissions"]["deny"], kept["permissions"]["deny"])
         self.assertEqual(patch["permissions"]["additionalDirectories"], [os.path.realpath(extra)])
         self.assertEqual(patch["sandbox"], kept["sandbox"])

@@ -1253,16 +1253,23 @@ export class Agent {
   // at the first look that finds its pane gone. One look 200 ms in came at 230, and
   // what it asked for did not land: the stand-in outlived its pane.
   // An attach that is out at this time ends what it made once it comes back (see leave).
+  // Each stand-in of the conversation is judged by its own pane, not only the one this
+  // copy holds: of two panes of one conversation it may hold the other's (findIn). Such
+  // a copy, closing with its pane, found the pane it held listed and ended nothing; the
+  // closed pane's stand-in was left to the other copy's next sweep, and with that pane
+  // closed too before then (within 20 s) it lived on with nobody, an agent in Herdr's
+  // list for a pane that is gone.
   close(cx) {
     this.closed = true;
     copies.delete(this);
     absentLetGo(this);
     this.remadeNow();
+    const others = this.wanted
+      ? this.leftovers().filter(s => s.address !== this.address)
+      : [];
     const mine = this.address
-      ? [{ address: this.address, pane: this.paneId }]
-      : this.wanted
-        ? this.leftovers()
-        : [];
+      ? [{ address: this.address, pane: this.paneId }, ...others]
+      : others;
     // Nothing stands for the pane and nothing is on its way: nothing to wait for.
     if (!mine.length && !this.busy) {
       this.gone = Promise.resolve(false);
@@ -1274,6 +1281,12 @@ export class Agent {
       const listed = new Set(panes().map(p => p.pane));
       for (const s of mine) {
         if (listed.has(s.pane) || ended.has(s.address)) continue;
+        // Another pane's: only by the list of a layout the app reads now (see sweep).
+        if (
+          s.address !== this.address &&
+          layoutOf(machineOf(s.pane)) !== 'ready'
+        )
+          continue;
         ended.add(s.address);
         // (The one it remembers: not where that is another terminal's by now.)
         if (s.address === this.address && this.anothers(s.address)) continue;

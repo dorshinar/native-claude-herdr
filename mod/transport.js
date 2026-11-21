@@ -24,6 +24,7 @@ const READ_AGAIN_MS = 6000; // (the read of a log's start: megabytes; one waits 
 const OTHER_MS = 1000; // …and how long an answer that may be the worse of the two waits for the other
 const PLACING_MS = 60000; // what the pane's helper is given to be found on a machine, or put there (`bridgePath`)
 const HC_AGAIN_MS = 5000; // `hc run` with no answer: looked at again after this long (see `launch`)
+const UNHELD_TRIES = 4; // a terminal's name taken while the slot says no daemon holds it: how often the slot is asked again, a second apart, before that terminal is ended (see `launch`)
 // What one asking of a start is given on the far side, which is told so (`ensure
 // --within`) and takes all its waits out of it (bridge.py `Waits`): whichever way it
 // goes there, its answer is back before this is over.
@@ -1366,14 +1367,26 @@ export class Session extends Deadlines {
       // under the name a moment before, that daemon went with the person's message in
       // its first turn.) The start fails with the reason, and whoever asked for it
       // tries again: the loop by itself, a message at the person's word.
-      let status = await this.status();
-      for (let asked = 0; status.alive && status.meta?.stopping && asked < 8; asked += 1) {
+      // "No daemon holds the slot" is of a moment too: a daemon holds it only once
+      // python has started and the helper is read, checked and compiled (a tenth of a
+      // second, seconds on a slow machine), and this question takes half as long. The
+      // name was taken by another start of this conversation a moment ago (two panes
+      // of a slot after an install, a second flight of one pane), the terminal was
+      // ended with its daemon starting inside, and another was started: with the other
+      // pane's message waiting for that daemon's socket, a turn cut. (And herdr-core
+      // removes a terminal a moment after its daemon ended.) So that answer is asked
+      // again too, for a few seconds: a daemon that starts holds the slot by then.
+      let ending = 0;
+      let unheld = 0;
+      for (let status = await this.status(); ; status = await this.status()) {
+        if (status.alive && status.meta?.stopping) {
+          if ((ending += 1) > 8) throw new Error(STILL_ENDING);
+        } else if (status.alive === false) {
+          if ((unheld += 1) > UNHELD_TRIES) break;
+        } else return;
         await this.nap(1000);
-        status = await this.status();
       }
-      if (status.alive && status.meta?.stopping) throw new Error(STILL_ENDING);
-      if (status.alive !== false) return;
-      // Or by a terminal with a dead daemon inside, as the slot says: it goes first.
+      // By a terminal with a dead daemon inside, as the slot still says: it goes first.
       await this.guard(hc(['kill', '--json', address]), 20000, 'hc kill').catch(() => null);
       await this.guard(hc(['rm', '--json', address]), 20000, 'hc rm').catch(() => null);
       result = await this.guard(hc(args), 40000, 'hc run');

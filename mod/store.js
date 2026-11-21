@@ -1894,10 +1894,11 @@ export const notSent = row => NOT_SENT.includes(row.delivery);
 // above the message when it was sent again. It stays where nobody took them: a log
 // read as the past (the mod loaded again between a Stop and the reading of its line),
 // another pane of the slot. And one that Claude Code refused stays: that is something
-// Claude Code did, and the row is where it shows.
+// Claude Code did, and the row is where it shows. So does one that Claude Code may have
+// carried out after all (`maybeRan`): its row is what there is to see of that.
 export function takenBack(state, uuid) {
   const row = uuid ? state.byId.get(`user:${uuid}`) : null;
-  if (row?.kind !== 'user' || !WITHDRAWN.includes(row.delivery)) return;
+  if (row?.kind !== 'user' || !WITHDRAWN.includes(row.delivery) || row.maybeRan) return;
   const gone = new Set([row]);
   withCut(state, row, gone);
   takeOut(state, gone);

@@ -6,7 +6,7 @@ import { createHash } from 'crypto';
 import * as fs from 'fs/promises';
 import { appHome, exec, hc, readTextFile } from 'herdr';
 
-import { apply, applyLines, createState, isBusy, reset, shownMode } from './store.js';
+import { apply, applyLines, createState, isBusy, notSent, reset, shownMode, takenBack } from './store.js';
 
 export const MOD = 'my-claude'; // the mod's name: its folder in the app's home, its panes in the app's lists
 const POLL_S = 12; // how long one tail waits there for news
@@ -936,11 +936,24 @@ export class Session extends Deadlines {
     this.renewEvery = 0; // …and how long that was after the asking before it, ms
     // -- what was typed here
     this.outbox = []; // messages typed here that the log has not echoed yet
-    this.unsent = null; // the last message that came back "Not sent" (or "!" line, "Not run"): sent again as typed, it is the same one
-    // The uuids the log gave back to this pane's box (a Stop took the message while it
-    // waited; Claude Code dropped it): the daemon hands none of them to Claude Code any
-    // more, so none is "the same message" for a second send (`arm`, `named`).
-    this.back = new Set();
+    // The last message whose send got no answer ("Not sent"; a "!" line, "Not run"): sent
+    // again as typed, it is the same one (`sendsAs`). Read as `unsent`; written by `arm`,
+    // and let go of by `unsent` and `cameThrough`: all three here, and nobody else.
+    this.armed = null;
+    // What the log gave back to this pane's box, by uuid (a Stop took the message while
+    // it waited; Claude Code dropped or refused it): the daemon hands none of them to
+    // Claude Code any more, so none is "the same message" for a second send (`unsent`).
+    this.came = new Map();
+  }
+
+  // The message a send of the same words goes out as once more (`armed`). Never one the
+  // log has given back, whichever came first, its "no answer" or the log's word: the
+  // box has its words by the log's word then, and the daemon would take a second send
+  // under that uuid for one it has already, and hand nothing to Claude Code (the box
+  // emptied, the message stood as waiting for good). This is the one place that says so.
+  get unsent() {
+    if (this.armed && this.came.has(this.armed.uuid)) this.armed = null;
+    return this.armed;
   }
 
   // A pause. Ended by the pane's clock like every deadline here: a mod has no timer
@@ -1904,21 +1917,45 @@ export class Session extends Deadlines {
       if (first === this) keep(takers, key, this);
       return first === this;
     });
-    for (const r of mine) if (r.uuid) this.back.add(r.uuid);
-    // (The last couple of hundred: a uuid is sent again within the minute or never.)
-    while (this.back.size > 200) this.back.delete(this.back.values().next().value);
-    if (this.unsent && this.back.has(this.unsent.uuid)) this.unsent = null;
     // With its words as they were sent, where they are still known here (`wholes`).
-    return mine.map(r => (wholes.has(r.uuid) ? { ...r, text: wholes.get(r.uuid) } : r));
+    const whole = mine.map(r => (wholes.has(r.uuid) ? { ...r, text: wholes.get(r.uuid) } : r));
+    for (const r of whole) if (r.uuid) this.came.set(r.uuid, r);
+    // (The last couple of hundred: a uuid is sent again within the minute or never.)
+    while (this.came.size > 200) this.came.delete(this.came.keys().next().value);
+    return whole;
   }
 
   // A send got no answer: remembered, so that the same words sent again are the same
-  // message (`named`). Not one the log has given back since it was sent: the box has
-  // its words by the log's word, and the daemon would take a second send under that
-  // uuid for one it has already, and hand nothing to Claude Code (the box emptied, the
-  // message stood as waiting for good).
+  // message (`sendsAs`). Also for a message a pane before this one left on its way
+  // (composer.js `takeLeft`). With null: the send got its answer, nothing is unsent.
   arm(message) {
-    this.unsent = this.back.has(message.uuid) ? null : message;
+    this.armed = message;
+  }
+
+  // The message whose send got no answer, once the log shows that it arrived all the
+  // same: answered once, and it is unsent no longer (the box's copy of it goes:
+  // composer.js `settleUnsent`). A row that says "Not sent" shows no arrival: null.
+  // (The log gives that message back as well, above the copy, and the copy's going took
+  // both out of the box.)
+  cameThrough() {
+    const u = this.unsent;
+    if (!u) return null;
+    const s = this.state;
+    const row = s.byId.get(`user:${u.uuid}`);
+    if (!row && !s.queue.some(q => q.uuid === u.uuid)) return null;
+    this.armed = null;
+    return row && notSent(row) ? null : u;
+  }
+
+  // A box holds a message's words again (composer.js `above`): nothing beside it says
+  // them a second time as "Not sent". The row the log left of a message a Stop took back
+  // goes (store.js `takenBack`), and so does the bubble of a send that failed from here
+  // (main.js draws such an entry of the outbox as "Not sent"; `unsent` keeps its name
+  // for the next send). By the message's uuid; a send that just failed is known to the
+  // box that puts it back by its words alone.
+  inBox({ uuid = null, text = '' }) {
+    if (uuid) takenBack(this.state, uuid);
+    this.outbox = this.outbox.filter(m => !(m.failed && (uuid ? m.uuid === uuid : m.text === text)));
   }
 
   settleOutbox() {
@@ -2010,7 +2047,7 @@ export class Session extends Deadlines {
   // such a message for his own word (his consent in auto mode, the skills it names), and
   // lets it into a running turn on "Send now" where any other cuts the turn.
   post({ text, images, files, local, priority, takeBack = false, person = false }) {
-    const uuid = this.named(text, images, files);
+    const uuid = this.sendsAs({ text, images, files });
     const entry = {
       uuid,
       text,
@@ -2041,26 +2078,26 @@ export class Session extends Deadlines {
   // A send that "failed" has often arrived (the answer was lost on the way, the call was
   // dropped). The same text sent again is the same message: the daemon knows its uuid
   // and does not hand it to Claude twice (or run the line twice).
-  named(text, images, files) {
+  sendsAs({ text, images, files }) {
     const same = (a, b) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
     const u = this.unsent;
-    const again = u && !this.back.has(u.uuid) && u.text === text && same(u.images, images) && same(u.files, files);
+    const again = u && u.text === text && same(u.images, images) && same(u.files, files);
     return again ? u.uuid : newUuid();
   }
 
   // A "!" line from the box (`text`, with its "!"): the daemon runs it in the
-  // conversation's folder. Named and kept as a message is (`named`, `unsent`): "no
+  // conversation's folder. Named and kept as a message is (`sendsAs`, `unsent`): "no
   // answer" does not say that it did not run, and the same line sent again ran twice.
   // The box's copy goes when the log shows the line (composer.js `settleUnsent`).
   async shell(text) {
-    const uuid = this.named(text, [], []);
+    const uuid = this.sendsAs({ text });
     try {
       await this.send({ op: 'bash', uuid, command: text.slice(1).trim() });
     } catch (e) {
       this.arm({ uuid, text, images: [], files: [] });
       throw e;
     }
-    this.unsent = null;
+    this.arm(null);
   }
 
   // An outbox entry on its way to the daemon: its uuid once the daemon has it.
@@ -2086,7 +2123,7 @@ export class Session extends Deadlines {
       this.arm({ uuid, text, images: entry.images, files: entry.files });
       throw e;
     }
-    this.unsent = null;
+    this.arm(null);
     return uuid;
   }
 

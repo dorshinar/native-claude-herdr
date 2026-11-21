@@ -310,23 +310,25 @@ test('a message Send now was asked for is forgotten when the log says the turn t
   assert.deepEqual([...v.nowAsked], []);
 });
 
-test('a failed send tried again is one message in the outbox: one "Not sent" row, one child, one id', async () => {
-  farSide({ ops: { user: { ok: false, error: 'no room' } } });
+// (Since 9H2: the box has the words again, so no "Not sent" bubble says them beside it,
+// and the try that failed leaves the outbox. One that is in no box keeps its bubble, one
+// however often it is tried: test/came17-came.test.mjs.)
+test('a failed send tried again is one message: back in the box each time, no "Not sent" row beside it, one name', async () => {
+  const far = farSide({ ops: { user: { ok: false, error: 'no room' } } });
   const { v, cx } = await realPane();
   for (let tries = 1; tries <= 3; tries += 1) {
     v.composer.input.text = 'hello';
-    v.composer.input.say('submit', {});
+    // (The send button: a second Enter with no key let go between is a held key's repeat,
+    // which sends nothing, so that only the first of three such tries ever left the box.)
+    await v.composer.submit(cx, { person: true });
     await cx.settle();
     assert.equal(v.composer.text(), 'hello', 'back in the box');
-    assert.deepEqual(
-      v.session.outbox.map(m => m.failed),
-      ['no room'],
-      `after ${tries}`
-    );
+    assert.deepEqual(v.session.outbox, [], `after ${tries}`);
   }
-  const uuid = v.session.outbox[0].uuid;
   const drawn = ids(cx.frame(v));
-  assert.equal(drawn.filter(id => id === `${v.key}-kid-out-${uuid}`).length, 1);
+  assert.deepEqual(drawn.filter(id => id.startsWith(`${v.key}-kid-out-`)), []);
   // The same words, sent again, are the same message: one name all along.
-  assert.equal(v.session.unsent.uuid, uuid);
+  const names = far.asked.filter(a => a.op === 'user').map(a => a.uuid);
+  assert.equal(names.length, 3);
+  assert.deepEqual([...new Set(names)], [v.session.unsent.uuid]);
 });

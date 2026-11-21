@@ -69,7 +69,7 @@ import {
   stepHistory,
   unnamed,
 } from './input.js';
-import { autoOff, cutOut, isBusy, modelInUse, notSent, shownMode, takenBack } from './store.js';
+import { autoOff, cutOut, isBusy, modelInUse, shownMode } from './store.js';
 import { ansiRuns } from './tools.js';
 import { upload } from './transport.js';
 import { MOD, SIZE, alpha, focusSoon, icon } from './ui.js';
@@ -107,6 +107,10 @@ function shifted(was, now, at) {
   const { head } = changedSpan(was, now);
   return at > head ? Math.max(head, at + now.length - was.length) : at;
 }
+// Whether a change of the box's text (`before` to `now`) left its first `end` characters
+// as they were, on lines of their own: what stands there still stands (`cameEnd`).
+const stands = (before, now, end) =>
+  end > 0 && before.length >= end && now.startsWith(before.slice(0, end)) && (now.length === end || now[end] === '\n');
 // Under the "@" list's rows, when files that were found are not in it: how many, and why
 // (input.js `unnamed`). '' for none.
 function notListed(names) {
@@ -190,7 +194,7 @@ export class Composer {
     this.lacking = null; // how much the box's words lack where they are the log's cut copy of a message, and the words that was counted for: { said, lacks } (`lacks`)
     this.pasting = null; // a paste whose clipboard is still being read (`paste`): a promise, over when the last one landed
     this.landing = []; // where each such paste goes in: { start, end } in the box's text
-    this.cameTop = ''; // the box's start as messages that came back left it (`takeReturned`)
+    this.cameEnd = 0; // where the messages the log gave back end in the box's text, while they stand at its start as they came (`above`; a change that touches them takes the mark: `pastesNow`); 0: none do
     this.draftDirty = false; // the text changed since the draft was kept (the pane's clock keeps it)
     // -- sending
     this.sending = 0; // messages on their way to the daemon
@@ -380,7 +384,7 @@ export class Composer {
     const last = left.findLast(m => m.uuid);
     if (last) {
       const there = picture => (last.files ?? []).filter(f => Boolean(f.picture) === picture).map(f => f.there);
-      this.session.unsent = { uuid: last.uuid, text: last.text, images: there(true), files: there(false) };
+      this.session.arm({ uuid: last.uuid, text: last.text, images: there(true), files: there(false) });
     }
     const texts = left.map(m => m.text).filter(Boolean);
     this.v.errorWhile(
@@ -512,6 +516,9 @@ export class Composer {
   // text nobody can say it of (the person's keys, a text put in the box's place).
   pastesNow(now, own, kept = null) {
     const before = this.counted ?? this.typed[1];
+    // (The messages the log gave back are marked at the box's start for as long as no
+    // change touches them: `above`.)
+    if (this.cameEnd && !stands(before, now, this.cameEnd)) this.cameEnd = 0;
     const limbo = this.limbo;
     const fresh = this.fresh;
     this.counted = null;
@@ -567,6 +574,7 @@ export class Composer {
     }
     if (gone.size && own) this.limbo = { removed, pastes: gone, at: Date.now() };
     if (saved || gone.size || twice.length) this.savePastes();
+    if (this.cameEnd) this.cameEnd = shifted(now, text, this.cameEnd);
     return text;
   }
 
@@ -686,17 +694,25 @@ export class Composer {
   //   files   they come back with a file of their own (`asMessage`): a list, or yes or no
   //   pastes  `text` is the box's own text as it stood, tokens and all (`taken`), and
   //           these are the pastes behind its tokens (`restored`)
+  //   uuid    the message's name, where it has one here
   // What the box holds may be a draft the person is typing in at this very moment: the
   // cursor, or what is selected, stays where it is in those words of his (set with none,
   // the cursor went to the text's end, and the next key with it). In an empty box: at
   // the end. And the kept draft at once, not at the clock's next second: nothing else
   // holds the words from here on.
-  // `under`: so much of the box's start is words that came back before these: these go
-  // below them, as they were typed after them (`takeReturned`).
-  // Answers where the words it put in end, in the box's text.
-  above(items, cx, under = 0) {
+  // `below`: these are messages the log gave back (`takeReturned`): a Stop's come in the
+  // order they were typed, and not always in one read, so they go below those the log
+  // gave back before them that still stand at the box's start as they came, and above
+  // the rest. Where those end is a mark in the text (`cameEnd`), as the `landing` marks
+  // are, and every change of the text is asked whether it left them (`pastesNow`): where
+  // the person changed those words there is none, and these go above them.
+  // And this is the one place that knows a box has a message's words again: nothing
+  // beside the box says them a second time as "Not sent" (transport.js `inBox`).
+  above(items, cx, below = false) {
     const had = this.text();
     const range = this.input.selected_range();
+    // (The mark is of the text the box last reported: asked of the one it holds now.)
+    const under = below && stands(this.typed[1], had, this.cameEnd) ? this.cameEnd : 0;
     const { text, moved, end } = this.withAbove(items, had, under);
     if (text !== had) {
       const at = place => moved(Math.min(place ?? had.length, had.length));
@@ -705,8 +721,9 @@ export class Composer {
       // typed into, not in those that came back above them.)
       for (const mark of this.landing) Object.assign(mark, { start: at(mark.start), end: at(mark.end) });
     }
+    if (below) this.cameEnd = end;
+    for (const m of items) this.session.inBox(m);
     this.saveDraft();
-    return end;
   }
 
   // `had` with those words above it, and the box's pastes counted for that text: what
@@ -716,7 +733,9 @@ export class Composer {
   // fold's. `had` itself is not touched, so nothing is found out by reading a change:
   // its pastes stay, and a token above it is one the pane just made, or words
   // (`pastesNow`, told how much was kept).
-  // `under`: the first so many characters of `had` stay above the words (`above`).
+  // `under`: the first so many characters of `had` stay above the words (`above`: its
+  // mark). It is this function's to be told and `pastesNow`'s to be told on: the words
+  // go into the middle of the box's text then, and what was kept is a head and a tail.
   // Answers the text, where a place in `had` is in it (`moved`), and where the words
   // that were put in end in it (`end`).
   withAbove(items, had, under = 0) {
@@ -1762,32 +1781,21 @@ export class Composer {
       }
       // (Above what the box holds now, not at the frame that asked: `drawing`. The log
       // gives them back once: `above` keeps the draft at once.)
-      // Below those that came back before them and still stand at the box's top: a
-      // Stop's messages come in the order they were typed, and not always in one read.
-      if (texts.length) {
-        const had = this.text();
-        const top = this.cameTop;
-        const under = top && (had === top || had.startsWith(`${top}\n`)) ? top.length : 0;
-        const end = this.above(words.map(r => ({ text: r.text, files: attached(r) })), cx, under);
-        this.cameTop = this.text().slice(0, end);
-      }
-      // (Their "Not sent" rows go with them: store.js `takenBack`; a message of files
-      // alone too: they are attached again. Not one that Claude Code may have carried
-      // out after all: its row is what there is to see of that.)
-      for (const r of back)
-        if (!r.maybeRan && (words.includes(r) || !r.text)) takenBack(this.session.state, r.uuid);
+      // Below those that came back before them and still stand at the box's top, and
+      // their "Not sent" rows go with them (`above`): a message of files alone too,
+      // which has no words to put in and is attached again.
+      const landed = back.filter(r => words.includes(r) || !r.text);
+      if (landed.length)
+        this.above(landed.map(r => ({ uuid: r.uuid, text: r.text, files: attached(r) })), cx, true);
       // What is said of them, each line for as long as what it speaks of is in the box.
       const notes = [];
       // A command: into the box where that is empty, as it was typed. Any other is where
       // ↑ brings it back, and a line says so while the box holds something else (as of a
       // "!" line that came back over words typed since: `submitText`).
       const left = commands.map(r => r.text);
-      if (left.length && this.empty()) {
-        this.setText(left.shift(), cx);
-        this.saveDraft();
-        // (In the box as it was typed: its row goes as a message's does.)
-        if (!commands[0].maybeRan) takenBack(this.session.state, commands[0].uuid);
-      }
+      // (As it stood, no message's token: `pastes`. Its row goes as a message's does.)
+      if (left.length && this.empty())
+        this.above([{ uuid: commands[0].uuid, text: left.shift(), pastes: new Map() }], cx);
       for (const text of left) this.wentAs(text, false);
       if (left.length) {
         const one = left.length === 1;
@@ -1834,17 +1842,10 @@ export class Composer {
   // the copy in the box goes, as long as nobody changed it. The same for a "!" line that
   // came back with "Not run" (its row is a message's, under the name it was sent with).
   settleUnsent(cx) {
-    const u = this.session.unsent;
-    if (!u) return;
-    const s = this.session.state;
-    const row = s.byId.get(`user:${u.uuid}`);
-    if (!row && !s.queue.some(q => q.uuid === u.uuid)) return;
-    this.session.unsent = null;
-    // A row that says "Not sent" shows no arrival: the log gives that message back as
-    // well, above the copy, and the copy's going took both out of the box.
-    if (row && notSent(row)) return;
+    // (Which one, and that a row that says "Not sent" shows no arrival: the session's.)
+    const u = this.session.cameThrough();
     // (Its words, written out: one that came back as a message's token, `asMessage`.)
-    if (this.said() !== u.text) return;
+    if (!u || this.said() !== u.text) return;
     cx.timer.after(0, cx => {
       this.error = null;
       // (With what was folded into it: a copy that came back as a token, `asMessage`.)

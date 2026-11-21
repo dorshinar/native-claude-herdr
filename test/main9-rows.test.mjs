@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, lifecycle, logged, realPane } from './stubs/pane.mjs';
+import { holdClock, lifecycle, realPane } from './stubs/pane.mjs';
 
 await import('../mod/main.js');
 const { apply, createState, isBusy, takenBack } = await import('../mod/store.js');

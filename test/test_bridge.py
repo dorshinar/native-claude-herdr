@@ -2811,10 +2811,12 @@ class ACopyThatHasNotBegun(unittest.TestCase):
         transcript("sess-other", d.cwd, [said_by("user", "u1", None)])
         d.handle({"op": "restart", "resume": "sess-other", "reason": "resume"})
         self.assertEqual((flag(d.started[-1].argv, "--resume"), "--fork-session" in d.started[-1].argv, d.opts.get("fork")), ("sess-other", False, None))
-        # Picked from /resume, the conversation it was made from is that one itself.
+        # Picked from /resume, the conversation it was made from is the one the slot has:
+        # nothing is changed, and it stays the copy (8D1; it was started as its original
+        # here, and the next message went into the conversation /fork was to keep).
         d = self.copy("p3f6")
         d.handle({"op": "restart", "resume": "sess-p3f6", "reason": "resume"})
-        self.assertEqual((flag(d.started[-1].argv, "--resume"), "--fork-session" in d.started[-1].argv), ("sess-p3f6", False))
+        self.assertEqual((flag(d.started[-1].argv, "--resume"), "--fork-session" in d.started[-1].argv, d.opts.get("fork")), ("sess-p3f6", True, True))
 
     def test_a_slot_whose_copy_has_not_begun_does_not_hold_the_conversation_it_copies(self):
         with Served("p3f7") as d:
@@ -3054,7 +3056,8 @@ class TheYesIsToldBeforeTheConversationStarts(unittest.TestCase):
         # Nor does it start the project's servers or run its hooks: the conversation does.
         self.assertEqual(told.argv[told.argv.index("--strict-mcp-config") + 1:][:2], ["--mcp-config", '{"mcpServers":{}}'])
         self.assertEqual(json.loads(told.argv[told.argv.index("--settings") + 1]), {"disableAllHooks": True})
-        self.assertTrue(all(word not in conversation.argv for word in ("--strict-mcp-config", "--settings")))
+        self.assertNotIn("--strict-mcp-config", conversation.argv)
+        self.assertNotIn("disableAllHooks", json.loads(flag(conversation.argv, "--settings")))  # (its own: what it may not write, 8S1)
         self.assertEqual((told.argv[1:5], "--verbose" in told.argv), (["-p", "--input-format", "stream-json", "--output-format"], True))
         self.assertEqual((flag(conversation.argv, "--worktree"), conversation.poll()), ("w1", None))
         self.assertNotIn("workspaceTrust", hello(conversation))

@@ -380,11 +380,13 @@ class ACutThatNoLongerHolds(unittest.TestCase):
         d = self.rewound("d11d1h")
         d.on_message({"type": "result", "subtype": "success", "num_turns": 1})
         self.assertEqual(("at" in d.opts, "at_end" in d.opts), (False, False))
-        # So does a new conversation, and another one.
+        # So does a new conversation, and another one. (Another: asked for by its own
+        # name the slot's conversation is still the slot's, cut as it is: 8D1.)
         for n, restart in enumerate(({"resume": False, "reason": "clear"}, {"resume": None, "reason": "resume"})):
             d = self.rewound("d11d1i%d" % n)
             if restart["resume"] is None:
-                restart["resume"] = self.sid
+                restart["resume"] = self.sid + "-other"
+                tb.transcript(restart["resume"], d.cwd, [tb.said_by("user", "o1", None, "elsewhere"), tb.said_by("assistant", "o2", "o1", "yes")])
             d.handle(dict({"op": "restart"}, **restart))
             self.assertEqual(("at" in d.opts, "at_end" in d.opts), (False, False), restart)
 

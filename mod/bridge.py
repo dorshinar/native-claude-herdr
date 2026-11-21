@@ -1486,6 +1486,38 @@ def went_on_from(path, uuid):
     return False
 
 
+def behind_cut(path, at, was):
+    """What a conversation's file has behind a rewind's cut (the entry `at`) on the cut's
+    own course, where the file ends in it: (the file's last row, how many "!" lines of
+    the person are among those rows), by uuid; None where the file does not end so.
+    Such rows were written by the Claude Code that was started on the cut, with no
+    turn (a turn's end takes the cut out): his "!" lines, and whatever Claude Code
+    notes by itself. `was`: where the file ended when the cut was made (`at_end`): what
+    was gone back from hangs on the cut too, and is none of these; of a cut with no
+    such mark nothing is said. Read from the file's end, as far back as the cut."""
+    rows, last = {}, None
+    try:
+        for e in said_back(path) if at and was else ():
+            last = last or e
+            rows[e["uuid"]] = e
+            if e["uuid"] == at:
+                break
+        else:
+            return None
+    except (OSError, TypeError):
+        return None
+    lines, uuid, passed = 0, last["uuid"], set()
+    while uuid != at:
+        e = rows.get(uuid)
+        if e is None or uuid in passed or uuid == was:
+            return None  # (it ends on another course, or on the one that was gone back from)
+        passed.add(uuid)
+        said = (e.get("message") or {}).get("content") if isinstance(e.get("message"), dict) else None
+        lines += e.get("type") == "user" and isinstance(said, str) and said.startswith("<bash-input>")
+        uuid = e.get("parentUuid")
+    return (last["uuid"], lines) if passed else None
+
+
 def picked_up(path, uuid):
     """Whether Claude Code has the entry named when it picks a conversation's file up. It
     follows `parentUuid` alone, back from where the file ends (see ends_at), and where
@@ -1910,6 +1942,9 @@ WENT_ON = ("This conversation went on somewhere else after you went back to an e
 # …and when it named an entry Claude Code does not pick up (see picked_up).
 CUT_GONE = ("Claude Code no longer has this conversation as it was where you went back to: it keeps only what came after "
             "the last compaction. It is shown as it is now.")
+# …and when a start left out the "!" lines he ran behind a cut that stands (see Daemon.lines_left_out).
+LINES_LOST = ('The "!" lines you ran since going back are not in Claude\'s context any more: Claude Code did not keep them '
+              "across this restart. Run them again if Claude needs their output.")
 # What a rewind to such an entry is answered, before anything is ended (the pane writes "Could not rewind: " before it).
 NOT_KEPT = ("Claude Code no longer has this conversation as it was before that message: it keeps only what came after "
             "the last compaction. Nothing was changed.")
@@ -2001,6 +2036,77 @@ def headless(args):
 # This file by its base name: as it is in the mod's folder, and as the pane installs it
 # (bridge_<hash>.py; an earlier build wrote bridge-<hash>.py).
 BRIDGE_FILE = re.compile(r"bridge([-_][0-9a-f]+)?\.py")
+
+
+# How a daemon is started from the copy the pane placed (bridge_<hash>.py in the state
+# folder): python is given this line, the file's path behind it. The file is read once,
+# held against the hash in its name, and what was read is run as the file itself would
+# be. Started by its path, python ran whatever stood under the name at that moment: the
+# pane checks the copy when it asks how to start (transport.js `LOAD`), and the start
+# comes a moment later, in a terminal. (One line, no blank in it: where there is no
+# /proc a process's arguments are read from `ps`, line by line and cut at blanks.)
+CHECKED = ("_s=__import__('sys');_p=_s.argv[1];_b=open(_p,'rb').read();"
+           "__import__('hashlib').sha256(_b).hexdigest()[:16]==_p[-19:-3]or(_s.exit('my-claude:the-helper-is-not-there-as-it-was-placed'));"
+           "_s.argv=_s.argv[1:];__file__=_p;exec(compile(_b,_p,'exec'))")
+PLACED_FILE = re.compile(r"bridge_[0-9a-f]{16}\.py")
+
+
+def started_by(path):
+    """What python is given to run this file as a daemon: the file itself where it is the
+    mod's own (a person at a shell, the tests), the checked start where it is the pane's
+    copy (see CHECKED)."""
+    return ["-I", "-c", CHECKED, path] if PLACED_FILE.fullmatch(os.path.basename(path)) else ["-I", path]
+
+
+def kept_from_claude(settings=None):
+    """Settings for the Claude Code a daemon starts on a conversation: `settings` (the
+    person's own, where the conversation's arguments name some) with every write under
+    the state folder denied. What stands there is run or believed outside any sandbox
+    and with no card: the pane's helper and its compiled form, `trusted.json`, each
+    slot's `meta.json` (the environment and the arguments of its next start), the logs.
+    Claude Code has nothing to write there. As a rule for the file tools (`Edit(//…)`:
+    two slashes, from the root of the file system; it covers Write as well), and for
+    the sandbox its commands run in (`sandbox.filesystem.denyWrite`, which goes before
+    what the sandbox is allowed). A command that runs outside the sandbox is held by
+    neither: that one needs a card, or a rule of the person's that lets it through."""
+    places = [os.path.abspath(STATE)]
+    places += [place for place in [os.path.realpath(STATE)] if place not in places]
+    out = dict(settings or {})
+    permissions = dict(out["permissions"]) if isinstance(out.get("permissions"), dict) else {}
+    deny = list(permissions["deny"]) if isinstance(permissions.get("deny"), list) else []
+    permissions["deny"] = deny + [rule for rule in ("Edit(/%s/**)" % place for place in places) if rule not in deny]
+    sandbox = dict(out["sandbox"]) if isinstance(out.get("sandbox"), dict) else {}
+    files = dict(sandbox["filesystem"]) if isinstance(sandbox.get("filesystem"), dict) else {}
+    held = list(files["denyWrite"]) if isinstance(files.get("denyWrite"), list) else []
+    files["denyWrite"] = held + [place for place in places if place not in held]
+    sandbox["filesystem"] = files
+    out.update(permissions=permissions, sandbox=sandbox)
+    return out
+
+
+def with_denial(args, cwd):
+    """A conversation's own arguments with `--settings` among them saying what
+    kept_from_claude says: added where the person named no settings; put into his own
+    where he did (inline, or a file: Claude Code takes one `--settings`). Settings the
+    daemon cannot read as Claude Code will are left as he gave them, alone: put aside
+    for the daemon's, his own denials would be gone."""
+    at = [n for n, word in enumerate(args) if word.startswith("--settings=") or (word == "--settings" and n + 1 < len(args))]
+    if not at:
+        return args + ["--settings", json.dumps(kept_from_claude())]
+    n = at[-1]
+    value = args[n + 1] if args[n] == "--settings" else args[n][len("--settings="):]
+    try:
+        if value.lstrip().startswith("{"):
+            own = json.loads(value)
+        else:
+            with open(os.path.join(cwd, os.path.expanduser(value)), encoding="utf-8-sig") as f:
+                own = json.load(f)
+    except (OSError, ValueError):
+        own = None
+    if not isinstance(own, dict):
+        return args
+    packed = json.dumps(kept_from_claude(own))
+    return args[:n] + (["--settings", packed] + args[n + 2:] if args[n] == "--settings" else ["--settings=" + packed] + args[n + 1:])
 
 
 def pane_daemon(args):
@@ -3502,6 +3608,8 @@ LEAVE_S = 6.0  # Claude Code, its input closed, is given this long to leave by i
 NOT_FOUND_S = 0.5  # the stderr of a Claude Code that left is given this long to say why (see cut_refused)
 LAST_WORDS_S = 3.0  # what a Claude Code that was ended still says is waited for this long (see kill_claude)
 HOLD_S = 20.0  # a daemon started for a command waits this long for it before it starts Claude Code itself (see Daemon.held)
+SHELL_LINGER_S = 0.3  # what a "!" command left behind may still say once its shell has ended (see apart)
+SHELL_ENDS_S = 1.0  # a "!" command at its limit is given this long to leave before it is made to
 
 # What is answered to a command that would start Claude Code while its daemon is ending.
 GOING = "this conversation is being put to sleep: send that again"
@@ -3548,6 +3656,82 @@ def leave(proc, patience):
                 proc.send_signal(sig)
             except Exception:
                 pass
+
+
+def signal_group(pid, sig):
+    """A signal for a process started in a group of its own, and all it started there."""
+    try:
+        os.killpg(pid, sig)
+    except OSError:
+        pass
+
+
+def apart(argv, cwd, env, limit, running=None):
+    """Runs a command of the person's in a process group of its own, for `limit` seconds
+    at most: what it wrote (stdout, stderr), how it ended, whether it was stopped, and,
+    where something it started still holds its output, its group with the thread that
+    reads that on.
+    It is over when its shell is: what the shell left running (`server &`) keeps the
+    output open, and waited for until that closed, the row ran to its limit and then
+    said "stopped" of a server that nobody had stopped. What such a child still says
+    is read for a moment more (SHELL_LINGER_S: a pipeline's last words), and after
+    that read and dropped: with its output closed under it, it would end at its next
+    word. At the limit the whole group is told to end, and made to a moment later:
+    ended alone, the shell left its children running (a pipeline, a build).
+    `running`: where its process is kept while it runs (see Daemon.end_shells)."""
+    proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            bufsize=0, start_new_session=True)
+    if running is not None:
+        running.add(proc)
+    said = {proc.stdout: [], proc.stderr: []}
+    reading = set(said)
+    deadline = time.time() + limit
+    over = stopped = killed = None
+    try:
+        while True:
+            now = time.time()
+            if over is None and proc.poll() is not None:
+                over = now
+            if over is not None and (not reading or now - over >= SHELL_LINGER_S):
+                break
+            if over is None and now >= deadline and not stopped:
+                stopped = now
+                signal_group(proc.pid, signal.SIGTERM)
+            if stopped and not killed and now - stopped >= SHELL_ENDS_S:
+                killed = True
+                signal_group(proc.pid, signal.SIGKILL)
+            if not reading:
+                time.sleep(0.02)
+                continue
+            for pipe in select.select(list(reading), [], [], 0.05)[0]:
+                piece = os.read(pipe.fileno(), 1 << 16)
+                if piece:
+                    said[pipe].append(piece)
+                else:
+                    reading.discard(pipe)
+        if stopped and not killed and reading:
+            # Its shell left at the first word; what still holds the output did not.
+            signal_group(proc.pid, signal.SIGKILL)
+    finally:
+        if running is not None:
+            running.discard(proc)
+    reader = None
+    if reading and not stopped:
+        def drop():
+            for pipe in reading:
+                try:
+                    while os.read(pipe.fileno(), 1 << 16):
+                        pass
+                except OSError:
+                    pass
+                pipe.close()
+
+        reader = threading.Thread(target=drop, daemon=True)
+        reader.start()
+    for pipe in said:
+        if pipe not in reading or stopped:
+            pipe.close()
+    return b"".join(said[proc.stdout]), b"".join(said[proc.stderr]), proc.returncode, bool(stopped), (proc.pid, reader) if reader else None
 
 
 class Sent:
@@ -3784,6 +3968,8 @@ class Daemon:
         self.serving = set()  # the threads that are answering a command right now
         self.reported = None
         self.shells = set()  # the threads that run a "!" command of the person right now
+        self.shell_procs = set()  # …the shell of each
+        self.shells_left = []  # (group, reader) of each "!" command whose shell is over and whose output something still holds
         self.listing = threading.Lock()  # held while the folder's files are listed anew after a turn (see renew_files)
         self.last_said = None  # the uuid of the conversation's last message that the log has
         # What changed about the folder since a turn last began ("moved", "dirs"): the
@@ -3976,7 +4162,7 @@ class Daemon:
                 argv += [flag, str(o[key])]
         for extra in o.get("add_dirs") or []:
             argv += ["--add-dir", extra]
-        argv += [str(a) for a in (o.get("args") or [])]
+        argv += with_denial([str(a) for a in (o.get("args") or [])], self.cwd)
         return argv
 
     def launch(self, argv, env):
@@ -3990,9 +4176,9 @@ class Daemon:
         ran for the moment before the command ended it for another conversation, or
         for this one cut, with the history read back and whoever else had the
         conversation open stopped. The command comes within a second or two. Where it
-        does not come at all, or starts nothing (the pane went, the link dropped, the
-        command was refused), the conversation is started here after HOLD_S, as it
-        would have been: the person asked for it."""
+        does not come at all (the pane went, the link dropped), the conversation is
+        started here after HOLD_S, as it would have been: the person asked for it.
+        (Where it came and was refused, nothing is started: see let_go.)"""
         deadline = time.time() + HOLD_S
         while time.time() < deadline and not self.spawns and not self.stopping:
             time.sleep(0.05)
@@ -4385,16 +4571,37 @@ class Daemon:
     def cut_holds(self, path):
         return self.cut_broken(path) is None
 
+    def lines_left_out(self, session_id):
+        """At a start that is told a cut: whether the person's "!" lines stand behind
+        that cut in the conversation's file, on the cut's own course, where the file
+        ends (see behind_cut): the Claude Code that is started does not have them, and
+        the pane no longer shows them. The file's last row then, by which it is said
+        once (LINES_LOST), or None: nothing to say, or said for that row already (the
+        log keeps the note, see each_in). Not asked of a copy: what stands behind its
+        cut is its original's."""
+        at = self.opts.get("at")
+        found = behind_cut(self.transcript(session_id), at, self.opts.get("at_end")) if at and not self.opts.get("fork") else None
+        if not found or not found[1]:
+            return None
+        return None if any(line.get("lost") == found[0] for _uuid, line, _t in self.each) else found[0]
+
     def read_from(self, path):
         """The entry a conversation's file is read back from while its Claude Code runs
-        on (a log that starts over, the look at what the file has saved): the cut,
+        on (a log that starts over, the look at what the file has saved): by the cut,
         while it holds by a start's own rule, and None, the file's end, once it does
         not. Read back by a cut that no longer held, what this Claude Code wrote behind
         it without a turn (a "!" line, a compaction, a turn that never ended) was left
-        out. A copy is cut where it was cut, as at a start. The cut itself stays: a
-        start takes it out, and says so where the conversation went on elsewhere."""
+        out. And while it holds: from the file's last row, where that stands behind the
+        cut on the cut's own course (see behind_cut). The Claude Code that runs wrote
+        it there and has it, and no checkpoint names it yet: read back to the cut
+        itself, the pane's rows of a "!" line went with a log that started over. A copy
+        is cut where it was cut, as at a start. The cut itself stays: a start takes it
+        out, and says so where the conversation went on elsewhere."""
         at = self.opts.get("at")
-        return at if at and self.cut_holds(path) else None
+        if not at or not self.cut_holds(path):
+            return None
+        behind = None if self.opts.get("fork") else behind_cut(path, at, self.opts.get("at_end"))
+        return behind[0] if behind else at
 
     def running(self):
         return bool(self.proc) and self.proc.poll() is None
@@ -5729,20 +5936,33 @@ class Daemon:
             self.at_rest = False  # (told to Claude Code now: in its file with the next turn at the latest)
             self.shells.discard(threading.current_thread())
 
+    def end_shells(self):
+        """The daemon ends, and what still runs of the person's "!" commands with it, each
+        in a group of its own (see apart): the shell of one that runs, and what a shell
+        that is over left running, where it still holds the command's output (by that
+        it is known to be there: a group's number alone may be another's by now).
+        Started in the daemon's own group, they ended with its terminal."""
+        for proc in list(self.shell_procs):
+            signal_group(proc.pid, signal.SIGTERM)
+        for group, reader in self.shells_left:
+            if reader.is_alive():
+                signal_group(group, signal.SIGTERM)
+
     def shell(self, cmd, command, uid, out_uuid):
         self.log.append("u", {"type": "bash", "uuid": uid, "out": out_uuid, "command": command})
         started = time.time()
         env = self.ran_in()
         try:
-            res = subprocess.run([env.get("SHELL") or user_shell(), "-c", command], cwd=self.cwd, env=env, stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=float(cmd.get("timeout") or 120))
-            stdout = res.stdout.decode("utf-8", "replace")
-            stderr = res.stderr.decode("utf-8", "replace")
-            code = res.returncode
-        except subprocess.TimeoutExpired as e:
-            stdout = (e.stdout or b"").decode("utf-8", "replace")
-            stderr = (e.stderr or b"").decode("utf-8", "replace") + "\n(stopped after %ss)" % int(cmd.get("timeout") or 120)
-            code = 124
+            # In a group of its own, which is ended whole at the limit (see apart).
+            out, err, code, stopped, left = apart([env.get("SHELL") or user_shell(), "-c", command], self.cwd, env,
+                                                    float(cmd.get("timeout") or 120), self.shell_procs)
+            stdout = out.decode("utf-8", "replace")
+            stderr = err.decode("utf-8", "replace")
+            if stopped:
+                stderr += "\n(stopped after %ss)" % int(cmd.get("timeout") or 120)
+                code = 124
+            elif left:
+                self.shells_left = [one for one in self.shells_left if one[1].is_alive()] + [left]
         except Exception as e:
             stdout, stderr, code = "", str(e), 127
         stdout = shrink(stdout, None, 30000)
@@ -5765,6 +5985,37 @@ class Daemon:
                 self.write(msg)
         except Exception as e:
             self.note("error", text="the command ran, but Claude was not told: %s" % e)
+
+    def came_to_nothing(self, cmd, reply):
+        """Whether a daemon that was started for a command (see held) was just told one
+        that would have started Claude Code, refused it, and has started nothing: it
+        ends then (see let_go). Asked by whoever answers the socket, once the answer is
+        sent. (Beside `handle`, not in it: that one holds the commands the daemon takes
+        and nothing else, and the pane's table is held against it.)"""
+        return bool(self.hold and not self.spawns and cmd.get("op") in STARTING and isinstance(reply, dict) and reply.get("ok") is False)
+
+    def let_go(self):
+        """A daemon started for a command, whose command was refused: it ends with
+        nothing started, and the conversation sleeps on, as the refusal says ("…nothing
+        was changed"). Left to `held`, Claude Code was started on the slot's
+        conversation twenty seconds later, at nobody's word: after /resume of a
+        conversation that is not there, and on one that had gone to a terminal once the
+        terminal's had quit. The pane began to read anew at this daemon's first line:
+        the conversation is read back for it, cut where the slot keeps it, as a start
+        does (nothing was shown until Claude Code started); and where it had gone to a
+        terminal the slot says so again, as the daemon before left it."""
+        with self.starting:
+            if self.spawns or self.stopping:
+                return
+            if self.session_id:
+                self.replay_history(self.session_id, self.opts.get("at"), after=self.behind())
+            if self.left.get("handed_off") == "terminal" and not self.handed_off:
+                self.handed_off = "terminal"
+                self.note("handed_off", to="terminal", session_id=self.session_id)
+            self.state = "stopped"
+            self.stopping = True
+            self.save()
+            self.ending.set()
 
     def handle(self, cmd):
         op = cmd.get("op")
@@ -5884,6 +6135,18 @@ class Daemon:
             return dict(self.control(req, wait=float(cmd.get("wait") or 0)), ok=True)
         if op == "restart":
             resume = cmd.get("resume", True)
+            # The slot's own conversation, asked for by its name (/resume of the one
+            # that is open here, as a pane of an earlier build still sends it): there is
+            # no other conversation to go to. Taken for one, the turn under way was
+            # stopped and the conversation started whole: the cut "Go back" had made
+            # was dropped with no word, and a copy that had not begun was left for its
+            # original. While its Claude Code runs nothing is done; where none runs it
+            # is started as /restart starts it, with the cut and the copy as the slot
+            # keeps them. (Asked for as a copy, `fork`, it is /fork by another name.)
+            if isinstance(resume, str) and resume == self.session_id:
+                if not cmd.get("fork") and self.proc and self.proc.poll() is None:
+                    return {"ok": True, "meta": self.meta()}
+                resume = True
             # Looked up before anything ends: a name that is no conversation would end
             # the running turn and leave an empty conversation behind.
             if isinstance(resume, str) and not self.transcript(resume):
@@ -6215,14 +6478,18 @@ class Daemon:
                     break
                 buf += chunk
             cmd = json.loads(buf.decode("utf-8"))
+            unstarted = False
             try:
                 if cmd.get("op") != "status" and self.from_claude(conn):
                     reply = {"ok": False, "error": "refused: what Claude Code or a pane's helper started may not drive a pane"}
                 else:
                     reply = self.handle(cmd)
+                    unstarted = self.came_to_nothing(cmd, reply)
             except Exception as e:
                 reply = {"ok": False, "error": str(e)}
             conn.sendall((json.dumps(reply) + "\n").encode("utf-8"))
+            if unstarted:
+                self.let_go()
         except Exception:
             pass
         finally:
@@ -6296,6 +6563,7 @@ class Daemon:
         self.stopping = True
         self.save()
         self.put_down()
+        self.end_shells()
         self.state = "stopped"
         with self.last_word:
             self.note("bridge_exit")
@@ -6819,7 +7087,11 @@ def cmd_ensure(slot, args):
             at_work = (bool(left) and not rests(left)) or wrote_lately(slot)
             if not at_work:
                 try:
-                    heard(slot, {"op": "status"}, 30)
+                    # (Twenty seconds, not thirty: with the ten before and the wait for
+                    # its end below, the answer took the sixty the pane gives the whole
+                    # call, and never arrived: "still ending" was never said, and every
+                    # try told the daemon to end again.)
+                    heard(slot, {"op": "status"}, 20)
                     at_work = True
                 except Silent:
                     pass
@@ -6872,7 +7144,7 @@ def cmd_ensure(slot, args):
         # The caller starts it as an hc terminal: a process started from a remote exec is
         # ended with it, and a terminal is what herdr-core keeps alive.
         packed = base64.b64encode(json.dumps(opts).encode("utf-8")).decode("ascii")
-        print(json.dumps({"start": {"argv": [sys.executable or "python3", "-I", os.path.abspath(__file__), "serve", slot, "--opts", packed]},
+        print(json.dumps({"start": {"argv": [sys.executable or "python3"] + started_by(os.path.abspath(__file__)) + ["serve", slot, "--opts", packed]},
                           "cwd": cwd, "name": "mc-" + slot}))
         return
     pid = os.fork()

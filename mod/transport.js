@@ -61,8 +61,18 @@ const placing = new Map();
 // read and hashed at every asking, 1.3 ms for the two of them (362 KB and 18 KB). One
 // that was changed where it stands is not there, and is brought again over it: asked
 // only whether the file exists, whatever was written under that name was the helper.
+// Behind the folder, a line for each source that is there: the hash of its compiled form
+// (`made`), which this call makes from the bytes it has just checked and keeps in
+// `__pycache__` under a name that holds that hash too, and which python made it (its
+// version and the number it marks its compiled forms with: another python finds none
+// under its own name, and the pane asks again). It is what every later call runs
+// (`LOAD`), and nothing else: python's own compiled form beside a module is believed by
+// its name alone, and one planted there ran with the source untouched. (Compiled at
+// every asking, 0.1 s for the bridge: one that is there is never taken at its word. The
+// file is written only where it is not there with these very bytes.) Empty where it
+// could not be kept: the calls then compile the source themselves.
 const BOOT = [
-  'import sys,os,hashlib,time',
+  'import sys,os,hashlib,time,marshal',
   "d=os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),'my-claude')",
   "ns=sys.argv[1].split(',')",
   "ps=[os.path.join(d,n+'.py') for n in ns]",
@@ -75,6 +85,33 @@ const BOOT = [
   '    try:',
   "        with open(p,'rb') as f: return hashlib.sha256(f.read()).hexdigest()[:16]==n.split('_')[-1]",
   '    except OSError: return False',
+  'try: from _frozen_importlib_external import MAGIC_NUMBER as g',
+  "except ImportError: g=b''",
+  "g='%s-%s'%(sys.implementation.cache_tag,g.hex())",
+  'def made(n,p):',
+  '    try:',
+  "        with open(p,'rb') as f: b=f.read()",
+  "        if hashlib.sha256(b).hexdigest()[:16]!=n.split('_')[-1]: return None",
+  '    except OSError: return None',
+  '    try:',
+  "        m=marshal.dumps(compile(b,p,'exec'))",
+  '        h=hashlib.blake2b(m,digest_size=32).hexdigest()',
+  "        c=os.path.join(d,'__pycache__')",
+  "        k='%s.%s.%s.mc'%(n,g,h[:16])",
+  '        q=os.path.join(c,k)',
+  '        try:',
+  "            with open(q,'rb') as f: same=f.read()==m",
+  '        except OSError: same=False',
+  '        if same: os.utime(q,None)',
+  '        else:',
+  '            os.makedirs(c,mode=0o700,exist_ok=True)',
+  "            t=q+'.tmp%d'%os.getpid()",
+  "            with open(t,'wb') as f: f.write(m)",
+  '            os.replace(t,q)',
+  '            for o in os.listdir(c):',
+  "                if o.startswith(n+'.') and o!=k and time.time()-os.path.getmtime(os.path.join(c,o))>86400: os.unlink(os.path.join(c,o))",
+  '        return h',
+  "    except Exception: return ''",
   'for n,p,s in zip(ns,ps,sys.argv[2:]):',
   '    if not s: continue',
   '    try:',
@@ -108,13 +145,16 @@ const BOOT = [
   '                try:',
   '                    if time.time()-os.path.getmtime(os.path.join(f,n))>86400: os.unlink(os.path.join(f,n))',
   '                except OSError: pass',
+  'hs=[]',
   'for n,p in zip(ns,ps):',
-  '    g=ok(p,n)',
-  '    if g:',
+  '    h=made(n,p)',
+  '    if h is not None:',
   '        try: os.utime(p,None)',
   '        except OSError: pass',
-  "    print(p if g else '')",
+  "    print('' if h is None else p)",
+  "    hs.append(h or '')",
   'print(d)',
+  'for h in hs: print(h)',
   "if e: sys.stderr.write(e[0]+'\\n')",
 ].join('\n');
 
@@ -122,10 +162,19 @@ const hashOf = source => createHash('sha256').update(source).digest('hex').slice
 // What BOOT answered: bridge.py's place and the reader's, each '' when it is not there,
 // and the state folder they are in (`folder`: '' where a far side did not say).
 // (The reader's only as BOOT names it: the name becomes a line of python, see `viaCopy`.)
+// `made`, `tailMade`: the hash of each one's compiled form there, '' where none was kept
+// (as it is said, a hash: it becomes a word of python too).
 function placed(result) {
-  const [path = '', tail = '', folder = ''] =
+  const [path = '', tail = '', folder = '', made = '', tailMade = ''] =
     result.code === 0 ? result.stdout.split('\n').map(line => line.trim()) : [];
-  return { path, tail: /\/tail_[0-9a-f]{16}\.py$/.test(tail) ? tail : '', folder };
+  const hash = text => (/^[0-9a-f]{64}$/.test(text) ? text : '');
+  return {
+    path,
+    tail: /\/tail_[0-9a-f]{16}\.py$/.test(tail) ? tail : '',
+    folder,
+    made: hash(made),
+    tailMade: hash(tailMade),
+  };
 }
 
 const key = machine => machine ?? '';
@@ -240,15 +289,57 @@ export function bridgePath(machine) {
   })();
 }
 
-// Runs bridge_<hash>.py as an imported module (python keeps its compiled form beside it).
-// Its folder is looked in behind python's own places, as for the reader (`viaCopy`): put
-// first, a `json.py` written into the state folder ran in place of python's.
-const RUN = [
-  'import sys,os',
-  'p=sys.argv[1];d,n=os.path.split(p)',
-  'sys.path.append(d);sys.argv=[p]+sys.argv[2:]',
-  'sys.exit(__import__(n[:-3]).main())',
+// What a call says, and ends with, when the helper is not in the state folder as `BOOT`
+// left it: its source is gone or holds something else than its name promises, or the
+// compiled form the pane was told of is gone or is another. The pane then asks where the
+// helper is again (`BOOT` brings what is missing over what stands there, and makes the
+// compiled form anew), once.
+const MISPLACED = /can't open file|No module named|not there as it was placed/;
+
+// A module of the helper's, loaded from the state folder by a call: `load(path, made)`.
+// Nothing there is run because of its name. At every call the source is read and held
+// against the hash in its name (2 ms for the bridge's 365 KB, with the hash python has
+// built in: `hashlib` takes 4 ms to import). What is run is the compiled form whose hash
+// the pane was told when the helper was placed (`made`, see BOOT), read once and hashed
+// as read (1 ms); where the pane knows of none, the source just checked is compiled
+// (0.1 s for the bridge: a state folder where nothing compiled could be kept). Python's
+// import is not used: it runs whatever `__pycache__` holds under the module's name, and
+// its folder would have to be among the places python looks for modules (a `json.py`
+// written there once ran in place of python's).
+const LOAD = [
+  'import sys,os,marshal',
+  'try: from _sha2 import sha256',
+  'except ImportError:',
+  '    try: from _sha256 import sha256',
+  '    except ImportError: from hashlib import sha256',
+  'try: from _frozen_importlib_external import MAGIC_NUMBER as g',
+  "except ImportError: g=b''",
+  'def load(p,h):',
+  '    d,n=os.path.split(p);n=n[:-3]',
+  '    def no(): sys.exit("the pane\'s helper is not there as it was placed: "+n)',
+  '    try:',
+  "        with open(p,'rb') as f: s=f.read()",
+  '    except OSError: no()',
+  "    if sha256(s).hexdigest()[:16]!=n.split('_')[-1]: no()",
+  '    c=None',
+  '    if h:',
+  '        try:',
+  "            with open(os.path.join(d,'__pycache__','%s.%s-%s.%s.mc'%(n,sys.implementation.cache_tag,g.hex(),h[:16])),'rb') as f: b=f.read()",
+  '        except OSError: no()',
+  '        try: from _blake2 import blake2b',
+  '        except ImportError: from hashlib import blake2b',
+  '        if blake2b(b,digest_size=32).hexdigest()!=h: no()',
+  '        try: c=marshal.loads(b)',
+  '        except Exception: pass',
+  "    if c is None: c=compile(s,p,'exec')",
+  '    m=type(sys)(n);m.__file__=p;sys.modules[n]=m',
+  '    exec(c,m.__dict__)',
+  '    return m',
 ].join('\n');
+
+// Runs bridge_<hash>.py as a module (`LOAD`): its `main`, with the arguments behind its
+// path. `made`: the hash of its compiled form, as the pane was told it.
+const RUN = made => `${LOAD}\nm=load(sys.argv[1],'${made}')\nsys.argv=sys.argv[1:]\nsys.exit(m.main())`;
 
 // Why the pane's helper could not be put on Claude's machine, and what to do about it.
 function startTrouble(result, machine) {
@@ -264,16 +355,18 @@ function startTrouble(result, machine) {
 // One bridge command; its stdout.
 export async function bridge(machine, args, timeout = 30000) {
   let path = await bridgePath(machine);
-  let result = await exec('python3', ['-I', '-c', RUN, path, ...args], {
+  // (What `bridgePath` has just learned: the compiled form's hash beside the path.)
+  const run = () => RUN(installed.get(key(machine))?.made ?? '');
+  let result = await exec('python3', ['-I', '-c', run(), path, ...args], {
     on: machine,
     timeout,
   });
   // The file was there and is gone (the state folder was tidied, another app put its own
-  // version in its place): it is copied again, once.
-  if (result.code !== 0 && /can't open file|No module named/.test(result.stderr)) {
+  // version in its place), or it is not what was placed: it is copied again, once.
+  if (result.code !== 0 && MISPLACED.test(result.stderr)) {
     installed.delete(key(machine));
     path = await bridgePath(machine);
-    result = await exec('python3', ['-I', '-c', RUN, path, ...args], { on: machine, timeout });
+    result = await exec('python3', ['-I', '-c', run(), path, ...args], { on: machine, timeout });
   }
   if (result.code !== 0)
     throw new Error(
@@ -339,14 +432,12 @@ function sendersWord(out) {
   }
 }
 
-// The reader run from its copy on that machine (see `bridgePath`), as a module: python
-// keeps its compiled form, and a read carries this line instead of the reader's whole
-// source (10 KB, some ten times a second while output streams). Behind what python has
-// itself: nothing in the state folder stands in for a module of python's.
-function viaCopy(path) {
-  const cut = path.lastIndexOf('/');
-  const folder = JSON.stringify(path.slice(0, cut));
-  return `import sys\nsys.path.append(${folder})\nfrom ${path.slice(cut + 1, -3)} import fast_tail\nfast_tail(sys.argv[1:])`;
+// The reader run from its copy on that machine (see `bridgePath`), as a module (`LOAD`):
+// its compiled form is kept there, and a read carries these lines (1.3 KB) instead of
+// the reader's whole source (19 KB, some ten times a second while output streams).
+// `made`: the hash of that compiled form, as the pane was told it.
+function viaCopy(path, made) {
+  return `${LOAD}\nread=load(${JSON.stringify(path)},'${made}').fast_tail\nread(sys.argv[1:])`;
 }
 
 // One read of a slot's log: { header, body }. See tail.py for the header's fields.
@@ -359,18 +450,19 @@ export async function tail(machine, slot, offset, { wait = 0, client, gen, max, 
   // From the copy where one is known to be there; with the source itself until then (a
   // read before the first command of the bridge, a machine where it could not be written).
   const copy = installed.get(key(machine))?.tail;
-  const args = ['-I', '-S', '-c', copy ? viaCopy(copy) : tailSource, slot, String(offset), '--wait', String(wait)];
+  const made = installed.get(key(machine))?.tailMade ?? '';
+  const args = ['-I', '-S', '-c', copy ? viaCopy(copy, made) : tailSource, slot, String(offset), '--wait', String(wait)];
   if (client) args.push('--client', client);
   if (gen !== null && gen !== undefined && offset > 0) args.push('--gen', String(gen));
   if (max) args.push('--max', String(max));
   if (past) args.push('--past');
   const options = { on: machine, timeout: timeout ?? (wait + 30) * 1000 };
   let result = await exec('python3', args, options);
-  if (copy && result.code !== 0 && /No module named/.test(result.stderr)) {
+  if (copy && result.code !== 0 && MISPLACED.test(result.stderr)) {
     // The copy was there and is gone (the state folder was tidied, another app put its
-    // own version there): this read goes with the source, and the copy is put back for
-    // the ones that follow (nobody waits for that: a pane that closes takes its calls
-    // with it).
+    // own version there), or it is not what was placed: this read goes with the source,
+    // and the copy is put back for the ones that follow (nobody waits for that: a pane
+    // that closes takes its calls with it).
     installed.delete(key(machine));
     bridgePath(machine).catch(() => {});
     result = await exec('python3', [...args.slice(0, 3), tailSource, ...args.slice(4)], options);

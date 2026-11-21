@@ -31,6 +31,9 @@ const BRIDGE = readFileSync(`${MOD}bridge.py`, 'utf8');
 const said = stdout => ({ code: 0, stdout, stderr: '' });
 const HEADER = '{"from":5,"o":5,"alive":true,"g":1}\n';
 const COPY = '/s/my-claude/tail_0123456789abcdef.py';
+// What a read from the copy ends with (transport.js `viaCopy`; no compiled form is named
+// by the far sides of this file).
+const FROM_COPY = /\nread=load\("\/s\/my-claude\/tail_0123456789abcdef\.py",''\)\.fast_tail\nread\(sys\.argv\[1:\]\)$/;
 const BOTH = `/s/my-claude/bridge_0000000000000000.py\n${COPY}\n/s/my-claude\n`;
 // The app's folder is a temporary one here: a source on its way is written under it.
 globalThis.__appHome = mkdtempSync(`${tmpdir()}/mc-daemon4-app-`);
@@ -109,9 +112,10 @@ test('a read names the copy of the reader once it is on that machine, and carrie
       '9',
     ]
   );
-  assert.ok(args[3].length < 200, String(args[3].length));
-  assert.match(args[3], /sys\.path\.append\("\/s\/my-claude"\)/);
-  assert.match(args[3], /from tail_0123456789abcdef import fast_tail/);
+  // (A few lines that load the copy, 8S1: no longer python's own import of it.)
+  assert.ok(args[3].length < 1500, String(args[3].length));
+  assert.doesNotMatch(args[3], /sys\.path|\bimport tail_|from tail_/);
+  assert.match(args[3], FROM_COPY);
   // Another machine has its own: nothing is known of it yet.
   await tail('m1-other', 't', 5);
   assert.equal(reads(calls)[2].args[3], TAIL);
@@ -160,7 +164,7 @@ test('a bridge that is missing is brought as a file and placed by a second call;
   await tail('m3', 't', 5);
   assert.match(
     reads(calls)[0].args[3],
-    /from tail_0123456789abcdef import fast_tail/
+    FROM_COPY
   );
   // The reader alone is missing: it alone travels.
   calls = farSide({
@@ -218,7 +222,7 @@ test('a copy that is gone: the read is made again with the source, and the copy 
   await tail('m4', 't', 5);
   assert.match(
     reads(calls)[2].args[3],
-    /from tail_0123456789abcdef import fast_tail/
+    FROM_COPY
   );
   // Any other failure of a read is the read's own: said, and nothing is asked again.
   farSide({
@@ -267,10 +271,10 @@ test("python: the reader's copy lands beside the bridge's, answers a read, and c
     assert.deepEqual([got.header.snapshot, got.header.o], [true, lines.length]);
     assert.ok(
       ran.at(-1).args[3].includes(copy.slice(0, -3)) &&
-        ran.at(-1).args[3].length < 200
+        ran.at(-1).args[3].length < 1500
     );
     assert.equal(ran.at(-1).code, 0);
-    // (python kept its compiled form: the next read does not compile it again.)
+    // (Its compiled form is kept: the next read does not compile it again.)
     assert.ok(
       readdirSync(`${folder}/__pycache__`).some(name =>
         name.startsWith(copy.slice(0, -3))

@@ -1775,6 +1775,11 @@ export default class MyClaude extends View {
     // the pane for as long as the daemon took. (After the answer it is taken from
     // nowhere: the person may be in a terminal by then.)
     closeSheet(this, cx);
+    // The conversation that is open here (the list has it too, marked so): there is
+    // nothing to resume, and nothing is sent. Asked for as any other, the daemon ended
+    // the turn under way and started it whole: without the cut "Go back" had made, and
+    // a copy that had not begun as its original.
+    if (id === this.session.state.session.id) return void cx.notify();
     // (A conversation the daemon does not find is refused, and this one goes on as it
     // was: nothing of how it is drawn is forgotten before the answer.)
     const restart = () => this.session.restart({ resume: id, reason: 'resume' });

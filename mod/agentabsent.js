@@ -130,13 +130,19 @@ function ownCopy(name, tab, slot) {
 // True for a stand-in ({ status, kind }, as the app lists it) that says the second kind.
 const ownWord = s => stateOf(s.status) === 'blocked' && !s.kind;
 
-// True where a stand-in that says `has` is to be told its daemon's word (`says`:
-// daemonSays).
-function overruled(has, says) {
+// True where a stand-in that says `has` ({ status, kind }, as the app lists it) says
+// another thing than its conversation's daemon: it is then told the daemon's word.
+// `says`: { status, kind, cut }, by the daemon's own answer (daemonSays) or by what its
+// own terminal reports in the app's list (differing). The one rule for both.
+// From the pane's own "blocked" (`ownWord`) only a daemon that waits at a card differs.
+function differs(has, says) {
   if (ownWord(has)) return says.status === 'blocked' && Boolean(says.kind);
   if (says.status !== stateOf(has.status)) return true;
-  // Both wait: for another thing, or the card went with a daemon that was cut off.
-  return says.kind ? says.kind !== has.kind : says.cut && Boolean(has.kind);
+  // Both wait: for another thing (a question after a permission; a stand-in told no
+  // such word), or the card went with a daemon that was cut off.
+  return says.kind
+    ? says.kind !== has.kind
+    : Boolean(says.cut) && Boolean(has.kind);
 }
 
 // How a conversation stands by its daemon's own word, as a stand-in on `machine` is told
@@ -144,7 +150,9 @@ function overruled(has, says) {
 // `cut`: no daemon is there, and the slot's file still says a turn was under way or a
 // card waited: it was ended from outside in the middle of it (a daemon that ends by
 // itself says "stopped" last). That needs the person, as the pane itself would say it.
-async function daemonSays(agent, claude, slot, machine) {
+// `kind`: what it waits for, the one word that is told (in `lines`) and gone by; `had`:
+// the word the stand-in has for that now, if any.
+async function daemonSays(agent, claude, slot, machine, had = null) {
   const got = JSON.parse(
     await agent.guard(
       bridge(claude, ['status', slot], 20000),
@@ -167,20 +175,22 @@ async function daemonSays(agent, claude, slot, machine) {
         : 'idle';
   const cwd = meta.cwd ?? null;
   // What it waits for, where it does (Herdr shows that word): the daemon's answer has
-  // no word for it, its own terminal says it in the app's list.
+  // no word for it, its own terminal says it in the app's list. A daemon that lives
+  // and waits, waits at a card. Where its own terminal does not say for what (it is
+  // not in the app's list), the word the stand-in has stays, and one that has none is
+  // told "permission": with no such word its "blocked" would read as the pane's own
+  // (`ownWord`), and stand when the card was answered.
   const kind =
     status === 'blocked' && !cut
       ? ((daemonsSay().get(slot) ?? []).find(
           d => d.machine === claude && d.kind
-        )?.kind ?? null)
+        )?.kind ??
+        had ??
+        'permission')
       : null;
   const lines = linesFor({
     status,
-    // A daemon that lives and waits, waits at a card. Where its own terminal does not
-    // say for what (it is not in the app's list), the stand-in is told "permission":
-    // with no such word its "blocked" would read as the pane's own (`ownWord`), and
-    // stand when the card was answered.
-    kind: status === 'blocked' && !cut ? (kind ?? 'permission') : kind,
+    kind,
     title: meta.title ?? null,
     // Its folder means something only where Claude's folders are.
     cwd: claude === machine ? cwd : null,
@@ -188,25 +198,20 @@ async function daemonSays(agent, claude, slot, machine) {
   return { status, kind, lines, cwd, cut };
 }
 
-// The two states that differ, in one word, where a stand-in says another state than its
-// conversation's daemon reports in its own terminal (`daemons`: daemonsSay); else null.
-// Two that are both "blocked" differ where the daemon waits for another thing than the
-// stand-in says (a question after a permission; a stand-in told no such word).
-// By the app's lists alone. Until a layout said where the stand-in's Claude runs, a
-// daemon of that name on any machine counts.
-// From the pane's own "blocked" (`ownWord`) only a daemon that waits at a card differs.
+// The two states that differ, in one word, where a stand-in says another thing than its
+// conversation's daemon reports in its own terminal (`differs`; `daemons`: daemonsSay);
+// else null. By the app's lists alone. Until a layout said where the stand-in's Claude
+// runs, a daemon of that name on any machine counts.
 function differing(s, name, daemons) {
-  const mine = stateOf(s.status);
   const claude = heard.get(name)?.claude;
-  const own = ownWord(s);
   const other = (daemons.get(s.slot) ?? []).find(
     d =>
       (claude === undefined || d.machine === claude) &&
-      (own
-        ? d.state === 'blocked' && d.kind !== null
-        : d.state !== mine || (d.kind !== null && d.kind !== s.kind))
+      differs(s, { status: d.state, kind: d.kind })
   );
-  return other ? `${mine} ${s.kind} ${other.state} ${other.kind}` : null;
+  return other
+    ? `${stateOf(s.status)} ${s.kind} ${other.state} ${other.kind}`
+    : null;
 }
 
 // True where a stand-in that says "working" needs no asking about by the minute: its
@@ -235,10 +240,12 @@ const waitsListed = (s, known, daemons) =>
 // - once when the app has started, then every minute for as long as one still says
 //   working and its daemon has no terminal of its own in the app's list (its daemon
 //   ended, its machine is away); and every minute for as long as one says blocked at a
-//   card with no such terminal listed (a card that waited when its daemon ended:
-//   nothing waits any more, and Herdr would say "Needs you" of a conversation that is
-//   asleep). Not one that says the pane's own "blocked" (`ownWord`: nobody who goes by
-//   the daemon takes that away);
+//   card with no such terminal listed (a card that waited when its daemon went. One
+//   that ended by itself: nothing waits any more, and it is told "idle", or Herdr would
+//   say "Needs you" of a conversation that is asleep. One that was ended from outside:
+//   the turn was cut off, and it is told "blocked" with no word for what it waits for,
+//   the pane's own, which stands until the pane has been looked at). Not one that says
+//   the pane's own "blocked" (`ownWord`: nobody who goes by the daemon takes that away);
 // - every few seconds the app's lists alone are read: a stand-in that says another
 //   state than its daemon's own terminal is asked about at once, and after that once a
 //   minute for as long as the same two states differ (a stand-in that cannot be told).
@@ -300,9 +307,9 @@ export function speakForAbsent(agent, now) {
     const claude = opened.machine ?? (opened.slot ? null : machine);
     known.claude = claude;
     if (started()) return;
-    const says = await daemonSays(agent, claude, slot, machine);
+    const says = await daemonSays(agent, claude, slot, machine, kind);
     if (started()) return;
-    if (overruled({ status, kind }, says))
+    if (differs({ status, kind }, says))
       await agent.feed(machine, pane, says.lines);
   };
   // One after the other, and what fails waits for the next round.

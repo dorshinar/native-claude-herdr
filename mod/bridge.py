@@ -6922,7 +6922,11 @@ def started_with(meta, alive, given, slot=None):
     "bypass permissions" chosen days before.
 
     Without a cut that no longer holds (`slot`: whose conversation's file is looked
-    at): the next start takes such a cut out and picks the conversation up whole (see
+    at; given only where the asking is for the cut, `status --cut`, which is the pane's
+    /terminal: the file is read back from its end to the cut's entry, 0.6 s on one of
+    58 MB, and `status` is asked at every opening and twice a minute by a pane whose
+    conversation sleeps): the next start takes such a cut out and picks the
+    conversation up whole (see
     Daemon.cut_undone), which is what a terminal does. Said with it, /terminal was
     refused after a "!" line behind "Go back", for a cut that was no longer one. (Where
     the file is not found nothing is known of it, and the cut is said as it is kept.)"""
@@ -7232,7 +7236,7 @@ def main():
         pid = daemon_pid(rest[0]) or slot_locked(rest[0])
         meta = read_json(os.path.join(slot_dir(rest[0]), "meta.json"))
         print(json.dumps({"alive": bool(pid), "meta": meta, "log": os.path.exists(os.path.join(slot_dir(rest[0]), "events.jsonl")),
-                          "start": started_with(meta, bool(pid), given_in(args), rest[0])}))
+                          "start": started_with(meta, bool(pid), given_in(args), rest[0] if args.get("cut") else None)}))
     elif cmd == "handed":
         cmd_handed(rest[0])
     elif cmd == "stop":

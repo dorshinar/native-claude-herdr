@@ -108,7 +108,7 @@ const DOES = [
     null,
   ],
   // (The slot is asked what its Claude Code is started with: the terminal's gets the same.)
-  ['/terminal', [], ['status t'], null, null, null],
+  ['/terminal', [], ['status t --cut'], null, null, null],
   ['/rewind', [], [], 'rewind', null, null],
   ['/fork', [], [], null, 'The conversation has not started yet', null],
   [

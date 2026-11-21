@@ -82,16 +82,18 @@ test("the slot is asked with the pane's own options, as a start is", async () =>
     status: { alive: false, log: true, meta: {}, start: opts },
   });
   const asks = statusAsked(far);
+  // (…and for the cut, which only this asking reads: 8P1.)
   assert.deepEqual(asks.at(-1).args, [
     't',
     '--opts',
     b64(JSON.stringify(opts)),
+    '--cut',
   ]);
   // A pane opened with none says none.
   const plain = await toTerminal({
     status: { alive: false, log: true, meta: {}, start: {} },
   });
-  assert.deepEqual(statusAsked(plain.far).at(-1).args, ['t']);
+  assert.deepEqual(statusAsked(plain.far).at(-1).args, ['t', '--cut']);
 });
 
 test("an answer without that word (no helper of this build gives one) leaves the pane's own", async () => {

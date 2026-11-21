@@ -166,10 +166,12 @@ class APaneThatOnlyOpens(unittest.TestCase):
 
 
 def status_of(slot, given=None):
-    """`bridge.py status <slot> [--opts …]`, as the pane asks it."""
+    """`bridge.py status <slot> [--opts …] --cut`, as the pane asks it for what a start is
+    given (transport.js `startedWith`: with the cut looked at, 8P1)."""
     argv = ["bridge.py", "status", slot]
     if given is not None:
         argv += ["--opts", base64.b64encode(json.dumps(given).encode()).decode()]
+    argv.append("--cut")
     with mock.patch.object(sys, "argv", argv):
         return tb.said(bridge.main)
 

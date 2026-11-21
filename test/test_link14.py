@@ -5,11 +5,14 @@ import os
 import re
 import signal
 import socket
+import sys
 import tempfile
 import unittest
 from unittest import mock
 
 import test_bridge as tb
+from test_daemon11 import more
+from test_daemon12 import Rewound
 
 bridge = tb.bridge
 
@@ -103,3 +106,77 @@ class WhatEnsureIsGiven(unittest.TestCase):
         _reply, unsaid, _ = self.hung("l14h3e1", None)
         _reply, odd, _ = self.hung("l14h3e2", "soon")
         self.assertEqual((unsaid, odd), (said, said))
+
+
+def status(slot, *flags):
+    """`bridge.py status <slot> …`: the answer, and how often the conversation's file was looked for."""
+    looked = []
+    find = bridge.find_transcript
+
+    def find_transcript(*args, **kwargs):
+        looked.append(args[0])
+        return find(*args, **kwargs)
+
+    with mock.patch.object(sys, "argv", ["bridge.py", "status", slot] + list(flags)), mock.patch.object(bridge, "find_transcript", find_transcript):
+        return tb.said(bridge.main), len(looked)
+
+
+class WhatAStatusReads(Rewound):
+    """8P1: while a slot keeps a rewind's cut, every `status` looked whether the cut
+    still holds (7Q6: /terminal is refused for a cut, and must not be for one the next
+    start takes out): the conversation's file is found and read back from its end to the
+    cut's entry, 648 ms on a file of 57.7 MB against 46 without. `status` is asked at
+    every opening, twice a minute by a sleeping pane in view, and by every start that
+    finds a name taken; only /terminal reads the cut from it (transport.js
+    `startedWith`). So the cut is looked at where the asking says so (`--cut`), and
+    said as the slot keeps it otherwise."""
+
+    def asleep_behind_a_cut(self, slot):
+        d = self.rewound(slot)
+        d.handle({"op": "stop", "wait": True})
+        d.lock.close()
+        # A "!" line behind the "Go back": the file ends elsewhere, and a start would pick it up whole.
+        more(self.path, tb.said_by("user", "b1", "a1", "<bash-input>ls</bash-input>"))
+        return d
+
+    def test_a_plain_status_reads_no_conversation_file_and_says_the_cut_as_it_is_kept(self):
+        self.asleep_behind_a_cut("l14p1a")
+        said, looked = status("l14p1a")
+        self.assertEqual((said["alive"], said["start"].get("at"), said["start"].get("at_end"), looked), (False, "a1", "a2", 0))
+
+    def test_asked_for_the_cut_it_is_looked_at_and_one_that_no_longer_holds_is_left_out(self):
+        self.asleep_behind_a_cut("l14p1b")
+        said, looked = status("l14p1b", "--cut")
+        self.assertEqual(("at" in said["start"], "at_end" in said["start"], looked > 0), (False, False, True))
+        # (What the slot keeps is said as it is either way: the next start takes the cut out itself.)
+        self.assertEqual(said["meta"]["opts"].get("at"), "a1")
+
+    def test_so_it_is_of_a_daemon_that_lives(self):
+        # /terminal is asked of a conversation that runs, most of all: after "Go back"
+        # and a "!" line it is not to be refused for the cut the daemon still holds.
+        d = self.rewound("l14p1c")
+        more(self.path, tb.said_by("user", "b1", "a1", "<bash-input>ls</bash-input>"))
+        plain, looked = status("l14p1c")
+        self.assertEqual((plain["alive"], plain["start"].get("at"), looked), (True, "a1", 0))
+        asked, looked = status("l14p1c", "--cut")
+        self.assertEqual(("at" in asked["start"], looked > 0), (False, True))
+        d.handle({"op": "stop", "wait": True})
+        d.lock.close()
+
+    def test_the_rest_of_what_a_start_is_given_is_said_either_way(self):
+        import base64
+        import json
+        d = self.rewound("l14p1d")
+        d.handle({"op": "stop", "wait": True})
+        d.lock.close()
+        given = ["--opts", base64.b64encode(json.dumps({"model": "haiku"}).encode()).decode()]
+        plain, _ = status("l14p1d", *given)
+        asked, _ = status("l14p1d", *(given + ["--cut"]))
+        self.assertEqual(plain, asked)  # (the cut holds: nothing differs)
+        self.assertEqual(plain["start"].get("cwd"), d.cwd)
+
+    def test_the_pane_asks_for_the_cut_where_it_reads_it_and_nowhere_else(self):
+        with open(os.path.join(tb.MOD, "transport.js"), encoding="utf-8") as f:
+            source = f.read()
+        self.assertEqual(len(re.findall(r"cut: true", source)), 1)
+        self.assertIn("(await this.status({ start: true, cut: true }))?.start", source)

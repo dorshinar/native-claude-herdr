@@ -1001,11 +1001,14 @@ export class Session extends Deadlines {
   // What the slot says of itself (`bridge.py status`: { alive, log, meta, start }). The
   // one way it is asked: a process on Claude's machine each time, under a deadline of
   // its own. `start`: for its word on what a start is given (`startedWith`) it is told
-  // what this pane was opened with, as `ensure` is.
+  // what this pane was opened with, as `ensure` is. `cut`: that word is to leave out
+  // a "Go back" that no longer holds, for which the far side reads the conversation's
+  // file (megabytes: asked only by who reads the cut from the answer, `startedWith`).
   // (Asked again when the answer is late: it only reads the slot's files.)
-  async status({ start = false } = {}) {
+  async status({ start = false, cut = false } = {}) {
     const args = ['status', this.slot];
     if (start && Object.keys(this.opts).length) args.push('--opts', b64(JSON.stringify(this.opts)));
+    if (cut) args.push('--cut');
     // The helper is found first, under a deadline of its own (a call, and megabytes of
     // source where it is not there yet: once in each run of the app), and the ten
     // seconds are the question's alone. They covered both: where a call takes 7 s the
@@ -1033,7 +1036,7 @@ export class Session extends Deadlines {
   // which config a conversation runs.
   async startedWith() {
     if (this.recorded) return this.opts;
-    const start = (await this.status({ start: true }))?.start;
+    const start = (await this.status({ start: true, cut: true }))?.start;
     return start && typeof start === 'object' ? start : this.opts;
   }
 

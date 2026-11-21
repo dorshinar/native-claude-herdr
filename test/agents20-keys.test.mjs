@@ -153,6 +153,25 @@ test('11A4: a copy that knows its name and holds that pane answers by its addres
   assert.deepEqual(focuses(), [['pane.focus', { pane: at.pane }]]);
 });
 
+test('12A1: a copy that knows its name and holds that pane asks no list of terminals for a terminal that is not its own (every frame, while a shell has the focus)', async () => {
+  const at = world.open(null, 1, { blocks: [native(1, { slot: SLOT })] });
+  const only = copyOf(at.tab);
+  await world.advance(30000);
+  only.view.keyboard = { paneId: at.pane };
+  assert.equal(only.agent.paneId, at.pane);
+  let asked = 0;
+  const leftovers = only.agent.leftovers.bind(only.agent);
+  only.agent.leftovers = () => {
+    asked += 1;
+    return leftovers();
+  };
+  world.focus = { pane: 'a-shell', terminal: 'local/t99' };
+  for (let i = 0; i < 5; i += 1) only.agent.keys.frame(only.cx);
+  assert.equal(only.agent.keys.standsFor('local/t99'), null);
+  assert.equal(only.agent.keys.standsFor(standIn(at).address), at.pane);
+  assert.equal(asked, 0);
+});
+
 test('11A4: a copy that knows no name and has learned by its tab that the pane it took is another’s still hands no keyboard on from what it holds, in the second before it lets go', async () => {
   // One conversation, a pane in each of two tabs. The second pane's copy looks before
   // it knows its tab, and takes the first pane of its conversation anywhere.

@@ -102,7 +102,10 @@ export class Handover {
       return terminal === held && !agent.anothersOwn(agent.paneId)
         ? agent.paneId
         : null;
-    if (held && terminal === held && agent.paneId === own) return own;
+    // (A named copy that holds its own pane goes by its address alone: asked of every
+    // frame while another terminal has the focus, the labels were the whole list of
+    // every machine's terminals each time.)
+    if (held && agent.paneId === own) return terminal === held ? own : null;
     if (!agent.wanted) return null;
     const pane =
       agent.leftovers().find(s => s.address === terminal)?.pane ?? null;

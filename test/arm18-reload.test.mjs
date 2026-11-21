@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, logged, realPane, storage } from './stubs/pane.mjs';
+import { holdClock, logged, realPane, storage, unsent } from './stubs/pane.mjs';
 const { appHome } = await import('herdr');
 
 await import('../mod/main.js');
@@ -53,7 +53,7 @@ async function failedOnce(t, text = 'deploy it once') {
   await cx.settle();
   const first = (text.startsWith('!') ? lines(far) : users(far))[0].uuid;
   assert.equal(v.composer.text(), text);
-  assert.equal(v.session.unsent.uuid, first);
+  assert.equal(unsent(v.session).uuid, first);
   // The mod is loaded again: this copy ends, the next one starts from what was kept.
   const reload = async () => {
     v.session.close();
@@ -77,7 +77,7 @@ test('the mod is loaded again after "Not sent: no answer": the next pane has the
     'deploy it once',
     'the draft, and no second copy above it'
   );
-  assert.equal(v.session.unsent?.uuid, first);
+  assert.equal(unsent(v.session)?.uuid, first);
   assert.match(v.error, BACK);
   // (And the pane after that one finds the same.)
   assert.deepEqual(
@@ -96,7 +96,7 @@ test('…the log then shows that the message arrived: the copy in the box goes, 
     '',
     'Enter here sent it a second time, under a new name'
   );
-  assert.equal(v.session.unsent, null);
+  assert.equal(unsent(v.session), null);
   assert.deepEqual(keptIn(st), []);
   mend();
   await c.submit(cx, { person: true });
@@ -115,7 +115,7 @@ test('…or it is sent again as it stands: under the name it had, and its entry 
     [first, first]
   );
   assert.equal(c.text(), '');
-  assert.equal(v.session.unsent, null);
+  assert.equal(unsent(v.session), null);
   assert.deepEqual(keptIn(st), []);
   // The pane after that: an empty box, and no line.
   const after = await reload();
@@ -128,7 +128,7 @@ test('twice over: the pane that was armed by the kept entry is loaded again too'
   await reload();
   const { v, cx, c } = await reload();
   assert.equal(c.text(), 'deploy it once');
-  assert.equal(v.session.unsent?.uuid, first);
+  assert.equal(unsent(v.session)?.uuid, first);
   mend();
   await c.submit(cx, { person: true });
   await cx.settle();
@@ -143,7 +143,7 @@ test('the person changed the words: the entry ends with the draft that no longer
   assert.deepEqual(keptIn(st), []);
   const next = await reload();
   assert.equal(next.c.text(), 'deploy it twice');
-  assert.equal(next.v.session.unsent, null);
+  assert.equal(unsent(next.v.session), null);
   assert.equal(next.v.error ?? null, null);
 });
 
@@ -153,7 +153,7 @@ test('an entry whose words the kept draft does not hold puts nothing in the box,
   st.set('draft:t', 'something else');
   const { v, c } = await reload();
   assert.equal(c.text(), 'something else');
-  assert.equal(v.session.unsent, null);
+  assert.equal(unsent(v.session), null);
   assert.equal(v.error ?? null, null);
   assert.deepEqual(keptIn(st), []);
 });
@@ -164,7 +164,7 @@ test('words typed under the message that came back stay under it, once, in the n
   v.composer.saveDraft();
   const next = await reload();
   assert.equal(next.c.text(), 'deploy it once\nand tell me when');
-  assert.equal(next.v.session.unsent?.uuid, first);
+  assert.equal(unsent(next.v.session)?.uuid, first);
 });
 
 test('two panes of the conversation after the reload: both have the words once, and both know the message', async t => {
@@ -176,7 +176,7 @@ test('two panes of the conversation after the reload: both have the words once, 
   t.after(() => two.v.session.close());
   for (const { v } of [one, two]) {
     assert.equal(v.composer.text(), 'deploy it once');
-    assert.equal(v.session.unsent?.uuid, first);
+    assert.equal(unsent(v.session)?.uuid, first);
     assert.match(v.error, BACK);
   }
   // Whichever sends it: the same message. Then the log shows it, and the other's copy goes.
@@ -203,7 +203,7 @@ test('a "!" line that got no answer: the next pane has it in the box and runs it
   );
   const { v, cx, c } = await reload();
   assert.equal(c.text(), '!make deploy');
-  assert.equal(v.session.unsent?.uuid, first);
+  assert.equal(unsent(v.session)?.uuid, first);
   assert.match(v.error, BACK);
   mend();
   await c.submit(cx, { person: true });
@@ -243,7 +243,7 @@ test('a message that was still on its way when the pane closed: the pane that to
   const one = await realPane();
   t.after(() => one.v.session.close());
   assert.equal(one.v.composer.text(), 'ship it');
-  assert.equal(one.v.session.unsent?.uuid, 'u-flight');
+  assert.equal(unsent(one.v.session)?.uuid, 'u-flight');
   assert.match(one.v.error, BACK);
   assert.deepEqual(
     keptIn(st).map(m => [m.uuid, m.drafted]),
@@ -269,7 +269,7 @@ test('the kept files answer late, the box still empty: the kept draft once, and 
   c.late({ draft: 'deploy it once\nand then rest', pastes: null, sending: HELD }, cx);
   await cx.settle();
   assert.equal(c.text(), 'deploy it once\nand then rest');
-  assert.equal(v.session.unsent?.uuid, 'u-held');
+  assert.equal(unsent(v.session)?.uuid, 'u-held');
   assert.match(v.error, BACK);
   assert.deepEqual(
     keptIn(st).map(m => [m.uuid, m.drafted]),
@@ -283,12 +283,12 @@ test('…the person has typed since: it waits with the kept draft, and comes wit
   c.late({ draft: 'deploy it once', pastes: null, sending: HELD }, cx);
   await cx.settle();
   assert.equal(c.text(), 'typed since');
-  assert.equal(v.session.unsent, null);
+  assert.equal(unsent(v.session), null);
   assert.match(v.error, /^The draft that was kept for this conversation comes back/);
   types(v, cx, '');
   await moment(cx);
   assert.equal(c.text(), 'deploy it once');
-  assert.equal(v.session.unsent?.uuid, 'u-held');
+  assert.equal(unsent(v.session)?.uuid, 'u-held');
   assert.match(v.error, BACK);
 });
 
@@ -298,7 +298,7 @@ test('…and one whose words the late draft does not hold is over: nothing in th
   c.late({ draft: 'other words', pastes: null, sending: HELD }, cx);
   await cx.settle();
   assert.equal(c.text(), 'other words');
-  assert.equal(v.session.unsent, null);
+  assert.equal(unsent(v.session), null);
   assert.equal(v.error ?? null, null);
   assert.deepEqual(keptIn(st), []);
 });
@@ -320,7 +320,7 @@ test('the log shows the message while the box holds its words and more: the box 
   );
   const next = await reload();
   assert.equal(next.c.text(), 'deploy it once\nand tell me when');
-  assert.equal(next.v.session.unsent, null);
+  assert.equal(unsent(next.v.session), null);
   assert.equal(next.v.error ?? null, null);
 });
 
@@ -348,7 +348,7 @@ test('a message of a file alone that got no answer: kept with its file, the same
     v.composer.files.map(f => f.path),
     ['/w/notes.txt']
   );
-  assert.equal(v.session.unsent?.uuid, first);
+  assert.equal(unsent(v.session)?.uuid, first);
   fails = false;
   await v.composer.submit(cx, { person: true });
   await cx.settle();

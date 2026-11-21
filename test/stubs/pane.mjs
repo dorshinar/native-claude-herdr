@@ -298,6 +298,11 @@ export function looked(v) {
 // another).
 // A message on the session's ledger as one the pane sent (transport.js `Out`), made by
 // hand: on its way, or with `failed` (why) one whose send got no answer.
+// The newest message of a session whose send got no answer and of which the log says
+// nothing, asked of the ledger as the code asks it (transport.js `sendsAs`: `open`).
+// (The session had a getter for this, `unsent`, that nothing under mod/ read: gone.)
+export const unsent = session => [...session.sent.values()].findLast(m => m.open) ?? null;
+
 export function outgoing(session, { failed = null, ...message }) {
   const out = session.enter(message);
   if (failed) Object.assign(out, { answer: 'none', why: failed });

@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, lifecycle, logged, realPane } from './stubs/pane.mjs';
+import { holdClock, lifecycle, logged, realPane, unsent } from './stubs/pane.mjs';
 import { ids, texts } from './stubs/tree.mjs';
 
 await import('../mod/main.js');
@@ -54,7 +54,7 @@ test('a send from the box that failed: the words are in the box, and no "Not sen
   assert.deepEqual(bubbles(v, cx), []);
   assert.equal(texts(cx.frame(v)).includes('Not sent'), false);
   // Sent again as it stands it is the same message, under the name it had.
-  const { uuid } = v.session.unsent;
+  const { uuid } = unsent(v.session);
   mend();
   await c.submit(cx, { person: true });
   await cx.settle();
@@ -101,7 +101,7 @@ test('a command the pane sent for him that failed is in no box: its "Not sent" b
   }
   assert.equal(v.composer.text(), '');
   assert.deepEqual(bubbles(v, cx), [
-    `${v.key}-kid-out-${v.session.unsent.uuid}`,
+    `${v.key}-kid-out-${unsent(v.session).uuid}`,
   ]);
   assert.equal(texts(cx.frame(v)).includes('Not sent'), true);
 });
@@ -116,16 +116,17 @@ async function waiting(t) {
   return { v, cx, c: v.composer, uuid, text };
 }
 
-test('the session holds what the log gave back, by uuid; `unsent` is not written from outside', async t => {
+test('the session holds what the log gave back, by uuid; what is unsent is read from the ledger alone', async t => {
   const { v, cx, uuid, text } = await waiting(t);
   logged(v, cx, 'c', lifecycle(uuid, 'cancelled'));
   assert.equal(v.session.sent.get(uuid).text, text);
-  assert.throws(() => {
-    v.session.unsent = { uuid: 'u-x', text: 'x', images: [], files: [] };
-  }, TypeError);
+  // (This pinned that the session's getter `unsent` cannot be written from outside. The
+  // getter had no reader under mod/ and is gone, 11H9: there is nothing to write, and
+  // the tests ask the ledger as `sendsAs` does: stubs/pane.mjs `unsent`.)
+  assert.equal('unsent' in v.session, false);
   // Armed with it in either order, it is never unsent: one rule, where `unsent` is read.
   v.session.found({ uuid, text, images: [], files: [] });
-  assert.equal(v.session.unsent, null);
+  assert.equal(unsent(v.session), null);
   assert.notEqual(v.session.sendsAs({ text, images: [], files: [] }), uuid);
 });
 
@@ -140,12 +141,12 @@ test('a send with no answer that the log then shows: the session says so once, a
   };
   v.session.found(message);
   assert.deepEqual(v.session.gotThrough(), [], 'the log does not show it yet');
-  assert.equal(v.session.unsent.uuid, message.uuid);
+  assert.equal(unsent(v.session).uuid, message.uuid);
   c.setText('did this arrive?', cx);
   logged(v, cx, 'u', { type: 'user', ...message });
   cx.elapse(0);
   assert.equal(c.text(), '');
-  assert.equal(v.session.unsent, null);
+  assert.equal(unsent(v.session), null);
   assert.deepEqual(v.session.gotThrough(), [], 'once');
 });
 
@@ -168,7 +169,7 @@ test('a send with no answer whose row then says "Not sent" has not arrived: the 
   assert.equal(s.state.byId.get('user:u-refused')?.delivery, 'refused');
   assert.deepEqual(s.gotThrough(), []);
   // (Answered once: it is unsent no longer either way.)
-  assert.equal(s.unsent, null);
+  assert.equal(unsent(s), null);
 });
 
 test('store: the row of a message that may have run is not taken out by a box that has its words', () => {

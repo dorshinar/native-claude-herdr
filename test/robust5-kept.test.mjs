@@ -7,7 +7,7 @@ import './stubs/register-tree.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { holdClock } from './stubs/pane.mjs';
+import { holdClock, unsent } from './stubs/pane.mjs';
 
 holdClock();
 const { world } = await import('./robust5-world.mjs');
@@ -58,7 +58,7 @@ test('5R3: a pane whose box was empty when the build was loaded over it and when
       null,
       'no line about a message that was sent'
     );
-    assert.equal(back.v.session.unsent ?? null, null);
+    assert.equal(unsent(back.v.session) ?? null, null);
     assert.equal(app.storeWrites, 0, "nothing wrote the app's own storage");
   } finally {
     app.over();
@@ -111,7 +111,7 @@ test("5R3: what the pane's own view holds when the build is loaded is still its 
       /^Back in the box/,
       'said by the pane after too: nobody knows yet whether it arrived (10H1)'
     );
-    assert.equal(back.v.session.unsent?.uuid, 'u1');
+    assert.equal(unsent(back.v.session)?.uuid, 'u1');
     // A tab that was never shown on the new build still reads the old storage: all there is.
     const b = await app.pane(app.copy(), 'B');
     assert.equal(b.v.slot, 'slot-of-b');

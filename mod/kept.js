@@ -60,7 +60,7 @@ const reading = new Set(); // the reads on their way: { since, work, end, over }
 const writing = new Map(); // key → the write on its way: { work, since }
 const unwritten = new Set(); // keys whose write was out for LOST_MS and let go of: written again when the clock looks (`kept.look`)
 const held = new Map(); // slot → how many panes that started have it now (`opened`, `leaving`)
-const sendings = new Map(); // slot → who has a message on its way there: { boxes, left, said } (`sendingOf`)
+const sendings = new Map(); // slot → the one writer of its `sending` file, while a pane of the conversation runs or something is held for the next (`sendingOf`)
 let swept = false; // the files nobody uses any more were looked for (`sweep`)
 let leftAt = 0; // when what calls left behind was last looked for (`sweepLeft`)
 let own = false; // the mod's folder was made the person's own, or that is asked (`ownOnly`)
@@ -573,10 +573,15 @@ const entry = key => ({
 // that closed held then (in no other place until a pane that starts takes it).
 // `box`: { entries(): what it holds out, as the file has them; closed(); knows(m):
 // whether an entry of the file is one of its own }.
+// One object per conversation, made when its first pane asks (every write of every
+// pane asks: the three functions were made anew each time), and let go of when the
+// last pane of the conversation has closed and nothing is held (`write`): it stayed
+// for every conversation a pane had opened in this run of the app.
 export function sendingOf(slot) {
+  const made = sendings.get(slot);
+  if (made) return made;
   const file = entry(`sending:${slot}`);
-  let all = sendings.get(slot);
-  if (!all) sendings.set(slot, (all = { boxes: new Set(), left: [], said: undefined }));
+  const all = { boxes: new Set(), left: [], said: undefined };
   // (A pane that closed says no more: what it held is kept as it stood.)
   const running = () => {
     for (const box of [...all.boxes]) {
@@ -586,7 +591,7 @@ export function sendingOf(slot) {
     }
     return [...all.boxes];
   };
-  return {
+  const one = {
     join(box) {
       if (on()) all.boxes.add(box);
     },
@@ -601,6 +606,9 @@ export function sendingOf(slot) {
         return !seen.has(key) && Boolean(seen.add(key));
       });
       const said = held.length ? JSON.stringify(held) : null;
+      // (Nobody runs and nothing is held: the next pane of the conversation begins as
+      // its first did.)
+      if (!boxes.length && !said && sendings.get(slot) === one) sendings.delete(slot);
       if (said === all.said && !anyway) return;
       all.said = said;
       if (said) file.set(said);
@@ -618,6 +626,9 @@ export function sendingOf(slot) {
       return found.filter(m => m.drafted || !boxes.some(box => box.knows(m)));
     },
   };
+  // (Where nothing is kept, nothing is written and so nothing ever let go of.)
+  if (on()) sendings.set(slot, one);
+  return one;
 }
 
 export const kept = {

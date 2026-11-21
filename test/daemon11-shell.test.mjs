@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide, LOST } from './stubs/far.mjs';
-import { holdClock, logged, realPane, settled } from './stubs/pane.mjs';
+import { holdClock, logged, realPane, settled, unsent } from './stubs/pane.mjs';
 
 holdClock();
 
@@ -43,7 +43,7 @@ test('a "!" line goes out under a name of its own, and comes back with it when n
   assert.equal(lines(far)[0].command, 'make test');
   assert.equal(v.composer.text(), '!make test');
   assert.match(v.composer.error, /^Not run: no answer/);
-  const { uuid, text, images, files } = v.session.unsent;
+  const { uuid, text, images, files } = unsent(v.session);
   assert.deepEqual({ uuid, text, images, files }, {
     uuid: lines(far)[0].uuid,
     text: '!make test',
@@ -59,7 +59,7 @@ test('Enter on the same line sends the same one: the daemon that has it does not
   const [first, second] = lines(far);
   assert.equal(second.uuid, first.uuid);
   assert.deepEqual(
-    [v.composer.text(), v.composer.error, v.session.unsent],
+    [v.composer.text(), v.composer.error, unsent(v.session)],
     ['', null, null]
   );
   // The next line is another one.
@@ -92,7 +92,7 @@ test('when the log shows the line, the box\'s copy and its "Not run" go', async 
   logged(v, cx, 'u', { type: 'bash', uuid, out: 'o1', command: 'make test' });
   frame(v, cx);
   assert.deepEqual(
-    [v.composer.text(), v.composer.error, v.session.unsent],
+    [v.composer.text(), v.composer.error, unsent(v.session)],
     ['', null, null]
   );
   assert.equal(lines(far).length, 1);
@@ -101,7 +101,7 @@ test('when the log shows the line, the box\'s copy and its "Not run" go', async 
 test('typed on since, the box keeps its words: only the name is forgotten', async () => {
   const { far, v, cx } = await lost();
   v.composer.input.text = '!make test && echo done';
-  assert.equal(v.session.unsent.uuid, lines(far)[0].uuid);
+  assert.equal(unsent(v.session).uuid, lines(far)[0].uuid);
   logged(v, cx, 'u', {
     type: 'bash',
     uuid: lines(far)[0].uuid,
@@ -110,7 +110,7 @@ test('typed on since, the box keeps its words: only the name is forgotten', asyn
   });
   frame(v, cx);
   assert.deepEqual(
-    [v.composer.text(), v.session.unsent],
+    [v.composer.text(), unsent(v.session)],
     ['!make test && echo done', null]
   );
 });

@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
+import { unsent } from './stubs/pane.mjs';
 
 const { Session } = await import('../mod/transport.js');
 
@@ -78,5 +79,5 @@ test('where the start fails the message is not sent, and says why', async () => 
     /no such folder/
   );
   assert.deepEqual(asked(far), ['ensure --wake']);
-  assert.equal(s.unsent.text, 'go on');
+  assert.equal(unsent(s).text, 'go on');
 });

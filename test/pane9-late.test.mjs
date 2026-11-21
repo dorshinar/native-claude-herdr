@@ -12,7 +12,7 @@ import './stubs/register-tree.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { holdClock } from './stubs/pane.mjs';
+import { holdClock, unsent } from './stubs/pane.mjs';
 
 const clock = holdClock();
 const { turns, world } = await import('./robust5-world.mjs');
@@ -99,7 +99,7 @@ test('…and comes back when the box is empty, with no word of a message that wa
     await app.settled();
     assert.equal(a.v.composer.text(), 'the plan so far');
     assert.equal(a.v.failed?.text ?? null, null, 'the line went with the wait');
-    assert.equal(a.v.session.unsent ?? null, null, 'nothing was on its way');
+    assert.equal(unsent(a.v.session) ?? null, null, 'nothing was on its way');
     assert.equal(app.file(`draft-${SLOT}`), 'the plan so far');
     assert.deepEqual(asideIn(app), []);
   } finally {
@@ -121,7 +121,7 @@ test('with a message that was on its way too, the line speaks of the message, an
     await app.settled();
     assert.equal(a.v.composer.text(), 'deploy it\nthe plan so far');
     assert.match(a.v.failed?.text ?? '', BACK);
-    assert.equal(a.v.session.unsent?.uuid, 'u1');
+    assert.equal(unsent(a.v.session)?.uuid, 'u1');
     // (Nothing waits aside; the message is kept on for its name: 10H1, `drafted`.)
     assert.deepEqual(asideIn(app), ['deploy it']);
     assert.equal(JSON.parse(app.file(`sending-${SLOT}`))[0].drafted, true);
@@ -156,7 +156,7 @@ test('a pane that closes while the draft waits leaves it in the file: the next p
     const back = await app.pane(app.copy(), 'A');
     assert.equal(back.v.composer.text(), 'the plan so far\ntyped since');
     assert.equal(back.v.failed?.text ?? null, null, 'it was never being sent');
-    assert.equal(back.v.session.unsent ?? null, null);
+    assert.equal(unsent(back.v.session) ?? null, null);
   } finally {
     app.over();
   }

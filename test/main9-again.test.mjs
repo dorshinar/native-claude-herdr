@@ -13,7 +13,7 @@ import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
 import { appHome } from './stubs/herdr.mjs';
-import { holdClock, lifecycle, logged, realPane, settled, storage } from './stubs/pane.mjs';
+import { holdClock, lifecycle, logged, realPane, settled, storage, unsent } from './stubs/pane.mjs';
 
 await import('../mod/main.js');
 
@@ -62,7 +62,7 @@ test('the log gives the message back, then its send says "no answer": it is not 
   await entry.going;
   assert.equal(entry.failed, 'no answer');
   assert.equal(v.session.sent.get(uuid).answer, 'none', 'the failed send was remembered');
-  assert.equal(v.session.unsent, null);
+  assert.equal(unsent(v.session), null);
   assert.notEqual(v.session.sendsAs(message(AGAIN)), uuid);
 });
 
@@ -71,14 +71,14 @@ test('the other order: "no answer" first, then the log gives it back: the memory
   const entry = v.session.post(message(AGAIN));
   await entry.going;
   const { uuid } = entry;
-  assert.equal(v.session.unsent?.uuid, uuid);
+  assert.equal(unsent(v.session)?.uuid, uuid);
   // (Until the log speaks, the same words are the same message.)
   assert.equal(v.session.sendsAs(message(AGAIN)), uuid);
   // It had arrived all the same and waited behind the turn: a Stop gives it back.
   v.session.state.queue.push({ uuid, ...message(AGAIN), at: 1 });
   logged(v, cx, 'c', lifecycle(uuid, 'cancelled'));
   assert.equal(Boolean(v.session.sent.get(uuid).log?.back), true);
-  assert.equal(v.session.unsent, null);
+  assert.equal(unsent(v.session), null);
   assert.notEqual(v.session.sendsAs(message(AGAIN)), uuid);
 });
 
@@ -98,16 +98,16 @@ test('a send that failed and that the log never gave back is still the same mess
   // Sent again it goes under the same name, and once it has its answer nothing is unsent.
   fails = false;
   assert.equal(await s.user(message('hello')), uuid);
-  assert.equal(s.unsent, null);
+  assert.equal(unsent(s), null);
   assert.notEqual(s.sendsAs(message('hello')), uuid);
   // A "!" line likewise: remembered when it got no answer, forgotten when it ran.
   fails = true;
   await assert.rejects(s.shell('!ls -la'), /no answer/);
-  const line = s.unsent?.uuid;
-  assert.equal(s.unsent?.text, '!ls -la');
+  const line = unsent(s)?.uuid;
+  assert.equal(unsent(s)?.text, '!ls -la');
   assert.equal(s.sendsAs({ text: '!ls -la' }), line);
   fails = false;
   await s.shell('!ls -la');
-  assert.equal(s.unsent, null);
+  assert.equal(unsent(s), null);
   assert.notEqual(s.sendsAs({ text: '!ls -la' }), line);
 });

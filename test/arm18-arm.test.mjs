@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, logged, realPane } from './stubs/pane.mjs';
+import { holdClock, logged, realPane, unsent } from './stubs/pane.mjs';
 
 await import('../mod/main.js');
 
@@ -51,12 +51,12 @@ test('A gets no answer while B is on its way; B is answered: A sent again is the
   await a;
   await cx.settle();
   assert.equal(c.text(), 'message A');
-  assert.equal(v.session.unsent.uuid, first);
+  assert.equal(unsent(v.session).uuid, first);
   answers[1]({ ok: true });
   await b;
   await cx.settle();
   assert.equal(
-    v.session.unsent?.uuid,
+    unsent(v.session)?.uuid,
     first,
     'the answer to B says nothing of A'
   );
@@ -73,7 +73,7 @@ test('A gets no answer while B is on its way; B is answered: A sent again is the
     ]
   );
   // Its own answer lets go of it.
-  assert.equal(v.session.unsent, null);
+  assert.equal(unsent(v.session), null);
 });
 
 test('…and when the log shows A instead, the copy in the box goes', async t => {
@@ -98,7 +98,7 @@ test('…and when the log shows A instead, the copy in the box goes', async t =>
   cx.elapse(10);
   await cx.settle();
   assert.equal(c.text(), '', 'Enter here would have sent it a second time');
-  assert.equal(v.session.unsent, null);
+  assert.equal(unsent(v.session), null);
 });
 
 test('a "!" line that ran lets go of no message, and a message that went of no "!" line', async t => {
@@ -113,7 +113,7 @@ test('a "!" line that ran lets go of no message, and a message that went of no "
   await line;
   await cx.settle();
   assert.equal(
-    v.session.unsent?.uuid,
+    unsent(v.session)?.uuid,
     first,
     'the line ran: A is still the message that got no answer'
   );
@@ -127,7 +127,7 @@ test('a "!" line that ran lets go of no message, and a message that went of no "
   answers[3]({ ok: true });
   await b;
   await cx.settle();
-  assert.equal(v.session.unsent?.uuid, ran);
+  assert.equal(unsent(v.session)?.uuid, ran);
   assert.equal(
     v.session.sendsAs({ text: '!make deploy' }),
     ran,
@@ -147,11 +147,11 @@ test('other words sent and answered while A is armed: A keeps its name until it 
   answers[1]({ ok: true });
   await b;
   await cx.settle();
-  assert.equal(v.session.unsent?.uuid, first);
+  assert.equal(unsent(v.session)?.uuid, first);
   const [again] = await send('message A');
   answers[2]({ ok: true });
   await again;
   assert.equal(users(far).at(-1).uuid, first);
-  assert.equal(v.session.unsent, null);
+  assert.equal(unsent(v.session), null);
   assert.equal(c.text(), '');
 });

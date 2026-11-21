@@ -16,7 +16,7 @@ import test from 'node:test';
 import { holdClock } from './stubs/pane.mjs';
 
 await import('../mod/main.js');
-const { STOCK, WIDE, tally } = await import('./stubs/boxwalk.mjs');
+const { LOWER, STOCK, WIDE, tally } = await import('./stubs/boxwalk.mjs');
 
 holdClock();
 
@@ -31,5 +31,13 @@ test(`the wider walk: ${N * 2} random orders with edits at the top, at a line br
 
 test('the shared walker with the stock acts is the stock walk: nothing flagged over the same seeds', async () => {
   const { found, walks } = await tally(Math.min(N, 40), FROM, seed => 6 + (seed % 9), { names: STOCK });
+  assert.deepEqual(found, [], `${walks} walks`);
+});
+
+// 11T2: the walks never typed inside the lower of two copies (the marks' order in
+// boxmarks.js `across` could go with everything green). MARKS21_LOW walks by hand.
+const LOW = Number(process.env.MARKS21_LOW ?? 150);
+test(`a character typed inside a copy that stands below another: ${LOW * 2} random orders: the line he changed is never taken out of the box, and nothing else is flagged`, async () => {
+  const { found, walks } = await tally(LOW, FROM, seed => 12 + (seed % 14), { names: LOWER, drops });
   assert.deepEqual(found, [], `${walks} walks`);
 });

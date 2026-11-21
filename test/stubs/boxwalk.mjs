@@ -7,6 +7,11 @@
 // pane must take out, and no loss if he takes them out): 'all' as the stock acts do
 // (every message the box holds), 'lines' for the three new acts: only a message on the
 // line he typed in. A new line under the box's last line is in no message's line (11H3).
+// And one more act for pass 11's tests lens (11T2, `LOWER`): a character typed inside a
+// copy that stands below another line (`editLow`: the lower of two copies, the first
+// send that failed under the second). That line is his words from then on, and the walk
+// counts it where the pane takes it out of the box ("taken"): the copy of a message that
+// arrived goes, a line he changed does not.
 // `probe(cur, trace)`: called after every step.
 import { farSide } from './far.mjs';
 import { lifecycle, realPane, storage } from './pane.mjs';
@@ -30,6 +35,27 @@ export const STOCK = [
   'reload',
 ];
 export const WIDE = [...STOCK.slice(0, -1), 'editTop', 'editMid', 'newLineEnd', 'newLineEnd', 'reload'];
+// (Weighted towards two copies in the box and a key inside the lower one.)
+export const LOWER = [
+  'send',
+  'send',
+  'send',
+  'answer',
+  'answer',
+  'answer',
+  'logs',
+  'logs',
+  'logs',
+  'frame',
+  'moment',
+  'second',
+  'editLow',
+  'editLow',
+  'editLow',
+  'newLineEnd',
+  'clear',
+  'reload',
+];
 
 function rng(seed) {
   let a = seed >>> 0;
@@ -108,6 +134,7 @@ export async function walk(seed, busy, steps, reloads, { names = STOCK, drops = 
   };
   let made = 0;
   const dropped = new Set(); // messages the person took out of the box or changed there
+  const his = []; // lines he changed a character inside of (`editLow`): [{ k, line }], until he clears the box
   const inBox = () => [...box().matchAll(/m(\d+) words/g)].map(m => m[1]);
   // The messages on line `i` of the box (-1: on none), or every one in it (`drops`).
   const on = i =>
@@ -138,9 +165,25 @@ export async function walk(seed, busy, steps, reloads, { names = STOCK, drops = 
     async clear() {
       if (!box()) return false;
       for (const k of inBox()) dropped.add(k);
+      his.length = 0;
       set('');
       cur.v.composer.saveDraft();
       trace.push('clear');
+      return true;
+    },
+    // A character inside the lowest line that is a message's words and has a line
+    // above it. Kept as the clock keeps it: a reload finds his line.
+    async editLow() {
+      const all = box().split('\n');
+      const i = all.findLastIndex((line, at) => at > 0 && /^m\d+ words$/.test(line));
+      if (i < 0) return false;
+      const k = /^m(\d+)/.exec(all[i])[1];
+      dropped.add(k);
+      all[i] = `m${k} wo~${his.length + 1}rds`;
+      his.push({ k, line: all[i] });
+      set(all.join('\n'));
+      cur.v.composer.saveDraft();
+      trace.push(`editLow(m${k})`);
       return true;
     },
     async editTop() {
@@ -295,6 +338,8 @@ export async function walk(seed, busy, steps, reloads, { names = STOCK, drops = 
     if (started && times && !dropped.has(String(k)))
       flags.push(`copy: m${k} was started and its copy stands in the box`);
   }
+  for (const { k, line } of his)
+    if (!text.includes(line)) flags.push(`taken: the line of m${k} that he changed went out of the box`);
   // The box's red line is about a send that got no answer (the last of those the log
   // had not shown by then): false where the ledger says of every such message that it
   // arrived.

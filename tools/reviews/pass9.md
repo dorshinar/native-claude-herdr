@@ -41,6 +41,10 @@
     `mod/input.js`), the refusal behind a command's name; `mod/sheet.js` `arrived`;
   - the tests' oracle of what Claude Code reads from a typed message
     (`test/stubs/mentions.mjs` `reads(message, known)`) and its fuzzes.
+- Newer still (`3ccadce..HEAD`, the fixes of this pass's bugs-pane lens, 9C1-9C5):
+  `mod/transport.js` `back` / `cameBack` / `arm` and `named`; `mod/composer.js`
+  `takenBack` in `takeReturned`, `submitText`'s `enter`, `above` moving the `landing`
+  marks; `mod/commands.js` `stays`; `runLocal`'s `was`.
 - Since 2026-11-21 every Bash command of yours runs in an OS sandbox. It lets a command
   write in more places than you may (the repo, the worktrees, `~/.cache`,
   `~/.local/state/my-claude`, `/tmp`): you write only in a folder of your own under

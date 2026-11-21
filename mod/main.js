@@ -1140,7 +1140,8 @@ export default class MyClaude extends View {
 
   // The tab of a pane opened with a slot of its own, once it is known: by the pane's
   // clock (drawn in the tab being shown), or by the agent, which finds the pane in the
-  // layout by its slot.
+  // layout by its slot. (A pane the agent took before, in another tab, is not this
+  // one: it lets go of it at its next tick, agent.js `misplaced`.)
   tabIs(tab) {
     this.p.tab = tab;
     this.published = undefined;

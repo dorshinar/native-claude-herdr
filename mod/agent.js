@@ -531,8 +531,9 @@ export class Agent {
     return null;
   }
 
-  // What this copy took for its pane is another copy's (see findIn): it lets go of the
-  // pane and of what stands for it, and looks for its own at the next look.
+  // What this copy took for its pane is another copy's (see findIn), or not its own by
+  // what the pane has learned since (misplaced), or gone (left): it lets go of the pane
+  // and of what stands for it, and looks for its own at the next look.
   letGo() {
     this.at = null;
     this.address = null;

@@ -92,7 +92,13 @@ const placing = Object.create(null);
 // Older copies go once they are a day old: a second app with another version of the mod
 // (a sandbox beside the real one) still runs its own until then.
 // (`uploads`, where a source is carried to, is made here too, the person's own: only a
-// daemon made it, and herdr-core makes a folder that is missing open to others.)
+// daemon made it, and herdr-core makes a folder that is missing open to others. The
+// folder itself, held open: where a link stands under that name nothing is changed, and
+// what it names keeps its mode.)
+// What is written beside a place (`new`) is a file this call makes: whatever stands under
+// the temporary name goes first, and the name is opened only as a new file. Opened as any
+// file is, a link planted there (the name is the place's and the process's number) had
+// the helper's source written over whatever file of the person's it named.
 // A copy that is there counts only while it still holds what its name promises (`ok`):
 // read and hashed at every asking, 1.3 ms for the two of them (362 KB and 18 KB). One
 // that was changed where it stands is not there, and is brought again over it: asked
@@ -113,10 +119,18 @@ const BOOT = [
   "ns=sys.argv[1].split(',')",
   "ps=[os.path.join(d,n+'.py') for n in ns]",
   "u=os.path.join(d,'uploads')",
-  'try: os.makedirs(u,mode=0o700,exist_ok=True);os.chmod(u,0o700)',
+  'try:',
+  '    os.makedirs(u,mode=0o700,exist_ok=True)',
+  '    f=os.open(u,os.O_RDONLY|os.O_NOFOLLOW|os.O_DIRECTORY)',
+  '    try: os.fchmod(f,0o700)',
+  '    finally: os.close(f)',
   'except OSError: pass',
   'w=0',
   'e=[]',
+  'def new(t):',
+  '    try: os.unlink(t)',
+  '    except OSError: pass',
+  "    return open(os.open(t,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600),'wb')",
   'def ok(p,n):',
   '    try:',
   "        with open(p,'rb') as f: return hashlib.sha256(f.read()).hexdigest()[:16]==n.split('_')[-1]",
@@ -142,7 +156,7 @@ const BOOT = [
   '        else:',
   '            os.makedirs(c,mode=0o700,exist_ok=True)',
   "            t=q+'.tmp%d'%os.getpid()",
-  "            with open(t,'wb') as f: f.write(m)",
+  "            with new(t) as f: f.write(m)",
   '            os.replace(t,q)',
   '            for o in os.listdir(c):',
   "                if o.startswith(n+'.') and o!=k and time.time()-os.path.getmtime(os.path.join(c,o))>86400: os.unlink(os.path.join(c,o))",
@@ -163,7 +177,7 @@ const BOOT = [
   '    os.chmod(d,0o700)',
   "    t=p+'.tmp%d'%os.getpid()",
   '    try:',
-  "        with open(t,'wb') as f:",
+  '        with new(t) as f:',
   '            f.write(b)',
   '            f.flush()',
   '            os.fsync(f.fileno())',

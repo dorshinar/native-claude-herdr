@@ -89,7 +89,6 @@ export class BoxMarks {
     this.copies = copies;
     this.landing = []; // where each paste that is under way goes in: { start, end } (`lands`)
     this.were = null; // the text and the marks before the person's change took one: that text again has them ({ text, copies })
-    this.known = null; // the splice the pane last made, until someone took it (`taken`): what it kept need not be read
   }
 
   // Nothing rides the text: a change of it moves nothing (every plain key).
@@ -177,7 +176,6 @@ export class BoxMarks {
         end: moved(e, mark.end),
       });
     this.text = now;
-    this.known = null;
     return back ?? [];
   }
 
@@ -194,18 +192,9 @@ export class BoxMarks {
     if (this.idle || (past && now.startsWith(this.text.slice(0, reach + 1)))) {
       if (!own) this.were = null;
       this.text = now;
-      this.known = null;
       return [];
     }
     return this.across(edit(this.text, now), { own, read: true, now });
-  }
-
-  // The splice the pane just made (`above`, `cut`), once: what it kept is known to
-  // whoever counts something else for the same text (`Composer.pastesNow`).
-  taken() {
-    const e = this.known;
-    this.known = null;
-    return e;
   }
 
   // Lines the pane puts above what the text holds, each on lines of its own:
@@ -214,7 +203,8 @@ export class BoxMarks {
   // `came`: these are messages the log gave back: each has a mark, named or not.
   // `copies` of one: marks that came with its text (a draft a pane before kept, with
   // the copies it had marked there), as places of that text: [{ uuid, at, end }].
-  // Answers the splice.
+  // Answers the splice: what it kept is known to whoever counts something else for the
+  // text it made (`Composer.pastesNow`).
   above(lines, under = 0, came = false) {
     const had = this.text;
     const all = lines
@@ -242,7 +232,6 @@ export class BoxMarks {
       at += text.length + 1;
     }
     this.across(e);
-    this.known = e;
     return e;
   }
 
@@ -253,7 +242,6 @@ export class BoxMarks {
     const from = last ? Math.max(0, at - 1) : at;
     const e = { at: from, del: (last ? end : end + 1) - from, ins: '' };
     this.across(e);
-    this.known = e;
     return e;
   }
 

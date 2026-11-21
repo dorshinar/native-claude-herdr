@@ -419,15 +419,14 @@ for (const [order, steps] of [
     assert.deepEqual(at.stands(), ONCE, 'and it stays so');
   });
 
-test('10T1: the copy of a waiting message whose send got no answer leaves the box, and its red line is drawn until then', async t => {
+// (11C2: it was put back and cleared a moment after the next frame, under a red "Not
+// sent" until then; with a draft typed since, the copy stayed above it.)
+test('10T1: a waiting message whose send got no answer is not put back in the box: the log shows it, and nothing is red', async t => {
   const at = await behind(t);
   at.reads(at.queued);
   await at.noAnswer();
-  assert.ok(
-    texts(at.cx.frame(at.v)).includes('Not sent: no answer (sending)'),
-    'said in red over the box'
-  );
-  assert.equal(at.c.text(), TEXT, 'not within the frame');
+  assert.equal(at.c.text(), '', 'at once');
+  assert.equal(texts(at.cx.frame(at.v)).some(text => /^Not sent/.test(text)), false);
   at.cx.elapse(0);
   assert.deepEqual(at.stands(), { box: 0, as: 'new', kept: 0, row: false });
   assert.equal(texts(at.cx.frame(at.v)).some(text => /^Not sent/.test(text)), false);
@@ -468,11 +467,12 @@ test('10T1: given back by a "Not sent" row alone (the pane after, reading the pa
     as: v.session.sendsAs({ text: TEXT, images: [], files: [] }) === at.uuid ? 'same' : 'new',
     row: v.session.state.byId.get(`user:${at.uuid}`)?.delivery,
   });
-  assert.deepEqual(stands(), { box: 1, as: 'new', row: 'cancelled' });
+  // (11B2: the row goes, as where the words land: the box below it says them.)
+  assert.deepEqual(stands(), { box: 1, as: 'new', row: undefined });
   cx.frame(v);
   await moment(cx);
   cx.frame(v);
-  assert.deepEqual(stands(), { box: 1, as: 'new', row: 'cancelled' }, 'a row that says "Not sent" shows no arrival');
+  assert.deepEqual(stands(), { box: 1, as: 'new', row: undefined }, 'a row that said "Not sent" showed no arrival');
 });
 
 // 10T2: shown stays shown once its row is gone (a new conversation in the pane): the

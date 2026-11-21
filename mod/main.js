@@ -685,6 +685,9 @@ export default class MyClaude extends View {
     if (!this.session) return;
     this.composer?.saveDraft();
     this.session.close();
+    // (What it held out is the conversation's to keep from here on, and nothing keeps
+    // the closed pane for it: kept.js `sendingOf`.)
+    this.composer?.keepSending();
     if (this.p.fixture) return;
     // A closed pane says nothing: its word must not stay behind as "working".
     this.published = undefined;

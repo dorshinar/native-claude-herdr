@@ -120,7 +120,9 @@ test('the pane that opens after the app ended with a "no" out has the words in i
   await settled();
   await kept.app.settled();
   assert.equal(c.text(), '');
-  // The next pane of the conversation, over what the files hold.
+  // The next pane of the conversation, over what the files hold. (The app ended: the
+  // first pane runs no more. One that did would still hold the words out itself.)
+  pane.v.session.close();
   farSide();
   const next = await realPane();
   t.after(() => next.v.session.close());

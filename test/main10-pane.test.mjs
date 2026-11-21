@@ -15,7 +15,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, lifecycle, realPane } from './stubs/pane.mjs';
+import { holdClock, lifecycle, realPane, storage } from './stubs/pane.mjs';
+import { texts } from './stubs/tree.mjs';
+const { appHome } = await import('herdr');
 
 await import('../mod/main.js');
 const { apply } = await import('../mod/store.js');
@@ -30,6 +32,9 @@ const sent = far => far.asked.filter(a => a.op === 'user').map(a => a.text);
 
 // A pane with one message waiting behind a turn.
 async function waiting(t, ops = {}) {
+  const st = storage();
+  t.after(() => st.end());
+  globalThis.__disk.files.set(`${appHome()}/mods/my-claude/send.py`, 'pass');
   const far = farSide({ ops });
   const { v, cx } = await realPane({ fixture: 'interrupt.jsonl', until: 174 });
   t.after(() => v.session.close());
@@ -37,34 +42,67 @@ async function waiting(t, ops = {}) {
   return { far, v, cx, c: v.composer, uuid, text };
 }
 
-for (const [what, line, more] of [
-  ['a "!" line', { uuid: 'u-late', text: '!make test', images: [], files: [] }, { bash: true }],
-  ['a message', { uuid: 'u-late', text: 'did this arrive?', images: [], files: [] }, {}],
+// The state as a person makes it: typed, Enter, and the send gets no answer: the words
+// are back in the box with the red line. Answers the name the message went under.
+const NO_ANSWER = { user: () => ({ ok: false, error: 'no answer' }), bash: () => ({ ok: false, error: 'no answer' }) };
+async function unanswered({ far, cx, c }, text) {
+  c.setText(text, cx);
+  await c.submit(cx, { person: true });
+  await cx.settle();
+  assert.equal(c.text(), text, 'back in the box');
+  assert.match(c.error, /^Not (sent|run): no answer/);
+  return far.asked.findLast(a => a.op === 'user' || a.op === 'bash').uuid;
+}
+// …and the log shows that it arrived all the same.
+function arrived(v, late, text) {
+  const bash = text.startsWith('!');
+  feed(v, 'u', { type: 'user', uuid: late, text, images: [], files: [], ...(bash ? { bash: true } : {}) });
+  if (!bash) feed(v, 'c', lifecycle(late, 'started'));
+}
+
+for (const [what, said] of [
+  ['a "!" line', '!make test'],
+  ['a message', 'did this arrive?'],
 ])
   test(`10C1: ${what} shown arrived and a waiting message given back, in one read: the one that came back stays`, async t => {
-    const { v, cx, c, uuid, text } = await waiting(t);
-    v.session.found(line);
-    c.setText(line.text, cx);
-    feed(v, 'u', { type: 'user', ...line, ...more });
-    if (!more.bash) feed(v, 'c', lifecycle('u-late', 'started'));
+    const at = await waiting(t, NO_ANSWER);
+    const { v, cx, c, uuid, text } = at;
+    const late = await unanswered(at, said);
+    arrived(v, late, said);
     feed(v, 'c', lifecycle(uuid, 'cancelled'));
     v.changed(cx);
     cx.elapse(0);
     assert.equal(c.said(), text, 'the copy of what arrived is gone, what came back is in the box');
+    cx.frame(v);
+    cx.elapse(0);
+    assert.equal(c.said(), text, 'and a frame later too');
   });
 
 test('10C1: asked by a frame, the copy goes a moment later, and only if the box still holds it', async t => {
-  const { v, cx, c } = await waiting(t);
-  const m = { uuid: 'u-late', text: 'did this arrive?', images: [], files: [] };
-  v.session.found(m);
-  c.setText(m.text, cx);
-  feed(v, 'u', { type: 'user', ...m });
-  feed(v, 'c', lifecycle('u-late', 'started'));
-  c.settleUnsent(cx, true);
-  assert.equal(c.text(), m.text, 'not within the frame');
+  const at = await waiting(t, NO_ANSWER);
+  const { v, cx, c } = at;
+  const late = await unanswered(at, 'did this arrive?');
+  arrived(v, late, 'did this arrive?');
+  cx.frame(v);
+  assert.equal(c.text(), 'did this arrive?', 'not within the frame');
   c.setText('did this arrive? and more', cx);
   cx.elapse(0);
   assert.equal(c.text(), 'did this arrive? and more', 'changed since: it stays');
+});
+
+// 10T5: the frame itself asks (main.js `render` → `takeReturned(cx, true)`): the box's
+// text is not set within it, and the copy is gone the moment after.
+test('10T5: a frame that finds the copy of an arrived message leaves the box as it is until the moment after', async t => {
+  const at = await waiting(t, NO_ANSWER);
+  const { v, cx, c } = at;
+  const late = await unanswered(at, 'did this arrive?');
+  arrived(v, late, 'did this arrive?');
+  c.takeReturned(cx, true);
+  assert.equal(c.text(), 'did this arrive?', 'not within the frame');
+  assert.equal(c.error, 'Not sent: no answer');
+  cx.elapse(0);
+  assert.equal(c.text(), '', 'the copy went');
+  assert.equal(c.error, null, 'and the red line with it');
 });
 
 test('10C2: a waiting command of Claude Code comes back alone, never above a draft', async t => {
@@ -76,7 +114,8 @@ test('10C2: a waiting command of Claude Code comes back alone, never above a dra
   v.changed(cx);
   cx.elapse(0);
   assert.equal(c.text(), 'then look at why the tests are slow');
-  assert.match(v.error ?? '', /"\/deploy" was not carried out/);
+  assert.equal(v.error, '"/deploy" was not carried out. It is kept: ↑ in an empty box brings it back.');
+  assert.equal(c.sent[0], '/deploy', 'where ↑ brings it back');
   await c.submit(cx, { person: true });
   await cx.settle();
   assert.deepEqual(sent(far), ['then look at why the tests are slow']);
@@ -147,8 +186,10 @@ test('10B1: a message sent at rest that Claude Code started is delivered, as one
   go({ type: 'system', subtype: 'session_state_changed', state: 'idle' });
   go({ type: 'user', uuid: 'u1', text: 'compact please', images: [], files: [] }, 'u');
   assert.equal(state.byId.get('user:u1').delivery, 'sending');
+  const drawn = state.byId.get('user:u1').rev ?? 0;
   go(lifecycle('u1', 'started'));
   assert.equal(state.byId.get('user:u1').delivery, 'delivered');
+  assert.ok(state.byId.get('user:u1').rev > drawn, 'the row is marked changed: its view is drawn again');
   // Claude Code ends before it said the message back: nothing goes back into the box.
   go({ type: 'exit', code: 1 }, 'b');
   assert.deepEqual(state.returned, []);
@@ -162,13 +203,24 @@ test('10B3: a send that failed keeps its red bubble past the next line of the lo
   const far = farSide({ ops: { user: () => answer } });
   const { v, cx } = await realPane();
   t.after(() => v.session.close());
-  await assert.rejects(() => v.session.user({ text: '/rename new name' }));
+  // (As the person sends it: a command of the pane's that Claude Code carries out.)
+  assert.equal(await v.say('/rename new name', cx), false);
+  const red = () => texts(cx.frame(v)).includes('Not sent');
   assert.deepEqual(v.session.outbox.map(m => Boolean(m.failed)), [true]);
+  assert.equal(red(), true, 'drawn red beside the box');
   feed(v, 'c', { type: 'system', subtype: 'session_state_changed', state: 'idle' });
   v.changed(cx);
   assert.equal(v.session.outbox.length, 1, 'a line of the log about something else leaves it');
+  assert.equal(red(), true);
+  // 10T4: nor does it "leave a box" it never was in, when the draft is kept next.
+  v.composer.setText('and then', cx);
+  v.composer.saveDraft();
+  cx.elapse(1000);
+  assert.equal(red(), true, 'typing and the kept draft leave it');
+  v.composer.setText('', cx);
   answer = { ok: true };
   await v.session.user({ text: 'next' });
   assert.deepEqual(v.session.outbox.map(m => m.text), ['next']);
+  assert.equal(red(), false, 'gone with the next send');
   void far;
 });

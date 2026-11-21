@@ -1,0 +1,24 @@
+# marks21: where I am
+
+Task: 11H2, 11H3, 11H4 (then 10H3; 11P1, 11P3, 11P5, 11P6 folded in by the main session's message).
+
+## Baseline (the code at f469767)
+- The wider walk (`test/marks21-walk.test.mjs`, `test/stubs/boxwalk.mjs`: the stock walk plus
+  an edit at the top, at a line break, a new last line), 2,000 walks:
+  - the reviewer's reading (every message in the box is his after any of the three acts,
+    `MARKS21_DROPS=all`): 0 of everything;
+  - a line typed under the box is no change of a copy (`MARKS21_DROPS=lines`): 14 "the copy
+    of a started message left in the box", 0 lost, 0 under a given-back uuid, 0 twice, 0 red.
+- Per key and frame, `/tmp/mc-marks21/perf.mjs` (the stand-in field, ms): a key at the end of
+  60,000 characters 0.11; under two copies 0.14; a frame 0.11 (4 askings of the field's text;
+  two copies: 6); a 60,000-character message back and typed above: a frame 0.24, a key 0.77;
+  six pastes of 2,000 lines: a key 0.78.
+
+## Step 2 (11H2, with 11P1 and 11P5): done
+`mod/boxmarks.js` (`BoxMarks`), `test/marks21-marks.test.mjs`. Behaviour as before: box20-box,
+box20-walk (2,000 walks by hand: 0) unchanged; the wider walk as at the baseline (14 / 0).
+`Composer.cameEnd` and `.landing` are getters now (came17-came, tests17-box, main9-enter read them).
+
+## Next
+Step 3 (11H3: one rule, `came` derived), step 4 (11H4), step 5 (the wider walk at zero with
+`lines`), then 11P3, 11P6, 10H3 if time is left.

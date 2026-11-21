@@ -25,6 +25,7 @@ import {
   saidHere,
   terminalOnly,
 } from './commands.js';
+import { BoxMarks, moved, ownLines, wholeLines } from './boxmarks.js';
 import { promptsWith } from './find.js';
 import { kept, sendingOf } from './kept.js';
 import { types } from './keyboard.js';
@@ -105,40 +106,6 @@ function shifted(was, now, at) {
   }
   const { head } = changedSpan(was, now);
   return at > head ? Math.max(head, at + now.length - was.length) : at;
-}
-// Whether a change of the box's text (`before` to `now`) left its first `end` characters
-// as they were, on lines of their own: what stands there still stands (`cameEnd`).
-const stands = (before, now, end) =>
-  end > 0 && before.length >= end && now.startsWith(before.slice(0, end)) && (now.length === end || now[end] === '\n');
-// Whether the stretch from `at` to `end` of a text is lines of its own.
-const ownLines = (text, at, end) =>
-  at < end && end <= text.length && (at === 0 || text[at - 1] === '\n') && (end === text.length || text[end] === '\n');
-// Whether `text` stands in `said` on lines of its own (not as a part of other words:
-// "ok" in "look at the token count").
-function wholeLines(said, text) {
-  if (!text) return false;
-  for (let at = said.indexOf(text); at >= 0; at = said.indexOf(text, at + 1))
-    if (ownLines(said, at, at + text.length)) return true;
-  return false;
-}
-// The marks of the copies in the box (`Composer.copies`: [{ uuid, at, end }]) after a
-// change of its text from `before` to `now`: a copy the change did not reach stands
-// where it stood, or as much further on as the text grew before it. `own`: the person
-// made the change. A copy he typed at (inside it, or right at either end of its lines)
-// is his own words from there on, and has no mark; what the pane itself puts beside a
-// copy (another copy, a completed name) leaves it one.
-function movedMarks(marks, before, now, own) {
-  if (!marks.length || before === now) return marks;
-  const { head, tail } = changedSpan(before, now);
-  const rest = before.length - tail; // where what the change left at the end begins in `before`
-  const by = now.length - before.length;
-  return marks
-    .map(m => {
-      if (own ? m.end < head : m.end <= head) return m;
-      if (own ? m.at > rest : m.at >= rest) return { ...m, at: m.at + by, end: m.end + by };
-      return null;
-    })
-    .filter(m => m && ownLines(now, m.at, m.end));
 }
 // The places where a message's files are, as the box and Claude's machine name them.
 const placesOf = m => new Set([...(m.attached ?? []).flatMap(f => [f.path, f.there]), ...(m.images ?? []), ...(m.files ?? [])]);
@@ -228,18 +195,17 @@ export class Composer {
     this.limbo = null; // the pastes the person's last change took out of the box, for an undo of it: { removed, pastes, at }
     this.deadSaid = null; // the text Enter was last held back for: a token in it has no paste behind it
     this.lacking = null; // how much the box's words lack where they are the log's cut copy of a message, and the words that was counted for: { said, lacks } (`lacks`)
-    this.pasting = null; // a paste whose clipboard is still being read (`paste`): a promise, over when the last one landed
-    this.landing = []; // where each such paste goes in: { start, end } in the box's text
-    this.cameEnd = 0; // where the messages the log gave back end in the box's text, while they stand at its start as they came (`above`; a change that touches them takes the mark: `pastesNow`); 0: none do
-    // Which lines of the box are which message's copy: [{ uuid, at, end }], in the
-    // text's order. A copy is words that came back into the box by the pane's doing
-    // (`above`), under the name the message was sent with. The mark is what says "this
-    // message's words stand in the box": moved with every change of the text
-    // (`pastesNow`, `movedMarks`), gone where the person typed at the copy. Asked of the
-    // text, that was a guess: two copies the pane itself had joined were neither's, a
-    // short word inside other words was a message's.
-    this.copies = [];
-    this.marksWere = null; // the text and the marks before the person's change took one: his undo of it brings them back ({ text, copies })
+    this.pasting = null; // a paste whose clipboard is still being read (`paste`): a promise, over when the last one landed (where each goes in: `marks.landing`)
+    // The places that ride the box's text (boxmarks.js): which lines are which message's
+    // copy (`copies`: [{ uuid, at, end }]; a copy is words that came back into the box
+    // by the pane's doing, under the name the message was sent with), where the messages
+    // the log gave back end (`came`), where a paste that is under way lands (`landing`).
+    // All of one text, and moved by every change of it in one place: `pastesNow` for a
+    // change nobody can say (the person's keys, a text put in the box's place), a
+    // splice of the pane's own for the rest (`withAbove`, `cutCopy`). Asked of the text,
+    // "this message's words stand in the box" was a guess: two copies the pane itself
+    // had joined were neither's, a short word inside other words was a message's.
+    this.marks = new BoxMarks();
     this.failed = null; // which message the box's red line is about: { uuid, said } (`settleUnsent`)
     this.opening = false; // the box is being made: the file beside the draft is written once, at the end (`init`)
     this.draftDirty = false; // the text changed since the draft was kept (the pane's clock keeps it)
@@ -306,18 +272,21 @@ export class Composer {
     const left = kept.filter(m => !m.drafted);
     // (The copies the pane before had marked in that draft, where the draft still has
     // them so: the two files are written at different moments.)
-    this.copies = kept
-      .filter(
-        m =>
-          m.drafted &&
-          m.uuid &&
-          Number.isInteger(m.at) &&
-          Number.isInteger(m.end) &&
-          ownLines(was, m.at, m.end) &&
-          expandPastes(was.slice(m.at, m.end), this.pastes) === m.text
-      )
-      .map(m => ({ uuid: m.uuid, at: m.at, end: m.end }))
-      .sort((a, b) => a.at - b.at);
+    this.marks = new BoxMarks(
+      was,
+      kept
+        .filter(
+          m =>
+            m.drafted &&
+            m.uuid &&
+            Number.isInteger(m.at) &&
+            Number.isInteger(m.end) &&
+            ownLines(was, m.at, m.end) &&
+            expandPastes(was.slice(m.at, m.end), this.pastes) === m.text
+        )
+        .map(m => ({ uuid: m.uuid, at: m.at, end: m.end }))
+        .sort((a, b) => a.at - b.at)
+    );
     draft = this.withAbove(left, draft).text;
     const held = this.draftedIn(kept, draft, this.pastes);
     if (left.length || draft !== was) this.keeps.draft.set(draft);
@@ -400,10 +369,11 @@ export class Composer {
 
   // What this box holds out, as that file has it.
   entries() {
+    let marks = null; // (taken once for all of them: `placed`)
     return [
       ...(this.beside?.values() ?? []),
       ...this.session.unsettled().map(m => {
-        const mark = m.box ? this.copyOf(m.uuid) : null;
+        const mark = m.box ? this.copyOf(m.uuid, (marks ??= this.placed())) : null;
         return {
           text: m.text,
           uuid: m.uuid,
@@ -423,16 +393,36 @@ export class Composer {
   }
 
   // The mark of a message's copy in the box as it stands now, null where it has none.
-  // (The marks are of the text the box last reported: asked of the one it holds now.)
-  copyOf(uuid) {
-    if (!uuid || !this.copies.length) return null;
-    return this.marks().find(m => m.uuid === uuid) ?? null;
+  copyOf(uuid, marks = null) {
+    if (!uuid || !this.marks.copies.length) return null;
+    return (marks ?? this.placed()).copyOf(uuid);
   }
 
-  marks() {
-    const was = this.counted ?? this.typed[1];
-    const had = this.input ? this.text() : was;
-    return movedMarks(this.copies, was, had, true);
+  // The box's marks, of the text the box holds now: a change of it that the field has
+  // not reported yet is the person's, and is read here before anyone asks. Whoever asks
+  // of several messages takes them once: each asking of the field's text copies it out
+  // of the kit.
+  placed() {
+    if (this.input) this.marksTo(this.text(), true);
+    return this.marks;
+  }
+
+  // Where the messages the log gave back end in the box's text as it stands now, while
+  // they stand at its start as they came; 0: none do (`above`).
+  get cameEnd() {
+    return this.placed().came;
+  }
+
+  // Where each paste that is under way goes in: { start, end } in the box's text (`paste`).
+  get landing() {
+    return this.marks.landing;
+  }
+
+  // The marks, brought to a text whose change nobody said (the person's keys: `own`; a
+  // text the pane put in the box's place). A copy whose mark came back with the text
+  // as it was before his change took it (his undo) is in the box again.
+  marksTo(now, own) {
+    for (const m of this.marks.read(now, own)) this.session.inBox(m);
   }
 
   // Whether these words are to be seen in the box (with what was pasted into it written
@@ -452,8 +442,8 @@ export class Composer {
   // Whether the box has a message of the ledger: its copy stands there (`copies`), or
   // its words do on lines of their own; one without words, while a file of its own is
   // attached.
-  has(m, said = () => this.said()) {
-    if (this.copyOf(m.uuid)) return true;
+  has(m, said = () => this.said(), marks = null) {
+    if (this.copyOf(m.uuid, marks)) return true;
     if (m.text) return this.holdsWhole(m.text, said());
     const places = placesOf(m);
     return this.files.some(f => places.has(f.path));
@@ -466,8 +456,9 @@ export class Composer {
   leftBox() {
     let text = null;
     const said = () => (text ??= this.said());
+    let marks = null; // (taken once for all of them: `placed`)
     for (const m of this.session.sent.values())
-      if (m.box === true && !this.has(m, said)) this.session.outOfBox(m.uuid);
+      if (m.box === true && !this.has(m, said, (marks ??= this.placed()))) this.session.outOfBox(m.uuid);
   }
 
   // Of what was left, the messages kept for their name alone whose words `draft` holds.
@@ -716,30 +707,16 @@ export class Composer {
   // Where such a token is the same as one of the box's own, the box's own takes a new
   // number: which of two is the paste is told by where each stands (the box's own in
   // what the change left as it was, or, just folded, in what the change put in).
-  // `kept`: the pane put words into the box's own text and left that as it was
-  // (`withAbove`): the first `kept.head` and the last `kept.tail` characters of `now`
-  // are that text, and what stayed is known. No change is read then: that is for a
-  // text nobody can say it of (the person's keys, a text put in the box's place).
-  pastesNow(now, own, kept = null) {
+  // And the box's marks are brought to that text here (boxmarks.js): every place that
+  // rides the text is a place of `now` from here on. Where the pane made the change by
+  // a splice of its own (`withAbove`, `cutCopy`) they are there already, and what the
+  // splice kept of the text is known. No change is read then: that is for a text
+  // nobody can say it of (the person's keys, a text put in the box's place).
+  pastesNow(now, own) {
     const before = this.counted ?? this.typed[1];
-    // (The messages the log gave back are marked at the box's start for as long as no
-    // change touches them: `above`.)
-    if (this.cameEnd && !stands(before, now, this.cameEnd)) this.cameEnd = 0;
-    // The copies' marks, where nobody says what the change kept (`kept`: its caller has
-    // moved them). The text as it was before the person's change took a mark, back
-    // again (his undo, the Enter's line break taken out), has the marks it had.
-    if (!kept) {
-      if (this.marksWere && this.marksWere.text === now) {
-        this.copies = this.marksWere.copies;
-        for (const m of this.copies) this.session.inBox(m);
-      } else {
-        const marks = movedMarks(this.copies, before, now, own);
-        if (!own) this.marksWere = null;
-        else if (marks.length < this.copies.length) this.marksWere ??= { text: before, copies: this.copies };
-        this.copies = marks;
-      }
-      if (this.marksWere?.text === now) this.marksWere = null;
-    } else this.marksWere = null;
+    const marks = this.marks;
+    const known = marks.text === now ? marks.taken() : null;
+    if (!known) this.marksTo(now, own);
     const limbo = this.limbo;
     const fresh = this.fresh;
     this.counted = null;
@@ -748,9 +725,10 @@ export class Composer {
     const tokens = pasteTokens(now);
     // (No paste and no token: every plain key.)
     if (!this.pastes.size && !tokens.length) return now;
-    const marked = this.copies;
-    const told = kept !== null;
-    const front = told ? kept : changedSpan(before, now);
+    const told = known !== null;
+    const front = told
+      ? { head: known.at, tail: now.length - known.at - known.ins.length }
+      : changedSpan(before, now);
     const { removed, inserted } = front;
     // Whether a token stands wholly in what the change left as it was. The change is read
     // from both ends: what was put in or taken out often begins as the text after it does
@@ -792,13 +770,12 @@ export class Composer {
       this.pastes.delete(n);
       this.pasteSeq += 1;
       this.pastes.set(this.pasteSeq, whole);
-      text = text.slice(0, at) + tokenOf(this.pasteSeq, whole) + text.slice(end);
+      const token = tokenOf(this.pasteSeq, whole);
+      text = text.slice(0, at) + token + text.slice(end);
+      marks.renumbered(at, end, token);
     }
     if (gone.size && own) this.limbo = { removed, pastes: gone, at: Date.now() };
     if (saved || gone.size || twice.length) this.savePastes();
-    if (this.cameEnd) this.cameEnd = shifted(now, text, this.cameEnd);
-    if (marked.length && text !== now)
-      this.copies = marked.map(m => ({ ...m, at: shifted(now, text, m.at), end: shifted(now, text, m.end) }));
     return text;
   }
 
@@ -938,18 +915,13 @@ export class Composer {
   above(items, cx, below = false) {
     const had = this.text();
     const range = this.input.selected_range();
-    // (The mark is of the text the box last reported: asked of the one it holds now.)
-    const under = below && stands(this.typed[1], had, this.cameEnd) ? this.cameEnd : 0;
-    this.copies = this.marks();
-    const { text, moved, end } = this.withAbove(items, had, under);
+    // (The marks are of the text the box holds now, reported or not.)
+    this.marksTo(had, true);
+    const { text, moved } = this.withAbove(items, had, below ? this.marks.came : 0, below);
     if (text !== had) {
       const at = place => moved(Math.min(place ?? had.length, had.length));
       this.place(text, cx, { start: at(range?.start), end: at(range?.end) });
-      // (A paste under way lands where its key found the cursor: in the words it was
-      // typed into, not in those that came back above them.)
-      for (const mark of this.landing) Object.assign(mark, { start: at(mark.start), end: at(mark.end) });
     }
-    if (below) this.cameEnd = end;
     for (const m of items) this.session.inBox(m);
     this.saveDraft();
   }
@@ -959,42 +931,28 @@ export class Composer {
   // The words are a message again, or as they stood (`asMessage`, `restored`); the
   // pane's folds are numbered past every token in sight, so that none reads as a
   // fold's. `had` itself is not touched, so nothing is found out by reading a change:
-  // its pastes stay, and a token above it is one the pane just made, or words
-  // (`pastesNow`, told how much was kept).
-  // `under`: the first so many characters of `had` stay above the words (`above`: its
-  // mark). It is this function's to be told and `pastesNow`'s to be told on: the words
-  // go into the middle of the box's text then, and what was kept is a head and a tail.
-  // Answers the text, where a place in `had` is in it (`moved`), and where the words
-  // that were put in end in it (`end`).
-  withAbove(items, had, under = 0) {
+  // its pastes stay, and a token above it is one the pane just made, or words.
+  // `under`: the first so many characters of `had` stay above the words (`above`: the
+  // messages the log gave back before); `came`: these are such messages.
+  // It is one splice of the box's text (boxmarks.js `above`), which the marks are told:
+  // each of the lines is its message's copy, every other place is where it was or as
+  // much further on as the lines are long (a paste under way lands where its key found
+  // the cursor: in the words it was typed into, not in those that came back above
+  // them), and what the splice kept need not be read (`pastesNow`).
+  // Answers the text, and where a place in `had` is in it (`moved`).
+  withAbove(items, had, under = 0, came = false) {
     this.numberPast([...items.map(m => m.text), had]);
     const lines = items.map(m =>
       m.pastes ? this.restored(m.text, m.pastes) : this.asMessage(m.text, m.was, withFile(m.files))
     );
-    // (`had` is its first `under` characters, a line break, and the rest; or all of it.)
-    const head = had.slice(0, under);
-    const rest = had.slice(under ? under + 1 : 0);
-    const now = [head, ...lines, rest].filter(Boolean).join('\n');
-    const by = now.length - had.length;
-    // The marks: each of these lines is its message's copy; those of `had` stand where
-    // they stood in its head, and as much further on in its rest.
-    const copies = [];
-    let at = head ? head.length + 1 : 0;
-    for (const [i, line] of lines.entries()) {
-      if (!line) continue;
-      if (items[i].uuid) copies.push({ uuid: items[i].uuid, at, end: at + line.length });
-      at += line.length + 1;
-    }
-    const others = this.copies.filter(m => !copies.some(c => c.uuid === m.uuid));
-    this.copies = [
-      ...others.filter(m => m.end <= head.length),
-      ...copies,
-      ...others.filter(m => m.end > head.length).map(m => ({ ...m, at: m.at + by, end: m.end + by })),
-    ];
-    const text = this.pastesNow(now, false, { head: head.length, tail: rest.length });
-    const moved = at => shifted(now, text, under && at <= head.length ? at : by + at);
-    const end = rest ? shifted(now, text, Math.max(0, now.length - rest.length - 1)) : text.length;
-    return { text, moved, end };
+    const e = this.marks.above(
+      lines.map((text, i) => ({ uuid: items[i].uuid, text })),
+      under,
+      came
+    );
+    const now = this.marks.text;
+    const text = this.pastesNow(now, false);
+    return { text, moved: at => shifted(now, text, moved(e, at)) };
   }
 
   // Words that were taken out of the box as they stood (`taken`), on their way back:
@@ -1635,8 +1593,7 @@ export class Composer {
     const asked = appWindow()?.platform === 'macos' && !checking();
     // (Where no script is asked the text is in the box before this returns.)
     if (!asked && !this.pasting) return void this.pasted([], text, null, cx);
-    const mark = this.search ? null : { ...this.input.selected_range() };
-    if (mark) this.landing.push(mark);
+    const mark = this.search ? null : this.placed().lands(this.input.selected_range());
     const run = async () => {
       const items = asked ? await this.copied() : [];
       this.pasted(items ?? [], text, mark, cx);
@@ -1650,7 +1607,7 @@ export class Composer {
     const done = (this.pasting ? this.pasting.then(run) : run())
       .catch(() => {})
       .then(() => {
-        this.landing = this.landing.filter(m => m !== mark);
+        if (mark) this.marks.landed(mark);
         if (this.pasting === done) this.pasting = null;
       });
     this.pasting = done;
@@ -1708,11 +1665,9 @@ export class Composer {
       const back = now.start + grew;
       input.set_selected_range({ start: back, end: back });
     }
-    for (const later of this.landing)
-      if (later !== mark && later.start >= start) {
-        later.start += grew;
-        later.end += grew;
-      }
+    // (A paste that lands later moves on with the text, as every place in it does:
+    // `pastesNow`. One keyed at this very place goes in behind this one.)
+    this.marks.behind(mark, start, grew);
   }
 
   dropped(paths, cx) {
@@ -2160,27 +2115,21 @@ export class Composer {
   cutCopy(out, cx) {
     const places = placesOf(out);
     this.files = this.files.filter(f => !places.has(f.path));
-    this.copies = this.marks();
     const had = this.text();
+    this.marksTo(had, true);
     // (All of the box, where that is the message's words and no mark says so.)
     const mark =
-      this.copies.find(m => m.uuid === out.uuid) ??
-      (out.text && this.said().trimEnd() === out.text ? { uuid: out.uuid, at: 0, end: had.length } : null);
+      this.marks.copyOf(out.uuid) ??
+      (out.text && this.said().trimEnd() === out.text ? { at: 0, end: had.length } : null);
     if (!mark) return;
-    const last = mark.end >= had.length;
-    const from = last ? Math.max(0, mark.at - 1) : mark.at;
-    const to = last ? mark.end : mark.end + 1;
-    const gone = to - from;
-    const now = had.slice(0, from) + had.slice(to);
-    const at = place => (place <= from ? place : place >= to ? place - gone : from);
-    this.copies = this.copies
-      .filter(m => m !== mark)
-      .map(m => (m.at >= to ? { ...m, at: m.at - gone, end: m.end - gone } : m));
-    const text = this.pastesNow(now, false, { head: from, tail: had.length - to });
     const range = this.input.selected_range();
-    const moved = place => shifted(now, text, at(Math.min(place ?? had.length, had.length)));
-    this.place(text, cx, { start: moved(range?.start), end: moved(range?.end) });
-    for (const m of this.landing) Object.assign(m, { start: moved(m.start), end: moved(m.end) });
+    // One splice (boxmarks.js `cut`): the marks behind it, and a paste's landing, move
+    // up by it.
+    const e = this.marks.cut(mark);
+    const now = this.marks.text;
+    const text = this.pastesNow(now, false);
+    const at = place => shifted(now, text, moved(e, Math.min(place ?? had.length, had.length)));
+    this.place(text, cx, { start: at(range?.start), end: at(range?.end) });
     this.saveDraft();
   }
 

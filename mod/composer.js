@@ -652,6 +652,18 @@ export class Composer {
     this.place(held, cx, shifted(text, held, cursor));
   }
 
+  // Words that come back into the box by themselves (a message a Stop gave back, one
+  // that was not sent, a card's answer that did not get through) go above what the box
+  // holds, on lines of their own. That may be a draft the person is typing in at this
+  // very moment: the cursor stays where it is in those words of his (set with none, it
+  // went to the text's end, and the next key with it). In an empty box: at the end.
+  putAbove(text, cx) {
+    const had = this.text();
+    if (!had) return this.setText(text, cx);
+    const at = Math.min(this.input.selected_range()?.start ?? had.length, had.length);
+    this.setText(`${text}\n${had}`, cx, text.length + 1 + at);
+  }
+
   // The box's text and cursor, set: no count of the pastes (its callers have made it).
   place(text, cx, cursor) {
     this.typed = [text, text];
@@ -1546,7 +1558,7 @@ export class Composer {
       this.files = [...files, ...this.files];
       this.numberPast([text]);
       const back = this.asMessage(text, typed, files.length > 0);
-      this.setText(this.text() ? `${back}\n${this.text()}` : back, cx);
+      this.putAbove(back, cx);
       // The draft at once, not at the clock's next second: nothing else holds the words.
       this.draftDirty = true;
       this.saveDraft();
@@ -1592,8 +1604,7 @@ export class Composer {
       this.pastes.set(n, whole);
       this.fresh.add(n); // (its token comes with the text below, and it is kept with it)
     }
-    const now = this.text();
-    this.setText(now ? `${text}\n${now}` : text, cx);
+    this.putAbove(text, cx);
     this.draftDirty = true;
     this.saveDraft();
   }
@@ -1624,7 +1635,6 @@ export class Composer {
     // line that says so stays while the message is in the box: woken or not, sending it
     // again is still the person's to decide.
     const risky = back.filter(r => r.maybeRan && r.text).map(r => r.text);
-    const had = this.text();
     const land = cx => {
       // With what was attached to them: it is on Claude's machine already.
       for (const r of back) {
@@ -1634,10 +1644,8 @@ export class Composer {
       }
       if (texts.length) {
         this.numberPast(texts);
-        this.setText(
-          [...shown.map(([text, files]) => this.asMessage(text, null, files)), ...(had ? [had] : [])].join('\n'),
-          cx
-        );
+        // (Above what the box holds now, not at the frame that asked: `drawing`.)
+        this.putAbove(shown.map(([text, files]) => this.asMessage(text, null, files)).join('\n'), cx);
         // The kept draft at once, not at the clock's next second: the log gives them
         // back once, and nothing else holds the words from here on.
         this.saveDraft();

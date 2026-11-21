@@ -108,11 +108,24 @@ def read_json(path, default=None):
         return default
 
 
+def opened_new(path):
+    """A file of the helper's own, opened to be written from nothing, for the person
+    alone to read. What stands under the name goes first, and the file is made there
+    or not at all: a temporary file's name can be told beforehand, and opened with
+    "w" a link planted under it was followed, so the helper's words were written over
+    whatever file of the person's the link named."""
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600), "w", encoding="utf-8")
+
+
 def write_json(path, value):
     # A name of its own for each writer: two threads of a daemon save its state at the
     # same moment, and with one name between them the file came out as both.
     tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
-    with open(tmp, "w", encoding="utf-8") as f:
+    with opened_new(tmp) as f:
         json.dump(value, f)
     os.replace(tmp, path)
 
@@ -3519,7 +3532,7 @@ class Log:
                 gen = int(g.read().strip() or 0)
         except (OSError, ValueError):
             gen = 0
-        with open(gen_path + ".tmp", "w") as g:
+        with opened_new(gen_path + ".tmp") as g:
             g.write(str(gen + 1))
         os.replace(gen_path + ".tmp", gen_path)
 

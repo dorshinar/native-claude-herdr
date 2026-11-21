@@ -61,6 +61,25 @@
     `test/main11-box.test.mjs`, `test/tests22-box.test.mjs`): reviewed by nobody.
   - tests22a, tests22b: tests only (`test/tests22-*`, `test/test_tests22.py`), and
     `tools/reviews/mutations-pass11.tsv` (319 single breaks, which were caught and by what).
+  - **this pass's own fixes** (the ledger's sections after `# Pass 12`; for the tests
+    lens, which comes after them, and the next pass): link23 (`mod/transport.js`
+    `asPast(had)` in place of the three clearings of `returned`, `unsettled` keeping a
+    "!" line, `cutLoose` with `wholes`; `mod/composer.js` `withAbove`'s `alone` line;
+    `test/link23-back.test.mjs`); daemon23 (`mod/bridge.py` `heard(proc)`, `write`'s
+    `WHOEVER` and None, `tidied(*parts)` and `Daemon.__init__` refusing a linked slot,
+    `unruled_next`, a `BrokenPipeError` as `Shut`, `adddir` under `starting`, `let_go`
+    ending the leftover, `denied` escaping for the rule over the pattern,
+    `with_denial` once per start, `initialized(resp, told)`; `test/test_daemon23.py`);
+    box23 (`mod/composer.js` `keptCopies`, `late`, `copyLines`, `spliced`,
+    `judged.stays`, `pastesNow(now, own, e)`; `mod/boxmarks.js` `above` with an item's
+    own `copies`, `holds(m, words)`; `mod/transport.js` `line()` with `box = false`,
+    `hand(entry, cmd, how)`; `test/box23-*.test.mjs`); the main session's (12H1
+    `mod/asks.js` `repeat` for a key known to repeat; 12H2 `mod/boxmarks.js`
+    `lapse(over)` asked by `marksTo`; 12H4 no red line where `log.back`; 12H5
+    `gaveBack(uuid)`; 12A1 `mod/agentkeys.js` `standsFor`; 12W1, 12W2 the lines of
+    `takeReturned` and `takeLeft`; 12P1 `ashore` clearing `settledAt`; 12P3 `settle`;
+    `test/main12-box.test.mjs`, `test/main12-link.test.mjs`, `test/keys7-enter.test.mjs`,
+    `test/agents20-keys.test.mjs`).
   - GONE since pass 11's reviewers looked (the ledger's older entries name them as
     history): `class Guard`, `kept_out`, `GUARD_S`, `NOT_YET_KEPT_OUT`,
     `KEPT_OUT_AFTER_ALL`, `NOT_KEPT_OUT`, `guarded`, `unguarded`, the note kind "said";
@@ -75,7 +94,7 @@
   helper from there (8S1). Each command has its own pid
   namespace and its own network, and a process started in one command is not there for
   the next: start, use and end a daemon of your own within ONE command. In it the
-  whole suite is green (node 2948, python 983; python takes about 205 s of its 300 s
+  whole suite is green (node 3003, python 1011; python takes about 205 s of its 300 s
   limit): a test that fails in it is a finding. If a command fails on the
   sandbox, do not work around it: say so.
 - A test that passes or fails by a few microseconds tells nothing by its count of reruns:

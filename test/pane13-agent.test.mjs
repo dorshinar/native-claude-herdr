@@ -22,7 +22,7 @@ import { elements } from './stubs/tree.mjs';
 const { agentMention, applyMention, mention } = await import('../mod/input.js');
 
 const KNOWN = { agents: ['x', 'x:y', 'plug:rev', 'reviewer'], servers: ['agent-x', 'srv'], commands: [] };
-const NONE = { files: [], agents: [], resources: [], skills: [] };
+const NONE = { files: [], agents: [], resources: [], skills: [], keywords: [] };
 
 test('a file whose name begins with "agent-" goes in quotation marks: the file alone, no agent and no resource', () => {
   // (Bare, each is read as more than the file.)

@@ -256,10 +256,15 @@ const unique = list => [...new Set(list)];
 // Not here, because a message of the pane's cannot have them (the binary): another
 // session named with "@" ([Dmo]: only with the text as it was typed in Claude Code's
 // own box). And not followed: a "/command" that begins the message (it runs: the box's
-// own rule), the word "ultrathink" (it may raise the turn's effort).
+// own rule).
+//   keywords: the words Claude Code takes for the person's own order ([hYt]'s pattern:
+//     "ultrathink" raises the turn's effort, "ultracode" asks for the Workflow tool),
+//     in a message of human origin, as the daemon's are. Read from the message as it
+//     is: whether Claude Code looks past a quoted line was not read.
 export function reads(message, known = {}) {
   const text = masked(String(message));
   return {
+    keywords: unique((String(message).match(/ultra(?:code|plan|review|think)/gi) ?? []).map(word => word.toLowerCase())),
     files: unique(fileNames(text).map(fileOf).map(fileAt)),
     agents: unique(agentNames(text).map(agentOf)).filter(
       name => !known.agents || known.agents.includes(name)
@@ -273,7 +278,11 @@ export function reads(message, known = {}) {
 }
 // Whether nothing at all is read.
 export const nothing = read =>
-  !read.files.length && !read.agents.length && !read.resources.length && !read.skills.length;
+  !read.files.length &&
+  !read.agents.length &&
+  !read.resources.length &&
+  !read.skills.length &&
+  !read.keywords.length;
 
 // The parts of it by themselves, as written in the message (tests older than `reads`).
 export const attached = message => fileNames(masked(message));

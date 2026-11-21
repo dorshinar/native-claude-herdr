@@ -216,6 +216,15 @@ function slashWords(names) {
   if (lastNames.found) lastNames.found.lastIndex = 0;
   return lastNames.found;
 }
+// The words Claude Code reads as the person's own order when he types them to it
+// ("ultrathink" raises the turn's effort, "ultracode" asks for many agents at once):
+// its own pattern, and its own way of writing one that is only spoken of. In a text
+// the person did not type (a quote of Claude's or a tool's words, a prompt Claude Code
+// suggests) such a word is no order of his.
+const KEYWORD = /(ultra)(code|plan|review|think)/gi;
+export const keyword = text => new RegExp(KEYWORD.source, 'i').test(String(text ?? ''));
+export const unkeyed = text => String(text ?? '').replace(KEYWORD, '$1-$2');
+
 export const namesSkill = (text, names) =>
   text.includes('/') && (slashWords(names)?.test(text) ?? false);
 export const slashed = (text, names) =>

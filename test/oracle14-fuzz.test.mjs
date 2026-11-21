@@ -33,7 +33,7 @@ const KNOWN = {
   servers: ['srv', 'a'],
   commands: ['deploy', 'plug:ship', 'my skill', 'a'],
 };
-const NONE = { files: [], agents: [], resources: [], skills: [] };
+const NONE = { files: [], agents: [], resources: [], skills: [], keywords: [] };
 
 const DOC = '@[l](https://docs.google.com/document/d/aaaaaaaaaaaaaaaa)';
 const REF = '@[l](claude-ref:a "t")';

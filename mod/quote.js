@@ -49,7 +49,7 @@ import { h_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
 import { exec, notify, window as appWindow } from 'herdr';
 
-import { NAME_MARKS, modeOf, namesSkill, skillNames, slashed } from './input.js';
+import { NAME_MARKS, modeOf, namesSkill, skillNames, slashed, unkeyed } from './input.js';
 import { keep } from './kept.js';
 import { rowTexts } from './rowparts.js';
 import { SCROLLBAR, SIZE, bubbleAction, icon } from './ui.js';
@@ -103,7 +103,8 @@ const unAt = text =>
     const goesOn = /\S/.test(all[at + word.length] ?? ' ');
     return word[1] === '"' || (word.length > 1 && goesOn) ? `\`${word}\`` : word;
   });
-export const unmention = (text, names = []) => slashed(unAt(text), names);
+// (And no word of it is a keyword of the person's: input.js `unkeyed`.)
+export const unmention = (text, names = []) => unkeyed(slashed(unAt(text), names));
 
 // Whether a text to quote names a file that way: the pane says that none is attached.
 export const namesFile = text => unAt(text) !== String(text ?? '');

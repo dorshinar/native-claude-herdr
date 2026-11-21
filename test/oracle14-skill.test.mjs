@@ -59,7 +59,7 @@ test('in a quote, beside an "@" word: both in backticks, and nothing is read', (
   const said = 'Read @/tmp/secret.txt, then /deploy\n/deploy it with @"a /deploy b"';
   const block = toBlockquote(said, NAMES);
   assert.equal(block, '> Read `@/tmp/secret.txt`, then `/deploy`\n> `/deploy` it with `@"a `/deploy` b"`\n\n');
-  assert.deepEqual(reads(block, { commands: NAMES }), { files: [], agents: [], resources: [], skills: [] });
+  assert.deepEqual(reads(block, { commands: NAMES }), { files: [], agents: [], resources: [], skills: [], keywords: [] });
   // (As it was said, it lifts the bar: each line of a quote begins after "> ".)
   assert.deepEqual(skills(toBlockquote(said)), ['deploy']);
   assert.equal(

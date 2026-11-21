@@ -8,7 +8,7 @@ import test from 'node:test';
 
 import { CWD, HOME, fileAt, fileIn, masked, nothing, reads } from './stubs/mentions.mjs';
 
-const NONE = { files: [], agents: [], resources: [], skills: [] };
+const NONE = { files: [], agents: [], resources: [], skills: [], keywords: [] };
 const files = (message, known) => reads(message, known).files;
 const DOC = '@[notes](https://docs.google.com/document/d/aaaaaaaaaaaaaaaa)';
 

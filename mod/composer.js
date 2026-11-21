@@ -59,6 +59,7 @@ import {
   tokenOf,
   modeOf,
   withoutEnter,
+  keyword,
   namesSkill,
   needsConversion,
   nextMode,
@@ -1046,10 +1047,11 @@ export class Composer {
   // word begins, and after one of 。、？！ (Claude Code attaches there too: quote.js).
   // Nor one that names a command or a skill of the session as a word by itself, "/name":
   // in a turn with such a message Claude may run a skill that only the person may run
-  // (input.js `namesSkill`).
+  // (input.js `namesSkill`). Nor one with a word Claude Code takes for the person's own
+  // order of more effort or of many agents (input.js `keyword`).
   get suggestion() {
     const text = this.session.state.suggestion;
-    if (!text || runsHere(text)) return null;
+    if (!text || runsHere(text) || keyword(text)) return null;
     if (NAMES_FILE.test(text)) return null;
     return namesSkill(text, skillNames(this.session.state)) ? null : text;
   }

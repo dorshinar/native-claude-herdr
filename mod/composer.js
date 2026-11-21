@@ -1002,8 +1002,14 @@ export class Composer {
   // Answers the text, and where a place in `had` is in it (`moved`).
   withAbove(items, had, under = 0, came = false) {
     this.numberPast([...items.map(m => m.text), had]);
+    // (A "!" line a pane before this one left on its way (`line`) is a line again, as
+    // it was typed: Enter sends it under its name, and the daemon runs a name once.
+    // Only where it is all the box holds: words under it would run as part of it.)
+    const alone = items.length === 1 && !had.trim();
     const lines = items.map(m =>
-      m.pastes ? this.restored(m.text, m.pastes) : this.asMessage(m.text, m.was, withFile(m.files))
+      m.pastes
+        ? this.restored(m.text, m.pastes)
+        : this.asMessage(m.text, m.line && alone ? m.text : m.was, withFile(m.files))
     );
     const e = this.marks.above(
       lines.map((text, i) => ({ uuid: items[i].uuid, text })),

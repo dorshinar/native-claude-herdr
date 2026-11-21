@@ -1110,7 +1110,9 @@ export class Session extends Deadlines {
   }
 
   // What is kept beside the draft for the pane after this one: a message of the box
-  // still on its way (its words are nowhere else), and one whose send got no answer
+  // still on its way (its words are nowhere else), a "!" line still on its way (`line`:
+  // the box it was typed in is empty, and typed again it ran a second time under
+  // another name), and one whose send got no answer
   // and whose words the box holds again (kept for its name: `drafted`). That one also
   // where the log shows it arrived, for as long as its copy stands in the box: the
   // pane after would have the copy with no name (it stayed there under a message that
@@ -1124,7 +1126,7 @@ export class Session extends Deadlines {
         m.log === 'adrift' ||
         (m.box === true
           ? m.answer === 'none' && (!m.log || m.log === 'shown')
-          : !m.log && m.answer === 'waiting' && m.box === false)
+          : !m.log && m.answer === 'waiting' && (m.box === false || m.line))
     );
   }
 
@@ -1808,13 +1810,14 @@ export class Session extends Deadlines {
           this.snapshotAt = Date.now();
           this.heardAt = Date.now();
           // (A pane that read along and whose log starts over under it: `cutLoose`.)
-          const given = this.opening ? [] : this.cutLoose();
+          const given = this.opening ? this.state.returned.splice(0) : this.cutLoose();
           reset(this.state);
           if (first.body) applyLines(this.state, first.body);
-          // Messages a Stop gave back in the past were given back then: not again now.
-          // (What the log before this one gave back to a pane that read along, and no
-          // box has taken yet, is still the box's.)
-          this.state.returned = given;
+          // Messages a Stop gave back in the past were given back then: not again now
+          // (`asPast`). (What the log before this one gave back to a pane that read
+          // along, and no box has taken yet, is still the box's.)
+          this.state.returned.unshift(...given);
+          this.asPast(given);
           this.offset = first.header.o ?? 0;
           this.gen = first.header.g ?? null;
           // The log holds more than one answer does: `stream` reads on, in large pieces.
@@ -1933,6 +1936,7 @@ export class Session extends Deadlines {
         ready.set(header.from, { to: header.o, body: done.body, more: Boolean(header.more) });
       else if (!header.more && !ready.size) this.behind = false;
       const ended = this.state.run.daemonEnded; // before the lines of this read
+      const had = [...this.state.returned]; // …and what was given back before them (`asPast`)
       let took = 0;
       while (ready.has(this.offset)) {
         const chunk = ready.get(this.offset);
@@ -1946,9 +1950,10 @@ export class Session extends Deadlines {
       const fresh = this.unmet;
       this.deadLog = header.alive === false && !fresh;
       if (this.opening) {
-        // Still the past: what was given back to the box or rung for then is not now.
+        // Still the past: what was given back to the box or rung for then is not now
+        // (`asPast`).
         if (took) {
-          this.state.returned = [];
+          this.asPast(had);
           this.snapshotAt = Date.now();
         }
         this.opening = this.behind || this.deadLog;
@@ -1971,6 +1976,29 @@ export class Session extends Deadlines {
       // read by a new client: the lost one may have moved this one's place on.
       if (done.again) return;
     }
+  }
+
+  // What was just read is the past (`opening`: a log's start, a piece of a long one, the
+  // end of one nobody writes): what it gave back was given back then, to the box of
+  // that time, and is not given again now. The one place that says so, for the three
+  // that read the past (`run`, `stream`, `sleepUntilWoken`). `had`: what stood in
+  // `returned` before the read, which stays: it was this pane's then.
+  // Not the past, whenever it is read:
+  //   - a message this session itself sent, of which its ledger has no word yet that
+  //     it came back: it was sent into what is being read (it woke a conversation that
+  //     slept here, and Claude Code died at its start; a Stop took it while a long log
+  //     still opened). The row said "Not sent", the box stayed empty, and no line said
+  //     anything. Not one the ledger says came back: a log read again from its start
+  //     under a pane that lives says what it gave back once more (`senders` lasts as
+  //     long as the pane), and the box took that one then;
+  //   - one the ledger holds adrift (`cutLoose`), whoever sent it: the new log gives
+  //     it back by its own word, and `ashore` leaves what the log speaks of.
+  asPast(had) {
+    const mine = r => {
+      const out = r.uuid ? this.sent.get(r.uuid) : null;
+      return Boolean(out) && (out.log === 'adrift' || (senders.get(r.uuid) === this && !out.log?.back));
+    };
+    this.state.returned = this.state.returned.filter(r => had.includes(r) || mine(r));
   }
 
   // The log starts over under a pane that read along (the reader answers `rewound`: a
@@ -1999,10 +2027,12 @@ export class Session extends Deadlines {
     const loose = new Map();
     for (const r of back) {
       if (given.has(r) || !r.uuid) continue;
+      // (With its words as they were sent, where they are still known here: the log's
+      // copy of a long message is cut, and the file beside the draft is written from this.)
       if (!this.sent.has(r.uuid))
         this.enter({
           uuid: r.uuid,
-          text: r.text,
+          text: wholes.get(r.uuid) ?? r.text,
           images: (r.images ?? []).map(img => img.path),
           files: r.files,
           answer: 'had',
@@ -2116,10 +2146,12 @@ export class Session extends Deadlines {
     // restarted): what Claude Code had under way is over all the same, and the store ends
     // it as for a daemon that said so.
     if (this.state.run.state !== 'exited' && this.state.run.state !== 'stopped') {
+      const had = [...this.state.returned];
       apply(this.state, { k: 'b', t: Date.now(), d: { type: 'bridge_exit' } });
       // What that gives back to the box is this pane's to take only if it read along
-      // when it happened: one that opens on the log afterwards is not given it again.
-      if (this.opening) this.state.returned = [];
+      // when it happened: one that opens on the log afterwards is not given it again
+      // (`asPast`).
+      if (this.opening) this.asPast(had);
       this.onChange?.(cx);
     }
     // (No log is left to say what became of a message the log before it left adrift.)

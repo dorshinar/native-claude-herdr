@@ -65,6 +65,7 @@ class World {
     this.terms = new Map(); // address as the app names it → the terminal
     this.sharedState = new Map();
     this.focus = null; // { pane, terminal }
+    this.focusLag = 0; // ms from pane.focus to the focus being there (0: at once; the app: a moment later)
     this.zoomed = null; // the pane that fills its tab, as the app names it
     this.ran = []; // app commands: [name, args]
     this.log = []; // what reached the core: { what, machine, ... }
@@ -544,8 +545,15 @@ class World {
     this.ran.push([name, args]);
     if (this.ignores.has(name)) return null;
     if (name === 'pane.focus') {
-      const pane = this.panes().find(p => p.pane === args.pane);
-      if (pane) this.focus = { pane: pane.pane, terminal: pane.terminal };
+      const move = () => {
+        const pane = this.panes().find(p => p.pane === args.pane);
+        if (pane) this.focus = { pane: pane.pane, terminal: pane.terminal };
+      };
+      // With a lag, whoever asks in the same moment still finds the focus where it was
+      // (two copies' frames both see a stand-in in front).
+      if (this.focusLag)
+        this.timers.push({ at: this.now + this.focusLag, fn: move, cx: null });
+      else move();
     }
     if (name === 'pane.swap' && args.target) this.swap(args.pane, args.target);
     return null;

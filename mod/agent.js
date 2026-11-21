@@ -238,6 +238,7 @@ export class Agent {
     this.retired = false; // not wanted, and what stood for it was ended
     this.remade = false; // this copy ended a stand-in it found, to make it anew: once (see outdated)
     this.notOwn = null; // a name the pane took for its own that no layout has as a pane of its conversation (see own)
+    this.awaited = null; // such a name that was in no layout at one look: looked for once more (see locate)
     this.closed = false;
     this.gone = null; // once closing: resolves true when it is the pane that closes, not the app
     // Whether the pane was opened with a slot of its own: else it is known by its tab.
@@ -507,6 +508,11 @@ export class Agent {
     // tab are told apart by nothing else. A name that is no such pane (of another
     // conversation, in no layout; for a pane known by its tab, in another tab) is not
     // gone by again: the pane is found as one that knows no name.
+    // One that is in no layout is looked for once more first, at the next look: a pane
+    // just made is in the app's list, where a press names it, before its machine's
+    // document has it. (A second pane of a conversation, split off in the same tab and
+    // pressed at once, lost its name here: it shared the first pane and its stand-in
+    // from then on, and no later press gave the name back.)
     const own = this.own;
     if (own) {
       const mine = await this.findOwn(own, match, this.ownSlot ? null : tab);
@@ -514,6 +520,10 @@ export class Agent {
         const where = named(mine.at.machine, mine.at.tab);
         if (this.ownSlot && where !== tab) v.tabIs(where);
         return mine;
+      }
+      if (mine === null && this.awaited !== own) {
+        this.awaited = own;
+        return null;
       }
       this.notOwn = own;
     }
@@ -572,15 +582,19 @@ export class Agent {
   }
 
   // The pane of that name (as the app has it) where `match` takes it, and it is in that
-  // tab where one is given: { at, doc }, or null. It is this copy's whoever holds it: a
+  // tab where one is given: { at, doc }. Null where its machine's document has no such
+  // pane (yet), false where it has one that is not this copy's to take. It is this
+  // copy's whoever holds it: a
   // copy that came by it without knowing its own name lets go and finds another (two
   // that both know it by a press are two windows on one pane, and share it).
   async findOwn(name, match, tab = null) {
     const machine = machineOf(name);
     const doc = await this.core('doc.get', { name: DOC, on: machine });
-    const found = isPaneId(bare(name)) ? paneAt(doc.value, MOD, name) : null;
-    if (!found || !match(found.props)) return null;
-    if (tab && named(machine, found.tab) !== tab) return null;
+    if (!isPaneId(bare(name))) return false;
+    const found = paneAt(doc.value, MOD, name);
+    if (!found) return null;
+    if (!match(found.props)) return false;
+    if (tab && named(machine, found.tab) !== tab) return false;
     const other = this.holder(name);
     if (other && other.own !== name) {
       if (other.busy)

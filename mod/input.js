@@ -165,7 +165,9 @@ export function mention(name) {
 // takes the letters, digits and `_:.@-` after "@agent-" and no other character, so of
 // any other name it would read a shorter one, another agent or none.
 // (Bare, that word is also one of its scan for files: a file of the conversation's
-// folder called "agent-<name>" is read beside it. Claude Code's own box does the same.)
+// folder called "agent-<name>" is read beside it. It is the form Claude Code's own
+// program has for an agent, `@agent-${type}`; `@"name (agent)"` names no file, but
+// loses the agent when its name holds "agent-".)
 export function agentMention(name) {
   return /^[0-9A-Za-z_:.@-]+$/.test(name) ? `@agent-${name}` : null;
 }

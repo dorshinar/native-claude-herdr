@@ -165,6 +165,7 @@ export class Composer {
     this.fresh = new Set(); // the numbers the pane itself just folded or put back: their tokens come with the box's next text
     this.limbo = null; // the pastes the person's last change took out of the box, for an undo of it: { removed, pastes, at }
     this.deadSaid = null; // the text Enter was last held back for: a token in it has no paste behind it
+    this.lacking = null; // how much the box's words lack where they are the log's cut copy of a message, and the words that was counted for: { said, lacks } (`lacks`)
     this.pasting = null; // a paste whose clipboard is still being read (`paste`): a promise, over when the last one landed
     this.landing = []; // where each such paste goes in: { start, end } in the box's text
     this.draftDirty = false; // the text changed since the draft was kept (the pane's clock keeps it)
@@ -437,6 +438,17 @@ export class Composer {
   // sent as typed (`commandSaid`). `row`: null where the pane has none for it.
   asSent(text, row) {
     return row && commandSaid({ ...row, text }) ? text : this.asMessage(text);
+  }
+
+  // How many characters are missing from the box's words where they hold the log's cut
+  // copy of a message (store.js `cutOut`); 0 for words that are whole. Counted once for
+  // the words as they stand: the line that says so asks at every change of the box and
+  // twice at every read of the log (main.js `errorPassed`) for as long as it is there,
+  // and the count walks every character of what may be half a million.
+  lacks() {
+    const said = this.said();
+    if (this.lacking?.said !== said) this.lacking = { said, lacks: cutOut(said) };
+    return this.lacking.lacks;
   }
 
   // A text is folded out of the box under the next number: its token, which stands in
@@ -1727,7 +1739,7 @@ export class Composer {
       // helper logged. It stood in the box with "characters cut" in its middle, ready to
       // be sent so: said as "Go back" says it.
       const lacks = texts.reduce((n, text) => n + cutOut(text), 0);
-      if (lacks) notes.push([notWhole(lacks), () => cutOut(this.said()) > 0]);
+      if (lacks) notes.push([notWhole(lacks), () => this.lacks() > 0]);
       if (notes.length)
         this.v.errorWhile(notes.map(([text]) => text).join(' '), () => notes.some(([, stays]) => stays()));
       cx.notify();

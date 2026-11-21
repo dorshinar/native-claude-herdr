@@ -1707,7 +1707,7 @@ export default class MyClaude extends View {
           this.composer.setText(this.composer.asSent(back, row), cx);
           const lacks = whole ? 0 : cutOut(back);
           if (lacks)
-            notes.push([notWhole(lacks), () => cutOut(this.composer.said()) > 0]);
+            notes.push([notWhole(lacks), () => this.composer.lacks() > 0]);
         }
         this.sticky();
       }

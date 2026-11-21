@@ -238,6 +238,24 @@ export class BoxMarks {
     return e;
   }
 
+  // The remembered marks, without those of messages that are `over` (the log has spoken
+  // of one and no box holds it): that text again is the person's words. Its copy had
+  // gone by his own hand, the message arrived, and the same words typed or brought
+  // back by ↑ were cut as its copy at the next frame.
+  lapse(over) {
+    if (!this.were?.copies.some(m => over(m.uuid))) return;
+    const copies = this.were.copies.filter(m => !over(m.uuid));
+    this.were = copies.length ? { text: this.were.text, copies } : null;
+  }
+
+  // The log gave back a message whose copy stands in the text already (its send got no
+  // answer first): its mark says so from here on, and those given back after it land
+  // below it (`came`).
+  gaveBack(uuid) {
+    const m = this.copyOf(uuid);
+    if (m && !m.came) this.across({ at: 0, del: 0, ins: '', copies: [{ ...m, came: true }] });
+  }
+
   // A token of the text took another number (`Composer.pastesNow`): the same words.
   renumbered(at, end, token) {
     this.across({ at, del: end - at, ins: token, keeps: true });

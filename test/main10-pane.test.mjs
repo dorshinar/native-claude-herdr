@@ -174,7 +174,9 @@ test('10C4: a send that fails after the log gave its message back: the words are
   await cx.settle();
   cx.elapse(0);
   assert.equal(c.text(), 'run the linter too');
-  assert.equal(c.error, 'Not sent: no answer');
+  // (12H4: no red line of the send: the log gave the message back, and the line stood
+  // or went by which of the two came first.)
+  assert.equal(c.error, null);
 });
 
 // Pass 10's rows lens.

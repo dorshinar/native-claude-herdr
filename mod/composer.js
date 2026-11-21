@@ -423,7 +423,12 @@ export class Composer {
   // The marks, brought to a text whose change nobody said (the person's keys: `own`; a
   // text the pane put in the box's place). A copy whose mark came back with the text
   // as it was before his change took it (his undo) is in the box again.
+  // (Not one whose message is over: boxmarks.js `lapse`.)
   marksTo(now, own) {
+    this.marks.lapse(uuid => {
+      const out = this.session.sent.get(uuid);
+      return !out || (Boolean(out.log) && out.box !== true);
+    });
     for (const m of this.marks.read(now, own)) this.session.inBox(m);
   }
 
@@ -1997,7 +2002,9 @@ export class Composer {
           "The pane's helper was started again while this was being sent: it shows above, or comes back to the box, once the conversation is read back.",
           () => entry.log === 'adrift'
         );
-      } else {
+      } else if (!log?.back) {
+        // (Not of one the log gave back: what is said of that is said where it lands,
+        // `takeReturned`. The red line stood or went by which of the two came first.)
         this.error = `Not sent: ${e?.message ?? e}`;
         this.failed = entry ? { uuid: entry.uuid, said: this.error } : null;
       }
@@ -2081,8 +2088,12 @@ export class Composer {
       // their "Not sent" rows go with them (`above`): a message of files alone too,
       // which has no words to put in and is attached again.
       const landed = back.filter(r => (words.includes(r) || !r.text) && !here(r));
-      // (…and the row the log left of it goes all the same: the box says it.)
-      for (const r of back.filter(here)) this.session.inBox(r);
+      // (…and the row the log left of it goes all the same: the box says it. Its copy
+      // is a message the log gave back from here on: the next ones land below it.)
+      for (const r of back.filter(here)) {
+        this.marks.gaveBack(r.uuid);
+        this.session.inBox(r);
+      }
       if (landed.length)
         this.above(landed.map(r => ({ uuid: r.uuid, text: r.text, files: attached(r) })), cx, true);
       // What is said of them, each line for as long as what it speaks of is in the box.

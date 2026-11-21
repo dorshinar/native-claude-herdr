@@ -2160,30 +2160,20 @@ def started_by(path):
     return ["-I", "-c", CHECKED, path] if PLACED_FILE.fullmatch(os.path.basename(path)) else ["-I", path]
 
 
-def kept_from_claude(settings=None):
-    """Settings for the Claude Code a daemon starts on a conversation: `settings` (the
-    person's own, where the conversation's arguments name some) with every write under
+def kept_from_claude():
+    """Settings for the Claude Code a daemon starts on a conversation: every write under
     the state folder denied. What stands there is run or believed outside any sandbox
     and with no card: the pane's helper and its compiled form, `trusted.json`, each
-    slot's `meta.json` (the environment and the arguments of its next start), the logs.
-    Claude Code has nothing to write there. As a rule for the file tools (`Edit(//…)`:
-    two slashes, from the root of the file system; it covers Write as well), and for
-    the sandbox its commands run in (`sandbox.filesystem.denyWrite`, which goes before
-    what the sandbox is allowed). A command that runs outside the sandbox is held by
-    neither: that one needs a card, or a rule of the person's that lets it through."""
+    slot's `meta.json` (the arguments of its next start), the logs. Claude Code has
+    nothing to write there. As a rule for the file tools (`Edit(//…)`: two slashes,
+    from the root of the file system; it covers Write as well), and for the sandbox
+    its commands run in (`sandbox.filesystem.denyWrite`, which goes before what the
+    sandbox is allowed). A command that runs outside the sandbox is held by neither:
+    that one needs a card, or a rule of the person's that lets it through."""
     places = [os.path.abspath(STATE)]
     places += [place for place in [os.path.realpath(STATE)] if place not in places]
-    out = dict(settings or {})
-    permissions = dict(out["permissions"]) if isinstance(out.get("permissions"), dict) else {}
-    deny = list(permissions["deny"]) if isinstance(permissions.get("deny"), list) else []
-    permissions["deny"] = deny + [rule for rule in ("Edit(/%s/**)" % place for place in places) if rule not in deny]
-    sandbox = dict(out["sandbox"]) if isinstance(out.get("sandbox"), dict) else {}
-    files = dict(sandbox["filesystem"]) if isinstance(sandbox.get("filesystem"), dict) else {}
-    held = list(files["denyWrite"]) if isinstance(files.get("denyWrite"), list) else []
-    files["denyWrite"] = held + [place for place in places if place not in held]
-    sandbox["filesystem"] = files
-    out.update(permissions=permissions, sandbox=sandbox)
-    return out
+    return {"permissions": {"deny": ["Edit(/%s/**)" % place for place in places]},
+            "sandbox": {"filesystem": {"denyWrite": list(places)}}}
 
 
 # Claude Code's own table of the flags that take the word behind them, whatever it is
@@ -2233,106 +2223,28 @@ def settings_named(args):
     return found
 
 
-PATH_RULE = re.compile(r"^(Read|Edit|Write|MultiEdit|NotebookEdit|Glob|Grep|LS)\((/(?!/).*)\)$", re.S)
+NOT_KEPT_OUT = ("Claude Code did not take my-claude's rule that keeps it out of my-claude's own folder (%s): %s. Your own "
+                "--settings hold as you wrote them. /restart tries again.")
+GUARD_S = 10  # how long a message waits for Claude Code's answer to that rule before it goes without it (see Daemon.kept_out)
 
 
-def rooted_at(settings, folder):
-    """Settings of a file in `folder`, to be read from a file elsewhere: a path rule
-    written from the settings file's own folder ("Edit(/src/**)": one slash) is written
-    from the root ("Edit(//folder/src/**)": two). Claude Code reads such a rule from
-    the folder of the file `--settings` names (2.1.328, seen live): in the daemon's
-    copy, which lies in the slot's folder, his "deny" no longer denied (a card asked
-    instead) and his "allow" allowed nothing. Rules of other tools are not paths
-    ("Bash(/usr/bin/make:*)") and stay."""
-    rules = settings.get("permissions")
-    if not isinstance(rules, dict):
-        return settings
-    # (The folder is part of a pattern there: written as Claude Code writes a folder
-    # into a rule of its own, each character a pattern reads as more than itself after
-    # a backslash. "br[1]ck" denied "br1ck", and a "*" in a folder's name widened an
-    # "allow".)
-    plain = re.sub(r"([\\\[\]()|+^$*?])", r"\\\1", folder.strip("/"))
-    root = "//" + plain if plain else "/"
-
-    def from_root(rule):
-        found = PATH_RULE.match(rule) if isinstance(rule, str) else None
-        return "%s(%s%s)" % (found.group(1), root, found.group(2)) if found else rule
-
-    moved = {key: [from_root(rule) for rule in rules[key]] for key in ("allow", "deny", "ask") if isinstance(rules.get(key), list)}
-    return dict(settings, permissions=dict(rules, **moved))
-
-
-def not_kept_out(what, then):
-    """What the pane is told where Claude Code runs without the daemon's denial: what
-    went wrong, and what the person can do (`then`). His own rules and the cards hold
-    as ever: the one rule that is missing is named."""
-    return ("%s, so Claude Code got your settings as they are, without my-claude's rule that keeps Claude Code out of my-claude's "
-            "own folder (%s). %s" % (what, STATE, then))
-
-
-def with_denial(args, cwd, kept_in):
-    """A conversation's own arguments with `--settings` among them saying what
-    kept_from_claude says, and what the pane is to be told where they could not be
-    made to (None otherwise). Claude Code takes one `--settings`, the last (see
-    settings_named). Where the person named none, the daemon's own stands before his
-    arguments: behind them it was the word a flag of his without one took, or stood
-    past his `--`. Where he named some, the denial is put into his own and they are
-    written to the file `kept_in` (the slot's own, for him alone to read, where Claude
-    Code may not write), named in place of his: put inline, a file's whole content,
-    an `env` token or an `apiKeyHelper` in it, stood on Claude Code's command line for
-    every user of the machine to read, and in the log at every start. Settings the
-    daemon cannot read as one object are left as he gave them, alone, and that is
-    said: put aside for the daemon's, his own denials would be gone. (A file with
-    nothing in it holds none of his: the denial alone is written for it.)"""
-    def none_kept():
-        # (A copy of an earlier start holds his settings as they were then, a token he
-        # has taken out since among them: it does not outlive its use.)
-        try:
-            os.unlink(kept_in)
-        except OSError:
-            pass
-
-    at = settings_named(args)
-    if not at:
-        none_kept()
-        return ["--settings", json.dumps(kept_from_claude())] + args, None
-    n = at[-1]
-    value = args[n + 1] if args[n] == "--settings" else args[n][len("--settings="):]
-    # (Inline or a file: told apart as Claude Code tells them.)
-    inline = value.strip().startswith("{") and value.strip().endswith("}")
-    try:
-        if inline:
-            own = json.loads(value)
-        else:
-            his = os.path.abspath(os.path.join(cwd, os.path.expanduser(value)))
-            with open(his, encoding="utf-8-sig") as f:
-                text = f.read()
-            own = json.loads(text) if text.strip() else {}
-            if isinstance(own, dict):
-                # (His folder is where the file itself lies: Claude Code reads the
-                # rules from there, through a link that names it.)
-                own = rooted_at(own, os.path.dirname(os.path.realpath(his)))
-        # (A number python reads and JSON has no word for, 1e999, would be written
-        # "Infinity": a copy Claude Code cannot read, denial and all.)
-        merged = json.dumps(kept_from_claude(own), allow_nan=False) if isinstance(own, dict) else None
-    except (OSError, ValueError):
-        own = None
-    if not isinstance(own, dict):
-        none_kept()
-        # (Settings written out that are not one object, whole or cut short, are no
-        # file's name to say.)
-        written = inline or value.strip()[:1] in ("{", "[")
-        return args, not_kept_out(
-            "my-claude could not read the settings given with --settings as plain JSON" if written
-            else "my-claude could not read the settings file %s as plain JSON (a comment in it, or the file is not there)" % value,
-            "Make them plain JSON, then /restart.")
-    try:
-        with opened_new(kept_in) as f:
-            f.write(merged)
-    except OSError as e:
-        none_kept()
-        return args, not_kept_out("my-claude could not write its copy of your settings (%s)" % e, "/restart tries again.")
-    return args[:n] + (["--settings", kept_in] + args[n + 2:] if args[n] == "--settings" else ["--settings=" + kept_in] + args[n + 1:]), None
+def with_denial(args):
+    """A conversation's own arguments for a start, and whether the daemon's denial
+    (kept_from_claude) is still to be given to the Claude Code they start.
+    Claude Code reads one `--settings`, the last (see settings_named). Where the
+    person named none, the daemon's own stands before his arguments, in force from
+    Claude Code's first moment (behind them it was the word a flag of his without one
+    took, or stood past his `--`). Where he named some, they go as he gave them, and
+    the denial goes as a layer of its own once Claude Code runs (Daemon.guard:
+    `apply_flag_settings`, before any message; Claude Code joins the lists of the two
+    layers). It was first merged into a copy of his settings, named in place of his:
+    a copy meant something else than his file in one way after another (rules and
+    sandbox paths written from the file's own folder, the file reached through a
+    link, a folder's name read as a pattern, his file no longer the one Claude Code
+    guards against writes, a snapshot of his tokens left in the slot's folder)."""
+    if settings_named(args):
+        return list(args), True
+    return ["--settings", json.dumps(kept_from_claude())] + list(args), False
 
 
 def pane_daemon(args):
@@ -4265,8 +4177,10 @@ class Daemon:
         self.shell_procs = set()  # …the shell of each
         self.shells_left = []  # (group, reader) of each "!" command whose shell is over and whose output something still holds
         self.left_lock = threading.Lock()  # held while that list is made anew: two "!" lines may end at the same moment
-        self.undenied = None  # what the pane is told where Claude Code is started without the daemon's denial (see with_denial)
-        self.said_undenied = set()  # …and what of that it was told already
+        self.layered = False  # the denial goes as a layer of its own: the conversation names settings (see with_denial)
+        self.guard = threading.Event()  # …and Claude Code has answered to it, for the Claude Code that runs now
+        self.guard.set()
+        self.said_unguarded = False  # the pane was told that it did not (once for a daemon)
         self.listing = threading.Lock()  # held while the folder's files are listed anew after a turn (see renew_files)
         self.last_said = None  # the uuid of the conversation's last message that the log has
         # What changed about the folder since a turn last began ("moved", "dirs"): the
@@ -4452,8 +4366,45 @@ class Daemon:
                 argv += [flag, str(o[key])]
         for extra in o.get("add_dirs") or []:
             argv += ["--add-dir", extra]
-        own, self.undenied = with_denial([str(a) for a in (o.get("args") or [])], self.cwd, os.path.join(self.dir, "settings.json"))
+        own, self.layered = with_denial([str(a) for a in (o.get("args") or [])])
+        # (A copy of his settings that an earlier version of the daemon kept here.)
+        try:
+            os.unlink(os.path.join(self.dir, "settings.json"))
+        except OSError:
+            pass
         return argv + own
+
+    def flag_layer(self, dirs=None):
+        """The settings the daemon gives a running Claude Code as a layer of its own
+        (`apply_flag_settings`): the denial, where it could not stand in `--settings`
+        (see with_denial), and the folders /add-dir added. Always whole: a patch
+        replaces the layer's `permissions`, and a patch of the folders alone would take
+        the denial out."""
+        layer = kept_from_claude() if self.layered else {"permissions": {}}
+        dirs = self.opts.get("add_dirs") if dirs is None else dirs
+        if dirs:
+            layer["permissions"]["additionalDirectories"] = list(dirs)
+        return layer
+
+    def guarded(self, resp):
+        """Claude Code's answer to the denial given as a layer (see start)."""
+        if resp.get("subtype") != "success":
+            self.unguarded(str(resp.get("error") or "it refused"))
+        self.guard.set()
+
+    def unguarded(self, why):
+        if not self.said_unguarded:
+            # Once for a daemon: every wake and every /clear is a start.
+            self.said_unguarded = True
+            self.note("error", text=NOT_KEPT_OUT % (STATE, why))
+
+    def kept_out(self):
+        """Before a message goes to Claude Code: its answer to the denial is waited for
+        (a moment, at a start; it answers once it has read the conversation). A Claude
+        Code that does not answer gets the message all the same, and the pane is told."""
+        if not self.guard.wait(GUARD_S):
+            self.unguarded("it gave no answer in %d seconds" % GUARD_S)
+            self.guard.set()
 
     def launch(self, argv, env):
         """Claude Code's process, in the session's folder. (The tests start a stand-in here.)"""
@@ -4575,10 +4526,10 @@ class Daemon:
             return False
         self.note("spawn", argv=argv[1:], cwd=self.cwd, resume=resume, claude=argv[0], env_from=self.env_from,
                   model=self.opts.get("model"), home=os.path.expanduser("~"))
-        if self.undenied and self.undenied not in self.said_undenied:
-            # Once for a daemon: every wake and every /clear is a start.
-            self.said_undenied.add(self.undenied)
-            self.note("error", text=self.undenied)
+        # (For this Claude Code: the one before it may never have answered.)
+        self.guard = threading.Event()
+        if not self.layered:
+            self.guard.set()
         self.say("starting claude%s in %s" % (" (resume %s)" % resume if resume else "", self.cwd))
         try:
             self.proc = self.launch(argv, env)
@@ -4609,6 +4560,9 @@ class Daemon:
             # read when it started (see vouch).
             hello["workspaceTrust"] = {"accepted": True, "directory": trusted}
         self.control(hello, then=self.initialized)
+        if self.layered:
+            # Right behind `initialize`, before any message of the person's (kept_out).
+            self.control({"subtype": "apply_flag_settings", "settings": self.flag_layer()}, then=self.guarded, shown=False)
         # Its settings are large: only what the pane draws with is noted.
         self.control({"subtype": "get_settings"}, then=self.settings_read, shown=False)
         # How full the context is, for the meter: a resumed conversation has no turn to say so yet.
@@ -5887,12 +5841,6 @@ class Daemon:
         note is in the log before the daemon's own end."""
         with self.starting:
             self.kill_claude()
-            # (The copy of his settings it was started with, an `env` token in it: it
-            # does not outlive the Claude Code that read it. The next start writes its own.)
-            try:
-                os.unlink(os.path.join(self.dir, "settings.json"))
-            except OSError:
-                pass
             if self.goes_to and not self.handed_off:
                 self.handed_off = self.goes_to
                 self.note("handed_off", to=self.handed_off, session_id=self.session_id)
@@ -5960,6 +5908,7 @@ class Daemon:
                 self.written.append(uuid)
                 del self.written[:-200]
             try:
+                self.kept_out()
                 self.write(self.user_frame(cmd))
             except Exception:
                 if uuid in self.written:
@@ -6448,8 +6397,7 @@ class Daemon:
             dirs = [d for d in (self.opts.get("add_dirs") or []) if d != path] + [path]
             if self.proc and self.proc.poll() is None:
                 not_taken = "Claude Code did not take the folder"
-                _, error = self.ask({"subtype": "apply_flag_settings", "settings": {"permissions": {"additionalDirectories": dirs}}},
-                                    15, not_taken, silent=not_taken)
+                _, error = self.ask({"subtype": "apply_flag_settings", "settings": self.flag_layer(dirs)}, 15, not_taken, silent=not_taken)
                 if error:
                     return {"ok": False, "error": error}
             self.opts["add_dirs"] = dirs

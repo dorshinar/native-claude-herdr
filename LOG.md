@@ -868,3 +868,22 @@ From the binary's text and, where it says so, seen live (haiku, print mode, the 
 - `apply_flag_settings` replaces a whole top-level key of its layer with each patch
   (`permissions` whole: /add-dir's patch would drop a denial that travelled there), and
   that layer is merged over the `--settings` one.
+
+## 2026-11-21: a settings layer of its own beside `--settings` (seen live, 2.1.328)
+
+`apply_flag_settings` is a layer beside the one `--settings` names, and Claude Code joins
+the lists of the two (its merge: `[...e, ...o]` for arrays). Seen live, haiku, the test
+window: a conversation started with `--settings /tmp/mc-fx/good-settings.json`
+(`"deny": ["Edit(/denied-here/**)"]`, one slash: from the file's own folder) and given
+`apply_flag_settings {"permissions": {"deny": ["Edit(//…/my-claude/**)"]}, "sandbox": …}`
+right behind `initialize` refuses a Write under either folder ("File is in a directory
+that is denied by your permission settings"). A later patch replaces the layer's whole
+`permissions`: /add-dir's now carries the denial with the folders, and after it both
+writes are still refused (a Write into the added folder asks, as it should). Not seen:
+whether the sandbox takes the layer's `sandbox.filesystem.denyWrite` at once (the binary
+has a `refreshConfig` on settings changes; no sandbox was on in the test).
+A `--settings` file that is not one JSON object is ignored by Claude Code whole (binary:
+a bare `JSON.parse`, a non-object gives no settings; seen live: a file with a comment
+does not stop the start); a file that is not there ends it ("Settings file not found").
+Claude Code puts the settings file it was named on the sandbox's write-deny list and
+under the file tools' settings guard: name it a copy and it guards the copy.

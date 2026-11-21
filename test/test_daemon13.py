@@ -120,35 +120,24 @@ class NotClaudesToWrite(unittest.TestCase):
         d.handle({"op": "restart"})
         self.assertEqual(self.denied(self.settings_of(d)), (rules, paths))
 
-    def test_the_persons_own_settings_are_kept_and_the_denial_is_added_to_them(self):
+    def test_the_persons_own_settings_go_as_he_gave_them_and_the_denial_as_a_layer(self):
+        """(They were merged with the denial, inline and then in a copy the slot kept:
+        a copy meant something else than his file in one way after another. See
+        test_main10.py for the layer.)"""
         own = {"permissions": {"deny": ["Bash(rm *)"], "allow": ["Read"]}, "sandbox": {"enabled": True, "filesystem": {"denyWrite": ["/etc"]}}, "model": "x"}
         folder = tempfile.mkdtemp(prefix="mc-test-cwd-")
         with open(os.path.join(folder, "own.json"), "w") as f:
             json.dump(own, f)
-        state = os.path.realpath(bridge.STATE)
         for n, args in enumerate((["--settings", json.dumps(own)], ["--settings=" + json.dumps(own), "--debug"], ["--settings", "own.json"],
-                                  ["--settings", os.path.join(folder, "own.json")])):
+                                  ["--settings", os.path.join(folder, "own.json")], ["--settings", "no-such-file.json"],
+                                  ["--settings", "{not json"], ["--settings", "[1]"])):
             d = tb.a_daemon("d13own%d" % n, cwd=folder, args=args)
             d.spawn(None)
             argv = d.started[-1].argv
-            given = [word for word in argv if word.startswith("--settings")]
-            self.assertEqual(len(given), 1, argv)
-            # (Named by a file of the slot's own since 9D2: on the command line stood the content.)
-            with open(given[0][len("--settings="):] if "=" in given[0] else tb.flag(argv, "--settings")) as f:
-                settings = json.load(f)
-            rules, paths = self.denied(settings)
-            self.assertEqual((rules[0], rules[-1], paths[0], paths[-1]), ("Bash(rm *)", "Edit(/%s/**)" % state, "/etc", state), args)
-            self.assertEqual((settings["permissions"]["allow"], settings["sandbox"]["enabled"], settings["model"], "--debug" in argv), (["Read"], True, "x", n == 1))
-
-    def test_settings_the_daemon_cannot_read_are_left_as_the_person_gave_them(self):
-        """(What is in them is the person's to say: put aside for the daemon's, his own
-        denials would be gone.)"""
-        for n, value in enumerate(("no-such-file.json", "{not json", "[1]")):
-            d = tb.a_daemon("d13odd%d" % n, args=["--settings", value])
-            d.spawn(None)
-            argv = d.started[-1].argv
-            self.assertEqual([word for word in argv if word.startswith("--settings")], ["--settings"], argv)
-            self.assertEqual(tb.flag(argv, "--settings"), value)
+            self.assertEqual(argv[-len(args):], args)
+            self.assertEqual(len([word for word in argv if word.startswith("--settings")]), 1, argv)
+            self.assertEqual([m["request"]["settings"] for m in d.started[-1].asked("apply_flag_settings")], [bridge.kept_from_claude()])
+            self.assertFalse(os.path.exists(os.path.join(d.dir, "settings.json")))
 
 
 def cut_of(d):

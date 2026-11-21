@@ -107,12 +107,11 @@ them, with no "Not sent" bubble left above, and sent again they go (one was swal
 the send button keeps a line break you typed last; `/plan`, `/fork` and `/background`
 with a paste behind the name keep the paste a paste (one that began with "!" became a
 shell line); Claude Code cannot write in my-claude's own folder
-(`~/.local/state/my-claude`), and where your own `--settings` cannot be read as plain
-JSON a red line says that this one rule is missing and what to do. Claude Code is given a copy
-of your `--settings` (with that rule in it), made when it starts: a rule you add to
-your own file while the conversation runs holds from the next `/restart`. And a tab's
-`opts.env` is taken from the tab alone at every start, never from the slot's kept
-state.
+(`~/.local/state/my-claude`): where your tab names no `--settings`, by settings the
+pane's helper gives it at the start; where it names some, yours go to Claude Code
+exactly as you wrote them and that one rule is given on top once Claude Code runs (a
+red line says so if Claude Code does not take it). And a tab's `opts.env` is taken
+from the tab alone at every start, never from the slot's kept state.
 
 **At 20:27 your wz-141213 turn was cut, and not by the pane.** The machine's memory guard
 (`systemd-oomd`: "memory pressure … 69.30% > 50.00% for > 20s") killed the herdr-core

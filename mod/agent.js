@@ -70,6 +70,7 @@ import {
   isPaneId,
   linesFor,
   machineOf,
+  mayBeBusy,
   named,
   orphans,
   paneAt,
@@ -693,7 +694,8 @@ export class Agent {
   // The pane's stand-in that lives, { address, slot, make }, or null: a terminal that
   // carries the pane's id as its label. The app's list answers first (it has every
   // terminal of every machine it reaches). One it does not list yet is asked of the
-  // core: the terminals that have a block in the pane's tab.
+  // core: the terminals that have a block in the pane's tab. (The core's answer has no
+  // word for what a terminal reports: such a one comes without `status`.)
   async standIn(doc) {
     const { machine, pane, tab } = this.at;
     const [listed] = this.keepOldest();
@@ -765,7 +767,10 @@ export class Agent {
     // it nothing yet: it has said so since before this copy (the app was closed, the
     // mod's files were saved). The pane hears of it: a conversation that broke off
     // meanwhile needs the person, and nobody has seen that (main.js `stoodBusy`).
-    if (listed && this.told === null && stateOf(listed.status) !== 'idle')
+    // One found by asking the core (the app does not list it yet) says nothing of its
+    // state: it may say so too, and "idle" told over a turn that was cut off is a
+    // turn that finished, to Herdr.
+    if (listed && this.told === null && mayBeBusy(listed.status))
       this.view.stoodBusy();
     // One to end and make anew (see outdated): only where a new one could be made now.
     // Else it stays, and is told as it is.

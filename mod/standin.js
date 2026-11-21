@@ -157,6 +157,12 @@ const plainLine = (text, max) =>
 // title then reads "Claude Code", not the bare address Herdr gives an untitled terminal.
 export const stateOf = status =>
   status === 'working' || status === 'blocked' ? status : 'idle';
+// A stand-in that lives and was found saying `status`, by one that told it nothing: true
+// unless it says that it is at rest. A state nobody said is none of rest: the core's
+// own answer for a terminal (`hc get`) has no word for what the terminal reports, and
+// the app's list has none until the terminal first reported.
+export const mayBeBusy = status =>
+  status === undefined || status === null || stateOf(status) !== 'idle';
 
 export function linesFor({ status, kind, title, cwd }) {
   const state = stateOf(status);

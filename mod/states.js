@@ -200,11 +200,12 @@ export const STANDS = {
 // card (a 7.7 MB log stood "working" at 15 of its 21 piece ends, and is at rest). A log
 // nobody writes (`deadLog`) ends where its daemon was when it went, and what became of
 // a turn it left there is said a moment after the last piece (transport.js
-// `sleepUntilWoken`: the link is "stopped" from then on). Nothing of the past is told
+// `sleepUntilWoken`: the link is "stopped" from then on; a read that fails in that
+// moment leaves it "offline", the word on the turn still to come). Nothing of the past is told
 // to Herdr: not under the shared key (main.js `publish`), not through the stand-in
 // (agent.js `tick`), which would ring "Done" for a conversation that is at rest.
 export const readToEnd = session =>
-  Boolean(session.snapshotAt) && !session.behind && !(session.deadLog && session.link === 'live');
+  Boolean(session.snapshotAt) && !session.behind && !(session.deadLog && session.link !== 'stopped');
 
 // The link's word for "/status": the header's where the link is no more (it read
 // "stopped" under a header that said "asleep").

@@ -489,16 +489,22 @@ export function deadTokens(text, pastes) {
 
 // How `now` differs from `before`: what both begin with (`head` characters) and end with
 // (`tail`), and what stands between those in each (`removed`, `inserted`).
-export function changedSpan(before, now) {
+// A text put in or taken out that begins as what follows it does, or ends as what stands
+// before it, can be read in more than one way ("[b]" out of "[a][b]": the beginning is
+// "[" and the end "b]", or the end is all of what is left). The beginning is taken as
+// long as it goes, and the end has the rest; `fromEnd`: the end first.
+export function changedSpan(before, now, fromEnd = false) {
   const most = Math.min(before.length, now.length);
-  let head = 0;
-  while (head < most && before[head] === now[head]) head += 1;
-  let tail = 0;
-  while (
-    tail < most - head &&
-    before[before.length - 1 - tail] === now[now.length - 1 - tail]
-  )
-    tail += 1;
+  const same = (n, at) => {
+    let i = 0;
+    while (i < most - n && before[at(before, i)] === now[at(now, i)]) i += 1;
+    return i;
+  };
+  const front = (_text, i) => i;
+  const back = (text, i) => text.length - 1 - i;
+  const first = fromEnd ? 0 : same(0, front);
+  const tail = same(first, back);
+  const head = fromEnd ? same(tail, front) : first;
   return {
     head,
     tail,

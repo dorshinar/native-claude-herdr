@@ -483,9 +483,19 @@ export class Composer {
     const tokens = pasteTokens(now);
     // (No paste and no token: every plain key.)
     if (!this.pastes.size && !tokens.length) return now;
-    const { head, tail, removed, inserted } = changedSpan(before, now);
-    // Whether a token stands wholly in what the change left as it was.
-    const stays = t => t.end <= head || t.at >= now.length - tail;
+    const front = changedSpan(before, now);
+    const { removed, inserted } = front;
+    // Whether a token stands wholly in what the change left as it was. The change is read
+    // from both ends: what was put in or taken out often begins as the text after it does
+    // (every token with "[Pasted text #"; a "[" typed before one), and read from the front
+    // alone the beginning the two texts share ran into that next token, whose paste was
+    // then deleted. One of the box's own stays when either reading leaves it whole; one
+    // that came with the change (`came`) is whole in neither, or in one only: where the
+    // same token stands in the box already, as words, one reading has it for the old one.
+    const readings = [front, changedSpan(before, now, true)];
+    const whole = t => r => t.end <= r.head || t.at >= now.length - r.tail;
+    const stays = t => readings.some(whole(t));
+    const came = t => !readings.every(whole(t));
     let saved = fresh.size > 0;
     if (own && limbo && inserted === limbo.removed && Date.now() - limbo.at < LIMBO_MS)
       for (const [n, whole] of limbo.pastes) {
@@ -500,7 +510,7 @@ export class Composer {
     const twice = []; // the box's own tokens that stand beside one like them: [{ n, at, end }]
     for (const [n, whole] of [...this.pastes]) {
       const all = tokens.filter(t => t.token === tokenOf(n, whole));
-      const mine = all.find(t => stays(t) !== fresh.has(n));
+      const mine = all.find(fresh.has(n) ? came : stays);
       if (!mine) {
         gone.set(n, whole);
         this.pastes.delete(n);

@@ -1876,6 +1876,18 @@ const NOT_SENT = ['cancelled', 'discarded', 'refused'];
 // `rewindTargets`): the conversation's file does not hold it.
 export const notSent = row => NOT_SENT.includes(row.delivery);
 
+// A box took the words of a message that the person's own Stop took back: its "Not
+// sent" row goes. The box has them, and the row said them a second time and stayed
+// above the message when it was sent again. It stays where nobody took them: a log
+// read as the past (the mod loaded again between a Stop and the reading of its line),
+// another pane of the slot. And one that Claude Code refused stays: that is something
+// Claude Code did, and the row is where it shows.
+export function takenBack(state, uuid) {
+  const row = uuid ? state.byId.get(`user:${uuid}`) : null;
+  if (row?.kind !== 'user' || !['cancelled', 'discarded'].includes(row.delivery)) return;
+  takeOut(state, new Set([row]));
+}
+
 // A message Claude Code will not take is over, wherever it stood: waiting behind a turn
 // (the queue) or being sent (its row says so). The one place for both, and for both who
 // say it: Claude Code's own word of the message (`lifecycle`) and its end (`gone`). The

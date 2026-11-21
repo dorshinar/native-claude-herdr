@@ -235,7 +235,7 @@ test("what the person's own Stop took back says so quietly; what Claude Code ref
   );
 });
 
-test('in the pane, read as it happens: the words are in the box at once, and the row stands in the conversation', async t => {
+test('in the pane, read as it happens: the words are in the box at once, and no row says them a second time', async t => {
   const kept = storage();
   t.after(() => kept.end());
   farSide();
@@ -250,17 +250,13 @@ test('in the pane, read as it happens: the words are in the box at once, and the
   logged(v, cx, 'c', lifecycle(uuid, 'cancelled'));
   assert.equal(v.composer.text(), `${WORDS}\nand one more thing`);
   assert.equal(kept.get('draft:t'), `${WORDS}\nand one more thing`);
-  assert.deepEqual(
-    rowsWith(s, WORDS).map(row => row.delivery),
-    ['cancelled']
-  );
-  // Sent again from the box, it is another message: the row of the one that was not
-  // sent stays as it is, and the box's copy is the person's.
+  // (The box that took the words has them: a "Not sent" bubble beside it said them
+  // twice, and stayed above the message when it was sent again. The row is for where
+  // nobody took them: the next pane's, above.)
+  assert.deepEqual(rowsWith(s, WORDS), []);
+  // Sent again from the box, it is another message.
   said(s, 'u-again', WORDS);
-  assert.deepEqual(
-    rowsWith(s, WORDS).map(row => row.delivery),
-    ['cancelled']
-  );
+  assert.deepEqual(rowsWith(s, WORDS), []);
   assert.deepEqual(
     s.queue.map(q => q.text),
     [WORDS]

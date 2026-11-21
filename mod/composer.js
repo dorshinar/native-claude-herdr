@@ -68,7 +68,7 @@ import {
   stepHistory,
   unnamed,
 } from './input.js';
-import { autoOff, cutOut, isBusy, modelInUse, notSent, shownMode } from './store.js';
+import { autoOff, cutOut, isBusy, modelInUse, notSent, shownMode, takenBack } from './store.js';
 import { ansiRuns } from './tools.js';
 import { upload } from './transport.js';
 import { MOD, SIZE, alpha, focusSoon, icon } from './ui.js';
@@ -1739,6 +1739,9 @@ export class Composer {
       // (Above what the box holds now, not at the frame that asked: `drawing`. The log
       // gives them back once: `above` keeps the draft at once.)
       if (texts.length) this.above(words.map(r => ({ text: r.text, files: attached(r) })), cx);
+      // (Their "Not sent" rows go with them: store.js `takenBack`. Not one that Claude
+      // Code may have carried out after all: its row is what there is to see of that.)
+      for (const r of words) if (!r.maybeRan) takenBack(this.session.state, r.uuid);
       // What is said of them, each line for as long as what it speaks of is in the box.
       const notes = [];
       // A command: into the box where that is empty, as it was typed. Any other is where

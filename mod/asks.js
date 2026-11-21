@@ -1709,14 +1709,18 @@ export class Asks {
   // nothing of a key let go while Shift is down (seen on X11: no key-up for Shift+Enter),
   // so the Enter behind a Shift+Enter was taken for its repeat for HELD_MS: a second
   // line typed fast, Enter: its line break was taken out and nothing was sent.
+  // But a key that is known to repeat (its last repeat came a moment ago, sooner than a
+  // person presses again) goes on repeating whatever the chord: Shift let go under a
+  // held Shift+Enter, and the next repeat came plain and sent the half-written draft.
   repeat(key, chord = null) {
     const was = this.down;
     if (was?.key !== key) return false;
-    if (chord !== null && was.chord !== null && was.chord !== undefined && chord !== was.chord) {
+    const now = Date.now();
+    const other = chord !== null && was.chord !== null && was.chord !== undefined && chord !== was.chord;
+    if (other && !(was.sure && now - was.at < APART_MS)) {
       this.down = null;
       return false;
     }
-    const now = Date.now();
     const up = this.v.letGo?.[key];
     const letGo = up !== undefined && up >= was.at && now - up >= APART_MS;
     if (letGo || (!was.sure && now - was.at >= HELD_MS)) {

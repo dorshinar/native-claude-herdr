@@ -386,9 +386,33 @@ test('Shift+Enter held: its repeats are line breaks and send nothing, and the En
   }
   assert.deepEqual(sent(pane.far), []);
   types(pane, 'two');
+  pane.cx.elapse(200);
   await enter(pane);
   assert.equal(sent(pane.far).length, 1);
   assert.match(sent(pane.far)[0], /^one\n+two$/);
+});
+
+test('Shift+Enter held until it repeats, Shift let go first: the plain repeats behind it send nothing', async () => {
+  const pane = await boxed();
+  types(pane, 'half a thought');
+  await shiftEnter(pane);
+  pane.cx.elapse(FIRST);
+  for (let i = 0; i < 2; i += 1) {
+    await shiftEnter(pane);
+    pane.cx.elapse(NEXT);
+  }
+  // (Shift is up, Enter still down: the same key's repeats come without it.)
+  for (let i = 0; i < 3; i += 1) {
+    await enter(pane);
+    pane.cx.elapse(NEXT);
+  }
+  assert.deepEqual(sent(pane.far), [], 'a repeat is nobody\'s Enter');
+  assert.equal(pane.v.composer.text(), 'half a thought\n\n\n', 'and its line break is taken out');
+  // Let go, and pressed anew: that one sends.
+  up(pane);
+  pane.cx.elapse(300);
+  await enter(pane);
+  assert.equal(sent(pane.far).length, 1);
 });
 
 test('Enter held after it sent: its repeats on the empty box are still no Enter of the next message', async () => {

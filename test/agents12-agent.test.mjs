@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
-import { absent, pane, standIn, standIns } from './stubs/agents.mjs';
+import { absent, native, pane, standIn, standIns } from './stubs/agents.mjs';
 import { world } from './stubs/core.mjs';
 
 const { Agent, forgetAll } = await import('../mod/agent.js');
@@ -195,4 +195,105 @@ test('7A5: a pane whose new stand-in is never made (its pane closed meanwhile) d
   await world.advance(12000);
   assert.equal(standIns(olds[1]).length, 1);
   assert.equal(standIns(olds[1])[0].labels['my-claude.make'], String(MAKE), "the second pane's was made anew");
+});
+
+// -- 7A3 ---------------------------------------------------------------------------------------
+
+// A copy of a pane opened with the slot "both", in a tab of its own (`n`), never drawn:
+// it does not know its tab.
+function unshown(n) {
+  const props = { slot: 'both' };
+  const at = world.open(null, n, { blocks: [native(n, props)] });
+  world.paneProps = props;
+  const view = world.view({ tab: null, slot: 'both' });
+  world.paneProps = {};
+  const agent = new Agent(view, world.cx());
+  world.agents.push(agent);
+  return { ...at, machine: null, view, agent };
+}
+// The same, drawn: it knows its tab.
+function drawn(n) {
+  const props = { slot: 'both' };
+  world.paneProps = props;
+  const p = pane(null, n, { open: { props }, view: { slot: 'both' } });
+  world.paneProps = {};
+  return p;
+}
+const runs = () => world.count('hc run');
+const kills = () => world.count('hc kill');
+
+test('7A3: two panes opened with one slot, the second never shown: each copy takes its own pane, and each pane has one stand-in', async () => {
+  const a = drawn(1);
+  const b = unshown(4);
+  await world.advance(90000);
+  assert.equal(a.agent.paneId, a.pane);
+  assert.equal(b.agent.paneId, b.pane, 'not the first pane of that slot, which the other copy holds');
+  assert.equal(standIns(a).length, 1);
+  assert.equal(standIns(b).length, 1);
+  assert.notEqual(a.agent.address, b.agent.address);
+  assert.deepEqual([runs(), kills()], [2, 0], 'one made for each, none ended');
+  assert.equal(world.children(a.tab).length, 2);
+  assert.equal(world.children(b.tab).length, 2);
+  // A turn: each stand-in is told by its own pane, once.
+  const before = world.log.length;
+  a.view.status = 'working';
+  b.view.status = 'working';
+  await world.advance(3000);
+  const fed = world.log.slice(before).filter(e => e.what === 'feed');
+  assert.deepEqual(fed.map(e => e.pane).sort(), [a.pane, b.pane].sort());
+  assert.equal(states(standIn(b)).at(-1), said('working'));
+});
+
+test('7A3: the copy that was never shown looks first and takes the first pane of the slot: the copy drawn in that tab takes it over with its stand-in, and the other finds its own', async () => {
+  // (The first pane's tab is in the layout already; its copy starts a little later.)
+  const at = world.open(null, 1, { blocks: [native(1, { slot: 'both' })] });
+  const b = unshown(4);
+  await world.advance(8000);
+  assert.equal(b.agent.paneId, at.pane, 'the first of that slot anywhere');
+  const first = standIns(at)[0];
+  world.paneProps = { slot: 'both' };
+  const view = world.view({ tab: at.tab, slot: 'both' });
+  world.paneProps = {};
+  const agent = new Agent(view, world.cx());
+  world.agents.push(agent);
+  await world.advance(60000);
+  assert.equal(agent.paneId, at.pane, 'its own tab says which pane it is');
+  assert.equal(view.p.tab, at.tab, 'and it was not sent to another tab');
+  assert.equal(b.agent.paneId, b.pane);
+  assert.equal(agent.address, first.address, 'what stood for the pane is kept');
+  assert.equal(standIns(at).length, 1);
+  assert.equal(standIns(b).length, 1);
+  assert.deepEqual([runs(), kills()], [2, 0]);
+});
+
+test('7A3: two panes opened without props in one tab: one stand-in each', async () => {
+  const at = world.open(null, 1, { blocks: [native(1), native(2)] });
+  const second = { machine: null, pane: `p${'2'.padStart(32, '0')}` };
+  const agents = [1, 2].map(() => {
+    const agent = new Agent(world.view({ tab: at.tab, slot: 'slot-1' }), world.cx());
+    world.agents.push(agent);
+    return agent;
+  });
+  await world.advance(60000);
+  assert.deepEqual(agents.map(a => a.paneId).sort(), [at.pane, second.pane].sort());
+  assert.equal(standIns(at).length, 1);
+  assert.equal(standIns(second).length, 1);
+  assert.deepEqual([runs(), kills()], [2, 0]);
+});
+
+test('7A3: a pane another copy held is free again when that copy closed', async () => {
+  const a = drawn(1);
+  await world.advance(8000);
+  assert.equal(a.agent.paneId, a.pane);
+  // The mod is loaded anew: the copy closes (its pane stays), and a new one starts.
+  void a.agent.close(a.cx);
+  await world.advance(1000, 10);
+  world.paneProps = { slot: 'both' };
+  const view = world.view({ tab: null, slot: 'both' });
+  world.paneProps = {};
+  const next = new Agent(view, world.cx());
+  world.agents.push(next);
+  await world.advance(8000);
+  assert.equal(next.paneId, a.pane);
+  assert.equal(standIns(a).length, 1);
 });

@@ -474,8 +474,39 @@ export class Agent {
     return there;
   }
 
+  // The copy of the mod, other than this one, that runs and took that pane for its own
+  // (its name as the app has it), or null.
+  holder(name) {
+    for (const copy of copies)
+      if (copy !== this && !copy.closed && copy.paneId === name) return copy;
+    return null;
+  }
+
+  // What this copy took for its pane is another copy's (see findIn): it lets go of the
+  // pane and of what stands for it, and looks for its own at the next look.
+  letGo() {
+    this.at = null;
+    this.address = null;
+    this.seen = false;
+    this.told = null;
+    this.toldStatus = null;
+    this.order = null;
+    this.lookAt = 0;
+  }
+
   // The first of the mod's panes that `match` takes, in that tab, or with no tab given
   // on any machine: { at, doc }, or null.
+  // A pane another copy holds is passed over while there is one that none holds: two
+  // panes opened with one slot, or two without props in one tab, are told apart by
+  // nothing else, and both copies took the first (they fed one stand-in the same lines,
+  // each made one for it at every start, and the second pane had none of its own). The
+  // pane is this copy's from the moment it is found, with nothing awaited in between: a
+  // copy that looks in the same moment passes over it. In its own tab a copy passes
+  // over only what a copy that goes by that tab too holds: one that came by the pane
+  // looking anywhere (it was never drawn, and took the first of its slot) gives it up,
+  // with the stand-in it made, and finds its own. Where every such pane is held, the
+  // first is taken as before: two copies of one pane (a second window) share it and
+  // its stand-in.
   async findIn(tab, match) {
     const v = this.view;
     const names = tab
@@ -487,6 +518,7 @@ export class Agent {
             ...machines().map(m => m.name ?? null),
           ]),
         ];
+    const read = []; // the documents that were read and had no pane to take: [machine, doc]
     for (const machine of names) {
       let doc;
       try {
@@ -495,11 +527,32 @@ export class Agent {
         if (names.length === 1) throw error;
         continue; // a machine that is away has nothing on screen either
       }
-      const found = findPane(doc.value, MOD, { tab, match });
+      const free = (props, id) => {
+        if (!match(props)) return false;
+        const other = this.holder(named(machine, id));
+        return !other || (Boolean(tab) && other.view.p.tab !== tab);
+      };
+      const found = findPane(doc.value, MOD, { tab, match: free });
       // The pane's id names the stand-in's fifo (a path on that machine): an id of any
       // other make than the app's is not taken from a document.
-      if (found && isPaneId(found.pane))
-        return { at: { machine, ...found }, doc };
+      if (found && isPaneId(found.pane)) {
+        const other = this.holder(named(machine, found.pane));
+        // (Not while that copy is at something for the pane: asked again later.)
+        if (other?.busy)
+          throw new Error('another copy of the pane is at work for it');
+        other?.letGo();
+        this.at = { machine, ...found };
+        return { at: this.at, doc };
+      }
+      read.push([machine, doc]);
+    }
+    // None that no copy holds: the first that matches, shared with the copy that has it.
+    for (const [machine, doc] of read) {
+      const found = findPane(doc.value, MOD, { tab, match });
+      if (found && isPaneId(found.pane)) {
+        this.at = { machine, ...found };
+        return { at: this.at, doc };
+      }
     }
     return null;
   }

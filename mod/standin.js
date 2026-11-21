@@ -171,11 +171,12 @@ function* tabsOf(doc) {
 // Where a native pane is in a machine's document: { space, tab, pane } (ids), or null.
 // `tab`: the pane is the first of the mod's panes in that tab that `match` takes (a pane
 // opened without props is known by its tab). Without it: the first one anywhere.
+// `match(props, id)`: the props it was opened with, and its id.
 export function findPane(doc, mod, { tab = null, match = () => true } = {}) {
   for (const at of tabsOf(doc)) {
     if (tab && at.tab.id !== bare(tab)) continue;
     for (const block of blocksOf(at.tab.root))
-      if (block.content?.mod === mod && match(block.content.props ?? {}))
+      if (block.content?.mod === mod && match(block.content.props ?? {}, block.id))
         return { space: at.space.id, tab: at.tab.id, pane: block.id };
   }
   return null;

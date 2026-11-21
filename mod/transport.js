@@ -1016,8 +1016,9 @@ export class Session extends Deadlines {
     this.renewEvery = 0; // …and how long that was after the asking before it, ms
     // -- what was typed here
     // The ledger: every message this pane sent, by uuid (`Out`), with those a pane
-    // before it left on their way (`found`) and those the log gave back to its box
-    // (`takeReturned`). The last few hundred.
+    // before it left on their way (`found`), those the log gave back to its box
+    // (`takeReturned`) and those a log that started over left adrift (`cutLoose`). The
+    // last few hundred (`enter`).
     this.sent = new Map();
     this.posts = 0; // how many messages were sent from here (`post`)
     this.settledAt = null; // what the log held when the ledger last read it (`settle`)

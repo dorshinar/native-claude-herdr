@@ -2003,6 +2003,26 @@ def headless(args):
 BRIDGE_FILE = re.compile(r"bridge([-_][0-9a-f]+)?\.py")
 
 
+# How a daemon is started from the copy the pane placed (bridge_<hash>.py in the state
+# folder): python is given this line, the file's path behind it. The file is read once,
+# held against the hash in its name, and what was read is run as the file itself would
+# be. Started by its path, python ran whatever stood under the name at that moment: the
+# pane checks the copy when it asks how to start (transport.js `LOAD`), and the start
+# comes a moment later, in a terminal. (One line, no blank in it: where there is no
+# /proc a process's arguments are read from `ps`, line by line and cut at blanks.)
+CHECKED = ("_s=__import__('sys');_p=_s.argv[1];_b=open(_p,'rb').read();"
+           "__import__('hashlib').sha256(_b).hexdigest()[:16]==_p[-19:-3]or(_s.exit('my-claude:the-helper-is-not-there-as-it-was-placed'));"
+           "_s.argv=_s.argv[1:];__file__=_p;exec(compile(_b,_p,'exec'))")
+PLACED_FILE = re.compile(r"bridge_[0-9a-f]{16}\.py")
+
+
+def started_by(path):
+    """What python is given to run this file as a daemon: the file itself where it is the
+    mod's own (a person at a shell, the tests), the checked start where it is the pane's
+    copy (see CHECKED)."""
+    return ["-I", "-c", CHECKED, path] if PLACED_FILE.fullmatch(os.path.basename(path)) else ["-I", path]
+
+
 def pane_daemon(args):
     """Whether a command line is a pane's daemon, of whatever slot: this file, told to
     `serve` (the line cmd_ensure names; "serve" alone is herdr-core's word too), or told
@@ -6860,7 +6880,7 @@ def cmd_ensure(slot, args):
         # The caller starts it as an hc terminal: a process started from a remote exec is
         # ended with it, and a terminal is what herdr-core keeps alive.
         packed = base64.b64encode(json.dumps(opts).encode("utf-8")).decode("ascii")
-        print(json.dumps({"start": {"argv": [sys.executable or "python3", "-I", os.path.abspath(__file__), "serve", slot, "--opts", packed]},
+        print(json.dumps({"start": {"argv": [sys.executable or "python3"] + started_by(os.path.abspath(__file__)) + ["serve", slot, "--opts", packed]},
                           "cwd": cwd, "name": "mc-" + slot}))
         return
     pid = os.fork()

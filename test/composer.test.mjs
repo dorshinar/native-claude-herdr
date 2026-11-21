@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { LOST, farSide } from './stubs/far.mjs';
-import { holdClock, realPane, storage } from './stubs/pane.mjs';
+import { holdClock, realPane, storage, unsent } from './stubs/pane.mjs';
 import { ids } from './stubs/tree.mjs';
 
 const { apply } = await import('../mod/store.js');
@@ -447,7 +447,7 @@ test('a message said to be not sent that arrived all the same: its copy leaves t
   const echo = ({ v }) =>
     logged(v, 'u', {
       type: 'user',
-      uuid: v.session.unsent.uuid,
+      uuid: unsent(v.session).uuid,
       text: 'did this arrive?',
     });
 
@@ -465,7 +465,7 @@ test('a message said to be not sent that arrived all the same: its copy leaves t
   assert.deepEqual(pane.c.files, []);
   assert.equal(pane.c.error, null);
   // It is settled: Enter on the same words later is a new message.
-  assert.equal(pane.v.session.unsent, null);
+  assert.equal(unsent(pane.v.session), null);
 
   // Words the person changed meanwhile are theirs: they stay.
   const edited = await failed();
@@ -473,7 +473,7 @@ test('a message said to be not sent that arrived all the same: its copy leaves t
   echo(edited);
   frame(edited.v, edited.cx);
   assert.equal(edited.c.text(), 'did this arrive? (again)');
-  assert.equal(edited.v.session.unsent, null);
+  assert.equal(unsent(edited.v.session), null);
 });
 
 test('a message that waits in the queue counts as arrived too', async () => {
@@ -484,7 +484,7 @@ test('a message that waits in the queue counts as arrived too', async () => {
   });
   logged(pane.v, 'u', {
     type: 'user',
-    uuid: pane.v.session.unsent.uuid,
+    uuid: unsent(pane.v.session).uuid,
     text: 'next: the docs',
   });
   assert.equal(pane.v.session.state.queue.length, 2);

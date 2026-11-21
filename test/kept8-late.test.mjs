@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { appKeeps } from './stubs/keeps.mjs';
-import { context, holdClock } from './stubs/pane.mjs';
+import { context, holdClock, unsent } from './stubs/pane.mjs';
 
 const clock = holdClock();
 const { turns, world } = await import('./robust5-world.mjs');
@@ -125,7 +125,7 @@ test('5X2: the files answer after the pane started without them and the box is s
     assert.equal(a.v.composer.text(), 'deploy it');
     assert.match(a.v.failed?.text ?? '', BACK);
     assert.equal(
-      a.v.session.unsent?.uuid,
+      unsent(a.v.session)?.uuid,
       'u1',
       'sent again it is the same message'
     );
@@ -177,7 +177,7 @@ test('5X2: the person has typed since: the box is left as it is, a line says a m
     await app.settled();
     assert.equal(a.v.composer.text(), 'deploy it');
     assert.match(a.v.failed?.text ?? '', BACK);
-    assert.equal(a.v.session.unsent?.uuid, 'u1');
+    assert.equal(unsent(a.v.session)?.uuid, 'u1');
     assert.equal(app.file(`draft-${SLOT}`), 'deploy it');
     assert.deepEqual(unsentIn(app), ['deploy it']);
     assert.equal(JSON.parse(app.file(`sending-${SLOT}`))[0].drafted, true);

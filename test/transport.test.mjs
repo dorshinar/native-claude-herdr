@@ -4,6 +4,7 @@ import './stubs/register.mjs';
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { unsent } from './stubs/pane.mjs';
 
 const { Session } = await import('../mod/transport.js');
 
@@ -135,7 +136,7 @@ test('a message whose send failed keeps its uuid when sent again unchanged', asy
   farSide({ status: {}, send: { ok: false, error: 'refused' } });
   const s = session();
   await assert.rejects(() => s.user({ text: 'hello' }));
-  const first = s.unsent.uuid;
+  const first = unsent(s).uuid;
   const seen = [];
   globalThis.__exec = async (_c, args) => {
     if (args.includes('-S') && !args.includes('--wait')) {
@@ -146,7 +147,7 @@ test('a message whose send failed keeps its uuid when sent again unchanged', asy
   };
   assert.equal(await s.user({ text: 'hello' }), first);
   assert.deepEqual(seen, [first]);
-  assert.equal(s.unsent, null);
+  assert.equal(unsent(s), null);
 });
 
 test('another message after a failed send is a new one: the daemon would drop it under the old uuid', async () => {
@@ -155,7 +156,7 @@ test('another message after a failed send is a new one: the daemon would drop it
     farSide({ status: {}, send: { ok: false, error: 'refused' } });
     const s = session();
     await assert.rejects(() => s.user(failed));
-    const first = s.unsent.uuid;
+    const first = unsent(s).uuid;
     farSide({ status: {}, send: { ok: true } });
     return (await s.user(then)) === first;
   };

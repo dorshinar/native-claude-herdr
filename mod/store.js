@@ -163,6 +163,18 @@ export function readBack(state) {
   return run.spawnedAt !== undefined || run.untrusted ? { id: null, whole: false } : null;
 }
 
+// Whether the log speaks of a message, by its name: it has a row, it waits behind a
+// turn, or the log gave it back and no box took it yet. The one place that says so, for
+// whoever holds a message and asks what became of it (transport.js `settle`, `ashore`).
+export function spoken(state, uuid) {
+  if (!uuid) return false;
+  return (
+    state.byId.has(`user:${uuid}`) ||
+    state.queue.some(q => q.uuid === uuid) ||
+    state.returned.some(r => r.uuid === uuid)
+  );
+}
+
 // Applies a block of log text (whole lines). Returns how many lines it took.
 export function applyLines(state, text) {
   let count = 0;

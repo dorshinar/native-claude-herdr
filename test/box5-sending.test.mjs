@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { outgoing, realPane } from './stubs/pane.mjs';
+import { outgoing, realPane, unsent } from './stubs/pane.mjs';
 import { click, ids, texts, theme } from './stubs/tree.mjs';
 
 const { apply } = await import('../mod/store.js');
@@ -330,5 +330,5 @@ test('a failed send tried again is one message: back in the box each time, no "N
   // The same words, sent again, are the same message: one name all along.
   const names = far.asked.filter(a => a.op === 'user').map(a => a.uuid);
   assert.equal(names.length, 3);
-  assert.deepEqual([...new Set(names)], [v.session.unsent.uuid]);
+  assert.deepEqual([...new Set(names)], [unsent(v.session).uuid]);
 });

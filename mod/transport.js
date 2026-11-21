@@ -6,7 +6,7 @@ import { createHash } from 'crypto';
 import * as fs from 'fs/promises';
 import { appHome, exec, hc, readTextFile } from 'herdr';
 
-import { apply, applyLines, createState, isBusy, notSent, readBack, reset, shownMode, takenBack } from './store.js';
+import { apply, applyLines, createState, isBusy, notSent, readBack, reset, shownMode, spoken, takenBack } from './store.js';
 
 export const MOD = 'my-claude'; // the mod's name: its folder in the app's home, its panes in the app's lists
 const POLL_S = 12; // how long one tail waits there for news
@@ -876,7 +876,10 @@ export function same(a, b) {
 //   answer  what the daemon answered to the send: 'waiting' | 'had' | 'none' (`why`:
 //           in words). Written by `hand` and `line`, nobody else.
 //   log     what the log says of it: null | 'shown' (it arrived) | { back, maybeRan }
-//           (Claude Code will not take it: it is given back). Written by `settle`.
+//           (Claude Code will not take it: it is given back) | 'adrift' (the log that
+//           showed it started over, and the new one has not said what its conversation
+//           holds: `loose` is what the old log's end gave back of it, for `ashore`).
+//           Written by `settle`.
 //   box     where its words are for the person: null (no box has to do with it: a
 //           command the pane sent for him) | false (they left a box: sent from it, or
 //           taken out of it again by him) | true (they are in this pane's box again).
@@ -897,6 +900,7 @@ class Out {
     this.answer = answer;
     this.why = null;
     this.log = log;
+    this.loose = null; // while `log` is 'adrift': what the end of the log before gave back of it (`settle`)
     this.box = box;
     this.sent = null; // the send under way: over with the uuid, or throws why not
     this.going = null; // …and the same, never throwing
@@ -915,6 +919,10 @@ class Out {
     return this.answer === 'none' && !this.log;
   }
 }
+
+// What the ledger says of a message the log gave back: by the row that says "Not sent"
+// (`delivery`), or by what the store gave to the box (`reason`).
+const givenBack = said => ({ back: said.delivery ?? said.reason ?? 'cancelled', maybeRan: Boolean(said.maybeRan) });
 
 // Calls to the far side, each under a deadline of its own. A call can be lost for good
 // (the app cancels a mod's pending calls when one of its panes closes, or the mod is
@@ -991,7 +999,6 @@ export class Session extends Deadlines {
     this.snapshotAt = 0; // when the past was last read: the log's start, a piece of it
     this.heardAt = 0; // when the log last brought something (its start, a piece of it)
     this.arrivals = []; // when pieces of the log arrived: how smooth the stream is
-    this.adrift = []; // messages that waited or were being sent when the log started over under this pane, until the new log has said what it holds (`cutLoose`, `ashore`)
     this.wake = null; // while the conversation sleeps: what ends the sleep (`untilWoken`)
     this.asking = false; // a conversation that sleeps is being asked about (`lookAgain`)
     // -- the daemon
@@ -1023,19 +1030,16 @@ export class Session extends Deadlines {
     );
   }
 
-  // The newest message whose send got no answer and of which the log says nothing.
-  get unsent() {
-    return [...this.sent.values()].findLast(m => m.open) ?? null;
-  }
-
   // A new entry of the ledger.
   enter(message) {
     const out = new Out(message);
     this.sent.set(out.uuid, out);
     // (The oldest the log has spoken of goes first: a uuid is sent again within the
-    // minute or never.)
+    // minute or never. Not one adrift: its words are on this ledger and nowhere else.)
     while (this.sent.size > 400) {
-      const old = [...this.sent.values()].find(m => m.log) ?? this.sent.values().next().value;
+      const held = [...this.sent.values()].filter(m => m.log !== 'adrift');
+      const old = held.find(m => m.log) ?? held[0];
+      if (!old) break;
       this.sent.delete(old.uuid);
     }
     return out;
@@ -1050,23 +1054,32 @@ export class Session extends Deadlines {
   // anyone asks what came back or arrived). The one writer of `log`. A message that
   // was shown can still be given back (it waited, and a Stop took it); one that was
   // given back stays so.
-  settle(anyway = false) {
+  // `loose`: the log starts over under the pane, and this is what its end gives back
+  // (`cutLoose`: uuid → what the store gave back). Each of those is adrift from here
+  // on, whatever the old log's rows say of it, until the new log speaks of it or
+  // `ashore` gives it back; the ledger holds it meanwhile, and nothing beside it.
+  settle(anyway = false, loose = null) {
     const s = this.state;
     const at = `${s.seq}|${s.rev}|${s.items.length}|${s.queue.length}|${s.returned.length}`;
-    if (at === this.settledAt && !anyway) return;
+    if (at === this.settledAt && !anyway && !loose) return;
     this.settledAt = at;
     let moved = false;
     for (const out of this.sent.values()) {
-      if (out.log && out.log !== 'shown') continue;
-      const row = s.byId.get(`user:${out.uuid}`);
-      const back = row && notSent(row) ? row : s.returned.find(r => r.uuid === out.uuid);
-      const says = back
-        ? { back: back.delivery ?? back.reason ?? 'cancelled', maybeRan: Boolean(back.maybeRan) }
-        : row || s.queue.some(q => q.uuid === out.uuid)
-          ? 'shown'
-          : out.log;
+      if (out.log?.back) continue;
+      const row = loose ? null : s.byId.get(`user:${out.uuid}`);
+      const back = loose ? null : row && notSent(row) ? row : s.returned.find(r => r.uuid === out.uuid);
+      const says = loose
+        ? loose.has(out.uuid)
+          ? 'adrift'
+          : out.log
+        : back
+          ? givenBack(back)
+          : spoken(s, out.uuid)
+            ? 'shown'
+            : out.log;
       if (says === out.log) continue;
       out.log = says;
+      out.loose = says === 'adrift' ? loose.get(out.uuid) : null;
       moved = true;
       // (Given back, and a box holds its words already (the pane before left them
       // there, or its send got no answer): the row that says "Not sent" above that box
@@ -1083,11 +1096,16 @@ export class Session extends Deadlines {
   // where the log shows it arrived, for as long as its copy stands in the box: the
   // pane after would have the copy with no name (it stayed there under a message that
   // had started, and a Stop's give-back landed the words a second time).
+  // And one that is adrift, wherever its words are: no log holds it, and until the new
+  // one has spoken this ledger is the only place it is in. (The pane after this one
+  // finds it as one that was on its way, or by its name where a box has the words.)
   unsettled() {
-    return [...this.sent.values()].filter(m =>
-      m.box === true
-        ? m.answer === 'none' && (!m.log || m.log === 'shown')
-        : !m.log && m.answer === 'waiting' && m.box === false
+    return [...this.sent.values()].filter(
+      m =>
+        m.log === 'adrift' ||
+        (m.box === true
+          ? m.answer === 'none' && (!m.log || m.log === 'shown')
+          : !m.log && m.answer === 'waiting' && m.box === false)
     );
   }
 
@@ -1942,20 +1960,38 @@ export class Session extends Deadlines {
   // held of the person's is in no log from here on: a message that waited behind a
   // turn, one still being sent. No word of the old daemon's end was read (that gives
   // them back: store.js `gone`), so the store is told as for a daemon found dead
-  // (`sleepUntilWoken`) and what it gives back is kept here, each with the conversation
-  // it was sent in (`of`), until the new log has said what it holds (`ashore`). (They
-  // went with the rows: the words were nowhere but ↑, and the ledger went on saying
-  // the message arrived.) Answers what the old log had given back by its own word and
-  // no box took yet: that stays given back.
+  // (`sleepUntilWoken`) and what it gives back is adrift on the ledger (`settle`), each
+  // with the conversation it was sent in (`of`) and its place among them (`nth`), until
+  // the new log has said what it holds (`ashore`). (They went with the rows: the words
+  // were nowhere but ↑, and the ledger went on saying the message arrived.) One this
+  // pane did not send is on its ledger from here on, as in `takeReturned`: it is this
+  // pane's to keep too. The ledger is the only holder, and the keeper is told (`settle`):
+  // held in a list beside it, the file beside the draft never had the words, and a save
+  // of the mod or a quit of the app before the new log had spoken lost them.
+  // Answers what is given back at once: what the old log had given back by its own
+  // word and no box took yet, and what the ledger does not take (given back under that
+  // name before).
   cutLoose() {
     const s = this.state;
     const given = new Set(s.returned);
     const of = s.session.id;
     apply(s, { k: 'b', t: Date.now(), d: { type: 'bridge_exit' } });
     const back = s.returned.splice(0);
-    this.adrift.push(...back.filter(r => !given.has(r)).map(r => ({ ...r, of })));
-    if (this.adrift.length > 20) this.adrift.splice(0, this.adrift.length - 20);
-    return back.filter(r => given.has(r));
+    const loose = new Map();
+    for (const r of back) {
+      if (given.has(r) || !r.uuid) continue;
+      if (!this.sent.has(r.uuid))
+        this.enter({
+          uuid: r.uuid,
+          text: r.text,
+          images: (r.images ?? []).map(img => img.path),
+          files: r.files,
+          answer: 'had',
+        });
+      loose.set(r.uuid, { ...r, of, nth: loose.size });
+    }
+    if (loose.size) this.settle(true, loose);
+    return back.filter(r => !loose.has(r.uuid) || this.sent.get(r.uuid)?.log !== 'adrift');
   }
 
   // What a log that started over left adrift (`cutLoose`), looked at after each read
@@ -1969,16 +2005,20 @@ export class Session extends Deadlines {
   // "May have run" is the store's word where nobody saw the old Claude Code end, and
   // stays only where the new log could not show the message had it run: it reads back
   // another conversation, or not all of this one, or nothing.
+  // (Writes nothing on the ledger: `settle`, called next, reads what the log says now,
+  // of one the new log speaks of and of one given back here alike.)
   ashore(last = false) {
-    if (!this.adrift.length) return false;
+    const adrift = [...this.sent.values()].filter(m => m.log === 'adrift');
+    if (!adrift.length) return false;
     const s = this.state;
-    const spoken = m =>
-      s.byId.has(`user:${m.uuid}`) || s.queue.some(q => q.uuid === m.uuid) || s.returned.some(r => r.uuid === m.uuid);
-    this.adrift = this.adrift.filter(m => !spoken(m));
     const read = this.behind ? null : readBack(s);
     if (!read && !last) return false;
-    for (const { of, ...m } of this.adrift.splice(0))
+    // (In the order the old log's end gave them back: the order typed.)
+    for (const out of adrift.sort((a, b) => a.loose.nth - b.loose.nth)) {
+      if (spoken(s, out.uuid)) continue;
+      const { of, nth, ...m } = out.loose;
       s.returned.push({ ...m, maybeRan: m.maybeRan && !(read?.whole && read.id === of) });
+    }
     return true;
   }
 
@@ -2160,7 +2200,7 @@ export class Session extends Deadlines {
           images: (r.images ?? []).map(img => img.path),
           files: r.files,
           answer: 'had',
-          log: { back: r.reason ?? 'cancelled', maybeRan: Boolean(r.maybeRan) },
+          log: givenBack(r),
         });
     return whole;
   }
@@ -2170,6 +2210,10 @@ export class Session extends Deadlines {
   // sent again as they stand they are the same message (`sendsAs`), until the log
   // speaks of it. `line`: it was a "!" line; `shown`: the log had shown it by the time
   // that pane closed, and what stands in the box is its copy.
+  // One that was adrift when that pane closed comes the same way, as one on its way:
+  // this pane reads the log anew from its start and knows no more of it than that. Its
+  // words stand in the box once, under its name; the log shows it (the new log's
+  // history has it, or Claude Code took it since): `gotThrough`, and the copy goes.
   found({ uuid, text, images, files, attached, line = false, shown = false }) {
     if (!uuid || this.sent.has(uuid)) return;
     this.enter({ uuid, text, images, files, attached, line, answer: 'none', box: true, log: shown ? 'shown' : null });

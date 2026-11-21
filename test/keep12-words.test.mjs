@@ -18,6 +18,7 @@ import {
   realPane,
   settled,
   storage,
+  unsent,
 } from './stubs/pane.mjs';
 
 const { appHome } = await import('herdr');
@@ -132,7 +133,7 @@ test('the pane that opens after the app ended with a "no" out has the words in i
     /^Back in the box: the pane closed while these words were your answer/
   );
   assert.equal(
-    next.v.session.unsent,
+    unsent(next.v.session),
     null,
     'no message to send again under its old name'
   );

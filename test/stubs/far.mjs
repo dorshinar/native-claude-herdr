@@ -5,9 +5,11 @@
 //     ENDED: none came because Claude Code ended, said at once; REFUSED(text, code): an
 //     error answer)
 //   bridge: { <verb>: answer | (args) => answer | Error }  `bridge.py <verb> …`
-//     (`ensure`: what a start answers; without one, "it runs already")
-//   daemon: 'live' | 'dead' (no process: a send says so) | 'starting' (what `ensure` makes
-//     of a dead one: only a send that waits for the socket, --wait-sock, reaches it)
+//     (`ensure`: what a start answers; without one, "it runs already", or how to start
+//     one where the daemon is dead)
+//   daemon: 'live' | 'dead' (no process: a send says so) | 'starting' (what an `ensure`
+//     that answers with a start makes of a dead one: only a send that waits for the
+//     socket, --wait-sock, reaches it)
 //   Every entry of `asked` and `tails` keeps the machine the call ran on (`on`), when it
 //   is not this computer; a verb the bridge does not have exits 2.
 //   ops: { <op>: reply | (cmd) => reply | LOST }            the daemon's own commands
@@ -29,6 +31,14 @@ export const ENDED = Symbol('ended');
 export const REFUSED = (error, code) => ({ refused: error, code });
 // A call the app dropped: it never answers (the session's own deadline ends it).
 export const LOST = Symbol('lost');
+
+// What `ensure` answers where no daemon is there: how the pane is to start one.
+const START = {
+  start: { argv: ['python3', 'bridge_abc.py', 'serve', 't'] },
+  name: 'mc-t',
+  cwd: '/w',
+  meta: {},
+};
 
 // What one read of the log answers: [header, body] for the lines from byte `from` on.
 // `more`: what else the header says (alive: false, rewound: true, g: the log's generation).
@@ -202,8 +212,17 @@ export function farSide({
     const verb = args[4];
     far.asked.push({ to: 'bridge', verb, args: args.slice(5), ...where });
     if (verb === 'ensure') {
-      if (far.daemon === 'dead') far.daemon = 'starting';
-      return out(answer(bridge, 'ensure', args.slice(5)) ?? { started: false, meta: {} });
+      // Without an answer of the test's own: how to start one where none is there, "it
+      // runs already" where one is.
+      const said =
+        answer(bridge, 'ensure', args.slice(5)) ??
+        (far.daemon === 'dead' ? START : { started: false, meta: {} });
+      // A daemon is on its way only where the answer says how to start one (the pane
+      // then starts it). Any other answer starts nothing: one that sleeps stays dead,
+      // and a send to it says so. (Every `ensure` made a dead daemon a starting one,
+      // whatever was answered: a message "reached" a daemon nobody had started.)
+      if (far.daemon === 'dead' && said?.start) far.daemon = 'starting';
+      return out(said);
     }
     const said =
       answer(bridge, verb, args.slice(5)) ??

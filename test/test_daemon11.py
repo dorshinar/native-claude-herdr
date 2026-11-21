@@ -7,7 +7,6 @@ import json
 import os
 import signal
 import socket
-import subprocess
 import sys
 import tempfile
 import threading
@@ -101,9 +100,13 @@ class APidThatIsNotTheDaemon(unittest.TestCase):
         victim = self.a_process("something", "else")
         self.a_stale_slot("d11d5a", victim.pid)
         self.assertEqual(bridge.daemon_pid("d11d5a"), victim.pid)  # believed, while the slot is held
-        reply = tb.said(bridge.cmd_ensure, "d11d5a", {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")})
-        with self.assertRaises(subprocess.TimeoutExpired):
-            victim.wait(0.3)
+        # What it is told is taken where it is said (a look whether a process is there is
+        # signal 0, and goes through): 0.3 s of waiting for the process to end proved
+        # "not told" only on a machine quick enough to end it in that time.
+        told, kill = [], os.kill
+        with mock.patch.object(bridge.os, "kill", lambda pid, sig: kill(pid, sig) if sig == 0 else told.append((pid, sig))):
+            reply = tb.said(bridge.cmd_ensure, "d11d5a", {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")})
+        self.assertEqual((told, victim.poll()), ([], None))
         # The slot is held by a daemon that has not written its number yet: it is starting.
         self.assertEqual(reply, {"started": False, "starting": True, "meta": {"state": "idle", "session_id": "S"}})
 

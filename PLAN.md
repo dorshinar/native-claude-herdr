@@ -166,7 +166,7 @@ ledger's) and marks21 (`mod/boxmarks.js`: one mover for the box's places) merged
 the wait for the settings layer's answer went (Claude Code reads its input in order)
 and Claude Code is asked at every start whether it holds the rule; the tests lens:
 319 breaks, 88 uncaught, tests22a and tests22b for them (one defect their tests found:
-a cut copy took another message's red line off: `redKept`). Pass 12
+a cut copy took another message's red line off: `redKept`, now inside `spliced`). Pass 12
 (`tools/reviews/pass12.md`, base `48210f3`) is under way. Highs per
 pass: 8, 5, 5, 2 (+1 structural), 2 (+2), 3 (+1), 1. The Mac's live app has the build of
 22:59 on the 19th (commit e282bf2, the eleventh install); everything since waits for

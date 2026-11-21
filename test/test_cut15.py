@@ -200,6 +200,18 @@ class ACutWrittenWithoutItsMark(Rewound):
         after = self.the_next_daemon(d)
         self.assertEqual((cut_of(after), keys(after), errors(after)), ((self.sid, None, False), [], []))
 
+    def test_a_cut_made_where_the_file_is_not_found_is_marked_with_nothing(self):
+        # (No "Go back" of the pane's gets here: it looks the message up in the file
+        # first. `cut_at` marks all the same, and with nothing where there is no file.)
+        d = self.rewound("c15c5")
+        d.cut_at("u1", self.sid + "-that-nobody-has")
+        self.assertEqual((kept(d), "at_end" in d.opts, in_the_slots_file(d)), (("u1", None), True, {"at": "a1", "at_end": "a2"}))
+        d.save()
+        self.assertEqual(in_the_slots_file(d), {"at": "u1", "at_end": None})
+        # The start that looks: this conversation's file ends somewhere, so it moved.
+        self.assertTrue(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"])
+        self.assertEqual((cut_of(d), keys(d), errors(d)), ((self.sid, None, False), [], []))
+
 
 class WhatADaemonWasRefusedAndAStatusDoesNotKnow(Rewound):
     """The two rules for "Claude Code has the cut's entry" before 8H4: the daemon's own

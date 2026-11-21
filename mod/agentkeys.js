@@ -83,11 +83,19 @@ export class Handover {
   // own name goes by its own stand-in alone, and one that does not leaves alone what
   // stands for a pane another copy knows for its own. (A copy that has just let go of
   // the other's pane, agent.js `misplaced`, has no address for a moment: it took the
-  // other pane's stand-in for its own, and the keyboard into its own box.)
+  // other pane's stand-in for its own, and the keyboard into its own box.) Nor does one
+  // that knows no name answer for the stand-in it holds, where that stands for a pane
+  // another copy knows for its own and has not taken yet (it may not look for minutes,
+  // or this copy is at work and was not made to let go: agent.js `reclaim`): the
+  // keyboard went to that pane and was taken here, in the other.
   standsFor(terminal) {
     const agent = this.agent;
     if (!terminal) return null;
-    if (agent.address) return terminal === agent.address ? agent.paneId : null;
+    if (agent.address) {
+      if (terminal !== agent.address) return null;
+      const pane = agent.paneId;
+      return !agent.own && agent.anothersOwn(pane) ? null : pane;
+    }
     if (!agent.wanted) return null;
     const pane =
       agent.leftovers().find(s => s.address === terminal)?.pane ?? null;

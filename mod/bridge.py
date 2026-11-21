@@ -3773,6 +3773,18 @@ def signal_group(pid, sig):
         pass
 
 
+def group_there(group):
+    """Whether a process group still has a process in it. (One that may not be told
+    anything is there all the same.)"""
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
 def apart(argv, cwd, env, limit, running=None):
     """Runs a command of the person's in a process group of its own, for `limit` seconds
     at most: what it wrote (stdout, stderr), how it ended, whether it was stopped, and,
@@ -4077,6 +4089,9 @@ class Daemon:
         self.shells = set()  # the threads that run a "!" command of the person right now
         self.shell_procs = set()  # …the shell of each
         self.shells_left = []  # (group, reader) of each "!" command whose shell is over and whose output something still holds
+        self.left_lock = threading.Lock()  # held while that list is made anew: two "!" lines may end at the same moment
+        self.undenied = None  # what the pane is told where Claude Code is started without the daemon's denial (see with_denial)
+        self.said_undenied = set()  # …and what of that it was told already
         self.listing = threading.Lock()  # held while the folder's files are listed anew after a turn (see renew_files)
         self.last_said = None  # the uuid of the conversation's last message that the log has
         # What changed about the folder since a turn last began ("moved", "dirs"): the
@@ -6038,9 +6053,22 @@ class Daemon:
         Started in the daemon's own group, they ended with its terminal."""
         for proc in list(self.shell_procs):
             signal_group(proc.pid, signal.SIGTERM)
-        for group, reader in self.shells_left:
+        self.tend_left()
+        with self.left_lock:
+            left = list(self.shells_left)
+        for group, reader in left:
             if reader.is_alive():
                 signal_group(group, signal.SIGTERM)
+
+    def tend_left(self):
+        """Forgets each group a "!" line left behind once nothing is in it, or nothing
+        holds the line's output any more. Looked at by the main loop, once a second:
+        what holds the output may have left the group (`!setsid server &`), and a group
+        with nobody in it gives its number back. Kept until the daemon's end, the
+        signal of that end went to whichever group of the person had the number by
+        then."""
+        with self.left_lock:
+            self.shells_left = [(group, reader) for group, reader in self.shells_left if reader.is_alive() and group_there(group)]
 
     def shell(self, cmd, command, uid, out_uuid):
         self.log.append("u", {"type": "bash", "uuid": uid, "out": out_uuid, "command": command})
@@ -6056,7 +6084,8 @@ class Daemon:
                 stderr += "\n(stopped after %ss)" % int(cmd.get("timeout") or 120)
                 code = 124
             elif left:
-                self.shells_left = [one for one in self.shells_left if one[1].is_alive()] + [left]
+                with self.left_lock:
+                    self.shells_left = [one for one in self.shells_left if one[1].is_alive()] + [left]
         except Exception as e:
             stdout, stderr, code = "", str(e), 127
         stdout = shrink(stdout, None, 30000)
@@ -6668,6 +6697,7 @@ class Daemon:
                 break
             if self.adopts:
                 self.reap()
+            self.tend_left()
             self.tend_log()
             quiet = self.unread_for(time.time())
             if should_reap(quiet, self.state, self.pending, self.background, self.wakes.scheduled, self.detached_at):

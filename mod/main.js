@@ -1658,6 +1658,7 @@ export default class MyClaude extends View {
     if (r?.what !== 'rewind' || !r.uuid || r.busy) return;
     r.busy = what;
     cx.notify();
+    const row = this.session.state.byId.get(`user:${r.uuid}`) ?? null;
     await this.attempt('Could not rewind', async () => {
       const reply = await this.session.send(
         {
@@ -1701,8 +1702,9 @@ export default class MyClaude extends View {
         const whole = typeof reply?.text === 'string';
         const back = whole ? reply.text : r.text;
         if (!this.composer.text().trim()) {
-          // (As a message, whatever it begins with: composer.js `asMessage`.)
-          this.composer.setText(this.composer.asMessage(back), cx);
+          // (As a message, whatever it begins with: composer.js `asMessage`. A command
+          // the pane sent for Claude Code to carry out, as it was typed: `asSent`.)
+          this.composer.setText(this.composer.asSent(back, row), cx);
           const lacks = whole ? 0 : cutOut(back);
           if (lacks)
             notes.push([notWhole(lacks), () => cutOut(this.composer.said()) > 0]);

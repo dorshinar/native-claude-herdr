@@ -95,6 +95,10 @@ export const NAME_MARKS = '\\u3002\\u3001\\uff1f\\uff01';
 // An "@" where Claude Code begins a name: after a blank, or after one of four marks.
 // (Both from the one list: a blank missing from this one alone would be a second file.)
 const BEGINS = new RegExp(`[${BLANKS}${NAME_MARKS}]@`);
+// An "@agent-name" where Claude Code's scan for agents finds one: it reads the message
+// whole, not word by word, so after a mark it finds one inside a word and between
+// quotation marks ("@notes！@agent-x" is the file, and the agent "x").
+const AGENT = new RegExp(`[${BLANKS}${NAME_MARKS}]@agent-[0-9A-Za-z_:.@-]`);
 
 // Why a file's name cannot be written into a message as a mention that Claude Code reads
 // as that file and nothing else ("a … in its name"), or null when it can. Claude Code
@@ -108,7 +112,8 @@ const BEGINS = new RegExp(`[${BLANKS}${NAME_MARKS}]@`);
 // The one rule for the "@" list, a dropped file and the daemon (bridge.py `unnamed`: both
 // are fed the same names in test/mention11-names.test.mjs).
 // And a name that ends in " (agent)" is one of its agents to Claude Code, written as it
-// writes them itself (`@"name (agent)"`): no file is read.
+// writes them itself (`@"name (agent)"`): no file is read. One with "@agent-…" after a
+// mark names the file and an agent besides (`AGENT`).
 export function unnamed(name) {
   if (name.includes('"')) return 'a " in its name';
   if (name.includes('#')) return 'a "#" in its name';
@@ -116,6 +121,7 @@ export function unnamed(name) {
     return 'a blank at an end of its name';
   if (BLANK.test(name) && BEGINS.test(name)) return 'a blank and an "@" in its name';
   if (name.endsWith(' (agent)')) return 'a name that ends in " (agent)"';
+  if (AGENT.test(name)) return 'an "@agent-" after 。、？ or ！ in its name';
   return null;
 }
 
@@ -126,24 +132,27 @@ export function unnamed(name) {
 // In quotes too when it holds a ":": bare, "server:uri" is also a resource of an MCP
 // server to Claude Code, read beside the file. (Not one of the session's agents, which
 // the list offers as "agent-<name>": that is read as an agent bare, and a plugin's has
-// a ":" in its name.)
+// a ":" in its name.) `agents`: those rows of the list, where the caller has them: a
+// file named "agent-x:y" that is none of them goes in quotes like any other (bare it is
+// the file, and the resource "y" of an MCP server named "agent-x").
 // A folder named "~" (the list's names are the conversation's folder's own) is written
 // from that folder, "./~/…": "@~/…" is the home folder to Claude Code.
-export function mention(name) {
+export function mention(name, { agents = null } = {}) {
   if (unnamed(name)) return null;
   const path = name === '~' || name.startsWith('~/') ? `./${name}` : name;
+  const agent = agents ? agents.includes(path) : path.startsWith('agent-');
   const quoted =
     BLANK.test(path) ||
     !/[0-9A-Za-z_]\/?$/.test(path) ||
-    (path.includes(':') && !path.startsWith('agent-'));
+    (path.includes(':') && !agent);
   return quoted ? `@"${path}"` : `@${path}`;
 }
 
 // The text with that mention completed to `path`, and where the cursor goes. A folder
 // written bare gets no space after it: one goes deeper by typing on. A name that cannot
-// be a mention changes nothing (the list leaves such names out).
-export function applyMention(text, token, cursor, path) {
-  const named = mention(path);
+// be a mention changes nothing (the list leaves such names out). `agents`: see `mention`.
+export function applyMention(text, token, cursor, path, agents = null) {
+  const named = mention(path, { agents });
   if (named === null) return { text, cursor };
   const insert = named.endsWith('/') ? named : `${named} `;
   const after = text.slice(cursor);
@@ -489,16 +498,22 @@ export function deadTokens(text, pastes) {
 
 // How `now` differs from `before`: what both begin with (`head` characters) and end with
 // (`tail`), and what stands between those in each (`removed`, `inserted`).
-export function changedSpan(before, now) {
+// A text put in or taken out that begins as what follows it does, or ends as what stands
+// before it, can be read in more than one way ("[b]" out of "[a][b]": the beginning is
+// "[" and the end "b]", or the end is all of what is left). The beginning is taken as
+// long as it goes, and the end has the rest; `fromEnd`: the end first.
+export function changedSpan(before, now, fromEnd = false) {
   const most = Math.min(before.length, now.length);
-  let head = 0;
-  while (head < most && before[head] === now[head]) head += 1;
-  let tail = 0;
-  while (
-    tail < most - head &&
-    before[before.length - 1 - tail] === now[now.length - 1 - tail]
-  )
-    tail += 1;
+  const same = (n, at) => {
+    let i = 0;
+    while (i < most - n && before[at(before, i)] === now[at(now, i)]) i += 1;
+    return i;
+  };
+  const front = (_text, i) => i;
+  const back = (text, i) => text.length - 1 - i;
+  const first = fromEnd ? 0 : same(0, front);
+  const tail = same(first, back);
+  const head = fromEnd ? same(tail, front) : first;
   return {
     head,
     tail,

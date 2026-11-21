@@ -16,7 +16,7 @@ import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { attached, fileOf } from './stubs/mentions.mjs';
+import { agents, attached, fileOf } from './stubs/mentions.mjs';
 import { realPane } from './stubs/pane.mjs';
 import { texts } from './stubs/tree.mjs';
 
@@ -77,6 +77,14 @@ const folder = name => (name.length > 1 ? name.replace(/\/$/, '') : name);
 const listed = name => (name === '~' || name.startsWith('~/') ? `./${name}` : name);
 const read = text => [...new Set(attached(text).map(fileOf).map(folder))];
 
+// 8S2: why a name with "@agent-…" after one of the four marks is not written.
+const AGENT = 'an "@agent-" after 。、？ or ！ in its name';
+// The agents a text names (stubs/mentions.mjs), but for the one a name is itself: the
+// "@" list offers the session's agents as "agent-<name>", written bare to be read so.
+const others = (text, name) => {
+  const own = /^agent-[\w:.@-]+/.exec(name)?.[0];
+  return agents(text).filter(one => one !== own);
+};
 // Names that read as two files however they are written, a harmless stand-in for the
 // second (the lens's own shapes), and one whose blank Python's \s does not know.
 const TWO = [
@@ -168,6 +176,19 @@ test("6S1 one rule, twice: the pane and the daemon say the same of every name, a
     ['notes (agent).md', '@"notes (agent).md"', null],
     ['/w/a:b.txt', '@"/w/a:b.txt"', null],
     ['agent-reviewer', '@agent-reviewer', null],
+    // 8S2: Claude Code's scan for agents finds "@agent-…" after a mark inside a word,
+    // and between quotation marks: the file and an agent. (After a blank: said above.)
+    ['notes！@agent-x', null, AGENT],
+    ['docs/a。@agent-reviewer.md', null, AGENT],
+    ['x、@agent-:y', null, AGENT],
+    ['a？@agent-.', null, AGENT],
+    ['agent-a！@agent-b', null, AGENT],
+    ['a b @agent-x', null, 'a blank and an "@" in its name'],
+    ['notes！@agent-', '@"notes！@agent-"', null], // no name after it: no agent
+    ['notes！@agent-é', '@"notes！@agent-é"', null],
+    ['notes！@agent', '@notes！@agent', null],
+    ['notes@agent-x', '@notes@agent-x', null], // an "@" inside a word begins nothing
+    ['notes！agent-x', '@notes！agent-x', null],
   ];
   const names = CASES.map(([name]) => name);
   const far = daemon({ names });
@@ -198,6 +219,29 @@ test("6S1 one rule, twice: the pane and the daemon say the same of every name, a
   assert.deepEqual(far.blanks, blanks);
 });
 
+test('8S2 a name with "@agent-…" after a mark names an agent too: not written by the "@" list, left out by the daemon with the reason', () => {
+  const BAD = ['notes！@agent-x', '/w/docs/a。@agent-reviewer.md', '/w/x、@agent-a:b'];
+  // (The stand-in reads it as Claude Code does: the file, and the agent.)
+  assert.deepEqual(read('look at @notes！@agent-x '), ['notes！@agent-x']);
+  assert.deepEqual(agents('look at @notes！@agent-x '), ['agent-x']);
+  assert.deepEqual(agents('@"my notes！@agent-x"'), ['agent-x'], 'between quotation marks too');
+  for (const name of BAD) {
+    assert.equal(picked(name), 'look at @', 'the box stays as it was');
+    assert.equal(input.unnamed(name), AGENT);
+  }
+  const { frames } = daemon({
+    frames: BAD.map(name => ['look', ['/w/a.txt', name]]),
+  });
+  frames.forEach((frame, n) => {
+    assert.equal(frame.text, 'look\n\n@/w/a.txt', JSON.stringify(BAD[n]));
+    assert.deepEqual(frame.told, [`Not attached: ${BAD[n]} has ${AGENT}. Rename it first.`]);
+    assert.deepEqual(agents(frame.text), []);
+  });
+  // Among the random names below there are such ones: the run can fail for them.
+  const met = names(COUNT, 11).filter(name => input.unnamed(name) === AGENT);
+  assert.ok(met.length >= 20, `${met.length} of ${COUNT}`);
+});
+
 // Random names of the characters that matter, by a seed: the same names every run.
 // MC_MENTION_FUZZ=1000000 for more (then run this file alone, with a longer time limit).
 const COUNT = Number(process.env.MC_MENTION_FUZZ) || 20000;
@@ -216,6 +260,10 @@ const ALPHABET = [
   '！',
   'é',
   '日',
+  // (8S2: pieces, so that an agent's name after a mark comes up often enough.)
+  'agent-',
+  '@agent-',
+  '！@agent-x',
 ];
 function names(count, seed) {
   let a = seed;
@@ -249,6 +297,11 @@ test(`6S1 ${COUNT} random names through the "@" list and through the daemon's me
         );
       if (!input.unnamed(name))
         assert.equal(got.length, 1, JSON.stringify(name));
+      assert.deepEqual(
+        others(picked(name, after), name),
+        [],
+        `the "@" list wrote ${JSON.stringify(picked(name, after))}: an agent too`
+      );
     }
     written += input.unnamed(name) ? 0 : 1;
   }
@@ -282,6 +335,11 @@ test(`6S1 ${COUNT} random names through the "@" list and through the daemon's me
     assert.equal(
       frames[n].told.length,
       files.length - files.filter(name => !input.unnamed(name)).length
+    );
+    assert.deepEqual(
+      files.reduce((left, name) => left.filter(one => others(one, name).length), agents(frames[n].text).map(one => `@${one}`)),
+      [],
+      `the daemon wrote ${JSON.stringify(frames[n].text)}: an agent too`
     );
   });
 });

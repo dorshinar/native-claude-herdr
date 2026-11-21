@@ -21,6 +21,8 @@ import {
   keyedOn,
   keysOn,
   runsHere,
+  runsTyped,
+  saidHere,
   terminalOnly,
 } from './commands.js';
 import { promptsWith } from './find.js';
@@ -91,6 +93,11 @@ function notListed(names) {
   if (whys.length > 1) return `${names.length} not listed (names Claude Code would misread)`;
   return `${names.length} not listed: ${names.length === 1 ? 'it' : 'each'} has ${whys[0]}`;
 }
+// Whether a message of the conversation is a command of the pane's that the pane sent
+// as it was typed (main.js `say`: "/rename new name"), and no words for Claude: such a
+// text with no file (commands.js `saidHere`). `m`: { text, images, files }.
+const attached = m => Boolean(m.images?.length || m.files?.length);
+const commandSaid = m => !attached(m) && saidHere(m.text);
 const FOLDERS = 1000; // the folders one listing of a folder brings; with that many it may hold more
 const FOLDERS_MS = 60000; // how long such a listing is believed
 const DATA = `data/${MOD}`; // in the app's home: pictures pasted or dropped
@@ -432,13 +439,22 @@ export class Composer {
   // stay. Those that begin as a shell line or one of the pane's commands does were not
   // typed so (they stood in the box as a paste's token), and Enter on them written out
   // ran every line of a pasted log. They go in as such a token.
+  // (Begin so as Enter reads the box, `runsTyped`: words typed with a blank before their
+  // "!" went as words, and would again: shown as they are.)
   // `was`: the words as the box showed them, where they are known (a kept draft, what
   // was typed): what began so there was typed so, and is shown as it was.
   // `files`: they come back with a file of their own, and with one Enter sends words
   // whatever they begin with: shown as they are.
   asMessage(text, was = null, files = false) {
-    if (files || !runsHere(text) || (was && runsHere(was))) return text;
+    if (files || !runsTyped(text) || (was && runsTyped(was))) return text;
     return this.fold(text);
+  }
+
+  // The words of a message of the conversation that "Go back" brings to the box (main.js
+  // `doRewind`): a message again, unless its row says that it was a command the pane
+  // sent as typed (`commandSaid`). `row`: null where the pane has none for it.
+  asSent(text, row) {
+    return row && commandSaid({ ...row, text }) ? text : this.asMessage(text);
   }
 
   // A text is folded out of the box under the next number: its token, which stands in
@@ -483,9 +499,19 @@ export class Composer {
     const tokens = pasteTokens(now);
     // (No paste and no token: every plain key.)
     if (!this.pastes.size && !tokens.length) return now;
-    const { head, tail, removed, inserted } = changedSpan(before, now);
-    // Whether a token stands wholly in what the change left as it was.
-    const stays = t => t.end <= head || t.at >= now.length - tail;
+    const front = changedSpan(before, now);
+    const { removed, inserted } = front;
+    // Whether a token stands wholly in what the change left as it was. The change is read
+    // from both ends: what was put in or taken out often begins as the text after it does
+    // (every token with "[Pasted text #"; a "[" typed before one), and read from the front
+    // alone the beginning the two texts share ran into that next token, whose paste was
+    // then deleted. One of the box's own stays when either reading leaves it whole; one
+    // that came with the change (`came`) is whole in neither, or in one only: where the
+    // same token stands in the box already, as words, one reading has it for the old one.
+    const readings = [front, changedSpan(before, now, true)];
+    const whole = t => r => t.end <= r.head || t.at >= now.length - r.tail;
+    const stays = t => readings.some(whole(t));
+    const came = t => !readings.every(whole(t));
     let saved = fresh.size > 0;
     if (own && limbo && inserted === limbo.removed && Date.now() - limbo.at < LIMBO_MS)
       for (const [n, whole] of limbo.pastes) {
@@ -500,7 +526,7 @@ export class Composer {
     const twice = []; // the box's own tokens that stand beside one like them: [{ n, at, end }]
     for (const [n, whole] of [...this.pastes]) {
       const all = tokens.filter(t => t.token === tokenOf(n, whole));
-      const mine = all.find(t => stays(t) !== fresh.has(n));
+      const mine = all.find(fresh.has(n) ? came : stays);
       if (!mine) {
         gone.set(n, whole);
         this.pastes.delete(n);
@@ -626,6 +652,18 @@ export class Composer {
     this.place(held, cx, shifted(text, held, cursor));
   }
 
+  // Words that come back into the box by themselves (a message a Stop gave back, one
+  // that was not sent, a card's answer that did not get through) go above what the box
+  // holds, on lines of their own. That may be a draft the person is typing in at this
+  // very moment: the cursor stays where it is in those words of his (set with none, it
+  // went to the text's end, and the next key with it). In an empty box: at the end.
+  putAbove(text, cx) {
+    const had = this.text();
+    if (!had) return this.setText(text, cx);
+    const at = Math.min(this.input.selected_range()?.start ?? had.length, had.length);
+    this.setText(`${text}\n${had}`, cx, text.length + 1 + at);
+  }
+
   // The box's text and cursor, set: no count of the pastes (its callers have made it).
   place(text, cx, cursor) {
     this.typed = [text, text];
@@ -658,6 +696,19 @@ export class Composer {
     this.input.set_selected_range(range);
     this.input.replace(text);
     this.changed(cx);
+  }
+
+  // Whether Enter on a text would run a command with what follows its name as that
+  // command's words: one of the pane's (with blanks before its "/" too: `submitText`),
+  // or one Claude Code has said it knows, by its name or another name of it. Asked
+  // before Claude's own text goes into the box (quote.js); a name that is still being
+  // typed is `modeOf`'s to say. Words that begin with "/" and name neither are words.
+  commandIn(text) {
+    const name = commandOf(text)?.name;
+    if (!name) return false;
+    if (commandNamed(name)) return true;
+    const known = this.session.state.commands ?? [];
+    return text.startsWith('/') && known.some(c => c.name === name || (c.aliases ?? []).includes(name));
   }
 
   // The commands a "/" lists: Claude Code's own (as the live session reports them), then the pane's.
@@ -837,9 +888,15 @@ export class Composer {
     }
     const token = mentionAt(text, cursor);
     if (!token) return;
-    const next = applyMention(text, token, cursor, path);
+    const next = applyMention(text, token, cursor, path, this.agentRows());
     this.setText(next.text, cx, next.cursor);
     this.input.focus();
+  }
+
+  // The session's agents as the "@" list offers them (`searchFiles`): what is written
+  // bare with a ":" in it (input.js `mention`).
+  agentRows() {
+    return (this.session.state.session.agents ?? []).map(name => `agent-${name}`);
   }
 
   complete(command, cx) {
@@ -948,13 +1005,14 @@ export class Composer {
   // one again, whatever it begins with (`asMessage`): a pasted log that began with "!"
   // came back written out, as a shell line, and Enter ran its lines. What it was is known
   // of what this pane sent (`sent`, `words`) and of the conversation's own lines (a "!"
-  // line's row says `bash`), in the order `earlier` has them; the folder's history is
-  // Claude Code's terminal's, where what begins so was typed so.
+  // line's row says `bash`; a command the pane sent for Claude Code to carry out is one
+  // by its shape, `commandSaid`), in the order `earlier` has them; the folder's history
+  // is Claude Code's terminal's, where what begins so was typed so.
   recalled(text) {
     const words = this.sent.includes(text)
       ? this.words.has(text)
       : this.session.state.items.some(
-          row => row.kind === 'user' && row.text === text && !row.bash
+          row => row.kind === 'user' && row.text === text && !row.bash && !commandSaid(row)
         );
     return words ? this.asMessage(text) : text;
   }
@@ -1351,7 +1409,7 @@ export class Composer {
       const items = this.fileLists.get(key);
       const m = items?.length ? this.listed('file', key, items, 0) : null;
       if (m) {
-        const next = applyMention(before, token, at, items[m.pick]);
+        const next = applyMention(before, token, at, items[m.pick], this.agentRows());
         this.setText(next.text, cx, next.cursor);
         return;
       }
@@ -1519,7 +1577,7 @@ export class Composer {
       this.files = [...files, ...this.files];
       this.numberPast([text]);
       const back = this.asMessage(text, typed, files.length > 0);
-      this.setText(this.text() ? `${back}\n${this.text()}` : back, cx);
+      this.putAbove(back, cx);
       // The draft at once, not at the clock's next second: nothing else holds the words.
       this.draftDirty = true;
       this.saveDraft();
@@ -1565,8 +1623,7 @@ export class Composer {
       this.pastes.set(n, whole);
       this.fresh.add(n); // (its token comes with the text below, and it is kept with it)
     }
-    const now = this.text();
-    this.setText(now ? `${text}\n${now}` : text, cx);
+    this.putAbove(text, cx);
     this.draftDirty = true;
     this.saveDraft();
   }
@@ -1582,17 +1639,21 @@ export class Composer {
     // go by the log's numbers, and those start over with every daemon.
     const back = this.session.takeReturned();
     if (!back.length) return;
-    const texts = back.map(r => r.text).filter(Boolean);
+    // A command of the pane's that Claude Code carries out went to it as a message
+    // (main.js `say`: "/rename new name") and waited behind the turn like one. It is no
+    // words for Claude: made a message again like the others it stood in the box as a
+    // paste's token, and Enter said " /rename new name" to Claude. It comes back as it
+    // was typed, and alone: joined to other words, Enter would take those for its own.
+    const commands = back.filter(commandSaid);
+    const words = back.filter(r => r.text && !commands.includes(r));
+    const texts = words.map(r => r.text);
     // (As they go into the box: `asMessage`.)
-    const shown = back
-      .filter(r => r.text)
-      .map(r => [r.text, Boolean(r.images?.length || r.files?.length)]);
+    const shown = words.map(r => [r.text, attached(r)]);
     // Given back because the daemon died without a word: Claude Code may have carried
     // the message out before it ended. Waking the conversation shows what it did, and the
     // line that says so stays while the message is in the box: woken or not, sending it
     // again is still the person's to decide.
     const risky = back.filter(r => r.maybeRan && r.text).map(r => r.text);
-    const had = this.text();
     const land = cx => {
       // With what was attached to them: it is on Claude's machine already.
       for (const r of back) {
@@ -1602,20 +1663,41 @@ export class Composer {
       }
       if (texts.length) {
         this.numberPast(texts);
-        this.setText(
-          [...shown.map(([text, files]) => this.asMessage(text, null, files)), ...(had ? [had] : [])].join('\n'),
-          cx
-        );
+        // (Above what the box holds now, not at the frame that asked: `drawing`.)
+        this.putAbove(shown.map(([text, files]) => this.asMessage(text, null, files)).join('\n'), cx);
         // The kept draft at once, not at the clock's next second: the log gives them
         // back once, and nothing else holds the words from here on.
         this.saveDraft();
       }
       // What is said of them, each line for as long as what it speaks of is in the box.
       const notes = [];
-      if (risky.length)
+      // A command: into the box where that is empty, as it was typed. Any other is where
+      // ↑ brings it back, and a line says so while the box holds something else (as of a
+      // "!" line that came back over words typed since: `submitText`).
+      const left = commands.map(r => r.text);
+      if (left.length && this.empty()) {
+        this.setText(left.shift(), cx);
+        this.saveDraft();
+      }
+      for (const text of left) this.wentAs(text, false);
+      if (left.length) {
+        const one = left.length === 1;
+        const named = left.map(text => `"${oneLine(text, 80)}"`);
+        const cut = commands.some(r => r.maybeRan && left.includes(r.text));
+        notes.push([
+          `${one ? named[0] : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`} ${
+            cut
+              ? 'may not have been carried out: Claude Code was cut off'
+              : `${one ? 'was' : 'were'} not carried out`
+          }. ${one ? 'It is' : 'They are'} kept: ↑ in an empty box brings ${one ? 'it' : 'them'} back.`,
+          () => !this.empty(),
+        ]);
+      }
+      const there = risky.filter(text => !left.includes(text));
+      if (there.length)
         notes.push([
           'Back in the box, but it may have run already: Claude Code was cut off. Wake the conversation to see.',
-          () => risky.some(text => this.said().includes(text)),
+          () => there.some(text => this.said().includes(text)),
         ]);
       // Still the log's cut copy: a message this pane did not send (its own it has whole,
       // transport.js `wholes`) that is over half a million characters, or that an older

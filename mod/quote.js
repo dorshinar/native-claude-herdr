@@ -667,7 +667,9 @@ export class Quote {
   // which takes the block out again and leaves what was typed. True when it did.
   // What else is done in the box quotes nothing: a blank or a deletion leaves the offer
   // as it is; a paste (it pastes the copy: its words are wanted as they are), a
-  // selection typed over, and the first key of a command or a shell line end it.
+  // selection typed over, and the first key of a command or a shell line end it. So
+  // does a key typed behind a command's name and its blank: the quote would be that
+  // command's words (`quoteText`).
   typing(before, now, cx) {
     const chip = this.chip;
     if (chip?.kind !== 'offer') return false;
@@ -678,7 +680,7 @@ export class Quote {
     }
     // (The clipboard is read again: what was copied elsewhere since is not quoted.)
     const copy = step.gone ? null : this.known.offer(cx.read_from_clipboard?.());
-    if (!copy || modeOf(now) || spaced(step.text) === spaced(copy)) {
+    if (!copy || modeOf(now) || this.v.composer.commandIn(now) || spaced(step.text) === spaced(copy)) {
       this.away(cx);
       return false;
     }
@@ -773,6 +775,7 @@ export class Quote {
 const NOT_INTO = {
   bash: 'Not quoted: the box holds a "!" line, and the quote would run as part of it. Clear the box first.',
   slash: 'Not quoted: the box holds a command. Clear the box first.',
+  command: 'Not quoted: the box holds a command, and the quote would be its words. Clear the box first.',
 };
 
 // A text goes into the box as a quote, at the cursor; the keyboard to the box, the
@@ -784,7 +787,9 @@ export function quoteText(v, text, cx) {
   const at = Math.min(c.input.selected_range?.()?.start ?? draft.length, draft.length);
   // Not into a shell line or a command being typed: Claude's text would run as part of
   // it (each "> word rest" line of a quote is a redirect and a command to a shell).
-  const mode = at > 0 ? modeOf(draft) : null;
+  // Nor behind a command's name and its blank ("/rename ", "/btw "): it would be the
+  // command's words.
+  const mode = at > 0 ? (modeOf(draft) ?? (c.commandIn(draft) ? 'command' : null)) : null;
   if (mode) {
     v.error = NOT_INTO[mode];
     cx.notify();

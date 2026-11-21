@@ -150,3 +150,74 @@ test('a message that wakes a sleeping conversation at that moment is sent', asyn
   assert.equal(far.asked.filter(a => a.op === 'user').length >= 1, true);
   s.close();
 });
+
+// 11T9: "taken" is said of a run that failed. herdr-core's answer to a run that started
+// names the terminal (`--json`: its "name"), and the slot says "no daemon" for the
+// daemon's first moment (python starts, the helper is read): read as a taken name, the
+// terminal just started was waited on for seconds, then ended with its daemon starting
+// inside, and another was run.
+const STARTED_AS = {
+  code: 0,
+  stdout: '{"ok":true,"terminal":{"name":"mc-t","id":"t-1","exists":true,"unique":true}}',
+  stderr: '',
+};
+function started(said = STARTED_AS) {
+  const counts = { status: 0 };
+  const far = farSide({
+    daemon: 'dead',
+    bridge: {
+      // (No daemon holds the slot yet, at every asking.)
+      status: () => {
+        counts.status += 1;
+        return NONE;
+      },
+      ensure: () => START,
+    },
+    tail: call => (call.offset === 0 ? piece(0, [INIT]) : new Promise(() => {})),
+    hc: async args => {
+      if (args[0] === 'run') return said;
+      if (args[0] === 'get') return { code: 0, stdout: '{"exit_code":null}', stderr: '' };
+      return { code: 0, stdout: '{}', stderr: '' };
+    },
+  });
+  return { far, counts, ran: () => far.hc.map(args => args[0]) };
+}
+
+test('a run that started and names its terminal is a start: nothing is asked after it, nothing ended', async () => {
+  const { far, counts, ran } = started();
+  const s = new Session({ slot: 't', machine: 'cloudtop', cwd: '/w' });
+  const cx = context();
+  s.run(cx);
+  await settled();
+  const asked = counts.status;
+  assert.deepEqual([ran(), s.link, s.error], [['run'], 'live', null]);
+  for (let sec = 1; sec <= 8; sec += 1) {
+    cx.elapse(1000);
+    s.tick();
+    await settled();
+  }
+  assert.deepEqual([ran(), s.link, s.error], [['run'], 'live', null]);
+  assert.equal(counts.status, asked, 'the slot is not asked whether the name was taken');
+  assert.equal(far.tails.length >= 1, true, 'the log is read');
+  s.close();
+});
+
+test('…and so is one whose words say "taken" on stderr beside its success', async () => {
+  const { ran } = started({ ...STARTED_AS, stderr: 'warning: the name mc-t was taken a moment ago' });
+  const s = new Session({ slot: 't', machine: 'cloudtop', cwd: '/w' });
+  s.link = 'stopped';
+  let said = null;
+  s.ensure('wake').then(
+    () => (said = 'started'),
+    e => (said = e.message)
+  );
+  const cx = context();
+  for (let sec = 1; sec <= 8 && said === null; sec += 1) {
+    await settled();
+    cx.elapse(1000);
+    s.tick();
+  }
+  await settled();
+  assert.deepEqual([said, ran()], ['started', ['run']]);
+  s.close();
+});

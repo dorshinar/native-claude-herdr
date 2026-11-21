@@ -19,8 +19,14 @@ await import('../mod/main.js');
 const GONE = { ok: true, gone: true, session_id: 'S', handed_off: 'terminal' };
 const DENIAL = '{"permissions":{"deny":["Edit(//state/**)"]}}';
 
-async function toTerminal(start) {
-  const status = { alive: false, log: true, meta: { session_id: 'S' }, start };
+// `terminal`: the slot's word as bridge.py `status` gives it: the conversation's own
+// start as it is and, only where it is asked for a terminal (`--cut`), what goes on top.
+async function toTerminal(start, terminal = undefined) {
+  const said = { alive: false, log: true, meta: { session_id: 'S' }, start };
+  const status =
+    terminal === undefined
+      ? said
+      : args => (args.includes('--cut') ? { ...said, terminal } : said);
   farSide({ daemon: 'dead', ops: { stop: GONE }, bridge: { status } });
   globalThis.__ran = [];
   globalThis.__terminals = [];
@@ -67,4 +73,62 @@ test('beside settings of his own the rule cannot go along: the terminal opens, a
   assert.deepEqual(opened[0][1].argv.slice(3), ['--settings', '/w/mine.json']);
   assert.match(v.error, /^In the terminal Claude Code runs under your own --settings alone/);
   assert.match(v.error, /does not go along\.$/);
+});
+
+// 11T3: the two tests above answer the merged start by hand, a shape no session ever
+// made. Here the slot answers as bridge.py does (`start` and `terminal` apart) and the
+// real `Session.startedWith` lays the second over the first.
+test("the slot's word for a terminal is laid over the conversation's start: its arguments win, the rest stays", async () => {
+  const { v, opened } = await toTerminal(
+    { cwd: '/w', args: ['--verbose'], mode: 'acceptEdits', model: 'haiku' },
+    { args: ['--settings', DENIAL, '--verbose'], unruled: false }
+  );
+  assert.equal(opened.length, 1);
+  assert.deepEqual(opened[0][1].argv, [
+    'claude',
+    '--resume',
+    'S',
+    '--model',
+    'haiku',
+    '--permission-mode',
+    'acceptEdits',
+    '--settings',
+    DENIAL,
+    '--verbose',
+  ]);
+  assert.equal(v.error ?? null, null);
+});
+
+test("…and the word that the rule cannot go along reaches the pane's line", async () => {
+  const { v, opened } = await toTerminal(
+    { cwd: '/w', args: ['--settings', '/w/mine.json'], model: 'haiku' },
+    { args: ['--settings', '/w/mine.json'], unruled: true }
+  );
+  assert.equal(opened.length, 1);
+  assert.deepEqual(opened[0][1].argv.slice(3), [
+    '--model',
+    'haiku',
+    '--settings',
+    '/w/mine.json',
+  ]);
+  assert.match(v.error, /^In the terminal Claude Code runs under your own --settings alone/);
+});
+
+test('a slot that says nothing of a terminal (an older helper): the start as it is, and no line', async () => {
+  for (const terminal of [null, 'yes', 7]) {
+    const { v, opened } = await toTerminal({ cwd: '/w', args: ['--verbose'] }, terminal);
+    assert.deepEqual(opened.map(call => call[1].argv), [['claude', '--resume', 'S', '--verbose']]);
+    assert.equal(v.error ?? null, null, String(terminal));
+  }
+});
+
+test('the line is for the word `true` alone', async () => {
+  for (const unruled of ['no', 1, {}]) {
+    const { v, opened } = await toTerminal(
+      { cwd: '/w', args: ['--verbose'] },
+      { args: ['--verbose'], unruled }
+    );
+    assert.equal(opened.length, 1);
+    assert.equal(v.error ?? null, null, JSON.stringify(unruled));
+  }
 });

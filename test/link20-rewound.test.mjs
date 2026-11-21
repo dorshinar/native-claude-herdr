@@ -89,10 +89,11 @@ async function reading(first, session = null, cx = context()) {
     s,
     cx,
     given,
-    async more(list) {
+    // (`header`: `more: true` where the log holds more of the past than this piece.)
+    async more(list, header = {}) {
       const read = await next();
       const before = s.polls;
-      read.answer(piece(read.offset, lines(list), { g: gen }));
+      read.answer(piece(read.offset, lines(list), { g: gen, ...header }));
       await until('the lines are read', () => s.polls > before);
     },
     async over(list, header = {}) {
@@ -390,6 +391,51 @@ test('a pane that was still reading the past when the log started over is given 
   );
   await until('it reads on', () => open.length >= 1);
   assert.deepEqual([given, s.state.returned, s.state.queue], [[], [], []]);
+  s.close();
+});
+
+// 11T7: a new log longer than one answer is read in pieces (`more`), and until the pane
+// is level what it has read is not all the log says: the conversation read back in the
+// first piece does not have the message, and a later piece shows it (the send that was
+// under way reached the new daemon). Given back at the first piece, the words stood in
+// the box and in the conversation.
+test('a new log read in pieces, whose later piece shows the message: nothing comes back while it is read, and nothing after', async () => {
+  const U = name();
+  const { s, given, more, over } = await reading([['c', INIT]]);
+  outgoing(s, { uuid: U, text: 'do this next', answer: 'had', box: false });
+  await more([typed(U, 'do this next')]);
+  await over([BRIDGE, ...readBack([EARLIER]), SPAWN], { more: true });
+  assert.deepEqual([s.behind, s.opening], [true, true]);
+  assert.deepEqual(given, [], 'not yet: the log holds more than was read');
+  assert.deepEqual(stands(s, U), { waits: false, row: null, ledger: 'adrift' });
+  assert.deepEqual(s.unsettled().map(m => m.uuid), [U], 'kept meanwhile');
+  await more([['c', INIT]], { more: true });
+  assert.deepEqual([given, stands(s, U).ledger], [[], 'adrift'], 'nor at the next piece');
+  await more([typed(U, 'do this next'), ['c', WORKING]]);
+  assert.deepEqual([s.behind, s.opening], [false, false]);
+  assert.deepEqual(given, []);
+  assert.deepEqual(stands(s, U), { waits: false, row: 'sending', ledger: 'shown' });
+  assert.deepEqual(s.state.returned, []);
+  s.close();
+});
+
+test('…and whose pieces never show it: back once, when the pane is level', async () => {
+  const U = name();
+  const { s, given, more, over } = await reading([
+    ['c', INIT],
+    ['c', WORKING],
+  ]);
+  outgoing(s, { uuid: U, text: 'do this next', answer: 'had', box: false });
+  await more([typed(U, 'do this next')]);
+  await over([BRIDGE, ...readBack([EARLIER]), SPAWN], { more: true });
+  assert.deepEqual(given, []);
+  await more([['c', INIT]], { more: true });
+  assert.deepEqual(given, []);
+  await more([['c', WORKING]]);
+  assert.deepEqual(back(given), [['do this next', false]]);
+  assert.deepEqual(stands(s, U).ledger, { back: 'discarded', maybeRan: false });
+  await more([['c', WORKING]]);
+  assert.equal(given.length, 1);
   s.close();
 });
 

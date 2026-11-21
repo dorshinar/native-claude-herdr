@@ -19,6 +19,7 @@ import test from 'node:test';
 import { farSide, piece } from './stubs/far.mjs';
 import {
   context,
+  flush,
   holdClock,
   outgoing,
   realPane,
@@ -28,6 +29,7 @@ import {
 
 const { Session } = await import('../mod/transport.js');
 const store = await import('../mod/store.js');
+const { appHome } = await import('herdr');
 holdClock();
 
 const INIT = { type: 'system', subtype: 'init', session_id: 'S' };
@@ -460,4 +462,99 @@ test('the pane after a reload opens while the new log has only its first line: t
     s.close();
     st.end();
   }
+});
+
+
+// -- a "!" line across a reload (11R5; t46, t48 of tools/reviews/mutations-pass11.tsv) -----------
+// A "!" line whose send got no answer is kept as a line, found as a line by the pane
+// after, and sent again from its box it is the same line under its name: four writers
+// of that one word (composer.js `entries` and `takeLeft`, `Session.found`,
+// `Session.line`), here asked as the chain they are.
+
+// The far side of a conversation at rest whose daemon answers a "!" line as `said()`
+// says at that moment; `open()`: a pane of it (the first, or the one after a reload).
+function lines(t) {
+  const st = storage();
+  t.after(() => st.end());
+  globalThis.__disk.files.set(`${appHome()}/mods/my-claude/send.py`, 'pass');
+  const far = farSide({
+    ops: { bash: () => far.said() },
+    bridge: { status: () => AWAKE },
+    tail: call =>
+      call.offset === 0 ? piece(0, [{ s: 1, t: 1, k: 'c', d: INIT }]) : new Promise(() => {}),
+  });
+  far.said = () => ({ ok: false, error: 'no answer (sending)' });
+  const open = async () => {
+    const { v, cx } = await realPane();
+    t.after(() => v.session.close());
+    return { v, cx, c: v.composer, s: v.session };
+  };
+  const bashes = () => far.asked.filter(a => a.op === 'bash');
+  const asked = async n => {
+    for (let i = 0; i < 100 && bashes().length < n; i += 1) await flush();
+    return bashes()[n - 1];
+  };
+  return { st, far, open, asked };
+}
+const PENDING = () => new Promise(() => {});
+
+test('a "!" line whose send got no answer, across a reload: kept as a line, a line on the next pane\'s ledger, and sent again from its box the same line under its name', async t => {
+  const { st, far, open, asked } = lines(t);
+  const first = await open();
+  first.c.setText('!make test', first.cx);
+  first.c.submit(first.cx, { person: true });
+  const sent = await asked(1);
+  assert.equal(sent.command, 'make test');
+  await until('it got no answer', () => first.s.sent.get(sent.uuid)?.answer === 'none');
+  frame(first.v, first.cx);
+  assert.equal(first.c.text(), '!make test');
+  assert.deepEqual(
+    keptIn(st).map(m => [m.uuid, m.text, m.line]),
+    [[sent.uuid, '!make test', true]]
+  );
+  first.s.close();
+  // The pane after it.
+  const { v, cx, c, s } = await open();
+  assert.equal(c.text(), '!make test');
+  const entry = s.sent.get(sent.uuid);
+  assert.deepEqual([entry.line, entry.answer, entry.box], [true, 'none', true]);
+  assert.deepEqual(
+    s.unsettled().map(m => [m.uuid, m.line]),
+    [[sent.uuid, true]],
+    'kept on as a line'
+  );
+  far.said = PENDING;
+  c.submit(cx, { person: true });
+  const again = await asked(2);
+  assert.deepEqual([again.uuid, again.command], [sent.uuid, 'make test']);
+  assert.deepEqual([entry.line, entry.answer, s.sent.size], [true, 'waiting', 1]);
+  assert.deepEqual([s.outbox, s.waiting()], [[], []], 'no message on its way');
+  frame(v, cx);
+  s.close();
+});
+
+test('…and one kept without that word (an older build wrote the file) is a line from the moment it is sent again', async t => {
+  const { st, far, open, asked } = lines(t);
+  const first = await open();
+  first.c.setText('!make test', first.cx);
+  first.c.submit(first.cx, { person: true });
+  const sent = await asked(1);
+  await until('it got no answer', () => first.s.sent.get(sent.uuid)?.answer === 'none');
+  frame(first.v, first.cx);
+  first.s.close();
+  // (The file as that build left it: the entry as it is, without the word.)
+  st.set('sending:t', JSON.stringify(keptIn(st).map(({ line, ...m }) => m)));
+  far.said = PENDING;
+  const { v, cx, c, s } = await open();
+  assert.equal(c.text(), '!make test');
+  const entry = s.sent.get(sent.uuid);
+  assert.deepEqual([entry.line, entry.answer, entry.box], [false, 'none', true]);
+  c.submit(cx, { person: true });
+  const again = await asked(2);
+  assert.deepEqual([again.uuid, again.command], [sent.uuid, 'make test']);
+  assert.deepEqual([entry.line, entry.answer], [true, 'waiting']);
+  // (No line, it stood under the rows as a message on its way, and waited behind the turn.)
+  assert.deepEqual([s.outbox, s.waiting()], [[], []]);
+  frame(v, cx);
+  s.close();
 });

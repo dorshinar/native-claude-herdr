@@ -121,6 +121,50 @@ class AMessageIsForOneClaudeCode(unittest.TestCase):
         d.write({"type": "user"}, to=d.proc)
         self.assertTrue(tb.until(lambda: len(m10.users(d.started[-1])) == 1))
 
+    def test_a_write_that_waited_out_a_start_goes_to_no_other_either(self):
+        """11T1: with a start under way the Claude Code before is still the daemon's own
+        (the start has not come to launching the next): a write for it waits the start
+        out, and who it is for is asked again behind the wait. Asked only before it,
+        the frame went to the new Claude Code (11D1 again)."""
+        d = tb.a_daemon("m11i")
+        d.spawn(None)
+        first = d.claude_now()
+        launch = d.launch
+        inside, go = threading.Event(), threading.Event()
+
+        def slow(argv, env):
+            inside.set()
+            go.wait(10)
+            return launch(argv, env)
+        d.launch = slow
+        starting = threading.Thread(target=lambda: d.spawn(None), daemon=True)
+        starting.start()
+        self.assertTrue(inside.wait(5))
+        self.assertIs(d.proc, first, "the start has not come to its own Claude Code yet")
+        self.assertEqual((d.state, d.up.is_set()), ("starting", False))
+        said = []
+
+        def writes():
+            try:
+                d.write({"type": "user", "message": {"role": "user", "content": "from before"}}, to=first)
+                said.append("written")
+            except bridge.Shut as e:
+                said.append(str(e))
+        writing = threading.Thread(target=writes, daemon=True)
+        writing.start()
+        time.sleep(0.3)
+        self.assertEqual(said, [], "it waits for the start")
+        go.set()
+        writing.join(10)
+        starting.join(10)
+        self.assertEqual(said, [bridge.STARTED_AGAIN])
+        second = d.started[-1]
+        self.assertIsNot(first, second)
+        self.assertIs(d.proc, second)
+        time.sleep(0.2)
+        self.assertEqual(m10.users(second), [], "nothing on the new Claude Code")
+        self.assertEqual(m10.users(first), [])
+
     def test_a_shell_line_that_outlived_its_claude_code_tells_the_next_one_nothing(self):
         """11Q2: a "!" command that ran across a /clear told its command and output to
         the new conversation."""
@@ -212,6 +256,49 @@ class TheRuleIsAskedAfter(unittest.TestCase):
         d.rules_read(d.proc, rules())
         self.assertEqual(len(tb.notes(d, "error")), 1)
 
+    def read_while_the_next_starts(self, slot, subtype, answer, **opts):
+        """The first Claude Code's answer to one of its start's requests, taken by the
+        thread that reads it just before the next start and handed on just after: the
+        daemon with the second Claude Code running."""
+        d, first = self.started(slot, **opts)
+        taken, started = threading.Event(), threading.Event()
+
+        class Held(dict):
+            # (`on_control_response` takes the request out of the table, then hands
+            # the answer to the start's own reader of it: held between the two.)
+            def pop(self, *a):
+                sent = dict.pop(self, *a)
+                if sent is not None:
+                    taken.set()
+                    started.wait(5)
+                return sent
+        d.sent = Held(d.sent)
+        answering = m10.answers(first, subtype, response=answer)
+        self.assertTrue(taken.wait(5))
+        d.spawn(None)
+        self.assertIsNot(d.proc, first)
+        started.set()
+        answering.join(5)
+        reader = [t for t in threading.enumerate() if getattr(t, "_args", None) == (first,) and getattr(t, "_target", None) == d.read_stdout]
+        self.assertEqual(len(reader), 1)
+        first.end(0)
+        reader[0].join(5)
+        return d
+
+    def test_a_start_hands_the_layers_answer_on_with_its_own_claude_code(self):
+        """p34: handed on with whichever Claude Code runs when the answer comes, the
+        first's refusal was the second's: a red line for a Claude Code that took the rule."""
+        d = self.read_while_the_next_starts("m11p1", "apply_flag_settings", {"subtype": "error", "error": "no"},
+                                            args=["--settings", json.dumps(m10.OWN)])
+        self.assertEqual(tb.notes(d, "error"), [])
+        self.assertFalse(d.said_unruled)
+
+    def test_a_start_hands_the_rules_answer_on_with_its_own_claude_code(self):
+        """p35: …and the first's list without the rule was the second's."""
+        d = self.read_while_the_next_starts("m11p2", "list_permission_rules", rules())
+        self.assertEqual(tb.notes(d, "error"), [])
+        self.assertFalse(d.said_unruled)
+
     def test_a_refusal_after_the_rule_was_held_in_between_is_said(self):
         """11D2: said once for a daemon, a refusal was silent for good, also behind a
         Claude Code that had held the rule: the last word standing was a yes."""
@@ -267,6 +354,43 @@ class TheTerminalsClaudeCode(unittest.TestCase):
 
 
 class NoSlotsName(unittest.TestCase):
+    def test_a_slots_name_is_small_letters_digits_dash_and_underscore_up_to_28(self):
+        """11T8: with a dot allowed, `..` was a slot: the state folder itself."""
+        for name in ("a", "pane-1_b", "0", "x" * 28):
+            self.assertIs(bridge.slot_named(name), True, name)
+            self.assertEqual(bridge.slot_dir(name), os.path.join(bridge.STATE, "slots", name))
+        for name in ("..", ".", ".DS_Store", ".hidden", "a.b", "A", "A Folder", "a/b", "", "x" * 29, "a\n"):
+            self.assertIs(bridge.slot_named(name), False, name)
+            with self.assertRaises(SystemExit, msg=name):
+                bridge.slot_dir(name)
+
+    def test_list_names_slots_alone(self):
+        """11T8: `.DS_Store` under `slots/` ended `list` (11D3's other reader)."""
+        import subprocess
+        root = os.path.join(bridge.STATE, "slots")
+        slot = os.path.join(root, "zz-m11-listed")
+        os.makedirs(slot, exist_ok=True)
+        with open(os.path.join(slot, "meta.json"), "w") as f:
+            json.dump({"cwd": "/w", "state": "idle", "session_id": "s-1", "title": "listed"}, f)
+        strays = [os.path.join(root, name) for name in (".DS_Store", ".hidden", "A Folder")]
+        for stray in strays[:2]:
+            open(stray, "w").close()
+        os.makedirs(strays[2], exist_ok=True)
+        env = dict(os.environ, XDG_STATE_HOME=os.path.dirname(bridge.STATE))
+        try:
+            out = subprocess.run([sys.executable, "-B", bridge.__file__, "list"], env=env, capture_output=True, text=True, timeout=30)
+        finally:
+            for stray in strays[:2]:
+                os.unlink(stray)
+            os.rmdir(strays[2])
+            os.unlink(os.path.join(slot, "meta.json"))
+            os.rmdir(slot)
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
+        listed = json.loads(out.stdout)["slots"]
+        self.assertEqual([one for one in listed if one["slot"] == "zz-m11-listed"],
+                         [{"slot": "zz-m11-listed", "alive": False, "cwd": "/w", "state": "idle", "session_id": "s-1", "title": "listed"}])
+        self.assertEqual([one["slot"] for one in listed if not bridge.re.fullmatch(r"[a-z0-9_-]{1,28}", one["slot"])], [])
+
     def test_a_file_that_is_no_slot_does_not_end_the_tidying(self):
         """11D3: `.DS_Store` under `slots/` (Finder opened the folder) was asked after
         as a slot: SystemExit, which ended the tidy thread at every daemon's start."""

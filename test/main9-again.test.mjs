@@ -37,11 +37,11 @@ test('the log gives the message back, then its send says "no answer": it is not 
   const { v, cx, uuid } = await waiting(t);
   logged(v, cx, 'c', lifecycle(uuid, 'cancelled'));
   assert.equal(v.composer.text(), WORDS);
-  assert.equal(v.session.back.has(uuid), true);
+  assert.equal(v.session.came.has(uuid), true);
   // (What `hand`'s and `shell`'s failure do.)
   v.session.arm({ uuid, text: WORDS, images: [], files: [] });
   assert.equal(v.session.unsent, null);
-  assert.notEqual(v.session.named(WORDS, [], []), uuid);
+  assert.notEqual(v.session.sendsAs({ text: WORDS, images: [], files: [] }), uuid);
 });
 
 test('the other order: "no answer" first, then the log gives it back: the memory goes', async t => {
@@ -49,15 +49,15 @@ test('the other order: "no answer" first, then the log gives it back: the memory
   v.session.arm({ uuid, text: WORDS, images: [], files: [] });
   assert.equal(v.session.unsent?.uuid, uuid);
   // (Until the log speaks, the same words are the same message.)
-  assert.equal(v.session.named(WORDS, [], []), uuid);
+  assert.equal(v.session.sendsAs({ text: WORDS, images: [], files: [] }), uuid);
   logged(v, cx, 'c', lifecycle(uuid, 'cancelled'));
   assert.equal(v.session.unsent, null);
-  assert.notEqual(v.session.named(WORDS, [], []), uuid);
+  assert.notEqual(v.session.sendsAs({ text: WORDS, images: [], files: [] }), uuid);
 });
 
 test('a send that failed and that the log never gave back is still the same message', async t => {
   const { v } = await waiting(t);
   v.session.arm({ uuid: 'u-other', text: 'hello', images: [], files: [] });
-  assert.equal(v.session.named('hello', [], []), 'u-other');
-  assert.notEqual(v.session.named('hello!', [], []), 'u-other');
+  assert.equal(v.session.sendsAs({ text: 'hello', images: [], files: [] }), 'u-other');
+  assert.notEqual(v.session.sendsAs({ text: 'hello!', images: [], files: [] }), 'u-other');
 });

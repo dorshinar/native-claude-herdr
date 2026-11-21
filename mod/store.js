@@ -57,8 +57,11 @@ export function createState() {
       state: 'starting', // starting | idle | running | requires_action | exited | stopped
       status: null, // requesting | compacting | null
       since: 0, // when the current turn started (ms)
-      next: false, // a turn ended with a message typed ahead behind it that has not begun yet
-      own: null, // the message (uuid) the pane began this run for on its own word; Claude Code has said nothing of it yet
+      // What the pane presumes of this run until Claude Code speaks of it: 'queue' (a turn
+      // ended with a message typed ahead behind it, which has not begun yet), or the uuid
+      // of the message the pane began the run for on its own word. Any word of Claude
+      // Code's takes it: `started`, `running`, the turn's end.
+      presumed: null,
       tokens: 0, // output tokens of the turn so far
       thinkingTokens: 0,
       retry: null, // { attempt, max, delayMs, error }
@@ -650,8 +653,7 @@ function begin(state, at) {
 
 function end(state) {
   const run = state.run;
-  run.next = false;
-  run.own = null;
+  run.presumed = null;
   run.since = 0;
   run.status = null;
   run.streaming = false;
@@ -1368,8 +1370,7 @@ function lifecycle(state, d, at) {
   if (d.state === 'queued') {
     if (q) q.state = 'queued';
   } else if (d.state === 'started') {
-    state.run.next = false;
-    state.run.own = null;
+    state.run.presumed = null;
     if (q) placeUser(state, { uuid, text: q.text, images: q.images, at });
     // A turn nobody typed: a scheduled prompt (CronCreate, a missed-tasks notice) or the
     // wakeup of a /loop. Claude Code then says the prompt again under the same uuid, as
@@ -1378,16 +1379,16 @@ function lifecycle(state, d, at) {
     if (d.wakeup_source) note(state, at, 'info', wokeUp(d.wakeup_source), 'scheduled');
     begin(state, at);
   } else if (NOT_SENT.includes(d.state)) {
-    // (With a row for one that waited: `undelivered`.)
     const stood = undelivered(state, uuid, d.state, false, at);
-    // Nothing is under way where it was the last of what stood behind a turn that has
-    // ended (`next`), or of what the pane began a run for on its own word (`own`: the
-    // message being sent, and those typed behind it): that run is none of Claude Code's,
-    // and the pane said "working" until a later turn's end. (A turn of Claude Code's own
-    // that began as the message went, a wake-up's, goes on: its `running` took `own`.)
-    const rests = stood && (state.run.next || state.run.own);
-    const onItsWay = state.byId.get(`user:${state.run.own}`)?.delivery === 'sending';
-    if (rests && !state.queue.length && !onItsWay) {
+    // Nothing is under way where it was the last of what the pane presumed this run for
+    // (`presumed`): what stood behind a turn that has ended, or the message the pane
+    // began a run for on its own word and those typed behind it. That run is none of
+    // Claude Code's, and the pane said "working" until a later turn's end. (A turn
+    // Claude Code named goes on, a wake-up's that began as the message went among them:
+    // its `running` took the presumption.)
+    const presumed = state.run.presumed;
+    const onItsWay = presumed !== BEHIND && state.byId.get(`user:${presumed}`)?.delivery === 'sending';
+    if (stood && presumed && !state.queue.length && !onItsWay) {
       end(state);
       if (state.run.state !== 'requires_action') state.run.state = 'idle';
     }
@@ -1401,6 +1402,8 @@ function lifecycle(state, d, at) {
 }
 
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
+// `run.presumed` where the run is presumed for what waits behind a turn that ended.
+const BEHIND = 'queue';
 
 function system(state, d, at) {
   const s = state.session;
@@ -1456,7 +1459,7 @@ function system(state, d, at) {
       if (d.state === 'idle') end(state);
       else if (d.state === 'running') {
         begin(state, at);
-        run.own = null;
+        run.presumed = null;
       }
       return;
     }
@@ -1877,7 +1880,10 @@ function system(state, d, at) {
 // refusal stays with its own rows).
 // What Claude Code says of a message it will not take, and what the message's row then
 // says of how it went (`delivery`): taken back by a Stop, dropped, or not accepted.
-const NOT_SENT = ['cancelled', 'discarded', 'refused'];
+// (The first two are nobody's verdict on the message: a Stop took it back, or Claude Code
+// ended before it began. Their row goes when their words are taken or sent again.)
+const WITHDRAWN = ['cancelled', 'discarded'];
+const NOT_SENT = [...WITHDRAWN, 'refused'];
 // Whether a message's row is of one that never reached Claude Code: it says "Not sent"
 // (transcript.js `userBubble`), and nobody can go back to before it (sheets.js
 // `rewindTargets`): the conversation's file does not hold it.
@@ -1888,10 +1894,11 @@ export const notSent = row => NOT_SENT.includes(row.delivery);
 // above the message when it was sent again. It stays where nobody took them: a log
 // read as the past (the mod loaded again between a Stop and the reading of its line),
 // another pane of the slot. And one that Claude Code refused stays: that is something
-// Claude Code did, and the row is where it shows.
+// Claude Code did, and the row is where it shows. So does one that Claude Code may have
+// carried out after all (`maybeRan`): its row is what there is to see of that.
 export function takenBack(state, uuid) {
   const row = uuid ? state.byId.get(`user:${uuid}`) : null;
-  if (row?.kind !== 'user' || !['cancelled', 'discarded'].includes(row.delivery)) return;
+  if (row?.kind !== 'user' || !WITHDRAWN.includes(row.delivery) || row.maybeRan) return;
   const gone = new Set([row]);
   withCut(state, row, gone);
   takeOut(state, gone);
@@ -1911,7 +1918,7 @@ function sentAgain(state, entry) {
   for (let i = state.items.length - 1; i >= 0; i -= 1) {
     const row = state.items[i];
     if (row.kind !== 'user') continue;
-    if (!['cancelled', 'discarded'].includes(row.delivery)) {
+    if (!WITHDRAWN.includes(row.delivery)) {
       if (row.delivery === 'refused') continue;
       break;
     }
@@ -1939,54 +1946,43 @@ function withCut(state, row, gone) {
 // message goes back to the box it was typed in (`giveBack`), once; a row it has says how
 // it went from here on (`reason`: one of NOT_SENT).
 // `maybeRan`: nobody saw whether Claude Code took it after all (see `gone`).
-// `rowAt`: one that waited leaves a row too, of that time: the box that takes it may be
+// `at`: one that waited leaves a row too, of that time: the box that takes it may be
 // gone before anyone sees it there, and a pane that reads this log later is given
-// nothing for its box. (After a Stop it left none: the pane that sent it has it in its
-// box at once. A mod loaded again between the Stop and the reading of Claude Code's word
-// of it read that word as the past, and the words were in no place at all.)
+// nothing for its box. (The row goes where a box did take the words: `takenBack`.)
 // Answers where it stood: 'waiting', 'sending', or null for a message that is not here
 // to give back (Claude Code took it, or it was given back before).
-function undelivered(state, uuid, reason, maybeRan = false, rowAt = null) {
+function undelivered(state, uuid, reason, maybeRan, at) {
   const q = state.queue.find(x => x.uuid === uuid);
   if (q) {
     state.queue = state.queue.filter(x => x !== q);
-    giveBack(state, q, reason, maybeRan);
-    if (rowAt !== null)
-      add(state, {
-        id: `user:${q.uuid}`,
-        kind: 'user',
-        uuid: q.uuid ?? null,
-        text: q.text,
-        images: q.images ?? [],
-        files: q.files ?? [],
-        at: rowAt,
-        delivery: reason,
-        maybeRan,
-      });
+    const said = giveBack(state, q, reason, maybeRan);
+    add(state, { id: `user:${q.uuid}`, kind: 'user', ...said, at, delivery: reason });
     return 'waiting';
   }
   const row = state.byId.get(`user:${uuid}`);
   if (row?.kind !== 'user' || row.delivery === 'delivered') return null;
   const sending = row.delivery === 'sending';
   if (sending) giveBack(state, row, reason, maybeRan);
-  row.delivery = reason;
   if (sending) row.maybeRan = maybeRan;
+  row.delivery = reason;
   touch(row);
   return sending ? 'sending' : null;
 }
 
-// A queued message that will not be delivered goes back to the box it was typed in.
+// A message that will not be delivered goes back to the box it was typed in. Answers
+// what it is, as the box is given it and as its row says it: written once, here.
 // `maybeRan`: nobody saw whether Claude Code took it after all (see `gone`).
-function giveBack(state, q, reason, maybeRan = false) {
-  state.returned.push({
+function giveBack(state, q, reason, maybeRan) {
+  const said = {
     uuid: q.uuid ?? null, // whose it is: the pane that sent it takes it (see the session)
     text: q.text,
     images: q.images ?? [],
     files: q.files ?? [],
-    reason,
     maybeRan,
-  });
+  };
+  state.returned.push({ ...said, reason });
   if (state.returned.length > 20) state.returned.shift();
+  return said;
 }
 
 // A notification for Herdr's toasts, Claude Code's own or a plugin's. The oldest go once
@@ -2198,7 +2194,7 @@ function result(state, d, at) {
   // and wrote "finished" a second later, under the turn that had begun).
   if (state.queue.length) {
     begin(state, at);
-    state.run.next = true;
+    state.run.presumed = BEHIND;
     return;
   }
   if (state.run.state !== 'requires_action') state.run.state = 'idle';
@@ -2463,11 +2459,7 @@ function fromPane(state, d, at) {
       at,
     };
     sentAgain(state, entry);
-    const busy =
-      state.run.since ||
-      state.run.state === 'running' ||
-      state.run.state === 'requires_action';
-    if (busy) state.queue.push(entry);
+    if (isBusy(state)) state.queue.push(entry);
     else {
       const row = add(state, {
         id: `user:${d.uuid}`,
@@ -2481,7 +2473,7 @@ function fromPane(state, d, at) {
       });
       shownCut(state, row, at);
       begin(state, at);
-      state.run.own = d.uuid;
+      state.run.presumed = d.uuid;
     }
     return;
   }

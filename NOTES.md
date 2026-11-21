@@ -26,5 +26,23 @@ whoever made the change. `came` is derived from the marks (`BoxMarks.came`). The
 (it pinned the old rule: a line typed under an arrived copy kept the copy), split in two.
 New: `test/marks21-box.test.mjs`.
 
-## Next
-Step 4 (11H4), then 11P3, 11P6, 10H3 if time is left.
+## Step 4 (11H4, with 11P3): done
+`Composer.has(m)` is the one place for "the box has this message" (the mark; where no mark can
+be, whole lines that are no other message's copy: `BoxMarks.rest`; a wordless one by its own
+files); `alone(out)` the exact pair; `shown(m)` for the lines over the box (a message, not a
+text; still "typed at or not": `test/pane12-pasted.test.mjs:287` pins that, unchanged); `holds`
+and `holdsWhole` are gone. `leftBox` remembers what it judged (11P3).
+
+## Step 5: done
+2,000 walks each, by hand: the wider walk 0 of everything in both readings; the stock walk 0.
+Suite: lint 0, node 2857.
+
+## The numbers at the end (same script, the code before -> now)
+A key at the end of 60,000 characters under two copies 0.137 -> 0.11 ms (no copy: 0.10 -> 0.10);
+a frame with a 60,000-character message in the box that has no mark 0.21 -> 0.105 ms; askings of
+the field's text a frame with two copies 6 -> 5; six pastes of 2,000 lines, a key 0.76 -> 0.78.
+
+## Left
+11P6 (`toClaude`'s four writes), 10H3: not started. `test/box20-walk.test.mjs` still has its own
+copy of the walk (it had to stay unchanged): `test/stubs/boxwalk.mjs` with `STOCK` is the same
+walk and could replace it.

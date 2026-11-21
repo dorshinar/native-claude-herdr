@@ -180,3 +180,97 @@ test('11H3: a line typed under what the log gave back: the next message it gives
   types(v, cx, 'first one!\nsecond one, no\nand my own line');
   assert.equal(v.composer.cameEnd, 0);
 });
+
+test('11H4: the lines of a copy are its message\'s and no other\'s of the same words; with no mark, words on lines of their own are the message\'s', async t => {
+  const h = world(t);
+  const pane = await realPane();
+  const { v, cx } = pane;
+  t.after(() => v.session.close());
+  const a = await h.enter(pane, 'same words');
+  types(v, cx, 'my draft');
+  await h.noAnswer(pane, a);
+  const c = v.composer;
+  assert.equal(c.text(), 'same words\nmy draft');
+  const other = { uuid: 'another-name', text: 'same words' };
+  assert.equal(c.has(v.session.sent.get(a.uuid)), true);
+  assert.equal(c.has(other), false, 'another message of the same words has no copy here');
+  assert.equal(c.has({ text: 'my draft' }), true, 'words under no name: on lines of their own');
+  assert.equal(c.has({ text: 'draft' }), false, 'not as a part of other words');
+  assert.equal(c.alone(other), false);
+  // He writes on at the copy and makes it whole again: his words, and anyone's of that text.
+  types(v, cx, 'same words!\nmy draft');
+  types(v, cx, 'same words\nmy draft.');
+  assert.equal(c.copyOf(a.uuid), null);
+  assert.equal(c.has(other), true);
+  types(v, cx, 'same words');
+  assert.equal(c.alone(other), true, 'the box is those words and nothing else');
+});
+
+test('11H4: the line about a message of a file alone stays while that file is attached, not while any file is', async t => {
+  const h = world(t);
+  // (Left on its way by a pane before, under no name: nothing but the kept entry says it.)
+  h.st.set('sending:t', JSON.stringify([{ text: '', files: [{ path: '/w/notes.txt', there: '/w/notes.txt' }] }]));
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  const c = v.composer;
+  assert.deepEqual(c.files.map(f => f.path), ['/w/notes.txt']);
+  assert.match(String(v.error), /^Back in the box: the pane closed while this was being sent/);
+  c.reattach({ there: '/w/shot.png' });
+  v.errorPassed(cx);
+  assert.match(String(v.error), /^Back in the box/, 'its file is still there');
+  c.detach(c.files.find(f => f.path === '/w/notes.txt').id, cx);
+  v.errorPassed(cx);
+  assert.equal(v.error ?? null, null, 'another file is not that message');
+});
+
+test('11H4: a line about words that came back stays while they are to be seen, typed at or not, and goes with them', async t => {
+  const h = world(t);
+  const pane = await realPane(BUSY);
+  const { v, cx } = pane;
+  t.after(() => v.session.close());
+  const a = await h.enter(pane, 'deploy it once');
+  h.ok(a.n);
+  await a.going;
+  reads(v, cx, u(a.uuid, 'deploy it once'));
+  v.session.state.returned.push({ uuid: a.uuid, text: 'deploy it once', images: [], files: [], reason: 'refused' });
+  v.changed(cx);
+  drawn(v, cx);
+  await moment(cx);
+  assert.equal(v.composer.text(), 'deploy it once');
+  assert.match(String(v.error), /^Not sent: Claude Code refused this message/);
+  types(v, cx, 'deploy it once\nand a line of my own');
+  v.errorPassed(cx);
+  assert.match(String(v.error), /^Not sent: Claude Code refused/);
+  types(v, cx, 'deploy it once, now\nand a line of my own');
+  v.errorPassed(cx);
+  assert.match(String(v.error), /^Not sent: Claude Code refused/, 'written on: the words are still to be seen');
+  types(v, cx, 'and a line of my own');
+  v.errorPassed(cx);
+  assert.equal(v.error ?? null, null);
+});
+
+test('11P3: what the box has is judged once for a text: a frame that changed nothing writes out and searches nothing', async t => {
+  const h = world(t);
+  const pane = await realPane();
+  const { v, cx } = pane;
+  t.after(() => v.session.close());
+  const a = await h.enter(pane, 'deploy it once');
+  await h.noAnswer(pane, a);
+  // (His words now, with no mark: asked of the text.)
+  types(v, cx, 'deploy it once!');
+  types(v, cx, 'and first\ndeploy it once');
+  const c = v.composer;
+  let asked = 0;
+  const unmarked = c.unmarked.bind(c);
+  c.unmarked = (...args) => ((asked += 1), unmarked(...args));
+  drawn(v, cx);
+  drawn(v, cx);
+  c.leftBox();
+  assert.equal(asked <= 1, true, `asked ${asked} times`);
+  assert.equal(v.session.sent.get(a.uuid).box, true);
+  asked = 0;
+  types(v, cx, 'and first\ndeploy it twice');
+  c.leftBox();
+  assert.equal(asked, 1, 'a change of the text is judged');
+  assert.equal(v.session.sent.get(a.uuid).box, false);
+});

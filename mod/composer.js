@@ -207,6 +207,7 @@ export class Composer {
     // had joined were neither's, a short word inside other words was a message's.
     this.marks = new BoxMarks();
     this.failed = null; // which message the box's red line is about: { uuid, said } (`settleUnsent`)
+    this.judged = null; // what `leftBox` last judged: { text, files, names }
     this.opening = false; // the box is being made: the file beside the draft is written once, at the end (`init`)
     this.draftDirty = false; // the text changed since the draft was kept (the pane's clock keeps it)
     // -- sending
@@ -288,7 +289,7 @@ export class Composer {
         .sort((a, b) => a.at - b.at)
     );
     draft = this.withAbove(left, draft).text;
-    const held = this.draftedIn(kept, draft, this.pastes);
+    const held = this.draftedIn(kept, draft, this.pastes, this.marks);
     if (left.length || draft !== was) this.keeps.draft.set(draft);
     // (The kept file is not emptied here and written again below: between the two the
     // disk held nothing, and where the second write was one the app dropped, a mod
@@ -425,47 +426,78 @@ export class Composer {
     for (const m of this.marks.read(now, own)) this.session.inBox(m);
   }
 
-  // Whether these words are to be seen in the box (with what was pasted into it written
-  // out, as a message's words are), for a line that speaks of them and stays while they
-  // are there, typed at or not. Not for whether a message is in the box: `has`.
-  holds(text, said = this.said()) {
-    return said.includes(text);
-  }
-
-  // Whether the box holds these words on lines of their own: for a message no mark says
-  // it of (a copy the person has typed at, a draft the pane before kept). `said`: of
-  // another text than the box's own (a kept draft).
-  holdsWhole(text, said = this.said()) {
-    return wholeLines(said.trimEnd(), text);
-  }
-
-  // Whether the box has a message of the ledger: its copy stands there (`copies`), or
-  // its words do on lines of their own; one without words, while a file of its own is
-  // attached.
-  has(m, said = () => this.said(), marks = null) {
+  // Whether the box has a message: the one place that says "these words stand in the
+  // box" (11H4; there were seven, and they disagreed). Its copy stands there (the mark);
+  // where no mark can say it (a copy the person has typed at and made whole again, an
+  // entry a pane before kept without one, words that came back under no name), its
+  // words stand on lines of their own that are no other message's copy (`unmarked`:
+  // the lines of a copy are that message's, and no other's of the same words); one
+  // without words, while a file of its own is attached. `m`: { uuid, text } with its
+  // files as the ledger has them (`attached`) or as the log does (`images`, `files`).
+  // Whoever asks of several messages gives the words and the marks, taken once.
+  has(m, rest = () => this.unmarked(), marks = null) {
     if (this.copyOf(m.uuid, marks)) return true;
-    if (m.text) return this.holdsWhole(m.text, said());
+    if (m.text) return wholeLines(rest(), m.text);
     const places = placesOf(m);
     return this.files.some(f => places.has(f.path));
+  }
+
+  // Whether a message's words are to be seen in the box, for a line over the box that
+  // speaks of them and stays while they are there, typed at or not. So it is not `has`
+  // (whose the lines are): the copy, or the words anywhere in what the box says; of a
+  // message without words, as `has` says it: a file of its own is attached (any file
+  // counted, and the line stood over another message's).
+  shown(m) {
+    if (!m.text) return this.has(m);
+    return Boolean(this.copyOf(m.uuid)) || this.said().includes(m.text);
+  }
+
+  // The box's words that are no named message's copy, as they go out (what was pasted
+  // into them written out).
+  unmarked(marks = this.placed()) {
+    return expandPastes(marks.rest, this.pastes).trimEnd();
+  }
+
+  // Whether the box is a message's words and nothing else: that is its copy, whoever
+  // made it so (a pane before that kept no mark, or the person, who typed at it and
+  // made it as it was again).
+  alone(out) {
+    return Boolean(out.text) && this.said().trimEnd() === out.text;
   }
 
   // A message the box had again, and no longer has (the person changed its words, sent
   // them, or took its file off): the pane after this one has nothing that is this
   // message. Asked when the draft was just kept, and before anyone asks the ledger
-  // whether a box has a message (`settleUnsent`, `takeReturned`).
+  // whether a box has a message (`settleUnsent`, `takeReturned`): at every frame and
+  // every read of the log. So what it last judged is remembered (the text, the files,
+  // which messages the ledger has in the box), and nothing is asked again while those
+  // stand: for a message with no mark the whole box was written out and searched each
+  // time.
   leftBox() {
-    let text = null;
-    const said = () => (text ??= this.said());
-    let marks = null; // (taken once for all of them: `placed`)
-    for (const m of this.session.sent.values())
-      if (m.box === true && !this.has(m, said, (marks ??= this.placed()))) this.session.outOfBox(m.uuid);
+    const boxed = [];
+    for (const m of this.session.sent.values()) if (m.box === true) boxed.push(m);
+    if (!boxed.length) return void (this.judged = null);
+    const text = this.text();
+    const names = list => list.map(m => m.uuid).join(' ');
+    const was = this.judged;
+    if (was && was.text === text && was.files === this.files && was.names === names(boxed)) return;
+    this.marksTo(text, true);
+    let rest = null;
+    const words = () => (rest ??= this.unmarked(this.marks));
+    const stay = boxed.filter(m => this.has(m, words, this.marks));
+    for (const m of boxed) if (!stay.includes(m)) this.session.outOfBox(m.uuid);
+    this.judged = { text, files: this.files, names: names(stay) };
   }
 
-  // Of what was left, the messages kept for their name alone whose words `draft` holds.
-  // (One without words is kept only while its file is attached, and that comes with it.)
-  draftedIn(left, draft, pastes) {
-    const said = left.some(m => m.drafted) ? expandPastes(draft, pastes) : '';
-    return left.filter(m => m.drafted && (!m.text || this.holdsWhole(m.text, said)));
+  // Of what was left, the messages kept for their name alone whose words `draft` holds:
+  // as `has` says it, by the marks the box has for that draft (`init`); of a draft that
+  // is in no box yet (`late`), on lines of their own. (One without words is kept only
+  // while its file is attached, and that comes with it.)
+  draftedIn(left, draft, pastes, marks = null) {
+    const drafted = left.filter(m => m.drafted);
+    if (!drafted.length) return [];
+    const rest = expandPastes(marks ? marks.rest : draft, pastes).trimEnd();
+    return drafted.filter(m => !m.text || marks?.copyOf(m.uuid) || wholeLines(rest, m.text));
   }
 
   // What a pane before this one left there: [{ text, uuid?, files: [{ path, there?, show? }] }].
@@ -576,11 +608,11 @@ export class Composer {
     const unsure = left.filter(m => !m.shown);
     if (!unsure.length) return;
     // For as long as the words of one are to be seen in the box (or the file of one
-    // without words is attached), and the log has not spoken of it.
+    // without words is attached: `shown`), and the log has not spoken of it.
     const there = m => {
       const out = m.uuid ? this.session.sent.get(m.uuid) : null;
       if (out?.log) return false;
-      return m.text ? this.holds(m.text) : out ? this.has(out) : this.files.length > 0;
+      return this.shown(out ?? { text: m.text, attached: m.files ?? [] });
     };
     this.v.errorWhile(
       unsure.every(m => m.card)
@@ -1995,7 +2027,7 @@ export class Composer {
     // the message out before it ended. Waking the conversation shows what it did, and the
     // line that says so stays while the message is in the box: woken or not, sending it
     // again is still the person's to decide.
-    const risky = back.filter(r => r.maybeRan && r.text).map(r => r.text);
+    const risky = back.filter(r => r.maybeRan && r.text);
     // (One whose send got no answer first is in the box already, by that: once.)
     const here = r => this.session.sent.get(r.uuid)?.box === true;
     const land = cx => {
@@ -2040,11 +2072,11 @@ export class Composer {
           () => !this.empty(),
         ]);
       }
-      const there = risky.filter(text => !left.includes(text));
+      const there = risky.filter(r => !left.includes(r.text));
       if (there.length)
         notes.push([
           'Back in the box, but it may have run already: Claude Code was cut off. Wake the conversation to see.',
-          () => there.some(text => this.holds(text)),
+          () => there.some(r => this.shown(r)),
         ]);
       // Still the log's cut copy: a message this pane did not send (its own it has whole,
       // transport.js `wholes`) that is over half a million characters, or that an older
@@ -2054,11 +2086,11 @@ export class Composer {
       if (lacks) notes.push([notWhole(lacks), () => this.lacks() > 0]);
       // Claude Code would not have it (its session's rule on what it takes: it says no
       // more): said, or the words stand in the box as if nothing had become of them.
-      const refused = words.filter(r => r.reason === 'refused').map(r => r.text);
+      const refused = words.filter(r => r.reason === 'refused');
       if (refused.length)
         notes.push([
           'Not sent: Claude Code refused this message, and will not run it in this conversation. It is back in the box.',
-          () => refused.some(text => this.holds(text)),
+          () => refused.some(r => this.shown(r)),
         ]);
       if (notes.length)
         this.v.errorWhile(notes.map(([text]) => text).join(' '), () => notes.some(([, stays]) => stays()));
@@ -2087,7 +2119,7 @@ export class Composer {
       const red = () => this.failed?.uuid === out.uuid && this.error === this.failed.said;
       // (Its mark; or the box is its words and nothing else: a copy with no mark, of a
       // pane before that kept none, or one he typed at and made as it was again.)
-      const goes = () => Boolean(this.copyOf(out.uuid)) || !out.text || this.said().trimEnd() === out.text;
+      const goes = () => Boolean(this.copyOf(out.uuid)) || !out.text || this.alone(out);
       const settle = cx => {
         // (Asked again, the moment after a frame: a read of the log in between may have
         // given the message back, and the words in the box are that message then, no
@@ -2120,7 +2152,7 @@ export class Composer {
     // (All of the box, where that is the message's words and no mark says so.)
     const mark =
       this.marks.copyOf(out.uuid) ??
-      (out.text && this.said().trimEnd() === out.text ? { at: 0, end: had.length } : null);
+      (this.alone(out) ? { at: 0, end: had.length } : null);
     if (!mark) return;
     const range = this.input.selected_range();
     // One splice (boxmarks.js `cut`): the marks behind it, and a paste's landing, move

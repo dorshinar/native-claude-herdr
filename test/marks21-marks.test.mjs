@@ -128,6 +128,22 @@ test('a copy cut out: its lines and the line break that set them apart, the rest
   }
 });
 
+test('what stands in the text that is no named copy', () => {
+  assert.equal(box('a=first one', 'b=second one', 'typed').rest, 'typed');
+  assert.equal(box('typed only').rest, 'typed only');
+  assert.equal(box('a=first one').rest, '');
+  const m = box('a=first one', 'typed');
+  m.read('above\nfirst one\ntyped', true);
+  assert.equal(m.rest, 'above\ntyped');
+  m.read('above\nfirst one', true);
+  assert.equal(m.rest, 'above\n');
+  // A line that came back under no name is nobody's copy: it is words of the box.
+  const came = new BoxMarks('');
+  came.above([{ uuid: null, text: 'no name' }], 0, true);
+  assert.equal(came.rest, 'no name');
+  assert.equal(came.came, 7);
+});
+
 test('a token that took another number inside a copy leaves it that copy, and what stands behind moves', () => {
   const m = box('a=[Pasted text #1 +20 lines]', 'b=second one', 'typed');
   m.renumbered(0, '[Pasted text #1 +20 lines]'.length, '[Pasted text #12 +20 lines]');
@@ -147,6 +163,48 @@ test('the person changed a character inside a copy\'s lines: it is his words; th
     m.read(now, true);
     assert.deepEqual(copies(m), ['a:first one'], JSON.stringify(now));
   }
+});
+
+test('11H3: a line typed under or above a copy, or between two, leaves each its copy; written on at either end of its lines, it is his', () => {
+  for (const [now, left] of [
+    ['first one\nsecond one\ntyped\nand a new last line', ['a:first one', 'b:second one']],
+    ['a new first line\nfirst one\nsecond one\ntyped', ['a:first one', 'b:second one']],
+    ['first one\nbetween them\nsecond one\ntyped', ['a:first one', 'b:second one']],
+    ['first one\n\nsecond one\ntyped', ['a:first one', 'b:second one']],
+    ['x first one\nsecond one\ntyped', ['b:second one']],
+    ['first one and more\nsecond one\ntyped', ['b:second one']],
+    ['first one\nysecond one\ntyped', ['a:first one']],
+    ['first onesecond one\ntyped', []],
+  ]) {
+    const m = box('a=first one', 'b=second one', 'typed');
+    m.read(now, true);
+    assert.deepEqual(copies(m), left, JSON.stringify(now));
+  }
+  // …and a lone copy with the line break Enter writes at its end.
+  const lone = box('a=first one');
+  lone.read('first one\n', true);
+  assert.deepEqual(copies(lone), ['a:first one']);
+  assert.equal(lone.were, null);
+});
+
+test('11H3: what the log gave back, as it came: said by the marks', () => {
+  const m = new BoxMarks('his draft');
+  m.above([{ uuid: 'a', text: 'first one' }], 0, true);
+  m.above([{ uuid: 'b', text: 'second one' }], m.came, true);
+  assert.equal(m.came, 20);
+  m.read('first one\nsecond one\nhis draft\nand a line', true);
+  assert.equal(m.came, 20, 'typed below');
+  m.read('first one\nsecond one!\nhis draft\nand a line', true);
+  assert.equal(m.came, 9, 'the second is his words: the first still stands as it came');
+  m.read('first one\nsecond one\nhis draft\nand a line', true);
+  assert.equal(m.came, 20, 'his undo');
+  m.read('above\nfirst one\nsecond one\nhis draft\nand a line', true);
+  assert.equal(m.came, 0, 'they no longer stand at the start');
+  // A copy that came back another way above them: the next go above it.
+  const n = new BoxMarks('');
+  n.above([{ uuid: 'a', text: 'first one' }], 0, true);
+  n.above([{ uuid: 'f', text: 'failed send' }]);
+  assert.equal(n.came, 0);
 });
 
 test('…and his undo to the very text brings the mark back, once', () => {

@@ -120,6 +120,21 @@ export class BoxMarks {
     return this.copies.find(m => m.uuid === uuid) ?? null;
   }
 
+  // The text without the lines of the named copies (and the line break that sets each
+  // apart): what stands in the box that is no message's copy. All of it where there
+  // is none.
+  get rest() {
+    const named = this.copies.filter(m => m.uuid);
+    if (!named.length) return this.text;
+    let rest = '';
+    let from = 0;
+    for (const m of named) {
+      rest += this.text.slice(from, m.at);
+      from = Math.min(this.text.length, m.end + 1);
+    }
+    return rest + this.text.slice(from);
+  }
+
   // The one mover: every place, across one edit that makes `now` of the text. `own`:
   // the person made it: the text as it was before his change took a mark is remembered
   // (`were`). `read`: nobody said the edit, it was read from the two texts: where `now`

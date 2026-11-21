@@ -437,7 +437,7 @@ function sendersWord(out) {
 // the reader's whole source (19 KB, some ten times a second while output streams).
 // `made`: the hash of that compiled form, as the pane was told it.
 function viaCopy(path, made) {
-  return `${LOAD}\nload(${JSON.stringify(path)},'${made}').fast_tail(sys.argv[1:])`;
+  return `${LOAD}\nread=load(${JSON.stringify(path)},'${made}').fast_tail\nread(sys.argv[1:])`;
 }
 
 // One read of a slot's log: { header, body }. See tail.py for the header's fields.

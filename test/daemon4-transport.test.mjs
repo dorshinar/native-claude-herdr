@@ -33,7 +33,7 @@ const HEADER = '{"from":5,"o":5,"alive":true,"g":1}\n';
 const COPY = '/s/my-claude/tail_0123456789abcdef.py';
 // What a read from the copy ends with (transport.js `viaCopy`; no compiled form is named
 // by the far sides of this file).
-const FROM_COPY = /\nload\("\/s\/my-claude\/tail_0123456789abcdef\.py",''\)\.fast_tail\(sys\.argv\[1:\]\)$/;
+const FROM_COPY = /\nread=load\("\/s\/my-claude\/tail_0123456789abcdef\.py",''\)\.fast_tail\nread\(sys\.argv\[1:\]\)$/;
 const BOTH = `/s/my-claude/bridge_0000000000000000.py\n${COPY}\n/s/my-claude\n`;
 // The app's folder is a temporary one here: a source on its way is written under it.
 globalThis.__appHome = mkdtempSync(`${tmpdir()}/mc-daemon4-app-`);

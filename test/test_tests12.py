@@ -141,6 +141,36 @@ class ADaemonWhoseProcessIsGone(unittest.TestCase):
         self.assertEqual([note["name"] for note in tb.notes(d, "branch")], ["still here"])
 
 
+class ACommandSentTheMomentTheSocketIsThere(unittest.TestCase):
+    """test_bridge's StartingOver sends a restart "the moment the socket is there". It
+    looked for the socket's file and connected once: the file is there from `bind` on,
+    and nobody is let in before `listen`. Where the daemon's thread was slow between
+    the two the sender was refused, nothing waited for the start under way, and the
+    test failed ten seconds later: three times in whole runs beside other work, never
+    alone. It sends as the pane's sender does now, which tries until it is let in."""
+
+    def test_it_holds_for_a_daemon_that_is_slow_between_bind_and_listen(self):
+        refused, waited, talk, chmod = threading.Event(), [], bridge.talk, os.chmod
+
+        def talks(slot, cmd, timeout=130):
+            try:
+                return talk(slot, cmd, timeout=timeout)
+            except ConnectionRefusedError:
+                refused.set()
+                raise
+
+        def slow(path, mode, *more, **how):
+            # (Not before the sender came and was refused once: the order that failed.)
+            if str(path).endswith("/sock"):
+                waited.append(refused.wait(10))
+            return chmod(path, mode, *more, **how)
+
+        result = unittest.TestResult()
+        with mock.patch.object(bridge, "talk", talks), mock.patch.object(bridge.os, "chmod", slow):
+            tb.StartingOver("test_a_daemon_serving_its_socket_starts_one_claude_code_for_a_restart_that_comes_at_once").run(result)
+        self.assertEqual((waited, result.failures, result.errors), ([True], [], []))
+
+
 # A run of the suite, as far as its folder goes: it says where the folder is and which
 # process waits beside it, and stays for as long as the test says.
 A_RUN = "import test_bridge, time; print(test_bridge._RUN, test_bridge._BESIDE.pid, flush=True); time.sleep(float(%r))"

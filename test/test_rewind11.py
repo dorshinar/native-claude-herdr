@@ -367,7 +367,7 @@ class WhatARunningTurnTakesIn(unittest.TestCase):
         with open(path, "a") as f:
             for e in (began, taken, late, typed, meta, again):
                 f.write(json.dumps(e) + "\n")
-        self.assertTrue(tb.until(lambda: len([e for e in tb.log_of(d) if e["d"].get("from_file")]) >= 3, 3))
+        self.assertTrue(tb.until(lambda: len([e for e in tb.log_of(d) if e["d"].get("from_file")]) >= 3))
         self.assertTrue(tb.until(lambda: looks() >= 3))
         got = [e["d"] for e in tb.log_of(d) if e["d"].get("from_file")]
         self.assertEqual([(line["uuid"], line["message"]["content"], line.get("origin")) for line in got],
@@ -405,12 +405,12 @@ class WhatARunningTurnTakesIn(unittest.TestCase):
         in_the_file("q1", 1, "n1")
         # The file first (the stream's word was slow): then that one is not written.
         in_the_file("q2", 2, "n2")
-        self.assertTrue(tb.until(lambda: ("q2", True) in said(), 3))
+        self.assertTrue(tb.until(lambda: ("q2", True) in said()))
         on_the_stream("q2", 2)
         # And news only one of them has, each as before.
         on_the_stream("q3", 3)
         in_the_file("q4", 4, "n4")
-        self.assertTrue(tb.until(lambda: ("q4", True) in said(), 3))
+        self.assertTrue(tb.until(lambda: ("q4", True) in said()))
         self.assertTrue(tb.until(lambda: looks() >= 4))
         self.assertEqual(said(), [("q1", False), ("q2", True), ("q3", False), ("q4", True)])
         # A message of the person's that the stream says again is none of this: written as it comes.
@@ -432,7 +432,7 @@ class WhatARunningTurnTakesIn(unittest.TestCase):
                 f.write(raw + "\n")
             f.write(json.dumps({"type": "user", "uuid": "n1", "parentUuid": "a1", "origin": {"kind": "task-notification"},
                                 "message": {"role": "user", "content": news(1)}}) + "\n")
-        self.assertTrue(tb.until(lambda: [e for e in tb.log_of(d) if e["d"].get("from_file")], 3))
+        self.assertTrue(tb.until(lambda: [e for e in tb.log_of(d) if e["d"].get("from_file")]))
         self.assertEqual([e["d"]["uuid"] for e in tb.log_of(d) if e["d"].get("from_file")], ["n1"])
 
 

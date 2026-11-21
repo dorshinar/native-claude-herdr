@@ -777,6 +777,23 @@ def apart(*jobs):
     return results
 
 
+def sent_at_once(slot, cmd, seconds=20):
+    """A command sent the moment the daemon's socket takes it, as the pane's sender does
+    for a daemon that was just started (send.py with --wait-sock): it tries until it is
+    let in. The socket's file is there from `bind` on and takes nobody until `listen`:
+    a test that looked for the file and then connected once was refused in between,
+    whenever the daemon's thread was slow there (StartingOver's, three times in whole
+    runs beside other work; with 50 ms put between the two, at every run)."""
+    deadline = time.time() + seconds
+    while True:
+        try:
+            return bridge.talk(slot, cmd, timeout=seconds)
+        except (ConnectionRefusedError, FileNotFoundError):
+            if time.time() >= deadline:
+                raise
+            time.sleep(0.01)
+
+
 class StartingOver(unittest.TestCase):
     """Claude Code is ended and started in one place, one start at a time."""
 
@@ -807,12 +824,17 @@ class StartingOver(unittest.TestCase):
             serving = threading.Thread(target=d.run)
             serving.start()
             try:
-                self.assertTrue(until(lambda: os.path.exists(os.path.join(d.dir, "sock"))))
                 # As a pane that woke the daemon with /clear: sent the moment the socket is there.
-                restart = apart(lambda: bridge.talk("so2", {"op": "restart", "resume": False, "reason": "clear"}, timeout=20))
-                self.assertTrue(shell.asked.wait(10) and lock.waiters(1))
+                restart = apart(lambda: sent_at_once("so2", {"op": "restart", "resume": False, "reason": "clear"}))
+                self.assertTrue(shell.asked.wait(10), "the first start never asked the shell")
+                self.assertTrue(lock.waiters(1), "the restart did not wait for the start under way")
                 shell.go.set()
-                self.assertTrue(restart()[0]["ok"])
+                reply = restart()[0]
+                self.assertTrue(isinstance(reply, dict) and reply.get("ok"), reply)
+                # (What kept a Claude Code from starting is said by its name, not by a
+                # count: the folder's question, a start that failed. The first one's
+                # own end is there: the restart ended it.)
+                self.assertEqual((notes(d, "untrusted"), [note for note in notes(d, "exit") if note.get("error")]), ([], []))
                 self.assertEqual(len(alive(d)), 1)
                 self.assertEqual([n["reason"] for n in notes(d, "reset")], ["clear"])
             finally:

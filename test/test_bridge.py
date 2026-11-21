@@ -2679,7 +2679,9 @@ class EndingClaudeCode(unittest.TestCase):
                 ending.join(3)
             self.assertFalse(ending.is_alive())
             # Not told to stop, and not waited for: signalled at once.
-            self.assertEqual((claude.poll(), len(claude.got)), (-bridge.signal.SIGTERM, 2))
+            # (What it got is what a start asks: the hello, the rules it holds, its settings.)
+            self.assertEqual((claude.poll(), [m["request"]["subtype"] for m in claude.got]),
+                             (-bridge.signal.SIGTERM, ["initialize", "list_permission_rules", "get_settings"]))
         finally:
             os.close(reads)  # as when Claude Code is gone: the writer's pipe breaks
             writer.join(5)

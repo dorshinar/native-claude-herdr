@@ -96,109 +96,80 @@ class HisSettingsGoAsHeGaveThem(unittest.TestCase):
         self.assertNotIn("s3cret-token", log)
         self.assertNotIn("apply_flag_settings", log, "the daemon's own asking is not the pane's to show")
 
-    def test_without_settings_of_his_no_layer_is_asked_and_no_message_waits(self):
+    def test_without_settings_of_his_no_layer_is_asked(self):
         d = tb.a_daemon("m10b")
         d.spawn(None)
         claude = d.started[-1]
         self.assertEqual(claude.asked("apply_flag_settings"), [])
-        self.assertTrue(d.guard.answered.is_set())
+        self.assertTrue(d.handle({"op": "user", "text": "hello", "uuid": "m1"})["ok"])
 
-    def test_a_message_waits_for_claude_codes_answer_to_the_layer(self):
+    def test_a_message_stands_behind_the_layer_and_waits_for_no_answer(self):
+        """11Q1: Claude Code reads its input a line at a time and has taken the layer
+        before it reads the next. The message waited ten seconds for the answer all
+        the same (a long conversation resumed), then went under a red line that said
+        it went without the rule, then "took the rule after all": both untrue."""
         d = tb.a_daemon("m10c", args=["--settings", json.dumps(OWN)])
         d.spawn(None)
         claude = d.started[-1]
-        sending = threading.Thread(target=lambda: d.handle({"op": "user", "text": "hello", "uuid": "m1"}), daemon=True)
-        sending.start()
-        time.sleep(0.3)
-        self.assertEqual(users(claude), [], "not before Claude Code answered")
-        answers(claude, "apply_flag_settings")
-        self.assertTrue(until(lambda: len(users(claude)) == 1))
-        sending.join(5)
-        self.assertEqual(tb.notes(d, "error"), [])
-        self.assertEqual(tb.notes(d, "said"), [], "no red line before it: nothing to say \"after all\" of")
-        # Answered once, the next message does not wait.
         began = time.time()
-        d.handle({"op": "user", "text": "again", "uuid": "m2"})
-        self.assertLess(time.time() - began, 1)
+        self.assertTrue(d.handle({"op": "user", "text": "hello", "uuid": "m1"})["ok"])
+        self.assertLess(time.time() - began, 1, "Claude Code has answered nothing yet")
+        self.assertTrue(until(lambda: len(users(claude)) == 1))
+        kinds = [m["request"]["subtype"] if m.get("type") == "control_request" else m.get("type") for m in claude.got]
+        self.assertLess(kinds.index("initialize"), kinds.index("apply_flag_settings"))
+        self.assertLess(kinds.index("apply_flag_settings"), kinds.index("user"), "behind the layer in the pipe")
+        self.assertEqual(tb.notes(d, "error"), [])
+        answers(claude, "apply_flag_settings").join(5)
+        time.sleep(0.1)
+        self.assertEqual([e["d"].get("type") for e in tb.log_of(d) if e["k"] == "b" and e["d"].get("type") in ("error", "said")], [],
+                         "its yes is no news")
 
     def test_a_claude_code_that_refuses_gets_the_message_and_the_pane_is_told_once(self):
         d = tb.a_daemon("m10d0", args=["--settings", json.dumps(OWN)])
         d.spawn(None)
         claude = d.started[-1]
-        answers(claude, "apply_flag_settings", response={"subtype": "error", "error": "Unsupported control request subtype."})
+        answers(claude, "apply_flag_settings", response={"subtype": "error", "error": "Unsupported control request subtype."}).join(5)
         d.handle({"op": "user", "text": "hello", "uuid": "m1"})
         d.handle({"op": "user", "text": "again", "uuid": "m2"})
         self.assertEqual(len(users(claude)), 2)
+        self.assertTrue(until(lambda: tb.notes(d, "error")))
         self.assertEqual([note["text"] for note in tb.notes(d, "error")],
                          [bridge.NOT_KEPT_OUT % (bridge.STATE, "Unsupported control request subtype")])
 
-    def test_one_that_gives_no_answer_in_time_gets_the_message_and_the_next_at_once_and_a_late_yes_is_said(self):
-        with mock.patch.object(bridge, "GUARD_S", 0.3):
-            d = tb.a_daemon("m10d1", args=["--settings", json.dumps(OWN)])
-            d.spawn(None)
-            claude = d.started[-1]
-            d.handle({"op": "user", "text": "hello", "uuid": "m1"})
-            began = time.time()
-            d.handle({"op": "user", "text": "again", "uuid": "m2"})
-            self.assertLess(time.time() - began, 0.2, "the second does not wait its time again")
-            self.assertEqual(len(users(claude)), 2)
-            self.assertEqual([note["text"] for note in tb.notes(d, "error")], [bridge.NOT_YET_KEPT_OUT % (bridge.STATE, 0.3)])
-            self.assertEqual(tb.notes(d, "said"), [])
-            answers(claude, "apply_flag_settings")
-            self.assertTrue(until(lambda: tb.notes(d, "said")))
-            self.assertEqual([note["text"] for note in tb.notes(d, "said")], [bridge.KEPT_OUT_AFTER_ALL % bridge.STATE])
-
-    def test_a_claude_code_that_ended_is_not_waited_for(self):
+    def test_a_claude_code_that_ended_takes_no_message_and_nothing_waits(self):
         """10P1: every Enter on a conversation whose settings file was gone waited ten
-        seconds to fail, another message and a "!" line behind it, under a line about
-        no answer."""
+        seconds to fail, under a line about no answer."""
         d = tb.a_daemon("m10p", args=["--settings", "no-such-file.json"])
         d.spawn(None)
         claude = d.started[-1]
         claude.end(1)
         self.assertTrue(until(lambda: not d.running()))
+        d.wake = lambda: True  # (the wake is another test's: here the message meets the ended one)
         began = time.time()
         with self.assertRaises(bridge.Shut):
-            d.kept_out()
+            d.handle({"op": "user", "text": "hello", "uuid": "m1"})
         self.assertLess(time.time() - began, 1)
         self.assertEqual(tb.notes(d, "error"), [])
-        self.assertFalse(d.guard.gave_up)
+        self.assertNotIn("m1", d.written)
 
-    def test_the_gate_is_one_claude_codes_a_wait_on_the_one_before_opens_nothing(self):
-        """10H2: kept on the daemon as one event, a message that had waited out the
-        Claude Code before set the gate of the next one."""
-        with mock.patch.object(bridge, "GUARD_S", 0.5):
-            d = tb.a_daemon("m10h", args=["--settings", json.dumps(OWN)])
-            d.spawn(None)
-            first = d.started[-1]
-            first_guard = d.guard  # (the daemon's own, of the first start)
-            ended = []
-
-            def waits():
-                try:
-                    d.kept_out()
-                except bridge.Shut as e:
-                    ended.append(str(e))
-            waiting = threading.Thread(target=waits, daemon=True)
-            waiting.start()
-            time.sleep(0.1)
-            began = time.time()
-            d.spawn(None)
-            second = d.started[-1]
-            waiting.join(5)
-            self.assertEqual(ended, [bridge.STARTED_AGAIN], "its message is not for the second (11D1)")
-            self.assertLess(time.time() - began, 0.3, "the wait on the first ends with it, not at its own time")
-            self.assertIsNot(first, second)
-            self.assertIsNot(d.guard, first_guard)
-            self.assertFalse(d.guard.answered.is_set(), "the second has not answered")
-            self.assertFalse(d.guard.gave_up)
-            self.assertFalse(first_guard.gave_up, "nobody waited the first out")
-            self.assertEqual(tb.notes(d, "error"), [], "no red line for a Claude Code that is gone")
-            # A late answer of the first is the first's too.
-            d.guarded(first_guard, {"subtype": "success", "response": {}})
-            self.assertTrue(first_guard.answered.is_set())
-            self.assertFalse(d.guard.answered.is_set())
-            self.assertEqual(tb.notes(d, "said"), [])
+    def test_the_answer_of_a_claude_code_that_was_replaced_says_nothing(self):
+        """10H2: the first's late answer, a refusal or a yes, is no word about the one
+        that runs."""
+        d = tb.a_daemon("m10h", args=["--settings", json.dumps(OWN)])
+        d.spawn(None)
+        first = d.proc
+        d.spawn(None)
+        second = d.started[-1]
+        self.assertIsNot(first, d.proc)
+        # (As the thread that still reads the first hands its last answers on.)
+        d.guarded(first, {"subtype": "error", "error": "no"})
+        self.assertEqual(tb.notes(d, "error"), [], "the first is gone: no red line for it")
+        d.said_unguarded = True
+        d.guarded(first, {"subtype": "success", "response": {}})
+        self.assertTrue(d.said_unguarded, "nor does its yes say that the rule is in force now")
+        d.said_unguarded = False
+        answers(second, "apply_flag_settings", response={"subtype": "error", "error": "no"})
+        self.assertTrue(until(lambda: len(tb.notes(d, "error")) == 1))
 
     def test_the_persons_restart_lets_the_line_be_said_again(self):
         """10W1: the line names /restart as the way to try again; said once for a daemon,
@@ -208,26 +179,29 @@ class HisSettingsGoAsHeGaveThem(unittest.TestCase):
         d.spawn(None)
         answers(d.started[-1], "apply_flag_settings", response=refusal)
         self.assertTrue(until(lambda: len(tb.notes(d, "error")) == 1))
-        # A wake or a /clear is a start too, and says nothing again.
-        d.handle({"op": "restart", "resume": False, "reason": "clear"})
-        answers(d.started[-1], "apply_flag_settings", response=refusal)
-        self.assertTrue(until(d.guard.answered.is_set))
+        # A wake is a start too, and says nothing again.
+        d.handle({"op": "restart", "resume": True, "reason": "wake"})
+        answers(d.started[-1], "apply_flag_settings", response=refusal).join(5)
+        time.sleep(0.2)
         self.assertEqual(len(tb.notes(d, "error")), 1)
         d.handle({"op": "restart", "reason": "restart"})
         answers(d.started[-1], "apply_flag_settings", response=refusal)
         self.assertTrue(until(lambda: len(tb.notes(d, "error")) == 2))
+        # 11S4: and after /clear: the new conversation has no line of its own.
+        d.handle({"op": "restart", "resume": False, "reason": "clear"})
+        answers(d.started[-1], "apply_flag_settings", response=refusal)
+        self.assertTrue(until(lambda: len(tb.notes(d, "error")) == 3))
 
-    def test_every_start_gives_the_layer_again_and_waits_again(self):
+    def test_every_start_gives_the_layer_again(self):
         d = tb.a_daemon("m10e", args=["--settings", json.dumps(OWN)])
         d.spawn(None)
         first = d.started[-1]
         answers(first, "apply_flag_settings")
-        self.assertTrue(until(d.guard.answered.is_set))
         d.spawn(None)
         second = d.started[-1]
         self.assertIsNot(first, second)
-        self.assertFalse(d.guard.answered.is_set(), "the Claude Code before it answered; this one has not")
         self.assertEqual(len(second.asked("apply_flag_settings")), 1)
+        self.assertEqual(second.asked("apply_flag_settings")[0]["request"]["settings"], DENIAL)
 
     def test_add_dir_gives_the_layer_whole_so_that_the_denial_stays_in_it(self):
         extra = tempfile.mkdtemp(prefix="mc-test-extra-")

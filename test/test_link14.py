@@ -174,11 +174,13 @@ class WhatAStatusReads(Rewound):
         given = ["--opts", base64.b64encode(json.dumps({"model": "haiku"}).encode()).decode()]
         plain, _ = status("l14p1d", *given)
         asked, _ = status("l14p1d", *(given + ["--cut"]))
-        self.assertEqual(plain, asked)  # (the cut holds: nothing differs)
+        # (The cut holds: nothing differs, but what a terminal is given beside a start, 11S1.)
+        self.assertEqual(plain, {key: said for key, said in asked.items() if key != "terminal"})
+        self.assertEqual(asked["terminal"]["unruled"], False)
         self.assertEqual(plain["start"].get("cwd"), d.cwd)
 
     def test_the_pane_asks_for_the_cut_where_it_reads_it_and_nowhere_else(self):
         with open(os.path.join(tb.MOD, "transport.js"), encoding="utf-8") as f:
             source = f.read()
         self.assertEqual(len(re.findall(r"cut: true", source)), 1)
-        self.assertIn("(await this.status({ start: true, cut: true }))?.start", source)
+        self.assertIn("const status = await this.status({ start: true, cut: true });\n    const start = status?.start;", source)

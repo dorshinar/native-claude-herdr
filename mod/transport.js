@@ -1220,8 +1220,13 @@ export class Session extends Deadlines {
   // which config a conversation runs.
   async startedWith() {
     if (this.recorded) return this.opts;
-    const start = (await this.status({ start: true, cut: true }))?.start;
-    return start && typeof start === 'object' ? start : this.opts;
+    const status = await this.status({ start: true, cut: true });
+    const start = status?.start;
+    if (!start || typeof start !== 'object') return this.opts;
+    // (With what a terminal's Claude Code is given beside it: the daemon's rule in
+    // its arguments, or the word that it cannot go along. bridge.py `for_terminal`.)
+    const beside = status.terminal;
+    return beside && typeof beside === 'object' ? { ...start, ...beside } : start;
   }
 
   // No daemon is there any more (it ended by itself, its machine restarted, the

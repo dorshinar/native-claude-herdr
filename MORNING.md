@@ -109,10 +109,12 @@ with a paste behind the name keep the paste a paste (one that began with "!" bec
 shell line); Claude Code cannot write in my-claude's own folder
 (`~/.local/state/my-claude`): where your tab names no `--settings`, by settings the
 pane's helper gives it at the start; where it names some, yours go to Claude Code
-exactly as you wrote them and that one rule is given on top once Claude Code runs (a
-red line says so if Claude Code does not take it; in such a conversation the first
-message after a start waits for Claude Code's answer to the rule, ten seconds at most,
-and what Claude Code does by itself before your first message runs before the rule).
+exactly as you wrote them and that one rule is given on top once Claude Code runs,
+before it reads any message of yours (what Claude Code does by itself before your
+first message runs before the rule). At every start Claude Code is asked whether it
+holds the rule, and a red line says so if it does not: it refused, or the machine's
+managed settings allow only their own rules. /terminal gives the terminal's Claude
+Code the same rule, and says so where it cannot (a tab that names its own `--settings`).
 And a tab's `opts.env` is taken from the tab alone at every start, never from the
 slot's kept state. From pass 10: a command of Claude Code's that waited ("/deploy")
 comes back alone, or is kept for ↑ with a line, never above your draft; a message that

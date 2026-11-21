@@ -2176,8 +2176,16 @@ def kept_from_claude():
     that one needs a card, or a rule of the person's that lets it through."""
     places = [os.path.abspath(STATE)]
     places += [place for place in [os.path.realpath(STATE)] if place not in places]
-    return {"permissions": {"deny": ["Edit(/%s/**)" % place for place in places]},
+    return {"permissions": {"deny": [denied(place) for place in places]},
             "sandbox": {"filesystem": {"denyWrite": list(places)}}}
+
+
+def denied(place):
+    """The rule that denies every write under a folder. (Its name is part of a pattern
+    there: written as Claude Code writes a folder into a rule of its own, each
+    character a pattern reads as more than itself behind a backslash. A state folder
+    under "br[1]ck" denied "br1ck", and its own folder not.)"""
+    return "Edit(/%s/**)" % re.sub(r"([\\\[\]()|+^$*?])", r"\\\1", place)
 
 
 # Claude Code's own table of the flags that take the word behind them, whatever it is
@@ -2229,26 +2237,7 @@ def settings_named(args):
 
 RULE = "my-claude's rule that it may not write in my-claude's own folder (%s)"
 NOT_KEPT_OUT = "Claude Code did not take " + RULE + ": %s. Your own --settings hold as you wrote them. /restart tries again."
-NOT_YET_KEPT_OUT = ("Claude Code has not answered " + RULE + " after %d seconds, so your message went without it. Your own "
-                    "--settings hold as you wrote them. A line here says so if it answers after all.")
-KEPT_OUT_AFTER_ALL = "Claude Code took " + RULE + " after all."
-STARTED_AGAIN = "Claude Code was started again while this message waited"
-GUARD_S = 10  # how long a message waits for Claude Code's answer to that rule before it goes without it (see Daemon.kept_out)
-
-
-class Guard:
-    """The daemon's denial given to one Claude Code as a layer of its own (see
-    with_denial), and whether that Claude Code has answered to it. One for each start:
-    kept on the daemon as one event, a message that had waited out the Claude Code
-    before opened the gate of the next one, which had not answered yet."""
-
-    def __init__(self, layered):
-        self.layered = layered
-        self.answered = threading.Event()
-        self.gave_up = False  # a message waited its time and went without the answer
-        self.proc = None  # the Claude Code it was given to (start)
-        if not layered:
-            self.answered.set()
+STARTED_AGAIN = "Claude Code was started again meanwhile"
 
 
 def with_denial(args):
@@ -2258,7 +2247,7 @@ def with_denial(args):
     person named none, the daemon's own stands before his arguments, in force from
     Claude Code's first moment (behind them it was the word a flag of his without one
     took, or stood past his `--`). Where he named some, they go as he gave them, and
-    the denial goes as a layer of its own once Claude Code runs (Daemon.guard:
+    the denial goes as a layer of its own once Claude Code runs (Daemon.start:
     `apply_flag_settings`, before any message; Claude Code joins the lists of the two
     layers). It was first merged into a copy of his settings, named in place of his:
     a copy meant something else than his file in one way after another (rules and
@@ -2433,7 +2422,8 @@ def tidy_state(keep):
         d = os.path.join(root, name)
         # (What is no slot's name is nobody's here: a `.DS_Store` once Finder opened the
         # folder. Asked after as a slot it ended this thread, at every daemon's start.)
-        if name == keep or not slot_named(name) or daemon_pid(name):
+        # (Nor a link: followed, an old folder anywhere was emptied through it.)
+        if name == keep or not slot_named(name) or os.path.islink(d) or daemon_pid(name):
             continue
         try:
             newest = max(os.path.getmtime(os.path.join(d, f)) for f in os.listdir(d))
@@ -3445,7 +3435,7 @@ KEPT = {kind: how for how, kinds in (
     )),
 ) for kind in kinds}
 KEPT.update({"c result": a_turns_end, "c system hook_response": hook_that_failed, "c system stop_hook_summary": stop_hook_that_spoke,
-             "b error": an_error_of_the_daemons, "b said": an_error_of_the_daemons, "b moved": a_word_on_the_folder, "b dirs": a_word_on_the_folder,
+             "b error": an_error_of_the_daemons, "b moved": a_word_on_the_folder, "b dirs": a_word_on_the_folder,
              "c system plugin_install": a_word_on_a_plugin})
 
 # Lines of one kind that are about different things: each has a last word of its own.
@@ -4206,7 +4196,6 @@ class Daemon:
         self.shells_left = []  # (group, reader) of each "!" command whose shell is over and whose output something still holds
         self.left_lock = threading.Lock()  # held while that list is made anew: two "!" lines may end at the same moment
         self.layered = False  # the denial goes as a layer of its own: the conversation names settings (see with_denial)
-        self.guard = Guard(False)  # …and whether the Claude Code that runs now has answered to it
         self.said_unguarded = False  # the pane was told that it did not (once, until the person restarts Claude Code)
         self.listing = threading.Lock()  # held while the folder's files are listed anew after a turn (see renew_files)
         self.last_said = None  # the uuid of the conversation's last message that the log has
@@ -4413,54 +4402,55 @@ class Daemon:
             layer["permissions"]["additionalDirectories"] = list(dirs)
         return layer
 
-    def guarded(self, guard, resp):
-        """Claude Code's answer to the denial given as a layer (see start), for the
-        Claude Code it was given to (`guard`)."""
-        if resp.get("subtype") != "success":
+    def guarded(self, claude, resp):
+        """Claude Code's answer to the denial given as a layer (see start), from the
+        Claude Code it was given to. Nothing waits for it: Claude Code reads what is
+        written to it one line at a time and has taken the layer before it reads the
+        next (2.1.328: the request is awaited in its reading loop), and a start writes
+        the request before any message can be (claude_now). A message goes without the
+        rule only where Claude Code refused it: said here."""
+        if claude is self.proc and resp.get("subtype") != "success":
             self.unguarded(NOT_KEPT_OUT % (STATE, str(resp.get("error") or "it refused").rstrip(".")))
-        elif guard is self.guard:
-            if guard.gave_up:
-                # The red line said that it had not answered: it has now.
-                self.note("said", text=KEPT_OUT_AFTER_ALL % STATE)
-            # (Taken: a later Claude Code that does not take it is news again. Left
-            # set, the last line standing said "took the rule" over one that had not.)
+
+    def rules_read(self, claude, resp):
+        """Whether the denial is among the rules Claude Code holds (`list_permission_rules`,
+        asked at every start behind the layer or, with no settings of his, behind
+        `initialize`), from the Claude Code that was asked. The layer's "success" says
+        that it was read, not that it counts: where the machine's managed settings
+        allow only their own rules, every other rule is listed as not in effect. (A
+        Claude Code that does not know the question says nothing either way.)"""
+        inner = resp.get("response") if resp.get("subtype") == "success" else None
+        if claude is not self.proc or not isinstance(inner, dict) or not isinstance(inner.get("rules"), list):
+            return
+        held = set(rule.get("rule") for rule in inner["rules"]
+                   if isinstance(rule, dict) and rule.get("behavior") == "deny" and not rule.get("notInEffect"))
+        if all(rule in held for rule in kept_from_claude()["permissions"]["deny"]):
+            # (In force: a later Claude Code that does not hold it is news again.)
             self.said_unguarded = False
-        guard.answered.set()
+        elif inner.get("managedOnly"):
+            self.unguarded(NOT_KEPT_OUT % (STATE, "this machine's managed settings allow only their own permission rules"))
+        else:
+            self.unguarded(NOT_KEPT_OUT % (STATE, "it is not among the rules Claude Code holds"))
 
     def unguarded(self, text):
         if not self.said_unguarded:
-            # Once: every wake and every /clear is a start. Again after the person's
-            # own /restart, which the line names as the way to try again (op_restart).
+            # Once: every wake is a start. Again after a command of the person's that
+            # starts Claude Code anew (op_restart: /restart, which the line names as the
+            # way to try again; /clear and /resume, whose conversation has no line of
+            # its own yet), and once a Claude Code in between held the rule.
             self.said_unguarded = True
             self.note("error", text=text)
 
-    def kept_out(self):
-        """Before a message goes to Claude Code: its answer to the denial is waited for
-        (a moment, at a start; it answers once it has read the conversation). A Claude
-        Code that does not answer in time gets the message all the same, and the next
-        ones at once; the pane is told, and told again if the answer comes after all.
-        Answers the Claude Code the message is for (None: whichever runs): the write
-        goes to no other (see write's `to`)."""
-        guard = self.guard
-        proc = guard.proc or self.proc
-        deadline = time.time() + GUARD_S
-        while not guard.gave_up and not guard.answered.wait(0.05):
-            # (A Claude Code that has ended answers nothing. Waited out, every Enter on
-            # a conversation whose settings file was gone took ten seconds to fail,
-            # under a line about no answer. And one that was replaced meanwhile, by a
-            # /restart or a /clear: the message was for the one before it. Left to the
-            # write, it waited for the new start and went to the new Claude Code ahead
-            # of its `initialize` and of the rule: into another conversation, unsaid.)
-            if proc is None:
-                return None
-            if proc.poll() is not None:
-                raise Shut("Claude Code is not running")
-            if proc is not self.proc:
-                raise Shut(STARTED_AGAIN)
-            if time.time() >= deadline:
-                guard.gave_up = True
-                self.unguarded(NOT_YET_KEPT_OUT % (STATE, GUARD_S))
-        return proc
+    def claude_now(self):
+        """The Claude Code that runs, once no start is under way. A start writes its
+        own requests (`initialize`, the denial as a layer) under this lock: what is
+        written to the Claude Code this answers stands behind them. And written for
+        this one alone (write's `to`), it goes to no Claude Code started later: a
+        message from before a /clear landed in the new conversation, ahead of its
+        `initialize` (which Claude Code then takes as a second one: the trust told in
+        it is not read)."""
+        with self.starting:
+            return self.proc
 
     def launch(self, argv, env):
         """Claude Code's process, in the session's folder. (The tests start a stand-in here.)"""
@@ -4582,11 +4572,9 @@ class Daemon:
             return False
         self.note("spawn", argv=argv[1:], cwd=self.cwd, resume=resume, claude=argv[0], env_from=self.env_from,
                   model=self.opts.get("model"), home=os.path.expanduser("~"))
-        # (For this Claude Code: the one before it may never have answered.)
-        guard = self.guard = Guard(self.layered)
         self.say("starting claude%s in %s" % (" (resume %s)" % resume if resume else "", self.cwd))
         try:
-            guard.proc = self.proc = self.launch(argv, env)
+            self.proc = self.launch(argv, env)
         except Exception as e:
             self.proc = None
             self.state = "exited"
@@ -4616,8 +4604,9 @@ class Daemon:
         try:
             self.control(hello, then=self.initialized)
             if self.layered:
-                # Right behind `initialize`, before any message of the person's (kept_out).
-                self.control({"subtype": "apply_flag_settings", "settings": self.flag_layer()}, then=lambda resp: self.guarded(guard, resp), shown=False)
+                # Right behind `initialize`, before any message of the person's (claude_now).
+                self.control({"subtype": "apply_flag_settings", "settings": self.flag_layer()}, then=lambda resp: self.guarded(proc, resp), shown=False)
+            self.control({"subtype": "list_permission_rules"}, then=lambda resp: self.rules_read(proc, resp), shown=False)
             # Its settings are large: only what the pane draws with is noted.
             self.control({"subtype": "get_settings"}, then=self.settings_read, shown=False)
             # How full the context is, for the meter: a resumed conversation has no turn to say so yet.
@@ -5325,7 +5314,7 @@ class Daemon:
         writer at a time; `patience` is how long this one waits for the one before it
         (Stuck after that: a Claude Code that hangs lets a large message fill its pipe,
         and the writer of that one never comes back). `to`: the Claude Code this is
-        for, where it is for one alone (a message that waited on it: kept_out)."""
+        for, where it is for one alone (a message, a "!" line's word: claude_now)."""
         if to is not None and to is not self.proc:
             raise Shut(STARTED_AGAIN)
         # A message that arrives while Claude is being started (the history is read and
@@ -5967,13 +5956,14 @@ class Daemon:
             refused = self.woken()
             if refused:
                 return refused
+            claude = self.claude_now()
             # Noted before the write, taken back when the write fails: the message can
             # then be sent again.
             if uuid:
                 self.written.append(uuid)
                 del self.written[:-200]
             try:
-                self.write(self.user_frame(cmd), to=self.kept_out())
+                self.write(self.user_frame(cmd), to=claude)
             except Exception:
                 if uuid in self.written:
                     self.written.remove(uuid)
@@ -6270,6 +6260,9 @@ class Daemon:
 
     def shell(self, cmd, command, uid, out_uuid):
         self.log.append("u", {"type": "bash", "uuid": uid, "out": out_uuid, "command": command})
+        # (Told to the Claude Code that runs now and to no later one: a command that
+        # outlived a /clear told its output to the new conversation.)
+        claude = self.claude_now()
         started = time.time()
         env = self.ran_in()
         try:
@@ -6302,7 +6295,7 @@ class Daemon:
                        "shouldQuery": False, "client_composed": True, "text_not_typed": True}
                 if self.session_id:
                     msg["session_id"] = self.session_id
-                self.write(msg)
+                self.write(msg, to=claude)
         except Exception as e:
             self.note("error", text="the command ran, but Claude was not told: %s" % e)
 
@@ -6585,9 +6578,10 @@ class Daemon:
 
         def restart():
             self.worktree_next = cmd.get("worktree") or None
-            if cmd.get("reason") == "restart":
-                # (The person's own /restart: what the red line names as the way to try
-                # the rule again. If it is not taken again, that is said again.)
+            if cmd.get("reason") != "wake":
+                # (The person's own /restart, what the red line names as the way to try
+                # the rule again, and /clear, /resume, a copy: another conversation,
+                # with no line of its own. If the rule is not taken, that is said again.)
                 self.said_unguarded = False
             for key in ("model", "mode", "effort", "name", "continue", "args", "add_dirs"):
                 if key in cmd:
@@ -7302,6 +7296,16 @@ def started_with(meta, alive, given, slot=None):
     return opts
 
 
+def for_terminal(start):
+    """What a terminal's Claude Code is given beside what a start is (started_with):
+    the daemon's denial, as the daemon's own Claude Code has it (see with_denial).
+    Without it, under "accept edits" in a folder above the state folder, an Edit of a
+    slot's `meta.json` passed there with no card. Where the conversation names
+    settings of its own, a terminal can be given no layer (`unruled`): the pane says so."""
+    args, later = with_denial(start.get("args") or [])
+    return {"args": args, "unruled": later}
+
+
 def ends_for(slot, pid):
     """What the slot's daemon said in its state file of its own end, or None while it
     says none: a daemon writes that it is ending before it answers whoever told it to
@@ -7604,8 +7608,12 @@ def main():
         # Alive from the moment a daemon holds the slot, before it has written its pid.
         pid = daemon_pid(rest[0]) or slot_locked(rest[0])
         meta = read_json(os.path.join(slot_dir(rest[0]), "meta.json"))
-        print(json.dumps({"alive": bool(pid), "meta": meta, "log": os.path.exists(os.path.join(slot_dir(rest[0]), "events.jsonl")),
-                          "start": started_with(meta, bool(pid), given_in(args), rest[0] if args.get("cut") else None)}))
+        said = {"alive": bool(pid), "meta": meta, "log": os.path.exists(os.path.join(slot_dir(rest[0]), "events.jsonl")),
+                "start": started_with(meta, bool(pid), given_in(args), rest[0] if args.get("cut") else None)}
+        if args.get("cut"):
+            # (Asked for a terminal, as the cut is: the pane's /terminal.)
+            said["terminal"] = for_terminal(said["start"])
+        print(json.dumps(said))
     elif cmd == "handed":
         cmd_handed(rest[0])
     elif cmd == "stop":

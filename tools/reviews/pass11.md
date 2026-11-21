@@ -24,17 +24,17 @@
     (`test/ledger19-states.test.mjs`). `armed`, `arm`, `sentNow`, `came`, `cameThrough`,
     `settleOutbox`, `unsentKept`, `HELD`, `holdUnsent`, `heldStill`, `heldIn` are GONE:
     the ledger's older entries name them as history.
-  - **the denial as a layer** (seen by the thermo, words and performance lenses of pass
-    10 only, and changed after they looked): `mod/bridge.py` `with_denial(args)`
-    answering `(args, later)`, `kept_from_claude`, `class Guard` (one per start),
-    `Daemon.layered`, `flag_layer(dirs)`, `guarded(guard, resp)`, `unguarded` (once; said
-    again after the person's own /restart), `kept_out` (waits in steps up to `GUARD_S`;
-    not for a Claude Code that ended or is not the daemon's any more), `adddir` sending
-    the layer whole, `NOT_KEPT_OUT` / `NOT_YET_KEPT_OUT` / `KEPT_OUT_AFTER_ALL`, the note
-    kind "said" (`KEPT`'s `"b said"`, `mod/store.js` case `'said'`)
-    (`test/test_main10.py`). The copy of his settings (`rooted_at`, `PATH_RULE`,
-    `not_kept_out`, the slot's `settings.json`) is GONE. LOG.md's last two entries say
-    what Claude Code 2.1.328 does with `--settings` and `apply_flag_settings`.
+  - **the denial as a layer** (changed again in this pass, after the protocol and
+    security lenses: read the ledger's "11Q1-11Q3, 11S1-11S4 fixed by the main session"):
+    `mod/bridge.py` `with_denial(args)` answering `(args, later)`, `kept_from_claude`,
+    `denied`, `Daemon.layered`, `flag_layer(dirs)`, `start`'s `apply_flag_settings` and
+    `list_permission_rules`, `guarded(claude, resp)`, `rules_read`, `unguarded`,
+    `claude_now`, `write(obj, to=…)`, `STARTED_AGAIN`, `adddir`, `for_terminal` and
+    status's `terminal`, `NOT_KEPT_OUT` (`test/test_main10.py`, `test/test_main11.py`). GONE:
+    `class Guard`, `kept_out`, `GUARD_S`, `NOT_YET_KEPT_OUT`, `KEPT_OUT_AFTER_ALL`, the
+    note kind "said", and before them the copy of his settings (`rooted_at`,
+    `PATH_RULE`, `not_kept_out`, the slot's `settings.json`). LOG.md's last three
+    entries say what Claude Code 2.1.328 does.
   - by the main session: 10S1, 10S4 (`own_program(opts, given)`: the pane's whole `env`,
     never the slot file's; `private_folder` by descriptor); 10C1-10C4, 10W3
     (`mod/composer.js` `settleUnsent(cx, drawing)`, `commandBack`, `plain`, `toClaude`'s

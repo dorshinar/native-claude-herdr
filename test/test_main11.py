@@ -20,48 +20,98 @@ bridge = tb.bridge  # (the tests' own: its state folder is the run's, never the 
 
 
 class AMessageIsForOneClaudeCode(unittest.TestCase):
-    def test_a_message_that_waited_on_the_layer_does_not_go_to_the_next_claude_code(self):
-        """11D1: the wait ended silently when Claude Code was replaced, and the write
-        waited for the new start: the message was the new one's first input, ahead of
-        `initialize` and of the rule, and after a /clear in another conversation."""
+    def test_a_message_for_one_claude_code_does_not_go_to_the_next(self):
+        """11D1: a message from before a /clear went to the new Claude Code: its first
+        input, ahead of `initialize` and of the rule, in another conversation."""
         d = tb.a_daemon("m11a", args=["--settings", json.dumps(m10.OWN)])
         d.spawn(None)
         first = d.started[-1]
-        answer = []
+        frame = d.user_frame
+        between = []
 
-        def sends():
-            # (As the daemon's socket answers what `handle` raises.)
-            try:
-                answer.append(d.handle({"op": "user", "text": "for the first", "uuid": "m1"}))
-            except bridge.Shut as e:
-                answer.append({"ok": False, "error": str(e)})
-        sending = threading.Thread(target=sends, daemon=True)
-        sending.start()
-        time.sleep(0.2)
-        self.assertEqual(answer, [], "it waits for the first's answer to the layer")
-        d.spawn(None)
+        def a_start_in_between(cmd):
+            # (Between the look at who runs and the write: the frame is made there.)
+            if not between:
+                between.append(True)
+                d.spawn(None)
+            return frame(cmd)
+        d.user_frame = a_start_in_between
+        with self.assertRaises(bridge.Shut) as raised:
+            d.handle({"op": "user", "text": "for the first", "uuid": "m1"})
+        self.assertEqual(str(raised.exception), bridge.STARTED_AGAIN)
         second = d.started[-1]
         self.assertIsNot(first, second)
-        sending.join(5)
-        self.assertEqual(len(answer), 1)
-        self.assertFalse(answer[0].get("ok"), answer[0])
-        self.assertIn(bridge.STARTED_AGAIN, answer[0].get("error") or "")
         time.sleep(0.2)
         self.assertEqual(m10.users(first), [])
         self.assertEqual(m10.users(second), [])
         self.assertNotIn("m1", d.written, "it can be sent again under its name")
         self.assertEqual([e for e in tb.log_of(d) if e["k"] == "u" and e["d"].get("type") == "user"], [], "no row of it")
-        # The next message waits on the second's own answer, and goes to it.
-        m10.answers(second, "apply_flag_settings")
         self.assertTrue(d.handle({"op": "user", "text": "for the second", "uuid": "m2"})["ok"])
-        self.assertEqual(len(m10.users(second)), 1)
+        self.assertTrue(tb.until(lambda: len(m10.users(second)) == 1))
+
+    def test_a_message_sent_while_a_start_is_under_way_stands_behind_that_starts_requests(self):
+        """11Q2: `up` is set before `initialize` is written: a message written in
+        between was the new Claude Code's first input, and Claude Code then takes
+        `initialize` as a second one (the trust told in it is not read)."""
+        d = tb.a_daemon("m11f", args=["--settings", json.dumps(m10.OWN)])
+        d.spawn(None)
+        control = d.control
+        held = threading.Event()
+        sent = []
+
+        def slow_initialize(request, **more):
+            if request.get("subtype") == "initialize" and not held.is_set():
+                held.set()
+                time.sleep(0.4)  # the moment between `up` and the start's own requests
+            return control(request, **more)
+        d.control = slow_initialize
+        starting = threading.Thread(target=lambda: d.spawn(None), daemon=True)
+        starting.start()
+        self.assertTrue(held.wait(5))
+        sending = threading.Thread(target=lambda: sent.append(d.handle({"op": "user", "text": "hello", "uuid": "m1"})), daemon=True)
+        sending.start()
+        starting.join(5)
+        sending.join(5)
+        second = d.started[-1]
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(sent[0]["ok"], sent[0])
+        self.assertTrue(tb.until(lambda: len(m10.users(second)) == 1))
+        kinds = [m["request"]["subtype"] if m.get("type") == "control_request" else m.get("type") for m in second.got]
+        self.assertEqual(kinds[:2], ["initialize", "apply_flag_settings"])
+        self.assertLess(kinds.index("apply_flag_settings"), kinds.index("user"))
+
+    def test_a_start_that_begins_behind_the_look_for_claude_code_is_waited_out(self):
+        """…and one that begins in the moment after the message found Claude Code
+        running: who the message is for is asked under the start's own lock."""
+        d = tb.a_daemon("m11h", args=["--settings", json.dumps(m10.OWN)])
+        d.spawn(None)
+        control, woken = d.control, d.woken
+        held = threading.Event()
+
+        def slow_initialize(request, **more):
+            if request.get("subtype") == "initialize" and not held.is_set():
+                held.set()
+                time.sleep(0.4)
+            return control(request, **more)
+
+        def then_a_start():
+            refused = woken()
+            d.control = slow_initialize
+            threading.Thread(target=lambda: d.spawn(None), daemon=True).start()
+            self.assertTrue(held.wait(5))
+            return refused
+        d.woken = then_a_start
+        self.assertTrue(d.handle({"op": "user", "text": "hello", "uuid": "m1"})["ok"])
+        second = d.started[-1]
+        self.assertTrue(tb.until(lambda: len(m10.users(second)) == 1))
+        kinds = [m["request"]["subtype"] if m.get("type") == "control_request" else m.get("type") for m in second.got]
+        self.assertEqual(kinds[:2], ["initialize", "apply_flag_settings"])
 
     def test_a_write_for_one_claude_code_goes_to_no_other(self):
-        """…and where the layer was answered, in the moment between the wait and the write."""
         d = tb.a_daemon("m11b")
         d.spawn(None)
-        first = d.proc
-        self.assertIs(d.kept_out(), first)
+        first = d.claude_now()
+        self.assertIs(first, d.proc)
         d.spawn(None)
         self.assertIsNot(d.proc, first)
         with self.assertRaises(bridge.Shut) as raised:
@@ -71,36 +121,147 @@ class AMessageIsForOneClaudeCode(unittest.TestCase):
         d.write({"type": "user"}, to=d.proc)
         self.assertTrue(tb.until(lambda: len(m10.users(d.started[-1])) == 1))
 
+    def test_a_shell_line_that_outlived_its_claude_code_tells_the_next_one_nothing(self):
+        """11Q2: a "!" command that ran across a /clear told its command and output to
+        the new conversation."""
+        d = tb.a_daemon("m11g")
+        d.spawn(None)
+        first = d.started[-1]
+        ran_in = d.ran_in
+        between = []
 
-class TheLineIsTrueAgain(unittest.TestCase):
-    def test_after_the_rule_was_taken_a_later_claude_code_that_does_not_answer_is_said_again(self):
-        """11D2: "…took the rule after all" stood as the last line over a later Claude
-        Code that had not; its message went without the rule and nothing was said."""
-        with mock.patch.object(bridge, "GUARD_S", 0.2):
-            d = tb.a_daemon("m11c", args=["--settings", json.dumps(m10.OWN)])
-            d.spawn(None)
-            first = d.started[-1]
-            d.handle({"op": "user", "text": "one", "uuid": "m1"})
-            self.assertEqual(len(tb.notes(d, "error")), 1)
-            m10.answers(first, "apply_flag_settings")
-            self.assertTrue(tb.until(lambda: tb.notes(d, "said")))
-            d.spawn(None)
-            d.handle({"op": "user", "text": "two", "uuid": "m2"})
-            self.assertEqual([note["text"] for note in tb.notes(d, "error")], [bridge.NOT_YET_KEPT_OUT % (bridge.STATE, 0.2)] * 2)
-            self.assertEqual(len(tb.notes(d, "said")), 1)
+        def a_clear_meanwhile():
+            if not between:
+                between.append(True)  # (a start asks this too)
+                d.spawn(None)
+            return ran_in()
+        d.ran_in = a_clear_meanwhile
+        d.shell({"timeout": 10}, "echo across", "s1", "s1-out")
+        second = d.started[-1]
+        self.assertIsNot(first, second)
+        time.sleep(0.2)
+        self.assertEqual(m10.users(second), [])
+        self.assertEqual(m10.users(first), [])
+        self.assertEqual([note["stdout"].strip() for note in tb.notes(d, "bash_done")], ["across"], "it ran, and its row says so")
+        self.assertEqual([note["text"] for note in tb.notes(d, "error")],
+                         ["the command ran, but Claude was not told: %s" % bridge.STARTED_AGAIN])
+        # One that begins and ends under one Claude Code is told to it.
+        d.shell({"timeout": 10}, "echo here", "s2", "s2-out")
+        self.assertTrue(tb.until(lambda: len(m10.users(second)) == 2))
 
-    def test_a_refusal_after_a_plain_yes_is_said(self):
+
+def rules(*held, **more):
+    """Claude Code's answer to `list_permission_rules`: these deny rules, each as it is held."""
+    return {"subtype": "success", "response": dict({"rules": list(held), "workspaceDirectories": [], "originalCwd": "/w", "managedOnly": False}, **more)}
+
+
+def deny(rule, **more):
+    return dict({"behavior": "deny", "source": "flagSettings", "rule": rule, "editability": "readonly"}, **more)
+
+
+class TheRuleIsAskedAfter(unittest.TestCase):
+    """11S2, 11Q3: the layer's "success" says that it was read, not that it counts."""
+
+    def started(self, slot, **opts):
+        d = tb.a_daemon(slot, **opts)
+        d.spawn(None)
+        return d, d.started[-1]
+
+    def test_every_start_asks_for_the_rules_behind_the_layer_or_behind_initialize(self):
+        for slot, opts, before in (("m11r1", {"args": ["--settings", json.dumps(m10.OWN)]}, "apply_flag_settings"), ("m11r2", {}, "initialize")):
+            d, claude = self.started(slot, **opts)
+            kinds = [m["request"]["subtype"] for m in claude.got if m.get("type") == "control_request"]
+            self.assertEqual(kinds[kinds.index("list_permission_rules") - 1], before, slot)
+
+    def test_held_as_written_nothing_is_said(self):
+        d, claude = self.started("m11r3")
+        m10.answers(claude, "list_permission_rules", response=rules(*[deny(rule) for rule in m10.DENIAL["permissions"]["deny"]])).join(5)
+        time.sleep(0.2)
+        self.assertEqual(tb.notes(d, "error"), [])
+
+    def test_managed_settings_that_allow_only_their_own_rules_are_said(self):
+        d, claude = self.started("m11r4")
+        m10.answers(claude, "list_permission_rules",
+                    response=rules(*[deny(rule, notInEffect=True) for rule in m10.DENIAL["permissions"]["deny"]], managedOnly=True))
+        self.assertTrue(tb.until(lambda: tb.notes(d, "error")))
+        self.assertEqual([note["text"] for note in tb.notes(d, "error")],
+                         [bridge.NOT_KEPT_OUT % (bridge.STATE, "this machine's managed settings allow only their own permission rules")])
+
+    def test_a_rule_that_is_not_among_them_is_said_and_an_allow_of_the_same_words_is_none(self):
+        d, claude = self.started("m11r5")
+        m10.answers(claude, "list_permission_rules",
+                    response=rules(*[dict(deny(rule), behavior="allow") for rule in m10.DENIAL["permissions"]["deny"]]))
+        self.assertTrue(tb.until(lambda: tb.notes(d, "error")))
+        self.assertEqual([note["text"] for note in tb.notes(d, "error")],
+                         [bridge.NOT_KEPT_OUT % (bridge.STATE, "it is not among the rules Claude Code holds")])
+
+    def test_a_claude_code_that_does_not_know_the_question_says_nothing_either_way(self):
+        d, claude = self.started("m11r6")
+        for answer in ({"subtype": "error", "error": "Unsupported control request subtype."}, {"subtype": "success", "response": {}}):
+            d.rules_read(d.proc, answer)
+        self.assertEqual(tb.notes(d, "error"), [])
+
+    def test_the_answer_of_a_claude_code_that_was_replaced_says_nothing(self):
+        d, claude = self.started("m11r7")
+        first = d.proc
+        d.spawn(None)
+        d.rules_read(first, rules())
+        self.assertEqual(tb.notes(d, "error"), [])
+        d.rules_read(d.proc, rules())
+        self.assertEqual(len(tb.notes(d, "error")), 1)
+
+    def test_a_refusal_after_the_rule_was_held_in_between_is_said(self):
+        """11D2: said once for a daemon, a refusal was silent for good, also behind a
+        Claude Code that had held the rule: the last word standing was a yes."""
         refusal = {"subtype": "error", "error": "no"}
-        d = tb.a_daemon("m11d", args=["--settings", json.dumps(m10.OWN)])
-        d.spawn(None)
-        m10.answers(d.started[-1], "apply_flag_settings", response=refusal)
+        d, claude = self.started("m11d", args=["--settings", json.dumps(m10.OWN)])
+        m10.answers(claude, "apply_flag_settings", response=refusal)
         self.assertTrue(tb.until(lambda: len(tb.notes(d, "error")) == 1))
-        d.spawn(None)
-        m10.answers(d.started[-1], "apply_flag_settings")
-        self.assertTrue(tb.until(d.guard.answered.is_set))
-        d.spawn(None)
+        d.handle({"op": "restart", "resume": True, "reason": "wake"})
+        m10.answers(d.started[-1], "list_permission_rules", response=rules(*[deny(rule) for rule in m10.DENIAL["permissions"]["deny"]]))
+        self.assertTrue(tb.until(lambda: not d.said_unguarded))
+        d.handle({"op": "restart", "resume": True, "reason": "wake"})
         m10.answers(d.started[-1], "apply_flag_settings", response=refusal)
         self.assertTrue(tb.until(lambda: len(tb.notes(d, "error")) == 2), "said again: it was in force in between")
+
+    def test_a_folders_name_is_written_into_the_rule_as_no_pattern(self):
+        self.assertEqual(bridge.denied("/h/.local/state/my-claude"), "Edit(//h/.local/state/my-claude/**)")
+        self.assertEqual(bridge.denied("/h/br[1]ck/a*b (c)?/s"), "Edit(//h/br\\[1\\]ck/a\\*b \\(c\\)\\?/s/**)")
+        with mock.patch.object(bridge, "STATE", "/h/st[a]te"):
+            kept = bridge.kept_from_claude()
+        self.assertEqual(kept["permissions"]["deny"], ["Edit(//h/st\\[a\\]te/**)"])
+        self.assertEqual(kept["sandbox"]["filesystem"]["denyWrite"], ["/h/st[a]te"], "a path there, no pattern")
+
+
+class TheTerminalsClaudeCode(unittest.TestCase):
+    """11S1: /terminal handed the conversation on without the denial."""
+
+    def test_the_slots_word_for_a_terminal_carries_the_denial_as_a_start_does(self):
+        beside = bridge.for_terminal({"cwd": "/w", "args": ["--verbose"], "mode": "acceptEdits"})
+        self.assertEqual(beside, {"args": ["--settings", json.dumps(bridge.kept_from_claude()), "--verbose"], "unruled": False})
+        self.assertEqual(json.loads(beside["args"][1]), m10.DENIAL)
+        self.assertEqual(bridge.for_terminal({}), {"args": ["--settings", json.dumps(bridge.kept_from_claude())], "unruled": False})
+
+    def test_beside_settings_of_his_own_it_cannot_and_that_is_said(self):
+        self.assertEqual(bridge.for_terminal({"args": ["--settings", "/w/mine.json"]}), {"args": ["--settings", "/w/mine.json"], "unruled": True})
+
+    def test_status_says_it_where_it_is_asked_for_a_terminal_and_the_start_stays_the_conversations_own(self):
+        import subprocess
+        slot = "m11t"
+        os.makedirs(bridge.slot_dir(slot), exist_ok=True)
+        with open(os.path.join(bridge.slot_dir(slot), "meta.json"), "w") as f:
+            json.dump({"session_id": None, "opts": {"cwd": "/w", "args": ["--verbose"]}}, f)
+        env = dict(os.environ, XDG_STATE_HOME=os.path.dirname(bridge.STATE))
+
+        def status(*more):
+            out = subprocess.run([sys.executable, "-B", bridge.__file__, "status", slot, "--start", *more], env=env, capture_output=True, text=True, timeout=30)
+            return json.loads(out.stdout)
+        plain, asked = status(), status("--cut")
+        self.assertNotIn("terminal", plain)
+        self.assertEqual(asked["start"], plain["start"])
+        self.assertEqual(asked["terminal"]["args"][0], "--settings")
+        self.assertEqual(asked["terminal"]["args"][2:], ["--verbose"])
+        self.assertIs(asked["terminal"]["unruled"], False)
 
 
 class NoSlotsName(unittest.TestCase):
@@ -126,6 +287,25 @@ class NoSlotsName(unittest.TestCase):
         finally:
             os.unlink(strays[0])
             os.rmdir(strays[1])
+
+    def test_a_slot_that_is_a_link_is_not_followed(self):
+        """11S3: `slots/x` → an old folder anywhere: the next daemon's start emptied it."""
+        import tempfile
+        root = os.path.join(bridge.STATE, "slots")
+        os.makedirs(root, exist_ok=True)
+        elsewhere = tempfile.mkdtemp(prefix="mc-test-elsewhere-")
+        long_ago = time.time() - bridge.OLD_SLOT_S - 60
+        for name in ("notes.txt", "meta.json"):
+            with open(os.path.join(elsewhere, name), "w") as f:
+                f.write("his")
+            os.utime(os.path.join(elsewhere, name), (long_ago, long_ago))
+        link = os.path.join(root, "zz-m11-link")
+        os.symlink(elsewhere, link)
+        try:
+            bridge.tidy_state("m11-keep")
+            self.assertEqual(sorted(os.listdir(elsewhere)), ["meta.json", "notes.txt"])
+        finally:
+            os.unlink(link)
 
 
 class EndedBeforeItWasAsked(unittest.TestCase):

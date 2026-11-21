@@ -125,23 +125,6 @@ test('9T10: a row that stays keeps its line (one that may have run, one Claude C
 });
 
 // -- pass 10, the tests lens -------------------------------------------------------------
-// 10T6: the daemon's word that nothing went wrong after all (`said`: "…took the rule
-// after all") is a line of the conversation, plain, where its `error` is a red one.
-test('10T6: a `said` line of the daemon is shown, as information', () => {
-  const state = atRest();
-  feed(state, { type: 'error', text: 'Claude Code has not answered.' }, 'b');
-  feed(state, { type: 'said', text: 'Claude Code took the rule after all.' }, 'b');
-  assert.deepEqual(
-    state.items
-      .filter(r => r.kind === 'notice' && r.subtype === 'bridge')
-      .map(r => [r.level, r.text]),
-    [
-      ['error', 'Claude Code has not answered.'],
-      ['info', 'Claude Code took the rule after all.'],
-    ]
-  );
-});
-
 // 10T12 (10B1): `started` for a message sent at rest marks its row changed (its view is
 // drawn again: "Sending…" goes), and leaves a row that says "Not sent" as it is.
 test('10T12: `started` touches the row it delivers, and never one that was given back', () => {

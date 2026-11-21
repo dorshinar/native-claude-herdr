@@ -50,37 +50,6 @@ class TheLayersAnswerIsOneClaudeCodes(unittest.TestCase):
     def tearDown(self):
         tb.put_away()
 
-    def test_the_wait_is_guard_s_and_the_constant_is_ten_seconds(self):
-        """b35: the tests patch the constant, so a wait of thirty times it went unseen."""
-        self.assertEqual(bridge.GUARD_S, 10)
-        with mock.patch.object(bridge, "GUARD_S", 0.4):
-            d = tb.a_daemon("t19a", args=["--settings", json.dumps(m10.OWN)])
-            d.spawn(None)
-            began = time.time()
-            d.handle({"op": "user", "text": "hello", "uuid": "m1"})
-            waited = time.time() - began
-            self.assertGreaterEqual(waited, 0.4)
-            self.assertLess(waited, 3, "GUARD_S itself, not a multiple of it")
-            self.assertEqual(len(m10.users(d.started[-1])), 1)
-
-    def test_a_late_yes_of_the_claude_code_before_says_nothing_of_the_one_that_runs(self):
-        """b22: the red line was said for the first Claude Code; a restart later its yes
-        arrives: "took the rule after all" would be said of a Claude Code that has not
-        answered."""
-        with mock.patch.object(bridge, "GUARD_S", 0.2):
-            d = tb.a_daemon("t19b", args=["--settings", json.dumps(m10.OWN)])
-            d.spawn(None)
-            d.handle({"op": "user", "text": "hello", "uuid": "m1"})
-            first = d.guard
-            self.assertTrue(first.gave_up)
-            self.assertEqual(len(tb.notes(d, "error")), 1)
-            d.spawn(None)
-            self.assertIsNot(d.guard, first)
-            d.guarded(first, {"subtype": "success", "response": {}})
-            self.assertTrue(first.answered.is_set())
-            self.assertEqual(tb.notes(d, "said"), [])
-            self.assertFalse(d.guard.answered.is_set(), "the one that runs has not answered")
-
     def test_a_start_gives_the_layer_with_the_folders_added_before(self):
         """b18: without them the start's layer took /add-dir's folders out again."""
         extra = tempfile.mkdtemp(prefix="mc-test-extra-")

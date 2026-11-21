@@ -887,3 +887,27 @@ a bare `JSON.parse`, a non-object gives no settings; seen live: a file with a co
 does not stop the start); a file that is not there ends it ("Settings file not found").
 Claude Code puts the settings file it was named on the sandbox's write-deny list and
 under the file tools' settings guard: name it a copy and it guards the copy.
+
+## 2026-11-21: Claude Code reads its input in order, and says which rules it holds (2.1.328, the binary's text)
+
+- stdin is read one frame at a time (`for await (let K of H)`), and a control request is
+  awaited inside that loop: `initialize`, and `apply_flag_settings` (`await tt(Je,!0)`;
+  only a patch that names `model`, `agent` or `fastMode` can be put off). The settings
+  change is told synchronously inside it. So a message written behind the layer's
+  request is read with the layer in force, or refused: nothing needs to wait for the
+  answer. (The daemon waited up to ten seconds, then said in red that the message had
+  gone without the rule, then "took the rule after all": both untrue.)
+- A user frame that reaches stdin before `initialize` sets Claude Code's "initialized"
+  flag: `initialize` then takes its re-initialize branch, `perTaskStopAffordance` is
+  not applied and `workspaceTrust` is not read. The daemon writes a message only to
+  the Claude Code that ran when no start was under way (`claude_now`, `write(to=…)`).
+- `apply_flag_settings` answers `success` once the layer is stored and parsed. Whether a
+  rule counts is another matter: under managed `allowManagedPermissionRulesOnly` the
+  rules of every other source are ignored. `list_permission_rules` answers
+  `{rules: [{behavior, source, rule (the stored string, verbatim), notInEffect?}],
+  managedOnly, …}`: the daemon asks it at every start and says a red line where its
+  rule is not among them. NOT SEEN LIVE YET when this was written: see the ledger.
+- A merged layer that fails the schema is refused whole. The flag source joins the
+  file's lists with the inline ones. The sandbox rebuilds its configuration at every
+  settings change (Windows defers late denies).
+

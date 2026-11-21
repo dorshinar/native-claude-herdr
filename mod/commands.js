@@ -288,9 +288,11 @@ export const COMMANDS = [
           'Not opened in a terminal: this conversation is in one already, and Claude Code still runs there. Go on there, or quit Claude Code there first.';
         return;
       }
-      let argv;
+      let argv, unruled;
       try {
-        argv = terminalArgv(await v.session.startedWith(), id);
+        const start = await v.session.startedWith();
+        argv = terminalArgv(start, id);
+        unruled = start?.unruled === true;
       } catch (e) {
         v.error = `Not opened in a terminal: ${e?.message ?? e}`;
         return;
@@ -315,6 +317,12 @@ export const COMMANDS = [
         folder: v.cwd ?? undefined,
         place: 'right',
       });
+      // (The daemon's rule goes along in the arguments (bridge.py `started_with`),
+      // but not beside settings the conversation names itself: here it is a layer
+      // given to the running Claude Code, and a terminal's takes none.)
+      if (unruled)
+        v.error =
+          "In the terminal Claude Code runs under your own --settings alone: my-claude's rule that it may not write in my-claude's own folder does not go along.";
     },
   },
   {

@@ -1,0 +1,69 @@
+// tools/test.sh node test/main11-terminal.test.mjs
+// 11S1: /terminal handed the conversation on without the daemon's rule (Claude Code may
+// not write in my-claude's own folder): the terminal's Claude Code got the same mode,
+// folders and arguments and no denial. The slot's word on a start (`status --cut`,
+// bridge.py `started_with`) now carries it in the arguments; beside settings the
+// conversation names itself it cannot (there it is a layer for the running Claude Code),
+// and the pane says so.
+import './stubs/register-tree.mjs';
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { farSide } from './stubs/far.mjs';
+import { realPane } from './stubs/pane.mjs';
+
+await import('../mod/main.js');
+
+const GONE = { ok: true, gone: true, session_id: 'S', handed_off: 'terminal' };
+const DENIAL = '{"permissions":{"deny":["Edit(//state/**)"]}}';
+
+async function toTerminal(start) {
+  const status = { alive: false, log: true, meta: { session_id: 'S' }, start };
+  farSide({ daemon: 'dead', ops: { stop: GONE }, bridge: { status } });
+  globalThis.__ran = [];
+  globalThis.__terminals = [];
+  try {
+    const { v, cx } = await realPane();
+    v.session.state.session.id = 'S';
+    await v.runLocal('terminal', '', cx);
+    await cx.settle();
+    return {
+      v,
+      opened: globalThis.__ran.filter(call => call[0] === 'terminal.open'),
+    };
+  } finally {
+    globalThis.__ran = undefined;
+    globalThis.__terminals = undefined;
+  }
+}
+
+test("the daemon's rule goes to the terminal in the arguments the slot says, and nothing is said", async () => {
+  const { v, opened } = await toTerminal({
+    cwd: '/w',
+    args: ['--settings', DENIAL, '--verbose'],
+    unruled: false,
+  });
+  assert.equal(opened.length, 1);
+  assert.deepEqual(opened[0][1].argv, [
+    'claude',
+    '--resume',
+    'S',
+    '--settings',
+    DENIAL,
+    '--verbose',
+  ]);
+  assert.equal(v.error ?? null, null);
+});
+
+test('beside settings of his own the rule cannot go along: the terminal opens, and the pane says so', async () => {
+  const { v, opened } = await toTerminal({
+    cwd: '/w',
+    args: ['--settings', '/w/mine.json'],
+    unruled: true,
+  });
+  assert.equal(opened.length, 1);
+  assert.deepEqual(opened[0][1].argv.slice(3), ['--settings', '/w/mine.json']);
+  assert.match(v.error, /^In the terminal Claude Code runs under your own --settings alone/);
+  assert.match(v.error, /does not go along\.$/);
+});

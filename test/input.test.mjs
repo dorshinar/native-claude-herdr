@@ -247,3 +247,66 @@ test('attached files: what is a picture, what is shown for each', () => {
     ]
   );
 });
+
+// `changedSpan` (11P2 made it two plain loops): how one text differs from another, read
+// from the front (what both begin with is taken as long as it goes, the end has the
+// rest) and from the end (`fromEnd`: the end first). By table, both directions.
+test('changedSpan by table: the beginning first, and the end first', () => {
+  for (const [before, now, front, back] of [
+    // before, now, [head, tail, removed, inserted] from the front, the same from the end
+    ['', '', [0, 0, '', ''], [0, 0, '', '']],
+    ['', 'x', [0, 0, '', 'x'], [0, 0, '', 'x']],
+    ['x', '', [0, 0, 'x', ''], [0, 0, 'x', '']],
+    ['abc', 'abc', [3, 0, '', ''], [0, 3, '', '']],
+    ['abc', 'abXc', [2, 1, '', 'X'], [2, 1, '', 'X']],
+    ['abXc', 'abc', [2, 1, 'X', ''], [2, 1, 'X', '']],
+    ['abcXdef', 'abcYYdef', [3, 3, 'X', 'YY'], [3, 3, 'X', 'YY']],
+    // A character put into a run of the same: the front has it at the run's end, the end at its start.
+    ['aaa', 'aaaa', [3, 0, '', 'a'], [0, 3, '', 'a']],
+    ['aaaa', 'aaa', [3, 0, 'a', ''], [0, 3, 'a', '']],
+    ['xaay', 'xaaay', [3, 1, '', 'a'], [1, 3, '', 'a']],
+    // "[b]" out of "[a][b]": the beginning is "[" and the end "b]", or the end is all that is left.
+    ['[a][b]', '[b]', [1, 2, 'a][', ''], [0, 3, '[a]', '']],
+    ['[b]', '[a][b]', [1, 2, '', 'a]['], [0, 3, '', '[a]']],
+    // What was put in begins as the text after it does.
+    ['one\ntwo', 'one\ntwo\ntwo', [7, 0, '', '\ntwo'], [3, 4, '', '\ntwo']],
+    ['ab', 'ba', [0, 0, 'ab', 'ba'], [0, 0, 'ab', 'ba']],
+    ['abab', 'ab', [2, 0, 'ab', ''], [0, 2, 'ab', '']],
+  ]) {
+    const said = (r, [head, tail, removed, inserted], how) =>
+      assert.deepEqual(r, { head, tail, removed, inserted }, `${JSON.stringify(before)} → ${JSON.stringify(now)}, ${how}`);
+    said(input.changedSpan(before, now), front, 'from the front');
+    said(input.changedSpan(before, now, false), front, 'from the front');
+    said(input.changedSpan(before, now, true), back, 'from the end');
+  }
+});
+
+test('changedSpan over every pair of short texts: what it says makes the one text of the other, and neither end takes of the other\'s', () => {
+  const texts = [''];
+  for (let from = 0, n = 0; n < 4; n += 1)
+    for (let i = from, end = texts.length; i < end; from = end, i += 1) texts.push(`${texts[i]}a`, `${texts[i]}b`);
+  // What two texts begin with, at most `most` characters; and end with.
+  const begins = (a, b, most) => {
+    let n = 0;
+    while (n < most && a[n] === b[n]) n += 1;
+    return n;
+  };
+  const ends = (a, b, most) => begins([...a].reverse().join(''), [...b].reverse().join(''), most);
+  let asked = 0;
+  for (const before of texts)
+    for (const now of texts) {
+      const most = Math.min(before.length, now.length);
+      for (const fromEnd of [false, true]) {
+        const r = input.changedSpan(before, now, fromEnd);
+        const what = `${JSON.stringify(before)} → ${JSON.stringify(now)}${fromEnd ? ', from the end' : ''}`;
+        const head = fromEnd ? begins(before, now, most - ends(before, now, most)) : begins(before, now, most);
+        const tail = fromEnd ? ends(before, now, most) : ends(before, now, most - head);
+        assert.deepEqual([r.head, r.tail], [head, tail], what);
+        assert.equal(r.removed, before.slice(head, before.length - tail), what);
+        assert.equal(r.inserted, now.slice(head, now.length - tail), what);
+        assert.equal(before.slice(0, r.head) + r.inserted + before.slice(before.length - r.tail), now, what);
+        asked += 1;
+      }
+    }
+  assert.equal(asked, 31 * 31 * 2);
+});

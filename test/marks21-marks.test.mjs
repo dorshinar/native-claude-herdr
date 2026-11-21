@@ -268,3 +268,149 @@ test('a paste under way rides the text: typed before it it moves on, typed at it
   assert.equal(two.start, 19, 'behind the one that landed');
   assert.deepEqual(m.landing, [two]);
 });
+
+// -- pass 11's tests lens (11T): what could be taken out of boxmarks.js with all green.
+
+test('11T2: a copy put above another: the marks stand in the text\'s order, and a character typed inside the lower one makes that one his', () => {
+  const m = new BoxMarks('draft');
+  m.above([{ uuid: 'a', text: 'first' }]);
+  m.above([{ uuid: 'b', text: 'second' }]);
+  assert.equal(m.text, 'second\nfirst\ndraft');
+  assert.deepEqual(copies(m), ['b:second', 'a:first'], 'as they stand in the text');
+  assert.equal(m.reach, 12, 'the last place anything rides: the lower copy\'s end');
+  // (Unsorted, the upper copy's end was the reach, the key below it went the short way
+  // and the lower mark stayed over his changed line: `cut` then took his words.)
+  m.read('second\nfirsXt\ndraft', true);
+  assert.deepEqual(copies(m), ['b:second']);
+  assert.equal(m.copyOf('a'), null);
+  // …and the same with three, the newest above: a key inside the middle one.
+  const three = new BoxMarks('');
+  for (const [uuid, text] of [['a', 'one'], ['b', 'two'], ['c', 'three']]) three.above([{ uuid, text }]);
+  assert.deepEqual(copies(three), ['c:three', 'b:two', 'a:one']);
+  three.read('three\ntw-o\none', true);
+  assert.deepEqual(copies(three), ['c:three', 'a:one']);
+});
+
+test('11T4: a key typed between the last copy and a paste under way moves the paste on: the reach is the last place of any kind', () => {
+  const m = box('a=first one', 'typed here');
+  const landing = m.lands({ start: 20, end: 20 }); // first one⏎typed here|
+  assert.equal(m.reach, 20);
+  m.read('first one\nXtyped here', true);
+  assert.deepEqual([landing.start, landing.end], [21, 21], 'it lands where its key found the cursor: at the end of his words');
+  assert.deepEqual(copies(m), ['a:first one']);
+  // Typed behind the paste's place: nothing moves.
+  m.read('first one\nXtyped here, and on', true);
+  assert.deepEqual([landing.start, landing.end], [21, 21]);
+  // With no copy at all, a paste alone is a place to move.
+  const bare = new BoxMarks('fix this');
+  const mark = bare.lands({ start: 8, end: 8 });
+  bare.read('now fix this', true);
+  assert.equal(mark.start, 12);
+});
+
+test('11T10: words on lines of their own, where they first stand inside other words', () => {
+  assert.equal(wholeLines('token count\nok', 'ok'), true, 'the second place they stand is asked too');
+  assert.equal(wholeLines('ok then\nlook\nok\nmore', 'ok'), true);
+  assert.equal(wholeLines('ok then\nlook', 'ok'), false);
+});
+
+test('11T12: a token renumbered across a copy\'s end is no token inside that copy: the mark goes', () => {
+  // (No token of the box stands so; the rule is `carried`'s own: inside, or not kept.)
+  const m = box('a=first one', 'b=second one', 'typed');
+  m.renumbered(6, 13, 'TOKEN'); // "one⏎sec" → TOKEN: over a's end and b's start
+  assert.equal(m.text, 'first TOKENond one\ntyped');
+  assert.deepEqual(copies(m), []);
+  // From inside a copy of two lines to past its end: its first line alone is not the copy.
+  const two = box('a=ab\ncdefgh', 'typed');
+  two.renumbered(3, 11, 'T');
+  assert.equal(two.text, 'ab\nTyped');
+  assert.deepEqual(copies(two), []);
+  const n = box('a=first one', 'typed');
+  n.renumbered(10, 15, 'other'); // wholly behind the copy: it moves nothing of it
+  assert.deepEqual(copies(n), ['a:first one']);
+});
+
+test('11T12: words the pane itself puts in that make the text he had before his change bring no mark back', () => {
+  const m = box('a=first one', 'typed');
+  m.read('typed', true); // he took the copy's line out
+  assert.deepEqual(copies(m), []);
+  // The same words come back under no name (a card's answer that did not get through).
+  m.above([{ uuid: null, text: 'first one' }]);
+  assert.equal(m.text, 'first one\ntyped');
+  assert.deepEqual(copies(m), [], 'nobody\'s copy: the pane put them there, he did not undo');
+  assert.equal(m.were, null);
+});
+
+test('11T12: he changed one copy, then another: the text before both has both marks again', () => {
+  const m = box('a=first one', 'b=second one', 'typed');
+  const before = m.text;
+  m.read('first one!\nsecond one\ntyped', true);
+  m.read('first one!\nsecond one?\ntyped', true);
+  assert.deepEqual(copies(m), []);
+  assert.equal(m.were.text, before, 'the text before the first change that took a mark');
+  const back = m.read(before, true);
+  assert.deepEqual(back.map(c => c.uuid), ['a', 'b']);
+  assert.deepEqual(copies(m), ['a:first one', 'b:second one']);
+});
+
+test('11T12: a text the pane puts below the copies ends what an undo could bring back', () => {
+  const m = box('a=first one', 'b=second one', 'typed @fi');
+  const before = m.text;
+  m.read('first one\nsecond one!\ntyped @fi', true);
+  assert.deepEqual(copies(m), ['a:first one']);
+  assert.equal(m.were.text, before);
+  // A name completed further down: the pane's change, below every place (the short way).
+  m.read('first one\nsecond one!\ntyped @file.txt ', false);
+  assert.equal(m.were, null);
+  assert.deepEqual(m.read(before, true), [], 'that text again is words he typed, not his undo');
+  assert.deepEqual(copies(m), ['a:first one']);
+});
+
+test('11T12: a message without words among those put above leaves no line and no mark', () => {
+  const m = new BoxMarks('typed');
+  const e = m.above([
+    { uuid: 'f', text: '' },
+    { uuid: 'a', text: 'first one' },
+    { uuid: 'g', text: '' },
+    { uuid: 'b', text: 'second one' },
+  ]);
+  assert.equal(m.text, 'first one\nsecond one\ntyped');
+  assert.equal(e.ins, 'first one\nsecond one\n');
+  assert.deepEqual(copies(m), ['a:first one', 'b:second one']);
+});
+
+test('11T12: given back under those that came before, where only a bare line break stands behind them: on that line, with no line break added', () => {
+  const m = new BoxMarks('');
+  m.above([{ uuid: 'a', text: 'first one' }], 0, true);
+  m.read('first one\n', true); // the line break he (or Enter) wrote behind them
+  assert.equal(m.came, 9);
+  const e = m.above([{ uuid: 'b', text: 'second one' }], m.came, true);
+  assert.equal(m.text, 'first one\nsecond one');
+  assert.deepEqual(copies(m), ['a:first one', 'b:second one']);
+  assert.equal(m.came, 20);
+  assert.equal(moved(e, 10), 20, 'the cursor on that empty line is behind what came');
+  // …and a message of files alone given back there leaves the line break as it was.
+  const n = new BoxMarks('');
+  n.above([{ uuid: 'a', text: 'first one' }], 0, true);
+  n.read('first one\n', true);
+  n.above([{ uuid: 'f', text: '' }], n.came, true);
+  assert.equal(n.text, 'first one\n');
+  // More than the line break behind them: above the rest, on a line of its own.
+  const o = new BoxMarks('');
+  o.above([{ uuid: 'a', text: 'first one' }], 0, true);
+  o.read('first one\nx', true);
+  o.above([{ uuid: 'b', text: 'second one' }], o.came, true);
+  assert.equal(o.text, 'first one\nsecond one\nx');
+});
+
+test('11T12: a paste that landed pushes only those keyed at its place behind it: itself not, and each of those whole', () => {
+  const m = new BoxMarks('fix this: ');
+  const one = m.lands({ start: 10, end: 10 });
+  const two = m.lands({ start: 10, end: 10 });
+  const far = m.lands({ start: 4, end: 4 });
+  m.read('fix this: ERROR', true);
+  m.behind(one, 10, 5);
+  assert.deepEqual([one.start, one.end], [10, 10], 'where it went in');
+  assert.deepEqual([two.start, two.end], [15, 15], 'the cursor behind it, nothing selected');
+  assert.deepEqual([far.start, far.end], [4, 4]);
+});

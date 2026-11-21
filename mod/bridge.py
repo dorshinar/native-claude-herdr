@@ -2241,7 +2241,12 @@ def rooted_at(settings, folder):
     rules = settings.get("permissions")
     if not isinstance(rules, dict):
         return settings
-    root = "//" + folder.strip("/") if folder.strip("/") else "/"
+    # (The folder is part of a pattern there: written as Claude Code writes a folder
+    # into a rule of its own, each character a pattern reads as more than itself after
+    # a backslash. "br[1]ck" denied "br1ck", and a "*" in a folder's name widened an
+    # "allow".)
+    plain = re.sub(r"([\\\[\]()|+^$*?])", r"\\\1", folder.strip("/"))
+    root = "//" + plain if plain else "/"
 
     def from_root(rule):
         found = PATH_RULE.match(rule) if isinstance(rule, str) else None
@@ -2273,8 +2278,17 @@ def with_denial(args, cwd, kept_in):
     daemon cannot read as one object are left as he gave them, alone, and that is
     said: put aside for the daemon's, his own denials would be gone. (A file with
     nothing in it holds none of his: the denial alone is written for it.)"""
+    def none_kept():
+        # (A copy of an earlier start holds his settings as they were then, a token he
+        # has taken out since among them: it does not outlive its use.)
+        try:
+            os.unlink(kept_in)
+        except OSError:
+            pass
+
     at = settings_named(args)
     if not at:
+        none_kept()
         return ["--settings", json.dumps(kept_from_claude())] + args, None
     n = at[-1]
     value = args[n + 1] if args[n] == "--settings" else args[n][len("--settings="):]
@@ -2289,10 +2303,16 @@ def with_denial(args, cwd, kept_in):
                 text = f.read()
             own = json.loads(text) if text.strip() else {}
             if isinstance(own, dict):
-                own = rooted_at(own, os.path.dirname(his))
+                # (His folder is where the file itself lies: Claude Code reads the
+                # rules from there, through a link that names it.)
+                own = rooted_at(own, os.path.dirname(os.path.realpath(his)))
+        # (A number python reads and JSON has no word for, 1e999, would be written
+        # "Infinity": a copy Claude Code cannot read, denial and all.)
+        merged = json.dumps(kept_from_claude(own), allow_nan=False) if isinstance(own, dict) else None
     except (OSError, ValueError):
         own = None
     if not isinstance(own, dict):
+        none_kept()
         # (Settings written out that are not one object, whole or cut short, are no
         # file's name to say.)
         written = inline or value.strip()[:1] in ("{", "[")
@@ -2302,8 +2322,9 @@ def with_denial(args, cwd, kept_in):
             "Make them plain JSON, then /restart.")
     try:
         with opened_new(kept_in) as f:
-            json.dump(kept_from_claude(own), f)
+            f.write(merged)
     except OSError as e:
+        none_kept()
         return args, not_kept_out("my-claude could not write its copy of your settings (%s)" % e, "/restart tries again.")
     return args[:n] + (["--settings", kept_in] + args[n + 2:] if args[n] == "--settings" else ["--settings=" + kept_in] + args[n + 1:]), None
 

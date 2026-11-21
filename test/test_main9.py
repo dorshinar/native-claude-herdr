@@ -88,6 +88,51 @@ class APathRuleOfHisSettingsFileStillMeansHisFolder(unittest.TestCase):
             with open(kept) as f:
                 self.assertIn("Edit(/secret/**)", json.load(f)["permissions"]["deny"])
 
+    def test_his_folder_is_where_the_file_itself_lies_and_is_written_as_no_pattern(self):
+        """10D1, 10D2: a settings file reached through a link; a folder whose name a
+        pattern would read as more than itself."""
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="mc-t-main9-") as tmp:
+            real = os.path.join(tmp, "dotfiles", "br[1]ck *?(x)")
+            os.makedirs(real)
+            os.makedirs(os.path.join(tmp, "proj"))
+            with open(os.path.join(real, "s.json"), "w") as f:
+                json.dump({"permissions": {"deny": ["Edit(/src/**)"]}}, f)
+            os.symlink(os.path.join(real, "s.json"), os.path.join(tmp, "proj", "s.json"))
+            kept = os.path.join(tmp, "settings.json")
+            bridge.with_denial(["--settings", "proj/s.json"], tmp, kept)
+            with open(kept) as f:
+                deny = json.load(f)["permissions"]["deny"]
+            there = os.path.realpath(tmp).strip("/")
+            self.assertIn("Edit(//%s/dotfiles/br\\[1\\]ck \\*\\?\\(x\\)/src/**)" % there, deny)
+        self.assertEqual(bridge.rooted_at({"permissions": {"allow": ["Read(/a)"]}}, "/w/b\\c|d+e^f$g"),
+                         {"permissions": {"allow": ["Read(//w/b\\\\c\\|d\\+e\\^f\\$g/a)"]}})
+
+    def test_a_copy_of_an_earlier_start_does_not_outlive_its_use(self):
+        """10D3: the slot's copy held his settings, an `env` token among them, after he
+        had taken `--settings` out, or his file had stopped being plain JSON."""
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="mc-t-main9-") as tmp:
+            kept = os.path.join(tmp, "settings.json")
+            given = ["--settings", '{"env": {"TOKEN": "s3cret"}}']
+            for then in ([], ["--settings", "{not json}"], ["--settings", "no-such-file.json"]):
+                self.assertEqual(bridge.with_denial(given, tmp, kept)[0], ["--settings", kept])
+                self.assertTrue(os.path.exists(kept))
+                bridge.with_denial(then, tmp, kept)
+                self.assertFalse(os.path.exists(kept), then)
+
+    def test_a_number_json_has_no_word_for_is_not_written_into_the_copy(self):
+        """10D4: python reads 1e999 and wrote "Infinity": a copy Claude Code cannot read."""
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="mc-t-main9-") as tmp:
+            kept = os.path.join(tmp, "settings.json")
+            given = ["--settings", '{"x": 1e999}']
+            args, why = bridge.with_denial(given, tmp, kept)
+            self.assertEqual(args, given)
+            self.assertIn("could not read the settings given with --settings as plain JSON", why)
+            self.assertFalse(os.path.exists(kept))
+
 
 if __name__ == "__main__":
     unittest.main()

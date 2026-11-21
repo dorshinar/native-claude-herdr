@@ -303,8 +303,30 @@ test('…and one whose words the late draft does not hold is over: nothing in th
   assert.deepEqual(keptIn(st), []);
 });
 
-test('the log shows the message while the box holds its words and more: the box is left as it is, and the entry is over all the same', async t => {
+// (11H3: this test pinned "the box holds its words and more: left as it is" for a line
+// typed under the copy. A line of his own under the copy is no change of the copy: one
+// rule says whether his change touched its lines, and by it the copy of a message that
+// arrived goes and his line stays. It stayed, and Enter said the message a second time.)
+test('the log shows the message while a line he typed stands under its copy: the copy goes, his line stays, and the entry is over', async t => {
   const { st, first, v, cx, reload } = await failedOnce(t);
+  types(v, cx, 'deploy it once\nand tell me when');
+  v.composer.saveDraft();
+  assert.equal(keptIn(st).length, 1);
+  shown(v, cx, first, 'deploy it once');
+  await moment(cx);
+  assert.equal(v.composer.text(), 'and tell me when');
+  assert.deepEqual(v.composer.input.selected_range(), { start: 16, end: 16 }, 'the cursor where he types');
+  assert.deepEqual(keptIn(st), []);
+  const next = await reload();
+  assert.equal(next.c.text(), 'and tell me when');
+  assert.equal(next.v.session.unsent, null);
+  assert.equal(next.v.error ?? null, null);
+});
+
+test('the log shows the message while the box holds its words as he wrote them again, and more: the box is left as it is, and the entry is over all the same', async t => {
+  const { st, first, v, cx, reload } = await failedOnce(t);
+  // (He changed the copy's line and wrote it as it was, with more under it: his words.)
+  types(v, cx, 'deploy it once, now');
   types(v, cx, 'deploy it once\nand tell me when');
   v.composer.saveDraft();
   assert.equal(keptIn(st).length, 1);

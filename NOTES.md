@@ -19,6 +19,12 @@ Task: 11H2, 11H3, 11H4 (then 10H3; 11P1, 11P3, 11P5, 11P6 folded in by the main 
 box20-walk (2,000 walks by hand: 0) unchanged; the wider walk as at the baseline (14 / 0).
 `Composer.cameEnd` and `.landing` are getters now (came17-came, tests17-box, main9-enter read them).
 
+## Step 3 (11H3): done
+One rule in `boxmarks.js` `carried` + `ownLines`: a mark holds while its lines stand whole,
+whoever made the change. `came` is derived from the marks (`BoxMarks.came`). The wider walk,
+2,000 walks: 0 of everything, in both readings. Test changed: `test/arm18-reload.test.mjs:306`
+(it pinned the old rule: a line typed under an arrived copy kept the copy), split in two.
+New: `test/marks21-box.test.mjs`.
+
 ## Next
-Step 3 (11H3: one rule, `came` derived), step 4 (11H4), step 5 (the wider walk at zero with
-`lines`), then 11P3, 11P6, 10H3 if time is left.
+Step 4 (11H4), then 11P3, 11P6, 10H3 if time is left.

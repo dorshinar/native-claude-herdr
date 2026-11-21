@@ -1,5 +1,5 @@
-// The places that ride the box's text: which lines are which message's copy, where the
-// messages the log gave back end, where a paste that is under way lands. Pure: no view,
+// The places that ride the box's text: which lines are which message's copy (and which
+// of those the log gave back), where a paste that is under way lands. Pure: no view,
 // no session (as scroll.js is), so it runs under node for the tests
 // (test/marks21-marks.test.mjs).
 //
@@ -8,6 +8,15 @@
 // the pane makes is one splice it knows (`above`, `cut`, `renumbered`), a change nobody
 // can say (the person's keys, a text put in the box's place) is read from the two texts
 // (`read`). Both go through `across`, the one mover: no place is moved anywhere else.
+//
+// One rule for "did a change touch these lines", whoever made it (11H3): a mark holds
+// while its lines still stand whole. A new line typed under or above a copy, another
+// copy the pane puts beside it, a name completed further down leave it that copy; a
+// character changed inside its lines, or written on at either end of them, makes them
+// the person's own words, and they have no mark from there on. (There were two answers:
+// a copy he typed a line under had lost its mark, but still counted as "what the log
+// gave back, as it came": the copy of a message that arrived stayed in the box under
+// his new line, and Enter said the message a second time.)
 //
 // An edit: `del` characters at `at` gave way to `ins`: { at, del, ins }, with
 //   pushes  a place right at `at` goes behind what was put in (lines put in above the
@@ -56,26 +65,14 @@ export const moved = (e, place) =>
     ? Math.max(e.at, place + e.ins.length - e.del)
     : place;
 
-// Whether a change of a text (`before` to `now`) left its first `end` characters as
-// they were, on lines of their own.
-const stands = (before, now, end) =>
-  end > 0 &&
-  before.length >= end &&
-  now.startsWith(before.slice(0, end)) &&
-  (now.length === end || now[end] === '\n');
-
-// A copy's mark after an edit, null where the edit reached its lines. `own`: the person
-// made the edit. A copy he typed at (inside it, or right at either end of its lines) is
-// his own words from there on; what the pane itself puts beside a copy (another copy, a
-// completed name) leaves it one.
-function carried(m, e, own) {
+// A copy's mark after an edit, null where the edit reached into its lines. (Whether
+// they are still lines of their own in the text after it is asked there: `across`.)
+function carried(m, e) {
   const rest = e.at + e.del; // where what the edit left at the end began
   const by = e.ins.length - e.del;
-  if (own ? m.end < e.at : m.end <= e.at) return m;
-  if (own ? m.at > rest : m.at >= rest)
-    return { ...m, at: m.at + by, end: m.end + by };
-  if (e.keeps && m.at <= e.at && rest <= m.end)
-    return { ...m, end: m.end + by };
+  if (m.end <= e.at) return m;
+  if (m.at >= rest) return { ...m, at: m.at + by, end: m.end + by };
+  if (e.keeps && m.at <= e.at && rest <= m.end) return { ...m, end: m.end + by };
   return null;
 }
 
@@ -84,12 +81,12 @@ export class BoxMarks {
   constructor(text = '', copies = []) {
     // Every field is made here, with what it holds: none appears later.
     this.text = text; // the text every place below is a place of
-    // Which lines are which message's copy: [{ uuid, at, end }], in the text's order. A
-    // copy is words that came back into the box by the pane's doing, under the name the
-    // message was sent with. The mark is what says "this message's words stand in the
-    // box". Written by `across` alone.
+    // Which lines are which message's copy: [{ uuid, at, end, came }], in the text's
+    // order. A copy is words that came back into the box by the pane's doing, under the
+    // name the message was sent with (null: it has none here). The mark is what says
+    // "this message's words stand in the box". `came`: the log gave the message back.
+    // Written by `across` alone.
     this.copies = copies;
-    this.came = 0; // where the messages the log gave back end, while they stand at the text's start as they came; 0: none do
     this.landing = []; // where each paste that is under way goes in: { start, end } (`lands`)
     this.were = null; // the text and the marks before the person's change took one: that text again has them ({ text, copies })
     this.known = null; // the splice the pane last made, until someone took it (`taken`): what it kept need not be read
@@ -97,12 +94,24 @@ export class BoxMarks {
 
   // Nothing rides the text: a change of it moves nothing (every plain key).
   get idle() {
-    return !this.copies.length && !this.came && !this.landing.length && !this.were;
+    return !this.copies.length && !this.landing.length && !this.were;
   }
 
   // The last place of the text that anything rides.
   get reach() {
-    return Math.max(this.came, this.copies.at(-1)?.end ?? 0, ...this.landing.map(m => m.end));
+    return Math.max(this.copies.at(-1)?.end ?? 0, ...this.landing.map(m => m.end));
+  }
+
+  // Where the messages the log gave back end, while they stand at the text's start as
+  // they came, each right under the one before; 0: none do. The next ones go below
+  // them (`above`). Said by the marks: what holds a mark holds this.
+  get came() {
+    let end = 0;
+    for (const m of this.copies) {
+      if (!m.came || m.at !== (end ? end + 1 : 0)) break;
+      end = m.end;
+    }
+    return end;
   }
 
   // The mark of a message's copy, null where it has none.
@@ -112,33 +121,27 @@ export class BoxMarks {
   }
 
   // The one mover: every place, across one edit that makes `now` of the text. `own`:
-  // the person made it. `read`: nobody said the edit, it was read from the two texts:
-  // where `now` is the text as it was before a change of the person's took a mark (his
-  // undo, the Enter's line break taken out), it has the marks it had.
-  // Answers the marks that came back so.
+  // the person made it: the text as it was before his change took a mark is remembered
+  // (`were`). `read`: nobody said the edit, it was read from the two texts: where `now`
+  // is that remembered text (his undo; a line break Enter wrote inside a copy's line,
+  // taken out again), it has the marks it had. Answers the marks that came back so.
   across(e, { own = false, read = false, now = applied(this.text, e) } = {}) {
     const before = this.text;
     const back = read && this.were?.text === now ? this.were.copies : null;
     const stood =
       back ??
       this.copies
-        .map(m => carried(m, e, own))
+        .map(m => carried(m, e))
         .filter(m => m && ownLines(now, m.at, m.end));
     if (back || !own) this.were = null;
     else if (stood.length < this.copies.length)
       this.were ??= { text: before, copies: this.copies };
     const put = e.copies ?? [];
     this.copies = put.length
-      ? [...stood.filter(m => !put.some(c => c.uuid === m.uuid)), ...put].sort(
+      ? [...stood.filter(m => !put.some(c => c.uuid && c.uuid === m.uuid)), ...put].sort(
           (a, b) => a.at - b.at
         )
       : stood;
-    if (this.came)
-      this.came = e.keeps
-        ? moved(e, this.came)
-        : stands(before, now, this.came)
-          ? this.came
-          : 0;
     for (const mark of this.landing)
       Object.assign(mark, {
         start: moved(e, mark.start),
@@ -154,7 +157,7 @@ export class BoxMarks {
   read(now, own) {
     if (now === this.text) return [];
     // Nothing moves where the change is behind every place and the character after
-    // the last one (the copies stand at the top, and he types below them): seen by one
+    // the last one (the copies stand at the top, and he types below their line break): seen by one
     // comparison of what stands before, with no reading of the change. (Each key read
     // the whole box otherwise, for as long as a copy stood in it.)
     const reach = this.reach;
@@ -179,7 +182,8 @@ export class BoxMarks {
   // Lines the pane puts above what the text holds, each on lines of its own:
   // [{ uuid, text }], a mark for each that has a name. `under`: below the first so many
   // characters (the messages the log gave back before: `came`), and above the rest.
-  // `came`: these are messages the log gave back. Answers the splice.
+  // `came`: these are messages the log gave back: each has a mark, named or not.
+  // Answers the splice.
   above(lines, under = 0, came = false) {
     const had = this.text;
     const all = lines
@@ -195,16 +199,15 @@ export class BoxMarks {
         : had.length === under + 1
           ? { at: under + 1, del: 0, ins: all, pushes: true }
           : { at: under, del: 0, ins: all ? `\n${all}` : '' };
-    const first = e.pushes ? e.at : e.at + 1;
     e.copies = [];
-    let at = first;
+    let at = e.pushes ? e.at : e.at + 1;
     for (const { uuid, text } of lines) {
       if (!text) continue;
-      if (uuid) e.copies.push({ uuid, at, end: at + text.length });
+      if (uuid || came)
+        e.copies.push({ uuid: uuid ?? null, at, end: at + text.length, ...(came ? { came } : {}) });
       at += text.length + 1;
     }
     this.across(e);
-    if (came) this.came = all ? first + all.length : under;
     this.known = e;
     return e;
   }

@@ -22,7 +22,7 @@ holdClock();
 
 const N = Number(process.env.MARKS21_WALKS ?? 100);
 const FROM = Number(process.env.MARKS21_FROM ?? 1);
-const drops = process.env.MARKS21_DROPS ?? 'all';
+const drops = process.env.MARKS21_DROPS ?? 'lines';
 
 test(`the wider walk: ${N * 2} random orders with edits at the top, at a line break and under the last line: nothing lost, nothing under a name the log gave back, nothing twice, no copy left, no false red`, async () => {
   const { found, walks } = await tally(N, FROM, seed => 10 + (seed % 14), { names: WIDE, drops });

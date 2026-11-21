@@ -125,6 +125,11 @@ const attached = m => Boolean(m.images?.length || m.files?.length);
 // Whether words come back with a file of their own: said as a list of them, or as yes or no.
 const withFile = files => Boolean(Array.isArray(files) ? files.length : files);
 const commandSaid = m => !attached(m) && saidHere(m.text);
+// Whether a message that comes back is a command and no words to put other words
+// under: the pane's (`commandSaid`), or one the person typed for Claude Code to carry
+// out ("/deploy", "/compact"): above a draft, Enter sent both as one message, and
+// Claude Code took the draft for the command's arguments.
+const commandBack = m => commandSaid(m) || reads(m.text, { files: attached(m) }).kind === 'claude';
 const FOLDERS = 1000; // the folders one listing of a folder brings; with that many it may hold more
 const FOLDERS_MS = 60000; // how long such a listing is believed
 const DATA = `data/${MOD}`; // in the app's home: pictures pasted or dropped
@@ -1486,7 +1491,9 @@ export class Composer {
   // box's words refused " /clear", which Enter sends as words), a lone "!", and a "!"
   // line with a file.
   plain() {
-    const typed = this.text();
+    // (As Enter reads it: without the blanks behind it. "/ " is "/" to Enter, which
+    // takes the list's pick.)
+    const typed = this.text().trimEnd();
     // (A name still being typed is the list's: Enter there takes its pick.)
     if (modeOf(typed) === 'slash') return false;
     return reads(typed, { files: this.files.length > 0, said: this.said() }).kind === 'words';
@@ -1676,6 +1683,7 @@ export class Composer {
     const kept = (this.keptSeq = (this.keptSeq ?? 0) + 1);
     this.keepUnsent(kept, { text, files: files.map(f => ({ path: f.path })) });
     let sent = null;
+    let uuid = null;
     try {
       const images = [];
       const others = [];
@@ -1705,13 +1713,18 @@ export class Composer {
       });
       // (Its name from here on, and where its files are: what makes a second send of it
       // the same message.)
-      this.keepUnsent(kept, { text, uuid: entry.uuid, files: theres });
+      uuid = entry.uuid;
+      this.keepUnsent(kept, { text, uuid, files: theres });
       sent = await entry.sent;
       if (text.trim()) this.wentAs(text, true);
     } catch (e) {
-      this.files = [...files, ...this.files];
-      // (A message again, above what was typed since: `above`.)
-      this.above([{ text, was: typed, files }], cx);
+      // (Not a second time, where the log gave it back meanwhile: it waited, a Stop
+      // took it back, and it is in the box already.)
+      if (!this.session.came.has(uuid)) {
+        this.files = [...files, ...this.files];
+        // (A message again, above what was typed since: `above`.)
+        this.above([{ text, was: typed, files }], cx);
+      }
       this.error = `Not sent: ${e?.message ?? e}`;
     }
     this.keepUnsent(kept, null);
@@ -1756,7 +1769,7 @@ export class Composer {
   // brought something (main.js `changed`), and by every frame (`drawing`: the box's text
   // is not set within a frame, but a moment after it).
   takeReturned(cx, drawing = false) {
-    this.settleUnsent(cx);
+    this.settleUnsent(cx, drawing);
     this.v.asks.settleWords(cx);
     // Every message a Stop gave back, in the order they were typed, above what is there.
     // Taken out of the list as they are taken: "newer than the last one" would have to
@@ -1768,7 +1781,7 @@ export class Composer {
     // words for Claude: made a message again like the others it stood in the box as a
     // paste's token, and Enter said " /rename new name" to Claude. It comes back as it
     // was typed, and alone: joined to other words, Enter would take those for its own.
-    const commands = back.filter(commandSaid);
+    const commands = back.filter(commandBack);
     const words = back.filter(r => r.text && !commands.includes(r));
     const texts = words.map(r => r.text);
     // Given back because the daemon died without a word: Claude Code may have carried
@@ -1845,17 +1858,25 @@ export class Composer {
   // A message that came back with "Not sent" and arrived all the same (the log shows it):
   // the copy in the box goes, as long as nobody changed it. The same for a "!" line that
   // came back with "Not run" (its row is a message's, under the name it was sent with).
-  settleUnsent(cx) {
+  // `drawing`: asked by a frame, within which the box's text is not set: a moment
+  // later then, and only if the box still holds those words. Else at once: what the
+  // same read of the log gives back lands right after this (`takeReturned`), and
+  // cleared a moment later, it went with the copy: out of the box, its row gone.
+  settleUnsent(cx, drawing = false) {
     // (Which one, and that a row that says "Not sent" shows no arrival: the session's.)
     const u = this.session.cameThrough();
     // (Its words, written out: one that came back as a message's token, `asMessage`.)
-    if (!u || this.said() !== u.text) return;
-    cx.timer.after(0, cx => {
+    const there = () => this.said() === u.text;
+    if (!u || !there()) return;
+    const settle = cx => {
+      if (!there()) return;
       this.error = null;
       // (With what was folded into it: a copy that came back as a token, `asMessage`.)
       this.clear(cx);
       cx.notify();
-    });
+    };
+    if (drawing) cx.timer.after(0, settle);
+    else settle(cx);
   }
 
   // -- drawing --------------------------------------------------------------------------------

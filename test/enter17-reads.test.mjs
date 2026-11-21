@@ -398,6 +398,20 @@ test('…and with nothing behind the name the box is empty, as after any command
   assert.equal(c.keeps.draft.get() ?? '', '');
 });
 
+test('a shell line in the box is run by the daemon on Enter, and Claude is sent none of it', async t => {
+  const { far, v, cx, c } = await pane(t);
+  types(c, cx, '!ls -la');
+  await c.submit(cx, { person: true });
+  await cx.settle();
+  assert.deepEqual(
+    far.asked.filter(a => a.op === 'bash').map(a => a.command),
+    ['ls -la']
+  );
+  assert.deepEqual(users(far), []);
+  assert.equal(c.text(), '');
+  assert.equal(v.error ?? null, null);
+});
+
 test('a command that sends the box\'s words reads the box as Enter does: a lone "!", a "/" that names nothing, a "!" line with a file are words', async t => {
   for (const [text, files] of [
     ['!', []],

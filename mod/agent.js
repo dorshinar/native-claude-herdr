@@ -96,6 +96,9 @@ const REMAKE_EVERY = 5000; // from one stand-in made anew (its new block written
 const REMAKE_LONGEST = 20000; // …and from its end, where the new one is not made (its machine went away, its pane closed)
 let remakeAt = 0; // when the next one may be ended (see remake)
 let remaking = null; // the Agent whose stand-in was ended and whose new one has no block yet
+const SWEEP_EVERY = 20000; // how often stand-ins whose native pane is gone are looked for
+let othersAt = 0; // when those of machines no copy of this app holds a pane on are next looked for (see sweepOthers)
+let othersFailed = 0; // how often in a row such a machine's document was not read
 // What fails is told in /status ("Herdr agent: not listed: …"), in the screen's words:
 // there the stand-in is the terminal that stands for this pane.
 const ITS_TERMINAL = 'the terminal that stands for this pane';
@@ -107,6 +110,8 @@ const UNEXPECTED = 'the tab is not in the layout document as expected';
 export function forgetAll() {
   remakeAt = 0;
   remaking = null;
+  othersAt = 0;
+  othersFailed = 0;
   copies.clear();
   absentAnew();
   forgetSwitch();
@@ -1047,7 +1052,8 @@ export class Agent {
   // True where the list of a layout the app reads has not this pane itself: looked
   // into by `left`.
   sweep(all) {
-    this.sweepAt = Date.now() + 20000;
+    this.sweepAt = Date.now() + SWEEP_EVERY;
+    this.sweepOthers(all);
     const { machine } = this.at;
     // A layout the app cannot read now leaves its list of panes as it last was: a pane
     // another window made since is not in it, and its stand-in is no orphan.
@@ -1080,6 +1086,68 @@ export class Agent {
     for (const left of orphans(mine, standIns({ machine })))
       if (left !== this.address) void this.end(left);
     return false;
+  }
+
+  // Stand-ins of a machine on which no copy of this app holds a pane are in nobody's
+  // sweep: the only native pane of a remote space closed while its tab was not shown
+  // since the app started (no copy of its own), or its copy's kill did not land in the
+  // closing pane's quarter second, and Herdr kept an agent with its last state for a
+  // pane that is gone, until some native pane ran on that machine again. So a copy on
+  // another machine looks for them: once for all the copies that run, by the app's
+  // lists alone, and only in a layout the app reads. (A machine a copy holds a pane on
+  // is that copy's: it judges by a list that has its own pane.) What the lists call an
+  // orphan is then asked of that machine's document: see endOrphans.
+  sweepOthers(all) {
+    const now = Date.now();
+    if (now < othersAt) return;
+    othersAt = now + SWEEP_EVERY;
+    const held = new Set();
+    for (const copy of copies) if (!copy.closed && copy.at) held.add(copy.at.machine);
+    const theirs = new Map(); // machine → its stand-ins, as listed
+    for (const s of standIns()) {
+      if (held.has(s.machine) || layoutOf(s.machine) !== 'ready') continue;
+      theirs.set(s.machine, [...(theirs.get(s.machine) ?? []), s]);
+    }
+    for (const [machine, listed] of theirs) {
+      const mine = all
+        .filter(p => p.mod === MOD && machineOf(p.pane) === machine)
+        .map(p => p.pane);
+      const left = new Set(orphans(mine, listed));
+      if (!left.size) continue;
+      // Beside the pane's own work, and no failure of its own: a machine that reads
+      // ready and does not answer is asked ever more rarely.
+      this.endOrphans(machine, listed.filter(s => left.has(s.address))).then(
+        () => {
+          othersFailed = 0;
+        },
+        () => {
+          othersFailed += 1;
+          othersAt = Math.max(othersAt, backoff(SWEEP_EVERY, othersFailed));
+        }
+      );
+    }
+  }
+
+  // Ends stand-ins of another machine whose native pane the app does not list
+  // (`orphans`: [{ address, pane }], see sweepOthers). This copy has no pane of its own
+  // in that list to say the list is whole, so the machine's document is asked first:
+  // a pane that is in it lives (another window made it a moment ago, and the app's
+  // list comes after), and what stands for it stays. And the app's lists once more
+  // after that read: a layout it stopped reading, a pane listed since, an address that
+  // is no longer that pane's stand-in (ended meanwhile, and whatever has the address
+  // now is not ended by it).
+  async endOrphans(machine, orphans) {
+    const doc = await this.core('doc.get', { name: DOC, on: machine });
+    if (this.closed || layoutOf(machine) !== 'ready') return;
+    const all = panes();
+    const now = standIns({ machine });
+    for (const s of orphans) {
+      if (paneAt(doc.value, MOD, s.pane)) continue;
+      const name = named(machine, s.pane);
+      if (all.some(p => p.mod === MOD && p.pane === name)) continue;
+      if (!now.some(t => t.address === s.address && t.pane === s.pane)) continue;
+      void this.end(s.address);
+    }
   }
 
   // The app lists no such pane any more, and this copy lives: the pane it took was not

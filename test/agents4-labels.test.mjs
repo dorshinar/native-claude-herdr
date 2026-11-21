@@ -43,11 +43,13 @@ test('a terminal with the stand-in label is a stand-in whatever the label says: 
 
 test('/agent off ends such a one too, also on a machine where no pane runs', async () => {
   const p = pane(null, 1);
-  const odd = labelled('far/t40', { [LABEL]: 'not-a-pane' });
   await world.advance(30000);
-  assert.equal(odd.state, 'live', 'no pane of that machine looks after it');
+  // (Made at this moment: one that is there for longer is ended by a pane of another
+  // machine at its next sweep, test/agents20-sweep.test.mjs.)
+  const odd = labelled('far/t40', { [LABEL]: 'not-a-pane' });
   await p.agent.turn('off');
   await world.advance(3000);
+  assert.equal(odd.state, 'gone');
   assert.equal(world.live().length, 0);
 });
 

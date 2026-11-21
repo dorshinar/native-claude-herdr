@@ -315,10 +315,12 @@ class TheRuleIsAskedAfter(unittest.TestCase):
 
     def test_a_folders_name_is_written_into_the_rule_as_no_pattern(self):
         self.assertEqual(bridge.denied("/h/.local/state/my-claude"), "Edit(//h/.local/state/my-claude/**)")
-        self.assertEqual(bridge.denied("/h/br[1]ck/a*b (c)?/s"), "Edit(//h/br\\[1\\]ck/a\\*b \\(c\\)\\?/s/**)")
+        # (Each backslash of the pattern twice, and one more before a parenthesis: the
+        # rule's own escape over the pattern's, as Claude Code writes one. 12S2, 12Q1.)
+        self.assertEqual(bridge.denied("/h/br[1]ck/a*b (c)?/s"), r"Edit(//h/br\\[1\\]ck/a\\*b \\\(c\\\)\\?/s/**)")
         with mock.patch.object(bridge, "STATE", "/h/st[a]te"):
             kept = bridge.kept_from_claude()
-        self.assertEqual(kept["permissions"]["deny"], ["Edit(//h/st\\[a\\]te/**)"])
+        self.assertEqual(kept["permissions"]["deny"], [r"Edit(//h/st\\[a\\]te/**)"])
         self.assertEqual(kept["sandbox"]["filesystem"]["denyWrite"], ["/h/st[a]te"], "a path there, no pattern")
 
 

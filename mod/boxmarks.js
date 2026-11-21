@@ -120,6 +120,20 @@ export class BoxMarks {
     return this.copies.find(m => m.uuid === uuid) ?? null;
   }
 
+  // Whether the text has a message ({ uuid, text }): the one place that says "these
+  // words stand here", of a box and of a draft that is in none yet (composer.js `has`,
+  // `draftedIn`). Its copy stands there (the mark); where no mark can say it (a copy the
+  // person has typed at and made whole again, an entry a pane before kept without one,
+  // words that came back under no name), its words stand on lines of their own that are
+  // no other message's copy: the lines of a copy are that message's, and no other's of
+  // the same words. `words`: those lines (`rest`) as they go out, what was pasted into
+  // them written out. Asked only where no mark answers: whoever asks of several
+  // messages writes them out once.
+  holds(m, words) {
+    if (this.copyOf(m.uuid)) return true;
+    return Boolean(m.text) && wholeLines(words(), m.text);
+  }
+
   // The text without the lines of the named copies (and the line break that sets each
   // apart): what stands in the box that is no message's copy. All of it where there
   // is none.

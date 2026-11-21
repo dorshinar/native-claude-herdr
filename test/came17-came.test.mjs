@@ -149,6 +149,28 @@ test('a send with no answer that the log then shows: the session says so once, a
   assert.equal(v.session.cameThrough(), null, 'once');
 });
 
+test('a send with no answer whose row then says "Not sent" has not arrived: the session answers none', async t => {
+  // (Read in one go, before any box is asked: the message waited and Claude Code
+  // refused it. Taken for an arrival, the box let its copy of the words go.)
+  const { v } = await waiting(t);
+  const s = v.session;
+  const message = {
+    uuid: 'u-refused',
+    text: 'did this arrive?',
+    images: [],
+    files: [],
+  };
+  s.arm(message);
+  const feed = (d, k) =>
+    apply(s.state, { s: (s.state.seq ?? 0) + 1, t: 1000, k, d });
+  feed({ type: 'user', ...message }, 'u');
+  feed(lifecycle('u-refused', 'refused'), 'c');
+  assert.equal(s.state.byId.get('user:u-refused')?.delivery, 'refused');
+  assert.equal(s.cameThrough(), null);
+  // (Answered once: it is unsent no longer either way.)
+  assert.equal(s.unsent, null);
+});
+
 test('store: the row of a message that may have run is not taken out by a box that has its words', () => {
   const state = createState();
   const feed = (d, k) =>
@@ -267,4 +289,24 @@ test('the mark: a cursor at the end of what came back stays there when the next 
   c.input.set_selected_range({ start: at, end: at });
   givenBack('third typed', 'three');
   assert.equal(c.text().slice(c.input.selected_range().start), 'since');
+});
+
+test('the mark: it is asked of the text the box holds now, not of the one it last reported (9T4)', async t => {
+  const { v, cx, c, givenBack } = await box(t);
+  types(v, cx, 'typed since');
+  givenBack('first typed', 'one');
+  assert.equal(c.cameEnd, 'first typed'.length);
+  // The box holds other words by now and has not said so yet (the kit reports a change
+  // a moment after it): the mark is of words that are gone, and nothing goes by it.
+  c.input.text = 'other words the box has not reported';
+  givenBack('second typed', 'two');
+  assert.equal(
+    c.text(),
+    'second typed\nother words the box has not reported'
+  );
+  assert.equal(c.cameEnd, 'second typed'.length);
+  // …also where the stale mark would fall on a line's end of the new words.
+  c.input.text = 'twelve chars\nand a second line';
+  givenBack('third typed', 'three');
+  assert.equal(c.text(), 'third typed\ntwelve chars\nand a second line');
 });

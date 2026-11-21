@@ -91,6 +91,21 @@ test('9B2: a late word of a message that is not here ends nothing', () => {
   said(state, 'u1', 'first');
   feed(state, lifecycle('gone-long-ago', 'cancelled'));
   assert.equal(isBusy(state), true);
+  // (There the message still being sent holds the run by itself. Where nothing else
+  // does: Claude Code said the message back, so it went, and has not yet said that it
+  // is working. Only that the late word's message stood nowhere keeps the run.)
+  const went = atRest();
+  said(went, 'u1', 'first');
+  feed(went, { type: 'user', uuid: 'u1', message: { role: 'user', content: 'first' } });
+  assert.equal(went.byId.get('user:u1').delivery, 'delivered');
+  assert.equal(went.run.presumed, 'u1');
+  feed(went, lifecycle('gone-long-ago', 'cancelled'));
+  assert.equal(isBusy(went), true);
+  // …and the same word of the message itself, had it not gone, would end it.
+  const back = atRest();
+  said(back, 'u1', 'first');
+  feed(back, lifecycle('u1', 'cancelled'));
+  assert.equal(isBusy(back), false);
 });
 
 test('9B3: the same words sent again: the row that said "Not sent" goes, for a later reader too', () => {

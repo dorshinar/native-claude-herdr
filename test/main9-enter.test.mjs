@@ -12,6 +12,7 @@ import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
 import { holdClock, realPane } from './stubs/pane.mjs';
+import { click } from './stubs/tree.mjs';
 
 await import('../mod/main.js');
 
@@ -35,8 +36,11 @@ test('the send button sends a line break typed last: it is the person’s', asyn
   const { far, v, cx, c } = await pane(t);
   types(v, cx, 'foobar');
   types(v, cx, 'foo\nbar', 4);
-  await c.submit(cx, { person: true });
+  // (The button as the frame has it: what it says of the press is what is under test.
+  // Called with the right words from here, a button that said "Enter" stayed green.)
+  click(cx.frame(v), `${v.key}-send`, cx);
   await cx.settle();
+  assert.equal(c.text(), '');
   assert.deepEqual(sent(far), ['foo\nbar']);
 });
 
@@ -44,8 +48,10 @@ test('the box’s own Enter still takes its line break out', async t => {
   const { far, v, cx, c } = await pane(t);
   types(v, cx, 'foobar');
   types(v, cx, 'foo\nbar', 4);
-  await c.submit(cx, { person: true, enter: true });
+  // (The kit's own word of the key, to what the box wired to it.)
+  c.input.say('submit', {});
   await cx.settle();
+  assert.equal(c.text(), '');
   assert.deepEqual(sent(far), ['foobar']);
 });
 

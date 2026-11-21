@@ -291,12 +291,27 @@ test('reads: with nothing given it is the text alone, and anything but a string 
 });
 
 test('the box shows a shell line exactly where the words begin as one (input.js `modeOf`)', () => {
-  for (const [what, typed] of TABLE)
-    assert.equal(
-      modeOf(typed) === 'bash',
-      reads(typed).begins === 'shell',
-      what
-    );
+  // (Each held against the rule itself, the first character: `reads` asks `modeOf`,
+  // and compared with each other the two agreed whatever `modeOf` answered.)
+  const texts = [
+    ...TABLE.map(row => row[1]),
+    '!',
+    '! ls',
+    '!\nls',
+    ' !ls',
+    '\n!ls',
+    '\t!ls',
+    'a!ls',
+    '/!ls',
+    '¡ls',
+    '',
+  ];
+  assert.ok(texts.filter(text => text[0] === '!').length >= 4);
+  for (const text of texts) {
+    const what = JSON.stringify(text.slice(0, 40));
+    assert.equal(modeOf(text) === 'bash', text[0] === '!', what);
+    assert.equal(reads(text).begins === 'shell', text[0] === '!', what);
+  }
 });
 
 test('the predicates are that one answer, asked', () => {
@@ -381,6 +396,20 @@ test('…and with nothing behind the name the box is empty, as after any command
   await c.submit(cx, { person: true });
   assert.equal(c.text(), '');
   assert.equal(c.keeps.draft.get() ?? '', '');
+});
+
+test('a shell line in the box is run by the daemon on Enter, and Claude is sent none of it', async t => {
+  const { far, v, cx, c } = await pane(t);
+  types(c, cx, '!ls -la');
+  await c.submit(cx, { person: true });
+  await cx.settle();
+  assert.deepEqual(
+    far.asked.filter(a => a.op === 'bash').map(a => a.command),
+    ['ls -la']
+  );
+  assert.deepEqual(users(far), []);
+  assert.equal(c.text(), '');
+  assert.equal(v.error ?? null, null);
 });
 
 test('a command that sends the box\'s words reads the box as Enter does: a lone "!", a "/" that names nothing, a "!" line with a file are words', async t => {

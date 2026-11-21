@@ -226,12 +226,13 @@ class AGroupThatALineLeftAndThatIsEmpty(unittest.TestCase):
         group, reader = d.shells_left[0]
         self.assertTrue(reader.is_alive())
         self.assertTrue(tb.until(lambda: not bridge.group_there(group), 5), "the shell's group still has somebody")
-        d.tend_left()
-        self.assertEqual(d.shells_left, [])
+        # (The end looks for itself: it may come before the loop's next look, and
+        # nobody else has looked here.)
         told = []
         with mock.patch.object(bridge, "signal_group", lambda pid, sig: told.append(pid)):
             d.end_shells()
         self.assertEqual(told, [])
+        self.assertEqual(d.shells_left, [])
         os.kill(self.pids[0], 0)  # (it runs on: it left the line's group, and is the person's own to end)
 
     def test_a_group_with_somebody_in_it_is_kept_and_ended_with_the_daemon(self):
@@ -449,6 +450,8 @@ class ThePersonsSettingsAreNotPutOnTheCommandLine(unittest.TestCase):
             kept = os.path.join(d.dir, "settings.json")
             self.assertEqual([word for word in argv if word.startswith("--settings")], ["--settings=" + kept] if n == 1 else ["--settings"], argv)
             self.assertEqual(kept, argv[argv.index("--settings") + 1] if n != 1 else kept)
+            # (What stood behind his settings stands there still, and nothing of his behind the file's name.)
+            self.assertEqual(argv[-2:], (["--settings", kept], ["--settings=" + kept, "--debug"], ["--settings", kept])[n], argv)
             with open(d.log.path) as f:
                 log = f.read()
             self.assertNotIn("s3cret", " ".join(argv) + log)

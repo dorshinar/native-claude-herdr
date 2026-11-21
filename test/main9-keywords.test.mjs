@@ -41,6 +41,14 @@ test('a quote holds none of them, and says the rest as it was', () => {
   assert.equal(unmention('nothing of the kind: ultrasound'), 'nothing of the kind: ultrasound');
   assert.equal(unkeyed('ULTRAThink'), 'ULTRA-Think');
   assert.equal(keyword('an ultra-think'), false);
+  // The pane's own reading, in any case and inside a word, as Claude Code's (the oracle
+  // above is the test's stand-in for that one: it said nothing of `keyword`).
+  for (const word of WORDS)
+    for (const said of [word, word.toUpperCase(), `x${word[0].toUpperCase()}${word.slice(1)}y`]) {
+      assert.deepEqual(reads(said).keywords, [word], said);
+      assert.equal(keyword(said), true, said);
+    }
+  assert.equal(keyword('ultra think, ultra-code, ULTRASOUND'), false);
 });
 
 test('a suggested prompt with such a word is not offered; one without is', async t => {
@@ -51,6 +59,8 @@ test('a suggested prompt with such a word is not offered; one without is', async
   for (const word of WORDS) {
     v.session.state.suggestion = `now ${word} and refactor everything`;
     assert.equal(c.suggestion, null, word);
+    v.session.state.suggestion = `${word.toUpperCase()}: refactor everything`;
+    assert.equal(c.suggestion, null, word.toUpperCase());
   }
   v.session.state.suggestion = 'run the tests again';
   assert.equal(c.suggestion, 'run the tests again');

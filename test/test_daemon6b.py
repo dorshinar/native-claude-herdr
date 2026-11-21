@@ -109,6 +109,9 @@ class WhoIsCallingFromAnotherPane(unittest.TestCase):
         self.assertFalse(self.d.from_claude(conn))
 
 
+FAR = 90000000  # above every number a process can have (see TheFamilyRule.refused)
+
+
 class TheFamilyRule(unittest.TestCase):
     """Who is refused, told from the parents alone (the processes are made up): a pane's
     daemon or a Claude Code as a daemon starts it among the caller's parents, unless
@@ -138,7 +141,13 @@ class TheFamilyRule(unittest.TestCase):
     def refused(self, callers, own, ps=False):
         """Whether a caller with these parents is refused by a daemon with those. `ps`:
         on a machine without /proc, where one `ps` says every process's parent."""
-        table = {500: callers[0], os.getpid(): own[0]}
+        # The made-up processes have numbers no process has (all but the first of all,
+        # which every chain ends at): the test's own process is in the table under its
+        # real number, and where that was one of theirs (22, 500: under a sandbox a
+        # command's processes are numbered from 1) it took that one's place.
+        far = lambda pid: pid if pid == 1 else FAR + pid  # noqa: E731
+        callers, own = [far(pid) for pid in callers], [far(pid) for pid in own]
+        table = {far(500): callers[0], os.getpid(): own[0]}
         for chain in (callers, own):
             table.update(zip(chain, chain[1:]))
         real = os.path.exists
@@ -147,8 +156,8 @@ class TheFamilyRule(unittest.TestCase):
             self.asked.append("ps")
             return dict(table)
 
-        with mock.patch.object(bridge, "peer_pid", lambda conn: 500), mock.patch.object(bridge, "peer_handle", lambda conn: None), \
-                mock.patch.object(bridge, "arguments_of", lambda pid, unknown=(): list(self.LINES.get(pid, []))), \
+        with mock.patch.object(bridge, "peer_pid", lambda conn: far(500)), mock.patch.object(bridge, "peer_handle", lambda conn: None), \
+                mock.patch.object(bridge, "arguments_of", lambda pid, unknown=(): list(self.LINES.get(pid - FAR, []))), \
                 mock.patch.object(bridge, "parent_pid", table.get), mock.patch.object(bridge, "ps_parents", parents), \
                 mock.patch.object(bridge.os.path, "exists", lambda path: (not ps) if path == "/proc/self/stat" else real(path)):
             return self.d.from_claude(None)

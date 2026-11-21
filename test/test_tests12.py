@@ -18,6 +18,12 @@ from unittest import mock
 # The run's temporary state folder and Claude config, and the helpers, are test_bridge's.
 import test_bridge as tb
 import test_daemon11 as t11
+import test_daemon6b as t6b
+import test_daemon9a as t9a
+from test_daemon11 import more
+from test_link11 import log_line, numbers
+from test_link12 import turn
+from test_rewind11 import news, refuses_unknown
 
 bridge = tb.bridge
 
@@ -139,6 +145,158 @@ class ADaemonWhoseProcessIsGone(unittest.TestCase):
             tb.a_daemon("t12t10d")
         self.assertIsNotNone(d.note("branch", name="still here"))
         self.assertEqual([note["name"] for note in tb.notes(d, "branch")], ["still here"])
+
+
+def task_news(n, **more):
+    """News of a task as the stream says it: a message of the person's kind, from a task."""
+    return dict({"type": "user", "message": {"role": "user", "content": news(n)}, "parent_tool_use_id": None,
+                 "origin": {"kind": "task-notification"}}, **more)
+
+
+class NewsOfATaskThatNamesNoUuid(unittest.TestCase):
+    """6T7: news of a task is written once, whichever of the stream and the session's
+    file brings it first, told by its uuid (`news_once`). News that names none cannot be
+    told from other news, and is written: answered "seen already" there, every such
+    message of the stream was dropped, and no test said so."""
+
+    def said(self, d):
+        return [e["d"]["message"]["content"] for e in tb.log_of(d) if e["k"] == "c" and e["d"].get("type") == "user"]
+
+    def test_it_is_written_every_time_it_comes(self):
+        d, _claude = tb.running("t12t7a")
+        d.on_message(task_news(1))
+        d.on_message(task_news(2, uuid=""))
+        d.on_message(task_news(2, uuid=None))
+        self.assertEqual(self.said(d), [news(1), news(2), news(2)])
+        # And one that names itself, once (as before).
+        d.on_message(task_news(3, uuid="q3"))
+        d.on_message(task_news(3, uuid="q3", isReplay=True))
+        self.assertEqual(self.said(d), [news(1), news(2), news(2), news(3)])
+
+
+class AnEntryClaudeCodeSaidItLacks(unittest.TestCase):
+    """6T8, the daemon's lines around a cut that Claude Code refuses ("No message found
+    with message.uuid of: …", and it leaves): each broken with every test passing."""
+
+    def a_conversation(self, slot, says=("stderr", "result")):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        self.sid = "sess-%s-%d" % (slot, os.getpid())
+        self.path = tb.transcript(self.sid, cwd, [tb.said_by("user", "u1", None, "first"), tb.said_by("assistant", "a1", "u1", "one"),
+                                                  tb.said_by("user", "u2", "a1", "second"), tb.said_by("assistant", "a2", "u2", "two")])
+        d = tb.a_daemon(slot, cwd=cwd, resume=self.sid)
+        refuses_unknown(d, lambda uuid: False, says)
+        d.spawn(d.session_id)
+        return d
+
+    def test_either_of_its_two_words_names_the_entry(self):
+        # The line on stderr and the `result`'s error say the same: each alone is enough
+        # for the daemon to start the conversation again without the cut.
+        for n, says in enumerate((("stderr",), ("result",))):
+            d = self.a_conversation("t12b34%d" % n, says)
+            self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True}), {"ok": True, "text": "second"})
+            self.assertTrue(tb.until(lambda: len(d.started) == 3 and d.started[-1].asked("get_context_usage")), says)
+            self.assertEqual(([tb.flag(claude.argv, "--resume-session-at") for claude in d.started], d.not_found, "at" in d.opts),
+                             ([None, "a1", None], "a1", False), says)
+
+    def test_go_back_to_an_entry_it_said_it_lacks_is_refused_before_anything_ends(self):
+        d = self.a_conversation("t12b14")
+        claude = d.started[-1]
+        d.not_found = "a1"  # (said by a Claude Code of this daemon before: the file's chain has the entry)
+        self.assertTrue(bridge.picked_up(self.path, "a1"))
+        self.assertEqual(d.handle({"op": "rewind", "uuid": "u2", "conversation": True}), {"ok": False, "error": bridge.NOT_KEPT})
+        self.assertEqual((len(d.started), claude.poll(), "at" in d.opts), (1, None, False))
+
+    def test_a_claude_code_that_the_daemon_ended_itself_is_not_asked_why_it_left(self):
+        d = self.a_conversation("t12b31")
+        claude = d.started[-1]
+        d.opts["at"] = d.not_found = "a1"
+        self.assertTrue(d.cut_refused(claude, 1))
+        # Its input was closed here (a restart, a stop): whoever did that says what comes next.
+        d.shut = claude
+        self.assertFalse(d.cut_refused(claude, 1))
+
+    def test_nothing_is_started_for_a_refusal_once_another_claude_code_runs(self):
+        d = self.a_conversation("t12b32")
+        left = d.started[-1]
+        d.opts["at"] = d.not_found = "a1"
+        # Another was started meanwhile (the person's /restart came first).
+        other = tb.StandIn()
+        for end in (other.stderr.close, other.stdout.close, lambda: other.end(0)):
+            self.addCleanup(end)
+        d.proc = other
+        d.start_without_cut(left)
+        self.assertEqual((len(d.started), d.opts.get("at")), (1, "a1"))
+        # For the one that still is the daemon's, it is: whole, and said.
+        d.proc = left
+        d.start_without_cut(left)
+        self.assertEqual((len(d.started), "at" in d.opts, tb.flag(d.started[-1].argv, "--resume-session-at")), (2, False, None))
+
+    def test_a_file_went_on_from_an_entry_only_by_what_was_written_after_it(self):
+        folder = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        path = os.path.join(folder, "s.jsonl")
+        # (An entry that hangs on a later one stands before it: Claude Code writes a
+        # message again at a file's end when it picks the conversation up.)
+        more(path, tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1"), tb.said_by("user", "u2", "a1"),
+             tb.said_by("assistant", "a1", "u1"))
+        self.assertEqual((bridge.ends_at(path), bridge.went_on_from(path, "a1"), bridge.went_on_from(path, "u1")), ("a1", False, True))
+
+
+class ALogThatOwesAWord(unittest.TestCase):
+    """6T8: a line the log could not take is dropped and counted, and the next line that
+    can be written is preceded by the word on what is missing. While that word itself
+    cannot be written, no later line is: written, it stood in the log before the word
+    on the lines that came before it."""
+
+    def test_no_later_line_is_written_before_the_word_on_what_is_missing(self):
+        d = tb.a_daemon("t12b57")
+        log, put, full = d.log, d.log.put, [True]
+
+        def some_room(raw):
+            # A disk with room for a short line only: not for the first one, nor for the word on it.
+            return False if full[0] and (b'"dropped"' in raw or b"long" in raw) else put(raw)
+
+        log.put = some_room
+        log.append("c", {"type": "x", "text": "long"})
+        log.append("c", {"type": "x", "text": "two"})
+        self.assertEqual((log.dropped, tb.log_of(d)), (2, []))
+        full[0] = False
+        log.append("c", {"type": "x", "text": "three"})
+        self.assertEqual([(e["d"].get("dropped"), e["d"].get("text", "")[:28]) for e in tb.log_of(d)],
+                         [(2, "The log could not be written"), (None, "three")])
+        self.assertEqual((log.dropped, log.short), (0, True))
+
+
+class APaneThatReadsOn(unittest.TestCase):
+    """6T8: from the log's start a pane is given the log from where its conversation
+    begins (the last line that starts it over). One that reads on from a place of its
+    own has what stands there: looked for from any place, a reset behind the pane's
+    place moved the reading past everything in between."""
+
+    def test_it_gets_the_log_from_its_place_whatever_starts_over_behind_that(self):
+        lines = [log_line(1, {"type": "bridge"}, "b")] + turn(1) + [log_line(20, {"type": "reset", "reason": "clear"}, "b")] + turn(3)
+        path = os.path.join(tb.a_slot("t12x05", lines), "events.jsonl")
+        out, _end = tb.tail.snapshot_lines(path, tb.tail.MAX_SNAPSHOT, len(lines[0]))
+        self.assertEqual((numbers(b"\n".join(out))[0], 20 in numbers(b"\n".join(out))), (11, True))
+        # From the log's start: where the conversation begins.
+        out, _end = tb.tail.snapshot_lines(path)
+        self.assertEqual(numbers(b"\n".join(out))[0], 20)
+
+
+class AMadeUpFamilyAndTheTestsOwnNumber(unittest.TestCase):
+    """The daemon's rule for who may call it is tested on made-up processes
+    (test_daemon6b's TheFamilyRule), with the test's own process in the table under its
+    real number. Under an OS sandbox a command's processes are numbered from 1, and
+    the test's own number was one of the made-up ones now and then (22, 500): it took
+    that one's place in the table, and two tests failed, in some runs only."""
+
+    def test_the_table_holds_whatever_number_the_tests_own_process_has(self):
+        for pid in (7, 10, 22, 40, 70, 500):
+            for case in (t6b.TheFamilyRule("test_who_is_refused"),
+                         t9a.WhereThereIsNoProc("test_a_parent_whose_command_line_ps_does_not_say_is_known_for_nothing")):
+                result = unittest.TestResult()
+                with mock.patch.object(os, "getpid", lambda: pid):
+                    case.run(result)
+                self.assertEqual(([text[-300:] for _, text in result.failures], result.errors), ([], []), pid)
 
 
 class ACommandSentTheMomentTheSocketIsThere(unittest.TestCase):

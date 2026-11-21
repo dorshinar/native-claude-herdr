@@ -59,10 +59,11 @@ def cut_of(d):
     return tb.flag(argv, "--resume"), tb.flag(argv, "--resume-session-at")
 
 
-def refuses_unknown(d, known):
+def refuses_unknown(d, known, says=("stderr", "result")):
     """The daemon's stand-ins leave as Claude Code does when told to end a conversation
     at an entry it did not load (2.1.328, seen live): a line on stderr, a `result` that
-    names the error, exit 1. `known`: says whether it has the entry."""
+    names the error, exit 1. `known`: says whether it has the entry. `says`: by which
+    of the two it names the entry (the real one by both)."""
     plain = d.launch
 
     def launch(argv, env):
@@ -75,9 +76,10 @@ def refuses_unknown(d, known):
                 took(raw)
                 # (As the real one: it has read what a start asks before it has loaded the file.)
                 if b"get_context_usage" in raw and claude.code is None:
-                    os.write(claude.err, (NO_SUCH % named + "\n").encode())
+                    if "stderr" in says:
+                        os.write(claude.err, (NO_SUCH % named + "\n").encode())
                     claude.says({"type": "result", "subtype": "error_during_execution", "is_error": True, "num_turns": 0,
-                                 "total_cost_usd": 0, "errors": [NO_SUCH % named]})
+                                 "total_cost_usd": 0, "errors": [NO_SUCH % named] if "result" in says else []})
                     claude.end(1)
 
             claude.write = write

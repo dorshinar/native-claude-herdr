@@ -18,6 +18,7 @@ import {
   mkdtempSync,
   readdirSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -87,9 +88,15 @@ test('6A3: what a dropped call left behind (a long request to herdr-core, a long
       () => {}
     );
     void bridgePath(null).catch(() => {});
+    // (Written: there, and with what it holds. A file is there by its name before its
+    // bytes are: aged then, the write that landed afterwards made it new again, and the
+    // sweep left it. On a slow disk now and then; under an OS sandbox at every run.)
     await until(`${count} files were written`, () => {
       try {
-        return names().length === count;
+        return (
+          names().length === count &&
+          names().every(name => name === 'kept' || statSync(join(folder, name)).size > 0)
+        );
       } catch {
         return false;
       }

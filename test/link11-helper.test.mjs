@@ -269,6 +269,11 @@ test('a copy that never arrives leaves nothing: the call the app dropped, the fi
       }),
     });
     await assert.rejects(() => bridgePath('far-3b'), /no route to far-3/);
+    // (The helper's failure is said at once; the reader's copy, carried beside it, is
+    // removed when its own carrying is over, a moment later: looked for at once, it
+    // was still there in one run of six under an OS sandbox.)
+    for (let n = 0; n < 2000 && files(`${w.app}/data/my-claude`).length; n += 1)
+      await new Promise(resolve => setTimeout(resolve, 5));
     assert.deepEqual(files(`${w.app}/data/my-claude`), []);
     w.end();
     // Only the reader's copy is lost: the helper is placed, and reads carry the source.

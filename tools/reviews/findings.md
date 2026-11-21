@@ -2270,3 +2270,8 @@ Not now: the `Daemon` split (a `Claude` object per start), `Session`, `Composer`
 - 11W6: kept.js's head.
 - Open from this pass, low, on purpose: 11P6 (a send sets the kept file three times), 10H3, 10P3, 11H9's `shellLine`, 11R3 / 11C4's shared draft, 11C8's write order.
 
+## Seen live after marks21 (2026-11-21, the test window, haiku, real keys)
+- A long turn, two messages waiting, Stop: both back in the box in the order typed; a line of his own typed under them with real keys (Shift+Enter, the words): three lines, the cursor at his line's end; Enter: one message with the three lines, one answer. A shell line after it: its row and its output. The app's errors empty.
+[x] 11L1 (medium; found by the look, older than this pass: asks.js `repeat` since pass 7) Enter within 2.5 s behind a Shift+Enter did nothing: its line break was taken out and nothing was sent; the next Enter sent. The kit says nothing of an Enter let go while Shift is down (a trace of the key events in the test window: "submit shift", the letters' key-ups, and no key-up of Enter; a plain Enter's is said): the pane took the Enter behind it for the same key still held, for `HELD_MS`. A second line typed fast is the common case. Fixed: a held key repeats as the chord it went down as: `pressed(key, sure, chord)`, `repeat(key, chord)`; the box says '' or 'shift'; the cards, which do not say, read as before. `test/keys7-enter.test.mjs` (3 more; two red without the fix). Seen live after it: Shift+Enter, a line, Enter half a second later: sent. For the Mac: whether its kit says the key-up under Shift is not known; the fix does not depend on it.
+- `tools/xinput.py` holds a key for 60 ms (`key`): it let go in the same instant, which no person does.
+

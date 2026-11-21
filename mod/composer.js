@@ -315,11 +315,12 @@ export class Composer {
       // message that came back. Its repeat sent what was only put in the box, or was the
       // next card's "no" (asks.js `repeat`). The line break it wrote is taken out; with
       // Shift it is a line break, held or not.
-      if (this.v.asks.repeat('enter')) return e?.shift ? undefined : this.unbroken(cx);
+      const chord = e?.shift ? 'shift' : '';
+      if (this.v.asks.repeat('enter', chord)) return e?.shift ? undefined : this.unbroken(cx);
       // The pane hears no other word of the box's Enter going down. It may still be down
       // when something takes the keyboard from the box (a card, a question, a list): its
       // repeats are no answer there. With Shift too.
-      this.v.asks.pressed('enter', false);
+      this.v.asks.pressed('enter', false, chord);
       if (!e?.shift) cx.spawn(async cx => this.submit(cx, { person: true, enter: true }));
     });
     // The box says when the keyboard is in it, and its edge shows it. While the prompt

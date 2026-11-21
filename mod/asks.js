@@ -1693,8 +1693,8 @@ export class Asks {
   // key that answered a card (the next card may come under it), or the Enter that sent
   // a message and brought the folder question the keyboard (`sure` false: the button
   // under the box sends too, and then no key is down).
-  pressed(key, sure = true) {
-    this.down = { key, at: Date.now(), sure };
+  pressed(key, sure = true, chord = null) {
+    this.down = { key, at: Date.now(), sure, chord };
   }
 
   // Whether `key`, going down now, is a repeat of that key: it is still down. Not every
@@ -1704,9 +1704,18 @@ export class Asks {
   // key that is down is now and then said to be let go, with its next repeat 2 ms behind
   // (measured), and a person takes longer to press again. A key that only may have gone
   // down and has not repeated in HELD_MS was not down.
-  repeat(key) {
+  // `chord`: what the key goes down with now, where its asker knows ('' for none,
+  // 'shift'). A key that is held repeats as the chord it went down as; and the kit says
+  // nothing of a key let go while Shift is down (seen on X11: no key-up for Shift+Enter),
+  // so the Enter behind a Shift+Enter was taken for its repeat for HELD_MS: a second
+  // line typed fast, Enter: its line break was taken out and nothing was sent.
+  repeat(key, chord = null) {
     const was = this.down;
     if (was?.key !== key) return false;
+    if (chord !== null && was.chord !== null && was.chord !== undefined && chord !== was.chord) {
+      this.down = null;
+      return false;
+    }
     const now = Date.now();
     const up = this.v.letGo?.[key];
     const letGo = up !== undefined && up >= was.at && now - up >= APART_MS;
@@ -1714,7 +1723,7 @@ export class Asks {
       this.down = null;
       return false;
     }
-    this.down = { key, at: now, sure: true };
+    this.down = { key, at: now, sure: true, chord: was.chord ?? null };
     return true;
   }
 

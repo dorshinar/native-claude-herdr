@@ -343,3 +343,60 @@ test('Shift+Enter held goes on breaking lines: only a plain repeat is taken out'
   assert.equal(c.text(), 'a\n\n\n');
   assert.deepEqual(sent(pane.far), []);
 });
+
+// -- Shift+Enter, then Enter ---------------------------------------------------------------------
+// Seen live (X11, 2026-11-21): the kit says nothing of an Enter let go while Shift is
+// down. The plain Enter behind a Shift+Enter was taken for that key still held, for as
+// long as a held key may wait before it repeats: a second line typed fast, Enter: its
+// line break was taken out and nothing was sent, and the next Enter sent it.
+
+// The kit's Shift+Enter in the box: a line break, "change", "submit" with Shift.
+async function shiftEnter({ v, cx }) {
+  const box = v.composer.input;
+  box.replace('\n');
+  box.say('change', {});
+  box.say('submit', { shift: true });
+  await cx.settle();
+}
+const types = ({ v, cx }, text) => {
+  v.composer.input.replace(text);
+  v.composer.input.say('change', {});
+  cx.elapse(60);
+};
+
+test('Enter a second after Shift+Enter, with no word that the first was let go: the two lines are sent', async () => {
+  const pane = await boxed();
+  types(pane, 'first line');
+  await shiftEnter(pane);
+  types(pane, 'second');
+  pane.cx.elapse(900);
+  await enter(pane);
+  assert.deepEqual(sent(pane.far), ['first line\nsecond']);
+  assert.equal(pane.v.composer.text(), '');
+});
+
+test('Shift+Enter held: its repeats are line breaks and send nothing, and the Enter after them sends', async () => {
+  const pane = await boxed();
+  types(pane, 'one');
+  await shiftEnter(pane);
+  pane.cx.elapse(FIRST);
+  for (let i = 0; i < 3; i += 1) {
+    await shiftEnter(pane);
+    pane.cx.elapse(NEXT);
+  }
+  assert.deepEqual(sent(pane.far), []);
+  types(pane, 'two');
+  await enter(pane);
+  assert.equal(sent(pane.far).length, 1);
+  assert.match(sent(pane.far)[0], /^one\n+two$/);
+});
+
+test('Enter held after it sent: its repeats on the empty box are still no Enter of the next message', async () => {
+  const pane = await boxed();
+  types(pane, 'hello');
+  await enter(pane);
+  assert.deepEqual(sent(pane.far), ['hello']);
+  types(pane, 'typed under the held key');
+  await repeats(pane);
+  assert.deepEqual(sent(pane.far), ['hello'], 'the held Enter sends nothing more');
+});

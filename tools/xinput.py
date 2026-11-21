@@ -67,13 +67,19 @@ def tap(code, down):
     x11.XFlush(dpy)
 
 
-def press(name):
+def press(name, held=0.0):
+    """`held`: how long the key stays down. A person's key is down for tens of
+    milliseconds; let go in the same instant, its release reaches the app before the
+    app has noted the press (the pane then takes the next Enter within 2.5 s for that
+    key still held: seen 2026-11-21, an Enter after Shift+Enter was "eaten")."""
     parts = name.split("+")
     mods = [keycode(MODS[p.lower()]) for p in parts[:-1]]
     code = keycode(parts[-1])
     for m in mods:
         tap(m, True)
     tap(code, True)
+    if held:
+        time.sleep(held)
     tap(code, False)
     for m in reversed(mods):
         tap(m, False)
@@ -181,7 +187,7 @@ elif cmd == "drag":
     x11.XFlush(dpy)
 elif cmd == "key":
     for name in args[1:]:
-        press(name)
+        press(name, held=0.06)
 elif cmd == "type":
     type_text(args[1])
 elif cmd == "focus":

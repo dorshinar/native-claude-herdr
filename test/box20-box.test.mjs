@@ -242,6 +242,7 @@ test('11C2: the answer is slow, the log shows the message, he types the next one
   drawn(v, cx);
   types(v, cx, 'and then tell me');
   await h.noAnswer(pane, a);
+  assert.equal(await a.going, a.uuid, 'it went: Enter answers its name');
   assert.equal(v.composer.text(), 'and then tell me');
   assert.equal(v.composer.error ?? null, null);
   assert.deepEqual(red(drawn(v, cx)), []);

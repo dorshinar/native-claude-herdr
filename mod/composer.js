@@ -1972,6 +1972,7 @@ export class Composer {
         this.above([{ uuid: entry?.uuid, text, was: typed, files }], cx);
       }
       if (log === 'shown') {
+        sent = entry.uuid;
         if (text.trim()) this.wentAs(text, true);
       } else {
         this.error = `Not sent: ${e?.message ?? e}`;

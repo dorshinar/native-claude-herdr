@@ -106,8 +106,9 @@ machine's memory); messages a Stop gives back stand in the box in the order you 
 them, with no "Not sent" bubble left above, and sent again they go (one was swallowed);
 the send button keeps a line break you typed last; `/plan`, `/fork` and `/background`
 with a paste behind the name keep the paste a paste (one that began with "!" became a
-shell line); Claude Code cannot write in my-claude's own folder
-(`~/.local/state/my-claude`): where your tab names no `--settings`, by settings the
+shell line); Claude Code's file tools and its sandboxed commands cannot write in
+my-claude's own folder (`~/.local/state/my-claude`; a command outside the sandbox or
+an MCP tool still can, behind its card): where your tab names no `--settings`, by settings the
 pane's helper gives it at the start; where it names some, yours go to Claude Code
 exactly as you wrote them and that one rule is given on top once Claude Code runs,
 before it reads any message of yours (what Claude Code does by itself before your

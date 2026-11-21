@@ -58,7 +58,9 @@
     `readBack`, `history.of`; `test/link20-*.test.mjs`); the main session's daemon fixes
     (11D1-11D4, 11Q1-11Q3, 11S1-11S4: the layer's bullet above, `slot_named`,
     `tidy_state`, `for_terminal`, `mod/commands.js` /terminal's line;
-    `test/test_main11.py`, `test/main11-terminal.test.mjs`).
+    `test/test_main11.py`, `test/main11-terminal.test.mjs`); agents20 (`mod/agent.js`
+    `sweepOthers`, `endOrphans`, `remade` as a set, `kin`, `disowns`, `close`'s `gone`;
+    `mod/agentkeys.js` `standsFor`, `frame`; `test/agents20-*.test.mjs`).
   - tests17 and tests19: tests only (`test/tests17-*`, `test/test_tests17.py`,
     `test/tests19-*`, `test/test_tests19.py`), and `tools/reviews/mutations-pass10.tsv`
     (223 single breaks, which were caught and by what).
@@ -71,7 +73,7 @@
   helper from there (8S1). Each command has its own pid
   namespace and its own network, and a process started in one command is not there for
   the next: start, use and end a daemon of your own within ONE command. In it the
-  whole suite is green (node 2804, python 977; python takes about 205 s of its 300 s
+  whole suite is green (node 2829, python 977; python takes about 205 s of its 300 s
   limit): a test that fails in it is a finding. If a command fails on the
   sandbox, do not work around it: say so.
 - A test that passes or fails by a few microseconds tells nothing by its count of reruns:

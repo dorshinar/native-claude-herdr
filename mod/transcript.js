@@ -914,6 +914,14 @@ function commandLine(v, row) {
   if (row.slash || row.bash) return true;
   const name = /^\/(\S+)/.exec(row.text ?? '')?.[1];
   if (!name) return false;
+  // (Said to the row's own view: the list comes, and changes, with no word to the row. A
+  // message "/tmp/x is broken" drawn before the pane's first list kept the code's font.)
+  return noted(v, 'commands', name, commandKnown(v, name));
+}
+
+// Whether "/name" is taken for a command of Claude Code's: one it has, and any while its
+// list is not known.
+export function commandKnown(v, name) {
   const known = v.session?.state.commands ?? [];
   return !known.length || known.some(command => command.name === name);
 }

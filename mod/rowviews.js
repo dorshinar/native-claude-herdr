@@ -56,7 +56,7 @@ import { h_flex } from 'gpui-base';
 import { View, div } from 'gpui-kit';
 
 import { isBusy } from './store.js';
-import { rowBudget, rowOrError, shows } from './transcript.js';
+import { commandKnown, rowBudget, rowOrError, shows } from './transcript.js';
 import { SIZE, textButton } from './ui.js';
 
 // What is unfolded (the pane's `open`): a Map that says what was asked of it while a
@@ -87,6 +87,7 @@ const NOW = {
   past: (_v, at) => Date.now() > Number(at),
   found: (v, name) => Boolean(v.find?.now?.pages?.[name]),
   picture: (v, path) => pictureSeen(v.pictures.get(path)),
+  commands: (v, name) => commandKnown(v, name),
 };
 
 // What a view that is behind counts as, in ms of a frame's drawing, when what every row

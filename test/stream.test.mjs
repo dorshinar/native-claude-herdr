@@ -261,8 +261,7 @@ test('a message typed here leaves the outbox when the log shows it', async () =>
   );
   await until('the echo is in', () => s.state.byId.has(`user:${uuid}`));
   assert.deepEqual(s.outbox, []);
-  // One that waits in Claude Code's queue is in the log too; one that failed is the
-  // box's again, not a bubble.
+  // One that waits in Claude Code's queue is in the log too.
   const queued = await s.user({ text: 'next' });
   far.daemon = 'dead';
   s.wentToTerminal(); // so the failed send is not a start
@@ -272,6 +271,13 @@ test('a message typed here leaves the outbox when the log shows it', async () =>
   const echo = line('u', { type: 'user', uuid: queued, text: 'next' });
   for (const poll of open.slice(2)) poll.answer(piece(poll.offset, [echo]));
   await until('it is queued', () => s.state.queue.some(q => q.uuid === queued));
+  // (The one that failed stays until its words are in a box again, or the next send:
+  // dropped at the next line of the log, a command's red bubble went with no word.)
+  assert.deepEqual(
+    s.outbox.map(m => m.text),
+    ['lost']
+  );
+  s.inBox({ text: 'lost' });
   assert.deepEqual(s.outbox, []);
   s.close();
 });

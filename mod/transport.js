@@ -1961,11 +1961,12 @@ export class Session extends Deadlines {
   settleOutbox() {
     if (!this.outbox.length) return;
     const s = this.state;
+    // (One that failed stays until the log shows it after all, its words are in a box
+    // again (`inBox`), or the next send (`post`): dropped at the next line of the
+    // log, the red bubble of a command that did not go went with no word, and a
+    // command's words are in no box.)
     this.outbox = this.outbox.filter(
-      m =>
-        !s.byId.has(`user:${m.uuid}`) &&
-        !s.queue.some(q => q.uuid === m.uuid) &&
-        !m.failed
+      m => !s.byId.has(`user:${m.uuid}`) && !s.queue.some(q => q.uuid === m.uuid)
     );
   }
 
@@ -2058,7 +2059,7 @@ export class Session extends Deadlines {
       failed: null,
     };
     // (The same message tried again: the try that failed leaves, and its row with it.)
-    this.outbox = this.outbox.filter(m => m.uuid !== uuid);
+    this.outbox = this.outbox.filter(m => m.uuid !== uuid && !m.failed);
     this.outbox.push(entry);
     keep(senders, uuid, this);
     keepWhole(uuid, String(text ?? ''));

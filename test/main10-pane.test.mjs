@@ -137,3 +137,38 @@ test('10C4: a send that fails after the log gave its message back: the words are
   assert.equal(c.text(), 'run the linter too');
   assert.equal(c.error, 'Not sent: no answer');
 });
+
+// Pass 10's rows lens.
+test('10B1: a message sent at rest that Claude Code started is delivered, as one that waited is', async t => {
+  const { createState, isBusy } = await import('../mod/store.js');
+  const state = createState();
+  const go = (d, k = 'c') => apply(state, { s: (state.seq ?? 0) + 1, t: 1000, k, d });
+  go({ type: 'spawn', cwd: '/w' }, 'b');
+  go({ type: 'system', subtype: 'session_state_changed', state: 'idle' });
+  go({ type: 'user', uuid: 'u1', text: 'compact please', images: [], files: [] }, 'u');
+  assert.equal(state.byId.get('user:u1').delivery, 'sending');
+  go(lifecycle('u1', 'started'));
+  assert.equal(state.byId.get('user:u1').delivery, 'delivered');
+  // Claude Code ends before it said the message back: nothing goes back into the box.
+  go({ type: 'exit', code: 1 }, 'b');
+  assert.deepEqual(state.returned, []);
+  assert.equal(state.byId.get('user:u1').delivery, 'delivered');
+  assert.equal(isBusy(state), false);
+  void t;
+});
+
+test('10B3: a send that failed keeps its red bubble past the next line of the log, until the next send', async t => {
+  let answer = { ok: false, error: 'no room' };
+  const far = farSide({ ops: { user: () => answer } });
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  await assert.rejects(() => v.session.user({ text: '/rename new name' }));
+  assert.deepEqual(v.session.outbox.map(m => Boolean(m.failed)), [true]);
+  feed(v, 'c', { type: 'system', subtype: 'session_state_changed', state: 'idle' });
+  v.changed(cx);
+  assert.equal(v.session.outbox.length, 1, 'a line of the log about something else leaves it');
+  answer = { ok: true };
+  await v.session.user({ text: 'next' });
+  assert.deepEqual(v.session.outbox.map(m => m.text), ['next']);
+  void far;
+});

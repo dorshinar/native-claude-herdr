@@ -1372,6 +1372,14 @@ function lifecycle(state, d, at) {
   } else if (d.state === 'started') {
     state.run.presumed = null;
     if (q) placeUser(state, { uuid, text: q.text, images: q.images, at });
+    // One sent at rest has its row already: Claude Code took it, as it took one that
+    // waited. Left "Sending…" until its echo (the prompt hooks run in between, and a
+    // "/compact" the whole compaction), Claude Code's end or a Stop in that gap gave
+    // it back as not sent: into the box again, to be sent a second time.
+    else if (row?.kind === 'user' && row.delivery === 'sending') {
+      row.delivery = 'delivered';
+      touch(row);
+    }
     // A turn nobody typed: a scheduled prompt (CronCreate, a missed-tasks notice) or the
     // wakeup of a /loop. Claude Code then says the prompt again under the same uuid, as
     // if the person had typed it (a loop's "/loop …"): the line here stands for it.

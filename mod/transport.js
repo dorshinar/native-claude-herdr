@@ -1875,10 +1875,6 @@ export class Session extends Deadlines {
     return mine.map(r => (wholes.has(r.uuid) ? { ...r, text: wholes.get(r.uuid) } : r));
   }
 
-  cameBack(uuid) {
-    return this.back.has(uuid);
-  }
-
   // A send got no answer: remembered, so that the same words sent again are the same
   // message (`named`). Not one the log has given back since it was sent: the box has
   // its words by the log's word, and the daemon would take a second send under that

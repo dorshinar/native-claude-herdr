@@ -163,8 +163,8 @@ test("Claude Code's end: a waiting message and one being sent are both given bac
     assert.deepEqual(
       state.returned.map(r => [r.text, r.reason, r.maybeRan]),
       [
-        ['second', 'discarded', unseen],
         ['first', 'discarded', unseen],
+        ['second', 'discarded', unseen],
       ]
     );
     assert.deepEqual(

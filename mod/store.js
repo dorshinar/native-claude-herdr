@@ -58,6 +58,7 @@ export function createState() {
       status: null, // requesting | compacting | null
       since: 0, // when the current turn started (ms)
       next: false, // a turn ended with a message typed ahead behind it that has not begun yet
+      own: null, // the message (uuid) the pane began this run for on its own word; Claude Code has said nothing of it yet
       tokens: 0, // output tokens of the turn so far
       thinkingTokens: 0,
       retry: null, // { attempt, max, delayMs, error }
@@ -650,6 +651,7 @@ function begin(state, at) {
 function end(state) {
   const run = state.run;
   run.next = false;
+  run.own = null;
   run.since = 0;
   run.status = null;
   run.streaming = false;
@@ -1367,6 +1369,7 @@ function lifecycle(state, d, at) {
     if (q) q.state = 'queued';
   } else if (d.state === 'started') {
     state.run.next = false;
+    state.run.own = null;
     if (q) placeUser(state, { uuid, text: q.text, images: q.images, at });
     // A turn nobody typed: a scheduled prompt (CronCreate, a missed-tasks notice) or the
     // wakeup of a /loop. Claude Code then says the prompt again under the same uuid, as
@@ -1377,13 +1380,14 @@ function lifecycle(state, d, at) {
   } else if (NOT_SENT.includes(d.state)) {
     // (With a row for one that waited: `undelivered`.)
     const stood = undelivered(state, uuid, d.state, false, at);
-    // Nothing is under way where it was all that stood behind a turn that has ended; or
-    // where it was being sent, and the turn the pane began for it on its own word
-    // (`fromPane`) is none of Claude Code's: the pane said "working" until a later turn's
-    // end. (A turn of Claude Code's own that began as the message went, a wake-up's,
-    // goes on: it says `running`.)
-    const rests = stood === 'waiting' ? state.run.next : stood === 'sending' && state.run.said !== 'running';
-    if (rests && !state.queue.length) {
+    // Nothing is under way where it was the last of what stood behind a turn that has
+    // ended (`next`), or of what the pane began a run for on its own word (`own`: the
+    // message being sent, and those typed behind it): that run is none of Claude Code's,
+    // and the pane said "working" until a later turn's end. (A turn of Claude Code's own
+    // that began as the message went, a wake-up's, goes on: its `running` took `own`.)
+    const rests = stood && (state.run.next || state.run.own);
+    const onItsWay = state.byId.get(`user:${state.run.own}`)?.delivery === 'sending';
+    if (rests && !state.queue.length && !onItsWay) {
       end(state);
       if (state.run.state !== 'requires_action') state.run.state = 'idle';
     }
@@ -1450,7 +1454,10 @@ function system(state, d, at) {
       }
       run.state = d.state ?? run.state;
       if (d.state === 'idle') end(state);
-      else if (d.state === 'running') begin(state, at);
+      else if (d.state === 'running') {
+        begin(state, at);
+        run.own = null;
+      }
       return;
     }
     case 'session_title_changed':
@@ -1885,7 +1892,45 @@ export const notSent = row => NOT_SENT.includes(row.delivery);
 export function takenBack(state, uuid) {
   const row = uuid ? state.byId.get(`user:${uuid}`) : null;
   if (row?.kind !== 'user' || !['cancelled', 'discarded'].includes(row.delivery)) return;
-  takeOut(state, new Set([row]));
+  const gone = new Set([row]);
+  withCut(state, row, gone);
+  takeOut(state, gone);
+  // (No line of the log did this: whoever keeps places by the rows' count is told.)
+  state.rev += 1;
+}
+
+// The words of a message that did not go are sent again as they stood: the row that
+// says "Not sent" goes, for every reader of the log alike. (`takenBack` is one pane's
+// doing: a pane that read the log later, after the mod was loaded again or beside the
+// first, showed each such message twice.) Only since the last message that did go: the
+// same words further up are another time's. Not one that may have run after all.
+function sentAgain(state, entry) {
+  const paths = images => JSON.stringify((images ?? []).map(img => img.path));
+  const files = JSON.stringify(entry.files);
+  const gone = new Set();
+  for (let i = state.items.length - 1; i >= 0; i -= 1) {
+    const row = state.items[i];
+    if (row.kind !== 'user') continue;
+    if (!['cancelled', 'discarded'].includes(row.delivery)) {
+      if (row.delivery === 'refused') continue;
+      break;
+    }
+    if (
+      !row.maybeRan &&
+      row.text === entry.text &&
+      paths(row.images) === paths(entry.images) &&
+      JSON.stringify(row.files ?? []) === files
+    )
+      gone.add(row);
+  }
+  for (const row of gone) withCut(state, row, gone);
+  takeOut(state, gone);
+}
+
+// (A row's "shown cut" line goes with it: `shownCut`.)
+function withCut(state, row, gone) {
+  const cut = state.byId.get(`cut:${row.id}`);
+  if (cut) gone.add(cut);
 }
 
 // A message Claude Code will not take is over, wherever it stood: waiting behind a turn
@@ -1916,6 +1961,7 @@ function undelivered(state, uuid, reason, maybeRan = false, rowAt = null) {
         files: q.files ?? [],
         at: rowAt,
         delivery: reason,
+        maybeRan,
       });
     return 'waiting';
   }
@@ -1924,6 +1970,7 @@ function undelivered(state, uuid, reason, maybeRan = false, rowAt = null) {
   const sending = row.delivery === 'sending';
   if (sending) giveBack(state, row, reason, maybeRan);
   row.delivery = reason;
+  if (sending) row.maybeRan = maybeRan;
   touch(row);
   return sending ? 'sending' : null;
 }
@@ -2415,6 +2462,7 @@ function fromPane(state, d, at) {
       state: 'sending',
       at,
     };
+    sentAgain(state, entry);
     const busy =
       state.run.since ||
       state.run.state === 'running' ||
@@ -2433,6 +2481,7 @@ function fromPane(state, d, at) {
       });
       shownCut(state, row, at);
       begin(state, at);
+      state.run.own = d.uuid;
     }
     return;
   }
@@ -2518,7 +2567,8 @@ function gone(state, at, unseen = false) {
   // (`undelivered`.)
   const sending = state.items.filter(row => row.kind === 'user' && row.delivery === 'sending');
   let back = 0; // how many were given back
-  for (const m of [...state.queue, ...sending]) if (undelivered(state, m.uuid, 'discarded', unseen, at)) back += 1;
+  // (In the order they were typed: the one being sent before those that waited behind it.)
+  for (const m of [...sending, ...state.queue]) if (undelivered(state, m.uuid, 'discarded', unseen, at)) back += 1;
   state.queue = [];
   // Their rows say "Not sent", which nobody saw (`unseen`): said under them, for whoever
   // reads this log, now or later (the box's own line of it goes with its pane).

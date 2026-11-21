@@ -84,7 +84,8 @@ test('…and where the message comes back folded, or two of them do', async t =>
   types(v, cx, DRAFT, MID);
   givenBack(v, cx, '!ls -la', 'one');
   givenBack(v, cx, 'and then this', 'two');
-  assert.equal(c.said(), `and then this\n!ls -la\n${DRAFT}`);
+  // (In the order they were typed, the second below the first: 9B1.)
+  assert.equal(c.said(), `!ls -la\nand then this\n${DRAFT}`);
   assert.ok(c.text().slice(0, cursor(c)).endsWith('\nlook at the'));
   assert.equal(c.text().slice(cursor(c)), ' tests in this folder');
 });

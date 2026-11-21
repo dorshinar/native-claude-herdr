@@ -189,6 +189,7 @@ export class Composer {
     this.lacking = null; // how much the box's words lack where they are the log's cut copy of a message, and the words that was counted for: { said, lacks } (`lacks`)
     this.pasting = null; // a paste whose clipboard is still being read (`paste`): a promise, over when the last one landed
     this.landing = []; // where each such paste goes in: { start, end } in the box's text
+    this.cameTop = ''; // the box's start as messages that came back left it (`takeReturned`)
     this.draftDirty = false; // the text changed since the draft was kept (the pane's clock keeps it)
     // -- sending
     this.sending = 0; // messages on their way to the daemon
@@ -504,10 +505,10 @@ export class Composer {
   // Where such a token is the same as one of the box's own, the box's own takes a new
   // number: which of two is the paste is told by where each stands (the box's own in
   // what the change left as it was, or, just folded, in what the change put in).
-  // `kept`: the pane put words above the box's own text and left that as it was
-  // (`withAbove`): the last `kept` characters of `now` are that text, and what stayed is
-  // known. No change is read then: that is for a text nobody can say it of (the
-  // person's keys, a text put in the box's place).
+  // `kept`: the pane put words into the box's own text and left that as it was
+  // (`withAbove`): the first `kept.head` and the last `kept.tail` characters of `now`
+  // are that text, and what stayed is known. No change is read then: that is for a
+  // text nobody can say it of (the person's keys, a text put in the box's place).
   pastesNow(now, own, kept = null) {
     const before = this.counted ?? this.typed[1];
     const limbo = this.limbo;
@@ -519,7 +520,7 @@ export class Composer {
     // (No paste and no token: every plain key.)
     if (!this.pastes.size && !tokens.length) return now;
     const told = kept !== null;
-    const front = told ? { head: 0, tail: kept } : changedSpan(before, now);
+    const front = told ? kept : changedSpan(before, now);
     const { removed, inserted } = front;
     // Whether a token stands wholly in what the change left as it was. The change is read
     // from both ends: what was put in or taken out often begins as the text after it does
@@ -545,7 +546,9 @@ export class Composer {
     const gone = new Map();
     const twice = []; // the box's own tokens that stand beside one like them: [{ n, at, end }]
     for (const [n, whole] of [...this.pastes]) {
-      const all = tokens.filter(t => t.token === tokenOf(n, whole));
+      // (Once for the paste, not once for each token: it counts the paste's lines.)
+      const token = tokenOf(n, whole);
+      const all = tokens.filter(t => t.token === token);
       const mine = all.find(fresh.has(n) ? came : stays);
       if (!mine) {
         gone.set(n, whole);
@@ -583,7 +586,7 @@ export class Composer {
       // While the Quote button is offered, the first text typed comes after the quote.
       if (this.v.quote.typing(this.typed[1], text, cx)) return;
       // A long text that arrived in one step (a paste) is folded into a token.
-      const chunk = insertedChunk(this.typed[1], text);
+      const chunk = one;
       const lines = chunk ? foldable(chunk.text) : 0;
       if (lines) {
         const token = this.fold(chunk.text, lines);
@@ -687,10 +690,13 @@ export class Composer {
   // the cursor went to the text's end, and the next key with it). In an empty box: at
   // the end. And the kept draft at once, not at the clock's next second: nothing else
   // holds the words from here on.
-  above(items, cx) {
+  // `under`: so much of the box's start is words that came back before these: these go
+  // below them, as they were typed after them (`takeReturned`).
+  // Answers where the words it put in end, in the box's text.
+  above(items, cx, under = 0) {
     const had = this.text();
     const range = this.input.selected_range();
-    const { text, moved } = this.withAbove(items, had);
+    const { text, moved, end } = this.withAbove(items, had, under);
     if (text !== had) {
       const at = place => moved(Math.min(place ?? had.length, had.length));
       this.place(text, cx, { start: at(range?.start), end: at(range?.end) });
@@ -699,6 +705,7 @@ export class Composer {
       for (const mark of this.landing) Object.assign(mark, { start: at(mark.start), end: at(mark.end) });
     }
     this.saveDraft();
+    return end;
   }
 
   // `had` with those words above it, and the box's pastes counted for that text: what
@@ -708,16 +715,23 @@ export class Composer {
   // fold's. `had` itself is not touched, so nothing is found out by reading a change:
   // its pastes stay, and a token above it is one the pane just made, or words
   // (`pastesNow`, told how much was kept).
-  // Answers the text, and where a place in `had` is in it (`moved`).
-  withAbove(items, had) {
+  // `under`: the first so many characters of `had` stay above the words (`above`).
+  // Answers the text, where a place in `had` is in it (`moved`), and where the words
+  // that were put in end in it (`end`).
+  withAbove(items, had, under = 0) {
     this.numberPast([...items.map(m => m.text), had]);
     const lines = items.map(m =>
       m.pastes ? this.restored(m.text, m.pastes) : this.asMessage(m.text, m.was, withFile(m.files))
     );
-    const now = [...lines, had].filter(Boolean).join('\n');
-    const text = this.pastesNow(now, false, had.length);
+    // (`had` is its first `under` characters, a line break, and the rest; or all of it.)
+    const head = had.slice(0, under);
+    const rest = had.slice(under ? under + 1 : 0);
+    const now = [head, ...lines, rest].filter(Boolean).join('\n');
+    const text = this.pastesNow(now, false, { head: head.length, tail: rest.length });
     const by = now.length - had.length;
-    return { text, moved: at => shifted(now, text, by + at) };
+    const moved = at => shifted(now, text, under && at <= head.length ? at : by + at);
+    const end = rest ? shifted(now, text, Math.max(0, now.length - rest.length - 1)) : text.length;
+    return { text, moved, end };
   }
 
   // Words that were taken out of the box as they stood (`taken`), on their way back:
@@ -1746,7 +1760,15 @@ export class Composer {
       }
       // (Above what the box holds now, not at the frame that asked: `drawing`. The log
       // gives them back once: `above` keeps the draft at once.)
-      if (texts.length) this.above(words.map(r => ({ text: r.text, files: attached(r) })), cx);
+      // Below those that came back before them and still stand at the box's top: a
+      // Stop's messages come in the order they were typed, and not always in one read.
+      if (texts.length) {
+        const had = this.text();
+        const top = this.cameTop;
+        const under = top && (had === top || had.startsWith(`${top}\n`)) ? top.length : 0;
+        const end = this.above(words.map(r => ({ text: r.text, files: attached(r) })), cx, under);
+        this.cameTop = this.text().slice(0, end);
+      }
       // (Their "Not sent" rows go with them: store.js `takenBack`; a message of files
       // alone too: they are attached again. Not one that Claude Code may have carried
       // out after all: its row is what there is to see of that.)

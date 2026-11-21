@@ -37,7 +37,7 @@ test('the log gives the message back, then its send says "no answer": it is not 
   const { v, cx, uuid } = await waiting(t);
   logged(v, cx, 'c', lifecycle(uuid, 'cancelled'));
   assert.equal(v.composer.text(), WORDS);
-  assert.equal(v.session.cameBack(uuid), true);
+  assert.equal(v.session.back.has(uuid), true);
   // (What `hand`'s and `shell`'s failure do.)
   v.session.arm({ uuid, text: WORDS, images: [], files: [] });
   assert.equal(v.session.unsent, null);

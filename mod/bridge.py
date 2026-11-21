@@ -6173,9 +6173,10 @@ class Daemon:
                 # Code read these as typed messages, and every word that begins with "@", in the
                 # command or in what it printed, as a file to attach: `!cat` of a foreign
                 # README put any file it named into the conversation, with no card. Seen live,
-                # 2.1.328. Its own "!" does no such reading.)
+                # 2.1.328. Its own "!" does no such reading. `text_not_typed`: nor is a word
+                # in it a keyword of the person's, as one he typed to Claude would be.)
                 msg = {"type": "user", "message": {"role": "user", "content": text}, "parent_tool_use_id": None, "uuid": mid,
-                       "shouldQuery": False, "client_composed": True}
+                       "shouldQuery": False, "client_composed": True, "text_not_typed": True}
                 if self.session_id:
                     msg["session_id"] = self.session_id
                 self.write(msg)

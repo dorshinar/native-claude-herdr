@@ -202,7 +202,7 @@ function slashWords(names) {
   const key = names.join('\n');
   if (lastNames?.key !== key) {
     const known = [...new Set(names)]
-      .filter(Boolean)
+      .filter(name => name && typeof name === 'string')
       .map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     lastNames = {
       key,

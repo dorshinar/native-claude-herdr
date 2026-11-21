@@ -1,6 +1,6 @@
 # Where it stands
 
-Last written 2026-11-21, during the tenth review pass. PLAN.md has the phases
+Last written 2026-11-21, during the eleventh review pass. PLAN.md has the phases
 and what is next, FEATURES.md the full list with status (110 done, 6 partly, 3 n/a),
 LOG.md every finding, `tools/reviews/findings.md` every review finding and what was done.
 
@@ -33,7 +33,7 @@ Since the 21st every command of this session runs in an OS sandbox (the machine'
 managed settings): the tests are green in it, and the backup's push is yours to run
 (`tools/backup.sh`: ssh).
 
-Merged since the last install and waiting for the tenth pass and for the trial of the
+Merged since the last install and waiting for the review passes to end and for the trial of the
 remote helper in a second Herdr on the Mac: the stand-in's script loses no signal any more (each native
 pane replaces its stand-in once more when its tab is next shown: two layout writes);
 `/terminal` hands the pane's own config, model and mode to the terminal's Claude Code;
@@ -125,7 +125,16 @@ sent: no answer" survives a reload as the same message (sent again, Claude Code 
 not run it twice); a terminal name still taken no longer costs four seconds at a
 start; with two panes on one conversation the keyboard goes to the pane you clicked
 also while the other is busy reading, and closing both leaves no agent behind in
-Herdr's list.
+Herdr's list. From pass 11: where a message's send got no answer and its words came
+back to the box, the pane knows which lines of the box are that message: when the
+log shows it arrived after all, only those lines go (your draft, other messages and
+files you attached since stay, the cursor too), and no copy and no red "Not sent"
+come for a message the log already shows; a message typed ahead when the pane's
+helper is killed and started again comes back to the box instead of vanishing; a
+message never goes to a Claude Code started after the one it was written for ("Not
+sent: Claude Code was started again meanwhile", the words back); two panes on one
+conversation each keep their own message on its way across a reload; an agent for a
+closed pane on another machine leaves Herdr's list within a minute.
 
 **At 20:27 your wz-141213 turn was cut, and not by the pane.** The machine's memory guard
 (`systemd-oomd`: "memory pressure … 69.30% > 50.00% for > 20s") killed the herdr-core
@@ -444,7 +453,7 @@ fixers met on the way, fixed as before (a test that fails without the fix). One 
 broke 531 single lines of the code in a copy to see which the tests would not notice: 167
 then, 126 of those caught since (node tests 520 → 2829, python 129 → 977 by now). The fourth pass
 (88 findings), the fifth (about 60), the sixth (about 70), the seventh, the eighth and
-the ninth are done, fixed the same way; the tenth is under way.
+the ninth and the tenth are done, fixed the same way; the eleventh is under way.
 
 - **Each row is a view of its own.** A frame of the pane on a conversation of 40 diffs
   takes 2 ms instead of 24, an idle one 1 instead of 13: a row is drawn again only when it

@@ -33,7 +33,7 @@ the TUI's own behaviour, and my-composer.
 | # | Feature | P | Status |
 |---|---|---|---|
 | B1 | Local typing, multiline (Shift+Enter), auto-grow, wraps | P0 | done |
-| B2 | Enter sends; the draft, long pasted texts and a message on its way are kept per pane across reloads and restarts of the app (`mod/kept.js`); closing the pane removes them, files unused for 30 days go; one read too late waits aside for an empty box | P0 | done |
+| B2 | Enter sends; the draft, long pasted texts and a message on its way are kept per conversation (the pane's slot) across reloads and restarts of the app (`mod/kept.js`); closing the pane removes them, files unused for 30 days go; one read too late waits aside for an empty box | P0 | done |
 | B3 | Send while Claude works: message is queued, shown as queued, cancellable | P0 | done |
 | B4 | Stop (Esc / button): interrupt; queued messages are cancelled and come back to the box; background work goes on | P0 | done |
 | B5 | `/` menu: commands and skills from the live session (name, hint, description, source) | P0 | done |

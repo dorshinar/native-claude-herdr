@@ -2236,24 +2236,25 @@ def settings_named(args):
 
 
 RULE = "my-claude's rule that it may not write in my-claude's own folder (%s)"
-NOT_KEPT_OUT = "Claude Code did not take " + RULE + ": %s. Your own --settings hold as you wrote them. /restart tries again."
+# Said in red, once (see Daemon.say_unruled). Refused as a layer: only a conversation
+# that names settings of its own is given one. Not held: asked of every start.
+NOT_TAKEN = "Claude Code did not take " + RULE + ": %s. Your own --settings hold as you wrote them. /restart tries again."
+NOT_HELD = "Claude Code does not hold " + RULE + ": %s."
+MANAGED_ONLY = "this machine's managed settings allow only their own permission rules"
+NOT_AMONG = "it is not among the rules Claude Code lists. /restart tries again"
 STARTED_AGAIN = "Claude Code was started again meanwhile"
 
 
 def with_denial(args):
     """A conversation's own arguments for a start, and whether the daemon's denial
-    (kept_from_claude) is still to be given to the Claude Code they start.
+    (kept_from_claude) is still to be given to the Claude Code they start, as a layer.
     Claude Code reads one `--settings`, the last (see settings_named). Where the
     person named none, the daemon's own stands before his arguments, in force from
     Claude Code's first moment (behind them it was the word a flag of his without one
-    took, or stood past his `--`). Where he named some, they go as he gave them, and
-    the denial goes as a layer of its own once Claude Code runs (Daemon.start:
-    `apply_flag_settings`, before any message; Claude Code joins the lists of the two
-    layers). It was first merged into a copy of his settings, named in place of his:
-    a copy meant something else than his file in one way after another (rules and
-    sandbox paths written from the file's own folder, the file reached through a
-    link, a folder's name read as a pattern, his file no longer the one Claude Code
-    guards against writes, a snapshot of his tokens left in the slot's folder)."""
+    took, or stood past his `--`). Where he named some, they go as he gave them
+    (merged into a copy of his, the denial changed what his file meant), and the
+    denial goes as a layer of its own once Claude Code runs (Daemon.start:
+    `apply_flag_settings`, before any message; Claude Code joins the lists of the two)."""
     if settings_named(args):
         return list(args), True
     return ["--settings", json.dumps(kept_from_claude())] + list(args), False
@@ -2451,8 +2452,13 @@ def tidy_state(keep):
                     os.unlink(target)
             except OSError:
                 pass
-    # This slot's own: the cursors of readers long gone, pictures of old turns.
+    # This slot's own: the cursors of readers long gone, pictures of old turns, and a
+    # copy of his settings that an earlier version of the daemon kept here (his tokens).
     mine = os.path.join(root, keep)
+    try:
+        os.unlink(os.path.join(mine, "settings.json"))
+    except OSError:
+        pass
     for folder, prefix, age in ((mine, "cursor-", 600), (os.path.join(mine, "blobs"), "", OLD_UPLOAD_S)):
         try:
             for f in os.listdir(folder):
@@ -4196,7 +4202,7 @@ class Daemon:
         self.shells_left = []  # (group, reader) of each "!" command whose shell is over and whose output something still holds
         self.left_lock = threading.Lock()  # held while that list is made anew: two "!" lines may end at the same moment
         self.layered = False  # the denial goes as a layer of its own: the conversation names settings (see with_denial)
-        self.said_unguarded = False  # the pane was told that it did not (once, until the person restarts Claude Code)
+        self.said_unruled = False  # the pane was told that Claude Code does not hold it (once: see say_unruled)
         self.listing = threading.Lock()  # held while the folder's files are listed anew after a turn (see renew_files)
         self.last_said = None  # the uuid of the conversation's last message that the log has
         # What changed about the folder since a turn last began ("moved", "dirs"): the
@@ -4382,13 +4388,7 @@ class Daemon:
                 argv += [flag, str(o[key])]
         for extra in o.get("add_dirs") or []:
             argv += ["--add-dir", extra]
-        own, self.layered = with_denial([str(a) for a in (o.get("args") or [])])
-        # (A copy of his settings that an earlier version of the daemon kept here.)
-        try:
-            os.unlink(os.path.join(self.dir, "settings.json"))
-        except OSError:
-            pass
-        return argv + own
+        return argv + with_denial([str(a) for a in (o.get("args") or [])])[0]
 
     def flag_layer(self, dirs=None):
         """The settings the daemon gives a running Claude Code as a layer of its own
@@ -4402,7 +4402,7 @@ class Daemon:
             layer["permissions"]["additionalDirectories"] = list(dirs)
         return layer
 
-    def guarded(self, claude, resp):
+    def layer_answered(self, claude, resp):
         """Claude Code's answer to the denial given as a layer (see start), from the
         Claude Code it was given to. Nothing waits for it: Claude Code reads what is
         written to it one line at a time and has taken the layer before it reads the
@@ -4410,7 +4410,7 @@ class Daemon:
         the request before any message can be (claude_now). A message goes without the
         rule only where Claude Code refused it: said here."""
         if claude is self.proc and resp.get("subtype") != "success":
-            self.unguarded(NOT_KEPT_OUT % (STATE, str(resp.get("error") or "it refused").rstrip(".")))
+            self.say_unruled(NOT_TAKEN % (STATE, str(resp.get("error") or "it refused").rstrip(".")))
 
     def rules_read(self, claude, resp):
         """Whether the denial is among the rules Claude Code holds (`list_permission_rules`,
@@ -4428,19 +4428,19 @@ class Daemon:
                    if isinstance(rule, dict) and rule.get("behavior") == "deny" and not rule.get("notInEffect"))
         if all(rule in held for rule in kept_from_claude()["permissions"]["deny"]):
             # (In force: a later Claude Code that does not hold it is news again.)
-            self.said_unguarded = False
+            self.said_unruled = False
         elif inner.get("managedOnly"):
-            self.unguarded(NOT_KEPT_OUT % (STATE, "this machine's managed settings allow only their own permission rules"))
+            self.say_unruled(NOT_HELD % (STATE, MANAGED_ONLY))
         else:
-            self.unguarded(NOT_KEPT_OUT % (STATE, "it is not among the rules Claude Code holds"))
+            self.say_unruled(NOT_HELD % (STATE, NOT_AMONG))
 
-    def unguarded(self, text):
-        if not self.said_unguarded:
+    def say_unruled(self, text):
+        if not self.said_unruled:
             # Once: every wake is a start. Again after a command of the person's that
             # starts Claude Code anew (op_restart: /restart, which the line names as the
             # way to try again; /clear and /resume, whose conversation has no line of
             # its own yet), and once a Claude Code in between held the rule.
-            self.said_unguarded = True
+            self.said_unruled = True
             self.note("error", text=text)
 
     def claude_now(self):
@@ -4548,6 +4548,7 @@ class Daemon:
             self.keep_cut(copy=False)
             self.last_said = None  # a conversation that begins: nothing the log has is a message of it
         argv = self.argv(resume)
+        self.layered = with_denial([str(a) for a in (self.opts.get("args") or [])])[1]
         env = self.ran_in()
         # File checkpoints, so that code can be rewound to before a message (off by default
         # for a headless session).
@@ -4607,7 +4608,7 @@ class Daemon:
             self.control(hello, then=self.initialized)
             if self.layered:
                 # Right behind `initialize`, before any message of the person's (claude_now).
-                self.control({"subtype": "apply_flag_settings", "settings": self.flag_layer()}, then=lambda resp: self.guarded(proc, resp), shown=False)
+                self.control({"subtype": "apply_flag_settings", "settings": self.flag_layer()}, then=lambda resp: self.layer_answered(proc, resp), shown=False)
             self.control({"subtype": "list_permission_rules"}, then=lambda resp: self.rules_read(proc, resp), shown=False)
             # Its settings are large: only what the pane draws with is noted.
             self.control({"subtype": "get_settings"}, then=self.settings_read, shown=False)
@@ -6299,7 +6300,7 @@ class Daemon:
                     msg["session_id"] = self.session_id
                 self.write(msg, to=claude)
         except Exception as e:
-            self.note("error", text="the command ran, but Claude was not told: %s" % e)
+            self.note("error", text="`!%s` ran, but Claude was not told: %s" % (command, e))
 
     def came_to_nothing(self, cmd, reply):
         """Whether a daemon that was started for a command (see held) was just told one
@@ -6584,7 +6585,7 @@ class Daemon:
                 # (The person's own /restart, what the red line names as the way to try
                 # the rule again, and /clear, /resume, a copy: another conversation,
                 # with no line of its own. If the rule is not taken, that is said again.)
-                self.said_unguarded = False
+                self.said_unruled = False
             for key in ("model", "mode", "effort", "name", "continue", "args", "add_dirs"):
                 if key in cmd:
                     self.opts[key] = cmd[key]

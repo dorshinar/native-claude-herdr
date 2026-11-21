@@ -7,7 +7,8 @@ rules and sandbox paths read from the file's folder, a link, a folder's name rea
 pattern), his file was no longer the one Claude Code guards against writes (10Q1), and
 the copy kept his tokens in the slot's folder (10D3, 10R5). His settings go as he gave
 them; the denial is given to the running Claude Code right behind `initialize`
-(`apply_flag_settings`), and a message waits for the answer.
+(`apply_flag_settings`); a message stands behind it in the pipe and waits for no answer
+(11Q1), and at every start Claude Code is asked whether it holds the rule (11S2).
 
 python3 -B -m unittest discover -s test -p 'test_main10.py'
 """
@@ -81,13 +82,16 @@ class HisSettingsGoAsHeGaveThem(unittest.TestCase):
         with open(os.path.join(cwd, "own.json"), "w") as f:
             json.dump(OWN, f)
         d = tb.a_daemon("m10a", cwd=cwd, args=["--settings", "own.json"])
-        # (A copy an earlier version of the daemon kept in the slot goes at the start.)
+        # (A copy an earlier version of the daemon kept in the slot, his tokens in it,
+        # goes when a daemon tidies its slot: at its start.)
         with open(os.path.join(d.dir, "settings.json"), "w") as f:
             json.dump(OWN, f)
+        bridge.tidy_state(d.slot)
+        self.assertFalse(os.path.exists(os.path.join(d.dir, "settings.json")))
         d.spawn(None)
         claude = d.started[-1]
         self.assertEqual(claude.argv[-2:], ["--settings", "own.json"])
-        self.assertFalse(os.path.exists(os.path.join(d.dir, "settings.json")))
+        self.assertFalse(os.path.exists(os.path.join(d.dir, "settings.json")), "and none is made")
         kinds = [m["request"]["subtype"] for m in claude.got if m.get("type") == "control_request"]
         self.assertEqual(kinds[:2], ["initialize", "apply_flag_settings"])
         self.assertEqual(claude.asked("apply_flag_settings")[0]["request"]["settings"], DENIAL)
@@ -134,7 +138,7 @@ class HisSettingsGoAsHeGaveThem(unittest.TestCase):
         self.assertEqual(len(users(claude)), 2)
         self.assertTrue(until(lambda: tb.notes(d, "error")))
         self.assertEqual([note["text"] for note in tb.notes(d, "error")],
-                         [bridge.NOT_KEPT_OUT % (bridge.STATE, "Unsupported control request subtype")])
+                         [bridge.NOT_TAKEN % (bridge.STATE, "Unsupported control request subtype")])
 
     def test_a_claude_code_that_ended_takes_no_message_and_nothing_waits(self):
         """10P1: every Enter on a conversation whose settings file was gone waited ten
@@ -162,12 +166,12 @@ class HisSettingsGoAsHeGaveThem(unittest.TestCase):
         second = d.started[-1]
         self.assertIsNot(first, d.proc)
         # (As the thread that still reads the first hands its last answers on.)
-        d.guarded(first, {"subtype": "error", "error": "no"})
+        d.layer_answered(first, {"subtype": "error", "error": "no"})
         self.assertEqual(tb.notes(d, "error"), [], "the first is gone: no red line for it")
-        d.said_unguarded = True
-        d.guarded(first, {"subtype": "success", "response": {}})
-        self.assertTrue(d.said_unguarded, "nor does its yes say that the rule is in force now")
-        d.said_unguarded = False
+        d.said_unruled = True
+        d.layer_answered(first, {"subtype": "success", "response": {}})
+        self.assertTrue(d.said_unruled, "nor does its yes say that the rule is in force now")
+        d.said_unruled = False
         answers(second, "apply_flag_settings", response={"subtype": "error", "error": "no"})
         self.assertTrue(until(lambda: len(tb.notes(d, "error")) == 1))
 

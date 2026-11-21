@@ -144,7 +144,7 @@ class AMessageIsForOneClaudeCode(unittest.TestCase):
         self.assertEqual(m10.users(first), [])
         self.assertEqual([note["stdout"].strip() for note in tb.notes(d, "bash_done")], ["across"], "it ran, and its row says so")
         self.assertEqual([note["text"] for note in tb.notes(d, "error")],
-                         ["the command ran, but Claude was not told: %s" % bridge.STARTED_AGAIN])
+                         ["`!echo across` ran, but Claude was not told: %s" % bridge.STARTED_AGAIN])
         # One that begins and ends under one Claude Code is told to it.
         d.shell({"timeout": 10}, "echo here", "s2", "s2-out")
         self.assertTrue(tb.until(lambda: len(m10.users(second)) == 2))
@@ -186,7 +186,7 @@ class TheRuleIsAskedAfter(unittest.TestCase):
                     response=rules(*[deny(rule, notInEffect=True) for rule in m10.DENIAL["permissions"]["deny"]], managedOnly=True))
         self.assertTrue(tb.until(lambda: tb.notes(d, "error")))
         self.assertEqual([note["text"] for note in tb.notes(d, "error")],
-                         [bridge.NOT_KEPT_OUT % (bridge.STATE, "this machine's managed settings allow only their own permission rules")])
+                         ["Claude Code does not hold my-claude's rule that it may not write in my-claude's own folder (%s): this machine's managed settings allow only their own permission rules." % bridge.STATE])
 
     def test_a_rule_that_is_not_among_them_is_said_and_an_allow_of_the_same_words_is_none(self):
         d, claude = self.started("m11r5")
@@ -194,7 +194,7 @@ class TheRuleIsAskedAfter(unittest.TestCase):
                     response=rules(*[dict(deny(rule), behavior="allow") for rule in m10.DENIAL["permissions"]["deny"]]))
         self.assertTrue(tb.until(lambda: tb.notes(d, "error")))
         self.assertEqual([note["text"] for note in tb.notes(d, "error")],
-                         [bridge.NOT_KEPT_OUT % (bridge.STATE, "it is not among the rules Claude Code holds")])
+                         ["Claude Code does not hold my-claude's rule that it may not write in my-claude's own folder (%s): it is not among the rules Claude Code lists. /restart tries again." % bridge.STATE])
 
     def test_a_claude_code_that_does_not_know_the_question_says_nothing_either_way(self):
         d, claude = self.started("m11r6")
@@ -221,7 +221,7 @@ class TheRuleIsAskedAfter(unittest.TestCase):
         self.assertTrue(tb.until(lambda: len(tb.notes(d, "error")) == 1))
         d.handle({"op": "restart", "resume": True, "reason": "wake"})
         m10.answers(d.started[-1], "list_permission_rules", response=rules(*[deny(rule) for rule in m10.DENIAL["permissions"]["deny"]]))
-        self.assertTrue(tb.until(lambda: not d.said_unguarded))
+        self.assertTrue(tb.until(lambda: not d.said_unruled))
         d.handle({"op": "restart", "resume": True, "reason": "wake"})
         m10.answers(d.started[-1], "apply_flag_settings", response=refusal)
         self.assertTrue(tb.until(lambda: len(tb.notes(d, "error")) == 2), "said again: it was in force in between")

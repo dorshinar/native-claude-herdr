@@ -1,8 +1,9 @@
 // tools/test.sh node test/main11-terminal.test.mjs
 // 11S1: /terminal handed the conversation on without the daemon's rule (Claude Code may
 // not write in my-claude's own folder): the terminal's Claude Code got the same mode,
-// folders and arguments and no denial. The slot's word on a start (`status --cut`,
-// bridge.py `started_with`) now carries it in the arguments; beside settings the
+// folders and arguments and no denial. Asked for a terminal (`status --cut`), the slot
+// now says what goes on top of a start (bridge.py `for_terminal`, the answer's
+// `terminal`: the rule in the arguments), and the pane lays it over; beside settings the
 // conversation names itself it cannot (there it is a layer for the running Claude Code),
 // and the pane says so.
 import './stubs/register-tree.mjs';

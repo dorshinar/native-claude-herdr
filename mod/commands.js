@@ -317,7 +317,7 @@ export const COMMANDS = [
         folder: v.cwd ?? undefined,
         place: 'right',
       });
-      // (The daemon's rule goes along in the arguments (bridge.py `started_with`),
+      // (The daemon's rule goes along in the arguments (bridge.py `for_terminal`),
       // but not beside settings the conversation names itself: here it is a layer
       // given to the running Claude Code, and a terminal's takes none.)
       if (unruled)

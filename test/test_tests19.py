@@ -2,10 +2,9 @@
 (tools/reviews/mutations-pass10.tsv).
 
 10T7: the state folder reached through a link is denied under both of its names (b08).
-10T11: "after all" is said only of the Claude Code that runs, and only after the red
-line (b21 in test_main10, b22 here).
-10T12: a message waits GUARD_S and no multiple of it (b35); a start's layer has the
-folders /add-dir added before (b18); an environment that is no table is none (p03).
+10T12: a start's layer has the folders /add-dir added before (b18); an environment
+that is no table is none (p03).
+(10T11 and b35 were of the wait for the layer's answer, which is gone: 11Q1.)
 
 python3 -B -m unittest discover -s test -p 'test_tests19.py'
 """

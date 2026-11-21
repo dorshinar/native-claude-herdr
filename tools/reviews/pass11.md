@@ -28,9 +28,9 @@
     security lenses: read the ledger's "11Q1-11Q3, 11S1-11S4 fixed by the main session"):
     `mod/bridge.py` `with_denial(args)` answering `(args, later)`, `kept_from_claude`,
     `denied`, `Daemon.layered`, `flag_layer(dirs)`, `start`'s `apply_flag_settings` and
-    `list_permission_rules`, `guarded(claude, resp)`, `rules_read`, `unguarded`,
+    `list_permission_rules`, `layer_answered(claude, resp)`, `rules_read`, `say_unruled`,
     `claude_now`, `write(obj, to=…)`, `STARTED_AGAIN`, `adddir`, `for_terminal` and
-    status's `terminal`, `NOT_KEPT_OUT` (`test/test_main10.py`, `test/test_main11.py`). GONE:
+    status's `terminal`, `NOT_TAKEN` / `NOT_HELD` (`test/test_main10.py`, `test/test_main11.py`). GONE:
     `class Guard`, `kept_out`, `GUARD_S`, `NOT_YET_KEPT_OUT`, `KEPT_OUT_AFTER_ALL`, the
     note kind "said", and before them the copy of his settings (`rooted_at`,
     `PATH_RULE`, `not_kept_out`, the slot's `settings.json`). LOG.md's last three

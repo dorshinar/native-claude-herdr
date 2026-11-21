@@ -158,10 +158,14 @@ ledger) and one structural (10H1: one ledger for a message's way out and back:
 ledger19, merged and seen live); fixers arm18, agents18 and ledger19 merged; the tests
 lens: 223 breaks, 40 uncaught, tests19 for them (and one defect its tests found in
 `settleUnsent`, fixed). Pass 11 (`tools/reviews/pass11.md`, base `1ace53a`) is under
-way. Highs per
-pass: 8, 5, 5, 2 (+1 structural), 2 (+2), 3 (+1). The Mac's live app has the build of
+way: ten lenses in, one narrow high (11B1: a message typed ahead vanished when a
+killed daemon was woken by a send: link20), no other high; fixers link20, box20 (one
+mark for a message's copy in the box), agents20 merged, marks21 and adrift21 at work;
+the wait for the settings layer's answer went (Claude Code reads its input in order)
+and Claude Code is asked at every start whether it holds the rule. Highs per
+pass: 8, 5, 5, 2 (+1 structural), 2 (+2), 3 (+1), 1. The Mac's live app has the build of
 22:59 on the 19th (commit e282bf2, the eleventh install); everything since waits for
-the ninth pass's end, and before that install the new way the helper reaches a remote
+a review pass that comes back clean, and before that install the new way the helper reaches a remote
 machine (6P1) must be tried in the Mac's second Herdr (`tools/mac.sh up`: it has
 ended): it ran against stand-ins only. Three agents of the night stood still and were stopped or
 nudged: every agent is told to bound every command, to report after forty minutes, and
@@ -173,10 +177,10 @@ a time at most** since the machine's memory guard ended one of Dor's conversatio
 itself"), and are merged into `main` one by one; every merge is looked at in the sandbox
 in a pane opened fresh; the backup is pushed by Dor (`tools/backup.sh`).
 
-1. Pass 9 (`tools/reviews/pass9.md` is what its reviewers are told besides the brief;
-   `8bcac11..HEAD`): all eleven lenses, the tests lens last and alone; record in the
-   ledger (`# Pass 9`), fix, and again, until a pass is clean. Highs per pass: 8, 5, 5,
-   2 (and one structural).
+1. The pass under way (`tools/reviews/pass11.md` is what its reviewers are told besides
+   the brief): all eleven lenses, the tests lens last and alone; record in the ledger
+   (`# Pass 11`), fix, and again (`pass12.md`), until a pass is clean. Highs per pass
+   are in the paragraph above.
 2. With the Mac reachable: `tools/mac.sh up`, the remote helper's trial (6P1, now with
    8S1's checked loading: `BOOT` / `LOAD` over a real ssh hop), 7A3's and 8A1's layout
    documents, then the twelfth install.

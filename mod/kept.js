@@ -58,6 +58,7 @@ const taken = new Set(); // keys of the conversations that were opened (see `wan
 const read = new Set(); // slots whose files were read
 const reading = new Set(); // the reads on their way: { since, work, end, over } (`open`)
 const writing = new Map(); // key → the write on its way: { work, since }
+const unwritten = new Set(); // keys whose write was out for LOST_MS and let go of: written again when the clock looks (`kept.look`)
 const held = new Map(); // slot → how many panes that started have it now (`opened`, `leaving`)
 let swept = false; // the files nobody uses any more were looked for (`sweep`)
 let leftAt = 0; // when what calls left behind was last looked for (`sweepLeft`)
@@ -83,7 +84,7 @@ export function keptAnew(on = true) {
   swept = false;
   leftAt = 0;
   own = false;
-  for (const all of [values, disk, taken, reading, read, writing, held]) all.clear();
+  for (const all of [values, disk, taken, reading, read, writing, unwritten, held]) all.clear();
 }
 
 // A read or a write that has been out for LOST_MS is over: nothing waits for it.
@@ -91,7 +92,10 @@ function dropLost() {
   const now = Date.now();
   for (const mine of [...reading]) if (now - mine.since >= LOST_MS) mine.over();
   for (const [key, mine] of [...writing])
-    if (now - mine.since >= LOST_MS) writing.delete(key);
+    if (now - mine.since >= LOST_MS) {
+      writing.delete(key);
+      unwritten.add(key); // (it never wrote: `kept.look`)
+    }
 }
 
 // Every read and write that is on its way has come to its end: it answered, or the pane
@@ -282,7 +286,8 @@ async function put(key, text) {
 
 // One write of a file at a time (the app's writeFile writes in place: two at once leave
 // a mix of both), and the text as it stands when a write begins. One that fails is left
-// for the key's next change (a draft that changed is saved again a second later).
+// for the key's next change (a draft that changed is saved again a second later); one
+// that never answers is given up by the pane's clock (`kept.look`).
 function save(key) {
   const now = writing.get(key);
   if (now && Date.now() - now.since < LOST_MS) return;
@@ -582,6 +587,24 @@ export const kept = {
       }
       for (const key of keys) if (want(key) !== disk.get(key)) save(key);
     });
+  },
+  // Asked by the pane's clock (main.js `watchLoop`). The app also drops calls with no
+  // copy of the mod closing (a pane's first ones), and nothing says so: such a write
+  // held its key for LOST_MS, and after that nothing saved the key until its text next
+  // changed (a message on its way: never). A write that has been out that long is given
+  // up here, and its key saved where its text is not its file's: once per LOST_MS for
+  // as long as the app goes on dropping it. (One that failed is no such write: it is
+  // left for the key's next change, as before.)
+  look() {
+    if (!on()) return;
+    const now = Date.now();
+    for (const [key, mine] of [...writing]) {
+      if (now - mine.since < LOST_MS) continue;
+      giveUp(key);
+      unwritten.add(key);
+    }
+    for (const key of unwritten) if (want(key) !== disk.get(key)) save(key);
+    unwritten.clear();
   },
 };
 

@@ -279,8 +279,9 @@ test("the pane's clock says it: a copy of the mod closed, and what a dropped wri
     await turns();
     app.disk.lost.clear();
     assert.equal(app.file(`draft-${slot}`), '');
-    // (A minute of nothing: it stays so.)
-    copy.run(() => cx.elapse(60000));
+    // (Ten seconds of nothing: it stays so. After fifteen the clock gives the write up
+    // by itself: test/rows15-kept.test.mjs.)
+    copy.run(() => cx.elapse(10000));
     await turns();
     assert.equal(app.file(`draft-${slot}`), '');
     globalThis.__panes = two.slice(0, 1);

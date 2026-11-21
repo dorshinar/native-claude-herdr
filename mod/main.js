@@ -2754,8 +2754,9 @@ export default class MyClaude extends View {
       if (!this.refreshes.length) this.refreshSoon();
     }
     const busy = isBusy(s);
-    const pending = this.session.outbox.filter(m => !m.failed && !busy);
-    const failed = this.session.outbox.filter(m => m.failed);
+    const outbox = this.session.outbox;
+    const pending = outbox.filter(m => !m.failed && !busy);
+    const failed = outbox.filter(m => m.failed);
     const ask = s.asks[0] ?? null;
     if (ask) this.asks.arrive(ask, cx);
     const working = this.working(t);

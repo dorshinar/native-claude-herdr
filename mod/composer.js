@@ -203,6 +203,7 @@ export class Composer {
     // -- sending
     this.sending = 0; // messages on their way to the daemon
     this.keptSeq = 0; // the number of the last message kept beside the draft while on its way
+    this.sendingSaid = undefined; // what this pane last wrote into that file (null: it took it away; undefined: nothing yet): `keepSending`
     this.beside = null; // what is kept beside the draft that is no message of the session's ledger, by a name (`keepUnsent`; made with the first): a card's words, a message whose files are still being copied, what waits aside
     this.aside = null; // messages a pane before this one left on their way, read too late for the start: they wait for an empty box (`late`)
     this.sent = []; // what was sent from here, newest first: the prompts to walk back through
@@ -259,6 +260,7 @@ export class Composer {
     const held = this.draftedIn(kept, draft, this.pastes);
     if (left.length || draft !== was) this.keeps.draft.set(draft);
     if (kept.length) this.keeps.sending.remove();
+    this.sendingSaid = null;
     this.input = TextareaState.new({
       placeholder: 'Ask Claude…',
       value: draft,
@@ -319,7 +321,9 @@ export class Composer {
   // and whose words are in the box again, kept for its name (`drafted`: the pane after
   // this one takes its name and says so, and never its words: `init`, `takeLeft`).
   // The session calls this whenever its ledger changed: nobody else keeps it in step.
-  keepSending() {
+  // (Written only where it changed: the ledger moves at every send, also for what is
+  // never kept. `anyway`: the file may hold what a pane before this one wrote.)
+  keepSending(anyway = false) {
     if (checking()) return;
     const all = [
       ...(this.beside?.values() ?? []),
@@ -330,7 +334,10 @@ export class Composer {
         ...(m.box ? { drafted: true } : {}),
       })),
     ];
-    if (all.length) this.keeps.sending.set(JSON.stringify(all));
+    const said = all.length ? JSON.stringify(all) : null;
+    if (said === this.sendingSaid && !anyway) return;
+    this.sendingSaid = said;
+    if (said) this.keeps.sending.set(said);
     else this.keeps.sending.remove();
   }
 
@@ -407,7 +414,7 @@ export class Composer {
     }
     // (Nothing but a message kept for its name whose words that draft no longer holds:
     // it is over, and its file with it.)
-    if (!left.length) return void (kept.length && this.keepSending());
+    if (!left.length) return void (kept.length && this.keepSending(true));
     left.forEach((message, i) => this.keepUnsent(`late-${i}`, message));
     this.aside = left;
     if (empty) return this.takeAside(cx);

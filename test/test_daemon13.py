@@ -17,7 +17,7 @@ import unittest
 from unittest import mock
 
 import test_bridge as tb
-from test_daemon11 import shown
+from test_daemon11 import more, shown
 
 bridge = tb.bridge
 
@@ -446,6 +446,119 @@ class ADaemonTakenForHungIsAnsweredInTime(unittest.TestCase):
         # (Five seconds for python to start there and for the answer's way back.)
         self.assertEqual(len(waited) > 3, True)
         self.assertLessEqual(sum(waited), int(given[0]) / 1000 - 5, waited[:3])
+
+
+def row(kind, uuid, parent, text=None):
+    """A row of a session's file as print mode writes it (2.1.328): a message, or what
+    Claude Code hangs behind one (`attachment`)."""
+    e = {"parentUuid": parent, "isSidechain": False, "type": kind, "uuid": uuid, "sessionId": "s", "version": "2.1.328"}
+    if kind == "attachment":
+        e["attachment"] = {"type": "date_change"}
+    else:
+        e["message"] = {"role": kind, "content": text if kind == "user" and text.startswith("<bash-") else [{"type": "text", "text": text}]}
+    return e
+
+
+def checkpoint(leaf, prompt="first"):
+    """The line Claude Code writes with every request it makes, and as it leaves: where the
+    conversation ends."""
+    return {"type": "last-prompt", "lastPrompt": prompt, "leafUuid": leaf, "sessionId": "s"}
+
+
+class ALineBehindGoBackInAFileWithCheckpoints(unittest.TestCase):
+    """8D2: a "!" line run after "Go back", in a session file as print mode writes it
+    (seen with 2.1.328: `/tmp/mc-main-claude/projects/-tmp-mc-fx/09b79a1f-….jsonl`). The
+    line's two rows hang on the cut and no checkpoint follows them while Claude Code
+    runs; one is written as it leaves ("lastPrompt": "! …"). The tests' files so far had
+    no checkpoints, and the file's last row was where it ended.
+    Where no checkpoint names the line's rows (Claude Code was ended from outside), the
+    newest one still names the turn that was gone back from, and that is where Claude
+    Code picks the file up: the cut stands, the start is told it, and the line's rows
+    are left out (`lines_left_out` knows of them, once for a row; nothing says it to the
+    pane yet). (Taken out, the cut gave way to the turn the person went back from, and
+    the line was gone all the same.) While Claude Code runs the file is read back to
+    the line, not to the cut."""
+
+    def went_back_and_ran_a_line(self, slot):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        self.sid = "sess-%s-%d" % (slot, os.getpid())
+        self.path = tb.transcript(self.sid, cwd, [
+            {"type": "queue-operation", "operation": "enqueue", "sessionId": "s"}, {"type": "queue-operation", "operation": "dequeue", "sessionId": "s"},
+            row("user", "u1", None, "first"), row("attachment", "t1", "u1"), checkpoint("t1"),
+            row("assistant", "a1", "t1", "answer one"), row("attachment", "t2", "a1"), checkpoint("t2"),
+            row("user", "u2", "t2", "second"), row("attachment", "t3", "u2"), checkpoint("t3", "second"),
+            row("assistant", "a2", "t3", "answer two"), row("attachment", "t4", "a2"), checkpoint("t4", "second")])
+        d = tb.a_daemon(slot, cwd=cwd, resume=self.sid)
+        d.spawn(d.session_id)
+        self.assertTrue(d.handle({"op": "rewind", "uuid": "u2", "conversation": True})["ok"])
+        self.assertEqual((cut_of(d), d.opts.get("at_end")), ((self.sid, "t2", False), "t4"))
+        # The line, as Claude Code writes it: hung on where the conversation was cut.
+        more(self.path, {"type": "queue-operation", "operation": "enqueue", "sessionId": "s", "content": "<bash-input>ls</bash-input>"},
+             row("user", "b1", "t2", "<bash-input>ls</bash-input>"), {"type": "queue-operation", "operation": "dequeue", "sessionId": "s"},
+             row("user", "b2", "b1", "<bash-stdout>notes.txt\n</bash-stdout><bash-stderr></bash-stderr>"))
+        return d
+
+    def told(self, d):
+        return [(note["text"], note.get("mild")) for note in tb.notes(d, "error")]
+
+    def test_the_cut_stands_and_what_the_start_leaves_out_is_known_once(self):
+        d = self.went_back_and_ran_a_line("d13d2a")
+        self.assertEqual((bridge.ends_at(self.path), d.cut_holds(self.path)), ("t4", True))
+        # (What a terminal would be started with still has the cut: /terminal is refused.)
+        self.assertEqual(bridge.started_with(d.meta(), False, {}, d.slot).get("at"), "t2")
+        # What a start that is told the cut leaves out: his line, known by the file's last row.
+        self.assertEqual((bridge.behind_cut(self.path, "t2", "t4"), d.lines_left_out(self.sid)), (("b2", 1), "b2"))
+        self.assertTrue(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"])
+        self.assertEqual((cut_of(d), d.opts.get("at")), ((self.sid, "t2", False), "t2"))
+        self.assertEqual(shown(d), ["first", "answer one"])
+        # Once the log has a note that names that row, there is nothing more to say of it,
+        # also for the daemon that comes next (it reads the notes the log kept).
+        d.note("error", text=bridge.LINES_LOST, mild=True, lost="b2")
+        self.assertIsNone(d.lines_left_out(self.sid))
+        self.assertTrue(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"])
+        self.assertEqual((cut_of(d), d.lines_left_out(self.sid)), ((self.sid, "t2", False), None))
+        # Another line that is lost the same way is another row.
+        more(self.path, row("user", "b3", "t2", "<bash-input>pwd</bash-input>"), row("user", "b4", "b3", "<bash-stdout>/w\n</bash-stdout><bash-stderr></bash-stderr>"))
+        self.assertEqual(d.lines_left_out(self.sid), "b4")
+
+    def test_rows_behind_the_cut_that_are_no_line_of_his_say_nothing(self):
+        d = self.went_back_and_ran_a_line("d13d2b")
+        with open(self.path) as f:
+            lines = [line for line in f if "bash-" not in line]
+        with open(self.path, "w") as f:
+            f.writelines(lines)
+        # (What was gone back from hangs on the cut too: none of what came behind it.)
+        self.assertEqual((bridge.behind_cut(self.path, "t2", "t4"), d.lines_left_out(self.sid)), (None, None))
+        more(self.path, row("attachment", "t5", "t2"))
+        self.assertEqual((bridge.behind_cut(self.path, "t2", "t4"), d.lines_left_out(self.sid)), (("t5", 0), None))
+        # (Of a cut that has no mark of where the file ended, nothing is said.)
+        self.assertIsNone(bridge.behind_cut(self.path, "t2", None))
+        self.assertTrue(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"])
+        self.assertEqual((cut_of(d), self.told(d)), ((self.sid, "t2", False), []))
+
+    def test_where_claude_code_left_by_itself_the_line_is_picked_up_and_nothing_is_said(self):
+        d = self.went_back_and_ran_a_line("d13d2c")
+        more(self.path, checkpoint("b2", "! ls"), {"type": "cost-state", "sessionId": "s"})
+        self.assertEqual((bridge.ends_at(self.path), d.cut_holds(self.path)), ("b2", False))
+        self.assertTrue(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"])
+        # Picked up plainly, where the checkpoint says: the line's rows, behind what the cut left.
+        self.assertEqual((cut_of(d), d.opts.get("at"), self.told(d)), ((self.sid, None, False), None, []))
+
+    def test_while_claude_code_runs_the_file_is_read_back_to_the_line_not_to_the_cut(self):
+        """(A log that starts over: the pane's own rows of the line are still shown.)"""
+        d = self.went_back_and_ran_a_line("d13d2d")
+        self.assertEqual((d.read_from(self.path), d.saved_to()), ("b2", "b2"))
+        entries = bridge.read_history(self.path, leaf=d.read_from(self.path))[0]
+        self.assertEqual([e["uuid"] for e in entries if e["type"] in ("user", "assistant")], ["u1", "a1", "b1", "b2"])
+        # With nothing behind the cut it is the cut, as before; and with no cut, the file's end.
+        fresh = self.went_back_and_ran_a_line("d13d2e")
+        with open(self.path) as f:
+            lines = [line for line in f if "bash-" not in line]
+        with open(self.path, "w") as f:
+            f.writelines(lines)
+        self.assertEqual(fresh.read_from(self.path), "t2")
+        fresh.end_cut()
+        self.assertIsNone(fresh.read_from(self.path))
 
 
 if __name__ == "__main__":

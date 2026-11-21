@@ -5220,7 +5220,7 @@ class Daemon:
             if proc is not self.proc or proc is self.unheard:
                 continue
             if text:
-                self.not_found = not_found(text) or self.not_found
+                self.refused_in(text)
                 try:
                     self.note("stderr", text=text[:4000])
                 except Exception as e:
@@ -5273,19 +5273,25 @@ class Daemon:
             if again:
                 threading.Thread(target=self.start_without_cut, args=(proc,), daemon=True).start()
 
+    def refused_in(self, text):
+        """Keeps the entry Claude Code names where its words say that it does not have
+        it (see not_found): the cut's `refused`, the last one said, while the daemon
+        lives. Written here and nowhere else."""
+        self.not_found = not_found(text) or self.not_found
+
     def cut_refused(self, proc, code):
         """Whether the Claude Code that just left did so because it does not have the
         entry it was told to end the conversation at (see picked_up, which should have
         found that before the start: this is for where it did not). Its `result` names
         the error and came before its end; the line on stderr comes by another thread,
         and is given a moment. Not asked of one the daemon ended itself."""
-        at = self.opts.get("at")
+        at = self.cut.at
         if not code or not at or proc is self.shut or self.stopping:
             return False
         deadline = time.time() + NOT_FOUND_S
-        while self.not_found != at and time.time() < deadline:
+        while self.cut.refused != at and time.time() < deadline:
             time.sleep(0.01)
-        return self.not_found == at
+        return self.cut.refused == at
 
     def start_without_cut(self, proc):
         """Starts Claude Code again after it refused the cut (see cut_refused): the start
@@ -5293,7 +5299,8 @@ class Daemon:
         so. Once: without the cut nothing is refused. Not when anything else was
         started meanwhile."""
         with self.starting:
-            if not self.stopping and proc is self.proc and self.opts.get("at") == self.not_found:
+            cut = self.cut
+            if not self.stopping and proc is self.proc and cut.at == cut.refused:
                 self.start_again("cut not found")
 
     def on_message(self, msg):
@@ -5532,7 +5539,7 @@ class Daemon:
         if msg.get("num_turns"):
             self.end_cut()
         for error in msg.get("errors") or ():
-            self.not_found = not_found(error) or self.not_found
+            self.refused_in(error)
         # What this turn cost: what the session's cost grew by since the daemon last
         # heard it. Said here, in the line that is kept, and not worked out by
         # whoever reads the log: read back, a turn counted from the turn's end

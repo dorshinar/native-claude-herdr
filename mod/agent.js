@@ -241,7 +241,7 @@ export class Agent {
     this.settleAt = 0; // when that order is looked into once more
     this.absentAt = 0; // when panes that do not run are next looked for (agentabsent.js)
     this.retired = false; // not wanted, and what stood for it was ended
-    this.remade = false; // this copy ended a stand-in it found, to make it anew: once (see outdated)
+    this.remade = new Set(); // the panes whose stand-in this copy ended to make it anew: once each (see outdated)
     this.notOwn = null; // a name the pane took for its own that no layout has as a pane of its conversation (see own)
     this.awaited = null; // such a name that was in no layout at one look: looked for once more (see locate)
     this.yielded = new WeakSet(); // the copies this one made let go of its own pane, once each (see reclaim)
@@ -721,8 +721,12 @@ export class Agent {
   // replace what they find once each and then keep what is there; and labels that
   // cannot be read cost one stand-in, not one at every look. A pane that has no
   // conversation name yet replaces nothing for its name.
+  // Once for the pane the copy holds, not once in the copy's life: of two panes of one
+  // conversation a copy may take the other's first (findIn), and be made to let go of
+  // it after (reclaim, giveBack). It had spent its one time there, and kept the old
+  // make on its own pane until the mod was next loaded anew.
   outdated(found) {
-    if (this.remade) return false;
+    if (this.remade.has(this.paneId)) return false;
     const slot = this.view.slot;
     return found.make < MAKE || (Boolean(slot) && found.slot !== slot);
   }
@@ -745,7 +749,7 @@ export class Agent {
     }
     remakeAt = now + REMAKE_LONGEST;
     remaking = this;
-    this.remade = true;
+    this.remade.add(this.paneId);
     this.address = null;
     this.seen = false;
     this.told = null;

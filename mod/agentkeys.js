@@ -79,12 +79,21 @@ export class Handover {
   // The pane a focused terminal stands for, when that is this one: by its address, and
   // before the pane has found its stand-in (it looks only once its log is read: a tab
   // first shown since the app started, by a jump to its agent) by the labels on it.
+  // The labels name the conversation, and two panes may have one: a pane that knows its
+  // own name goes by its own stand-in alone, and one that does not leaves alone what
+  // stands for a pane another copy knows for its own. (A copy that has just let go of
+  // the other's pane, agent.js `misplaced`, has no address for a moment: it took the
+  // other pane's stand-in for its own, and the keyboard into its own box.)
   standsFor(terminal) {
     const agent = this.agent;
     if (!terminal) return null;
     if (agent.address) return terminal === agent.address ? agent.paneId : null;
     if (!agent.wanted) return null;
-    return agent.leftovers().find(s => s.address === terminal)?.pane ?? null;
+    const pane =
+      agent.leftovers().find(s => s.address === terminal)?.pane ?? null;
+    if (!pane) return null;
+    const own = agent.own;
+    return (own ? pane === own : !agent.anothersOwn(pane)) ? pane : null;
   }
 
   // One more frame of the pane in `ms`, asked for once: a pane at rest is not drawn

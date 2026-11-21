@@ -322,13 +322,17 @@ export class Agent {
     if (!this.wanted) return this.retire();
     this.retired = false;
     speakForAbsent(this, now);
+    // What the pane has learned of itself since says the pane this copy took is
+    // another's: let go of, and its own is looked for at the next look (see misplaced).
+    // Before the two gates below: letting go asks nothing of anyone, and a copy that
+    // may not look yet (its log is being read; a failure put its next try off, by up
+    // to five minutes) held the other pane's stand-in all that time, and nobody handed
+    // the keyboard on from it (agentkeys.js `frame`).
+    if (this.misplaced()) this.giveBack();
     // Until its log was read to its end, a pane does not know how its conversation
     // stands: what a piece of a long log ends on is the past (states.js `readToEnd`).
     if (!readToEnd(v.session)) return;
     if (now < this.retryAt) return;
-    // What the pane has learned of itself since says the pane this copy took is
-    // another's: let go of, and its own is looked for at once (see misplaced).
-    if (this.misplaced()) this.letGo();
     // The app's own word: the stand-in's block is among the panes while its terminal
     // lives. Not there (never made, ended, its machine started again, its block taken
     // out by terminal.park or by another screen's older document): made or put back.
@@ -544,6 +548,29 @@ export class Agent {
     this.lookAt = 0;
   }
 
+  // Lets go of a pane that is not this copy's own (misplaced). Where the pane knows its
+  // own by name, the copy that came by that one without knowing its name lets go with
+  // it, as it would when this copy takes it (findOwn): its own pane is, as a rule, the
+  // one let go of here, and it takes that at its next look, whenever this copy may look
+  // again itself. Both or neither: while that copy is at work for the pane, this one
+  // keeps what it has, and is asked again at the next tick.
+  giveBack() {
+    const own = this.own;
+    const other = own ? this.holder(own) : null;
+    const theirs = Boolean(other) && other.own !== own;
+    if (theirs && other.busy) return;
+    this.letGo();
+    if (theirs) other.letGo();
+  }
+
+  // True where the pane of another copy that runs knows that name for its own: that
+  // copy's, whether it holds it yet or not (it may not have looked since it let go).
+  anothersOwn(name) {
+    for (const copy of copies)
+      if (copy !== this && !copy.closed && copy.own === name) return true;
+    return false;
+  }
+
   // The pane of that name (as the app has it) where `match` takes it, and it is in that
   // tab where one is given: { at, doc }, or null. It is this copy's whoever holds it: a
   // copy that came by it without knowing its own name lets go and finds another (two
@@ -575,7 +602,8 @@ export class Agent {
   // over only what a copy that goes by that tab too holds: one that came by the pane
   // looking anywhere (it was never drawn, and took the first of its slot) gives it up,
   // with the stand-in it made, and finds its own. Never one whose holder knows it for
-  // its own by name (`own`). Where every such pane is held, the first is taken as
+  // its own by name (`own`), nor one a copy that does not hold it at this moment knows
+  // so (anothersOwn). Where every such pane is held, the first is taken as
   // before: two copies of one pane (a second window) share it and its stand-in.
   async findIn(tab, match) {
     const v = this.view;
@@ -600,6 +628,7 @@ export class Agent {
       const free = (props, id) => {
         if (!match(props)) return false;
         const name = named(machine, id);
+        if (this.anothersOwn(name)) return false;
         const other = this.holder(name);
         return (
           !other ||

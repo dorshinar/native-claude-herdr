@@ -24,6 +24,10 @@ const READ_AGAIN_MS = 6000; // (the read of a log's start: megabytes; one waits 
 const OTHER_MS = 1000; // …and how long an answer that may be the worse of the two waits for the other
 const PLACING_MS = 60000; // what the pane's helper is given to be found on a machine, or put there (`bridgePath`)
 const HC_AGAIN_MS = 5000; // `hc run` with no answer: looked at again after this long (see `launch`)
+// What one asking of a start is given on the far side, which is told so (`ensure
+// --within`) and takes all its waits out of it (bridge.py `Waits`): whichever way it
+// goes there, its answer is back before this is over.
+const ENSURE_MS = 60000;
 const ENDING_MS = 2000; // a daemon that is still ending: how soon the far side is asked again (`ensure`)
 const ENDING_TRIES = 3; // …and how often in all, before the pane says so
 // What the pane says of a daemon that holds the slot and does not end.
@@ -1175,6 +1179,7 @@ export class Session extends Deadlines {
       args.push('--opts', b64(JSON.stringify(this.opts)));
     if (this.resume) args.push('--resume', this.resume);
     args.push(...ASKINGS[as].tells);
+    args.push('--within', String(ENSURE_MS / 1000));
     const start = (async () => {
       // Asked again when the answer is late, and started once, from the answer taken.
       // The question itself starts no daemon (it answers how to: `launch`), and a
@@ -1186,14 +1191,15 @@ export class Session extends Deadlines {
       // daemon of this build's own word waits a moment for the other (`sure`).
       const ask = () =>
         this.twice(
-          () => this.guard(bridgeJson(this.machine, args, 60000), 66000, 'starting the conversation'),
+          () => this.guard(bridgeJson(this.machine, args, ENSURE_MS), ENSURE_MS + 6000, 'starting the conversation'),
           ENSURE_AGAIN_MS,
           'ensure',
           said => Boolean(said?.start || said?.error) || said?.stale === false
         );
       let reply = await ask();
       // A daemon that takes long to end still holds the slot, and the far side starts
-      // nothing beside it (`ending`: it waited twenty seconds for that end itself).
+      // nothing beside it (`ending`: it waited for that end itself, twenty seconds of
+      // what this asking gave it).
       // That is not "nothing to start": taken so, the pane read on in a log that was
       // about to end, and the conversation slept until the next message. Asked again
       // after a moment, a few times; then the pane says how things stand, and whoever

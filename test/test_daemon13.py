@@ -18,6 +18,7 @@ from unittest import mock
 
 import test_bridge as tb
 from test_daemon11 import more, shown
+from test_link14 import what_the_pane_gives
 
 bridge = tb.bridge
 
@@ -441,17 +442,16 @@ class ADaemonTakenForHungIsAnsweredInTime(unittest.TestCase):
                 mock.patch.object(bridge, "wrote_lately", lambda *a, **k: False), \
                 mock.patch.object(bridge.time, "sleep", waited.append), \
                 mock.patch.object(bridge.os, "kill", lambda number, sig: signals.append((number, sig))):
-            reply = tb.said(bridge.cmd_ensure, slot, {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")})
+            # What the pane gives the call (transport.js `ensure`), read from the pane's
+            # own code: the two numbers cannot drift apart again. (Since 8H3 the pane
+            # tells it, `--within`, and the waits are taken from it: test_link14.py.)
+            given = what_the_pane_gives()
+            reply = tb.said(bridge.cmd_ensure, slot, {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-"), "within": "%g" % given})
         # (It ignores the signal too: said as still ending.)
         self.assertEqual((reply, signals), ({"started": False, "ending": True, "meta": left}, [(pid, signal.SIGTERM)]))
-        # What the pane gives the call (transport.js `ensure`), read from the pane's own
-        # code: the two numbers cannot drift apart again.
-        with open(os.path.join(tb.MOD, "transport.js"), encoding="utf-8") as f:
-            given = re.findall(r"bridgeJson\(this\.machine, args, (\d+)\), \d+, 'starting the conversation'\)", f.read())
-        self.assertEqual(len(given), 1, given)
         # (Five seconds for python to start there and for the answer's way back.)
         self.assertEqual(len(waited) > 3, True)
-        self.assertLessEqual(sum(waited), int(given[0]) / 1000 - 5, waited[:3])
+        self.assertLessEqual(sum(waited), given - 5, waited[:3])
 
 
 def row(kind, uuid, parent, text=None):

@@ -11,7 +11,9 @@
 //     that answers with a start makes of a dead one: only a send that waits for the
 //     socket, --wait-sock, reaches it)
 //   Every entry of `asked` and `tails` keeps the machine the call ran on (`on`), when it
-//   is not this computer; a verb the bridge does not have exits 2.
+//   is not this computer; a verb the bridge does not have exits 2. What a call is told
+//   it has in time (`ensure --within <seconds>`) is kept beside its arguments
+//   (`within`), not among them: every `ensure` is told it, whatever it asks.
 //   ops: { <op>: reply | (cmd) => reply | LOST }            the daemon's own commands
 //     (a reply may be a promise: the command is answered when the test lets it be).
 //     Send now is the daemon's `interrupt` with send_now, asked of Claude Code and
@@ -210,7 +212,10 @@ export function farSide({
     if (!String(args[3] ?? '').endsWith('.py'))
       return { code: 0, stdout: '/x/bridge_abc.py', stderr: '' };
     const verb = args[4];
-    far.asked.push({ to: 'bridge', verb, args: args.slice(5), ...where });
+    const told = args.slice(5);
+    const within = told.indexOf('--within');
+    const given = within < 0 ? {} : { within: Number(told.splice(within, 2)[1]) };
+    far.asked.push({ to: 'bridge', verb, args: told, ...given, ...where });
     if (verb === 'ensure') {
       // Without an answer of the test's own: how to start one where none is there, "it
       // runs already" where one is.

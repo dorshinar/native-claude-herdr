@@ -6952,19 +6952,54 @@ def ends_for(slot, pid):
 ENDS_S = 20.0
 
 
-def daemon_ended(slot):
-    """Waits for the slot's daemon to end (ENDS_S at the most), and says whether it has.
-    One that has not still holds the slot: nothing can be started beside it."""
-    for _ in range(int(ENDS_S * 10)):
+def daemon_ended(slot, within=ENDS_S):
+    """Waits for the slot's daemon to end (`within` seconds: ENDS_S, where `ensure` has
+    that long left), and says whether it has. One that has not still holds the slot:
+    nothing can be started beside it."""
+    for _ in range(max(1, int(within * 10))):
         if not daemon_pid(slot):
             return True
         time.sleep(0.1)
     return False
 
 
+WITHIN_S = 60.0  # what one `ensure` may take in all, where its caller does not say (`--within`)
+SPARE_S = 5.0  # …of which this much is not waited: python starts, and the answer travels back
+ASKED_S = 10.0  # a daemon has this long to answer a question, and to say that it stops
+ASKED_LONGER_S = 30.0  # …and up to this long when it is asked once more, before it is taken for hung
+
+
+class Waits:
+    """The time one `ensure` has for all its waits: what its caller gives the whole call
+    (`--within`: the pane says what it waits itself, transport.js `ENSURE_MS`), less the
+    spare. Every wait is taken out of it, so whichever way `ensure` goes it has answered
+    before its caller stops waiting. (Each wait had a length written where it stood, and
+    the pane's sixty seconds were written in the pane: on the hung branch they added up
+    to those sixty, the answer never arrived, and every try told the daemon to end again
+    and waited a minute; shortened by ten, they still did where a daemon answered and
+    then went silent at the word to stop.)"""
+
+    def __init__(self, args):
+        try:
+            within = float(args.get("within") or WITHIN_S)
+        except (TypeError, ValueError):
+            within = WITHIN_S
+        self.left = max(0.0, within - SPARE_S)
+
+    def take(self, most, least=0.0, keep=0.0):
+        """The seconds one wait gets: `most`, or what is left once `keep` is set aside
+        for a wait that must follow, and never under `least`: a daemon's time to answer
+        is not cut short for a caller in a hurry (it would be taken for hung, and told
+        to end with its turn)."""
+        took = max(least, min(most, self.left - keep))
+        self.left = max(0.0, self.left - took)
+        return took
+
+
 def cmd_ensure(slot, args):
     d = slot_dir(slot)
     os.makedirs(d, exist_ok=True)
+    waits = Waits(args)
     pid = daemon_pid(slot)
     if not pid and slot_locked(slot):
         # A daemon is starting right now (it holds the slot, its pid is not written yet).
@@ -6986,7 +7021,7 @@ def cmd_ensure(slot, args):
     # to come again, and its pane waits for the end itself.)
     left = ends_for(slot, pid) if pid else None
     if left:
-        gone = daemon_ended(slot)
+        gone = daemon_ended(slot, waits.take(ENDS_S))
         if not (left.get("replaced") or args.get("wake")):
             print(json.dumps({"started": False, "gone": True}))
             return
@@ -7020,7 +7055,7 @@ def cmd_ensure(slot, args):
             return
     if pid:
         try:
-            reply = heard(slot, {"op": "status"}, 10)
+            reply = heard(slot, {"op": "status"}, waits.take(ASKED_S, ASKED_S))
             meta = reply.get("meta") or {}
             stale = meta.get("file") != os.path.abspath(__file__)
             # Background commands, watches and schedules end with the process, and so
@@ -7048,11 +7083,11 @@ def cmd_ensure(slot, args):
             # question, a "!" command) the daemon sees under its own lock, and stays. So
             # does one that refuses whoever asks. (A daemon from before it knew the word
             # stops all the same.)
-            told = heard(slot, {"op": "stop", "resting": True}, 10)
+            told = heard(slot, {"op": "stop", "resting": True}, waits.take(ASKED_S, ASKED_S))
             if not told.get("ok") and daemon_pid(slot):
                 print(json.dumps({"started": False, "meta": told.get("meta") or meta, "stale": stale}))
                 return
-            if not daemon_ended(slot):
+            if not daemon_ended(slot, waits.take(ENDS_S)):
                 print(json.dumps({"started": False, "ending": True, "meta": told.get("meta") or meta}))
                 return
         except Silent:
@@ -7087,11 +7122,10 @@ def cmd_ensure(slot, args):
             at_work = (bool(left) and not rests(left)) or wrote_lately(slot)
             if not at_work:
                 try:
-                    # (Twenty seconds, not thirty: with the ten before and the wait for
-                    # its end below, the answer took the sixty the pane gives the whole
-                    # call, and never arrived: "still ending" was never said, and every
-                    # try told the daemon to end again.)
-                    heard(slot, {"op": "status"}, 20)
+                    # (For as long as the caller's time allows with the wait for its
+                    # end below still to come, see `Waits`: twenty-five seconds of the
+                    # pane's sixty where the first question went unanswered.)
+                    heard(slot, {"op": "status"}, waits.take(ASKED_LONGER_S, ASKED_S, keep=ENDS_S))
                     at_work = True
                 except Silent:
                     pass
@@ -7105,7 +7139,7 @@ def cmd_ensure(slot, args):
             # Its end is waited for, as any daemon's that was told to end: half a second
             # later the next one's start was answered whether it had gone or not, and
             # one still there holds the slot (see `ending`, above).
-            if not daemon_ended(slot):
+            if not daemon_ended(slot, waits.take(ENDS_S)):
                 print(json.dumps({"started": False, "ending": True, "meta": left}))
                 return
     old = read_json(os.path.join(d, "meta.json"), {}) or {}

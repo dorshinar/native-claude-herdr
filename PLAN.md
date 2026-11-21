@@ -139,12 +139,12 @@ permission classifier: for Dor), 8P3 (needs a live measurement on his link), and
 (`grep '^\[ \] 8' tools/reviews/findings.md`). Since the 21st every Bash command of
 the session runs in an OS sandbox (the machine's managed settings): the repo, the
 worktrees and (to be taken out again: 8S1) `~/.local/state/my-claude` were added to
-what may be written, the whole suite is green in it (node 2575, python 909), fixers
+what may be written, the whole suite is green in it (node 2651, python 940), fixers
 work by tests alone (`tools/reviews/fixer.md`, its first section), live looks are the
 main session's, and the backup's push is Dor's to run (`tools/backup.sh`: ssh). Pass 9
 is under way (`tools/reviews/pass9.md`, base `8bcac11`). The Mac's live app has the build of
 22:59 on the 19th (commit e282bf2, the eleventh install); everything since waits for
-the eighth pass, and before that install the new way the helper reaches a remote
+the ninth pass's end, and before that install the new way the helper reaches a remote
 machine (6P1) must be tried in the Mac's second Herdr (`tools/mac.sh up`: it has
 ended): it ran against stand-ins only. Three agents of the night stood still and were stopped or
 nudged: every agent is told to bound every command, to report after forty minutes, and

@@ -41,10 +41,26 @@
     `mod/input.js`), the refusal behind a command's name; `mod/sheet.js` `arrived`;
   - the tests' oracle of what Claude Code reads from a typed message
     (`test/stubs/mentions.mjs` `reads(message, known)`) and its fuzzes.
-- Newer still (`3ccadce..HEAD`, the fixes of this pass's bugs-pane lens, 9C1-9C5):
-  `mod/transport.js` `back` / `cameBack` / `arm` and `named`; `mod/composer.js`
-  `takenBack` in `takeReturned`, `submitText`'s `enter`, `above` moving the `landing`
-  marks; `mod/commands.js` `stays`; `runLocal`'s `was`.
+- Newer still (`3ccadce..HEAD`: this pass's own fixes, which only the tests lens and the
+  next pass look at; the ledger's sections after `# Pass 9` say what each did):
+  - by the main session: 9C1-9C5 (`test/main9-{again,taken,kept,enter}.test.mjs`),
+    9B1-9B4, 9P3, 9P4 (`test/main9-rows.test.mjs`), 9S5 / 9Q1 (`mod/input.js` `keyword`,
+    `unkeyed`; `test/main9-keywords.test.mjs`), 9P1 (`mod/bridge.py` `class Most`), 9D4
+    (`rooted_at`), 9W1 (`not_kept_out`) (`test/test_main9.py`);
+  - link16: `mod/transport.js` `launch`'s `UNHELD_TRIES`, `ENSURE_WAY_MS` /
+    `ENSURE_CALL_MS`, `BOOT`'s `new(t)` (`test/link16-*.test.mjs`, `test/test_link16.py`);
+  - daemon16: `mod/bridge.py` `let_go`, `with_denial(args, cwd, kept_in)`,
+    `settings_named` / `TAKES_ONE`, `own_program`, `group_there` / `tend_left`,
+    `opened_new`, the "!" line's `text_not_typed` (`test/test_daemon16.py`);
+  - agents16: `mod/agent.js` `giveBack`, `anothersOwn`, `findOwn`'s null / false,
+    `awaited`; `mod/agentkeys.js` `standsFor`; `mod/main.js` `leaves`
+    (`test/agents16-*.test.mjs`);
+  - enter17: `mod/commands.js` `reads(typed, { files, commands, said })` and `keeps`,
+    `mod/composer.js` `submitText` dispatching on it, `shellLine`, `toClaude`
+    (`test/enter17-reads.test.mjs`);
+  - came17: `mod/store.js` `run.presumed`, `WITHDRAWN`, `undelivered`'s row;
+    `mod/transport.js` `came`, `sendsAs`, `arm`, `cameThrough`, `inBox`;
+    `mod/composer.js` `cameEnd`, `above(items, cx, below)` (`test/came17-*.test.mjs`).
 - Since 2026-11-21 every Bash command of yours runs in an OS sandbox. It lets a command
   write in more places than you may (the repo, the worktrees, `~/.cache`,
   `~/.local/state/my-claude`, `/tmp`): you write only in a folder of your own under
@@ -52,7 +68,7 @@
   helper from there (8S1). Each command has its own pid
   namespace and its own network, and a process started in one command is not there for
   the next: start, use and end a daemon of your own within ONE command. In it the
-  whole suite is green (node 2575, python 909; python takes about 190 s of its 300 s
+  whole suite is green (node 2651, python 940; python takes about 195 s of its 300 s
   limit): a test that fails in it is a finding. If a command fails on the
   sandbox, do not work around it: say so.
 - A test that passes or fails by a few microseconds tells nothing by its count of reruns:

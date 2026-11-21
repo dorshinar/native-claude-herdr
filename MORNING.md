@@ -425,7 +425,7 @@ fixed with a test that fails without the fix (node tests 264 → 520, python 19 
 Eleven reviewers again, on the merged second-pass fixes; about 170 findings with what the
 fixers met on the way, fixed as before (a test that fails without the fix). One of them
 broke 531 single lines of the code in a copy to see which the tests would not notice: 167
-then, 126 of those caught since (node tests 520 → 2362, python 129 → 854). The fourth pass
+then, 126 of those caught since (node tests 520 → 2651, python 129 → 940 by now). The fourth pass
 (88 findings), the fifth (about 60), the sixth (about 70), the seventh and the eighth
 are done, fixed the same way; the ninth is under way.
 

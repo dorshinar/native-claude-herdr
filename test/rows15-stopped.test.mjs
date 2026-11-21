@@ -295,3 +295,19 @@ test('a message that came back from a failed send, and then from the log as not 
   }
   t.diagnostic('both endings');
 });
+
+test('…and ↑ in the empty box of that next pane brings the words back', async t => {
+  const lines = recorded();
+  const uuid = waitingIn(lines);
+  farSide();
+  const { v } = await realPane();
+  t.after(() => v.session.close());
+  applyLines(
+    v.session.state,
+    [...lines, ...stopLines(uuid).map(line => JSON.stringify(line))].join('\n')
+  );
+  v.session.state.returned = []; // (read as the past: transport.js `run`)
+  assert.equal(v.composer.text(), '');
+  assert.equal(v.composer.earlier()[0], WORDS);
+  assert.equal(v.composer.recalled(WORDS), WORDS, 'as words, as they were sent');
+});

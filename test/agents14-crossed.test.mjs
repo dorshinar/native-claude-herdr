@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
-import { native, shown, standIn, standIns } from './stubs/agents.mjs';
+import { native, pane, shown, standIn, standIns } from './stubs/agents.mjs';
 import { world } from './stubs/core.mjs';
 
 const { Agent, forgetAll } = await import('../mod/agent.js');
@@ -257,6 +257,52 @@ test('8A1: two panes of one conversation in one tab, crossed: a press in one tel
   assert.equal(world.count('hc kill'), 0);
 });
 
+test('8A1: a pane that knows its name is not taken from its copy by one that goes by the tab alone', async () => {
+  const at = world.open(null, 1, {
+    blocks: [native(1, { slot: SLOT }), native(2, { slot: SLOT })],
+  });
+  const right = world.panes()[1].pane;
+  // The left pane's copy has its pane, and a press tells it so before it has learned
+  // its tab.
+  const inLeft = copyOf();
+  await world.advance(8000);
+  assert.equal(inLeft.agent.paneId, at.pane);
+  inLeft.view.keyboard = { paneId: at.pane };
+  const held = inLeft.agent.at;
+  const inRight = copyOf(at.tab);
+  await world.advance(30000);
+  assert.equal(inRight.agent.paneId, right);
+  assert.equal(inLeft.agent.at, held, 'never let go of');
+  assert.equal(world.count('hc kill'), 0);
+});
+
+test('8A1: two copies of one pane that both know its name (a second window) share it, as before', async () => {
+  const at = world.open(null, 1, { blocks: [native(1, { slot: SLOT })] });
+  const one = copyOf(at.tab);
+  const two = copyOf(at.tab);
+  for (const copy of [one, two]) copy.view.keyboard = { paneId: at.pane };
+  await world.advance(10000);
+  const held = [one.agent.at, two.agent.at];
+  assert.deepEqual(
+    held.map(h => h?.pane),
+    [at.pane, at.pane]
+  );
+  await world.advance(60000);
+  assert.equal(one.agent.at, held[0], 'neither takes it from the other');
+  assert.equal(two.agent.at, held[1]);
+  assert.equal(standIns(at).length, 1);
+});
+
+test('8A1: a pane known by its tab does not go by a name that is a pane of another tab', async () => {
+  const mine = pane(null, 1);
+  const other = world.open(null, 2);
+  mine.view.keyboard = { paneId: other.pane };
+  await world.advance(30000);
+  assert.equal(mine.agent.paneId, mine.pane);
+  assert.equal(standIns(mine).length, 1);
+  assert.equal(standIns(other).length, 0);
+});
+
 test('8A1: a name a press gave that is no pane of this conversation in any layout is not gone by: the copy keeps a pane', async () => {
   const { right, inLeft } = await sideBySide();
   const gets = world.count('doc.get');
@@ -270,6 +316,15 @@ test('8A1: a name a press gave that is no pane of this conversation in any layou
     world.count('doc.get') - gets <= 3,
     `${world.count('doc.get') - gets} reads`
   );
+});
+
+test("8A1: nor is a name that is another conversation's pane", async () => {
+  const { right, inLeft } = await sideBySide();
+  const other = world.open(null, 7, { blocks: [native(7, { slot: 'another' })] });
+  inLeft.view.keyboard = { paneId: other.pane };
+  await world.advance(60000);
+  assert.equal(inLeft.agent.paneId, right.pane);
+  assert.equal(world.count('hc kill'), 0);
 });
 
 test('8A1: the keyboard is handed on by the copy of the pane the stand-in stands for, not taken into the other pane', async () => {

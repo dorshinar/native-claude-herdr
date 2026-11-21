@@ -8,6 +8,32 @@ items by their ids (`2S1`, `2R4`, …); each entry gives the place (line numbers
 few commits old: find the code by its content), the consequence, and the fix the reviewer
 proposed. Judge the fix; where it is too narrow or wrong, do the right thing and say so.
 
+## Since 2026-11-21: every command runs in an OS sandbox (read this before the rest)
+
+The machine's managed settings put every Bash command of a Claude Code session in an OS
+sandbox. For a fixer that changes the following, and where the sections below say
+otherwise, this section wins:
+
+- **No sandbox app and no live Claude Code session of your own.** A process started in
+  one command is in that command's own pid namespace and network: it is not there for
+  the next command and cannot be reached from it. So the section "Your sandbox" below
+  does not apply: your worktree has no `.sandbox-env`, you start no app, no X display,
+  no `claude`. Work by tests. What can only be judged live (how a line reads on screen,
+  a real Claude Code's answer) you name in your report, and the main session looks at
+  it after the merge, in the one sandbox app that runs outside the OS sandbox.
+- A daemon or a server of a test: started, used and ended within ONE command, as the
+  python tests do.
+- You write only in your worktree and in a folder of your own under `/tmp`
+  (`/tmp/mc-NAME/`). The OS sandbox would let a command write in more places (other
+  worktrees, `~/.cache`): do not. NEVER write under `~/.local/state/my-claude` (the
+  person's live panes run the helper from there), `~/.claude`, `~/.config`.
+- No ssh, no push, no `git worktree` commands. A command that fails on the sandbox is
+  not worked around: note it and go on.
+- No loop that waits on a process, and no `pgrep` in a waiting loop (it matches its own
+  command line and never ends: seen 2026-11-21).
+- The whole suite is green in the sandbox (python takes 145 to 180 s of its 300 s
+  limit): yours ends green too.
+
 ## Your sandbox (already running, yours alone)
 
 `tools/sandbox.sh` and `tools/x` read `.sandbox-env` in your worktree: your own app home,

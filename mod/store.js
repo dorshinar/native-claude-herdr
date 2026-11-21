@@ -57,8 +57,11 @@ export function createState() {
       state: 'starting', // starting | idle | running | requires_action | exited | stopped
       status: null, // requesting | compacting | null
       since: 0, // when the current turn started (ms)
-      next: false, // a turn ended with a message typed ahead behind it that has not begun yet
-      own: null, // the message (uuid) the pane began this run for on its own word; Claude Code has said nothing of it yet
+      // What the pane presumes of this run until Claude Code speaks of it: 'queue' (a turn
+      // ended with a message typed ahead behind it, which has not begun yet), or the uuid
+      // of the message the pane began the run for on its own word. Any word of Claude
+      // Code's takes it: `started`, `running`, the turn's end.
+      presumed: null,
       tokens: 0, // output tokens of the turn so far
       thinkingTokens: 0,
       retry: null, // { attempt, max, delayMs, error }
@@ -650,8 +653,7 @@ function begin(state, at) {
 
 function end(state) {
   const run = state.run;
-  run.next = false;
-  run.own = null;
+  run.presumed = null;
   run.since = 0;
   run.status = null;
   run.streaming = false;
@@ -1368,8 +1370,7 @@ function lifecycle(state, d, at) {
   if (d.state === 'queued') {
     if (q) q.state = 'queued';
   } else if (d.state === 'started') {
-    state.run.next = false;
-    state.run.own = null;
+    state.run.presumed = null;
     if (q) placeUser(state, { uuid, text: q.text, images: q.images, at });
     // A turn nobody typed: a scheduled prompt (CronCreate, a missed-tasks notice) or the
     // wakeup of a /loop. Claude Code then says the prompt again under the same uuid, as
@@ -1380,14 +1381,15 @@ function lifecycle(state, d, at) {
   } else if (NOT_SENT.includes(d.state)) {
     // (With a row for one that waited: `undelivered`.)
     const stood = undelivered(state, uuid, d.state, false, at);
-    // Nothing is under way where it was the last of what stood behind a turn that has
-    // ended (`next`), or of what the pane began a run for on its own word (`own`: the
-    // message being sent, and those typed behind it): that run is none of Claude Code's,
-    // and the pane said "working" until a later turn's end. (A turn of Claude Code's own
-    // that began as the message went, a wake-up's, goes on: its `running` took `own`.)
-    const rests = stood && (state.run.next || state.run.own);
-    const onItsWay = state.byId.get(`user:${state.run.own}`)?.delivery === 'sending';
-    if (rests && !state.queue.length && !onItsWay) {
+    // Nothing is under way where it was the last of what the pane presumed this run for
+    // (`presumed`): what stood behind a turn that has ended, or the message the pane
+    // began a run for on its own word and those typed behind it. That run is none of
+    // Claude Code's, and the pane said "working" until a later turn's end. (A turn
+    // Claude Code named goes on, a wake-up's that began as the message went among them:
+    // its `running` took the presumption.)
+    const presumed = state.run.presumed;
+    const onItsWay = presumed !== BEHIND && state.byId.get(`user:${presumed}`)?.delivery === 'sending';
+    if (stood && presumed && !state.queue.length && !onItsWay) {
       end(state);
       if (state.run.state !== 'requires_action') state.run.state = 'idle';
     }
@@ -1401,6 +1403,8 @@ function lifecycle(state, d, at) {
 }
 
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
+// `run.presumed` where the run is presumed for what waits behind a turn that ended.
+const BEHIND = 'queue';
 
 function system(state, d, at) {
   const s = state.session;
@@ -1456,7 +1460,7 @@ function system(state, d, at) {
       if (d.state === 'idle') end(state);
       else if (d.state === 'running') {
         begin(state, at);
-        run.own = null;
+        run.presumed = null;
       }
       return;
     }
@@ -2198,7 +2202,7 @@ function result(state, d, at) {
   // and wrote "finished" a second later, under the turn that had begun).
   if (state.queue.length) {
     begin(state, at);
-    state.run.next = true;
+    state.run.presumed = BEHIND;
     return;
   }
   if (state.run.state !== 'requires_action') state.run.state = 'idle';
@@ -2463,11 +2467,7 @@ function fromPane(state, d, at) {
       at,
     };
     sentAgain(state, entry);
-    const busy =
-      state.run.since ||
-      state.run.state === 'running' ||
-      state.run.state === 'requires_action';
-    if (busy) state.queue.push(entry);
+    if (isBusy(state)) state.queue.push(entry);
     else {
       const row = add(state, {
         id: `user:${d.uuid}`,
@@ -2481,7 +2481,7 @@ function fromPane(state, d, at) {
       });
       shownCut(state, row, at);
       begin(state, at);
-      state.run.own = d.uuid;
+      state.run.presumed = d.uuid;
     }
     return;
   }

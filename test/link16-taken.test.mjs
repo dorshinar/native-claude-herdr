@@ -120,3 +120,43 @@ test('a daemon that says it is ending is still waited for, and what comes after 
   assert.deepEqual([ran(), s.link, s.error], [['run'], 'live', null]);
   s.close();
 });
+
+test('the two answers are counted apart: the seconds a daemon took to end are not taken from the one that starts after it (9T6)', async () => {
+  // Three seconds of "stopping", then the whole of what a start is given: four askings
+  // that say "no daemon", and the fifth finds it. (Counted as one, the terminal was
+  // ended at the second "no daemon", with the daemon starting inside.)
+  const said = [
+    OVER_THE_LAST,
+    OVER_THE_LAST,
+    OVER_THE_LAST,
+    NONE,
+    NONE,
+    NONE,
+    NONE,
+    ALIVE,
+  ];
+  const { far, s, cx, ran, asked } = taken(
+    n => said[Math.min(n, said.length - 1)]
+  );
+  await settled();
+  assert.notEqual(await seconds(s, cx, 12, () => far.tails.length >= 1), null);
+  assert.deepEqual([ran(), s.link, s.error], [['run'], 'live', null]);
+  assert.ok(asked() >= said.length, `asked ${asked()} times`);
+  s.close();
+});
+
+test('…nor the other way round: "no daemon" for some seconds, and the one that then ends is waited for its own time (9T6)', async () => {
+  const said = [
+    NONE,
+    NONE,
+    NONE,
+    NONE,
+    ...Array.from({ length: 6 }, () => OVER_THE_LAST),
+    ALIVE,
+  ];
+  const { far, s, cx, ran } = taken(n => said[Math.min(n, said.length - 1)]);
+  await settled();
+  assert.notEqual(await seconds(s, cx, 14, () => far.tails.length >= 1), null);
+  assert.deepEqual([ran(), s.link, s.error], [['run'], 'live', null]);
+  s.close();
+});

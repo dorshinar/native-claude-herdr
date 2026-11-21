@@ -268,3 +268,23 @@ test('the mark: a cursor at the end of what came back stays there when the next 
   givenBack('third typed', 'three');
   assert.equal(c.text().slice(c.input.selected_range().start), 'since');
 });
+
+test('the mark: it is asked of the text the box holds now, not of the one it last reported (9T4)', async t => {
+  const { v, cx, c, givenBack } = await box(t);
+  types(v, cx, 'typed since');
+  givenBack('first typed', 'one');
+  assert.equal(c.cameEnd, 'first typed'.length);
+  // The box holds other words by now and has not said so yet (the kit reports a change
+  // a moment after it): the mark is of words that are gone, and nothing goes by it.
+  c.input.text = 'other words the box has not reported';
+  givenBack('second typed', 'two');
+  assert.equal(
+    c.text(),
+    'second typed\nother words the box has not reported'
+  );
+  assert.equal(c.cameEnd, 'second typed'.length);
+  // …also where the stale mark would fall on a line's end of the new words.
+  c.input.text = 'twelve chars\nand a second line';
+  givenBack('third typed', 'three');
+  assert.equal(c.text(), 'third typed\ntwelve chars\nand a second line');
+});

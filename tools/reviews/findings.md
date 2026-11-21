@@ -2302,3 +2302,5 @@ Without effect: m03 m54 m59 c03 c28 c62 c88 t09 t49 s01 s09 s11 p15 g05 g09 i01;
 - Without effect: t21 (`cutLoose`'s `!r.uuid` guards nothing reachable: the store gives back by name only); h02 through `frame`; `startedWith`'s `typeof beside === 'object'`; g26 where the copy holds no pane. Not got to: p02 (timing only); the python breaks of the older files.
 - Seen and left for pass 12's pane lens: a hand-made kept entry `{uuid, text: '!make test'}` (no `files`, not `drafted`) lands in the next pane's box as `[Pasted text #1 +1 lines]`. No build writes such an entry.
 
+
+# Pass 12 (2026-11-21; base 48210f3: what pass 11's reviewers saw; `tools/reviews/pass12.md`; HEAD when it began: 0b2218c)

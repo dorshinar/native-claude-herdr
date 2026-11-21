@@ -212,6 +212,12 @@ class ResumeOfTheSlotsOwnConversation(unittest.TestCase):
         self.assertTrue(d.handle({"op": "restart", "resume": other, "reason": "resume"})["ok"])
         self.assertEqual((cut_of(d), d.opts.get("at"), claude.poll() is None, d.session_id), ((other, None, False), None, False, other))
 
+    def test_asked_for_as_a_copy_it_is_a_fork_by_another_name(self):
+        d = self.went_back("d13d1e")
+        claude = d.started[-1]
+        self.assertTrue(d.handle({"op": "restart", "resume": self.sid, "fork": True, "reason": "fork"})["ok"])
+        self.assertEqual((cut_of(d), d.opts.get("fork"), claude.poll() is None, len(d.started)), ((self.sid, "a1", True), True, False, 3))
+
 
 class AShellThatLeavesChildren(unittest.TestCase):
     """8D4: a "!" line was waited for until its output closed, and at its time limit only

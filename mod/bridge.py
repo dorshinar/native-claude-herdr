@@ -6130,9 +6130,9 @@ class Daemon:
             # was dropped with no word, and a copy that had not begun was left for its
             # original. While its Claude Code runs nothing is done; where none runs it
             # is started as /restart starts it, with the cut and the copy as the slot
-            # keeps them.
+            # keeps them. (Asked for as a copy, `fork`, it is /fork by another name.)
             if isinstance(resume, str) and resume == self.session_id:
-                if self.proc and self.proc.poll() is None:
+                if not cmd.get("fork") and self.proc and self.proc.poll() is None:
                     return {"ok": True, "meta": self.meta()}
                 resume = True
             # Looked up before anything ends: a name that is no conversation would end

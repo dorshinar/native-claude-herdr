@@ -2746,10 +2746,12 @@ class ACopyThatHasNotBegun(unittest.TestCase):
         transcript("sess-other", d.cwd, [said_by("user", "u1", None)])
         d.handle({"op": "restart", "resume": "sess-other", "reason": "resume"})
         self.assertEqual((flag(d.started[-1].argv, "--resume"), "--fork-session" in d.started[-1].argv, d.opts.get("fork")), ("sess-other", False, None))
-        # Picked from /resume, the conversation it was made from is that one itself.
+        # Picked from /resume, the conversation it was made from is the one the slot has:
+        # nothing is changed, and it stays the copy (8D1; it was started as its original
+        # here, and the next message went into the conversation /fork was to keep).
         d = self.copy("p3f6")
         d.handle({"op": "restart", "resume": "sess-p3f6", "reason": "resume"})
-        self.assertEqual((flag(d.started[-1].argv, "--resume"), "--fork-session" in d.started[-1].argv), ("sess-p3f6", False))
+        self.assertEqual((flag(d.started[-1].argv, "--resume"), "--fork-session" in d.started[-1].argv, d.opts.get("fork")), ("sess-p3f6", True, True))
 
     def test_a_slot_whose_copy_has_not_begun_does_not_hold_the_conversation_it_copies(self):
         with Served("p3f7") as d:

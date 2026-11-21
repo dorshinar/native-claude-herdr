@@ -139,7 +139,7 @@ permission classifier: for Dor), 8P3 (needs a live measurement on his link), and
 (`grep '^\[ \] 8' tools/reviews/findings.md`). Since the 21st every Bash command of
 the session runs in an OS sandbox (the machine's managed settings): the repo, the
 worktrees and (to be taken out again: 8S1) `~/.local/state/my-claude` were added to
-what may be written, the whole suite is green in it (node 2829, python 977), fixers
+what may be written, the whole suite is green in it (node 2849, python 977), fixers
 work by tests alone (`tools/reviews/fixer.md`, its first section), live looks are the
 main session's, and the backup's push is Dor's to run (`tools/backup.sh`: ssh). Pass 9
 is done (`tools/reviews/pass9.md`, base `8bcac11`): eleven lenses, two narrow highs

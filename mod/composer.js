@@ -97,6 +97,8 @@ function notListed(names) {
 // as it was typed (main.js `say`: "/rename new name"), and no words for Claude: such a
 // text with no file (commands.js `saidHere`). `m`: { text, images, files }.
 const attached = m => Boolean(m.images?.length || m.files?.length);
+// Whether words come back with a file of their own: said as a list of them, or as yes or no.
+const withFile = files => Boolean(Array.isArray(files) ? files.length : files);
 const commandSaid = m => !attached(m) && saidHere(m.text);
 const FOLDERS = 1000; // the folders one listing of a folder brings; with that many it may hold more
 const FOLDERS_MS = 60000; // how long such a listing is believed
@@ -159,7 +161,7 @@ export class Composer {
     this.files = []; // attached: { id, path, name, picture, show, there: Promise, error }
     this.pastes = new Map(); // texts folded out of the box when they were pasted, by the number in their token: those whose token the box holds (`pastesNow`)
     this.pasteSeq = 0; // the last such number, and no smaller than any "[Pasted text #N …]" the box has shown
-    this.counted = null; // the text the box's pastes were last counted for, where that is not the last text it reported (`typed`): the kept draft at a start, the text without Enter's line break (`submitText`)
+    this.counted = null; // the text the box's pastes were last counted for, where that is not the last text it reported (`typed`): the text without Enter's line break (`submitText`)
     this.fresh = new Set(); // the numbers the pane itself just folded or put back: their tokens come with the box's next text
     this.limbo = null; // the pastes the person's last change took out of the box, for an undo of it: { removed, pastes, at }
     this.deadSaid = null; // the text Enter was last held back for: a token in it has no paste behind it
@@ -209,21 +211,14 @@ export class Composer {
       this.pastes = new Map();
     }
     this.pasteSeq = Math.max(0, ...this.pastes.keys());
-    // (The kept draft is what the pastes are counted for: `pastesNow`.)
-    this.counted = draft;
     const was = draft;
     // Messages that were on their way when the pane before this one closed (`keepUnsent`):
-    // their words are the draft again, above what was typed since.
-    const left = this.leftUnsent();
-    if (left.length) {
-      this.numberPast(left.map(m => m.text));
-      draft = [...left.map(m => this.asMessage(m.text, m.was, Boolean(m.files?.length))), draft]
-        .filter(Boolean)
-        .join('\n');
-    }
+    // their words are the draft again, above what was typed since (as `above` puts them
+    // there: the field is made below, with the text that makes).
     // A kept paste whose token the kept draft does not hold is no paste of this box (the
     // two files are written at different moments): it goes, here and from its file.
-    draft = this.pastesNow(draft, false);
+    const left = this.leftUnsent();
+    draft = this.withAbove(left, draft).text;
     if (left.length || draft !== was) this.keeps.draft.set(draft);
     if (left.length) this.keeps.sending.remove();
     this.input = TextareaState.new({
@@ -321,11 +316,7 @@ export class Composer {
       // The box is empty, and so has no pastes of its own (a paste goes with its token:
       // `pastesNow`): the kept ones are the box's, behind the kept draft's tokens. What
       // the box folds next is numbered past them, and they are kept again at once.
-      for (const [n, whole] of pasted) {
-        this.pastes.set(n, whole);
-        this.fresh.add(n);
-      }
-      this.setText(found.draft, cx);
+      this.above([{ text: found.draft, pastes: pasted }], cx);
     }
     if (!left.length) return;
     left.forEach((message, i) => this.keepUnsent(`late-${i}`, message));
@@ -345,17 +336,8 @@ export class Composer {
     const left = this.aside;
     if (!left) return;
     this.aside = null;
-    const had = this.text();
-    this.numberPast(left.map(m => m.text));
-    this.setText(
-      [...left.map(m => this.asMessage(m.text, m.was, Boolean(m.files?.length))), had]
-        .filter(Boolean)
-        .join('\n'),
-      cx
-    );
-    // The draft at once, then out of the other file: never in neither.
-    this.draftDirty = true;
-    this.saveDraft();
+    // The draft at once (`above`), then out of the other file: never in neither.
+    this.above(left, cx);
     left.forEach((_, i) => this.keepUnsent(`late-${i}`, null));
     this.takeLeft(left, cx);
   }
@@ -489,7 +471,11 @@ export class Composer {
   // Where such a token is the same as one of the box's own, the box's own takes a new
   // number: which of two is the paste is told by where each stands (the box's own in
   // what the change left as it was, or, just folded, in what the change put in).
-  pastesNow(now, own) {
+  // `kept`: the pane put words above the box's own text and left that as it was
+  // (`withAbove`): the last `kept` characters of `now` are that text, and what stayed is
+  // known. No change is read then: that is for a text nobody can say it of (the
+  // person's keys, a text put in the box's place).
+  pastesNow(now, own, kept = null) {
     const before = this.counted ?? this.typed[1];
     const limbo = this.limbo;
     const fresh = this.fresh;
@@ -499,7 +485,8 @@ export class Composer {
     const tokens = pasteTokens(now);
     // (No paste and no token: every plain key.)
     if (!this.pastes.size && !tokens.length) return now;
-    const front = changedSpan(before, now);
+    const told = kept !== null;
+    const front = told ? { head: 0, tail: kept } : changedSpan(before, now);
     const { removed, inserted } = front;
     // Whether a token stands wholly in what the change left as it was. The change is read
     // from both ends: what was put in or taken out often begins as the text after it does
@@ -508,7 +495,7 @@ export class Composer {
     // then deleted. One of the box's own stays when either reading leaves it whole; one
     // that came with the change (`came`) is whole in neither, or in one only: where the
     // same token stands in the box already, as words, one reading has it for the old one.
-    const readings = [front, changedSpan(before, now, true)];
+    const readings = told ? [front] : [front, changedSpan(before, now, true)];
     const whole = t => r => t.end <= r.head || t.at >= now.length - r.tail;
     const stays = t => readings.some(whole(t));
     const came = t => !readings.every(whole(t));
@@ -652,24 +639,78 @@ export class Composer {
     this.place(held, cx, shifted(text, held, cursor));
   }
 
-  // Words that come back into the box by themselves (a message a Stop gave back, one
-  // that was not sent, a card's answer that did not get through) go above what the box
-  // holds, on lines of their own. That may be a draft the person is typing in at this
-  // very moment: the cursor stays where it is in those words of his (set with none, it
-  // went to the text's end, and the next key with it). In an empty box: at the end.
-  putAbove(text, cx) {
+  // Words that left the box and come back into it by themselves go above what the box
+  // holds, on lines of their own. This is the one way in, for all of them: messages
+  // that were on their way when a pane closed (`init`, `takeAside`), a message that was
+  // not sent (`submitText`), the answer to a card that did not get through (`giveBack`),
+  // a message a Stop gave back (`takeReturned`). `items`, in the order they were typed:
+  //   text    the words as they went out
+  //   was     …as the box showed them, where that is known (`asMessage`)
+  //   files   they come back with a file of their own (`asMessage`): a list, or yes or no
+  //   pastes  `text` is the box's own text as it stood, tokens and all (`taken`), and
+  //           these are the pastes behind its tokens (`restored`)
+  // What the box holds may be a draft the person is typing in at this very moment: the
+  // cursor, or what is selected, stays where it is in those words of his (set with none,
+  // the cursor went to the text's end, and the next key with it). In an empty box: at
+  // the end. And the kept draft at once, not at the clock's next second: nothing else
+  // holds the words from here on.
+  above(items, cx) {
     const had = this.text();
-    if (!had) return this.setText(text, cx);
-    const at = Math.min(this.input.selected_range()?.start ?? had.length, had.length);
-    this.setText(`${text}\n${had}`, cx, text.length + 1 + at);
+    const range = this.input.selected_range();
+    const { text, moved } = this.withAbove(items, had);
+    if (text !== had) {
+      const at = place => moved(Math.min(place ?? had.length, had.length));
+      this.place(text, cx, { start: at(range?.start), end: at(range?.end) });
+    }
+    this.saveDraft();
   }
 
-  // The box's text and cursor, set: no count of the pastes (its callers have made it).
+  // `had` with those words above it, and the box's pastes counted for that text: what
+  // `above` puts in the box (and `init` makes the field with, where there is none yet).
+  // The words are a message again, or as they stood (`asMessage`, `restored`); the
+  // pane's folds are numbered past every token in sight, so that none reads as a
+  // fold's. `had` itself is not touched, so nothing is found out by reading a change:
+  // its pastes stay, and a token above it is one the pane just made, or words
+  // (`pastesNow`, told how much was kept).
+  // Answers the text, and where a place in `had` is in it (`moved`).
+  withAbove(items, had) {
+    this.numberPast([...items.map(m => m.text), had]);
+    const lines = items.map(m =>
+      m.pastes ? this.restored(m.text, m.pastes) : this.asMessage(m.text, m.was, withFile(m.files))
+    );
+    const now = [...lines, had].filter(Boolean).join('\n');
+    const text = this.pastesNow(now, false, had.length);
+    const by = now.length - had.length;
+    return { text, moved: at => shifted(now, text, by + at) };
+  }
+
+  // Words that were taken out of the box as they stood (`taken`), on their way back:
+  // what was pasted into them is a paste of the box again, behind its token (which
+  // comes with the box's next text: `fresh`). Where the box has given that number to
+  // another paste meanwhile, this one takes the next, and its token says so: a paste
+  // that came back under a number in use was dropped, and its token was words.
+  restored(text, pastes) {
+    let back = text;
+    for (const [n, whole] of pastes) {
+      let as = n;
+      if (this.pastes.has(n)) {
+        this.pasteSeq += 1;
+        as = this.pasteSeq;
+        back = back.replace(tokenOf(n, whole), () => tokenOf(as, whole));
+      }
+      this.pastes.set(as, whole);
+      this.fresh.add(as);
+    }
+    return back;
+  }
+
+  // The box's text and cursor (or what is selected: { start, end }), set: no count of
+  // the pastes (its callers have made it).
   place(text, cx, cursor) {
     this.typed = [text, text];
     this.input.set_value(text);
     const at = cursor ?? text.length;
-    this.input.set_selected_range({ start: at, end: at });
+    this.input.set_selected_range(typeof at === 'number' ? { start: at, end: at } : at);
     this.changed(cx);
   }
 
@@ -1575,12 +1616,8 @@ export class Composer {
       if (text.trim()) this.wentAs(text, true);
     } catch (e) {
       this.files = [...files, ...this.files];
-      this.numberPast([text]);
-      const back = this.asMessage(text, typed, files.length > 0);
-      this.putAbove(back, cx);
-      // The draft at once, not at the clock's next second: nothing else holds the words.
-      this.draftDirty = true;
-      this.saveDraft();
+      // (A message again, above what was typed since: `above`.)
+      this.above([{ text, was: typed, files }], cx);
       this.error = `Not sent: ${e?.message ?? e}`;
     }
     this.keepUnsent(kept, null);
@@ -1615,17 +1652,9 @@ export class Composer {
 
   // Words that were taken out of the box are in it again (the answer to a card that took
   // them did not get through): as they stood, a folded paste behind its token, above
-  // what was typed since. The kept draft at once: nothing else holds them.
+  // what was typed since (`above`).
   giveBack({ text, pastes }, cx) {
-    // (A paste folded since has a later number: `clearText` leaves the count as it is.)
-    for (const [n, whole] of pastes) {
-      if (this.pastes.has(n)) continue;
-      this.pastes.set(n, whole);
-      this.fresh.add(n); // (its token comes with the text below, and it is kept with it)
-    }
-    this.putAbove(text, cx);
-    this.draftDirty = true;
-    this.saveDraft();
+    this.above([{ text, pastes }], cx);
   }
 
   // A queued message that was cancelled comes back to the box. Asked when the log
@@ -1647,8 +1676,6 @@ export class Composer {
     const commands = back.filter(commandSaid);
     const words = back.filter(r => r.text && !commands.includes(r));
     const texts = words.map(r => r.text);
-    // (As they go into the box: `asMessage`.)
-    const shown = words.map(r => [r.text, attached(r)]);
     // Given back because the daemon died without a word: Claude Code may have carried
     // the message out before it ended. Waking the conversation shows what it did, and the
     // line that says so stays while the message is in the box: woken or not, sending it
@@ -1661,14 +1688,9 @@ export class Composer {
           this.reattach({ there: img.path, picture: true, show: img.local ?? null });
         for (const there of r.files ?? []) this.reattach({ there, picture: false });
       }
-      if (texts.length) {
-        this.numberPast(texts);
-        // (Above what the box holds now, not at the frame that asked: `drawing`.)
-        this.putAbove(shown.map(([text, files]) => this.asMessage(text, null, files)).join('\n'), cx);
-        // The kept draft at once, not at the clock's next second: the log gives them
-        // back once, and nothing else holds the words from here on.
-        this.saveDraft();
-      }
+      // (Above what the box holds now, not at the frame that asked: `drawing`. The log
+      // gives them back once: `above` keeps the draft at once.)
+      if (texts.length) this.above(words.map(r => ({ text: r.text, files: attached(r) })), cx);
       // What is said of them, each line for as long as what it speaks of is in the box.
       const notes = [];
       // A command: into the box where that is empty, as it was typed. Any other is where

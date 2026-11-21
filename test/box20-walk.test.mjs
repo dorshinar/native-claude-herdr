@@ -103,7 +103,6 @@ async function walk(seed, busy, steps, reloads) {
   let made = 0;
   const dropped = new Set(); // messages the person took out of the box or changed there
   const inBox = () => [...box().matchAll(/m(\d+) words/g)].map(m => m[1]);
-  const lastFailed = { uuid: null };
   const frame = () => {
     const said = texts(cur.cx.frame(cur.v));
     return said;
@@ -142,7 +141,6 @@ async function walk(seed, busy, steps, reloads) {
       call.done = true;
       const t = truth.get(call.cmd.uuid);
       const ok = t.arrived && rand() < 0.5;
-      if (!ok) lastFailed.uuid = call.cmd.uuid;
       trace.push(
         `${ok ? 'ok' : 'none'}(m${t.k}${t.arrived ? '' : ', never arrived'})`
       );
@@ -276,8 +274,11 @@ async function walk(seed, busy, steps, reloads) {
     if (started && times && !dropped.has(String(k)))
       flags.push(`copy: m${k} was started and its copy stands in the box`);
   }
-  const last = lastFailed.uuid ? cur.v.session.sent.get(lastFailed.uuid) : null;
-  if (/^Not sent/.test(c.error ?? '') && last?.log === 'shown')
+  // The box's red line is about a send that got no answer (the last of those the log
+  // had not shown by then): false where the ledger says of every such message that it
+  // arrived.
+  const none = [...cur.v.session.sent.values()].filter(m => m.answer === 'none');
+  if (/^Not sent/.test(c.error ?? '') && none.every(m => m.log === 'shown'))
     flags.push('red: "Not sent" over a message the ledger says arrived');
   if (
     said.includes('Not sent') &&
@@ -294,7 +295,7 @@ async function walk(seed, busy, steps, reloads) {
   return { flags, trace: trace.join(' '), box: text };
 }
 
-const N = Number(process.env.BOX20_WALKS ?? 40);
+const N = Number(process.env.BOX20_WALKS ?? 150);
 const FROM = Number(process.env.BOX20_FROM ?? 1);
 
 test(`the walk: ${N * 2} random orders, nothing lost, nothing under a name the log gave back, nothing twice, no copy left`, async () => {

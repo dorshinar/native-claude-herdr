@@ -1064,16 +1064,26 @@ export class Session extends Deadlines {
       if (says === out.log) continue;
       out.log = says;
       moved = true;
+      // (Given back, and a box holds its words already (the pane before left them
+      // there, or its send got no answer): the row that says "Not sent" above that box
+      // goes, as it does where the words land: `inBox`. Read as the past, the log gives
+      // nothing back to a box, and nobody else would take the row.)
+      if (back && out.box === true) takenBack(s, out.uuid);
     }
     if (moved) this.told();
   }
 
   // What is kept beside the draft for the pane after this one: a message of the box
   // still on its way (its words are nowhere else), and one whose send got no answer
-  // and whose words the box holds again (kept for its name: `drafted`).
+  // and whose words the box holds again (kept for its name: `drafted`). That one also
+  // where the log shows it arrived, for as long as its copy stands in the box: the
+  // pane after would have the copy with no name (it stayed there under a message that
+  // had started, and a Stop's give-back landed the words a second time).
   unsettled() {
-    return [...this.sent.values()].filter(
-      m => !m.log && ((m.answer === 'waiting' && m.box === false) || (m.answer === 'none' && m.box === true))
+    return [...this.sent.values()].filter(m =>
+      m.box === true
+        ? m.answer === 'none' && (!m.log || m.log === 'shown')
+        : !m.log && m.answer === 'waiting' && m.box === false
     );
   }
 
@@ -2081,10 +2091,11 @@ export class Session extends Deadlines {
   // A message a pane before this one left on its way, or with no answer (composer.js
   // `takeLeft`): nobody knows whether it arrived. Its words are in this pane's box, and
   // sent again as they stand they are the same message (`sendsAs`), until the log
-  // speaks of it.
-  found({ uuid, text, images, files, attached }) {
+  // speaks of it. `line`: it was a "!" line; `shown`: the log had shown it by the time
+  // that pane closed, and what stands in the box is its copy.
+  found({ uuid, text, images, files, attached, line = false, shown = false }) {
     if (!uuid || this.sent.has(uuid)) return;
-    this.enter({ uuid, text, images, files, attached, answer: 'none', box: true });
+    this.enter({ uuid, text, images, files, attached, line, answer: 'none', box: true, log: shown ? 'shown' : null });
     this.settle(true);
     this.told();
   }
@@ -2231,6 +2242,8 @@ export class Session extends Deadlines {
   line(text) {
     const uuid = this.sendsAs({ text });
     const entry = this.sent.get(uuid) ?? this.enter({ uuid, text, line: true });
+    // (Also one a pane before left, kept by a build that did not keep that: `found`.)
+    entry.line = true;
     entry.box = null;
     const run = async () => {
       entry.answer = 'waiting';
@@ -2280,7 +2293,10 @@ export class Session extends Deadlines {
     } catch (e) {
       entry.why = String(e?.message ?? e);
       entry.answer = 'none';
-      this.told();
+      // (Not one a box sent: that box says next what becomes of the words, back in it
+      // or not, and the file is written then (composer.js `toClaude`). Written here, it
+      // lost the message for the moment between: in neither file.)
+      if (entry.box !== false) this.told();
       throw e;
     }
     entry.answer = 'had';

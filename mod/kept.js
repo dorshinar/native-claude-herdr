@@ -60,6 +60,7 @@ const reading = new Set(); // the reads on their way: { since, work, end, over }
 const writing = new Map(); // key → the write on its way: { work, since }
 const unwritten = new Set(); // keys whose write was out for LOST_MS and let go of: written again when the clock looks (`kept.look`)
 const held = new Map(); // slot → how many panes that started have it now (`opened`, `leaving`)
+const sendings = new Map(); // slot → who has a message on its way there: { boxes, left, said } (`sendingOf`)
 let swept = false; // the files nobody uses any more were looked for (`sweep`)
 let leftAt = 0; // when what calls left behind was last looked for (`sweepLeft`)
 let own = false; // the mod's folder was made the person's own, or that is asked (`ownOnly`)
@@ -84,7 +85,7 @@ export function keptAnew(on = true) {
   swept = false;
   leftAt = 0;
   own = false;
-  for (const all of [values, disk, taken, reading, read, writing, unwritten, held]) all.clear();
+  for (const all of [values, disk, taken, reading, read, writing, unwritten, held, sendings]) all.clear();
 }
 
 // A read or a write that has been out for LOST_MS is over: nothing waits for it.
@@ -564,6 +565,61 @@ const entry = key => ({
     save(key);
   },
 });
+// A message on its way, for all the panes of one conversation. `sending:<slot>` is one
+// file, and each pane wrote it whole from what it alone held: of two panes with a
+// message out the file had the second's only, and the first's answer took the file away
+// under the second (the mod saved then: the message was gone, words and name). So it has
+// one writer: what every pane of the conversation that runs holds out, and what a pane
+// that closed held then (in no other place until a pane that starts takes it).
+// `box`: { entries(): what it holds out, as the file has them; closed(); knows(m):
+// whether an entry of the file is one of its own }.
+export function sendingOf(slot) {
+  const file = entry(`sending:${slot}`);
+  let all = sendings.get(slot);
+  if (!all) sendings.set(slot, (all = { boxes: new Set(), left: [], said: undefined }));
+  // (A pane that closed says no more: what it held is kept as it stood.)
+  const running = () => {
+    for (const box of [...all.boxes]) {
+      if (!box.closed()) continue;
+      all.boxes.delete(box);
+      all.left.push(...box.entries());
+    }
+    return [...all.boxes];
+  };
+  return {
+    join(box) {
+      if (on()) all.boxes.add(box);
+    },
+    // Written whole, and only where it changed (`anyway`: the file may hold what a
+    // pane of before wrote).
+    write(anyway = false) {
+      if (!on()) return;
+      const boxes = running();
+      const seen = new Set();
+      const held = [...all.left, ...boxes.flatMap(box => box.entries())].filter(m => {
+        const key = m.uuid ?? JSON.stringify(m);
+        return !seen.has(key) && Boolean(seen.add(key));
+      });
+      const said = held.length ? JSON.stringify(held) : null;
+      if (said === all.said && !anyway) return;
+      all.said = said;
+      if (said) file.set(said);
+      else file.remove();
+    },
+    // Of what the file held when a pane starts (`found`: its entries), what is that
+    // pane's to take: nothing a pane that runs holds. What a closed pane left is the
+    // taker's from here on.
+    take(found) {
+      const boxes = running();
+      all.left = [];
+      if (!found.length && all.said === undefined) all.said = null;
+      // (One kept for its name alone, `drafted`, is known to every pane whose draft
+      // holds its words: the draft is the conversation's too, one for all its panes.)
+      return found.filter(m => m.drafted || !boxes.some(box => box.knows(m)));
+    },
+  };
+}
+
 export const kept = {
   of: slot =>
     Object.fromEntries(KINDS.map(kind => [kind, entry(`${kind}:${slot}`)])),

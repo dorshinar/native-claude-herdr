@@ -184,10 +184,15 @@ test('two panes of the conversation after the reload: both have the words once, 
   await two.v.composer.submit(two.cx, { person: true });
   await two.cx.settle();
   assert.equal(users(far).at(-1).uuid, first);
-  assert.deepEqual(keptIn(st), []);
+  // (11R3: the file is all the panes'. The first still has the copy under its name.)
+  assert.deepEqual(
+    keptIn(st).map(m => [m.uuid, m.drafted]),
+    [[first, true]]
+  );
   shown(one.v, one.cx, first, 'deploy it once');
   await moment(one.cx);
   assert.equal(one.v.composer.text(), '');
+  assert.deepEqual(keptIn(st), []);
 });
 
 test('a "!" line that got no answer: the next pane has it in the box and runs it under the name it had', async t => {
@@ -306,8 +311,15 @@ test('the log shows the message while the box holds its words and more: the box 
   shown(v, cx, first, 'deploy it once');
   await moment(cx);
   assert.equal(v.composer.text(), 'deploy it once\nand tell me when');
-  assert.deepEqual(keptIn(st), [], 'the next pane would say of a message the log shows that it may not have arrived');
+  // (11C1: kept on, marked as shown, while the box holds the words: the next pane has
+  // them under their name, says no line of a message that arrived, and a Stop's
+  // give-back does not land them a second time.)
+  assert.deepEqual(
+    keptIn(st).map(m => [m.uuid, m.drafted, m.shown]),
+    [[first, true, true]]
+  );
   const next = await reload();
+  assert.equal(next.c.text(), 'deploy it once\nand tell me when');
   assert.equal(next.v.session.unsent, null);
   assert.equal(next.v.error ?? null, null);
 });

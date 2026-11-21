@@ -68,7 +68,7 @@ import {
   stepHistory,
   unnamed,
 } from './input.js';
-import { autoOff, cutOut, isBusy, modelInUse, shownMode } from './store.js';
+import { autoOff, cutOut, isBusy, modelInUse, notSent, shownMode } from './store.js';
 import { ansiRuns } from './tools.js';
 import { upload } from './transport.js';
 import { MOD, SIZE, alpha, focusSoon, icon } from './ui.js';
@@ -1770,8 +1770,12 @@ export class Composer {
     const u = this.session.unsent;
     if (!u) return;
     const s = this.session.state;
-    if (!s.byId.has(`user:${u.uuid}`) && !s.queue.some(q => q.uuid === u.uuid)) return;
+    const row = s.byId.get(`user:${u.uuid}`);
+    if (!row && !s.queue.some(q => q.uuid === u.uuid)) return;
     this.session.unsent = null;
+    // A row that says "Not sent" shows no arrival: the log gives that message back as
+    // well, above the copy, and the copy's going took both out of the box.
+    if (row && notSent(row)) return;
     // (Its words, written out: one that came back as a message's token, `asMessage`.)
     if (this.said() !== u.text) return;
     cx.timer.after(0, cx => {

@@ -136,7 +136,8 @@ test('a message Claude Code took is not given back by a late word', () => {
   assert.deepEqual(state.returned, []);
 });
 
-test('a message that waited behind a turn and is taken back by a Stop: given back, no row, as before', () => {
+// (It left no row; since 7R7 it leaves one that says so: test/rows15-stopped.test.mjs.)
+test('a message that waited behind a turn and is taken back by a Stop: given back, with a row that says so', () => {
   const state = atRest();
   said(state, 'u1', 'first');
   said(state, 'u2', 'second');
@@ -146,7 +147,7 @@ test('a message that waited behind a turn and is taken back by a Stop: given bac
     state.returned.map(r => [r.text, r.reason]),
     [['second', 'cancelled']]
   );
-  assert.equal(state.byId.has('user:u2'), false);
+  assert.equal(state.byId.get('user:u2')?.delivery, 'cancelled');
   assert.equal(isBusy(state), true, 'the turn it waited behind goes on');
 });
 

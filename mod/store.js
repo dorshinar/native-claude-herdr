@@ -1375,7 +1375,8 @@ function lifecycle(state, d, at) {
     if (d.wakeup_source) note(state, at, 'info', wokeUp(d.wakeup_source), 'scheduled');
     begin(state, at);
   } else if (NOT_SENT.includes(d.state)) {
-    const stood = undelivered(state, uuid, d.state);
+    // (With a row for one that waited: `undelivered`.)
+    const stood = undelivered(state, uuid, d.state, false, at);
     // Nothing is under way where it was all that stood behind a turn that has ended; or
     // where it was being sent, and the turn the pane began for it on its own word
     // (`fromPane`) is none of Claude Code's: the pane said "working" until a later turn's
@@ -1881,9 +1882,11 @@ export const notSent = row => NOT_SENT.includes(row.delivery);
 // message goes back to the box it was typed in (`giveBack`), once; a row it has says how
 // it went from here on (`reason`: one of NOT_SENT).
 // `maybeRan`: nobody saw whether Claude Code took it after all (see `gone`).
-// `rowAt`: one that waited leaves a row too, of that time (`gone`: the box that takes it
-// may be gone before anyone sees it there). With none it leaves no row: after a Stop the
-// pane that sent it has it in its box at once.
+// `rowAt`: one that waited leaves a row too, of that time: the box that takes it may be
+// gone before anyone sees it there, and a pane that reads this log later is given
+// nothing for its box. (After a Stop it left none: the pane that sent it has it in its
+// box at once. A mod loaded again between the Stop and the reading of Claude Code's word
+// of it read that word as the past, and the words were in no place at all.)
 // Answers where it stood: 'waiting', 'sending', or null for a message that is not here
 // to give back (Claude Code took it, or it was given back before).
 function undelivered(state, uuid, reason, maybeRan = false, rowAt = null) {

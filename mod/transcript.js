@@ -933,6 +933,7 @@ export function userBubble(v, row, { pending, queued } = {}) {
       : notSent(row)
         ? 'Not sent'
         : null;
+  const unsent = note === 'Not sent';
   return h_flex()
     .id(`${v.key}-user-${row.uuid ?? row.id}`)
     .w_full()
@@ -998,12 +999,16 @@ export function userBubble(v, row, { pending, queued } = {}) {
             div()
               .pr(4)
               .text_size(SIZE.tiny)
-              .text_color(row.delivery === 'discarded' ? t.dim : t.bad)
+              // In the colour of what went wrong where Claude Code would not have it or
+              // the send failed (main.js: `failed`); what a Stop took back, or Claude
+              // Code's end, is said quietly.
+              .text_color(row.delivery === 'refused' || row.failed ? t.bad : t.dim)
               .child(note)
           )
         )
-        // Quiet until pointed at: copy the message, or go back to before it.
-        .when(!note && Boolean(row.uuid) && Boolean(row.text) && !row.bash, el =>
+        // Quiet until pointed at: copy the message, or go back to before it. One that
+        // was not sent can be copied: its row may be the one place that has its words.
+        .when((!note || unsent) && Boolean(row.uuid) && Boolean(row.text) && !row.bash, el =>
           el.child(
             h_flex()
               .pr(2)
@@ -1017,10 +1022,12 @@ export function userBubble(v, row, { pending, queued } = {}) {
                   (_e, cx) => tell(cx, cx => v.copy(`u:${row.id}`, row.text, cx))
                 )
               )
-              .child(
-                quoteAction(v, `${v.key}-uquote-${row.id}`, 'Quote this message', () => row.text, tell)
+              .when(!unsent, a =>
+                a.child(
+                  quoteAction(v, `${v.key}-uquote-${row.id}`, 'Quote this message', () => row.text, tell)
+                )
               )
-              .when(!row.slash, a =>
+              .when(!row.slash && !unsent, a =>
                 a.child(
                   bubbleAction(
                     v,

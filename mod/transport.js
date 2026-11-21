@@ -24,6 +24,7 @@ const READ_AGAIN_MS = 6000; // (the read of a log's start: megabytes; one waits 
 const OTHER_MS = 1000; // …and how long an answer that may be the worse of the two waits for the other
 const PLACING_MS = 60000; // what the pane's helper is given to be found on a machine, or put there (`bridgePath`)
 const HC_AGAIN_MS = 5000; // `hc run` with no answer: looked at again after this long (see `launch`)
+const STOPPING_TRIES = 8; // a daemon that says it is stopping: how often the slot is asked again, a second apart, before the start fails with STILL_ENDING (see `launch`)
 const UNHELD_TRIES = 4; // a terminal's name taken while the slot says no daemon holds it: how often the slot is asked again, a second apart, before that terminal is ended (see `launch`)
 // What one asking of a start is given on the far side, which is told so (`ensure
 // --within`) and takes all its waits out of it (bridge.py `Waits`): whichever way it
@@ -1389,7 +1390,7 @@ export class Session extends Deadlines {
       let unheld = 0;
       for (let status = await this.status(); ; status = await this.status()) {
         if (status.alive && status.meta?.stopping) {
-          if ((ending += 1) > 8) throw new Error(STILL_ENDING);
+          if ((ending += 1) > STOPPING_TRIES) throw new Error(STILL_ENDING);
         } else if (status.alive === false) {
           if ((unheld += 1) > UNHELD_TRIES) break;
         } else return;

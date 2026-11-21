@@ -7019,7 +7019,11 @@ def cmd_ensure(slot, args):
             at_work = (bool(left) and not rests(left)) or wrote_lately(slot)
             if not at_work:
                 try:
-                    heard(slot, {"op": "status"}, 30)
+                    # (Twenty seconds, not thirty: with the ten before and the wait for
+                    # its end below, the answer took the sixty the pane gives the whole
+                    # call, and never arrived: "still ending" was never said, and every
+                    # try told the daemon to end again.)
+                    heard(slot, {"op": "status"}, 20)
                     at_work = True
                 except Silent:
                     pass

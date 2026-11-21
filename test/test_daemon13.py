@@ -5,7 +5,9 @@ import base64
 import hashlib
 import json
 import os
+import re
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -408,6 +410,42 @@ class ARefusalAtADaemonStartedForTheCommand(unittest.TestCase):
         plain, claude = tb.running("d13d3d")
         self.assertFalse(plain.handle({"op": "restart", "resume": "no-such-conversation", "reason": "resume"})["ok"])
         self.assertEqual((plain.stopping, claude.poll()), (False, None))
+
+
+class ADaemonTakenForHungIsAnsweredInTime(unittest.TestCase):
+    """8R2: where a daemon is taken for hung, `ensure` waits three times before it says
+    that the daemon is still ending: for an answer, for an answer once more, for its
+    end. They added up to the sixty seconds the pane gives the whole call, so the answer
+    never arrived: every try told the daemon to end again and waited a minute, and
+    "Claude Code is still ending here…" was never said."""
+
+    def test_its_waits_end_well_before_the_pane_stops_waiting(self):
+        slot, pid = "d13r2a", 4242
+        left = {"state": "idle", "session_id": "S", "pid": pid, "file": os.path.abspath(bridge.__file__)}
+        os.makedirs(bridge.slot_dir(slot), exist_ok=True)
+        bridge.write_json(os.path.join(bridge.slot_dir(slot), "meta.json"), left)
+        waited, signals = [], []
+
+        def talk(_slot, cmd, timeout=130):
+            waited.append(timeout)  # (it holds the slot and answers nothing)
+            raise socket.timeout("timed out")
+
+        with mock.patch.object(bridge, "daemon_pid", lambda _slot: pid), mock.patch.object(bridge, "talk", talk), \
+                mock.patch.object(bridge, "is_daemon", lambda number, _slot: number == pid), mock.patch.object(bridge, "is_stopped", lambda number: False), \
+                mock.patch.object(bridge, "wrote_lately", lambda *a, **k: False), \
+                mock.patch.object(bridge.time, "sleep", waited.append), \
+                mock.patch.object(bridge.os, "kill", lambda number, sig: signals.append((number, sig))):
+            reply = tb.said(bridge.cmd_ensure, slot, {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")})
+        # (It ignores the signal too: said as still ending.)
+        self.assertEqual((reply, signals), ({"started": False, "ending": True, "meta": left}, [(pid, signal.SIGTERM)]))
+        # What the pane gives the call (transport.js `ensure`), read from the pane's own
+        # code: the two numbers cannot drift apart again.
+        with open(os.path.join(tb.MOD, "transport.js"), encoding="utf-8") as f:
+            given = re.findall(r"bridgeJson\(this\.machine, args, (\d+)\), \d+, 'starting the conversation'\)", f.read())
+        self.assertEqual(len(given), 1, given)
+        # (Five seconds for python to start there and for the answer's way back.)
+        self.assertEqual(len(waited) > 3, True)
+        self.assertLessEqual(sum(waited), int(given[0]) / 1000 - 5, waited[:3])
 
 
 if __name__ == "__main__":

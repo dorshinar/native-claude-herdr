@@ -229,7 +229,7 @@ test('in the pane itself the entry ends when the log shows the message', async t
   assert.deepEqual(keptIn(st), []);
 });
 
-test('a message that was still on its way when the pane closed is found once, as before: the pane that took it keeps nothing', async t => {
+test('a message that was still on its way when the pane closed: the pane that took it keeps its name on, for the pane after (10H1)', async t => {
   const st = storage();
   t.after(() => st.end());
   globalThis.__disk.files.set(`${appHome()}/mods/my-claude/send.py`, 'pass');
@@ -240,7 +240,10 @@ test('a message that was still on its way when the pane closed is found once, as
   assert.equal(one.v.composer.text(), 'ship it');
   assert.equal(one.v.session.unsent?.uuid, 'u-flight');
   assert.match(one.v.error, BACK);
-  assert.deepEqual(keptIn(st), []);
+  assert.deepEqual(
+    keptIn(st).map(m => [m.uuid, m.drafted]),
+    [['u-flight', true]]
+  );
 });
 
 // The kept files answered after the pane had started without them (composer.js `late`).

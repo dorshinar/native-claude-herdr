@@ -119,12 +119,12 @@ async function waiting(t) {
 test('the session holds what the log gave back, by uuid; `unsent` is not written from outside', async t => {
   const { v, cx, uuid, text } = await waiting(t);
   logged(v, cx, 'c', lifecycle(uuid, 'cancelled'));
-  assert.equal(v.session.came.get(uuid).text, text);
+  assert.equal(v.session.sent.get(uuid).text, text);
   assert.throws(() => {
     v.session.unsent = { uuid: 'u-x', text: 'x', images: [], files: [] };
   }, TypeError);
   // Armed with it in either order, it is never unsent: one rule, where `unsent` is read.
-  v.session.arm({ uuid, text, images: [], files: [] });
+  v.session.found({ uuid, text, images: [], files: [] });
   assert.equal(v.session.unsent, null);
   assert.notEqual(v.session.sendsAs({ text, images: [], files: [] }), uuid);
 });
@@ -138,15 +138,15 @@ test('a send with no answer that the log then shows: the session says so once, a
     images: [],
     files: [],
   };
-  v.session.arm(message);
-  assert.equal(v.session.cameThrough(), null, 'the log does not show it yet');
-  assert.equal(v.session.unsent, message);
+  v.session.found(message);
+  assert.deepEqual(v.session.gotThrough(), [], 'the log does not show it yet');
+  assert.equal(v.session.unsent.uuid, message.uuid);
   c.setText('did this arrive?', cx);
   logged(v, cx, 'u', { type: 'user', ...message });
   cx.elapse(0);
   assert.equal(c.text(), '');
   assert.equal(v.session.unsent, null);
-  assert.equal(v.session.cameThrough(), null, 'once');
+  assert.deepEqual(v.session.gotThrough(), [], 'once');
 });
 
 test('a send with no answer whose row then says "Not sent" has not arrived: the session answers none', async t => {
@@ -160,13 +160,13 @@ test('a send with no answer whose row then says "Not sent" has not arrived: the 
     images: [],
     files: [],
   };
-  s.arm(message);
+  s.found(message);
   const feed = (d, k) =>
     apply(s.state, { s: (s.state.seq ?? 0) + 1, t: 1000, k, d });
   feed({ type: 'user', ...message }, 'u');
   feed(lifecycle('u-refused', 'refused'), 'c');
   assert.equal(s.state.byId.get('user:u-refused')?.delivery, 'refused');
-  assert.equal(s.cameThrough(), null);
+  assert.deepEqual(s.gotThrough(), []);
   // (Answered once: it is unsent no longer either way.)
   assert.equal(s.unsent, null);
 });

@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, realPane } from './stubs/pane.mjs';
+import { holdClock, outgoing, realPane } from './stubs/pane.mjs';
 
 await import('../mod/main.js');
 
@@ -131,18 +131,24 @@ test('…and by its uuid where the box knows one: another failed send of the sam
     files: [],
     failed: 'the socket closed',
   });
-  s.outbox = [
+  for (const m of [
     failed('u-a', '/compact'),
     failed('u-b', '/compact'),
     failed('u-c', 'other words'),
-  ];
+  ])
+    outgoing(s, m);
   s.inBox({ uuid: 'u-b', text: '/compact' });
   assert.deepEqual(
     s.outbox.map(m => m.uuid),
     ['u-a', 'u-c']
   );
-  // With no uuid (a send that just failed from this box), by the words: each such one.
+  // Never by its words: whoever puts a message in a box has its uuid (10H1).
   s.inBox({ text: '/compact' });
+  assert.deepEqual(
+    s.outbox.map(m => m.uuid),
+    ['u-a', 'u-c']
+  );
+  s.inBox({ uuid: 'u-a' });
   assert.deepEqual(
     s.outbox.map(m => m.uuid),
     ['u-c']

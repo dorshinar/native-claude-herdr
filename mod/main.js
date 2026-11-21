@@ -375,6 +375,8 @@ export default class MyClaude extends View {
     this.session.onChange = cx => this.changed(cx);
     this.session.recorded = Boolean(p.fixture);
     this.composer = new Composer(this);
+    // (What the session's ledger holds unsettled is kept beside the draft: composer.js `keepSending`.)
+    this.session.keeper = () => this.composer.keepSending();
     this.composer.init(cx);
     this.agent = new Agent(this, cx); // the pane's place among Herdr's agents
     this.ready = true;

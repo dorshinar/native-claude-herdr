@@ -130,20 +130,16 @@ const TABLE = [
 ];
 
 // What the code did before the ledger, where that was wrong: by the row's name.
-const DIFFERS = {
-  // arm18: the file's entry lasts until the daemon's answer, whatever the log said
-  // meanwhile: the next pane says of a message the log shows that it may not have arrived.
-  'waiting / shown / out': { kept: ['flight'], next: KNOWN },
-  // 10C (its open note): …and of one the log gave back it takes the name: sent again
-  // from there the daemon answers "already have it"; the words stand twice.
-  'waiting / back / out': { kept: ['flight'], next: KNOWN },
-  'waiting / back / in': { kept: ['flight'], next: { box: 2, armed: true, line: true } },
-  // 8B4: a send that got no answer and is then given back by the log stands twice.
-  'none / back / in': { box: 2, next: { box: 2, armed: false, line: false } },
-  // arm18 (left open): a message in flight is found once: the pane after the next has
-  // the words as a plain draft.
-  twice: { kept: [], armed: false, line: false },
-};
+const DIFFERS = {};
+// What it held, and what each row is now:
+//   'waiting / shown / out'  kept ['flight'], next KNOWN (arm18: the file's entry lasted
+//     until the daemon's answer, whatever the log said: the next pane said of a message
+//     the log shows that it may not have arrived). Now nothing is kept once the log spoke.
+//   'waiting / back / out', 'waiting / back / in'  kept ['flight'], next KNOWN, in the
+//     second the words twice (10C's open note: the next pane took the name of a message
+//     the log gave back; sent again the daemon answered "already have it").
+//   'none / back / in'  the words twice in the box (8B4).
+//   two panes on  kept [], not known, no line (arm18, left open: found once).
 
 const types = (v, cx, text) => {
   v.composer.input.text = text;
@@ -180,7 +176,7 @@ async function logs(v, cx, uuid, log, text = TEXT) {
   feed(v, 'u', { type: 'user', uuid, text, images: [], files: [] });
   if (log === 'back') feed(v, 'c', lifecycle(uuid, 'cancelled'));
   // (As the loop that reads the log does after each read: transport.js `stream`.)
-  v.session.settleOutbox();
+  v.session.settle();
   v.changed(cx);
   await moment(cx);
 }

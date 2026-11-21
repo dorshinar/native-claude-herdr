@@ -56,12 +56,12 @@ test('the log gives the message back, then its send says "no answer": it is not 
   logged(v, cx, 'u', { type: 'user', uuid, ...message(AGAIN) });
   logged(v, cx, 'c', lifecycle(uuid, 'cancelled'));
   assert.equal(v.composer.text(), AGAIN);
-  assert.equal(v.session.came.has(uuid), true);
+  assert.equal(Boolean(v.session.sent.get(uuid).log?.back), true);
   // Only now the send says that it got no answer.
   fail();
   await entry.going;
   assert.equal(entry.failed, 'no answer');
-  assert.equal(v.session.armed?.uuid, uuid, 'the failed send was remembered');
+  assert.equal(v.session.sent.get(uuid).answer, 'none', 'the failed send was remembered');
   assert.equal(v.session.unsent, null);
   assert.notEqual(v.session.sendsAs(message(AGAIN)), uuid);
 });
@@ -77,7 +77,7 @@ test('the other order: "no answer" first, then the log gives it back: the memory
   // It had arrived all the same and waited behind the turn: a Stop gives it back.
   v.session.state.queue.push({ uuid, ...message(AGAIN), at: 1 });
   logged(v, cx, 'c', lifecycle(uuid, 'cancelled'));
-  assert.equal(v.session.came.has(uuid), true);
+  assert.equal(Boolean(v.session.sent.get(uuid).log?.back), true);
   assert.equal(v.session.unsent, null);
   assert.notEqual(v.session.sendsAs(message(AGAIN)), uuid);
 });

@@ -122,7 +122,9 @@ test('with a message that was on its way too, the line speaks of the message, an
     assert.equal(a.v.composer.text(), 'deploy it\nthe plan so far');
     assert.match(a.v.failed?.text ?? '', BACK);
     assert.equal(a.v.session.unsent?.uuid, 'u1');
-    assert.deepEqual(asideIn(app), []);
+    // (Nothing waits aside; the message is kept on for its name: 10H1, `drafted`.)
+    assert.deepEqual(asideIn(app), ['deploy it']);
+    assert.equal(JSON.parse(app.file(`sending-${SLOT}`))[0].drafted, true);
   } finally {
     app.over();
   }

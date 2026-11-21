@@ -202,9 +202,13 @@ test('a message on its way when the pane closes is in the box of the next pane, 
     assert.equal(next.v.composer.text(), 'remember this');
     assert.deepEqual(next.v.composer.files.map(f => f.path), ['/w/notes.txt']);
     assert.match(next.v.error, MAYBE_SENT);
-    // It is the draft now, and found only once.
+    // It is the draft now, and kept on for its name alone (10H1: the pane after this one
+    // knows the message too, until the log speaks of it or the daemon has it).
     assert.equal(kept.get('draft:t'), 'remember this');
-    assert.equal(kept.has('sending:t'), false);
+    assert.deepEqual(
+      JSON.parse(kept.get('sending:t')).map(m => [m.uuid, m.drafted]),
+      [[sent.uuid, true]]
+    );
     // Sent again from there it is the same message: a daemon that has it takes no second.
     await next.v.composer.submit(next.cx);
     await next.cx.settle();

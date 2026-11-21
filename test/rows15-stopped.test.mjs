@@ -280,7 +280,7 @@ test('a message that came back from a failed send, and then from the log as not 
     });
     const s = v.session.state;
     v.composer.setText('hello again', cx);
-    v.session.arm({ uuid: 'u9', text: 'hello again', images: [], files: [] });
+    v.session.found({ uuid: 'u9', text: 'hello again', images: [], files: [] });
     // One read of the log brings both: it had arrived and waited, and was taken back.
     said(s, 'u9', 'hello again');
     apply(s, { s: s.seq + 1, t: Date.now(), k: ending[0], d: ending[1] });

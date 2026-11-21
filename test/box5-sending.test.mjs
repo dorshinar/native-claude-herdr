@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { realPane } from './stubs/pane.mjs';
+import { outgoing, realPane } from './stubs/pane.mjs';
 import { click, ids, texts, theme } from './stubs/tree.mjs';
 
 const { apply } = await import('../mod/store.js');
@@ -284,7 +284,7 @@ test("what waits behind the turn is the session's to say: the log's queue, then 
   await sending;
   // At rest nothing waits: a message on its way opens the turn.
   const rest = await realPane();
-  rest.v.session.outbox.push({
+  outgoing(rest.v.session, {
     uuid: 'x',
     text: 'hello',
     at: Date.now(),

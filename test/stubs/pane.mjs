@@ -296,6 +296,14 @@ export function looked(v) {
 // now and then; under an OS sandbox at every run). So after the turns it is looked for
 // by the machine's clock, for up to ten seconds (`most` ms; the clock a test holds is
 // another).
+// A message on the session's ledger as one the pane sent (transport.js `Out`), made by
+// hand: on its way, or with `failed` (why) one whose send got no answer.
+export function outgoing(session, { failed = null, ...message }) {
+  const out = session.enter(message);
+  if (failed) Object.assign(out, { answer: 'none', why: failed });
+  return out;
+}
+
 const pause = globalThis.setTimeout; // (the machine's own, whatever a test puts in its place)
 export async function until(what, holds, most = 10000) {
   for (let turn = 0; turn < 300; turn += 1) {

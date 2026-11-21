@@ -694,6 +694,9 @@ export class Composer {
     if (text !== had) {
       const at = place => moved(Math.min(place ?? had.length, had.length));
       this.place(text, cx, { start: at(range?.start), end: at(range?.end) });
+      // (A paste under way lands where its key found the cursor: in the words it was
+      // typed into, not in those that came back above them.)
+      for (const mark of this.landing) Object.assign(mark, { start: at(mark.start), end: at(mark.end) });
     }
     this.saveDraft();
   }
@@ -1468,12 +1471,14 @@ export class Composer {
     }
     // A paste that is under way belongs to this message (`paste`): the Enter's own line
     // break is taken out first, the text as it is then goes once the paste landed.
+    let broke = enter;
     if (this.pasting) {
       if (enter) this.unbroken(cx);
+      broke = false;
       await this.pasting;
     }
     try {
-      const sent = await this.submitText(cx, { person });
+      const sent = await this.submitText(cx, { person, enter: broke });
       return typeof sent === 'string' ? sent : null;
     } catch (e) {
       this.error = `Not sent: ${e?.message ?? e}`;
@@ -1482,10 +1487,13 @@ export class Composer {
     }
   }
 
-  async submitText(cx, { person }) {
+  // `enter`: the box's own Enter wrote a line break, which is no part of the message.
+  // Without it (the send button, a key of the pane) the last thing typed is the
+  // person's: a line break put in with Shift+Enter went out of "foo⏎bar" as "foobar".
+  async submitText(cx, { person, enter = false }) {
     // Enter on an open "@" list completes the path and sends nothing.
     const now = this.text();
-    const before = now === this.typed[1] ? this.typed[0] : this.typed[1];
+    const before = !enter ? null : now === this.typed[1] ? this.typed[0] : this.typed[1];
     const at = enterAt(now, before);
     const token = at >= 0 ? mentionAt(before, at) : null;
     if (token) {
@@ -1498,7 +1506,7 @@ export class Composer {
         return;
       }
     }
-    let text = messageOnEnter(now, this.typed);
+    let text = enter ? messageOnEnter(now, this.typed) : now.trimEnd();
     // The Enter's own line break is no deletion: where it fell inside a token, the token
     // is whole again without it, and its paste with it (the undo of that change).
     if (text !== now) {
@@ -1595,7 +1603,7 @@ export class Composer {
       if (commandNamed(command.name)) {
         this.clear(cx);
         // (A paste folded after the name is the command's words, written out.)
-        return this.v.runLocal(command.name, commandOf(text).args, cx, { person });
+        return this.v.runLocal(command.name, commandOf(text).args, cx, { person, was: command.args });
       }
       // A command that only draws a screen in the terminal has nothing to answer with
       // here: say so, and how to get to it.
@@ -1739,9 +1747,11 @@ export class Composer {
       // (Above what the box holds now, not at the frame that asked: `drawing`. The log
       // gives them back once: `above` keeps the draft at once.)
       if (texts.length) this.above(words.map(r => ({ text: r.text, files: attached(r) })), cx);
-      // (Their "Not sent" rows go with them: store.js `takenBack`. Not one that Claude
-      // Code may have carried out after all: its row is what there is to see of that.)
-      for (const r of words) if (!r.maybeRan) takenBack(this.session.state, r.uuid);
+      // (Their "Not sent" rows go with them: store.js `takenBack`; a message of files
+      // alone too: they are attached again. Not one that Claude Code may have carried
+      // out after all: its row is what there is to see of that.)
+      for (const r of back)
+        if (!r.maybeRan && (words.includes(r) || !r.text)) takenBack(this.session.state, r.uuid);
       // What is said of them, each line for as long as what it speaks of is in the box.
       const notes = [];
       // A command: into the box where that is empty, as it was typed. Any other is where
@@ -1751,6 +1761,8 @@ export class Composer {
       if (left.length && this.empty()) {
         this.setText(left.shift(), cx);
         this.saveDraft();
+        // (In the box as it was typed: its row goes as a message's does.)
+        if (!commands[0].maybeRan) takenBack(this.session.state, commands[0].uuid);
       }
       for (const text of left) this.wentAs(text, false);
       if (left.length) {

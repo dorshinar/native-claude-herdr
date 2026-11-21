@@ -50,7 +50,7 @@ const pastes = (v, cx, words, text) => {
   types(v, cx, `${words}${text}`);
 };
 const enter = async (v, cx) => {
-  await v.composer.submit(cx, { person: true });
+  await v.composer.submit(cx, { person: true, enter: true });
   await cx.settle();
 };
 const sent = far => far.asked.filter(a => a.op === 'user').map(a => a.text);

@@ -104,6 +104,16 @@ export function resumedIn(id, listed = terminals()) {
   );
 }
 
+// What was typed behind a command's name stays in the box, to be sent next (/plan,
+// /fork, /background). As a message: words that a paste brought there and that begin as
+// a shell line or as a command of the pane stay behind a paste's token (`asMessage`).
+// Written out, the box was a shell line, and the next Enter ran a pasted log's lines.
+// `was`: the words as the box showed them (a token there: not typed so).
+function stays(v, args, was, cx) {
+  const words = args.trim();
+  if (words) v.composer.setText(v.composer.asMessage(words, was?.trim() || null), cx);
+}
+
 export const COMMANDS = [
   {
     name: 'clear',
@@ -166,8 +176,8 @@ export const COMMANDS = [
     description: 'Plan mode: Claude reads and plans, changes nothing',
     hint: '[what to plan]',
     // As "/mode plan". What was typed after it stays in the box, to send in that mode.
-    run(v, args, cx) {
-      if (args.trim()) v.composer.setText(args.trim(), cx);
+    run(v, args, cx, { was } = {}) {
+      stays(v, args, was, cx);
       return v.setMode('plan', cx);
     },
   },
@@ -332,8 +342,8 @@ export const COMMANDS = [
     hint: '[what to say there]',
     // A copy of the conversation under a new id; the one so far stays in /resume. What
     // was typed after it stays in the box, to send in the copy (as /plan keeps it).
-    run(v, args, cx) {
-      if (args.trim()) v.composer.setText(args.trim(), cx);
+    run(v, args, cx, { was } = {}) {
+      stays(v, args, was, cx);
       if (v.session.state.session.id)
         return v.startOver({ resume: true, fork: true, reason: 'fork' });
       v.error = 'The conversation has not started yet';
@@ -358,8 +368,8 @@ export const COMMANDS = [
     description: 'Let what Claude waits for go on in the background',
     hint: '[what to say next]',
     // What was typed after it stays in the box: Claude is free for it now.
-    run(v, args, cx) {
-      if (args.trim()) v.composer.setText(args.trim(), cx);
+    run(v, args, cx, { was } = {}) {
+      stays(v, args, was, cx);
       return v.toBackground(null, cx);
     },
   },

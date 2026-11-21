@@ -912,6 +912,10 @@ export class Session extends Deadlines {
     // -- what was typed here
     this.outbox = []; // messages typed here that the log has not echoed yet
     this.unsent = null; // the last message that came back "Not sent" (or "!" line, "Not run"): sent again as typed, it is the same one
+    // The uuids the log gave back to this pane's box (a Stop took the message while it
+    // waited; Claude Code dropped it): the daemon hands none of them to Claude Code any
+    // more, so none is "the same message" for a second send (`arm`, `named`).
+    this.back = new Set();
   }
 
   // A pause. Ended by the pane's clock like every deadline here: a mod has no timer
@@ -1863,8 +1867,25 @@ export class Session extends Deadlines {
       if (first === this) keep(takers, key, this);
       return first === this;
     });
+    for (const r of mine) if (r.uuid) this.back.add(r.uuid);
+    // (The last couple of hundred: a uuid is sent again within the minute or never.)
+    while (this.back.size > 200) this.back.delete(this.back.values().next().value);
+    if (this.unsent && this.back.has(this.unsent.uuid)) this.unsent = null;
     // With its words as they were sent, where they are still known here (`wholes`).
     return mine.map(r => (wholes.has(r.uuid) ? { ...r, text: wholes.get(r.uuid) } : r));
+  }
+
+  cameBack(uuid) {
+    return this.back.has(uuid);
+  }
+
+  // A send got no answer: remembered, so that the same words sent again are the same
+  // message (`named`). Not one the log has given back since it was sent: the box has
+  // its words by the log's word, and the daemon would take a second send under that
+  // uuid for one it has already, and hand nothing to Claude Code (the box emptied, the
+  // message stood as waiting for good).
+  arm(message) {
+    this.unsent = this.back.has(message.uuid) ? null : message;
   }
 
   settleOutbox() {
@@ -1990,7 +2011,8 @@ export class Session extends Deadlines {
   named(text, images, files) {
     const same = (a, b) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
     const u = this.unsent;
-    return u && u.text === text && same(u.images, images) && same(u.files, files) ? u.uuid : newUuid();
+    const again = u && !this.back.has(u.uuid) && u.text === text && same(u.images, images) && same(u.files, files);
+    return again ? u.uuid : newUuid();
   }
 
   // A "!" line from the box (`text`, with its "!"): the daemon runs it in the
@@ -2002,7 +2024,7 @@ export class Session extends Deadlines {
     try {
       await this.send({ op: 'bash', uuid, command: text.slice(1).trim() });
     } catch (e) {
-      this.unsent = { uuid, text, images: [], files: [] };
+      this.arm({ uuid, text, images: [], files: [] });
       throw e;
     }
     this.unsent = null;
@@ -2028,7 +2050,7 @@ export class Session extends Deadlines {
       );
     } catch (e) {
       entry.failed = String(e?.message ?? e);
-      this.unsent = { uuid, text, images: entry.images, files: entry.files };
+      this.arm({ uuid, text, images: entry.images, files: entry.files });
       throw e;
     }
     this.unsent = null;

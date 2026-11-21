@@ -133,7 +133,9 @@ class NotClaudesToWrite(unittest.TestCase):
             argv = d.started[-1].argv
             given = [word for word in argv if word.startswith("--settings")]
             self.assertEqual(len(given), 1, argv)
-            settings = json.loads(given[0][len("--settings="):] if "=" in given[0] else tb.flag(argv, "--settings"))
+            # (Named by a file of the slot's own since 9D2: on the command line stood the content.)
+            with open(given[0][len("--settings="):] if "=" in given[0] else tb.flag(argv, "--settings")) as f:
+                settings = json.load(f)
             rules, paths = self.denied(settings)
             self.assertEqual((rules[0], rules[-1], paths[0], paths[-1]), ("Bash(rm *)", "Edit(/%s/**)" % state, "/etc", state), args)
             self.assertEqual((settings["permissions"]["allow"], settings["sandbox"]["enabled"], settings["model"], "--debug" in argv), (["Read"], True, "x", n == 1))

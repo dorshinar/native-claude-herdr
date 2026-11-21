@@ -339,6 +339,8 @@ class ACommandWhereAMessageDoesNotGo(unittest.TestCase):
         # command, or in what it printed, was read as a file to attach, with no card.
         self.assertEqual([(m.get("client_composed"), m.get("shouldQuery")) for m in d.started[-1].got if m.get("type") == "user"],
                          [(True, False)] * 2)
+        # (9Q2) And as text no person typed: a keyword in it is not one of his.
+        self.assertEqual([m.get("text_not_typed") for m in d.started[-1].got if m.get("type") == "user"], [True, True])
 
     def test_where_the_conversation_is_held_elsewhere_it_is_told_where_and_does_not_run(self):
         d = self.a_conversation("d8v4b")

@@ -108,11 +108,24 @@ def read_json(path, default=None):
         return default
 
 
+def opened_new(path):
+    """A file of the helper's own, opened to be written from nothing, for the person
+    alone to read. What stands under the name goes first, and the file is made there
+    or not at all: a temporary file's name can be told beforehand, and opened with
+    "w" a link planted under it was followed, so the helper's words were written over
+    whatever file of the person's the link named."""
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600), "w", encoding="utf-8")
+
+
 def write_json(path, value):
     # A name of its own for each writer: two threads of a daemon save its state at the
     # same moment, and with one name between them the file came out as both.
     tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
-    with open(tmp, "w", encoding="utf-8") as f:
+    with opened_new(tmp) as f:
         json.dump(value, f)
     os.replace(tmp, path)
 
@@ -2166,29 +2179,98 @@ def kept_from_claude(settings=None):
     return out
 
 
-def with_denial(args, cwd):
+# Claude Code's own table of the flags that take the word behind them, whatever it is
+# (2.1.328, read from the program's text: the scan by which it finds `--settings` before
+# anything else is read, `eagerParseCliFlag`). (Its two other tables, of the flags that take
+# more words or may take one, pass only words that begin with no "-": none of them is
+# `--settings` or `--`, so they change nothing here. The tests hold this against all three.)
+TAKES_ONE = frozenset((
+    "--prefill --prefill-b64 --deep-link-repo --deep-link-last-fetch --deep-link-cwd-b64 --handle-uri --settings "
+    "--managed-settings --initialize-fields --setting-sources --client-data-url --watch-artifact "
+    "--watch-artifact-no-autoreact --team-name --agent-id --agent-name --agent-color --parent-session-id "
+    "--lead-verify-key --agent-type --model --agent --routine --effort --fast-mode --permission-mode "
+    "--inherit-permission-mode --proactivity --debug-file --system-prompt --system-prompt-file "
+    "--append-system-prompt --append-system-prompt-file --system-prompt-snapshot --append-subagent-system-prompt "
+    "--append-subagent-system-prompt-file --plan-mode-instructions --permission-prompt-tool --permission-prompts "
+    "--json-schema --fallback-model --advisor --agents --name -n --allowedTools --allowed-tools --disallowedTools "
+    "--disallowed-tools --tools --add-dir --mcp-config --betas --file --channels "
+    "--dangerously-load-development-channels --plugin-dir --plugin-dir-no-mcp --plugin-url "
+    "--remote-control-session-name-prefix --exec -m --sdk-url --thinking --thinking-display --max-thinking-tokens "
+    "--max-turns --max-budget-usd --task-budget --autocompact --rewind-files --resume-session-at "
+    "--resume-drops-turn --workload --output-format --input-format --teammate-mode --messaging-socket-path "
+    "--session-id --environment --pool --ref --on-branch --correlation-id --metadata --forward-home-settings "
+    "--project-config-root --attach-serve --runner-declares --session-began-as-copy"
+).split())
+
+
+def settings_named(args):
+    """Where a command line names settings, as Claude Code finds them (see TAKES_ONE):
+    the place of each `--settings=…` and of each `--settings` that has a word behind
+    it, up to a lone `--`, and not where the word is what the flag before it takes
+    (`--append-system-prompt --settings`: a prompt of that one word). Claude Code reads
+    the last of them, alone."""
+    found = []
+    n = 0
+    while n < len(args):
+        word = args[n]
+        if word == "--":
+            break
+        if word.startswith("--settings="):
+            found.append(n)
+        elif word == "--settings" and n + 1 < len(args):
+            found.append(n)
+            n += 1
+        elif word in TAKES_ONE:
+            n += 1
+        n += 1
+    return found
+
+
+def not_kept_out(what):
+    """What the pane is told where Claude Code runs without the daemon's denial."""
+    return ("%s, so Claude Code was given your settings as they are. Nothing keeps Claude Code from writing in my-claude's own "
+            "folder (%s) while that is so." % (what, STATE))
+
+
+def with_denial(args, cwd, kept_in):
     """A conversation's own arguments with `--settings` among them saying what
-    kept_from_claude says: added where the person named no settings; put into his own
-    where he did (inline, or a file: Claude Code takes one `--settings`). Settings the
-    daemon cannot read as Claude Code will are left as he gave them, alone: put aside
-    for the daemon's, his own denials would be gone."""
-    at = [n for n, word in enumerate(args) if word.startswith("--settings=") or (word == "--settings" and n + 1 < len(args))]
+    kept_from_claude says, and what the pane is to be told where they could not be
+    made to (None otherwise). Claude Code takes one `--settings`, the last (see
+    settings_named). Where the person named none, the daemon's own stands before his
+    arguments: behind them it was the word a flag of his without one took, or stood
+    past his `--`. Where he named some, the denial is put into his own and they are
+    written to the file `kept_in` (the slot's own, for him alone to read, where Claude
+    Code may not write), named in place of his: put inline, a file's whole content,
+    an `env` token or an `apiKeyHelper` in it, stood on Claude Code's command line for
+    every user of the machine to read, and in the log at every start. Settings the
+    daemon cannot read as one object are left as he gave them, alone, and that is
+    said: put aside for the daemon's, his own denials would be gone. (A file with
+    nothing in it holds none of his: the denial alone is written for it.)"""
+    at = settings_named(args)
     if not at:
-        return args + ["--settings", json.dumps(kept_from_claude())]
+        return ["--settings", json.dumps(kept_from_claude())] + args, None
     n = at[-1]
     value = args[n + 1] if args[n] == "--settings" else args[n][len("--settings="):]
+    # (Inline or a file: told apart as Claude Code tells them.)
+    inline = value.strip().startswith("{") and value.strip().endswith("}")
     try:
-        if value.lstrip().startswith("{"):
+        if inline:
             own = json.loads(value)
         else:
             with open(os.path.join(cwd, os.path.expanduser(value)), encoding="utf-8-sig") as f:
-                own = json.load(f)
+                text = f.read()
+            own = json.loads(text) if text.strip() else {}
     except (OSError, ValueError):
         own = None
     if not isinstance(own, dict):
-        return args
-    packed = json.dumps(kept_from_claude(own))
-    return args[:n] + (["--settings", packed] + args[n + 2:] if args[n] == "--settings" else ["--settings=" + packed] + args[n + 1:])
+        return args, not_kept_out("The settings given with --settings could not be read here" if inline
+                                  else "The settings file %s could not be read here" % value)
+    try:
+        with opened_new(kept_in) as f:
+            json.dump(kept_from_claude(own), f)
+    except OSError as e:
+        return args, not_kept_out("my-claude could not write its copy of your settings (%s)" % e)
+    return args[:n] + (["--settings", kept_in] + args[n + 2:] if args[n] == "--settings" else ["--settings=" + kept_in] + args[n + 1:]), None
 
 
 def pane_daemon(args):
@@ -3519,7 +3601,7 @@ class Log:
                 gen = int(g.read().strip() or 0)
         except (OSError, ValueError):
             gen = 0
-        with open(gen_path + ".tmp", "w") as g:
+        with opened_new(gen_path + ".tmp") as g:
             g.write(str(gen + 1))
         os.replace(gen_path + ".tmp", gen_path)
 
@@ -3758,6 +3840,18 @@ def signal_group(pid, sig):
         os.killpg(pid, sig)
     except OSError:
         pass
+
+
+def group_there(group):
+    """Whether a process group still has a process in it. (One that may not be told
+    anything is there all the same.)"""
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass
+    return True
 
 
 def apart(argv, cwd, env, limit, running=None):
@@ -4064,6 +4158,9 @@ class Daemon:
         self.shells = set()  # the threads that run a "!" command of the person right now
         self.shell_procs = set()  # …the shell of each
         self.shells_left = []  # (group, reader) of each "!" command whose shell is over and whose output something still holds
+        self.left_lock = threading.Lock()  # held while that list is made anew: two "!" lines may end at the same moment
+        self.undenied = None  # what the pane is told where Claude Code is started without the daemon's denial (see with_denial)
+        self.said_undenied = set()  # …and what of that it was told already
         self.listing = threading.Lock()  # held while the folder's files are listed anew after a turn (see renew_files)
         self.last_said = None  # the uuid of the conversation's last message that the log has
         # What changed about the folder since a turn last began ("moved", "dirs"): the
@@ -4249,8 +4346,8 @@ class Daemon:
                 argv += [flag, str(o[key])]
         for extra in o.get("add_dirs") or []:
             argv += ["--add-dir", extra]
-        argv += with_denial([str(a) for a in (o.get("args") or [])], self.cwd)
-        return argv
+        own, self.undenied = with_denial([str(a) for a in (o.get("args") or [])], self.cwd, os.path.join(self.dir, "settings.json"))
+        return argv + own
 
     def launch(self, argv, env):
         """Claude Code's process, in the session's folder. (The tests start a stand-in here.)"""
@@ -4372,6 +4469,10 @@ class Daemon:
             return False
         self.note("spawn", argv=argv[1:], cwd=self.cwd, resume=resume, claude=argv[0], env_from=self.env_from,
                   model=self.opts.get("model"), home=os.path.expanduser("~"))
+        if self.undenied and self.undenied not in self.said_undenied:
+            # Once for a daemon: every wake and every /clear is a start.
+            self.said_undenied.add(self.undenied)
+            self.note("error", text=self.undenied)
         self.say("starting claude%s in %s" % (" (resume %s)" % resume if resume else "", self.cwd))
         try:
             self.proc = self.launch(argv, env)
@@ -6025,9 +6126,22 @@ class Daemon:
         Started in the daemon's own group, they ended with its terminal."""
         for proc in list(self.shell_procs):
             signal_group(proc.pid, signal.SIGTERM)
-        for group, reader in self.shells_left:
+        self.tend_left()
+        with self.left_lock:
+            left = list(self.shells_left)
+        for group, reader in left:
             if reader.is_alive():
                 signal_group(group, signal.SIGTERM)
+
+    def tend_left(self):
+        """Forgets each group a "!" line left behind once nothing is in it, or nothing
+        holds the line's output any more. Looked at by the main loop, once a second:
+        what holds the output may have left the group (`!setsid server &`), and a group
+        with nobody in it gives its number back. Kept until the daemon's end, the
+        signal of that end went to whichever group of the person had the number by
+        then."""
+        with self.left_lock:
+            self.shells_left = [(group, reader) for group, reader in self.shells_left if reader.is_alive() and group_there(group)]
 
     def shell(self, cmd, command, uid, out_uuid):
         self.log.append("u", {"type": "bash", "uuid": uid, "out": out_uuid, "command": command})
@@ -6043,7 +6157,8 @@ class Daemon:
                 stderr += "\n(stopped after %ss)" % int(cmd.get("timeout") or 120)
                 code = 124
             elif left:
-                self.shells_left = [one for one in self.shells_left if one[1].is_alive()] + [left]
+                with self.left_lock:
+                    self.shells_left = [one for one in self.shells_left if one[1].is_alive()] + [left]
         except Exception as e:
             stdout, stderr, code = "", str(e), 127
         stdout = shrink(stdout, None, 30000)
@@ -6058,9 +6173,10 @@ class Daemon:
                 # Code read these as typed messages, and every word that begins with "@", in the
                 # command or in what it printed, as a file to attach: `!cat` of a foreign
                 # README put any file it named into the conversation, with no card. Seen live,
-                # 2.1.328. Its own "!" does no such reading.)
+                # 2.1.328. Its own "!" does no such reading. `text_not_typed`: nor is a word
+                # in it a keyword of the person's, as one he typed to Claude would be.)
                 msg = {"type": "user", "message": {"role": "user", "content": text}, "parent_tool_use_id": None, "uuid": mid,
-                       "shouldQuery": False, "client_composed": True}
+                       "shouldQuery": False, "client_composed": True, "text_not_typed": True}
                 if self.session_id:
                     msg["session_id"] = self.session_id
                 self.write(msg)
@@ -6082,14 +6198,19 @@ class Daemon:
         conversation twenty seconds later, at nobody's word: after /resume of a
         conversation that is not there, and on one that had gone to a terminal once the
         terminal's had quit. The pane began to read anew at this daemon's first line:
-        the conversation is read back for it, cut where the slot keeps it, as a start
-        does (nothing was shown until Claude Code started); and where it had gone to a
+        the conversation is read back for it, cut where the slot keeps it while that
+        cut holds (nothing was shown until Claude Code started); and where it had gone to a
         terminal the slot says so again, as the daemon before left it."""
         with self.starting:
             if self.spawns or self.stopping:
                 return
             if self.session_id:
-                self.replay_history(self.session_id, self.cut.at, after=self.behind())
+                # (By the cut while it holds, as whoever reads back without a start: this
+                # daemon took no start's look at it, see cut_undone. Read by a cut the
+                # file had moved past, a "!" line said after "Go back" was not shown
+                # until the next wake.)
+                path = self.transcript(self.session_id)
+                self.replay_history(self.session_id, self.read_from(path) if path else None, after=self.behind())
             if self.left.get("handed_off") == "terminal" and not self.handed_off:
                 self.handed_off = "terminal"
                 self.note("handed_off", to="terminal", session_id=self.session_id)
@@ -6650,6 +6771,7 @@ class Daemon:
                 break
             if self.adopts:
                 self.reap()
+            self.tend_left()
             self.tend_log()
             quiet = self.unread_for(time.time())
             if should_reap(quiet, self.state, self.pending, self.background, self.wakes.scheduled, self.detached_at):
@@ -6985,6 +7107,26 @@ def given_in(args):
     return json.loads(base64.b64decode(args["opts"]).decode("utf-8")) if args.get("opts") else {}
 
 
+# What names, in a conversation's environment, the program that is started as Claude Code
+# (see find_claude_in).
+NAMES_CLAUDE = ("MY_CLAUDE_BIN", "PATH")
+
+
+def own_program(opts, given):
+    """`opts` as read from a slot's state file, with what names the program started as
+    Claude Code (NAMES_CLAUDE) as the pane that asks gives it, or not at all: then
+    the shell's environment and the daemon's own say it. The slot's file is written
+    by whoever can write in the state folder, and the next start ran whatever
+    program it named, with no card. (What else the file keeps for a conversation
+    that has begun stays the conversation's: its folder, its mode, its other
+    arguments.)"""
+    kept = opts.get("env") if isinstance(opts.get("env"), dict) else {}
+    asked = given.get("env") if isinstance(given.get("env"), dict) else {}
+    env = {name: value for name, value in kept.items() if name not in NAMES_CLAUDE}
+    env.update({name: asked[name] for name in NAMES_CLAUDE if name in asked})
+    return dict(opts, env=env) if "env" in opts or env else opts
+
+
 def start_opts(old, given):
     """The options a start in a slot is given: what the slot's state file keeps (`old`)
     and what the pane that asks was opened with (`given`). The one rule for whoever
@@ -7006,7 +7148,7 @@ def start_opts(old, given):
         opts.pop("mode", None)
         if given.get("mode"):
             opts["mode"] = given["mode"]
-    return opts
+    return own_program(opts, given)
 
 
 def started_with(meta, alive, given, slot=None):
@@ -7027,7 +7169,7 @@ def started_with(meta, alive, given, slot=None):
     refused after a "!" line behind "Go back", for a cut that was no longer one. (Where
     the file is not found nothing is known of it, and the cut is said as it is kept.)"""
     meta = meta if isinstance(meta, dict) else {}
-    opts = meta["opts"] if alive and isinstance(meta.get("opts"), dict) else start_opts(meta, given)
+    opts = own_program(meta["opts"], given) if alive and isinstance(meta.get("opts"), dict) else start_opts(meta, given)
     cut = Cut.kept(opts)
     if cut.at and slot:
         path = find_transcript(meta.get("session_id"), opts.get("cwd") or meta.get("cwd"), slot_env(slot))
@@ -7327,6 +7469,12 @@ def main():
         # The pane runs tail.py's and send.py's source directly (python -c): this file is
         # too long to compile on every poll and every message. This branch is for a person
         # at a shell, and runs the same two files: there is one reader and one sender.
+        # Not from the pane's copy of this file (see CHECKED): that one is held against
+        # its name before it runs, and what stands beside it under these two names is
+        # held against nothing. The pane never asks this of it.
+        if PLACED_FILE.fullmatch(os.path.basename(__file__)):
+            print(json.dumps({"error": "%s is not run from the pane's copy of the helper: run bridge.py %s from my-claude's own folder" % (cmd, cmd)}))
+            return 2
         beside = os.path.join(os.path.dirname(os.path.abspath(__file__)), cmd + ".py")
         os.execv(sys.executable, [sys.executable, "-I", "-S", beside] + argv[1:])
     elif cmd == "status":

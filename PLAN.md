@@ -139,7 +139,7 @@ permission classifier: for Dor), 8P3 (needs a live measurement on his link), and
 (`grep '^\[ \] 8' tools/reviews/findings.md`). Since the 21st every Bash command of
 the session runs in an OS sandbox (the machine's managed settings): the repo, the
 worktrees and (to be taken out again: 8S1) `~/.local/state/my-claude` were added to
-what may be written, the whole suite is green in it (node 2743, python 955), fixers
+what may be written, the whole suite is green in it (node 2764, python 961), fixers
 work by tests alone (`tools/reviews/fixer.md`, its first section), live looks are the
 main session's, and the backup's push is Dor's to run (`tools/backup.sh`: ssh). Pass 9
 is done (`tools/reviews/pass9.md`, base `8bcac11`): eleven lenses, two narrow highs
@@ -156,7 +156,9 @@ wiped with a copy that arrived: fixed; 10Q1: the copy of his `--settings`: the c
 gone, the daemon's denial is a layer of its own, "The denial as a layer" in the
 ledger) and one structural (10H1: one ledger for a message's way out and back:
 ledger19, merged and seen live); fixers arm18, agents18 and ledger19 merged; the tests
-lens is still to come. Highs per
+lens: 223 breaks, 40 uncaught, tests19 for them (and one defect its tests found in
+`settleUnsent`, fixed). Pass 11 (`tools/reviews/pass11.md`, base `1ace53a`) is under
+way. Highs per
 pass: 8, 5, 5, 2 (+1 structural), 2 (+2), 3 (+1). The Mac's live app has the build of
 22:59 on the 19th (commit e282bf2, the eleventh install); everything since waits for
 the ninth pass's end, and before that install the new way the helper reaches a remote

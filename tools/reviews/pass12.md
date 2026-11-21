@@ -9,7 +9,7 @@
   (everything from `# Pass 11` to the end: the lenses' sections `11B`, `11D`, `11R`,
   `11C`, `11Q`, `11S`, `11A`, `11H`, `11W`, `11P`, `11T`, `11L1`, and every "Left by …"
   and "… fixed by the main session" section: link20, box20, agents20, adrift21, marks21,
-  tests22), then look for what is still wrong. Do not report an open or a declined item
+  tests22a, tests22b), then look for what is still wrong. Do not report an open or a declined item
   again unless you have a new argument (the open ones of pass 11, low, on purpose: 11P6,
   10H3, 10P3, 11H9's `shellLine`, 11R3 / 11C4's shared draft, 11C8's write order; and
   what each "Left by" section lists under "Open"); a fix that does not hold is a finding
@@ -56,7 +56,10 @@
     says its chord, `mod/composer.js` near the field's "submit"; found by a live look:
     the kit says nothing of an Enter let go under Shift) (`test/keys7-enter.test.mjs`);
     `mod/input.js` `changedSpan` as plain loops.
-  - tests22: tests only (`test/tests22-*`, `test/test_tests22.py`), and
+  - `mod/composer.js` `redKept(uuids, change)` (a cut copy and a give-back landing
+    above leave a red line that is another message's; `above`, `cutCopy`;
+    `test/main11-box.test.mjs`, `test/tests22-box.test.mjs`): reviewed by nobody.
+  - tests22a, tests22b: tests only (`test/tests22-*`, `test/test_tests22.py`), and
     `tools/reviews/mutations-pass11.tsv` (319 single breaks, which were caught and by what).
   - GONE since pass 11's reviewers looked (the ledger's older entries name them as
     history): `class Guard`, `kept_out`, `GUARD_S`, `NOT_YET_KEPT_OUT`,
@@ -72,7 +75,7 @@
   helper from there (8S1). Each command has its own pid
   namespace and its own network, and a process started in one command is not there for
   the next: start, use and end a daemon of your own within ONE command. In it the
-  whole suite is green (node 2922, python 977; python takes about 205 s of its 300 s
+  whole suite is green (node 2948, python 983; python takes about 205 s of its 300 s
   limit): a test that fails in it is a finding. If a command fails on the
   sandbox, do not work around it: say so.
 - A test that passes or fails by a few microseconds tells nothing by its count of reruns:

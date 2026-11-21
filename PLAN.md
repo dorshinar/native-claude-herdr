@@ -140,7 +140,7 @@ permission classifier: for Dor), 8P3 (needs a live measurement on his link), and
 (`grep '^\[ \] 8' tools/reviews/findings.md`). Since the 21st every Bash command of
 the session runs in an OS sandbox (the machine's managed settings): the repo, the
 worktrees and (to be taken out again: 8S1) `~/.local/state/my-claude` were added to
-what may be written, the whole suite is green in it (node 2922, python 977), fixers
+what may be written, the whole suite is green in it (node 2948, python 983), fixers
 work by tests alone (`tools/reviews/fixer.md`, its first section), live looks are the
 main session's, and the backup's push is Dor's to run (`tools/backup.sh`: ssh). Pass 9
 is done (`tools/reviews/pass9.md`, base `8bcac11`): eleven lenses, two narrow highs
@@ -158,13 +158,16 @@ gone, the daemon's denial is a layer of its own, "The denial as a layer" in the
 ledger) and one structural (10H1: one ledger for a message's way out and back:
 ledger19, merged and seen live); fixers arm18, agents18 and ledger19 merged; the tests
 lens: 223 breaks, 40 uncaught, tests19 for them (and one defect its tests found in
-`settleUnsent`, fixed). Pass 11 (`tools/reviews/pass11.md`, base `1ace53a`) is under
-way: ten lenses in, one narrow high (11B1: a message typed ahead vanished when a
+`settleUnsent`, fixed). Pass 11 (`tools/reviews/pass11.md`, base `1ace53a`) is
+done: eleven lenses in, one narrow high (11B1: a message typed ahead vanished when a
 killed daemon was woken by a send: link20), no other high; fixers link20, box20 (one
 mark for a message's copy in the box), agents20, adrift21 (a message adrift is the
 ledger's) and marks21 (`mod/boxmarks.js`: one mover for the box's places) merged;
 the wait for the settings layer's answer went (Claude Code reads its input in order)
-and Claude Code is asked at every start whether it holds the rule. Highs per
+and Claude Code is asked at every start whether it holds the rule; the tests lens:
+319 breaks, 88 uncaught, tests22a and tests22b for them (one defect their tests found:
+a cut copy took another message's red line off: `redKept`). Pass 12
+(`tools/reviews/pass12.md`, base `48210f3`) is under way. Highs per
 pass: 8, 5, 5, 2 (+1 structural), 2 (+2), 3 (+1), 1. The Mac's live app has the build of
 22:59 on the 19th (commit e282bf2, the eleventh install); everything since waits for
 a review pass that comes back clean, and before that install the new way the helper reaches a remote
@@ -179,9 +182,9 @@ a time at most** since the machine's memory guard ended one of Dor's conversatio
 itself"), and are merged into `main` one by one; every merge is looked at in the sandbox
 in a pane opened fresh; the backup is pushed by Dor (`tools/backup.sh`).
 
-1. The pass under way (`tools/reviews/pass11.md` is what its reviewers are told besides
+1. The pass under way (`tools/reviews/pass12.md` is what its reviewers are told besides
    the brief): all eleven lenses, the tests lens last and alone; record in the ledger
-   (`# Pass 11`), fix, and again (`pass12.md`), until a pass is clean. Highs per pass
+   (`# Pass 12`), fix, and again (`pass13.md`), until a pass is clean. Highs per pass
    are in the paragraph above.
 2. With the Mac reachable: `tools/mac.sh up`, the remote helper's trial (6P1, now with
    8S1's checked loading: `BOOT` / `LOAD` over a real ssh hop), 7A3's and 8A1's layout

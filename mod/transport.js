@@ -6,7 +6,7 @@ import { createHash } from 'crypto';
 import * as fs from 'fs/promises';
 import { appHome, exec, hc, readTextFile } from 'herdr';
 
-import { apply, applyLines, createState, isBusy, notSent, reset, shownMode, takenBack } from './store.js';
+import { apply, applyLines, createState, isBusy, notSent, readBack, reset, shownMode, takenBack } from './store.js';
 
 export const MOD = 'my-claude'; // the mod's name: its folder in the app's home, its panes in the app's lists
 const POLL_S = 12; // how long one tail waits there for news
@@ -991,6 +991,7 @@ export class Session extends Deadlines {
     this.snapshotAt = 0; // when the past was last read: the log's start, a piece of it
     this.heardAt = 0; // when the log last brought something (its start, a piece of it)
     this.arrivals = []; // when pieces of the log arrived: how smooth the stream is
+    this.adrift = []; // messages that waited or were being sent when the log started over under this pane, until the new log has said what it holds (`cutLoose`, `ashore`)
     this.wake = null; // while the conversation sleeps: what ends the sleep (`untilWoken`)
     this.asking = false; // a conversation that sleeps is being asked about (`lookAgain`)
     // -- the daemon
@@ -1754,10 +1755,14 @@ export class Session extends Deadlines {
           this.lastPollAt = Date.now();
           this.snapshotAt = Date.now();
           this.heardAt = Date.now();
+          // (A pane that read along and whose log starts over under it: `cutLoose`.)
+          const given = this.opening ? [] : this.cutLoose();
           reset(this.state);
           if (first.body) applyLines(this.state, first.body);
           // Messages a Stop gave back in the past were given back then: not again now.
-          this.state.returned = [];
+          // (What the log before this one gave back to a pane that read along, and no
+          // box has taken yet, is still the box's.)
+          this.state.returned = given;
           this.offset = first.header.o ?? 0;
           this.gen = first.header.g ?? null;
           // The log holds more than one answer does: `stream` reads on, in large pieces.
@@ -1768,6 +1773,7 @@ export class Session extends Deadlines {
           this.deadLog = first.header.alive === false && !unmet;
           // Until the pane is level with a daemon that lives, what it reads is the past.
           this.opening = this.behind || this.deadLog;
+          this.ashore();
           this.settle();
           this.onChange?.(cx);
           cx.notify();
@@ -1900,6 +1906,7 @@ export class Session extends Deadlines {
         this.heardAt = Date.now();
         this.arrivals.push(Date.now());
         if (this.arrivals.length > 400) this.arrivals.splice(0, 200);
+        this.ashore();
         this.settle();
         this.onChange?.(cx);
         cx.notify();
@@ -1912,6 +1919,52 @@ export class Session extends Deadlines {
       // read by a new client: the lost one may have moved this one's place on.
       if (done.again) return;
     }
+  }
+
+  // The log starts over under a pane that read along (the reader answers `rewound`: a
+  // new daemon's log in place of one that was killed or replaced, the same daemon's at
+  // rest), and what is read next is the new one from its start. What the old log still
+  // held of the person's is in no log from here on: a message that waited behind a
+  // turn, one still being sent. No word of the old daemon's end was read (that gives
+  // them back: store.js `gone`), so the store is told as for a daemon found dead
+  // (`sleepUntilWoken`) and what it gives back is kept here, each with the conversation
+  // it was sent in (`of`), until the new log has said what it holds (`ashore`). (They
+  // went with the rows: the words were nowhere but ↑, and the ledger went on saying
+  // the message arrived.) Answers what the old log had given back by its own word and
+  // no box took yet: that stays given back.
+  cutLoose() {
+    const s = this.state;
+    const given = new Set(s.returned);
+    const of = s.session.id;
+    apply(s, { k: 'b', t: Date.now(), d: { type: 'bridge_exit' } });
+    const back = s.returned.splice(0);
+    this.adrift.push(...back.filter(r => !given.has(r)).map(r => ({ ...r, of })));
+    if (this.adrift.length > 20) this.adrift.splice(0, this.adrift.length - 20);
+    return back.filter(r => given.has(r));
+  }
+
+  // What a log that started over left adrift (`cutLoose`), looked at after each read
+  // of the new log: true when something went back to the box. One the new log speaks
+  // of is that log's from here on: the conversation's file has it (Claude Code took
+  // it: in the box as well it would be sent a second time), or it was sent again. The
+  // rest waits until the new log has read its conversation back (store.js
+  // `readBack`): given back at the log's first line, a message the file has stood in
+  // the box and in the conversation. `last`: no log will say more (the pane goes to
+  // sleep on it).
+  // "May have run" is the store's word where nobody saw the old Claude Code end, and
+  // stays only where the new log could not show the message had it run: it reads back
+  // another conversation, or not all of this one, or nothing.
+  ashore(last = false) {
+    if (!this.adrift.length) return false;
+    const s = this.state;
+    const spoken = m =>
+      s.byId.has(`user:${m.uuid}`) || s.queue.some(q => q.uuid === m.uuid) || s.returned.some(r => r.uuid === m.uuid);
+    this.adrift = this.adrift.filter(m => !spoken(m));
+    const read = this.behind ? null : readBack(s);
+    if (!read && !last) return false;
+    for (const { of, ...m } of this.adrift.splice(0))
+      s.returned.push({ ...m, maybeRan: m.maybeRan && !(read?.whole && read.id === of) });
+    return true;
   }
 
   // The daemon wrote its last line: nothing follows it in this log, though its process
@@ -1992,6 +2045,11 @@ export class Session extends Deadlines {
       // What that gives back to the box is this pane's to take only if it read along
       // when it happened: one that opens on the log afterwards is not given it again.
       if (this.opening) this.state.returned = [];
+      this.onChange?.(cx);
+    }
+    // (No log is left to say what became of a message the log before it left adrift.)
+    if (this.ashore(true)) {
+      this.settle();
       this.onChange?.(cx);
     }
     // The slot's own word that the conversation is in a terminal (no daemon may have been

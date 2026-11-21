@@ -114,7 +114,7 @@ export function createState() {
     wokenBy: null, // the prompt a wake-up began with (its uuid): Claude Code says it again
     goal: null, // /goal while one is set: { condition, checks, reason }
     aside: null, // a question on the side (/btw) whose request is being tried again
-    history: { loading: false, count: 0 },
+    history: { loading: false, count: 0, of: null }, // `of`: the conversation that was read back from its file, once it was (`readBack`)
     stderr: [],
     live: new Map(), // parent tool id ("" for the main thread) → { messageId, blocks: Map(index → row) }
     blockCount: new Map(), // message id → blocks finished so far
@@ -145,6 +145,22 @@ export function reset(state) {
     state[key] = fresh[key];
   }
   state.rev += 1;
+}
+
+// What a log that started over has said so far of the conversation it goes on with, for
+// whoever holds messages of the log before it (transport.js `ashore`). null: nothing
+// yet. A daemon writes its first line, then the conversation from its file, then
+// starts Claude Code, and a reader comes between any two. Otherwise `id`: the
+// conversation that was read back (null: none was, Claude Code started without), and
+// `whole`: whether to its end as the file has it (the daemon reads the last six hundred
+// entries: `history_cut`). A message of the same conversation that a whole reading does
+// not have, Claude Code never took: a daemon ends the Claude Code the one before left
+// running before it reads the file (bridge.py `end_leftover`).
+export function readBack(state) {
+  const { history, run } = state;
+  if (history.loading) return null;
+  if (history.of) return { id: history.of, whole: !state.byId.has('history-cut') };
+  return run.spawnedAt !== undefined || run.untrusted ? { id: null, whole: false } : null;
 }
 
 // Applies a block of log text (whole lines). Returns how many lines it took.
@@ -2684,7 +2700,7 @@ function fromBridge(state, d, at) {
       state.session.id = d.session_id ?? state.session.id;
       return;
     case 'history_end':
-      state.history = { loading: false, count: state.history.count };
+      state.history = { loading: false, count: state.history.count, of: d.session_id ?? state.session.id };
       if (d.title) state.session.title = d.title;
       // The colour the session's file last named (/color).
       if (d.color) state.session.color = d.color === 'default' ? null : d.color;

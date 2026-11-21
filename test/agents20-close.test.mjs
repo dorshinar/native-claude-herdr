@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
-import { absent, native, standIns } from './stubs/agents.mjs';
+import { absent, native, pane, standIn, standIns } from './stubs/agents.mjs';
 import { ids, world } from './stubs/core.mjs';
 
 const { Agent, forgetAll } = await import('../mod/agent.js');
@@ -79,4 +79,36 @@ test('11A5: a copy that closes with its pane while its first look is out starts 
     assert.equal(world.count('hc run'), held === 'hc run' ? 1 : 0, held);
     assert.equal(standIns({ machine: null, pane: ids.pane(1) }).length, 0, held);
   }
+});
+
+// g25, g26 (tools/reviews/mutations-pass11.tsv).
+test('the app quits under a copy that holds its pane: the pane is still listed at every look, the answer is "not this pane", and its stand-in stays; a pane that closes answers yes', async () => {
+  const stays = pane(null, 1);
+  const closes = pane(null, 2);
+  await world.advance(30000);
+  assert.ok(stays.agent.paneId && closes.agent.paneId);
+  const [kept, ended] = [standIn(stays), standIn(closes)];
+  world.agents.length = 0;
+  const quit = stays.agent.close(stays.cx);
+  world.closePane(closes.pane);
+  const closed = closes.agent.close(closes.cx);
+  await world.advance(300, 20);
+  assert.deepEqual([await quit, await closed], [false, true]);
+  assert.deepEqual([kept.state, ended.state], ['live', 'gone']);
+});
+
+test('a copy that holds nothing and has nothing out answers at once: no look is waited for', async () => {
+  const at = world.open(null, 1, { blocks: [native(1, { slot: SLOT })] });
+  await world.advance(1500);
+  const copy = copyOf(at.tab);
+  copy.view.session.behind = true; // its log is being read: it has not looked
+  await world.advance(2000);
+  assert.deepEqual([copy.agent.paneId, copy.agent.address, copy.agent.busy], [null, null, false]);
+  world.closePane(at.pane);
+  world.agents.splice(world.agents.indexOf(copy.agent), 1);
+  let said;
+  void copy.agent.close(copy.cx).then(answer => (said = answer));
+  // (The clock stands: the app gives a closing pane a quarter of a second.)
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(said, false);
 });

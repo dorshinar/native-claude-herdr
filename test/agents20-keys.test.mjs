@@ -170,3 +170,49 @@ test('11A4: a copy that knows no name and has learned by its tab that the pane i
   await world.advance(8000);
   assert.equal(copy.agent.paneId, two.pane);
 });
+
+// h02, h05 (tools/reviews/mutations-pass11.tsv).
+test('11A4: what was typed under a stand-in is taken by the pane it stands for alone: not by a copy that knows its name and holds that stand-in for another pane', async () => {
+  const { left, right, inLeft, inRight } = await crossed();
+  inLeft.view.keyboard = { paneId: left.pane };
+  const [forLeft, forRight] = [standIn(left).address, standIn(right).address];
+  assert.equal(inLeft.agent.address, forRight, 'it holds the right pane\'s');
+  // (Through a frame the same answer only waits a moment: `typed` takes at once.)
+  assert.equal(inLeft.agent.keys.standsFor(forRight), null);
+  assert.equal(inLeft.agent.keys.typed(`${forRight} 1 for the right pane`, inLeft.cx), false);
+  assert.equal(inLeft.view.box, '');
+  // Its own, by the labels for its name, whatever it holds.
+  assert.equal(inLeft.agent.keys.standsFor(forLeft), left.pane);
+  assert.equal(inRight.agent.keys.standsFor(forLeft), null, 'the named pane\'s own copy answers');
+});
+
+test("a pane left out of Herdr's agents (`agent: false`) answers for no stand-in of its conversation: neither the keyboard nor what was typed there", async () => {
+  const at = world.open(null, 1, {
+    blocks: [native(1, { slot: SLOT }), native(2, { slot: SLOT, agent: false })],
+  });
+  const wanted = copyOf(at.tab);
+  await world.advance(30000);
+  assert.equal(wanted.agent.paneId, at.pane);
+  world.paneProps = { slot: SLOT };
+  const view = world.view({ tab: at.tab, slot: SLOT, agent: false });
+  world.paneProps = {};
+  const cx = world.cx();
+  const none = new Agent(view, cx);
+  world.agents.push(none);
+  await world.advance(5000);
+  assert.deepEqual([none.wanted, none.address], [false, null]);
+  const terminal = standIn(at).address;
+  jumpTo(at);
+  none.keys.frame(cx);
+  await world.advance(200, 10);
+  assert.deepEqual(focuses(), []);
+  assert.equal(view.took, 0);
+  assert.equal(none.keys.typed(`${terminal} 1 typed there`, cx), false);
+  assert.equal(view.box, '');
+  // The pane it stands for takes the keyboard.
+  wanted.agent.keys.frame(wanted.cx);
+  await world.advance(200, 10);
+  assert.deepEqual(focuses(), [['pane.focus', { pane: at.pane }]]);
+  assert.ok(wanted.view.took > 0);
+  assert.equal(view.took, 0);
+});

@@ -246,3 +246,25 @@ test('11A1: a machine that reads ready and does not answer is asked ever more ra
   await world.advance(100000, 5000);
   assert.ok(asked('doc.get', 'far') - before >= 2, 'twice in 100 s');
 });
+
+// g11 (tools/reviews/mutations-pass11.tsv).
+test('11A1: the copy that asked closes while the far machine\'s document is read: it ends nothing there; the next copy that runs does', async () => {
+  const { here, there } = await hereAndFar();
+  world.closePane(there.pane);
+  const release = world.hold('doc.get');
+  const before = asked('doc.get', 'far');
+  // (The read is out, and held.)
+  await world.advance(45000);
+  world.closePane(here.pane);
+  world.agents.splice(world.agents.indexOf(here.agent), 1);
+  void here.agent.close(here.cx);
+  release();
+  await world.advance(900, 100);
+  assert.ok(asked('doc.get', 'far') > before, 'the read came back');
+  assert.equal(kills().includes(there.terminal.address), false);
+  assert.equal(there.terminal.state, 'live');
+  // (An orphan it was: a copy that runs ends it.)
+  pane(null, 4);
+  await world.advance(60000);
+  assert.equal(there.terminal.state, 'gone');
+});

@@ -24,10 +24,20 @@ const READ_AGAIN_MS = 6000; // (the read of a log's start: megabytes; one waits 
 const OTHER_MS = 1000; // …and how long an answer that may be the worse of the two waits for the other
 const PLACING_MS = 60000; // what the pane's helper is given to be found on a machine, or put there (`bridgePath`)
 const HC_AGAIN_MS = 5000; // `hc run` with no answer: looked at again after this long (see `launch`)
+const UNHELD_TRIES = 4; // a terminal's name taken while the slot says no daemon holds it: how often the slot is asked again, a second apart, before that terminal is ended (see `launch`)
 // What one asking of a start is given on the far side, which is told so (`ensure
 // --within`) and takes all its waits out of it (bridge.py `Waits`): whichever way it
-// goes there, its answer is back before this is over.
+// goes there, its answer is given before this is over.
 const ENSURE_MS = 60000;
+// …and what the call has on top of that for its way there and back, which the far side
+// cannot know: it keeps five seconds of what it is told for python's start and the
+// answer's way, and one call over a slow link took seven. The call was given the very
+// number the far side was told: an answer given at its last moment ("still ending")
+// arrived after the app had ended the call, and every try told the daemon to end again
+// and waited a minute. The one number between the two: what the far side is told, and
+// how long the call and its deadline here are, differ by this and by nothing else.
+const ENSURE_WAY_MS = 15000;
+const ENSURE_CALL_MS = ENSURE_MS + ENSURE_WAY_MS;
 const ENDING_MS = 2000; // a daemon that is still ending: how soon the far side is asked again (`ensure`)
 const ENDING_TRIES = 3; // …and how often in all, before the pane says so
 const HANDED_MS = 1000; // a slot too busy to be told that its conversation went to a terminal: how soon it is told again (`handOff`)
@@ -92,7 +102,13 @@ const placing = Object.create(null);
 // Older copies go once they are a day old: a second app with another version of the mod
 // (a sandbox beside the real one) still runs its own until then.
 // (`uploads`, where a source is carried to, is made here too, the person's own: only a
-// daemon made it, and herdr-core makes a folder that is missing open to others.)
+// daemon made it, and herdr-core makes a folder that is missing open to others. The
+// folder itself, held open: where a link stands under that name nothing is changed, and
+// what it names keeps its mode.)
+// What is written beside a place (`new`) is a file this call makes: whatever stands under
+// the temporary name goes first, and the name is opened only as a new file. Opened as any
+// file is, a link planted there (the name is the place's and the process's number) had
+// the helper's source written over whatever file of the person's it named.
 // A copy that is there counts only while it still holds what its name promises (`ok`):
 // read and hashed at every asking, 1.3 ms for the two of them (362 KB and 18 KB). One
 // that was changed where it stands is not there, and is brought again over it: asked
@@ -113,10 +129,18 @@ const BOOT = [
   "ns=sys.argv[1].split(',')",
   "ps=[os.path.join(d,n+'.py') for n in ns]",
   "u=os.path.join(d,'uploads')",
-  'try: os.makedirs(u,mode=0o700,exist_ok=True);os.chmod(u,0o700)',
+  'try:',
+  '    os.makedirs(u,mode=0o700,exist_ok=True)',
+  '    f=os.open(u,os.O_RDONLY|os.O_NOFOLLOW|os.O_DIRECTORY)',
+  '    try: os.fchmod(f,0o700)',
+  '    finally: os.close(f)',
   'except OSError: pass',
   'w=0',
   'e=[]',
+  'def new(t):',
+  '    try: os.unlink(t)',
+  '    except OSError: pass',
+  "    return open(os.open(t,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600),'wb')",
   'def ok(p,n):',
   '    try:',
   "        with open(p,'rb') as f: return hashlib.sha256(f.read()).hexdigest()[:16]==n.split('_')[-1]",
@@ -142,7 +166,7 @@ const BOOT = [
   '        else:',
   '            os.makedirs(c,mode=0o700,exist_ok=True)',
   "            t=q+'.tmp%d'%os.getpid()",
-  "            with open(t,'wb') as f: f.write(m)",
+  "            with new(t) as f: f.write(m)",
   '            os.replace(t,q)',
   '            for o in os.listdir(c):',
   "                if o.startswith(n+'.') and o!=k and time.time()-os.path.getmtime(os.path.join(c,o))>86400: os.unlink(os.path.join(c,o))",
@@ -163,7 +187,7 @@ const BOOT = [
   '    os.chmod(d,0o700)',
   "    t=p+'.tmp%d'%os.getpid()",
   '    try:',
-  "        with open(t,'wb') as f:",
+  '        with new(t) as f:',
   '            f.write(b)',
   '            f.flush()',
   '            os.fsync(f.fileno())',
@@ -1210,7 +1234,7 @@ export class Session extends Deadlines {
       // daemon of this build's own word waits a moment for the other (`sure`).
       const ask = () =>
         this.twice(
-          () => this.guard(bridgeJson(this.machine, args, ENSURE_MS), ENSURE_MS + 6000, 'starting the conversation'),
+          () => this.guard(bridgeJson(this.machine, args, ENSURE_CALL_MS), ENSURE_CALL_MS + 6000, 'starting the conversation'),
           ENSURE_AGAIN_MS,
           'ensure',
           said => Boolean(said?.start || said?.error) || said?.stale === false
@@ -1352,14 +1376,26 @@ export class Session extends Deadlines {
       // under the name a moment before, that daemon went with the person's message in
       // its first turn.) The start fails with the reason, and whoever asked for it
       // tries again: the loop by itself, a message at the person's word.
-      let status = await this.status();
-      for (let asked = 0; status.alive && status.meta?.stopping && asked < 8; asked += 1) {
+      // "No daemon holds the slot" is of a moment too: a daemon holds it only once
+      // python has started and the helper is read, checked and compiled (a tenth of a
+      // second, seconds on a slow machine), and this question takes half as long. The
+      // name was taken by another start of this conversation a moment ago (two panes
+      // of a slot after an install, a second flight of one pane), the terminal was
+      // ended with its daemon starting inside, and another was started: with the other
+      // pane's message waiting for that daemon's socket, a turn cut. (And herdr-core
+      // removes a terminal a moment after its daemon ended.) So that answer is asked
+      // again too, for a few seconds: a daemon that starts holds the slot by then.
+      let ending = 0;
+      let unheld = 0;
+      for (let status = await this.status(); ; status = await this.status()) {
+        if (status.alive && status.meta?.stopping) {
+          if ((ending += 1) > 8) throw new Error(STILL_ENDING);
+        } else if (status.alive === false) {
+          if ((unheld += 1) > UNHELD_TRIES) break;
+        } else return;
         await this.nap(1000);
-        status = await this.status();
       }
-      if (status.alive && status.meta?.stopping) throw new Error(STILL_ENDING);
-      if (status.alive !== false) return;
-      // Or by a terminal with a dead daemon inside, as the slot says: it goes first.
+      // By a terminal with a dead daemon inside, as the slot still says: it goes first.
       await this.guard(hc(['kill', '--json', address]), 20000, 'hc kill').catch(() => null);
       await this.guard(hc(['rm', '--json', address]), 20000, 'hc rm').catch(() => null);
       result = await this.guard(hc(args), 40000, 'hc run');

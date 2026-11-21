@@ -15,7 +15,7 @@ import { holdClock, settled } from './stubs/pane.mjs';
 const { Session } = await import('../mod/transport.js');
 holdClock();
 
-test('every asking of a start is told how long the pane gives it: as long as the call itself is given', async () => {
+test('every asking of a start is told how long the pane gives it: what the call itself is given, less its way (test/link16-within.test.mjs)', async () => {
   for (const as of ['open', 'renew', 'wake', 'fresh', 'hold']) {
     const far = farSide({ bridge: { ensure: { started: false, stale: false, meta: {} } } });
     const given = [];
@@ -31,7 +31,7 @@ test('every asking of a start is told how long the pane gives it: as long as the
     const { args, timeout } = given[0];
     const within = Number(args[args.indexOf('--within') + 1]);
     assert.equal(args.filter(arg => arg === '--within').length, 1, as);
-    assert.deepEqual([within > 0, within * 1000], [true, timeout], as);
+    assert.deepEqual([within > 0, within * 1000 < timeout], [true, true], as);
     // (The stand-in for the far side keeps it beside the arguments.)
     assert.equal(far.asked.find(a => a.verb === 'ensure').within, within);
     s.close();

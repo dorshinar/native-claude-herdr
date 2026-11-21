@@ -7,7 +7,7 @@ import './stubs/register-tree.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { LOST, farSide, piece } from './stubs/far.mjs';
+import { LOST, farSide, passes, piece } from './stubs/far.mjs';
 import { context, holdClock, realPane } from './stubs/pane.mjs';
 import { texts, theme } from './stubs/tree.mjs';
 
@@ -562,7 +562,16 @@ test('the name is taken by a terminal with a dead daemon inside: it goes, and th
     bridge: { ensure: START, status: ASLEEP },
     hc: args => (args[0] === 'run' && (runs += 1) === 1 ? TAKEN : null),
   });
-  await new Session({ slot: 't', machine: 'cloudtop', cwd: '/w' }).ensure();
+  const s = new Session({ slot: 't', machine: 'cloudtop', cwd: '/w' });
+  const started = s.ensure();
+  // (Only once the slot has said so for a few seconds: a daemon that is starting says
+  // the same in its first moment, see test/link16-taken.test.mjs.)
+  for (let sec = 0; sec < 5; sec += 1) {
+    await settled();
+    passes(1000);
+    s.tick();
+  }
+  await started;
   assert.deepEqual(verbs(far), ['run', 'kill', 'rm', 'run']);
   assert.deepEqual(far.hc[1], ['kill', '--json', 'cloudtop/mc-t']);
   assert.deepEqual(far.hc[2], ['rm', '--json', 'cloudtop/mc-t']);

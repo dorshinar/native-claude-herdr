@@ -84,8 +84,12 @@ def now_ms():
     return int(time.time() * 1000)
 
 
+def slot_named(name):
+    return bool(re.fullmatch(r"[a-z0-9_-]{1,28}", name))
+
+
 def slot_dir(slot):
-    if not re.fullmatch(r"[a-z0-9_-]{1,28}", slot):
+    if not slot_named(slot):
         raise SystemExit("bad slot name")
     return os.path.join(STATE, "slots", slot)
 
@@ -2228,6 +2232,7 @@ NOT_KEPT_OUT = "Claude Code did not take " + RULE + ": %s. Your own --settings h
 NOT_YET_KEPT_OUT = ("Claude Code has not answered " + RULE + " after %d seconds, so your message went without it. Your own "
                     "--settings hold as you wrote them. A line here says so if it answers after all.")
 KEPT_OUT_AFTER_ALL = "Claude Code took " + RULE + " after all."
+STARTED_AGAIN = "Claude Code was started again while this message waited"
 GUARD_S = 10  # how long a message waits for Claude Code's answer to that rule before it goes without it (see Daemon.kept_out)
 
 
@@ -2241,6 +2246,7 @@ class Guard:
         self.layered = layered
         self.answered = threading.Event()
         self.gave_up = False  # a message waited its time and went without the answer
+        self.proc = None  # the Claude Code it was given to (start)
         if not layered:
             self.answered.set()
 
@@ -2425,7 +2431,9 @@ def tidy_state(keep):
         names = []
     for name in names:
         d = os.path.join(root, name)
-        if name == keep or daemon_pid(name):
+        # (What is no slot's name is nobody's here: a `.DS_Store` once Finder opened the
+        # folder. Asked after as a slot it ended this thread, at every daemon's start.)
+        if name == keep or not slot_named(name) or daemon_pid(name):
             continue
         try:
             newest = max(os.path.getmtime(os.path.join(d, f)) for f in os.listdir(d))
@@ -4410,9 +4418,13 @@ class Daemon:
         Claude Code it was given to (`guard`)."""
         if resp.get("subtype") != "success":
             self.unguarded(NOT_KEPT_OUT % (STATE, str(resp.get("error") or "it refused").rstrip(".")))
-        elif guard.gave_up and guard is self.guard:
-            # The red line said that it had not answered: it has now.
-            self.note("said", text=KEPT_OUT_AFTER_ALL % STATE)
+        elif guard is self.guard:
+            if guard.gave_up:
+                # The red line said that it had not answered: it has now.
+                self.note("said", text=KEPT_OUT_AFTER_ALL % STATE)
+            # (Taken: a later Claude Code that does not take it is news again. Left
+            # set, the last line standing said "took the rule" over one that had not.)
+            self.said_unguarded = False
         guard.answered.set()
 
     def unguarded(self, text):
@@ -4426,18 +4438,29 @@ class Daemon:
         """Before a message goes to Claude Code: its answer to the denial is waited for
         (a moment, at a start; it answers once it has read the conversation). A Claude
         Code that does not answer in time gets the message all the same, and the next
-        ones at once; the pane is told, and told again if the answer comes after all."""
-        guard, proc = self.guard, self.proc
+        ones at once; the pane is told, and told again if the answer comes after all.
+        Answers the Claude Code the message is for (None: whichever runs): the write
+        goes to no other (see write's `to`)."""
+        guard = self.guard
+        proc = guard.proc or self.proc
         deadline = time.time() + GUARD_S
         while not guard.gave_up and not guard.answered.wait(0.05):
-            # (A Claude Code that has ended answers nothing: the write says that it is
-            # gone, at once. Waited out, every Enter on a conversation whose settings
-            # file was gone took ten seconds to fail, under a line about no answer.)
-            if proc is None or proc.poll() is not None or proc is not self.proc:
-                return
+            # (A Claude Code that has ended answers nothing. Waited out, every Enter on
+            # a conversation whose settings file was gone took ten seconds to fail,
+            # under a line about no answer. And one that was replaced meanwhile, by a
+            # /restart or a /clear: the message was for the one before it. Left to the
+            # write, it waited for the new start and went to the new Claude Code ahead
+            # of its `initialize` and of the rule: into another conversation, unsaid.)
+            if proc is None:
+                return None
+            if proc.poll() is not None:
+                raise Shut("Claude Code is not running")
+            if proc is not self.proc:
+                raise Shut(STARTED_AGAIN)
             if time.time() >= deadline:
                 guard.gave_up = True
                 self.unguarded(NOT_YET_KEPT_OUT % (STATE, GUARD_S))
+        return proc
 
     def launch(self, argv, env):
         """Claude Code's process, in the session's folder. (The tests start a stand-in here.)"""
@@ -4563,7 +4586,7 @@ class Daemon:
         guard = self.guard = Guard(self.layered)
         self.say("starting claude%s in %s" % (" (resume %s)" % resume if resume else "", self.cwd))
         try:
-            self.proc = self.launch(argv, env)
+            guard.proc = self.proc = self.launch(argv, env)
         except Exception as e:
             self.proc = None
             self.state = "exited"
@@ -4590,18 +4613,24 @@ class Daemon:
             # it. Told here it counts while this process runs, though not for what was
             # read when it started (see vouch).
             hello["workspaceTrust"] = {"accepted": True, "directory": trusted}
-        self.control(hello, then=self.initialized)
-        if self.layered:
-            # Right behind `initialize`, before any message of the person's (kept_out).
-            self.control({"subtype": "apply_flag_settings", "settings": self.flag_layer()}, then=lambda resp: self.guarded(guard, resp), shown=False)
-        # Its settings are large: only what the pane draws with is noted.
-        self.control({"subtype": "get_settings"}, then=self.settings_read, shown=False)
-        # How full the context is, for the meter: a resumed conversation has no turn to say so yet.
-        if resume:
-            self.control({"subtype": "get_context_usage", "detail": "summary"}, then=self.context_read, shown=False)
-        elif self.ask_where:
-            self.ask_where = False
-            self.control({"subtype": "get_status"}, then=self.where_read, shown=False)
+        try:
+            self.control(hello, then=self.initialized)
+            if self.layered:
+                # Right behind `initialize`, before any message of the person's (kept_out).
+                self.control({"subtype": "apply_flag_settings", "settings": self.flag_layer()}, then=lambda resp: self.guarded(guard, resp), shown=False)
+            # Its settings are large: only what the pane draws with is noted.
+            self.control({"subtype": "get_settings"}, then=self.settings_read, shown=False)
+            # How full the context is, for the meter: a resumed conversation has no turn to say so yet.
+            if resume:
+                self.control({"subtype": "get_context_usage", "detail": "summary"}, then=self.context_read, shown=False)
+            elif self.ask_where:
+                self.ask_where = False
+                self.control({"subtype": "get_status"}, then=self.where_read, shown=False)
+        except Shut:
+            # It ended before it was asked (a launcher that fails at once): the thread
+            # that reads it says so. Raised from here it ended the daemon's own thread
+            # at its first start, with no word in the log and its pid and socket left.
+            pass
         return True
 
     def vouch(self, folder, env):
@@ -5289,18 +5318,23 @@ class Daemon:
             for e in steps:
                 put("h", e, limit=AGENT_STRING)
 
-    def write(self, obj, patience=None):
+    def write(self, obj, patience=None, to=None):
         """The one place where Claude Code is written to. It knows when there is nobody to
         write to (Shut: Claude Code is gone, or the daemon closed its input to end it),
         so that a write that crosses with an ending is not taken for a failure. One
         writer at a time; `patience` is how long this one waits for the one before it
         (Stuck after that: a Claude Code that hangs lets a large message fill its pipe,
-        and the writer of that one never comes back)."""
+        and the writer of that one never comes back). `to`: the Claude Code this is
+        for, where it is for one alone (a message that waited on it: kept_out)."""
+        if to is not None and to is not self.proc:
+            raise Shut(STARTED_AGAIN)
         # A message that arrives while Claude is being started (the history is read and
         # the shell's environment asked for first) waits for it.
         if self.state == "starting" and not self.up.is_set():
             self.up.wait(45)
         proc = self.proc
+        if to is not None and to is not proc:
+            raise Shut(STARTED_AGAIN)
         if not proc or proc.poll() is not None or proc is self.shut:
             raise Shut("Claude Code is not running")
         raw = (json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8")
@@ -5939,8 +5973,7 @@ class Daemon:
                 self.written.append(uuid)
                 del self.written[:-200]
             try:
-                self.kept_out()
-                self.write(self.user_frame(cmd))
+                self.write(self.user_frame(cmd), to=self.kept_out())
             except Exception:
                 if uuid in self.written:
                     self.written.remove(uuid)
@@ -7584,7 +7617,7 @@ def main():
         out = []
         root = os.path.join(STATE, "slots")
         try:
-            for name in sorted(os.listdir(root)):
+            for name in sorted(filter(slot_named, os.listdir(root))):
                 meta = read_json(os.path.join(root, name, "meta.json")) or {}
                 out.append({"slot": name, "alive": bool(daemon_pid(name)), "cwd": meta.get("cwd"), "state": meta.get("state"),
                             "session_id": meta.get("session_id"), "title": meta.get("title")})

@@ -975,7 +975,7 @@ class StartingOver(unittest.TestCase):
         d, claude = running("so11")
         real = d.write
 
-        def broken(obj):
+        def broken(obj, to=None):
             raise RuntimeError("Claude Code is not running")
 
         d.write = broken
@@ -2397,7 +2397,7 @@ class DaemonOps(unittest.TestCase):
         self.addCleanup(d.log.f.close)
         d.proc = FakeClaude()
         d.wrote = []
-        d.write = d.wrote.append
+        d.write = lambda obj, to=None: d.wrote.append(obj)
         d.env, d.env_from = dict(os.environ), "test"  # (not asked of the person's shell: nothing is started here)
         MADE.append(d)
         d.note_branch = lambda: None  # a look at git, off to the side

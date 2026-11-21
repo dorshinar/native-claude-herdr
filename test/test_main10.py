@@ -158,7 +158,8 @@ class HisSettingsGoAsHeGaveThem(unittest.TestCase):
         claude.end(1)
         self.assertTrue(until(lambda: not d.running()))
         began = time.time()
-        d.kept_out()
+        with self.assertRaises(bridge.Shut):
+            d.kept_out()
         self.assertLess(time.time() - began, 1)
         self.assertEqual(tb.notes(d, "error"), [])
         self.assertFalse(d.guard.gave_up)
@@ -171,13 +172,21 @@ class HisSettingsGoAsHeGaveThem(unittest.TestCase):
             d.spawn(None)
             first = d.started[-1]
             first_guard = d.guard  # (the daemon's own, of the first start)
-            waiting = threading.Thread(target=d.kept_out, daemon=True)
+            ended = []
+
+            def waits():
+                try:
+                    d.kept_out()
+                except bridge.Shut as e:
+                    ended.append(str(e))
+            waiting = threading.Thread(target=waits, daemon=True)
             waiting.start()
             time.sleep(0.1)
             began = time.time()
             d.spawn(None)
             second = d.started[-1]
             waiting.join(5)
+            self.assertEqual(ended, [bridge.STARTED_AGAIN], "its message is not for the second (11D1)")
             self.assertLess(time.time() - began, 0.3, "the wait on the first ends with it, not at its own time")
             self.assertIsNot(first, second)
             self.assertIsNot(d.guard, first_guard)

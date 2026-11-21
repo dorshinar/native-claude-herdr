@@ -2190,7 +2190,14 @@ export class Composer {
     const now = this.marks.text;
     const text = this.pastesNow(now, false);
     const at = place => shifted(now, text, moved(e, Math.min(place ?? had.length, had.length)));
+    // (The box's red line may be about another message, whose words stay in the box:
+    // it stays with them. Every change of the text takes the line off, `changed`, and
+    // this one took "Not sent" off a message that had not arrived when another's
+    // copy went.)
+    const line =
+      this.failed && this.failed.uuid !== out.uuid && this.error === this.failed.said ? this.error : null;
     this.place(text, cx, { start: at(range?.start), end: at(range?.end) });
+    if (line) this.error = line;
     this.saveDraft();
   }
 

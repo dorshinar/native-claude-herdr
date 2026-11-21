@@ -108,6 +108,11 @@ export class Handover {
     const terminal = focused()?.terminal;
     const pane = this.standsFor(terminal);
     if (!pane) return;
+    // The pane has learned that it is another than the one this copy took (two panes of
+    // one conversation: agent.js `misplaced`): the keyboard would go to that pane and be
+    // taken here, in the other. Not handed on by this copy: within a moment each has
+    // its own pane and stand-in, and the copy of the pane that is meant hands it on.
+    if (this.agent.misplaced()) return this.later(cx, MOMENT);
     const now = Date.now();
     // The pane itself has just put the stand-in in front (see from), and the command it
     // ran may act a moment later (a mod acts when it starts): not taken back before

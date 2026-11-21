@@ -72,6 +72,7 @@ import {
   machineOf,
   named,
   orphans,
+  paneAt,
   placeOf,
   stateOf,
   takesBlock,
@@ -235,6 +236,7 @@ export class Agent {
     this.absentAt = 0; // when panes that do not run are next looked for (agentabsent.js)
     this.retired = false; // not wanted, and what stood for it was ended
     this.remade = false; // this copy ended a stand-in it found, to make it anew: once (see outdated)
+    this.notOwn = null; // a name the pane took for its own that no layout has as a pane of its conversation (see own)
     this.closed = false;
     this.gone = null; // once closing: resolves true when it is the pane that closes, not the app
     // Whether the pane was opened with a slot of its own: else it is known by its tab.
@@ -323,6 +325,9 @@ export class Agent {
     // stands: what a piece of a long log ends on is the past (states.js `readToEnd`).
     if (!readToEnd(v.session)) return;
     if (now < this.retryAt) return;
+    // What the pane has learned of itself since says the pane this copy took is
+    // another's: let go of, and its own is looked for at once (see misplaced).
+    if (this.misplaced()) this.letGo();
     // The app's own word: the stand-in's block is among the panes while its terminal
     // lives. Not there (never made, ended, its machine started again, its block taken
     // out by terminal.park or by another screen's older document): made or put back.
@@ -339,7 +344,8 @@ export class Agent {
         this.looks = 0;
         this.lookAt = 0;
       }
-      if (now >= this.sweepAt) this.sweep(all);
+      if (now >= this.sweepAt && this.sweep(all))
+        return this.work(() => this.left());
       if (this.astray(all)) return this.work(() => this.settle());
     } else if (now >= this.lookAt) return this.work(() => this.attach());
     if (!this.address) return;
@@ -454,6 +460,34 @@ export class Agent {
       .map(s => ({ address: s.address, pane: named(s.machine, s.pane) }));
   }
 
+  // The pane's own name as the app has it, where the pane itself knows it: a press in
+  // it told it (keyboard.js `pressed`: a pane is told its name no other way). Not a name
+  // that no layout had as a pane of this conversation when it was looked for (locate).
+  get own() {
+    const name = this.view.keyboard?.paneId ?? null;
+    return name && name !== this.notOwn ? name : null;
+  }
+
+  // True where the pane this copy took is not its own, by what the pane has learned of
+  // itself since: its own name, else the tab it is drawn in (main.js `learnTab`). A copy
+  // that looks before it knows either takes the first pane of its conversation that no
+  // other copy holds (findIn), and it never looked again once its stand-in was shown:
+  // two panes of one conversation were taken in the order their copies looked (every
+  // install and start of the app), each stand-in told by the other pane's copy, for
+  // good. (Asked at every tick, not where the tab is learned: a copy that is at work
+  // for the pane at that moment lets go when that is done.)
+  misplaced() {
+    if (!this.at) return false;
+    const own = this.own;
+    if (own) return this.paneId !== own;
+    const tab = this.view.p.tab;
+    return (
+      Boolean(tab) &&
+      tab !== 'none' &&
+      named(this.at.machine, this.at.tab) !== tab
+    );
+  }
+
   // Finds the pane in a machine's document. A pane opened without props is the mod's pane
   // of its tab (see identity in main.js); one with a slot of its own is found by it, in
   // its tab once it knows that, else on any machine.
@@ -464,6 +498,20 @@ export class Agent {
     const match = this.ownSlot
       ? p => Boolean(p.slot) && slotName(p.slot) === v.slot
       : p => !p.slot;
+    // By its own name where the pane knows it: two panes of one conversation in one
+    // tab are told apart by nothing else. A name that is no such pane (of another
+    // conversation, in no layout; for a pane known by its tab, in another tab) is not
+    // gone by again: the pane is found as one that knows no name.
+    const own = this.own;
+    if (own) {
+      const mine = await this.findOwn(own, match, this.ownSlot ? null : tab);
+      if (mine) {
+        const where = named(mine.at.machine, mine.at.tab);
+        if (this.ownSlot && where !== tab) v.tabIs(where);
+        return mine;
+      }
+      this.notOwn = own;
+    }
     const found = await this.findIn(tab, match);
     if (found || !tab || !this.ownSlot) return found;
     // Not in the tab it goes by: a pane with a slot of its own takes the tab it is
@@ -494,6 +542,26 @@ export class Agent {
     this.lookAt = 0;
   }
 
+  // The pane of that name (as the app has it) where `match` takes it, and it is in that
+  // tab where one is given: { at, doc }, or null. It is this copy's whoever holds it: a
+  // copy that came by it without knowing its own name lets go and finds another (two
+  // that both know it by a press are two windows on one pane, and share it).
+  async findOwn(name, match, tab = null) {
+    const machine = machineOf(name);
+    const doc = await this.core('doc.get', { name: DOC, on: machine });
+    const found = isPaneId(bare(name)) ? paneAt(doc.value, MOD, name) : null;
+    if (!found || !match(found.props)) return null;
+    if (tab && named(machine, found.tab) !== tab) return null;
+    const other = this.holder(name);
+    if (other && other.own !== name) {
+      if (other.busy)
+        throw new Error('another copy of the pane is at work for it');
+      other.letGo();
+    }
+    this.at = { machine, space: found.space, tab: found.tab, pane: bare(name) };
+    return { at: this.at, doc };
+  }
+
   // The first of the mod's panes that `match` takes, in that tab, or with no tab given
   // on any machine: { at, doc }, or null.
   // A pane another copy holds is passed over while there is one that none holds: two
@@ -504,9 +572,9 @@ export class Agent {
   // copy that looks in the same moment passes over it. In its own tab a copy passes
   // over only what a copy that goes by that tab too holds: one that came by the pane
   // looking anywhere (it was never drawn, and took the first of its slot) gives it up,
-  // with the stand-in it made, and finds its own. Where every such pane is held, the
-  // first is taken as before: two copies of one pane (a second window) share it and
-  // its stand-in.
+  // with the stand-in it made, and finds its own. Never one whose holder knows it for
+  // its own by name (`own`). Where every such pane is held, the first is taken as
+  // before: two copies of one pane (a second window) share it and its stand-in.
   async findIn(tab, match) {
     const v = this.view;
     const names = tab
@@ -529,8 +597,12 @@ export class Agent {
       }
       const free = (props, id) => {
         if (!match(props)) return false;
-        const other = this.holder(named(machine, id));
-        return !other || (Boolean(tab) && other.view.p.tab !== tab);
+        const name = named(machine, id);
+        const other = this.holder(name);
+        return (
+          !other ||
+          (other.own !== name && Boolean(tab) && other.view.p.tab !== tab)
+        );
       };
       const found = findPane(doc.value, MOD, { tab, match: free });
       // The pane's id names the stand-in's fifo (a path on that machine): an id of any
@@ -901,13 +973,15 @@ export class Agent {
   // Stand-ins of this machine whose native pane is gone (closed while its tab was not
   // shown, or the app ended first) end here. Judged by the app's list of panes, and only
   // while that list has this pane itself: a machine whose layout is not in says nothing.
+  // True where the list of a layout the app reads has not this pane itself: looked
+  // into by `left`.
   sweep(all) {
     this.sweepAt = Date.now() + 20000;
     const { machine } = this.at;
     // A layout the app cannot read now leaves its list of panes as it last was: a pane
     // another window made since is not in it, and its stand-in is no orphan.
-    if (layoutOf(machine) !== 'ready') return;
-    if (!all.some(p => p.pane === this.paneId)) return;
+    if (layoutOf(machine) !== 'ready') return false;
+    if (!all.some(p => p.pane === this.paneId)) return true;
     // The address it remembers is another terminal's by now (see `anothers`): let go
     // of, and the next look finds the pane's stand-in or makes one. (`seen` goes by the
     // address alone at every tick; this look is where the app's list is read.)
@@ -917,7 +991,7 @@ export class Agent {
       this.told = null;
       this.toldStatus = null;
       this.order = null;
-      return;
+      return false;
     }
     // Two stand-ins for this pane (two copies of it attached in the same moment, each
     // past the look for one): the oldest stays, and is this copy's from now on.
@@ -934,6 +1008,27 @@ export class Agent {
       .map(p => p.pane);
     for (const left of orphans(mine, standIns({ machine })))
       if (left !== this.address) void this.end(left);
+    return false;
+  }
+
+  // The app lists no such pane any more, and this copy lives: the pane it took was not
+  // its own (two panes of one conversation, taken in the order their copies looked:
+  // findIn), and the person closed it. The copy that closed with it held the other pane,
+  // found that one listed and ended nothing; this one went on telling the closed pane's
+  // stand-in, the only block left in that tab, and its own pane's stand-in said what it
+  // was last told through every turn. So what stands for the pane that is gone ends, and
+  // this copy lets go: its next look finds the pane that is left, and the stand-in
+  // there. Only where the pane is in its machine's document no more either: a list
+  // that is without it for a moment says nothing.
+  async left() {
+    const { machine, pane } = this.at;
+    const doc = await this.core('doc.get', { name: DOC, on: machine });
+    if (this.closed || paneAt(doc.value, MOD, pane)) return;
+    const theirs = standIns({ machine, pane }).map(s => s.address);
+    // (The one it remembers: not where that is another terminal's by now.)
+    if (this.address && !this.anothers(this.address)) theirs.push(this.address);
+    this.letGo();
+    await Promise.all([...new Set(theirs)].map(address => this.end(address)));
   }
 
   // True when the order of the tab's panes is to be looked into: something moved. A pane

@@ -6151,50 +6151,7 @@ class Daemon:
                 then = lambda resp: self.model_chosen(model, resp)  # noqa: E731
             return dict(self.control(req, wait=float(cmd.get("wait") or 0), then=then), ok=True)
         if op == "respond":
-            rid = cmd.get("request_id")
-            # Only a question that still waits is answered. One that Claude Code took
-            # back, or that another pane answered first, was told "ok" all the same: the
-            # answer was written to a Claude Code that asked nothing and logged as if it
-            # had counted, and the pane took the words of a "no" for delivered. Said with
-            # a word of its own (`over`), which the pane tells from a send that failed.
-            # Taken out in one step: of two panes that answer at once, one answers.
-            kind = self.pending.pop(rid, self)
-            if kind is self:
-                return {"ok": False, "error": ANSWERED, "over": True}
-            try:
-                if cmd.get("error"):
-                    resp = {"subtype": "error", "request_id": rid, "error": cmd["error"]}
-                else:
-                    answer = cmd.get("response") or {}
-                    # The pane answers from the log's copy of the request, where long strings
-                    # are cut and pictures emptied: what was taken out goes back in, or a long
-                    # file would be written with its middle missing. An input that comes back
-                    # as it was asked is not sent at all: Claude Code then runs its own.
-                    asked = self.asked.get(rid)
-                    if asked is not None and isinstance(answer.get("updatedInput"), dict):
-                        whole = uncut(answer["updatedInput"], asked, self.log.blobs)
-                        # (The log's copy differs from what was asked where half a letter
-                        # had to be replaced, see sound: that is no change of the person's.)
-                        if whole == asked or whole == sound(asked):
-                            answer = {k: v for k, v in answer.items() if k != "updatedInput"}
-                        else:
-                            answer = dict(answer, updatedInput=whole)
-                    resp = {"subtype": "success", "request_id": rid, "response": answer}
-                self.write({"type": "control_response", "response": resp})
-            except Shut:
-                self.asked.pop(rid, None)  # (Claude Code is gone, and its question with it)
-                raise
-            except Exception:
-                # Not answered (Claude Code does not take it just now): it waits on, with
-                # what it asked, for the answer that is sent again.
-                self.pending[rid] = kind
-                raise
-            self.settled(rid)
-            if not self.pending:
-                self.report("working" if self.turn else "idle")  # (a question of an agent's, after the turn)
-            self.log.append("u", {"type": "control_response", "response": resp})
-            self.save()
-            return {"ok": True}
+            return self.op_respond(cmd)
         if op == "interrupt":
             req = {"subtype": "interrupt"}
             if cmd.get("send_now"):
@@ -6215,100 +6172,12 @@ class Daemon:
                 req["cancel_queued"] = True
             return dict(self.control(req, wait=float(cmd.get("wait") or 0)), ok=True)
         if op == "restart":
-            resume = cmd.get("resume", True)
-            # The slot's own conversation, asked for by its name (/resume of the one
-            # that is open here, as a pane of an earlier build still sends it): there is
-            # no other conversation to go to. Taken for one, the turn under way was
-            # stopped and the conversation started whole: the cut "Go back" had made
-            # was dropped with no word, and a copy that had not begun was left for its
-            # original. While its Claude Code runs nothing is done; where none runs it
-            # is started as /restart starts it, with the cut and the copy as the slot
-            # keeps them. (Asked for as a copy, `fork`, it is /fork by another name.)
-            if isinstance(resume, str) and resume == self.session_id:
-                if not cmd.get("fork") and self.proc and self.proc.poll() is None:
-                    return {"ok": True, "meta": self.meta()}
-                resume = True
-            # Looked up before anything ends: a name that is no conversation would end
-            # the running turn and leave an empty conversation behind.
-            if isinstance(resume, str) and not self.transcript(resume):
-                return {"ok": False, "error": "there is no conversation %s on Claude's machine: nothing was changed" % resume}
-
-            def restart():
-                self.worktree_next = cmd.get("worktree") or None
-                for key in ("model", "mode", "effort", "name", "continue", "args", "add_dirs"):
-                    if key in cmd:
-                        self.opts[key] = cmd[key]
-                if resume is True:
-                    return self.start_again(cmd.get("reason"), fork=cmd.get("fork") or None)
-                return self.start_over(resume or None, cmd.get("reason"), fork=bool(cmd.get("fork")))
-
-            return self.starts(restart) or {"ok": True, "meta": self.meta()}
+            return self.op_restart(cmd)
         if op == "statusline":
             threading.Thread(target=self.run_status_line, args=(cmd.get("input") or {},), daemon=True).start()
             return {"ok": True}
         if op == "rewind":
-            # Back to before a message of the person: the files Claude changed since, the
-            # conversation, or both. `dry` only says which files would change.
-            uuid = cmd.get("uuid")
-            out = {"ok": True}
-            parent = None
-            found = []
-            if cmd.get("dry"):
-                # Whoever only looks is told whether the conversation can go back to
-                # before the message at all, and the same of each message in `uuids` (the
-                # pane's list of them, asked with no message named): by the rule the
-                # rewind itself goes by, below. Of the file alone: no Claude Code is asked.
-                out["kept"] = self.goes_back_to(([uuid] if uuid else []) + [u for u in cmd.get("uuids") or [] if isinstance(u, str)][:100])
-                if not uuid:
-                    return out
-            if cmd.get("conversation"):
-                # Looked up before anything changes: files rewound and then "that message
-                # is not in the file" would be half a rewind.
-                path = self.transcript(self.session_id)
-                parent = parent_of(path, uuid, found)
-                if parent is False:
-                    return {"ok": False, "error": "that message is not in the conversation's file yet"}
-                # …and so is whether Claude Code can end the conversation there at all: one
-                # told to end it at an entry from before a compaction left at once, after
-                # the running one was ended and the files were rewound (see picked_up).
-                # (Before the first message nothing is picked up: a new conversation.)
-                if not self.goes_back(parent, lambda entry: picked_up(path, entry)):
-                    return {"ok": False, "error": NOT_KEPT}
-            if cmd.get("dry") or cmd.get("code"):
-                out["files"], error = self.ask({"subtype": "rewind_files", "user_message_id": uuid, "dry_run": bool(cmd.get("dry"))},
-                                               30, "the files could not be rewound")
-                # Claude Code's "no" may be an answer (2.1.328: canRewind false, and why):
-                # a no all the same. The conversation was rewound behind it, with the
-                # files as they were.
-                if not error and isinstance(out["files"], dict) and out["files"].get("canRewind") is False:
-                    error = out["files"].get("error") or "the files could not be rewound"
-                if error and error is not NO_ANSWER and "checkpoint" in error:
-                    # A message a turn took in has none: said in words that say why, with
-                    # the message that has the checkpoint (see turn_that_took_in).
-                    began = turn_that_took_in(self.transcript(self.session_id), uuid)
-                    if began is not None:
-                        error = TAKEN_IN
-                        if began and cmd.get("dry"):
-                            out["began"] = began
-                # No answer is a failure whatever was asked; a no is one when the files
-                # themselves were to change, and an answer to show when only asked which.
-                if error is NO_ANSWER or (error and cmd.get("code") and not cmd.get("dry")):
-                    return {"ok": False, "error": error}
-                if error:
-                    out["files_error"] = error
-                if cmd.get("dry"):
-                    return out
-            if cmd.get("conversation"):
-                # Before the first message there is no conversation: a new one, as /clear.
-                refused = self.starts(lambda: self.start_over(SAME if parent else None, "rewind", at=parent, fork=cmd.get("fork") or None))
-                if refused:
-                    return refused
-                # The message's own words as the file has them, for the box: the pane's
-                # row of it has the log's copy (see words_of).
-                text = words_of(found[0]) if found else None
-                if text is not None:
-                    out["text"] = text
-            return out
+            return self.op_rewind(cmd)
         if op == "trust":
             # The person's answer to "work in this folder?": remembered, and Claude starts.
             # For the folder itself, or for the repository it is in (what the question named).
@@ -6399,6 +6268,152 @@ class Daemon:
         if op == "status":
             return {"ok": True, "meta": self.meta()}
         return {"ok": False, "error": "unknown op %r" % (op,)}
+
+    def op_respond(self, cmd):
+        """The pane's answer to a question of Claude Code's (a permission, a choice)."""
+        rid = cmd.get("request_id")
+        # Only a question that still waits is answered. One that Claude Code took
+        # back, or that another pane answered first, was told "ok" all the same: the
+        # answer was written to a Claude Code that asked nothing and logged as if it
+        # had counted, and the pane took the words of a "no" for delivered. Said with
+        # a word of its own (`over`), which the pane tells from a send that failed.
+        # Taken out in one step: of two panes that answer at once, one answers.
+        kind = self.pending.pop(rid, self)
+        if kind is self:
+            return {"ok": False, "error": ANSWERED, "over": True}
+        try:
+            if cmd.get("error"):
+                resp = {"subtype": "error", "request_id": rid, "error": cmd["error"]}
+            else:
+                answer = cmd.get("response") or {}
+                # The pane answers from the log's copy of the request, where long strings
+                # are cut and pictures emptied: what was taken out goes back in, or a long
+                # file would be written with its middle missing. An input that comes back
+                # as it was asked is not sent at all: Claude Code then runs its own.
+                asked = self.asked.get(rid)
+                if asked is not None and isinstance(answer.get("updatedInput"), dict):
+                    whole = uncut(answer["updatedInput"], asked, self.log.blobs)
+                    # (The log's copy differs from what was asked where half a letter
+                    # had to be replaced, see sound: that is no change of the person's.)
+                    if whole == asked or whole == sound(asked):
+                        answer = {k: v for k, v in answer.items() if k != "updatedInput"}
+                    else:
+                        answer = dict(answer, updatedInput=whole)
+                resp = {"subtype": "success", "request_id": rid, "response": answer}
+            self.write({"type": "control_response", "response": resp})
+        except Shut:
+            self.asked.pop(rid, None)  # (Claude Code is gone, and its question with it)
+            raise
+        except Exception:
+            # Not answered (Claude Code does not take it just now): it waits on, with
+            # what it asked, for the answer that is sent again.
+            self.pending[rid] = kind
+            raise
+        self.settled(rid)
+        if not self.pending:
+            self.report("working" if self.turn else "idle")  # (a question of an agent's, after the turn)
+        self.log.append("u", {"type": "control_response", "response": resp})
+        self.save()
+        return {"ok": True}
+
+    def op_restart(self, cmd):
+        """Claude Code is started over: on the same conversation (/restart, /fork), on
+        another (/resume), or on a new one (/clear). What the wire's `resume` says is
+        read here and nowhere else: absent or true, the slot's own conversation
+        (start_again, which passes SAME); a name, that conversation; false or empty,
+        a new one (None)."""
+        resume = cmd.get("resume", True)
+        # The slot's own conversation, asked for by its name (/resume of the one
+        # that is open here, as a pane of an earlier build still sends it): there is
+        # no other conversation to go to. Taken for one, the turn under way was
+        # stopped and the conversation started whole: the cut "Go back" had made
+        # was dropped with no word, and a copy that had not begun was left for its
+        # original. While its Claude Code runs nothing is done; where none runs it
+        # is started as /restart starts it, with the cut and the copy as the slot
+        # keeps them. (Asked for as a copy, `fork`, it is /fork by another name.)
+        if isinstance(resume, str) and resume == self.session_id:
+            if not cmd.get("fork") and self.proc and self.proc.poll() is None:
+                return {"ok": True, "meta": self.meta()}
+            resume = True
+        # Looked up before anything ends: a name that is no conversation would end
+        # the running turn and leave an empty conversation behind.
+        if isinstance(resume, str) and not self.transcript(resume):
+            return {"ok": False, "error": "there is no conversation %s on Claude's machine: nothing was changed" % resume}
+
+        def restart():
+            self.worktree_next = cmd.get("worktree") or None
+            for key in ("model", "mode", "effort", "name", "continue", "args", "add_dirs"):
+                if key in cmd:
+                    self.opts[key] = cmd[key]
+            if resume is True:
+                return self.start_again(cmd.get("reason"), fork=cmd.get("fork") or None)
+            return self.start_over(resume or None, cmd.get("reason"), fork=bool(cmd.get("fork")))
+
+        return self.starts(restart) or {"ok": True, "meta": self.meta()}
+
+    def op_rewind(self, cmd):
+        """Back to before a message of the person: the files Claude changed since, the
+        conversation, or both. `dry` only says which files would change."""
+        uuid = cmd.get("uuid")
+        out = {"ok": True}
+        parent = None
+        found = []
+        if cmd.get("dry"):
+            # Whoever only looks is told whether the conversation can go back to
+            # before the message at all, and the same of each message in `uuids` (the
+            # pane's list of them, asked with no message named): by the rule the
+            # rewind itself goes by, below. Of the file alone: no Claude Code is asked.
+            out["kept"] = self.goes_back_to(([uuid] if uuid else []) + [u for u in cmd.get("uuids") or [] if isinstance(u, str)][:100])
+            if not uuid:
+                return out
+        if cmd.get("conversation"):
+            # Looked up before anything changes: files rewound and then "that message
+            # is not in the file" would be half a rewind.
+            path = self.transcript(self.session_id)
+            parent = parent_of(path, uuid, found)
+            if parent is False:
+                return {"ok": False, "error": "that message is not in the conversation's file yet"}
+            # …and so is whether Claude Code can end the conversation there at all: one
+            # told to end it at an entry from before a compaction left at once, after
+            # the running one was ended and the files were rewound (see picked_up).
+            # (Before the first message nothing is picked up: a new conversation.)
+            if not self.goes_back(parent, lambda entry: picked_up(path, entry)):
+                return {"ok": False, "error": NOT_KEPT}
+        if cmd.get("dry") or cmd.get("code"):
+            out["files"], error = self.ask({"subtype": "rewind_files", "user_message_id": uuid, "dry_run": bool(cmd.get("dry"))},
+                                           30, "the files could not be rewound")
+            # Claude Code's "no" may be an answer (2.1.328: canRewind false, and why):
+            # a no all the same. The conversation was rewound behind it, with the
+            # files as they were.
+            if not error and isinstance(out["files"], dict) and out["files"].get("canRewind") is False:
+                error = out["files"].get("error") or "the files could not be rewound"
+            if error and error is not NO_ANSWER and "checkpoint" in error:
+                # A message a turn took in has none: said in words that say why, with
+                # the message that has the checkpoint (see turn_that_took_in).
+                began = turn_that_took_in(self.transcript(self.session_id), uuid)
+                if began is not None:
+                    error = TAKEN_IN
+                    if began and cmd.get("dry"):
+                        out["began"] = began
+            # No answer is a failure whatever was asked; a no is one when the files
+            # themselves were to change, and an answer to show when only asked which.
+            if error is NO_ANSWER or (error and cmd.get("code") and not cmd.get("dry")):
+                return {"ok": False, "error": error}
+            if error:
+                out["files_error"] = error
+            if cmd.get("dry"):
+                return out
+        if cmd.get("conversation"):
+            # Before the first message there is no conversation: a new one, as /clear.
+            refused = self.starts(lambda: self.start_over(SAME if parent else None, "rewind", at=parent, fork=cmd.get("fork") or None))
+            if refused:
+                return refused
+            # The message's own words as the file has them, for the box: the pane's
+            # row of it has the log's copy (see words_of).
+            text = words_of(found[0]) if found else None
+            if text is not None:
+                out["text"] = text
+        return out
 
     def unread_for(self, now):
         """For how many seconds nobody has read the log, of those this daemon ran. While

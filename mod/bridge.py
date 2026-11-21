@@ -2227,6 +2227,30 @@ def settings_named(args):
     return found
 
 
+PATH_RULE = re.compile(r"^(Read|Edit|Write|MultiEdit|NotebookEdit|Glob|Grep|LS)\((/(?!/).*)\)$", re.S)
+
+
+def rooted_at(settings, folder):
+    """Settings of a file in `folder`, to be read from a file elsewhere: a path rule
+    written from the settings file's own folder ("Edit(/src/**)": one slash) is written
+    from the root ("Edit(//folder/src/**)": two). Claude Code reads such a rule from
+    the folder of the file `--settings` names (2.1.328, seen live): in the daemon's
+    copy, which lies in the slot's folder, his "deny" no longer denied (a card asked
+    instead) and his "allow" allowed nothing. Rules of other tools are not paths
+    ("Bash(/usr/bin/make:*)") and stay."""
+    rules = settings.get("permissions")
+    if not isinstance(rules, dict):
+        return settings
+    root = "//" + folder.strip("/") if folder.strip("/") else "/"
+
+    def from_root(rule):
+        found = PATH_RULE.match(rule) if isinstance(rule, str) else None
+        return "%s(%s%s)" % (found.group(1), root, found.group(2)) if found else rule
+
+    moved = {key: [from_root(rule) for rule in rules[key]] for key in ("allow", "deny", "ask") if isinstance(rules.get(key), list)}
+    return dict(settings, permissions=dict(rules, **moved))
+
+
 def not_kept_out(what, then):
     """What the pane is told where Claude Code runs without the daemon's denial: what
     went wrong, and what the person can do (`then`). His own rules and the cards hold
@@ -2260,9 +2284,12 @@ def with_denial(args, cwd, kept_in):
         if inline:
             own = json.loads(value)
         else:
-            with open(os.path.join(cwd, os.path.expanduser(value)), encoding="utf-8-sig") as f:
+            his = os.path.abspath(os.path.join(cwd, os.path.expanduser(value)))
+            with open(his, encoding="utf-8-sig") as f:
                 text = f.read()
             own = json.loads(text) if text.strip() else {}
+            if isinstance(own, dict):
+                own = rooted_at(own, os.path.dirname(his))
     except (OSError, ValueError):
         own = None
     if not isinstance(own, dict):

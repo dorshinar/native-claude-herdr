@@ -51,5 +51,43 @@ class WhatAShellLineWroteIsKeptByItsStartAndItsEnd(unittest.TestCase):
         self.assertEqual(err.text(30000), "oops\n")
 
 
+class APathRuleOfHisSettingsFileStillMeansHisFolder(unittest.TestCase):
+    """9D4: his settings go to Claude Code as a copy in the slot's folder, and Claude
+    Code reads a rule with one slash from the folder of the file it was given."""
+
+    def test_rules_with_one_slash_are_written_from_the_root_and_no_other(self):
+        his = {"model": "x", "permissions": {
+            "deny": ["Edit(/secret/**)", "Read(//etc/shadow)", "Read(~/.ssh/**)", "Edit(src/**)", "Bash(/usr/bin/make:*)", 7],
+            "allow": ["Read(/docs/**)", "WebFetch(domain:example.com)"], "ask": ["Write(/out.txt)"], "defaultMode": "plan"}}
+        self.assertEqual(bridge.rooted_at(his, "/home/me/proj"), {"model": "x", "permissions": {
+            "deny": ["Edit(//home/me/proj/secret/**)", "Read(//etc/shadow)", "Read(~/.ssh/**)", "Edit(src/**)", "Bash(/usr/bin/make:*)", 7],
+            "allow": ["Read(//home/me/proj/docs/**)", "WebFetch(domain:example.com)"], "ask": ["Write(//home/me/proj/out.txt)"],
+            "defaultMode": "plan"}})
+        self.assertEqual(his["permissions"]["deny"][0], "Edit(/secret/**)", "his own is not changed")
+        self.assertEqual(bridge.rooted_at({"permissions": {"deny": ["Edit(/x)"]}}, "/"), {"permissions": {"deny": ["Edit(//x)"]}})
+        for odd in ({}, {"permissions": []}, {"permissions": {"deny": "Edit(/x)"}}):
+            self.assertEqual(bridge.rooted_at(odd, "/a"), odd)
+
+    def test_the_copy_the_daemon_writes_for_his_file_holds_them_so(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="mc-t-main9-") as tmp:
+            os.makedirs(os.path.join(tmp, "proj"))
+            with open(os.path.join(tmp, "proj", "own.json"), "w") as f:
+                json.dump({"permissions": {"deny": ["Edit(/secret/**)"]}}, f)
+            kept = os.path.join(tmp, "settings.json")
+            for named in ("proj/own.json", os.path.join(tmp, "proj", "own.json")):
+                args, why = bridge.with_denial(["--settings", named], tmp, kept)
+                self.assertEqual((args, why), (["--settings", kept], None))
+                with open(kept) as f:
+                    deny = json.load(f)["permissions"]["deny"]
+                self.assertIn("Edit(//%s/proj/secret/**)" % tmp.strip("/"), deny)
+                self.assertNotIn("Edit(/secret/**)", deny)
+            # (Written out on the command line they had no folder of their own: as given.)
+            args, why = bridge.with_denial(["--settings", '{"permissions": {"deny": ["Edit(/secret/**)"]}}'], tmp, kept)
+            with open(kept) as f:
+                self.assertIn("Edit(/secret/**)", json.load(f)["permissions"]["deny"])
+
+
 if __name__ == "__main__":
     unittest.main()

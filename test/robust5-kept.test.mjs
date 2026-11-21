@@ -97,16 +97,21 @@ test("5R3: what the pane's own view holds when the build is loaded is still its 
     assert.equal(a.v.composer.text(), 'deploy it\na real draft');
     assert.match(a.v.failed?.text ?? '', /^Back in the box/);
     assert.equal(app.file('draft-slot-of-a'), 'deploy it\na real draft');
-    assert.equal(app.file('sending-slot-of-a'), '');
+    // (Kept on for its name alone: its words are the draft's. 10H1.)
+    assert.deepEqual(
+      JSON.parse(app.file('sending-slot-of-a')).map(m => [m.uuid, m.drafted]),
+      [['u1', true]]
+    );
 
     app.again();
     const back = await app.pane(app.copy(), 'A');
     assert.equal(back.v.composer.text(), 'deploy it\na real draft');
-    assert.equal(
-      back.v.failed?.text ?? null,
-      null,
-      'said once, by the pane that found it'
+    assert.match(
+      back.v.failed?.text ?? '',
+      /^Back in the box/,
+      'said by the pane after too: nobody knows yet whether it arrived (10H1)'
     );
+    assert.equal(back.v.session.unsent?.uuid, 'u1');
     // A tab that was never shown on the new build still reads the old storage: all there is.
     const b = await app.pane(app.copy(), 'B');
     assert.equal(b.v.slot, 'slot-of-b');

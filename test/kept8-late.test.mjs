@@ -129,9 +129,10 @@ test('5X2: the files answer after the pane started without them and the box is s
       'u1',
       'sent again it is the same message'
     );
-    // In the draft from now on, and offered once.
+    // In the draft from now on, and kept on for its name (10H1: `drafted`).
     assert.equal(app.file(`draft-${SLOT}`), 'deploy it');
-    assert.deepEqual(unsentIn(app), []);
+    assert.deepEqual(unsentIn(app), ['deploy it']);
+    assert.equal(JSON.parse(app.file(`sending-${SLOT}`))[0].drafted, true);
   } finally {
     app.over();
   }
@@ -178,7 +179,8 @@ test('5X2: the person has typed since: the box is left as it is, a line says a m
     assert.match(a.v.failed?.text ?? '', BACK);
     assert.equal(a.v.session.unsent?.uuid, 'u1');
     assert.equal(app.file(`draft-${SLOT}`), 'deploy it');
-    assert.deepEqual(unsentIn(app), []);
+    assert.deepEqual(unsentIn(app), ['deploy it']);
+    assert.equal(JSON.parse(app.file(`sending-${SLOT}`))[0].drafted, true);
   } finally {
     app.over();
   }
@@ -194,8 +196,8 @@ test("5X2: the pane's own message is on its way when the files answer: neither t
     assert.equal(a.v.composer.text(), 'deploy it', 'back in the empty box');
     assert.deepEqual(
       unsentIn(app),
-      ['mine'],
-      "the pane's own is still kept while on its way"
+      ['mine', 'deploy it'],
+      "the pane's own is still kept while on its way, beside the name of the one that came back"
     );
     assert.equal(app.file(`draft-${SLOT}`), 'deploy it');
   } finally {

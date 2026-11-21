@@ -43,7 +43,7 @@ for (const [what, line, more] of [
 ])
   test(`10C1: ${what} shown arrived and a waiting message given back, in one read: the one that came back stays`, async t => {
     const { v, cx, c, uuid, text } = await waiting(t);
-    v.session.arm(line);
+    v.session.found(line);
     c.setText(line.text, cx);
     feed(v, 'u', { type: 'user', ...line, ...more });
     if (!more.bash) feed(v, 'c', lifecycle('u-late', 'started'));
@@ -56,7 +56,7 @@ for (const [what, line, more] of [
 test('10C1: asked by a frame, the copy goes a moment later, and only if the box still holds it', async t => {
   const { v, cx, c } = await waiting(t);
   const m = { uuid: 'u-late', text: 'did this arrive?', images: [], files: [] };
-  v.session.arm(m);
+  v.session.found(m);
   c.setText(m.text, cx);
   feed(v, 'u', { type: 'user', ...m });
   feed(v, 'c', lifecycle('u-late', 'started'));

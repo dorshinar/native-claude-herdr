@@ -81,7 +81,6 @@ const ROWS = 8; // rows of a list before it scrolls
 const MAX_ROWS = 14; // rows the box grows to
 const SEARCH_MS = 90; // typing pauses this long before a file search goes out
 const LIMBO_MS = 60000; // how long a paste whose token was deleted is there for an undo of that
-const HELD = 'unsent'; // the name, among the messages kept beside the draft, of the one whose send got no answer (`holdUnsent`): no send's number, no card's words
 // Where the cursor is in `now`, when it was at `at` in `was` and tokens of the text took
 // other numbers. Token by token where that is all that differs: read as one rewritten
 // stretch, two tokens that each grew a digit left a cursor between them one character
@@ -204,7 +203,8 @@ export class Composer {
     // -- sending
     this.sending = 0; // messages on their way to the daemon
     this.keptSeq = 0; // the number of the last message kept beside the draft while on its way
-    this.unsentKept = null; // those messages, by their number (`keepUnsent`; made with the first), and under `HELD` the one whose send got no answer (`holdUnsent`)
+    this.sendingSaid = undefined; // what this pane last wrote into that file (null: it took it away; undefined: nothing yet): `keepSending`
+    this.beside = null; // what is kept beside the draft that is no message of the session's ledger, by a name (`keepUnsent`; made with the first): a card's words, a message whose files are still being copied, what waits aside
     this.aside = null; // messages a pane before this one left on their way, read too late for the start: they wait for an empty box (`late`)
     this.sent = []; // what was sent from here, newest first: the prompts to walk back through
     this.words = new Set(); // …and those of them that went to Claude as a message though they begin as a shell line or a command does (`recalled`)
@@ -250,16 +250,17 @@ export class Composer {
     // there: the field is made below, with the text that makes).
     // A kept paste whose token the kept draft does not hold is no paste of this box (the
     // two files are written at different moments): it goes, here and from its file.
-    // Not one whose send got no answer: its words came back into the draft then, and it
-    // was kept on only for its name (`drafted`, see `holdUnsent`). It arms this pane and
-    // is said, and puts no words in the box: they are there. Where the draft does not
-    // hold them (the person changed them since), it is over.
+    // Not one whose words were in the draft already (`drafted`: its send got no answer,
+    // or a pane before took it from the pane before that: `keepSending`). It is known
+    // to this pane by its name and is said, and puts no words in the box: they are
+    // there. Where the draft does not hold them (the person changed them since), it is over.
     const kept = this.leftUnsent();
     const left = kept.filter(m => !m.drafted);
     draft = this.withAbove(left, draft).text;
-    const held = this.heldIn(kept, draft, this.pastes);
+    const held = this.draftedIn(kept, draft, this.pastes);
     if (left.length || draft !== was) this.keeps.draft.set(draft);
     if (kept.length) this.keeps.sending.remove();
+    this.sendingSaid = null;
     this.input = TextareaState.new({
       placeholder: 'Ask Claude…',
       value: draft,
@@ -308,46 +309,62 @@ export class Composer {
   // the draft for that time: `kept` is this message's entry, null takes it out again.
   keepUnsent(id, kept) {
     if (checking()) return;
-    this.unsentKept ??= new Map();
-    if (kept) this.unsentKept.set(id, kept);
-    else this.unsentKept.delete(id);
-    if (this.unsentKept.size) this.keeps.sending.set(JSON.stringify([...this.unsentKept.values()]));
+    this.beside ??= new Map();
+    if (kept) this.beside.set(id, kept);
+    else this.beside.delete(id);
+    this.keepSending();
+  }
+
+  // The file beside the draft, written whole: what the box itself holds out (`beside`),
+  // and of the session's ledger the messages nothing has settled (transport.js
+  // `unsettled`): one of the box still on its way, and one whose send got no answer
+  // and whose words are in the box again, kept for its name (`drafted`: the pane after
+  // this one takes its name and says so, and never its words: `init`, `takeLeft`).
+  // The session calls this whenever its ledger changed: nobody else keeps it in step.
+  // (Written only where it changed: the ledger moves at every send, also for what is
+  // never kept. `anyway`: the file may hold what a pane before this one wrote.)
+  keepSending(anyway = false) {
+    if (checking()) return;
+    const all = [
+      ...(this.beside?.values() ?? []),
+      ...this.session.unsettled().map(m => ({
+        text: m.text,
+        uuid: m.uuid,
+        files: m.attached,
+        ...(m.box ? { drafted: true } : {}),
+      })),
+    ];
+    const said = all.length ? JSON.stringify(all) : null;
+    if (said === this.sendingSaid && !anyway) return;
+    this.sendingSaid = said;
+    if (said) this.keeps.sending.set(said);
     else this.keeps.sending.remove();
   }
 
-  // A send that got no answer: the words are in the box again and in the draft, and the
-  // message's name is in this pane's memory alone (the session's `unsent`). A mod that is
-  // loaded again or an app that restarts left the next pane the words as a plain draft:
-  // the log then showed that the message had arrived, the box kept its copy, and Enter
-  // sent it under a new name: Claude ran it twice. So the message stays beside the draft
-  // for as long as the session holds it as unsent, marked as in the draft already
-  // (`drafted`): the next pane takes its name and says so (`init`, `takeLeft`), and
-  // never its words. One at a time, as the session holds one.
-  holdUnsent(message) {
-    this.keepUnsent(HELD, { ...message, drafted: true });
+  // Whether the box holds these words (with what was pasted into it written out, as a
+  // message's words are): the one place that asks. `said`: of another text than the
+  // box's own (a kept draft).
+  holds(text, said = this.said()) {
+    return said.includes(text);
   }
 
-  // …and is let go of with it: the log shows the message (`settleUnsent`), it was sent
-  // again and answered, another send got no answer after it. `saved`: the draft was just
-  // kept, and where it no longer holds the words (the person changed them, or sent them)
-  // the next pane has nothing that is this message.
-  heldStill(saved = false) {
-    const held = this.unsentKept?.get(HELD);
-    if (!held) return;
-    if (this.session.unsent?.uuid !== held.uuid || (saved && !this.said().includes(held.text)))
-      this.keepUnsent(HELD, null);
+  // A message whose words the box held again, and no longer holds (the person changed
+  // them, or sent them): the pane after this one has nothing that is this message.
+  // Asked when the draft was just kept.
+  leftBox() {
+    for (const m of this.session.sent.values())
+      if (m.box === true && !this.holds(m.text)) this.session.outOfBox(m.uuid);
   }
 
-  // Of what was left, the messages kept for their name alone whose words `draft` holds
-  // (with what was pasted into it written out, as the message's words are).
-  heldIn(left, draft, pastes) {
+  // Of what was left, the messages kept for their name alone whose words `draft` holds.
+  draftedIn(left, draft, pastes) {
     const said = left.some(m => m.drafted) ? expandPastes(draft, pastes) : '';
-    return left.filter(m => m.drafted && said.includes(m.text));
+    return left.filter(m => m.drafted && this.holds(m.text, said));
   }
 
   // What a pane before this one left there: [{ text, uuid?, files: [{ path, there?, show? }] }].
   // (`card`: no message, but words the box gave to a card as its answer: asks.js `wordsUsed`.
-  // `drafted`: a message whose words are in the kept draft already: `holdUnsent`.)
+  // `drafted`: a message whose words are in the kept draft already: `keepSending`.)
   leftUnsent(found = this.keeps.sending.get()) {
     if (checking()) return [];
     try {
@@ -380,8 +397,8 @@ export class Composer {
       // (As it stands: its tokens say that something was pasted there.)
     }
     // (A message kept for its name alone goes with the kept draft that holds its words,
-    // and arms the pane when that is in the box: `holdUnsent`, `takeAside`.)
-    const held = this.heldIn(kept, found.draft ?? '', pasted);
+    // and is known to the pane when that is in the box: `takeAside`.)
+    const held = this.draftedIn(kept, found.draft ?? '', pasted);
     const left = [
       ...held,
       ...sent,
@@ -397,7 +414,7 @@ export class Composer {
     }
     // (Nothing but a message kept for its name whose words that draft no longer holds:
     // it is over, and its file with it.)
-    if (!left.length) return void (kept.length && this.keepUnsent(HELD, null));
+    if (!left.length) return void (kept.length && this.keepSending(true));
     left.forEach((message, i) => this.keepUnsent(`late-${i}`, message));
     this.aside = left;
     if (empty) return this.takeAside(cx);
@@ -416,7 +433,7 @@ export class Composer {
     if (!left) return;
     this.aside = null;
     // The draft at once (`above`), then out of the other file: never in neither.
-    // (But for one whose words the draft holds already: `holdUnsent`.)
+    // (But for one whose words the draft holds already: `drafted`.)
     const words = left.filter(m => !m.drafted);
     if (words.length) this.above(words, cx);
     left.forEach((_, i) => this.keepUnsent(`late-${i}`, null));
@@ -434,21 +451,19 @@ export class Composer {
       for (const file of message.files ?? [])
         if (file.there) this.reattach(file);
         else this.attach(file.path, cx);
-    const last = left.findLast(m => m.uuid);
-    if (last) {
-      const there = picture => (last.files ?? []).filter(f => Boolean(f.picture) === picture).map(f => f.there);
-      this.session.arm({ uuid: last.uuid, text: last.text, images: there(true), files: there(false) });
-      // (One that was kept for its name alone is kept on: the pane after this one finds
-      // what this one found. One that was on its way is in the draft from here on, and
-      // found once, by this pane.)
-      if (last.drafted) this.holdUnsent(last);
+    // Each is on the session's ledger from here on, as one whose send got no answer and
+    // whose words the box holds: kept on beside the draft by that (`keepSending`), so
+    // the pane after this one finds what this one found, however it was left.
+    for (const m of left) {
+      const there = picture => (m.files ?? []).filter(f => Boolean(f.picture) === picture).map(f => f.there);
+      this.session.found({ uuid: m.uuid, text: m.text, images: there(true), files: there(false), attached: m.files ?? [] });
     }
     const texts = left.map(m => m.text).filter(Boolean);
     this.v.errorWhile(
       left.every(m => m.card)
         ? 'Back in the box: the pane closed while these words were your answer to a question of Claude Code. They may or may not have arrived: look above before sending them again.'
         : 'Back in the box: the pane closed while this was being sent. It may or may not have arrived: look above before sending it again.',
-      () => (texts.length ? texts.some(text => this.said().includes(text)) : this.files.length > 0)
+      () => (texts.length ? texts.some(text => this.holds(text)) : this.files.length > 0)
     );
   }
 
@@ -726,7 +741,7 @@ export class Composer {
     if (!this.draftDirty || checking()) return;
     this.draftDirty = false;
     this.keeps.draft.set(this.input.value());
-    this.heldStill(true);
+    this.leftBox();
   }
 
   savePastes() {
@@ -1697,18 +1712,18 @@ export class Composer {
   async shellLine(text, cx) {
     this.clear(cx);
     this.v.sticky();
+    const out = this.session.line(text);
     try {
-      await this.session.shell(text);
+      await out.sent;
       this.wentAs(text, false);
     } catch (e) {
       const why = `Not run: ${e?.message ?? e}`;
       if (this.empty()) {
         this.setText(text, cx);
         this.error = why;
-        // (The kept draft at once, and the line's name beside it: `holdUnsent`.)
+        // (The kept draft at once, and the line's name beside it: the box has it again.)
         this.saveDraft();
-        const u = this.session.unsent;
-        if (u?.text === text) this.holdUnsent({ text, uuid: u.uuid, files: [] });
+        this.session.inBox(out);
       } else {
         // The wait was most of a minute, and the box was typed in since: it is the
         // person's. The line is not put over those words, and not joined to them (they
@@ -1716,13 +1731,9 @@ export class Composer {
         // brings it back, and a line says so while those words are there, until the
         // log shows that it ran after all.
         this.wentAs(text, false);
-        const u = this.session.unsent;
         this.v.errorWhile(
           `${why}. The "!" line is kept: ↑ in an empty box brings it back.`,
-          () =>
-            !this.empty() &&
-            this.session.unsent === u &&
-            !this.session.state.byId.has(`user:${u?.uuid}`)
+          () => !this.empty() && out.open && !this.session.state.byId.has(`user:${out.uuid}`)
         );
       }
     }
@@ -1741,7 +1752,7 @@ export class Composer {
     const kept = (this.keptSeq = (this.keptSeq ?? 0) + 1);
     this.keepUnsent(kept, { text, files: files.map(f => ({ path: f.path })) });
     let sent = null;
-    let uuid = null;
+    let entry = null;
     const theres = [];
     try {
       const images = [];
@@ -1761,34 +1772,33 @@ export class Composer {
           shown.push(file.show);
         } else others.push(there);
       }
-      const entry = this.session.post({
+      entry = this.session.post({
         text,
         images,
         files: others,
         local: { images: shown },
         takeBack: true, // the person's own message brings a handed-off conversation back
         person,
+        box: false,
+        attached: theres,
       });
-      // (Its name from here on, and where its files are: what makes a second send of it
-      // the same message.)
-      uuid = entry.uuid;
-      this.keepUnsent(kept, { text, uuid, files: theres });
+      // (It has its name, and the session's ledger has it from here on: kept beside
+      // the draft by that, with where its files are, until the daemon has it, the log
+      // speaks of it, or the words are in a box again and that box lets go of them.)
+      this.keepUnsent(kept, null);
       sent = await entry.sent;
       if (text.trim()) this.wentAs(text, true);
     } catch (e) {
       // (Not a second time, where the log gave it back meanwhile: it waited, a Stop
-      // took it back, and it is in the box already.)
-      if (!this.session.came.has(uuid)) {
+      // took it back, and the box had it by the log's word.)
+      if (!entry?.log?.back) {
         this.files = [...files, ...this.files];
         // (A message again, above what was typed since: `above`.)
-        this.above([{ text, was: typed, files }], cx);
-        // (Its name stays beside the draft that holds the words now: `holdUnsent`.)
-        if (uuid && this.session.unsent?.uuid === uuid) this.holdUnsent({ text, uuid, files: theres });
+        this.above([{ uuid: entry?.uuid, text, was: typed, files }], cx);
       }
       this.error = `Not sent: ${e?.message ?? e}`;
     }
     this.keepUnsent(kept, null);
-    this.heldStill();
     this.sending -= 1;
     cx.notify();
     return sent;
@@ -1850,9 +1860,11 @@ export class Composer {
     // line that says so stays while the message is in the box: woken or not, sending it
     // again is still the person's to decide.
     const risky = back.filter(r => r.maybeRan && r.text).map(r => r.text);
+    // (One whose send got no answer first is in the box already, by that: once.)
+    const here = r => this.session.sent.get(r.uuid)?.box === true;
     const land = cx => {
       // With what was attached to them: it is on Claude's machine already.
-      for (const r of back) {
+      for (const r of back.filter(r => !here(r))) {
         for (const img of r.images ?? [])
           this.reattach({ there: img.path, picture: true, show: img.local ?? null });
         for (const there of r.files ?? []) this.reattach({ there, picture: false });
@@ -1862,7 +1874,9 @@ export class Composer {
       // Below those that came back before them and still stand at the box's top, and
       // their "Not sent" rows go with them (`above`): a message of files alone too,
       // which has no words to put in and is attached again.
-      const landed = back.filter(r => words.includes(r) || !r.text);
+      const landed = back.filter(r => (words.includes(r) || !r.text) && !here(r));
+      // (…and the row the log left of it goes all the same: the box says it.)
+      for (const r of back.filter(here)) this.session.inBox(r);
       if (landed.length)
         this.above(landed.map(r => ({ uuid: r.uuid, text: r.text, files: attached(r) })), cx, true);
       // What is said of them, each line for as long as what it speaks of is in the box.
@@ -1892,7 +1906,7 @@ export class Composer {
       if (there.length)
         notes.push([
           'Back in the box, but it may have run already: Claude Code was cut off. Wake the conversation to see.',
-          () => there.some(text => this.said().includes(text)),
+          () => there.some(text => this.holds(text)),
         ]);
       // Still the log's cut copy: a message this pane did not send (its own it has whole,
       // transport.js `wholes`) that is over half a million characters, or that an older
@@ -1906,7 +1920,7 @@ export class Composer {
       if (refused.length)
         notes.push([
           'Not sent: Claude Code refused this message, and will not run it in this conversation. It is back in the box.',
-          () => refused.some(text => this.said().includes(text)),
+          () => refused.some(text => this.holds(text)),
         ]);
       if (notes.length)
         this.v.errorWhile(notes.map(([text]) => text).join(' '), () => notes.some(([, stays]) => stays()));
@@ -1924,21 +1938,23 @@ export class Composer {
   // same read of the log gives back lands right after this (`takeReturned`), and
   // cleared a moment later, it went with the copy: out of the box, its row gone.
   settleUnsent(cx, drawing = false) {
-    // (Which one, and that a row that says "Not sent" shows no arrival: the session's.)
-    const u = this.session.cameThrough();
-    this.heldStill();
-    // (Its words, written out: one that came back as a message's token, `asMessage`.)
-    const there = () => this.said() === u.text;
-    if (!u || !there()) return;
-    const settle = cx => {
-      if (!there()) return;
-      this.error = null;
-      // (With what was folded into it: a copy that came back as a token, `asMessage`.)
-      this.clear(cx);
-      cx.notify();
-    };
-    if (drawing) cx.timer.after(0, settle);
-    else settle(cx);
+    // (Which ones, and that a row that says "Not sent" shows no arrival: the session's.)
+    for (const out of this.session.gotThrough()) {
+      // (Answered once: the box's copy is its own from here on, cleared or not.)
+      this.session.outOfBox(out.uuid);
+      // (Its words, written out: one that came back as a message's token, `asMessage`.)
+      const there = () => this.said() === out.text;
+      if (!there()) continue;
+      const settle = cx => {
+        if (!there()) return;
+        this.error = null;
+        // (With what was folded into it: a copy that came back as a token, `asMessage`.)
+        this.clear(cx);
+        cx.notify();
+      };
+      if (drawing) cx.timer.after(0, settle);
+      else settle(cx);
+    }
   }
 
   // -- drawing --------------------------------------------------------------------------------

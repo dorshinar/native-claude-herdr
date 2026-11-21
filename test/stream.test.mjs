@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { LOST, farSide, passes, piece } from './stubs/far.mjs';
-import { context, holdClock, realPane } from './stubs/pane.mjs';
+import { context, holdClock, outgoing, realPane } from './stubs/pane.mjs';
 import { texts, theme } from './stubs/tree.mjs';
 
 const { Session } = await import('../mod/transport.js');
@@ -199,10 +199,8 @@ test('a log that started over is read from its beginning again', async () => {
   });
   await until('it reads on', () => open.length === 1);
   assert.equal(open[0].gen, 1);
-  s.outbox.push(
-    { uuid: 'typed-here', text: 'x', at: Date.now(), failed: null },
-    { uuid: 'not-there-yet', text: 'y', at: Date.now(), failed: null }
-  );
+  outgoing(s, { uuid: 'typed-here', text: 'x' });
+  outgoing(s, { uuid: 'not-there-yet', text: 'y' });
   // The daemon started with a new log: the reader's offset is into the one before.
   open[0].answer([{ from: 0, o: 0, alive: true, g: 2, rewound: true }]);
   await until('it reads the new one', () => open.length > 1);
@@ -277,7 +275,7 @@ test('a message typed here leaves the outbox when the log shows it', async () =>
     s.outbox.map(m => m.text),
     ['lost']
   );
-  s.inBox({ text: 'lost' });
+  s.inBox(s.outbox[0]);
   assert.deepEqual(s.outbox, []);
   s.close();
 });
@@ -1443,7 +1441,7 @@ test('a read of the past is not taken for silence: it has until its own deadline
   await until('it reads on', () => later.length === 1);
   // So is the next piece of a log longer than one answer, mid-turn or not; a message
   // typed meanwhile shows only when the reading is level, and is no sign of deafness.
-  v.session.outbox.push({ uuid: 'typed-meanwhile', text: 'hello', at: Date.now() });
+  outgoing(v.session, { uuid: 'typed-meanwhile', text: 'hello' });
   await pass(cx, 40000);
   assert.deepEqual(v.session.kicks, [], 'no loop was replaced');
   // (The same loop asked for the piece once more beside it, plainly and small, as for
@@ -1460,7 +1458,7 @@ test('a read of the past is not taken for silence: it has until its own deadline
   await until('it is level', () => later.length === 7);
   assert.deepEqual(notes(v.session), ['one', 'two']);
   // Level with the log, silence is silence again.
-  v.session.outbox = [];
+  v.session.sent.clear();
   await pass(cx, 25000);
   assert.equal(v.session.kicks.length, 1);
   v.session.close();

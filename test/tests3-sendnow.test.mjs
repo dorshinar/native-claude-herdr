@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { realPane } from './stubs/pane.mjs';
+import { outgoing, realPane } from './stubs/pane.mjs';
 import { click, texts, theme } from './stubs/tree.mjs';
 
 const { apply } = await import('../mod/store.js');
@@ -123,7 +123,7 @@ test('a message whose send failed is not listed as waiting: no row, nothing to s
   const far = farSide();
   const { v, cx } = await working([]);
   // One on its way to the daemon waits behind the turn…
-  v.session.outbox.push({
+  outgoing(v.session, {
     uuid: 'x1',
     text: 'on its way',
     at: Date.now(),
@@ -131,7 +131,7 @@ test('a message whose send failed is not listed as waiting: no row, nothing to s
   });
   assert.deepEqual(rows(v), [['on its way', 'send now']]);
   // …and one that did not get there does not (the box has its words again).
-  v.session.outbox[0].failed = 'no link';
+  Object.assign(v.session.outbox[0], { answer: 'none', why: 'no link' });
   assert.deepEqual(v.session.waiting(), []);
   assert.equal(v.queue(theme), null);
   await v.sendNowKey(cx);

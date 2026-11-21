@@ -375,6 +375,8 @@ export default class MyClaude extends View {
     this.session.onChange = cx => this.changed(cx);
     this.session.recorded = Boolean(p.fixture);
     this.composer = new Composer(this);
+    // (What the session's ledger holds unsettled is kept beside the draft: composer.js `keepSending`.)
+    this.session.keeper = () => this.composer.keepSending();
     this.composer.init(cx);
     this.agent = new Agent(this, cx); // the pane's place among Herdr's agents
     this.ready = true;
@@ -2752,8 +2754,9 @@ export default class MyClaude extends View {
       if (!this.refreshes.length) this.refreshSoon();
     }
     const busy = isBusy(s);
-    const pending = this.session.outbox.filter(m => !m.failed && !busy);
-    const failed = this.session.outbox.filter(m => m.failed);
+    const outbox = this.session.outbox;
+    const pending = outbox.filter(m => !m.failed && !busy);
+    const failed = outbox.filter(m => m.failed);
     const ask = s.asks[0] ?? null;
     if (ask) this.asks.arrive(ask, cx);
     const working = this.working(t);

@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, realPane } from './stubs/pane.mjs';
+import { holdClock, outgoing, realPane } from './stubs/pane.mjs';
 import { given, ids, texts } from './stubs/tree.mjs';
 
 holdClock();
@@ -126,7 +126,7 @@ test('children: every child of the scroll area is told to scroll.js under the na
   const p = await pane(200);
   const { v } = p;
   v.session.state.history.loading = true;
-  v.session.outbox.push({
+  outgoing(v.session, {
     uuid: 'p1',
     text: 'on its way',
     images: [],
@@ -134,7 +134,7 @@ test('children: every child of the scroll area is told to scroll.js under the na
     at: Date.now(),
     failed: null,
   });
-  v.session.outbox.push({
+  outgoing(v.session, {
     uuid: 'f1',
     text: 'did not go',
     images: [],
@@ -154,7 +154,7 @@ test('children: the working line, and the page before the newest rows', async ()
   const { v } = p;
   v.session.state.run.state = 'running';
   v.session.state.run.since = Date.now();
-  v.session.outbox.push({
+  outgoing(v.session, {
     uuid: 'f1',
     text: 'did not go',
     images: [],

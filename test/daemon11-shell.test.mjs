@@ -43,7 +43,8 @@ test('a "!" line goes out under a name of its own, and comes back with it when n
   assert.equal(lines(far)[0].command, 'make test');
   assert.equal(v.composer.text(), '!make test');
   assert.match(v.composer.error, /^Not run: no answer/);
-  assert.deepEqual(v.session.unsent, {
+  const { uuid, text, images, files } = v.session.unsent;
+  assert.deepEqual({ uuid, text, images, files }, {
     uuid: lines(far)[0].uuid,
     text: '!make test',
     images: [],

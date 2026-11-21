@@ -2144,6 +2144,9 @@ NAME_BEGINS = re.compile("[%s\u3002\u3001\uff1f\uff01]@" % BLANKS)
 # An "@agent-name" where Claude Code's scan for agents finds one: it reads the message
 # whole, so after a mark also inside a word and between quotation marks (input.js `AGENT`).
 NAME_AGENT = re.compile("[%s\u3002\u3001\uff1f\uff01]@agent-[0-9A-Za-z_:.@-]" % BLANKS)
+# A word that begins with "/" between two blanks: where Claude Code looks for a command or
+# a skill named in a message, which no quotation mark keeps it from (input.js `SLASH_WORD`).
+NAME_SLASH = re.compile("[%s]/[^%s]*[%s]" % (BLANKS, BLANKS, BLANKS))
 # Written bare, a name is read up to the last of A-Z, a-z, 0-9 or "_" in it (a folder:
 # before its last "/"): `@notes.` is the file `notes`.
 WHOLE_BARE = re.compile(r"[0-9A-Za-z_]/?\Z")
@@ -2175,6 +2178,13 @@ def unnamed(path):
     # (The file, and an agent besides: `NAME_AGENT`.)
     if NAME_AGENT.search(path):
         return 'an "@agent-" after \u3002\u3001\uff1f or \uff01 in its name'
+    # (Claude Code takes "@[" for the start of a reference that is no file and blanks it
+    # out before it looks for names: of `x@[y]z` it reads the file `x`.)
+    if "@[" in path:
+        return 'an "@[" in its name'
+    # (A command or a skill of the session besides, if one is called so: `@"a /deploy b"`.)
+    if NAME_SLASH.search(path):
+        return 'a word that begins with "/" in its name'
     return None
 
 
@@ -2185,11 +2195,13 @@ def named_whole(path):
 
 def mention(path):
     """A file's path as a mention (`@path`; `@"a path"` when it holds a blank, would not
-    be read to its end bare, or holds a ":": bare, "server:uri" is also a resource of
-    an MCP server to Claude Code), or None when it has none."""
+    be read to its end bare, holds a ":" (bare, "server:uri" is also a resource of an
+    MCP server to Claude Code), or begins with "agent-" (bare, one of the session's
+    agents) or with "[" (bare, the "@[" of `unnamed`)), or None when it has none. The
+    pane's rule for a file is the same one (input.js `mention`)."""
     if unnamed(path):
         return None
-    quoted = BLANK.search(path) or not WHOLE_BARE.search(path) or (":" in path and not path.startswith("agent-"))
+    quoted = BLANK.search(path) or not WHOLE_BARE.search(path) or ":" in path or path.startswith(("agent-", "["))
     return '@"%s"' % path if quoted else "@" + path
 
 

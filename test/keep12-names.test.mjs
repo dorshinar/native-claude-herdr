@@ -22,7 +22,7 @@ import { holdClock, realPane } from './stubs/pane.mjs';
 import { texts } from './stubs/tree.mjs';
 
 await import('../mod/main.js');
-const { applyMention, mention, unnamed } = await import('../mod/input.js');
+const { agentMention, applyMention, mention, unnamed } = await import('../mod/input.js');
 
 holdClock();
 
@@ -96,10 +96,12 @@ test('7S5 a name with a ":" is written in quotation marks, and is still the one 
       );
   }
   // One of the session's agents is named bare, as Claude Code reads an agent: a plugin's
-  // has a ":" in its name.
+  // has a ":" in its name. (Its own function since oracle14: a file whose name begins
+  // with "agent-" is no agent, and goes in quotation marks.)
+  assert.equal(agentMention('frontend-skills:fixer'), '@agent-frontend-skills:fixer');
   assert.equal(
     mention('agent-frontend-skills:fixer'),
-    '@agent-frontend-skills:fixer'
+    '@"agent-frontend-skills:fixer"'
   );
 });
 

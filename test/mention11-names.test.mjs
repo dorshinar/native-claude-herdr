@@ -175,7 +175,23 @@ test("6S1 one rule, twice: the pane and the daemon say the same of every name, a
     ['/w/docs/review (agent)', null, 'a name that ends in " (agent)"'],
     ['notes (agent).md', '@"notes (agent).md"', null],
     ['/w/a:b.txt', '@"/w/a:b.txt"', null],
-    ['agent-reviewer', '@agent-reviewer', null],
+    // (oracle14: a file whose name begins with "agent-" goes in quotation marks: bare it
+    // is one of the session's agents too, if it has one called so.)
+    ['agent-reviewer', '@"agent-reviewer"', null],
+    ['agent-x/notes.md', '@"agent-x/notes.md"', null],
+    ['agent-x:y', '@"agent-x:y"', null],
+    // (oracle14: "@[" opens a reference that is no file to Claude Code, which blanks it
+    // out: bare, a name that begins with "[" makes one; inside a name there is no form.)
+    ['[id].tsx', '@"[id].tsx"', null],
+    ['docs/[id]/page.tsx', '@docs/[id]/page.tsx', null],
+    ['x@[y]z', null, 'an "@[" in its name'],
+    ['a b@[c', null, 'an "@[" in its name'],
+    // (oracle14: a word that begins with "/" between two blanks names a command or a
+    // skill of the session, in quotation marks too.)
+    ['a /deploy b', null, 'a word that begins with "/" in its name'],
+    ['/w/my docs /x y.txt', null, 'a word that begins with "/" in its name'],
+    ['/w/my docs /x.txt', '@"/w/my docs /x.txt"', null],
+    ['/w/my docs/x y.txt', '@"/w/my docs/x y.txt"', null],
     // 8S2: Claude Code's scan for agents finds "@agent-…" after a mark inside a word,
     // and between quotation marks: the file and an agent. (After a blank: said above.)
     ['notes！@agent-x', null, AGENT],

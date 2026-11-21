@@ -49,7 +49,7 @@ import { h_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
 import { exec, notify, window as appWindow } from 'herdr';
 
-import { NAME_MARKS, modeOf } from './input.js';
+import { NAME_MARKS, modeOf, namesSkill, skillNames, slashed } from './input.js';
 import { keep } from './kept.js';
 import { rowTexts } from './rowparts.js';
 import { SCROLLBAR, SIZE, bubbleAction, icon } from './ui.js';
@@ -69,6 +69,9 @@ import { SCROLLBAR, SIZE, bubbleAction, icon } from './ui.js';
 // hides a character in what the person sends, the others change what the quote says.)
 // A bracket or a quotation mark before the "@" counts as a word's start here, as for the
 // suggested prompt; a mail address and a name inside a path stay as they are.
+// The same for a "/name" that is a word by itself and names a command or a skill of the
+// session (`names`): with one in the person's message Claude may run a skill that only
+// the person may run (input.js `slashed`).
 const AT = /@"[^"@\n]*"|@+[^\s@]*/g; // a name in quotation marks (it may hold blanks), or a word
 const BEFORE = new RegExp(`[\\s(\\["'${NAME_MARKS}]`);
 const CLOSES = { ')': '(', ']': '[', '}': '{', '"': '"', "'": "'" };
@@ -86,7 +89,7 @@ function nameEnd(word) {
   return end;
 }
 
-export const unmention = text =>
+const unAt = text =>
   String(text ?? '').replace(AT, (word, at, all) => {
     if (at > 0 && !BEFORE.test(all[at - 1])) return word;
     const end = nameEnd(word);
@@ -100,14 +103,17 @@ export const unmention = text =>
     const goesOn = /\S/.test(all[at + word.length] ?? ' ');
     return word[1] === '"' || (word.length > 1 && goesOn) ? `\`${word}\`` : word;
   });
+export const unmention = (text, names = []) => slashed(unAt(text), names);
 
 // Whether a text to quote names a file that way: the pane says that none is attached.
-export const namesFile = text => unmention(text) !== String(text ?? '');
+export const namesFile = text => unAt(text) !== String(text ?? '');
 // (One row that does not wrap, with how long the quote is before it: kept short.)
 export const UNNAMED = '"@" words are in backticks: no file is attached';
+// The same for a command or a skill of the session named in it.
+export const UNRUN = '"/" names are in backticks: no skill is named';
 
-export const toBlockquote = text =>
-  `${unmention(text)
+export const toBlockquote = (text, names = []) =>
+  `${unmention(text, names)
     .trim()
     .split('\n')
     .map(line => `> ${line}`.trimEnd())
@@ -121,8 +127,9 @@ export const separatorAfter = draft =>
       : '\n\n';
 
 // A draft with `text` quoted into it at `at`: { text, cursor }, the cursor after the
-// block. Nothing of the draft is lost. Null when there is nothing to quote.
-export function quotedInto(draft, at, text) {
+// block. Nothing of the draft is lost. Null when there is nothing to quote. `names`: the
+// session's commands and skills (`unmention`).
+export function quotedInto(draft, at, text, names = []) {
   const said = String(text ?? '');
   if (!said.trim()) return null;
   const here = Math.max(
@@ -130,7 +137,7 @@ export function quotedInto(draft, at, text) {
     Math.min(Number.isFinite(at) ? at : draft.length, draft.length)
   );
   const before = draft.slice(0, here);
-  const head = before + separatorAfter(before) + toBlockquote(said);
+  const head = before + separatorAfter(before) + toBlockquote(said, names);
   return { text: head + draft.slice(here), cursor: head.length };
 }
 
@@ -690,7 +697,7 @@ export class Quote {
     const from = end - step.text.length;
     const at =
       from >= 0 && now.slice(0, from) + now.slice(end) === before ? from : step.at;
-    const next = quotedInto(before, at, copy);
+    const next = quotedInto(before, at, copy, skillNames(this.v.session.state));
     if (!next) return false;
     this.chip = null; // (first: the box says "change" once more for what goes in now)
     c.put(
@@ -704,12 +711,15 @@ export class Quote {
 
   // A quote went into the box: what floats goes; a long one says how many lines it
   // has, and one that named a file with "@" that the file is not attached (for as long
-  // as a hint stays: it is about what will be sent).
+  // as a hint stays: it is about what will be sent). One that named a command or a
+  // skill of the session says that in the file's place, when it named no file.
   done(text, cx) {
     if (isNothing(this.v.error)) this.v.error = null;
     const lines = quoteLines(text);
-    const named = namesFile(text);
-    const words = [lines > LONG && `Quoted ${lines} lines`, named && UNNAMED];
+    const named = namesFile(text)
+      ? UNNAMED
+      : namesSkill(String(text ?? ''), skillNames(this.v.session.state)) && UNRUN;
+    const words = [lines > LONG && `Quoted ${lines} lines`, named];
     if (lines > LONG || named)
       this.say(words.filter(Boolean).join(' · '), cx, named ? LASTS.hint : undefined);
     else this.away(cx);
@@ -795,7 +805,7 @@ export function quoteText(v, text, cx) {
     cx.notify();
     return false;
   }
-  const next = quotedInto(draft, at, text);
+  const next = quotedInto(draft, at, text, skillNames(v.session.state));
   if (!next) return false;
   c.put({ start: at, end: at }, next.text.slice(at, next.cursor), cx);
   // (The search for earlier prompts stands in the box's place while it is open: the

@@ -578,10 +578,13 @@ test('the name is taken by a terminal with a dead daemon inside: it goes, and th
     s.tick();
   }
   await started;
-  assert.deepEqual(verbs(far), ['run', 'kill', 'rm', 'run']);
-  assert.deepEqual(far.hc[1], ['kill', '--json', 'cloudtop/mc-t']);
-  assert.deepEqual(far.hc[2], ['rm', '--json', 'cloudtop/mc-t']);
-  assert.deepEqual(far.hc[3], far.hc[0]);
+  // (`get`: at the first "no daemon" herdr-core is asked what is under the name, see
+  // test/arm18-taken.test.mjs.)
+  assert.deepEqual(verbs(far), ['run', 'get', 'kill', 'rm', 'run']);
+  assert.deepEqual(far.hc[1], ['get', '--json', 'cloudtop/mc-t']);
+  assert.deepEqual(far.hc[2], ['kill', '--json', 'cloudtop/mc-t']);
+  assert.deepEqual(far.hc[3], ['rm', '--json', 'cloudtop/mc-t']);
+  assert.deepEqual(far.hc[4], far.hc[0]);
 });
 
 test('a start that fails says why, in the words herdr-core gave', async () => {

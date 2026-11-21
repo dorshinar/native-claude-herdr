@@ -71,7 +71,9 @@ function taken(status, { always = false } = {}) {
     s,
     cx,
     asked: () => counts.status - 1,
-    ran: () => far.hc.map(args => args[0]),
+    // (What it started and ended. Its one question of the terminal under the name, at
+    // the first "no daemon", is test/arm18-taken.test.mjs's: here that terminal runs.)
+    ran: () => far.hc.map(args => args[0]).filter(did => did !== 'get'),
   };
 }
 

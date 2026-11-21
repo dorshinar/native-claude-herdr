@@ -304,7 +304,9 @@ test('a terminal of that name that has ended is no start: it is run again, and t
         : null
   );
   assert.notEqual(await seconds(s, cx, 30, () => far.tails.length >= 1), null);
-  assert.deepEqual(runs(), ['run', 'get', 'run', 'kill', 'rm', 'run']);
+  // (The second `get`: the name is taken and the slot says "no daemon", and what is
+  // under the name is asked then, see test/arm18-taken.test.mjs. Ended: it goes at once.)
+  assert.deepEqual(runs(), ['run', 'get', 'run', 'get', 'kill', 'rm', 'run']);
   s.close();
 });
 

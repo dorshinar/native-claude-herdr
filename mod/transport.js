@@ -780,6 +780,15 @@ function stillRuns(said) {
     return true;
   }
 }
+// The same answer in one word, for a name that is taken while its slot says "no daemon"
+// (`launch`): 'exited' (the terminal is there and its command has ended), 'gone' (no
+// terminal has the name any more: `hc get` exits 3 then, see LOG.md), and 'runs' for
+// everything else: one that runs, an answer that is none, no answer at all. Only what
+// herdr-core said outright ends the wait for a daemon that may be starting.
+function terminalIs(there) {
+  if (there?.code === 3) return 'gone';
+  return there?.code === 0 && !stillRuns(there.stdout) ? 'exited' : 'runs';
+}
 
 // Whether the daemon that was started for `cmd` has done all it asks (`begun`: what the
 // far side said of the start, `Session.ensure`). A start asked for and nothing else: of
@@ -938,7 +947,7 @@ export class Session extends Deadlines {
     this.outbox = []; // messages typed here that the log has not echoed yet
     // The last message whose send got no answer ("Not sent"; a "!" line, "Not run"): sent
     // again as typed, it is the same one (`sendsAs`). Read as `unsent`; written by `arm`,
-    // and let go of by `unsent` and `cameThrough`: all three here, and nobody else.
+    // and let go of by `unsent`, `cameThrough` and `sentNow`: all four here, and nobody else.
     this.armed = null;
     // What the log gave back to this pane's box, by uuid (a Stop took the message while
     // it waited; Claude Code dropped or refused it): the daemon hands none of them to
@@ -1399,19 +1408,34 @@ export class Session extends Deadlines {
       // pane's message waiting for that daemon's socket, a turn cut. (And herdr-core
       // removes a terminal a moment after its daemon ended.) So that answer is asked
       // again too, for a few seconds: a daemon that starts holds the slot by then.
+      // Those seconds are for a terminal whose command runs. At the first "no daemon"
+      // herdr-core is asked what is under the name (as `again` asks): a terminal whose
+      // command has ended holds no daemon that starts, and is ended at once; where no
+      // terminal has the name any more (herdr-core removed it meanwhile) there is nothing
+      // to end, and nothing is: an `hc kill` by the name would meet whatever another
+      // start put under it since. (Five askings of the slot and four pauses for either:
+      // most of a minute where a call takes seconds.) Asked once: one that runs is
+      // waited for as before, and costs this one call more.
       let ending = 0;
       let unheld = 0;
+      let under = 'runs';
       for (let status = await this.status(); ; status = await this.status()) {
         if (status.alive && status.meta?.stopping) {
           if ((ending += 1) > STOPPING_TRIES) throw new Error(STILL_ENDING);
         } else if (status.alive === false) {
-          if ((unheld += 1) > UNHELD_TRIES) break;
+          if (!unheld)
+            under = terminalIs(
+              await this.guard(hc(['get', '--json', address]), 10000, 'hc get').catch(() => null)
+            );
+          if (under !== 'runs' || (unheld += 1) > UNHELD_TRIES) break;
         } else return;
         await this.nap(1000);
       }
       // By a terminal with a dead daemon inside, as the slot still says: it goes first.
-      await this.guard(hc(['kill', '--json', address]), 20000, 'hc kill').catch(() => null);
-      await this.guard(hc(['rm', '--json', address]), 20000, 'hc rm').catch(() => null);
+      if (under !== 'gone') {
+        await this.guard(hc(['kill', '--json', address]), 20000, 'hc kill').catch(() => null);
+        await this.guard(hc(['rm', '--json', address]), 20000, 'hc rm').catch(() => null);
+      }
       result = await this.guard(hc(args), 40000, 'hc run');
     }
     if (result.code !== 0) {
@@ -1927,9 +1951,17 @@ export class Session extends Deadlines {
 
   // A send got no answer: remembered, so that the same words sent again are the same
   // message (`sendsAs`). Also for a message a pane before this one left on its way
-  // (composer.js `takeLeft`). With null: the send got its answer, nothing is unsent.
+  // (composer.js `takeLeft`).
   arm(message) {
     this.armed = message;
+  }
+
+  // A send got its answer: that message is unsent no longer. That one only: another
+  // may be on its way beside it, and its answer says nothing of a message that got none
+  // a moment before (let go by any answer, that one went out under a new name when it
+  // was sent again, and Claude ran it twice).
+  sentNow(uuid) {
+    if (this.armed?.uuid === uuid) this.armed = null;
   }
 
   // The message whose send got no answer, once the log shows that it arrived all the
@@ -2098,7 +2130,7 @@ export class Session extends Deadlines {
       this.arm({ uuid, text, images: [], files: [] });
       throw e;
     }
-    this.arm(null);
+    this.sentNow(uuid);
   }
 
   // An outbox entry on its way to the daemon: its uuid once the daemon has it.
@@ -2124,7 +2156,7 @@ export class Session extends Deadlines {
       this.arm({ uuid, text, images: entry.images, files: entry.files });
       throw e;
     }
-    this.arm(null);
+    this.sentNow(uuid);
     return uuid;
   }
 

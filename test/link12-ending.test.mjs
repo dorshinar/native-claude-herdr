@@ -158,7 +158,9 @@ test('the name taken by a daemon that says it is ending is no start: its end is 
   // (It was a start: nothing more was run, and the log that was read ended.)
   assert.deepEqual([ran(), far.tails.length], [['run'], 0]);
   assert.notEqual(await seconds(s, cx, 10, () => far.tails.length >= 1), null);
-  assert.deepEqual(ran(), ['run', 'kill', 'rm', 'run']);
+  // (`get`: at the first "no daemon" herdr-core is asked what is under the name, see
+  // test/arm18-taken.test.mjs.)
+  assert.deepEqual(ran(), ['run', 'get', 'kill', 'rm', 'run']);
   assert.equal(s.error, null);
   s.close();
 });

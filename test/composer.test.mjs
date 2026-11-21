@@ -251,7 +251,13 @@ test('a message is kept beside the draft only while nobody knows what became of 
     const failed = await typed('not this time', { ops: { user: REFUSED } });
     assert.equal(failed.c.text(), 'not this time');
     assert.equal(kept.get('draft:t'), 'not this time');
-    assert.equal(kept.has('sending:t'), false);
+    // (Beside it for its name alone, marked as in the draft: whether it arrived all the
+    // same is not known, and the next pane must not send it as a new message. See
+    // test/arm18-reload.test.mjs.)
+    assert.deepEqual(
+      JSON.parse(kept.get('sending:t')).map(m => [m.text, m.drafted]),
+      [['not this time', true]]
+    );
     assert.equal(failed.c.sending, 0, 'the box no longer says "sending"');
     failed.v.session.close();
     // Still copying a file when the pane closes: nothing was sent, all of it comes back.

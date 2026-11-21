@@ -766,7 +766,7 @@ class WhatALogThatStartsOverKeeps(unittest.TestCase):
         talk.n = 4
         talk.tip = "a4"
         talk.file = [e for e in talk.file]
-        tb.answer_to(d, talk.claude, "initialize", {"commands": [], "models": [], "session_state": "idle"})
+        tb.answer_to(d, talk.claude, "initialize", {"commands": [], "models": [], "session_state": "idle", "workspace_trust_recorded": True})
         talk.turn()
         d = talk.again()
         self.assertEqual(history(tb.log_of(d)), COURSE + ["h user u5", "h assistant a5", "c result success"])

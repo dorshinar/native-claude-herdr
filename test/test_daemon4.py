@@ -217,8 +217,11 @@ class Talk:
         self.n = 0
         d, claude = self.d, self.claude
         assert tb.until(lambda: claude.asked("get_settings"))  # (a daemon on a thread of its own asks in its own time)
+        # (`workspace_trust_recorded`: the start told the folder's trust, and a Claude Code
+        # that read it says what came of it. No word of it is one that did not: 12Q2.)
         tb.answer_to(d, claude, "initialize", {"commands": COMMANDS, "models": MODELS, "session_state": "idle",
-                                               "account": {"email": "p@example.com"}, "current_permission_mode": "default"})
+                                               "account": {"email": "p@example.com"}, "current_permission_mode": "default",
+                                               "workspace_trust_recorded": True})
         tb.answer_to(d, claude, "get_settings", {"effective": {"outputStyle": "terse"}, "applied": {"model": "claude-x", "effort": "high"}})
         d.note("branch", name="main")
 

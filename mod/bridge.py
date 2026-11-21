@@ -2184,8 +2184,16 @@ def denied(place):
     """The rule that denies every write under a folder. (Its name is part of a pattern
     there: written as Claude Code writes a folder into a rule of its own, each
     character a pattern reads as more than itself behind a backslash. A state folder
-    under "br[1]ck" denied "br1ck", and its own folder not.)"""
-    return "Edit(/%s/**)" % re.sub(r"([\\\[\]()|+^$*?])", r"\\\1", place)
+    under "br[1]ck" denied "br1ck", and its own folder not. And the pattern is what a
+    rule holds: Claude Code reads the rule first, where it takes the backslash from
+    before a parenthesis and one of every two (2.1.328, read from the program's text:
+    its reader of a rule, and its writer, which escapes for the pattern and then for
+    the rule). Written for the pattern alone, a folder with a backslash in its name
+    was not the one denied, though Claude Code listed the rule back in the daemon's
+    words; and one with a bracket or a star was denied and listed in other words,
+    its backslashes twice: "not held", in red, at every start. See rules_read.)"""
+    pattern = "/%s/**" % re.sub(r"([\\\[\]()|+^$*?])", r"\\\1", place)
+    return "Edit(%s)" % pattern.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
 # Claude Code's own table of the flags that take the word behind them, whatever it is
@@ -4132,6 +4140,10 @@ class Daemon:
         private_folder(STATE)
         private_folder(os.path.join(STATE, "uploads"))
         private_folder(os.path.join(STATE, "cache"))
+        # (No daemon for a slot whose folder is a link: the folder it names would be
+        # taken to 0700, and the log, the state file and the socket written into it.)
+        if os.path.islink(self.dir):
+            raise SystemExit("slot %s is a link, and nothing is served through one" % slot)
         os.makedirs(self.dir, exist_ok=True)
         os.chmod(self.dir, 0o700)
         # One daemon per slot: a second one (two panes starting it at once) leaves before
@@ -4625,7 +4637,7 @@ class Daemon:
             # read when it started (see vouch).
             hello["workspaceTrust"] = {"accepted": True, "directory": trusted}
         try:
-            self.control(hello, then=self.initialized)
+            self.control(hello, then=lambda resp: self.initialized(resp, told="workspaceTrust" in hello))
             if self.layered:
                 # Right behind `initialize`, before any message of the person's (claude_now).
                 self.control({"subtype": "apply_flag_settings", "settings": self.flag_layer()}, then=lambda resp: self.layer_answered(proc, resp), shown=False)
@@ -4965,8 +4977,9 @@ class Daemon:
 
     # -- answers to the daemon's own requests (each named where its request is sent) ----------
 
-    def initialized(self, resp):
-        """`initialize` says how the session stands: a resumed one is idle from the start."""
+    def initialized(self, resp, told=False):
+        """`initialize` says how the session stands: a resumed one is idle from the start.
+        `told`: the request told the folder's trust (see start)."""
         inner = resp.get("response") if resp.get("subtype") == "success" else None
         if not isinstance(inner, dict):
             return
@@ -4980,6 +4993,14 @@ class Daemon:
             self.say("the folder's trust was told to Claude Code: %s" % ("recorded" if inner["workspace_trust_recorded"] else "not recorded"))
             if not inner["workspace_trust_recorded"] and not above_home(os.path.realpath(self.cwd)):
                 self.unkept()
+        elif told:
+            # No word of a trust that was told: Claude Code did not read it (it reads
+            # it from the first thing it is told, and something stood before
+            # `initialize`), and this session runs as in a folder nobody trusted, the
+            # home folder too. Said as a trust that was not kept is (and as `vouch`
+            # takes such an answer).
+            self.say("the folder's trust was told to Claude Code: not read")
+            self.unkept()
         self.save()
 
     def settings_read(self, resp):
@@ -7357,7 +7378,7 @@ def for_terminal(start):
     Without it, under "accept edits" in a folder above the state folder, an Edit of a
     slot's `meta.json` passed there with no card. Where the conversation names
     settings of its own, a terminal can be given no layer (`unruled`): the pane says so."""
-    args, later = with_denial(start.get("args") or [])
+    args, later = with_denial([str(a) for a in (start.get("args") or [])])
     return {"args": args, "unruled": later}
 
 

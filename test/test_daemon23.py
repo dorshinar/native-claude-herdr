@@ -488,5 +488,152 @@ class LetGo(unittest.TestCase):
         self.assertFalse(d.stopping)
 
 
+class ASlotThatIsALink(unittest.TestCase):
+    def test_no_daemon_serves_it(self):
+        """12S1: a daemon for `slots/x` → a folder of his took that folder to 0700 and
+        wrote its lock, its log and its socket there (and its tidying went through it)."""
+        import stat
+        state = tempfile.mkdtemp(prefix="mc-d23-state-")
+        his = tempfile.mkdtemp(prefix="mc-d23-his-")
+        os.chmod(his, 0o755)
+        with open(os.path.join(his, "settings.json"), "w") as f:
+            f.write("{}")
+        os.makedirs(os.path.join(state, "slots"))
+        os.symlink(his, os.path.join(state, "slots", "d23-linked"))
+        made = []
+        with mock.patch.object(bridge, "STATE", state):
+            try:
+                with self.assertRaises(SystemExit) as refused:
+                    made.append(bridge.Daemon("d23-linked", {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")}))
+            finally:
+                tb.MADE.extend(made)
+        self.assertIn("is a link", str(refused.exception))
+        self.assertEqual((stat.S_IMODE(os.stat(his).st_mode), os.listdir(his)), (0o755, ["settings.json"]))
+
+
+# Claude Code's reader and writer of a permission rule, from the program's text (2.1.328:
+# `A`, `R`, `EM`, `Dr`, `yNi`, `g`, `yn`), and its reader of a pattern's escapes (`BSr`).
+def unescaped(text, char, last=False):
+    """Where a character stands with no backslash before it that counts (an even run)."""
+    places = range(len(text) - 1, -1, -1) if last else range(len(text))
+    for n in places:
+        if text[n] == char:
+            run = len(text[:n]) - len(text[:n].rstrip("\\"))
+            if run % 2 == 0:
+                return n
+    return -1
+
+
+def read_rule(rule):
+    """A rule as Claude Code reads it: the tool's name and what the rule holds."""
+    if "(" not in rule and ")" not in rule:
+        return rule, None
+    opens, closes = unescaped(rule, "("), unescaped(rule, ")", last=True)
+    name = rule[:opens] if opens >= 0 else ""
+    if opens == -1 or closes <= opens or closes != len(rule) - 1 or "(" in name or ")" in name:
+        return None, None  # malformed
+    held = rule[opens + 1:closes]
+    return name, held.replace("\\(", "(").replace("\\)", ")").replace("\\\\", "\\")
+
+
+def written_rule(name, held):
+    """…and as it writes one: how it keeps a rule, and lists it (`list_permission_rules`)."""
+    return "%s(%s)" % (name, held.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)"))
+
+
+def named_by(pattern):
+    """The one name a pattern stands for, or None where it holds a character a pattern
+    reads as more than itself with no backslash before it, or a backslash before any other."""
+    out, n = "", 0
+    while n < len(pattern):
+        if pattern[n] == "\\":
+            if n + 1 == len(pattern) or pattern[n + 1] not in "\\[]!#()|+^$*? \t":
+                return None
+            out += pattern[n + 1]
+            n += 2
+        elif pattern[n] in "[]()|+^$*?":
+            return None
+        else:
+            out += pattern[n]
+            n += 1
+    return out
+
+
+class TheRuleAsClaudeCodeReadsIt(unittest.TestCase):
+    """12S2, 12Q1: Claude Code reads a rule before it reads the pattern in it, and keeps
+    and lists the rule as it writes one. Escaped for the pattern alone, a state folder
+    with a backslash in its name was not the folder denied, and one with a bracket, a
+    star or a question mark was listed in other words than the daemon's: "not held",
+    in red, at every start."""
+
+    PLACES = ("/h/.local/state/my-claude", "/h/br[1]ck/a*b (c)?/s", "/h/back\\slash/s", "/h/a\\(b\\)/s", "/h/ends\\", "/h/two\\\\/s",
+              "/h/a|b+c^d$e/s", "/h/(", "C:\\Users\\me (1)\\state")
+
+    def test_the_pattern_it_reads_is_the_folder_and_the_rule_it_lists_is_the_one_written(self):
+        for place in self.PLACES:
+            rule = bridge.denied(place)
+            name, held = read_rule(rule)
+            self.assertEqual(name, "Edit", place)
+            self.assertEqual((held[:1], held[-3:]), ("/", "/**"), place)
+            self.assertEqual(named_by(held[1:-3]), place, "the pattern Claude Code reads names another folder: %r" % held)
+            self.assertEqual(written_rule(name, held), rule, "listed in other words than written: %r" % place)
+
+    def test_the_port_reads_claude_codes_own_examples(self):
+        """(What the port is held against: rules as Claude Code writes them itself.)"""
+        self.assertEqual(read_rule("Bash"), ("Bash", None))
+        self.assertEqual(read_rule("Bash(echo \\(hi\\))"), ("Bash", "echo (hi)"))
+        self.assertEqual(read_rule("Read(//c/a\\\\b)"), ("Read", "//c/a\\b"))
+        self.assertEqual((read_rule("Bash(echo (hi)"), read_rule("Bash(echo")), (("Bash", "echo (hi"), (None, None)))
+        self.assertEqual(written_rule("Bash", "echo (hi) \\ x"), "Bash(echo \\(hi\\) \\\\ x)")
+        self.assertEqual((named_by("a\\[1\\]"), named_by("a[1]"), named_by("a\\b")), ("a[1]", None, None))
+
+    def test_the_rules_read_back_count_as_held_in_claude_codes_words(self):
+        d = tb.a_daemon("d23s2")
+        d.spawn(None)
+        with mock.patch.object(bridge, "STATE", "/h/br[1]ck/a*b (c)?/s"):
+            listed = [written_rule(*read_rule(rule)) for rule in bridge.kept_from_claude()["permissions"]["deny"]]
+            d.rules_read(d.proc, {"subtype": "success", "response": {"state": {"rules": [
+                {"behavior": "deny", "source": "flagSettings", "rule": rule} for rule in listed], "managedOnly": False}}})
+        self.assertEqual(tb.notes(d, "error"), [])
+
+
+class ATerminalsArguments(unittest.TestCase):
+    def test_an_argument_that_is_no_string_is_passed_as_a_start_passes_it(self):
+        """12S4: `status --cut` raised on it, where the daemon's own start takes it."""
+        beside = bridge.for_terminal({"args": ["--max-turns", 5]})
+        self.assertEqual(beside, {"args": ["--settings", json.dumps(bridge.kept_from_claude()), "--max-turns", "5"], "unruled": False})
+        self.assertEqual(bridge.for_terminal({"args": ["--settings", "/w/mine.json", 5]}), {"args": ["--settings", "/w/mine.json", "5"], "unruled": True})
+
+
+class TheTrustThatWasNotRead(unittest.TestCase):
+    """12Q2: Claude Code reads the folder's trust from the first thing it is told, where
+    that is `initialize`; its answer then says what came of it. An answer with no word
+    of it, to a start that told the trust, was passed over."""
+
+    def started(self, slot, **env):
+        d = tb.a_daemon(slot)
+        d.env = dict(d.env, **env)
+        d.spawn(None)
+        return d, d.started[-1]
+
+    def test_no_word_of_a_trust_that_was_told_is_said(self):
+        d, claude = self.started("d23q")
+        self.assertIn("workspaceTrust", tb.hello(claude))
+        tb.answer_to(d, claude, "initialize", {"commands": [], "session_state": "idle"})
+        self.assertEqual([note["text"].partition(":")[0] for note in tb.notes(d, "error")], ["Claude Code did not keep that this folder is trusted"])
+        self.assertEqual(d.state, "idle")
+
+    def test_where_none_was_told_or_it_was_recorded_nothing_is_said(self):
+        d, claude = self.started("d23q2")
+        tb.answer_to(d, claude, "initialize", {"commands": [], "workspace_trust_recorded": True})
+        self.assertEqual(tb.notes(d, "error"), [])
+        d = tb.a_daemon("d23q3")
+        d.env = dict(d.env, **tb.claude_trusts(os.path.realpath(d.cwd)))
+        d.spawn(None)
+        self.assertNotIn("workspaceTrust", tb.hello(d.started[-1]))
+        tb.answer_to(d, d.started[-1], "initialize", {"commands": []})
+        self.assertEqual(tb.notes(d, "error"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

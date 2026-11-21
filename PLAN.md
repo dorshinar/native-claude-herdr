@@ -142,7 +142,15 @@ worktrees and (to be taken out again: 8S1) `~/.local/state/my-claude` were added
 what may be written, the whole suite is green in it (node 2651, python 940), fixers
 work by tests alone (`tools/reviews/fixer.md`, its first section), live looks are the
 main session's, and the backup's push is Dor's to run (`tools/backup.sh`: ssh). Pass 9
-is under way (`tools/reviews/pass9.md`, base `8bcac11`). The Mac's live app has the build of
+is done (`tools/reviews/pass9.md`, base `8bcac11`): eleven lenses, two narrow highs
+(9C1, a message sent again was swallowed: fixed; 9S1, the slot's `meta.json` names
+what is started: the code step done, the cure is Dor's sandbox write list) and two
+structural ones (9H1: one owner for what Enter does, `reads`; 9H2: one owner for a
+message that came back, step (a)); six fixers merged (link16, daemon16, agents16,
+enter17, came17, and tests17 under way for the tests lens's 30 uncaught breaks of
+192). Open from it on purpose: 9S1, 9S4's remainder, 9P2, half of 9P4, 9H2's step
+(b) (`grep '^\[ \] 9\|^\[~\] 9' tools/reviews/findings.md`). Pass 10 is under way
+(`tools/reviews/pass10.md`, base `3ccadce`). The Mac's live app has the build of
 22:59 on the 19th (commit e282bf2, the eleventh install); everything since waits for
 the ninth pass's end, and before that install the new way the helper reaches a remote
 machine (6P1) must be tried in the Mac's second Herdr (`tools/mac.sh up`: it has

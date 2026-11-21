@@ -888,9 +888,15 @@ export class Composer {
     }
     const token = mentionAt(text, cursor);
     if (!token) return;
-    const next = applyMention(text, token, cursor, path);
+    const next = applyMention(text, token, cursor, path, this.agentRows());
     this.setText(next.text, cx, next.cursor);
     this.input.focus();
+  }
+
+  // The session's agents as the "@" list offers them (`searchFiles`): what is written
+  // bare with a ":" in it (input.js `mention`).
+  agentRows() {
+    return (this.session.state.session.agents ?? []).map(name => `agent-${name}`);
   }
 
   complete(command, cx) {
@@ -1403,7 +1409,7 @@ export class Composer {
       const items = this.fileLists.get(key);
       const m = items?.length ? this.listed('file', key, items, 0) : null;
       if (m) {
-        const next = applyMention(before, token, at, items[m.pick]);
+        const next = applyMention(before, token, at, items[m.pick], this.agentRows());
         this.setText(next.text, cx, next.cursor);
         return;
       }

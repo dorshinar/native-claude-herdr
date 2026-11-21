@@ -2035,6 +2035,9 @@ BLANKS = "\t\n\x0b\x0c\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000
 BLANK = re.compile("[%s]" % BLANKS)
 # An "@" where Claude Code begins a name: after a blank, or after one of four marks.
 NAME_BEGINS = re.compile("[%s\u3002\u3001\uff1f\uff01]@" % BLANKS)
+# An "@agent-name" where Claude Code's scan for agents finds one: it reads the message
+# whole, so after a mark also inside a word and between quotation marks (input.js `AGENT`).
+NAME_AGENT = re.compile("[%s\u3002\u3001\uff1f\uff01]@agent-[0-9A-Za-z_:.@-]" % BLANKS)
 # Written bare, a name is read up to the last of A-Z, a-z, 0-9 or "_" in it (a folder:
 # before its last "/"): `@notes.` is the file `notes`.
 WHOLE_BARE = re.compile(r"[0-9A-Za-z_]/?\Z")
@@ -2063,6 +2066,9 @@ def unnamed(path):
     # (An agent to Claude Code in every form, and no file.)
     if path.endswith(" (agent)"):
         return 'a name that ends in " (agent)"'
+    # (The file, and an agent besides: `NAME_AGENT`.)
+    if NAME_AGENT.search(path):
+        return 'an "@agent-" after \u3002\u3001\uff1f or \uff01 in its name'
     return None
 
 

@@ -120,6 +120,9 @@ test('6A3: what a dropped call left behind (a long request to herdr-core, a long
       'store.json',
       'opening-t.json',
       'stats-t.json',
+      // (Of a conversation whose name begins like a call's file: by its start alone.)
+      'opening-core-t.json',
+      'stats-command-x.json',
       'pic-1700000000000-a.png',
       'blob-0123456789abcdef0123.png',
       'core-notes.txt',
@@ -151,6 +154,11 @@ test('6A3: what a dropped call left behind (a long request to herdr-core, a long
     assert.deepEqual(names(), [...fresh, ...others, 'kept'].sort());
     assert.deepEqual(readdirSync(join(folder, 'kept')), ['draft-t']);
     assert.equal(finds.length, 1, 'one look');
+    // (At the files right in that folder: what is kept under it is not walked through.)
+    assert.deepEqual(
+      finds[0].filter(arg => arg.startsWith('-')),
+      ['-maxdepth', '-type', '-mmin']
+    );
 
     // Not again within the minute, however many panes begin.
     for (const name of fresh) aged(name, 30);

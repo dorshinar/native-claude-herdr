@@ -1940,19 +1940,22 @@ export class Composer {
   settleUnsent(cx, drawing = false) {
     // (Which ones, and that a row that says "Not sent" shows no arrival: the session's.)
     for (const out of this.session.gotThrough()) {
-      // (Answered once: the box's copy is its own from here on, cleared or not.)
-      this.session.outOfBox(out.uuid);
       // (Its words, written out: one that came back as a message's token, `asMessage`.)
       const there = () => this.said() === out.text;
-      if (!there()) continue;
       const settle = cx => {
+        // (Asked again, the moment after a frame: a read of the log in between may have
+        // given the message back, and the words in the box are that message then, no
+        // copy. Said to be out of the box at the frame, they landed there a second time.)
+        if (!this.session.gotThrough().includes(out)) return;
+        // (Answered once: the box's copy is its own from here on, cleared or not.)
+        this.session.outOfBox(out.uuid);
         if (!there()) return;
         this.error = null;
         // (With what was folded into it: a copy that came back as a token, `asMessage`.)
         this.clear(cx);
         cx.notify();
       };
-      if (drawing) cx.timer.after(0, settle);
+      if (drawing && there()) cx.timer.after(0, settle);
       else settle(cx);
     }
   }

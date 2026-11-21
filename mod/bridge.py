@@ -4135,9 +4135,9 @@ class Daemon:
         ran for the moment before the command ended it for another conversation, or
         for this one cut, with the history read back and whoever else had the
         conversation open stopped. The command comes within a second or two. Where it
-        does not come at all, or starts nothing (the pane went, the link dropped, the
-        command was refused), the conversation is started here after HOLD_S, as it
-        would have been: the person asked for it."""
+        does not come at all (the pane went, the link dropped), the conversation is
+        started here after HOLD_S, as it would have been: the person asked for it.
+        (Where it came and was refused, nothing is started: see let_go.)"""
         deadline = time.time() + HOLD_S
         while time.time() < deadline and not self.spawns and not self.stopping:
             time.sleep(0.05)
@@ -5918,6 +5918,37 @@ class Daemon:
         except Exception as e:
             self.note("error", text="the command ran, but Claude was not told: %s" % e)
 
+    def came_to_nothing(self, cmd, reply):
+        """Whether a daemon that was started for a command (see held) was just told one
+        that would have started Claude Code, refused it, and has started nothing: it
+        ends then (see let_go). Asked by whoever answers the socket, once the answer is
+        sent. (Beside `handle`, not in it: that one holds the commands the daemon takes
+        and nothing else, and the pane's table is held against it.)"""
+        return bool(self.hold and not self.spawns and cmd.get("op") in STARTING and isinstance(reply, dict) and reply.get("ok") is False)
+
+    def let_go(self):
+        """A daemon started for a command, whose command was refused: it ends with
+        nothing started, and the conversation sleeps on, as the refusal says ("…nothing
+        was changed"). Left to `held`, Claude Code was started on the slot's
+        conversation twenty seconds later, at nobody's word: after /resume of a
+        conversation that is not there, and on one that had gone to a terminal once the
+        terminal's had quit. The pane began to read anew at this daemon's first line:
+        the conversation is read back for it, cut where the slot keeps it, as a start
+        does (nothing was shown until Claude Code started); and where it had gone to a
+        terminal the slot says so again, as the daemon before left it."""
+        with self.starting:
+            if self.spawns or self.stopping:
+                return
+            if self.session_id:
+                self.replay_history(self.session_id, self.opts.get("at"), after=self.behind())
+            if self.left.get("handed_off") == "terminal" and not self.handed_off:
+                self.handed_off = "terminal"
+                self.note("handed_off", to="terminal", session_id=self.session_id)
+            self.state = "stopped"
+            self.stopping = True
+            self.save()
+            self.ending.set()
+
     def handle(self, cmd):
         op = cmd.get("op")
         # How things stand may be asked by anybody (see serve_one), and is no look at the
@@ -6379,14 +6410,18 @@ class Daemon:
                     break
                 buf += chunk
             cmd = json.loads(buf.decode("utf-8"))
+            unstarted = False
             try:
                 if cmd.get("op") != "status" and self.from_claude(conn):
                     reply = {"ok": False, "error": "refused: what Claude Code or a pane's helper started may not drive a pane"}
                 else:
                     reply = self.handle(cmd)
+                    unstarted = self.came_to_nothing(cmd, reply)
             except Exception as e:
                 reply = {"ok": False, "error": str(e)}
             conn.sendall((json.dumps(reply) + "\n").encode("utf-8"))
+            if unstarted:
+                self.let_go()
         except Exception:
             pass
         finally:

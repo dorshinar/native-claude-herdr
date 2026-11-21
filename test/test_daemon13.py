@@ -1,6 +1,7 @@
 """Pass 8, the daemon's side (8S1, 8D1, 8D3, 8D4, 8D2, 8R2).
 Run: python3 -m unittest discover -s test -p 'test_daemon13.py'
 """
+import base64
 import hashlib
 import json
 import os
@@ -8,10 +9,13 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from unittest import mock
 
 import test_bridge as tb
+from test_daemon11 import shown
 
 bridge = tb.bridge
 
@@ -318,6 +322,92 @@ class AShellThatLeavesChildren(unittest.TestCase):
         d.end_shells()
         self.assertTrue(tb.until(lambda: all(self.gone(pid) for pid in pids), 5))
         self.assertTrue(tb.until(lambda: not d.shells, 5))
+
+
+class ARefusalAtADaemonStartedForTheCommand(unittest.TestCase):
+    """8D3: a daemon started for a command (`ensure --hold`: /resume of another
+    conversation, /fork, "Go back", asked of a conversation that sleeps) starts Claude
+    Code itself where the command does not: twenty seconds later, also when the command
+    came and was refused in words that say nothing was changed ("/resume" of a
+    conversation that is not there). Refused with nothing started, the daemon ends:
+    the conversation sleeps on, and is shown as it was."""
+
+    def held(self, slot, **left):
+        """A slot with a conversation, asleep, and the daemon `ensure --wake --hold` starts
+        for it, running (as in test_chain12)."""
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        sid = "sess-%s-%d" % (slot, os.getpid())
+        tb.transcript(sid, cwd, [tb.said_by("user", "u1", None, "first"), tb.said_by("assistant", "a1", "u1", "one"),
+                                 tb.said_by("user", "u2", "a1", "second"), tb.said_by("assistant", "a2", "u2", "two")])
+        os.makedirs(bridge.slot_dir(slot), exist_ok=True)
+        open(os.path.join(bridge.slot_dir(slot), "events.jsonl"), "a").close()
+        bridge.write_json(os.path.join(bridge.slot_dir(slot), "meta.json"),
+                          dict({"session_id": sid, "cwd": cwd, "stopping": True, "opts": {"cwd": cwd, "resume": sid}}, **left))
+        argv = tb.said(bridge.cmd_ensure, slot, {"cwd": cwd, "wake": True, "hold": True})["start"]["argv"]
+        d = tb.a_daemon(slot, **json.loads(base64.b64decode(argv[argv.index("--opts") + 1])))
+        thread = threading.Thread(target=d.run)
+        thread.start()
+
+        def stop():
+            d.stopping = True
+            d.ending.set()
+            thread.join(20)
+
+        self.addCleanup(stop)
+        def answers():
+            # (Its socket is there a moment before it listens.)
+            try:
+                return bridge.talk(slot, {"op": "status"}, timeout=5)["ok"]
+            except OSError:
+                return False
+
+        self.assertTrue(tb.until(answers))
+        self.thread = thread
+        return d, sid
+
+    def slot_says(self, d):
+        meta = bridge.read_json(os.path.join(d.dir, "meta.json"))
+        return meta["stopping"], meta["session_id"], meta.get("handed_off"), meta.get("replaced")
+
+    def test_the_daemon_ends_with_nothing_started_and_the_conversation_is_shown_as_it_was(self):
+        refusals = (({"op": "restart", "resume": "no-such-conversation", "reason": "resume"}, "there is no conversation no-such-conversation on Claude's machine: nothing was changed"),
+                    ({"op": "rewind", "uuid": "no-such-message", "conversation": True}, "that message is not in the conversation's file yet"))
+        for n, (cmd, words) in enumerate(refusals):
+            with mock.patch.object(bridge, "HOLD_S", 1.0):
+                d, sid = self.held("d13d3a%d" % n)
+                self.assertEqual(bridge.talk(d.slot, cmd, timeout=10), {"ok": False, "error": words})
+                self.thread.join(10)
+                self.assertFalse(self.thread.is_alive(), "the daemon went on")
+                time.sleep(1.2)  # (longer than a daemon waits for its command)
+            self.assertEqual((tb.notes(d, "spawn"), d.started, self.slot_says(d)), ([], [], (True, sid, None, None)), cmd)
+            # Asked plainly (a pane that opens), the far side starts nothing: it sleeps.
+            d.lock.close()  # (the slot is held by a process, and this daemon's is the test's own)
+            self.assertEqual(tb.said(bridge.cmd_ensure, d.slot, {"cwd": d.cwd}), {"started": False, "gone": True})
+            # The pane began to read anew at this daemon's first line: the conversation is behind it.
+            kinds = [e["d"].get("type") for e in tb.log_of(d) if e["k"] == "b"]
+            self.assertEqual((shown(d), kinds[0], kinds[-1]), (["first", "one", "second", "two"], "bridge", "bridge_exit"), cmd)
+
+    def test_a_conversation_that_went_to_a_terminal_is_still_said_to_be_there(self):
+        with mock.patch.object(bridge, "HOLD_S", 1.0):
+            d, sid = self.held("d13d3b", handed_off="terminal")
+            self.assertFalse(bridge.talk(d.slot, {"op": "restart", "resume": "no-such-conversation", "reason": "resume"}, timeout=10)["ok"])
+            self.thread.join(10)
+            time.sleep(1.2)
+        self.assertEqual((tb.notes(d, "spawn"), d.started, self.slot_says(d)), ([], [], (True, sid, "terminal", None)))
+        self.assertEqual([(note["to"], note["session_id"]) for note in tb.notes(d, "handed_off")], [("terminal", sid)])
+
+    def test_a_command_that_is_taken_and_a_daemon_that_was_not_started_for_one_are_as_before(self):
+        d, sid = self.held("d13d3c")
+        tb.transcript(sid + "-other", d.cwd, [tb.said_by("user", "o1", None, "another conversation")])
+        self.assertTrue(bridge.talk(d.slot, {"op": "restart", "resume": sid + "-other", "reason": "resume"}, timeout=10)["ok"])
+        # Claude Code runs now: a refusal ends nothing.
+        self.assertFalse(bridge.talk(d.slot, {"op": "restart", "resume": "no-such-conversation", "reason": "resume"}, timeout=10)["ok"])
+        time.sleep(0.3)
+        self.assertEqual((d.stopping, self.thread.is_alive(), len(d.started), d.started[-1].poll()), (False, True, 1, None))
+        # Nor at a daemon that starts Claude Code itself.
+        plain, claude = tb.running("d13d3d")
+        self.assertFalse(plain.handle({"op": "restart", "resume": "no-such-conversation", "reason": "resume"})["ok"])
+        self.assertEqual((plain.stopping, claude.poll()), (False, None))
 
 
 if __name__ == "__main__":

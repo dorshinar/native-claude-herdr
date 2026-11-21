@@ -198,6 +198,8 @@ export class BoxMarks {
   // [{ uuid, text }], a mark for each that has a name. `under`: below the first so many
   // characters (the messages the log gave back before: `came`), and above the rest.
   // `came`: these are messages the log gave back: each has a mark, named or not.
+  // `copies` of one: marks that came with its text (a draft a pane before kept, with
+  // the copies it had marked there), as places of that text: [{ uuid, at, end }].
   // Answers the splice.
   above(lines, under = 0, came = false) {
     const had = this.text;
@@ -216,10 +218,13 @@ export class BoxMarks {
           : { at: under, del: 0, ins: all ? `\n${all}` : '' };
     e.copies = [];
     let at = e.pushes ? e.at : e.at + 1;
-    for (const { uuid, text } of lines) {
+    for (const { uuid, text, copies } of lines) {
       if (!text) continue;
       if (uuid || came)
         e.copies.push({ uuid: uuid ?? null, at, end: at + text.length, ...(came ? { came } : {}) });
+      for (const m of copies ?? [])
+        if (m.uuid && ownLines(text, m.at, m.end))
+          e.copies.push({ uuid: m.uuid, at: at + m.at, end: at + m.end });
       at += text.length + 1;
     }
     this.across(e);

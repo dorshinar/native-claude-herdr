@@ -271,25 +271,9 @@ export class Composer {
       knows: m => (m.uuid ? this.session.sent.has(m.uuid) : this.entries().some(mine => JSON.stringify(mine) === JSON.stringify(m))),
     });
     const left = kept.filter(m => !m.drafted);
-    // (The copies the pane before had marked in that draft, where the draft still has
-    // them so: the two files are written at different moments.)
-    this.marks = new BoxMarks(
-      was,
-      kept
-        .filter(
-          m =>
-            m.drafted &&
-            m.uuid &&
-            Number.isInteger(m.at) &&
-            Number.isInteger(m.end) &&
-            ownLines(was, m.at, m.end) &&
-            expandPastes(was.slice(m.at, m.end), this.pastes) === m.text
-        )
-        .map(m => ({ uuid: m.uuid, at: m.at, end: m.end }))
-        .sort((a, b) => a.at - b.at)
-    );
+    this.marks = new BoxMarks(was, this.keptCopies(kept, was, this.pastes));
     draft = this.withAbove(left, draft).text;
-    const held = this.draftedIn(kept, draft, this.pastes, this.marks);
+    const held = this.draftedIn(kept, this.marks, this.pastes);
     if (left.length || draft !== was) this.keeps.draft.set(draft);
     // (The kept file is not emptied here and written again below: between the two the
     // disk held nothing, and where the second write was one the app dropped, a mod
@@ -495,15 +479,34 @@ export class Composer {
     this.judged = { text, files: this.files, names: names(stay) };
   }
 
-  // Of what was left, the messages kept for their name alone whose words `draft` holds:
-  // as `has` says it, by the marks the box has for that draft (`init`); of a draft that
-  // is in no box yet (`late`), on lines of their own. (One without words is kept only
-  // while its file is attached, and that comes with it.)
-  draftedIn(left, draft, pastes, marks = null) {
+  // The copies a pane before this one had marked in the draft it kept (`at`, `end` in
+  // what it left: `entries`), where the draft still has them so: the two files are
+  // written at different moments. Read by both starts (`init`, `late`): the one that
+  // did not read them had the copy of a message that arrived stay under a line of his.
+  keptCopies(left, draft, pastes) {
+    return left
+      .filter(
+        m =>
+          m.drafted &&
+          m.uuid &&
+          Number.isInteger(m.at) &&
+          Number.isInteger(m.end) &&
+          ownLines(draft, m.at, m.end) &&
+          expandPastes(draft.slice(m.at, m.end), pastes) === m.text
+      )
+      .map(m => ({ uuid: m.uuid, at: m.at, end: m.end }))
+      .sort((a, b) => a.at - b.at);
+  }
+
+  // Of what was left, the messages kept for their name alone whose words a draft holds,
+  // as `has` says it: by the marks of that draft (`marks`: the box's at a start, those
+  // of a draft that is in no box yet in `late`), with `pastes` behind its tokens. (One
+  // without words is kept only while its file is attached, and that comes with it.)
+  draftedIn(left, marks, pastes) {
     const drafted = left.filter(m => m.drafted);
     if (!drafted.length) return [];
-    const rest = expandPastes(marks ? marks.rest : draft, pastes).trimEnd();
-    return drafted.filter(m => !m.text || marks?.copyOf(m.uuid) || wholeLines(rest, m.text));
+    const rest = expandPastes(marks.rest, pastes).trimEnd();
+    return drafted.filter(m => !m.text || marks.copyOf(m.uuid) || wholeLines(rest, m.text));
   }
 
   // What a pane before this one left there: [{ text, uuid?, files: [{ path, there?, show? }] }].
@@ -541,20 +544,34 @@ export class Composer {
       // (As it stands: its tokens say that something was pasted there.)
     }
     // (A message kept for its name alone goes with the kept draft that holds its words,
-    // and is known to the pane when that is in the box: `takeAside`.)
-    const held = this.draftedIn(kept, found.draft ?? '', pasted);
+    // and is known to the pane when that is in the box: `takeAside`. The copies the
+    // pane before had marked in that draft go into the box with it, as at a start:
+    // `withAbove`.)
+    const draft = found.draft ?? '';
+    const copies = this.keptCopies(kept, draft, pasted);
+    const held = this.draftedIn(kept, new BoxMarks(draft, copies), pasted);
+    // (Written out, a place of the draft is as much further on as the pastes before it
+    // are long: a token stands on one line, and a copy is whole lines.)
+    const out = at => expandPastes(draft.slice(0, at), pasted).length;
     const left = [
       ...held,
       ...sent,
-      ...(!empty && found.draft
-        ? [{ text: expandPastes(found.draft, pasted), was: found.draft, draft: true }]
+      ...(!empty && draft
+        ? [
+            {
+              text: expandPastes(draft, pasted),
+              was: draft,
+              draft: true,
+              copies: copies.map(m => ({ uuid: m.uuid, at: out(m.at), end: out(m.end) })),
+            },
+          ]
         : []),
     ];
-    if (empty && found.draft) {
+    if (empty && draft) {
       // The box is empty, and so has no pastes of its own (a paste goes with its token:
       // `pastesNow`): the kept ones are the box's, behind the kept draft's tokens. What
       // the box folds next is numbered past them, and they are kept again at once.
-      this.above([{ text: found.draft, pastes: pasted }], cx);
+      this.above([{ text: draft, pastes: pasted, copies }], cx);
     }
     // (Nothing but a message kept for its name whose words that draft no longer holds:
     // it is over, and its file with it.)
@@ -955,6 +972,8 @@ export class Composer {
   //   pastes  `text` is the box's own text as it stood, tokens and all (`taken`), and
   //           these are the pastes behind its tokens (`restored`)
   //   uuid    the message's name, where it has one here
+  //   copies  `text` is a draft a pane before kept, and these are the copies it had
+  //           marked there (`late`): [{ uuid, at, end }], places of `text`
   // What the box holds may be a draft the person is typing in at this very moment: the
   // cursor, or what is selected, stays where it is in those words of his (set with none,
   // the cursor went to the text's end, and the next key with it). In an empty box: at
@@ -1022,8 +1041,13 @@ export class Composer {
         ? this.restored(m.text, m.pastes)
         : this.asMessage(m.text, m.line && alone ? m.text : m.was, withFile(m.files))
     );
+    // (A kept draft's own marks, where it goes in as it was kept.)
     const e = this.marks.above(
-      lines.map((text, i) => ({ uuid: items[i].uuid, text })),
+      lines.map((text, i) => ({
+        uuid: items[i].uuid,
+        text,
+        copies: text === items[i].text ? items[i].copies : null,
+      })),
       under,
       came
     );

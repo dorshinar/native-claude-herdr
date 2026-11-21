@@ -51,6 +51,7 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `mod/rowparts.js` | what each row shows, part by part, and what unfolds it (pure): the transcript draws from it, find reads it |
 | `mod/rowviews.js` | each row as a view of its own, drawn again only when its row changed; made and released by a timer after a frame, never inside one |
 | `mod/scroll.js` | where the view stands: the window of rows, following the end, the scroll keys (pure; the kit has no scroll position) |
+| `mod/boxmarks.js` | the places that ride the box's text: which lines are which message's copy, where returned messages end, where a paste lands (pure; one mover for every change) |
 | `mod/format.js` | how numbers, times, paths and text are said (pure) |
 | `mod/markdown.js`, `mod/highlight.js` | text segmenting and syntax colours (pure) |
 | `mod/mermaid-layout.js`, `mod/mermaid.js` | diagram parsing and layout (pure), native painting |
@@ -139,7 +140,7 @@ permission classifier: for Dor), 8P3 (needs a live measurement on his link), and
 (`grep '^\[ \] 8' tools/reviews/findings.md`). Since the 21st every Bash command of
 the session runs in an OS sandbox (the machine's managed settings): the repo, the
 worktrees and (to be taken out again: 8S1) `~/.local/state/my-claude` were added to
-what may be written, the whole suite is green in it (node 2849, python 977), fixers
+what may be written, the whole suite is green in it (node 2877, python 977), fixers
 work by tests alone (`tools/reviews/fixer.md`, its first section), live looks are the
 main session's, and the backup's push is Dor's to run (`tools/backup.sh`: ssh). Pass 9
 is done (`tools/reviews/pass9.md`, base `8bcac11`): eleven lenses, two narrow highs
@@ -160,7 +161,8 @@ lens: 223 breaks, 40 uncaught, tests19 for them (and one defect its tests found 
 `settleUnsent`, fixed). Pass 11 (`tools/reviews/pass11.md`, base `1ace53a`) is under
 way: ten lenses in, one narrow high (11B1: a message typed ahead vanished when a
 killed daemon was woken by a send: link20), no other high; fixers link20, box20 (one
-mark for a message's copy in the box), agents20 merged, marks21 and adrift21 at work;
+mark for a message's copy in the box), agents20, adrift21 (a message adrift is the
+ledger's) and marks21 (`mod/boxmarks.js`: one mover for the box's places) merged;
 the wait for the settings layer's answer went (Claude Code reads its input in order)
 and Claude Code is asked at every start whether it holds the rule. Highs per
 pass: 8, 5, 5, 2 (+1 structural), 2 (+2), 3 (+1), 1. The Mac's live app has the build of

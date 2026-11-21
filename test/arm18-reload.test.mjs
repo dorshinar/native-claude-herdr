@@ -319,7 +319,7 @@ test('the log shows the message while a line he typed stands under its copy: the
   assert.deepEqual(keptIn(st), []);
   const next = await reload();
   assert.equal(next.c.text(), 'and tell me when');
-  assert.equal(next.v.session.unsent, null);
+  assert.equal(unsent(next.v.session), null);
   assert.equal(next.v.error ?? null, null);
 });
 

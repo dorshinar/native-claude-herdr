@@ -64,7 +64,11 @@
     (`mod/transport.js` `Out.log`'s 'adrift' and `Out.loose`, `settle(anyway, loose)`,
     `cutLoose`, `ashore`, `LEDGER_CHARS`, `givenBack`; `mod/store.js` `spoken`;
     `mod/kept.js` `sendingOf`; `test/adrift21-*.test.mjs`): `Session.adrift` and the
-    `unsent` getter are GONE.
+    `unsent` getter are GONE; marks21 (`mod/boxmarks.js`: `BoxMarks`, `across`, `above`,
+    `cut`, `renumbered`, `read`, `came`, `rest`, `moved`; `mod/composer.js` `marks`,
+    `placed`, `has`, `alone`, `shown`, `pastesNow(now, own)`; `test/marks21-*.test.mjs`):
+    box20's `copies` / `movedMarks` / `marksWere` / `holds` / `holdsWhole` named above are
+    GONE or inside the module.
   - tests17 and tests19: tests only (`test/tests17-*`, `test/test_tests17.py`,
     `test/tests19-*`, `test/test_tests19.py`), and `tools/reviews/mutations-pass10.tsv`
     (223 single breaks, which were caught and by what).
@@ -77,7 +81,7 @@
   helper from there (8S1). Each command has its own pid
   namespace and its own network, and a process started in one command is not there for
   the next: start, use and end a daemon of your own within ONE command. In it the
-  whole suite is green (node 2849, python 977; python takes about 205 s of its 300 s
+  whole suite is green (node 2877, python 977; python takes about 205 s of its 300 s
   limit): a test that fails in it is a finding. If a command fails on the
   sandbox, do not work around it: say so.
 - A test that passes or fails by a few microseconds tells nothing by its count of reruns:

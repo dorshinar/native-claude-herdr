@@ -874,7 +874,7 @@ export function same(a, b) {
 // there (`attached`: [{ path, there, picture, show }], for the pane after this one).
 // Three things are said of it, each by one party:
 //   answer  what the daemon answered to the send: 'waiting' | 'had' | 'none' (`why`:
-//           in words). Written by `hand` and `line`, nobody else.
+//           in words). Written by `hand`, nobody else.
 //   log     what the log says of it: null | 'shown' (it arrived) | { back, maybeRan }
 //           (Claude Code will not take it: it is given back) | 'adrift' (the log that
 //           showed it started over, and the new one has not said what its conversation
@@ -2385,7 +2385,20 @@ export class Session extends Deadlines {
     entry.turn = this.posts += 1;
     keep(senders, uuid, this);
     keepWhole(uuid, String(text ?? ''));
-    entry.sent = this.hand(entry, { priority, takeBack, person });
+    entry.sent = this.hand(
+      entry,
+      {
+        op: 'user',
+        uuid,
+        text: entry.text,
+        images: entry.images,
+        files: entry.files,
+        local: entry.local,
+        priority,
+        person: Boolean(person),
+      },
+      { takeBack }
+    );
     // (Over once the daemon answered, or did not: see `delivered`.)
     const over = () => {};
     entry.going = entry.sent.then(over, over);
@@ -2419,22 +2432,7 @@ export class Session extends Deadlines {
     entry.line = true;
     // (Typed in the box, and sent from it: its words left it, as a message's do.)
     entry.box = false;
-    const run = async () => {
-      entry.answer = 'waiting';
-      this.told();
-      try {
-        await this.send({ op: 'bash', uuid, command: text.slice(1).trim() });
-      } catch (e) {
-        entry.why = String(e?.message ?? e);
-        entry.answer = 'none';
-        this.told();
-        throw e;
-      }
-      entry.answer = 'had';
-      this.told();
-      return uuid;
-    };
-    entry.sent = run();
+    entry.sent = this.hand(entry, { op: 'bash', uuid, command: text.slice(1).trim() });
     const over = () => {};
     entry.going = entry.sent.then(over, over);
     return entry;
@@ -2444,38 +2442,28 @@ export class Session extends Deadlines {
     await this.line(text).sent;
   }
 
-  // An entry of the ledger on its way to the daemon: its uuid once the daemon has it.
-  async hand(entry, { priority, takeBack, person }) {
-    const { uuid, text } = entry;
+  // An entry of the ledger on its way to the daemon, a message or a "!" line (`cmd`:
+  // the command that carries it; `how`: what its sender says of it, see `send`): its
+  // uuid once the daemon has it. The one writer of `answer`.
+  async hand(entry, cmd, how = {}) {
     entry.answer = 'waiting';
     this.told();
     try {
-      await this.send(
-        {
-          op: 'user',
-          uuid,
-          text,
-          images: entry.images,
-          files: entry.files,
-          local: entry.local,
-          priority,
-          person: Boolean(person),
-        },
-        30000,
-        { takeBack }
-      );
+      await this.send(cmd, 30000, how);
     } catch (e) {
       entry.why = String(e?.message ?? e);
       entry.answer = 'none';
-      // (Not one a box sent: that box says next what becomes of the words, back in it
-      // or not, and the file is written then (composer.js `toClaude`). Written here, it
-      // lost the message for the moment between: in neither file.)
-      if (entry.box !== false) this.told();
+      // (Not a message a box sent: that box says next what becomes of the words, back
+      // in it or not, and the file is written then (composer.js `toClaude`). Written
+      // here, it lost the message for the moment between: in neither file. A "!" line
+      // is written here: its box takes it back only while it is empty, and says
+      // nothing to the ledger of one it leaves to ↑ (composer.js `shellLine`).)
+      if (entry.line || entry.box !== false) this.told();
       throw e;
     }
     entry.answer = 'had';
     this.told();
-    return uuid;
+    return entry.uuid;
   }
 
   // Over once none of this pane's messages is still on its way to the daemon: each was

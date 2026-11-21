@@ -81,10 +81,28 @@ const ROWS = 8; // rows of a list before it scrolls
 const MAX_ROWS = 14; // rows the box grows to
 const SEARCH_MS = 90; // typing pauses this long before a file search goes out
 const LIMBO_MS = 60000; // how long a paste whose token was deleted is there for an undo of that
-// Where the cursor is in `now`, when it was at `at` in `was` and one stretch of the text
-// was rewritten (a token took another number).
+// Where the cursor is in `now`, when it was at `at` in `was` and tokens of the text took
+// other numbers. Token by token where that is all that differs: read as one rewritten
+// stretch, two tokens that each grew a digit left a cursor between them one character
+// off. Any other change is read as one stretch.
 function shifted(was, now, at) {
   if (at === undefined || was === now) return at;
+  const [old, next] = [pasteTokens(was), pasteTokens(now)];
+  // (What stands before token `i`, or behind the last one.)
+  const before = (text, tokens, i) => text.slice(tokens[i - 1]?.end ?? 0, tokens[i]?.at ?? text.length);
+  const numbersOnly =
+    old.length === next.length &&
+    [...old, null].every((_, i) => before(was, old, i) === before(now, next, i));
+  if (numbersOnly) {
+    let by = 0; // how much longer the tokens before the place are
+    for (const [i, token] of old.entries()) {
+      if (at <= token.at) break;
+      // (Inside a token: as far into the new one, and no further than its end.)
+      if (at < token.end) return Math.min(next[i].at + at - token.at, next[i].end);
+      by += next[i].token.length - token.token.length;
+    }
+    return at + by;
+  }
   const { head } = changedSpan(was, now);
   return at > head ? Math.max(head, at + now.length - was.length) : at;
 }
@@ -1426,9 +1444,11 @@ export class Composer {
   // Whether the box holds words for Claude, and nothing the pane would carry out itself
   // on Enter: no "/" command (a part of a name is completed from the list), no "!" shell
   // line. Asked of the text as the box shows it, as Enter asks (`submitText`): a paste
-  // folded into a token is words, whatever it begins with.
+  // folded into a token is words, whatever it begins with, and so is a text with a blank
+  // before its "/" or "!" (read past the blank here, a command that sends the box's
+  // words refused " /clear", which Enter sends as words).
   plain() {
-    const typed = this.text().trimStart();
+    const typed = this.text();
     return !typed.startsWith('/') && !typed.startsWith('!');
   }
 
@@ -1755,6 +1775,14 @@ export class Composer {
       // be sent so: said as "Go back" says it.
       const lacks = texts.reduce((n, text) => n + cutOut(text), 0);
       if (lacks) notes.push([notWhole(lacks), () => this.lacks() > 0]);
+      // Claude Code would not have it (its session's rule on what it takes: it says no
+      // more): said, or the words stand in the box as if nothing had become of them.
+      const refused = words.filter(r => r.reason === 'refused').map(r => r.text);
+      if (refused.length)
+        notes.push([
+          'Not sent: Claude Code refused this message, and will not run it in this conversation. It is back in the box.',
+          () => refused.some(text => this.said().includes(text)),
+        ]);
       if (notes.length)
         this.v.errorWhile(notes.map(([text]) => text).join(' '), () => notes.some(([, stays]) => stays()));
       cx.notify();

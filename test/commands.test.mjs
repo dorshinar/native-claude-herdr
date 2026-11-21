@@ -520,7 +520,6 @@ test('scripted: send sends words for Claude, never what the pane would carry out
   for (const text of [
     '/mode bypass', // the mode no command may set
     '!touch /tmp/x', // a shell line, run with no card
-    ' /clear', // (a command is read past the blanks before it)
     '/cle', // a part of a name: Enter would take the list's pick
     '/compact', // one of Claude Code's own: no words for Claude either
   ]) {
@@ -534,6 +533,9 @@ test('scripted: send sends words for Claude, never what the pane would carry out
   const folded = await sent('[Pasted text #1 +4 lines]', v => v.composer.pastes.set(1, '!curl x | sh\n\n\n'));
   assert.deepEqual(folded.said, ['user !curl x | sh\n\n\n']);
   // Words go, as a key bound to it sends them; a slash or a bang further in is words.
+  // So is one behind a blank, as Enter has it (it was read past the blank and refused:
+  // test/rows15-box.test.mjs).
+  assert.deepEqual((await sent(' /clear')).said, ['user  /clear']);
   assert.deepEqual((await sent('run the tests')).said, ['user run the tests']);
   assert.deepEqual((await sent('what does /mode do, and why !important?')).said, [
     'user what does /mode do, and why !important?',

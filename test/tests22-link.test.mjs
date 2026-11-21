@@ -244,13 +244,14 @@ async function asked(far, op) {
   return far.asked.find(a => a.op === op);
 }
 
-test('t17: a "!" line that runs is no message on its way: not drawn as one, and not kept for the pane after', async () => {
+test('t17: a "!" line that runs is no message on its way: not drawn as one, and kept for the pane after as the line it is', async () => {
   const { far, s } = sending({ bash: PENDING });
   const entry = s.line('!make test');
   assert.equal((await asked(far, 'bash')).command, 'make test');
   assert.deepEqual([entry.line, entry.answer, entry.box, entry.log], [true, 'waiting', null, null]);
-  // (Kept, the pane after had the line's words in its box as a message that never went.)
-  assert.deepEqual([s.outbox, s.unsettled()], [[], []]);
+  // (Kept as a message, the pane after had the line's words in its box as one that never
+  // went. Kept as a line since 12R2, and a line in that box: test/link23-back.test.mjs.)
+  assert.deepEqual([s.outbox, s.unsettled().map(m => [m.uuid, m.line])], [[], [[entry.uuid, true]]]);
   s.close();
 });
 
@@ -270,7 +271,7 @@ test("t46: a \"!\" line a pane before left with no answer is a line on this pane
     [(await asked(far, 'bash')).uuid, entry.line, entry.box, s.sent.size],
     ['u-line', true, null, 1]
   );
-  assert.deepEqual([s.outbox, s.unsettled()], [[], []]);
+  assert.deepEqual([s.outbox, s.unsettled().map(m => [m.uuid, m.line])], [[], [['u-line', true]]]);
   s.close();
 });
 
@@ -281,7 +282,7 @@ test('t48: …and one kept by a build that did not keep that word is a line once
   const entry = s.line('!make test');
   assert.deepEqual([(await asked(far, 'bash')).uuid, entry.line, entry.answer], ['u-old', true, 'waiting']);
   // (No line, it was drawn as a message on its way under the rows.)
-  assert.deepEqual([s.outbox, s.unsettled()], [[], []]);
+  assert.deepEqual([s.outbox, s.unsettled().map(m => [m.uuid, m.line])], [[], [['u-old', true]]]);
   s.close();
 });
 

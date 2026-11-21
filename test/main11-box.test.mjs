@@ -214,3 +214,27 @@ test('11T6: a frame finds the red line\'s message arrived, and its copy is no co
   assert.deepEqual(red(drawn(v, cx)), [], 'it arrived: "Not sent" is not true of it');
   assert.equal(v.composer.text(), 'deploy it once, I said\ndeploy it once', 'his words: nothing is cut');
 });
+
+test('a send got no answer, and a Stop gives another message back above it: the red line, which is not about that one, stays', async t => {
+  const h = world(t);
+  const pane = await realPane(BUSY);
+  const { v, cx } = pane;
+  t.after(() => v.session.close());
+  // One waits behind the turn, taken by the daemon; the next gets no answer.
+  const a = await h.enter(pane, 'waits behind the turn');
+  h.ok(a.n);
+  await a.going;
+  reads(v, cx, u(a.uuid, 'waits behind the turn'));
+  const b = await h.enter(pane, 'never answered');
+  await h.noAnswer(pane, b);
+  assert.equal(v.composer.text(), 'never answered');
+  assert.deepEqual(red(drawn(v, cx)), ['Not sent: no answer (sending)']);
+  // A Stop: the one that waited comes back, above.
+  reads(v, cx, ['c', lifecycle(a.uuid, 'cancelled')]);
+  await moment(cx);
+  drawn(v, cx);
+  await moment(cx);
+  assert.equal(v.composer.text(), 'waits behind the turn\nnever answered');
+  assert.deepEqual(red(drawn(v, cx)), ['Not sent: no answer (sending)'], 'the second was not sent: still said');
+  assert.equal(v.composer.failed.uuid, b.uuid);
+});

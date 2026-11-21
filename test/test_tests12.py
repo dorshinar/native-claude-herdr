@@ -262,7 +262,7 @@ class ALogThatOwesAWord(unittest.TestCase):
         full[0] = False
         log.append("c", {"type": "x", "text": "three"})
         self.assertEqual([(e["d"].get("dropped"), e["d"].get("text", "")[:28]) for e in tb.log_of(d)],
-                         [(2, "The log could not be written"), (None, "three")])
+                         [(2, "The pane's helper could not "), (None, "three")])
         self.assertEqual((log.dropped, log.short), (0, True))
 
 

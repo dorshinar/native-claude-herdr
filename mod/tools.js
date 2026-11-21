@@ -191,6 +191,16 @@ export function lineNumbers(code, from, last) {
   return index => (index < gap ? from + index : index > gap && behind ? last - (end - index) : null);
 }
 
+// Which line of `code` says how much the log cut out of it (0 is the first), -1 in a
+// text that is whole: that line is none of the file's.
+function cutLine(code) {
+  const [cut] = cutMarks(code);
+  if (!cut) return -1;
+  let line = 1;
+  for (let i = code.indexOf('\n'); i >= 0 && i < cut.at; i = code.indexOf('\n', i + 1)) line += 1;
+  return line;
+}
+
 // What the lines cut out of a hunk's middle were, as far as the hunk says: it names how
 // many lines it has on each side (`oldLines`: those that stay and those taken out;
 // `newLines`: those that stay and those added), and the mark how many items went. So
@@ -256,9 +266,16 @@ export function diffLines(row) {
     // (Numbered as a file that was read is: none behind the log's cut of a long one,
     // where nobody says how many lines went.)
     const number = lineNumbers(content, 1, null);
+    // The cut's own line is no line that was written: a gap that says so in its words,
+    // behind which more was added than is counted (`uncounted`).
+    const cut = cutLine(content);
     return content
       .split('\n')
-      .map((text, i) => ({ type: 'add', text, old: null, new: number(i) }));
+      .map((text, i) =>
+        i === cut
+          ? { type: 'gap', text, uncounted: true, old: null, new: null }
+          : { type: 'add', text, old: null, new: number(i) }
+      );
   }
   const edits =
     row.name === 'NotebookEdit'
@@ -629,7 +646,11 @@ function describeCall(row, cwd, home) {
       };
     }
     case 'Write': {
-      const lines = String(input.content ?? '').split('\n').length;
+      // The log's copy of a long file is cut in its middle: the lines that are left are
+      // fewer than were written ("over"), and the cut's own line is none of them.
+      const content = String(input.content ?? '');
+      const cut = cutLine(content) >= 0;
+      const lines = content.split('\n').length - (cut ? 1 : 0);
       const update = s?.type === 'update';
       const stats = update ? diffStats(diffLines(row)) : null;
       return {
@@ -637,7 +658,7 @@ function describeCall(row, cwd, home) {
         title: update ? 'Update' : 'Write',
         detail: short(input.file_path),
         mono: true,
-        meta: stats ? counted(stats) : plural(lines, 'line'),
+        meta: stats ? counted(stats) : `${cut ? 'over ' : ''}${plural(lines, 'line')}`,
         body: 'diff',
         open: true,
         path: input.file_path,

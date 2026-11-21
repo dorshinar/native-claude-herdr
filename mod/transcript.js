@@ -914,6 +914,14 @@ function commandLine(v, row) {
   if (row.slash || row.bash) return true;
   const name = /^\/(\S+)/.exec(row.text ?? '')?.[1];
   if (!name) return false;
+  // (Said to the row's own view: the list comes, and changes, with no word to the row. A
+  // message "/tmp/x is broken" drawn before the pane's first list kept the code's font.)
+  return noted(v, 'commands', name, commandKnown(v, name));
+}
+
+// Whether "/name" is taken for a command of Claude Code's: one it has, and any while its
+// list is not known.
+export function commandKnown(v, name) {
   const known = v.session?.state.commands ?? [];
   return !known.length || known.some(command => command.name === name);
 }
@@ -933,6 +941,7 @@ export function userBubble(v, row, { pending, queued } = {}) {
       : notSent(row)
         ? 'Not sent'
         : null;
+  const unsent = note === 'Not sent';
   return h_flex()
     .id(`${v.key}-user-${row.uuid ?? row.id}`)
     .w_full()
@@ -998,12 +1007,16 @@ export function userBubble(v, row, { pending, queued } = {}) {
             div()
               .pr(4)
               .text_size(SIZE.tiny)
-              .text_color(row.delivery === 'discarded' ? t.dim : t.bad)
+              // In the colour of what went wrong where Claude Code would not have it or
+              // the send failed (main.js: `failed`); what a Stop took back, or Claude
+              // Code's end, is said quietly.
+              .text_color(row.delivery === 'refused' || row.failed ? t.bad : t.dim)
               .child(note)
           )
         )
-        // Quiet until pointed at: copy the message, or go back to before it.
-        .when(!note && Boolean(row.uuid) && Boolean(row.text) && !row.bash, el =>
+        // Quiet until pointed at: copy the message, or go back to before it. One that
+        // was not sent can be copied: its row may be the one place that has its words.
+        .when((!note || unsent) && Boolean(row.uuid) && Boolean(row.text) && !row.bash, el =>
           el.child(
             h_flex()
               .pr(2)
@@ -1017,10 +1030,12 @@ export function userBubble(v, row, { pending, queued } = {}) {
                   (_e, cx) => tell(cx, cx => v.copy(`u:${row.id}`, row.text, cx))
                 )
               )
-              .child(
-                quoteAction(v, `${v.key}-uquote-${row.id}`, 'Quote this message', () => row.text, tell)
+              .when(!unsent, a =>
+                a.child(
+                  quoteAction(v, `${v.key}-uquote-${row.id}`, 'Quote this message', () => row.text, tell)
+                )
               )
-              .when(!row.slash, a =>
+              .when(!row.slash && !unsent, a =>
                 a.child(
                   bubbleAction(
                     v,
@@ -1475,13 +1490,15 @@ function workflowBody(v, groups, id) {
     );
 }
 
-// The lines of a diff as coloured runs: the code's own colours, a gap as "⋯".
+// The lines of a diff as coloured runs: the code's own colours, a gap as "⋯", or in its
+// own words where it has some (the line that says how much of a written file the log
+// cut: tools.js `diffLines`).
 export function diffRuns(shown, lang) {
   // (Read back by its place, so each line is given as one: a line break inside a line
   // would put the words of every line after it beside another line's number and sign.)
   const colored = highlight(shown.map(l => l.text.replace(/\n/g, ' ')).join('\n'), lang);
   return shown.map((l, i) =>
-    l.type === 'gap' ? [['⋯', 'comment']] : (colored[i] ?? [])
+    l.type === 'gap' ? [[l.text || '⋯', 'comment']] : (colored[i] ?? [])
   );
 }
 

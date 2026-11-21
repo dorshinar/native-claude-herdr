@@ -108,7 +108,8 @@ test('scripted: sendnow does what the key does, with the guards of send', async 
   await typed.cx.settle();
   assert.deepEqual(ops(words), ['user', 'interrupt']);
   // What the pane would carry out itself goes by Enter in the pane only, as for `send`.
-  for (const text of ['/mode bypass', '!touch /tmp/x', ' /clear', '/compact']) {
+  // (Not " /clear": with a blank first it is words, as Enter has it.)
+  for (const text of ['/mode bypass', '!touch /tmp/x', '/compact']) {
     const none = farSide(NOW);
     const pane = await working();
     pane.v.composer.input.text = text;

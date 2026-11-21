@@ -562,6 +562,8 @@ export default class MyClaude extends View {
     this.copies = copies;
     // (A write of a kept text may be among the calls that went: kept.js.)
     if (fewer) kept.again(cx);
+    // (…or was dropped with no copy closing, which nothing says: one that is long out.)
+    kept.look();
     if (this.session.kick(fewer, cx)) cx.spawn(async cx => this.session.run(cx));
   }
 

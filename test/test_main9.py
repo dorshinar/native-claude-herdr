@@ -96,7 +96,15 @@ class AnOldSlotWhoseDaemonJustBeganIsNotTidied(unittest.TestCase):
                 self.assertIsNone(bridge.daemon_pid("held"))
                 bridge.tidy_state("another")
                 self.assertEqual(sorted(os.listdir(os.path.join(tmp, "slots", "held"))), ["events.jsonl", "lock", "meta.json"])
-            self.assertEqual(os.listdir(os.path.join(tmp, "slots", "idle")), ["meta.json"])
+            self.assertEqual(sorted(os.listdir(os.path.join(tmp, "slots", "idle"))), ["lock", "meta.json"])
+            # A slot that holds nothing more to take is not asked: no lock is made in it.
+            bare = os.path.join(tmp, "slots", "bare")
+            os.makedirs(bare)
+            with open(os.path.join(bare, "meta.json"), "w") as out:
+                out.write("{}")
+            os.utime(os.path.join(bare, "meta.json"), (old, old))
+            bridge.tidy_state("another")
+            self.assertEqual(os.listdir(bare), ["meta.json"])
 
 
 if __name__ == "__main__":

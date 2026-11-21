@@ -2309,8 +2309,9 @@ class Tidy(unittest.TestCase):
                 bridge.daemon_pid = real
 
         tidy("k-mine")
-        # The session is still found by the pane: its meta stays.
-        self.assertEqual(left(old), ["meta.json"])
+        # The session is still found by the pane: its meta stays. (And its lock, which
+        # is asked before anything is taken: a daemon in its first moment holds it.)
+        self.assertEqual(sorted(left(old)), ["lock", "meta.json"])
         self.assertEqual(left(almost), whole)
         self.assertEqual(left(used), whole)
         self.assertEqual(left(alive), whole)

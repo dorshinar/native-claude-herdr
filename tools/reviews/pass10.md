@@ -33,6 +33,20 @@
   - came17: `mod/store.js` `run.presumed`, `WITHDRAWN`, `undelivered`'s row;
     `mod/transport.js` `came`, `sendsAs`, `arm`, `cameThrough`, `inBox`;
     `mod/composer.js` `cameEnd`, `above(items, cx, below)` (`test/came17-*.test.mjs`).
+  - and this pass's own fixes, for the tests lens and the next pass (the ledger's sections
+    after `# Pass 10`): tests17 (`test/tests17-*.test.mjs`, `test/test_tests17.py`); 10S1,
+    10S4 (`own_program`: the pane's whole `env`; `private_folder`); 10C1-10C4
+    (`mod/composer.js` `settleUnsent(cx, drawing)`, `commandBack`, `plain`, `toClaude`'s
+    catch; `test/main10-pane.test.mjs`); 10B1, 10B3 (`mod/store.js` `lifecycle`'s
+    `started`, `mod/transport.js` `settleOutbox`); 10R3, 10P2 (`tidy_state`); the denial as
+    a layer (`with_denial(args)` answering `(args, later)`, `class Guard`,
+    `Daemon.layered`, `flag_layer`, `guarded`, `unguarded`, `kept_out`, `NOT_KEPT_OUT`,
+    `NOT_YET_KEPT_OUT`, `KEPT_OUT_AFTER_ALL`, the note kind "said", `GUARD_S`;
+    `test/test_main10.py`): `rooted_at`, `not_kept_out`, the slot's `settings.json` named
+    above in daemon16's and the main session's lines are GONE; arm18 (`mod/transport.js`
+    `sentNow`, `terminalIs`; `mod/composer.js` `holdUnsent`, `heldStill`, `heldIn`,
+    `drafted`; `test/arm18-*.test.mjs`); agents18 (`mod/agent.js` `reclaim`, `yielded`,
+    `Agent.close`; `mod/agentkeys.js` `standsFor`; `test/agents18-*.test.mjs`).
 - The text of Claude Code 2.1.328's binary is in `/tmp/p9-proto/s328.txt` when it exists
   (`/tmp/claude-strings.txt` is 2.1.326): greps over it run under `timeout`.
 - Since 2026-11-21 every Bash command of yours runs in an OS sandbox. It lets a command
@@ -42,7 +56,7 @@
   helper from there (8S1). Each command has its own pid
   namespace and its own network, and a process started in one command is not there for
   the next: start, use and end a daemon of your own within ONE command. In it the
-  whole suite is green (node 2651, python 940; python takes about 195 s of its 300 s
+  whole suite is green (node 2721, python 955; python takes about 205 s of its 300 s
   limit): a test that fails in it is a finding. If a command fails on the
   sandbox, do not work around it: say so.
 - A test that passes or fails by a few microseconds tells nothing by its count of reruns:

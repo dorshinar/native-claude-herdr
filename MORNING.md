@@ -1,6 +1,6 @@
 # Where it stands
 
-Last written 2026-11-21, during the ninth review pass. PLAN.md has the phases
+Last written 2026-11-21, during the tenth review pass. PLAN.md has the phases
 and what is next, FEATURES.md the full list with status (110 done, 6 partly, 3 n/a),
 LOG.md every finding, `tools/reviews/findings.md` every review finding and what was done.
 
@@ -33,7 +33,7 @@ Since the 21st every command of this session runs in an OS sandbox (the machine'
 managed settings): the tests are green in it, and the backup's push is yours to run
 (`tools/backup.sh`: ssh).
 
-Merged since the last install and waiting for the ninth pass and for the trial of the
+Merged since the last install and waiting for the tenth pass and for the trial of the
 remote helper in a second Herdr on the Mac: the stand-in's script loses no signal any more (each native
 pane replaces its stand-in once more when its tab is next shown: two layout writes);
 `/terminal` hands the pane's own config, model and mode to the terminal's Claude Code;
@@ -110,8 +110,20 @@ shell line); Claude Code cannot write in my-claude's own folder
 (`~/.local/state/my-claude`): where your tab names no `--settings`, by settings the
 pane's helper gives it at the start; where it names some, yours go to Claude Code
 exactly as you wrote them and that one rule is given on top once Claude Code runs (a
-red line says so if Claude Code does not take it). And a tab's `opts.env` is taken
-from the tab alone at every start, never from the slot's kept state.
+red line says so if Claude Code does not take it; in such a conversation the first
+message after a start waits for Claude Code's answer to the rule, ten seconds at most,
+and what Claude Code does by itself before your first message runs before the rule).
+And a tab's `opts.env` is taken from the tab alone at every start, never from the
+slot's kept state. From pass 10: a command of Claude Code's that waited ("/deploy")
+comes back alone, or is kept for ↑ with a line, never above your draft; a message that
+came back is no longer wiped with the copy of one that arrived after all; a message
+Claude Code had started is not given back to be sent twice when it ends before saying
+it back; a command that did not go keeps its red bubble until your next send; "Not
+sent: no answer" survives a reload as the same message (sent again, Claude Code does
+not run it twice); a terminal name still taken no longer costs four seconds at a
+start; with two panes on one conversation the keyboard goes to the pane you clicked
+also while the other is busy reading, and closing both leaves no agent behind in
+Herdr's list.
 
 **At 20:27 your wz-141213 turn was cut, and not by the pane.** The machine's memory guard
 (`systemd-oomd`: "memory pressure … 69.30% > 50.00% for > 20s") killed the herdr-core
@@ -428,9 +440,9 @@ fixed with a test that fails without the fix (node tests 264 → 520, python 19 
 Eleven reviewers again, on the merged second-pass fixes; about 170 findings with what the
 fixers met on the way, fixed as before (a test that fails without the fix). One of them
 broke 531 single lines of the code in a copy to see which the tests would not notice: 167
-then, 126 of those caught since (node tests 520 → 2651, python 129 → 940 by now). The fourth pass
-(88 findings), the fifth (about 60), the sixth (about 70), the seventh and the eighth
-are done, fixed the same way; the ninth is under way.
+then, 126 of those caught since (node tests 520 → 2721, python 129 → 955 by now). The fourth pass
+(88 findings), the fifth (about 60), the sixth (about 70), the seventh, the eighth and
+the ninth are done, fixed the same way; the tenth is under way.
 
 - **Each row is a view of its own.** A frame of the pane on a conversation of 40 diffs
   takes 2 ms instead of 24, an idle one 1 instead of 13: a row is drawn again only when it

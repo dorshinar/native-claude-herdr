@@ -2731,6 +2731,9 @@ function fromBridge(state, d, at) {
       return;
     case 'error':
       return void note(state, at, 'error', d.text, 'bridge');
+    // (A word of the daemon's that nothing went wrong after all.)
+    case 'said':
+      return void note(state, at, 'info', d.text, 'bridge');
     case 'settings':
       state.settings = {
         spinnerVerbs: d.spinnerVerbs ?? null,

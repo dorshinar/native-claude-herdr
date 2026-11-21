@@ -185,7 +185,7 @@ test('one that may have run (Claude Code was cut off) says so', async t => {
   c.takeReturned(cx);
   assert.equal(
     v.error,
-    '"/rename new name" may not have been carried out: Claude Code was cut off. It is kept: ↑ in an empty box brings it back.'
+    '"/rename new name" may have run already: Claude Code was cut off. Wake the conversation to see. It is kept: ↑ in an empty box brings it back.'
   );
 });
 

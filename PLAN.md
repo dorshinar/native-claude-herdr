@@ -139,7 +139,7 @@ permission classifier: for Dor), 8P3 (needs a live measurement on his link), and
 (`grep '^\[ \] 8' tools/reviews/findings.md`). Since the 21st every Bash command of
 the session runs in an OS sandbox (the machine's managed settings): the repo, the
 worktrees and (to be taken out again: 8S1) `~/.local/state/my-claude` were added to
-what may be written, the whole suite is green in it (node 2651, python 940), fixers
+what may be written, the whole suite is green in it (node 2721, python 955), fixers
 work by tests alone (`tools/reviews/fixer.md`, its first section), live looks are the
 main session's, and the backup's push is Dor's to run (`tools/backup.sh`: ssh). Pass 9
 is done (`tools/reviews/pass9.md`, base `8bcac11`): eleven lenses, two narrow highs
@@ -147,10 +147,16 @@ is done (`tools/reviews/pass9.md`, base `8bcac11`): eleven lenses, two narrow hi
 what is started: the code step done, the cure is Dor's sandbox write list) and two
 structural ones (9H1: one owner for what Enter does, `reads`; 9H2: one owner for a
 message that came back, step (a)); six fixers merged (link16, daemon16, agents16,
-enter17, came17, and tests17 under way for the tests lens's 30 uncaught breaks of
-192). Open from it on purpose: 9S1, 9S4's remainder, 9P2, half of 9P4, 9H2's step
-(b) (`grep '^\[ \] 9\|^\[~\] 9' tools/reviews/findings.md`). Pass 10 is under way
-(`tools/reviews/pass10.md`, base `3ccadce`). The Mac's live app has the build of
+enter17, came17, tests17 for the tests lens's 30 uncaught breaks of 192). Open from
+it on purpose: 9S1, 9P2, half of 9P4, 9H2's step (b)
+(`grep '^\[ \] 9\|^\[~\] 9' tools/reviews/findings.md`). Pass 10
+(`tools/reviews/pass10.md`, base `3ccadce`): ten lenses in, three narrow highs
+(10S1: the slot file's whole `env` decided what runs: fixed; 10C1: a returned message
+wiped with a copy that arrived: fixed; 10Q1: the copy of his `--settings`: the copy is
+gone, the daemon's denial is a layer of its own, "The denial as a layer" in the
+ledger) and one structural (10H1: one ledger for a message's way out and back:
+open); fixers arm18 and agents18 merged; the tests lens is still to come. Highs per
+pass: 8, 5, 5, 2 (+1 structural), 2 (+2), 3 (+1). The Mac's live app has the build of
 22:59 on the 19th (commit e282bf2, the eleventh install); everything since waits for
 the ninth pass's end, and before that install the new way the helper reaches a remote
 machine (6P1) must be tried in the Mac's second Herdr (`tools/mac.sh up`: it has

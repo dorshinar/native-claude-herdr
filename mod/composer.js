@@ -1882,7 +1882,7 @@ export class Composer {
         notes.push([
           `${one ? named[0] : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`} ${
             cut
-              ? 'may not have been carried out: Claude Code was cut off'
+              ? 'may have run already: Claude Code was cut off. Wake the conversation to see'
               : `${one ? 'was' : 'were'} not carried out`
           }. ${one ? 'It is' : 'They are'} kept: ↑ in an empty box brings ${one ? 'it' : 'them'} back.`,
           () => !this.empty(),

@@ -555,6 +555,29 @@ export class Agent {
     return null;
   }
 
+  // True for a copy of the mod that runs this pane's conversation (a second pane of
+  // it, a second window on this one). What a pane knows of itself by its name alone
+  // counts among those only: a press names the pane the app has in front a moment
+  // later (keyboard.js `pressed`), and where the focus moved in that moment the name
+  // is another pane's, of any conversation.
+  kin(copy) {
+    return copy.view.slot === this.view.slot;
+  }
+
+  // True where the name this pane took for its own is a pane of another conversation:
+  // a copy of that conversation holds it (`other`: holder(own)), and it came by it
+  // through its own conversation's props in a layout (findOwn and findIn both ask
+  // them). The name is not gone by again, as where a layout said so (locate): that
+  // copy is not made to let go for it, and this one keeps what it holds. (It did
+  // both: the other pane's only copy looked again, and handed no keyboard on from
+  // its stand-in for as long as this one "knew the pane for its own", which is until
+  // its next look: its log being read, a failure's five minutes.)
+  disowns(other) {
+    if (!other || this.kin(other)) return false;
+    this.notOwn = this.own;
+    return true;
+  }
+
   // What this copy took for its pane is another copy's (see findIn), or not its own by
   // what the pane has learned since (misplaced), or gone (left): it lets go of the pane
   // and of what stands for it, and looks for its own at the next look.
@@ -577,6 +600,7 @@ export class Agent {
   giveBack() {
     const own = this.own;
     const other = own ? this.holder(own) : null;
+    if (this.disowns(other)) return;
     const theirs = Boolean(other) && other.own !== own;
     if (theirs && other.busy) return;
     this.letGo();
@@ -594,6 +618,7 @@ export class Agent {
   reclaim() {
     const own = this.own;
     const other = own ? this.holder(own) : null;
+    if (this.disowns(other)) return;
     if (!other || other.own === own || other.busy) return;
     if (this.yielded.has(other)) return;
     this.yielded.add(other);
@@ -602,9 +627,17 @@ export class Agent {
 
   // True where the pane of another copy that runs knows that name for its own: that
   // copy's, whether it holds it yet or not (it may not have looked since it let go).
+  // A copy of this conversation: a name another conversation's copy goes by is not a
+  // pane of this one's to leave alone (see kin).
   anothersOwn(name) {
     for (const copy of copies)
-      if (copy !== this && !copy.closed && copy.own === name) return true;
+      if (
+        copy !== this &&
+        !copy.closed &&
+        copy.own === name &&
+        this.kin(copy)
+      )
+        return true;
     return false;
   }
 
@@ -1347,7 +1380,11 @@ export class Agent {
       this.gone = Promise.resolve(false);
       return this.gone;
     }
-    const pane = this.paneId ?? mine[0]?.pane ?? null;
+    // What is answered goes by the pane this copy holds, and a copy that holds none
+    // answers false: only an attach that comes back with a stand-in acts on it
+    // (leave), and that is past the look that set the pane. (It went by the first
+    // stand-in of the conversation otherwise: with two panes, the other pane's.)
+    const pane = this.paneId;
     const ended = new Set(); // the stand-ins whose end was asked for
     this.gone = leftLooks(cx, () => {
       const listed = new Set(panes().map(p => p.pane));

@@ -88,19 +88,25 @@ export class Handover {
   // another copy knows for its own and has not taken yet (it may not look for minutes,
   // or this copy is at work and was not made to let go: agent.js `reclaim`): the
   // keyboard went to that pane and was taken here, in the other.
+  // And a pane that knows its own name goes by the labels for that name whatever its
+  // copy holds: the stand-in it holds may be the other pane's (it lets go at its next
+  // tick, or once the copy that holds its own is no longer at work for it: agent.js
+  // `giveBack`), and all that time nobody answered for the named pane's stand-in: its
+  // own copy went by the address it held, the other leaves it alone as above.
   standsFor(terminal) {
     const agent = this.agent;
     if (!terminal) return null;
-    if (agent.address) {
-      if (terminal !== agent.address) return null;
-      const pane = agent.paneId;
-      return !agent.own && agent.anothersOwn(pane) ? null : pane;
-    }
+    const own = agent.own;
+    const held = agent.address;
+    if (held && !own)
+      return terminal === held && !agent.anothersOwn(agent.paneId)
+        ? agent.paneId
+        : null;
+    if (held && terminal === held && agent.paneId === own) return own;
     if (!agent.wanted) return null;
     const pane =
       agent.leftovers().find(s => s.address === terminal)?.pane ?? null;
     if (!pane) return null;
-    const own = agent.own;
     return (own ? pane === own : !agent.anothersOwn(pane)) ? pane : null;
   }
 
@@ -129,7 +135,10 @@ export class Handover {
     // one conversation: agent.js `misplaced`): the keyboard would go to that pane and be
     // taken here, in the other. Not handed on by this copy: within a moment each has
     // its own pane and stand-in, and the copy of the pane that is meant hands it on.
-    if (this.agent.misplaced()) return this.later(cx, MOMENT);
+    // (Learned by its tab, that is: where it knows its name, `pane` is its own by that
+    // name, whatever the copy holds, and this is the copy that is meant.)
+    if (pane !== this.agent.own && this.agent.misplaced())
+      return this.later(cx, MOMENT);
     const now = Date.now();
     // The pane itself has just put the stand-in in front (see from), and the command it
     // ran may act a moment later (a mod acts when it starts): not taken back before

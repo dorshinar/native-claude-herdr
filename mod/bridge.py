@@ -2173,7 +2173,9 @@ def kept_from_claude():
     from the root of the file system; it covers Write as well), and for the sandbox
     its commands run in (`sandbox.filesystem.denyWrite`, which goes before what the
     sandbox is allowed). A command that runs outside the sandbox is held by neither:
-    that one needs a card, or a rule of the person's that lets it through."""
+    that one needs a card, or a rule or a mode of the person's that lets it through
+    (auto mode and bypass give no card). Nor is a tool of an MCP server that writes
+    files: it is none of Claude Code's file tools, and runs in no sandbox."""
     places = [os.path.abspath(STATE)]
     places += [place for place in [os.path.realpath(STATE)] if place not in places]
     return {"permissions": {"deny": [denied(place) for place in places]},
@@ -2262,10 +2264,13 @@ def with_denial(args):
     took, or stood past his `--`). Where he named some, they go as he gave them
     (merged into a copy of his, the denial changed what his file meant), and the
     denial goes as a layer of its own once Claude Code runs (Daemon.start:
-    `apply_flag_settings`, before any message; Claude Code joins the lists of the two)."""
+    `apply_flag_settings`, before any message; Claude Code joins the lists of the two).
+    Each argument as a word, here for whoever asks: a start, and a terminal's (one
+    that was no string raised there, in `status --cut`, where a start took it)."""
+    args = [str(a) for a in args]
     if settings_named(args):
-        return list(args), True
-    return ["--settings", json.dumps(kept_from_claude())] + list(args), False
+        return args, True
+    return ["--settings", json.dumps(kept_from_claude())] + args, False
 
 
 def pane_daemon(args):
@@ -4387,6 +4392,8 @@ class Daemon:
     # -- Claude -------------------------------------------------------------------------------
 
     def argv(self, resume):
+        """What Claude Code is started with, up to the conversation's own arguments:
+        those stand last, with the daemon's denial where it stands there (see start)."""
         o = self.opts
         argv = [
             find_claude_in(self.ran_in()), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
@@ -4417,7 +4424,7 @@ class Daemon:
                 argv += [flag, str(o[key])]
         for extra in o.get("add_dirs") or []:
             argv += ["--add-dir", extra]
-        return argv + with_denial([str(a) for a in (o.get("args") or [])])[0]
+        return argv
 
     def flag_layer(self, dirs=None):
         """The settings the daemon gives a running Claude Code as a layer of its own
@@ -4576,8 +4583,8 @@ class Daemon:
             self.end_cut()
             self.keep_cut(copy=False)
             self.last_said = None  # a conversation that begins: nothing the log has is a message of it
-        argv = self.argv(resume)
-        self.layered = with_denial([str(a) for a in (self.opts.get("args") or [])])[1]
+        own, self.layered = with_denial(self.opts.get("args") or [])
+        argv = self.argv(resume) + own
         env = self.ran_in()
         # File checkpoints, so that code can be rewound to before a message (off by default
         # for a headless session).
@@ -7378,7 +7385,7 @@ def for_terminal(start):
     Without it, under "accept edits" in a folder above the state folder, an Edit of a
     slot's `meta.json` passed there with no card. Where the conversation names
     settings of its own, a terminal can be given no layer (`unruled`): the pane says so."""
-    args, later = with_denial([str(a) for a in (start.get("args") or [])])
+    args, later = with_denial(start.get("args") or [])
     return {"args": args, "unruled": later}
 
 

@@ -6,7 +6,8 @@ Runs on the machine where Claude works. One daemon per pane ("slot"). The daemon
 appends everything Claude says to an append-only log, and takes commands on a unix socket.
 The mod never holds a connection: it calls this file's short commands through `exec`.
 
-  ensure <slot> --cwd DIR [...]     start the daemon if it is not running; print its state
+  ensure <slot> --cwd DIR [...]     the daemon's state; where none runs, how to start one
+                                    (`start.argv`), or with --spawn start it
   tail <slot> <offset> [--wait S]   new log bytes from <offset>; blocks until there are some
   send <slot> <base64 json|@file>   one command for the daemon (user message, control, ...)
   status <slot> | stop <slot> | handed <slot> | list
@@ -2226,10 +2227,12 @@ def settings_named(args):
     return found
 
 
-def not_kept_out(what):
-    """What the pane is told where Claude Code runs without the daemon's denial."""
-    return ("%s, so Claude Code was given your settings as they are. Nothing keeps Claude Code from writing in my-claude's own "
-            "folder (%s) while that is so." % (what, STATE))
+def not_kept_out(what, then):
+    """What the pane is told where Claude Code runs without the daemon's denial: what
+    went wrong, and what the person can do (`then`). His own rules and the cards hold
+    as ever: the one rule that is missing is named."""
+    return ("%s, so Claude Code got your settings as they are, without my-claude's rule that keeps Claude Code out of my-claude's "
+            "own folder (%s). %s" % (what, STATE, then))
 
 
 def with_denial(args, cwd, kept_in):
@@ -2263,13 +2266,18 @@ def with_denial(args, cwd, kept_in):
     except (OSError, ValueError):
         own = None
     if not isinstance(own, dict):
-        return args, not_kept_out("The settings given with --settings could not be read here" if inline
-                                  else "The settings file %s could not be read here" % value)
+        # (Settings written out that are not one object, whole or cut short, are no
+        # file's name to say.)
+        written = inline or value.strip()[:1] in ("{", "[")
+        return args, not_kept_out(
+            "my-claude could not read the settings given with --settings as plain JSON" if written
+            else "my-claude could not read the settings file %s as plain JSON (a comment in it, or the file is not there)" % value,
+            "Make them plain JSON, then /restart.")
     try:
         with opened_new(kept_in) as f:
             json.dump(kept_from_claude(own), f)
     except OSError as e:
-        return args, not_kept_out("my-claude could not write its copy of your settings (%s)" % e)
+        return args, not_kept_out("my-claude could not write its copy of your settings (%s)" % e, "/restart tries again.")
     return args[:n] + (["--settings", kept_in] + args[n + 2:] if args[n] == "--settings" else ["--settings=" + kept_in] + args[n + 1:]), None
 
 
@@ -3854,9 +3862,47 @@ def group_there(group):
     return True
 
 
+SHELL_KEEPS = 1 << 20  # of what a "!" command wrote, so much of its start and so much of its end are kept (see Most)
+
+
+class Most:
+    """What a "!" command wrote to one of its outputs: its start and its end, with the
+    middle counted and let go. The row shows thirty thousand characters of it, and the
+    whole was kept until the command ended: `!cat` of a log of some gigabytes, or
+    anything that does not stop printing, took twice its output from the machine's
+    memory within its two minutes (a pipe carries 300 MB a second)."""
+
+    def __init__(self, keeps=SHELL_KEEPS):
+        self.keeps = keeps
+        self.start = bytearray()
+        self.end = bytearray()
+        self.lost = 0  # bytes of the middle that are gone
+
+    def add(self, piece):
+        room = self.keeps - len(self.start)
+        if room > 0:
+            self.start += piece[:room]
+            piece = piece[room:]
+        if piece:
+            self.end += piece
+            over = len(self.end) - self.keeps
+            if over > 0:
+                self.lost += over
+                del self.end[:over]
+
+    def text(self, limit):
+        """As `shrink` cuts a long text, with what is gone counted in (bytes for
+        characters there: nobody has them to count)."""
+        if not self.lost:
+            return shrink(bytes(self.start + self.end).decode("utf-8", "replace"), None, limit)
+        start, end = (bytes(part).decode("utf-8", "replace") for part in (self.start, self.end))
+        half = limit // 2
+        return start[:half] + "\n… [%d characters cut] …\n" % (len(start) - half + self.lost + len(end) - half) + end[-half:]
+
+
 def apart(argv, cwd, env, limit, running=None):
     """Runs a command of the person's in a process group of its own, for `limit` seconds
-    at most: what it wrote (stdout, stderr), how it ended, whether it was stopped, and,
+    at most: what it wrote (stdout, stderr: each a Most), how it ended, whether it was stopped, and,
     where something it started still holds its output, its group with the thread that
     reads that on.
     It is over when its shell is: what the shell left running (`server &`) keeps the
@@ -3871,7 +3917,7 @@ def apart(argv, cwd, env, limit, running=None):
                             bufsize=0, start_new_session=True)
     if running is not None:
         running.add(proc)
-    said = {proc.stdout: [], proc.stderr: []}
+    said = {proc.stdout: Most(), proc.stderr: Most()}
     reading = set(said)
     deadline = time.time() + limit
     over = stopped = killed = None
@@ -3894,7 +3940,7 @@ def apart(argv, cwd, env, limit, running=None):
             for pipe in select.select(list(reading), [], [], 0.05)[0]:
                 piece = os.read(pipe.fileno(), 1 << 16)
                 if piece:
-                    said[pipe].append(piece)
+                    said[pipe].add(piece)
                 else:
                     reading.discard(pipe)
         if stopped and not killed and reading:
@@ -3919,7 +3965,7 @@ def apart(argv, cwd, env, limit, running=None):
     for pipe in said:
         if pipe not in reading or stopped:
             pipe.close()
-    return b"".join(said[proc.stdout]), b"".join(said[proc.stderr]), proc.returncode, bool(stopped), (proc.pid, reader) if reader else None
+    return said[proc.stdout], said[proc.stderr], proc.returncode, bool(stopped), (proc.pid, reader) if reader else None
 
 
 class Sent:
@@ -6151,8 +6197,8 @@ class Daemon:
             # In a group of its own, which is ended whole at the limit (see apart).
             out, err, code, stopped, left = apart([env.get("SHELL") or user_shell(), "-c", command], self.cwd, env,
                                                     float(cmd.get("timeout") or 120), self.shell_procs)
-            stdout = out.decode("utf-8", "replace")
-            stderr = err.decode("utf-8", "replace")
+            stdout = out.text(30000)
+            stderr = err.text(30000)
             if stopped:
                 stderr += "\n(stopped after %ss)" % int(cmd.get("timeout") or 120)
                 code = 124
@@ -6161,8 +6207,6 @@ class Daemon:
                     self.shells_left = [one for one in self.shells_left if one[1].is_alive()] + [left]
         except Exception as e:
             stdout, stderr, code = "", str(e), 127
-        stdout = shrink(stdout, None, 30000)
-        stderr = shrink(stderr, None, 30000)
         self.note("bash_done", uuid=uid, out=out_uuid, stdout=stdout, stderr=stderr, code=code, ms=int((time.time() - started) * 1000))
         self.told += [uid, out_uuid]
         del self.told[:-40]
@@ -7215,8 +7259,8 @@ ASKED_LONGER_S = 30.0  # …and up to this long when it is asked once more, befo
 
 class Waits:
     """The time one `ensure` has for all its waits: what its caller gives the whole call
-    (`--within`: the pane says what it waits itself, transport.js `ENSURE_MS`), less the
-    spare. Every wait is taken out of it, so whichever way `ensure` goes it has answered
+    (`--within`: the pane says `ENSURE_MS` and waits `ENSURE_WAY_MS` longer itself, for
+    the way there and back: transport.js), less the spare. Every wait is taken out of it, so whichever way `ensure` goes it has answered
     before its caller stops waiting. (Each wait had a length written where it stood, and
     the pane's sixty seconds were written in the pane: on the hung branch they added up
     to those sixty, the answer never arrived, and every try told the daemon to end again

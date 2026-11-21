@@ -97,8 +97,8 @@ const placing = Object.create(null);
 // beside its place and moved there whole: a copy that was cut on its way, or whose
 // writing broke, never stands where the helper is run from. (Of what did not arrive the
 // first is said: the helper's, where the reader's failed too.)
-// (A module's name: the bridge and the reader are run by importing them, so their compiled
-// form is kept and a command does not pay for compiling 100 KB of python every time.)
+// (A module's name, from when the bridge and the reader were run by importing them: their
+// compiled form is kept and checked by `BOOT` and `LOAD` now, below.)
 // Older copies go once they are a day old: a second app with another version of the mod
 // (a sandbox beside the real one) still runs its own until then.
 // (`uploads`, where a source is carried to, is made here too, the person's own: only a

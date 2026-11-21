@@ -443,7 +443,9 @@ class TheLogStartsOver(unittest.TestCase):
                 return real(argv, *how)
             ran.set()
             done.wait(10)
-            return b"slow\n", b"", 0, False, None
+            out = bridge.Most()
+            out.add(b"slow\n")
+            return out, bridge.Most(), 0, False, None
 
         with mock.patch.object(bridge, "apart", run):
             d.handle({"op": "bash", "command": "echo slow", "uuid": "sh1"})

@@ -495,9 +495,11 @@ class ThePersonsSettingsAreNotPutOnTheCommandLine(unittest.TestCase):
             self.assertEqual(tb.flag(argv, "--settings"), value)
             d.spawn(None)
             said = [note["text"] for note in tb.notes(d, "error")]
-            what = "The settings given with --settings" if value == "{not json}" else "The settings file %s" % value
-            self.assertEqual(said, [what + " could not be read here, so Claude Code was given your settings as they are. Nothing keeps Claude Code "
-                                    "from writing in my-claude's own folder (%s) while that is so." % bridge.STATE], value)
+            what = ("the settings given with --settings as plain JSON" if value.startswith("{")
+                    else "the settings file %s as plain JSON (a comment in it, or the file is not there)" % value)
+            self.assertEqual(said, ["my-claude could not read " + what + ", so Claude Code got your settings as they are, without "
+                                    "my-claude's rule that keeps Claude Code out of my-claude's own folder (%s). "
+                                    "Make them plain JSON, then /restart." % bridge.STATE], value)
             self.assertFalse(os.path.exists(os.path.join(d.dir, "settings.json")))
 
 

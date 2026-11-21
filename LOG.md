@@ -842,3 +842,29 @@ attachment), then `queue-operation` rows and the line's two `user` rows (`<bash-
 hung on that attachment; `<bash-stdout>…`, hung on the first): no `last-prompt` row follows
 them. So the last checkpoint of a file does not name its last row after a "!" line, and
 what reads "where the conversation ends" by checkpoints alone misses the line (8D2).
+Later the same day (8D2): Claude Code does write a `last-prompt` checkpoint as it leaves
+cleanly, so the line is missed only where Claude Code was ended without one.
+
+## 2026-11-21: what Claude Code 2.1.328 does with a message's marks and with `--settings`
+
+From the binary's text and, where it says so, seen live (haiku, print mode, the test window).
+- A typed message's every blank-separated "@" word is read as a file, in a "!" line's two
+  messages too, unless the message is marked. `client_composed: true` skips the attachment
+  pass and the slash dispatch (seen live: `!echo … @hello.py` attaches nothing); it is a
+  mark of the queue only, the stored row keeps none. `text_not_typed: true` is kept on the
+  row: no keyword of it counts as the person's, and the text is not scanned at all (files
+  written into the text as `@"path"` lines would be dropped: it is no mark for a quote or
+  a paste inside a typed message). The "!" line's messages carry both (seen live: Claude
+  names what the line printed, reads no file, runs no skill).
+- "@x@[y]z" attaches `x` (seen live).
+- Keywords: `/(ultra)(code|plan|review|think)/gi`; Claude Code's own defusal writes
+  `ultra-$2`. "ultracode" asks for the Workflow tool for a human-origin prompt, and the
+  daemon's messages are of human origin.
+- `--settings`: only the last one on the command line is read; inline is told from a file
+  by "{" … "}". Rules of settings named by the flag are rooted at the file's folder
+  (inline: Claude Code's own temporary folder). A `permissions.deny` of `Edit(//abs/**)`
+  with `sandbox.filesystem.denyWrite` is honoured over a config that allows (seen live:
+  "File is in a directory that is denied by your permission settings").
+- `apply_flag_settings` replaces a whole top-level key of its layer with each patch
+  (`permissions` whole: /add-dir's patch would drop a denial that travelled there), and
+  that layer is merged over the `--settings` one.

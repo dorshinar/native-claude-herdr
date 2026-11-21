@@ -1,6 +1,6 @@
 # Where it stands
 
-Last written 2026-11-21, during the eighth review pass. PLAN.md has the phases
+Last written 2026-11-21, during the ninth review pass. PLAN.md has the phases
 and what is next, FEATURES.md the full list with status (110 done, 6 partly, 3 n/a),
 LOG.md every finding, `tools/reviews/findings.md` every review finding and what was done.
 
@@ -33,7 +33,7 @@ Since the 21st every command of this session runs in an OS sandbox (the machine'
 managed settings): the tests are green in it, and the backup's push is yours to run
 (`tools/backup.sh`: ssh).
 
-Merged since the last install and waiting for the eighth pass and for the trial of the
+Merged since the last install and waiting for the ninth pass and for the trial of the
 remote helper in a second Herdr on the Mac: the stand-in's script loses no signal any more (each native
 pane replaces its stand-in once more when its tab is next shown: two layout writes);
 `/terminal` hands the pane's own config, model and mode to the terminal's Claude Code;
@@ -76,7 +76,9 @@ a command's name (`/compact` …) is text too; a key already on its way cannot a
 folder question or pick in a sheet that just got the keyboard (one rule for every
 sheet); `/restart` or `/fork` typed while the first turn after "Go back" runs keeps that
 turn; **a message you typed ahead that comes back when Claude Code ends is in the draft
-at once, tab shown or not**, and the conversation says "Not sent" under it; the words of
+at once, tab shown or not** (a "Not sent" row stays only where no box took the words:
+another pane, after a reload; or where Claude Code refused the message or may have run
+it); the words of
 a "no" survive a reload while the answer is out; **a paste you deleted from the box is
 gone** (it stayed kept and could ride out in the next message if the same token text
 came back by ↑, a quote or a suggestion): a token with no paste holds Enter once and
@@ -95,6 +97,18 @@ twice" had made a 3.9 MB log take 30 s instead of 12 at 3 s a megabyte; your lin
 0.32 s a megabyte, never got there); a turn cut off from outside is "Needs you" in
 Herdr until you show its tab, and the pane rings no "done" for it; a "!" line's output
 no longer attaches the files it names with "@" (found by pass 8, seen live, fixed).
+From passes 8 and 9, waiting for the same install: a blank before a pane command makes
+it words (" /clear" goes to Claude as text); a quote is refused while the box holds a
+command, and a "/name" inside a quote stands in backticks; a "!" line is ended whole at
+its limit, children and all, and says "(stopped after 120s)"; what it prints is kept
+by its start and its end, never whole (a `!cat` of gigabytes no longer takes the
+machine's memory); messages a Stop gives back stand in the box in the order you typed
+them, with no "Not sent" bubble left above, and sent again they go (one was swallowed);
+the send button keeps a line break you typed last; `/plan`, `/fork` and `/background`
+with a paste behind the name keep the paste a paste (one that began with "!" became a
+shell line); Claude Code cannot write in my-claude's own folder
+(`~/.local/state/my-claude`), and where your own `--settings` cannot be read as plain
+JSON a red line says that this one rule is missing and what to do.
 
 **At 20:27 your wz-141213 turn was cut, and not by the pane.** The machine's memory guard
 (`systemd-oomd`: "memory pressure … 69.30% > 50.00% for > 20s") killed the herdr-core
@@ -412,8 +426,8 @@ Eleven reviewers again, on the merged second-pass fixes; about 170 findings with
 fixers met on the way, fixed as before (a test that fails without the fix). One of them
 broke 531 single lines of the code in a copy to see which the tests would not notice: 167
 then, 126 of those caught since (node tests 520 → 2362, python 129 → 854). The fourth pass
-(88 findings), the fifth (about 60), the sixth (about 70) and the seventh are done, fixed
-the same way; the eighth is under way.
+(88 findings), the fifth (about 60), the sixth (about 70), the seventh and the eighth
+are done, fixed the same way; the ninth is under way.
 
 - **Each row is a view of its own.** A frame of the pane on a conversation of 40 diffs
   takes 2 ms instead of 24, an idle one 1 instead of 13: a row is drawn again only when it

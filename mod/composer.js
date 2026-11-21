@@ -2175,12 +2175,7 @@ export class Composer {
     this.copies = this.copies
       .filter(m => m !== mark)
       .map(m => (m.at >= to ? { ...m, at: m.at - gone, end: m.end - gone } : m));
-    // (Where the messages the log gave back end: `cameEnd`, which a change of the text
-    // it is not told of would take.)
-    const came = stands(this.typed[1], had, this.cameEnd) ? this.cameEnd : 0;
-    this.cameEnd = 0;
     const text = this.pastesNow(now, false, { head: from, tail: had.length - to });
-    this.cameEnd = shifted(now, text, came >= to ? came - gone : came > from ? Math.max(0, from - 1) : came);
     const range = this.input.selected_range();
     const moved = place => shifted(now, text, at(Math.min(place ?? had.length, had.length)));
     this.place(text, cx, { start: moved(range?.start), end: moved(range?.end) });

@@ -173,6 +173,40 @@ test('11C1: a copy the pane put above a draft: when the log shows the message th
   assert.deepEqual(red(drawn(v, cx)), [], String(said));
 });
 
+test('11C1: a copy he typed at is his own words: left as it stands when the message arrives; made as it was again, it is the copy', async t => {
+  const h = world(t);
+  const pane = await realPane();
+  const { v, cx } = pane;
+  t.after(() => v.session.close());
+  const a = await h.enter(pane, 'deploy it once');
+  types(v, cx, 'and then tell me');
+  await h.noAnswer(pane, a);
+  types(v, cx, 'deploy it once, now\nand then tell me');
+  types(v, cx, 'deploy it once\nand then tell me more');
+  reads(v, cx, u(a.uuid, 'deploy it once'), started(a.uuid));
+  drawn(v, cx);
+  assert.equal(
+    v.composer.text(),
+    'deploy it once\nand then tell me more',
+    'he rewrote the line: nothing of the box is taken'
+  );
+});
+
+test('11C1: …and his undo of what he typed at the copy brings the mark back', async t => {
+  const h = world(t);
+  const pane = await realPane();
+  const { v, cx } = pane;
+  t.after(() => v.session.close());
+  const a = await h.enter(pane, 'deploy it once');
+  types(v, cx, 'and then tell me');
+  await h.noAnswer(pane, a);
+  types(v, cx, 'deploy it once, now\nand then tell me');
+  types(v, cx, 'deploy it once\nand then tell me');
+  reads(v, cx, u(a.uuid, 'deploy it once'), started(a.uuid));
+  drawn(v, cx);
+  assert.equal(v.composer.text(), 'and then tell me');
+});
+
 test('11C1: the mod loaded again while the copy of a message the log shows still stood: the next pane takes it out, and says no line of it', async t => {
   const h = world(t);
   const one = await realPane(BUSY);
@@ -325,8 +359,9 @@ test('11R2: a message of a file alone that got no answer, and the file taken off
     [a.uuid],
     'kept while the file is attached'
   );
-  // He takes the file off and writes something else.
-  one.v.composer.files = [];
+  // He takes the file off (the chip's x) and writes something else.
+  one.v.composer.detach(one.v.composer.files[0].id, one.cx);
+  assert.deepEqual(keptIn(h.st), [], 'as the file goes');
   types(one.v, one.cx, 'hello');
   one.v.composer.saveDraft();
   await moment(one.cx);

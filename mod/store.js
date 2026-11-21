@@ -1374,22 +1374,17 @@ function lifecycle(state, d, at) {
     if (d.wakeup_source) state.wokenBy = uuid ?? null;
     if (d.wakeup_source) note(state, at, 'info', wokeUp(d.wakeup_source), 'scheduled');
     begin(state, at);
-  } else if (
-    d.state === 'cancelled' ||
-    d.state === 'discarded' ||
-    d.state === 'refused'
-  ) {
-    if (q) {
-      state.queue = state.queue.filter(x => x.uuid !== uuid);
-      giveBack(state, q, d.state);
-      // It was all that stood behind a turn that has ended: nothing is under way.
-      if (state.run.next && !state.queue.length) {
-        end(state);
-        if (state.run.state !== 'requires_action') state.run.state = 'idle';
-      }
-    } else if (row && row.delivery !== 'delivered') {
-      row.delivery = d.state;
-      touch(row);
+  } else if (NOT_SENT.includes(d.state)) {
+    const stood = undelivered(state, uuid, d.state);
+    // Nothing is under way where it was all that stood behind a turn that has ended; or
+    // where it was being sent, and the turn the pane began for it on its own word
+    // (`fromPane`) is none of Claude Code's: the pane said "working" until a later turn's
+    // end. (A turn of Claude Code's own that began as the message went, a wake-up's,
+    // goes on: it says `running`.)
+    const rests = stood === 'waiting' ? state.run.next : stood === 'sending' && state.run.said !== 'running';
+    if (rests && !state.queue.length) {
+      end(state);
+      if (state.run.state !== 'requires_action') state.run.state = 'idle';
     }
   } else if (d.state === 'completed' && row) {
     row.delivery = 'delivered';
@@ -1872,6 +1867,52 @@ function system(state, d, at) {
 
 // Takes the rows of one message out of the transcript (top level only: a subagent's
 // refusal stays with its own rows).
+// What Claude Code says of a message it will not take, and what the message's row then
+// says of how it went (`delivery`): taken back by a Stop, dropped, or not accepted.
+const NOT_SENT = ['cancelled', 'discarded', 'refused'];
+// Whether a message's row is of one that never reached Claude Code: it says "Not sent"
+// (transcript.js `userBubble`), and nobody can go back to before it (sheets.js
+// `rewindTargets`): the conversation's file does not hold it.
+export const notSent = row => NOT_SENT.includes(row.delivery);
+
+// A message Claude Code will not take is over, wherever it stood: waiting behind a turn
+// (the queue) or being sent (its row says so). The one place for both, and for both who
+// say it: Claude Code's own word of the message (`lifecycle`) and its end (`gone`). The
+// message goes back to the box it was typed in (`giveBack`), once; a row it has says how
+// it went from here on (`reason`: one of NOT_SENT).
+// `maybeRan`: nobody saw whether Claude Code took it after all (see `gone`).
+// `rowAt`: one that waited leaves a row too, of that time (`gone`: the box that takes it
+// may be gone before anyone sees it there). With none it leaves no row: after a Stop the
+// pane that sent it has it in its box at once.
+// Answers where it stood: 'waiting', 'sending', or null for a message that is not here
+// to give back (Claude Code took it, or it was given back before).
+function undelivered(state, uuid, reason, maybeRan = false, rowAt = null) {
+  const q = state.queue.find(x => x.uuid === uuid);
+  if (q) {
+    state.queue = state.queue.filter(x => x !== q);
+    giveBack(state, q, reason, maybeRan);
+    if (rowAt !== null)
+      add(state, {
+        id: `user:${q.uuid}`,
+        kind: 'user',
+        uuid: q.uuid ?? null,
+        text: q.text,
+        images: q.images ?? [],
+        files: q.files ?? [],
+        at: rowAt,
+        delivery: reason,
+      });
+    return 'waiting';
+  }
+  const row = state.byId.get(`user:${uuid}`);
+  if (row?.kind !== 'user' || row.delivery === 'delivered') return null;
+  const sending = row.delivery === 'sending';
+  if (sending) giveBack(state, row, reason, maybeRan);
+  row.delivery = reason;
+  touch(row);
+  return sending ? 'sending' : null;
+}
+
 // A queued message that will not be delivered goes back to the box it was typed in.
 // `maybeRan`: nobody saw whether Claude Code took it after all (see `gone`).
 function giveBack(state, q, reason, maybeRan = false) {
@@ -2459,28 +2500,11 @@ function gone(state, at, unseen = false) {
   // sent, as one still being sent does: the box that takes it may be gone before anyone
   // sees it there (a pane that is not drawn, an app that quits), and a pane that reads
   // this log later is given nothing for its box (transport.js `run`).
-  for (const q of state.queue) {
-    giveBack(state, q, 'discarded', unseen);
-    add(state, {
-      id: `user:${q.uuid}`,
-      kind: 'user',
-      uuid: q.uuid ?? null,
-      text: q.text,
-      images: q.images ?? [],
-      files: q.files ?? [],
-      at,
-      delivery: 'discarded',
-    });
-  }
-  let back = state.queue.length; // how many were given back
+  // (`undelivered`.)
+  const sending = state.items.filter(row => row.kind === 'user' && row.delivery === 'sending');
+  let back = 0; // how many were given back
+  for (const m of [...state.queue, ...sending]) if (undelivered(state, m.uuid, 'discarded', unseen, at)) back += 1;
   state.queue = [];
-  for (const row of state.items) {
-    if (row.kind !== 'user' || row.delivery !== 'sending') continue;
-    giveBack(state, row, 'discarded', unseen);
-    row.delivery = 'discarded';
-    touch(row);
-    back += 1;
-  }
   // Their rows say "Not sent", which nobody saw (`unseen`): said under them, for whoever
   // reads this log, now or later (the box's own line of it goes with its pane).
   if (unseen && back)

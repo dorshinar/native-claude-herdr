@@ -31,7 +31,7 @@ import {
   userLines,
 } from './rowparts.js';
 import { errorHelp } from './states.js';
-import { STOPPED_FOR_MESSAGE, isBusy, looseChanges, waiting } from './store.js';
+import { STOPPED_FOR_MESSAGE, isBusy, looseChanges, notSent, waiting } from './store.js';
 import { AND_MORE, describe, diffLines, errorText, lineNumbers } from './tools.js';
 import { answerOf, quoteAction } from './quote.js';
 import { earlierSteps } from './steps.js';
@@ -930,7 +930,7 @@ export function userBubble(v, row, { pending, queued } = {}) {
     ? 'Sending…'
     : queued
       ? 'Waiting'
-      : row.delivery === 'cancelled' || row.delivery === 'discarded'
+      : notSent(row)
         ? 'Not sent'
         : null;
   return h_flex()
@@ -998,7 +998,7 @@ export function userBubble(v, row, { pending, queued } = {}) {
             div()
               .pr(4)
               .text_size(SIZE.tiny)
-              .text_color(row.delivery === 'cancelled' ? t.bad : t.dim)
+              .text_color(row.delivery === 'discarded' ? t.dim : t.bad)
               .child(note)
           )
         )

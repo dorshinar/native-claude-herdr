@@ -36,7 +36,7 @@ import {
 } from './sheet.js';
 import { limitNote, linkSays } from './states.js';
 import { earlierFor, earlierLine, keepEarlier, readEarlier, withEarlier } from './steps.js';
-import { ownBackground, tasksShown } from './store.js';
+import { notSent, ownBackground, tasksShown } from './store.js';
 import { agentBody, holdSteps } from './transcript.js';
 import { whyNot } from './transport.js';
 import { SIZE, alpha, colors, icon, ported, roomy, textButton, prose } from './ui.js';
@@ -1001,11 +1001,10 @@ function usageSheet(v, t) {
 
 // The person's own messages a conversation can go back to, newest first. Not one that
 // never reached Claude Code (its row says "Not sent" and has no arrow either): the
-// conversation's file does not hold it.
-const NOT_SENT = ['cancelled', 'discarded'];
+// conversation's file does not hold it (store.js `notSent`).
 export function rewindTargets(state) {
   return state.items
-    .filter(r => r.kind === 'user' && r.uuid && !r.slash && !r.bash && !NOT_SENT.includes(r.delivery))
+    .filter(r => r.kind === 'user' && r.uuid && !r.slash && !r.bash && !notSent(r))
     .slice(-40)
     .reverse();
 }

@@ -709,17 +709,27 @@ export default class MyClaude extends View {
   // first look that finds the pane gone (`leftLooks`, agentlists.js: several looks):
   // what is asked of the app late in a close does not land. (Nor does anything a pane
   // asks while the app quits: seen.)
+  // The pane its agent took is its own only as far as a layout can tell: of two panes
+  // of one conversation it may be the other (agent.js `findIn`). So the name the pane
+  // knows itself by comes first; and one that knows none keeps its files while another
+  // pane of the conversation is listed, by the stand-ins that carry its name. (The
+  // other pane closed, and the mod loaded anew before this copy had let go of it: the
+  // pane found "itself" gone, and its draft was removed under a pane that came back.)
   leaves(cx) {
     const forget = leaving(this.slot);
-    const pane = this.agent.paneId ?? this.keyboard.paneId;
+    const own = this.agent.own;
+    const pane = own ?? this.agent.paneId ?? this.keyboard.paneId;
     const tab = this.p.tab && this.p.tab !== 'none' ? this.p.tab : null;
     if (!forget || (!pane && !tab)) return null;
+    const another = all =>
+      !own &&
+      this.agent.leftovers().some(s => all.some(x => x.pane === s.pane));
     // (Found gone at one look, it is gone at the next: removing again removes nothing.)
     let removed = null;
     return leftLooks(cx, () => {
       const all = panes();
       const gone = pane
-        ? !all.some(x => x.pane === pane)
+        ? !all.some(x => x.pane === pane) && !another(all)
         : !all.some(x => x.mod === MOD && x.tab === tab);
       if (gone) removed = forget();
       return gone;

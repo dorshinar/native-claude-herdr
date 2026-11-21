@@ -248,7 +248,9 @@ test('t17: a "!" line that runs is no message on its way: not drawn as one, and 
   const { far, s } = sending({ bash: PENDING });
   const entry = s.line('!make test');
   assert.equal((await asked(far, 'bash')).command, 'make test');
-  assert.deepEqual([entry.line, entry.answer, entry.box, entry.log], [true, 'waiting', null, null]);
+  // (12C4: typed in the box and sent from it, as a message is: `false`. It was `null`,
+  // the word for what no box has to do with, and `unsettled` had a clause for it.)
+  assert.deepEqual([entry.line, entry.answer, entry.box, entry.log], [true, 'waiting', false, null]);
   // (Kept as a message, the pane after had the line's words in its box as one that never
   // went. Kept as a line since 12R2, and a line in that box: test/link23-back.test.mjs.)
   assert.deepEqual([s.outbox, s.unsettled().map(m => [m.uuid, m.line])], [[], [[entry.uuid, true]]]);
@@ -269,7 +271,7 @@ test("t46: a \"!\" line a pane before left with no answer is a line on this pane
   assert.equal(entry, s.sent.get('u-line'));
   assert.deepEqual(
     [(await asked(far, 'bash')).uuid, entry.line, entry.box, s.sent.size],
-    ['u-line', true, null, 1]
+    ['u-line', true, false, 1]
   );
   assert.deepEqual([s.outbox, s.unsettled().map(m => [m.uuid, m.line])], [[], [['u-line', true]]]);
   s.close();

@@ -1126,7 +1126,7 @@ export class Session extends Deadlines {
         m.log === 'adrift' ||
         (m.box === true
           ? m.answer === 'none' && (!m.log || m.log === 'shown')
-          : !m.log && m.answer === 'waiting' && (m.box === false || m.line))
+          : !m.log && m.answer === 'waiting' && m.box === false)
     );
   }
 
@@ -2417,7 +2417,8 @@ export class Session extends Deadlines {
     const entry = this.sent.get(uuid) ?? this.enter({ uuid, text, line: true });
     // (Also one a pane before left, kept by a build that did not keep that: `found`.)
     entry.line = true;
-    entry.box = null;
+    // (Typed in the box, and sent from it: its words left it, as a message's do.)
+    entry.box = false;
     const run = async () => {
       entry.answer = 'waiting';
       this.told();

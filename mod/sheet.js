@@ -21,7 +21,7 @@
 // While one is open, v.sheet = { what, pick, kept, shownAt, …its own state }:
 //   pick   the row of its list the arrows are on
 //   kept   what it keeps from one opening to the next, for as long as the pane lives
-//   shownAt   when it opened
+//   shownAt   when it opened, or when what it read took the place of its waiting words
 //   keyboard  false in what it was opened with: this opening leaves the keyboard where it
 //             is (a sheet that opens by itself, while someone types), until the sheet is
 //             handed it (`focusSheet`)
@@ -61,7 +61,8 @@ export function openSheet(v, what, state, cx) {
     ...state,
   };
   const load = 'data' in sheet ? null : loaderOf(entry);
-  sheet.loading = Boolean(load && waitingOf(entry));
+  const waits = Boolean(load && waitingOf(entry));
+  sheet.loading = waits;
   v.sheet = sheet;
   if (sheetTakes(v)) v.keyboard.sheet.focus();
   cx.notify();
@@ -73,6 +74,7 @@ export function openSheet(v, what, state, cx) {
         sheet.error = String(e?.message ?? e);
       }
       sheet.loading = false;
+      if (waits) arrived(sheet);
       cx.notify();
     });
   return sheet;
@@ -93,9 +95,19 @@ export function focusSheet(v) {
   (entryOf(v)?.field?.(v) ?? v.keyboard.sheet).focus();
 }
 
+// What a sheet read is shown from here on, where its waiting words stood: its first
+// moment begins again. Over a slow link the rows of a list come seconds after the sheet,
+// and an Enter that landed as they appeared picked the first of them unseen. (A sheet
+// that draws what it has from the start, as the rewind of one message does while its
+// files are looked at, has nothing new to pick: its moment is the one of its opening.)
+function arrived(sheet) {
+  sheet.shownAt = Date.now();
+}
+
 // Whether the open sheet is in its first moment (a card's: asks.js FRESH_MS), counted
-// from when it opened or, later, from when it was handed the keyboard. Nothing is picked
-// in it, in any sheet: the Enter or digit on its way was meant for what was there before.
+// from when it opened, when what it read was shown (`arrived`) or, later, from when it
+// was handed the keyboard. Nothing is picked in it, in any sheet: the Enter or digit on
+// its way was meant for what was there before.
 // Asked for every key in `sheetKey`, and by what a sheet takes besides its keys (the
 // folder question's button, the field of /rename).
 export const freshSheet = v => v.asks.freshSince(v.sheet.shownAt);
@@ -127,6 +139,7 @@ export async function askSheet(v, cx, sheet, wake = false) {
   cx.notify();
   const got = await v.session.ask(entry.ask, { wait: entry.wait ?? 20, wake });
   sheet.loading = false;
+  arrived(sheet);
   if (got.asleep)
     Object.assign(sheet, {
       asleep: true,

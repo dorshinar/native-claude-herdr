@@ -7033,6 +7033,26 @@ def given_in(args):
     return json.loads(base64.b64decode(args["opts"]).decode("utf-8")) if args.get("opts") else {}
 
 
+# What names, in a conversation's environment, the program that is started as Claude Code
+# (see find_claude_in).
+NAMES_CLAUDE = ("MY_CLAUDE_BIN", "PATH")
+
+
+def own_program(opts, given):
+    """`opts` as read from a slot's state file, with what names the program started as
+    Claude Code (NAMES_CLAUDE) as the pane that asks gives it, or not at all: then
+    the shell's environment and the daemon's own say it. The slot's file is written
+    by whoever can write in the state folder, and the next start ran whatever
+    program it named, with no card. (What else the file keeps for a conversation
+    that has begun stays the conversation's: its folder, its mode, its other
+    arguments.)"""
+    kept = opts.get("env") if isinstance(opts.get("env"), dict) else {}
+    asked = given.get("env") if isinstance(given.get("env"), dict) else {}
+    env = {name: value for name, value in kept.items() if name not in NAMES_CLAUDE}
+    env.update({name: asked[name] for name in NAMES_CLAUDE if name in asked})
+    return dict(opts, env=env) if "env" in opts or env else opts
+
+
 def start_opts(old, given):
     """The options a start in a slot is given: what the slot's state file keeps (`old`)
     and what the pane that asks was opened with (`given`). The one rule for whoever
@@ -7054,7 +7074,7 @@ def start_opts(old, given):
         opts.pop("mode", None)
         if given.get("mode"):
             opts["mode"] = given["mode"]
-    return opts
+    return own_program(opts, given)
 
 
 def started_with(meta, alive, given, slot=None):
@@ -7075,7 +7095,7 @@ def started_with(meta, alive, given, slot=None):
     refused after a "!" line behind "Go back", for a cut that was no longer one. (Where
     the file is not found nothing is known of it, and the cut is said as it is kept.)"""
     meta = meta if isinstance(meta, dict) else {}
-    opts = meta["opts"] if alive and isinstance(meta.get("opts"), dict) else start_opts(meta, given)
+    opts = own_program(meta["opts"], given) if alive and isinstance(meta.get("opts"), dict) else start_opts(meta, given)
     cut = Cut.kept(opts)
     if cut.at and slot:
         path = find_transcript(meta.get("session_id"), opts.get("cwd") or meta.get("cwd"), slot_env(slot))

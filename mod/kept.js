@@ -66,6 +66,12 @@ let keeps = true;
 // A call that has not come back by then never will: the app drops the calls of a pane
 // that closes, and what another pane's call was holding must not stay held.
 const LOST_MS = 15000;
+// Where the app is known to have dropped the mod's calls (`kept.again`): how long after
+// that was learned a write that is still out is given up. Not at once: the pane's clock
+// learns of it up to a second late, and a write asked in that second is on its way and
+// answers; given up, another would write the same file beside it (in place, for a text
+// too long for `writeTextFile`: a mix of both).
+const AGAIN_MS = 1000;
 
 const on = () => keeps && !checking();
 
@@ -296,6 +302,16 @@ function save(key) {
   })();
 }
 
+// A write that is on its way is given up for lost: its key is free for the next `save`.
+// (Should it answer after all, from a slow disk, it wrote beside whatever took its
+// place: what the file holds then is looked at once more.)
+function giveUp(key) {
+  const out = writing.get(key);
+  if (!out) return;
+  writing.delete(key);
+  out.work.then(() => save(key));
+}
+
 // Reads what is kept for a conversation. A key that has no file yet has what the old
 // storage holds for it, as this copy sees it (the pane's own view has its own writes),
 // and a file from then on, text or none. Every caller reads for itself: a read on its way belongs to
@@ -425,6 +441,11 @@ export function leaving(slot) {
       if (key === `sending:${slot}` && values.get(key)) continue;
       values.delete(key);
       if (!stale.has(key)) taken.delete(key);
+      // (A write of the key that is still out is the closing pane's own, asked before
+      // it closed, as its draft's is: main.js `close`. The app dropped it with the
+      // pane, and it held the key against this removal, which is asked once: the file
+      // stayed, and the draft was back when the conversation was next opened.)
+      giveUp(key);
       save(key);
     }
     read.delete(slot);
@@ -541,6 +562,27 @@ const entry = key => ({
 export const kept = {
   of: slot =>
     Object.fromEntries(KINDS.map(kind => [kind, entry(`${kind}:${slot}`)])),
+  // The app dropped the calls of this mod (a copy of it closed: the pane's clock sees
+  // that, main.js `watchLoop`). A write among them never answers. It held its key for
+  // LOST_MS, in which `save` returned at once, and after that nothing saved the key
+  // until its text next changed: a draft typed on and then left alone stayed on disk
+  // as it was before, a message on its way was never written, and the last write of
+  // the pane that closed kept its own files from going (`leaving`). A moment later
+  // (AGAIN_MS: `cx`'s timer) every write that was on its way when this was said and
+  // still is, is given up, and each key whose text is not its file's is saved.
+  again(cx) {
+    if (!on()) return;
+    const at = Date.now();
+    cx.timer.after(AGAIN_MS, () => {
+      const keys = new Set([...values.keys(), ...taken, ...disk.keys()]);
+      for (const [key, mine] of [...writing]) {
+        if (mine.since > at) continue;
+        giveUp(key);
+        keys.add(key);
+      }
+      for (const key of keys) if (want(key) !== disk.get(key)) save(key);
+    });
+  },
 };
 
 // The person's choices, read and written by key as the app's own storage was (CHOSEN:

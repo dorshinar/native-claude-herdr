@@ -43,6 +43,7 @@ import { Composer, notWhole } from './composer.js';
 import {
   LEFT_AGAIN_MS,
   keepTabRecord,
+  kept,
   leaving,
   opened,
   sweep as sweepKept,
@@ -559,6 +560,8 @@ export default class MyClaude extends View {
     const copies = panes().filter(x => x.mod === MOD).length;
     const fewer = copies < (this.copies ?? copies);
     this.copies = copies;
+    // (A write of a kept text may be among the calls that went: kept.js.)
+    if (fewer) kept.again(cx);
     if (this.session.kick(fewer, cx)) cx.spawn(async cx => this.session.run(cx));
   }
 

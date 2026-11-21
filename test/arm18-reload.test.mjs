@@ -207,7 +207,8 @@ test('a "!" line that got no answer: the next pane has it in the box and runs it
   const { v, cx, c } = await reload();
   assert.equal(c.text(), '!make deploy');
   assert.equal(unsent(v.session)?.uuid, first);
-  assert.match(v.error, STILL);
+  // (12W2: a line runs, it does not arrive.)
+  assert.equal(v.error, 'Still in the box: this was sent, and nothing said that it ran. Look above before running it again.');
   mend();
   await c.submit(cx, { person: true });
   await cx.settle();

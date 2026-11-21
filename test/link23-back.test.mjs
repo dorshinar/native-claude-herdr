@@ -614,6 +614,7 @@ test('the pane after a reload has the line in its box as it was typed, a line on
   assert.equal(c.text(), '!make test', 'as it was typed: no token of a paste');
   assert.equal(c.mode, 'bash');
   assert.match(v.error, BACK);
+  assert.match(v.error, /It may or may not have run: look above before running it again\.$/, '12W2: a line runs');
   const entry = s.sent.get(sent.uuid);
   assert.deepEqual(
     [entry.line, entry.answer, entry.box, entry.log],
@@ -670,6 +671,7 @@ test('the pane after a reload whose kept draft holds words typed since: the line
     'its words, behind a token'
   );
   assert.match(v.error, BACK);
+  assert.match(v.error, /Enter here says it to Claude as words, not as a "!" line\.$/, '12W2: said, where nothing in the box shows it');
   assert.equal(s.sent.get(sent.uuid).box, true);
   c.submit(cx, { person: true });
   const words = await asked(1, 'user');

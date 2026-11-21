@@ -623,12 +623,18 @@ export class Composer {
     // (One whose words the draft held already was never taken out of a box by a pane
     // that closed: its send had failed, here or in a pane that still runs. No pane
     // closed over it, and nothing is "back".)
+    // (A "!" line runs, it does not arrive; and where the box is no "!" line now (the
+    // line stands behind a token above a kept draft, or inside one), Enter says its
+    // words to Claude: said, since nothing else in the box shows it.)
+    const lines = unsure.every(m => m.line);
+    const [came, again] = lines ? ['ran', 'running it again'] : ['arrived', 'sending it again'];
+    const asWords = lines && modeOf(this.text()) !== 'bash' ? ' Enter here says it to Claude as words, not as a "!" line.' : '';
     this.v.errorWhile(
       unsure.every(m => m.card)
         ? 'Back in the box: the pane closed while these words were your answer to a question of Claude Code. They may or may not have arrived: look above before sending them again.'
         : unsure.every(m => m.drafted)
-          ? 'Still in the box: this was sent, and nothing said that it arrived. Look above before sending it again.'
-          : 'Back in the box: the pane closed while this was being sent. It may or may not have arrived: look above before sending it again.',
+          ? `Still in the box: this was sent, and nothing said that it ${came}. Look above before ${again}.${asWords}`
+          : `Back in the box: the pane closed while this was being sent. It may or may not have ${lines ? 'run' : 'arrived'}: look above before ${again}.${asWords}`,
       () => unsure.some(there)
     );
   }
@@ -2125,12 +2131,21 @@ export class Composer {
           () => !this.empty(),
         ]);
       }
+      // (Not of one the helper's new start gave back, `anew`: the conversation is awake
+      // by then, or is another one, and waking shows nothing. What was read back could
+      // not say whether Claude Code took it: a long conversation is read back in part.)
       const there = risky.filter(r => !left.includes(r.text));
-      if (there.length)
-        notes.push([
+      for (const [those, text] of [
+        [
+          there.filter(r => !r.anew),
           'Back in the box, but it may have run already: Claude Code was cut off. Wake the conversation to see.',
-          () => there.some(r => this.shown(r)),
-        ]);
+        ],
+        [
+          there.filter(r => r.anew),
+          "Back in the box: the pane's helper was started again, and what it read back cannot say whether Claude Code took this. Look above before sending it again.",
+        ],
+      ])
+        if (those.length) notes.push([text, () => those.some(r => this.shown(r))]);
       // Still the log's cut copy: a message this pane did not send (its own it has whole,
       // transport.js `wholes`) that is over half a million characters, or that an older
       // helper logged. It stood in the box with "characters cut" in its middle, ready to

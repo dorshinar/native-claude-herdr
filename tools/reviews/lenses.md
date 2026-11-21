@@ -40,7 +40,7 @@ code: the next pass reviews it like any other.
   `mod/mermaid*.js`, `mod/ui.js`, `mod/verbs.js`: the same conversation arriving live, as a snapshot and as history must
   give the same rows; rows drawn while a tool's input still streams (every `input.*` may be
   missing); notices shown twice or never; maps that only grow; cache keys.
-- **bugs-pane**: `mod/main.js`, `mod/keyboard.js`, `mod/scroll.js`, `mod/composer.js`, `mod/input.js`,
+- **bugs-pane**: `mod/main.js`, `mod/keyboard.js`, `mod/scroll.js`, `mod/composer.js`, `mod/boxmarks.js`, `mod/input.js`,
   `mod/find.js`, `mod/findbar.js`, `mod/asks.js`, `mod/sheets.js`, `mod/steps.js`, `mod/kept.js`, `mod/quote.js`, `mod/clipboard.jxa`: redraw loops, rows as retained views
   (`mod/rowviews.js`: a row not drawn again when it should be, a released view mounted, views
   that pile up), the scroll state as a

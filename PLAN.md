@@ -40,7 +40,7 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `mod/main.js` | the pane: wiring, render |
 | `mod/commands.js` | one table: the slash commands the pane answers (`COMMANDS`), the scripted ones for keys and `herdr-app do` (`SCRIPTED`), the pane's keys and /help's rows (`KEYS`), the names that need a terminal (`TERMINAL_ONLY`) |
 | `mod/keyboard.js` | where the keyboard is, for one pane (box, a field, a card, a sheet, the pane): the one place every key rule asks |
-| `mod/kept.js` | what the mod keeps, the one reader and writer: tab records and choices in the app's `shared()`, a pane's draft, pastes and unsent message in files of their own; never `localStorage` (each pane has a stale view of it and writes the whole file) |
+| `mod/kept.js` | what the mod keeps, the one reader and writer: tab records and choices in the app's `shared()`, a conversation's draft, pastes and unsent messages in files of their own (one writer for all its panes: `sendingOf`); never `localStorage` (each pane has a stale view of it and writes the whole file) |
 | `mod/quote.js` | quote into the box: part of a message once copied (the pane has the system press the copy key when a selection ends; else the person's own copy), a whole message by its icon |
 | `mod/bridge.py` | daemon on Claude's machine + its commands (ensure, send, sessions, files, prompts) |
 | `mod/tail.py`, `mod/send.py` | the log reader and the sender the pane runs all the time (kept tiny: python's start-up is their cost) |
@@ -125,7 +125,7 @@ until they are all clean"; subagents may be used to keep the main session's cont
 `tools/reviews/brief.md` is what every reviewer reads first; `tools/reviews/findings.md`
 is the ledger of every finding and what was done about it.
 
-Where it stands (2026-11-21, 15:00 by the Mac's clock): pass 8 is done and merged.
+Where it stands (2026-11-21; pass by pass, the newest last): pass 8 is done and merged.
 Its eleven lenses found two highs (8Q1: a "!" line's output attached the files it named
 with "@", seen live and fixed by the main session; 8S1: the helper's folder, fixed by
 daemon13 and seen live) and one structural high (8H1: five hand-written ways back into

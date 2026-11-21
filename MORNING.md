@@ -1,6 +1,6 @@
 # Where it stands
 
-Last written 2026-11-21, during the eleventh review pass. PLAN.md has the phases
+Last written 2026-11-21, during the twelfth review pass. PLAN.md has the phases
 and what is next, FEATURES.md the full list with status (110 done, 6 partly, 3 n/a),
 LOG.md every finding, `tools/reviews/findings.md` every review finding and what was done.
 
@@ -108,13 +108,14 @@ the send button keeps a line break you typed last; `/plan`, `/fork` and `/backgr
 with a paste behind the name keep the paste a paste (one that began with "!" became a
 shell line); Claude Code's file tools and its sandboxed commands cannot write in
 my-claude's own folder (`~/.local/state/my-claude`; a command outside the sandbox or
-an MCP tool still can, behind its card): where your tab names no `--settings`, by settings the
+an MCP tool still can, where your mode and rules let it through, behind a card
+otherwise): where your tab names no `--settings`, by settings the
 pane's helper gives it at the start; where it names some, yours go to Claude Code
 exactly as you wrote them and that one rule is given on top once Claude Code runs,
 before it reads any message of yours (what Claude Code does by itself before your
 first message runs before the rule). At every start Claude Code is asked whether it
-holds the rule, and a red line says so if it does not: it refused, or the machine's
-managed settings allow only their own rules. /terminal gives the terminal's Claude
+holds the rule, and a red line says so if it does not: it refused, the rule is not
+among those it lists, or the machine's managed settings allow only their own rules. /terminal gives the terminal's Claude
 Code the same rule, and says so where it cannot (a tab that names its own `--settings`).
 And a tab's `opts.env` is taken from the tab alone at every start, never from the
 slot's kept state. From pass 10: a command of Claude Code's that waited ("/deploy")
@@ -135,7 +136,13 @@ helper is killed and started again comes back to the box instead of vanishing; a
 message never goes to a Claude Code started after the one it was written for ("Not
 sent: Claude Code was started again meanwhile", the words back); two panes on one
 conversation each keep their own message on its way across a reload; an agent for a
-closed pane on another machine leaves Herdr's list within a minute.
+closed pane on another machine leaves Herdr's list within a minute. From pass 12 (under
+way): Enter right after Shift+Enter sends (it was taken for the same key still held),
+and a held Shift+Enter whose Shift you let go first sends nothing; a word you type
+again after its message arrived is yours (it was cut as that message's copy); a "!"
+line on its way when the pane is reloaded comes back as a line and runs once; a
+message that wakes a conversation whose Claude Code then fails to start comes back
+to the box.
 
 **At 20:27 your wz-141213 turn was cut, and not by the pane.** The machine's memory guard
 (`systemd-oomd`: "memory pressure … 69.30% > 50.00% for > 20s") killed the herdr-core
@@ -454,7 +461,7 @@ fixers met on the way, fixed as before (a test that fails without the fix). One 
 broke 531 single lines of the code in a copy to see which the tests would not notice: 167
 then, 126 of those caught since (node tests 520 → 2948, python 129 → 983 by now). The fourth pass
 (88 findings), the fifth (about 60), the sixth (about 70), the seventh, the eighth and
-the ninth and the tenth are done, fixed the same way; the eleventh is under way.
+the ninth, the tenth and the eleventh are done, fixed the same way; the twelfth is under way.
 
 - **Each row is a view of its own.** A frame of the pane on a conversation of 40 diffs
   takes 2 ms instead of 24, an idle one 1 instead of 13: a row is drawn again only when it

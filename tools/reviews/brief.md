@@ -15,7 +15,7 @@ reached over ssh (or on the Mac itself).
   `.on_click((e, cx) => …)`, `cx.notify()` redraws, `cx.spawn(async cx => …)`,
   `cx.timer.after/every`). No DOM, no browser, no npm dependencies.
   - `main.js` the pane (wiring, render), `commands.js` the one table of slash commands
-    and of scripted commands, `composer.js` + `input.js` the text box, `scroll.js` the
+    and of scripted commands, `composer.js` + `input.js` the text box (`boxmarks.js`: which of its lines are a message's copy; pure), `scroll.js` the
     scroll state (pure; the kit has no scroll position), `transcript.js` rows,
     `rowparts.js` what each row shows part by part (pure; the drawing and find both read
     it), `rowviews.js` each row as a retained view of its own (`cx.new`: drawn again

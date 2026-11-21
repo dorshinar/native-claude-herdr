@@ -19,7 +19,7 @@ the TUI's own behaviour, and my-composer.
 | A6 | Continue the most recent session of the folder (`/continue`) | P1 | done |
 | A7 | Fork session (`/fork`, or from a message in `/rewind`) | P2 | done |
 | A8 | Rename session; title shown in the header (`session_title_changed`) | P1 | done |
-| A9 | Hand-off: open this session in a terminal (`claude --resume`), and the reverse; the terminal's Claude Code gets the pane's environment, model and mode; refused, with the reason, right after "Go back" or /fork (before the next message) and when the conversation is already open in a terminal | P1 | done |
+| A9 | Hand-off: open this session in a terminal (`claude --resume`), and the reverse; the terminal's Claude Code gets the pane's environment, model and mode, and my-claude's rule that it may not write in my-claude's own folder (not where the tab names its own `--settings`: /terminal says so); refused, with the reason, right after "Go back" or /fork (before the next message) and when the conversation is already open in a terminal | P1 | done |
 | A10 | Claude process died / bridge died: clear message, one-click restart | P0 | done |
 | A11 | Auth: `auth_status` (a login command running, its failure), nobody logged in (one card that points at `/terminal`) | P1 | done |
 | A12 | Rewind to before a message: code (file checkpoints), conversation, or both; message picker; a message sent while Claude worked has no checkpoint: the sheet says so and offers the conversation only; a skill or project command is offered too; not to before the last compaction (those rows are dimmed: code only) | P2 | done |

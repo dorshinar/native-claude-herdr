@@ -503,7 +503,7 @@ test('the real pane: one the file shows stays out of the box', async () => {
   s.close();
 });
 
-test('the real pane: where nobody can know (the new log is another conversation) the line says it may have run', async () => {
+test('the real pane: where nobody can know (the new log is another conversation) the line says so, and not to wake what is awake (12W1)', async () => {
   const U = name();
   const { v, c, more, over } = await pane([
     ['c', INIT],
@@ -519,6 +519,9 @@ test('the real pane: where nobody can know (the new log is another conversation)
   await more([typed(U, 'do this next')]);
   await over([BRIDGE, SPAWN]);
   assert.equal(c.text(), 'do this next');
-  assert.match(v.error, /may have run already/);
+  assert.equal(
+    v.error,
+    "Back in the box: the pane's helper was started again, and what it read back cannot say whether Claude Code took this. Look above before sending it again."
+  );
   s.close();
 });

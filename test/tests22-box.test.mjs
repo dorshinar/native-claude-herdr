@@ -503,7 +503,10 @@ test('11T12: "the pane\'s helper was started again" is said of a plain give-back
 test('11T12: …not beside "it may have run already", and not of one Claude Code refused', async t => {
   const h = world(t);
   const ran = await givenBack(t, h, { maybeRan: true });
-  assert.equal(ran.v.error, 'Back in the box, but it may have run already: Claude Code was cut off. Wake the conversation to see.');
+  assert.equal(
+    ran.v.error,
+    "Back in the box: the pane's helper was started again, and what it read back cannot say whether Claude Code took this. Look above before sending it again."
+  );
   ran.v.session.close();
   const refused = await givenBack(t, h, { reason: 'refused' });
   assert.equal(

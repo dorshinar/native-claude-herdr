@@ -108,8 +108,7 @@ const BEGINS = new RegExp(`[${BLANKS}${NAME_MARKS}]@`);
 // The one rule for the "@" list, a dropped file and the daemon (bridge.py `unnamed`: both
 // are fed the same names in test/mention11-names.test.mjs).
 // And a name that ends in " (agent)" is one of its agents to Claude Code, written as it
-// writes them itself (`@"name (agent)"`): no file is read. (The pane's rule only so far:
-// the daemon's twin does not have it.)
+// writes them itself (`@"name (agent)"`): no file is read.
 export function unnamed(name) {
   if (name.includes('"')) return 'a " in its name';
   if (name.includes('#')) return 'a "#" in its name';

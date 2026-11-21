@@ -61,8 +61,9 @@
   breaks side by side, no background jobs, no loops that wait on a pid, no `sh -c` or
   `nohup` strings that hold `rm`. Breaks of `mod/bridge.py`: run python with `-B` and
   `PYTHONDONTWRITEBYTECODE=1`.
-- Since 2026-11-21 every Bash command of yours runs in an OS sandbox: you can write only
-  under `/tmp` (and you write nowhere else anyway), each command has its own pid
+- Since 2026-11-21 every Bash command of yours runs in an OS sandbox. It lets a command
+  write in more places than you may (the repo, the worktrees, `~/.cache`, `/tmp`): you
+  write only in a folder of your own under `/tmp`. Each command has its own pid
   namespace and its own network, and a process started in one command is not there for
   the next: start, use and end a daemon of your own within ONE command. In it four
   tests fail that pass outside it, and none is a finding (the ledger's "What the sandbox

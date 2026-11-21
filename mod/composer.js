@@ -698,6 +698,19 @@ export class Composer {
     this.changed(cx);
   }
 
+  // Whether Enter on a text would run a command with what follows its name as that
+  // command's words: one of the pane's (with blanks before its "/" too: `submitText`),
+  // or one Claude Code has said it knows, by its name or another name of it. Asked
+  // before Claude's own text goes into the box (quote.js); a name that is still being
+  // typed is `modeOf`'s to say. Words that begin with "/" and name neither are words.
+  commandIn(text) {
+    const name = commandOf(text)?.name;
+    if (!name) return false;
+    if (commandNamed(name)) return true;
+    const known = this.session.state.commands ?? [];
+    return text.startsWith('/') && known.some(c => c.name === name || (c.aliases ?? []).includes(name));
+  }
+
   // The commands a "/" lists: Claude Code's own (as the live session reports them), then the pane's.
   // Not one of Claude Code's whose name holds a blank: a picked row is sent as "/name",
   // and "/mode bypass" is the pane's own command with an argument, carried out with no

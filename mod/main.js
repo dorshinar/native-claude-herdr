@@ -1218,16 +1218,31 @@ export default class MyClaude extends View {
     // keeps the turn's end "done" until it is looked at too.
     if (this.agent.speaks) return;
     // A turn that was cut off, or whose Claude Code ended badly, did not finish: no
-    // "done" for it (it needs the person: `noteBreak`).
-    if (alert.kind === 'done' && STANDS[standsAs(this.session, { link: false })].unseen) return;
-    if (alert.kind === 'done') {
+    // "done" for it. It needs the person (`noteBreak`), and Herdr, which would say so,
+    // does not hear this pane: rung and said here as a card is, in its own words.
+    const stands = standsAs(this.session, { link: false });
+    const broke = alert.kind === 'done' && STANDS[stands].unseen ? stands : null;
+    if (alert.kind === 'done' && !broke) {
       this.unseenDone = true;
       this.publish(this.standing());
     }
     const s = this.session.state;
     const title = s.session.title || baseName(this.cwd) || 'Claude';
     try {
-      if (alert.kind === 'blocked') {
+      if (broke) {
+        const exit = s.run.exit;
+        const why =
+          broke === 'cut'
+            ? 'The turn did not finish. Send a message to go on.'
+            : (exitHelp(exit)?.title ??
+              (exitedBadly(s.run) ? `Claude Code stopped (exit ${exit?.code})` : `Claude Code did not start: ${exit?.error}`));
+        playSound('blocked');
+        notify({
+          title: broke === 'cut' ? `${title} was cut off` : `${title} stopped`,
+          body: oneLine(why, 140),
+          level: 'warning',
+        });
+      } else if (alert.kind === 'blocked') {
         playSound('blocked');
         notify({
           title: `${title} needs you`,

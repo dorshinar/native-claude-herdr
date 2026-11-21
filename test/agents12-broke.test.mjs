@@ -164,13 +164,19 @@ test('7A2: while the log is read in pieces a piece that ends on a cut turn of th
 });
 
 // The pane's own sound and note, where Herdr does not hear it as one of its agents.
-test('7A2: a turn that was cut off did not finish: the pane rings no "done" and says no "finished" for it', async () => {
+// (8A4: not silence there: nobody else says that the turn needs the person. One sound
+// and one note that say it was cut; test/agents14-alert.test.mjs has the rest.)
+test('7A2: a turn that was cut off did not finish: the pane rings no "done" and says no "finished" for it, and says that it was cut off', async () => {
   globalThis.__notified = [];
   try {
     const { v, cx } = await working();
+    assert.equal(v.agent.speaks, false);
     cutOff(v, cx);
     cx.elapse(3000);
-    assert.deepEqual(globalThis.__notified, []);
+    assert.deepEqual(
+      globalThis.__notified.map(([what, said]) => (what === 'sound' ? said : said.title.replace(/^.* was/, 'was'))),
+      ['blocked', 'was cut off']
+    );
     assert.ok(!v.unseenDone);
     assert.equal(v.report().status, 'blocked');
   } finally {

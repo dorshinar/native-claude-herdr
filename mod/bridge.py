@@ -4420,6 +4420,8 @@ class Daemon:
         allow only their own rules, every other rule is listed as not in effect. (A
         Claude Code that does not know the question says nothing either way.)"""
         inner = resp.get("response") if resp.get("subtype") == "success" else None
+        # (The answer holds them under `state`: seen live, 2.1.328.)
+        inner = inner.get("state") if isinstance(inner, dict) else None
         if claude is not self.proc or not isinstance(inner, dict) or not isinstance(inner.get("rules"), list):
             return
         held = set(rule.get("rule") for rule in inner["rules"]

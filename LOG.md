@@ -904,9 +904,15 @@ under the file tools' settings guard: name it a copy and it guards the copy.
 - `apply_flag_settings` answers `success` once the layer is stored and parsed. Whether a
   rule counts is another matter: under managed `allowManagedPermissionRulesOnly` the
   rules of every other source are ignored. `list_permission_rules` answers
-  `{rules: [{behavior, source, rule (the stored string, verbatim), notInEffect?}],
-  managedOnly, …}`: the daemon asks it at every start and says a red line where its
-  rule is not among them. NOT SEEN LIVE YET when this was written: see the ledger.
+  `{state: {rules: [{behavior, source, rule (the stored string, verbatim),
+  notInEffect?}], managedOnly, originalCwd, workspaceDirectories}}` (under `state`: the
+  schema's text does not show that; seen live, haiku, the test window): the daemon asks
+  it at every start and says a red line where its rule is not among them. Seen live:
+  with the daemon's inline `--settings` and with the layer beside his own file the rule
+  is held as `{behavior: "deny", source: "flagSettings", rule:
+  "Edit(//…/.local/state/my-claude/**)"}`, his file's own `Edit(/denied-here/**)` beside
+  it, also `flagSettings`; `managedOnly` false on this machine, whose managed rules are
+  listed as `policySettings`.
 - A merged layer that fails the schema is refused whole. The flag source joins the
   file's lists with the inline ones. The sandbox rebuilds its configuration at every
   settings change (Windows defers late denies).

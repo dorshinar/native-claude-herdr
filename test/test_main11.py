@@ -152,7 +152,8 @@ class AMessageIsForOneClaudeCode(unittest.TestCase):
 
 def rules(*held, **more):
     """Claude Code's answer to `list_permission_rules`: these deny rules, each as it is held."""
-    return {"subtype": "success", "response": dict({"rules": list(held), "workspaceDirectories": [], "originalCwd": "/w", "managedOnly": False}, **more)}
+    # (Its shape as seen live, 2.1.328: under `state`.)
+    return {"subtype": "success", "response": {"state": dict({"rules": list(held), "workspaceDirectories": [], "originalCwd": "/w", "managedOnly": False}, **more)}}
 
 
 def deny(rule, **more):
@@ -197,7 +198,8 @@ class TheRuleIsAskedAfter(unittest.TestCase):
 
     def test_a_claude_code_that_does_not_know_the_question_says_nothing_either_way(self):
         d, claude = self.started("m11r6")
-        for answer in ({"subtype": "error", "error": "Unsupported control request subtype."}, {"subtype": "success", "response": {}}):
+        for answer in ({"subtype": "error", "error": "Unsupported control request subtype."}, {"subtype": "success", "response": {}},
+                       {"subtype": "success", "response": {"rules": []}}, {"subtype": "success", "response": {"state": {}}}):
             d.rules_read(d.proc, answer)
         self.assertEqual(tb.notes(d, "error"), [])
 

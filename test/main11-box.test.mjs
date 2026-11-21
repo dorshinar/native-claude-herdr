@@ -11,6 +11,7 @@ import { farSide } from './stubs/far.mjs';
 import {
   flush,
   holdClock,
+  lifecycle,
   realPane,
   storage,
 } from './stubs/pane.mjs';
@@ -51,6 +52,14 @@ const u = (uuid, text) => [
 ];
 const red = said =>
   said.filter(x => /^Not sent|^Not run|^Back in the box/.test(x));
+const started = uuid => ['c', lifecycle(uuid, 'started')];
+// Lines the log holds by the time a frame is drawn: read, and nobody told yet but the
+// ledger (the frame itself asks what arrived: composer.js `takeReturned(cx, true)`).
+const shows = (v, ...lines) => {
+  const s = v.session.state;
+  for (const [k, d] of lines) apply(s, { s: s.seq + 1, t: Date.now(), k, d });
+  v.session.settle();
+};
 const BUSY = { fixture: 'interrupt.jsonl', until: 172 }; // a turn runs
 
 // A far side whose every send waits until the test answers it.
@@ -141,4 +150,67 @@ test('11S5: a kept entry whose file on Claude\'s machine has another name than i
   );
   assert.equal(await c.files[2].there, '/home/x/.ssh/id_rsa');
   assert.equal(h.calls.length, 0);
+});
+
+test('11T6: two sends got no answer, and the log shows the first within a frame: its copy goes and the red line, which is the second\'s, stays; then it goes with its own', async t => {
+  const h = world(t);
+  const pane = await realPane();
+  const { v, cx } = pane;
+  t.after(() => v.session.close());
+  const a = await h.enter(pane, 'first one');
+  const b = await h.enter(pane, 'second one');
+  await h.noAnswer(pane, a);
+  await h.noAnswer(pane, b);
+  assert.equal(v.composer.text(), 'second one\nfirst one');
+  assert.deepEqual(red(drawn(v, cx)), ['Not sent: no answer (sending)']);
+  assert.equal(v.composer.failed.uuid, b.uuid, 'the line is about the second');
+  shows(v, u(a.uuid, 'first one'), started(a.uuid));
+  drawn(v, cx);
+  assert.equal(v.composer.text(), 'second one', 'the first arrived: its copy is gone');
+  assert.deepEqual(red(drawn(v, cx)), ['Not sent: no answer (sending)'], 'the second did not: its line stands');
+  shows(v, u(b.uuid, 'second one'), started(b.uuid));
+  drawn(v, cx);
+  assert.equal(v.composer.text(), '');
+  assert.deepEqual(red(drawn(v, cx)), []);
+  assert.equal(v.composer.error ?? null, null);
+});
+
+test('11T6: …and read outside a frame, the same: the first\'s copy goes, the second\'s line stays until its own message shows', async t => {
+  const h = world(t);
+  const pane = await realPane();
+  const { v, cx } = pane;
+  t.after(() => v.session.close());
+  const a = await h.enter(pane, 'first one');
+  const b = await h.enter(pane, 'second one');
+  await h.noAnswer(pane, a);
+  await h.noAnswer(pane, b);
+  shows(v, u(a.uuid, 'first one'), started(a.uuid));
+  v.changed(cx);
+  assert.equal(v.composer.text(), 'second one');
+  assert.equal(v.composer.error, 'Not sent: no answer (sending)');
+  shows(v, u(b.uuid, 'second one'), started(b.uuid));
+  v.changed(cx);
+  assert.equal(v.composer.text(), '');
+  assert.equal(v.composer.error ?? null, null);
+});
+
+test('11T6: a frame finds the red line\'s message arrived, and its copy is no copy any more by a change the field has not said yet: the line goes a moment after the frame, his words stay', async t => {
+  const h = world(t);
+  const pane = await realPane();
+  const { v, cx } = pane;
+  t.after(() => v.session.close());
+  const a = await h.enter(pane, 'deploy it once');
+  await h.noAnswer(pane, a);
+  assert.deepEqual(red(drawn(v, cx)), ['Not sent: no answer (sending)']);
+  // He pasted over it: words that hold the message's own on a line of theirs. The kit
+  // holds the new text and says "change" a moment later: until then no change of the
+  // box has taken the red line off, and the box still has the message (by its words).
+  v.composer.input.text = 'deploy it once, I said\ndeploy it once';
+  shows(v, u(a.uuid, 'deploy it once'), started(a.uuid));
+  const within = texts(cx.frame(v));
+  assert.deepEqual(red(within), ['Not sent: no answer (sending)']);
+  assert.equal(v.composer.copyOf(a.uuid), null);
+  cx.elapse(0);
+  assert.deepEqual(red(drawn(v, cx)), [], 'it arrived: "Not sent" is not true of it');
+  assert.equal(v.composer.text(), 'deploy it once, I said\ndeploy it once', 'his words: nothing is cut');
 });

@@ -18,15 +18,17 @@ bridge = tb.bridge
 
 
 def what_the_pane_gives():
-    """Seconds the pane gives one `ensure` and tells it with `--within`, read from the
-    pane's own code (transport.js `ENSURE_MS`)."""
+    """Seconds the pane gives one `ensure` on the far side and tells it with `--within`,
+    read from the pane's own code (transport.js `ENSURE_MS`). (The call itself has more,
+    for its way there and back: `ENSURE_WAY_MS`, see test/link16-within.test.mjs.)"""
     with open(os.path.join(tb.MOD, "transport.js"), encoding="utf-8") as f:
         source = f.read()
     given = re.findall(r"^const ENSURE_MS = (\d+);", source, re.M)
     assert len(given) == 1, given
-    # (And it is that number the pane both tells and waits by.)
+    # (And it is that number the pane both tells and waits by, with the way on top.)
     assert "'--within', String(ENSURE_MS / 1000)" in source, "the pane does not tell what it gives"
-    assert "bridgeJson(this.machine, args, ENSURE_MS)" in source, "the pane waits by another number"
+    assert "const ENSURE_CALL_MS = ENSURE_MS + ENSURE_WAY_MS;" in source, "the call's time is no longer what is told and the way"
+    assert "bridgeJson(this.machine, args, ENSURE_CALL_MS)" in source, "the pane waits by another number"
     return int(given[0]) / 1000
 
 

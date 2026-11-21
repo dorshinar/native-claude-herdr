@@ -27,8 +27,17 @@ const HC_AGAIN_MS = 5000; // `hc run` with no answer: looked at again after this
 const UNHELD_TRIES = 4; // a terminal's name taken while the slot says no daemon holds it: how often the slot is asked again, a second apart, before that terminal is ended (see `launch`)
 // What one asking of a start is given on the far side, which is told so (`ensure
 // --within`) and takes all its waits out of it (bridge.py `Waits`): whichever way it
-// goes there, its answer is back before this is over.
+// goes there, its answer is given before this is over.
 const ENSURE_MS = 60000;
+// …and what the call has on top of that for its way there and back, which the far side
+// cannot know: it keeps five seconds of what it is told for python's start and the
+// answer's way, and one call over a slow link took seven. The call was given the very
+// number the far side was told: an answer given at its last moment ("still ending")
+// arrived after the app had ended the call, and every try told the daemon to end again
+// and waited a minute. The one number between the two: what the far side is told, and
+// how long the call and its deadline here are, differ by this and by nothing else.
+const ENSURE_WAY_MS = 15000;
+const ENSURE_CALL_MS = ENSURE_MS + ENSURE_WAY_MS;
 const ENDING_MS = 2000; // a daemon that is still ending: how soon the far side is asked again (`ensure`)
 const ENDING_TRIES = 3; // …and how often in all, before the pane says so
 const HANDED_MS = 1000; // a slot too busy to be told that its conversation went to a terminal: how soon it is told again (`handOff`)
@@ -1225,7 +1234,7 @@ export class Session extends Deadlines {
       // daemon of this build's own word waits a moment for the other (`sure`).
       const ask = () =>
         this.twice(
-          () => this.guard(bridgeJson(this.machine, args, ENSURE_MS), ENSURE_MS + 6000, 'starting the conversation'),
+          () => this.guard(bridgeJson(this.machine, args, ENSURE_CALL_MS), ENSURE_CALL_MS + 6000, 'starting the conversation'),
           ENSURE_AGAIN_MS,
           'ensure',
           said => Boolean(said?.start || said?.error) || said?.stale === false

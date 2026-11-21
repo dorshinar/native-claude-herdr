@@ -89,7 +89,6 @@ export class BoxMarks {
     this.copies = copies;
     this.landing = []; // where each paste that is under way goes in: { start, end } (`lands`)
     this.were = null; // the text and the marks before the person's change took one: that text again has them ({ text, copies })
-    this.known = null; // the splice the pane last made, until someone took it (`taken`): what it kept need not be read
   }
 
   // Nothing rides the text: a change of it moves nothing (every plain key).
@@ -118,6 +117,20 @@ export class BoxMarks {
   copyOf(uuid) {
     if (!uuid || !this.copies.length) return null;
     return this.copies.find(m => m.uuid === uuid) ?? null;
+  }
+
+  // Whether the text has a message ({ uuid, text }): the one place that says "these
+  // words stand here", of a box and of a draft that is in none yet (composer.js `has`,
+  // `draftedIn`). Its copy stands there (the mark); where no mark can say it (a copy the
+  // person has typed at and made whole again, an entry a pane before kept without one,
+  // words that came back under no name), its words stand on lines of their own that are
+  // no other message's copy: the lines of a copy are that message's, and no other's of
+  // the same words. `words`: those lines (`rest`) as they go out, what was pasted into
+  // them written out. Asked only where no mark answers: whoever asks of several
+  // messages writes them out once.
+  holds(m, words) {
+    if (this.copyOf(m.uuid)) return true;
+    return Boolean(m.text) && wholeLines(words(), m.text);
   }
 
   // The text without the lines of the named copies (and the line break that sets each
@@ -163,7 +176,6 @@ export class BoxMarks {
         end: moved(e, mark.end),
       });
     this.text = now;
-    this.known = null;
     return back ?? [];
   }
 
@@ -180,25 +192,19 @@ export class BoxMarks {
     if (this.idle || (past && now.startsWith(this.text.slice(0, reach + 1)))) {
       if (!own) this.were = null;
       this.text = now;
-      this.known = null;
       return [];
     }
     return this.across(edit(this.text, now), { own, read: true, now });
-  }
-
-  // The splice the pane just made (`above`, `cut`), once: what it kept is known to
-  // whoever counts something else for the same text (`Composer.pastesNow`).
-  taken() {
-    const e = this.known;
-    this.known = null;
-    return e;
   }
 
   // Lines the pane puts above what the text holds, each on lines of its own:
   // [{ uuid, text }], a mark for each that has a name. `under`: below the first so many
   // characters (the messages the log gave back before: `came`), and above the rest.
   // `came`: these are messages the log gave back: each has a mark, named or not.
-  // Answers the splice.
+  // `copies` of one: marks that came with its text (a draft a pane before kept, with
+  // the copies it had marked there), as places of that text: [{ uuid, at, end }].
+  // Answers the splice: what it kept is known to whoever counts something else for the
+  // text it made (`Composer.pastesNow`).
   above(lines, under = 0, came = false) {
     const had = this.text;
     const all = lines
@@ -216,14 +222,16 @@ export class BoxMarks {
           : { at: under, del: 0, ins: all ? `\n${all}` : '' };
     e.copies = [];
     let at = e.pushes ? e.at : e.at + 1;
-    for (const { uuid, text } of lines) {
+    for (const { uuid, text, copies } of lines) {
       if (!text) continue;
       if (uuid || came)
         e.copies.push({ uuid: uuid ?? null, at, end: at + text.length, ...(came ? { came } : {}) });
+      for (const m of copies ?? [])
+        if (m.uuid && ownLines(text, m.at, m.end))
+          e.copies.push({ uuid: m.uuid, at: at + m.at, end: at + m.end });
       at += text.length + 1;
     }
     this.across(e);
-    this.known = e;
     return e;
   }
 
@@ -234,7 +242,6 @@ export class BoxMarks {
     const from = last ? Math.max(0, at - 1) : at;
     const e = { at: from, del: (last ? end : end + 1) - from, ins: '' };
     this.across(e);
-    this.known = e;
     return e;
   }
 

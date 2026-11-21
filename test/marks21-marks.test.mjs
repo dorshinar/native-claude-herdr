@@ -15,7 +15,6 @@ function box(...lines) {
   m.read(typed, true);
   const named = lines.filter(l => /^\w=/.test(l)).map(l => ({ uuid: l[0], text: l.slice(2) }));
   if (named.length) m.above(named);
-  m.taken();
   return m;
 }
 
@@ -72,8 +71,7 @@ test('lines put above: each is its message\'s copy, the words under them and eve
   assert.deepEqual(copies(m), ['a:first one', 'b:second\nmessage']);
   assert.equal(m.text.slice(0, landing.start), 'first one\nno name\nsecond\nmessage\nmy ', 'a paste lands where its key found the cursor');
   assert.equal(moved(e, 0), m.text.indexOf('my draft'), 'the cursor at the start of his words stays there');
-  assert.deepEqual(m.taken(), e, 'the splice is known once');
-  assert.equal(m.taken(), null);
+  assert.equal(applied('my draft', e), m.text, 'the splice it answers is the one that made the text');
 });
 
 test('lines put above an empty box, and a line without words', () => {

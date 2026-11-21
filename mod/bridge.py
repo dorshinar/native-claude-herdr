@@ -4343,7 +4343,7 @@ class Daemon:
                 return False
         else:
             self.end_cut()
-            self.recut(copy=False)
+            self.keep_cut(copy=False)
             self.last_said = None  # a conversation that begins: nothing the log has is a message of it
         argv = self.argv(resume)
         env = self.ran_in()
@@ -4556,7 +4556,7 @@ class Daemon:
                     undone = self.cut_undone(resume)
                 at = at or self.cut.at
             # (With no conversation to go on, `forget` below takes both out again.)
-            self.recut(copy=bool(fork))
+            self.keep_cut(copy=bool(fork))
             if at:
                 self.cut_at(at, resume, anew)
             else:
@@ -4586,7 +4586,7 @@ class Daemon:
         self.title = None
         self.opts.pop("resume", None)
         self.end_cut()
-        self.recut(copy=False)
+        self.keep_cut(copy=False)
 
     @property
     def cut(self):
@@ -4594,7 +4594,7 @@ class Daemon:
         Claude Code of this daemon refused. Read here, by whoever asks anything of it."""
         return Cut.kept(self.opts, self.not_found)
 
-    def recut(self, **fields):
+    def keep_cut(self, **fields):
         """Writes what changed of the slot's cut (see Cut.keep), here and nowhere else."""
         Cut.keep(self.opts, **fields)
 
@@ -4610,12 +4610,12 @@ class Daemon:
         failed turn was shown again, and his words were in the box as well."""
         if anew or at != self.cut.at:
             path = self.transcript(session_id) if session_id else None
-            self.recut(end=ends_at(path) if path else None)
-        self.recut(at=at)
+            self.keep_cut(end=ends_at(path) if path else None)
+        self.keep_cut(at=at)
 
     def end_cut(self):
         """No cut stands: the conversation is picked up where its file ends."""
-        self.recut(at=None, end=UNMARKED)
+        self.keep_cut(at=None, end=UNMARKED)
 
     def cut_undone(self, session_id):
         """Looks, at a start, whether a rewind's cut (`at`) still holds, takes it out when
@@ -4641,7 +4641,7 @@ class Daemon:
         why = cut.fails(path)
         if not why:
             if not cut.copy and cut.end is UNMARKED:
-                self.recut(end=ends_at(path))
+                self.keep_cut(end=ends_at(path))
             return None
         self.end_cut()
         return cut.said(why, path)
@@ -5425,7 +5425,7 @@ class Daemon:
         if msg.get("session_id") and msg.get("session_id") != self.session_id:
             self.say("session %s" % msg.get("session_id"))
             # A copy has its own name from here on: started again, it is itself.
-            self.recut(copy=False)
+            self.keep_cut(copy=False)
         self.session_id = msg.get("session_id") or self.session_id
         self.model = msg.get("model") or self.model
         self.mode = msg.get("permissionMode") or self.mode

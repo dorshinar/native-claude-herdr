@@ -79,6 +79,8 @@ const ALPHABET = [
   ' /',
   // what Claude Code blanks out before it scans
   '@[',
+  '[a]b',
+  '[a b]',
   '](',
   '")',
   '\\]',
@@ -270,22 +272,13 @@ test(`${COUNT} random paths through the daemon's message: these files and nothin
   for (let n = 0; n + 2 < all.length; n += 3)
     three.push(['', all.slice(n, n + 3)]);
   const far = daemon({ frames: [...alone, ...three], names: all });
-  // The two rules are one: the same verdict and the same writing for every name.
-  assert.deepEqual(far.unnamed, all.map(input.unnamed));
-  // (But for "~": a name of the "@" list is the conversation's folder's own, so the
-  // pane writes a folder named "~" from there; a path of the daemon's is as Claude Code
-  // reads it, "~/…" a file of home.)
-  const home = name => name === '~' || name.startsWith('~/');
-  assert.deepEqual(
-    far.mention,
-    all.map(name =>
-      home(name) ? (input.mention(name)?.replace('./~', '~') ?? null) : input.mention(name)
-    )
-  );
+  // By the daemon's own word for each name: what it does not refuse is read as itself.
+  const refused = new Map(all.map((name, n) => [name, far.unnamed[n]]));
   let written = 0;
   [...alone, ...three].forEach(([, files], n) => {
-    const whole = files.filter(name => !input.unnamed(name));
+    const whole = files.filter(name => !refused.get(name));
     written += whole.length;
+    // (A path of the daemon's is as Claude Code reads it: "~/…" is a file of home.)
     const expected = [...new Set(whole.map(fileAt))];
     const read = reads(far.frames[n].text, KNOWN);
     assert.deepEqual(
@@ -295,7 +288,18 @@ test(`${COUNT} random paths through the daemon's message: these files and nothin
     );
     assert.equal(far.frames[n].told.length, files.length - whole.length);
   });
-  assert.ok(written > COUNT / 5, `${written} can be written`);
+  assert.ok(written > COUNT / 5 && written < COUNT, `${written} can be written`);
+  // The two rules are one: the same verdict and the same writing for every name. (But
+  // for "~": a name of the "@" list is the conversation's folder's own, so the pane
+  // writes a folder named "~" from there.)
+  assert.deepEqual(far.unnamed, all.map(input.unnamed));
+  const home = name => name === '~' || name.startsWith('~/');
+  assert.deepEqual(
+    far.mention,
+    all.map(name =>
+      home(name) ? (input.mention(name)?.replace('./~', '~') ?? null) : input.mention(name)
+    )
+  );
 });
 
 // -- a quote -----------------------------------------------------------------------------------

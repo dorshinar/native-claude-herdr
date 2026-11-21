@@ -323,3 +323,132 @@ test('/plan, /fork and /background are the commands that keep the words behind t
     ['plan', 'fork', 'background']
   );
 });
+
+// -- the pane carries that answer out -------------------------------------------------------
+
+const { farSide } = await import('./stubs/far.mjs');
+const { holdClock, realPane, storage } = await import('./stubs/pane.mjs');
+const { appHome } = await import('herdr');
+await import('../mod/main.js');
+
+holdClock();
+
+const users = far => far.asked.filter(a => a.op === 'user').map(a => a.text);
+const types = (c, cx, text) => {
+  c.input.text = text;
+  c.changed(cx);
+};
+async function pane(t) {
+  const kept = storage();
+  t.after(() => kept.end());
+  const far = farSide();
+  // (The app's folder of a test that keeps files has no sender.)
+  globalThis.__disk.files.set(`${appHome()}/mods/my-claude/send.py`, 'pass');
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  return { far, v, cx, c: v.composer };
+}
+const FILE = { name: 'a.txt', path: '/w/a.txt', there: Promise.resolve('/there/a.txt') };
+
+test('/plan takes only its name out of the box: the words behind it stay as they stand, a paste behind its own token, and are the kept draft at once', async t => {
+  const { v, cx, c } = await pane(t);
+  const pasted = `${'a line of the paste\n'.repeat(20)}its end`;
+  const token = c.fold(pasted);
+  const n = [...c.pastes.keys()][0];
+  types(c, cx, `/plan  look at ${token} first`);
+  await c.submit(cx, { person: true });
+  assert.equal(c.text(), `look at ${token} first`, 'the token is the one that stood there');
+  assert.deepEqual([...c.pastes], [[n, pasted]], 'and its paste is the one behind it');
+  assert.equal(c.said(), `look at ${pasted} first`);
+  assert.equal(c.keeps.draft.get(), `look at ${token} first`, 'kept at once');
+  assert.equal(v.error ?? null, null);
+});
+
+test('…the same from the box\'s own Enter, whose line break is no part of what stays', async t => {
+  const { cx, c } = await pane(t);
+  const token = c.fold(`!ls\n${'more\n'.repeat(20)}end`);
+  types(c, cx, `/bg ${token}`);
+  types(c, cx, `/bg ${token}\n`);
+  await c.submit(cx, { person: true, enter: true });
+  assert.equal(c.text(), token);
+  assert.equal(c.pastes.size, 1);
+  assert.equal(c.mode, null, 'no shell line in the box');
+});
+
+test('…and with nothing behind the name the box is empty, as after any command', async t => {
+  const { cx, c } = await pane(t);
+  types(c, cx, '/plan');
+  await c.submit(cx, { person: true });
+  assert.equal(c.text(), '');
+  assert.equal(c.keeps.draft.get() ?? '', '');
+});
+
+test('a command that sends the box\'s words reads the box as Enter does: a lone "!", a "/" that names nothing, a "!" line with a file are words', async t => {
+  for (const [text, files] of [
+    ['!', []],
+    ['/ foo', []],
+    ['!ls', [FILE]],
+  ]) {
+    const { far, v, cx, c } = await pane(t);
+    types(c, cx, text);
+    c.files = files;
+    assert.equal(c.plain(), true, text);
+    await v.command('send', cx);
+    await cx.settle();
+    assert.deepEqual(users(far), [text], text);
+    assert.equal(far.asked.filter(a => a.op === 'bash').length, 0, text);
+    assert.equal(v.error ?? null, null, text);
+  }
+});
+
+test('…and takes none of what Enter carries out, nor a name the list may still complete', async t => {
+  for (const text of ['!ls', '/clear', '/cd /tmp', '/compact now', '/', '/cle', '/nonsense']) {
+    const { far, v, cx, c } = await pane(t);
+    types(c, cx, text);
+    assert.equal(c.plain(), false, text);
+    await v.command('send', cx);
+    await cx.settle();
+    assert.deepEqual(far.asked, [], text);
+    assert.match(v.error, /press Enter in the pane/, text);
+  }
+});
+
+test('Enter on a lone "!" sends it to Claude as words; back above a draft it is behind a token, and runs nothing', async t => {
+  const { far, cx, c } = await pane(t);
+  types(c, cx, '!');
+  await c.submit(cx, { person: true });
+  await cx.settle();
+  assert.deepEqual(users(far), ['!']);
+  types(c, cx, 'rm -rf build');
+  c.above([{ text: '!' }], cx);
+  assert.match(c.text(), /^\[Pasted text #\d+[^\]]*\]\nrm -rf build$/);
+  assert.equal(c.mode, null, 'no shell line made of the draft');
+});
+
+test('a screen of the terminal that Claude Code lists as another name of a command is sent, not refused', async t => {
+  // (With words behind the name: for the name alone the "/" list is open, and Enter
+  // takes its pick, the command by its first name.)
+  const { far, v, cx, c } = await pane(t);
+  v.session.state.commands = [{ name: 'checks', aliases: ['doctor'] }];
+  types(c, cx, '/doctor now');
+  await c.submit(cx, { person: true });
+  await cx.settle();
+  assert.deepEqual(users(far), ['/doctor now']);
+  assert.equal(c.error, null);
+  // (Not listed: the pane says where the screen is.)
+  v.session.state.commands = [];
+  types(c, cx, '/doctor now');
+  await c.submit(cx, { person: true });
+  await cx.settle();
+  assert.deepEqual(users(far), ['/doctor now'], 'nothing more went');
+  assert.match(c.error, /terminal/i);
+});
+
+test('a quote is refused behind a command\'s name as before: the pane\'s, one Claude Code listed; not behind a name nobody knows', async t => {
+  const { v, c } = await pane(t);
+  v.session.state.commands = [{ name: 'compact' }, { name: 'review', aliases: ['rv'] }];
+  for (const text of ['/rename ', '/btw what', '/compact ', '/rv this', '/cd'])
+    assert.equal(c.commandIn(text), true, text);
+  for (const text of ['/nonsense is', ' /rename x', '/ foo', '/', 'hello', '!ls', ''])
+    assert.equal(c.commandIn(text), false, JSON.stringify(text));
+});

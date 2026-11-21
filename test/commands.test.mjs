@@ -714,7 +714,7 @@ test('the table: every command has a name, what the list says of it, and a run',
     assert.match(c.hint, /^$|^<[^>]+>$|^\[[^\]]+\]$/, `${c.name}: hint`);
     for (const alias of c.aliases ?? []) assert.match(alias, /^[a-z][a-z-]*$/, alias);
     assert.deepEqual(
-      Object.keys(c).filter(k => !['name', 'aliases', 'description', 'hint', 'run'].includes(k)),
+      Object.keys(c).filter(k => !['name', 'aliases', 'description', 'hint', 'keeps', 'run'].includes(k)),
       [],
       c.name
     );

@@ -1,9 +1,12 @@
 // The pane's commands, each in one place.
 //
 // COMMANDS: what the pane answers itself when it is typed after a "/":
-//   { name, aliases, description, hint, run(v, args, cx, { person }) }
+//   { name, aliases, description, hint, keeps, run(v, args, cx, { person }) }
 // `v` is the pane, `args` what was typed after the name, `person` whether the person ran
-// it himself (true: Enter in the box; main.js `say`). The "/" list and /help
+// it himself (true: Enter in the box; main.js `say`). `keeps`: what was typed behind the
+// name stays in the box, to be sent next (/plan, /fork, /background): Enter takes only
+// the name out and leaves the rest as it stands, a paste behind its token (composer.js
+// `submitText`). The "/" list and /help
 // read this table, and running one is a lookup here (`commandNamed`). Whatever else starts with "/"
 // goes to Claude Code as typed, except the names in TERMINAL_ONLY (`terminalOnly` says why).
 //
@@ -104,16 +107,6 @@ export function resumedIn(id, listed = terminals()) {
   );
 }
 
-// What was typed behind a command's name stays in the box, to be sent next (/plan,
-// /fork, /background). As a message: words that a paste brought there and that begin as
-// a shell line or as a command of the pane stay behind a paste's token (`asMessage`).
-// Written out, the box was a shell line, and the next Enter ran a pasted log's lines.
-// `was`: the words as the box showed them (a token there: not typed so).
-function stays(v, args, was, cx) {
-  const words = args.trim();
-  if (words) v.composer.setText(v.composer.asMessage(words, was?.trim() || null), cx);
-}
-
 export const COMMANDS = [
   {
     name: 'clear',
@@ -176,10 +169,8 @@ export const COMMANDS = [
     description: 'Plan mode: Claude reads and plans, changes nothing',
     hint: '[what to plan]',
     // As "/mode plan". What was typed after it stays in the box, to send in that mode.
-    run(v, args, cx, { was } = {}) {
-      stays(v, args, was, cx);
-      return v.setMode('plan', cx);
-    },
+    keeps: true,
+    run: (v, _args, cx) => v.setMode('plan', cx),
   },
   {
     name: 'cd',
@@ -342,8 +333,8 @@ export const COMMANDS = [
     hint: '[what to say there]',
     // A copy of the conversation under a new id; the one so far stays in /resume. What
     // was typed after it stays in the box, to send in the copy (as /plan keeps it).
-    run(v, args, cx, { was } = {}) {
-      stays(v, args, was, cx);
+    keeps: true,
+    run(v) {
       if (v.session.state.session.id)
         return v.startOver({ resume: true, fork: true, reason: 'fork' });
       v.error = 'The conversation has not started yet';
@@ -368,10 +359,8 @@ export const COMMANDS = [
     description: 'Let what Claude waits for go on in the background',
     hint: '[what to say next]',
     // What was typed after it stays in the box: Claude is free for it now.
-    run(v, args, cx, { was } = {}) {
-      stays(v, args, was, cx);
-      return v.toBackground(null, cx);
-    },
+    keeps: true,
+    run: (v, _args, cx) => v.toBackground(null, cx),
   },
   {
     name: 'diff',
@@ -582,7 +571,9 @@ export function commandNamed(name) {
 //             the pane says so instead (TERMINAL_ONLY). With a file, the pane's names too.
 //   'words'   anything else. `text` is the message: with a blank first where, written
 //             out, it begins with "/" and a name the person did not type (Claude Code
-//             takes such a message for the command; with the blank, for words)
+//             takes such a message for the command, the rest for its arguments: 2.1.328,
+//             seen live, "/compact" and fourteen pasted lines compacted the conversation;
+//             the same lines behind " /context" were read and answered)
 // `begins`, what the words begin as, whatever is behind them or attached: 'shell',
 // 'pane', 'claude' or null. A lone "!" is words to Enter, and begins a shell line; so does
 // "!ls" with a file. This is what to ask where more may come behind the words or a file

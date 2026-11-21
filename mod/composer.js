@@ -16,10 +16,10 @@ import { appHome, checking, exec, window as appWindow } from 'herdr';
 
 import {
   COMMANDS,
-  TERMINAL_ONLY,
   commandNamed,
   keyedOn,
   keysOn,
+  reads,
   runsHere,
   runsTyped,
   saidHere,
@@ -35,7 +35,6 @@ import {
   Picks,
   agentMention,
   applyMention,
-  commandOf,
   enterAt,
   extension,
   highlighted,
@@ -444,8 +443,10 @@ export class Composer {
   // stay. Those that begin as a shell line or one of the pane's commands does were not
   // typed so (they stood in the box as a paste's token), and Enter on them written out
   // ran every line of a pasted log. They go in as such a token.
-  // (Begin so as Enter reads the box, `runsTyped`: words with a blank before their "!"
-  // or their "/" went as words, and would again: shown as they are.)
+  // (Begin so as Enter reads the box, commands.js `reads` through `runsTyped`: words
+  // with a blank before their "!" or their "/" went as words, and would again: shown as
+  // they are. What they begin as is asked, not what Enter would do with them alone: a
+  // lone "!" is words to Enter, and above a draft it makes a shell line of the draft.)
   // `was`: the words as the box showed them, where they are known (a kept draft, what
   // was typed): what began so there was typed so, and is shown as it was.
   // `files`: they come back with a file of their own, and with one Enter sends words
@@ -791,15 +792,13 @@ export class Composer {
 
   // Whether Enter on a text would run a command with what follows its name as that
   // command's words: one of the pane's, or one Claude Code has said it knows, by its
-  // name or another name of it; the "/" is the text's first character (`submitText`).
+  // name or another name of it; the "/" is the text's first character (commands.js
+  // `reads`: what the text begins as, whatever is attached).
   // Asked before Claude's own text goes into the box (quote.js); a name that is still
   // being typed is `modeOf`'s to say. Words that begin with "/" and name neither are words.
   commandIn(text) {
-    const name = text.startsWith('/') ? commandOf(text)?.name : null;
-    if (!name) return false;
-    if (commandNamed(name)) return true;
-    const known = this.session.state.commands ?? [];
-    return known.some(c => c.name === name || (c.aliases ?? []).includes(name));
+    const read = reads(text, { commands: this.session.state.commands ?? [] });
+    return read.begins === 'pane' || (read.begins === 'claude' && read.known);
   }
 
   // The commands a "/" lists: Claude Code's own (as the live session reports them), then the pane's.
@@ -1460,13 +1459,16 @@ export class Composer {
 
   // Whether the box holds words for Claude, and nothing the pane would carry out itself
   // on Enter: no "/" command (a part of a name is completed from the list), no "!" shell
-  // line. Asked of the text as the box shows it, as Enter asks (`submitText`): a paste
-  // folded into a token is words, whatever it begins with, and so is a text with a blank
-  // before its "/" or "!" (read past the blank here, a command that sends the box's
-  // words refused " /clear", which Enter sends as words).
+  // line. Enter's own answer (commands.js `reads`), of the text as the box shows it: a
+  // paste folded into a token is words, whatever it begins with, and so is a text with a
+  // blank before its "/" or "!" (read past the blank here, a command that sends the
+  // box's words refused " /clear", which Enter sends as words), a lone "!", and a "!"
+  // line with a file.
   plain() {
     const typed = this.text();
-    return !typed.startsWith('/') && !typed.startsWith('!');
+    // (A name still being typed is the list's: Enter there takes its pick.)
+    if (modeOf(typed) === 'slash') return false;
+    return reads(typed, { files: this.files.length > 0, said: this.said() }).kind === 'words';
   }
 
   // Enter. Whatever goes wrong here is said in the box's own line, never lost.
@@ -1561,88 +1563,90 @@ export class Composer {
     this.deadSaid = null;
     // What was folded away when it was pasted goes out in full. What the words are (a
     // shell line, a command, words for Claude) is asked of them as they were typed, as
-    // the box shows them: a pasted log that begins with "!" stood there as a token, with
-    // no sign of a shell line, and each of its lines ran; one that began with a command's
-    // name ran that command.
-    text = expandPastes(text, this.pastes);
+    // the box shows them, in the one place that says it (commands.js `reads`): a pasted
+    // log that begins with "!" stood there as a token, with no sign of a shell line, and
+    // each of its lines ran; one that began with a command's name ran that command.
+    const said = expandPastes(typed, this.pastes);
     // A prompt Claude waits on takes the text as its answer. The box is as it was typed
     // until the card took the words (a form takes none); what is attached stays.
-    if (
-      this.session.state.asks.length &&
-      text.trim() &&
-      !typed.startsWith('/')
-    ) {
+    if (this.session.state.asks.length && said.trim() && !typed.startsWith('/')) {
       this.setText(typed, cx);
-      await this.v.asks.answerWithText(text, cx);
+      await this.v.asks.answerWithText(said, cx);
       return null;
     }
-    // "!" first: a shell command, run in the session's folder and told to Claude.
-    if (typed.startsWith('!') && !files.length && text.trim().length > 1) {
+    const read = reads(typed, {
+      files: files.length > 0,
+      commands: this.session.state.commands ?? [],
+      said,
+    });
+    if (read.kind === 'shell') return this.shellLine(read.line, cx);
+    if (read.kind === 'pane') {
+      // /plan, /fork, /background keep what is behind their name, to be sent next: only
+      // the name goes, and the rest of the box stays as it stands, a paste behind its
+      // token (put back written out, one that began with "!" made the box a shell line,
+      // and the next Enter ran its lines). The kept draft at once, as when the box is
+      // cleared: nothing else holds the words.
+      if (read.command.keeps && read.rest < typed.length) {
+        this.picks.closed = null;
+        this.setText(typed.slice(read.rest), cx);
+        this.saveDraft();
+      } else this.clear(cx);
+      // (A paste folded after the name is the command's words, written out.)
+      return this.v.runLocal(read.name, read.args, cx, { person });
+    }
+    // A command that only draws a screen in the terminal has nothing to answer with
+    // here: say so, and how to get to it.
+    if (read.screen) {
       this.clear(cx);
-      this.v.sticky();
-      try {
-        await this.session.shell(text);
-        this.wentAs(text, false);
-      } catch (e) {
-        const why = `Not run: ${e?.message ?? e}`;
-        if (this.empty()) {
-          this.setText(text, cx);
-          this.error = why;
-        } else {
-          // The wait was most of a minute, and the box was typed in since: it is the
-          // person's. The line is not put over those words, and not joined to them (they
-          // would run as part of it, or the line go to Claude with a file): it is where ↑
-          // brings it back, and a line says so while those words are there, until the
-          // log shows that it ran after all.
-          this.wentAs(text, false);
-          const u = this.session.unsent;
-          this.v.errorWhile(
-            `${why}. The "!" line is kept: ↑ in an empty box brings it back.`,
-            () =>
-              !this.empty() &&
-              this.session.unsent === u &&
-              !this.session.state.byId.has(`user:${u?.uuid}`)
-          );
-        }
-      }
+      this.error = terminalOnly(read.name, this.session.state.session.account);
       cx.notify();
       return;
-    }
-    // A command is one by the box's first character, as a shell line is, and as the box
-    // shows it (`modeOf`): with a blank before the "/" the text is words for Claude. (A
-    // blank before one of the pane's own was read past, and the command ran: from a box
-    // with no sign of one, and for words the pane itself had sent with that blank.)
-    const command = typed.startsWith('/') ? commandOf(typed) : null;
-    if (command && !files.length) {
-      if (commandNamed(command.name)) {
-        this.clear(cx);
-        // (A paste folded after the name is the command's words, written out.)
-        return this.v.runLocal(command.name, commandOf(text).args, cx, { person, was: command.args });
-      }
-      // A command that only draws a screen in the terminal has nothing to answer with
-      // here: say so, and how to get to it.
-      const known = (this.session.state.commands ?? []).some(c => c.name === command.name);
-      if (!known && TERMINAL_ONLY.has(command.name)) {
-        this.clear(cx);
-        this.error = terminalOnly(command.name, this.session.state.session.account);
-        cx.notify();
-        return;
-      }
     }
     // A folder nobody trusted yet takes no message: its question comes back instead, and
     // the words stay in the box for after it.
     if (this.v.askTrust(cx, { person })) return void this.setText(typed, cx);
-    // Words for Claude: so it was asked of them as they were typed. Written out, a paste
-    // may begin with "/" and the name of one of Claude Code's commands, and Claude Code
-    // takes such a message for the command, the rest for its arguments (2.1.328, seen
-    // live: "/compact" and fourteen pasted lines compacted the conversation; the same
-    // lines behind " /context" were read and answered). With a blank before it the "/"
-    // begins no command there, as when the person types it so himself; and the words
-    // keep the blank wherever they go from here (back into the box, the walk with ↑).
-    // (A command's name that he typed is his to send: "/compact", with a paste behind
-    // it or not. A "/" with the name pasted behind it names none, here as above.)
-    const named = typed.startsWith('/') && command?.name === commandOf(text)?.name;
-    if (text.startsWith('/') && !named) text = ` ${text}`;
+    // Words for Claude, or a command of Claude Code's that the person typed. (With a
+    // blank first where a paste, written out, begins with "/": `reads`. The words keep
+    // the blank wherever they go from here: back into the box, the walk with ↑.)
+    return this.toClaude(read.text, typed, files, cx, { person });
+  }
+
+  // "!" first: a shell command, run in the session's folder and told to Claude.
+  async shellLine(text, cx) {
+    this.clear(cx);
+    this.v.sticky();
+    try {
+      await this.session.shell(text);
+      this.wentAs(text, false);
+    } catch (e) {
+      const why = `Not run: ${e?.message ?? e}`;
+      if (this.empty()) {
+        this.setText(text, cx);
+        this.error = why;
+      } else {
+        // The wait was most of a minute, and the box was typed in since: it is the
+        // person's. The line is not put over those words, and not joined to them (they
+        // would run as part of it, or the line go to Claude with a file): it is where ↑
+        // brings it back, and a line says so while those words are there, until the
+        // log shows that it ran after all.
+        this.wentAs(text, false);
+        const u = this.session.unsent;
+        this.v.errorWhile(
+          `${why}. The "!" line is kept: ↑ in an empty box brings it back.`,
+          () =>
+            !this.empty() &&
+            this.session.unsent === u &&
+            !this.session.state.byId.has(`user:${u?.uuid}`)
+        );
+      }
+    }
+    cx.notify();
+  }
+
+  // A message to Claude, with what is attached. `typed`: the words as the box showed
+  // them (one that does not get there comes back so). Answers its uuid, null when it
+  // did not go.
+  async toClaude(text, typed, files, cx, { person }) {
     this.clear(cx);
     this.sending += 1;
     this.v.sticky();

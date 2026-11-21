@@ -79,5 +79,66 @@ class CheckedStart(unittest.TestCase):
         self.assertEqual(argv[1:5], ["-I", os.path.abspath(bridge.__file__), "serve", "d13plain"])
 
 
+class NotClaudesToWrite(unittest.TestCase):
+    """8S1: the state folder holds what the pane runs outside any sandbox (the helper and
+    its compiled form), the folders the person trusted (`trusted.json`) and what the next
+    start of a slot is given (`meta.json`: its environment, its arguments). The daemon's
+    own Claude Code is started with settings that deny it every write there: its Edit and
+    Write tools, and its sandboxed commands."""
+
+    def settings_of(self, d):
+        argv = d.started[-1].argv
+        self.assertEqual(len([word for word in argv if word.startswith("--settings")]), 1, argv)
+        return json.loads(tb.flag(argv, "--settings"))
+
+    def denied(self, settings):
+        return settings["permissions"]["deny"], settings["sandbox"]["filesystem"]["denyWrite"]
+
+    def test_claude_code_is_started_with_the_state_folder_denied(self):
+        d = tb.a_daemon("d13deny")
+        d.spawn(None)
+        state = os.path.realpath(bridge.STATE)
+        rules, paths = self.denied(self.settings_of(d))
+        # (`//`: from the root of the file system, as Claude Code reads a rule's path.)
+        self.assertIn("Edit(/%s/**)" % state, rules)
+        self.assertIn(state, paths)
+        self.assertTrue(state.startswith("/") and not state.endswith("/"))
+        # What must not be written is all inside it.
+        for inside in (os.path.join(bridge.STATE, "bridge_0123456789abcdef.py"), os.path.join(bridge.STATE, "__pycache__", "x.mc"),
+                       os.path.join(bridge.STATE, "trusted.json"), os.path.join(bridge.slot_dir("d13deny"), "meta.json")):
+            self.assertTrue(os.path.realpath(inside).startswith(state + os.sep), inside)
+        # Every start of the conversation has them: a resumed one too.
+        d.handle({"op": "restart"})
+        self.assertEqual(self.denied(self.settings_of(d)), (rules, paths))
+
+    def test_the_persons_own_settings_are_kept_and_the_denial_is_added_to_them(self):
+        own = {"permissions": {"deny": ["Bash(rm *)"], "allow": ["Read"]}, "sandbox": {"enabled": True, "filesystem": {"denyWrite": ["/etc"]}}, "model": "x"}
+        folder = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        with open(os.path.join(folder, "own.json"), "w") as f:
+            json.dump(own, f)
+        state = os.path.realpath(bridge.STATE)
+        for n, args in enumerate((["--settings", json.dumps(own)], ["--settings=" + json.dumps(own), "--debug"], ["--settings", "own.json"],
+                                  ["--settings", os.path.join(folder, "own.json")])):
+            d = tb.a_daemon("d13own%d" % n, cwd=folder, args=args)
+            d.spawn(None)
+            argv = d.started[-1].argv
+            given = [word for word in argv if word.startswith("--settings")]
+            self.assertEqual(len(given), 1, argv)
+            settings = json.loads(given[0][len("--settings="):] if "=" in given[0] else tb.flag(argv, "--settings"))
+            rules, paths = self.denied(settings)
+            self.assertEqual((rules[0], rules[-1], paths[0], paths[-1]), ("Bash(rm *)", "Edit(/%s/**)" % state, "/etc", state), args)
+            self.assertEqual((settings["permissions"]["allow"], settings["sandbox"]["enabled"], settings["model"], "--debug" in argv), (["Read"], True, "x", n == 1))
+
+    def test_settings_the_daemon_cannot_read_are_left_as_the_person_gave_them(self):
+        """(What is in them is the person's to say: put aside for the daemon's, his own
+        denials would be gone.)"""
+        for n, value in enumerate(("no-such-file.json", "{not json", "[1]")):
+            d = tb.a_daemon("d13odd%d" % n, args=["--settings", value])
+            d.spawn(None)
+            argv = d.started[-1].argv
+            self.assertEqual([word for word in argv if word.startswith("--settings")], ["--settings"], argv)
+            self.assertEqual(tb.flag(argv, "--settings"), value)
+
+
 if __name__ == "__main__":
     unittest.main()

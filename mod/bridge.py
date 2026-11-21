@@ -2023,6 +2023,57 @@ def started_by(path):
     return ["-I", "-c", CHECKED, path] if PLACED_FILE.fullmatch(os.path.basename(path)) else ["-I", path]
 
 
+def kept_from_claude(settings=None):
+    """Settings for the Claude Code a daemon starts on a conversation: `settings` (the
+    person's own, where the conversation's arguments name some) with every write under
+    the state folder denied. What stands there is run or believed outside any sandbox
+    and with no card: the pane's helper and its compiled form, `trusted.json`, each
+    slot's `meta.json` (the environment and the arguments of its next start), the logs.
+    Claude Code has nothing to write there. As a rule for the file tools (`Edit(//…)`:
+    two slashes, from the root of the file system; it covers Write as well), and for
+    the sandbox its commands run in (`sandbox.filesystem.denyWrite`, which goes before
+    what the sandbox is allowed). A command that runs outside the sandbox is held by
+    neither: that one needs a card, or a rule of the person's that lets it through."""
+    places = [os.path.abspath(STATE)]
+    places += [place for place in [os.path.realpath(STATE)] if place not in places]
+    out = dict(settings or {})
+    permissions = dict(out["permissions"]) if isinstance(out.get("permissions"), dict) else {}
+    deny = list(permissions["deny"]) if isinstance(permissions.get("deny"), list) else []
+    permissions["deny"] = deny + [rule for rule in ("Edit(/%s/**)" % place for place in places) if rule not in deny]
+    sandbox = dict(out["sandbox"]) if isinstance(out.get("sandbox"), dict) else {}
+    files = dict(sandbox["filesystem"]) if isinstance(sandbox.get("filesystem"), dict) else {}
+    held = list(files["denyWrite"]) if isinstance(files.get("denyWrite"), list) else []
+    files["denyWrite"] = held + [place for place in places if place not in held]
+    sandbox["filesystem"] = files
+    out.update(permissions=permissions, sandbox=sandbox)
+    return out
+
+
+def with_denial(args, cwd):
+    """A conversation's own arguments with `--settings` among them saying what
+    kept_from_claude says: added where the person named no settings; put into his own
+    where he did (inline, or a file: Claude Code takes one `--settings`). Settings the
+    daemon cannot read as Claude Code will are left as he gave them, alone: put aside
+    for the daemon's, his own denials would be gone."""
+    at = [n for n, word in enumerate(args) if word.startswith("--settings=") or (word == "--settings" and n + 1 < len(args))]
+    if not at:
+        return args + ["--settings", json.dumps(kept_from_claude())]
+    n = at[-1]
+    value = args[n + 1] if args[n] == "--settings" else args[n][len("--settings="):]
+    try:
+        if value.lstrip().startswith("{"):
+            own = json.loads(value)
+        else:
+            with open(os.path.join(cwd, os.path.expanduser(value)), encoding="utf-8-sig") as f:
+                own = json.load(f)
+    except (OSError, ValueError):
+        own = None
+    if not isinstance(own, dict):
+        return args
+    packed = json.dumps(kept_from_claude(own))
+    return args[:n] + (["--settings", packed] + args[n + 2:] if args[n] == "--settings" else ["--settings=" + packed] + args[n + 1:])
+
+
 def pane_daemon(args):
     """Whether a command line is a pane's daemon, of whatever slot: this file, told to
     `serve` (the line cmd_ensure names; "serve" alone is herdr-core's word too), or told
@@ -3990,7 +4041,7 @@ class Daemon:
                 argv += [flag, str(o[key])]
         for extra in o.get("add_dirs") or []:
             argv += ["--add-dir", extra]
-        argv += [str(a) for a in (o.get("args") or [])]
+        argv += with_denial([str(a) for a in (o.get("args") or [])], self.cwd)
         return argv
 
     def launch(self, argv, env):

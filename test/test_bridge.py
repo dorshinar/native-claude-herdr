@@ -2989,7 +2989,8 @@ class TheYesIsToldBeforeTheConversationStarts(unittest.TestCase):
         # Nor does it start the project's servers or run its hooks: the conversation does.
         self.assertEqual(told.argv[told.argv.index("--strict-mcp-config") + 1:][:2], ["--mcp-config", '{"mcpServers":{}}'])
         self.assertEqual(json.loads(told.argv[told.argv.index("--settings") + 1]), {"disableAllHooks": True})
-        self.assertTrue(all(word not in conversation.argv for word in ("--strict-mcp-config", "--settings")))
+        self.assertNotIn("--strict-mcp-config", conversation.argv)
+        self.assertNotIn("disableAllHooks", json.loads(flag(conversation.argv, "--settings")))  # (its own: what it may not write, 8S1)
         self.assertEqual((told.argv[1:5], "--verbose" in told.argv), (["-p", "--input-format", "stream-json", "--output-format"], True))
         self.assertEqual((flag(conversation.argv, "--worktree"), conversation.poll()), ("w1", None))
         self.assertNotIn("workspaceTrust", hello(conversation))

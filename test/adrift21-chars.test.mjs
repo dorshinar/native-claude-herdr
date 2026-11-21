@@ -137,3 +137,18 @@ test('one the ledger let go of that the log then cuts loose: adrift with its wor
   assert.equal(back[0].text, words(0));
   s.close();
 });
+
+// t02 (tools/reviews/mutations-pass11.tsv): the entry just made is not counted against
+// the bound: one longer than the bound by itself went at once, and its name was a new
+// message's again.
+test('a message longer than the bound itself, given back to a pane that did not send it: on the ledger as given back', () => {
+  const { s, line } = busy();
+  const huge = 'x'.repeat(2000001);
+  line('u', { type: 'user', uuid: 'u-huge', text: huge, images: [], files: [] });
+  line('c', lifecycle('u-huge', 'cancelled'));
+  const back = s.takeReturned();
+  assert.deepEqual(back.map(r => [r.uuid, r.text.length]), [['u-huge', 2000001]]);
+  assert.deepEqual(s.sent.get('u-huge')?.log, { back: 'cancelled', maybeRan: false });
+  assert.equal(s.sent.get('u-huge').text.length, 2000001);
+  s.close();
+});

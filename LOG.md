@@ -833,3 +833,12 @@ The tests
   `explicit` means an empty conversation. Print mode writes plain checkpoints only, with
   each request and at the turn's end. A missing parent is bridged by time only within
   5,000 ms (5.000 yes, 5.001 no); beyond that the conversation begins there.
+
+## 2026-11-21: a "!" line writes no checkpoint
+
+Asked of the real Claude Code 2.1.328 (haiku, print mode, the sandbox): after one turn and a
+"!" line the session file ends with the turn's `last-prompt` row (leaf: the turn's last
+attachment), then `queue-operation` rows and the line's two `user` rows (`<bash-input>…`,
+hung on that attachment; `<bash-stdout>…`, hung on the first): no `last-prompt` row follows
+them. So the last checkpoint of a file does not name its last row after a "!" line, and
+what reads "where the conversation ends" by checkpoints alone misses the line (8D2).

@@ -124,21 +124,25 @@ until they are all clean"; subagents may be used to keep the main session's cont
 `tools/reviews/brief.md` is what every reviewer reads first; `tools/reviews/findings.md`
 is the ledger of every finding and what was done about it.
 
-Where it stands (2026-11-21, 13:00 by the Mac's clock): pass 7 is done and merged:
-all its fixers (pane12, daemon12, route12, rows12, keep12, chain12, link12, agents12,
-tests12) and the main session's own (7H2, 7H4, 7S1, the words of 7W4-7W10, 7R8); every
-high of pass 7 is fixed. Since the 21st every Bash command of the session runs in an OS
-sandbox (the machine's managed settings): the repo, the worktrees and (to be taken out
-again: 8S1) `~/.local/state/my-claude` were added to what may be written, the whole suite is green in it (node 2362, python 854), fixers have no
-sandbox app of their own any more (`tools/reviews/fixer.md`, its first section), live
-looks are the main session's in the one sandbox app, and the backup's push is Dor's to
-run (`tools/backup.sh`: ssh). Pass 8 is under way (`tools/reviews/pass8.md`, base
-`9065db6`): eight of its eleven lenses have been given out and six have reported
-(bugs-pane, security, bugs-daemon, robustness, agent, bugs-rows: one high, 8S1, the
-helper's folder; about seven medium; ids `8…` in the ledger); out now: the fixers
-daemon13 (8S1, 8D1-8D4, 8R2) and pane13 (8C1-8C4, 8S2, 8S4) and the lenses protocol,
-performance, words-and-docs; thermo and tests go last. Waiting for a place: the rest
-of 8R (transport.js, kept.js) and 8A, 8B. The Mac's live app has the build of
+Where it stands (2026-11-21, 15:00 by the Mac's clock): pass 8 is done and merged.
+Its eleven lenses found two highs (8Q1: a "!" line's output attached the files it named
+with "@", seen live and fixed by the main session; 8S1: the helper's folder, fixed by
+daemon13 and seen live) and one structural high (8H1: five hand-written ways back into
+the box), about eight medium and about thirty low. Its fixers, all merged, each looked
+at live in the one sandbox app: pane13 (the box and its pastes), box14 (one way back
+into the box), agents14 (what Herdr is told), daemon13 (the helper checked at every
+call, what Claude Code may not write, a "!" line's process group), link14 (one `Flight`
+for calls on their way, `ensure`'s budget), oracle14 (one oracle of what Claude Code
+reads from a typed message, four fuzzes), cut15 (the cut as one value), rows15 (the
+rows, 7R7). Left open on purpose: 8D2's one line (the fixer's edits were denied by the
+permission classifier: for Dor), 8P3 (needs a live measurement on his link), and lows
+(`grep '^\[ \] 8' tools/reviews/findings.md`). Since the 21st every Bash command of
+the session runs in an OS sandbox (the machine's managed settings): the repo, the
+worktrees and (to be taken out again: 8S1) `~/.local/state/my-claude` were added to
+what may be written, the whole suite is green in it (node 2575, python 909), fixers
+work by tests alone (`tools/reviews/fixer.md`, its first section), live looks are the
+main session's, and the backup's push is Dor's to run (`tools/backup.sh`: ssh). Pass 9
+is under way (`tools/reviews/pass9.md`, base `8bcac11`). The Mac's live app has the build of
 22:59 on the 19th (commit e282bf2, the eleventh install); everything since waits for
 the eighth pass, and before that install the new way the helper reaches a remote
 machine (6P1) must be tried in the Mac's second Herdr (`tools/mac.sh up`: it has
@@ -152,14 +156,13 @@ a time at most** since the machine's memory guard ended one of Dor's conversatio
 itself"), and are merged into `main` one by one; every merge is looked at in the sandbox
 in a pane opened fresh; the backup is pushed by Dor (`tools/backup.sh`).
 
-1. Finish pass 8 (`tools/reviews/pass8.md` is what its reviewers are told besides the
-   brief; `9065db6..HEAD`): its findings are in the ledger (`# Pass 8`), grouped by area
-   (`grep '^\[ \]' tools/reviews/findings.md`) so that no two fixers edit the same part
-   of a file; still to do: the fixers that are out, the rest of 8R with 8P (transport.js,
-   kept.js), 8A with 8B, then the thermo lens and the tests lens (alone).
-2. Pass 9 on what pass 8's fixes changed (write `tools/reviews/pass9.md` from pass8.md:
-   the base commit, the newest code, the lessons); again, until a pass is clean. Highs
-   per pass: 8, 5, 5, and 2 in pass 8 so far (8S1, 8Q1; 8Q1 is fixed).
+1. Pass 9 (`tools/reviews/pass9.md` is what its reviewers are told besides the brief;
+   `8bcac11..HEAD`): all eleven lenses, the tests lens last and alone; record in the
+   ledger (`# Pass 9`), fix, and again, until a pass is clean. Highs per pass: 8, 5, 5,
+   2 (and one structural).
+2. With the Mac reachable: `tools/mac.sh up`, the remote helper's trial (6P1, now with
+   8S1's checked loading: `BOOT` / `LOAD` over a real ssh hop), 7A3's and 8A1's layout
+   documents, then the twelfth install.
 3. The Mac: the next build goes to the live app with `tools/install.sh` once his running
    conversations rest by Claude Code's own word (never while a fixer's branch is half
    merged: the install takes whatever `mod/` holds). After his next restart of the app:

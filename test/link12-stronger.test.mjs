@@ -66,10 +66,10 @@ test('a Wake while the plain asking of a pane that connects is under way is aske
 
 test('an asking that wants no more than the one under way has its answer, as before', async () => {
   const { far, asked, s } = slot();
-  const wake = s.ensure({ wake: true });
+  const wake = s.ensure('wake');
   const plain = s.ensure();
-  const clock = s.ensure({ replace: true });
-  const same = s.ensure({ wake: true });
+  const clock = s.ensure('renew');
+  const same = s.ensure('wake');
   await settled();
   assert.equal(asked.length, 1);
   asked[0].answer(START);
@@ -81,7 +81,7 @@ test('an asking that wants no more than the one under way has its answer, as bef
 
 test("a plain asking is not answered by the clock's, which starts nothing where no daemon lives", async () => {
   const { far, asked, s } = slot();
-  const clock = s.ensure({ replace: true });
+  const clock = s.ensure('renew');
   const plain = s.ensure();
   await settled();
   asked[0].answer({ started: false, gone: true });
@@ -99,10 +99,10 @@ test("a plain asking is not answered by the clock's, which starts nothing where 
 test('a start under way that did start a daemon is the answer to whoever asked for more: a daemon just started is not asked about again', async () => {
   const { far, asked, s } = slot();
   const plain = s.ensure();
-  const wake = s.ensure({ wake: true });
+  const wake = s.ensure('wake');
   // (/clear of a conversation that sleeps: the daemon that was started so is sent the
   // command, test/route12-table.test.mjs.)
-  const fresh = s.ensure({ wake: true, fresh: true });
+  const fresh = s.ensure('fresh');
   await settled();
   asked[0].answer(START);
   const replies = await Promise.all([plain, wake, fresh]);
@@ -121,7 +121,7 @@ test('a start under way that did start a daemon is the answer to whoever asked f
 test('one that failed is no answer to an asking for more: that one asks for itself', async () => {
   const { far, asked, s } = slot();
   const plain = s.ensure();
-  const wake = s.ensure({ wake: true });
+  const wake = s.ensure('wake');
   await settled();
   asked[0].answer({ error: 'no such folder: /w' });
   await assert.rejects(plain, /no such folder/);

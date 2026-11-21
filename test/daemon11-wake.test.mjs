@@ -47,7 +47,7 @@ test('the pane that opens asks plainly, the clock only to replace, the person to
   const s = new Session({ slot: 't', cwd: '/w' });
   s.link = 'live';
   await s.ensure();
-  await s.ensure({ replace: true });
+  await s.ensure('renew');
   await s.takeBack();
   assert.deepEqual(asked(far), ['ensure', 'ensure --replace', 'ensure --wake']);
 });

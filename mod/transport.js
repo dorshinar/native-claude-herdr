@@ -36,9 +36,39 @@ const BIG_ARG = 60000; // a command longer than this goes as a file (one argumen
 // machine → { path, tail } once bridge.py is known to be there (`tail`: the reader's copy
 // beside it, when that is there too)
 const installed = new Map();
-// machine → { at, path }: the helper's sources on their way there (`bridgePath`): when
-// that began, and its promise of bridge.py's path.
-const placing = new Map();
+// Something under way that whoever asks for the same waits for with the one who began
+// it, instead of beginning it again: the helper on its way to a machine (`bridgePath`),
+// a conversation's start (`Session.ensure`). When it began (`at`), what it was asked as
+// (`as`), and its promise, which is over once the thing is and its place is free. One
+// rule for both: it stands in its place (`holder[name]`) until its own end takes it out,
+// and no other's end does. (A start's place was cleared by the end of any start and by
+// every new loop: the next asking ran beside the one still out, the first's end cleared
+// the second's place, and a third ran too: three askings and three `hc run` for one
+// conversation.) Before its end it is given up only by whoever knows more: that its
+// calls were dropped (`drop`: `Session.kick`), or that nothing ends it and it is too
+// old to wait for (`stale`: `underWay`).
+class Flight {
+  constructor(holder, name, as, promise) {
+    this.at = Date.now();
+    this.as = as;
+    this.holder = holder;
+    this.name = name;
+    holder[name] = this;
+    this.promise = promise.finally(() => this.drop());
+  }
+
+  stale(ms) {
+    return Date.now() - this.at >= ms;
+  }
+
+  drop() {
+    if (this.holder[this.name] === this) this.holder[this.name] = null;
+  }
+}
+
+// By machine: the helper's sources on their way there (`bridgePath`), a Flight whose
+// promise is of bridge.py's path.
+const placing = Object.create(null);
 
 // Says where the files named in its first argument are in the state folder (bridge_<hash>,
 // tail_<hash>: one line each, empty for one that is not there; then the folder itself),
@@ -205,8 +235,8 @@ async function bring(machine, folder, name, source) {
 // nobody new is left waiting on one. (Where one is known to have gone that way, sooner:
 // `Session.kick`.)
 function underWay(machine) {
-  const going = placing.get(key(machine));
-  return going && Date.now() - going.at < PLACING_MS ? going : null;
+  const going = placing[key(machine)];
+  return going && !going.stale(PLACING_MS) ? going : null;
 }
 
 // What is missing of the helper is brought to a machine as a file each, and one call
@@ -253,7 +283,7 @@ export function bridgePath(machine) {
   // still travelling, and the first opening after an install took 24 calls and 1.42 MB
   // where a call takes 7 s.)
   const going = underWay(machine);
-  if (going) return going.path;
+  if (going) return going.promise;
   // Where the two are is asked by every caller for itself, a small question: a pane
   // that closes takes its pending calls with it, and nobody else is left waiting on
   // that one. Asked twice it does no harm.
@@ -272,16 +302,11 @@ export function bridgePath(machine) {
     if (there.folder && missing.includes(true)) {
       // (Another asking may have learned the same while this one asked.)
       const begun = underWay(machine);
-      if (begun) return begun.path;
+      if (begun) return begun.promise;
       // (Over either way, it is nobody's to wait for: one that failed is tried again by
       // the next asking, as a copy that arrived cut always was.)
-      const mine = { at: Date.now(), path: place(machine, there.folder, names, sources, missing) };
-      placing.set(key(machine), mine);
-      const over = () => {
-        if (placing.get(key(machine)) === mine) placing.delete(key(machine));
-      };
-      mine.path.then(over, over);
-      return mine.path;
+      const coming = place(machine, there.folder, names, sources, missing);
+      return new Flight(placing, key(machine), null, coming).promise;
     }
     if (!there.path) throw new Error(startTrouble(result, machine));
     installed.set(key(machine), there);
@@ -741,6 +766,26 @@ const done = (cmd, begun) =>
 // where none was there).
 const inTerminal = status => status?.alive === false && status.meta?.handed_off === 'terminal';
 
+// The five ways a conversation's start is asked for (`Session.ensure`), each in one
+// word: what the far side is told with it (bridge.py `cmd_ensure`), and which askings
+// that come while it is under way have their answer in its answer (`covers`): those
+// that ask for no more.
+//   renew  the clock's: this build's daemon in place of an older one that rests, and
+//          nothing where no daemon lives (`Session.renew`)
+//   open   the loop's, as a pane connects: a daemon where none is; an older one whose
+//          Claude Code does not run is left as it is
+//   wake   the person asks for Claude Code (`takeBack`)
+//   fresh  …on a new conversation: the slot forgets the one it had
+//   hold   …left to the command that follows: the daemon starts none by itself
+const ASKINGS = {
+  renew: { tells: ['--replace'], covers: ['renew'] },
+  open: { tells: [], covers: ['renew', 'open'] },
+  wake: { tells: ['--wake'], covers: ['renew', 'open', 'wake'] },
+  fresh: { tells: ['--wake', '--fresh'], covers: ['renew', 'open', 'wake', 'fresh'] },
+  hold: { tells: ['--wake', '--hold'], covers: ['renew', 'open', 'wake', 'hold'] },
+};
+const covers = (under, as) => ASKINGS[under].covers.includes(as);
+
 export function newUuid() {
   const hex = createHash('sha256')
     .update(`${Date.now()}-${Math.random()}-${Math.random()}`)
@@ -850,8 +895,7 @@ export class Session extends Deadlines {
     this.wake = null; // while the conversation sleeps: what ends the sleep (`untilWoken`)
     this.asking = false; // a conversation that sleeps is being asked about (`lookAgain`)
     // -- the daemon
-    this.starting = null; // a start that is under way: its promise (`ensure`)
-    this.startingAs = null; // …and what it was asked with: { replace, wake, fresh }
+    this.starting = null; // a start that is under way (`ensure`): a Flight, asked `as` one of ASKINGS' words
     this.launchedAt = 0; // when a daemon was last started from here (`justLaunched`)
     this.met = false; // …and it has been seen since: a read found it holding the slot (`meets`, `unmet`)
     this.frozen = null; // the daemon's process was found stopped: { pid }
@@ -1048,11 +1092,11 @@ export class Session extends Deadlines {
   // way. (Who may: `send`, by the table's word for the command (`route`), and the button
   // under a conversation that is not running, `wakeHere`.) The store hears it in a line
   // of the pane's own; the daemon's first lines say the same when they come.
-  // `fresh`: on a new conversation; `hold`: with Claude Code left to the command that
-  // follows (see `ensure`).
-  async takeBack({ fresh = false, hold = false } = {}) {
+  // `as`: how the start is asked for: 'wake', or 'fresh' (on a new conversation), or
+  // 'hold' (with Claude Code left to the command that follows): see `ASKINGS`.
+  async takeBack(as = 'wake') {
     apply(this.state, { k: 'b', t: Date.now(), d: { type: 'taken_back' } });
-    const reply = await this.ensure({ wake: true, fresh, hold });
+    const reply = await this.ensure(as);
     this.wake?.();
     return reply; // (what the far side said: whether a daemon was started)
   }
@@ -1097,15 +1141,16 @@ export class Session extends Deadlines {
       this.met = true;
   }
 
-  // Starts the daemon when it is not running. Safe to call again. `replace`: asked only
-  // to put this build's daemon in place of an older one that rests (`renew`): where no
-  // daemon lives the far side then starts nothing and says it is gone. `wake`: the
-  // person asks for Claude Code (`takeBack`). Without it a daemon of an earlier build
+  // Starts the daemon when it is not running. Safe to call again. `as`: how it is asked
+  // for, one of ASKINGS' words. 'renew': asked only to put this build's daemon in place
+  // of an older one that rests (`renew`): where no daemon lives the far side then
+  // starts nothing and says it is gone. 'wake' (and 'fresh', 'hold'): the person asks
+  // for Claude Code (`takeBack`). Without it ('open') a daemon of an earlier build
   // whose Claude Code does not run is left as it is (`unwoken`): put in its place, this
   // build's would start Claude Code, and a pane that only opens asked for none.
-  // `fresh`: the daemon that is started begins a new conversation, and the slot forgets
+  // 'fresh': the daemon that is started begins a new conversation, and the slot forgets
   // the one it had (/clear of a conversation that sleeps). The answer says `fresh` when
-  // a daemon was started so. `hold`: the daemon that is started starts no Claude Code
+  // a daemon was started so. 'hold': the daemon that is started starts no Claude Code
   // by itself (bridge.py `held`): the command that is sent to it next does.
   // A start that is under way is this asking's too where it was asked for as much. One
   // that was asked for less (the loop's plain asking, the clock's `replace`) leaves an
@@ -1116,25 +1161,21 @@ export class Session extends Deadlines {
   // answer, whatever this asking wanted: a daemon just started is not asked about
   // again, see `justLaunched`; it runs Claude Code, and a command for a new
   // conversation is sent on to it, `done`.)
-  ensure({ replace = false, wake = false, fresh = false, hold = false } = {}) {
-    if (this.starting) {
-      const under = this.startingAs;
-      if ((under.wake || !wake) && (under.fresh || !fresh) && (under.hold || !hold) && (replace || !under.replace))
-        return this.starting;
-      const again = () => this.ensure({ replace, wake, fresh, hold });
-      return this.starting.then(reply => (reply?.start ? reply : again()), again);
+  ensure(as = 'open') {
+    const under = this.starting;
+    if (under) {
+      if (covers(under.as, as)) return under.promise;
+      // (Over, it has left its place: what stands there then is asked the same way.)
+      const again = () => this.ensure(as);
+      return under.promise.then(reply => (reply?.start ? reply : again()), again);
     }
     const args = ['ensure', this.slot];
     if (this.cwd) args.push('--cwd', this.cwd);
     if (Object.keys(this.opts).length)
       args.push('--opts', b64(JSON.stringify(this.opts)));
     if (this.resume) args.push('--resume', this.resume);
-    if (replace) args.push('--replace');
-    if (wake) args.push('--wake');
-    if (fresh) args.push('--fresh');
-    if (hold) args.push('--hold');
-    this.startingAs = { replace, wake, fresh, hold };
-    this.starting = (async () => {
+    args.push(...ASKINGS[as].tells);
+    const start = (async () => {
       // Asked again when the answer is late, and started once, from the answer taken.
       // The question itself starts no daemon (it answers how to: `launch`), and a
       // daemon holds its slot from its first moment, so a second asking beside the
@@ -1167,7 +1208,7 @@ export class Session extends Deadlines {
         await this.launch(reply);
         this.launchedAt = Date.now();
         this.met = false;
-        reply.fresh = fresh;
+        reply.fresh = as === 'fresh';
       }
       // The daemon's process is stopped (kill -STOP, a debugger): it holds the slot, its
       // log can be read, and it takes nothing until it is continued. The pane says so
@@ -1182,17 +1223,8 @@ export class Session extends Deadlines {
       if (reply.gone) this.daemonGone();
       this.resume = null;
       return reply;
-    })().then(
-      reply => {
-        this.starting = null;
-        return reply;
-      },
-      e => {
-        this.starting = null;
-        throw e;
-      }
-    );
-    return this.starting;
+    })();
+    return new Flight(this, 'starting', as, start).promise;
   }
 
   // The daemon of an earlier build stays while it holds something. Once the conversation
@@ -1211,7 +1243,7 @@ export class Session extends Deadlines {
     if (now < (this.renewAt ?? 0)) return;
     this.renewEvery = Math.min(this.renewEvery + RENEW_MS, 15 * RENEW_MS);
     this.renewAt = now + this.renewEvery;
-    const reply = await this.ensure({ replace: true }).catch(() => null);
+    const reply = await this.ensure('renew').catch(() => null);
     if (!reply?.start) return;
     this.renewEvery = 0;
     this.renewAt = null;
@@ -1434,7 +1466,9 @@ export class Session extends Deadlines {
     // and so does a newer loop's start) ends the next time it wakes.
     const mine = (this.generation += 1);
     this.lastPollAt = Date.now();
-    this.starting = null; // a start the loop before this one never heard back from
+    // (A start the loop before this one began stays in its place: this loop waits for
+    // it, `ensure`. One whose calls the app dropped was given up where that was learned:
+    // `kick`.)
     let failures = 0;
     // What the slot said of itself when the loop last connected (`status`), for as long
     // as the reading it began goes on: its word that the conversation is in a terminal
@@ -1681,6 +1715,13 @@ export class Session extends Deadlines {
   // a mod when one of them closes. Asked by the pane's clock each second: true when a
   // new loop is to be started, which is the pane's to do (`run`, in a task of the app's).
   kick(fewer, cx) {
+    // The app cancelled calls of this mod: those that carry the helper to a machine, or
+    // start this conversation, may be among them, and whoever waits for such a one
+    // waits for nothing. Each is given up: the next asking begins it again (the new
+    // loop; a message, where the conversation sleeps and has no loop). Not one begun
+    // within the last second: that was asked after the calls were dropped (by the pane
+    // that noticed first, for the helper).
+    if (fewer) for (const going of [this.starting, ...Object.values(placing)]) if (going?.stale(1000)) going.drop();
     const why = fewer ? 'a copy closed' : this.stall();
     // (A sleeping conversation has no loop to lose: it waits for a message.)
     if (this.recorded || !why || this.link === 'stopped') return false;
@@ -1697,11 +1738,6 @@ export class Session extends Deadlines {
     }
     this.kicks.push({ at: Date.now(), why, polls });
     if (this.kicks.length > 20) this.kicks.shift();
-    // The app cancelled calls of this mod: those that carry the helper to a machine may
-    // be among them, and whoever waits for such a one waits for nothing. The new loop
-    // sends it again. (Not one begun within the last second: the pane that noticed
-    // first has just sent that.)
-    if (fewer) for (const [where, going] of placing) if (Date.now() - going.at > 1000) placing.delete(where);
     this.lastPollAt = Date.now();
     // The loop is replaced from this moment, not from when the app gets to start the new
     // one's task: until then it was still the newest, and its hung call, failing at its
@@ -1843,7 +1879,7 @@ export class Session extends Deadlines {
         );
       // `replace`, `wake`, `back`, `fresh`, `hold`: a daemon is started, and the command
       // waits for its socket. (One that starts Claude Code as the command asks has done it.)
-      const begun = await this.takeBack({ fresh: said === 'fresh', hold: said === 'hold' });
+      const begun = await this.takeBack(said === 'fresh' || said === 'hold' ? said : 'wake');
       return done(cmd, begun) ? { ok: true } : once(timeout + 20000, 20);
     };
     const first = word({});

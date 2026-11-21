@@ -7345,6 +7345,12 @@ def main():
         # The pane runs tail.py's and send.py's source directly (python -c): this file is
         # too long to compile on every poll and every message. This branch is for a person
         # at a shell, and runs the same two files: there is one reader and one sender.
+        # Not from the pane's copy of this file (see CHECKED): that one is held against
+        # its name before it runs, and what stands beside it under these two names is
+        # held against nothing. The pane never asks this of it.
+        if PLACED_FILE.fullmatch(os.path.basename(__file__)):
+            print(json.dumps({"error": "%s is not run from the pane's copy of the helper: run bridge.py %s from my-claude's own folder" % (cmd, cmd)}))
+            return 2
         beside = os.path.join(os.path.dirname(os.path.abspath(__file__)), cmd + ".py")
         os.execv(sys.executable, [sys.executable, "-I", "-S", beside] + argv[1:])
     elif cmd == "status":

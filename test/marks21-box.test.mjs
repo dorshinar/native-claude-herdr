@@ -274,3 +274,27 @@ test('11P3: what the box has is judged once for a text: a frame that changed not
   assert.equal(asked, 1, 'a change of the text is judged');
   assert.equal(v.session.sent.get(a.uuid).box, false);
 });
+
+test('11T5: a message of a file alone that got no answer, judged by a frame, then its file taken off: the box has it no more, and nothing is kept of it', async t => {
+  const h = world(t);
+  const pane = await realPane();
+  const { v, cx } = pane;
+  t.after(() => v.session.close());
+  v.composer.reattach({ there: '/w/notes.txt' });
+  const a = await h.enter(pane, null);
+  await h.noAnswer(pane, a);
+  assert.deepEqual(v.composer.files.map(f => f.path), ['/w/notes.txt']);
+  // A frame and the clock's second: what the box has is judged for this text and these
+  // files, and remembered (11P3). The files are part of what was judged.
+  drawn(v, cx);
+  v.composer.saveDraft();
+  await moment(cx);
+  assert.deepEqual(v.session.unsettled().map(m => m.uuid), [a.uuid]);
+  assert.deepEqual(keptIn(h.st).map(m => m.uuid), [a.uuid]);
+  v.composer.detach(v.composer.files[0].id, cx);
+  assert.deepEqual(v.session.unsettled(), [], 'the file was all there was of it in the box');
+  assert.equal(v.session.sent.get(a.uuid).box, false);
+  drawn(v, cx);
+  await moment(cx);
+  assert.deepEqual(keptIn(h.st), []);
+});

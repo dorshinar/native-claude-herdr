@@ -228,7 +228,9 @@ class WhatAStartIsGiven(unittest.TestCase):
         self.assertEqual(started_by_ensure("d11d2c", d.cwd, given).get("mode"), "bypassPermissions")
         # Another mode kept is kept, whatever the props say (the slot has a conversation).
         bridge.write_json(os.path.join(d.dir, "meta.json"), {"session_id": "S", "opts": {"mode": "plan", "env": {"A": "1"}}})
-        self.assertEqual(status_of("d11d2c", {"mode": "acceptEdits", "effort": "high"})["start"], {"mode": "plan", "env": {"A": "1"}, "effort": "high"})
+        # (The environment is the pane's to give, never the slot file's: 10S1.)
+        self.assertEqual(status_of("d11d2c", {"mode": "acceptEdits", "effort": "high"})["start"], {"mode": "plan", "effort": "high"})
+        self.assertEqual(status_of("d11d2c", {"effort": "high", "env": {"B": "2"}})["start"], {"mode": "plan", "env": {"B": "2"}, "effort": "high"})
 
     def test_a_slot_that_keeps_nothing_starts_with_what_the_pane_was_opened_with(self):
         given = {"model": "haiku", "env": {"CLAUDE_CONFIG_DIR": "/tmp/own"}}

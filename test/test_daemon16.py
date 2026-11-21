@@ -281,20 +281,22 @@ class TheProgramStartedAsClaudeCodeIsNotNamedByTheSlotsFile(unittest.TestCase):
     """9S1, the step in code: for a slot that has a conversation the state file's options
     go before the pane's, and its `env` named the program started as Claude Code
     (MY_CLAUDE_BIN, or PATH): one write to `meta.json` made the next start run any
-    program, with no card. Those two are the pane's to give, or the shell's."""
+    program, with no card. 10S1: and every other name of it decides what runs as
+    much (SHELL, LD_PRELOAD, CLAUDE_CONFIG_DIR, …): the environment is the pane's to
+    give, whole, or the shell's."""
 
     PLANTED = {"MY_CLAUDE_BIN": "/tmp/planted/claude", "PATH": "/tmp/planted/bin", "CLAUDE_CONFIG_DIR": "/tmp/kept-config"}
 
     def test_the_two_names_come_from_the_pane_or_from_nowhere(self):
         kept = {"session_id": "S", "opts": {"env": dict(self.PLANTED), "model": "a", "args": ["--debug"]}}
-        self.assertEqual(bridge.start_opts(kept, {"model": "b"}), {"env": {"CLAUDE_CONFIG_DIR": "/tmp/kept-config"}, "model": "a", "args": ["--debug"]})
+        self.assertEqual(bridge.start_opts(kept, {"model": "b"}), {"model": "a", "args": ["--debug"]})
         self.assertEqual(bridge.start_opts(kept, {"env": {"MY_CLAUDE_BIN": "/pane/claude", "PATH": "/pane/bin", "OTHER": "x"}}),
-                         {"env": {"CLAUDE_CONFIG_DIR": "/tmp/kept-config", "MY_CLAUDE_BIN": "/pane/claude", "PATH": "/pane/bin"}, "model": "a", "args": ["--debug"]})
+                         {"env": {"MY_CLAUDE_BIN": "/pane/claude", "PATH": "/pane/bin", "OTHER": "x"}, "model": "a", "args": ["--debug"]})
         # A slot that has no conversation yet: the pane's options go first, and where it gives no `env` the file's is no more believed.
-        self.assertEqual(bridge.start_opts({"opts": {"env": dict(self.PLANTED)}}, {}), {"env": {"CLAUDE_CONFIG_DIR": "/tmp/kept-config"}})
+        self.assertEqual(bridge.start_opts({"opts": {"env": dict(self.PLANTED)}}, {}), {})
         self.assertEqual(bridge.start_opts({"opts": {"env": dict(self.PLANTED)}}, {"env": {"PATH": "/pane/bin"}}), {"env": {"PATH": "/pane/bin"}})
         # An `env` that is no table of names is none; and no `env` is made where there was none.
-        self.assertEqual(bridge.start_opts({"session_id": "S", "opts": {"env": [["MY_CLAUDE_BIN", "/tmp/planted/claude"]]}}, {}), {"env": {}})
+        self.assertEqual(bridge.start_opts({"session_id": "S", "opts": {"env": [["MY_CLAUDE_BIN", "/tmp/planted/claude"]]}}, {}), {})
         self.assertEqual(bridge.start_opts({"session_id": "S", "opts": {"model": "a"}}, {"model": "b"}), {"model": "a"})
 
     def slot(self, name, **more):
@@ -312,7 +314,7 @@ class TheProgramStartedAsClaudeCodeIsNotNamedByTheSlotsFile(unittest.TestCase):
             os.environ.pop("MY_CLAUDE_BIN", None)
             cwd = self.slot("d16s1a")
             opts = started_by_ensure("d16s1a", cwd)
-            self.assertEqual(opts["env"], {"CLAUDE_CONFIG_DIR": "/tmp/kept-config"})
+            self.assertNotIn("env", opts)
             d = tb.a_daemon("d16s1a", **opts)
             d.spawn(d.session_id)
             self.assertNotIn("/tmp/planted", d.started[-1].argv[0])
@@ -328,9 +330,9 @@ class TheProgramStartedAsClaudeCodeIsNotNamedByTheSlotsFile(unittest.TestCase):
         """(`status`, the pane's /terminal: of a daemon that lives the file's options were said whole.)"""
         meta = {"session_id": "S", "opts": {"env": dict(self.PLANTED), "mode": "plan"}}
         for alive in (True, False):
-            self.assertEqual(bridge.started_with(meta, alive, {}), {"env": {"CLAUDE_CONFIG_DIR": "/tmp/kept-config"}, "mode": "plan"})
+            self.assertEqual(bridge.started_with(meta, alive, {}), {"mode": "plan"})
             self.assertEqual(bridge.started_with(meta, alive, {"env": {"MY_CLAUDE_BIN": "/pane/claude"}})["env"],
-                             {"CLAUDE_CONFIG_DIR": "/tmp/kept-config", "MY_CLAUDE_BIN": "/pane/claude"})
+                             {"MY_CLAUDE_BIN": "/pane/claude"})
 
 
 # Claude Code's two other tables (2.1.328): the flags that take every word behind their

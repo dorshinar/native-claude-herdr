@@ -95,7 +95,13 @@ def private_folder(path):
     person's conversations."""
     try:
         os.makedirs(path, mode=0o700, exist_ok=True)
-        os.chmod(path, 0o700)
+        # (The folder itself, never one a link in its place names: by its name, a
+        # planted `uploads` link took any folder of the person's to 0700.)
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fchmod(fd, 0o700)
+        finally:
+            os.close(fd)
     except OSError:
         pass
     return path
@@ -7201,22 +7207,21 @@ def given_in(args):
 
 # What names, in a conversation's environment, the program that is started as Claude Code
 # (see find_claude_in).
-NAMES_CLAUDE = ("MY_CLAUDE_BIN", "PATH")
-
-
 def own_program(opts, given):
-    """`opts` as read from a slot's state file, with what names the program started as
-    Claude Code (NAMES_CLAUDE) as the pane that asks gives it, or not at all: then
-    the shell's environment and the daemon's own say it. The slot's file is written
-    by whoever can write in the state folder, and the next start ran whatever
-    program it named, with no card. (What else the file keeps for a conversation
-    that has begun stays the conversation's: its folder, its mode, its other
-    arguments.)"""
-    kept = opts.get("env") if isinstance(opts.get("env"), dict) else {}
-    asked = given.get("env") if isinstance(given.get("env"), dict) else {}
-    env = {name: value for name, value in kept.items() if name not in NAMES_CLAUDE}
-    env.update({name: asked[name] for name in NAMES_CLAUDE if name in asked})
-    return dict(opts, env=env) if "env" in opts or env else opts
+    """`opts` as read from a slot's state file, with the environment the pane that
+    asks gives, or none: then the shell's and the daemon's own say it. The slot's file
+    is written by whoever can write in the state folder, and an environment decides
+    what runs: the program started as Claude Code (`MY_CLAUDE_BIN`, `PATH`), the shell
+    of a "!" line (`SHELL`), code loaded into every child (`LD_PRELOAD`, `BASH_ENV`,
+    `NODE_OPTIONS`), which settings, hooks and trusted folders count
+    (`CLAUDE_CONFIG_DIR`, `HOME`), where the conversation is sent
+    (`ANTHROPIC_BASE_URL`). None of it is the conversation's own: the daemon never
+    writes it, it is how the pane was opened. (What else the file keeps for a
+    conversation that has begun stays the conversation's: its folder, its mode, its
+    other arguments.)"""
+    asked = given.get("env") if isinstance(given.get("env"), dict) else None
+    rest = {name: value for name, value in opts.items() if name != "env"}
+    return dict(rest, env=dict(asked)) if asked else rest
 
 
 def start_opts(old, given):

@@ -134,5 +134,28 @@ class APathRuleOfHisSettingsFileStillMeansHisFolder(unittest.TestCase):
             self.assertFalse(os.path.exists(kept))
 
 
+class AFolderIsTightenedItselfNotWhatALinkNames(unittest.TestCase):
+    """10S4: `private_folder` chmodded by name: a link planted as `uploads` took any
+    folder of the person's to 0700 at every daemon's start."""
+
+    def test_a_link_in_its_place_is_left_and_a_folder_is_tightened(self):
+        import stat
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="mc-t-main9-") as tmp:
+            victim = os.path.join(tmp, "victim")
+            os.mkdir(victim, 0o775)
+            os.chmod(victim, 0o775)
+            os.symlink(victim, os.path.join(tmp, "uploads"))
+            bridge.private_folder(os.path.join(tmp, "uploads"))
+            self.assertEqual(stat.S_IMODE(os.stat(victim).st_mode), 0o775)
+            own = os.path.join(tmp, "own")
+            os.mkdir(own, 0o775)
+            os.chmod(own, 0o775)
+            self.assertEqual(bridge.private_folder(own), own)
+            self.assertEqual(stat.S_IMODE(os.stat(own).st_mode), 0o700)
+            made = bridge.private_folder(os.path.join(tmp, "new", "deeper"))
+            self.assertEqual(stat.S_IMODE(os.stat(made).st_mode), 0o700)
+
+
 if __name__ == "__main__":
     unittest.main()

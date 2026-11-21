@@ -28,7 +28,6 @@ test('a quote does not go into a box that holds a command of the pane with a bla
     '/cd ',
     '/mode ',
     '/rename the old',
-    ' /rename ',
     '/rename\n',
   ]) {
     const { v, cx } = await realPane();
@@ -77,6 +76,8 @@ test('words that begin with "/" and name no command take a quote as before', asy
     '/usr/local/bin is where ',
     '/nosuchcommand ',
     ' /compact ',
+    // (8C5: with a blank before it a command of the pane's is words too.)
+    ' /rename ',
     'see /rename ',
   ]) {
     const { v, cx } = await realPane();

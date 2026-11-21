@@ -189,7 +189,9 @@ test('one that may have run (Claude Code was cut off) says so', async t => {
   );
 });
 
-test('words for Claude that begin as such a command (a paste) still come back folded: they went with a blank', async t => {
+// (8C5: they came back folded while a blank before a command of the pane was read past,
+// and Enter on them as they stood ran the command. It makes words now, as before a "!".)
+test('words for Claude that begin as such a command (a paste) went with a blank, and come back shown as they are', async t => {
   const far = farSide({
     ops: { user: { ok: false, error: 'the socket closed' } },
   });
@@ -220,8 +222,12 @@ test('words for Claude that begin as such a command (a paste) still come back fo
     maybeRan: false,
   });
   c.takeReturned(cx);
-  assert.match(c.text(), /^\[Pasted text #\d+ \+15 lines\]$/);
-  assert.equal(c.said(), ` ${pasted}`);
+  assert.equal(c.text(), ` ${pasted}`);
+  assert.equal(c.pastes.size, 0, 'nothing folded');
+  const ran = [];
+  v.runLocal = async (name, args) => void ran.push([name, args]);
+  await enter(v, cx);
+  assert.deepEqual(ran, [], 'Enter on them runs no command');
 });
 
 test('a message that was typed with a blank before its "!" went as words, and comes back shown as it is', async t => {
@@ -252,11 +258,7 @@ test('what Enter would carry out here, of a text as it stands in the box', () =>
   assert.equal(runsTyped(' !ls'), false, 'a blank first: words');
   assert.equal(runsTyped('\n!ls'), false);
   assert.equal(runsTyped('/rename x'), true);
-  assert.equal(
-    runsTyped(' /rename x'),
-    true,
-    "a blank before a command's name is read past"
-  );
+  assert.equal(runsTyped(' /rename x'), false, 'a blank first: words (8C5)');
   assert.equal(runsTyped('/compact'), false, "Claude Code's own");
   assert.equal(runsTyped('hello'), false);
   assert.equal(saidHere('/rename x'), true);
@@ -265,7 +267,7 @@ test('what Enter would carry out here, of a text as it stands in the box', () =>
   assert.equal(saidHere('!ls'), false);
 });
 
-test('…and Enter agrees: a command of the pane typed with a blank before it runs here', async t => {
+test('…and Enter agrees: a command of the pane typed with a blank before it goes to Claude as words (8C5)', async t => {
   const far = farSide();
   const { v, cx } = await realPane();
   t.after(() => v.session.close());
@@ -273,8 +275,8 @@ test('…and Enter agrees: a command of the pane typed with a blank before it ru
   v.runLocal = async (name, args) => void ran.push([name, args]);
   types(v, cx, ' /rename x');
   await enter(v, cx);
-  assert.deepEqual(ran, [['rename', 'x']]);
-  assert.deepEqual(users(far), []);
+  assert.deepEqual(ran, []);
+  assert.deepEqual(users(far).map(m => m.text), [' /rename x']);
 });
 
 test('↑ over such a command that ran brings it back as it was typed, not as words for Claude', async t => {

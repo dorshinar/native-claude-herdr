@@ -422,8 +422,8 @@ export class Composer {
   // stay. Those that begin as a shell line or one of the pane's commands does were not
   // typed so (they stood in the box as a paste's token), and Enter on them written out
   // ran every line of a pasted log. They go in as such a token.
-  // (Begin so as Enter reads the box, `runsTyped`: words typed with a blank before their
-  // "!" went as words, and would again: shown as they are.)
+  // (Begin so as Enter reads the box, `runsTyped`: words with a blank before their "!"
+  // or their "/" went as words, and would again: shown as they are.)
   // `was`: the words as the box showed them, where they are known (a kept draft, what
   // was typed): what began so there was typed so, and is shown as it was.
   // `files`: they come back with a file of their own, and with one Enter sends words
@@ -752,16 +752,16 @@ export class Composer {
   }
 
   // Whether Enter on a text would run a command with what follows its name as that
-  // command's words: one of the pane's (with blanks before its "/" too: `submitText`),
-  // or one Claude Code has said it knows, by its name or another name of it. Asked
-  // before Claude's own text goes into the box (quote.js); a name that is still being
-  // typed is `modeOf`'s to say. Words that begin with "/" and name neither are words.
+  // command's words: one of the pane's, or one Claude Code has said it knows, by its
+  // name or another name of it; the "/" is the text's first character (`submitText`).
+  // Asked before Claude's own text goes into the box (quote.js); a name that is still
+  // being typed is `modeOf`'s to say. Words that begin with "/" and name neither are words.
   commandIn(text) {
-    const name = commandOf(text)?.name;
+    const name = text.startsWith('/') ? commandOf(text)?.name : null;
     if (!name) return false;
     if (commandNamed(name)) return true;
     const known = this.session.state.commands ?? [];
-    return text.startsWith('/') && known.some(c => c.name === name || (c.aliases ?? []).includes(name));
+    return known.some(c => c.name === name || (c.aliases ?? []).includes(name));
   }
 
   // The commands a "/" lists: Claude Code's own (as the live session reports them), then the pane's.
@@ -1555,7 +1555,11 @@ export class Composer {
       cx.notify();
       return;
     }
-    const command = commandOf(typed);
+    // A command is one by the box's first character, as a shell line is, and as the box
+    // shows it (`modeOf`): with a blank before the "/" the text is words for Claude. (A
+    // blank before one of the pane's own was read past, and the command ran: from a box
+    // with no sign of one, and for words the pane itself had sent with that blank.)
+    const command = typed.startsWith('/') ? commandOf(typed) : null;
     if (command && !files.length) {
       if (commandNamed(command.name)) {
         this.clear(cx);

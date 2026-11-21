@@ -559,11 +559,11 @@ export function runsHere(text) {
 }
 
 // The same of a text as it stands in the box, where Enter would carry it out: a "!" is a
-// shell line only as the text's first character (with a blank before it the text goes
-// to Claude as words), a command of the pane's is one with blanks before its "/" too.
+// shell line and a "/" one of the pane's commands only as the text's first character
+// (with a blank before it the text goes to Claude as words: composer.js `submitText`).
 export function runsTyped(text) {
   const said = String(text ?? '');
-  return said.startsWith('!') || Boolean(commandNamed(commandOf(said)?.name));
+  return said.startsWith('!') || saidHere(said);
 }
 
 // Whether a message that went to Claude Code is a command of the pane's, sent by the

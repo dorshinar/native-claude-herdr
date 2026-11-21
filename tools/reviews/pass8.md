@@ -61,6 +61,15 @@
   breaks side by side, no background jobs, no loops that wait on a pid, no `sh -c` or
   `nohup` strings that hold `rm`. Breaks of `mod/bridge.py`: run python with `-B` and
   `PYTHONDONTWRITEBYTECODE=1`.
+- Since 2026-11-21 every Bash command of yours runs in an OS sandbox: you can write only
+  under `/tmp` (and you write nowhere else anyway), each command has its own pid
+  namespace and its own network, and a process started in one command is not there for
+  the next: start, use and end a daemon of your own within ONE command. In it four
+  tests fail that pass outside it, and none is a finding (the ledger's "What the sandbox
+  does to the tests"): `test/link12-helper.test.mjs`, `test/agents8-left.test.mjs` 6A3,
+  `test_daemon6b.py` `test_who_is_refused`, `test_daemon9a.py` `…ps_does_not_say…`
+  (tests12 is mending them; its branch is not merged yet, and the tests lens goes last,
+  after it). If a command fails on the sandbox, do not work around it: say so.
 - A test that passes or fails by a few microseconds tells nothing by its count of reruns:
   `test_link11.py`'s "a log that starts over" failed seven runs of eight and passed
   whenever the call under test was wrapped (a thread's line landing inside it). Find the

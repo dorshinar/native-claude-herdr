@@ -22,8 +22,8 @@ again, until a pass comes back clean. Reviews run in subagents; so may fixes.
    (`tools/sandbox.sh sync`, look at the thing), then `tools/install.sh`.
 5. Next pass. Clean means: no reviewer reports a real defect.
 
-Fixes are made by fixer agents, each in a worktree and sandbox of its own
-(`tools/newagent.sh NAME DISPLAY`; their brief is `tools/reviews/fixer.md`), grouped so that
+Fixes are made by fixer agents, each in a worktree of its own, by tests alone since
+2026-11-21 (their brief is `tools/reviews/fixer.md`, its first section), grouped so that
 no two edit the same part of a file, and merged into `main` one at a time. A fix is new
 code: the next pass reviews it like any other.
 

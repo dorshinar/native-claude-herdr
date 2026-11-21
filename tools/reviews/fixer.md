@@ -1,7 +1,7 @@
 # Fixing in my-claude (read this first)
 
-You are one of several agents fixing what reviewers found, each in a git worktree and a
-sandbox app of its own. Another session merges the branches afterwards. First read
+You are one of several agents fixing what reviewers found, each in a git worktree of its
+own (no sandbox app since 2026-11-21: the next section). Another session merges the branches afterwards. First read
 `tools/reviews/brief.md` (what the project is, where things are): its "read-only" rule
 is for reviewers, not for you. `tools/reviews/findings.md` is the ledger: your task names
 items by their ids (`2S1`, `2R4`, …); each entry gives the place (line numbers may be a
@@ -138,11 +138,12 @@ proves it or you saw it drawn in a screenshot you looked at.
   the item asks.
 - Match the code around you: comments say why, in plain words; UI text is short plain
   English ("conversation", "folder", "Claude's machine"); no new dependencies.
-- Before you finish: lint and both test suites pass, `tools/sandbox.sh app status` shows
-  no errors, everything committed.
+- Before you finish: lint and both test suites pass, everything committed. Run no
+  `tools/sandbox.sh` command: in a worktree without `.sandbox-env` it speaks to the main
+  session's app, and `sync` would put your branch's `mod/` there.
 
 ## Final report (under 500 words)
 
-Per item: fixed (the test's name; what you saw in the sandbox) or not (why). Then: what
+Per item: fixed (the test's name; what still needs a live look) or not (why). Then: what
 changed for the person; anything you found wrong and left; facts about the kit or the
 protocol worth recording.

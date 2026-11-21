@@ -128,8 +128,8 @@ Where it stands (2026-11-21, 13:00 by the Mac's clock): pass 7 is done and merge
 all its fixers (pane12, daemon12, route12, rows12, keep12, chain12, link12, agents12,
 tests12) and the main session's own (7H2, 7H4, 7S1, the words of 7W4-7W10, 7R8); every
 high of pass 7 is fixed. Since the 21st every Bash command of the session runs in an OS
-sandbox (the machine's managed settings): the repo and the worktrees were added to what
-may be written, the whole suite is green in it (node 2362, python 854), fixers have no
+sandbox (the machine's managed settings): the repo, the worktrees and (to be taken out
+again: 8S1) `~/.local/state/my-claude` were added to what may be written, the whole suite is green in it (node 2362, python 854), fixers have no
 sandbox app of their own any more (`tools/reviews/fixer.md`, its first section), live
 looks are the main session's in the one sandbox app, and the backup's push is Dor's to
 run (`tools/backup.sh`: ssh). Pass 8 is under way (`tools/reviews/pass8.md`, base
@@ -140,27 +140,26 @@ daemon13 (8S1, 8D1-8D4, 8R2) and pane13 (8C1-8C4, 8S2, 8S4) and the lenses proto
 performance, words-and-docs; thermo and tests go last. Waiting for a place: the rest
 of 8R (transport.js, kept.js) and 8A, 8B. The Mac's live app has the build of
 22:59 on the 19th (commit e282bf2, the eleventh install); everything since waits for
-the Mac to be reachable again (MORNING.md), and before that install the new way the
-helper reaches a remote machine (6P1) must be tried in the Mac's second Herdr: it ran
-against stand-ins only. Three agents of the night stood still and were stopped or
+the eighth pass, and before that install the new way the helper reaches a remote
+machine (6P1) must be tried in the Mac's second Herdr (`tools/mac.sh up`: it has
+ended): it ran against stand-ins only. Three agents of the night stood still and were stopped or
 nudged: every agent is told to bound every command, to report after forty minutes, and
 to look at the available memory before a whole test run (the balloon: the ledger's
-"The balloon again, seen whole"). Fixers work in worktrees and sandboxes of
-their own (`tools/newagent.sh NAME DISPLAY`, brief in `tools/reviews/fixer.md`), **two at
+"The balloon again, seen whole"). Fixers work in worktrees of their own, by tests
+alone (`git worktree add`; brief in `tools/reviews/fixer.md`, its first section), **two at
 a time at most** since the machine's memory guard ended one of Dor's conversations
 (the ledger: "What ended Dor's wz-141213 turn", "The machine's memory comes and goes by
 itself"), and are merged into `main` one by one; every merge is looked at in the sandbox
-in a pane opened fresh, and `tools/backup.sh` pushes the backup after each.
+in a pane opened fresh; the backup is pushed by Dor (`tools/backup.sh`).
 
-1. Finish pass 7 (`tools/reviews/pass7.md` is what its reviewers are told besides the
-   brief; `425daf3..HEAD`): its findings are in the ledger (`# Pass 7`), grouped by area
-   with the open leftovers (`grep '^\[ \]' tools/reviews/findings.md`) so that no two
-   fixers edit the same part of a file; still to do: the fixers that are out, the agent
-   group, the tests group, the words of 7W4-7W10, then its tests lens (alone).
-2. Pass 8 on what pass 7's fixes changed (write `tools/reviews/pass8.md` from pass7.md:
-   the base commit, the newest code, the lessons); again, until a pass is clean. Each
-   pass so far found fewer and narrower things (highs: 8, 5, 5; every high of pass 7
-   needed an unusual order of steps).
+1. Finish pass 8 (`tools/reviews/pass8.md` is what its reviewers are told besides the
+   brief; `9065db6..HEAD`): its findings are in the ledger (`# Pass 8`), grouped by area
+   (`grep '^\[ \]' tools/reviews/findings.md`) so that no two fixers edit the same part
+   of a file; still to do: the fixers that are out, the rest of 8R with 8P (transport.js,
+   kept.js), 8A with 8B, then the thermo lens and the tests lens (alone).
+2. Pass 9 on what pass 8's fixes changed (write `tools/reviews/pass9.md` from pass8.md:
+   the base commit, the newest code, the lessons); again, until a pass is clean. Highs
+   per pass: 8, 5, 5, and 2 in pass 8 so far (8S1, 8Q1; 8Q1 is fixed).
 3. The Mac: the next build goes to the live app with `tools/install.sh` once his running
    conversations rest by Claude Code's own word (never while a fixer's branch is half
    merged: the install takes whatever `mod/` holds). After his next restart of the app:

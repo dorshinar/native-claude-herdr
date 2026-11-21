@@ -62,15 +62,15 @@
   `nohup` strings that hold `rm`. Breaks of `mod/bridge.py`: run python with `-B` and
   `PYTHONDONTWRITEBYTECODE=1`.
 - Since 2026-11-21 every Bash command of yours runs in an OS sandbox. It lets a command
-  write in more places than you may (the repo, the worktrees, `~/.cache`, `/tmp`): you
-  write only in a folder of your own under `/tmp`. Each command has its own pid
+  write in more places than you may (the repo, the worktrees, `~/.cache`,
+  `~/.local/state/my-claude`, `/tmp`): you write only in a folder of your own under
+  `/tmp`. Never write under `~/.local/state/my-claude`: the person's live panes run the
+  helper from there (8S1). Each command has its own pid
   namespace and its own network, and a process started in one command is not there for
-  the next: start, use and end a daemon of your own within ONE command. In it four
-  tests fail that pass outside it, and none is a finding (the ledger's "What the sandbox
-  does to the tests"): `test/link12-helper.test.mjs`, `test/agents8-left.test.mjs` 6A3,
-  `test_daemon6b.py` `test_who_is_refused`, `test_daemon9a.py` `…ps_does_not_say…`
-  (tests12 is mending them; its branch is not merged yet, and the tests lens goes last,
-  after it). If a command fails on the sandbox, do not work around it: say so.
+  the next: start, use and end a daemon of your own within ONE command. In it the
+  whole suite is green since tests12 (node 2362, python 854; python takes 145 to 180 s
+  of its 300 s limit): a test that fails in it is a finding. If a command fails on the
+  sandbox, do not work around it: say so.
 - A test that passes or fails by a few microseconds tells nothing by its count of reruns:
   `test_link11.py`'s "a log that starts over" failed seven runs of eight and passed
   whenever the call under test was wrapped (a thread's line landing inside it). Find the
@@ -82,7 +82,9 @@
   never `pkill` by command line. Never look under `~/.claude`, under `~/.config`, or
   under the slots of `~/.local/state/my-claude/slots/` (they hold the person's
   conversations). Never start an app, a terminal or `claude`; a daemon only from a copy
-  of your own, on a slot name starting with `p8-`, with a stand-in for `claude` as the
+  of your own, with `XDG_STATE_HOME` set to a folder of yours under `/tmp` (without it
+  the slot is made under the person's real state folder), on a slot name starting with
+  `p8-`, with a stand-in for `claude` as the
   python tests have, ended by you by pid. Never run `xclip` (on this machine it sets
   the person's own clipboard). Do not print the environment (it holds tokens).
 - Report as the brief says (under 900 words, ranked, `file:line`, consequence, smallest

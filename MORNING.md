@@ -1,6 +1,6 @@
 # Where it stands
 
-Last written 2026-11-20, 10:30, during the seventh review pass. PLAN.md has the phases
+Last written 2026-11-21, during the eighth review pass. PLAN.md has the phases
 and what is next, FEATURES.md the full list with status (110 done, 6 partly, 3 n/a),
 LOG.md every finding, `tools/reviews/findings.md` every review finding and what was done.
 
@@ -29,8 +29,12 @@ says so, with the /loop line to send again; your words and Claude's are whole up
 "Draw it"; a row too slow to draw has "Fold it" / "Try again"; the header says "in a
 terminal"; closing a pane removes its draft's files (a quit and a reload keep them).
 
-Merged since the last install and waiting for the Mac to be reachable again (it went
-to sleep around midnight): the stand-in's script loses no signal any more (each native
+Since the 21st every command of this session runs in an OS sandbox (the machine's
+managed settings): the tests are green in it, and the backup's push is yours to run
+(`tools/backup.sh`: ssh).
+
+Merged since the last install and waiting for the eighth pass and for the trial of the
+remote helper in a second Herdr on the Mac: the stand-in's script loses no signal any more (each native
 pane replaces its stand-in once more when its tab is next shown: two layout writes);
 `/terminal` hands the pane's own config, model and mode to the terminal's Claude Code;
 the header says "not started" while the folder question is open; a reading loop that
@@ -84,10 +88,13 @@ none runs), and `/clear` on a sleeping conversation starts Claude Code once, on 
 long line shows every later line beside its own number; an agent's result that quotes
 `<event>` tags makes no false line; a failed "!" line no longer overwrites what you
 typed meanwhile, ↑ recalls it; `/terminal` is refused a third way: when the conversation
-is already open in a terminal whose Claude Code still runs. Still with fixers as this is written: how the helper
-reads Claude Code's session file ("Go back" refused for turns a compaction kept), and
-the link on slow lines (the night's "ask twice" made a 3.9 MB log take 30 s instead of
-12 at 3 s a megabyte; your link, 0.32 s a megabyte, never gets there).
+is already open in a terminal whose Claude Code still runs. Fixed since, and waiting for
+the same install: "Go back" is no longer refused for turns a compaction kept; on a slow
+link the second asking waits by the megabytes the first can take (the night's "ask
+twice" had made a 3.9 MB log take 30 s instead of 12 at 3 s a megabyte; your link,
+0.32 s a megabyte, never got there); a turn cut off from outside is "Needs you" in
+Herdr until you show its tab, and the pane rings no "done" for it; a "!" line's output
+no longer attaches the files it names with "@" (found by pass 8, seen live, fixed).
 
 **At 20:27 your wz-141213 turn was cut, and not by the pane.** The machine's memory guard
 (`systemd-oomd`: "memory pressure … 69.30% > 50.00% for > 20s") killed the herdr-core
@@ -124,7 +131,9 @@ to a pane without props on your window, which I may not start in a sandbox; so e
 now writes how its own opening went (`~/.config/herdr-app/data/my-claude/opening-<slot>.json`:
 when it was made, drawn, began, started, when the log arrived and was read, when it stood
 at the end). The next time one of your claude tabs is shown after an install or a start
-of the app, that file says where the time went.
+of the app, that file says where the time went. The first record (the 21st, 08:41, the
+eleventh install's build): a log of 1.74 MB stood at its end in 2.2 s, nothing slow, no
+call dropped; the next ones will be of the twelfth install.
 Before it: everything of the second and third review passes, the pane as one of Herdr's
 agents, and what you asked for that day, each tried in the sandbox and in a second Herdr
 on the Mac. What you will notice:
@@ -402,9 +411,9 @@ fixed with a test that fails without the fix (node tests 264 → 520, python 19 
 Eleven reviewers again, on the merged second-pass fixes; about 170 findings with what the
 fixers met on the way, fixed as before (a test that fails without the fix). One of them
 broke 531 single lines of the code in a copy to see which the tests would not notice: 167
-then, 126 of those caught since (node tests 520 → 2272, python 129 → 782). The fourth pass
-(88 findings), the fifth (about 60) and the sixth (about 70) are done, fixed the same way;
-the seventh is under way.
+then, 126 of those caught since (node tests 520 → 2362, python 129 → 854). The fourth pass
+(88 findings), the fifth (about 60), the sixth (about 70) and the seventh are done, fixed
+the same way; the eighth is under way.
 
 - **Each row is a view of its own.** A frame of the pane on a conversation of 40 diffs
   takes 2 ms instead of 24, an idle one 1 instead of 13: a row is drawn again only when it
@@ -520,6 +529,7 @@ Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 piece
 - Sandbox Herdr on the cloudtop: `tools/sandbox.sh up|shot|sync|down`, keys with `tools/x`.
   It is still running (display :97, core session `mc-sandbox`) with a live test session in
   `/tmp/mc-fx` and fixture tabs; `tools/sandbox.sh down` stops it.
-- A second Herdr window for tests is still open on the Mac (`tools/mac.sh down` closes it;
-  its home is `~/.cache/herdr-my-claude-test` there). `/tmp/herdr-my-claude-test` on the
+- The second Herdr window for tests on the Mac has ended (its last line: "mod memory was
+  nearly used up"); `tools/mac.sh up` starts it again, `tools/mac.sh down` closes it
+  (its home is `~/.cache/herdr-my-claude-test` there). `/tmp/herdr-my-claude-test` on the
   Mac is an older leftover, safe to delete.

@@ -112,10 +112,21 @@ export const MAKE = 2;
 // rest of its second.) No signal is caught for this and nothing waits on a shell that
 // catches one: every wait here is for a process that ends by itself within the second,
 // or was just ended. Tried under bash as `sh`, dash and busybox.
+// Two feeds for one stand-in at once (the pane's own, and one spoken for it by another
+// pane): the stand-in reads its fifo to the end and opens it anew, and a writer that
+// opened it in that moment writes to nobody. The shell died of PIPE there, its lines
+// unsaid (5 of 300 pairs under dash, 13 under bash as `sh`). So PIPE is ignored (no
+// trap that runs anything: nothing here waits on a signal), the write fails instead,
+// and is tried again, three times at most and only while the fifo is there: opening it
+// waits until the stand-in has opened it anew. (A write that lands in that moment just
+// before the stand-in closes is taken by nobody and answers 0: 1 or 2 of 400 under
+// dash. Only the stand-in's own script could close that, by keeping its fifo open,
+// which is another make.)
 export const FEED = [
   'f="${XDG_STATE_HOME:-$HOME/.local/state}/my-claude/agents/$1"; shift',
   'find "${f%/*}" -name \'*.end\' -type p -mmin +1 -exec rm -f {} + 2>/dev/null',
   '[ -p "$f" ] || exit 3',
+  "trap '' PIPE",
   'p=$(cat "$f.pid" 2>/dev/null) || p=',
   'if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then',
   '  sleep 1 > /dev/null 2>&1 & s=$!',
@@ -123,7 +134,10 @@ export const FEED = [
   '  wait "$s" 2>/dev/null && kill "$w" 2>/dev/null',
   '  wait "$w" 2>/dev/null || exit 3',
   'else',
-  '  printf \'%s\\n\' "$@" > "$f" || exit',
+  '  n=0',
+  '  until printf \'%s\\n\' "$@" > "$f"; do',
+  '    n=$((n + 1)); [ "$n" -lt 4 ] && [ -p "$f" ] || exit 1',
+  '  done',
   'fi',
   '[ -p "$f" ] && exit 0',
   '[ -f "$f" ] && rm -f "$f"',

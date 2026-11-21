@@ -30,6 +30,8 @@ const HC_AGAIN_MS = 5000; // `hc run` with no answer: looked at again after this
 const ENSURE_MS = 60000;
 const ENDING_MS = 2000; // a daemon that is still ending: how soon the far side is asked again (`ensure`)
 const ENDING_TRIES = 3; // …and how often in all, before the pane says so
+const HANDED_MS = 1000; // a slot too busy to be told that its conversation went to a terminal: how soon it is told again (`handOff`)
+const HANDED_TRIES = 3; // …and how often in all
 // What the pane says of a daemon that holds the slot and does not end.
 const STILL_ENDING = 'Claude Code is still ending here and holds the conversation: try again in a moment';
 // What a daemon that is ending answers to a command that would start Claude Code.
@@ -1088,7 +1090,17 @@ export class Session extends Deadlines {
     // (A daemon that was gone already has nothing running; nor has a recorded conversation.)
     if (!dead && !reply.recorded && reply.gone !== true) return false;
     this.wentToTerminal();
-    if (dead) await this.far(['handed', this.slot], 10000);
+    // A daemon in its last moments still holds the slot and writes its state last: the
+    // far side waits three seconds for that and then answers `busy`, so that it is
+    // asked again. (The answer was not read: nothing in the slot said "terminal", a
+    // pane that was loaded again showed the conversation asleep, and a message there
+    // started Claude Code beside the terminal's.) No answer at all is asked again as
+    // well: it is not the slot's word that it knows.
+    for (let asked = 1; dead; asked += 1) {
+      const told = await this.far(['handed', this.slot], 10000);
+      if ((told.ok && !told.data?.busy) || asked >= HANDED_TRIES) break;
+      await this.nap(HANDED_MS);
+    }
     return true;
   }
 

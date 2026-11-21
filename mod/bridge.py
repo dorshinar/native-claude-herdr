@@ -2410,25 +2410,41 @@ def stop_other_holders(session_id, keep):
             pass
 
 
+def tidied(*parts):
+    """A folder of my-claude's own that the tidying looks into, named by its parts
+    under the state folder: where it is, and the names in it. No names where it cannot
+    be read, or where it or a folder on the way to it is a link: followed, an old
+    folder anywhere was emptied through a link named as a slot, and old files of his
+    went through one named `uploads`, `cache` or a slot's `blobs`. The one rule for
+    all that the tidying lists (tidy_state). (Where the state folder itself is, by a
+    link or not, is the person's to say.)"""
+    path = STATE
+    try:
+        for part in parts:
+            path = os.path.join(path, part)
+            if os.path.islink(path):
+                return path, []
+        return path, os.listdir(path)
+    except OSError:
+        return path, []
+
+
 def tidy_state(keep):
     """Old leftovers go: the logs of slots nobody used for days (their meta stays, so the
-    pane still finds its session), and uploaded files of past conversations."""
+    pane still finds its session), and uploaded files of past conversations. Of the
+    folders that are my-claude's own, and of no link in the place of one (see tidied)."""
     now = time.time()
-    root = os.path.join(STATE, "slots")
-    try:
-        names = os.listdir(root)
-    except OSError:
-        names = []
-    for name in names:
-        d = os.path.join(root, name)
+    for name in tidied("slots")[1]:
         # (What is no slot's name is nobody's here: a `.DS_Store` once Finder opened the
         # folder. Asked after as a slot it ended this thread, at every daemon's start.)
-        # (Nor a link: followed, an old folder anywhere was emptied through it.)
-        if name == keep or not slot_named(name) or os.path.islink(d) or daemon_pid(name):
+        if name == keep or not slot_named(name):
+            continue
+        d, held = tidied("slots", name)
+        if not held or daemon_pid(name):
             continue
         try:
-            newest = max(os.path.getmtime(os.path.join(d, f)) for f in os.listdir(d))
-        except (OSError, ValueError):
+            newest = max(os.path.getmtime(os.path.join(d, f)) for f in held)
+        except OSError:
             continue
         if now - newest < OLD_SLOT_S:
             continue
@@ -2439,9 +2455,9 @@ def tidy_state(keep):
         # (Its lock stays, and a slot that holds nothing else to take is not asked: each
         # asking made a lock file that the loop below then removed, in every old slot
         # at every daemon's start.)
-        if not set(os.listdir(d)) - {"meta.json", "lock"} or slot_locked(name):
+        if not set(held) - {"meta.json", "lock"} or slot_locked(name):
             continue
-        for f in os.listdir(d):
+        for f in held:
             if f in ("meta.json", "lock"):
                 continue
             target = os.path.join(d, f)
@@ -2454,24 +2470,19 @@ def tidy_state(keep):
                 pass
     # This slot's own: the cursors of readers long gone, pictures of old turns, and a
     # copy of his settings that an earlier version of the daemon kept here (his tokens).
-    mine = os.path.join(root, keep)
-    try:
-        os.unlink(os.path.join(mine, "settings.json"))
-    except OSError:
-        pass
-    for folder, prefix, age in ((mine, "cursor-", 600), (os.path.join(mine, "blobs"), "", OLD_UPLOAD_S)):
+    mine, held = tidied("slots", keep)
+    if "settings.json" in held:
         try:
-            for f in os.listdir(folder):
-                target = os.path.join(folder, f)
-                if f.startswith(prefix) and os.path.isfile(target) and now - os.path.getmtime(target) > age:
-                    os.unlink(target)
+            os.unlink(os.path.join(mine, "settings.json"))
         except OSError:
             pass
-    for folder in (os.path.join(STATE, "uploads"), os.path.join(STATE, "cache")):
+    for parts, prefix, age in ((("slots", keep), "cursor-", 600), (("slots", keep, "blobs"), "", OLD_UPLOAD_S),
+                               (("uploads",), "", OLD_UPLOAD_S), (("cache",), "", OLD_UPLOAD_S)):
+        folder, names = tidied(*parts)
         try:
-            for f in os.listdir(folder):
+            for f in names:
                 target = os.path.join(folder, f)
-                if os.path.isfile(target) and now - os.path.getmtime(target) > OLD_UPLOAD_S:
+                if f.startswith(prefix) and os.path.isfile(target) and now - os.path.getmtime(target) > age:
                     os.unlink(target)
         except OSError:
             pass
@@ -3806,6 +3817,11 @@ NO_ANSWER = "no answer from Claude Code"
 ANSWERED = "the question was already answered (or taken back)"
 
 
+# In place of the Claude Code a write is for, where it is for whichever runs (see
+# Daemon.write). None is one: no Claude Code ran when it was asked which (claude_now).
+WHOEVER = object()
+
+
 class Shut(RuntimeError):
     """Nothing can be written to Claude Code: it is gone, or its input was closed to end it."""
 
@@ -4203,6 +4219,7 @@ class Daemon:
         self.left_lock = threading.Lock()  # held while that list is made anew: two "!" lines may end at the same moment
         self.layered = False  # the denial goes as a layer of its own: the conversation names settings (see with_denial)
         self.said_unruled = False  # the pane was told that Claude Code does not hold it (once: see say_unruled)
+        self.unruled_next = False  # …and is told again by the next Claude Code that is started (see op_restart)
         self.listing = threading.Lock()  # held while the folder's files are listed anew after a turn (see renew_files)
         self.last_said = None  # the uuid of the conversation's last message that the log has
         # What changed about the folder since a turn last began ("moved", "dirs"): the
@@ -4587,6 +4604,9 @@ class Daemon:
             self.save()
             self.up.set()
             return True
+        if self.unruled_next:
+            # (Here, where the Claude Code before is the daemon's own no more: see op_restart.)
+            self.unruled_next = self.said_unruled = False
         self.up.set()
         proc = self.proc
         self.reader = threading.Thread(target=self.read_stdout, args=(proc,), daemon=True)
@@ -5310,22 +5330,25 @@ class Daemon:
             for e in steps:
                 put("h", e, limit=AGENT_STRING)
 
-    def write(self, obj, patience=None, to=None):
+    def write(self, obj, patience=None, to=WHOEVER):
         """The one place where Claude Code is written to. It knows when there is nobody to
         write to (Shut: Claude Code is gone, or the daemon closed its input to end it),
         so that a write that crosses with an ending is not taken for a failure. One
         writer at a time; `patience` is how long this one waits for the one before it
         (Stuck after that: a Claude Code that hangs lets a large message fill its pipe,
         and the writer of that one never comes back). `to`: the Claude Code this is
-        for, where it is for one alone (a message, a "!" line's word: claude_now)."""
-        if to is not None and to is not self.proc:
+        for, where it is for one alone (a message, a "!" line's word: claude_now).
+        None is nobody: none ran when it was asked which, after a launch that failed,
+        and taken for "whichever runs" a "!" line's word went to the Claude Code of
+        the next conversation, ahead of its `initialize`."""
+        if to is not WHOEVER and to is not self.proc:
             raise Shut(STARTED_AGAIN)
         # A message that arrives while Claude is being started (the history is read and
         # the shell's environment asked for first) waits for it.
         if self.state == "starting" and not self.up.is_set():
             self.up.wait(45)
         proc = self.proc
-        if to is not None and to is not proc:
+        if to is not WHOEVER and to is not proc:
             raise Shut(STARTED_AGAIN)
         if not proc or proc.poll() is not None or proc is self.shut:
             raise Shut("Claude Code is not running")
@@ -5335,9 +5358,12 @@ class Daemon:
         try:
             proc.stdin.write(raw)
             proc.stdin.flush()
-        except (ValueError, OSError):
+        except (ValueError, OSError) as e:
             # Closed under this write, or the pipe broke: Claude Code is on its way out.
-            if proc is self.shut or proc.poll() is not None:
+            # (A broken pipe says by itself that nobody reads there any more, whether
+            # or not the end was seen yet: asked of `poll()` alone, a start whose
+            # Claude Code left at once raised this from the daemon's own thread.)
+            if proc is self.shut or proc.poll() is not None or isinstance(e, BrokenPipeError):
                 raise Shut("Claude Code is not running")
             raise
         finally:
@@ -5428,6 +5454,16 @@ class Daemon:
         under Claude Code, and nothing said so."""
         self.say("a note could not be written: %r" % (e,))
 
+    def heard(self, proc):
+        """Whether a Claude Code is the one the daemon has and still listens to: not one
+        from before it, and not one whose last words it gave up waiting for (see
+        kill_claude). The one rule for what the two threads that read a Claude Code
+        take of it, its end too: asked of its lines alone, the end of one given up
+        on, read while the next start was under way (that start had no Claude Code of
+        its own yet), was the next one's: "exited" with an `exit` line behind the
+        start's, until the new Claude Code next said how it stands."""
+        return proc is self.proc and proc is not self.unheard
+
     def read_stderr(self, proc):
         err = io.BufferedReader(proc.stderr, 1 << 14)
         for raw in iter(err.readline, b""):
@@ -5435,7 +5471,7 @@ class Daemon:
             # Only of the Claude Code the daemon has, as with what it says (see
             # read_stdout): a late "No message found…" of the one before named the entry
             # the next one is cut at, and that cut was then taken for refused.
-            if proc is not self.proc or proc is self.unheard:
+            if not self.heard(proc):
                 continue
             if text:
                 self.refused_in(text)
@@ -5455,7 +5491,7 @@ class Daemon:
             # whoever holds its output open is not held up, and dropped. Taken, it was
             # the next one's word: a turn's end ended the cut the next one was started
             # with, an `init` named the conversation that had just been left.
-            if proc is not self.proc or proc is self.unheard:
+            if not self.heard(proc):
                 continue
             try:
                 msg = json.loads(line)
@@ -5476,7 +5512,7 @@ class Daemon:
                     self.unsaid(unsaid)
         code = proc.wait()
         self.flush_deltas()
-        if proc is self.proc:
+        if self.heard(proc):
             self.state = "exited"
             self.exit = {"code": code}
             self.pending.clear()
@@ -6323,6 +6359,12 @@ class Daemon:
         with self.starting:
             if self.spawns or self.stopping:
                 return
+            # The Claude Code a killed daemon left running is ended first, as a start
+            # ends it: it has what that daemon handed it and nobody reads it, and the
+            # pane takes a message this reading does not have for never taken (it went
+            # back into the box while that Claude Code still had it to answer).
+            to_terminal = self.left.get("handed_off") == "terminal"  # (read first: that empties `left`)
+            self.end_leftover()
             if self.session_id:
                 # (By the cut while it holds, as whoever reads back without a start: this
                 # daemon took no start's look at it, see cut_undone. Read by a cut the
@@ -6330,7 +6372,7 @@ class Daemon:
                 # until the next wake.)
                 path = self.transcript(self.session_id)
                 self.replay_history(self.session_id, self.read_from(path) if path else None, after=self.behind())
-            if self.left.get("handed_off") == "terminal" and not self.handed_off:
+            if to_terminal and not self.handed_off:
                 self.handed_off = "terminal"
                 self.note("handed_off", to="terminal", session_id=self.session_id)
             self.state = "stopped"
@@ -6454,13 +6496,20 @@ class Daemon:
             path = os.path.realpath(os.path.join(self.cwd, os.path.expanduser(cmd.get("path") or "")))
             if not os.path.isdir(path):
                 return {"ok": False, "error": "no such folder: %s" % path}
-            dirs = [d for d in (self.opts.get("add_dirs") or []) if d != path] + [path]
-            if self.proc and self.proc.poll() is None:
-                not_taken = "Claude Code did not take the folder"
-                _, error = self.ask({"subtype": "apply_flag_settings", "settings": self.flag_layer(dirs)}, 15, not_taken, silent=not_taken)
-                if error:
-                    return {"ok": False, "error": error}
-            self.opts["add_dirs"] = dirs
+            # Under the lock every start takes, the asking and the keeping both: a start
+            # under way had read its arguments already and found the Claude Code before
+            # ended (nobody was asked: the new one ran without the folder, and the pane
+            # said it was added), or had its own still to tell (asked ahead of
+            # `initialize`; and the start's own layer, written whole, took the folder
+            # out again).
+            with self.starting:
+                dirs = [d for d in (self.opts.get("add_dirs") or []) if d != path] + [path]
+                if self.running():
+                    not_taken = "Claude Code did not take the folder"
+                    _, error = self.ask({"subtype": "apply_flag_settings", "settings": self.flag_layer(dirs)}, 15, not_taken, silent=not_taken)
+                    if error:
+                        return {"ok": False, "error": error}
+                self.opts["add_dirs"] = dirs
             self.save()
             self.since_init.add("dirs")
             self.note("dirs", dirs=dirs, added=path)
@@ -6584,8 +6633,11 @@ class Daemon:
             if cmd.get("reason") != "wake":
                 # (The person's own /restart, what the red line names as the way to try
                 # the rule again, and /clear, /resume, a copy: another conversation,
-                # with no line of its own. If the rule is not taken, that is said again.)
-                self.said_unruled = False
+                # with no line of its own. If the rule is not taken, that is said again:
+                # by the Claude Code that is started next, from its start on (see start).
+                # Let be said again from here on, the one that is still to be ended
+                # said it, ahead of `reset`, and the new one's answer was silent.)
+                self.unruled_next = True
             for key in ("model", "mode", "effort", "name", "continue", "args", "add_dirs"):
                 if key in cmd:
                     self.opts[key] = cmd[key]

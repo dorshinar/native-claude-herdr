@@ -1910,15 +1910,97 @@ class PickedUp:
         return parent
 
 
-def cut_fails(opts, path, has):
-    """Why a rewind's cut, as a slot's options keep it (`at`, `at_end`, `fork`), no longer
-    holds for the conversation's file, or None while it does (see Daemon.cut_broken,
-    which says what each word means). `has`: whether Claude Code has an entry. Asked by
-    a daemon of its own cut, and of a slot's kept one by whoever says what a start is
-    given (see started_with)."""
-    if not opts.get("fork") and "at_end" in opts and ends_at(path) != opts["at_end"]:
-        return "moved"
-    return None if has(opts.get("at")) else "gone"
+# In place of where a cut's file ended, for a cut that has no such mark: one kept by a
+# build from before the mark (see Cut). None is a mark: the file had no end to name.
+UNMARKED = object()
+
+
+class Cut:
+    """A rewind's cut, as a slot keeps it. `at`: the entry the conversation ends at until
+    a turn is said after it (None: no cut stands). `end`: where the conversation's file
+    ended when the cut was made, by which a start knows whether the cut still holds
+    (UNMARKED: not said). `copy`: the slot holds a copy that has not begun (/fork,
+    "Fork from here"; its first turn names it, see Daemon.on_init), cut where it was
+    cut. `refused`: the entry a Claude Code said it does not have when told to end the
+    conversation there, as the daemon that asks heard it (None for whoever reads a
+    slot's state file alone: it is not kept there).
+
+    One value, asked by its methods. A slot's options keep it under three keys (`at`,
+    `at_end`, `fork`), which are what the slot's state file and `status` say, to the
+    pane and to a daemon of another build: read from them in one place (`kept`) and
+    written to them in one (`keep`)."""
+
+    __slots__ = ("at", "end", "copy", "refused")
+    # What the options keep of it: each field's key there, and the field where the key is absent.
+    KEPT = {"at": ("at", None), "end": ("at_end", UNMARKED), "copy": ("fork", False)}
+
+    def __init__(self, at=None, end=UNMARKED, copy=False, refused=None):
+        self.at, self.end, self.copy, self.refused = at, end, copy, refused
+
+    @classmethod
+    def kept(cls, opts, refused=None):
+        """The cut a slot's options keep."""
+        return cls(refused=refused, **{field: opts.get(key, absent) for field, (key, absent) in cls.KEPT.items()})
+
+    @classmethod
+    def keep(cls, opts, **fields):
+        """Writes the fields named into a slot's options, in the order they are named,
+        and none of the others: each is written alone, as it changes (the thread that
+        reads Claude Code writes too: a turn's end takes the cut out, a copy's first
+        turn names it). A field as it is where nothing is kept takes its key out."""
+        for field, value in fields.items():
+            key, absent = cls.KEPT[field]
+            if value is absent or (field != "end" and not value):
+                opts.pop(key, None)
+            else:
+                opts[key] = value
+
+    @property
+    def was(self):
+        """Where the file ended when the cut was made, or None: not known."""
+        return None if self.end is UNMARKED else self.end
+
+    def flags(self):
+        """What a Claude Code that resumes the conversation is told of it. A rewound
+        conversation ends at `at` until something new is said after it. A copy: any
+        start before its first turn is a start of the copy: without the flag it would
+        resume the conversation it was made from, and the next message would cut
+        that one at `at`."""
+        return (["--resume-session-at", self.at] if self.at else []) + (["--fork-session"] if self.copy else [])
+
+    def has(self, uuid, picked):
+        """Whether Claude Code has the entry named, and so can end the conversation there:
+        it is among the entries Claude Code picks up (`picked(uuid)`, see picked_up), and
+        not the one a start already failed on (`refused`: Claude Code said itself that
+        it does not have it). The one rule for a cut that is to be made and for one
+        that is kept, whoever asks."""
+        return bool(uuid) and uuid != self.refused and picked(uuid)
+
+    def fails(self, path):
+        """Why the cut no longer holds for the conversation's file, or None while it does.
+        "moved": the file no longer ends where it ended when the cut was made (not
+        asked of a copy: it is cut where it was cut, whatever the conversation it is
+        made from went on to; nor of a cut that has no mark yet, see
+        Daemon.cut_undone). "gone": Claude Code does not have the cut's entry (see
+        has: an entry from before a compaction; for a copy, also one of a course its
+        original went back from since; one it was told to end the conversation at,
+        and refused). Told such a cut Claude Code left at once, at every start: the
+        conversation could not be started any more. Asked by a daemon of its own cut,
+        and of a slot's kept one by whoever says what a start is given (see
+        started_with)."""
+        if not self.copy and self.end is not UNMARKED and ends_at(path) != self.end:
+            return "moved"
+        return None if self.has(self.at, lambda uuid: picked_up(path, uuid)) else "gone"
+
+    def said(self, why, path):
+        """What the pane is told of the cut once it was taken out for why it `fails`, or
+        None: nothing. Undone because the file moved, the conversation went on from
+        where it ended before the cut, and what was gone back from is part of it
+        again: said where that is so. (What this slot's own Claude Code wrote behind
+        the cut, a "!" line, hangs on the cut: nothing went on from the old end.)"""
+        if why == "gone":
+            return CUT_GONE
+        return WENT_ON if went_on_from(path, self.was) else None
 
 
 # How Claude Code says that it has no such entry (see picked_up), before the entry's uuid.
@@ -2245,7 +2327,7 @@ def stop_other_holders(session_id, keep):
             continue
         # A copy that has not had its first turn still goes by the name of the
         # conversation it copies, and writes a file of its own: it holds nothing.
-        if (meta.get("opts") or {}).get("fork"):
+        if Cut.kept(meta.get("opts") or {}).copy:
             continue
         try:
             # Asked to wait: its Claude Code is gone when it answers (a daemon from before
@@ -4578,7 +4660,7 @@ class Daemon:
         conversation at, and refused). Told such a cut Claude Code left at
         once, at every start: the conversation could not be started any more.
         Nothing is written here: `saved_to` and a log that starts over ask too."""
-        return cut_fails(self.opts, path, lambda uuid: self.has_entry(uuid, lambda entry: picked_up(path, entry)))
+        return Cut.kept(self.opts, self.not_found).fails(path)
 
     def cut_holds(self, path):
         return self.cut_broken(path) is None
@@ -5697,7 +5779,7 @@ class Daemon:
         not the one a start already failed on (`not_found`: Claude Code said itself
         that it does not have it). The one rule for a cut that is to be made and for
         one that is kept."""
-        return bool(uuid) and uuid != self.not_found and has(uuid)
+        return Cut.kept(self.opts, self.not_found).has(uuid, has)
 
     def goes_back(self, parent, has):
         """Whether Claude Code can end the conversation at `parent`, the entry before a
@@ -6944,10 +7026,12 @@ def started_with(meta, alive, given, slot=None):
     the file is not found nothing is known of it, and the cut is said as it is kept.)"""
     meta = meta if isinstance(meta, dict) else {}
     opts = meta["opts"] if alive and isinstance(meta.get("opts"), dict) else start_opts(meta, given)
-    if opts.get("at") and slot:
+    cut = Cut.kept(opts)
+    if cut.at and slot:
         path = find_transcript(meta.get("session_id"), opts.get("cwd") or meta.get("cwd"), slot_env(slot))
-        if path and cut_fails(opts, path, lambda uuid: picked_up(path, uuid)):
-            opts = {key: value for key, value in opts.items() if key not in ("at", "at_end")}
+        if path and cut.fails(path):
+            opts = dict(opts)
+            Cut.keep(opts, at=None, end=UNMARKED)
     return opts
 
 

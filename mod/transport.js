@@ -1289,14 +1289,20 @@ export class Session extends Deadlines {
       // taken for a start it left the pane with a conversation asleep. Its end is
       // waited for. (A daemon in its first moment stands over what the one before
       // left, "stopping" too, until it has written its own state: a start, by then.)
-      let status = await this.status().catch(() => null);
-      for (let asked = 0; status?.alive && status.meta?.stopping && asked < 8; asked += 1) {
+      // The slot's own answer, or none of this: a `status` that fails throws from here.
+      // (It was read as "no daemon lives": the terminal was ended and another started.
+      // Where the far side could not answer in time and another start had put a daemon
+      // under the name a moment before, that daemon went with the person's message in
+      // its first turn.) The start fails with the reason, and whoever asked for it
+      // tries again: the loop by itself, a message at the person's word.
+      let status = await this.status();
+      for (let asked = 0; status.alive && status.meta?.stopping && asked < 8; asked += 1) {
         await this.nap(1000);
-        status = await this.status().catch(() => null);
+        status = await this.status();
       }
-      if (status?.alive && status.meta?.stopping) throw new Error(STILL_ENDING);
-      if (status?.alive) return;
-      // Or by a terminal with a dead daemon inside: it goes first.
+      if (status.alive && status.meta?.stopping) throw new Error(STILL_ENDING);
+      if (status.alive !== false) return;
+      // Or by a terminal with a dead daemon inside, as the slot says: it goes first.
       await this.guard(hc(['kill', '--json', address]), 20000, 'hc kill').catch(() => null);
       await this.guard(hc(['rm', '--json', address]), 20000, 'hc rm').catch(() => null);
       result = await this.guard(hc(args), 40000, 'hc run');

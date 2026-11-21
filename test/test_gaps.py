@@ -728,8 +728,8 @@ class TheCleaner(unittest.TestCase):
 
 class TheSuiteItself(unittest.TestCase):
     def test_a_run_that_hangs_is_ended_and_says_where(self):
-        # The limit is set where the daemon's tests are loaded; its own folder is left
-        # behind by a run that is ended so (removed here).
+        # The limit is set where the daemon's tests are loaded. (Its folder goes all the
+        # same: test_tests12. Removed here too, should that fail.)
         hangs = "import test_bridge, time; print(test_bridge._RUN, flush=True); time.sleep(60)"
         done = subprocess.run([sys.executable, "-c", hangs], cwd=tb.HERE, env=dict(os.environ, MC_TEST_LIMIT_S="1"),
                               capture_output=True, text=True, timeout=10)

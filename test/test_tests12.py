@@ -6,7 +6,11 @@ Run: python3 -m unittest discover -s test -p 'test_tests12.py'
 import glob
 import os
 import re
+import shutil
+import signal
 import subprocess
+import sys
+import tempfile
 import threading
 import unittest
 from unittest import mock
@@ -135,6 +139,100 @@ class ADaemonWhoseProcessIsGone(unittest.TestCase):
             tb.a_daemon("t12t10d")
         self.assertIsNotNone(d.note("branch", name="still here"))
         self.assertEqual([note["name"] for note in tb.notes(d, "branch")], ["still here"])
+
+
+# A run of the suite, as far as its folder goes: it says where the folder is and which
+# process waits beside it, and stays for as long as the test says.
+A_RUN = "import test_bridge, time; print(test_bridge._RUN, test_bridge._BESIDE.pid, flush=True); time.sleep(float(%r))"
+# In python's place for tools/test.sh: it leaves a folder named for the run, says the
+# run's name, and where told to has the script that started it ended.
+LEAVES_A_FOLDER = ('#!/bin/sh\nmkdir "/tmp/mc-t-$MC_TEST_RUN-left" && printf %s "$MC_TEST_RUN" > "$MC_TEST_SAID"\n'
+                   'if [ -n "${MC_TEST_ENDS:-}" ]; then kill -TERM "$PPID"; fi\n')
+
+
+class WhatARunLeavesInTmp(unittest.TestCase):
+    """6T12: everything a run of the python tests makes is under one folder in /tmp,
+    removed as the run ends (`atexit`). A run that was ended by a signal or by its own
+    time limit never came to that: 202 such folders, 79 MB, had gathered. A process
+    beside the run removes the folder once the run is gone, whatever ended it, and
+    tools/test.sh removes what its own run still left, by the run's name."""
+
+    def a_run(self, stays, **env):
+        environment = dict({k: v for k, v in os.environ.items() if k != "MC_TEST_RUN"}, **dict({"MC_TEST_LIMIT_S": "30"}, **env))
+        run = subprocess.Popen([sys.executable, "-B", "-c", A_RUN % stays], cwd=tb.HERE, env=environment, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+        self.addCleanup(run.stdout.close)
+        self.addCleanup(run.wait, 10)
+        self.addCleanup(run.kill)
+        folder, beside = run.stdout.readline().split()
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.assertTrue(os.path.isdir(folder) and os.path.basename(folder).startswith("mc-t-"), folder)
+        return run, folder, int(beside)
+
+    def test_the_folder_goes_when_the_run_is_ended_by_a_signal(self):
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGKILL):
+            run, folder, _ = self.a_run(60)
+            os.killpg(run.pid, sig)  # (to its whole group, as `timeout` ends a run: the one that waits beside it is not in it)
+            self.assertEqual(run.wait(10), -sig)
+            self.assertTrue(tb.until(lambda: not os.path.exists(folder), 20), sig)
+
+    def test_and_when_its_time_limit_ends_it(self):
+        run, folder, _ = self.a_run(60, MC_TEST_LIMIT_S="1")
+        self.assertEqual(run.wait(10), 1)
+        self.assertTrue(tb.until(lambda: not os.path.exists(folder), 20))
+
+    def test_a_run_that_ends_by_itself_removes_it_and_leaves_nothing_waiting(self):
+        run, folder, beside = self.a_run(0)
+        self.assertEqual(run.wait(20), 0)
+        self.assertFalse(os.path.exists(folder))
+        if os.path.isdir("/proc/self"):
+            self.assertFalse(os.path.exists("/proc/%d" % beside))
+
+    def test_a_copy_of_the_run_that_a_test_forked_does_not_take_the_folder_with_it(self):
+        # (The copy's last steps are run by hand: it has no thread for the time limit, and
+        # python's own end waits for that thread.)
+        forks = ("import atexit, os, test_bridge\npid = os.fork()\nif pid == 0:\n    atexit._run_exitfuncs()\n    os._exit(0)\n"
+                 "os.waitpid(pid, 0)\nprint(os.path.isdir(test_bridge._RUN))\n")
+        done = subprocess.run([sys.executable, "-B", "-c", forks], cwd=tb.HERE, capture_output=True, text=True, timeout=30,
+                              env=dict(os.environ, MC_TEST_LIMIT_S="30"))
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "True"), done.stderr[-500:])
+
+    def test_the_folder_is_named_for_the_run_that_the_script_started(self):
+        _, folder, _ = self.a_run(0, MC_TEST_RUN="ab12CD34")
+        self.assertTrue(os.path.basename(folder).startswith("mc-t-ab12CD34-"), folder)
+        # (A name is letters and digits: nothing else of it reaches the path.)
+        _, folder, _ = self.a_run(0, MC_TEST_RUN="../so/me*")
+        self.assertTrue(os.path.basename(folder).startswith("mc-t-some-"), folder)
+
+    def script(self, **env):
+        """tools/test.sh with a stand-in for python: how it ended, and its run's name."""
+        if not os.path.isdir("/tmp"):
+            self.skipTest("no /tmp here")
+        bin = tempfile.mkdtemp(prefix="mc-test-bin-")
+        said = os.path.join(bin, "said")
+        with open(os.path.join(bin, "python3"), "w") as f:
+            f.write(LEAVES_A_FOLDER)
+        os.chmod(os.path.join(bin, "python3"), 0o755)
+        done = subprocess.run([os.path.join(tb.HERE, "..", "tools", "test.sh"), "py"], capture_output=True, timeout=60,
+                              env=dict(os.environ, PATH=bin + os.pathsep + os.environ.get("PATH", ""), MC_TEST_SAID=said, **env))
+        with open(said) as f:
+            name = f.read()
+        for left in glob.glob("/tmp/mc-t-%s*" % name):
+            self.addCleanup(shutil.rmtree, left, True)
+        return done.returncode, name
+
+    def test_the_script_removes_what_its_own_run_left_and_nothing_of_another(self):
+        others = [tempfile.mkdtemp(prefix=prefix, dir="/tmp") for prefix in ("mc-t-", "mc-t-zzzzzzzz-")] if os.path.isdir("/tmp") else []
+        for other in others:
+            self.addCleanup(shutil.rmtree, other, True)
+        code, name = self.script(MC_TEST_RUN="zzzzzzzz")  # (its own name, whatever it is started with)
+        self.assertEqual((code, len(name), name.isalnum(), name == "zzzzzzzz"), (0, 8, True, False))
+        self.assertEqual(glob.glob("/tmp/mc-t-%s*" % name), [])
+        self.assertEqual([os.path.isdir(other) for other in others], [True, True])
+
+    def test_and_when_it_is_told_to_end(self):
+        code, name = self.script(MC_TEST_ENDS="1")
+        self.assertEqual((code, glob.glob("/tmp/mc-t-%s*" % name)), (143, []))
 
 
 if __name__ == "__main__":

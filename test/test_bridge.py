@@ -21,10 +21,34 @@ import shutil  # noqa: E402
 # Every temp folder of a run lives under one folder that goes when the run ends: a run
 # makes some two thousand of them, and /tmp is not emptied between runs.
 # Under /tmp where there is one: a unix socket's path may be 104 characters on macOS, and
-# its own temp folder is half of that already.
-_RUN = tempfile.mkdtemp(prefix="mc-t-", dir="/tmp" if os.path.isdir("/tmp") else None)
+# its own temp folder is half of that already. Named for the run where tools/test.sh
+# says which one this is (MC_TEST_RUN): what its own run left it removes as it ends.
+_OF = "".join(c for c in os.environ.get("MC_TEST_RUN") or "" if c.isalnum())[:12]
+_RUN = tempfile.mkdtemp(prefix="mc-t-%s-" % _OF if _OF else "mc-t-", dir="/tmp" if os.path.isdir("/tmp") else None)
 tempfile.tempdir = _RUN
-atexit.register(shutil.rmtree, _RUN, ignore_errors=True)
+# It goes however the run ends. A run that ends by itself removes it as its last step. One
+# that is ended by a signal, or by its own time limit below (which leaves on the spot),
+# has no last step: a small process beside this one waits until this one is gone (its
+# input closes then, whatever ended it) and removes the folder. Before, 202 such folders
+# with 79 MB had gathered in /tmp. (In a session of its own: a signal for this
+# process's whole group, as `timeout` sends it, is not for it.)
+_SWEEPS = "import shutil,sys\nsys.stdin.buffer.read()\nshutil.rmtree(sys.argv[1],ignore_errors=True)\n"
+_BESIDE = subprocess.Popen([sys.executable, "-I", "-S", "-c", _SWEEPS, _RUN], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def _run_over(mine=os.getpid()):
+    if os.getpid() != mine:
+        return  # (a copy of this process that a test forked: the folder is not its own to remove)
+    shutil.rmtree(_RUN, ignore_errors=True)
+    try:
+        _BESIDE.stdin.close()
+        _BESIDE.wait(5)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+atexit.register(_run_over)
 from contextlib import redirect_stdout
 
 # A run that hangs is ended, and says where each thread stood: unittest has no time limit

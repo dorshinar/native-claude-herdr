@@ -81,6 +81,7 @@ const ROWS = 8; // rows of a list before it scrolls
 const MAX_ROWS = 14; // rows the box grows to
 const SEARCH_MS = 90; // typing pauses this long before a file search goes out
 const LIMBO_MS = 60000; // how long a paste whose token was deleted is there for an undo of that
+const HELD = 'unsent'; // the name, among the messages kept beside the draft, of the one whose send got no answer (`holdUnsent`): no send's number, no card's words
 // Where the cursor is in `now`, when it was at `at` in `was` and tokens of the text took
 // other numbers. Token by token where that is all that differs: read as one rewritten
 // stretch, two tokens that each grew a digit left a cursor between them one character
@@ -203,7 +204,7 @@ export class Composer {
     // -- sending
     this.sending = 0; // messages on their way to the daemon
     this.keptSeq = 0; // the number of the last message kept beside the draft while on its way
-    this.unsentKept = null; // those messages, by their number (`keepUnsent`; made with the first)
+    this.unsentKept = null; // those messages, by their number (`keepUnsent`; made with the first), and under `HELD` the one whose send got no answer (`holdUnsent`)
     this.aside = null; // messages a pane before this one left on their way, read too late for the start: they wait for an empty box (`late`)
     this.sent = []; // what was sent from here, newest first: the prompts to walk back through
     this.words = new Set(); // …and those of them that went to Claude as a message though they begin as a shell line or a command does (`recalled`)
@@ -249,10 +250,16 @@ export class Composer {
     // there: the field is made below, with the text that makes).
     // A kept paste whose token the kept draft does not hold is no paste of this box (the
     // two files are written at different moments): it goes, here and from its file.
-    const left = this.leftUnsent();
+    // Not one whose send got no answer: its words came back into the draft then, and it
+    // was kept on only for its name (`drafted`, see `holdUnsent`). It arms this pane and
+    // is said, and puts no words in the box: they are there. Where the draft does not
+    // hold them (the person changed them since), it is over.
+    const kept = this.leftUnsent();
+    const left = kept.filter(m => !m.drafted);
     draft = this.withAbove(left, draft).text;
+    const held = this.heldIn(kept, draft, this.pastes);
     if (left.length || draft !== was) this.keeps.draft.set(draft);
-    if (left.length) this.keeps.sending.remove();
+    if (kept.length) this.keeps.sending.remove();
     this.input = TextareaState.new({
       placeholder: 'Ask Claude…',
       value: draft,
@@ -291,7 +298,7 @@ export class Composer {
       cx.spawn(async cx => this.paste(cx, undefined))
     );
     bindKeys(cx);
-    if (left.length) this.takeLeft(left, cx);
+    if (left.length || held.length) this.takeLeft([...held, ...left], cx);
   }
 
   // From Enter until the daemon says it has the message, the message is nowhere but in
@@ -308,8 +315,39 @@ export class Composer {
     else this.keeps.sending.remove();
   }
 
+  // A send that got no answer: the words are in the box again and in the draft, and the
+  // message's name is in this pane's memory alone (the session's `unsent`). A mod that is
+  // loaded again or an app that restarts left the next pane the words as a plain draft:
+  // the log then showed that the message had arrived, the box kept its copy, and Enter
+  // sent it under a new name: Claude ran it twice. So the message stays beside the draft
+  // for as long as the session holds it as unsent, marked as in the draft already
+  // (`drafted`): the next pane takes its name and says so (`init`, `takeLeft`), and
+  // never its words. One at a time, as the session holds one.
+  holdUnsent(message) {
+    this.keepUnsent(HELD, { ...message, drafted: true });
+  }
+
+  // …and is let go of with it: the log shows the message (`settleUnsent`), it was sent
+  // again and answered, another send got no answer after it. `saved`: the draft was just
+  // kept, and where it no longer holds the words (the person changed them, or sent them)
+  // the next pane has nothing that is this message.
+  heldStill(saved = false) {
+    const held = this.unsentKept?.get(HELD);
+    if (!held) return;
+    if (this.session.unsent?.uuid !== held.uuid || (saved && !this.said().includes(held.text)))
+      this.keepUnsent(HELD, null);
+  }
+
+  // Of what was left, the messages kept for their name alone whose words `draft` holds
+  // (with what was pasted into it written out, as the message's words are).
+  heldIn(left, draft, pastes) {
+    const said = left.some(m => m.drafted) ? expandPastes(draft, pastes) : '';
+    return left.filter(m => m.drafted && said.includes(m.text));
+  }
+
   // What a pane before this one left there: [{ text, uuid?, files: [{ path, there?, show? }] }].
-  // (`card`: no message, but words the box gave to a card as its answer: asks.js `wordsUsed`.)
+  // (`card`: no message, but words the box gave to a card as its answer: asks.js `wordsUsed`.
+  // `drafted`: a message whose words are in the kept draft already: `holdUnsent`.)
   leftUnsent(found = this.keeps.sending.get()) {
     if (checking()) return [];
     try {
@@ -332,7 +370,8 @@ export class Composer {
   // was in no other place either. With what was pasted into it written out: the box
   // has pastes of its own by now.
   late(found, cx) {
-    const sent = this.leftUnsent(found.sending);
+    const kept = this.leftUnsent(found.sending);
+    const sent = kept.filter(m => !m.drafted);
     const empty = !this.text();
     let pasted = new Map();
     try {
@@ -340,17 +379,25 @@ export class Composer {
     } catch {
       // (As it stands: its tokens say that something was pasted there.)
     }
-    const left =
-      !empty && found.draft
-        ? [...sent, { text: expandPastes(found.draft, pasted), was: found.draft, draft: true }]
-        : sent;
+    // (A message kept for its name alone goes with the kept draft that holds its words,
+    // and arms the pane when that is in the box: `holdUnsent`, `takeAside`.)
+    const held = this.heldIn(kept, found.draft ?? '', pasted);
+    const left = [
+      ...held,
+      ...sent,
+      ...(!empty && found.draft
+        ? [{ text: expandPastes(found.draft, pasted), was: found.draft, draft: true }]
+        : []),
+    ];
     if (empty && found.draft) {
       // The box is empty, and so has no pastes of its own (a paste goes with its token:
       // `pastesNow`): the kept ones are the box's, behind the kept draft's tokens. What
       // the box folds next is numbered past them, and they are kept again at once.
       this.above([{ text: found.draft, pastes: pasted }], cx);
     }
-    if (!left.length) return;
+    // (Nothing but a message kept for its name whose words that draft no longer holds:
+    // it is over, and its file with it.)
+    if (!left.length) return void (kept.length && this.keepUnsent(HELD, null));
     left.forEach((message, i) => this.keepUnsent(`late-${i}`, message));
     this.aside = left;
     if (empty) return this.takeAside(cx);
@@ -369,7 +416,9 @@ export class Composer {
     if (!left) return;
     this.aside = null;
     // The draft at once (`above`), then out of the other file: never in neither.
-    this.above(left, cx);
+    // (But for one whose words the draft holds already: `holdUnsent`.)
+    const words = left.filter(m => !m.drafted);
+    if (words.length) this.above(words, cx);
     left.forEach((_, i) => this.keepUnsent(`late-${i}`, null));
     this.takeLeft(left, cx);
   }
@@ -389,6 +438,10 @@ export class Composer {
     if (last) {
       const there = picture => (last.files ?? []).filter(f => Boolean(f.picture) === picture).map(f => f.there);
       this.session.arm({ uuid: last.uuid, text: last.text, images: there(true), files: there(false) });
+      // (One that was kept for its name alone is kept on: the pane after this one finds
+      // what this one found. One that was on its way is in the draft from here on, and
+      // found once, by this pane.)
+      if (last.drafted) this.holdUnsent(last);
     }
     const texts = left.map(m => m.text).filter(Boolean);
     this.v.errorWhile(
@@ -673,6 +726,7 @@ export class Composer {
     if (!this.draftDirty || checking()) return;
     this.draftDirty = false;
     this.keeps.draft.set(this.input.value());
+    this.heldStill(true);
   }
 
   savePastes() {
@@ -1651,6 +1705,10 @@ export class Composer {
       if (this.empty()) {
         this.setText(text, cx);
         this.error = why;
+        // (The kept draft at once, and the line's name beside it: `holdUnsent`.)
+        this.saveDraft();
+        const u = this.session.unsent;
+        if (u?.text === text) this.holdUnsent({ text, uuid: u.uuid, files: [] });
       } else {
         // The wait was most of a minute, and the box was typed in since: it is the
         // person's. The line is not put over those words, and not joined to them (they
@@ -1684,11 +1742,11 @@ export class Composer {
     this.keepUnsent(kept, { text, files: files.map(f => ({ path: f.path })) });
     let sent = null;
     let uuid = null;
+    const theres = [];
     try {
       const images = [];
       const others = [];
       const shown = [];
-      const theres = [];
       for (const file of files) {
         const there = await file.there;
         if (!there)
@@ -1724,10 +1782,13 @@ export class Composer {
         this.files = [...files, ...this.files];
         // (A message again, above what was typed since: `above`.)
         this.above([{ text, was: typed, files }], cx);
+        // (Its name stays beside the draft that holds the words now: `holdUnsent`.)
+        if (uuid && this.session.unsent?.uuid === uuid) this.holdUnsent({ text, uuid, files: theres });
       }
       this.error = `Not sent: ${e?.message ?? e}`;
     }
     this.keepUnsent(kept, null);
+    this.heldStill();
     this.sending -= 1;
     cx.notify();
     return sent;
@@ -1865,6 +1926,7 @@ export class Composer {
   settleUnsent(cx, drawing = false) {
     // (Which one, and that a row that says "Not sent" shows no arrival: the session's.)
     const u = this.session.cameThrough();
+    this.heldStill();
     // (Its words, written out: one that came back as a message's token, `asMessage`.)
     const there = () => this.said() === u.text;
     if (!u || !there()) return;

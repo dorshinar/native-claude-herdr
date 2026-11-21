@@ -920,6 +920,10 @@ class Out {
   }
 }
 
+// How many characters of text the ledger keeps of messages that are over for this pane
+// (`enter`).
+const LEDGER_CHARS = 2000000;
+
 // What the ledger says of a message the log gave back: by the row that says "Not sent"
 // (`delivery`), or by what the store gave to the box (`reason`).
 const givenBack = said => ({ back: said.delivery ?? said.reason ?? 'cancelled', maybeRan: Boolean(said.maybeRan) });
@@ -1041,6 +1045,20 @@ export class Session extends Deadlines {
       const old = held.find(m => m.log) ?? held[0];
       if (!old) break;
       this.sent.delete(old.uuid);
+    }
+    // And of the messages that are over for this pane (the daemon answered, the log
+    // spoke, no box holds the words) the newest LEDGER_CHARS characters: four hundred
+    // long pastes stayed for the pane's life (237 MB at 593,000 characters each), and
+    // nobody reads the words of such an entry: a send of the same words asks the open
+    // ones (`sendsAs`), `outbox` and `unsettled` skip it, and what the log gives back
+    // or cuts loose later comes with its words from the log (`takeReturned`, `wholes`;
+    // `cutLoose`) and is entered anew. Never one that can still need its own: one on
+    // its way or with no answer, one adrift, one in a box.
+    let chars = 0;
+    for (const m of [...this.sent.values()].reverse()) {
+      if (m === out || m.answer !== 'had' || !m.log || m.log === 'adrift' || m.box === true) continue;
+      chars += String(m.text ?? '').length;
+      if (chars > LEDGER_CHARS) this.sent.delete(m.uuid);
     }
     return out;
   }

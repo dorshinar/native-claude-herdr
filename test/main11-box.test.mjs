@@ -1,0 +1,144 @@
+// tools/test.sh node test/main11-box.test.mjs
+// Pass 11, the main session's small fixes in the box: a send that fails while its
+// message is adrift (the log started over under it: adrift21's open note), and a kept
+// entry that names another file on Claude's machine than its chip shows (11S5).
+import './stubs/register-tree.mjs';
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { farSide } from './stubs/far.mjs';
+import {
+  flush,
+  holdClock,
+  realPane,
+  storage,
+} from './stubs/pane.mjs';
+import { texts } from './stubs/tree.mjs';
+const { appHome } = await import('herdr');
+
+await import('../mod/main.js');
+const { apply, reset } = await import('../mod/store.js');
+
+holdClock();
+
+const types = (v, cx, text) => {
+  v.composer.input.text = text;
+  v.composer.input.set_selected_range({ start: text.length, end: text.length });
+  v.composer.changed(cx);
+};
+// Lines arrive in the pane's log, in one read.
+const reads = (v, cx, ...lines) => {
+  const s = v.session.state;
+  for (const [k, d] of lines) apply(s, { s: s.seq + 1, t: Date.now(), k, d });
+  v.session.settle();
+  v.changed(cx);
+};
+async function moment(cx) {
+  await cx.settle();
+  cx.elapse(10);
+  await cx.settle();
+}
+// A frame and the moment after it: what it says.
+const drawn = (v, cx) => {
+  const said = texts(cx.frame(v));
+  cx.elapse(0);
+  return said;
+};
+const u = (uuid, text) => [
+  'u',
+  { type: 'user', uuid, text, images: [], files: [] },
+];
+const red = said =>
+  said.filter(x => /^Not sent|^Not run|^Back in the box/.test(x));
+const BUSY = { fixture: 'interrupt.jsonl', until: 172 }; // a turn runs
+
+// A far side whose every send waits until the test answers it.
+function world(t, ops = ['user']) {
+  const st = storage();
+  t.after(() => st.end());
+  globalThis.__disk.files.set(`${appHome()}/mods/my-claude/send.py`, 'pass');
+  const calls = [];
+  const op = cmd => new Promise(resolve => calls.push({ cmd, resolve }));
+  farSide({ ops: Object.fromEntries(ops.map(name => [name, op])) });
+  const h = {
+    st,
+    calls,
+    fail: i => calls[i].resolve({ ok: false, error: 'no answer (sending)' }),
+    ok: i => calls[i].resolve({ ok: true }),
+    async asked(n) {
+      for (let i = 0; i < 80 && calls.length < n; i += 1) await flush();
+      assert.equal(calls.length, n, 'the far side was asked');
+    },
+    // Typed and Enter; over when the far side has the send.
+    async enter({ v, cx }, text) {
+      if (text !== null) types(v, cx, text);
+      const n = calls.length;
+      const going = v.composer.submit(cx, { person: true });
+      await cx.settle();
+      await h.asked(n + 1);
+      return { going, uuid: calls[n].cmd.uuid, n };
+    },
+    // …and that send gets no answer.
+    async noAnswer({ cx }, sent) {
+      h.fail(sent.n);
+      await sent.going;
+      await cx.settle();
+    },
+  };
+  return h;
+}
+
+test('a send fails while its message is adrift: no "Not sent", a line that says where it is, and the words land once when the log does not show it', async t => {
+  const h = world(t);
+  const pane = await realPane(BUSY);
+  const { v, cx } = pane;
+  t.after(() => v.session.close());
+  const a = await h.enter(pane, 'deploy it once');
+  reads(v, cx, u(a.uuid, 'deploy it once'));
+  drawn(v, cx);
+  // The log starts over under the pane: what waited is cut loose, and the new log
+  // has nothing yet (transport.js `run`).
+  const given = v.session.cutLoose();
+  reset(v.session.state);
+  v.session.state.returned = given;
+  v.changed(cx);
+  assert.equal(v.session.sent.get(a.uuid).log, 'adrift');
+  await h.noAnswer(pane, a);
+  assert.equal(v.composer.text(), '', 'not put back by the failed send: the ledger has it');
+  assert.equal(v.composer.error ?? null, null);
+  assert.equal(v.composer.failed ?? null, null);
+  assert.match(drawn(v, cx).join('\n'), /The pane's helper was started again while this was being sent/);
+  assert.deepEqual(red(drawn(v, cx)), []);
+  // The new log is read back and does not show it: back to the box, once.
+  v.session.ashore(true);
+  v.session.settle();
+  v.changed(cx);
+  await moment(cx);
+  drawn(v, cx);
+  await moment(cx);
+  assert.equal(v.composer.text(), 'deploy it once');
+  assert.doesNotMatch(drawn(v, cx).join('\n'), /while this was being sent/);
+});
+
+test('11S5: a kept entry whose file on Claude\'s machine has another name than its chip is shown by that name', async t => {
+  const h = world(t);
+  const { v } = await realPane();
+  t.after(() => v.session.close());
+  const c = v.composer;
+  // As the pane itself keeps them: the same name, or the upload's own for it.
+  c.reattach({ there: '/far/shot.png', path: '/w/shot.png' });
+  c.reattach({ there: '/state/uploads/3f9a1c2e-my-notes.txt', path: '/w/my notes.txt' });
+  // Planted: the chip would say "notes.txt", and Enter names a key to Claude Code.
+  c.reattach({ there: '/home/x/.ssh/id_rsa', path: '/w/notes.txt' });
+  assert.deepEqual(
+    c.files.map(f => [f.name, f.path]),
+    [
+      ['shot.png', '/w/shot.png'],
+      ['my notes.txt', '/w/my notes.txt'],
+      ['id_rsa', '/home/x/.ssh/id_rsa'],
+    ]
+  );
+  assert.equal(await c.files[2].there, '/home/x/.ssh/id_rsa');
+  assert.equal(h.calls.length, 0);
+});

@@ -2036,7 +2036,8 @@ export class Session extends Deadlines {
     for (const out of adrift.sort((a, b) => a.loose.nth - b.loose.nth)) {
       if (spoken(s, out.uuid)) continue;
       const { of, nth, ...m } = out.loose;
-      s.returned.push({ ...m, maybeRan: m.maybeRan && !(read?.whole && read.id === of) });
+      // (`anew`: given back by no word of the log's: the box says why they are there.)
+      s.returned.push({ ...m, maybeRan: m.maybeRan && !(read?.whole && read.id === of), anew: true });
     }
     return true;
   }

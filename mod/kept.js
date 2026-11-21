@@ -17,8 +17,9 @@
 //   opened without props goes by in its tab; `my-claude.kept`: the person's choices.
 //   (Setting it draws every mod again, and a key never leaves it: so two keys, and
 //   nothing the clock writes.)
-// - What belongs to one conversation, and only its pane writes: the draft, what was
-//   pasted into it, a message on its way (`kept.of(slot)`; under the keys the old
+// - What belongs to one conversation: the draft and what was pasted into it, written by
+//   its pane, and the messages on their way, written for all the conversation's panes
+//   at once (`sendingOf`: two panes of one slot each hold theirs) (`kept.of(slot)`; under the keys the old
 //   storage had for them: `draft:<slot>`, `pastes:<slot>`, `sending:<slot>`). A file
 //   per key under data/my-claude/kept/ (`draft-<slot>`, …), put in place whole
 //   (`writeTextFile` replaces a file only while it holds what this run last saw there).

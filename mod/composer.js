@@ -614,17 +614,29 @@ export class Composer {
       if (out?.log) return false;
       return this.shown(out ?? { text: m.text, attached: m.files ?? [] });
     };
+    // (One whose words the draft held already was never taken out of a box by a pane
+    // that closed: its send had failed, here or in a pane that still runs. No pane
+    // closed over it, and nothing is "back".)
     this.v.errorWhile(
       unsure.every(m => m.card)
         ? 'Back in the box: the pane closed while these words were your answer to a question of Claude Code. They may or may not have arrived: look above before sending them again.'
-        : 'Back in the box: the pane closed while this was being sent. It may or may not have arrived: look above before sending it again.',
+        : unsure.every(m => m.drafted)
+          ? 'Still in the box: this was sent, and nothing said that it arrived. Look above before sending it again.'
+          : 'Back in the box: the pane closed while this was being sent. It may or may not have arrived: look above before sending it again.',
       () => unsure.some(there)
     );
   }
 
   // A file that is on Claude's machine already (it went with a message that came back):
   // attached as it is, with nothing to copy.
-  reattach({ there, path = there, picture = isPicture(there), show = null }) {
+  reattach({ there, path: said = there, picture = isPicture(there), show = null }) {
+    // (The chip shows a file's name, and Enter names `there` to Claude Code. A kept
+    // entry says both, `path` here and `there` on Claude's machine: the same name, or
+    // the upload's own for it, "…-<its name>" (transport.js `upload`). An entry whose
+    // `there` is a file of another name is shown by that name.)
+    const own = baseName(String(said));
+    const far = baseName(String(there));
+    const path = far === own || far.endsWith(`-${own.replace(/[^A-Za-z0-9._-]+/g, '-').slice(-100)}`) ? said : there;
     if (!there || this.files.some(f => f.path === path)) return;
     const file = { id: (pictures += 1), path, name: baseName(path), picture, show, error: null };
     file.there = Promise.resolve(there);
@@ -1961,6 +1973,14 @@ export class Composer {
       if (log === 'shown') {
         sent = entry.uuid;
         if (text.trim()) this.wentAs(text, true);
+      } else if (log === 'adrift') {
+        // Neither here nor there: the log started over under it, and the new one has
+        // not spoken yet. The ledger gives it back to the box or shows it above: no
+        // "Not sent" meanwhile, which stood on over a message that then arrived.
+        this.v.errorWhile(
+          "The pane's helper was started again while this was being sent: it shows above, or comes back to the box, once the conversation is read back.",
+          () => entry.log === 'adrift'
+        );
       } else {
         this.error = `Not sent: ${e?.message ?? e}`;
         this.failed = entry ? { uuid: entry.uuid, said: this.error } : null;
@@ -2091,6 +2111,14 @@ export class Composer {
         notes.push([
           'Not sent: Claude Code refused this message, and will not run it in this conversation. It is back in the box.',
           () => refused.some(r => this.shown(r)),
+        ]);
+      // The pane's helper went and was started again under a message that waited
+      // (transport.js `ashore`): he pressed no Stop, and its words stand above his draft.
+      const anew = words.filter(r => r.anew && !r.maybeRan && r.reason !== 'refused');
+      if (anew.length)
+        notes.push([
+          "Back in the box: the pane's helper was started again before Claude Code took this.",
+          () => anew.some(r => this.shown(r)),
         ]);
       if (notes.length)
         this.v.errorWhile(notes.map(([text]) => text).join(' '), () => notes.some(([, stays]) => stays()));

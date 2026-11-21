@@ -402,7 +402,7 @@ async function pane(first) {
   return { v, cx, c: v.composer, ...far };
 }
 
-test('the real pane: the words are in the box once, with no line where the file shows it did not run; sent again it is a new message', async () => {
+test('the real pane: the words are in the box once, with the line that says why and no "may have run" where the file shows it did not; sent again it is a new message', async () => {
   const U = name();
   const { v, cx, c, more, over } = await pane([
     ['c', INIT],
@@ -419,7 +419,8 @@ test('the real pane: the words are in the box once, with no line where the file 
   await more([typed(U, 'do this next')]);
   await over([BRIDGE, ...readBack([EARLIER]), SPAWN]);
   assert.equal(c.text(), 'do this next\ntyped since');
-  assert.equal(v.error ?? null, null);
+  // (11W4: he pressed no Stop, and the words stand above what he typed since: said.)
+  assert.equal(v.error, "Back in the box: the pane's helper was started again before Claude Code took this.");
   assert.equal(s.sent.get(U).box, true);
   // A frame, and what the log brings next: once.
   v.render(cx);

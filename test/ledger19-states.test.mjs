@@ -31,7 +31,9 @@ const { apply, isBusy } = await import('../mod/store.js');
 holdClock();
 
 const TEXT = 'deploy it once';
-const BACK = /^Back in the box: the pane closed while this was being sent/;
+// (Either of its two lines: of one a pane closed over, and of one whose words the draft
+// held already, 11W1.)
+const BACK = /^(Back in the box: the pane closed while this was being sent|Still in the box: this was sent, and nothing said that it arrived)/;
 const NOTHING = { box: 0, armed: false, line: false };
 const DRAFT = { box: 1, armed: false, line: false };
 const KNOWN = { box: 1, armed: true, line: true };

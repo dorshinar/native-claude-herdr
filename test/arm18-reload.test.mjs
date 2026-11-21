@@ -21,6 +21,9 @@ await import('../mod/main.js');
 holdClock();
 
 const BACK = /^Back in the box: the pane closed while this was being sent/;
+// (11W1: of a message whose words the draft held already, its send having failed: no
+// pane closed over it, and nothing came back.)
+const STILL = /^Still in the box: this was sent, and nothing said that it arrived\. Look above before sending it again\.$/;
 const types = (v, cx, text, at = text.length) => {
   v.composer.input.text = text;
   v.composer.input.set_selected_range({ start: at, end: at });
@@ -78,7 +81,7 @@ test('the mod is loaded again after "Not sent: no answer": the next pane has the
     'the draft, and no second copy above it'
   );
   assert.equal(unsent(v.session)?.uuid, first);
-  assert.match(v.error, BACK);
+  assert.match(v.error, STILL);
   // (And the pane after that one finds the same.)
   assert.deepEqual(
     keptIn(st).map(m => [m.uuid, m.drafted]),
@@ -177,7 +180,7 @@ test('two panes of the conversation after the reload: both have the words once, 
   for (const { v } of [one, two]) {
     assert.equal(v.composer.text(), 'deploy it once');
     assert.equal(unsent(v.session)?.uuid, first);
-    assert.match(v.error, BACK);
+    assert.match(v.error, STILL);
   }
   // Whichever sends it: the same message. Then the log shows it, and the other's copy goes.
   mend();
@@ -204,7 +207,7 @@ test('a "!" line that got no answer: the next pane has it in the box and runs it
   const { v, cx, c } = await reload();
   assert.equal(c.text(), '!make deploy');
   assert.equal(unsent(v.session)?.uuid, first);
-  assert.match(v.error, BACK);
+  assert.match(v.error, STILL);
   mend();
   await c.submit(cx, { person: true });
   await cx.settle();
@@ -270,7 +273,7 @@ test('the kept files answer late, the box still empty: the kept draft once, and 
   await cx.settle();
   assert.equal(c.text(), 'deploy it once\nand then rest');
   assert.equal(unsent(v.session)?.uuid, 'u-held');
-  assert.match(v.error, BACK);
+  assert.match(v.error, STILL);
   assert.deepEqual(
     keptIn(st).map(m => [m.uuid, m.drafted]),
     [['u-held', true]]
@@ -289,7 +292,7 @@ test('…the person has typed since: it waits with the kept draft, and comes wit
   await moment(cx);
   assert.equal(c.text(), 'deploy it once');
   assert.equal(unsent(v.session)?.uuid, 'u-held');
-  assert.match(v.error, BACK);
+  assert.match(v.error, STILL);
 });
 
 test('…and one whose words the late draft does not hold is over: nothing in the box, nothing armed', async t => {

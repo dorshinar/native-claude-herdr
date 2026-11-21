@@ -108,7 +108,7 @@ test("5R3: what the pane's own view holds when the build is loaded is still its 
     assert.equal(back.v.composer.text(), 'deploy it\na real draft');
     assert.match(
       back.v.failed?.text ?? '',
-      /^Back in the box/,
+      /^Still in the box: this was sent/,
       'said by the pane after too: nobody knows yet whether it arrived (10H1)'
     );
     assert.equal(unsent(back.v.session)?.uuid, 'u1');

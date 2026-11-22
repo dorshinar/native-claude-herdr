@@ -578,14 +578,21 @@ export class Composer {
     try {
       const left = JSON.parse(found ?? '[]');
       if (!Array.isArray(left)) return [];
-      // (The file is data: an entry whose `files` or `pastes` is no list made every
-      // start of the pane throw, and only a pane that started writes the file again.)
+      // (The file is data: an entry whose `files`, `pastes` or `copies` is no list, or a
+      // file whose path is no text, made every start of the pane throw, and only a pane
+      // that started writes the file again.)
+      const whole = n => Number.isInteger(n) && n >= 0;
       return left
         .filter(m => m && typeof m.text === 'string')
         .map(m => ({
           ...m,
-          files: Array.isArray(m.files) ? m.files.filter(f => f && typeof f === 'object') : [],
+          files: Array.isArray(m.files)
+            ? m.files.filter(f => f && typeof f === 'object' && (f.path == null || typeof f.path === 'string'))
+            : [],
           pastes: Array.isArray(m.pastes) ? m.pastes.filter(p => Array.isArray(p)) : undefined,
+          copies: Array.isArray(m.copies)
+            ? m.copies.filter(c => c && typeof c === 'object' && whole(c.at) && whole(c.end))
+            : undefined,
         }));
     } catch {
       return [];
@@ -1328,7 +1335,9 @@ export class Composer {
   // (A "/" alone or a name still being typed is the list's, `modeOf`: Enter takes the
   // list's pick, where a moment before it sent both lines as words.)
   opens(had, rest) {
-    const runs = text => Boolean(this.beginsAs(text)) || modeOf(text) === 'slash';
+    // (As Enter reads the box: without the blanks behind it. "/-clear " is a name being
+    // typed to Enter, which takes the list's pick: /clear.)
+    const runs = text => Boolean(this.beginsAs(text)) || modeOf(text.trimEnd()) === 'slash';
     return !runs(had) && runs(rest);
   }
 

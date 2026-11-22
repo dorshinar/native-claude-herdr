@@ -638,6 +638,10 @@ test('14S3: a quote does not go under a name Claude Code gave at its start only 
   assert.equal(c.opens('words\n/', '/'), true, 'the "/" list would open, and Enter take its pick');
   assert.equal(c.opens('words\n/co', '/co'), true);
   assert.equal(c.opens('words\n/x.y is a file', '/x.y is a file'), false);
+  // 15S1: as Enter reads the box, without the blanks behind it: "/-clear " is a name
+  // being typed to it (the list folds "-" and ":" out: /clear at its top).
+  for (const rest of ['/ ', '/\n', '/-clear ', '/:clear\n', '/-stop  ', '/cle '])
+    assert.equal(c.opens(`words\n${rest}`, rest), true, JSON.stringify(rest));
 });
 
 test('14S5: a kept entry whose files or pastes are no lists: the pane starts, and the words are in the box', async t => {
@@ -651,6 +655,26 @@ test('14S5: a kept entry whose files or pastes are no lists: the pane starts, an
       { text: 'two', uuid: 'M-2', files: {}, pastes: 5 },
       { text: 'three', uuid: 'M-3', files: 'ab', pastes: [5] },
       { text: 'four', uuid: 'M-4', files: [null, 7] },
+    ])
+  );
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  await cx.settle();
+  assert.equal(v.composer.text(), 'one\ntwo\nthree\nfour');
+  assert.deepEqual(v.composer.files, []);
+});
+
+test('15S2: a kept entry whose copies are no list of marks, or whose file has a path that is no text: the pane starts, and the words are in the box', async t => {
+  farSide({ ops: { user: { ok: true } } });
+  const keeps = storage();
+  t.after(() => keeps.end());
+  keeps.set(
+    'sending:t',
+    JSON.stringify([
+      { text: 'one', uuid: 'M-1', copies: 5 },
+      { text: 'two', uuid: 'M-2', copies: {} },
+      { text: 'three', uuid: 'M-3', copies: [null, 7, { uuid: 'x', at: 'a', end: 2 }, { uuid: 'y', at: -1, end: 2 }] },
+      { text: 'four', uuid: 'M-4', files: [{ path: 5 }, { path: {} }, { path: ['a'] }] },
     ])
   );
   const { v, cx } = await realPane();

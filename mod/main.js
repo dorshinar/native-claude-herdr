@@ -431,7 +431,10 @@ export default class MyClaude extends View {
   everySecond(cx) {
     this.ringDue();
     const looking = this.looking();
-    this.raiseHeld(looking);
+    // (Here, for a notification meant for a person who is away: also before a pane that
+    // rests in view, which has no frame. By frames alone it was raised over the pane
+    // he sat at.)
+    this.raiseHeld(looking || this.inView());
     this.session.tick();
     this.askThawed(cx);
     this.agent.tick(true);
@@ -465,9 +468,9 @@ export default class MyClaude extends View {
 
   // Notifications asked for later are raised when due. One meant for a person who is
   // away ("until back") is dropped when they came back first, or are here when it is due.
-  raiseHeld(looking) {
+  raiseHeld(here) {
     for (const toast of this.held) {
-      if (toast.untilBack && !looking) toast.away = true;
+      if (toast.untilBack && !here) toast.away = true;
       else if (toast.untilBack && (toast.away || toast.due <= Date.now())) toast.cancelled = true;
       if (toast.due <= Date.now()) this.raise(toast);
     }
@@ -1179,6 +1182,15 @@ export default class MyClaude extends View {
   // (agent.js `say`).
   inFront(tab) {
     return Boolean(tab) && appWindow()?.active !== false && this.tabShown() === tab;
+  }
+
+  // True while this pane is before the person by the app's word (`inFront`): its tab is
+  // shown, as far as the pane knows its tab, and no other pane fills that tab.
+  inView() {
+    const tab = this.p.tab;
+    if (!this.inFront(tab)) return false;
+    const own = this.agent?.paneId ?? this.keyboard.paneId ?? null;
+    return !panes().some(x => x.tab === tab && x.zoomed && x.pane !== own);
   }
 
   // What the pane says of itself now, in Herdr's words: by how the conversation stood

@@ -18,8 +18,8 @@ registerHooks({
 
 export const { world } = await import('./core.mjs');
 const { farSide } = await import('./far.mjs');
-const { context, holdClock, logged } = await import('./pane.mjs');
-export { logged };
+const pane_ = await import('./pane.mjs');
+const { context, holdClock } = pane_;
 const { forgetAll } = await import('../../mod/agent.js');
 const { default: MyClaude } = await import('../../mod/main.js');
 const store = await import('../../mod/store.js');
@@ -99,11 +99,18 @@ export function pane(n, { slot = 't', fixture = null, until = Infinity } = {}) {
 }
 
 // The fixture's lines numbered `from` to `to` arrive in the pane's log, now.
+// (What the log brings asks for a frame, as the pane's read loop does: transport.js.)
 export function feed(p, from, to) {
   for (const line of p.fixture)
     if (line.s >= from && line.s <= to)
       store.apply(p.v.session.state, { ...line, t: Date.now() });
   p.v.changed(p.cx);
+  p.cx.notify();
+}
+// A line arrives in the pane's log (pane.mjs `logged`), and a frame is asked for.
+export function logged(v, cx, k, d) {
+  pane_.logged(v, cx, k, d);
+  cx.notify();
 }
 
 // When the app draws the pane, in a second of its clock.

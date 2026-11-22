@@ -2682,6 +2682,10 @@ Without effect: m03 m54 m59 c03 c28 c62 c88 t09 t49 s01 s09 s11 p15 g05 g09 i01;
 [ ] 15C5 (low; read only) comments: the `on:` list and `keysOn` do not name "bang"; keyboard.js' shape of `typing` without `before`; `windowAsked`'s comment.
 - Structure, not now: the mark as a small wrapper around the field, so that no raw read of `this.input` is possible outside it: with the next change to the box.
 
+## 15P (performance; one low regression, one low edge of unconfirmed reach; the mark, the keys fix, 14P1 and 14P2 measured sound: per key 62.1 → 62.6 µs at 5,000 characters, a 200,000-character shell line +0.5 ms per key with the kit's copy modelled; the daemon's readers equal the base on four shapes at 4.8 MB and 100 MB but for the two below; probes in `/tmp/p15-perf/`)
+[x] 15P1 (low; ran it; a regression of 14W's `errorOf`) main.js `render` read `this.error` twice a frame, and the line's text is a function now: each part's `stays()` ran twice per frame (in 14P3's state, 934,000 characters in the field: a frame 2.3 → 6.1 ms with the copy modelled). Fixed by the main session: read once into a local.
+[ ] 15P2 (low; the cost ran, the reach unverified; behind the flag) bridge.py `PickedUp.settle` (1987): a message stored anew behind a kept-rows compaction whose sent number has no row anywhere makes `settle` read to the file's start: `picked_up` of a row before the compaction 1.2 ms → 993 ms on a 100 MB file, once per rewind list. Fix: stop at the last compaction when the file is over `SKIP_OVER`.
+
 ## From Dor, 2026-11-22 (while pass 15 was open)
 [ ] FB3 "I think the workflow view can be improved. Seems the CLI has more information": the Workflow tool's run as the pane shows it (the row's phases and agents: tools.js, rowparts.js `workflowGroups`, transcript.js `workflowBody`; the Background work sheet refuses a workflow's output) against the terminal's /workflows. Being looked into (read only: `/tmp/p15-workflow/notes.md`); what to build is decided with him.
 

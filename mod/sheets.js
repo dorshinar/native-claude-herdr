@@ -673,9 +673,16 @@ function tasksActions(v, t) {
 }
 
 // What an entry with no output and no report says of itself: its description, whole (its
-// line has it cut to one), and the last summary Claude Code gave of it.
+// line has it cut to one), and the last summary Claude Code gave of it. (One that ended
+// without any, a workflow read back whose end the conversation does not have, waits for
+// none.)
 const taskSays = task =>
-  [task.description, task.summary === task.description ? null : (task.summary ?? '(no summary yet)')]
+  [
+    task.description,
+    task.summary === task.description
+      ? null
+      : (task.summary ?? (task.live || task.running ? '(no summary yet)' : null)),
+  ]
     .filter(Boolean)
     .join('\n\n');
 

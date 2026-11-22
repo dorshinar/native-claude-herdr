@@ -386,7 +386,7 @@ const AGENTS = 60;
 // too, so the whole plan shows from the start. Each phase: { title, says, agents, more },
 // `says`: how many of its agents are done, how many failed; `more`: the line for the
 // agents it does not list. `live`: the run still runs.
-export function workflowGroups(d) {
+function workflowGroups(d) {
   const live = Boolean(d.running);
   const titles = new Map((d.phases ?? []).map(p => [p.index, word(p.title)]));
   const groups = new Map();

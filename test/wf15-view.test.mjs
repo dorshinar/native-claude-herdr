@@ -1003,8 +1003,27 @@ for (const [name, how] of [
         ? { status: 'failed', result: null, failures: '', summary }
         : { summary }
     );
+    // The run that failed was started from a file: its script is not in the call, and
+    // is known from what the run was told (live) and from the run's file (read back).
+    const call = failed
+      ? {
+          ...CALL,
+          message: {
+            ...CALL.message,
+            content: [
+              {
+                type: 'tool_use',
+                id: 't1',
+                name: 'Workflow',
+                input: { scriptPath: '/p/s/wf.js', args: { pr: 12 } },
+              },
+            ],
+          },
+        }
+      : CALL;
     const live = fed([
-      ...RUNNING,
+      ['c', call],
+      ...RUNNING.slice(1),
       ['c', progress(AT_END, TOTALS)],
       [
         'c',
@@ -1032,7 +1051,7 @@ for (const [name, how] of [
     ]);
     // The session's file has the call, its answer and what Claude was told; the run's
     // file, what Claude Code writes when a run ends (2.1.328 `doa`).
-    const entries = [CALL, answered('toolUseResult'), news];
+    const entries = [call, answered('toolUseResult'), news];
     const run = {
       runId: ANSWER.runId,
       timestamp: new Date(NOW + 28000).toISOString(),
@@ -1071,10 +1090,12 @@ for (const [name, how] of [
       rowParts(back).line.under,
       '52k tokens · 25 tool uses · 1m 30s'
     );
-    assert.deepEqual(
-      tasksShown(back).list.map(x => [x.id, x.status]),
-      tasksShown(live).list.map(x => [x.id, x.status])
-    );
+    assert.equal(part(shown(back).parts, 'script').code, SCRIPT);
+    // Background work lists it the same: how it ended, what it used, its last summary.
+    const listed = state =>
+      tasksShown(state).list.map(x => [x.id, x.kind, x.live, x.status, x.usage, x.summary, x.description]);
+    assert.deepEqual(listed(back), listed(live));
+    assert.equal(listed(back)[0][5], summary);
   });
 }
 
@@ -1100,5 +1121,8 @@ test('a run whose report the conversation does not have shows what its file says
   const { d, parts } = shown(back);
   assert.equal(part(parts, 'pre', 'result').text, '{\n  "bugs": 3\n}');
   assert.equal(d.script, SCRIPT);
-  assert.equal(back.tasks.get('w1').startedAt, NOW - 62000);
+  // What the run used, and when it began and ended, are the file's word alone here.
+  assert.equal(d.under, '52k tokens · 25 tool uses · 1m 30s');
+  const task = back.tasks.get('w1');
+  assert.deepEqual([task.startedAt, task.endedAt], [NOW - 62000, NOW + 28000]);
 });

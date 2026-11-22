@@ -356,7 +356,10 @@ moving it to the background).
 - **Rows checked against real calls**: a notebook cell edit is a diff, cron jobs
   (schedule, list, cancel), an MCP tool's JSON, MCP resources, a workflow with its phases
   and agents (also in a conversation opened again later: read from the run's folder), hooks
-  that block a tool or a prompt. A turn a schedule started says so.
+  that block a tool or a prompt. A turn a schedule started says so. (What a workflow's row
+  says more since FB3: how each agent stands and what it does now, the run's totals, what
+  it returned, its script. Built from Claude Code's own text and tests: not yet seen with
+  a live run.)
 - **Watches.** A `Monitor`'s events wake Claude with nothing in the stream to say why; the
   pane reads them from the session's file and shows each ("Watch for …: tick 2") before
   the turn it starts. The Watch row counts them.

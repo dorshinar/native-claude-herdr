@@ -1384,6 +1384,8 @@ function user(state, d, at, historical) {
               counts: flow.counts,
               failures: said('failures') === null ? null : unescaped(said('failures')),
               usage: before.usage ?? flow.usage,
+              // (How it ended, in a sentence: the news of its end said the same live.)
+              summary: before.endedAt || said('summary') === null ? null : unescaped(said('summary')),
             }
           : {}),
       });

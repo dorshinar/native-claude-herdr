@@ -253,6 +253,35 @@ Newest at the bottom. Findings, decisions, gotchas. Dates are 2026-11-17/18 (nig
   `transcriptDir`); `task_progress.workflow_progress` then carries the whole plan each time:
   `workflow_phase {index, title}` and `workflow_agent {index, phaseIndex, label, state,
   tokens, durationMs, resultPreview, model}`. None of it is in the session file.
+  From 2.1.328's own text (FB3; no live run looked at yet): an agent's `state` is one of
+  `start`, `progress`, `done`, `error`, and the terminal's seven states come from what rides
+  with it: `queuedAt` with no `startedAt` is queued; `error` with `skipped` / `blocked` is
+  skipped / blocked, with `endedWithRun` (`completed`, `failed`, `stopped`) or one of the
+  sentences "Stopped because the workflow was stopped / failed / finished without waiting
+  for it" it ended with its run; `cached: true` on a `done` row is an earlier run's answer.
+  Optional besides: `phaseTitle, agentId, agentType, isolation, fallbackModel, toolCalls,
+  error, startedAt, lastProgressAt, attempt, lastAttemptReason` (`stalled`, `throttled`,
+  `user-retry`), `lastToolName, lastToolSummary, promptPreview`; previews are cut at 400
+  characters. The whole list is NOT in every `task_progress`: while agents only work on
+  (a batch of `progress` rows) it comes at most every 10 s; `usage {total_tokens,
+  tool_uses, duration_ms}` (the run's totals), `description` ("<phase>: <label>" of the
+  agent that moved last) and `last_tool_name` (that label) come every time, and
+  `usage_limit_wait {resets_at}` while the run waits for a limit. `task_started.prompt`
+  is the script; a workflow never says `is_backgrounded`. At the end: `task_updated.patch
+  {status, end_time, error}`, `task_notification {status, summary, usage, output_file}`
+  (behind a server flag also `workflow_progress`, cut past 40 KB to each agent's state,
+  counts and error, with `workflow_progress_omitted`), and the message to Claude:
+  `<status>` (`killed` for a stopped run), `<summary>`, `<result>` (the return value as
+  JSON, cut at 8,000 characters), `<failures>`, `<usage>` with `<agent_count>,
+  <agents_done>, <agents_error>, <agents_skipped>, <agents_empty_result>,
+  <subagent_tokens>, <tool_uses>, <duration_ms>` (an agent that ended with its run counts
+  as an error there), its words with `&`, `<`, `>` as entities. The run's file
+  (`<session>/workflows/<runId>.json`, written once, when the run ends; a run cut with the
+  process has none): `script, args, result, error, status` (`completed`, `failed`,
+  `killed`), `startTime, durationMs, totalTokens, totalToolCalls, workflowProgress,
+  summary, workflowName`. The daemon reads it back as the events above, and adds one word
+  of its own to the end's news, `workflow_result` (the file's `result` as JSON), for a run
+  whose message to Claude the conversation lacks.
 - **Hooks** (a test `.claude/settings.json`): a PreToolUse hook that exits 2 gives a denied
   tool row with the hook's words and a `hook_response` with `outcome` not success; a
   UserPromptSubmit hook that blocks gives an `informational` line with the reason and the

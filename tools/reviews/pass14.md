@@ -49,7 +49,9 @@
     (`test/test_daemon24.py`, `test/daemon24-readback.test.mjs`); `mod/agent.js`,
     `mod/agentkeys.js` (`labelled`), `mod/keyboard.js` (`othersIn`),
     `mod/agentabsent.js` (agents24: `test/agents24-*.test.mjs`).
-  - tests24: tests only; `tools/reviews/mutations-pass13.tsv`.
+  - tests24: tests only, for `## 13T`'s items (on `agent/tests24` until it is merged: if
+    the ledger has no "Left by tests24" yet, it is still out);
+    `tools/reviews/mutations-pass13.tsv` (268 single breaks).
 - The text of Claude Code 2.1.328's binary is in `/tmp/p9-proto/s328.txt` when it exists
   (`/tmp/claude-strings.txt` is 2.1.326): greps over it run under `timeout`.
 - Since 2026-11-21 every Bash command of yours runs in an OS sandbox. It lets a command

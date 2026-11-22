@@ -1025,6 +1025,25 @@ function wrapped(text, name) {
   return text.startsWith(`<${name}>`) ? tag(text, name, true) : null;
 }
 
+// What a "!" line printed, as the daemon tells it to Claude and the session's file keeps
+// it: `<bash-stdout>…</bash-stdout><bash-stderr>…</bash-stderr>` (bridge.py `shell`), of a
+// text that begins so, as [stdout, stderr]; null for any other shape. Either part holds
+// anything, these tags too (`!grep -n bash-stderr mod/*` over this very code): the two
+// part once, where the one closes and the other opens, at the last such place (what
+// names the tags is what a command read, its stdout), and the second ends at the text's
+// last closing tag. Read tag by tag, a piece of such a command's output came back as its
+// errors, where the live row had it whole (`bash_done` carries the two apart).
+const SHELL_PARTS = '</bash-stdout><bash-stderr>';
+function shellSaid(text) {
+  const at = text.lastIndexOf(SHELL_PARTS);
+  const end = text.lastIndexOf('</bash-stderr>');
+  if (at < 0 || end < at + SHELL_PARTS.length) return null;
+  return [
+    text.slice('<bash-stdout>'.length, at),
+    text.slice(at + SHELL_PARTS.length, end),
+  ];
+}
+
 // The tags of a task notification (what stands inside <task-notification>), each read
 // where Claude Code puts it: one after another from the start, a name to what is in it.
 // A report (<result>) and what a watch saw (<event>) hold anything, tags of the
@@ -1233,12 +1252,15 @@ function user(state, d, at, historical) {
     });
   const bashOut = wrapped(trimmed, 'bash-stdout');
   if (bashOut !== null) {
-    const err = tag(text, 'bash-stderr', true) ?? '';
+    const [stdout, stderr] = shellSaid(trimmed) ?? [
+      bashOut,
+      tag(text, 'bash-stderr', true) ?? '',
+    ];
     return void add(state, {
       id: `bash:${uuid ?? state.seq}`,
       kind: 'bash',
-      stdout: bashOut,
-      stderr: err,
+      stdout,
+      stderr,
       at,
     });
   }

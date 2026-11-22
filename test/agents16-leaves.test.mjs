@@ -120,7 +120,13 @@ test('9A2: by its own name too when the person closes it: the files go, though t
   const app = files();
   try {
     // The pane in tab B has not started in this run of the app (its tab was not
-    // shown): nothing holds the conversation but the pane in tab A.
+    // shown): nothing holds the conversation but the pane in tab A. And nothing stands
+    // for the pane in tab B: no stand-in says it is a pane of this conversation.
+    // (Where one does the files stay, whatever the name: 13A1,
+    // test/agents24-leaves.test.mjs.)
+    globalThis.__terminals = globalThis.__terminals.filter(
+      t => t.labels['my-claude.agent'] !== P2
+    );
     const a = await app.pane(app.copy(PROPS), 'A');
     await a.types('a draft');
     took(a, P2, 'B');

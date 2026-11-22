@@ -716,10 +716,15 @@ export default class MyClaude extends View {
   // asks while the app quits: seen.)
   // The pane its agent took is its own only as far as a layout can tell: of two panes
   // of one conversation it may be the other (agent.js `findIn`). So the name the pane
-  // knows itself by comes first; and one that knows none keeps its files while another
-  // pane of the conversation is listed, by the stand-ins that carry its name. (The
-  // other pane closed, and the mod loaded anew before this copy had let go of it: the
-  // pane found "itself" gone, and its draft was removed under a pane that came back.)
+  // knows itself by comes first. But that is the other pane's too where the focus
+  // moved in the moment of the press that told it (keyboard.js `pressed`). So whatever
+  // it goes by, a pane keeps its files while another pane of the conversation is
+  // listed, by the stand-ins that carry its name; and, with nothing standing for any
+  // pane (the switch is off), while its tab lists more panes of the mod than there
+  // are other open panes that go by that tab: one of them may be this one. (The other
+  // pane closed, and the mod loaded anew before this copy had let go of it, or before
+  // a press put its name right: the pane found "itself" gone, and its draft was
+  // removed under a pane that came back.)
   leaves(cx) {
     const forget = leaving(this.slot);
     const own = this.agent.own;
@@ -727,8 +732,8 @@ export default class MyClaude extends View {
     const tab = this.p.tab && this.p.tab !== 'none' ? this.p.tab : null;
     if (!forget || (!pane && !tab)) return null;
     const another = all =>
-      !own &&
-      this.agent.leftovers().some(s => all.some(x => x.pane === s.pane));
+      this.agent.leftovers().some(s => all.some(x => x.pane === s.pane)) ||
+      (Boolean(tab) && all.filter(x => x.mod === MOD && x.tab === tab).length > this.keyboard.othersIn(tab));
     // (Found gone at one look, it is gone at the next: removing again removes nothing.)
     let removed = null;
     return leftLooks(cx, () => {

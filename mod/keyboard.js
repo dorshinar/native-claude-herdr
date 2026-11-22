@@ -117,6 +117,11 @@ export class Keyboard {
     OPEN.delete(this);
   }
 
+  // How many other open panes of the mod go by that tab (main.js `leaves`).
+  othersIn(tab) {
+    return [...OPEN].filter(other => other !== this && other.v.p.tab === tab).length;
+  }
+
   // A text field of the pane, when it is made: from here on it says when the keyboard is
   // in it. `place`: 'box' for the text box, 'field' for any other. `drawn()`: whether it
   // is on screen now. `took(cx)`, `lost(cx)`: what else happens when it gets and loses
@@ -248,6 +253,15 @@ export class Keyboard {
   // the pane it names as focused a moment later is this one. (A pane is told its own name
   // no other way, and two native panes in one tab are told apart by nothing else.) Not
   // when another pane of the mod was pressed meanwhile.
+  // Nor a name that another open pane of this pane's conversation knows itself by: the
+  // focus moved within that moment (a jump to the other pane's agent, a key of the
+  // app's), and one of the two names is wrong, with nothing to say which. Neither is
+  // kept: this pane stays as it was, the other forgets, and the next press in either
+  // names it. (Two panes of one conversation are told apart by their names alone:
+  // with one name both copies went by the other pane, shared its stand-in or took each
+  // other's, and its kept files were judged by the wrong pane's place in the app's
+  // list, main.js `leaves`. Another conversation's pane keeps its name: the layout
+  // tells those apart, agent.js `disowns`.)
   pressed(cx) {
     pressedIn = this;
     this.text = false;
@@ -255,8 +269,13 @@ export class Keyboard {
     cx.timer.after(120, cx => {
       const at = focused();
       if (pressedIn !== this || !at?.pane) return;
-      if (panes().some(x => x.pane === at.pane && x.mod === MOD))
-        this.paneId = at.pane;
+      if (panes().some(x => x.pane === at.pane && x.mod === MOD)) {
+        const twin = [...OPEN].find(
+          other => other !== this && other.paneId === at.pane && other.v.slot === this.v.slot
+        );
+        if (twin) twin.paneId = null;
+        else this.paneId = at.pane;
+      }
       // The press left the keyboard in none of the pane's places: on a text (`onText`).
       // (Drawn again: a card that waits says by it which key brings the keyboard.)
       if (this.place() === null && this.named()) {

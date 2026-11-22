@@ -647,7 +647,8 @@ export class Agent {
   // pane (yet), false where it has one that is not this copy's to take. It is this
   // copy's whoever holds it: a
   // copy that came by it without knowing its own name lets go and finds another (two
-  // that both know it by a press are two windows on one pane, and share it).
+  // that both know it by name share it; a press leaves no two open panes of one
+  // conversation with one name: keyboard.js `pressed`).
   async findOwn(name, match, tab = null) {
     const machine = machineOf(name);
     const doc = await this.core('doc.get', { name: DOC, on: machine });

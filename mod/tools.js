@@ -2,7 +2,7 @@
 // Pure: the view turns these descriptions into elements.
 import { duration, endTrimmed, oneLine, plural, shortPath, span, stripAnsi, tokens } from './format.js';
 // (rowparts.js reads this file too: neither uses the other's names before both are read.)
-import { workflowCounts } from './rowparts.js';
+import { runNamed, workflowCounts } from './rowparts.js';
 
 // The objects of what should be a list of them (a tool's input is drawn half typed).
 const objects = value => (Array.isArray(value) ? value.filter(x => x && typeof x === 'object') : []);
@@ -1351,6 +1351,10 @@ function describeCall(row, cwd, home) {
         counts: task?.counts ?? null,
         error: ended ? (task.error ?? '') : '',
         taskId: task?.id ?? s?.taskId ?? null,
+        // The run's own id ("wf_…": the call's answer has it, and a run read back says
+        // it): its file and its agents' files are named by it. Not the `run_id` of the
+        // task's events, which is the task's. A plain name or none.
+        runId: runNamed(s?.runId) || runNamed(task?.runId),
         running,
         text,
       };

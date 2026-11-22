@@ -1739,6 +1739,9 @@ function system(state, d, at) {
         parent: d.parent_task_id ?? null,
         prompt: d.prompt ?? null,
         workflowName: d.workflow_name ?? null,
+        // (A workflow read back: its run's own id, the daemon's word. bridge.py
+        // `replay_workflows`; the `run_id` of a live task's events is another id.)
+        runId: typeof d.workflow_run === 'string' ? d.workflow_run : null,
       });
       return;
     case 'task_progress':

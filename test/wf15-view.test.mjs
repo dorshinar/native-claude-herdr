@@ -347,6 +347,7 @@ test('a run under way: its line, the line under it, each phase and each agent', 
     what: '',
     bad: false,
     result: '{"bugs":2}',
+    agent: 'a1',
   });
   assert.deepEqual(line('read ui'), {
     index: 2,
@@ -360,6 +361,7 @@ test('a run under way: its line, the line under it, each phase and each agent', 
     what: 'now: Grep(useEffect)',
     bad: false,
     result: '',
+    agent: 'a2',
   });
   assert.deepEqual(
     [line('read db').right, line('read db').tone, line('read db').facts],

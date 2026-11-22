@@ -1,6 +1,8 @@
 """Pass 13, the daemon: a folder added to a Claude Code that reads nothing holds no
 lock that whatever ends it waits for; nothing is served or written through a slot whose
-folder is a link.
+folder is a link, nor through a link under a name in a slot; the rule that denies the
+state folder, held against Claude Code's own matcher; a command and a message read back
+under the number each was sent under.
 
 python3 -B -m unittest discover -s test -p 'test_daemon24.py'
 """

@@ -2989,6 +2989,8 @@ NO_LINK = NOT_SERVED % ("%s", "a symlink")
 NO_SECOND = NOT_SERVED % ("%s", "a second name of another file")
 NO_PIPE = NOT_SERVED % ("%s", "a pipe")
 NO_FOLDER = NOT_SERVED % ("%s", "a folder")
+# (Of the cache nothing is served: it is where the helper keeps what it worked out.)
+NO_CACHE = "%s is a symlink, and my-claude keeps nothing through one: remove it"
 NO_FILE = "%s is not a file, and my-claude serves nothing through it: remove it"
 
 
@@ -3885,7 +3887,7 @@ def cmd_notes(args):
         try:
             # (Nothing is fetched that could not be kept: the notes are read from the copy.)
             if not mine:
-                raise OSError(NO_LINK % linked("cache"))
+                raise OSError(NO_CACHE % linked("cache"))
             import urllib.request
             with urllib.request.urlopen(urllib.request.Request(NOTES_URL, headers={"User-Agent": "my-claude"}), timeout=15) as res:
                 body = res.read(4 * 1024 * 1024)

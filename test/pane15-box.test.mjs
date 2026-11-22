@@ -116,9 +116,13 @@ test('15H2: a "!" line with a file attached under a card runs nothing and answer
   assert.equal(c.files.length, 1);
   assert.equal(v.session.state.asks[0]?.id, ask.id);
   assert.match(
-    c.error,
+    String(v.error),
     /^Not sent: a "!" line with a file attached is no shell command/
   );
+  // 15W1: the line stands for as long as it is so: the file taken off, it goes.
+  c.detach(c.files[0].id, cx);
+  v.changed(cx);
+  assert.equal(v.error ?? null, null, 'the file is off: nothing to say');
 });
 
 for (const how of ['Esc in the box', 'a click on its "no"'])

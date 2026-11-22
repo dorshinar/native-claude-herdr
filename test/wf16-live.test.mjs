@@ -413,7 +413,7 @@ test('the real run under way, at its first list of agents: one at work, one that
   const { d, parts } = shown(state);
   assert.deepEqual(line(d), [
     'probe · Tiny test workflow with read and sum phases',
-    '0/2 agents · running',
+    '0/2 agents done · running',
     'phase 1 of 2',
     1795346550818,
     true,
@@ -463,7 +463,7 @@ test('the real run in its second phase: two answered, the third at work, the tot
   const state = fed(upTo(AT.second));
   const { d, parts } = shown(state);
   assert.deepEqual(line(d).slice(1), [
-    '2/3 agents · running',
+    '2/3 agents done · running',
     'phase 2 of 2 · 26k tokens · 1 tool use',
     1795346550818,
     true,
@@ -519,7 +519,7 @@ test('the real run at its end, as the old daemon logged it: no Result', () => {
   // (The defect the real run showed: kept, so that the next two tests say what changed.)
   const { d, parts } = shown(fed(LINES));
   assert.deepEqual(line(d).slice(1), [
-    '3/3 agents · finished',
+    '3/3 agents done · finished',
     '39k tokens · 1 tool use · 49s',
     null,
     false,
@@ -537,7 +537,7 @@ test('the real run at its end: what it returned shows with the news of the end',
   const state = fed(live({ returned }));
   const { d, parts } = shown(state);
   assert.deepEqual(line(d).slice(1), [
-    '3/3 agents · finished',
+    '3/3 agents done · finished',
     '39k tokens · 1 tool use · 49s',
     null,
     false,

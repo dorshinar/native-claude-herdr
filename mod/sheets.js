@@ -274,9 +274,19 @@ const taskLive = (v, id) => ownBackground(v.session.state).some(b => b.task_id =
 // (`held`: an agent of a paused run, which stands as it stood).
 // (Nor does a run that waits for the usage limit, nor an agent of it: "waiting" there.
 // workflow.js `taskWaits`; `waits`: an agent of such a run.)
+// (Nor one that has not begun: an agent of a workflow that waits for a free place has
+// no start to count from, and "running 0ms" stood in its line for as long as it waited.)
 const waitingFor = task => Boolean(task.waits || taskWaits(task));
 const ticking = task =>
-  Boolean(task.live || task.running) && !task.held && !taskPaused(task.status) && !waitingFor(task);
+  Boolean(task.live || task.running) &&
+  Boolean(task.startedAt) &&
+  !task.held &&
+  !taskPaused(task.status) &&
+  !waitingFor(task);
+// What stands in the clock's place for an entry that goes on and counts no time: why
+// not, or its own word (`word`: an agent of a workflow, by its state: "queued").
+const standing = task =>
+  task.held || taskPaused(task.status) ? 'paused' : waitingFor(task) ? 'waiting' : (task.word ?? 'running');
 
 // One agent of a workflow, as an entry: the one that was opened from the run's row
 // (`kept.flow`: { task, agent }, said as the sheet opens). It opens to its steps as an
@@ -693,7 +703,7 @@ function taskHead(v, t, task, index, open) {
             .flex_none()
             .text_size(SIZE.tiny)
             .text_color(going ? t.dim : tone)
-            .child(going ? (task.held || taskPaused(task.status) ? 'paused' : 'waiting') : state)
+            .child(going ? standing(task) : state)
     )
     .child(
       textButton(

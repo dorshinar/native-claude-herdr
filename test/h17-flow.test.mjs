@@ -19,16 +19,17 @@ import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
 import { holdClock, logged, realPane } from './stubs/pane.mjs';
-import { elements, texts, theme } from './stubs/tree.mjs';
+import { click, elements, texts, theme } from './stubs/tree.mjs';
 
-const clock = holdClock();
+// (A moment after the recorded run's 465th line: its clocks count from their own starts.)
+const clock = holdClock(1_795_346_560_000);
 
 await import('../mod/main.js');
 const { sheetTick, sheetView } = await import('../mod/sheet.js');
 const { apply, createState } = await import('../mod/store.js');
 const { describe } = await import('../mod/tools.js');
 const { bodyParts, ids } = await import('../mod/rowparts.js');
-const { resetsIn, taskWaits, waitSays } = await import('../mod/workflow.js');
+const { flowAgent, resetsIn, taskWaits, waitSays } = await import('../mod/workflow.js');
 const { toolRow } = await import('../mod/transcript.js');
 
 const NOW = clock.now;
@@ -386,4 +387,124 @@ test('17W1 drawn: held for a login: the row says so, with no time; "Background w
   assert.deepEqual(w.clocks(), []);
   assert.equal(w.sheet().filter(text => text === 'waiting').length, 1);
   w.v.session.close();
+});
+
+// -- 17W2 -----------------------------------------------------------------------------------------
+
+// The row Claude Code puts in a waiting agent's place while the run waits for the usage
+// limit (2.1.328): whole, with no `agentId`, no `startedAt`, no `attempt`.
+const WAITING_ROW = {
+  type: 'workflow_agent',
+  index: 2,
+  label: 'ag2',
+  phaseIndex: 1,
+  phaseTitle: 'Read',
+  model: 'claude-haiku-4-5',
+  queuedAt: NOW,
+  tokens: 1200,
+  toolCalls: 1,
+  promptPreview: 'Read the file',
+  promptFramed: true,
+  lastProgressAt: NOW,
+  state: 'start',
+};
+
+test('17W2: the row Claude Code writes for an agent while the run waits: "queued" on the run\'s row, no clock, nothing to open', () => {
+  const run = running();
+  run.progress({
+    usage_limit_wait: { resets_at: SECONDS + HOUR },
+    summary: LIMIT,
+    workflow_progress: [{ type: 'workflow_phase', index: 1, title: 'Read' }, AGENTS[0], WAITING_ROW, AGENTS[2]],
+  });
+  const line = agents(run.row()).find(a => a.index === 2);
+  assert.deepEqual([line.state, line.right, line.since, line.agent], ['queued', 'queued', null, '']);
+  // (It has no id: "Background work" has no entry for it by the id it had. 17Q1.)
+  assert.equal(flowAgent(run.task(), 'wf_1', 'a2'), null);
+  // An agent that waits for a place and has its id (it began once: a retry): it goes
+  // on, has no start, and its word is "queued".
+  run.progress({
+    workflow_progress: [
+      { type: 'workflow_phase', index: 1, title: 'Read' },
+      AGENTS[0],
+      { ...WAITING_ROW, agentId: 'a2', attempt: 2 },
+      AGENTS[2],
+    ],
+  });
+  const entry = flowAgent(run.task(), 'wf_1', 'a2');
+  assert.deepEqual([entry.state, entry.running, entry.startedAt], ['queued', true, null]);
+});
+
+test('17W2 drawn: an opened agent that waits for a place again: "queued" where its clock stood, never "running 0ms"', async () => {
+  farSide({ bridge: { steps: () => ({ ok: true, steps: [], said: null, live: true }) } });
+  const { v, cx } = await realPane();
+  const state = createState();
+  for (const line of LINES) if (line.s <= AT_WORK) apply(state, line);
+  state.session.id ??= 'a-conversation';
+  v.session.state = state;
+  const row = () => v.session.state.tools.get(TOOL);
+  const name = ids.tool(v.key, row());
+  v.open.set(name, true);
+  // read-b, at work, opened from the run's row.
+  click(toolRow(v, row(), 0), `${name}-wf-2`, cx);
+  await cx.settle();
+  const sheet = () => texts(sheetView(v, theme));
+  const tick = async () => {
+    sheetTick(v, cx);
+    await cx.settle();
+  };
+  await tick();
+  const task = v.session.state.tasks.get(TASK);
+  const b = task.workflow.find(a => a.label === 'read-b');
+  assert.ok(b.startedAt && b.agentId, 'it began');
+  // Its clock in its line and in the sheet's head, beside the run's.
+  assert.equal(sheet().filter(text => /^running \d/.test(text)).length, 3);
+  assert.equal(sheet().includes('queued'), false);
+
+  // It is started again and waits for a place: the wire's row has no start.
+  logged(v, cx, 'c', {
+    type: 'system',
+    subtype: 'task_progress',
+    task_id: TASK,
+    tool_use_id: TOOL,
+    workflow_progress: task.workflow.map(a =>
+      a === b
+        ? { ...WAITING_ROW, index: b.index, label: b.label, agentId: b.agentId, attempt: 2, lastAttemptReason: 'throttled' }
+        : a
+    ),
+  });
+  await tick();
+  assert.equal(sheet().filter(text => text === 'queued').length, 1, JSON.stringify(sheet().slice(0, 16)));
+  assert.deepEqual(
+    sheet().filter(text => /^running \d/.test(text)).length,
+    1,
+    'the run counts on; the agent has no clock, in its line or in the head'
+  );
+  assert.equal(sheet().includes('running 0ms'), false);
+  assert.deepEqual([...v.kept.tasks.clocks.keys()], [`list:${TASK}`]);
+  for (let i = 0; i < 3; i += 1) {
+    cx.elapse(1000);
+    await tick();
+  }
+  assert.equal(sheet().filter(text => text === 'queued').length, 1);
+  v.session.close();
+});
+
+test('17W2 drawn: a task Claude Code lists before it said when it began: "running", no clock at 0ms', async () => {
+  farSide();
+  const { v, cx } = await realPane();
+  logged(v, cx, 'c', {
+    type: 'system',
+    subtype: 'background_tasks_changed',
+    tasks: [{ task_id: 'tb', task_type: 'local_bash', description: 'sleep 90' }],
+  });
+  assert.equal(v.session.state.tasks.get('tb')?.startedAt ?? null, null);
+  await v.runLocal('tasks', '', cx);
+  await cx.settle();
+  sheetTick(v, cx);
+  await cx.settle();
+  const sheet = texts(sheetView(v, theme));
+  assert.ok(sheet.includes('sleep 90'), JSON.stringify(sheet.slice(0, 12)));
+  assert.equal(sheet.filter(text => /^running \d/.test(text)).length, 0);
+  assert.equal(sheet.filter(text => text === 'running').length, 1);
+  v.session.close();
 });

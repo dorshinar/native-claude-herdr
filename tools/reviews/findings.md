@@ -2891,3 +2891,5 @@ Without effect: m03 m54 m59 c03 c28 c62 c88 t09 t49 s01 s09 s11 p15 g05 g09 i01;
 - Left as is: `standsFor` takes any `p` + 12-hex stand-in in the tab, so a fallback pane in a tab with no record may adopt a replaced pane's conversation; `standForAbsent` could catch the 100 ms copy in a rare race. Not seen live: a `run` that fails, the app's start with a leftover `new` pane, two fast presses, a held key, his own keys (keys.json is his: the two rows are in MORNING.md).
 - Seen beside it: with two native panes in one tab, after a reload both boxes look focused (older: a second native pane by props was always possible).
 
+# Pass 17 (2026-11-22; over pass 16's fixes and FB5; the brief: `tools/reviews/pass17.md`; main at cefbf46 and after: node 3487, python 1195, lint 0)
+

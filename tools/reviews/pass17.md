@@ -88,9 +88,12 @@
     `mod/agent.js` `say` (news kept from Herdr by the app's word, not by a frame),
     `raiseHeld`, `unwanted` in `attach`, `retireAgain`; `mod/agentswitch.js` `ending`,
     `endsAgain` (a stand-in's end that did not land is asked again).
-  - **a pane by a split key** ("From Dor: FB5", "Left by split16" when it is there):
-    a copy with `props.new` finds its own pane and replaces itself by one with a slot
-    of its own (`mod/newpane.js` or `mod/main.js` `init` / `identity`).
+  - **a pane by a split key** ("From Dor: FB5", "Left by split16"): NEW FILE
+    `mod/newpane.js` (`whichIsMine`, `findSelf`, `comesFrom`, `Newcomer`: a copy with
+    `props.new` finds its own pane, makes a pane with a slot of its own beside it,
+    trades places with it and closes itself), `mod/main.js` `init` / `identity`
+    (`madeUp`) / one line in `render`, `mod/keyboard.js` `openViews()`. Seen live once,
+    by a command; two native panes in one tab are now an ordinary state.
   - **tests** ("Left by tests15", 15T1 to 15T10; each fixer's new files: `wf17-*`,
     `q16-*`, `t16-*`, `r16-*`, `d16-*`, `a16-*`, `split16-*`, `test_wf17.py`,
     `test_q16.py`, `test_d16.py`, `test_rows16.py`).
@@ -107,7 +110,7 @@
   own under `/tmp` (`$TMPDIR` is unset: name the folder). Never write under
   `~/.local/state/my-claude`: the person's live panes run the helper from there (8S1).
   Start, use and end a daemon of your own within ONE command. The whole suite is green
-  (node NODE_COUNT, python PY_COUNT; python takes two to four minutes alone: bound it
+  (node 3487, python 1195; python takes two to four minutes alone: bound it
   with `timeout 540`; its own limit is 480 s): a test that fails is a finding.
 - A test that passes or fails by a few microseconds tells nothing by its count of reruns:
   `test_link11.py`'s "a log that starts over" failed seven runs of eight and passed

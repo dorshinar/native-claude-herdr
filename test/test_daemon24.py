@@ -4,6 +4,7 @@ folder is a link.
 
 python3 -B -m unittest discover -s test -p 'test_daemon24.py'
 """
+import base64
 import errno
 import io
 import json
@@ -383,6 +384,152 @@ class NothingGoesThroughASlotThatIsALink(unittest.TestCase):
             self.assertEqual(bridge.tidied("slots", "d24-linked")[1], [])
             self.assertEqual(bridge.NO_LINK % bridge.linked("slots", "d24-linked"), why)
             self.assertEqual(bridge.no_link("d24-linked"), why)
+
+
+class NoLinkUnderANameInASlot(unittest.TestCase):
+    """13S1: the rule stopped at the slot's folder. A link under a name in a slot's own
+    folder was followed: the file `events.jsonl` named was emptied at every daemon's
+    start, written with the log and taken to 0600; `pid` and a tail's `seen` likewise;
+    `lock`, a cursor, `bridge.log` and the pictures' folder were written through."""
+
+    # The names a daemon opens to write, and a reader's two.
+    DAEMONS = ("lock", "pid", "events.jsonl", "events.jsonl.again", "bridge.log", "blobs")
+    READERS = ("seen", "cursor-abc")
+
+    def slot_with(self, name, look=True):
+        """A slot of its own folder, with a link under one name in it to a file of his
+        outside the state folder (a folder, for `blobs`): his folder, how it stands,
+        and the link. `look`: the daemon's look before it starts sees the link."""
+        state = tempfile.mkdtemp(prefix="mc-d24-state-")
+        his = tempfile.mkdtemp(prefix="mc-d24-his-")
+        os.chmod(his, 0o755)
+        folder = os.path.join(state, "slots", "d24-own")
+        os.makedirs(folder)
+        target = os.path.join(his, "his")
+        if name == "blobs":
+            os.mkdir(target, 0o755)
+        else:
+            with open(target, "w") as f:
+                f.write("his words\n")
+            os.chmod(target, 0o644)
+        link = os.path.join(folder, name)
+        os.symlink(target, link)
+        patches = [mock.patch.object(bridge, "STATE", state), mock.patch.object(tb.tail, "STATE", state),
+                   mock.patch.object(bridge.os, "fork", side_effect=AssertionError("a daemon was to be started"))]
+        if not look:
+            patches.append(mock.patch.object(bridge, "no_link", lambda slot: None))
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        return his, as_it_is(his), link
+
+    def daemon(self):
+        d = bridge.Daemon("d24-own", {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")})
+        tb.MADE.append(d)
+        return d
+
+    def tail(self, *argv):
+        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        with mock.patch.object(sys, "stdout", out):
+            tb.tail.fast_tail(list(argv))
+            out.flush()
+        return json.loads(out.buffer.getvalue().split(b"\n")[0])
+
+    def test_ensure_says_why_and_no_daemon_starts(self):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        for name in self.DAEMONS + self.READERS[:1]:
+            with self.subTest(name=name):
+                his, was, link = self.slot_with(name)
+                for args in ({"cwd": cwd}, {"cwd": cwd, "spawn": True}):
+                    self.assertEqual(tb.said(bridge.cmd_ensure, "d24-own", args), {"error": bridge.NO_LINK % link})
+                with self.assertRaises(SystemExit) as refused:
+                    self.daemon()
+                self.assertEqual(str(refused.exception), bridge.NO_LINK % link)
+                self.assertFalse(bridge.slot_locked("d24-own"))
+                self.assertEqual(as_it_is(his), was)
+
+    def test_a_link_put_there_after_the_look_is_not_opened_either(self):
+        """(The look is for the reason, said before anything is made. What keeps to
+        the name is the opening itself.)"""
+        for name in ("lock", "events.jsonl"):
+            with self.subTest(name=name):
+                his, was, link = self.slot_with(name, look=False)
+                with self.assertRaises(SystemExit) as refused:
+                    self.daemon()
+                self.assertEqual(str(refused.exception), bridge.NO_LINK % link)
+                self.assertEqual(as_it_is(his), was)
+        his, was, link = self.slot_with("pid", look=False)
+        d = self.daemon()
+        d.stopping = True  # (a daemon that does run here starts nothing, and is over at once)
+        with self.assertRaises(SystemExit) as refused:
+            d.run()
+        self.assertEqual((str(refused.exception), as_it_is(his)), (bridge.NO_LINK % link, was))
+
+    def test_a_log_that_starts_over(self):
+        his, was, link = self.slot_with("events.jsonl.again", look=False)
+        d = self.daemon()
+        self.assertFalse(d.log.again([], d.log.seq))
+        self.assertEqual((as_it_is(his), os.path.lexists(link)), (was, False), "the link goes, and what it names stays")
+        self.assertTrue(d.log.again([], d.log.seq))
+
+    def test_a_picture_is_not_kept_through_one(self):
+        his, was, link = self.slot_with("blobs", look=False)
+        self.assertIsNone(bridge.blob_of(base64.b64encode(b"a picture").decode(), "image/png", link))
+        self.assertEqual(as_it_is(his), was)
+
+    def test_a_reader_marks_nothing_through_one(self):
+        for name in self.READERS:
+            with self.subTest(name=name):
+                his, was, _ = self.slot_with(name)
+                self.assertEqual(self.tail("d24-own", "0", "--client", "abc")["alive"], False)
+                self.assertEqual(as_it_is(his), was)
+
+    def test_asking_after_the_lock(self):
+        his, was, _ = self.slot_with("lock")
+        self.assertFalse(bridge.slot_locked("d24-own"))
+        self.assertEqual(as_it_is(his), was)
+
+    def test_the_slots_own_files_are_the_persons_alone_and_written_as_ever(self):
+        state = tempfile.mkdtemp(prefix="mc-d24-state-")
+        for patch in (mock.patch.object(bridge, "STATE", state), mock.patch.object(tb.tail, "STATE", state)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        d = self.daemon()
+        d.note("error", text="a line")
+        self.tail("d24-own", "0", "--client", "abc")
+        self.tail("d24-own", "0", "--client", "abc")
+        folder = os.path.join(state, "slots", "d24-own")
+        modes = {name: stat.S_IMODE(os.stat(os.path.join(folder, name)).st_mode) for name in ("lock", "events.jsonl", "seen", "cursor-abc")}
+        self.assertEqual(set(modes.values()), {0o600}, modes)
+        self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o700)
+        with open(os.path.join(folder, "cursor-abc")) as f:
+            self.assertEqual(int(f.read()), os.path.getsize(os.path.join(folder, "events.jsonl")))
+
+
+class ALinkPutInTheSlotsPlaceAfterTheLook(unittest.TestCase):
+    def test_the_folder_it_names_is_not_taken_to_0700_and_no_daemon_starts(self):
+        """13S2: the daemon looked, made the folder and then took it to 0700 by its
+        name: a link put there in between was followed."""
+        state = tempfile.mkdtemp(prefix="mc-d24-state-")
+        his = tempfile.mkdtemp(prefix="mc-d24-his-")
+        os.chmod(his, 0o755)
+        os.makedirs(os.path.join(state, "slots"))
+        link = os.path.join(state, "slots", "d24-late")
+        os.symlink(his, link)
+        was = as_it_is(his)
+        no_link, looks = bridge.no_link, []
+
+        def late(slot):
+            looks.append(slot)
+            return None if len(looks) == 1 else no_link(slot)
+        made = []
+        with mock.patch.object(bridge, "STATE", state), mock.patch.object(bridge, "no_link", late):
+            try:
+                with self.assertRaises(SystemExit) as refused:
+                    made.append(bridge.Daemon("d24-late", {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")}))
+            finally:
+                tb.MADE.extend(made)
+        self.assertEqual((str(refused.exception), as_it_is(his)), (bridge.NO_LINK % link, was))
 
 
 if __name__ == "__main__":

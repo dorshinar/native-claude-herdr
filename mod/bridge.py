@@ -132,6 +132,28 @@ def opened_new(path):
     return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600), "w", encoding="utf-8")
 
 
+class Linked(OSError):
+    """A file of a slot's own could not be opened: a link stands under its name."""
+
+
+def opened_own(path, how, buffering=-1):
+    """A file of a slot's own (its lock, its log, its pid), opened to be written under
+    its name, for the person alone to read, and never through a link in its place
+    (`how` as `open` takes it: "w", "a", "wb"…). Opened by `open`, a link there was
+    followed: the file `events.jsonl` named was emptied at every daemon's start,
+    written with the log and taken to 0600 (linked to a shell's rc file: Claude's
+    words in a file that is sourced); `pid` likewise; the lock and the helper's log
+    were written through. Linked says so, in the words of the one rule (see no_link);
+    tail.py opens its two files the same way."""
+    flags = (os.O_RDWR if "+" in how else os.O_WRONLY) | os.O_CREAT | (os.O_APPEND if "a" in how else os.O_TRUNC)
+    try:
+        return os.fdopen(os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o600), how, buffering)
+    except OSError:
+        if os.path.islink(path):
+            raise Linked(NO_LINK % path) from None
+        raise
+
+
 def write_json(path, value):
     # A name of its own for each writer: two threads of a daemon save its state at the
     # same moment, and with one name between them the file came out as both.
@@ -658,8 +680,11 @@ def blob_of(data, media_type, blobs):
             raw = base64.b64decode(data)
             if not raw:
                 return None
+            # (Not through a link in the folder's place, or under the picture's name.)
+            if os.path.islink(blobs):
+                return None
             os.makedirs(blobs, exist_ok=True)
-            with open(path, "wb") as f:
+            with opened_own(path, "wb") as f:
                 f.write(raw)
         return path
     except Exception:
@@ -2437,20 +2462,27 @@ def linked(*parts):
     return None
 
 
-# What is said of a slot whose folder is a link, or stands under a `slots` that is one.
+# What is said of a slot whose folder is a link, or stands under a `slots` that is one,
+# and of a link under one of the names in a slot's folder.
 NO_LINK = "%s is a link, and nothing is served through one"
+# The names in a slot's folder that are opened to be written (the rest is put in its
+# place whole, a link there with it: see opened_new, write_json). `seen` is a reader's.
+OPENED = ("lock", "pid", "events.jsonl", "events.jsonl.again", "bridge.log", "blobs", "seen")
 
 
 def no_link(slot):
     """Why nothing is served or written for a slot: its folder, or `slots` itself, is a
-    link (see linked), and the folder it names is the person's, whatever stands in it.
-    None for any other slot. A daemon took that folder to 0700 and wrote its lock, its
-    log and its socket there; then the daemon alone refused, in a line on a
-    terminal's stderr, while `ensure` answered a start at every try, and the lock, a
-    tail's mark, `ensure --spawn`'s log and `handed` were still written through the
-    link. So everyone asks here: cmd_ensure, Daemon, slot_locked, cmd_handed, and
-    tail.py by the same two looks (it imports nothing of this file)."""
-    link = linked("slots", slot)
+    link (see linked), and the folder it names is the person's, whatever stands in it;
+    or a link stands under one of the names a daemon opens in it (OPENED). None for
+    any other slot. A daemon took that folder to 0700 and wrote its lock, its log and
+    its socket there; then the daemon alone refused, in a line on a terminal's
+    stderr, while `ensure` answered a start at every try, and the lock, a tail's
+    mark, `ensure --spawn`'s log and `handed` were still written through the link.
+    So `ensure` asks here, and says it to the pane, and the daemon before it makes
+    anything; slot_locked, cmd_handed and tail.py ask after the folder alone, by
+    `linked` (tail.py by the same two looks: it imports nothing of this file). And
+    what is opened in a slot keeps to its name whoever looked (see opened_own)."""
+    link = linked("slots", slot) or next((link for link in (linked("slots", slot, name) for name in OPENED) if link), None)
     return NO_LINK % link if link else None
 
 
@@ -3623,12 +3655,12 @@ class Log:
         # number tells a reader that holds an offset into the old log.
         try:
             self.next_gen()
-            self.f = open(path, "wb", buffering=0)
+            self.f = opened_own(path, "wb", 0)
         except OSError:
-            self.f = open(path, "ab", buffering=0)
+            self.f = opened_own(path, "ab", 0)
             self.f.write(b"\n")
         try:
-            os.chmod(path, 0o600)
+            os.fchmod(self.f.fileno(), 0o600)  # (the file that was opened, whatever its name names by now)
         except OSError:
             pass
         self.size = self.f.tell()
@@ -3784,8 +3816,8 @@ class Log:
             new = self.path + ".again"
             f = None
             try:
-                f = open(new, "wb", buffering=0)
-                os.chmod(new, 0o600)
+                f = opened_own(new, "wb", 0)
+                os.fchmod(f.fileno(), 0o600)
                 raw = b"".join(line.replace(b'{"s":0,', b'{"s":%d,' % (since + n), 1) + b"\n" for n, line in enumerate(lines, 1))
                 for _took in in_parts(f, raw):
                     pass
@@ -4175,14 +4207,16 @@ class Daemon:
         private_folder(os.path.join(STATE, "cache"))
         # (No daemon for a slot whose folder is a link, or under a `slots` that is one:
         # the folder it names would be taken to 0700, and the log, the state file and
-        # the socket written into it. `ensure` has said so to the pane: see no_link.)
+        # the socket written into it. `ensure` has said so to the pane: see no_link.
+        # Looked at again once the folder is made, and that one made the person's own
+        # as `uploads` is, not by its name: a link put there meanwhile was followed.)
+        if not no_link(slot):
+            private_folder(self.dir)
         if no_link(slot):
             raise SystemExit(no_link(slot))
-        os.makedirs(self.dir, exist_ok=True)
-        os.chmod(self.dir, 0o700)
         # One daemon per slot: a second one (two panes starting it at once) leaves before
         # it touches the log or the socket of the first.
-        self.lock = open(os.path.join(self.dir, "lock"), "a")
+        self.lock = self.own(opened_own, os.path.join(self.dir, "lock"), "a")
         # Tried for a second: a reader that asks whether the slot is held (every tail
         # does, see slot_locked) holds the lock itself for the moment it takes to ask.
         deadline = time.time() + LOCK_WAIT_S
@@ -4198,7 +4232,7 @@ class Daemon:
         # ended, the notes no file has), as the daemon before this one's log has it: read
         # before that starts over (see each_in).
         self.each = each_in(os.path.join(self.dir, "events.jsonl"))
-        self.log = Log(os.path.join(self.dir, "events.jsonl"), os.path.join(self.dir, "blobs"))
+        self.log = self.own(Log, os.path.join(self.dir, "events.jsonl"), os.path.join(self.dir, "blobs"))
         self.log.still = self.still_owed
         self.log_tried = 0.0  # when a log short of lines was last tried to be started over (see tend_log)
         # What the daemon before this one says it left: looked at once, at the first start.
@@ -4274,6 +4308,16 @@ class Daemon:
         # (self.each, above: how each turn ended and the notes no file has, as (the
         # message it came after, the line, when).)
         self.fresh_process()
+
+    @staticmethod
+    def own(opened, *how):
+        """One of the slot's own files, opened as the daemon starts; where a link stands
+        under its name the daemon ends, and says why (a link put there since the look
+        of no_link: said as that one says it, and no traceback)."""
+        try:
+            return opened(*how)
+        except Linked as e:
+            raise SystemExit(str(e)) from None
 
     def fresh_process(self):
         """What the daemon knows of one Claude Code process, as it stands before that
@@ -6994,7 +7038,7 @@ class Daemon:
         os.chmod(sock_path, 0o600)
         server.listen(16)
         server.settimeout(1.0)
-        with open(os.path.join(self.dir, "pid"), "w") as f:
+        with self.own(opened_own, os.path.join(self.dir, "pid"), "w") as f:
             f.write(str(os.getpid()))
         for name in os.listdir(self.dir):
             if name.startswith("cursor-"):
@@ -7227,11 +7271,12 @@ def slot_locked(slot):
     """Whether a daemon holds the slot: it keeps a lock on it for its whole life. Asked
     with a shared lock (as tail.py asks), so that two who ask at once do not take each
     other for a daemon. None holds a slot whose folder is a link (see no_link), and
-    the asking makes no lock file in the folder it names."""
-    if no_link(slot):
+    the asking makes no lock file in the folder it names, nor through a link under
+    the lock's own name."""
+    if linked("slots", slot):
         return False
     try:
-        with open(os.path.join(slot_dir(slot), "lock"), "a") as f:
+        with opened_own(os.path.join(slot_dir(slot), "lock"), "a") as f:
             try:
                 fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
                 fcntl.flock(f, fcntl.LOCK_UN)
@@ -7296,7 +7341,7 @@ def cmd_handed(slot):
     ending still holds the slot and writes that file last: waited for briefly, and when
     it takes longer the answer says `busy`, so that the pane can ask again."""
     path = os.path.join(slot_dir(slot), "meta.json")
-    if no_link(slot):
+    if linked("slots", slot):
         # (No state file of my-claude's: what stands under its name there is not written again.)
         print(json.dumps({"ok": False}))
         return
@@ -7716,7 +7761,7 @@ def cmd_ensure(slot, args):
         os.setsid()
         if os.fork() != 0:
             os._exit(0)
-        log = os.open(os.path.join(d, "bridge.log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        log = os.open(os.path.join(d, "bridge.log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0), 0o600)
         null = os.open(os.devnull, os.O_RDONLY)
         os.dup2(null, 0)
         os.dup2(log, 1)

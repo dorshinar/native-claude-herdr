@@ -304,9 +304,12 @@ def fast_tail(argv):
     first = min(int(opts.get("max") or MAX_SNAPSHOT), MAX_SNAPSHOT)
     client = opts.get("client")
     deadline = time.time() + wait
+    # (Its mark and its cursor, each under its own name and through no link there:
+    # opened as bridge.py opens a slot's files, `opened_own`. A link under `seen` had
+    # the file it names emptied at every read.)
+    own = os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
     try:
-        with open(os.path.join(d, "seen"), "w"):
-            pass
+        os.close(os.open(os.path.join(d, "seen"), os.O_WRONLY | os.O_TRUNC | own, 0o600))
     except OSError:
         pass
     flags = []
@@ -329,7 +332,7 @@ def fast_tail(argv):
         safe = "".join(c for c in str(client) if c.isalnum())[:40] or "x"
         cursor_path = os.path.join(d, "cursor-" + safe)
         try:
-            lock = open(cursor_path, "a+")
+            lock = os.fdopen(os.open(cursor_path, os.O_RDWR | os.O_APPEND | own, 0o600), "a+")
         except OSError:
             lock = None
         got = False

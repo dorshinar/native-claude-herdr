@@ -587,8 +587,9 @@ export function commandNamed(name) {
 //             seen live, "/compact" and fourteen pasted lines compacted the conversation;
 //             the same lines behind " /context" were read and answered)
 // `begins`, what the words begin as, whatever is behind them or attached: 'shell',
-// 'pane', 'claude' or null. A lone "!" is words to Enter, and begins a shell line; so does
-// "!ls" with a file. This is what to ask where more may come behind the words or a file
+// 'pane', 'claude' or null. A lone "!" is words here and begins a shell line (in the box
+// it is a shell line with no command, and Enter sends nothing: composer.js `bare`); so
+// does "!ls" with a file. This is what to ask where more may come behind the words or a file
 // go again: words put above a draft, a quote, the suggested prompt.
 // The first character decides, as the box shows it (`modeOf`): a blank before the "!" or
 // the "/" makes words.

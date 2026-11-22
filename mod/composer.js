@@ -904,6 +904,13 @@ export class Composer {
     if (at) this.setRange(at);
   }
 
+  // A shell line with no command: the mark and nothing but blanks behind it. Nothing
+  // to send (`submitText`, the send button). (By the mark, not by the text: " !" with
+  // a blank before it is words, and goes to Claude.)
+  bare() {
+    return this.bang && !this.input.value().trim();
+  }
+
   // Backspace, or Esc, in a shell line with nothing typed: a box for words again.
   // (Backspace is bound only while that holds: `render`, CONTEXTS.bang.)
   unbang(cx) {
@@ -956,7 +963,7 @@ export class Composer {
   // (Begin so as Enter reads the box, commands.js `reads` through `runsTyped`: words
   // with a blank before their "!" or their "/" went as words, and would again: shown as
   // they are. What they begin as is asked, not what Enter would do with them alone: a
-  // lone "!" is words to Enter, and above a draft it makes a shell line of the draft.)
+  // lone "!" is nothing to Enter, and above a draft it makes a shell line of the draft.)
   // (Here: words nobody knows to have been typed so, put in a box of their own: "Go
   // back", an earlier prompt. What comes back above the box's words: `withAbove`.)
   asMessage(text) {
@@ -2125,8 +2132,9 @@ export class Composer {
   // line. Enter's own answer (commands.js `reads`), of the text as the box shows it: a
   // paste folded into a token is words, whatever it begins with, and so is a text with a
   // blank before its "/" or "!" (read past the blank here, a command that sends the
-  // box's words refused " /clear", which Enter sends as words), a lone "!", and a "!"
-  // line with a file.
+  // box's words refused " /clear", which Enter sends as words), and a "!" line with a
+  // file. (A lone "!" too, to `reads`: Enter and a scripted send send nothing of it,
+  // `bare`.)
   plain() {
     // (As Enter reads it: without the blanks behind it. "/ " is "/" to Enter, which
     // takes the list's pick.)
@@ -2215,7 +2223,7 @@ export class Composer {
     }
     const files = this.files;
     // (A shell line with no command is nothing to send either: the "!" is its mark.)
-    if ((!text.trim() && !files.length) || text.trim() === '!') {
+    if ((!text.trim() && !files.length) || this.bare()) {
       this.setText(text, cx);
       return;
     }
@@ -3042,7 +3050,7 @@ export class Composer {
     // While earlier prompts are looked through, Enter picks one: nothing to send.
     // (A shell line with no command is nothing to send: `submitText`.)
     const said = this.text().trim();
-    const hasText = !this.search && said !== '!' && (Boolean(said) || this.files.length > 0);
+    const hasText = !this.search && !this.bare() && (Boolean(said) || this.files.length > 0);
 
     // (The mode in force is always among them, whatever the list of models says of it.)
     const modeRows = () =>

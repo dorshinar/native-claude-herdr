@@ -200,6 +200,27 @@ test('Enter in a shell line with nothing typed sends nothing and runs nothing: t
   );
 });
 
+test('15C1: a "!" with a blank before it is words, and goes to Claude; blanks behind the mark are still no command', async t => {
+  for (const text of [' !', '\t!', '  !  ']) {
+    const { far, cx, c } = await pane(t);
+    keys(c, text);
+    assert.equal(c.bang, false, JSON.stringify(text));
+    await send(c, cx);
+    assert.deepEqual(
+      ops(far, 'user').map(a => a.text),
+      [text.trimEnd()],
+      JSON.stringify(text)
+    );
+  }
+  for (const text of ['!', '! ', '!  \t']) {
+    const { far, cx, c } = await pane(t);
+    keys(c, text);
+    await send(c, cx);
+    assert.deepEqual(far.asked.filter(a => a.op === 'user' || a.op === 'bash'), [], JSON.stringify(text));
+    assert.equal(c.bang, true);
+  }
+});
+
 test('Esc in a shell line with nothing typed leaves it and stops nothing; with something typed it does what it did', async t => {
   const { v, cx, c } = await pane(t);
   const did = [];

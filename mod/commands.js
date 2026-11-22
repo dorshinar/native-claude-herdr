@@ -1117,6 +1117,7 @@ const SPELLED = {
   pagedown: 'PgDn',
   home: 'Home',
   end: 'End',
+  backspace: 'Backspace',
   ctrl: 'Ctrl',
   shift: 'Shift',
   cmd: 'Cmd',

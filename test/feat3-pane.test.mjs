@@ -444,11 +444,12 @@ test('quote: a paste, a selection typed over and the first key of a command end 
     box.focus();
     act();
     box.settle();
-    assert.equal(box.text, expected, how);
+    // (The box's text: a shell line's "!" is the mark beside the field, not in it.)
+    assert.equal(v.composer.text(), expected, how);
     assert.equal(v.quote.chip, null, `${how}: the offer went`);
     // And the next key is typed as it is.
     typeInBox(t, 'x');
-    assert.equal(box.text, after, how);
+    assert.equal(v.composer.text(), after, how);
   };
   // He pastes what he copied: he wants the words themselves.
   ends('a paste', () => box.replace('The second one.'), 'The second one.');
@@ -464,6 +465,8 @@ test('quote: a paste, a selection typed over and the first key of a command end 
   );
   ends('a command', () => box.replace('/'), '/');
   ends('a shell line', () => box.replace('!'), '!');
+  assert.equal(box.text, 'x', 'the field holds what is behind the mark');
+  assert.equal(v.composer.bang, true);
   // In a draft "/" is a character like any other.
   v.composer.setText('either', cx);
   offered(t);

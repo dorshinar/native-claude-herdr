@@ -306,7 +306,7 @@ herdr-app do tab.new --name claude --mod my-claude \
 | Shift+Tab | next permission mode |
 | ↑ ↓ | earlier prompts (empty box), or move in a list |
 | Tab | complete the list's pick; take the suggested prompt (empty box) |
-| / @ ! | commands and skills; files of the folder; (first character) a shell command |
+| / @ ! | commands and skills; files of the folder; (first character) a shell command: Backspace or Esc on an empty one leaves it |
 | Cmd+V or Ctrl+V, drop | attach pictures and files; a long pasted text folds |
 | 1 2 3, or ← → then Enter | answer what Claude asks |
 | Ctrl+G | the keyboard to the card of what Claude asks, and back to the box: with a draft in the box the card does not take it by itself |

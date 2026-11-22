@@ -847,7 +847,9 @@ export class Composer {
   // is taken out of it and stands as the mark beside it (`bang`, `swallow`), as in
   // Claude Code's own box; here it is the text's first character all the same, and
   // everything that reads the box goes by this (`modeOf`, commands.js `reads`, the
-  // marks, the kept draft). The field alone is read and set in four places, below.
+  // marks, the kept draft), and the cursor by `range`. The field alone is read and set
+  // here below, and where a text goes in at its cursor (`type`, `newline`, `put`, `land`,
+  // `pasted`): what that made of the text is read by `changed`.
   text() {
     return (this.bang ? '!' : '') + this.input.value();
   }
@@ -881,6 +883,18 @@ export class Composer {
     this.bang = true;
     this.input.set_value(raw.slice(1));
     if (at) this.input.set_selected_range({ start: Math.max(0, at.start - 1), end: Math.max(0, at.end - 1) });
+  }
+
+  // The other way, for a change the pane itself makes before the "!" (`put`, `land`:
+  // words that go in at the text's very start, where the field has no place while the
+  // "!" is its mark): a character of the field again, the text and the cursor in it
+  // the same. The next `changed` takes it out again where it still stands first.
+  unmark() {
+    if (!this.bang) return;
+    const at = this.range();
+    this.bang = false;
+    this.input.set_value(`!${this.input.value()}`);
+    if (at) this.setRange(at);
   }
 
   // Backspace, or Esc, in a shell line with nothing typed: a box for words again.
@@ -1402,6 +1416,8 @@ export class Composer {
     const held = this.pastesNow(next, false);
     if (held !== next) return this.place(held, cx, shifted(next, held, range.start + text.length));
     this.typed = [next, next];
+    // (Before a shell line's "!", or in its place: `unmark`.)
+    if (range.start === 0) this.unmark();
     this.setRange(range);
     this.input.replace(text);
     this.changed(cx);
@@ -2047,19 +2063,22 @@ export class Composer {
   // that is where the cursor is (or what is selected). Else the text goes in there and
   // the cursor stays with what was typed after it; a paste that lands later moves on by
   // as much as the text grew (a long one is folded: by its token).
+  // (All of it in the text's places, as the mark is: `range`. A paste keyed into the
+  // empty box, and a "!" typed since: it lands before the "!", and the box is words,
+  // as when the "!" was a character of the field: `unmark`.)
   land(text, mark, cx) {
-    const input = this.input;
-    const now = input.selected_range();
-    const before = input.value().length;
+    const now = this.range();
+    const before = this.text().length;
     const same = now.start === mark.start && now.end === mark.end;
     const start = Math.min(mark.start, before);
-    if (!same) input.set_selected_range({ start, end: start });
-    input.replace(text);
+    if (!same && start === 0) this.unmark();
+    if (!same) this.setRange({ start, end: start });
+    this.input.replace(text);
     this.changed(cx);
-    const grew = input.value().length - before;
+    const grew = this.text().length - before;
     if (!same && now.start > start) {
       const back = now.start + grew;
-      input.set_selected_range({ start: back, end: back });
+      this.setRange({ start: back, end: back });
     }
     // (A paste that lands later moves on with the text, as every place in it does:
     // `pastesNow`. One keyed at this very place goes in behind this one.)
@@ -3094,7 +3113,10 @@ export class Composer {
                 .when(this.bang && !this.search && !this.input.value(), el => el.key_context(CONTEXTS.bang)),
               'bang',
               platform,
-              v
+              v,
+              // (A Backspace that came by here once something was typed, before the
+              // frame that takes the context off: the field's.)
+              () => this.bang && !this.input.value()
             ).child(
             // While earlier prompts are looked through, their field stands in for the box's.
             this.search

@@ -1412,17 +1412,59 @@ def agent_started(e):
     return (tool_id, res["agentId"]) if isinstance(tool_id, str) and tool_id else None
 
 
-def agent_file(folder, agent_id):
+def agent_file(folder, agent_id, run=None):
     """The file Claude Code keeps of one agent of a session, in the session's folder
     (<session>/subagents/agent-<id>.jsonl), or None. The file is named by the id alone:
     letters, digits, "-" and "_", so nothing that names another folder; and neither it
-    nor its folder is followed where a link leads out of the session's own."""
+    nor its folder is followed where a link leads out of the session's own.
+    `run`: the agent is one of a workflow's run, whose agents' files are in a folder of
+    the run's (<session>/subagents/workflows/<run id>/, seen live with 2.1.330: the
+    `transcriptDir` of the call's answer). The path is made here, of the session's own
+    folder and the run's id as a plain name (run_named): never of a path the wire said."""
     if not isinstance(agent_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", agent_id):
         return None
-    path = os.path.join(folder, "subagents", "agent-%s.jsonl" % agent_id)
-    if os.path.realpath(path) != os.path.join(os.path.realpath(folder), "subagents", "agent-%s.jsonl" % agent_id):
+    if run is not None and not run_named(run):
+        return None
+    inside = ("subagents",) if run is None else ("subagents", "workflows", run)
+    path = os.path.join(folder, *inside, "agent-%s.jsonl" % agent_id)
+    if os.path.realpath(path) != os.path.join(os.path.realpath(folder), *inside, "agent-%s.jsonl" % agent_id):
         return None
     return path
+
+
+PROMPT_READ = 1 << 18  # of an agent's file, so much of its start is read for what it was told
+PROMPT_TEXTS = 8  # …and so many messages of it, at most
+
+
+def agent_told(f):
+    """What an agent was told as it began: the words of the messages its file has before
+    its first own (a workflow's agent has two, seen live: the person's request as the
+    harness relays it, then the task the script worked out for it), oldest first, each
+    cut as a step's string is. Read from the start of the open file, PROMPT_READ of it
+    at most; a line that is no message is passed over."""
+    f.seek(0)
+    head = f.read(PROMPT_READ + 1)
+    lines = head.split(b"\n")
+    if len(head) > PROMPT_READ:
+        lines = lines[:-1]  # (the line the read ended in is not whole)
+    told = []
+    for raw in lines:
+        if not raw.strip() or any(t in raw[:60] for t in SKIPPED):
+            continue
+        e = history_line(pictures_out(raw))
+        if e is None or e.get("type") not in ("user", "assistant"):
+            continue
+        content = (e.get("message") or {}).get("content") if isinstance(e.get("message"), dict) else None
+        if e["type"] == "assistant" or isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+            break  # its own first message, or the answer to a call of its: what it was told is over
+        text = content if isinstance(content, str) else "\n".join(
+            b["text"] for b in content if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)) \
+            if isinstance(content, list) else ""
+        if text.strip():
+            told.append(shrink(text, None, STEP_STRING))
+        if len(told) >= PROMPT_TEXTS:
+            break
+    return told
 
 
 SKIPPED = tuple(('"type":"%s"' % t).encode() for t in SKIP_HISTORY)
@@ -1519,7 +1561,7 @@ def agent_history(folder, agent_id, tool_id, depth=0, seen=None, blobs=None, roo
     return out
 
 
-def steps_page(folder, agent_id, before=None, limit=None, tool_id=None):
+def steps_page(folder, agent_id, before=None, limit=None, tool_id=None, run=None):
     """One page of what an agent of a session did, for the pane's "Steps": the log has an
     agent's last messages only, cut short (see AGENT_STEPS), and the rest is read when
     it is asked for. {"steps": the agent's steps, oldest first, each as the log has an
@@ -1539,8 +1581,15 @@ def steps_page(folder, agent_id, before=None, limit=None, tool_id=None):
     before it or a stretch of the file not looked at (it ended by the steps kept
     alone: sixty steps of 4 MB were 240 MB read, thirty of 16 MB most of the half
     minute the pane gives a call). {"missing": True}: the agent has no file here (see
-    agent_file)."""
-    path = agent_file(folder, agent_id)
+    agent_file).
+
+    `run`: the agent is one of a workflow's run (agent_file). The log has none of its
+    steps and the call's row not its prompt: a page from the file's end (no `before`)
+    says what the agent was told too ("told": see agent_told).
+
+    The file is opened as a file or not at all (opened_read): a pipe under an agent's
+    name was waited for, by a command the pane gives half a minute."""
+    path = agent_file(folder, agent_id, run)
     try:
         limit = int(limit or 0)
     except (TypeError, ValueError):
@@ -1548,12 +1597,15 @@ def steps_page(folder, agent_id, before=None, limit=None, tool_id=None):
     limit = min(limit, STEPS_MOST) if limit > 0 else AGENT_STEPS
     sought = None if before is None or re.fullmatch(r"\d+", str(before)) else str(before).encode("utf-8", "replace")
     steps, held, read, first, full = [], 0, 0, None, False
+    told = None  # what a workflow's agent was told, with its last page
     whole = 0  # what was read of the file as it is, where `read` leaves the pictures out
     short = False  # the page ended by what was read for it, not by what it holds
     try:
         if not path:
             raise OSError("no such agent")
-        with open(path, "rb") as f:
+        with opened_read(path) as f:
+            if run is not None and before is None:
+                told = agent_told(f)
             f.seek(0, os.SEEK_END)
             end = f.tell() if before is None or sought is not None else min(int(before), f.tell())
             for place, raw in lines_before(f, end, 1 << 18):
@@ -1594,7 +1646,8 @@ def steps_page(folder, agent_id, before=None, limit=None, tool_id=None):
     if sought is not None:
         return {"steps": [], "before": None, "unknown": True}
     steps.reverse()
-    return dict({"steps": steps, "before": first}, **({"unread": True} if short and first is not None else {}))
+    return dict({"steps": steps, "before": first}, **({"unread": True} if short and first is not None else {}),
+                **({"told": told} if told is not None else {}))
 
 
 def spent_since(result):
@@ -3890,7 +3943,8 @@ def cmd_todos(args):
 
 def cmd_steps(args):
     """A page of what one agent of a conversation did (see steps_page):
-    steps --session ID --agent ID [--before PLACE or UUID] [--limit N] [--tool CALL ID] [--cwd DIR]."""
+    steps --session ID --agent ID [--before PLACE or UUID] [--limit N] [--tool CALL ID] [--cwd DIR]
+    [--run RUN ID]: the agent is one of that run of a workflow (see agent_file)."""
     session = args.get("session") if isinstance(args.get("session"), str) else ""
     cwd = args.get("cwd") if isinstance(args.get("cwd"), str) else None
     path = find_transcript(session, cwd and os.path.abspath(os.path.expanduser(cwd)), slot_env(args.get("slot")))
@@ -3898,7 +3952,10 @@ def cmd_steps(args):
         print(json.dumps({"steps": [], "before": None, "missing": True}))
         return
     one = lambda name: args.get(name) if isinstance(args.get(name), str) and args.get(name) else None  # noqa: E731
-    print(json.dumps(steps_page(os.path.splitext(path)[0], args.get("agent"), one("before"), one("limit"), one("tool"))))
+    # (A run that is named and is no name is no run: not the session's own agent of that id.)
+    run = args.get("run") if "run" in args else None
+    print(json.dumps(steps_page(os.path.splitext(path)[0], args.get("agent"), one("before"), one("limit"), one("tool"),
+                                run=run if run is None or isinstance(run, str) else "")))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -5892,8 +5949,11 @@ class Daemon:
             usage = {name: n for name, n in (("total_tokens", whole(run.get("totalTokens"))), ("tool_uses", whole(run.get("totalToolCalls"))),
                                               ("duration_ms", took)) if n is not None}
             base = {"type": "system", "task_id": res["taskId"], "tool_use_id": tool_id}
+            # (`workflow_run`: the run's own id, the daemon's word here; the `run_id` of a
+            # live task's events is another id, the task's.)
             put("c", dict(base, subtype="task_started", task_type="local_workflow", skip_transcript=True,
-                          workflow_name=said("workflowName"), description=said("summary"), prompt=said("script")), t=began)
+                          workflow_name=said("workflowName"), description=said("summary"), prompt=said("script"),
+                          workflow_run=res.get("runId")), t=began)
             put("c", dict(base, subtype="task_progress", description=said("summary"), workflow_progress=rows,
                           **({"usage": usage} if usage else {})), t=ended)
             patch = {"status": status}

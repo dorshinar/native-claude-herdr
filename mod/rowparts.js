@@ -105,6 +105,9 @@ export const ids = {
   prompt: id => `${id}:prompt`, // an agent's prompt
   steps: id => `${id}:steps`, // an agent's earlier steps
   script: id => `${id}:script`, // a workflow's script
+  // One agent of a workflow, as "Background work" lists it once it was opened from the
+  // run's row: by the run's task and the agent's own id.
+  flowAgent: (task, agent) => `${task}:agent:${agent}`,
   stepsBack: id => `${id}:steps:back`, // and how far back "Background work" shows them
 };
 
@@ -284,6 +287,12 @@ function findingOf(raw) {
 // What a run's file and the wire say is checked where it is read: a word, an amount.
 const word = value => (typeof value === 'string' ? value : '');
 const amount = value => (Number.isFinite(value) && value > 0 ? value : 0);
+// An id that names a file on Claude's machine (an agent's, a run's): a plain name or none.
+// (The helper checks again, where the file is opened: bridge.py `agent_file`.)
+const AGENT_ID = /^[A-Za-z0-9_-]{1,80}$/;
+const RUN_ID = /^[\w.-]{1,120}$/;
+const named = (value, rule) => (typeof value === 'string' && rule.test(value) ? value : '');
+export const runNamed = value => (/^\.+$/.test(value) ? '' : named(value, RUN_ID));
 
 // How one agent of a workflow stands. The wire has four words for it (`state`: start,
 // progress, done, error) and says the rest in what rides with them; the terminal tells
@@ -336,7 +345,9 @@ const AGAIN = { stalled: 'stalled', throttled: 'throttled', 'user-retry': 'you r
 //   facts: its kind, its model (→ the one it fell back to), which try this is and why,
 //     whether its answer is an earlier run's, what it used;
 //   what: what it does now (its last call), or why it failed (`bad`);
-//   result: what it answered, cut short.
+//   result: what it answered, cut short;
+//   agent: its own id, where it has one that names its file (it began: one that waits
+//     has none yet): what a click on the line opens its steps by.
 function agentLine(a, live) {
   const state = agentState(a, live);
   const model = modelName(word(a.model));
@@ -373,7 +384,72 @@ function agentLine(a, live) {
         : '',
     bad,
     result: oneLine(word(a.resultPreview), 80),
+    agent: named(a.agentId, AGENT_ID),
   };
+}
+
+// One agent of a workflow as "Background work" lists it and opens it (the terminal's
+// /workflows shows the same of one agent: what it was told, what it did step by step, how
+// it ended). `task`: the run's task as the store keeps it; `run`: the run's own id (the
+// call's answer has it: tools.js); `agent`: the agent's id. Null where the run does not
+// have such an agent or the ids are no plain names.
+//   label, state, running; status: as a task's is said (completed, failed, stopped)
+//   kind: what the entry says it is; usage, startedAt: as a task's
+//   preview: what it was told, cut at 400 by Claude Code (its file has it whole)
+//   error: why it failed, for its row
+export function flowAgent(task, run, agent) {
+  const rows = Array.isArray(task?.workflow) ? task.workflow : [];
+  const a = rows.find(
+    row => row && typeof row === 'object' && row.type === 'workflow_agent' && row.agentId === agent
+  );
+  if (!a || !named(agent, AGENT_ID) || !runNamed(run) || !task?.id) return null;
+  const live = !task.status || task.status === 'running' || task.status === 'pending';
+  const line = agentLine(a, live);
+  const running = line.state === 'running' || line.state === 'queued';
+  return {
+    id: ids.flowAgent(task.id, agent),
+    task: task.id,
+    run,
+    agent,
+    label: line.label,
+    state: line.state,
+    running,
+    status: running
+      ? 'running'
+      : line.state === 'done'
+        ? 'completed'
+        : line.bad
+          ? 'failed'
+          : 'stopped',
+    kind: [word(a.phaseTitle), 'workflow agent'].filter(Boolean).join(' · '),
+    usage: { tool_uses: amount(a.toolCalls), total_tokens: amount(a.tokens) },
+    startedAt: amount(a.startedAt) || null,
+    preview: word(a.promptPreview),
+    error: line.bad ? word(a.error) : '',
+  };
+}
+
+// What a workflow's agent was told, from the messages its file begins with (bridge.py
+// `agent_told`). Claude Code frames them (seen live, 2.1.330; the wire's row says so:
+// `promptFramed`): first the person's own request as the harness relays it, the same for
+// every agent of the run, then the task the script worked out for this agent, under a
+// line that says so, each line of it two blanks in:
+//   [Workflow harness — computed task] … The computed task text follows:
+//     Reply with the single word ok and use no tools.
+// The task is the agent's prompt, shown as the script wrote it. Where no message has that
+// frame (another Claude Code's wording), everything it was told, as it stands; with
+// nothing read, what the wire said of it (`preview`, cut at 400).
+const TASK_FRAME = /^\[Workflow harness — computed task\][^\n]*\n/;
+export function flowPrompt(told, preview = '') {
+  const texts = (Array.isArray(told) ? told : []).filter(t => typeof t === 'string' && t.trim());
+  if (!texts.length) return word(preview);
+  for (const text of texts) {
+    const frame = TASK_FRAME.exec(text);
+    const lines = frame ? text.slice(frame[0].length).split('\n') : null;
+    if (lines?.every(line => line.startsWith('  ') || !line.trim()))
+      return lines.map(line => line.slice(2)).join('\n');
+  }
+  return texts.join('\n\n');
 }
 
 // The agents of a run that its row lists, of all of them: a run of hundreds is more lines
@@ -554,6 +630,8 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
           type: 'workflow',
           id,
           groups,
+          // (What a click on an agent's line opens it by: the run's task and its own id.)
+          task: d.taskId && d.runId ? d.taskId : '',
           // (What the row draws, line by line: found as it shows.)
           texts: () => [
             lines(

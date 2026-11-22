@@ -290,7 +290,8 @@ Newest at the bottom. Findings, decisions, gotchas. Dates are 2026-11-17/18 (nig
   - **Two ids.** Every event of the task carries `run_id` ("0mwrqzcim-99128d54": the
     task's run). The call's answer and the files carry `runId` ("wf_e2b287e4-384": the
     workflow's run), which names the run's file and the folder of its agents' files.
-    `task_id` / `taskId` joins the two.
+    `task_id` / `taskId` joins the two. The pane keeps the second (tools.js `runId`); a
+    run read back says it as `workflow_run`, the daemon's word.
   - **No message to Claude on the stream.** After `task_updated {patch: {status,
     end_time}}` and `task_notification {status, output_file, summary, usage, run_id}` the
     stream has `background_tasks_changed`, then the `init` of the turn the news starts,
@@ -320,8 +321,11 @@ Newest at the bottom. Findings, decisions, gotchas. Dates are 2026-11-17/18 (nig
     `user` messages, both framed by the harness: "[Workflow harness — user request] …"
     (the person's request, relayed, the same for every agent) and "[Workflow harness —
     computed task] … The computed task text follows:" with the script's prompt under it,
-    each line two blanks in (`promptFramed: true` on the wire's row). None of an
-    agent's steps is on the stream.
+    each line two blanks in (`promptFramed: true` on the wire's row). The pane shows the
+    second without its frame as the agent's prompt (rowparts.js `flowPrompt`). None of an
+    agent's steps is on the stream: `bridge.py steps --run <runId>` reads them, and what
+    it was told, from that file (the path made of the session's own folder, never of
+    `transcriptDir`).
   - **The request for permission** is `can_use_tool {tool_name: "Workflow", input:
     {script}, description: <the script's meta.description>}`; `task_started.prompt` is
     the same script. A queued agent's row has `queuedAt` and no `agentId` yet.

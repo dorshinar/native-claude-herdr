@@ -361,7 +361,9 @@ moving it to the background).
   it returned, its script. Seen with a live run of three agents. Since then, by tests on
   that run's own log and files and not yet looked at live: what the run returned shows as
   it ends, not only after a reload; the permission card of the call shows the script as
-  code. Not from this pane: skip or restart one agent, pause a run.)
+  code; a click on an agent's line opens that agent in Background work, with what it was
+  told, its steps and its last words read from its own file, and "Read again" while it
+  works. Not from this pane: skip or restart one agent, pause a run.)
 - **Watches.** A `Monitor`'s events wake Claude with nothing in the stream to say why; the
   pane reads them from the session's file and shows each ("Watch for …: tick 2") before
   the turn it starts. The Watch row counts them.

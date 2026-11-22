@@ -405,5 +405,195 @@ class TheEndAsClaudeWasToldIt(unittest.TestCase):
         self.assertEqual((len(d.flows), list(d.flows)[0]), (bridge.RUNS_KNOWN, "t50"))
 
 
+READ_B = "abaf7ee5755396bdc"  # the agent of the real run that used a tool
+READ_A = "a5a2deab9480befda"
+AGENTS = os.path.join(RUN_FILES, "subagents", "workflows", RUN)
+
+
+class OneAgentOfARun(unittest.TestCase):
+    """`steps --run`: a workflow's agent is read from its own file, in the run's folder
+    (<session>/subagents/workflows/<run id>/agent-<id>.jsonl: where 2.1.330 kept the
+    real run's). The path is the daemon's, made of the session's folder and two ids as
+    plain names; the file is data."""
+
+    def a_run(self, name="s"):
+        """A session's folder with the real run's agents in it: (the session's file, the
+        run's folder)."""
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        path = tb.transcript("sess-wf16-" + name, cwd, SESSION[:ANSWERED])
+        folder = os.path.join(os.path.splitext(path)[0], "subagents", "workflows", RUN)
+        shutil.copytree(AGENTS, folder)
+        return path, folder
+
+    def page(self, path, agent=READ_B, run=RUN, **more):
+        return bridge.steps_page(os.path.splitext(path)[0], agent, more.get("before"), more.get("limit"), "T", run=run)
+
+    def test_the_real_agent_what_it_was_told_and_every_step_of_it(self):
+        path, _ = self.a_run("a")
+        page = self.page(path)
+        # The two messages its file begins with: the person's request relayed, its task.
+        self.assertEqual([text.split("]")[0] for text in page["told"]], ["[Workflow harness — user request", "[Workflow harness — computed task"])
+        self.assertTrue(page["told"][1].endswith("The computed task text follows:\n  Reply with the single word ok and use no tools."))
+        # Its steps, oldest first: a thought, words, a call, the call's answer, its last words.
+        kinds = [(e["type"], [b["type"] for b in e["message"]["content"]]) for e in page["steps"]]
+        self.assertEqual(kinds, [("assistant", ["thinking"]), ("assistant", ["text"]), ("assistant", ["tool_use"]),
+                                 ("user", ["tool_result"]), ("assistant", ["text"])])
+        self.assertEqual((page["before"], {e["parent_tool_use_id"] for e in page["steps"]}), (None, {"T"}))
+        self.assertTrue(page["steps"][-1]["message"]["content"][0]["text"].endswith("is not accessible in this session.\n\nok"))
+        # (What it was told is no step, and Claude Code's bookkeeping between them is none.)
+        self.assertEqual([e for e in page["steps"] if "Workflow harness" in json.dumps(e["message"])[:200]], [])
+        # The page before a place says nothing of what it was told (the first page did).
+        self.assertNotIn("told", bridge.steps_page(os.path.splitext(path)[0], READ_B, "100000", None, "T", run=RUN))
+        # The one that only answered: a thought and a word.
+        self.assertEqual([[b["type"] for b in e["message"]["content"]] for e in self.page(path, READ_A)["steps"]], [["thinking"], ["text"]])
+
+    def test_the_command_as_the_pane_runs_it(self):
+        import test_daemon5 as t5
+        path, _ = self.a_run("b")
+        session = os.path.splitext(os.path.basename(path))[0]
+        asked = ("steps", "--session", session, "--cwd", tb.bridge.os.path.dirname(path), "--agent", READ_B)
+        with mock.patch.object(bridge, "find_transcript", lambda *a, **k: path):
+            got = t5.ran(*asked, "--run", RUN, "--limit", "2", "--tool", "flow:x")
+            self.assertEqual((len(got["steps"]), len(got["told"]), isinstance(got["before"], int)), (2, 2, True))
+            before = t5.ran(*asked, "--run", RUN, "--before", str(got["before"]), "--tool", "flow:x")
+            self.assertEqual((len(before["steps"]), before["before"], "told" in before), (3, None, False))
+            # Without the run it is no agent of the conversation's own; a run that is no
+            # name is no run (not the conversation's own agent of that id either).
+            missing = {"steps": [], "before": None, "missing": True}
+            self.assertEqual(t5.ran(*asked), missing)
+            shutil.copy(os.path.join(AGENTS, "agent-%s.jsonl" % READ_B), os.path.join(os.path.splitext(path)[0], "subagents"))
+            self.assertEqual(len(t5.ran(*asked)["steps"]), 5)
+            for run in ("..", "../" + RUN, "a/b", "", "x" * 200):
+                self.assertEqual(t5.ran(*asked, "--run", run), missing, run)
+            self.assertEqual(t5.ran(*asked, "--run"), missing)
+
+    def test_a_run_or_an_agent_that_names_another_folder_is_no_file(self):
+        path, folder = self.a_run("c")
+        session = os.path.splitext(path)[0]
+        self.assertEqual(bridge.agent_file(session, READ_B, RUN), os.path.join(folder, "agent-%s.jsonl" % READ_B))
+        for run in ("..", ".", "../..", "../" + RUN, RUN + "/..", "/tmp", "a b", "", 7, ["x"], "x" * 200, "wf\n1"):
+            self.assertIsNone(bridge.agent_file(session, READ_B, run), run)
+        for agent in ("../" + READ_B, "..", "a/b", "", None, "a.b", "x" * 200):
+            self.assertIsNone(bridge.agent_file(session, agent, RUN), agent)
+        # (No run named: the conversation's own agents, as before.)
+        self.assertEqual(bridge.agent_file(session, "aa11bb"), os.path.join(session, "subagents", "agent-aa11bb.jsonl"))
+
+    def test_a_link_in_the_way_is_not_followed(self):
+        outside = tempfile.mkdtemp(prefix="mc-test-out-")
+        shutil.copytree(AGENTS, os.path.join(outside, RUN))
+        missing = {"steps": [], "before": None, "missing": True}
+
+        def planted(name, plant):
+            path, folder = self.a_run(name)
+            plant(os.path.splitext(path)[0], folder)
+            return self.page(path)
+
+        def the_file(session, folder):
+            os.unlink(os.path.join(folder, "agent-%s.jsonl" % READ_B))
+            os.symlink(os.path.join(outside, RUN, "agent-%s.jsonl" % READ_B), os.path.join(folder, "agent-%s.jsonl" % READ_B))
+
+        def the_runs_folder(session, folder):
+            shutil.rmtree(folder)
+            os.symlink(os.path.join(outside, RUN), folder)
+
+        def the_workflows_folder(session, folder):
+            shutil.rmtree(os.path.join(session, "subagents", "workflows"))
+            os.symlink(outside, os.path.join(session, "subagents", "workflows"))
+
+        def subagents(session, folder):
+            shutil.rmtree(os.path.join(session, "subagents"))
+            os.makedirs(os.path.join(outside, "sub", "workflows"))
+            shutil.copytree(AGENTS, os.path.join(outside, "sub", "workflows", RUN))
+            os.symlink(os.path.join(outside, "sub"), os.path.join(session, "subagents"))
+
+        for name, plant in (("d1", the_file), ("d2", the_runs_folder), ("d3", the_workflows_folder), ("d4", subagents)):
+            self.assertEqual(planted(name, plant), missing, name)
+        # (The same files where they should be are read: the test is of the links.)
+        self.assertEqual(len(planted("d5", lambda session, folder: None)["steps"]), 5)
+
+    def test_a_pipe_under_an_agents_name_is_not_waited_for(self):
+        for name, run, inside in (("e1", RUN, ("subagents", "workflows", RUN)), ("e2", None, ("subagents",))):
+            path, _ = self.a_run(name)
+            folder = os.path.join(os.path.splitext(path)[0], *inside)
+            fifo = os.path.join(folder, "agent-pipe1.jsonl")
+            os.mkfifo(fifo)
+            done = []
+            reader = threading.Thread(target=lambda: done.append(self.page(path, "pipe1", run)), daemon=True)
+            reader.start()
+            reader.join(5)
+            self.assertEqual(done, [{"steps": [], "before": None, "missing": True}], name)
+        # Nor is a folder under the name a file.
+        path, folder = self.a_run("e3")
+        os.mkdir(os.path.join(folder, "agent-dir1.jsonl"))
+        self.assertEqual(self.page(path, "dir1"), {"steps": [], "before": None, "missing": True})
+
+    def test_what_it_was_told_is_read_from_the_files_start_within_a_bound(self):
+        path, folder = self.a_run("f")
+        file = os.path.join(folder, "agent-big1.jsonl")
+        user = lambda text, **more: json.dumps(dict({"type": "user", "uuid": "u", "message": {"role": "user", "content": text}}, **more))  # noqa: E731
+        said = lambda n: json.dumps({"type": "assistant", "uuid": "a%d" % n, "message": {"role": "assistant", "content": [{"type": "text", "text": "step %d" % n}]}})  # noqa: E731
+        # A long prompt is cut as a step's string is; a file of many megabytes is not
+        # read for it past its start.
+        with open(file, "w") as f:
+            f.write(user("p" * 100000) + "\n")
+            for n in range(40000):
+                f.write(said(n) + "\n")
+        size = os.path.getsize(file)
+        self.assertGreater(size, 4 << 20)
+        read = []
+        really = bridge.opened_read
+
+        class Counted:
+            def __init__(self, f):
+                self.f = f
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.f.close()
+
+            def __getattr__(self, name):
+                return getattr(self.f, name)
+
+            def read(self, n=-1):
+                read.append(n if n >= 0 else size)
+                return self.f.read(n)
+
+        with mock.patch.object(bridge, "opened_read", lambda *a, **k: Counted(really(*a, **k))):
+            page = self.page(path, "big1")
+        self.assertEqual(len(page["steps"]), bridge.AGENT_STEPS)
+        self.assertEqual(len(page["told"]), 1)
+        self.assertTrue(len(page["told"][0]) < bridge.STEP_STRING + 100 and "characters cut" in page["told"][0])
+        self.assertLess(sum(read), 2 << 20)
+        # A first line longer than what is read for it: nothing it was told, and no error.
+        with open(file, "w") as f:
+            f.write(user("p" * (bridge.PROMPT_READ + 50)) + "\n" + said(1) + "\n")
+        self.assertEqual((self.page(path, "big1")["told"], len(self.page(path, "big1")["steps"])), ([], 1))
+        # Shapes: text blocks are its words; so many messages and no more; what follows
+        # its first own message, or the answer to a call, is not what it was told; a
+        # line that is no message is passed over.
+        blocks = [{"type": "text", "text": "one"}, {"type": "image", "source": {}}, {"type": "text", "text": 5}, "x", {"type": "text", "text": "two"}]
+        result = [{"type": "tool_result", "tool_use_id": "t", "content": "out"}]
+        with open(file, "w") as f:
+            f.write("\n".join(["not json", "[1]", json.dumps({"type": "attachment", "attachment": {"type": "date"}}), user(blocks), user("  "),
+                               user(7), user("late", isMeta=True), said(1), user("after its first words")]) + "\n")
+        self.assertEqual(self.page(path, "big1")["told"], ["one\ntwo", "late"])
+        with open(file, "w") as f:
+            f.write("\n".join([user("first"), user(result), user("after an answer"), said(1)]) + "\n")
+        self.assertEqual(self.page(path, "big1")["told"], ["first"])
+        with open(file, "w") as f:
+            f.write("\n".join(user("m%d" % n) for n in range(30)) + "\n")
+        self.assertEqual(self.page(path, "big1")["told"], ["m%d" % n for n in range(bridge.PROMPT_TEXTS)])
+
+    def test_a_run_read_back_says_its_own_id(self):
+        d, folder = a_session("wf16aa", ANSWERED)
+        back = []
+        d.replay_history(SID, put=lambda kind, data, limit=None, t=None: back.append(data))
+        started = next(line for line in back if line.get("subtype") == "task_started")
+        # (Not `run_id`: that is the task's own on a live event.)
+        self.assertEqual((started["workflow_run"], "run_id" in started), (RUN, False))
+
+
 if __name__ == "__main__":
     unittest.main()

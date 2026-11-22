@@ -22,6 +22,7 @@ import {
 import { keyAt } from './commands.js';
 import { MODES } from './input.js';
 import { enterAlone } from './keyboard.js';
+import { flowAgent } from './rowparts.js';
 import {
   askSheet,
   closeSheet,
@@ -35,8 +36,17 @@ import {
   walked,
 } from './sheet.js';
 import { limitNote, linkSays } from './states.js';
-import { earlierFor, earlierLine, keepEarlier, readEarlier, withEarlier } from './steps.js';
+import {
+  earlierFor,
+  earlierLine,
+  flowCall,
+  keepEarlier,
+  readAgain,
+  readEarlier,
+  withEarlier,
+} from './steps.js';
 import { notSent, ownBackground, tasksShown } from './store.js';
+import { describe } from './tools.js';
 import { agentBody, holdSteps } from './transcript.js';
 import { whyNot } from './transport.js';
 import { SIZE, alpha, colors, icon, ported, roomy, textButton, prose } from './ui.js';
@@ -258,10 +268,64 @@ function tasksKept(v) {
 
 const taskLive = (v, id) => ownBackground(v.session.state).some(b => b.task_id === id);
 
+// One agent of a workflow, as an entry: the one that was opened from the run's row
+// (`kept.flow`: { task, agent }, said as the sheet opens). It opens to its steps as an
+// agent of the conversation does: what it was told, what it did, how it ended, read from
+// its own file (steps.js). `flow`: what names that file (rowparts.js `flowAgent`); `row`:
+// the call it is shown under (steps.js `flowCall`: no call of the conversation started
+// it); `shows`: the run's row, where "Show in conversation" goes. Null while no such
+// agent was opened, or the run is not this conversation's.
+function flowEntry(v) {
+  const kept = tasksKept(v);
+  const s = v.session.state;
+  const task = kept.flow ? s.tasks.get(kept.flow.task) : null;
+  const call = task?.toolId ? s.tools.get(task.toolId) : null;
+  if (!call) return null;
+  // (The run's own id is in the call's answer: asked of the row once for each change of it.)
+  const held = (kept.flowHeld ??= {});
+  if (held.of !== call || held.rev !== call.rev)
+    Object.assign(held, { of: call, rev: call.rev, run: describe(call, v.cwd, v.home).runId });
+  const agent = flowAgent(task, held.run, kept.flow.agent);
+  if (!agent) return null;
+  if (held.id !== agent.id) Object.assign(held, { id: agent.id, told: null });
+  let row = flowCall(held, agent, held.told);
+  const back = earlierFor(v, row, agent.agent, agent.run);
+  if (back && back.told !== held.told) {
+    // (What its file says it was told, once the first page came: the row's prompt.)
+    held.told = back.told;
+    row = flowCall(held, agent, held.told);
+    back.row = row;
+  }
+  return {
+    id: agent.id,
+    kind: 'local_agent',
+    agent: agent.kind,
+    description: agent.label,
+    live: false,
+    running: agent.running,
+    status: agent.status,
+    startedAt: agent.startedAt,
+    usage: agent.usage,
+    flow: agent,
+    row,
+    shows: call,
+  };
+}
+
+// What the sheet lists: the conversation's background work (store.js `tasksShown`), and
+// under its run the workflow's agent that was opened (first, where the run is not listed).
+function listed(v) {
+  const shown = tasksShown(v.session.state);
+  const entry = flowEntry(v);
+  if (!entry) return shown;
+  const at = shown.list.findIndex(task => task.id === entry.flow.task);
+  return { ...shown, list: [...shown.list.slice(0, at + 1), entry, ...shown.list.slice(at + 1)] };
+}
+
 // The entry that is unfolded, as the list has it now (`list`: the one a drawing already
 // worked out), or null. What the sheet's body shows of it and what its head offers are
 // both read from here. (The body told the head through fields it set while it was drawn.)
-function openEntry(v, list = tasksShown(v.session.state).list) {
+function openEntry(v, list = listed(v).list) {
   const id = tasksKept(v).open;
   return id ? (list.find(task => task.id === id) ?? null) : null;
 }
@@ -346,21 +410,43 @@ async function readTask(v, id, cx) {
 }
 
 // The agent's id, which names its own file on Claude's machine: its task's, or what the
-// answer to its call said. An entry known by its call alone has none.
-const agentOf = entry => (entry.id === entry.row?.toolId ? null : entry.id);
+// answer to its call said. An entry known by its call alone has none. (A workflow's agent:
+// its own, and its file is in the run's folder: `runOf`.)
+const agentOf = entry => entry.flow?.agent ?? (entry.id === entry.row?.toolId ? null : entry.id);
+const runOf = entry => entry.flow?.run ?? null;
 
 // The open entry is an agent's that ended with no step in the log (the log has the steps
 // of the last agents only): its last steps are read by themselves, once (steps.js). What
-// they are kept in when that is still to do, or null.
+// they are kept in when that is still to do, or null. The log never has a step of a
+// workflow's agent: one that still runs is read too, as far as its file goes.
 function stepsDue(v, entry) {
   const row = stepsOf(entry);
-  if (!row || entry.live || entry.running || row.children?.length) return null;
-  const back = earlierFor(v, row, agentOf(entry));
+  if (!row || ((entry.live || entry.running) && !entry.flow) || row.children?.length) return null;
+  const back = earlierFor(v, row, agentOf(entry), runOf(entry));
   return back && back.before === undefined && !back.reading && !back.failed ? back : null;
 }
 function readSteps(v, cx) {
-  const due = stepsDue(v, openEntry(v));
-  if (due) cx.spawn(async cx => readEarlier(v, due, cx));
+  const entry = openEntry(v);
+  const due = stepsDue(v, entry);
+  if (!due) return;
+  due.live = Boolean(entry.flow && entry.running);
+  cx.spawn(async cx => readEarlier(v, due, cx));
+}
+
+// A workflow's agent whose steps were read while it worked: what was read of them, while
+// they may be read again. By the person while it runs ("Read again"); by the sheet once,
+// when it ended (`AGAIN` tries where the far side does not answer).
+const AGAIN = 3;
+function flowSteps(v, entry) {
+  if (!entry?.flow) return null;
+  const back = earlierFor(v, entry.row, agentOf(entry), runOf(entry));
+  return back && (entry.running || back.live) && back.before !== undefined ? back : null;
+}
+function readFlow(v, entry, cx) {
+  const back = flowSteps(v, entry);
+  if (!back || back.reading) return;
+  if (!entry.running) back.tries = (back.tries ?? 0) + 1;
+  cx.spawn(async cx => readAgain(v, back, cx, Boolean(openEntry(v)?.running)));
 }
 
 function toggleTask(v, id, cx) {
@@ -383,6 +469,8 @@ export async function stopTask(v, id, cx) {
 async function loadTasks(v, cx, sheet) {
   const kept = tasksKept(v);
   kept.bring = sheet.show ?? '';
+  // (Opened from a workflow's row at one of its agents: that agent is listed from here on.)
+  if (sheet.agent) kept.flow = sheet.agent;
   // (What an earlier opening read of agents' earlier steps stays, within a bound.)
   keepEarlier(v, null, true);
   kept.plain = false;
@@ -478,7 +566,7 @@ function tendClocks(v, cx, list) {
 // read draws what it brought by itself, when that is something new.
 function tasksTick(v, cx) {
   const kept = tasksKept(v);
-  const { list } = tasksShown(v.session.state);
+  const { list } = listed(v);
   const open = openEntry(v, list);
   const id = open?.id;
   const out = id ? kept.out.get(id) : null;
@@ -489,6 +577,9 @@ function tasksTick(v, cx) {
     cx.spawn(async cx => readTask(v, id, cx));
   // (An agent's entry that the sheet found open as it opened.)
   if (stepsDue(v, open)) readSteps(v, cx);
+  // (A workflow's agent that ended since its steps were read: its last ones, once.)
+  const ended = open && !open.running ? flowSteps(v, open) : null;
+  if (ended && (ended.tries ?? 0) < AGAIN) readFlow(v, open, cx);
   if (!tendClocks(v, cx, list)) cx.notify();
 }
 
@@ -618,7 +709,7 @@ function taskHead(v, t, task, index, open) {
 // them stands over the first step, drawn with the steps. An agent with no step to draw
 // has no such line: what there is to say of its steps stands here.
 function agentSteps(v, t, task, index) {
-  const back = earlierFor(v, task.row, agentOf(task));
+  const back = earlierFor(v, task.row, agentOf(task), runOf(task));
   const row = withEarlier(back, task.row);
   const body = agentBody(v, row);
   const line = back && !row.children?.length ? earlierLine(v, back) : null;
@@ -655,8 +746,15 @@ function tasksActions(v, t) {
   const row = stepsOf(entry);
   if (!row) return [];
   const going = entry.live || entry.running ? entry : null;
+  const again = flowSteps(v, entry);
   return [
     going ? clockAt(v, t, `head:${going.id}`, going.startedAt) : null,
+    // (A workflow's agent says nothing of its steps while it works: its file is read.)
+    again
+      ? textButton(`${v.key}-task-again`, again.reading ? 'Reading…' : 'Read again', t, (_e, cx) =>
+          readFlow(v, openEntry(v), cx)
+        )
+      : null,
     going?.live
       ? textButton(
           `${v.key}-task-stop-open`,
@@ -667,7 +765,7 @@ function tasksActions(v, t) {
         )
       : null,
     textButton(`${v.key}-task-show`, 'Show in conversation', t, (_e, cx) =>
-      showInConversation(v, row, cx)
+      showInConversation(v, entry.shows ?? row, cx)
     ),
   ].filter(Boolean);
 }
@@ -744,7 +842,7 @@ function taskText(v, t, task, index, out) {
 // the list (`tasksPointed`).
 function tasksSheet(v, t) {
   const kept = tasksKept(v);
-  const { list, unlisted } = tasksShown(v.session.state);
+  const { list, unlisted } = listed(v);
   // The agent whose steps were held where the person reads (`holdSteps`): let go of when
   // the view goes after the newest step again, and the other way round (a click on the
   // line for the later steps lets go of them).

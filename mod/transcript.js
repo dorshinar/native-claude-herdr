@@ -30,6 +30,7 @@ import {
   turnShows,
   userLines,
 } from './rowparts.js';
+import { openSheet } from './sheet.js';
 import { errorHelp } from './states.js';
 import { STOPPED_FOR_MESSAGE, isBusy, looseChanges, notSent, waiting } from './store.js';
 import { AND_MORE, describe, diffLines, errorText, lineNumbers } from './tools.js';
@@ -1443,8 +1444,26 @@ function clock(v, since) {
 // line says): a phase's name and how many of its agents are done; an agent's dot, its
 // label and how it stands, then what is known of it and what it does or answered, a line
 // each, cut at the pane's edge. One that runs counts its time.
-function workflowBody(v, groups, id) {
+// A click on an agent that began opens it in "Background work": what it was told, what
+// it did step by step, how it ended (sheets.js `flowEntry`; `task`: the run's task, where
+// the run's own id is known: the agent's file is found by both). An agent that waits has
+// no file yet, and its lines no click.
+function workflowBody(v, groups, id, task) {
   const t = v.t;
+  // (Asked now, not in the click: the row may be drawn by a view of its own. ui.js `toPane`.)
+  const tell = toPane(v);
+  const opens = a =>
+    task && a.agent
+      ? (_e, cx) =>
+          tell(cx, cx =>
+            openSheet(
+              v,
+              'tasks',
+              { show: ids.flowAgent(task, a.agent), agent: { task, agent: a.agent } },
+              cx
+            )
+          )
+      : null;
   const under = (text, color) =>
     div().w_full().pl(14).truncate().text_size(SIZE.tiny).text_color(color).child(text);
   return v_flex()
@@ -1481,6 +1500,13 @@ function workflowBody(v, groups, id) {
               v_flex()
                 .id(`${id}-wf-${a.index}`)
                 .w_full()
+                .when(Boolean(opens(a)), el =>
+                  el
+                    .rounded(4)
+                    .cursor_pointer()
+                    .hover(s => s.bg(alpha(t.foreground, 0.05)))
+                    .on_click(opens(a))
+                )
                 .child(
                   h_flex()
                     .w_full()
@@ -2073,7 +2099,7 @@ const DRAW = {
   },
   diff: (v, row, d, part) => diffBody(v, row, d, part.id),
   code: (v, row, _d, part) => codeBody(v, row, part),
-  workflow: (v, _row, _d, part) => workflowBody(v, part.groups, part.id),
+  workflow: (v, _row, _d, part) => workflowBody(v, part.groups, part.id, part.task),
   outcome: (v, _row, _d, part) => outcomeBody(v, part),
   script: (v, row, _d, part) => scriptFold(v, row, part),
   links: (v, _row, _d, part) => linksBody(v, part),

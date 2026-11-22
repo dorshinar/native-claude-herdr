@@ -386,7 +386,35 @@ const every = (n, ms, from = 300) =>
 
 // -- the reviewers' cases ---------------------------------------------------------------------------
 
-test('17H2: a key lands just before the pane asked for in the first copy’s place is made: each copy takes its own pane (the pane asked for is born when its copy is made, not at the ask)', async () => {
+test('17H2: a key’s copy is made between the ask for a pane and that pane’s copy (keys 21 ms apart, the pane made 2 ms after the ask; 60 ms apart, made after 60): which of the two the app lists first is not known, so neither is told: no pane of a conversation is split or closed; the key’s pane keeps to its tab, and the old pane still goes', async () => {
+  // K1 at 200 is listed at 205 and asks at 220; the pane asked for is made at 222. K2
+  // at 221 is in between. (The app of this file lists the key's pane first; the app
+  // of the other reviewer's model the pane asked for.)
+  for (const [sc, tabs] of [
+    [{ keys: [200, 221], eps: 2, lat: 5 }, [null, true]],
+    [{ keys: [200, 260], eps: 60, lat: 20 }, [null, true]],
+    [{ keys: [200, 260], eps: 60, lat: 20, first: true }, ['spare', false]],
+  ]) {
+    const out = await play({ ...sc, until: 4000 });
+    const what = JSON.stringify(sc);
+    assert.deepEqual(out.problems, [], what);
+    assert.equal(out.between, 1, what);
+    const elder = out.P.find(x => x.how === 'key').id;
+    assert.deepEqual(
+      out.asks.map(a => [a.name, a.args.pane, a.by]),
+      [
+        ['pane.split', elder, elder],
+        ['pane.close', elder, elder],
+      ],
+      `${what}: no swap: the pane asked for is there, and which one it is is not said`
+    );
+    const [kept] = out.stayed;
+    assert.deepEqual([out.got.length, out.stayed.length], [1, 1], what);
+    assert.deepEqual([kept.line, kept.v.began], tabs, what);
+  }
+});
+
+test('a key just before the ask for a pane, or just after that pane’s copy was made: each copy takes its own pane, in the order the copies were made', async () => {
   for (const sc of [
     { keys: [200, 220], eps: 2, lat: 5 },
     { keys: [200, 280], eps: 60, lat: 20, first: true },
@@ -562,27 +590,6 @@ test('17R4: a pane that gets no conversation of its own, beside the pane that sh
   });
   assert.deepEqual(two.problems, []);
   assert.deepEqual(two.stayed.map(p => p.line).sort(), [null, 'spare']);
-});
-
-test('a key’s copy made between the ask for a pane and that pane’s copy: which of the two the app lists first is not known, so neither is told: the key’s pane keeps to its tab, the other is not touched, and the old pane still goes', async () => {
-  // K1 at 200 is listed at 230 and asks at 240; the pane asked for is made at 260. K2
-  // at 250 is in between.
-  const sc = { keys: [200, 250], eps: 20, lat: 30, until: 4000 };
-  const out = await play(sc);
-  assert.deepEqual(out.problems, []);
-  assert.equal(out.between, 1);
-  assert.deepEqual(
-    out.asks.map(a => [a.name, a.args.pane]),
-    [
-      ['pane.split', 'p1'],
-      ['pane.close', 'p1'],
-    ],
-    'no swap: the pane asked for is there, and which one it is is not said'
-  );
-  assert.deepEqual(
-    [out.got.length, out.stayed.length, out.stayed[0].v.began],
-    [1, 1, true]
-  );
 });
 
 // -- walks ------------------------------------------------------------------------------------------

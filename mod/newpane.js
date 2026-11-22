@@ -172,11 +172,11 @@ function look(now) {
       .filter(x => x.tab === tab)
       .map(x => ({ pane: x.pane, focused: Boolean(x.focused) }));
     const queue = BIRTHS.filter(birth => birth.tab === tab);
-    // (No birth there: the panes of copies that are neither, the eldest first; past
-    // those, panes no copy was made for yet.)
-    if (!queue.length)
-      for (const _ of here.slice(OTHERS.splice(0, here.length).length))
-        ORPHANS.push({ tab, at: now });
+    // (More panes than births: the panes of copies that are neither, the eldest
+    // first; past those, panes no copy was made for yet.)
+    const more = Math.max(0, here.length - queue.length);
+    for (const _ of here.slice(0, more).slice(OTHERS.splice(0, more).length))
+      ORPHANS.push({ tab, at: now });
     tell(
       queue.map(birth => (birth.unsure || birth.stray ? 'unsure' : birth.kind)),
       here
@@ -425,16 +425,18 @@ export class Newcomer {
   // Where another pane of the tab is known by the tab, this one would show that pane's
   // conversation a second time, and what is typed in either would be kept as the
   // other's draft: it begins nothing and says so. One that is on screen and has not
-  // started yet will be: another frame, and another look. Else it is the tab's pane
-  // from its next frame on (main.js `lookSoon`).
+  // begun yet will be: another frame, and another look. Else it is the tab's pane
+  // from its next frame on (main.js `lookSoon`). (A pane that has begun and not
+  // started yet has its tab from its last frame: main.js `seenTab`.)
   byItsTab(tab, cx) {
     if (this.v.tabNow() !== tab) return void cx.notify();
     const now = Date.now();
     const kin = openViews().filter(
       v => v !== this.v && !v.ownSlot && !v.p.fixture && !v.fresh
     );
-    if (kin.some(v => v.ready && v.p.tab === tab)) this.left = SPARE;
-    else if (!kin.some(v => !v.ready && now - v.lastRender < SEEN_MS))
+    const theirs = v => (v.ready ? v.p.tab : v.seenTab);
+    if (kin.some(v => v.began && theirs(v) === tab)) this.left = SPARE;
+    else if (!kin.some(v => !v.began && now - v.lastRender < SEEN_MS))
       this.v.fresh = null;
     cx.notify();
   }

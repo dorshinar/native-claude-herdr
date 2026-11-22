@@ -5593,16 +5593,27 @@ class Daemon:
                     self.opts["add_dirs"] = dirs
                     return dirs, None
             asked = (claude, dirs)
+            none, why = object(), not_taken  # in place of a reason: no answer came; and what is said of that
             try:
                 # (For this one alone, and not waiting long behind another write: Stuck
                 # is the daemon's own line for the pane, see serve_one.)
-                _, error = self.ask({"subtype": "apply_flag_settings", "settings": self.flag_layer(dirs)}, 15, not_taken, silent=not_taken,
+                _, error = self.ask({"subtype": "apply_flag_settings", "settings": self.flag_layer(dirs)}, 15, not_taken, silent=none,
                                     patience=STUCK_S, to=claude)
             except Shut as e:
-                error = str(e)
-            # No answer from one that a start ended under the question is no "no": the
-            # one that start brought is asked (claude_now waits the start out).
-            if error and self.claude_now() is claude:
+                error, why = none, str(e)
+            # Its own "no" stands. No answer is a "no" only from the one that still
+            # runs: one that a start ended under the question is not asked, the one
+            # that start brought is (claude_now waits the start out); and one that
+            # ended with none after it (it left by itself; the start after it ended at
+            # the folder's question, or failed) is nobody: the look under the lock
+            # keeps the folder for the next start, as it does a moment later. (Said
+            # "no" of that one, the pane read "Claude Code did not take the folder".)
+            if error is none:
+                if self.claude_now() is not claude or not self.running():
+                    asked = None
+                    continue
+                error = why
+            if error:
                 return None, error
 
     def starts(self, work):

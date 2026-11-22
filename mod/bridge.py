@@ -37,6 +37,7 @@ import json
 import re
 import select
 import signal
+import stat
 import threading
 
 
@@ -111,29 +112,90 @@ def private_folder(path):
     return path
 
 
+def opened_read(path, how="rb", linked=False):
+    """A file opened to be read, one of a slot's own where nothing more is said
+    (`linked`: wherever its name leads; a file of another's folder may be a link).
+    Never what is no file, and never waiting for one: a pipe under a slot's name
+    (`mkfifo`) made whoever opened it wait for its other end, `ensure` and the
+    daemon's start for ever. OSError says so."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | (0 if linked else getattr(os, "O_NOFOLLOW", 0)))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a file", path)
+        return os.fdopen(fd, how) if "b" in how else os.fdopen(fd, how, encoding="utf-8")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def read_json(path, default=None):
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with opened_read(path, "r", linked=True) as f:
             return json.load(f)
     except Exception:
         return default
 
 
-def opened_new(path):
+def opened_new(path, how="w"):
     """A file of the helper's own, opened to be written from nothing, for the person
-    alone to read. What stands under the name goes first, and the file is made there
-    or not at all: a temporary file's name can be told beforehand, and opened with
-    "w" a link planted under it was followed, so the helper's words were written over
-    whatever file of the person's the link named."""
+    alone to read (`how`: "w" for text, "wb" for bytes). What stands under the name
+    goes first, and the file is made there or not at all: a temporary file's name can
+    be told beforehand, and opened with "w" a link planted under it was followed, so
+    the helper's words were written over whatever file of the person's the link
+    named. Every temporary under the state folder is opened here (the state file and
+    the log's number: write_json, Log.next_gen; the list of a folder's files and the
+    fetched release notes: files_raw, cmd_notes)."""
     try:
         os.unlink(path)
     except FileNotFoundError:
         pass
-    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600), "w", encoding="utf-8")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        return os.fdopen(fd, how) if "b" in how else os.fdopen(fd, how, encoding="utf-8")
+    except BaseException:
+        os.close(fd)
+        raise
 
 
-class Linked(OSError):
-    """A file of a slot's own could not be opened: a link stands under its name."""
+class NotOwn(OSError):
+    """A file of a slot's own could not be opened to be written: what stands under its
+    name is not the slot's own file. Said in the words of the one rule (see no_link)."""
+
+
+class Linked(NotOwn):
+    """…a link stands under its name, or what stands there is a second name of another
+    file."""
+
+
+class NoFile(NotOwn):
+    """…a folder stands under its name, or a pipe, or whatever else is no file."""
+
+
+def own_fd(path, how):
+    """opened_own's file, as a descriptor: nothing of it is emptied, written or changed
+    before the file that was opened is known to be one of its own."""
+    flags = (os.O_RDWR if "+" in how else os.O_WRONLY) | os.O_CREAT | (os.O_APPEND if "a" in how else 0)
+    try:
+        # (Not waiting: a pipe under the name is opened only once somebody reads it.)
+        fd = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
+    except OSError as e:
+        if os.path.islink(path):
+            raise Linked(NO_LINK % path) from None
+        if isinstance(e, IsADirectoryError) or e.errno == errno.ENXIO:
+            raise NoFile(no_file(path)) from None  # (a folder; a pipe nobody reads)
+        raise
+    try:
+        found = os.fstat(fd)
+        if not stat.S_ISREG(found.st_mode):
+            raise NoFile(no_file(path, found.st_mode))
+        if found.st_nlink > 1:
+            raise Linked(NO_SECOND % path)
+        if "a" not in how:
+            os.ftruncate(fd, 0)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 def opened_own(path, how, buffering=-1):
@@ -143,14 +205,18 @@ def opened_own(path, how, buffering=-1):
     followed: the file `events.jsonl` named was emptied at every daemon's start,
     written with the log and taken to 0600 (linked to a shell's rc file: Claude's
     words in a file that is sourced); `pid` likewise; the lock and the helper's log
-    were written through. Linked says so, in the words of the one rule (see no_link);
+    were written through. Nor a file that has another name besides (a hard link:
+    `O_NOFOLLOW` opens it like any file, and the same happened to it): nothing here
+    gives a file of a slot's a second name (each is made under its name, or put in
+    its place by a rename), so one that has two is somebody else's file. It is
+    emptied only once it is known to be the slot's own, and whether it is to be
+    emptied or added to. Linked says so, in the words of the one rule (see no_link);
     tail.py opens its two files the same way."""
-    flags = (os.O_RDWR if "+" in how else os.O_WRONLY) | os.O_CREAT | (os.O_APPEND if "a" in how else os.O_TRUNC)
+    fd = own_fd(path, how)
     try:
-        return os.fdopen(os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o600), how, buffering)
-    except OSError:
-        if os.path.islink(path):
-            raise Linked(NO_LINK % path) from None
+        return os.fdopen(fd, how, buffering)
+    except BaseException:
+        os.close(fd)
         raise
 
 
@@ -894,6 +960,7 @@ def read_history(path, limit=600, leaf=None):
     past a compaction, to what Claude Code no longer has: a line it drops is passed
     over, and from a row whose parent the file lacks it goes on by time (`damaged` in
     what is given beside the entries counts those rows: the file is damaged there).
+    So from a row whose parent Claude Code took out with a compaction, too.
     A long conversation's file runs to hundreds of megabytes: the first pass keeps only
     who follows whom and where each line begins, the second reads the lines that are shown."""
     places = {}  # uuid -> where the line of a shown entry begins
@@ -905,6 +972,10 @@ def read_history(path, limit=600, leaf=None):
     calls = {}  # the calls that make a schedule or end one, until each is answered
     scheduled = []  # what the file says of the session's schedules: (uuid, tool, what it gave, when)
     anew, stored = {}, {}  # a message stored anew: the number it stands under -> the one it was sent under, and back
+    parts = {}  # uuid -> how many compactions stand before the line in the file
+    part, cleared = 0, 0  # …before the line that is read; and before the lines Claude Code's loader reads (see SKIP_OVER)
+    keeps = {}  # the compactions that kept rows, by that count behind them: (the anchor, the kept rows where they are listed)
+    lost = set()  # the rows whose parent went with a compaction, and that Claude Code hangs on no other: by time from there
     last = None
     extras = {}
     skip = BESIDE + (b'"type":"last-prompt"',)
@@ -922,6 +993,7 @@ def read_history(path, limit=600, leaf=None):
     with f:
         try:
             start = 0
+            long = not read_whole(os.fstat(f.fileno()).st_size)
             for raw in f:
                 at, start = start, start + len(raw)
                 # The bulky bookkeeping lines are dropped before they are parsed.
@@ -938,15 +1010,63 @@ def read_history(path, limit=600, leaf=None):
                 uuid = e.get("uuid")
                 if not uuid or e.get("isSidechain"):
                     continue
+                boundary = t == "system" and e.get("subtype") == "compact_boundary"
+                if boundary:
+                    part += 1
+                    meta = e.get("compactMetadata") if isinstance(e.get("compactMetadata"), dict) else {}
+                    listed, segment = meta.get("preservedMessages"), meta.get("preservedSegment")
+                    if listed or segment:
+                        named = listed if isinstance(listed, dict) else segment if isinstance(segment, dict) else {}
+                        rows = listed.get("uuids") if isinstance(listed, dict) else None
+                        keeps[part] = (named.get("anchorUuid"), set(u for u in rows if isinstance(u, str)) if isinstance(rows, list) else None)
+                    elif long:
+                        cleared = part
                 # A message stored anew stands under a fresh number, the one it was sent
                 # under beside it: its row is that one's, as Claude Code's own loader
-                # gives it back, unless a row has the number already (2.1.328). What
+                # gives it back, unless a row has the number already (2.1.328: of the
+                # rows the loader has read by then, see the rules above PickedUp). What
                 # follows it may name either as its parent.
                 sent = sent_under(e) if t == "user" else None
-                if sent and sent not in links:
+                if sent and (sent not in links or parts[sent] < cleared):
+                    if sent in links:
+                        # The row it was first stored as stands where the loader reads
+                        # nothing: the message is shown once, where Claude Code has
+                        # it, and where it first stood what hung on it hangs on the
+                        # row before.
+                        first = "%s, first stored" % sent
+                        for other, up in links.items():
+                            if up == sent:
+                                links[other] = first
+                        links[first], parts[first] = links.pop(sent), parts.pop(sent)
+                        over.add(first)
+                        places.pop(sent, None)
+                        stamps.pop(sent, None)
+                        if sent in answers:
+                            answers[first] = answers.pop(sent)
                     anew[uuid], stored[sent], uuid = sent, uuid, sent
                 parent = e.get("parentUuid") or e.get("logicalParentUuid")
-                links[uuid] = anew.get(parent, parent)
+                hangs = links[uuid] = anew.get(parent, parent)
+                parts[uuid] = part
+                # A row behind a compaction that hangs on one before it (the row after a
+                # message stored anew, whose first row stood there; an answer to a call
+                # made before a compaction that ran in the turn). Where the compaction
+                # kept rows Claude Code has taken the others out: a message of the
+                # person's or Claude's hangs on the last kept row then, and so here
+                # behind the anchor, which the kept rows hang behind (they are shown
+                # where they stood); any other row has no parent, and it goes on by
+                # time. Nor has any row one where Claude Code has nothing from before
+                # the compaction (a long file; an earlier compaction that kept rows).
+                # (In a file it reads whole, whose compactions kept none, it follows
+                # the row to before the compaction: so here.)
+                if part and not boundary and parts.get(hangs, part) < part:
+                    kept = keeps.get(part)
+                    if not kept:
+                        if long or keeps:
+                            lost.add(uuid)
+                    elif t not in ("user", "assistant") and kept[1] is not None and hangs not in kept[1]:
+                        lost.add(uuid)
+                    elif kept[0] in links and kept[0] != uuid:
+                        links[uuid] = kept[0]
                 if loaded_as(e) != "row":
                     # Never shown, and no place to go on from: what hangs on it hangs on
                     # the row before. (A line of a kind this daemon does not know is
@@ -966,9 +1086,9 @@ def read_history(path, limit=600, leaf=None):
                     scheduled.append((uuid,) + word + (e.get("timestamp"),))
                 if t == "assistant" and isinstance(message.get("id"), str):
                     said[uuid] = message["id"]
-                    answers.setdefault(links[uuid], []).append(uuid)
+                    answers.setdefault(hangs, []).append(uuid)
                 elif t == "user" and isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
-                    answers.setdefault(links[uuid], []).append(uuid)
+                    answers.setdefault(hangs, []).append(uuid)
         except OSError:
             return [], extras
         if last is None or emptied:
@@ -988,7 +1108,7 @@ def read_history(path, limit=600, leaf=None):
             while at in over and at not in passed:
                 passed.add(at)
                 at = links[at]
-            if at and (at not in links or at in seen):
+            if at and (at not in links or at in seen or row in lost):
                 # The file lacks the row before this one: on from the newest row written
                 # no later, when that is at most BRIDGE_MS older (see PickedUp.by_time).
                 damaged += 1
@@ -1651,11 +1771,49 @@ def picked(path, view=None):
 #   `preservedSegment`; 2.1.328's /compact writes both, and keeps Claude's last message).
 #   Those are hung in behind the summary (the "anchor"): the first on the anchor, each
 #   next on the one before, and what the file hangs on the anchor on the last of them.
+# - A message stored anew stands in the file under a fresh number, the one it was sent
+#   under beside it (`sentAsUuid`), and what is written after it hangs on the SENT number
+#   (the writer goes on from the message as it has it). The loader gives the row its
+#   sent number back, unless it has a row under that number when it comes to the line
+#   (`Htn(row, rows so far)`): then the row keeps the fresh number, and the sent one is
+#   the earlier row's. Which rows it has by then is a matter of how it reads the file:
+#   every line of a file of up to SKIP_OVER bytes; of a longer one nothing from before
+#   its last compaction that kept no rows, and from before one that kept rows only
+#   those, and what a row behind it hangs on (the first row of a message stored anew,
+#   as soon as a row follows the message: taken as read here). A message is stored
+#   anew when its first row stands before a compaction (it opened the turn that the
+#   compaction ran in, and is given again to a Claude Code that resumed): so in a
+#   short file, and behind a compaction that kept rows, the sent number stays the
+#   first row's, which then goes with the compaction like any row before it (what
+#   hung on it hangs on the last kept row), and the row stored anew is a branch that
+#   nothing follows.
+# - Rows are taken out only at the end of the load, and only where a compaction kept
+#   rows: in a short file whose compactions kept none, a row behind the compaction
+#   that hangs on one before it (the row after a message stored anew does) is followed
+#   there, past the boundary and the summary.
 
 # The lines of a session's file that are neither a row nor a checkpoint, by how they begin
 # (see SKIP_HISTORY: bulky, and dropped before they are parsed).
 BESIDE = tuple(('"type":"%s"' % t).encode() for t in SKIP_HISTORY if t not in ("last-prompt", "progress"))
 BRIDGE_MS = 5000
+# Claude Code's loader reads a file up to this long whole; of a longer one it passes over
+# what stands before the last compaction (2.1.328: `yue=5242880`, `dropPreBoundaryEntries`).
+# Unless its environment says not to (`CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP`): then every
+# file is read whole. READ_WHOLE: whether it does, as the daemon of the Claude Code
+# spoken of says it (Daemon.transcript); None: this process's own environment says it.
+SKIP_OVER = 5 << 20
+READ_WHOLE = None
+
+
+def whole_said(env):
+    """Whether an environment tells Claude Code's loader to read every file whole (as
+    the program reads the word: 1, true, yes, on)."""
+    return str(env.get("CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def read_whole(size):
+    """Whether Claude Code's loader reads a session's file of that many bytes whole."""
+    return size <= SKIP_OVER or (whole_said(os.environ) if READ_WHOLE is None else READ_WHOLE)
 # The checkpoint before a file's last row is looked for in so much of the file before that
 # row: Claude Code writes one with every request it makes, and a file of a version that
 # wrote none would be read to its start for nothing, at every look.
@@ -1691,7 +1849,7 @@ def loaded_as(e):
 class Row:
     """A line of a session's file that others may hang on, as PickedUp keeps it."""
 
-    __slots__ = ("uuid", "n", "place", "parent", "logical", "how", "type", "stamp", "side", "snapshot", "ends", "boundary", "summary", "kept", "ms")
+    __slots__ = ("uuid", "n", "place", "parent", "logical", "how", "type", "stamp", "side", "snapshot", "ends", "boundary", "summary", "kept", "ms", "under")
 
     def __init__(self, e, how, n, place):
         t = e.get("type")
@@ -1709,6 +1867,9 @@ class Row:
         # the briefing of a copy, a line Claude Code drops.
         self.ends = how == "row" and not self.side and not self.snapshot and att.get("type") != "fork_briefing"
         self.ms = UNREAD
+        # For a message stored anew: the number it was sent under (`uuid` is that one
+        # once the row is known to be the number's: see PickedUp.settle).
+        self.under = None
 
     def when(self):
         if self.ms is UNREAD:
@@ -1722,13 +1883,21 @@ class PickedUp:
     whoever asks goes: a conversation's file runs to hundreds of megabytes, and what is
     asked is nearly always of its last turns. Nothing here reads beyond the last
     compaction but for the rows that compaction kept, a message that is looked for by
-    its uuid (`row`), and a file that is damaged."""
+    its uuid (`row`), a file that is damaged, and the two cases of a message stored
+    anew (`settle`: whose the number is that it was sent under; `all_there`: a short
+    file whose compactions kept no rows)."""
 
     def __init__(self, path, wanted=()):
         self.wanted = set(wanted)  # the uuids whose lines are kept whole (see entries_before)
         self.lines_of = {}  # …those lines, by the uuid asked for
         self.rows = {}  # uuid -> Row, of every row passed so far
         self.sent = {}  # the uuid a message was sent under -> the Row of the turn's note of it (see shown_entry)
+        # The number a message stored anew was sent under -> its Row (of several, the
+        # first in the file), until it is known whose the number is (see settle).
+        self.anew = {}
+        self.whole = True  # Claude Code's loader reads the file whole (see SKIP_OVER)
+        self.keeps = False  # a compaction passed so far kept rows
+        self.there = UNREAD
         self.marks = []  # the checkpoints passed so far, the newest first: (which line from the end, the line)
         self.boundary = None  # the file's last compaction, once it is passed
         self.last = None  # the file's last row that a conversation ends in, once it is passed
@@ -1738,7 +1907,8 @@ class PickedUp:
         self.all_kept = self.picked = UNREAD
         try:
             self.f = open(path, "rb")
-            self.lines = lines_before(self.f, self.f.seek(0, os.SEEK_END), 1 << 16)
+            size = self.f.seek(0, os.SEEK_END)
+            self.lines, self.whole = lines_before(self.f, size, 1 << 16), read_whole(size)
         except (OSError, TypeError):
             self.f, self.lines = None, iter(())
 
@@ -1753,6 +1923,7 @@ class PickedUp:
             self.place, raw = next(self.lines)
         except (StopIteration, OSError):
             self.close()
+            self.given()
             return False
         self.n += 1
         if any(t in raw[:60] for t in BESIDE):
@@ -1767,13 +1938,27 @@ class PickedUp:
         # (A row written twice: the later line is the one Claude Code keeps.)
         if how is None or e["uuid"] in self.rows:
             return True
+        # The number a message stored anew was sent under has a row before it: its own.
+        if self.anew.pop(e["uuid"], None) is not None and e["uuid"] in self.wanted:
+            self.lines_of.pop(e["uuid"], None)  # (the line of this row, not of the one stored anew)
         row = self.rows[e["uuid"]] = Row(e, how, self.n, self.place)
         under = sent_under(e)
         if under:
             self.sent.setdefault(under, row)
+            if row.type == "user":
+                row.under = under
+                if under not in self.rows:
+                    self.anew[under] = row  # (of several, the first in the file)
         for uuid in (row.uuid, under):
             if uuid in self.wanted:
                 self.lines_of.setdefault(uuid, e)
+        if row.boundary:
+            if isinstance(row.kept, dict) and (row.kept.get("preservedMessages") or row.kept.get("preservedSegment")):
+                self.keeps = True
+            elif not self.whole:
+                # Of a long file nothing before this is read: whatever number a
+                # message behind it was sent under is that message's.
+                self.given()
         if row.boundary and self.boundary is None:
             self.boundary = row
         if self.last is None and row.ends:
@@ -1786,15 +1971,59 @@ class PickedUp:
         anew), wherever the file has it; None where it has none."""
         while uuid not in self.rows and uuid not in self.sent and self.more():
             pass
-        return self.rows.get(uuid) or self.sent.get(uuid)
+        self.settle(uuid)
+        return self.settled(self.rows.get(uuid) or self.sent.get(uuid))
+
+    def given(self, anew=None):
+        """The messages stored anew that are still asked after (or those named) are
+        given the numbers they were sent under: Claude Code's loader has no row under
+        such a number when it comes to the message."""
+        for under, row in (self.anew if anew is None else anew).items():
+            row.uuid = under
+            self.rows.setdefault(under, row)
+        if anew is None:
+            self.anew = {}
+
+    def settle(self, uuid):
+        """Whose a number is that a message stored anew was sent under (see the rules
+        above): the file is read on until a row under the number comes, which keeps
+        it, or to where the loader reads nothing more, and the message has it."""
+        while uuid in self.anew and uuid not in self.rows and self.more():
+            pass
+        if uuid in self.anew:
+            self.given({uuid: self.anew.pop(uuid)})
+
+    def settled(self, row):
+        """The row, under the number Claude Code has it under."""
+        if row is not None and row.under:
+            self.settle(row.under)
+        return row
 
     def near(self, uuid):
         """The row with that uuid when it is one written after the last compaction (or one
         that was read already); None for any other. Nothing before a compaction is
-        looked for: Claude Code has none of it but what the compaction kept (see kept)."""
+        looked for: Claude Code has none of it but what the compaction kept (see kept).
+        But for the number a message stored anew was sent under (see settle), and for
+        a file of which Claude Code has all (see all_there)."""
         while uuid not in self.rows and self.boundary is None and self.more():
             pass
-        return self.rows.get(uuid)
+        self.settle(uuid)
+        if uuid not in self.rows and self.boundary is not None:
+            self.all_there()
+        return self.settled(self.rows.get(uuid))
+
+    def all_there(self):
+        """Whether Claude Code has what stands before the file's last compaction too:
+        it reads a file of up to SKIP_OVER bytes whole, and takes the rows before the
+        last compaction out again only where a compaction of the file kept rows (see
+        the rules above). The file is read whole for it."""
+        if self.there is UNREAD:
+            self.there = False
+            if self.whole:
+                while not self.keeps and self.more():
+                    pass
+                self.there = not self.keeps
+        return self.there
 
     def above(self, row, look=None):
         """The row's parent as Claude Code reads it from the file: by `parentUuid`, past
@@ -1850,7 +2079,7 @@ class PickedUp:
         if self.boundary is None or row.n <= self.boundary.n:
             return True
         kept = self.kept()
-        return bool(kept) and row.uuid in kept[1]
+        return row.uuid in kept[1] if kept else self.all_there()
 
     def find(self, uuid):
         """The row with that uuid when Claude Code has it (see has), else None."""
@@ -1901,8 +2130,11 @@ class PickedUp:
         while self.boundary is None and self.more():
             pass
         self.kept()
+        self.all_there()
+        for under in list(self.anew):
+            self.settle(under)
         best = None
-        for other in self.rows.values():
+        for other in list(self.rows.values()):
             if other.uuid in seen or other.snapshot or not self.has(other):
                 continue
             t = other.when()
@@ -1930,7 +2162,7 @@ class PickedUp:
         self.picked = None
         while self.last is None and self.more():
             pass
-        last, named, explicit, told = self.last, None, False, False
+        last, named, explicit, told = self.settled(self.last), None, False, False
         # The checkpoints after the last row, as they were written. (Whoever asked
         # something else first may have read the file further back: by their lines.)
         for n, mark in self.marks[::-1]:
@@ -1971,8 +2203,11 @@ class PickedUp:
         at = start
         while at and at not in seen:
             row = self.find(at)
-            if row is None:
+            # (Under the number Claude Code has it under: a message stored anew is
+            # found by the one it stands under in the file too.)
+            if row is None or row.uuid in seen:
                 break
+            at = row.uuid
             seen.add(at)
             yield at
             at = self.before(row)
@@ -2501,8 +2736,28 @@ def linked(*parts):
 
 
 # What is said of a slot whose folder is a link, or stands under a `slots` that is one,
-# and of a link under one of the names in a slot's folder.
-NO_LINK = "%s is a link, and nothing is served through one"
+# and of a link under one of the names in a slot's folder; of a second name of another
+# file there (a hard link); and of what is no file there (a pipe, a folder). The pane
+# shows it behind "Not connected: ", and tries again: so each says what the thing is,
+# in a word that means one thing ("link" is also what the pane has to the machine),
+# and what to do.
+NOT_SERVED = "%s is %s, and my-claude serves nothing through one: remove it"
+NO_LINK = NOT_SERVED % ("%s", "a symlink")
+NO_SECOND = NOT_SERVED % ("%s", "a second name of another file")
+NO_PIPE = NOT_SERVED % ("%s", "a pipe")
+NO_FOLDER = NOT_SERVED % ("%s", "a folder")
+NO_FILE = "%s is not a file, and my-claude serves nothing through it: remove it"
+
+
+def no_file(path, mode=None):
+    """What is said of what is no file under a slot's name, by what it is (`mode`: as
+    it was found; looked up where not given)."""
+    if mode is None:
+        try:
+            mode = os.lstat(path).st_mode
+        except OSError:
+            mode = 0
+    return (NO_FOLDER if stat.S_ISDIR(mode) else NO_PIPE if stat.S_ISFIFO(mode) else NO_FILE) % path
 # The names in a slot's folder that are opened to be written (the rest is put in its
 # place whole, a link there with it: see opened_new, write_json). `seen` is a reader's.
 OPENED = ("lock", "pid", "events.jsonl", "events.jsonl.again", "bridge.log", "blobs", "seen")
@@ -2511,8 +2766,9 @@ OPENED = ("lock", "pid", "events.jsonl", "events.jsonl.again", "bridge.log", "bl
 def no_link(slot):
     """Why nothing is served or written for a slot: its folder, or `slots` itself, is a
     link (see linked), and the folder it names is the person's, whatever stands in it;
-    or a link stands under one of the names a daemon opens in it (OPENED). None for
-    any other slot. A daemon took that folder to 0700 and wrote its lock, its log and
+    or a link stands under one of the names a daemon opens in it (OPENED), or a file
+    there has another name besides, or what stands there is no file (see not_own).
+    None for any other slot. A daemon took that folder to 0700 and wrote its lock, its log and
     its socket there; then the daemon alone refused, in a line on a terminal's
     stderr, while `ensure` answered a start at every try, and the lock, a tail's
     mark, `ensure --spawn`'s log and `handed` were still written through the link.
@@ -2520,8 +2776,26 @@ def no_link(slot):
     anything; slot_locked, cmd_handed and tail.py ask after the folder alone, by
     `linked` (tail.py by the same two looks: it imports nothing of this file). And
     what is opened in a slot keeps to its name whoever looked (see opened_own)."""
-    link = linked("slots", slot) or next((link for link in (linked("slots", slot, name) for name in OPENED) if link), None)
-    return NO_LINK % link if link else None
+    link = linked("slots", slot)
+    return NO_LINK % link if link else next((why for why in (not_own("slots", slot, name) for name in OPENED) if why), None)
+
+
+def not_own(*parts):
+    """Why the file named by its parts under the state folder is not opened to be
+    written (see opened_own), in the words the pane is told: a link stands there, or
+    a second name of another file (a hard link), or what is no file (a pipe, which
+    whoever opens it waits at; a folder: `blobs` is one). None for a file of its own,
+    and where nothing stands."""
+    path = os.path.join(STATE, *parts)
+    try:
+        found = os.lstat(path)
+    except OSError:
+        return None
+    if stat.S_ISLNK(found.st_mode):
+        return NO_LINK % path
+    if stat.S_ISREG(found.st_mode):
+        return NO_SECOND % path if found.st_nlink > 1 else None
+    return None if parts[-1] == "blobs" and stat.S_ISDIR(found.st_mode) else no_file(path, found.st_mode)
 
 
 def tidied(*parts):
@@ -2883,7 +3157,7 @@ def files_raw(cwd, max_age=120, trusted=None, env=None):
     try:
         os.makedirs(cache_dir, exist_ok=True)
         tmp = "%s.%d" % (cache, os.getpid())
-        with open(tmp, "wb") as f:
+        with opened_new(tmp, "wb") as f:
             f.write(raw)
         os.replace(tmp, cache)
     except OSError:
@@ -3312,7 +3586,7 @@ def cmd_notes(args):
                 raise ValueError("not a changelog")
             os.makedirs(os.path.dirname(mine), exist_ok=True)
             tmp = "%s.%d" % (mine, os.getpid())
-            with open(tmp, "wb") as f:
+            with opened_new(tmp, "wb") as f:
                 f.write(body)
             os.replace(tmp, mine)
         except Exception as e:
@@ -3632,7 +3906,7 @@ def each_in(path, most=600):
     last = None
     own = tuple(('"type":"%s"' % name[2:]).encode() for name, how in KEPT.items() if name.startswith("b ") and (how == EACH or callable(how)))
     try:
-        with open(path, "rb") as f:
+        with opened_read(path) as f:
             for raw in f:
                 if b'"k":"b"' in raw[:48]:
                     if b'"type":"reset"' in raw and b'"resume":null' in raw:
@@ -3694,6 +3968,8 @@ class Log:
         try:
             self.next_gen()
             self.f = opened_own(path, "wb", 0)
+        except NotOwn:
+            raise
         except OSError:
             self.f = opened_own(path, "ab", 0)
             self.f.write(b"\n")
@@ -3723,7 +3999,7 @@ class Log:
     def next_gen(self):
         gen_path = os.path.join(os.path.dirname(self.path), "gen")
         try:
-            with open(gen_path) as g:
+            with opened_read(gen_path, "r") as g:
                 gen = int(g.read().strip() or 0)
         except (OSError, ValueError):
             gen = 0
@@ -4350,11 +4626,11 @@ class Daemon:
     @staticmethod
     def own(opened, *how):
         """One of the slot's own files, opened as the daemon starts; where a link stands
-        under its name the daemon ends, and says why (a link put there since the look
-        of no_link: said as that one says it, and no traceback)."""
+        under its name, or what is no file, the daemon ends, and says why (put there
+        since the look of no_link: said as that one says it, and no traceback)."""
         try:
             return opened(*how)
-        except Linked as e:
+        except NotOwn as e:
             raise SystemExit(str(e)) from None
 
     def fresh_process(self):
@@ -4835,7 +5111,8 @@ class Daemon:
 
     def unkept(self, read=True):
         """Claude Code did not keep the person's yes (it could not write its record, or
-        takes the folder for another than the one named): said in the pane, once.
+        takes the folder for another than the one named): said in the pane, once, and
+        again after a /restart of the person's (op_restart), which the line names.
         `read` False: it did not read it at all, and its record may be whole: asking in
         a terminal cures nothing then, telling it again may."""
         if not self.said_unkept:
@@ -5092,8 +5369,12 @@ class Daemon:
 
     def transcript(self, session_id):
         """The file of a conversation of this folder, where this conversation's Claude
-        Code keeps its files (see claude_keeps), or None."""
-        return find_transcript(session_id, self.cwd, self.ran_in())
+        Code keeps its files (see claude_keeps), or None. (How that Claude Code's
+        loader reads a long file is in its environment too: see READ_WHOLE.)"""
+        global READ_WHOLE
+        env = self.ran_in()
+        READ_WHOLE = whole_said(env)
+        return find_transcript(session_id, self.cwd, env)
 
     def saved_to(self):
         """The last message of the conversation that its file has, by its uuid; None where
@@ -5593,16 +5874,27 @@ class Daemon:
                     self.opts["add_dirs"] = dirs
                     return dirs, None
             asked = (claude, dirs)
+            none, why = object(), not_taken  # in place of a reason: no answer came; and what is said of that
             try:
                 # (For this one alone, and not waiting long behind another write: Stuck
                 # is the daemon's own line for the pane, see serve_one.)
-                _, error = self.ask({"subtype": "apply_flag_settings", "settings": self.flag_layer(dirs)}, 15, not_taken, silent=not_taken,
+                _, error = self.ask({"subtype": "apply_flag_settings", "settings": self.flag_layer(dirs)}, 15, not_taken, silent=none,
                                     patience=STUCK_S, to=claude)
             except Shut as e:
-                error = str(e)
-            # No answer from one that a start ended under the question is no "no": the
-            # one that start brought is asked (claude_now waits the start out).
-            if error and self.claude_now() is claude:
+                error, why = none, str(e)
+            # Its own "no" stands. No answer is a "no" only from the one that still
+            # runs: one that a start ended under the question is not asked, the one
+            # that start brought is (claude_now waits the start out); and one that
+            # ended with none after it (it left by itself; the start after it ended at
+            # the folder's question, or failed) is nobody: the look under the lock
+            # keeps the folder for the next start, as it does a moment later. (Said
+            # "no" of that one, the pane read "Claude Code did not take the folder".)
+            if error is none:
+                if self.claude_now() is not claude or not self.running():
+                    asked = None
+                    continue
+                error = why
+            if error:
                 return None, error
 
     def starts(self, work):
@@ -6819,6 +7111,10 @@ class Daemon:
                 # Let be said again from here on, the one that is still to be ended
                 # said it, ahead of `reset`, and the new one's answer was silent.)
                 self.unruled_next = True
+                # (And a trust that the next one does not keep or read either is said
+                # again: "/restart tells it again", and then nothing came. Only a start
+                # says that line, so it is let be said from here.)
+                self.said_unkept = False
             for key in ("model", "mode", "effort", "name", "continue", "args", "add_dirs"):
                 if key in cmd:
                     self.opts[key] = cmd[key]
@@ -7334,7 +7630,7 @@ def slot_locked(slot):
 
 def daemon_pid(slot):
     try:
-        with open(os.path.join(slot_dir(slot), "pid")) as f:
+        with opened_read(os.path.join(slot_dir(slot), "pid"), "r") as f:
             pid = int(f.read().strip())
     except Exception:
         return None
@@ -7445,7 +7741,7 @@ def last_state_said(slot):
     behind it: Claude Code says idle when the last of them has ended. Read from the end,
     as far back as it takes: a turn's output can be many times one read."""
     try:
-        f = open(os.path.join(slot_dir(slot), "events.jsonl"), "rb")
+        f = opened_read(os.path.join(slot_dir(slot), "events.jsonl"))
     except OSError:
         return None
     with f:
@@ -7806,7 +8102,7 @@ def cmd_ensure(slot, args):
         os.setsid()
         if os.fork() != 0:
             os._exit(0)
-        log = os.open(os.path.join(d, "bridge.log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        log = own_fd(os.path.join(d, "bridge.log"), "a")
         null = os.open(os.devnull, os.O_RDONLY)
         os.dup2(null, 0)
         os.dup2(log, 1)

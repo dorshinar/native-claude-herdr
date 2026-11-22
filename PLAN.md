@@ -7,7 +7,41 @@ must stay untouched. UI only: Claude Code itself stays the engine.
 Working copy: `~/Code/herdr-my-claude` on the cloudtop (this repo, local commits only).
 Installed to: `~/Code/dotfiles/herdr-app/mods/my-claude` on dorshinar-mac, symlinked from
 `~/.config/herdr-app/mods/my-claude` (same as the other `my-*` mods). In the live app since
-2026-11-19 (MORNING.md says which build and what is merged since).
+2026-11-19 (MORNING.md says which build is installed where and what has changed since).
+
+## How it works
+
+For a reader who never saw the code.
+
+- **The pane** is a mod: JavaScript that the Herdr app runs and that draws native UI.
+  It runs on the Mac, inside the app. Typing happens there and costs no round trip.
+- **The helper** (in the code: the daemon, `mod/bridge.py`) runs on Claude's machine,
+  which is the cloudtop or the Mac itself. There is one per slot. A slot is the name a
+  pane's conversation is kept under; usually one pane has it, two panes may show the
+  same one. The helper owns a headless Claude Code (`claude -p`, which speaks lines of
+  JSON instead of drawing a terminal screen) and appends every event Claude Code sends
+  to a log file (`events.jsonl` in the slot's folder under
+  `~/.local/state/my-claude/slots/`).
+- **The link** between the two is the app's own way to run a command on one of its
+  machines (herdr-core's `exec`). The pane opens no port and no connection of its own.
+- **Reading.** The pane runs a tiny reader (`mod/tail.py`) that gives the log's bytes
+  from where the pane stopped, and waits on Claude's machine until there is something
+  new. Everything on screen is drawn from that log: `mod/store.js` turns its events
+  into the state of the conversation, the other files draw it. A pane that was closed,
+  reloaded or cut off reads the log again and shows the same conversation.
+- **Writing.** What the person sends goes back as small commands, one each
+  (`mod/send.py` hands it to the helper's socket): a message, an answer to a card, Stop,
+  a change of mode or model.
+- **Kept on the app's side** (`mod/kept.js`): which conversation a tab has and the
+  person's choices, in the app's shared state; a draft, what was pasted into it and a
+  message on its way, one file each. So a reload or a restart of the app loses none of
+  them.
+- **The helper outlives the app** and a dropped connection. It stops itself after a
+  while with nobody looking; the next message wakes the conversation.
+- **Claude Code stays the engine.** A conversation is an ordinary Claude Code session:
+  `claude --resume <id>` in a terminal continues it.
+- **In Herdr's agent list** the pane appears through a small stand-in terminal, because
+  Herdr lists only terminals as agents (`mod/agent.js`).
 
 ## Architecture
 
@@ -15,7 +49,7 @@ Installed to: `~/Code/dotfiles/herdr-app/mods/my-claude` on dorshinar-mac, symli
 dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or the Mac itself)
 ┌───────────────────────────┐  exec, long-poll  ┌──────────────────────────────────────┐
 │ mod my-claude (gpui-kit)  │ ───────────────►  │ bridge.py  (python3, stdlib only)    │
-│  store.js   events→state  │  through hc core  │  daemon per pane ("slot")            │
+│  store.js   events→state  │  through hc core  │  one daemon per slot                 │
 │  transcript.js  rows      │ ◄───────────────  │  runs: claude -p --input-format      │
 │  composer   typing local  │   new event bytes │        stream-json --output-format   │
 │  asks.js    cards         │                   │        stream-json (host protocol)   │
@@ -31,20 +65,21 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 - Sessions are ordinary Claude Code sessions (same transcript files), so `claude --resume <id>`
   in a terminal continues a native session and the native UI can resume a terminal one.
 - Protocol reference: `ref/protocol/*.txt` (297 schemas with descriptions, extracted from the
-  2.1.326 binary). Recorded real streams: `fixtures/*.jsonl`.
+  2.1.326 binary; LOG.md's later facts were read from 2.1.328). Recorded real streams:
+  `fixtures/*.jsonl`.
 
 ## Files
 
 | File | What |
 |---|---|
 | `mod/main.js` | the pane: wiring, render |
-| `mod/commands.js` | one table: the slash commands the pane answers (`COMMANDS`), the scripted ones for keys and `herdr-app do` (`SCRIPTED`), the pane's keys and /help's rows (`KEYS`), the names that need a terminal (`TERMINAL_ONLY`) |
-| `mod/keyboard.js` | where the keyboard is, for one pane (box, a field, a card, a sheet, the pane): the one place every key rule asks |
+| `mod/commands.js` | one table: the slash commands the pane answers (`COMMANDS`), the scripted ones for keys and `herdr-app do` (`SCRIPTED`), the pane's keys and /help's rows (`KEYS`: where each key is taken, what it runs there, and what it is `instead` where its place does not take it), the names that need a terminal (`TERMINAL_ONLY`) |
+| `mod/keyboard.js` | where the keyboard is, for one pane (box, a field, a card, a sheet, the pane): the one place every key rule asks; and what a key of the table does in its place now (`does`), by whichever door it comes: its bound action (`act`) or the key going down (`down`). A bound key ends in the mod: nothing is handed on to the app |
 | `mod/kept.js` | what the mod keeps, the one reader and writer: tab records and choices in the app's `shared()`, a conversation's draft, pastes and unsent messages in files of their own (one writer for all its panes: `sendingOf`); never `localStorage` (each pane has a stale view of it and writes the whole file) |
-| `mod/quote.js` | quote into the box: part of a message once copied (the pane has the system press the copy key when a selection ends; else the person's own copy), a whole message by its icon |
-| `mod/bridge.py` | daemon on Claude's machine + its commands (ensure, send, sessions, files, prompts) |
+| `mod/quote.js` | quote into the box: part of a message once copied (the pane has the system press the copy key when a selection ends; else the person's own copy), a whole message by its icon; where the Quote button comes up (after a double click: at the word) |
+| `mod/bridge.py` | daemon on Claude's machine + its commands (ensure, send, sessions, files, prompts); a slot's own files and the cache are opened as files of its own, never through a link, a pipe or a second name of another file |
 | `mod/tail.py`, `mod/send.py` | the log reader and the sender the pane runs all the time (kept tiny: python's start-up is their cost) |
-| `mod/transport.js` | bridge install, daemon start through `hc run`, the pool of waiting tails, uploads |
+| `mod/transport.js` | bridge install, daemon start through `hc run`, the pool of waiting tails, uploads; the one ledger of a message's way out and back (`Out`) |
 | `mod/store.js` | pure reducer: protocol events → view state |
 | `mod/transcript.js` | transcript rows: markdown, code, thinking, tools, diffs, notices |
 | `mod/tools.js` | what each tool call says on its row (pure) |
@@ -55,9 +90,9 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `mod/format.js` | how numbers, times, paths and text are said (pure) |
 | `mod/markdown.js`, `mod/highlight.js` | text segmenting and syntax colours (pure) |
 | `mod/mermaid-layout.js`, `mod/mermaid.js` | diagram parsing and layout (pure), native painting |
-| `mod/composer.js`, `mod/input.js` | text box, `/` and `@` lists, attachments, history, controls |
+| `mod/composer.js`, `mod/input.js` | text box, `/` and `@` lists, attachments, history, controls; the shell line's "!" as a mark beside the field (`bang`); what the pane itself puts back in the box, which never runs as a shell line or a command with the words under it (`withAbove`); `input.js` is what the box decides with no Herdr calls (pure) |
 | `mod/asks.js` | permission, question, plan approval cards |
-| `mod/sheet.js` | the registry of sheets: one way to open, close, draw, size and key what covers the transcript |
+| `mod/sheet.js` | the registry of sheets: one way to open, close, draw, size and key what covers the transcript; a sheet's rows of facts, which copy their value at a click (`factRows`) |
 | `mod/sheets.js` | what covers the transcript: resume, session, tasks, usage, context, rewind, file, help |
 | `mod/steps.js` | an agent's earlier steps in "Background work": read by pages from the daemon, drawn like the log's own |
 | `mod/screens.js`, `mod/screens-text.js` | sheets for Claude Code's terminal screens (plugins, settings, release notes, activity, …): drawing, and the pure text behind it |
@@ -74,13 +109,16 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `test/stubs/`, `test/drive.mjs` | the stand-ins (kit, app, far side, pane); `drive.mjs` plays the app around a real pane |
 | `test/dump.mjs`, `test/rows.mjs`, `test/bench.mjs` | by hand: a fixture as the store has it, as its rows read, how long the pure parts take |
 | `test/views.test.mjs`, `viewpane.test.mjs`, `viewtell.test.mjs`, `frames.test.mjs`, `pages.test.mjs`, `cardview.test.mjs` | rows as views, what a frame costs, paging in rows and cards |
-| `test/<fixer>-*.test.mjs` (`rows5b-`, `pane6-`, `store5-`, `tests3-`, …), `test/keys.test.mjs` | each fixer's tests, a test per finding; MORNING's key table against /help's |
+| `test/<fixer>-*.test.mjs` (`rows5b-`, `pane6-`, `box23-`, `bang25-`, `keys15-`, `pane15-`, …), `test/main<pass>-*.test.mjs`, `test/keys.test.mjs` | each fixer's tests and the main session's, a test per finding; MORNING's key table against /help's |
 | `test/agent*.test.mjs`, `test/test_standin_clean.py` | the stand-in agent against a fake core and app |
-| `test/test_bridge.py` and the other `test/test_*.py` | python tests: the daemon (real `Daemon` objects over stand-ins for Claude Code), the log reader |
-| `tools/test.sh` | everything: lint (`tools/lint.sh`), node tests with a timeout, python tests |
-| `tools/reviews/` | the review loop: the reviewers' brief, the lenses, the ledger of findings |
+| `test/test_bridge.py` and the other `test/test_*.py` (`test_daemon25.py`, `test_low15.py`, …) | python tests: the daemon (real `Daemon` objects over stand-ins for Claude Code), the log reader |
+| `tools/test.sh` | everything: lint (`tools/lint.sh`), node tests with a timeout, python tests (about 220 s alone) |
+| `tools/reviews/` | the review loop: the reviewers' brief (`brief.md`), the lenses (`lenses.md`), the fixers' brief (`fixer.md`), what each pass's reviewers are told (`pass<N>.md`), the ledger of findings (`findings.md`), the tests lens's breaks (`mutations-pass<N>.tsv`) |
 | `tools/sandbox.sh`, `tools/x` | sandbox Herdr on the cloudtop, fake keyboard and mouse |
 | `tools/mac.sh`, `tools/install.sh` | sandbox Herdr on the Mac, install next to my-composer |
+| `tools/backup.sh`, `tools/backup_filter.py` | the backup to GitHub (below): a filtered copy of the history, pushed by Dor |
+| `tools/standin-clean.py` | takes every stand-in block out of the layout document by hand |
+| `tools/my-composer-standin.patch`, `tools/my-spaces-status.patch` | two patches for Dor's own mods (MORNING.md, "Waiting for you"): the first not applied, the second applied in his dotfiles' working tree |
 | `tools/scenario.py`, `tools/b`, `tools/schema.py` | fixture recording, bridge by hand, protocol lookup |
 
 ## Phases
@@ -99,13 +137,19 @@ Status marks: [ ] todo, [~] in progress, [x] done, [!] blocked (see LOG.md).
       files, prompt history, bash mode, mode / model / effort controls.
 - [x] **P5 Blocking flows.** Permission card (once / always / deny with feedback), questions,
       plan approval, MCP elicitation.
-- [~] **P6 Rich renderers.** Bash, Read, Edit/Write diffs, search tools, web tools, subagents,
-      todo and task lists, skills, MCP tools, code blocks, tables, images, mermaid.
-- [~] **P7 Sessions.** New, clear, resume picker, fork, rename, compact, context and cost,
-      MCP status, model list, rewind.
+- [x] **P6 Rich renderers.** Bash, Read, Edit/Write diffs, search tools, web tools, subagents,
+      todo and task lists, skills, MCP tools, code blocks, tables, images, mermaid. (Every
+      row of FEATURES.md's sections C and D is done but C12, selection. The Workflow row
+      is being widened: FB3 in the ledger.)
+- [x] **P7 Sessions.** New, clear, resume picker, fork, rename, compact, context and cost,
+      MCP status, model list, rewind. (All done in FEATURES.md; of the model picker's row
+      only fast mode's state is not shown.)
 - [~] **P8 Herdr integration.** Open commands, hand-off terminal ↔ native, notifications and
-      sounds, keys, install next to my-composer.
-- [~] **P9 Polish.** Performance on long sessions, empty and error states, MORNING.md.
+      sounds, keys, install next to my-composer. (Installed since 2026-11-19. Open: the
+      pane as one of Herdr's agents is "part" in FEATURES.md, and what only Dor can try
+      on the Mac's keyboard.)
+- [~] **P9 Polish.** Performance on long sessions, empty and error states, MORNING.md. (The
+      review loop below is this phase now; the slow opening on Dor's window is open.)
 
 ## Rules for myself
 
@@ -125,112 +169,102 @@ until they are all clean"; subagents may be used to keep the main session's cont
 `tools/reviews/brief.md` is what every reviewer reads first; `tools/reviews/findings.md`
 is the ledger of every finding and what was done about it.
 
-Where it stands (2026-11-22; pass by pass, the newest last): pass 8 is done and merged.
-Its eleven lenses found two highs (8Q1: a "!" line's output attached the files it named
-with "@", seen live and fixed by the main session; 8S1: the helper's folder, fixed by
-daemon13 and seen live) and one structural high (8H1: five hand-written ways back into
-the box), about eight medium and about thirty low. Its fixers, all merged, each looked
-at live in the one sandbox app: pane13 (the box and its pastes), box14 (one way back
-into the box), agents14 (what Herdr is told), daemon13 (the helper checked at every
-call, what Claude Code may not write, a "!" line's process group), link14 (one `Flight`
-for calls on their way, `ensure`'s budget), oracle14 (one oracle of what Claude Code
-reads from a typed message, four fuzzes), cut15 (the cut as one value), rows15 (the
-rows, 7R7). Left open on purpose: 8D2's one line (the fixer's edits were denied by the
-permission classifier: for Dor), 8P3 (needs a live measurement on his link), and lows
-(`grep '^\[ \] 8' tools/reviews/findings.md`). Since the 21st every Bash command of
-the session runs in an OS sandbox (the machine's managed settings): the repo, the
-worktrees and (to be taken out again: 8S1) `~/.local/state/my-claude` were added to
-what may be written, the whole suite is green in it (node 3156, python 1050), fixers
-work by tests alone (`tools/reviews/fixer.md`, its first section), live looks are the
-main session's, and the backup's push is Dor's to run (`tools/backup.sh`: ssh). Pass 9
-is done (`tools/reviews/pass9.md`, base `8bcac11`): eleven lenses, two narrow highs
-(9C1, a message sent again was swallowed: fixed; 9S1, the slot's `meta.json` names
-what is started: the code step done, the cure is Dor's sandbox write list) and two
-structural ones (9H1: one owner for what Enter does, `reads`; 9H2: one owner for a
-message that came back, step (a)); six fixers merged (link16, daemon16, agents16,
-enter17, came17, tests17 for the tests lens's 30 uncaught breaks of 192). Open from
-it on purpose: 9S1, 9P2, half of 9P4, 9H2's step (b)
-(`grep '^\[ \] 9\|^\[~\] 9' tools/reviews/findings.md`). Pass 10
-(`tools/reviews/pass10.md`, base `3ccadce`): ten lenses in, three narrow highs
-(10S1: the slot file's whole `env` decided what runs: fixed; 10C1: a returned message
-wiped with a copy that arrived: fixed; 10Q1: the copy of his `--settings`: the copy is
-gone, the daemon's denial is a layer of its own, "The denial as a layer" in the
-ledger) and one structural (10H1: one ledger for a message's way out and back:
-ledger19, merged and seen live); fixers arm18, agents18 and ledger19 merged; the tests
-lens: 223 breaks, 40 uncaught, tests19 for them (and one defect its tests found in
-`settleUnsent`, fixed). Pass 11 (`tools/reviews/pass11.md`, base `1ace53a`) is
-done: eleven lenses in, one narrow high (11B1: a message typed ahead vanished when a
-killed daemon was woken by a send: link20), no other high; fixers link20, box20 (one
-mark for a message's copy in the box), agents20, adrift21 (a message adrift is the
-ledger's) and marks21 (`mod/boxmarks.js`: one mover for the box's places) merged;
-the wait for the settings layer's answer went (Claude Code reads its input in order)
-and Claude Code is asked at every start whether it holds the rule; the tests lens:
-319 breaks, 88 uncaught, tests22a and tests22b for them (one defect their tests found:
-a cut copy took another message's red line off: `redKept`, now inside `spliced`). Pass 12
-(`tools/reviews/pass12.md`, base `48210f3`) is done: eleven lenses in, two narrow
-highs (12H1: Shift let go under a held Shift+Enter sent the half-written draft, a
-regression of pass 11's fix for Enter after Shift+Enter; 12T7: a lone "!" whose send
-failed came back above words typed since and made a shell line of them, found by a
-test written for the tests lens), eight mediums, about thirty lows; fixers link23,
-daemon23, box23 and tests23 merged, the rest fixed by the main session; the tests
-lens: 277 breaks of this pass's fixes, 55 uncaught (30 without effect). Pass 13
-(`tools/reviews/pass13.md`, base `b94030b`) is done: eleven lenses in, four narrow
-highs, all of one class (something sent or run that the person did not ask for: 13H1,
-13H2 in the box; 13C1, 13C2 a held Enter after Ctrl+Enter and after the rename
-field), answered by two rules made one place each (composer.js `withAbove` with
-`commandsBack`: words the pane puts in the box are never a shell line or a command
-with what stands under them; asks.js `goesDown`: a key that is still down is nobody's
-new press), a handful of mediums, about thirty lows; fixers daemon24 and agents24
-and tests24 merged (the tests lens: 268 breaks of this pass's fixes, 84 uncaught,
-12 without effect, no defect in the code). Pass 14
-(`tools/reviews/pass14.md`, base `3fc244e`) is under way: ten lenses in, none clean:
-the same class again by new doors (a copy cut from the box's top left a "!" line
-of his next line; a paste landed behind a command that had come back; a scripted
-send with a second paste queued; and what the pane called "kept: ↑" was in its
-memory only, lost at a reload), each fixed with its test; daemon25 is out for the
-daemon's five. Highs per
-pass: 8, 5, 5, 2 (+1 structural), 2 (+2), 3 (+1), 1, 2, 4. The Mac's live app has the build of
-22:59 on the 19th (commit e282bf2, the eleventh install); everything since waits for
-a review pass that comes back clean, and before that install the new way the helper reaches a remote
-machine (6P1) must be tried in the Mac's second Herdr (`tools/mac.sh up`: it has
-ended): it ran against stand-ins only. Three agents of the night stood still and were stopped or
-nudged: every agent is told to bound every command, to report after forty minutes, and
-to look at the available memory before a whole test run (the balloon: the ledger's
-"The balloon again, seen whole"). Fixers work in worktrees of their own, by tests
-alone (`git worktree add`; brief in `tools/reviews/fixer.md`, its first section), **two at
-a time at most** since the machine's memory guard ended one of Dor's conversations
-(the ledger: "What ended Dor's wz-141213 turn", "The machine's memory comes and goes by
-itself"), and are merged into `main` one by one; every merge is looked at in the sandbox
-in a pane opened fresh; the backup is pushed by Dor (`tools/backup.sh`).
+How a pass goes: eleven reviewers, each with one lens (bugs in the pane, in the rows, in
+the daemon; robustness; security; the agent; the protocol; words and documents; thermo,
+which is the code's structure; performance; tests). They only read. The tests lens runs
+last and alone: it breaks each of the pass's fixes, one at a time, and looks whether a
+test notices. Findings go into the ledger, fixers fix them in worktrees of their own, the
+main session merges and looks at each merge live in the sandbox app. Then the next pass.
+"Clean" means that no reviewer reports a real defect. A "high" is data or a conversation
+lost, something sent or run that the person did not ask for, a crash or a stuck pane.
 
-1. The pass under way (`tools/reviews/pass14.md` is what its reviewers are told besides
-   the brief): all eleven lenses, the tests lens last and alone; record in the ledger
-   (`# Pass 14`), fix, and again (`pass15.md`), until a pass is clean. Highs per pass
-   are in the paragraph above.
-2. With the Mac reachable: `tools/mac.sh up`, the remote helper's trial (6P1, now with
-   8S1's checked loading: `BOOT` / `LOAD` over a real ssh hop), 7A3's and 8A1's layout
-   documents, then the twelfth install.
-3. The Mac: the next build goes to the live app with `tools/install.sh` once his running
-   conversations rest by Claude Code's own word (never while a fixer's branch is half
-   merged: the install takes whatever `mod/` holds). After his next restart of the app:
-   read `shared.json` (`my-claude.tabs`: four records, three of them tabs that still exist, the same slots) and the slots'
-   list (no new `p…` slot). Backups: `~/.cache/my-claude-backups/` here (layout documents)
-   and on the Mac (`before-install-1119*`: the mod folder, the app's files for the mod,
-   `shared.json`). `tools/mac.sh down` closes the second window when it is no longer
-   needed.
-4. The slow opening of a pane without props on his window (5I2): each pane writes how
+### The passes
+
+| Pass | Date | Found | Fixed by, and what stays open |
+|---|---|---|---|
+| 1 | 2026-11-18 | about 110 findings (ten reviewers) | closed |
+| 2 | 2026-11-18 | about 95 | closed |
+| 3 | 2026-11-19 | about 170 | closed |
+| 4 | 2026-11-19 | 88 | closed |
+| 5 | 2026-11-19 | 8 high; about 60 findings | closed; the last pass that is partly in the installed build |
+| 6 | 2026-11-19 to 20, night | 5 high; about 70 findings | closed; 6P1 (the helper's way to a remote machine) tried over a real ssh hop on 2026-11-21 |
+| 7 | 2026-11-20 | 5 high, about 14 medium | closed; 7A3's layout document not yet compared on the Mac |
+| 8 | 2026-11-21 | 2 high (8Q1: a "!" line's output attached the files it named; 8S1: the helper's folder), 1 structural high (8H1: five ways back into the box), about 8 medium, about 30 low | pane13, box14, agents14, daemon13, link14, oracle14, cut15, rows15. Open on purpose: 8D2's one line (the fixer's edits were denied by the permission classifier: for Dor), 8P3 (needs a measurement on his link), lows |
+| 9 | 2026-11-21 | 2 narrow high (9C1: a message sent again was swallowed; 9S1: the slot's `meta.json` names what is started), 2 structural (9H1: one owner for what Enter does; 9H2: one owner for a message that came back) | link16, daemon16, agents16, enter17, came17, tests17. Open: 9S1 (the code step is done; the cure is Dor's sandbox write list), 9P2, half of 9P4, 9H2's step (b) |
+| 10 | 2026-11-21 | 3 narrow high (10S1, 10C1, 10Q1), 1 structural (10H1: one ledger for a message's way out and back) | arm18, agents18, ledger19, tests19 |
+| 11 | 2026-11-21 | 1 narrow high (11B1: a message typed ahead vanished when a killed daemon was woken by a send) | link20, box20, agents20, adrift21, marks21 (`mod/boxmarks.js`), tests22a, tests22b |
+| 12 | 2026-11-21 | 2 narrow high (12H1, 12T7), 8 medium, about 30 low; 46 entries | link23, daemon23, box23, tests23, the main session |
+| 13 | 2026-11-22 | 4 narrow high, all of one class: something sent or run that the person did not ask for (13H1, 13H2 in the box; 13C1, 13C2 a held Enter); 44 entries | daemon24, agents24, tests24, the main session. Two rules made one place each: composer.js `withAbove` (words the pane puts in the box are never a shell line or a command with what stands under them), asks.js `goesDown` (a key that is still down is nobody's new press) |
+| 14 | 2026-11-22 | 5 high by the definition, all narrow: the same class by new doors (14C1, 14H1, 14H2, 14R1) and a cache file opened through a planted link (14S1); 44 entries. Ten lenses; the ledger has no tests lens for it | daemon25, the main session. Closed |
+| 15 | 2026-11-22 | no high; 3 medium (15H1: a bound key handed on was run by the app as a command; 15H2: a "!" line under a card was the card's "no"; 15Q1: a "!" line's output with `&`, `<`, `>`), 1 medium-low, lows; 31 entries so far. Robustness came back clean | bang25 (the "!" mark, FB1), keys15, low15, cache15, pane15, wf15 (the workflow row, FB3), the main session. Ten lenses in, the tests lens to come. Queued: 15P2, 15W1 to 15W5; 15Q2 is for Dor. wf16 is at work on the workflow view |
+
+Highs per pass from the fifth on: 8, 5, 5, 2 (+1 structural), 2 (+2), 3 (+1), 1, 2, 4, 5,
+0. Open items of a pass: `grep '^\[ \] 9\|^\[~\] 9' tools/reviews/findings.md` (for
+pass 9; the same for the others). Open on purpose and low, as pass 15's reviewers were
+told: 14P3, 14A2, 14H5's bound and chord, 13C4, 13H6, 12H1b, 11P6, 10H3, 10P3, 11H9's
+`shellLine`, 11R3 / 11C4's shared draft, 11C8's write order.
+
+The tests on main, 2026-11-22: lint clean, node 3257, python 1122 (about 220 s; under
+other agents' load one run once met the old 300 s limit).
+
+### Rules of the loop
+
+- Since 2026-11-21 every Bash command of the session runs in an OS sandbox (the
+  machine's managed settings). The repo, the worktrees and `~/.local/state/my-claude`
+  were added to what may be written; the last is to be taken out again (8S1, 9S1:
+  Dor's to do, MORNING.md has the command). The whole suite is green in the sandbox.
+- Fixers work in worktrees of their own, by tests alone (brief in
+  `tools/reviews/fixer.md`, its first section). Live looks are the main session's, in
+  the one sandbox app, in a pane opened fresh, after every merge.
+- **Two agents at a time at most**, since the machine's memory guard ended one of Dor's
+  conversations (the ledger: "What ended Dor's wz-141213 turn", "The machine's memory
+  comes and goes by itself", "The balloon again, seen whole"). Every agent bounds every
+  command, reports after forty minutes, and looks at the available memory before a
+  whole test run.
+- Fixers are merged into `main` one by one. The backup is pushed by Dor
+  (`tools/backup.sh`: ssh is denied in the sandbox).
+- The Mac's live app has the build of 22:59 on 2026-11-19 (commit e282bf2, the eleventh
+  install). Everything since waits for a review pass that comes back clean.
+
+### The list
+
+1. The tests lens of pass 15 (`tools/reviews/pass15.md` is what its reviewers are told
+   besides the brief): record it in the ledger, fix what it shows.
+2. wf16 (the workflow view: what a run returned shown as the run ends, the permission
+   card of a Workflow call, opening one agent of a run): merge, then look at it live.
+   The further parts (a `/workflows` sheet, Stop from the row) wait for Dor's word.
+3. The queued lows of pass 15 (15P2, 15W1 to 15W5), then pass 16 (`pass16.md`), and
+   again until a pass is clean.
+4. With the Mac reachable (it was not on 2026-11-22): the Mac's keys nobody could press
+   in the sandbox (Cmd+V in a field of a form or of a sheet, and in the find bar);
+   7A3's and 8A1's layout documents in the second Herdr (`tools/mac.sh`; it was left
+   open on 2026-11-21 with a tab "real" of Dor's in it: `tools/mac.sh down` only when
+   that tab is no longer needed); of the remote helper's trial what was not tried on
+   2026-11-21: a paste, a picture, a "!" line, a dropped link.
+5. The twelfth install: `tools/install.sh`, once a pass came back clean, the tree is
+   clean (never while a fixer's branch is half merged: the install takes whatever
+   `mod/` holds) and Dor's running conversations rest by Claude Code's own word. After
+   his next restart of the app: read `shared.json` (`my-claude.tabs`: four records,
+   three of them tabs that still exist, the same slots) and the slots' list (no new
+   `p…` slot). Backups: `~/.cache/my-claude-backups/` here (layout documents) and on
+   the Mac (`before-install-1119*`: the mod folder, the app's files for the mod,
+   `shared.json`).
+6. The slow opening of a pane without props on his window (5I2): each pane writes how
    its opening went (`~/.config/herdr-app/data/my-claude/opening-<slot>.json` on the
    Mac); read it after the next time one of his claude tabs was shown following an
    install or a start of the app, and fix what it shows.
-5. For Dor, all at once when the loop is done (he asked to keep questions for the end):
-   the ledger's "For Dor" and "to tell Dor" entries.
+7. For Dor, all at once when the loop is done (he asked to keep questions for the end):
+   MORNING.md's "Waiting for you", and the ledger's "For Dor", "to tell Dor" and "From
+   Dor" entries.
 
 Backup (asked by Dor, 2026-11-19): `tools/backup.sh` pushes a copy of the history to the
 private github.com/dorshinar/native-claude-herdr (main, never forced, and the agents'
 branches). The copy has one identity on every commit (Dor Shinar <dors718@gmail.com>;
 this repository's own commits up to that day carry the machine's default one) and leaves
 out the screenshots early commits carried under shots/. This repository has no remote on
-purpose: a plain `git push` would send the history as it is. Run it after every merge.
+purpose: a plain `git push` would send the history as it is. It was run after every merge
+until 2026-11-21; since then the session cannot push (ssh is denied in its sandbox) and
+Dor runs it.
 New commits here are made under the personal identity (the repository's own git config).
 Names (the repository's, `my-claude`) are to be changed later, his word.
 

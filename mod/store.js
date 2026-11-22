@@ -808,7 +808,11 @@ function assistant(state, message, parent, at, wrapper) {
   // command's output (system/local_command). A note with the same words both ways: it is
   // nothing Claude said.
   if (message.model === '<synthetic>' && (wrapper?.local_command_run || wrapper?.local_command_source)) {
-    const text = textOf(message.content).trim();
+    // (Without what a skill sent to the background appends for Claude Code's own use:
+    // read back from the session's file the note has the words alone.)
+    const text = textOf(message.content)
+      .replace(/\s*<forked-skill-launch>[\s\S]*<\/forked-skill-launch>\s*$/, '')
+      .trim();
     // /color answers in words: the pane's header takes the colour from them.
     const said = COLOR_SAID.exec(text);
     if (said) state.session.color = said[1] && said[1] !== 'default' ? said[1] : null;

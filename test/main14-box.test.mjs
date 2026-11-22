@@ -655,3 +655,16 @@ test('14S5: a kept entry whose files or pastes are no lists: the pane starts, an
   assert.equal(v.composer.text(), 'one\ntwo\nthree\nfour');
   assert.deepEqual(v.composer.files, []);
 });
+
+test('14Q2, 14Q3: the spellings Claude Code takes for a command that match no listed name as typed; and a name that begins with "-" or ":" is none', async () => {
+  const { reads: read } = await import('../mod/commands.js');
+  const listed = [{ name: 'frontend-skills:deslop' }, { name: 'github:review (MCP)' }, { name: 'compact' }];
+  for (const text of ['/frontend-skills deslop the file', '/github:review (MCP) pr 12', '/compact now'])
+    assert.equal(namesCommand(text, listed, { listed: true }), true, text);
+  assert.equal(read('/frontend-skills deslop the file', { commands: listed }).known, true);
+  for (const text of ['/frontend-skills other thing', '/github:review pr 12', '/frontend-skills'])
+    assert.equal(namesCommand(text, listed, { listed: true }), false, text);
+  for (const text of ['/-v is the flag', '/:x', '/-'])
+    assert.equal(namesCommand(text, []), false, text);
+  assert.equal(namesCommand('/_x', []), true);
+});

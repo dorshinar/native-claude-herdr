@@ -573,7 +573,11 @@ export function commandNamed(name) {
 //             `command` its entry, `args` what is behind the name, written out, `rest`
 //             where that begins in `typed` (all that a command that `keeps` leaves there)
 //   'claude'  a "/" first and any other name, typed by the person: `text` goes as it is,
-//             for Claude Code to carry out (a name it does not know it reads as words).
+//             for Claude Code to carry out. (A name it does not know, sent from here: it
+//             gives the text to Claude with a note that no such command ran; a name
+//             that is no command's by its shape, or a path that exists, is words to it.
+//             Not given to Claude: a built-in it does not offer headless, a name its
+//             policy holds back, a skill the person may not call. 2.1.328's text.)
 //             `known`: Claude Code listed the name, or as another name of a command.
 //             `screen`: it is a screen of the terminal that Claude Code did not list, and
 //             the pane says so instead (TERMINAL_ONLY). With a file, the pane's names too.
@@ -611,7 +615,14 @@ export function reads(typed, { files = false, commands = [], said } = {}) {
       rest: /^\/\S+\s*/.exec(text)[0].length,
     };
   const begins = command ? 'pane' : 'claude';
-  const known = commands.some(c => c.name === name || (c.aliases ?? []).includes(name));
+  // (Listed under the name, or as Claude Code spells two of its own: a plugin's skill
+  // typed "/plugin skill …" is the command "plugin:skill", and a server's prompt typed
+  // "/server:prompt (MCP) …" is listed with the " (MCP)" in its name. Neither matched,
+  // and a quote went under them as under words.)
+  const lists = n => commands.some(c => c.name === n || (c.aliases ?? []).includes(n));
+  const [first = ''] = (commandOf(out)?.args ?? '').trim().split(/\s+/);
+  const known =
+    lists(name) || (first !== '' && lists(`${name}:${first}`)) || (first === '(MCP)' && lists(`${name} (MCP)`));
   // (A "/" typed and the name pasted behind it names none.)
   if (commandOf(out)?.name !== name) return { ...words, begins, known, text: ` ${out}` };
   return {
@@ -634,7 +645,8 @@ export function reads(typed, { files = false, commands = [], said } = {}) {
 // know it reads as words: "/nonsense is what he said" takes a quote). Without it the
 // shape is enough: what comes back over a draft is kept apart from it when in doubt,
 // and at a pane's start the list has not come yet.
-const NAMED = /^[\w:-]+$/;
+// (Claude Code's own test: `/^[a-zA-Z0-9_][a-zA-Z0-9:_-]*$/`, 2.1.328.)
+const NAMED = /^\w[\w:-]*$/;
 export function namesCommand(text, commands = [], { listed = false } = {}) {
   const read = reads(text, { commands });
   if (read.kind !== 'claude') return false;

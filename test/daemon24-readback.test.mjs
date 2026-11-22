@@ -60,3 +60,25 @@ test('14B2: the output of a command that failed, read back: its words, not its t
     ['Error: no such thing', 'Total cost: $0.10']
   );
 });
+
+test('14Q5: a skill sent to the background, live: the note has the words alone, as when it is read back', () => {
+  const tail = '\n<forked-skill-launch>{"agent":"x"}</forked-skill-launch>';
+  const said = '<local-command-stdout>Running in the background as @x</local-command-stdout>';
+  const live = store.createState();
+  store.apply(live, {
+    s: 1,
+    t: 1,
+    k: 'c',
+    d: {
+      type: 'assistant',
+      local_command_run: true,
+      message: { id: 'm1', model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: `Running in the background as @x${tail}` }] },
+    },
+  });
+  const back = store.createState();
+  store.apply(back, { s: 1, t: 1, k: 'h', d: { type: 'system', subtype: 'local_command', uuid: 's1', content: `${said}${tail}` } });
+  assert.deepEqual(
+    [live, back].map(state => state.items.map(row => row.text)),
+    [['Running in the background as @x'], ['Running in the background as @x']]
+  );
+});

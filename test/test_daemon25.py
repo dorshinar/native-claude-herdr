@@ -446,6 +446,62 @@ class AMessageStoredAnewAsClaudeCodesLoaderGivesItBack(unittest.TestCase):
         self.assertEqual(list(bridge.picked(path)), ["a3", "u3", "a2", "sent-2", "a1", "u1"])
         self.assertEqual(self.read(path), (["u1", "a1", "sent-2", "a2", "u3", "a3"], None))
 
+    # 15T3 (d33, d34): 14Q1's rule asked of `find` itself. The tests above come to a row
+    # before the compaction through the number a message stored anew was sent under,
+    # which `settle` reads the file for: with `near` not asking `all_there`, or with
+    # `there` true whatever an earlier compaction kept, all of them held.
+
+    def plain(self, name, first=None, long=False):
+        """A file with nothing stored anew: two messages, (`first`: a compaction that
+        kept rows, and a turn,) a compaction that kept nothing, and a turn."""
+        rows = self.HEAD + [at(10, tb.said_by("user", "u2", "a1", "and now this")), at(12, tb.said_by("assistant", "x1", "u2", "on it"))]
+        if first:
+            rows += [first if isinstance(first, dict) else self.boundary(True), self.SUMMARY, at(30, tb.said_by("user", "u3", "sum", "third")), at(31, tb.said_by("assistant", "a3", "u3", "ok"))]
+        last = dict(self.boundary(False), uuid="B2", logicalParentUuid="a3" if first else "x1", timestamp="2026-11-21T10:00:40.000Z")
+        rows += [last, at(41, tb.said_by("user", "sum2", "B2", "summary of that"), isCompactSummary=True),
+                 at(50, tb.said_by("user", "u4", "sum2", "fourth")), at(51, tb.said_by("assistant", "a4", "u4", "fine"))]
+        if long:
+            self.long()
+        return self.file(name, rows)
+
+    def found(self, path, *uuids):
+        """What `find` says of each row, asked of a file nobody has read yet."""
+        out = []
+        for uuid in uuids:
+            view = bridge.PickedUp(path)
+            try:
+                out.append(view.find(uuid) is not None)
+            finally:
+                view.close()
+        return out
+
+    def test_15T3_a_row_before_a_compaction_that_kept_nothing_is_found_in_a_file_read_whole(self):
+        """(d34.) Claude Code has every row of such a file: the row is found, asked
+        for first, with nothing read before."""
+        path = self.plain("t3a")
+        self.assertEqual(self.found(path, "u1", "a1", "u2", "x1", "u4", "a4"), [True] * 6)
+        self.assertEqual(self.found(path, "no-such-row"), [False])
+
+    def test_15T3_not_where_an_earlier_compaction_kept_rows(self):
+        """(d33.) The loader takes the rows before the LAST compaction out again where
+        any compaction of the file kept rows: a message between the two is not
+        Claude Code's, nor one before the first; what the last one left is."""
+        path = self.plain("t3b", first=True)
+        self.assertEqual(self.found(path, "u3", "a3", "sum", "x1", "u2", "u1"), [False] * 6)
+        self.assertEqual(self.found(path, "u4", "a4", "sum2"), [True] * 3)
+
+    def test_15T3_nor_where_the_earlier_one_says_what_it_kept_by_a_segment_alone(self):
+        """(d26: the older shape of a boundary, `preservedSegment` with no list.)"""
+        older = self.boundary(True)
+        del older["compactMetadata"]["preservedMessages"]
+        path = self.plain("t3d", first=older)
+        self.assertEqual(self.found(path, "u3", "a3", "u4"), [False, False, True])
+
+    def test_15T3_nor_in_a_file_the_loader_does_not_read_whole(self):
+        path = self.plain("t3c", long=True)
+        self.assertGreater(os.path.getsize(path), bridge.SKIP_OVER)
+        self.assertEqual(self.found(path, "u1", "x1", "u4"), [False, False, True])
+
     def test_the_message_is_the_files_last_row(self):
         path = self.file("l", self.HEAD + self.tail(on="a1")[:1])
         self.assertEqual((list(bridge.picked(path)), bridge.ends_at(path)), (["sent-2", "a1", "u1"], "sent-2"))

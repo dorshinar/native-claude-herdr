@@ -400,6 +400,29 @@ test('workflowAsk: each way a call gives its script, and what is no script at al
   assert.deepEqual(unseen('Workflow', { resumeFromRunId: 'wf_1' }), []);
 });
 
+// 15T5 (y03): the file is what runs. With the title made by the name first, the card
+// asked "Run the workflow review?" and the file stood nowhere on it (`drawn` counts
+// `scriptPath` as shown, so nothing said it under the box either).
+test('15T5: a call with a name and a file: the question names the file that runs, and the name is said under the box', async () => {
+  const input = { scriptPath: '/w/flows/other.js', name: 'review', args: { pr: 12 } };
+  assert.deepEqual(workflowAsk({ input }, '/w', '/home/me'), {
+    title: 'Run the workflow in flows/other.js?',
+    line: '',
+    code: '{\n  "pr": 12\n}',
+    path: 'args.json',
+    drawn: ['scriptPath', 'args'],
+  });
+  const pane = await card({ description: undefined, input });
+  assert.deepEqual(
+    [
+      pane.said().includes('Run the workflow in flows/other.js?'),
+      pane.said().includes('name: review'),
+      pane.said().some(text => text.startsWith('Run the workflow review')),
+      has(pane, '"pr": 12'),
+    ],
+    [true, true, false, true]
+  );
+});
 test('a call that names no script keeps the card every other tool has: its input, whole', async () => {
   const pane = await card({ input: { resumeFromRunId: 'wf_1' } });
   assert.equal(pane.said().includes('Allow Workflow?'), true);

@@ -267,3 +267,72 @@ test('14H4: the same Enter still down when the question appears: its repeats are
     [false]
   );
 });
+
+// 15T2 (h02): the test above holds without `changeFolder` saying the Enter down: the
+// question's first moment stops a repeat that comes within it. Not this one: the answer
+// takes 4 s (the question's moment is measured from when it appeared, and a repeat every
+// 600 ms falls past it), so only the Enter said down for the question makes them repeats.
+test('15T2: /cd, its Enter held, the answer 4 s late, a repeat every 600 ms: none of them trusts the folder', async t => {
+  let answer;
+  const far = farSide({
+    ops: {
+      cd: cmd =>
+        cmd.trusted
+          ? { ok: true, result: { status: 'ok' } }
+          : new Promise(r => {
+              answer = () =>
+                r({
+                  ok: true,
+                  result: {
+                    status: 'needs_trust',
+                    directory: '/x',
+                    trust_root: '/x',
+                  },
+                });
+            }),
+    },
+  });
+  const pane = await realPane();
+  const { v, cx } = pane;
+  t.after(() => v.session.close());
+  const box = v.composer.input;
+  box.focus();
+  cx.elapse(5000);
+  box.replace('/cd /x');
+  box.say('change', {});
+  v.composer.picks.closed = 'slash|/cd /x';
+  box.replace('\n');
+  box.say('change', {});
+  box.say('submit', {});
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  for (let i = 0; i < 200 && !answer; i += 1) await flush();
+  assert.ok(answer, 'the far side was asked');
+  cx.elapse(4000);
+  answer();
+  await cx.settle();
+  assert.equal(v.sheet?.what, 'trust');
+  for (let i = 0; i < 8; i += 1) {
+    cx.elapse(600);
+    given(v.render(cx), `${v.key}-sheet`, 'on_key_down')[0](
+      { key: 'enter', modifiers: {} },
+      cx
+    );
+    await cx.settle();
+  }
+  assert.deepEqual(
+    far.asked.filter(a => a.op === 'cd').map(a => Boolean(a.trusted)),
+    [false]
+  );
+  // Let go and pressed anew, it is an answer.
+  keyUp(pane);
+  cx.elapse(300);
+  given(v.render(cx), `${v.key}-sheet`, 'on_key_down')[0](
+    { key: 'enter', modifiers: {} },
+    cx
+  );
+  await cx.settle();
+  assert.deepEqual(
+    far.asked.filter(a => a.op === 'cd').map(a => Boolean(a.trusted)),
+    [false, true]
+  );
+});

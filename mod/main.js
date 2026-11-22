@@ -8,7 +8,9 @@ import { h_flex, v_flex, ScrollHandle } from 'gpui-base';
 //   slot: the name of this pane's session daemon on that machine (made up when absent);
 //   cwd: the folder Claude works in; machine: an hc machine, null for this one;
 //   resume: a session id to continue; fixture: a recorded log to show (tests);
-//   agent: false keeps the pane out of Herdr's agents (see agent.js).
+//   agent: false keeps the pane out of Herdr's agents (see agent.js);
+//   new: true, what a split key gives: a new conversation beside the pane the person
+//   was in (newpane.js).
 //
 // Commands (keys.json: "<key>": "my-claude.<command>"; they reach the shown panes) are the
 // SCRIPTED table of commands.js: focus, send, sendnow, stop, new, resume, mode, bottom,
@@ -62,6 +64,7 @@ import {
 import { baseName, cost, duration, homeOf, modelName, oneLine, shortPath, tokens, unhidden } from './format.js';
 import { startFolder } from './input.js';
 import { fileTarget } from './markdown.js';
+import { Newcomer, madeUp } from './newpane.js';
 import { authCard } from './notes.js';
 import { STANDS, exitHelp, exitedBadly, readToEnd, standsAs } from './states.js';
 import {
@@ -189,6 +192,7 @@ export default class MyClaude extends View {
     this.composer = null; // the box (composer.js)
     this.agent = null; // the pane's place among Herdr's agents (agent.js)
     this.care = null; // until it starts: what speaks for the stand-ins of panes that do not run (agent.js `Caretaker`)
+    this.fresh = null; // a pane a split key made, while it replaces itself by one with a slot of its own (newpane.js)
     this.madeAt = Date.now(); // when this copy was made (`early`)
     this.marks = { made: this.madeAt }; // when it came to each step of its opening (`opening`)
     this.seenAt = 0; // when a pane that has not started was last drawn (`seen`)
@@ -278,6 +282,10 @@ export default class MyClaude extends View {
       // stand-ins of panes that do not run (agent.js `Caretaker`), until it runs itself.
       this.care = new Caretaker();
       const tend = cx.timer.every(1000, () => (this.care ? this.care.tick() : tend.cancel()));
+      // A pane a split key made (`new`) first replaces itself by one with a slot of its
+      // own, and begins nothing; where it cannot, it goes on from here as any pane
+      // without props (newpane.js).
+      if (given.new) this.fresh = new Newcomer(this, given, cx);
     }
   }
 
@@ -606,7 +614,8 @@ export default class MyClaude extends View {
   // in: its session is made up once, with the space's folder and machine, and kept
   // under that tab's id, where every copy of the mod reads it, whatever its props
   // (kept.js `tabRecord`). Nothing else tells two panes opened without props apart: a
-  // second native pane in the same tab needs a slot of its own.
+  // second native pane in the same tab needs a slot of its own (a split key's pane makes
+  // one up, and is opened again with it: newpane.js).
   identity(p) {
     if (p.slot || p.fixture || checking()) return { slot: 'check', ...p };
     const space = spaces().find(s => s.active) ?? null;
@@ -625,7 +634,7 @@ export default class MyClaude extends View {
           machine: told.machine ?? null,
         }
       : {
-          slot: `p${newUuid().replace(/-/g, '').slice(0, 12)}`,
+          slot: madeUp(),
           cwd: p.cwd ?? startFolder(space, tab, panes()),
           machine: p.machine ?? space?.machine ?? null,
         };
@@ -2727,6 +2736,8 @@ export default class MyClaude extends View {
     if (!this.marks.stood && !this.marks.away && !this.marks.gave)
       this.marks.frames = (this.marks.frames ?? 0) + 1;
     if (!this.ready) {
+      // (A pane a split key made, replacing itself: it looks for no tab yet.)
+      if (this.fresh) return this.fresh.draw(t);
       this.seen = Date.now();
       this.marks.frame ??= this.seen;
       this.lookSoon(cx);

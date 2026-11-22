@@ -54,6 +54,10 @@ const PRESS_MS = 500;
 // How many panes of the mod are open (what `stats` writes).
 export const openPanes = () => OPEN.size;
 
+// Their views: copies of the mod share what a module holds, and one may have to find
+// the copy that stands for a pane (newpane.js `copyOf`).
+export const openViews = () => [...OPEN].map(keyboard => keyboard.v);
+
 // Whether a key going down types: it has a character, it is neither Enter nor Tab, and
 // neither Ctrl nor Cmd is down. Pressed where the pane takes no typing, such a key is
 // meant for the field in use (composer.js `type`).

@@ -5,12 +5,17 @@ folder is a link.
 python3 -B -m unittest discover -s test -p 'test_daemon24.py'
 """
 import errno
+import io
+import json
 import os
+import stat
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from contextlib import redirect_stdout
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_bridge as tb  # noqa: E402
@@ -234,6 +239,131 @@ class AWriterThatNeverComesBack(unittest.TestCase):
         self.assertEqual([m["request"]["subtype"] for m in new.got][:1], ["initialize"])
         d.write({"type": "user"})
         self.assertEqual(new.got[-1], {"type": "user"})
+
+
+HIS = {"settings.json": "{}", "seen": "what he has seen\n", "cursor-abc": "his cursor\n", "events.jsonl": "{}\n",
+       "meta.json": json.dumps({"session_id": "sess-his", "stopping": True, "opts": {}}), "bridge.log": "his log\n"}
+
+
+def as_it_is(folder):
+    """A folder as it stands: every name under it, with its mode and what it holds."""
+    found = {".": stat.S_IMODE(os.stat(folder).st_mode)}
+    for root, dirs, files in os.walk(folder):
+        for name in dirs + files:
+            path = os.path.join(root, name)
+            held = None
+            if name in files:
+                with open(path, "rb") as f:
+                    held = f.read()
+            found[os.path.relpath(path, folder)] = (stat.S_IMODE(os.lstat(path).st_mode), held)
+    return found
+
+
+class NothingGoesThroughASlotThatIsALink(unittest.TestCase):
+    """13D2: only the daemon refused a slot whose folder is a link (12S1), and only by
+    the last part of the way to it. `ensure` still answered a start (the refusal was a
+    line in a terminal nobody reads, and every try started another), and the asking
+    whether a daemon holds the slot, a tail's mark and cursor, `ensure --spawn`'s log
+    and `handed` wrote into the folder the link names."""
+
+    def linked(self, slots_too):
+        """A state folder with the slot `d24-linked` in a folder of his, by a link in
+        the slot's place or in the place of `slots`: the state folder, his folder, and
+        the link."""
+        state = tempfile.mkdtemp(prefix="mc-d24-state-")
+        his = tempfile.mkdtemp(prefix="mc-d24-his-")
+        os.chmod(his, 0o755)
+        if slots_too:
+            link, folder = os.path.join(state, "slots"), os.path.join(his, "d24-linked")
+            os.mkdir(folder, 0o755)
+            os.symlink(his, link)
+        else:
+            link, folder = os.path.join(state, "slots", "d24-linked"), his
+            os.makedirs(os.path.join(state, "slots"))
+            os.symlink(his, link)
+        for name, text in HIS.items():
+            with open(os.path.join(folder, name), "w") as f:
+                f.write(text)
+        return state, his, link
+
+    def each(self):
+        """Both ways, each with the daemon's and the reader's state folder there: his
+        folder, how it stood, and what is said of the link."""
+        for slots_too in (False, True):
+            state, his, link = self.linked(slots_too)
+            # (No daemon is started by a test that fails: the next step is the fork.)
+            for patch in (mock.patch.object(bridge, "STATE", state), mock.patch.object(tb.tail, "STATE", state),
+                          mock.patch.object(bridge.os, "fork", side_effect=AssertionError("a daemon was to be started"))):
+                patch.start()
+                self.addCleanup(patch.stop)
+            yield his, as_it_is(his), bridge.NO_LINK % link
+
+    def main(self, *argv):
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["bridge.py"] + list(argv)), redirect_stdout(out):
+            bridge.main()
+        return json.loads(out.getvalue())
+
+    def test_ensure_says_why_and_starts_nothing(self):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        for his, was, why in self.each():
+            for args in ({"cwd": cwd}, {"cwd": cwd, "wake": True}, {"cwd": cwd, "spawn": True}):
+                self.assertEqual(tb.said(bridge.cmd_ensure, "d24-linked", args), {"error": why}, args)
+            self.assertIn(" is a link", why)
+            self.assertEqual(as_it_is(his), was)
+
+    def test_no_daemon_serves_it(self):
+        for his, was, why in self.each():
+            made = []
+            try:
+                with self.assertRaises(SystemExit) as refused:
+                    made.append(bridge.Daemon("d24-linked", {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")}))
+            finally:
+                tb.MADE.extend(made)
+            self.assertEqual(str(refused.exception), why)
+            self.assertEqual(as_it_is(his), was)
+
+    def test_asking_after_it_writes_nothing(self):
+        for his, was, _ in self.each():
+            self.assertFalse(bridge.slot_locked("d24-linked"))
+            self.assertIsNone(bridge.daemon_pid("d24-linked"))
+            self.assertFalse(self.main("status", "d24-linked")["alive"])
+            self.assertEqual(tb.said(bridge.cmd_handed, "d24-linked"), {"ok": False})
+            self.assertEqual(as_it_is(his), was)
+
+    def test_a_tail_reads_and_marks_nothing(self):
+        for his, was, why in self.each():
+            for argv in (["d24-linked", "0"], ["d24-linked", "0", "--client", "abc"], ["d24-linked", "0", "--client", "new", "--wait", "0.1"]):
+                out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+                with mock.patch.object(sys, "stdout", out):
+                    tb.tail.fast_tail(argv)
+                    out.flush()
+                self.assertEqual(out.buffer.getvalue(), (json.dumps({"error": why}) + "\n").encode(), argv)
+            self.assertEqual(as_it_is(his), was)
+
+    def test_a_slot_that_is_no_link_is_served_as_ever(self):
+        state = tempfile.mkdtemp(prefix="mc-d24-state-")
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        with mock.patch.object(bridge, "STATE", state), mock.patch.object(tb.tail, "STATE", state):
+            self.assertEqual((bridge.linked("slots", "d24-plain"), bridge.no_link("d24-plain")), (None, None))
+            self.assertEqual(tb.said(bridge.cmd_ensure, "d24-plain", {"cwd": cwd})["name"], "mc-d24-plain")
+            self.assertFalse(bridge.slot_locked("d24-plain"))
+            d = bridge.Daemon("d24-plain", {"cwd": cwd})
+            tb.MADE.append(d)
+            self.assertTrue(bridge.slot_locked("d24-plain"))
+            out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+            with mock.patch.object(sys, "stdout", out):
+                tb.tail.fast_tail(["d24-plain", "0", "--client", "abc"])
+                out.flush()
+            self.assertEqual(json.loads(out.buffer.getvalue().split(b"\n")[0])["alive"], True)
+            self.assertEqual(sorted(set(os.listdir(os.path.join(state, "slots", "d24-plain"))) & {"seen", "cursor-abc", "lock"}), ["cursor-abc", "lock", "seen"])
+
+    def test_the_tidying_asks_the_same_question(self):
+        """(12D3 / 12S1's rule and this one are one: `linked`.)"""
+        for his, was, why in self.each():
+            self.assertEqual(bridge.tidied("slots", "d24-linked")[1], [])
+            self.assertEqual(bridge.NO_LINK % bridge.linked("slots", "d24-linked"), why)
+            self.assertEqual(bridge.no_link("d24-linked"), why)
 
 
 if __name__ == "__main__":

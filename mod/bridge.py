@@ -2423,20 +2423,48 @@ def stop_other_holders(session_id, keep):
             pass
 
 
+def linked(*parts):
+    """The one question asked of a folder of my-claude's own, named by its parts under
+    the state folder: is it, or a folder on the way to it, a link? The link, or None.
+    Whatever is written or emptied there goes by it: the tidying (tidied), and all
+    that is done for a slot (no_link). (Where the state folder itself is, by a link
+    or not, is the person's to say.)"""
+    path = STATE
+    for part in parts:
+        path = os.path.join(path, part)
+        if os.path.islink(path):
+            return path
+    return None
+
+
+# What is said of a slot whose folder is a link, or stands under a `slots` that is one.
+NO_LINK = "%s is a link, and nothing is served through one"
+
+
+def no_link(slot):
+    """Why nothing is served or written for a slot: its folder, or `slots` itself, is a
+    link (see linked), and the folder it names is the person's, whatever stands in it.
+    None for any other slot. A daemon took that folder to 0700 and wrote its lock, its
+    log and its socket there; then the daemon alone refused, in a line on a
+    terminal's stderr, while `ensure` answered a start at every try, and the lock, a
+    tail's mark, `ensure --spawn`'s log and `handed` were still written through the
+    link. So everyone asks here: cmd_ensure, Daemon, slot_locked, cmd_handed, and
+    tail.py by the same two looks (it imports nothing of this file)."""
+    link = linked("slots", slot)
+    return NO_LINK % link if link else None
+
+
 def tidied(*parts):
     """A folder of my-claude's own that the tidying looks into, named by its parts
     under the state folder: where it is, and the names in it. No names where it cannot
-    be read, or where it or a folder on the way to it is a link: followed, an old
-    folder anywhere was emptied through a link named as a slot, and old files of his
-    went through one named `uploads`, `cache` or a slot's `blobs`. The one rule for
-    all that the tidying lists (tidy_state). (Where the state folder itself is, by a
-    link or not, is the person's to say.)"""
-    path = STATE
+    be read, or where it or a folder on the way to it is a link (see linked):
+    followed, an old folder anywhere was emptied through a link named as a slot, and
+    old files of his went through one named `uploads`, `cache` or a slot's `blobs`.
+    The one rule for all that the tidying lists (tidy_state)."""
+    path = os.path.join(STATE, *parts)
+    if linked(*parts):
+        return path, []
     try:
-        for part in parts:
-            path = os.path.join(path, part)
-            if os.path.islink(path):
-                return path, []
         return path, os.listdir(path)
     except OSError:
         return path, []
@@ -4145,10 +4173,11 @@ class Daemon:
         private_folder(STATE)
         private_folder(os.path.join(STATE, "uploads"))
         private_folder(os.path.join(STATE, "cache"))
-        # (No daemon for a slot whose folder is a link: the folder it names would be
-        # taken to 0700, and the log, the state file and the socket written into it.)
-        if os.path.islink(self.dir):
-            raise SystemExit("slot %s is a link, and nothing is served through one" % slot)
+        # (No daemon for a slot whose folder is a link, or under a `slots` that is one:
+        # the folder it names would be taken to 0700, and the log, the state file and
+        # the socket written into it. `ensure` has said so to the pane: see no_link.)
+        if no_link(slot):
+            raise SystemExit(no_link(slot))
         os.makedirs(self.dir, exist_ok=True)
         os.chmod(self.dir, 0o700)
         # One daemon per slot: a second one (two panes starting it at once) leaves before
@@ -5479,9 +5508,9 @@ class Daemon:
                                     patience=STUCK_S, to=claude)
             except Shut as e:
                 error = str(e)
-            # No answer from one that was ended under the question is no "no": the
-            # next round waits out the start that ended it, and asks the one it brought.
-            if error and self.claude_now() is claude and self.running():
+            # No answer from one that a start ended under the question is no "no": the
+            # one that start brought is asked (claude_now waits the start out).
+            if error and self.claude_now() is claude:
                 return None, error
 
     def starts(self, work):
@@ -7194,7 +7223,10 @@ def is_daemon(pid, slot):
 def slot_locked(slot):
     """Whether a daemon holds the slot: it keeps a lock on it for its whole life. Asked
     with a shared lock (as tail.py asks), so that two who ask at once do not take each
-    other for a daemon."""
+    other for a daemon. None holds a slot whose folder is a link (see no_link), and
+    the asking makes no lock file in the folder it names."""
+    if no_link(slot):
+        return False
     try:
         with open(os.path.join(slot_dir(slot), "lock"), "a") as f:
             try:
@@ -7261,6 +7293,10 @@ def cmd_handed(slot):
     ending still holds the slot and writes that file last: waited for briefly, and when
     it takes longer the answer says `busy`, so that the pane can ask again."""
     path = os.path.join(slot_dir(slot), "meta.json")
+    if no_link(slot):
+        # (No state file of my-claude's: what stands under its name there is not written again.)
+        print(json.dumps({"ok": False}))
+        return
     deadline = time.time() + HANDED_WAIT_S
     while slot_locked(slot):
         if not (read_json(path) or {}).get("stopping"):
@@ -7484,6 +7520,11 @@ class Waits:
 
 def cmd_ensure(slot, args):
     d = slot_dir(slot)
+    # Said here, to the pane, which shows it as the reason, and before anything is
+    # made or started (`--spawn` too): see no_link.
+    if no_link(slot):
+        print(json.dumps({"error": no_link(slot)}))
+        return
     os.makedirs(d, exist_ok=True)
     waits = Waits(args)
     pid = daemon_pid(slot)

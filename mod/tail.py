@@ -287,6 +287,15 @@ def fast_tail(argv):
         sys.stdout.write('{"error":"bad slot name"}\n')
         return
     d = os.path.join(STATE, "slots", slot)
+    # Nothing is read or marked through a slot whose folder is a link, or under a
+    # `slots` that is one: `seen` and the cursor below were written into the folder
+    # the link names, over what stood there under those names. (bridge.py's rule, in
+    # its words: `no_link`. test_daemon24.py holds the two against each other.)
+    link = next((p for p in (os.path.dirname(d), d) if os.path.islink(p)), None)
+    if link:
+        import json
+        sys.stdout.write(json.dumps({"error": "%s is a link, and nothing is served through one" % link}) + "\n")
+        return
     path = os.path.join(d, "events.jsonl")
     wait = float(opts.get("wait") or 0)
     # A reader that catches up on a long log may ask for more in one answer, up to what
